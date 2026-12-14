@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "این {count} گفتگو را در یکی ادغام خواهد کرد. تمام محتوا ادغام و دوباره تولید خواهد شد.",
+    "mergeConversationsMessage": "این {count} گفتگو را در یکی ادغام خواهد کرد. گفتگوهای اصلی حذف می‌شوند و قابل بازیابی نیستند.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "این اتصال به ورود دوباره نیاز دارد.",
     "mcpConnectionFailed": "اتصال به سرور MCP ناموفق بود",
     "authorizingMcpServer": "تأیید هویت…",
     "whereDidYouHearAboutOmi": "چگونه ما را پیدا کردید؟",
@@ -12075,6 +12076,9 @@
     "referralClaimShort": "دریافت",
     "paymentDeclinedTitle": "کارت شما رد شد",
     "paymentDeclinedMonthlyMessage": "کارت را به‌روزرسانی کنید یا {plan} را با ماهانه {price} برگردانید",
+    "paymentDeclinedAutoMonthlyMessage": "پرداخت سالانهٔ شما به مبلغ {yearly} انجام نشد. در {date} یا پس از آن، شما را به طرح ماهانه با {monthly} در ماه منتقل می‌کنیم. برای ماندن در طرح سالانه کارت خود را به‌روز کنید یا از {settings} لغو کنید.",
+    "monthlyMoveTitle": "اکنون در طرح ماهانه هستید",
+    "monthlyMoveMessage": "در {date} مبلغ {price} کسر شد و اشتراک هر ماه تمدید می‌شود. از {settings} لغو کنید. برای بازپرداخت به {email} پیام بدهید.",
     "trialChargeDeclinedMessage": "طرح Omi شما شروع نشد. برای فعال کردن آن، کارت خود را به‌روز کنید.",
     "paymentDeclinedMessage": "برای بازگرداندن {plan} کارت را به‌روزرسانی کنید",
     "hasLinkedTasksLabel": "دارای کارهای مرتبط",
@@ -12294,7 +12298,7 @@
     "firstMemoryFreeTalkPhone": "فقط صحبت کنید. فعلاً Omi از طریق گوشی‌تان گوش می‌دهد.",
     "consentPromiseEncrypted": "داده‌ها هنگام انتقال و ذخیره‌سازی رمزگذاری می‌شوند.",
     "deviceUploadingQueue": "در حال بارگذاری {duration}",
-    "voiceProfileRecordingInProgress": "Omi در حال ضبط گفتگو است. ابتدا آن را تمام کنید و بعد برای آموزش صدایتان به Omi برگردید.",
+    "voiceProfileRecordingInProgress": "Omi در حال ضبط گفتگو است. آن را از بالای «خانه» باز کنید و روی «پایان‌دادن به گفتگو» بزنید، سپس برای آموزش صدایتان به Omi برگردید.",
     "speakerClipStop": "توقف کلیپ",
     "localAudioKeepAlwaysSubtitle": "همه ضبط‌ها در این گوشی می‌مانند.",
     "firstMemoryTranscriptPlaceholder": "هنگام صحبت، حرف‌هایتان اینجا نمایش داده می‌شوند.",
@@ -12614,6 +12618,11 @@
     "homeSampleConversationLine1": "سلام، از مطب دندانپزشکی تماس می‌گیریم. باید وقت جرم‌گیری پنجشنبه شما را جابه‌جا کنیم.",
     "homeSampleConversationLine2": "شاید جمعه بشود. بررسی می‌کنم و دوباره تماس می‌گیرم.",
     "homeSampleConversationLine3": "حتماً. جمعه ساعت ۱۰ خالی است. تا چهارشنبه تماس بگیرید تا نگهش داریم.",
+    "phoneOnlySavePreparing": "در حال آماده‌سازی {done} از {total}",
+    "phoneOnlySavePartial": "{saved} از {total} فایل ذخیره شد. {failed} فایل خوانده نشد.",
+    "phoneOnlySaveNoSpace": "فضای خالی کافی نیست. ذخیره این صدا حدود {gigabytes} گیگابایت فضای خالی لازم دارد.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{۱ ضبط را نمی‌توان با حساب شما مطابقت داد} other{{count} ضبط را نمی‌توان با حساب شما مطابقت داد}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{ممکن است از حساب دیگری باشد که در این تلفن استفاده شده است.} other{ممکن است از حساب دیگری باشند که در این تلفن استفاده شده است.}}",
     "phoneOnlyDownloadAll": "دانلود همه",
     "captureCheckSttKey": "بررسی کلید API",
     "captureSttAudioRefused": "بخشی از صدا رونویسی نشد",

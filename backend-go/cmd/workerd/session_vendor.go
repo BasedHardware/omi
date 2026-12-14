@@ -10,6 +10,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/speech"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -34,6 +35,9 @@ func (s sessionGPU) vendorPass(ctx context.Context, route session.Route, vendor 
 	defer cancel()
 	call, stop := context.WithTimeout(ctx, vendorTimeout)
 	defer stop()
+	if replayed, err := s.store.ReplayVendorReceipt(call, route); err != nil || replayed {
+		return err
+	}
 	leases, err := s.claimVendor(call, route)
 	if err != nil || len(leases) == 0 {
 		return err
@@ -66,16 +70,46 @@ func (s sessionGPU) vendorPass(ctx context.Context, route session.Route, vendor 
 			_, settleErr := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: speech.ReservedSendMayBePaid(err), Failed: true})
 			return errors.Join(err, settleErr)
 		}
-		result, err := vendorResult(transcript, duration, speechSeconds, m.VendorSpans, string(route))
-		if err != nil {
-			_, settleErr := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: true, Failed: true})
-			return errors.Join(err, settleErr)
-		}
-		if _, err := s.store.Settle(ctx, a, c.Key, token, result); err != nil {
-			return err
-		}
-		return s.objects.Delete(ctx, a, c.Key, c.Object)
+		return s.finishVendor(ctx, a, held, transcript, speechSeconds, m.VendorSpans)
 	})
+}
+
+func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held sessionstore.Lease, transcript speech.Transcript, speechSeconds float64, spans []session.SpeechSpan) error {
+	c, token := held.Chunk, held.Reservation()
+	result, err := vendorResult(transcript, c.CaptureEnd-c.CaptureStart, speechSeconds, spans, string(c.Route))
+	if err != nil {
+		_, settleErr := s.store.Settle(ctx, a, c.Key, token, session.Result{Paid: true, Failed: true})
+		if transcript.Release != nil {
+			transcript.Release()
+		}
+		return errors.Join(err, settleErr)
+	}
+	// A shutdown after the paid reply must still leave a replayable receipt.
+	write, cancel := pg.Cleanup(ctx, 5*time.Second)
+	err = s.store.RecordVendorReceipt(write, a, c.Key, token, result)
+	cancel()
+	// Retry only the fenced SQL write, within the original pass budget.
+	// A lost acknowledgement cannot overwrite a receipt or resend audio.
+	for err != nil && !errors.Is(err, session.ErrLease) {
+		select {
+		case <-ctx.Done():
+			return errors.Join(err, ctx.Err())
+		case <-time.After(time.Second):
+			err = s.store.RecordVendorReceipt(ctx, a, c.Key, token, result)
+		}
+	}
+	// A privacy refusal retires the grant with a terminal paid mark.
+	// Discard the vendor copy even though the transcript was refused.
+	if transcript.Release != nil {
+		transcript.Release()
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := s.store.Settle(ctx, a, c.Key, token, result); err != nil {
+		return err
+	}
+	return s.objects.Delete(ctx, a, c.Key, c.Object)
 }
 
 type vendorWord struct {

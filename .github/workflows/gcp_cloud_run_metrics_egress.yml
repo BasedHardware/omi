@@ -20,6 +20,16 @@ on:
         required: false
         default: false
         type: boolean
+      adapter_only:
+        description: 'Upgrade only prod-omi-prometheus-adapter (chart 4.14.2) after the rollback and render gates pass. Skips the exporter, stack, Grafana and pager jobs. Not with pager_only or adapter_rollback_revision.'
+        required: false
+        default: false
+        type: boolean
+      adapter_rollback_revision:
+        description: 'Roll prod-omi-prometheus-adapter back to this Helm revision (positive integer). Skips every other job. Not with pager_only or adapter_only.'
+        required: false
+        default: ''
+        type: string
 
 # Monitoring releases share one mutation domain per environment. Do not cancel
 # an in-flight Helm upgrade because --atomic rollback must be allowed to finish.
@@ -40,7 +50,7 @@ jobs:
   deploy:
     # workflow_dispatch can be started from any ref in the UI. Only reviewed
     # main configuration may receive deployment credentials.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only != true && inputs.environment == 'prod'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only != true && inputs.environment == 'prod' && inputs.adapter_only != true && inputs.adapter_rollback_revision == ''
     environment: prod
     permissions:
       contents: read
@@ -298,7 +308,7 @@ jobs:
     # Grafana alert provisioning is independent of Helm deploy health: a
     # Helm failure must not suppress live-STT alert updates.
     # Skip imports for pager-only dispatches or explicit import_grafana=false.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only != true && inputs.environment == 'prod' && github.event.inputs.import_grafana != 'false'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only != true && inputs.environment == 'prod' && inputs.adapter_only != true && inputs.adapter_rollback_revision == '' && github.event.inputs.import_grafana != 'false'
     environment: prod
     concurrency:
       group: grafana-alert-provisioning-prod
@@ -356,7 +366,7 @@ jobs:
             --fail-on gated
 
   batch-pager-receipt:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only && inputs.environment == 'prod'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only && inputs.environment == 'prod' && inputs.adapter_only != true && inputs.adapter_rollback_revision == ''
     environment: prod
     permissions:
       contents: read
@@ -386,3 +396,284 @@ jobs:
             --mode fleet \
             --fail-on gated \
             --batch-pager-receipt
+
+  # Agent-runnable prod adapter upgrade/rollback (SCA-8856, SCA-8045). Runs only
+  # when an adapter input is set; every other job skips. The rollback and render
+  # gates run before any cluster write, and the prior revision goes to the summary.
+  prometheus-adapter:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.environment == 'prod' && (inputs.adapter_only || inputs.adapter_rollback_revision != '')
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ADAPTER_RELEASE: prod-omi-prometheus-adapter
+      ADAPTER_CHART_VERSION: 4.14.2
+      ADAPTER_VALUES: backend/charts/monitoring/prometheus-adapter/prod_omi_prometheus_adapter.yaml
+      MONITORING_NAMESPACE: prod-omi-monitoring
+      PROD_CONTEXT: gke_based-hardware_us-central1_prod-omi-gke
+    steps:
+      - name: Validate adapter dispatch inputs
+        env:
+          PAGER_ONLY: ${{ inputs.pager_only }}
+          ADAPTER_ONLY: ${{ inputs.adapter_only }}
+          ROLLBACK_REVISION: ${{ inputs.adapter_rollback_revision }}
+        run: |
+          set -euo pipefail
+          if [[ "$PAGER_ONLY" == true ]]; then
+            echo "pager_only cannot be combined with an adapter input." >&2
+            exit 1
+          fi
+          if [[ "$ADAPTER_ONLY" == true && -n "$ROLLBACK_REVISION" ]]; then
+            echo "adapter_only and adapter_rollback_revision are mutually exclusive." >&2
+            exit 1
+          fi
+          if [[ -n "$ROLLBACK_REVISION" ]]; then
+            if [[ ! "$ROLLBACK_REVISION" =~ ^[1-9][0-9]*$ ]]; then
+              echo "adapter_rollback_revision must be a positive integer Helm revision." >&2
+              exit 1
+            fi
+            mode=rollback
+          elif [[ "$ADAPTER_ONLY" == true ]]; then
+            mode=upgrade
+          else
+            echo "No adapter mode selected." >&2
+            exit 1
+          fi
+          {
+            echo "ADAPTER_MODE=$mode"
+            echo "ADAPTER_ROLLBACK_REVISION=$ROLLBACK_REVISION"
+          } >> "$GITHUB_ENV"
+
+      - name: Checkout reviewed adapter configuration
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install Helm
+        uses: azure/setup-helm@v5
+
+      - name: Google Auth (prod WIF)
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-monitoring-prod@based-hardware.iam.gserviceaccount.com
+
+      - name: Get GKE credentials
+        uses: google-github-actions/get-gke-credentials@v3
+        with:
+          cluster_name: ${{ vars.GKE_CLUSTER }}
+          location: us-central1
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+
+      - name: Add pinned chart repository and comparator tools
+        run: |
+          set -euo pipefail
+          helm repo add prometheus-community https://prometheus-community.github.io/helm-charts --force-update
+          helm repo update prometheus-community
+          python3 -m venv "$RUNNER_TEMP/adapter-tools"
+          "$RUNNER_TEMP/adapter-tools/bin/pip" install --timeout 15 --retries 2 PyYAML==6.0.2
+
+      # Read-only. Helm history reads release secrets; the prior deployed revision
+      # is the upgrade's rollback target and must be chart 4.14.2.
+      - name: Capture live adapter state and the deployed revision
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/adapter-review"
+          mkdir -p "$dir"
+          helm --kube-context "$PROD_CONTEXT" --namespace "$MONITORING_NAMESPACE" \
+            history "$ADAPTER_RELEASE" --max 256 -o json > "$dir/history.json"
+          read -r prior_revision prior_chart < <(python3 - "$dir/history.json" <<'PY'
+          import json, sys
+          deployed = [r for r in json.load(open(sys.argv[1])) if r.get('status') == 'deployed']
+          if len(deployed) != 1:
+              raise SystemExit(f'HOLD: expected exactly one deployed revision, found {len(deployed)}')
+          print(deployed[0]['revision'], deployed[0]['chart'])
+          PY
+          )
+          if [[ ! "$prior_revision" =~ ^[1-9][0-9]*$ ]]; then
+            echo "HOLD: could not read the deployed adapter revision." >&2
+            exit 1
+          fi
+          helm --kube-context "$PROD_CONTEXT" --namespace "$MONITORING_NAMESPACE" \
+            get manifest "$ADAPTER_RELEASE" --revision "$prior_revision" > "$dir/rollback.yaml"
+          test -s "$dir/rollback.yaml"
+          kubectl --context "$PROD_CONTEXT" --namespace "$MONITORING_NAMESPACE" \
+            get configmap "$ADAPTER_RELEASE" -o yaml > "$dir/configmap.yaml"
+          kubectl --context "$PROD_CONTEXT" --namespace "$MONITORING_NAMESPACE" \
+            get deployment "$ADAPTER_RELEASE" -o yaml > "$dir/deployment.yaml"
+          kubectl --context "$PROD_CONTEXT" \
+            get apiservices v1beta1.external.metrics.k8s.io v1beta1.custom.metrics.k8s.io -o yaml > "$dir/apiservices.yaml"
+          # The pre-change HPA set is the rollback gate's live consumer list and
+          # the post-change readback's required-metric list.
+          kubectl --context "$PROD_CONTEXT" get hpa -A -o json > "$dir/hpas.json"
+          {
+            echo "ADAPTER_REVIEW_DIR=$dir"
+            echo "ADAPTER_PRIOR_REVISION=$prior_revision"
+            echo "ADAPTER_PRIOR_CHART=$prior_chart"
+          } >> "$GITHUB_ENV"
+
+      - name: Gate the upgrade on the rollback manifest and the candidate render
+        if: env.ADAPTER_MODE == 'upgrade'
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$ADAPTER_PRIOR_CHART" != "prometheus-adapter-$ADAPTER_CHART_VERSION" ]]; then
+            echo "HOLD: deployed revision $ADAPTER_PRIOR_REVISION is $ADAPTER_PRIOR_CHART, not prometheus-adapter-$ADAPTER_CHART_VERSION." >&2
+            exit 1
+          fi
+          py="$RUNNER_TEMP/adapter-tools/bin/python"
+          # Rollback safety: the prior revision's stored manifest must carry both
+          # APIServices and every live rule and Deployment argument.
+          "$py" backend/scripts/diff_prod_adapter.py --require-live-config \
+            --rendered "$ADAPTER_REVIEW_DIR/rollback.yaml" \
+            --configmap "$ADAPTER_REVIEW_DIR/configmap.yaml" \
+            --deployment "$ADAPTER_REVIEW_DIR/deployment.yaml" \
+            --apiservices "$ADAPTER_REVIEW_DIR/apiservices.yaml"
+          helm template "$ADAPTER_RELEASE" prometheus-community/prometheus-adapter \
+            --version "$ADAPTER_CHART_VERSION" --namespace "$MONITORING_NAMESPACE" \
+            --api-versions apiregistration.k8s.io/v1 \
+            --values "$ADAPTER_VALUES" > "$ADAPTER_REVIEW_DIR/rendered.yaml"
+          # Candidate: only reviewed rule transitions, matching Deployment args,
+          # both APIService specs, and this release's Helm ownership.
+          "$py" backend/scripts/diff_prod_adapter.py \
+            --rendered "$ADAPTER_REVIEW_DIR/rendered.yaml" \
+            --configmap "$ADAPTER_REVIEW_DIR/configmap.yaml" \
+            --deployment "$ADAPTER_REVIEW_DIR/deployment.yaml" \
+            --apiservices "$ADAPTER_REVIEW_DIR/apiservices.yaml"
+
+      - name: Gate the rollback on the requested revision
+        if: env.ADAPTER_MODE == 'rollback'
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$ADAPTER_ROLLBACK_REVISION" == "$ADAPTER_PRIOR_REVISION" ]]; then
+            echo "HOLD: revision $ADAPTER_ROLLBACK_REVISION is already deployed." >&2
+            exit 1
+          fi
+          python3 - "$ADAPTER_REVIEW_DIR/history.json" "$ADAPTER_ROLLBACK_REVISION" <<'PY'
+          import json, sys
+          revisions = {str(r['revision']): r for r in json.load(open(sys.argv[1]))}
+          if sys.argv[2] not in revisions:
+              raise SystemExit(f'HOLD: revision {sys.argv[2]} is not in the adapter history')
+          print('Rollback target:', json.dumps(revisions[sys.argv[2]], sort_keys=True))
+          PY
+          helm --kube-context "$PROD_CONTEXT" --namespace "$MONITORING_NAMESPACE" \
+            get manifest "$ADAPTER_RELEASE" --revision "$ADAPTER_ROLLBACK_REVISION" > "$ADAPTER_REVIEW_DIR/target.yaml"
+          # The target must keep every live rule except this upgrade's reviewed
+          # additions, every metric a live HPA consumes, the live Deployment
+          # arguments and both APIService specs.
+          "$RUNNER_TEMP/adapter-tools/bin/python" backend/scripts/diff_prod_adapter.py --rollback-target \
+            --rendered "$ADAPTER_REVIEW_DIR/target.yaml" \
+            --configmap "$ADAPTER_REVIEW_DIR/configmap.yaml" \
+            --deployment "$ADAPTER_REVIEW_DIR/deployment.yaml" \
+            --apiservices "$ADAPTER_REVIEW_DIR/apiservices.yaml" \
+            --hpas "$ADAPTER_REVIEW_DIR/hpas.json"
+
+      - name: Record the prior revision and rollback command
+        run: |
+          set -euo pipefail
+          {
+            echo "## prod-omi-prometheus-adapter $ADAPTER_MODE"
+            echo
+            echo "- Prior deployed revision: \`$ADAPTER_PRIOR_REVISION\` (\`$ADAPTER_PRIOR_CHART\`)"
+            echo "- Chart version: \`$ADAPTER_CHART_VERSION\`"
+            echo "- Source commit: \`$GITHUB_SHA\`"
+            if [[ "$ADAPTER_MODE" == rollback ]]; then
+              echo "- Rolling back to revision: \`$ADAPTER_ROLLBACK_REVISION\`"
+            fi
+            echo "- Rollback: dispatch this workflow with \`adapter_rollback_revision=$ADAPTER_PRIOR_REVISION\`, equivalent to:"
+            echo
+            echo '```'
+            echo "helm rollback $ADAPTER_RELEASE $ADAPTER_PRIOR_REVISION --namespace $MONITORING_NAMESPACE --wait --timeout 10m"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upgrade the production adapter
+        if: env.ADAPTER_MODE == 'upgrade'
+        run: |
+          set -euo pipefail
+          helm upgrade "$ADAPTER_RELEASE" prometheus-community/prometheus-adapter \
+            --kube-context "$PROD_CONTEXT" \
+            --version "$ADAPTER_CHART_VERSION" \
+            --namespace "$MONITORING_NAMESPACE" \
+            --values "$ADAPTER_VALUES" \
+            --atomic \
+            --wait \
+            --timeout 10m
+
+      - name: Roll back the production adapter
+        if: env.ADAPTER_MODE == 'rollback'
+        run: |
+          set -euo pipefail
+          helm rollback "$ADAPTER_RELEASE" "$ADAPTER_ROLLBACK_REVISION" \
+            --kube-context "$PROD_CONTEXT" \
+            --namespace "$MONITORING_NAMESPACE" \
+            --wait \
+            --timeout 10m
+
+      - name: Verify adapter readiness and live HPA metrics
+        run: |
+          set -euo pipefail
+          helm --kube-context "$PROD_CONTEXT" --namespace "$MONITORING_NAMESPACE" status "$ADAPTER_RELEASE"
+          kubectl --context "$PROD_CONTEXT" --namespace "$MONITORING_NAMESPACE" \
+            rollout status "deployment/$ADAPTER_RELEASE" --timeout=5m
+          for api in v1beta1.external.metrics.k8s.io v1beta1.custom.metrics.k8s.io; do
+            kubectl --context "$PROD_CONTEXT" wait --for=condition=Available "apiservice/$api" --timeout=5m
+          done
+          kubectl --context "$PROD_CONTEXT" --namespace "$MONITORING_NAMESPACE" \
+            get configmap "$ADAPTER_RELEASE" -o jsonpath='{.data.config\.yaml}' > "$RUNNER_TEMP/live-config.yaml"
+          echo "Live backend_listen_requests_per_pod rule:"
+          "$RUNNER_TEMP/adapter-tools/bin/python" - "$RUNNER_TEMP/live-config.yaml" <<'PY'
+          import sys
+          import yaml
+          config = yaml.safe_load(open(sys.argv[1]))
+          rules = [r for r in config.get('externalRules', []) if r['name']['as'] == 'backend_listen_requests_per_pod']
+          if len(rules) != 1:
+              raise SystemExit('HOLD: live backend_listen_requests_per_pod rule missing')
+          print(yaml.safe_dump(rules[0], sort_keys=True))
+          PY
+          # The adapter relists once a minute; require a nonempty metric read.
+          metric=/apis/external.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/backend_listen_requests_per_pod
+          for attempt in 1 2 3 4 5 6; do
+            if kubectl --context "$PROD_CONTEXT" get --raw "$metric" > "$RUNNER_TEMP/metric.json" \
+              && python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("items") else 1)' "$RUNNER_TEMP/metric.json"; then
+              cat "$RUNNER_TEMP/metric.json"
+              break
+            fi
+            if [[ "$attempt" == 6 ]]; then
+              echo "HOLD: backend_listen_requests_per_pod returned no items after the upgrade/rollback." >&2
+              exit 1
+            fi
+            sleep 30
+          done
+          # Every adapter-served metric a live HPA consumes must still be
+          # served; the pre-change HPA and ConfigMap captures are the source of
+          # truth so a rule the change dropped cannot pass green on the Listen
+          # metric alone, and held-back rules HPAs reference are skipped.
+          "$RUNNER_TEMP/adapter-tools/bin/python" backend/scripts/diff_prod_adapter.py \
+            --hpa-reads --hpas "$ADAPTER_REVIEW_DIR/hpas.json" \
+            --configmap "$ADAPTER_REVIEW_DIR/configmap.yaml" > "$RUNNER_TEMP/hpa-metric-paths.txt"
+          test -s "$RUNNER_TEMP/hpa-metric-paths.txt"
+          while IFS= read -r metric_path; do
+            for attempt in 1 2 3 4 5 6; do
+              if kubectl --context "$PROD_CONTEXT" get --raw "$metric_path" > "$RUNNER_TEMP/hpa-metric.json" \
+                && python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("items") else 1)' \
+                  "$RUNNER_TEMP/hpa-metric.json"; then
+                echo "Served: $metric_path"
+                break
+              fi
+              if [[ "$attempt" == 6 ]]; then
+                echo "HOLD: $metric_path returned no items after the upgrade/rollback." >&2
+                exit 1
+              fi
+              sleep 30
+            done
+          done < "$RUNNER_TEMP/hpa-metric-paths.txt"
+          kubectl --context "$PROD_CONTEXT" --namespace prod-omi-backend get hpa prod-omi-backend-listen -o wide
+          kubectl --context "$PROD_CONTEXT" --namespace prod-omi-backend describe hpa prod-omi-backend-listen \
+            | sed -n '/^Metrics:/,/^Events:/p'

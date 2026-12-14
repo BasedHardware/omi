@@ -10,6 +10,7 @@ import os
 from threading import Lock
 
 KILL_SWITCHES = {
+    'CLOUD_ADMISSION_GATE_ENABLED': False,
     'BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED': True,
     'BATCH_RESULT_PROTOCOL_GUARD_ENABLED': True,
     'BATCH_ALLOWANCE_PARK_ENABLED': True,
@@ -61,6 +62,8 @@ KILL_SWITCHES = {
     'PROJECTION_DRAIN_PRIVACY_BACKOFF': True,
     'PROJECTION_DRAIN_LIVE_TARGET_BACKOFF': True,
     'PROJECTION_PRIVACY_REFUSAL_RESUME': True,
+    # #28140: a gone-target chain head parks (quarantine_held) or aliases an empty canonical.
+    'BATCH_PIPELINE_PROJECTION_GONE_TARGET_HEAD_ENABLED': True,
     'BATCH_PIPELINE_PROJECTION_INDEX_DEFERRED_ENABLED': True,
     'PARAKEET_WINDOW_STRANDED_DRIFT_SETTLE_ENABLED': True,
     'BATCH_PIPELINE_HELD_TERMINAL_STATUS_ENABLED': True,
@@ -88,8 +91,9 @@ DISABLE_ONLY_SWITCHES = frozenset(
 )
 # Trimmed, case-insensitive true means on; never use the capture-coverage
 # serve-mode parser, which treats an unset default-off switch as on.
-BACKLOG_STATE_MACHINE_SWITCHES = frozenset(
+TRUE_ONLY_SWITCHES = frozenset(
     {
+        'CLOUD_ADMISSION_GATE_ENABLED',
         'CAPTURE_RETRY_CAP_ENFORCED',
         'BATCH_HELD_REDRIVE_COUNTER_ENABLED',
         'BATCH_HELD_REDRIVE_BUDGET_ENABLED',
@@ -119,11 +123,15 @@ def _log_switch(env, policy_id: str, name: str, enabled: bool) -> None:
             logger.info(message + ' changed=%s', policy_id, name, enabled, 'false' if previous is None else 'true')
 
 
+def cloud_admission_enabled() -> bool:
+    return kill_switch('CLOUD_ADMISSION_GATE_ENABLED', log=False)
+
+
 def kill_switch(name: str, *, policy_id: str = 'control', flags=None, log: bool = True) -> bool:
     if name not in KILL_SWITCHES:
         raise ValueError('unregistered live batch switch')
     env = os.environ if flags is None else flags
-    if name in BACKLOG_STATE_MACHINE_SWITCHES:
+    if name in TRUE_ONLY_SWITCHES:
         # Match the other true-only switches: trim and case-fold; unknown
         # values fail closed and unset uses the registered default.
         raw = env.get(name)

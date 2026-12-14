@@ -20,6 +20,7 @@ from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.executors import postprocess_executor, submit_with_context
 from utils.metrics import OMI_ACTION_ITEM_REFRESH_TOTAL
 from utils.notification_dispatch import dispatch_action_item_reminder
+from utils.conversations.task_export_age import conversation_ended_at, skip_old_export
 from utils.task_sync import auto_sync_action_items_batch
 
 logger = logging.getLogger(__name__)
@@ -60,11 +61,12 @@ def preserve(uid: str, conversation: Any, items: list[dict], trigger: Any, vecto
         vectors(uid, [{'action_item_id': tid, 'description': row['description']} for tid, row in from_rows.items()])
     deliverable = refresh_db.claim_delivery(uid, conversation.id, pending)
     if deliverable:
-        submit_with_context(postprocess_executor, _deliver, uid, conversation.id, deliverable)
+        ended_at = conversation_ended_at(conversation)
+        submit_with_context(postprocess_executor, _deliver, uid, conversation.id, deliverable, ended_at)
     return True
 
 
-def _deliver(uid: str, conversation_id: str, rows: list[dict]) -> None:
+def _deliver(uid: str, conversation_id: str, rows: list[dict], ended_at=None) -> None:
     rows = [
         row
         for row in refresh_db.pending_rows(uid, conversation_id, [item['id'] for item in rows])
@@ -86,6 +88,8 @@ def _deliver(uid: str, conversation_id: str, rows: list[dict]) -> None:
                 status=row.get('status'),
                 deleted=bool(row.get('deleted')),
             )
+    if skip_old_export('refresh', conversation_id, ended_at, rows):
+        return  # The tasks stay in Omi; an old conversation never writes into the task app.
     asyncio.run(auto_sync_action_items_batch(uid, rows))
 
 

@@ -210,6 +210,19 @@ containing `onboard`, `paywall`, `subscri`, `purchase`, `checkout`, `trial`,
   `timeout` is the pairing flow's deadline, `failed` includes failures returned by
   the connection layer, and `stopped` covers leaving the flow or stopping its attempt.
   Pairing a new device is measured separately by `Connect Accessory Picker`.
+- `Connect Accessory Picker` and `Onboarding Accessory Picker` also carry what the
+  sheet's discovery found (omi#27313). `discovery_filtered` is false below iOS 26.1,
+  where the sheet lists its own finds and nothing else is observed. On iOS 26.1 and later:
+  - `found_count` counts discovery events and `rows_shown` counts the rows listed.
+  - `found_<entry>` counts finds per catalog descriptor, for example `found_limitless_name`.
+    `found_kind_<service|name|company|unmatched>` counts them per descriptor kind. iOS 26.3
+    hands back an empty descriptor, so a find is classified from its advertisement.
+  - `limitless_ad_service` and `limitless_ad_no_service` count Limitless finds whose
+    advertisement does or does not list the Limitless service UUID.
+  - `picker_empty` marks a closed sheet that never listed a row.
+
+  Every value is a bounded count; no event carries identifiers or names. Use the
+  [discovery query](../../../contracts/analytics/consumers/ios-accessory-picker-discovery.sql).
 
 SCA-6563 keeps `Connect Accessory Picker` in full. A read-only HogQL
 aggregate on PostHog project 302298, run at 04:26 UTC on Dec 8, 2026,

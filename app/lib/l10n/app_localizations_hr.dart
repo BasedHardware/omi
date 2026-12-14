@@ -292,7 +292,7 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Ovo će kombinirati $count razgovora u jedan. Sav sadržaj će biti spojen i ponovno generiran.';
+    return 'Ovo će kombinirati $count razgovora u jedan. Izvorni razgovori bit će izbrisani i ne mogu se vratiti.';
   }
 
   @override
@@ -7662,6 +7662,9 @@ class AppLocalizationsHr extends AppLocalizations {
   String mcpServerConnected(int count) {
     return '$count alata uspješno povezano';
   }
+
+  @override
+  String get mcpSignInNeeded => 'Za ovu vezu potrebna je nova prijava.';
 
   @override
   String get mcpConnectionFailed => 'Nije uspjelo povezivanje s MCP serverom';
@@ -15260,6 +15263,19 @@ class AppLocalizationsHr extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Vaše godišnje plaćanje od $yearly nije prošlo. $date ili kasnije prebacit ćemo vas na mjesečni plan po cijeni od $monthly mjesečno. Ažurirajte karticu da ostanete na godišnjem ili otkažite u $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Sada ste na mjesečnom planu';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date naplaćeno je $price i plan se obnavlja mjesečno. Otkažite u $settings. Za povrat novca pišite na $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Vaš Omi plan nije započeo. Ažurirajte karticu da ga uključite.';
 
   @override
@@ -15963,7 +15979,7 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi trenutačno snima razgovor. Najprije ga dovršite, a zatim se vratite i naučite Omi svom glasu.';
+      'Omi trenutačno snima razgovor. Otvorite ga na vrhu zaslona Početna i dodirnite „Završi razgovor”, a zatim se vratite i naučite Omi svom glasu.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -17218,6 +17234,58 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Može. Petak u 10 je slobodan. Nazovite do srijede i zadržat ćemo ga.';
+
+  @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Priprema $doneString od $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'Spremljeno: $savedString od $totalString datoteka. Nije moguće pročitati: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Nema dovoljno slobodnog prostora. Za spremanje ovog zvuka potrebno je oko $gigabytesString GB.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Snimke koje nije moguće povezati s vašim računom: $count',
+      one: '1 snimku nije moguće povezati s vašim računom',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Možda potječu s drugog računa koji se koristio na ovom telefonu.',
+      one: 'Možda potječe s drugog računa koji se koristio na ovom telefonu.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get phoneOnlyDownloadAll => 'Preuzmi sve';

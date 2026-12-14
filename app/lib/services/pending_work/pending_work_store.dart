@@ -290,6 +290,11 @@ class PendingWorkStore extends ChangeNotifier {
     switch (result) {
       case ApiSuccess(:final data):
         _retryAllKey = null;
+        // The server claims a bounded batch: rows it did not answer stay retryable for the next tap.
+        final answered = {for (final op in data) op.itemId};
+        for (final id in marked) {
+          if (!answered.contains(id)) _replace(id, (i) => i.copyWith(retryState: AttentionRetryState.none));
+        }
         for (final op in data) {
           _replace(op.itemId, (i) => i.copyWith(retryState: op.state));
         }

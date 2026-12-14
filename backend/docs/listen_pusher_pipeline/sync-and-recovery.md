@@ -381,7 +381,9 @@ conversation's `speaker_resolution` tells clients whether ids are people:
 `unavailable` (restarted numbering and no audio: count no ids). Its
 `participant_speaker_ids` are voices with at least 10s of speech. The stage fails
 open onto capture's ids; `CONVERSATION_SPEAKER_RESOLUTION_ENABLED=false` disables
-it, and `CONVERSATION_SPEAKER_RESOLUTION_BUDGET_SECONDS` (45) and
+it, and `CONVERSATION_SPEAKER_RESOLUTION_BUDGET_SECONDS` (45; a ceiling of 120 on
+backend-sync, see `utils/conversations/speaker_budget.py` and
+[the change note](changes/2026-12-13-speaker-resolution-budget-cap.md)) and
 `..._MAX_EMBEDDINGS` (1500) bound one run, which resumes from the cache next time.
 Every early exit retains its aggregate reason (`no_audio`, `unaligned_audio`, or
 `no_embeddings`) so a successful sync reprocess cannot conceal an unavailable
@@ -780,14 +782,14 @@ to continue after a response.
 
 The 25-second HTTP deadline bounds intake and the enrichment wait for keyed uploads.
 An admitted continuation worker keeps its existing processing claim while enrichment
-runs under a separate budget. Keyed iOS workers also use a separate budget with the
-continuation rollout off. An HTTP budget cut uses
+runs under a separate budget. Keyed iOS and macOS workers also use a separate budget with
+the continuation rollout off, each on its own executor. An HTTP budget cut uses
 `request_budget_exhausted`. A keyed replay that finds a live claim uses
 `from_segments_processing_in_flight` with the same retryable 503 body and
 headers in every rollout mode. A replay of a completed row returns the existing
 conversation response, independent of enrichment capacity. An aged claim can be retaken
 only if the lease observed at intake still matches, using the stored transcript.
-See the [SCA-4146 change note](changes/2026-11-28-keyed-ios-from-segments-budget.md). The timing event marks the
+See the [SCA-4146 change note](changes/2026-11-28-keyed-ios-from-segments-budget.md) and the [macOS note](changes/2026-12-14-keyed-macos-from-segments-budget.md). The timing event marks the
 rollout cohort with `continued` ([SCA-3846 change note](changes/2026-12-04-from-segments-continued-cohort-field.md)).
 
 ### Historical sync queue retirement
@@ -1368,6 +1370,18 @@ the documented lowercase words select a mode (`on`, `true`, `yes`, `enabled`,
 `shadow`); an absent, blank, unknown, misspelled or numeric value resolves `off`
 in every capture-coverage mode, so a typo disables the merge and never enables
 it.
+
+For an owner listed in `SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS` (owner tags
+`sha256(uid)[:12]` or `*`; default empty), a pending live bridge whose assignment
+is refused with `v3_custody` (claims plus audio or deletion custody on either row)
+keeps the source as its own conversation
+and logs `event=sync_bridge outcome=kept_source reason=v3_custody`, as assignment
+already does without an explicit target. Re-raising kept the projection follow-up
+and its enrichment retrying forever (#28140). The marker is not cleared, so a later
+bridge still retries the merge. Unlisted owners keep the raise. Pilot order: the
+blocked paid owners, then about 20 accounts checked on Home, then the fleet. A
+Dec 13 read-only measure found no second summaries, tasks, pushes or exports: the
+sources are v3 recordings (no-model path) and the 72 h age gate parks old ones.
 
 Committed donor absorption and published-row counters are documented in [Sync bridge absorption](../sync-bridge-absorption.md).
 

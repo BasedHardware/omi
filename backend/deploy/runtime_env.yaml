@@ -56,6 +56,7 @@ environments:
             value: ''
             category: ops_kill
           STALE_IN_PROGRESS_RECOVERY_ENABLED: {value: 'true', category: rollout}
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
@@ -560,6 +561,7 @@ environments:
             category: ops_kill
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
           FIRST_SUMMARY_PRESERVE_ADMITTED_ENABLED: {value: 'false', category: rollout}
           BATCH_PIPELINE_READ_ONLY_METRICS_ENABLED: {value: 'false', category: rollout}
@@ -742,6 +744,10 @@ environments:
             secret:
               name: dev-omi-backend-secrets
               key: SONIOX_API_KEY
+          PUSHER_SHARED_SECRET:
+            secret:
+              name: dev-omi-backend-secrets
+              key: PUSHER_SHARED_SECRET
           GOOGLE_MAPS_API_KEY:
             secret:
               name: dev-omi-backend-secrets
@@ -905,6 +911,7 @@ environments:
           category: ops_kill
         STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
         STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
+        CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
         STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
         LADDER_V1_PLUS_MONTH_PRICE_ID:
           env_var: LADDER_V1_PLUS_MONTH_PRICE_ID
@@ -1074,6 +1081,7 @@ environments:
               category: ops_kill
             STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
             STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
+            CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
             STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
@@ -1516,6 +1524,7 @@ environments:
               category: ops_kill
             STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
             STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
+            CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
             STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
@@ -1775,6 +1784,15 @@ environments:
             BUCKET_SCREEN_FRAMES:
               category: storage_retention
               value: based-hardware-prod-screen-frames
+            BUCKET_CHAT_FILES:
+              category: storage_retention
+              value: ''
+            BUCKET_MEMORIES_RECORDINGS:
+              category: storage_retention
+              value: ''
+            BUCKET_OMIGLASS:
+              category: storage_retention
+              value: ''
             CONVERSATION_RELEVANCE_JEV_PERCENT:
               category: ops_kill
               value: '0'
@@ -1939,6 +1957,7 @@ environments:
               category: ops_kill
             STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
             STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
+            CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
             STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
@@ -2346,6 +2365,7 @@ environments:
               category: ops_kill
             STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
             STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
+            CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
             STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
@@ -2978,7 +2998,7 @@ environments:
       ingress_name: prod-omi-llm-gateway
       env:
         DREAM_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
-        LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'off', category: rollout}
+        LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
         FIRESTORE_DATABASE_ID:
           value: omi-uc1
           category: service_discovery
@@ -3054,6 +3074,7 @@ environments:
             value: af,ar,az,be,bn,bs,ca,cy,eu,fa,gl,gu,he,hi,id,kk,kn,ko,mk,ml,mr,ms,no,pa,sq,sr,sw,ta,te,th,tl,tr,ur,vi,zh
             category: ops_kill
           STALE_IN_PROGRESS_RECOVERY_ENABLED: {value: 'true', category: rollout}
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
@@ -3699,6 +3720,7 @@ environments:
             category: ops_kill
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
           FIRST_SUMMARY_PRESERVE_ADMITTED_ENABLED: {value: 'false', category: rollout}
           BATCH_PIPELINE_READ_ONLY_METRICS_ENABLED: {value: 'false', category: rollout}
@@ -4052,6 +4074,7 @@ environments:
           category: ops_kill
         STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
         STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
+        CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
         STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
         LADDER_V1_PLUS_MONTH_PRICE_ID:
           env_var: LADDER_V1_PLUS_MONTH_PRICE_ID
@@ -4310,6 +4333,7 @@ environments:
               category: ops_kill
             STT_CAP_DISPATCH_ENFORCEMENT: {value: 'true', category: rollout}
             STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
+            CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
             STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'true', category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
@@ -4605,6 +4629,8 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997',
+              category: rollout}
             GO_BATCH_WORKERD_URL:
               value: https://workerd-intake.internal.omi.me
               category: service_discovery
@@ -4659,7 +4685,7 @@ environments:
               value: '8388608'
               category: config
             CONVERSATIONS_V3_LOCKED_MAX_BATCHES:
-              value: '6'
+              value: '16'
               category: config
             CONVERSATIONS_V3_LOCKED_DAILY_PASSES:
               value: '20'
@@ -4798,8 +4824,6 @@ environments:
             ENRICHMENT_TASKS_OIDC_AUDIENCE:
               value: https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run
               category: service_auth
-            OMI_REFERRAL_CAMPAIGN_PREVIEW_UIDS: {value: 'viUv7GtdoHXbK1UBCDlPuTDuPgJ2,kiTPO8XwMlOpFpb4x1diyMg213j2,UZXlf0K6KlNbPmkNwPH73krNwhj1',
-              category: rollout}
             OMI_FLAGS_FIRESTORE_PROJECT:
               value: based-hardware
               category: service_discovery
@@ -5037,6 +5061,7 @@ environments:
               category: ops_kill
             STT_CAP_DISPATCH_ENFORCEMENT: {value: 'true', category: rollout}
             STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
+            CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
             STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'true', category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
@@ -5113,7 +5138,7 @@ environments:
             BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED:
               value: 'off'
               category: ops_kill
-            BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
+            BATCH_PIPELINE_SERVING_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_WORKER_ENABLED:
               value: 'false'
               category: ops_kill
@@ -5296,6 +5321,15 @@ environments:
             BUCKET_SCREEN_FRAMES:
               category: storage_retention
               value: based-hardware-prod-screen-frames
+            BUCKET_CHAT_FILES:
+              category: storage_retention
+              value: 39o4cj6tj7rcgcoy_chat_files
+            BUCKET_MEMORIES_RECORDINGS:
+              category: storage_retention
+              value: ''
+            BUCKET_OMIGLASS:
+              category: storage_retention
+              value: omi_glass_images
             CONVERSATION_RELEVANCE_JEV_PERCENT:
               category: ops_kill
               value: '100'
@@ -5315,6 +5349,8 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997',
+              category: rollout}
             GO_BATCH_WORKERD_URL:
               value: https://workerd-intake.internal.omi.me
               category: service_discovery
@@ -5374,7 +5410,7 @@ environments:
               value: '8388608'
               category: config
             CONVERSATIONS_V3_LOCKED_MAX_BATCHES:
-              value: '6'
+              value: '16'
               category: config
             CONVERSATIONS_V3_LOCKED_DAILY_PASSES:
               value: '20'
@@ -5433,7 +5469,7 @@ environments:
               value: 'true'
               category: ops_kill
             SYNC_FUTURE_CAPTURE_CLAMP_ENABLED: {value: 'true', category: rollout}
-            SYNC_RECORD_COVERAGE_PRECHECK_PERCENT: {value: '5', category: rollout}
+            SYNC_RECORD_COVERAGE_PRECHECK_PERCENT: {value: '25', category: rollout}
             RECORD_SEAL_REPAIR_FRESH_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5516,6 +5552,12 @@ environments:
               value: omi-flags
               category: service_discovery
             OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
+            CAP_HOLD_RECOVERY_AUDIO_HOURS_PER_HOUR:
+              value: '20'
+              category: config
+            CAP_HOLD_RECOVERY_HOLDS_PER_HOUR:
+              value: '3000'
+              category: config
             SUMMARY_DEBT_REPAIR_ENABLED: {value: 'false', category: rollout}
             BUCKET_AUDIO_CANONICAL_REGIONAL: {value: omi-audio-canonical-uc1, category: rollout}
             AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '0', category: rollout}
@@ -5601,7 +5643,16 @@ environments:
             GOOGLE_CLOUD_PROJECT:
               value: based-hardware
             OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE: {value: 'true', category: rollout}
+            CONVERSATION_SPEAKER_RESOLUTION_BUDGET_SECONDS:
+              value: '120'
+              category: config
             NOTES_TIER_ESCALATION_ENABLED: {value: 'true', category: rollout}
+            BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE:
+              value: https://backend-integration-hhibjajaja-uc.a.run.app
+              category: service_auth
+            BATCH_PIPELINE_RECOVERY_TASKS_QUEUE:
+              value: batch-quarantine-recovery
+              category: reliability
             SYNC_BACKFILL_ROUTING_ENABLED: {value: 'true', category: rollout}
             SYNC_BACKFILL_TASKS_HANDLER_URL:
               env_var: SYNC_BACKFILL_TASKS_HANDLER_URL
@@ -5739,6 +5790,7 @@ environments:
               category: ops_kill
             STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
             STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
+            CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
             STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'true', category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
@@ -5994,6 +6046,8 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997',
+              category: rollout}
             GO_BATCH_WORKERD_URL:
               value: https://workerd-intake.internal.omi.me
               category: service_discovery
@@ -6062,7 +6116,7 @@ environments:
               value: '8388608'
               category: config
             CONVERSATIONS_V3_LOCKED_MAX_BATCHES:
-              value: '6'
+              value: '16'
               category: config
             CONVERSATIONS_V3_LOCKED_DAILY_PASSES:
               value: '20'
@@ -6270,6 +6324,12 @@ environments:
               value: '100'
               category: ops_kill
             NOTES_TIER_ESCALATION_ENABLED: {value: 'true', category: rollout}
+            BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE:
+              value: https://backend-integration-hhibjajaja-uc.a.run.app
+              category: service_auth
+            BATCH_PIPELINE_RECOVERY_TASKS_QUEUE:
+              value: batch-quarantine-recovery
+              category: reliability
             SYNC_BACKFILL_ROUTING_ENABLED: {value: 'true', category: rollout}
             SYNC_BACKFILL_TASKS_HANDLER_URL:
               env_var: SYNC_BACKFILL_TASKS_HANDLER_URL
@@ -6414,6 +6474,7 @@ environments:
               category: ops_kill
             STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
             STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
+            CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
             STT_CAP_DISPATCH_LANES: {value: live, category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'true', category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
@@ -6645,6 +6706,8 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
+            SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997',
+              category: rollout}
             ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
@@ -6692,7 +6755,7 @@ environments:
               value: '8388608'
               category: config
             CONVERSATIONS_V3_LOCKED_MAX_BATCHES:
-              value: '6'
+              value: '16'
               category: config
             CONVERSATIONS_V3_LOCKED_DAILY_PASSES:
               value: '20'
@@ -7061,7 +7124,7 @@ environments:
             CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SILENT_DEVICE_PUSH_MODE: {value: 'on', category: rollout}
             SUMMARY_READY_PUSH_MODE: {value: 'on', category: rollout}
-            FIRST_WEEK_SILENCE_PUSH_MODE: {value: dry_run, category: rollout}
+            FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'on', category: rollout}
             SKIP_DAY_SILENCE_PUSH_MODE: {value: dry_run, category: rollout}
             TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
             FIRESTORE_DATABASE_ID:

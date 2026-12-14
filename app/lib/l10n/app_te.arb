@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "ఇది {count} సంభాషణలను ఒకటిగా కలిపిస్తుంది. అన్ని కంటెంట్ విలీనం చేయబడుతుంది మరియు పునర్నిర్మించబడుతుంది.",
+    "mergeConversationsMessage": "ఇది {count} సంభాషణలను ఒకటిగా కలిపిస్తుంది. అసలు సంభాషణలు తొలగించబడతాయి, వాటిని పునరుద్ధరించడం సాధ్యం కాదు.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "ఈ కనెక్షన్ కోసం మళ్లీ సైన్ ఇన్ చేయాలి.",
     "mcpConnectionFailed": "MCP సర్వర్‌కు కనెక్ట్ చేయడం విఫలమైంది",
     "authorizingMcpServer": "అధికారం ఇస్తోంది…",
     "whereDidYouHearAboutOmi": "మీరు amin గురించి ఎలా తెలుసుకున్నారు?",
@@ -12075,6 +12076,9 @@
     "referralClaimShort": "పొందండి",
     "paymentDeclinedTitle": "మీ కార్డ్ తిరస్కరించబడింది",
     "paymentDeclinedMonthlyMessage": "కార్డును అప్‌డేట్ చేయండి, లేదా {plan}ను నెలకు {price}తో తిరిగి పొందండి",
+    "paymentDeclinedAutoMonthlyMessage": "మీ {yearly} వార్షిక చెల్లింపు పూర్తి కాలేదు. {date} న లేదా ఆ తర్వాత మిమ్మల్ని నెలకు {monthly} ధర గల నెలవారీ ప్లాన్‌కు మారుస్తాము. వార్షిక ప్లాన్‌లో కొనసాగడానికి మీ కార్డ్‌ను అప్‌డేట్ చేయండి, లేదా {settings} లో రద్దు చేయండి.",
+    "monthlyMoveTitle": "మీరు ఇప్పుడు నెలవారీ ప్లాన్‌లో ఉన్నారు",
+    "monthlyMoveMessage": "{date} న {price} వసూలు చేయబడింది మరియు ఇది ప్రతి నెలా రెన్యూ అవుతుంది. {settings} లో రద్దు చేయండి. రీఫండ్ కోసం {email} కు రాయండి.",
     "trialChargeDeclinedMessage": "మీ Omi ప్లాన్ ప్రారంభం కాలేదు. దాన్ని ఆన్ చేయడానికి మీ కార్డ్‌ను అప్‌డేట్ చేయండి.",
     "paymentDeclinedMessage": "{plan} తిరిగి పొందడానికి కార్డును అప్‌డేట్ చేయండి",
     "hasLinkedTasksLabel": "లింక్ చేసిన పనులు ఉన్నాయి",
@@ -12294,7 +12298,7 @@
     "firstMemoryFreeTalkPhone": "మాట్లాడండి చాలు. ప్రస్తుతానికి Omi మీ ఫోన్ ద్వారా వింటోంది.",
     "consentPromiseEncrypted": "పంపేటప్పుడు, నిల్వ చేసినప్పుడు గుప్తీకరించబడతాయి.",
     "deviceUploadingQueue": "{duration} అప్‌లోడ్ అవుతోంది",
-    "voiceProfileRecordingInProgress": "Omi ప్రస్తుతం సంభాషణను రికార్డ్ చేస్తోంది. ముందుగా దాన్ని ముగించి, ఆపై మీ స్వరాన్ని Omiకి నేర్పించడానికి తిరిగి రండి.",
+    "voiceProfileRecordingInProgress": "Omi ప్రస్తుతం సంభాషణను రికార్డ్ చేస్తోంది. హోమ్ పైభాగంలో దాన్ని తెరిచి “సంభాషణను ముగించండి” నొక్కండి, ఆపై మీ స్వరాన్ని Omiకి నేర్పించడానికి తిరిగి రండి.",
     "speakerClipStop": "క్లిప్‌ను ఆపండి",
     "localAudioKeepAlwaysSubtitle": "ప్రతి రికార్డింగ్ ఈ ఫోన్‌లోనే ఉంటుంది.",
     "firstMemoryTranscriptPlaceholder": "మీరు మాట్లాడుతుండగా మీ మాటలు ఇక్కడ కనిపిస్తాయి.",
@@ -12614,6 +12618,11 @@
     "homeSampleConversationLine1": "నమస్తే, డెంటల్ క్లినిక్ నుంచి మాట్లాడుతున్నాం. మీ గురువారం శుభ్రత సమయాన్ని మార్చాల్సి ఉంది.",
     "homeSampleConversationLine2": "శుక్రవారం కుదరవచ్చు. చూసి మళ్లీ కాల్ చేస్తాను.",
     "homeSampleConversationLine3": "సరే. శుక్రవారం 10 గంటలు ఖాళీగా ఉంది. బుధవారం లోపు కాల్ చేయండి, మేము దాన్ని ఉంచుతాం.",
+    "phoneOnlySavePreparing": "సిద్ధమవుతోంది {done}/{total}",
+    "phoneOnlySavePartial": "సేవ్ చేసినవి: {saved}/{total} ఫైళ్లు. చదవలేనివి: {failed}.",
+    "phoneOnlySaveNoSpace": "తగినంత ఖాళీ స్థలం లేదు. ఈ ఆడియోను సేవ్ చేయడానికి సుమారు {gigabytes} GB ఖాళీ స్థలం కావాలి.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 రికార్డింగ్‌ను మీ ఖాతాతో సరిపోల్చలేకపోయాం} other{{count} రికార్డింగ్‌లను మీ ఖాతాతో సరిపోల్చలేకపోయాం}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{ఇది ఈ ఫోన్‌లో ఉపయోగించిన వేరే ఖాతాకు చెందినది కావచ్చు.} other{ఇవి ఈ ఫోన్‌లో ఉపయోగించిన వేరే ఖాతాకు చెందినవి కావచ్చు.}}",
     "phoneOnlyDownloadAll": "అన్నింటినీ డౌన్‌లోడ్ చేయండి",
     "captureCheckSttKey": "API కీని తనిఖీ చేయండి",
     "captureSttAudioRefused": "కొంత ఆడియో ట్రాన్స్‌క్రైబ్ కాలేదు",

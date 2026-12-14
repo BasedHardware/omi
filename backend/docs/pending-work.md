@@ -21,6 +21,12 @@ items return 404 and non-retryable/stale items return 409 with
 `state: failed`. Existing reprocess retains its Conversation response and
 deduplicates only active work; it does not use attention's keyed replay policy.
 
+An oversized v3 source gets one non-retryable `v3_size_quarantine` attention
+item in the same transaction as its hold. A summary retry cannot repair an
+oversized projection. Activity reads only timing, deletion and pending fields
+from this source and retires the item when the recording lands or is removed.
+A repeat hold preserves the owner's seen or dismissed choice.
+
 Conversation dead-letter, conversation terminal state and deterministic
 attention item creation share the existing fenced Firestore transaction.
 Attention id hashes finalization revision, sync content revision and job id;
@@ -56,15 +62,16 @@ stale completed debt alone never triggers an unbounded history walk. Supplementa
 queries use the default single-field index order (earliest due first).
 No composite index or collection-group query is needed.
 
-The attention projection reads at most 100 active documents after resolution/expiry filtering, plus at most two direct reads per unresolved
-attention item and transactional item and claim reads for an expiry candidate. It streams active attention
-documents until that many survive or the set ends, so filtered documents do not consume the window. GET attention-items reads the full active set.
+The badge scans at most 100 candidates from the active-item page and reads
+at most two related documents per candidate, plus transactional reads for
+expiry. GET attention-items reads the full active set.
 Live capture, discarded/deleted, completed and dead-letter rows are excluded.
 These queries use Firestore's default collection single-field indexes on
 `conversations.status` and `processing_attention_items.active`; no composite
 index or collection-group index is needed. Folder/date/list-page filters are
 not involved. The pending projection's unseen count describes this bounded
-window; GET attention-items, seen-all and retry-all use the full active set.
+window. GET attention-items and seen-all use the full active set. Retry All
+scans at most 500 candidates and returns up to 100 active items to the batch selector.
 The projection's windowed count is an addition to the shared contract. Sync duration is unchanged.
 
 Flutter chooses the user's current **local recorded day**, using `started_at`
@@ -109,9 +116,14 @@ provide a reliable captured duration. Produced ids come from new_memories and
 updated_memories when the job result is available.
 
 Paid work remains synchronous, matching existing user reprocess behavior.
-Retry-all atomically reserves claims and its immutable response before running
-owned work; replay returns that original response, so its in_progress states
-can outlive actual processing. Read attention items for current states.
+[Retry All](listen_pusher_pipeline/changes/2026-12-13-bounded-attention-recovery.md)
+reserves up to five retryable items before executing any claims.
+Only claimed operations appear in `operations`. The `remaining` count covers
+retryable items beyond the batch within this read, so zero does not rule out
+more items outside the scan window. The reserving request
+updates the receipt with its results. Concurrent replays can see in-progress
+claims and completed replays return the stored results without repeating work.
+
 Batch workers continue after an individual processing error. Reprocess
 concurrency losers return the currently persisted Conversation without
 starting work or waiting. Once that attempt succeeds or fails, a later explicit
@@ -124,7 +136,7 @@ A generation's ledger holds one current attempt, its monotonically increasing
 attempt counter, attempt history, and per-key mappings. A failed attempt is
 eligible for a new attempt with a new key (or no key). Keys joining an active
 attempt remain pinned to it after failure; replay never starts paid work.
-Retry-all keys similarly replay the immutable batch response. GET attention
+Retry-all keys pin the same set of attempts. GET attention
 reads current attempt status and keeps failed items retryable.
 
 The lease is 1800 seconds (30 minutes), matching the existing sync run lock.

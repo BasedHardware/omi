@@ -291,7 +291,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'این $count گفتگو را در یکی ادغام خواهد کرد. تمام محتوا ادغام و دوباره تولید خواهد شد.';
+    return 'این $count گفتگو را در یکی ادغام خواهد کرد. گفتگوهای اصلی حذف می‌شوند و قابل بازیابی نیستند.';
   }
 
   @override
@@ -7637,6 +7637,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String mcpServerConnected(int count) {
     return '$count ابزار با موفقیت متصل شد';
   }
+
+  @override
+  String get mcpSignInNeeded => 'این اتصال به ورود دوباره نیاز دارد.';
 
   @override
   String get mcpConnectionFailed => 'اتصال به سرور MCP ناموفق بود';
@@ -15225,6 +15228,19 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'پرداخت سالانهٔ شما به مبلغ $yearly انجام نشد. در $date یا پس از آن، شما را به طرح ماهانه با $monthly در ماه منتقل می‌کنیم. برای ماندن در طرح سالانه کارت خود را به‌روز کنید یا از $settings لغو کنید.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'اکنون در طرح ماهانه هستید';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'در $date مبلغ $price کسر شد و اشتراک هر ماه تمدید می‌شود. از $settings لغو کنید. برای بازپرداخت به $email پیام بدهید.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'طرح Omi شما شروع نشد. برای فعال کردن آن، کارت خود را به‌روز کنید.';
 
   @override
@@ -15926,7 +15942,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi در حال ضبط گفتگو است. ابتدا آن را تمام کنید و بعد برای آموزش صدایتان به Omi برگردید.';
+      'Omi در حال ضبط گفتگو است. آن را از بالای «خانه» باز کنید و روی «پایان‌دادن به گفتگو» بزنید، سپس برای آموزش صدایتان به Omi برگردید.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -17165,6 +17181,58 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'حتماً. جمعه ساعت ۱۰ خالی است. تا چهارشنبه تماس بگیرید تا نگهش داریم.';
+
+  @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'در حال آماده‌سازی $doneString از $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return '$savedString از $totalString فایل ذخیره شد. $failedString فایل خوانده نشد.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'فضای خالی کافی نیست. ذخیره این صدا حدود $gigabytesString گیگابایت فضای خالی لازم دارد.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ضبط را نمی‌توان با حساب شما مطابقت داد',
+      one: '۱ ضبط را نمی‌توان با حساب شما مطابقت داد',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ممکن است از حساب دیگری باشند که در این تلفن استفاده شده است.',
+      one: 'ممکن است از حساب دیگری باشد که در این تلفن استفاده شده است.',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get phoneOnlyDownloadAll => 'دانلود همه';

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import math
 import os
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any
 
@@ -107,5 +108,5 @@ def applies(capture_start: Any, trust: Any, now: Any = None) -> bool:
 
 
 def is_historical(row: Any) -> bool:
-    value = row.get('processing_tier') if isinstance(row, dict) else getattr(row, 'processing_tier', None)
+    value = row.get('processing_tier') if isinstance(row, Mapping) else getattr(row, 'processing_tier', None)
     return value == TIER

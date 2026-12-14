@@ -780,6 +780,7 @@ WORKERD_HELM_FRAGMENTS = (
     'kubectl -n "$NAMESPACE" wait --for=condition=complete "job/$probe" --timeout=150s',
     '($admission == ("enable-intake:" + $identity.rendered_sha256))',
     '.metadata.uid == $r.uid and .metadata.generation == $r.generation',
+    'jq -e --arg sha "$manifest_sha" \'.manifest_sha256 | test("^[0-9a-f]{64}$") and . == $sha\' <<< "$RECEIPT"',
     '--set migration.enabled=false --no-hooks',
     "id: install\n        if: env.ACTION == 'install'",
     'kubectl -n "$NAMESPACE" wait --for=condition=complete "job/$job" --timeout=150s',

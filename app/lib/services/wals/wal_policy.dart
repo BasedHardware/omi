@@ -36,6 +36,73 @@ const int maxRetainedCaptureWalCount = 720;
 
 const int minFreeDiskReserveBytes = 512 * 1024 * 1024;
 
+extension _WalStorageAdmission on LocalWalSyncImpl {
+  Future<bool> _checkStorageAdmissionLocked({
+    required int bytes,
+    required int admittedGeneration,
+    required bool failClosedOnUnknownSpace,
+    Object? spoolReservation,
+  }) async {
+    if (!_isCurrent(admittedGeneration)) return false;
+    final retained = _pendingDiskWalCount + _admissionReservations.length;
+    String? blockReason;
+    var unknownSpaceDiagnostic = false;
+    final free = await _freeDiskBytes();
+    if (!_isCurrent(admittedGeneration)) return false;
+    _maybeFreeRetainedAudio(free);
+    if (free == null) {
+      if (failClosedOnUnknownSpace) {
+        blockReason = 'disk_space_unknown';
+      } else {
+        unknownSpaceDiagnostic = true;
+      }
+    } else {
+      final reserved = _spoolReservations.values.fold(
+        _admissionReservations.fold<int>(0, (a, b) => a + b),
+        (a, b) => a + b,
+      );
+      if (free - reserved - bytes < minFreeDiskReserveBytes) {
+        blockReason = 'disk_reserve';
+      }
+    }
+    if (blockReason == null) {
+      if (spoolReservation == null) {
+        _admissionReservations.add(bytes);
+      } else {
+        _spoolReservations[spoolReservation] = bytes;
+      }
+      if (_retentionRisk?.reason == 'disk_reserve') _retentionRisk = null;
+      if (unknownSpaceDiagnostic) {
+        DebugLogManager.logEvent('wal_admission_space_unknown', {
+          'policy': 'admission_count_cap',
+          'retained_count': retained,
+          'reason': 'disk_space_unknown',
+          'proposed_bytes': bytes,
+        });
+      }
+      return true;
+    }
+
+    _admissionBlockedCount++;
+    _retentionRisk = WalRetentionRisk(
+      engagedAt: _retentionRisk?.engagedAt ?? _now(),
+      retainedCount: retained,
+      blockedCount: _admissionBlockedCount,
+      reason: blockReason,
+    );
+    DebugLogManager.logEvent('wal_admission_blocked', {
+      'policy': 'admission_count_cap',
+      'cap': maxRetainedCaptureWalCount,
+      'retained_count': retained,
+      'blocked_count': _admissionBlockedCount,
+      'reason': blockReason,
+      'proposed_bytes': bytes,
+    });
+    _notifyUpdated(admittedGeneration);
+    return false;
+  }
+}
+
 /// Tracks the live frame buffer while maintaining an O(1) count of 3-byte
 /// BLE sync-key frames so 100 Hz pendant ingress never scans [_frames].
 class _TrackedFrameList extends ListBase<WalFrame> {
@@ -133,6 +200,7 @@ class _ActiveWalSlicesCache {
   int changes = -1;
   List<Wal> memWals = const [];
   List<Wal> commitDiskWals = const [];
+  List<Wal> transcriptReleasedWals = const [];
   List<Wal> autoUploadCandidates = const [];
   String? pendantDeviceId;
   int pendantMemFrames = 0;
@@ -158,6 +226,7 @@ extension _PendantBufferPolicy on LocalWalSyncImpl {
     }
     final mem = <Wal>[];
     final commitDisk = <Wal>[];
+    final transcriptReleased = <Wal>[];
     final autoUpload = <Wal>[];
     for (final wal in active) {
       final storage = wal.storage;
@@ -167,6 +236,8 @@ extension _PendantBufferPolicy on LocalWalSyncImpl {
         final status = wal.status;
         if (!wal.playbackCopy && (status == WalStatus.miss || (status == WalStatus.synced && wal.syncedAt == 0))) {
           commitDisk.add(wal);
+        } else if (wal.releasedByTranscriptOnly) {
+          transcriptReleased.add(wal);
         }
         if (wal.canAttemptCloudUpload && (status == WalStatus.uploadRejected || wal.retryCount < walMaxAutoRetries)) {
           autoUpload.add(wal);
@@ -179,6 +250,7 @@ extension _PendantBufferPolicy on LocalWalSyncImpl {
       ..changes = chg
       ..memWals = mem
       ..commitDiskWals = commitDisk
+      ..transcriptReleasedWals = transcriptReleased
       ..autoUploadCandidates = autoUpload
       ..pendantValid = false;
     return cache;
@@ -186,6 +258,7 @@ extension _PendantBufferPolicy on LocalWalSyncImpl {
 
   List<Wal> _memWals() => _walSlices().memWals;
   List<Wal> _commitCandidateDiskWals() => _walSlices().commitDiskWals;
+  List<Wal> _transcriptReleasedWals() => _walSlices().transcriptReleasedWals;
   List<Wal> _autoUploadCandidateWals() => _walSlices().autoUploadCandidates;
 
   int _countPendantBuffered() {
@@ -258,8 +331,9 @@ bool isAutoUploadEligible(Wal wal, {int? nowSeconds}) =>
             wal.refusalRetryDue(nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000)) ||
         (wal.status == WalStatus.miss && wal.retryCount < walMaxAutoRetries));
 
-/// Pause tolerance for saved utterance gaps and WAL edges; coverage only suppresses automatic
-/// repair, never deletes audio, so short gaps are treated as pauses while the copy stays recoverable.
+/// Pause tolerance for saved utterance gaps and WAL edges. Coverage suppresses the automatic repair
+/// upload and starts synced retention, so speech lost inside a gap this short is never repaired on its
+/// own: the released copy is marked [WalAudioEvidence.transcriptOnly] and retention keeps it longer.
 const walTranscriptPauseToleranceSeconds = 30;
 
 /// Whether the saved transcript covers [wal]: [transcriptSpans] share its absolute epoch clock,

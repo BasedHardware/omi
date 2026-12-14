@@ -100,6 +100,7 @@ def test_default_chart_has_no_resources_or_admission():
     values = yaml.safe_load((CHART / 'values.yaml').read_text())
     assert values['enabled'] is False and values['autoscaling']['minReplicas'] == 1
     assert values['autoscaling']['enabled'] is False
+    assert values['autoscaling']['useClaimableReady'] is False
     assert values['podMonitoring']['enabled'] is True
     assert values['worker']['batchSize'] == 8
     assert values['worker']['shardSpreadEnabled'] is True
@@ -278,7 +279,7 @@ def test_environment_values_render_worker_identity_and_gpu_pool(
             for doc in yaml.safe_load_all(result.stdout)
             if doc and doc['kind'] == 'HorizontalPodAutoscaler' and doc['metadata']['name'] == 'synthetic-worker'
         )
-        assert hpa['minReplicas'] == 6 and hpa['maxReplicas'] == 24
+        assert hpa['minReplicas'] == 6 and hpa['maxReplicas'] == 12
         assert 'omi.ai/required-companion-deployment' not in deployment['metadata'].get('annotations', {})
     else:
         assert len(deployments) == 1 and deployment['spec']['replicas'] == 1
@@ -507,14 +508,8 @@ def test_production_gmp_trims_stage_buckets_but_keeps_hpa_inputs():
         assert not drops('omi_batch_pipeline_metrics_refreshed_at_seconds')
 
 
-def test_production_cutover_preserves_single_od_hpa_min6_max24():
-    # The production shape (floor 6 of 2026-12-09, the floor of 2026-11-20 again; it supersedes
-    # the floor 12 of 2026-12-01, which never reached prod;
-    # ceiling 24, a target of 2026-12-01 that follows the pool maximum; it supersedes David's
-    # 12 of 2026-12-01 and 16 of 2026-11-16): one HPA pinned to the on-demand pool; no -spot
-    # deployment. A floor or ceiling above the on-demand pool's total maximum leaves workers
-    # Pending for good, so 24 is applied only after the pool maximum is 24 (it was 12 on
-    # 2026-12-01). This test pins the committed values, not what is live.
+def test_production_cutover_preserves_single_od_hpa_min6_max12():
+    # Production uses one HPA on the on-demand pool, with a floor of 6 and ceiling of 12.
     # The floor is config: replicaCount and minReplicas move together.
     # The stockout borrower (below) is extra and never part of this floor.
     values = yaml.safe_load((CHART / 'prod_omi_batch-pipeline-worker_values.yaml').read_text())
@@ -524,7 +519,7 @@ def test_production_cutover_preserves_single_od_hpa_min6_max24():
     docs = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
     hpas = by_name(docs, 'HorizontalPodAutoscaler')
     assert hpas['synthetic-worker']['spec']['minReplicas'] == 6
-    assert hpas['synthetic-worker']['spec']['maxReplicas'] == 24
+    assert hpas['synthetic-worker']['spec']['maxReplicas'] == 12
     assert not [name for name in hpas if name.endswith('-spot')]
     pod = by_name(docs, 'Deployment')['synthetic-worker']['spec']['template']['spec']
     assert pod['nodeSelector']['cloud.google.com/gke-nodepool'] == 'batch-pipeline-pool'
@@ -538,8 +533,8 @@ def test_production_cutover_preserves_single_od_hpa_min6_max24():
         container = by_name(docs, 'Deployment')[name]['spec']['template']['spec']['containers'][0]
         env = {v['name']: v.get('value') for v in container['env']}
         assert env['BATCH_PIPELINE_WORKER_PROCESSES'] == processes
-        # Four pump lanes per process on L4; the slower T4 sibling keeps two.
-        assert env['BATCH_PIPELINE_WORKER_PIPELINE_DEPTH'] == ('4' if processes == '2' else '2')
+        # Three pump lanes per process on L4; the slower T4 sibling keeps two.
+        assert env['BATCH_PIPELINE_WORKER_PIPELINE_DEPTH'] == ('3' if processes == '2' else '2')
 
 
 def worker_envs(result):
@@ -800,7 +795,7 @@ def test_production_worker_policy_binding_matches_accepted_identity():
     assert env['BATCH_PIPELINE_WORKER_AUDIENCE'] == config['worker']['audience']
     assert docs['Deployment']['spec']['replicas'] == 6  # Keep the HPA floor through Helm upgrades.
     hpa = docs['HorizontalPodAutoscaler']['spec']
-    assert hpa['minReplicas'] == 6 and hpa['maxReplicas'] == 24
+    assert hpa['minReplicas'] == 6 and hpa['maxReplicas'] == 12
 
 
 @pytest.mark.parametrize('enabled', [False, True])
@@ -859,13 +854,24 @@ def test_gpu_efficiency_levers_ship_on_with_helm_kill_switches(value, env_name, 
 
 
 @pytest.mark.parametrize(
-    'arguments,expected', [((), 'false'), (('--set', 'worker.dispatchOverlapEnabled=true'), 'true')]
+    'arguments,expected', [((), 'true'), (('--set', 'worker.dispatchOverlapEnabled=false'), 'false')]
 )
-def test_dispatch_overlap_renders_as_an_opt_in(arguments, expected):
+def test_dispatch_overlap_ships_on_with_helm_kill_switch(arguments, expected):
     result = render(*enabled_arguments(), *arguments)
     assert result.returncode == 0, result.stderr
     deployment = next(doc for doc in yaml.safe_load_all(result.stdout) if doc and doc['kind'] == 'Deployment')
     env = {v['name']: v.get('value') for v in deployment['spec']['template']['spec']['containers'][0]['env']}
+    assert env['BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED'] == expected
+
+
+@pytest.mark.parametrize(
+    'arguments,expected', [((), 'true'), (('--set', 'worker.dispatchOverlapEnabled=false'), 'false')]
+)
+def test_production_dispatch_overlap_and_rollback(arguments, expected):
+    result = render_prod(*arguments)
+    assert result.returncode == 0, result.stderr
+    primary = by_name([doc for doc in yaml.safe_load_all(result.stdout) if doc], 'Deployment')['synthetic-worker']
+    env = {v['name']: v.get('value') for v in primary['spec']['template']['spec']['containers'][0]['env']}
     assert env['BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED'] == expected
 
 
@@ -1612,32 +1618,20 @@ def test_prod_renders_go_compute_polling_and_default_keeps_it_off():
     assert missing_aud.returncode != 0 and 'worker.goComputeAudience is required' in missing_aud.stderr
 
 
-def test_claimable_rule_is_shadow_only_on_every_rendered_worker_hpa():
-    result = render_prod()
-    assert result.returncode == 0, result.stderr
-    hpas = by_name([d for d in yaml.safe_load_all(result.stdout) if d], 'HorizontalPodAutoscaler')
-    assert 'synthetic-worker' in hpas
-    for name, hpa in hpas.items():
-        metrics = [m['external']['metric']['name'] for m in hpa['spec']['metrics'] if 'external' in m]
-        assert 'omi_batch_pipeline_claimable_ready_units' not in metrics
-        if name == 'synthetic-worker':
-            assert metrics == ['omi_batch_pipeline_admissible_ready_units', 'omi_batch_pipeline_gpu_chain_busy_seconds']
-
-
-def test_opt_in_changes_only_the_worker_queue_name():
+def test_prod_uses_claimable_ready_and_rollback_changes_only_worker_queue_names():
     def rendered(*args):
         result = render_prod(*args)
         assert result.returncode == 0, result.stderr
         return [d for d in yaml.safe_load_all(result.stdout) if d]
 
     expected = rendered()
-    changed = set()
-    for name, hpa in by_name(expected, 'HorizontalPodAutoscaler').items():
-        queue = hpa['spec']['metrics'][0]['external']['metric']
-        if queue['name'] == 'omi_batch_pipeline_admissible_ready_units':
-            queue['name'] = 'omi_batch_pipeline_claimable_ready_units'
-            changed.add(name)
-    assert changed == {'synthetic-worker', 'synthetic-worker-borrow'}
-    assert rendered('--set', 'autoscaling.useClaimableReady=true') == expected
+    hpas = by_name(expected, 'HorizontalPodAutoscaler')
+    for name in ('synthetic-worker', 'synthetic-worker-borrow'):
+        ready, chain = hpas[name]['spec']['metrics']
+        queue = ready['external']['metric']
+        assert queue['name'] == 'omi_batch_pipeline_claimable_ready_units'
+        assert chain['external']['metric']['name'] == 'omi_batch_pipeline_gpu_chain_busy_seconds'
+        queue['name'] = 'omi_batch_pipeline_admissible_ready_units'
+    assert rendered('--set', 'autoscaling.useClaimableReady=false') == expected
     invalid = render_prod('--set-string', 'autoscaling.useClaimableReady=false')
     assert invalid.returncode != 0

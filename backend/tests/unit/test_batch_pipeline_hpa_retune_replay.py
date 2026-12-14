@@ -118,7 +118,7 @@ def test_fixture_reproduces_the_pinned_pool():
     # window pins the fleet near its ceiling, which is what the live pool did
     # once the chain metric was served.
     series = _load()
-    # Pin the historical bounds too: today's floor and ceiling (6/24) are not
+    # Pin the historical bounds too: the production floor and ceiling (6/12) are not
     # the 4/16 the bug ran under, and this witness must keep detecting that bug.
     config = dict(_config(), ready_target=16, chain_target=0.5, down_stab=1800, min_replicas=4, max_replicas=16)
     trace = _replay(series, _metrics(config, 'chain_2m_both_scrape_jobs'), config)

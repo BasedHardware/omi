@@ -473,3 +473,12 @@ def test_stored_matches_is_exact(stored, patch, same):
     from database.batch_pipeline_projection_finish import stored_matches
 
     assert stored_matches(stored, patch) is same
+
+
+def test_sampler_outage_fires_even_when_no_language_clears_the_volume_gate():
+    rule = _rules(MONITORING / 'alerts/batch-delivered-share.json')['omi-batch-delivered-share-stale']
+    assert rule['noDataState'] == 'Alerting'
+    expr = rule['data'][0]['model']['expr']
+    assert 'omi_batch_pipeline_delivered_share_sample_age_seconds' in expr
+    assert f'>= bool {module.FRESH_SECONDS}' in expr and 'or vector(1)' in expr
+    assert 'admitted_units' not in expr

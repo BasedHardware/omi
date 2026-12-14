@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"log/slog"
 	"net"
@@ -90,9 +91,26 @@ func (s *server) beginDrain() {
 	}
 }
 
-// listen is /v1/trigger/listen. A bad query is refused before the upgrade, as FastAPI's
-// validation does; every other refusal accepts first so listen sees a clean close frame.
+// sharedSecretHeader carries PUSHER_SHARED_SECRET from the listen connector.
+const sharedSecretHeader = "X-Pusher-Secret"
+
+// authorized reports whether r may open a trigger stream. With no configured secret every
+// caller is accepted; otherwise the header must match in constant time.
+func (s *server) authorized(r *http.Request) bool {
+	if len(s.cfg.sharedSecret) == 0 {
+		return true
+	}
+	return subtle.ConstantTimeCompare([]byte(r.Header.Get(sharedSecretHeader)), s.cfg.sharedSecret) == 1
+}
+
+// listen is /v1/trigger/listen. A missing or wrong shared secret and a bad query are refused
+// 403 before the upgrade, as Python Pusher's pre-accept close and FastAPI's validation do;
+// every other refusal accepts first so listen sees a clean close frame.
 func (s *server) listen(ctx context.Context, w http.ResponseWriter, r *http.Request) {
+	if !s.authorized(r) {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
 	params, err := pushd.ParseParams(r.URL.Query())
 	if err != nil {
 		w.WriteHeader(http.StatusForbidden)

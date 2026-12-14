@@ -135,6 +135,21 @@ Long-audio batch qualification uses the same final-pass HTTP client and public
 corpus only; see [the stage C load method and probe commands](../diarizer-batch-stagec-load.md).
 Its wall/RTF scenarios remain unqualified until the lead fills the timing table.
 
+### Protected record custody
+
+While a protected owner admits Go sessions (`to_go` or `go`), the native
+record drain can finish an existing `record_pending` reservation on Python.
+The reservation must match the owner, conversation, privacy generation and
+canonical record identity. The admission transaction checks the current seal
+and claims the content ledger with the jobs. A partial page also checks the
+original record ledger. Under `go`, only native record results can append to
+the Python log. Ordinary sync and WAL admission keep their existing fences.
+
+With `GO_BATCH_NATIVE_RECORD_ROUTE=on`, an eligible listed record may go to
+workerd. Its claim rechecks the owner epoch, reservation and sealed revision
+before writing the Go fence and submit token. Ambiguous replies retain Go
+custody. The reverse seal (`to_python`) and external pins grant no exception.
+
 ### Batch projection summary custody
 
 A completed batch-live projection with a landed transcript and no summary may
@@ -777,6 +792,13 @@ part receipt and advances the owner watermark only with the final assignment
 receipt transaction. Successors can drain while held uploads stay incomplete
 and outside completion retention. See [owner repair](../runbooks/batch-projection-repair.md)
 for the dry-run operator tool, 15-minute obligation metric, and lead-only recovery.
+
+A walk head refused because its output target is gone takes the same held disposition 24 h after commit, after
+the refusal is rechecked in the hold transaction: a racer whose canonical source has settled and can never be
+aliased (`canonical_source_unavailable`; a canonical still computing, pending or persisted is waited on) or a
+single-part row whose planned output is a deleted conversation (`deleted_target`). It writes no conversation and
+keeps the result and audio. `BATCH_PIPELINE_PROJECTION_GONE_TARGET_HEAD_ENABLED=false` restores the wait for new
+heads; rows already held stay held. [Change note](changes/2026-12-13-projection-gone-target-head.md).
 
 
 ## Batch empty-ASR custody

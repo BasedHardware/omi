@@ -240,7 +240,7 @@ def play_subscription(state: PlayState, now: Optional[int] = None) -> Subscripti
 
 
 def _grant(uid: str, state: PlayState, token_hash: str) -> Subscription:
-    # Same write + side effects as the Stripe upgrade paths (routers/monthly_switch._store).
+    # Same write + side effects as the Stripe upgrade paths (utils/monthly_switch_plan.store).
     subscription = play_subscription(state)
     play_db.set_user_fields(
         uid,
@@ -276,7 +276,7 @@ def _revoke(uid: str, token_hash: str) -> bool:
 
 
 def _holds_live_paid_row(uid: str, *, exclude_play: bool = False, require_billable_stripe: bool = False) -> bool:
-    stored = users_db.get_user_valid_subscription(uid, include_promotions=False)
+    stored = users_db.get_user_valid_subscription(uid)
     return bool(
         stored is not None
         and is_paid_plan(stored.plan)
