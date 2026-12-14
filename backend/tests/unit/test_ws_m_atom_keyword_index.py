@@ -959,6 +959,86 @@ class TestKeywordSearchAndHybrid:
         assert matches[0].memory.id == item.memory_id
 
 
+def _scan_slots(items):
+    return [(canonical_adapter_mod.memory_item_to_memorydb(item), (item.updated_at, item.memory_id)) for item in items]
+
+
+class TestRecentExactWordCandidates:
+    """A memory saved before any index has it stays findable by its own words."""
+
+    def _search(self, monkeypatch, query, *, listed, stored=None, vector_ids=(), **kwargs):
+        scans = []
+
+        def _scan(uid, **scan_kwargs):
+            scans.append(scan_kwargs)
+            return listed, True
+
+        def _vector(*_args, **_kwargs):
+            hits = [types.SimpleNamespace(memory_id=memory_id, score=0.4) for memory_id in vector_ids]
+            return _EmptyVectorResult(hits=hits)
+
+        monkeypatch.setattr(canonical_adapter_mod, "read_canonical_scan_page", _scan)
+        _patch_product_search_items(monkeypatch, stored or [])
+        results = search_canonical_memories(
+            CANONICAL_UID, query, limit=5, vector_query=_vector, db_client=_data_protection_db(), **kwargs
+        )
+        return [row["memory_id"] for row in results], scans
+
+    def test_saved_memory_is_found_by_its_word_before_any_index_has_it(self, mock_typesense, monkeypatch):
+        # Prod 2026-12-14: a memory saved hours earlier was listed, had no keyword
+        # or vector entry, and a search for one of its words returned other memories.
+        saved = _long_term_item(
+            memory_id="mem-saved-today",
+            content="Paid order lines with zero stock move to Floship.",
+            tier=MemoryTier.short_term,
+        )
+        indexed = _long_term_item(memory_id="mem-indexed", content="Shipping partner handles hardware logistics")
+
+        ids, scans = self._search(
+            monkeypatch, "floship", listed=_scan_slots([saved]), stored=[saved, indexed], vector_ids=[indexed.memory_id]
+        )
+
+        assert ids == [saved.memory_id, indexed.memory_id]
+        assert len(scans) == 1 and scans[0]["limit"] == 100
+
+    def test_candidate_needs_every_query_word_as_a_whole_word(self, mock_typesense, monkeypatch):
+        both = _long_term_item(memory_id="mem-both", content="Call link only for deals above 1000 units")
+        one = _long_term_item(memory_id="mem-one", content="A call with the distributor")
+        substring = _long_term_item(memory_id="mem-substring", content="Recalled the linked item for some deals")
+        stored = [both, one, substring]
+
+        ids, _ = self._search(monkeypatch, "Call LINK deals", listed=_scan_slots(stored), stored=stored)
+
+        assert ids == [both.memory_id]
+
+    def test_listed_row_that_is_deleted_restricted_or_rejected_is_not_returned(self, mock_typesense, monkeypatch):
+        listed = [
+            _long_term_item(memory_id="mem-deleted", content="tea deleted"),
+            _long_term_item(memory_id="mem-restricted", content="tea restricted"),
+            _long_term_item(memory_id="mem-rejected", content="tea rejected"),
+            _long_term_item(memory_id="mem-kept", content="tea kept"),
+        ]
+        stored = [
+            listed[0].model_copy(update={"status": MemoryItemStatus.tombstoned}),
+            listed[1].model_copy(update={"sensitivity_labels": ["health"]}),
+            listed[2].model_copy(update={"promotion": {"user_review": False}}),
+            listed[3],
+        ]
+
+        ids, _ = self._search(monkeypatch, "tea", listed=_scan_slots(listed) + [(None, (None, "x"))], stored=stored)
+
+        assert ids == ["mem-kept"]
+
+    def test_no_scan_without_a_usable_word_or_outside_default_search(self, mock_typesense, monkeypatch):
+        item = _long_term_item(memory_id="mem-any", content="to be or no")
+
+        ids, scans = self._search(monkeypatch, "to be", listed=_scan_slots([item]), stored=[item])
+        assert (ids, scans) == ([], [])
+
+        _, scans = self._search(monkeypatch, "anything", listed=_scan_slots([item]), stored=[item], vector_only=True)
+        assert scans == []
+
+
 class TestPurgeAndRebuild:
     def test_sync_deletes_existing_keyword_doc_when_user_policy_is_revoked(
         self,

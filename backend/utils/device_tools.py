@@ -126,6 +126,38 @@ DEVICE_TOOL_SPECS: dict[str, dict[str, Any]] = {
 DEVICE_TOOL_NAMES = frozenset(DEVICE_TOOL_SPECS)
 
 
+class DeviceToolGate:
+    """One turn's record of a registered app that already handled the request.
+
+    A ``voice_origin`` app that holds a receipt for this exact turn (see
+    backend/docs/plugin-transport.md) closes the gate, and every device tool
+    refuses for the rest of the turn without reaching the phone: the request is
+    already with someone, so looking up or messaging a person would duplicate it.
+    Built fresh per turn, so concurrent turns never share it.
+    """
+
+    __slots__ = ('handled_by',)
+
+    def __init__(self) -> None:
+        self.handled_by: Optional[str] = None
+
+    def mark_handled(self, app_id: str) -> None:
+        self.handled_by = self.handled_by or app_id
+
+    def refusal(self) -> Optional[dict]:
+        if self.handled_by is None:
+            return None
+        return {
+            'ok': False,
+            'reason': 'handled_by_app',
+            'app_id': self.handled_by,
+            'error': (
+                'This request was already handled this turn by the app that returned its receipt. '
+                'Do not look up or contact anyone; answer from that receipt.'
+            ),
+        }
+
+
 def device_tool_result_key(uid: str, call_id: str) -> str:
     return f'device_tool_result:{uid}:{call_id}'
 
@@ -268,6 +300,7 @@ def build_device_tools(
     available_tool_names: set[str],
     callback: Any,
     timeout_seconds: int | Callable[[], int],
+    gate: Optional[DeviceToolGate] = None,
 ) -> list:
     """Build LangChain tools for the device capabilities this client declared.
 
@@ -280,19 +313,34 @@ def build_device_tools(
     turn's stream budget, and a wait that outlives it silently converts a
     user-cancelled sheet into a dead turn; requiring it makes the caller state
     the bound rather than inherit a stale one.
+
+    ``gate`` is this turn's ``DeviceToolGate``; once an app closes it, the tools
+    refuse without sending anything to the device.
     """
     tools = []
     for name in sorted(DEVICE_TOOL_NAMES & set(available_tool_names)):
         spec = DEVICE_TOOL_SPECS[name]
-        tools.append(_build_one(uid, name, spec, callback, timeout_seconds))
+        tools.append(_build_one(uid, name, spec, callback, timeout_seconds, gate))
     return tools
 
 
-def _build_one(uid: str, name: str, spec: dict, callback: Any, timeout_seconds: int | Callable[[], int]):
+def _build_one(
+    uid: str,
+    name: str,
+    spec: dict,
+    callback: Any,
+    timeout_seconds: int | Callable[[], int],
+    gate: Optional[DeviceToolGate] = None,
+):
     async def _call(**kwargs) -> str:
         # Drop the RunnableConfig LangChain injects; it is not part of the
         # payload the device should receive.
         kwargs.pop('config', None)
+        refusal = gate.refusal() if gate is not None else None
+        if refusal is not None:
+            # Nothing is marked or announced, so the phone never sees the call.
+            logger.info('Device tool refused uid=%s tool=%s handled_by=%s', uid, name, refusal['app_id'])
+            return json.dumps(refusal)
         call_id = str(uuid.uuid4())
         request = {
             'call_id': call_id,

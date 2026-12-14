@@ -5,6 +5,7 @@ from typing import List
 import httpx
 from dotenv import load_dotenv
 from fastapi import APIRouter, Request, Form, HTTPException, Query, Depends
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
@@ -134,8 +135,8 @@ async def setup_uid_page(request: Request):
 
 @router.post("/multion/submit_uid", tags=['multion'], dependencies=[Depends(require_multion_auth)])
 async def submit_uid(request: Request, user_id: str = Form(...), uid: str = Form(...)):
-    db.store_multion_user_id(uid, user_id)
-    is_setup_completed = db.get_multion_user_id(uid) is not None
+    await run_in_threadpool(db.store_multion_user_id, uid, user_id)
+    is_setup_completed = await run_in_threadpool(db.get_multion_user_id, uid) is not None
     return templates.TemplateResponse(
         "setup_multion_complete.html",
         {"request": request, "is_setup_completed": is_setup_completed, "user_id": user_id},
@@ -144,14 +145,14 @@ async def submit_uid(request: Request, user_id: str = Form(...), uid: str = Form
 
 @router.get("/multion/check_setup_completion", tags=['multion'])
 async def check_setup_completion(uid: str = Query(...)):
-    user_id = db.get_multion_user_id(uid)
+    user_id = await run_in_threadpool(db.get_multion_user_id, uid)
     is_setup_completed = user_id is not None
     return {"is_setup_completed": is_setup_completed}
 
 
 @router.post("/multion", response_model=EndpointResponse, tags=['multion'], dependencies=[Depends(require_multion_auth)])
 async def multion_endpoint(conversation: Conversation, uid: str = Query(...)):
-    user_id = db.get_multion_user_id(uid)
+    user_id = await run_in_threadpool(db.get_multion_user_id, uid)
     if not user_id:
         raise HTTPException(status_code=400, detail="Invalid UID or USERID not found.")
 

@@ -151,6 +151,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   // Content
   "GET /api/omi/announcements": "content:read",
   "GET /api/omi/announcements/[id]": "content:read",
+  "POST /api/omi/announcement-images": "content:write",
   "POST /api/omi/announcements": "content:write",
   "PUT /api/omi/announcements/[id]": "content:write",
   "DELETE /api/omi/announcements/[id]": "content:write",

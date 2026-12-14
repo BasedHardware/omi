@@ -292,7 +292,7 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'இது $count உரையாடல்களை ஒன்றாக ஒருங்கிணைக்கும். அனைத்து உள்ளடக்கம் ஒருங்கிணைக்கப்பட்டு மீண்டும் உருவாக்கப்படும்.';
+    return 'இது $count உரையாடல்களை ஒன்றாக ஒருங்கிணைக்கும். அசல் உரையாடல்கள் நீக்கப்படும், அவற்றை மீட்டெடுக்க முடியாது.';
   }
 
   @override
@@ -479,7 +479,7 @@ class AppLocalizationsTa extends AppLocalizations {
   String get integrations => 'ஒருங்கிணைப்புகள்';
 
   @override
-  String get feedbackBug => 'கருத்து / பிழை';
+  String get suggestFeature => 'அம்சத்தைப் பரிந்துரைக்கவும்';
 
   @override
   String get helpCenter => 'உதவி மையம்';
@@ -960,16 +960,6 @@ class AppLocalizationsTa extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used / $limit நிமிடம் இந்த மாதம் பயன்படுத்தப்பட்டுள்ளন';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used / $limit சொற்கள் இந்த மாதம் பயன்படுத்தப்பட்டுள்ளன';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used / $limit அंतर्दृष्टि இந்த மாதம் பெறப்பட்டுள்ளன';
   }
 
   @override
@@ -4622,9 +4612,6 @@ class AppLocalizationsTa extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'குறிப்பிட்ட தரவு அணுக கட்டமைக்கப்படவில்லை.';
 
   @override
-  String get basicPlanDescription => '300 பிரீமியம் நிமிषங்கள் + சாதனத்தில் வரம்பிலாவை';
-
-  @override
   String get minutes => 'நிமிషங்கள்';
 
   @override
@@ -5902,10 +5889,6 @@ class AppLocalizationsTa extends AppLocalizations {
   String get cloudProvider => 'மேக்லெவ பின்தொடரக்காரர்';
 
   @override
-  String get premiumMinutesInfo =>
-      'மாதத்திற்கு 300 பிரீமியம் நிமிடங்கள். வரம்பற்ற இலவச எழுத்துப்படியாக்கத்திற்கு \"சாதனத்தில்\" என்பதைத் தேர்ந்தெடுக்கவும்.';
-
-  @override
   String get viewUsage => 'பயன்பாட்டைக் கவனிக்கவும்';
 
   @override
@@ -5982,10 +5965,6 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'பேட்டரி வெளியேற்றம் கணிசமாக அதிகரிக்கும்।';
-
-  @override
-  String get premiumMinutesMonth =>
-      'மாதத்திற்கு 300 பிரீமியம் நிமிடங்கள். வரம்பற்ற இலவச எழுத்துப்படியாக்கத்திற்கு \"சாதனத்தில்\" என்பதைத் தேர்ந்தெடுக்கவும். ';
 
   @override
   String get audioProcessedLocally =>
@@ -7716,6 +7695,9 @@ class AppLocalizationsTa extends AppLocalizations {
   String mcpServerConnected(int count) {
     return '$count கருவிகள் வெற்றிகரமாக இணைக்கப்பட்டுள்ளன';
   }
+
+  @override
+  String get mcpSignInNeeded => 'இந்த இணைப்புக்கு மீண்டும் உள்நுழைய வேண்டும்.';
 
   @override
   String get mcpConnectionFailed => 'MCP சேவையகத்துடன் இணைக்க முடியவில்லை';
@@ -10257,6 +10239,17 @@ class AppLocalizationsTa extends AppLocalizations {
       locale: localeName,
       other: '$count பணிகள்',
       one: '1 பணி',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'முடிக்காத பணிகள் $count உள்ளன',
+      one: 'முடிக்காத பணி 1 உள்ளது',
     );
     return '$_temp0';
   }
@@ -15339,6 +15332,19 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'உங்கள் $yearly ஆண்டுக் கட்டணம் செலுத்தப்படவில்லை. $date அன்று அல்லது அதன் பிறகு, மாதம் $monthly கட்டணத்தில் மாதாந்திரத் திட்டத்திற்கு உங்களை மாற்றுவோம். ஆண்டுத் திட்டத்தில் தொடர உங்கள் கார்டைப் புதுப்பிக்கவும், அல்லது $settings இல் ரத்து செய்யவும்.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'நீங்கள் இப்போது மாதாந்திரத் திட்டத்தில் உள்ளீர்கள்';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date அன்று $price வசூலிக்கப்பட்டது, இது மாதந்தோறும் புதுப்பிக்கப்படும். $settings இல் ரத்து செய்யவும். பணத்தைத் திரும்பப் பெற $email க்கு எழுதவும்.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage =>
       'உங்கள் Omi திட்டம் தொடங்கவில்லை. அதை இயக்க உங்கள் கார்டைப் புதுப்பிக்கவும்.';
 
@@ -15430,12 +15436,7 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'இந்த மாதத்தின் $minutes நிமிடங்களைப் பயன்படுத்திவிட்டீர்கள்';
-  }
-
-  @override
-  String get freeCapBody => 'Omi இன்னும் பதிவு செய்கிறது. எப்படி எழுத்துப்படியைத் தொடர்வது என்பதைத் தேர்வுசெய்க.';
+  String get freeCapBody => 'Omi இன்னும் பதிவு செய்கிறது.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15448,6 +15449,12 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'காத்திருக்கும் பதிவுகளை எழுத்துப்படியாக்குகிறது';
+
+  @override
+  String get planChoiceRowTitle => 'Omi இன்னும் பதிவு செய்கிறது';
+
+  @override
+  String get planChoiceRowSubtitle => 'எப்படி எழுத்துப்படியைத் தொடர்வது என்பதைத் தேர்வுசெய்க';
 
   @override
   String get freeCapPhoneSubtitle => 'இலவசம். நீங்கள் மீண்டும் மாற்றும் வரை இயங்கும்.';
@@ -16054,7 +16061,7 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi இப்போது உரையாடலைப் பதிவுசெய்கிறது. முதலில் அதை முடித்துவிட்டு, உங்கள் குரலை Omi-க்குக் கற்பிக்க மீண்டும் வாருங்கள்.';
+      'Omi இப்போது உரையாடலைப் பதிவுசெய்கிறது. முகப்பின் மேலே அதைத் திறந்து “உரையாடல் முடிக்கவும்” என்பதைத் தட்டவும், பிறகு உங்கள் குரலை Omi-க்குக் கற்பிக்க மீண்டும் வாருங்கள்.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -17324,6 +17331,58 @@ class AppLocalizationsTa extends AppLocalizations {
       'சரி. வெள்ளிக்கிழமை 10 மணி காலியாக உள்ளது. புதன்கிழமைக்குள் அழையுங்கள், நாங்கள் அதை வைத்திருக்கிறோம்.';
 
   @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'தயாராகிறது $doneString/$totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'சேமிக்கப்பட்டவை: $savedString/$totalString கோப்புகள். படிக்க முடியாதவை: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'போதுமான இடம் இல்லை. இந்த ஆடியோவைச் சேமிக்க சுமார் $gigabytesString GB இடம் தேவை.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count பதிவுகளை உங்கள் கணக்குடன் பொருத்த முடியவில்லை',
+      one: '1 பதிவை உங்கள் கணக்குடன் பொருத்த முடியவில்லை',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'இவை இந்த ஃபோனில் பயன்படுத்தப்பட்ட வேறொரு கணக்கிலிருந்து வந்திருக்கலாம்.',
+      one: 'இது இந்த ஃபோனில் பயன்படுத்தப்பட்ட வேறொரு கணக்கிலிருந்து வந்திருக்கலாம்.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'அனைத்தையும் பதிவிறக்கவும்';
 
   @override
@@ -17334,6 +17393,69 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'ஃபோன் வெப்பமாகிறது, இடைநிறுத்தம்';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'மேலும் $days நாட்கள் இலவசமாகப் பெறுங்கள். உங்கள் சோதனை இப்போது $date வரை நீடிக்கும்.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'மேலும் $days நாட்கள் இலவசமாகப் பெறுக';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'முடிந்தது. உங்கள் இலவச சோதனை இப்போது $date வரை நீடிக்கும்.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return 'முதல் ஆண்டுக்கு $price/மாதம்';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return 'அடுத்த ஆண்டுக்கு $price/மாதம்';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'ஆண்டுக்கு ஒருமுறை கட்டணம்: $amount ($date அன்று), பிறகு ஆண்டுக்கு $renewal. இன்று எந்தக் கட்டணமும் வசூலிக்கப்படாது.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'உங்கள் திட்டம் ஆண்டுத் திட்டமாக மாறும். ஆண்டுக்கு ஒருமுறை கட்டணம்: $amount ($date அன்று), பிறகு ஆண்டுக்கு $renewal. இன்று எந்தக் கட்டணமும் வசூலிக்கப்படாது.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return '$price/மாதம் கட்டணத்தில் தொடரவும்';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'முடிந்தது. $amount தொகை $date அன்று வசூலிக்கப்படும்.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount ($date அன்று வசூலிக்கப்படும்)';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'அதாவது ஆண்டு முழுவதும் $price/மாதம், பிறகு ஆண்டுக்கு $renewal. இன்று எந்தக் கட்டணமும் வசூலிக்கப்படாது.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'உங்கள் திட்டம் ஆண்டுத் திட்டமாக மாறும். அதாவது ஆண்டு முழுவதும் $price/மாதம், பிறகு ஆண்டுக்கு $renewal. இன்று எந்தக் கட்டணமும் வசூலிக்கப்படாது.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'என் திட்டத்தைத் தொடரவும்';
 
   @override
   String get deviceCalendarTitle => 'சாதன நாட்காட்டி';
@@ -17353,4 +17475,159 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'நாட்காட்டி ஒத்திசைக்கப்பட்டுள்ளது';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'இலவச சோதனை இல்லை';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, இன்றே கட்டணம்';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Pro மூலம் நீங்கள் பெறுவது இதோ.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'உங்கள் ஆடியோ இந்த ஃபோனில் சேமிக்கப்பட்டுள்ளது. Omi அதை தானாகவே பதிவேற்றுவதற்குத் தொடர்ந்து முயற்சிக்கும்.';
+
+  @override
+  String get syncBackupChecking =>
+      'நேரலையில் பதிவு செய்யப்பட்ட அனைத்து ஆடியோவையும் சர்வர் பெற்றுள்ளதா என்று Omi சரிபார்க்கிறது.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'இது இந்தப் பதிவில் உள்ள அனைத்து $count ஆடியோ கோப்புகளையும் நீக்கும்.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return 'இந்த ஃபோனில் உறுதிப்படுத்தப்பட்ட டிரான்ஸ்கிரிப்ஷன் இல்லாத $duration';
+  }
+
+  @override
+  String get syncReviewRecordings => 'பதிவுகளை மதிப்பாய்வு செய்யவும்';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'இந்த ஃபோனில் உள்ள $duration பதிவுகளை டிரான்ஸ்கிரிப்ஷனுக்காக Omi-க்கு அனுப்பவா? இது க்ளவுட் நிமிடங்களைப் பயன்படுத்தும்.';
+  }
+
+  @override
+  String get syncSendToCloud => 'க்ளவுட்டுக்கு அனுப்பவும்';
+
+  @override
+  String get syncKeepOnPhone => 'ஃபோனில் வைத்திருக்கவும்';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'இந்தப் பதிவுகள் தற்போது க்ளவுட் டிரான்ஸ்கிரிப்ஷனுக்குக் கிடைக்கவில்லை. பின்னர் மீண்டும் முயலுங்கள்.';
+
+  @override
+  String get checkingRecording => 'பதிவைச் சரிபார்க்கிறது…';
+
+  @override
+  String get noFailedRecordings => 'தோல்வியுற்ற பதிவுகள் இல்லை';
+
+  @override
+  String get reprocessShort => 'மீண்டும் செயலாக்கவும்';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count மூலங்கள்',
+      one: '1 மூலம்',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'திட்டங்கள்';
+
+  @override
+  String get taskProjectUnknown => 'திட்டம் கிடைக்கவில்லை';
+
+  @override
+  String get taskProjectNew => 'புதிய திட்டம்';
+
+  @override
+  String get taskProjectRename => 'திட்டத்தின் பெயரை மாற்றவும்';
+
+  @override
+  String get taskProjectArchive => 'திட்டத்தைக் காப்பகப்படுத்தவும்';
+
+  @override
+  String get taskProjectRestore => 'திட்டத்தை மீட்டமைக்கவும்';
+
+  @override
+  String get taskProjectAnchor => 'இந்தத் திட்டத்தைத் தொடங்க ஒதுக்கப்படாத பணியைத் தேர்ந்தெடுக்கவும்.';
+
+  @override
+  String get taskProjectName => 'திட்டப் பெயர்';
+
+  @override
+  String get taskProjectMove => 'திட்டத்திற்கு நகர்த்தவும்';
+
+  @override
+  String get taskProjectError => 'திட்டத்தைப் புதுப்பிக்க முடியவில்லை. மீண்டும் முயலுங்கள்.';
+
+  @override
+  String get taskProjectLoadError => 'திட்டங்களை ஏற்ற முடியவில்லை.';
+
+  @override
+  String get taskProjectPartial =>
+      'சில பணிகளை நகர்த்த முடியவில்லை. திட்டமும் பணிகளும் ஒரே இலக்கைப் பகிர்கின்றனவா எனச் சரிபார்க்கவும்.';
+
+  @override
+  String get taskProjectArchived => 'காப்பகப்படுத்தப்பட்டது';
+
+  @override
+  String get taskProjectMismatch => 'ஒரே இலக்குள்ள திறந்த திட்டத்தைத் தேர்ந்தெடுக்கவும்.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return '$name இல் சேர்க்கப்பட்டது';
+  }
+
+  @override
+  String get taskProjectCreateFailed =>
+      'புதிய திட்டத்தை உருவாக்க முடியவில்லை. இந்தப் பணிக்கு ஏற்கனவே ஒரு திட்டம் இருக்கலாம்.';
+
+  @override
+  String get projectCreateAction => 'ப்ராஜெக்டை உருவாக்கவும்';
+
+  @override
+  String get projectFirstTask => 'முதல் பணி';
+
+  @override
+  String get projectChooseTask => 'ஏற்கனவே உள்ள பணியைத் தேர்ந்தெடுக்கவும்';
+
+  @override
+  String get projectNoProjects => 'இன்னும் ப்ராஜெக்ட்கள் இல்லை';
+
+  @override
+  String get projectEmptyHint => 'தொடர்புடைய பணிகளை ஒரு ப்ராஜெக்டில் குழுவாக்கி ஒன்றாக வைக்கவும்.';
+
+  @override
+  String get projectAlreadyExists => 'இந்தப் பெயரில் ஒரு ப்ராஜெக்ட் ஏற்கனவே உள்ளது.';
+
+  @override
+  String get projectArchivedHint => 'பணிகளைச் சேர்க்கும் முன் இந்தப் ப்ராஜெக்டை மீட்டெடுக்கவும்.';
+
+  @override
+  String get projectSavedTaskRetry => 'பணி சேமிக்கப்பட்டது. ப்ராஜெக்டை உருவாக்குவதை முடிக்க மீண்டும் முயலுங்கள்.';
+
+  @override
+  String get projectUseTask => 'இந்தப் பணியைப் பயன்படுத்தவும்';
+
+  @override
+  String get projectChooseTitle => 'பணியைத் தேர்ந்தெடுக்கவும்';
+
+  @override
+  String get projectCreatedFeedback => 'ப்ராஜெக்ட் உருவாக்கப்பட்டது';
+
+  @override
+  String get taskProjectPickerTitle => 'ப்ராஜெக்ட்';
 }

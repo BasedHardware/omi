@@ -411,6 +411,9 @@ def client(monkeypatch):
     app.include_router(rest.router)
     app.dependency_overrides[rest.get_uid_with_mcp_action_items_read] = lambda: UID
     app.dependency_overrides[rest.get_uid_with_mcp_conversations_read] = lambda: UID
+    app.dependency_overrides[rest.get_auth_with_mcp_conversations_read] = lambda: SimpleNamespace(
+        uid=UID, app_id="mcp-api", key_id="mcp-key", scopes=["conversations.read"]
+    )
     app.dependency_overrides[rest.get_uid_with_mcp_chat_read] = lambda: UID
     app.dependency_overrides[rest.get_uid_with_mcp_screen_activity_read] = lambda: UID
     app.dependency_overrides[rest.get_mcp_memory_default_memory_read_context] = lambda: SimpleNamespace(uid=UID)
@@ -668,6 +671,24 @@ class TestRestListCursorContract:
         body = resp.json()
         assert isinstance(body, list)
         assert [i["id"] for i in body] == ["a1"]
+
+    def test_chat_origin_only_on_server_marked_voice_uploads(self, monkeypatch, client):
+        base = {"id": "m1", "text": "hi", "sender": "human", "type": "text", "created_at": NOW}
+        rows = [
+            base,
+            {**base, "input_source": "voice_upload", "message_source": "voice_upload"},
+            {**base, "server_input_source": "unknown"},
+            {**base, "server_input_source": "voice_upload", "sender": "ai"},
+            {**base, "server_input_source": "voice_upload", "from_external_integration": True},
+            {**base, "server_input_source": "voice_upload"},
+        ]
+        monkeypatch.setattr(rest.mcp_other_handlers.chat_db, "get_messages", lambda uid, **kw: rows)
+        response = client.get("/v1/mcp/chat")
+        assert response.status_code == 200
+        data = response.json()
+        assert all("input_source" not in row for row in data[:-1])
+        assert data[-1]["input_source"] == "voice_upload"
+        assert all("server_input_source" not in row for row in data)
 
     def test_chat_screen_and_daily_summaries_stay_arrays(self, monkeypatch, client):
         monkeypatch.setattr(rest.mcp_other_handlers.daily_summaries_db, "get_day_recording_count", lambda *a, **k: 137)
@@ -1398,3 +1419,24 @@ def test_transcript_speaker_lookup_uses_shared_budget_and_resumes(monkeypatch, c
     )
     assert second.status_code == 200 and 'X-Omi-List-Truncated' not in second.headers
     assert [card['id'] for card in second.json()] == ['c2', 'c1']
+
+
+def test_chat_wait_honors_scope_after_wait(client, monkeypatch):
+    from unittest.mock import AsyncMock
+    from database import voice_chat_wake
+    import dependencies
+
+    outcome = AsyncMock(return_value=('99-0', ['voice-id']))
+    monkeypatch.setattr(voice_chat_wake, 'wait_for_voice', outcome)
+    reread = AsyncMock(return_value=SimpleNamespace(uid=UID, scopes=['chat.read']))
+    monkeypatch.setattr(dependencies, 'get_mcp_api_key_auth', reread)
+    response = client.get('/v1/mcp/chat/wait?after=4-0&wait_seconds=50')
+    assert response.json() == {'cursor': '99-0', 'message_ids': ['voice-id']}
+    assert response.headers['cache-control'] == 'private, no-store'
+    outcome.assert_awaited_once_with(UID, '4-0', 50)
+    for uid, scopes in [('different-account', ['chat.read']), (UID, ['conversations.read'])]:
+        reread.return_value = SimpleNamespace(uid=uid, scopes=scopes)
+        assert client.get('/v1/mcp/chat/wait').status_code == 403
+    outcome.return_value = ('99-0', [])
+    assert client.get('/v1/mcp/chat/wait').json()['message_ids'] == []
+    assert client.get('/v1/mcp/chat/wait?after=other-account').status_code == 422

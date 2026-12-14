@@ -289,7 +289,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return '这将把 $count 个对话合并为一个。所有内容将被合并并重新生成。';
+    return '这将把 $count 个对话合并为一个。原始对话将被删除且无法恢复。';
   }
 
   @override
@@ -470,7 +470,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get integrations => '集成';
 
   @override
-  String get feedbackBug => '反馈 / Bug';
+  String get suggestFeature => '建议新功能';
 
   @override
   String get helpCenter => '帮助中心';
@@ -944,16 +944,6 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '本月已用 $used/$limit 分钟';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '本月已用 $used/$limit 单词';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '本月获得 $used/$limit 条见解';
   }
 
   @override
@@ -4510,9 +4500,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get noSpecificDataAccessConfigured => '未配置特定数据访问。';
 
   @override
-  String get basicPlanDescription => '300 高级分钟 + 设备端无限';
-
-  @override
   String get minutes => '分钟';
 
   @override
@@ -5761,9 +5748,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get cloudProvider => '云服务提供商';
 
   @override
-  String get premiumMinutesInfo => '每月 300 分钟高级时长。选择“设备端”可无限免费转录。';
-
-  @override
   String get viewUsage => '查看使用量';
 
   @override
@@ -5837,9 +5821,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => '电池消耗将显著增加。';
-
-  @override
-  String get premiumMinutesMonth => '每月 300 分钟高级时长。选择“设备端”可无限免费转录。 ';
 
   @override
   String get audioProcessedLocally => '音频在本地处理。可离线使用，更私密，但消耗更多电量。';
@@ -7538,6 +7519,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String mcpServerConnected(int count) {
     return '已成功连接 $count 个工具';
   }
+
+  @override
+  String get mcpSignInNeeded => '此连接需要重新登录。';
 
   @override
   String get mcpConnectionFailed => '连接 MCP 服务器失败';
@@ -10007,6 +9991,17 @@ class AppLocalizationsZh extends AppLocalizations {
       locale: localeName,
       other: '$count 个任务',
       one: '1 个任务',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '你有 $count 项未完成的任务',
+      one: '你有 1 项未完成的任务',
     );
     return '$_temp0';
   }
@@ -14989,6 +14984,19 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return '您的年付款项 $yearly 未能扣款成功。自 $date 起，我们会将您转为每月 $monthly 的月付套餐。如需保留年付套餐，请更新您的银行卡，或在 $settings 中取消。';
+  }
+
+  @override
+  String get monthlyMoveTitle => '您现已转为月付套餐';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '已于 $date 扣款 $price，套餐按月续订。可在 $settings 中取消。如需退款，请发邮件至 $email。';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => '您的 Omi 方案未能开始。更新银行卡即可开启。';
 
   @override
@@ -15078,12 +15086,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return '本月的 $minutes 分钟已用完';
-  }
-
-  @override
-  String get freeCapBody => 'Omi 仍在录音。选择继续转录的方式。';
+  String get freeCapBody => 'Omi 仍在录音。';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15096,6 +15099,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => '转录你等待中的录音';
+
+  @override
+  String get planChoiceRowTitle => 'Omi 仍在录音';
+
+  @override
+  String get planChoiceRowSubtitle => '选择继续转录的方式';
 
   @override
   String get freeCapPhoneSubtitle => '免费。在你切换回来之前保持开启。';
@@ -15673,7 +15682,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get voiceProfileNotesOnTheWay => '您的笔记即将显示在首页';
 
   @override
-  String get voiceProfileRecordingInProgress => 'Omi 正在录制对话。请先结束录制，然后再回来教 Omi 认识您的声音。';
+  String get voiceProfileRecordingInProgress => 'Omi 正在录制对话。请在首页顶部打开这段对话并点按“结束对话”，然后再回来教 Omi 认识您的声音。';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16896,6 +16905,58 @@ class AppLocalizationsZh extends AppLocalizations {
   String get homeSampleConversationLine3 => '好的。周五上午 10 点有空。周三前打给我们，我们就帮你留着。';
 
   @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return '正在准备 $doneString/$totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return '已保存的文件：$savedString/$totalString 个。无法读取：$failedString 个。';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return '可用空间不足。保存这些音频大约需要 $gigabytesString GB 可用空间。';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '有 $count 条录音无法与你的账号匹配',
+      one: '有 1 条录音无法与你的账号匹配',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '它们可能来自这台手机上用过的其他账号。',
+      one: '它可能来自这台手机上用过的其他账号。',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => '下载全部';
 
   @override
@@ -16906,6 +16967,69 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => '手机发热，已暂停';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return '再免费获得 $days 天。你的试用期现在持续到 $date。';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return '再免费获得 $days 天';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return '完成。你的免费试用期现在持续到 $date。';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '第一年 $price/月';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '下一年 $price/月';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return '按年计费：$amount（于 $date 收取），之后每年 $renewal。今天不会收取任何费用。';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return '你的套餐将改为按年计费。按年计费：$amount（于 $date 收取），之后每年 $renewal。今天不会收取任何费用。';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return '以 $price/月 继续使用';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return '完成。$amount 将于 $date 收取。';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount（于 $date 收取）';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return '相当于一年内 $price/月，之后每年 $renewal。今天不会收取任何费用。';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return '你的套餐将改为按年计费。相当于一年内 $price/月，之后每年 $renewal。今天不会收取任何费用。';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => '保留我的套餐';
 
   @override
   String get deviceCalendarTitle => '设备日历';
@@ -16924,4 +17048,154 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => '日历已同步';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => '无免费试用';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price，今天扣款';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Pro 为你带来这些。';
+
+  @override
+  String get syncWaitingAutoRetry => '您的音频已保存在此手机上。Omi 将继续尝试自动上传。';
+
+  @override
+  String get syncBackupChecking => 'Omi 正在检查服务器是否已接收所有实时录制的音频。';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return '这将删除此录音中的全部 $count 个音频文件。';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration 在本手机上尚未确认转写';
+  }
+
+  @override
+  String get syncReviewRecordings => '查看录音';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return '将本手机上的 $duration 录音发送到 Omi 进行转写？这将使用云端分钟数。';
+  }
+
+  @override
+  String get syncSendToCloud => '发送到云端';
+
+  @override
+  String get syncKeepOnPhone => '保留在手机上';
+
+  @override
+  String get syncPhoneReviewFailed => '这些录音目前无法进行云端转写。请稍后再试。';
+
+  @override
+  String get checkingRecording => '正在检查录音…';
+
+  @override
+  String get noFailedRecordings => '暂无失败的录音';
+
+  @override
+  String get reprocessShort => '重新处理';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 个来源',
+      one: '1 个来源',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => '项目';
+
+  @override
+  String get taskProjectUnknown => '项目不可用';
+
+  @override
+  String get taskProjectNew => '新建项目';
+
+  @override
+  String get taskProjectRename => '重命名项目';
+
+  @override
+  String get taskProjectArchive => '归档项目';
+
+  @override
+  String get taskProjectRestore => '恢复项目';
+
+  @override
+  String get taskProjectAnchor => '选择一个未分配的任务来开始此项目。';
+
+  @override
+  String get taskProjectName => '项目名称';
+
+  @override
+  String get taskProjectMove => '移至项目';
+
+  @override
+  String get taskProjectError => '无法更新项目。请重试。';
+
+  @override
+  String get taskProjectLoadError => '无法加载项目。';
+
+  @override
+  String get taskProjectPartial => '部分任务无法移动。请检查项目与任务是否具有相同的目标。';
+
+  @override
+  String get taskProjectArchived => '已归档';
+
+  @override
+  String get taskProjectMismatch => '请选择一个目标相同的未归档项目。';
+
+  @override
+  String taskProjectAuto(String name) {
+    return '已添加到 $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => '无法创建新项目。该任务可能已有项目。';
+
+  @override
+  String get projectCreateAction => '创建项目';
+
+  @override
+  String get projectFirstTask => '首个任务';
+
+  @override
+  String get projectChooseTask => '选择现有任务';
+
+  @override
+  String get projectNoProjects => '暂无项目';
+
+  @override
+  String get projectEmptyHint => '将相关任务归入一个项目，集中管理。';
+
+  @override
+  String get projectAlreadyExists => '已存在同名项目。';
+
+  @override
+  String get projectArchivedHint => '请先恢复该项目，再添加任务。';
+
+  @override
+  String get projectSavedTaskRetry => '任务已保存。请重试以完成项目创建。';
+
+  @override
+  String get projectUseTask => '使用此任务';
+
+  @override
+  String get projectChooseTitle => '选择任务';
+
+  @override
+  String get projectCreatedFeedback => '项目已创建';
+
+  @override
+  String get taskProjectPickerTitle => '项目';
 }

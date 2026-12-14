@@ -117,7 +117,23 @@ def memo(uid, key, fetch):
         return copy.deepcopy(holder.values[scoped_key])
 
 
+# Only during an allowance lookup. Never put grants in Redis or on the subscription wire.
+_funding_snapshot: ContextVar[tuple[str, list[Any]] | None] = ContextVar('funding_snapshot', default=None)
+
+
+@contextmanager
+def observe_funding_snapshot(uid):
+    snapshots = []
+    token = _funding_snapshot.set((uid, snapshots))
+    try:
+        yield snapshots
+    finally:
+        _funding_snapshot.reset(token)
+
+
 def user_snapshot(uid, client, fields=None):
+    observation = _funding_snapshot.get()
+    observe = observation is not None and observation[0] == uid and fields is None
     # Only opted-in requests use a shared entitlement projection so subscription,
     # BYOK and the Stripe customer id share one user-document read without
     # retaining unrelated fields.
@@ -129,17 +145,20 @@ def user_snapshot(uid, client, fields=None):
             key = (uid, ('user_snapshot', plane_id(client)))
             if key not in holder.values:
                 _event('request_read_dedupe', 'snapshot_miss')
-                from config.referral_campaign import GRANT_FIELD, campaign_enabled
-
                 projection = ['subscription', 'byok', 'stripe_customer_id', 'stripe_renewal_state']
-                if campaign_enabled():
-                    projection.append(GRANT_FIELD)
+                if observe:
+                    projection.extend(['cloud_admission_grace', 'support_transcription_credit'])
                 holder.values[key] = client.collection('users').document(uid).get(projection)
+                if observe and observation is not None:
+                    observation[1].append(holder.values[key])
             else:
                 _event('request_read_dedupe', 'snapshot_hit')
             return holder.values[key]
     ref = client.collection('users').document(uid)
-    return ref.get(fields) if fields is not None else ref.get()
+    snapshot = ref.get(fields) if fields is not None else ref.get()
+    if observe and observation is not None:
+        observation[1].append(snapshot)
+    return snapshot
 
 
 def plane_id(client):

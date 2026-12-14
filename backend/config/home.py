@@ -70,7 +70,7 @@ def home_processing_max_age_seconds() -> int | None:
 
 
 def home_failure_age_cutoff_enabled() -> bool:
-    """Default-on: failures older than the cutoff stop presenting as failures on list reads."""
+    """Count unresolved attention past the cutoff without changing visibility or retryability."""
     return modes_default_on(HOME_FAILURE_AGE_CUTOFF_ENABLED_ENV)
 
 

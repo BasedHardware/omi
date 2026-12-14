@@ -28,12 +28,14 @@ type config struct {
 	drainTimeout time.Duration
 	// shutdownGrace is how long SIGTERM waits for sockets to end before closing them 1012.
 	shutdownGrace time.Duration
-	// finalizeTimeout bounds process-scoped finalization tasks at shutdown.
-	finalizeTimeout time.Duration
 	// shadowSettings are the switches every session uses while PUSHD_SETTINGS=fixed.
 	shadowSettings pushd.Settings
 	// adapters selects the production adapters.
 	adapters adapterConfig
+	// sharedSecret is PUSHER_SHARED_SECRET. When nonempty, a trigger stream must present it in
+	// X-Pusher-Secret or is refused 403 before the upgrade; empty accepts every caller, as
+	// Python Pusher does, so callers can be configured before verification is turned on.
+	sharedSecret []byte
 }
 
 const (
@@ -45,10 +47,12 @@ func readConfig(lookup lookupEnv) (config, error) {
 	cfg := config{
 		addr: ":8080", mode: modeShadow, maxSessions: 1000, maxFrameBytes: 4 << 20,
 		receiveTimeout: 300 * time.Second, drainTimeout: 30 * time.Second,
-		shutdownGrace: 0, finalizeTimeout: 30 * time.Second,
 	}
 	if v, ok := lookup("PUSHD_ADDR"); ok && v != "" {
 		cfg.addr = v
+	}
+	if v, ok := lookup("PUSHER_SHARED_SECRET"); ok && v != "" {
+		cfg.sharedSecret = []byte(v)
 	}
 	if v, ok := lookup("PUSHD_MODE"); ok && v != "" {
 		cfg.mode = v
@@ -59,12 +63,13 @@ func readConfig(lookup lookupEnv) (config, error) {
 		return config{}, fmt.Errorf("PUSHD_MODE must be %q or %q", modeShadow, modeServe)
 	}
 	var err error
-	// Serving without a production adapter for every port would silently drop work, so
-	// the adapter check refuses it at startup, like Python's _validate_static_capabilities.
-	if cfg.adapters, err = readAdapterConfig(lookup, cfg.mode); err != nil {
+	if cfg.maxSessions, err = intEnv(lookup, "PUSHD_MAX_SESSIONS", cfg.maxSessions, 1); err != nil {
 		return config{}, err
 	}
-	if cfg.maxSessions, err = intEnv(lookup, "PUSHD_MAX_SESSIONS", cfg.maxSessions, 1); err != nil {
+	// Serving without a production adapter for every port would silently drop work, so
+	// the adapter check refuses it at startup, like Python's _validate_static_capabilities.
+	// serve is also refused when maxSessions sockets could exceed the pod's memory.
+	if cfg.adapters, err = readAdapterConfig(lookup, cfg.mode, cfg.maxSessions); err != nil {
 		return config{}, err
 	}
 	frame, err := intEnv(lookup, "PUSHD_MAX_FRAME_BYTES", int(cfg.maxFrameBytes), 1024)
@@ -77,7 +82,7 @@ func readConfig(lookup lookupEnv) (config, error) {
 		dst *time.Duration
 	}{
 		{"PUSHD_RECEIVE_TIMEOUT", &cfg.receiveTimeout}, {"PUSHD_DRAIN_TIMEOUT", &cfg.drainTimeout},
-		{"PUSHD_SHUTDOWN_GRACE", &cfg.shutdownGrace}, {"PUSHD_FINALIZE_TIMEOUT", &cfg.finalizeTimeout},
+		{"PUSHD_SHUTDOWN_GRACE", &cfg.shutdownGrace},
 	} {
 		if durationErr := durationEnv(lookup, d.key, d.dst); durationErr != nil {
 			return config{}, durationErr
@@ -108,6 +113,18 @@ func intEnv(lookup lookupEnv, key string, fallback, minimum int) (int, error) {
 		return fallback, nil
 	}
 	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || n < minimum {
+		return 0, fmt.Errorf("%s must be an integer of at least %d", key, minimum)
+	}
+	return n, nil
+}
+
+func int64Env(lookup lookupEnv, key string, fallback, minimum int64) (int64, error) {
+	v, ok := lookup(key)
+	if !ok || v == "" {
+		return fallback, nil
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
 	if err != nil || n < minimum {
 		return 0, fmt.Errorf("%s must be an integer of at least %d", key, minimum)
 	}

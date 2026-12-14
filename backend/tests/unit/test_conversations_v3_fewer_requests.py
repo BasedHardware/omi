@@ -35,6 +35,12 @@ LEAN, ON_DEMAND, WRITTEN_ONLY = (
 NOW = datetime.now(timezone.utc)
 
 
+@pytest.fixture(autouse=True)
+def earlier_outline_path(monkeypatch):
+    """The outline tests here cover the path ``OMI_V3_OUTLINE_POLICY=off`` keeps as the kill switch."""
+    monkeypatch.setenv('OMI_V3_OUTLINE_POLICY', 'off')
+
+
 def switch(monkeypatch, *names):
     monkeypatch.setenv(experiments.ENV, ','.join(names))
 

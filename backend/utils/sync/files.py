@@ -12,10 +12,12 @@ from fastapi import HTTPException, UploadFile
 
 from models.conversation_enums import ConversationSource
 from utils.log_sanitizer import sanitize
+from utils.other.owned_paths import is_sync_path_segment, owned_scratch_path
 from utils.request_validation import parse_sync_filename_timestamp
 from utils.sync.capture_clock import capture_time_rejection
 from utils.sync import playback as sync_playback
 from utils.sync.input_limits import BackfillStoragePressure, raise_sync_storage_pressure, sync_pcm_format
+from utils.sync.opus_decode_diagnostics import log_opus_decode_failure
 
 try:
     from opuslib import Decoder
@@ -30,13 +32,16 @@ logger = logging.getLogger(__name__)
 MAX_SYNC_FRAME_BYTES = 65536
 
 
-def _get_opus_decoder_class() -> Any:
+def get_opus_decoder_class() -> Any:
     if Decoder is None:
         raise RuntimeError(
             'Opus sync decoding requires opuslib and the native libopus library. '
             'Install the OS-level Opus package before processing .opus sync files.'
         ) from _opus_import_error
     return Decoder
+
+
+_get_opus_decoder_class = get_opus_decoder_class
 
 
 def _opus_raw_frame_writes_enabled() -> bool:
@@ -63,6 +68,7 @@ def decode_opus_file_to_wav(
 
     decoder = _get_opus_decoder_class()(sample_rate, channels)
     frame_count = 0
+    first_frame: Optional[bytes] = None
     corrupt_stream = False
     raw_frame_writes = _opus_raw_frame_writes_enabled()
 
@@ -94,6 +100,8 @@ def decode_opus_file_to_wav(
                     logger.warning('Opus decode: truncated frame')
                     corrupt_stream = True
                     break
+                if first_frame is None:
+                    first_frame = opus_data
                 try:
                     pcm_frame = decoder.decode(opus_data, frame_size=frame_size)
                     write_frame(pcm_frame)
@@ -105,6 +113,15 @@ def decode_opus_file_to_wav(
                     # keeping the decoded prefix would complete a truncated recording.
                     raise_sync_storage_pressure(e)
                     logger.warning('Opus decode: frame failed exception_type=%s', type(e).__name__)
+                    log_opus_decode_failure(
+                        logger,
+                        error=e,
+                        filename=os.path.basename(opus_file_path),
+                        frame_index=frame_count,
+                        frame=opus_data,
+                        first_frame=first_frame,
+                        decoded_frames=frame_count,
+                    )
                     corrupt_stream = True
                     break
 
@@ -145,14 +162,18 @@ def get_timestamp_from_path(path: str) -> int | float:
 
 
 def retrieve_file_paths(files: List[UploadFile], uid: str) -> List[str]:
-    directory = f'syncing/{uid}/'
+    if not is_sync_path_segment(uid):
+        raise HTTPException(status_code=400, detail='Invalid sync directory')
+    directory = os.path.join('syncing', uid)
+    if os.path.islink(directory):
+        raise HTTPException(status_code=400, detail='Invalid sync directory')
     os.makedirs(directory, exist_ok=True)
     paths: List[str] = []
     for file in files:
         filename = file.filename
         if not filename:
             raise HTTPException(status_code=400, detail='Uploaded file is missing a filename')
-        if os.path.basename(filename) != filename or '/' in filename or '\\' in filename:
+        if not is_sync_path_segment(filename):
             raise HTTPException(
                 status_code=400, detail=f"Invalid file format {filename}, path separators are not allowed"
             )
@@ -179,6 +200,8 @@ def retrieve_file_paths(files: List[UploadFile], uid: str) -> List[str]:
             raise HTTPException(status_code=400, detail=f"Invalid file format {filename}, invalid timestamp")
 
         path = os.path.join(directory, filename)
+        if os.path.islink(path):
+            raise HTTPException(status_code=400, detail='Invalid sync file')
         try:
             with open(path, "wb") as buffer:
                 shutil.copyfileobj(file.file, buffer)
@@ -274,6 +297,17 @@ def _is_pcm_codec(filename: str) -> bool:
     return '_pcm16_' in filename or '_pcm8_' in filename
 
 
+def observed_upload_names(files: list[UploadFile]) -> list[str]:
+    from utils.batch_pipeline import pendant_journal_shadow
+
+    names = [file.filename or '' for file in files]
+    if pendant_journal_shadow.enabled():
+        for file, name in zip(files, names):
+            if detect_source_from_filenames([name]).value == 'omi':
+                pendant_journal_shadow.legacy('upload', getattr(file, 'size', None))
+    return names
+
+
 def detect_source_from_filenames(filenames: List[Optional[str]]) -> ConversationSource:
     """Detect the conversation source for a /v2/sync-local-files batch from uploaded filenames.
 
@@ -293,8 +327,18 @@ def detect_source_from_filenames(filenames: List[Optional[str]]) -> Conversation
     return ConversationSource.omi
 
 
+def sync_wav_path(path: str) -> str:
+    # Preserve the staging directory and any earlier .bin in the recording name.
+    return os.path.splitext(path)[0] + '.wav'
+
+
 @sync_phase('decode_vad')
-def decode_files_to_wav(files_path: List[str], decoded_frames: Optional[dict[str, list[int]]] = None) -> List[str]:
+def decode_files_to_wav(
+    files_path: List[str],
+    decoded_frames: Optional[dict[str, list[int]]] = None,
+    *,
+    allowed_roots: Optional[tuple[str, ...]] = None,
+) -> List[str]:
     """Decode each uploaded sync file, isolating unreadable files from their batch.
 
     A batch shares one sync job, so failing the whole batch on a single bad file
@@ -305,7 +349,14 @@ def decode_files_to_wav(files_path: List[str], decoded_frames: Optional[dict[str
     wav_files: List[str] = []
     unreadable: List[str] = []
     for path in files_path:
-        wav_path = path.replace('.bin', '.wav')
+        # Chat stages under syncing/ and batch workers use private temporary directories.
+        try:
+            owned_scratch_path(path, extra_roots=allowed_roots or ())
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail='Invalid sync file') from error
+        wav_path = sync_wav_path(path)
+        if not path.endswith('.bin') or os.path.islink(path) or os.path.islink(wav_path):
+            raise HTTPException(status_code=400, detail='Invalid sync file')
         frame_samples: Optional[list[int]] = [] if decoded_frames is not None else None
         filename = os.path.basename(path)
         frame_size = 160

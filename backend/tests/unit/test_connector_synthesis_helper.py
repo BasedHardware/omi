@@ -9,6 +9,7 @@ import httpx
 import openai
 import pytest
 
+from utils.byok import set_byok_keys, set_byok_uid, set_validated_byok_keys
 from utils.llm import connector_synthesis
 
 
@@ -17,7 +18,7 @@ def _fake_track_usage(*_args, **_kwargs):
     yield
 
 
-def _patch(monkeypatch, content: str, capture: dict | None = None):
+def patch_llm_response(monkeypatch, content: str, capture: dict | None = None):
     class FakeLLM:
         def invoke(self, messages):
             if capture is not None:
@@ -44,7 +45,7 @@ def test_unsupported_source_raises():
 
 def test_calendar_synthesis_parses_and_dedupes(monkeypatch):
     capture: dict = {}
-    _patch(
+    patch_llm_response(
         monkeypatch,
         '{"memories": ["Runs a weekly standup", "Lives in NYC", ""],'
         ' "tasks": [{"description": "Prep the Q3 demo", "priority": "URGENT", "due_at": "2026-08-11T09:00:00Z"},'
@@ -75,7 +76,7 @@ def test_calendar_synthesis_parses_and_dedupes(monkeypatch):
 
 
 def test_unparseable_response_returns_none(monkeypatch):
-    _patch(monkeypatch, 'not json at all')
+    patch_llm_response(monkeypatch, 'not json at all')
     assert connector_synthesis.synthesize_connector_items('uid', 'gmail', ['From: a | Subject: b | c']) is None
 
 
@@ -96,9 +97,36 @@ def byok_rate_limit_error() -> openai.RateLimitError:
     )
 
 
-def patch_llm_raising(monkeypatch, error: BaseException):
+def openrouter_credit_error() -> openai.APIStatusError:
+    body = {
+        'error': {
+            'message': 'Insufficient credits. This account never purchased credits',
+            'code': 402,
+            'metadata': {'limit_source': 'openrouter_credits'},
+        }
+    }
+    return openai.APIStatusError(
+        f'Error code: 402 - {body}',
+        response=httpx.Response(402, request=httpx.Request('POST', 'https://openrouter.test/v1/chat/completions')),
+        body=body,
+    )
+
+
+@contextmanager
+def openrouter_byok(uid):
+    set_validated_byok_keys({'openrouter': 'test-openrouter-key'}, uid)
+    try:
+        yield
+    finally:
+        set_byok_keys({})
+        set_byok_uid(None)
+
+
+def patch_llm_raising(monkeypatch, error: BaseException, *, callback=None):
     class FailingLLM:
         def invoke(self, messages):
+            if callback is not None:
+                callback.on_llm_error(error)
             raise error
 
     monkeypatch.setattr(connector_synthesis, 'get_llm', lambda feature: FailingLLM())
@@ -117,3 +145,13 @@ def test_untyped_provider_failure_still_returns_none(monkeypatch):
     patch_llm_raising(monkeypatch, RuntimeError('provider exploded'))
 
     assert connector_synthesis.synthesize_connector_items('uid', 'gmail', ['From: a | Subject: b | c']) is None
+
+
+def test_openrouter_credit_error_propagates_only_for_validated_byok(monkeypatch):
+    error = openrouter_credit_error()
+    patch_llm_raising(monkeypatch, error)
+
+    with openrouter_byok('uid'), pytest.raises(openai.APIStatusError) as exc:
+        connector_synthesis.synthesize_connector_items('uid', 'notes', ['Bought a piano'])
+    assert exc.value is error
+    assert connector_synthesis.synthesize_connector_items('uid', 'notes', ['Bought a piano']) is None

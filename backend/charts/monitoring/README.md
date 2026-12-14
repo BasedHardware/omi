@@ -27,6 +27,23 @@ no-data semantics lives in [`expected-targets.prod.yaml`](./expected-targets.pro
   (Parakeet main/LID and the two Cloud Run exporters), a silently deleted release
   is not detected while another release remains healthy. Whole-job absence takes
   roughly 35m to fire, including Prometheus staleness and the 30m pending period.
+- `omi-scrape-backend-integration` (SCA-8627) covers the opposite gap for Cloud
+  Run: the project-wide `max(up)` canary in
+  [`alerts/datasource-health.json`](./alerts/datasource-health.json) stays green
+  while another service is still scraped, so a total Integration namespace outage
+  in the GMP job `omi-cloud-run-application-metrics` is invisible to it. The rule
+  is scoped to `namespace="backend-integration"` and asks Cloud Monitoring for
+  `run.googleapis.com/container/instance_count{service_name="backend-integration"}`
+  as its expectation, so it fires only while Integration is expected to run. It is
+  deliberately faster than the 30m job rules: a 5m absence window plus a 5m pending
+  period fires about 11m after the last sample, and its rule-specific 1m group wait
+  (instead of the 5m warning default) keeps the first routed notification inside the
+  15-minute budget. No instances (scale to zero, a
+  disabled or deleted service) leave that independent query empty or zero and read
+  as NoData, so the rule stays quiet. See
+  [`alerts/scrape-health.json`](./alerts/scrape-health.json) and its replay in
+  `backend/tests/unit/test_gmp_integration_scrape_absence.py`. Roll back by
+  reverting the one rule in both exports and reprovisioning.
 - Managed GKE control-plane exclusions (`kubeProxy` / `kubeScheduler` /
   `kubeControllerManager`) are documented here and owned by #9138 / PR #11093 —
   do not page `TargetDown` for those endpoints.
@@ -709,6 +726,17 @@ missing Helm ownership, and verify the deployed Helm rollback manifest retains
 all live rules. The linked prerequisite documents these remaining live HOLDs.
 The prod NLLB external rule is intentionally absent: the live NLLB HPA uses CPU,
 and adding a metric should be a separate reviewed change.
+
+**Agent-runnable path (SCA-8856):** dispatch `Deploy Cloud Run Metrics Egress`
+from `main` with `adapter_only=true`. As `omi-ci-monitoring-prod@` it captures
+the live ConfigMap, Deployment and APIServices plus the deployed Helm revision,
+runs `diff_prod_adapter.py --require-live-config` on that revision's stored
+manifest and `diff_prod_adapter.py` on the chart 4.14.2 render, writes the prior
+revision and rollback command to the run summary, then runs the atomic
+`helm upgrade` and reads back the Listen rule, metric and HPA. Every other job
+skips. Roll back with `adapter_rollback_revision=<revision>` from that summary.
+The gates hold on a missing APIService, unreviewed rule drift or unadopted Helm
+ownership; adoption itself stays a reviewed manual step.
 
 ### Grafana Dashboards
 

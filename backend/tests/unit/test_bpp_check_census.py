@@ -170,7 +170,6 @@ def test_token_only_follow_up_check_is_counted_without_changing_call_totals(monk
         'cloud_run_gmp_sidecar.yaml',
         'cloud_run_gmp_sync.yaml',
         'cloud_run_gmp_backend_sync.yaml',
-        'cloud_run_gmp_projection_pump.yaml',
     ],
 )
 def test_cloud_run_scrapes_keep_the_census(config):

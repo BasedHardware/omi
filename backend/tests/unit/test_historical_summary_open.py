@@ -204,7 +204,7 @@ def test_global_cap_zero_disables_the_counter(monkeypatch):
 
 def test_budget_denial_is_402_and_spends_no_slot(monkeypatch):
     gates = Gates(monkeypatch, _row())
-    gates.compute.side_effect = HTTPException(status_code=402, detail={'error': 'usage_budget_exhausted'})
+    gates.compute.side_effect = HTTPException(status_code=402, detail={'error': 'cloud_admission_refused'})
     assert _refusal().status_code == 402
     assert gates.reserved == [] and gates.released == []
     gates.process.assert_not_called()
@@ -244,7 +244,7 @@ def test_refusals_never_spend_the_owners_hourly_or_daily_slots(monkeypatch, refu
     if refusal == 'byok':
         monkeypatch.setattr(hs.users_db, 'is_byok_active', lambda uid: True)
     elif refusal == 'budget':
-        gates.compute.side_effect = HTTPException(status_code=402, detail={'error': 'usage_budget_exhausted'})
+        gates.compute.side_effect = HTTPException(status_code=402, detail={'error': 'cloud_admission_refused'})
     elif refusal == 'attempts':
         gates.limits[hs.ATTEMPTS_POLICY] = False
     else:
