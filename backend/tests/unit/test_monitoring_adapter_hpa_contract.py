@@ -4,6 +4,7 @@ import copy
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -11,6 +12,7 @@ import yaml
 from scripts.diff_prod_adapter import (
     API_SERVICES,
     CLAIMABLE_RULE,
+    CLAIMABLE_RULE_LIVE,
     BATCH_PIPELINE_CHAIN_RULE,
     BATCH_PIPELINE_CHAIN_RULE_LIVE,
     ENGINE_AVG_GPU_UTILIZATION_RULE,
@@ -282,7 +284,7 @@ def _comparison_inputs():
     live = _live_config()
     config = expected_config(live)
     deployment = {'kind': 'Deployment', 'spec': {'template': {'spec': {'containers': [{'args': ['--config=x']}]}}}}
-    api = {
+    api: dict[str, Any] = {
         'kind': 'APIService',
         'metadata': {
             'name': 'v1beta1.external.metrics.k8s.io',
@@ -296,7 +298,12 @@ def _comparison_inputs():
     }
     custom_api = copy.deepcopy(api)
     custom_api['metadata']['name'] = 'v1beta1.custom.metrics.k8s.io'
-    rendered = [{'kind': 'ConfigMap', 'data': {'config.yaml': yaml.safe_dump(config)}}, deployment, api, custom_api]
+    rendered: list[dict[str, Any]] = [
+        {'kind': 'ConfigMap', 'data': {'config.yaml': yaml.safe_dump(config)}},
+        deployment,
+        api,
+        custom_api,
+    ]
     live_apis = copy.deepcopy([api, custom_api])
     for live_api in live_apis:
         live_api['spec']['service']['port'] = 443
@@ -472,7 +479,7 @@ def test_rollback_ignores_a_consumed_rule_the_live_adapter_never_served():
 
 
 def test_rollback_refuses_a_target_dropping_a_consumed_pods_metric():
-    rendered, live, deployment, apiservices = _comparison_inputs()
+    _, live, _, _ = _comparison_inputs()
     consumed = next(rule['name']['as'] for rule in yaml.safe_load(live['data']['config.yaml'])['rules'])
     target, live, deployment, apiservices = _rollback_target_without(consumed)
     hpas = {'items': [_live_hpa('prod-omi-backend', 'hpa', _pods_hpa_metric(consumed))]}
@@ -520,18 +527,41 @@ def test_claimable_adapter_requires_complete_same_scrape_before_deduplication():
     supplied = yaml.safe_load((CHARTS / 'batch-pipeline-worker/prometheus-adapter-rules.yaml').read_text())
     for rules in (supplied['external'], _values_config()['externalRules']):
         assert [rule for rule in rules if rule['name']['as'] == CLAIMABLE_RULE['name']['as']] == [CLAIMABLE_RULE]
+        admissible = next(r for r in rules if r['name']['as'] == 'omi_batch_pipeline_admissible_ready_units')
+        assert CLAIMABLE_RULE['seriesQuery'] == admissible['seriesQuery']
+        assert CLAIMABLE_RULE['name']['matches'] == admissible['name']['matches']
     query = CLAIMABLE_RULE['metricsQuery']
     assert 'max by (namespace, worker_release)' in query
     assert 'sum without (priority)' in query and 'count without (priority)' in query and '== 3' in query
-    assert query.count('priority=~"fresh|recent|deep"') == 2
+    assert query.count('priority=~"fresh|recent|deep"') == 4
     from utils.batch_pipeline import claimable_ready
 
     assert f'claimable_refreshed_at_seconds{{<<.LabelMatchers>>}} < {claimable_ready.CAPACITY_TTL}' in query
     assert f'claimable_census_at_seconds{{<<.LabelMatchers>>}} < {claimable_ready.CENSUS_TTL}' in query
-    assert 'capacity_refreshed_at_seconds' not in query and 'vector(0)' not in query
+    assert 'capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 60' in query and 'vector(0)' not in query
+
+
+@pytest.mark.parametrize('existing', [None, CLAIMABLE_RULE_LIVE, CLAIMABLE_RULE])
+def test_claimable_upgrade_accepts_only_reviewed_rules(existing):
     live = _live_config()
-    live['externalRules'].append(copy.deepcopy(CLAIMABLE_RULE))
+    if existing is not None:
+        live['externalRules'].append(copy.deepcopy(existing))
     assert expected_config(live) == normalized_config(_values_config())
+
+
+def test_claimable_rollback_preserves_consumed_metric():
+    target, live, deployment, apiservices = _comparison_inputs()
+    live['data']['config.yaml'] = target[0]['data']['config.yaml']
+    config = yaml.safe_load(live['data']['config.yaml'])
+    config['externalRules'][config['externalRules'].index(CLAIMABLE_RULE)] = CLAIMABLE_RULE_LIVE
+    target[0]['data']['config.yaml'] = yaml.safe_dump(config)
+    hpas = {'items': [_live_hpa('prod', 'batch', _external_hpa_metric(CLAIMABLE_RULE['name']['as']))]}
+    assert rollback_errors(target, live, deployment, apiservices, hpas) == []
+
+
+def test_claimable_upgrade_rejects_drift():
+    live = _live_config()
+    live['externalRules'].append(copy.deepcopy(CLAIMABLE_RULE_LIVE))
     live['externalRules'][-1]['metricsQuery'] = 'vector(0)'
     with pytest.raises(ValueError, match='claimable'):
         expected_config(live)
@@ -544,7 +574,7 @@ def test_claimable_promql_deduplicates_and_rejects_incomplete_or_stale_sources(t
     scope = 'namespace="prod",worker_release="batch"'
     expr = CLAIMABLE_RULE['metricsQuery'].replace('<<.LabelMatchers>>', scope)
 
-    def source(job, priorities=(3, 193, 4), refreshed=540, census=300):
+    def source(job, priorities=(3, 193, 4), refreshed: int | None = 540, census: int | None = 300):
         labels = f'{scope},pod="one",job="{job}",worker_process="0"'
         rows = [
             (f'ready_units{{{labels},priority="{priority}"}}', value)
@@ -557,6 +587,18 @@ def test_claimable_promql_deduplicates_and_rejects_incomplete_or_stale_sources(t
             if value is not None
         ]
 
+    def capacity(job, priorities=(), refreshed=550):
+        labels = f'{scope},pod="one",job="{job}",worker_process="0"'
+        rows = [(f'capacity_refreshed_at_seconds{{{labels}}}', refreshed)]
+        rows.extend(
+            (f'admissible_ready_units{{{labels},priority="{priority}"}}', value)
+            for priority, value in zip(('fresh', 'recent', 'deep'), priorities)
+        )
+        return [
+            {'series': 'omi_batch_pipeline_' + metric, 'values': f'_ _ _ _ _ _ _ _ _ _ {value}'}
+            for metric, value in rows
+        ]
+
     def case(rows, expected=None):
         samples = [] if expected is None else [{'labels': '{' + scope + '}', 'value': expected}]
         return {
@@ -565,15 +607,27 @@ def test_claimable_promql_deduplicates_and_rejects_incomplete_or_stale_sources(t
             'promql_expr_test': [{'expr': expr, 'eval_time': '10m', 'exp_samples': samples}],
         }
 
+    surge = capacity('a', (3, 53370, 4))
     cases = [
-        case(source('a') + source('b') + source('old', (500, 500, 500), census=120), 200),
-        case(source('a', (0, 0, 0)), 0),
-        case(source('a', (3, 193)) + source('b', (None, None, 4))),
-        case(source('a', refreshed=420)),
-        case(source('a', refreshed=601)),
-        case(source('a', census=601)),
-        case(source('a', census=120)),
-        case(source('a', census=None) + source('b', refreshed=None)),
+        case(
+            source('a')
+            + source('b')
+            + source('old', (500, 500, 500), census=120)
+            + surge
+            + capacity('b')
+            + capacity('old'),
+            200,
+        ),
+        case(source('a', (0, 0, 0)) + surge, 0),
+        case(surge + capacity('b', (3, 53370, 4)), 53377),
+        case(source('a', (3, 193)) + source('b', (None, None, 4)) + surge + capacity('b'), 53377),
+        case(source('a', refreshed=420) + surge, 53377),
+        case(source('a', refreshed=601) + surge, 53377),
+        case(source('a', census=601) + surge, 53377),
+        case(source('a', census=120) + surge, 53377),
+        case(source('a', census=None) + source('b', refreshed=None) + surge + capacity('b'), 53377),
+        case(source('a') + capacity('a', (3, 193, 4), refreshed=540)),
+        case(source('a') + capacity('b', (3, 193))),
         case([]),
     ]
     fixture = tmp_path / 'claimable.yaml'

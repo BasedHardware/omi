@@ -14,7 +14,7 @@ API_SERVICES = {'v1beta1.custom.metrics.k8s.io', 'v1beta1.external.metrics.k8s.i
 SLOT_B_PODS = 'pod=~"prod-omi-backend-listen-slot-b-.*"'
 LISTEN_REQUEST_COUNT = 'stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count'
 SLOT_B_TARGET = 'backend_target_name="custom-domains-api-omi-me-backend-listen-slot-b-49a4-be"'
-SLOT_B_LISTEN_RULES = (
+SLOT_B_LISTEN_RULES: tuple[dict[str, Any], ...] = (
     {
         'name': {'as': 'backend_listen_active_ws_connections_per_pod_slot_b'},
         'seriesQuery': f'backend_listen_active_ws_connections{{{SLOT_B_PODS}}}',
@@ -62,7 +62,7 @@ RECORD_SEAL_RULE: dict[str, Any] = {
     '  (time() - omi_record_seal_refreshed_at_seconds < 60)\n)',
 }
 # Pin the opt-in rule independently of both renders.
-CLAIMABLE_RULE: dict[str, Any] = {
+CLAIMABLE_RULE_LIVE: dict[str, Any] = {
     'seriesQuery': 'omi_batch_pipeline_claimable_ready_units{namespace!="",worker_release!="",priority=~"fresh|recent|deep"}',
     'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
     'name': {'matches': '^omi_batch_pipeline_claimable_ready_units$', 'as': 'omi_batch_pipeline_claimable_ready_units'},
@@ -78,6 +78,46 @@ CLAIMABLE_RULE: dict[str, Any] = {
   (0 <= time() - omi_batch_pipeline_claimable_refreshed_at_seconds{<<.LabelMatchers>>} < 180)
   and
   (0 <= time() - omi_batch_pipeline_claimable_census_at_seconds{<<.LabelMatchers>>} < 480)
+)""",
+}
+CLAIMABLE_RULE: dict[str, Any] = {
+    'seriesQuery': 'omi_batch_pipeline_admissible_ready_units{namespace!="",worker_release!="",priority=~"fresh|recent|deep"}',
+    'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
+    'name': {
+        'matches': '^omi_batch_pipeline_admissible_ready_units$',
+        'as': 'omi_batch_pipeline_claimable_ready_units',
+    },
+    'metricsQuery': """max by (namespace, worker_release) (
+  sum without (priority) (
+    omi_batch_pipeline_claimable_ready_units{priority=~"fresh|recent|deep",<<.LabelMatchers>>}
+  )
+  and
+  (count without (priority) (
+    omi_batch_pipeline_claimable_ready_units{priority=~"fresh|recent|deep",<<.LabelMatchers>>}
+  ) == 3)
+  and
+  (0 <= time() - omi_batch_pipeline_claimable_refreshed_at_seconds{<<.LabelMatchers>>} < 180)
+  and
+  (0 <= time() - omi_batch_pipeline_claimable_census_at_seconds{<<.LabelMatchers>>} < 480)
+  and
+  (0 <= time() - omi_batch_pipeline_capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 60)
+)
+or
+sum by (namespace, worker_release) (
+  max by (namespace, worker_release, priority) (
+    omi_batch_pipeline_admissible_ready_units{priority=~"fresh|recent|deep",<<.LabelMatchers>>}
+    and ignoring (priority)
+    (0 <= time() - omi_batch_pipeline_capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 60)
+  )
+)
+and on (namespace, worker_release) (
+  count by (namespace, worker_release) (
+    max by (namespace, worker_release, priority) (
+      omi_batch_pipeline_admissible_ready_units{priority=~"fresh|recent|deep",<<.LabelMatchers>>}
+      and ignoring (priority)
+      (0 <= time() - omi_batch_pipeline_capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 60)
+    )
+  ) == 3
 )""",
 }
 # The worker heartbeat keeps non-leader pods in the GPU busy-time HPA metric.
@@ -122,7 +162,7 @@ BATCH_PIPELINE_CHAIN_RULE_LIVE: dict[str, Any] = {
 }
 # Parakeet queue-age rules (50737e86a7), held back from prod for the Listen-only
 # render; dev serves them already.
-PARAKEET_QUEUE_RULES = [
+PARAKEET_QUEUE_RULES: list[dict[str, Any]] = [
     {
         'seriesQuery': f'parakeet_batch_lane_oldest_pending_seconds{{namespace!="",pod!="",lane="{lane}"}}',
         'resources': {'overrides': {'namespace': {'resource': 'namespace'}, 'pod': {'resource': 'pod'}}},
@@ -206,6 +246,8 @@ def expected_config(live):
     shadow = [r for r in expected['externalRules'] if r['name']['as'] == CLAIMABLE_RULE['name']['as']]
     if not shadow:
         expected['externalRules'].append(copy.deepcopy(CLAIMABLE_RULE))
+    elif shadow == [CLAIMABLE_RULE_LIVE]:
+        shadow[0].update(copy.deepcopy(CLAIMABLE_RULE))
     elif shadow != [CLAIMABLE_RULE]:
         raise ValueError('Unexpected live claimable shadow rule: reconcile and review first')
     for slot_b_rule in SLOT_B_LISTEN_RULES:
