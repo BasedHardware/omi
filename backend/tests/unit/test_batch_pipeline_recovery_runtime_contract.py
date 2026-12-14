@@ -70,7 +70,7 @@ def test_recovery_targets_integration_with_declared_platform_timeout(environment
             next(e['value'] for e in rendered if e['name'] == 'BATCH_PIPELINE_RECOVERY_TASKS_QUEUE') == queue['value']
         )
         for name in ('backend-sync', 'backend-sync-backfill'):
-            host_env = {entry['name']: entry['value'] for entry in rendered_services[name]['env']}
+            host_env = {entry['name']: entry['value'] for entry in rendered_services[name]['env'] if 'value' in entry}
             assert host_env['BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE'] == audience['value']
             assert host_env['BATCH_PIPELINE_RECOVERY_TASKS_QUEUE'] == queue['value']
     workflow = yaml.safe_load((ROOT / '.github/workflows/gcp_backend.yml').read_text())
