@@ -7640,6 +7640,9 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Koneksi ini memerlukan login baru.';
+
+  @override
   String get mcpConnectionFailed => 'Gagal terhubung ke server MCP';
 
   @override

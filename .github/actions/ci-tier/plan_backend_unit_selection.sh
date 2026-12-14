@@ -4,8 +4,7 @@
 #
 #   mode=all      run the full suite (nightly, ci:full label, kill switch, or
 #                 any lookup failure; also workflow_dispatch and non-main pushes)
-#   mode=pr       pull request: changed files against the live base (unchanged)
-#                 and in-scope merge groups
+#   mode=pr       pull request: changed files against the live base
 #   mode=main     push to main: changed files since the last main push run of
 #                 this workflow that succeeded, plus a rotating 1/8 slice of the
 #                 full suite, so the whole suite still runs every ~8 pushes and
@@ -135,7 +134,7 @@ print(f"{str(ci_full).lower()}\t{str(full_ci).lower()}\t{group_pr_numbers}")
     if [ "$group_ci_full" = true ]; then
       emit all "" "" "ci:full label in queued PR group #$pr_number" "$base" true
     fi
-    emit all "" "" "queued PR group #$pr_number touches backend/" "$base" "$group_full_ci"
+    emit all "" "" "queued PR group #$pr_number is in backend unit scope" "$base" "$group_full_ci"
     ;;
   pull_request)
     # A re-run keeps the original event payload, so read the current labels:

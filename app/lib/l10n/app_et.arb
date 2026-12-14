@@ -2413,6 +2413,7 @@
     "connectExternalAiTools": "Ühenda välised AI tööriistad",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count} tööriista edukalt ühendatud",
+    "mcpSignInNeeded": "See ühendus vajab uut sisselogimist.",
     "mcpConnectionFailed": "MCP serveriga ühendamine ebaõnnestus",
     "authorizingMcpServer": "Autoriseerimine…",
     "whereDidYouHearAboutOmi": "Kuidas sa meid leidsid?",

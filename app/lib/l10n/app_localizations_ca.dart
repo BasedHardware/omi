@@ -7680,6 +7680,9 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Aquesta connexió necessita un inici de sessió nou.';
+
+  @override
   String get mcpConnectionFailed => 'No s\'ha pogut connectar al servidor MCP';
 
   @override

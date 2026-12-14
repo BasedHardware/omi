@@ -7705,6 +7705,9 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Kailangan ng bagong pag-sign in para sa koneksyong ito.';
+
+  @override
   String get mcpConnectionFailed => 'Nabigo ang pagkonekta sa MCP server';
 
   @override

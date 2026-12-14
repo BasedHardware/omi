@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "این اتصال به ورود دوباره نیاز دارد.",
     "mcpConnectionFailed": "اتصال به سرور MCP ناموفق بود",
     "authorizingMcpServer": "تأیید هویت…",
     "whereDidYouHearAboutOmi": "چگونه ما را پیدا کردید؟",

@@ -1092,7 +1092,9 @@ async def sync_local_files_v2(
         # Reuse the first answer. At 0, preserve the old wrapper + conditional second lookup,
         # including its different lock decision if allowance state changes between calls.
         if lever_enabled('sync_allowance_single_resolve', uid):
-            allowance = await run_blocking(critical_executor, resolve_transcription_allowance, uid)
+            allowance = await run_blocking(
+                critical_executor, resolve_transcription_allowance, uid, provision_subscription=False
+            )
             has_credits = allowance.managed
         else:
             has_credits = await run_blocking(critical_executor, has_transcription_credits, uid)
@@ -1100,7 +1102,9 @@ async def sync_local_files_v2(
         should_lock = False
         if not has_credits:
             if allowance is None:
-                allowance = await run_blocking(critical_executor, resolve_transcription_allowance, uid)
+                allowance = await run_blocking(
+                    critical_executor, resolve_transcription_allowance, uid, provision_subscription=False
+                )
             should_lock = (
                 allowance.reason not in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
                 and allowance.reason != 'usage_budget_exhausted'
@@ -1111,7 +1115,9 @@ async def sync_local_files_v2(
     # phone keeps it and retries after the UTC day rolls. No server hold is created.
     if backfill_hours_cap.cap_enabled() and lane_decision.lane is SyncLane.BACKFILL and repair_identity is None:
         if allowance is None:
-            allowance = await run_blocking(critical_executor, resolve_transcription_allowance, uid)
+            allowance = await run_blocking(
+                critical_executor, resolve_transcription_allowance, uid, provision_subscription=False
+            )
         if await run_blocking(
             critical_executor, _backfill_day_cap_defers, uid, lane_decision.lane, repair_identity, allowance
         ):

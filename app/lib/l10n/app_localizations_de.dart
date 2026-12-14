@@ -7698,6 +7698,9 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Für diese Verbindung ist eine neue Anmeldung nötig.';
+
+  @override
   String get mcpConnectionFailed => 'Verbindung zum MCP-Server fehlgeschlagen';
 
   @override

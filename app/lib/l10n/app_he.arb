@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "החיבור הזה דורש התחברות מחדש.",
     "mcpConnectionFailed": "חיבור לשרת MCP נכשל",
     "authorizingMcpServer": "מאשר…",
     "whereDidYouHearAboutOmi": "איך גילית את Omi?",

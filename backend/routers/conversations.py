@@ -131,6 +131,7 @@ from utils.conversations.process_conversation import (
     retrieve_in_progress_conversation,
 )
 from utils.conversations import lifecycle as lifecycle_service
+from utils.conversations.v3 import Conflict as V3Conflict
 from utils.conversations import share_email
 from utils.conversations.meeting_receipt import record_finalized_meeting_receipt
 from utils.integration_telemetry import emit_posthog_event
@@ -1265,6 +1266,8 @@ def reprocess_conversation(
         retry_response = error
         if isinstance(error, (ProcessingNotCompleted, ProcessingPersistenceFenced)):
             retry_response = reprocess_not_completed_http_exception(error)
+        elif isinstance(error, V3Conflict) and str(error) == 'account_deletion':
+            retry_response = HTTPException(status_code=403, detail='account_deletion_in_progress')
         elif isinstance(error, RequestDeadlineExceeded):
             retry_response = reprocess_request_budget_http_exception(elapsed_seconds=time.monotonic() - started)
         if isinstance(rate_limit_expiry, int):

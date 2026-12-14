@@ -1,0 +1,38 @@
+# Prod release prod-omi-apid in prod-omi-backend (README.md, Prod wiring). Installed only by
+# gcp_backend.yml mode=apid-install, which supplies image.digest and pins canary.weight=0 and
+# trafficEnabled=false: the release publishes the standalone NEG's endpoints and no traffic.
+replicaCount: 2
+envStage: prod
+trafficEnabled: false
+image:
+  repository: gcr.io/based-hardware/apid
+  tag: ""
+  # Supplied at install time: --set-string image.digest=sha256:...
+  digest: ""
+# A read-only Go binary: small requests so two pods schedule on busy nodes, room to burst.
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi
+# The backend's existing Redis, wired as the other prod-omi-backend pods wire it.
+redisHostConfigMap:
+  name: prod-omi-backend-config
+  key: REDIS_DB_HOST
+redisPasswordSecret:
+  name: prod-omi-backend-secrets
+  key: REDIS_DB_PASSWORD
+redisPort: "13151"
+canary:
+  enabled: true
+  weight: 0
+  method: GET
+  path: /v2/desktop/update-policy
+  negName: prod-apid-neg
+  serviceAccountName: prod-omi-apid
+  firestoreProject: based-hardware
+  firestoreDatabase: omi-uc1
+  flagsFirestoreProject: based-hardware
+  flagsFirestoreDatabase: omi-flags

@@ -2413,6 +2413,7 @@
     "connectExternalAiTools": "Savienot ārējos AI rīkus",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "Veiksmīgi savienoti {count} rīki",
+    "mcpSignInNeeded": "Šim savienojumam ir jāpierakstās vēlreiz.",
     "mcpConnectionFailed": "Neizdevās savienoties ar MCP serveri",
     "authorizingMcpServer": "Autorizēšana…",
     "whereDidYouHearAboutOmi": "Kā jūs mūs atradāt?",
