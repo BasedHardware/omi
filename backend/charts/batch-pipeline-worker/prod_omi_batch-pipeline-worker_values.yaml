@@ -160,7 +160,9 @@ worker:
   # lanes 180 audio-h/GPU-h. 4 is the worker's WORKER_PIPELINE_DEPTH_MAX.
   # Rollback: pipelineDepth 3 (values-only Helm roll).
   pipelineDepth: 3
-  servingMetricsMinRefreshSeconds: 60
+  # Base 30 s: the HPA adapter rejects capacity samples >= 60 s old, and a 60 s refresh
+  # plus scrape lag left 15.4% of samples stale (max 80 s), failing FailedGetExternalMetric
+  # and pinning replicas. Rollback: servingMetricsMinRefreshSeconds: 60 (values-only roll).
   # Matches the prod backend hosts (deploy contract reader-split invariant):
   # window allocation 100, replica recovery explicitly off, and the
   # independently-approved language recovery activation.
