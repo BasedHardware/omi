@@ -164,6 +164,8 @@ def test_malformed_status_class_fails_closed(guard):
     [
         ('empty-http', 'UNAVAILABLE', 'request series are missing'),
         ('scale-up', 'PASS', None),
+        ('scale-down', 'PASS', None),
+        ('zero-replicas', 'UNAVAILABLE', 'not fully ready'),
         ('changed-template', 'UNAVAILABLE', 'template changed'),
         ('missing-receipt-template', 'UNAVAILABLE', 'template is missing or mixed'),
         ('mixed-template', 'UNAVAILABLE', 'template is missing or mixed'),
@@ -203,8 +205,11 @@ def test_full_chart_cli_binds_the_settled_window_to_the_rollout_template(
         }
 
     original_pods = [ready_pod(name, NOW - 30, 'candidate') for name in sorted(PODS)]
+    live_pods = original_pods.copy()
+    if scenario == 'scale-down':
+        original_pods.append(ready_pod('pusher-removed', NOW - 30, 'candidate'))
     identity = guard.validate_live_identity(
-        deployment(2, 1),
+        deployment(len(original_pods), 1),
         {'items': original_pods},
         namespace=guard.NAMESPACE,
         repository='pusher',
@@ -212,8 +217,9 @@ def test_full_chart_cli_binds_the_settled_window_to_the_rollout_template(
     )
     if scenario == 'missing-receipt-template':
         identity.pop('pod_template_hash')
-    live_pods = original_pods.copy()
-    if scenario != 'empty-http':
+    if scenario == 'zero-replicas':
+        live_pods = []
+    elif scenario not in {'empty-http', 'scale-down'}:
         live_pods.append(ready_pod('pusher-added', NOW + 300, 'candidate'))
     if scenario == 'changed-template':
         live_pods = [ready_pod(pod['metadata']['name'], NOW + 300, 'other') for pod in live_pods]
@@ -278,7 +284,7 @@ def test_full_chart_cli_binds_the_settled_window_to_the_rollout_template(
     assert guard.main() == (0 if verdict == 'PASS' else 1)
     result = json.loads(capsys.readouterr().out)
     assert result['verdict'] == verdict
-    if scenario in {'empty-http', 'scale-up'}:
+    if scenario in {'empty-http', 'scale-up', 'scale-down'}:
         assert seen_ends == [end, end]
         assert diagnostic_windows == ([(end, PODS)] if scenario == 'empty-http' else [])
     else:
