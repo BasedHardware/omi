@@ -185,4 +185,4 @@ def test_ready_usage_only_reaches_the_funded_allowance(monkeypatch):
     assert not allowed
     assert seen[-1]['ready_usage_only'] is True
     stt_cap_dispatch.sync_admission('uid', 1, 'parakeet', lane='batch')
-    assert seen[-1]['ready_usage_only'] is False
+    assert 'ready_usage_only' not in seen[-1]

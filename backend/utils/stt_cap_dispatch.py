@@ -133,7 +133,8 @@ def sync_admission(
         if not funded_processing.consent_allows(uid):
             allowed, reason = False, DispatchReason.CONSENT_DENIED
         else:
-            allowance = funded_allowance(uid, lane=lane, backfill=backfill, ready_usage_only=ready_usage_only)
+            extra = {'ready_usage_only': True} if ready_usage_only else {}
+            allowance = funded_allowance(uid, lane=lane, backfill=backfill, **extra)
             if not allowance.managed:
                 record_audio(lane, 'held', provider, seconds, allowance.reason == 'plan_allowance_exhausted')
             allowed, reason = allowance.managed, allowance_decision_reason(allowance)
