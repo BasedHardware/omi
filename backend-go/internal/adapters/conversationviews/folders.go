@@ -80,11 +80,9 @@ func pageScan(scan docstore.GroupScan) docstore.GroupScan {
 }
 
 type pageOptions struct {
-	pending map[string]string
-	// last receives the last scanned row, which Python's next cursor names.
-	last                                *docstore.ScanRow
-	now                                 time.Time
-	archive, hideHome, captures, folder bool
+	pending                   map[string]string
+	now                       time.Time
+	archive, hideHome, folder bool
 }
 
 func (s *Store) readPage(ctx context.Context, call apix.Call, scan docstore.GroupScan, opts pageOptions) (conversations.Page, error) {
@@ -162,9 +160,6 @@ func (opts pageOptions) refill(previous, limit, refills int, page *conversations
 func (s *Store) consumeWindow(tx docstore.TenantReadTx, owner string, rows []docstore.ScanRow, opts pageOptions, check bool, skip *int, page *conversations.Page, limit int) (bool, error) {
 	visibleOffset := opts.archive && !opts.folder
 	for _, candidate := range rows {
-		if opts.last != nil {
-			*opts.last = candidate
-		}
 		if !visibleOffset && *skip > 0 {
 			*skip--
 			continue
@@ -219,7 +214,7 @@ func dreamDuplicate(fields map[string]any) bool {
 
 func (opts pageOptions) hidden(fields map[string]any) bool {
 	if fields["status"] == "failed" || opts.hideHome && fields["home_hidden"] == true ||
-		opts.captures && fields["v3_derived"] == true || !opts.captures && fields["recording"] == true {
+		fields["recording"] == true {
 		return true
 	}
 	if opts.archive {

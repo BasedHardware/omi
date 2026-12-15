@@ -122,8 +122,8 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
 		out, err = s.recordUpload(ctx, tx, uid, handle, chunks, details, plan)
-		if err == nil && !details.AcceptBy.IsZero() {
-			err = acceptBy(ctx, tx, details.AcceptBy)
+		if err == nil {
+			err = s.fence(ctx, tx, handle, details.AcceptBy)
 		}
 		return err
 	})
@@ -136,6 +136,21 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 // acceptBy is the admission's last statement before commit: the database's own
 // clock must still be before the deadline, or the whole admission, including
 // its queued downstream work, rolls back. Only the commit itself follows it.
+// fence refuses an admission past its acceptance deadline. AfterFence runs only
+// for an admission that passed it, still inside the transaction.
+func (s *Store) fence(ctx context.Context, tx pgx.Tx, handle string, deadline time.Time) error {
+	if deadline.IsZero() {
+		return nil
+	}
+	if err := acceptBy(ctx, tx, deadline); err != nil {
+		return err
+	}
+	if s.AfterFence != nil {
+		s.AfterFence(ctx, handle)
+	}
+	return nil
+}
+
 func acceptBy(ctx context.Context, tx pgx.Tx, deadline time.Time) error {
 	var open bool
 	if err := tx.QueryRow(ctx, "SELECT clock_timestamp() < $1", deadline).Scan(&open); err != nil {

@@ -99,7 +99,7 @@ func TestCountAndNoiseAnswerAsPython(t *testing.T) {
 		{"shape aware start", "/v1/conversations/count?start_date=2026-01-01T00:00:00Z", seedCountShape, 200, `{"count":8,"sources":null}`, 10},
 		// A naive bound: Python compares it with r1's aware created_at and raises (500).
 		// Reads up to the raise: count 1, layer stream 2.
-		{"shape naive start", "/v1/conversations/count?start_date=2026-01-01", seedCountShape, 500, `{"detail":"Internal Server Error"}`, 3},
+		{"shape naive start", "/v1/conversations/count?start_date=2026-01-01", seedCountShape, 500, `Internal Server Error`, 3},
 		// Python's own 400 before any read.
 		{"many sources and statuses", "/v1/conversations/count?sources=omi,phone&statuses=completed,processing", seedCountShape, 400,
 			`{"detail":"multiple sources cannot be combined with multiple statuses"}`, 0},

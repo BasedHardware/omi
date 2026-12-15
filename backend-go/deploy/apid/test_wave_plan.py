@@ -994,9 +994,10 @@ def test_the_backend_read_carries_only_plain_drift_list_names(monkeypatch):
         wave_plan.plan(snapshot(), "C1", 0, 10, backend_env=two)
 
 
-def seen(counts=None, targets=2, series=4, revision=REVISION, sampled=None):
-    """wave_observe.py's `refusals`: Managed Prometheus coverage, exported series and counts."""
-    return {"counter": "omi_apid_conversation_read_refused_total", "scraped_targets": {revision: targets},
+def seen(counts=None, targets=2, series=4, revision=REVISION, sampled=None, pods=2):
+    """wave_observe.py's `refusals`: kubectl pods, Managed Prometheus coverage, exported series and counts."""
+    return {"counter": "omi_apid_conversation_read_refused_total", "pods": {REVISION: pods},
+            "scraped_targets": {revision: targets},
             "series": {revision: series}, "sampled": {revision: series if sampled is None else sampled},
             "counts": {revision: counts or {}}}
 
@@ -1023,6 +1024,9 @@ def test_any_counted_refusal_stops_the_conversation_ramp(monkeypatch):
 def test_unscraped_or_unexported_refusals_hold_and_no_flag_accepts_them(monkeypatch):
     conv_wave(monkeypatch)
     for refusals, reason in ((seen(targets=0), "refusals-unscraped:conversation-reads"),
+                             # Panel F3 (#28725): one of two pods has no `up` series at all.
+                             (seen(targets=1), "refusals-unscraped:conversation-reads"),
+                             (seen(targets=2, pods=3), "refusals-unscraped:conversation-reads"),
                              (seen(revision="b" * 40), "refusals-unscraped:conversation-reads"),
                              (seen(series=0), "refusals-unexported:conversation-reads"),
                              (seen(sampled=3), "refusals-unsampled:conversation-reads")):
