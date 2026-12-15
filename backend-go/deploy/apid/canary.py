@@ -85,7 +85,8 @@ def current_weight(snapshot: dict) -> int:
 
 
 def plan(snapshot: dict, from_weight: int, to_weight: int) -> dict:
-    """A fingerprint-fenced patch: forward one stage at a time, or straight back to the inverse."""
+    """A fingerprint-fenced patch: forward one stage at a time, or straight back to the inverse.
+    On route rules it also carries the map's `tests`, regenerated for the planned matcher."""
     if from_weight not in STAGES or to_weight not in STAGES:
         raise ValueError('weight is outside the reviewed stage plan')
     if to_weight > from_weight and STAGES.index(to_weight) != STAGES.index(from_weight) + 1:
@@ -97,9 +98,10 @@ def plan(snapshot: dict, from_weight: int, to_weight: int) -> dict:
     matchers = deepcopy(snapshot['pathMatchers'])
     matcher = _matcher({**snapshot, 'pathMatchers': matchers})
     if urlmap.mode(matcher) == 'route':
-        matchers[matchers.index(matcher)] = urlmap.managed_plan(matcher, ROUTES, PRIORITY, DESCRIPTION, to_weight,
-                                                                INCUMBENT, TARGET)
-        return {'fingerprint': snapshot['fingerprint'], 'pathMatchers': matchers}
+        planned = urlmap.managed_plan(matcher, ROUTES, PRIORITY, DESCRIPTION, to_weight, INCUMBENT, TARGET)
+        matchers[matchers.index(matcher)] = planned
+        return {'fingerprint': snapshot['fingerprint'], 'pathMatchers': matchers,
+                'tests': urlmap.with_tests(snapshot.get('tests', []), CONTRACT['host'], planned)}
     matcher['pathRules'] = [r for r in matcher.get('pathRules', []) if PATH not in r['paths']]
     if to_weight:
         matcher['pathRules'].append(rule(to_weight))

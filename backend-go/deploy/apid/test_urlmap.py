@@ -48,8 +48,9 @@ def api(snapshot):
 
 
 def apply(snap, patch):
+    """urlMaps.patch (JSON merge patch): each top-level key in the body replaces the map's."""
     assert patch["fingerprint"] == snap["fingerprint"]
-    return {**snap, "pathMatchers": patch["pathMatchers"]}
+    return {**snap, **patch}
 
 
 SAMPLES = ["/", "/v1/sync-local-files", "/v1/sync/audio/x", "/v1/sync/audio", "/v2/sync-local-files/abc",
@@ -77,6 +78,26 @@ def test_route_rules_take_the_first_match_by_priority_and_method():
     assert urlmap.resolve(m, "POST", "/a/b") == {"service": "prefix"}
     assert urlmap.resolve(m, "GET", "/t/1/x") == {"service": "tpl"}
     assert urlmap.resolve(m, "GET", "/t/1/2/x") == {"service": "d"}
+
+
+@pytest.mark.parametrize("path", ["/v1/mcp?x=1", "/v1/mcp#frag", "/v1/sync/audio/x?y=/z", "/v1/sync/audio?/x"])
+def test_both_modes_match_the_path_without_its_query_string(path):
+    for m in (api(live()), api(converted(live()))):
+        bare = path.split("?")[0].split("#")[0]
+        for method in urlmap.METHODS:
+            assert urlmap.resolve(m, method, path) == urlmap.resolve(m, method, bare)
+    assert urlmap.resolve(api(live()), "GET", "/v1/sync/audio?/x") == {"service": canary.INCUMBENT}
+
+
+def test_route_rules_ignore_the_query_string_for_every_predicate():
+    m = {"defaultService": "d", "routeRules": [
+        {"priority": 1, "matchRules": [{"fullPathMatch": "/a"}], "service": "full"},
+        {"priority": 2, "matchRules": [{"prefixMatch": "/p/"}], "service": "prefix"},
+        {"priority": 3, "matchRules": [{"pathTemplateMatch": "/t/{id=*}"}], "service": "tpl"},
+    ]}
+    assert urlmap.resolve(m, "GET", "/a?b=c") == {"service": "full"}
+    assert urlmap.resolve(m, "GET", "/p?/x") == {"service": "d"}  # `?/x` is query, not path
+    assert urlmap.resolve(m, "GET", "/t/1?x=/2") == {"service": "tpl"}
 
 
 @pytest.mark.parametrize("match", [
@@ -345,6 +366,75 @@ def test_restore_puts_back_only_the_api_matcher_and_keeps_later_changes_elsewher
         wave_plan.restore(saved, {**now, "name": "other"})
 
 
+def test_restore_refuses_when_another_host_selects_the_saved_matcher():
+    saved = live()
+    now = converted(saved)
+    # Matcher names reassigned since the save: api.omi.me moved to a new matcher, and the old
+    # name now serves another host. Writing the saved matcher back would reroute that host.
+    now["hostRules"][1]["pathMatcher"] = "api-v2"
+    api_v2 = {**deepcopy(now["pathMatchers"][1]), "name": "api-v2"}
+    now["pathMatchers"].append(api_v2)
+    now["hostRules"].append({"hosts": ["beta.omi.me"], "pathMatcher": "api-omi-me"})
+    with pytest.raises(ValueError, match="serves"):
+        wave_plan.restore(saved, now)
+    # An extra host on the same matcher is a change too.
+    now = converted(saved)
+    now["hostRules"][1]["hosts"].append("api2.omi.me")
+    with pytest.raises(ValueError):
+        wave_plan.restore(saved, now)
+
+
 def test_restore_drops_the_tests_key_when_none_remain():
     saved = live()
     assert "tests" not in wave_plan.restore(saved, converted(saved))
+
+
+# --- Plans keep the map's tests true (Google rejects an update whose tests fail) -----------------
+
+def assert_tests_hold(snap):
+    m = api(snap)
+    assert urlmap.test_failures("api.omi.me", m, snap.get("tests", [])) == []
+    assert [t for t in snap["tests"] if t["host"] == "api.omi.me"] == urlmap.tests("api.omi.me", m)
+
+
+def test_every_stage_and_inverse_keeps_every_test_true():
+    """From the live shape (update-policy carried at 100), every update-policy stage and its
+    inverse, then every wave stage and its inverse, leave only tests the resolver agrees with."""
+    snap = converted(live(canary.rule(100)))
+    snap["tests"].insert(0, {"host": "apps.omi.me", "path": "/", "service": ROOT + "apps-be"})
+    assert_tests_hold(snap)
+    seen = 0
+    snap = apply(snap, canary.plan(snap, 100, 0))  # the emergency inverse on the converted map
+    assert_tests_hold(snap)
+    assert canary.PATH not in {t["path"] for t in snap["tests"]}
+    for before, after in zip(canary.STAGES, canary.STAGES[1:]):
+        snap = apply(snap, canary.plan(snap, before, after))
+        assert_tests_hold(snap)
+        assert_tests_hold(apply(snap, canary.plan(snap, after, 0)))
+        seen += 2
+    for name in NAMES:
+        for before, after in zip(wave_plan.STAGES, wave_plan.STAGES[1:]):
+            snap = apply(snap, wave_plan.plan(snap, name, before, after))
+            assert_tests_hold(snap)
+            assert_tests_hold(apply(snap, wave_plan.plan(snap, name, after, 0)))
+            seen += 2
+    assert seen == 2 * (len(canary.STAGES) - 1) + 2 * len(NAMES) * (len(wave_plan.STAGES) - 1)
+    assert snap["tests"][0] == {"host": "apps.omi.me", "path": "/", "service": ROOT + "apps-be"}
+
+
+def test_a_stale_test_is_caught():
+    """The audit's case: dropping the update-policy rule but keeping its test fails."""
+    snap = converted(live(canary.rule(100)))
+    patch = canary.plan(snap, 100, 0)
+    stale = {**snap, "pathMatchers": patch["pathMatchers"]}  # the old plan body: no tests
+    assert urlmap.test_failures("api.omi.me", api(stale), stale["tests"])
+    assert wave_plan.dry_diff(snap, stale)["problems"]
+
+
+def test_a_method_scoped_rule_gets_no_test():
+    snap = converted(live())
+    snap = apply(snap, canary.plan(snap, 0, 1))
+    for w in canary.STAGES[2:]:
+        snap = apply(snap, canary.plan(snap, canary.STAGES[canary.STAGES.index(w) - 1], w))
+    # GET reaches apid, POST reaches backend: no single service a methodless test could assert.
+    assert canary.PATH not in {t["path"] for t in snap["tests"]}

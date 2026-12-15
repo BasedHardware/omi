@@ -10,6 +10,7 @@ Semantics modelled here, from the URL-map reference (docs.cloud.google.com, 2026
 - Route rules: first match in ascending `priority`. A rule matches if any of its matchRules
   matches; within a matchRule the path predicate and every header match must hold.
   `headerName: ":method"` with `exactMatch` matches the HTTP method.
+- Both modes match the path without any text from the first `?` or `#` on.
 """
 
 from __future__ import annotations
@@ -94,6 +95,7 @@ def match_rule_matches(match: dict, method: str, path: str) -> bool:
 
 def resolve(matcher: dict, method: str, path: str) -> dict:
     """The target a request reaches through this path matcher."""
+    path = re.split(r'[?#]', path, maxsplit=1)[0]
     if mode(matcher) == 'route':
         for rule in sorted(matcher['routeRules'], key=lambda r: r['priority']):
             if any(match_rule_matches(m, method, path) for m in rule['matchRules']):
@@ -247,18 +249,38 @@ def _name(t: dict) -> str:
 
 
 def tests(host: str, matcher: dict) -> list[dict]:
-    """URL-map tests: one per path predicate of a plain-service rule, plus the default.
+    """URL-map tests: one per path predicate that every method resolves to one plain service,
+    plus the default.
 
-    Tests assert the backend for a host and path (UrlMapTest.service). Weighted rules have no
-    single expected service and are left to the dry diff, as are method cases (see README).
+    Tests assert the backend for a host and path (UrlMapTest.service), with no method. Weighted
+    rules have no single expected service, and a path whose target depends on the method (a
+    `:method`-scoped apid rule) has none either; both are left to the dry diff (see README).
+    OPTIONS never takes a method-scoped rule, so a path every method agrees on also gives a
+    request with no method that answer.
     """
     out = [{'description': 'api default', 'host': host, 'path': '/url-map-sample-default',
             'service': default_target(matcher)['service']}]
     for path in rule_samples(matcher):
-        t = resolve(matcher, 'GET', path)
-        if 'service' in t:
-            out.append({'description': f'api {path}', 'host': host, 'path': path, 'service': t['service']})
+        found = [resolve(matcher, method, path) for method in METHODS]
+        if 'service' in found[0] and all(t == found[0] for t in found):
+            out.append({'description': f'api {path}', 'host': host, 'path': path, 'service': found[0]['service']})
     return out
+
+
+def with_tests(existing: list[dict], host: str, matcher: dict) -> list[dict]:
+    """A map's tests with this host's regenerated from its matcher; other hosts' kept as they are.
+    Google rejects an update whose tests fail, so every write of the matcher carries these."""
+    out = [t for t in existing if t.get('host') != host] + tests(host, matcher)
+    if len(out) > LIMITS['tests']:
+        raise ValueError(f'{len(out)} URL-map tests exceed the cap of {LIMITS["tests"]}')
+    return out
+
+
+def test_failures(host: str, matcher: dict, map_tests: list[dict]) -> list[str]:
+    """Every (method, test) of this host whose expected service the matcher does not reach."""
+    return [f'test {t["path"]} expects {_name({"service": t["service"]})}, {method} reaches {_name(got)}'
+            for t in map_tests if t.get('host') == host
+            for method in METHODS if (got := resolve(matcher, method, t['path'])) != {'service': t['service']}]
 
 
 def managed_rules(matcher: dict, description: str, url_paths: set[str]) -> list[dict]:

@@ -128,7 +128,8 @@ def current_weight(snapshot: dict, name: str) -> int:
 
 
 def plan(snapshot: dict, name: str, from_weight: int, to_weight: int) -> dict:
-    """A fingerprint-fenced patch: forward one stage at a time, or straight back to weight 0."""
+    """A fingerprint-fenced patch: forward one stage at a time, or straight back to weight 0.
+    On route rules it also carries the map's `tests`, regenerated for the planned matcher."""
     w = wave(name)
     if from_weight not in STAGES or to_weight not in STAGES:
         raise ValueError('weight is outside the reviewed wave stages')
@@ -142,9 +143,11 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int) -> dict:
     matchers = deepcopy(snapshot['pathMatchers'])
     matcher = canary._matcher({**snapshot, 'pathMatchers': matchers})
     if urlmap.mode(matcher) == 'route':
-        matchers[matchers.index(matcher)] = urlmap.managed_plan(
+        planned = urlmap.managed_plan(
             matcher, routes(w), priority(name), description(name), to_weight, canary.INCUMBENT, canary.TARGET)
-        return {'fingerprint': snapshot['fingerprint'], 'pathMatchers': matchers}
+        matchers[matchers.index(matcher)] = planned
+        return {'fingerprint': snapshot['fingerprint'], 'pathMatchers': matchers,
+                'tests': urlmap.with_tests(snapshot.get('tests', []), canary.CONTRACT['host'], planned)}
     matcher['pathRules'] = [r for r in matcher.get('pathRules', []) if not own & set(r['paths'])]
     if to_weight:
         matcher['pathRules'].append(rule(w, to_weight))
@@ -210,22 +213,22 @@ def convert(snapshot: dict) -> dict:
     # Output-only fields from `describe`; `validate` and `import` refuse them.
     out = {k: deepcopy(v) for k, v in snapshot.items() if k not in OUTPUT_ONLY}
     out['pathMatchers'] = [converted if m['name'] == matcher['name'] else m for m in out['pathMatchers']]
-    host = canary.CONTRACT['host']
-    kept = [t for t in snapshot.get('tests', []) if t.get('host') != host]
-    out['tests'] = kept + urlmap.tests(host, converted)
-    if len(out['tests']) > urlmap.LIMITS['tests']:
-        raise ValueError(f'{len(out["tests"])} URL-map tests exceed the cap of {urlmap.LIMITS["tests"]}')
+    out['tests'] = urlmap.with_tests(snapshot.get('tests', []), canary.CONTRACT['host'], converted)
     return out
 
 
 def restore(saved: dict, live: dict) -> dict:
     """The rollback map: the live map with only the api.omi.me path matcher and api.omi.me tests
     put back from the saved pre-conversion map. Everything else, other hosts' changes since the
-    conversion included, stays as it is live. Keeps the live fingerprint, so the import is fenced."""
+    conversion included, stays as it is live. Keeps the live fingerprint, so the PUT is fenced.
+    Refuses unless the same hosts select that matcher in both maps."""
     if saved.get('name') != live.get('name'):
         raise ValueError('the saved map is for another URL map')
     name = canary._matcher(saved)['name']
     canary._matcher(live)  # the live map still routes api.omi.me through one matcher
+    hosts = lambda m: sorted(h for r in m['hostRules'] if r['pathMatcher'] == name for h in r['hosts'])
+    if hosts(saved) != hosts(live):
+        raise ValueError(f'path matcher {name} serves {hosts(live)} live but {hosts(saved)} in the saved map')
     old = next(m for m in saved['pathMatchers'] if m['name'] == name)
     host = canary.CONTRACT['host']
     out = {k: deepcopy(v) for k, v in live.items() if k not in OUTPUT_ONLY}
@@ -261,11 +264,8 @@ def dry_diff(before: dict, after: dict, apid_routes: list[dict] = (), python_rou
     if [t for t in before.get('tests', []) if t.get('host') != host] != [t for t in after.get('tests', []) if t.get('host') != host]:
         problems.append('tests for other hosts changed')
     samples = urlmap.rule_samples(a) + urlmap.rule_samples(b) + _samples(list(apid_routes), list(python_routes))
-    for t in after.get('tests', []):
-        if t.get('host') == host:
-            samples.append(t['path'])
-            if urlmap.resolve(b, 'GET', t['path']) != {'service': t['service']}:
-                problems.append(f'test {t["path"]} expects {t["service"]}')
+    samples += [t['path'] for t in after.get('tests', []) if t.get('host') == host]
+    problems += urlmap.test_failures(host, b, after.get('tests', []))
     changed = urlmap.diff(a, b, samples)
     return {'equivalent': not problems and not changed, 'problems': problems, 'changed': changed,
             'samples': len(set(samples)) * len(urlmap.METHODS),
