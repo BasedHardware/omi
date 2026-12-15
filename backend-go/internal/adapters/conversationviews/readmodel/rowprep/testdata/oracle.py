@@ -288,6 +288,134 @@ case('rowprep-user-title', base_row(user_title='My own title'))
 case('rowprep-user-title-blank', base_row(user_title='   '))
 case('rowprep-user-title-no-structured', base_row(user_title='Mine', structured='not a map'))
 
+# ---- cases: speaker-grouping sidecars --------------------------------------------------------
+
+LIVE = NOW.timestamp() + 3600
+SHADOW = {'cluster': 'c-1'}
+
+
+def grouped(index, values, record_id=None, **extra):
+    record = {'id': f'seg-{index}' if record_id is None else record_id, 'values': values}
+    return segment(index, f'Grouped {index}.', speaker_grouping_internal=sidecar(record), **extra)
+
+
+def timing(scope, members, store='batch'):
+    return {'scope': scope, 'timing_store': store, 'segments': members}
+
+
+case(
+    'rowprep-sidecar-revealed',
+    base_row(
+        transcript_segments=[
+            grouped(
+                0,
+                {
+                    'provider_speaker': {'id': 1, 'scope': 'live:abc'},
+                    'speaker_grouping_shadow': SHADOW,
+                    'speaker_grouping_shadow_expires_at': LIVE,
+                },
+            ),
+            segment(1, 'Plain extras.', provider_speaker={'id': 9}, speaker_grouping_shadow=SHADOW),
+        ]
+    ),
+)
+case(
+    'rowprep-sidecar-shadow-expired',
+    base_row(
+        transcript_segments=[
+            grouped(0, {'provider_speaker': {'id': 1}, 'speaker_grouping_shadow': SHADOW,
+                        'speaker_grouping_shadow_expires_at': NOW.timestamp() - 1}),
+            grouped(1, {'speaker_grouping_shadow': SHADOW, 'speaker_grouping_shadow_expires_at': True}),
+            grouped(2, {'speaker_grouping_shadow': SHADOW, 'speaker_grouping_shadow_expires_at': LIVE + 31 * 86400}),
+        ]
+    ),
+)
+case(
+    'rowprep-sidecar-rejected',
+    base_row(
+        transcript_segments=[
+            grouped(0, {'provider_speaker': {'id': 1}}, record_id='seg-9'),
+            segment(1, 'Corrupt.', speaker_grouping_internal='not-a-sealed-record'),
+            segment(2, 'Wrong type.', speaker_grouping_internal=5),
+            segment(3, 'Null.', speaker_grouping_internal=None, provider_speaker={'id': 2}),
+            segment(4, 'Values not a map.', speaker_grouping_internal=sidecar({'id': 'seg-4', 'values': [1]})),
+            'a bare string segment',
+        ]
+    ),
+)
+case(
+    'rowprep-sidecar-timing-unit',
+    base_row(
+        transcript_segments=[
+            segment(
+                0,
+                'Unit head.',
+                speaker_grouping_internal=sidecar(
+                    {
+                        'id': 'seg-0',
+                        'timing_unit': timing(
+                            'final:batch:unit-1',
+                            {'seg-0': {'id': 3, 'provider': 'deepgram'}, 'seg-1': {'id': 4, 'provider': None}},
+                        ),
+                    }
+                ),
+            ),
+            segment(1, 'Unit member.'),
+            segment(
+                2,
+                'Duplicate scope.',
+                speaker_grouping_internal=sidecar(
+                    {'id': 'seg-2', 'timing_unit': timing('final:batch:unit-1', {'seg-2': {'id': 5, 'provider': 'x'}})}
+                ),
+            ),
+            segment(
+                3,
+                'Conversation scope refused.',
+                speaker_grouping_internal=sidecar(
+                    {
+                        'id': 'seg-3',
+                        'timing_unit': timing('final:batch:conversation:c', {'seg-3': {'id': 6, 'provider': 'x'}}),
+                    }
+                ),
+            ),
+            segment(
+                4,
+                'Bool id refused.',
+                speaker_grouping_internal=sidecar(
+                    {'id': 'seg-4', 'timing_unit': timing('final:batch:unit-4', {'seg-4': {'id': True, 'provider': 'x'}})}
+                ),
+            ),
+            segment(
+                5,
+                'Second unit, sync store.',
+                speaker_grouping_internal=sidecar(
+                    {
+                        'id': 'seg-5',
+                        'timing_unit': timing('final:batch:unit-5', {'seg-5': {'id': 7, 'provider': 'é'}}, 'sync'),
+                    }
+                ),
+            ),
+        ]
+    ),
+)
+case(
+    'rowprep-sidecar-segment-cap',
+    base_row(
+        transcript_segments=[segment(i, f'Line {i}.') for i in range(256)]
+        + [grouped(256, {'provider_speaker': {'id': 1}}), grouped(257, {'provider_speaker': {'id': 2}})]
+    ),
+)
+SEALED_GROUPED = [grouped(0, {'provider_speaker': {'id': 8}})]
+case(
+    'rowprep-sidecar-enhanced',
+    base_row(
+        data_protection_level='enhanced',
+        transcript_segments=sealed_json(SEALED_GROUPED),
+        transcript_segments_compressed=True,
+    ),
+    transcript=('encrypted', 'ok', SEALED_GROUPED),
+)
+
 
 if __name__ == '__main__':
     json.dump([run(spec) for spec in CASES], sys.stdout, indent=1, sort_keys=True)
