@@ -189,7 +189,11 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "timeout-minutes"): "30",
     ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
     ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "timeout-minutes"): "30",
-    # Mobile merge-group lanes use their own scope resolution after checkout.
+    # Mobile merge-group lanes use their own scope resolution after checkout,
+    # and start only when one slim merge-group-scope runner selected them or
+    # could not decide (SCA-9202: 96 of 120 groups selected no mobile lane).
+    ("mobile-app-checks.yml", "merge-group-scope", "runs-on"): SLIM_RUNNER,
+    ("mobile-app-checks.yml", "merge-group-scope", "timeout-minutes"): "15",
     ("mobile-app-checks.yml", "generated-files-merge-group", "runs-on"): "ubuntu-latest",
     ("mobile-app-checks.yml", "generated-files-merge-group", "timeout-minutes"): "20",
     ("mobile-app-checks.yml", "analyze-and-test-merge-group", "runs-on"): "ubuntu-latest",

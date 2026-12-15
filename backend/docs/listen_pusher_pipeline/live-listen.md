@@ -212,9 +212,17 @@ serving cohort require owner-bound quote evidence before paid work, and source
 revisions are fenced at canonical apply. Original capture is retained. See the
 required-intake ownership, switches and cost/ramp in [the Dream runbook](../runbooks/dream-agent.md#memory-intake-is-independent-of-dream-cleanup).
 Shadow writes only admission state and encrypted reports, preserving finalization, user records, questions and vocabulary. See [the dream runbook](../runbooks/dream-agent.md).
-Dream vocabulary is optional capture context: `DREAM_AGENT_VOCABULARY_STT=true` combines encrypted per-user vocabulary spellings with existing live and offline-sync keyterms;
-read failure uses existing terms with fallback telemetry.
-Vocabulary and STT gate defaults remain off.
+Live and offline-sync keyterms come from one per-user vocabulary (`utils/llm/known_spellings.user_vocabulary`):
+preference terms (Omi first), accepted Dream spellings, trusted People names, then proper nouns that recur in
+memories; at most 100 terms, explicit terms first. Parakeet takes them as keywords. Modulate Velma-2 takes them as
+`custom_terms`, which carry no fee: managed live sessions send them in the first text frame before audio, and the batch
+provider stage sends them in the request's `config` form field.
+**Omi never sends custom vocabulary to Soniox**, live or batch: Soniox bills context as input tokens on every request
+and config frame (idle reopens included), so its configs carry no `context` (David 2026-12-14).
+`DREAM_AGENT_VOCABULARY_STT` defaults on; `false` restores the preference terms alone and sends Modulate no `custom_terms`.
+`USER_VOCABULARY_MEMORY_SEED=false` drops the memory nouns. Memories are read fresh on every request; trusted
+People names are shared in Redis keyed by the People generation, so a dismissed or renamed person stops at its
+write. A read that misses the 0.75 s connect budget uses existing terms with fallback telemetry.
 
 Conversation processing adds a shared **Known spellings** block from Dream vocabulary
 (including aliases) and trustworthy active People names. `CONVERSATION_KNOWN_SPELLINGS` defaults
