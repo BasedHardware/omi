@@ -34,6 +34,9 @@ def boost_installed(monkeypatch, request):
 DIGEST = "sha256:" + "a" * 64
 REVISION = "a" * 40
 NAMES = [w["name"] for w in wave_plan.CONTRACT["waves"]]
+REAL_INSTALL = wave_plan.apid_install_drift
+# Waves path rules can hold. The poll waves select requests by query, which needs route rules.
+PATH_NAMES = [w["name"] for w in wave_plan.CONTRACT["waves"] if not any(wave_plan.predicates(r) for r in w["routes"])]
 LISTEN = canary.ROOT + "custom-domains-api-omi-me-backend-listen-49a4-be"
 SYNC = canary.ROOT + "sync-be"
 
@@ -64,7 +67,9 @@ def test_waves_are_disjoint_cumulative_and_leave_the_canary_path_alone():
         assert {r["unit"] for r in w["routes"]} <= set(allow)
         for r in w["routes"]:
             assert r["method"] in ("GET", "HEAD", "POST")
-            if "{" in r["pattern"]:
+            if "{" in r["pattern"] and wave_plan.predicates(r):
+                assert "urlPath" not in r  # route rules hold the template itself
+            elif "{" in r["pattern"]:
                 assert r["urlPath"].endswith("*") and r["pattern"].startswith(r["urlPath"][:-1])
             else:
                 assert "urlPath" not in r
@@ -252,16 +257,48 @@ def test_audit_refuses_a_unit_with_no_read_only_route():
 OPEN_LOOPS_BACKEND = {"backend-prod-00001": [{"name": "REVIEW_SURFACE_MODE", "value": "on"}]}
 
 
+CONTRACT_WAVES = {w["name"]: w for w in deepcopy(wave_plan.CONTRACT["waves"])}
+
+
+def installed_manifest(env):
+    """An installed apid release (as `helm get manifest`) whose container carries `env`."""
+    import yaml
+    return yaml.safe_dump({"kind": "Deployment", "spec": {"template": {"spec": {"containers": [
+        {"name": "apid", "args": ["serve", "--allowlist=x"], "env": [{"name": e["name"], "value": e["value"]} for e in env]}]}}}})
+
+
+def matching_backend(w):
+    """A backend revision whose drift-list names hold exactly what each precondition asks."""
+    env = {}
+    for _, pre in wave_plan.route_preconditions(w):
+        rules = pre["backendEnv"]
+        apid = {e["name"]: e["value"] for e in w["env"]}
+        env.update({n: "false" for n in rules.get("off", [])})
+        env.update({n: "off" for n in rules.get("modeOff", [])})
+        env.update({n: apid[n] for n in rules.get("sameAsApid", []) if n in apid})
+        if "levers" in rules:
+            env[rules["levers"]["name"]] = apid.get(rules["levers"]["name"], "")
+    return {"backend-prod-00001": [{"name": k, "value": v} for k, v in sorted(env.items())]}
+
+
 @pytest.fixture(autouse=True)
-def open_loops_backend(monkeypatch):
+def contract_waves_read_a_matching_backend(monkeypatch):
+    # Walks and stage tests plan the contract's waves against a backend that meets their
+    # preconditions; the drift refusals themselves are tested with explicit readings.
     real = wave_plan.backend_drift
 
     def drift(w, backend_env):
-        names = set(wave_plan.backend_env_names(w))
-        if backend_env is None and names and names <= {"REVIEW_SURFACE_MODE"}:
-            backend_env = OPEN_LOOPS_BACKEND
+        if backend_env is None and CONTRACT_WAVES.get(w["name"]) == w:
+            backend_env = matching_backend(w)
         return real(w, backend_env)
     monkeypatch.setattr(wave_plan, "backend_drift", drift)
+    real_install = wave_plan.apid_install_drift
+
+    def install(w, apid_manifest):
+        if apid_manifest is None:  # the installed release carries the wave's env (tested directly below)
+            apid_manifest = installed_manifest(w["env"])
+        return real_install(w, apid_manifest)
+    monkeypatch.setattr(wave_plan, "apid_install_drift", install)
 
 
 def snapshot(*rules, default=canary.INCUMBENT):
@@ -278,7 +315,7 @@ def apply(snap, patch):
     return {**snap, "pathMatchers": patch["pathMatchers"]}
 
 
-@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("name", PATH_NAMES)
 def test_plan_walks_every_wave_stage_and_back_to_zero(name):
     start = snapshot(canary.rule(100))  # the update-policy canary already serving
     live = start
@@ -293,12 +330,17 @@ def test_plan_walks_every_wave_stage_and_back_to_zero(name):
 
 def test_waves_stage_independently():
     live = snapshot()
-    for name in NAMES:
+    for name in PATH_NAMES:
         live = apply(live, wave_plan.plan(live, name, 0, 10))
     live = apply(live, wave_plan.plan(live, "2A", 10, 100))
-    assert [wave_plan.current_weight(live, n) for n in NAMES] == [100] + [10] * (len(NAMES) - 1)
+    assert [wave_plan.current_weight(live, n) for n in PATH_NAMES] == [100] + [10] * (len(PATH_NAMES) - 1)
     live = apply(live, wave_plan.plan(live, "2B", 10, 0))
-    assert [wave_plan.current_weight(live, n) for n in NAMES] == [100, 0] + [10] * (len(NAMES) - 2)
+    assert [wave_plan.current_weight(live, n) for n in PATH_NAMES] == [100, 0] + [10] * (len(PATH_NAMES) - 2)
+    # The poll waves are never live on path rules, and refuse to plan there.
+    for name in set(NAMES) - set(PATH_NAMES):
+        assert wave_plan.current_weight(live, name) == 0
+        with pytest.raises(ValueError, match="cannot express"):
+            wave_plan.plan(live, name, 0, 10)
 
 
 def test_weighted_wave_rule_splits_between_incumbent_and_apid():
@@ -455,7 +497,8 @@ def test_boosted_rate_limits_match_python():
 def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ceiling():
     # Half of a 10% hour of measured 24 h traffic (lead decision, SCA-9164), floor 10, ceiling 300.
     sized = {w["name"]: wave_plan.slo(w)["minCanaryRequests"] for w in wave_plan.CONTRACT["waves"]}
-    assert sized == {"2A": 128, "2B": 300, "2C": 10, "2D": 10, "receipts-wait": 300}
+    assert sized == {"2A": 128, "2B": 300, "2C": 10, "2D": 10, "receipts-wait": 300, "P1": 300, "P2": 12}
+    assert int(6034 / 24 * 0.10 / 2) == 12  # P2, sized
     assert int(61644 / 24 * 0.10 / 2) == 128  # 2A, sized
     assert 61 / 24 * 0.10 < 10  # 2C (open-loops out): under the floor, so it plans with an acceptance like 2D
     assert [w["name"] for w in wave_plan.CONTRACT["waves"] if wave_plan.low_traffic(w)] == ["2C", "2D"]
@@ -947,9 +990,10 @@ def test_the_backend_read_carries_only_plain_drift_list_names(monkeypatch):
         wave_plan.plan(snapshot(), "C1", 0, 10, backend_env=two)
 
 
-def seen(counts=None, targets=2, series=4, revision=REVISION, sampled=None):
-    """wave_observe.py's `refusals`: Managed Prometheus coverage, exported series and counts."""
-    return {"counter": "omi_apid_conversation_read_refused_total", "scraped_targets": {revision: targets},
+def seen(counts=None, targets=2, series=4, revision=REVISION, sampled=None, pods=2):
+    """wave_observe.py's `refusals`: kubectl pods, Managed Prometheus coverage, exported series and counts."""
+    return {"counter": "omi_apid_conversation_read_refused_total", "pods": {REVISION: pods},
+            "scraped_targets": {revision: targets},
             "series": {revision: series}, "sampled": {revision: series if sampled is None else sampled},
             "counts": {revision: counts or {}}}
 
@@ -976,6 +1020,9 @@ def test_any_counted_refusal_stops_the_conversation_ramp(monkeypatch):
 def test_unscraped_or_unexported_refusals_hold_and_no_flag_accepts_them(monkeypatch):
     conv_wave(monkeypatch)
     for refusals, reason in ((seen(targets=0), "refusals-unscraped:conversation-reads"),
+                             # Panel F3 (#28725): one of two pods has no `up` series at all.
+                             (seen(targets=1), "refusals-unscraped:conversation-reads"),
+                             (seen(targets=2, pods=3), "refusals-unscraped:conversation-reads"),
                              (seen(revision="b" * 40), "refusals-unscraped:conversation-reads"),
                              (seen(series=0), "refusals-unexported:conversation-reads"),
                              (seen(sampled=3), "refusals-unsampled:conversation-reads")):
@@ -998,3 +1045,17 @@ def test_go_defaults_do_not_stand_in_for_the_backends_conversation_stage(monkeyp
     w["env"] = [e for e in w["env"] if e["name"] != "CONVERSATIONS_V3_STAGE"]
     problems, _ = wave_plan.backend_drift(w, backend())
     assert problems == ["backend-prod-00001 (conversation-reads): CONVERSATIONS_V3_STAGE is 'all' on backend, None in apid's chart values"]
+
+
+def test_planning_a_compared_wave_reads_the_installed_apid():
+    """Panel F2 (#28725): the drift check compares backend with the wave's chart env; a plan
+    also proves the installed release carries it, so a wave cannot pass against values apid
+    does not run."""
+    w = wave_plan.wave("P1")
+    assert "CONVERSATIONS_V3_STAGE" in wave_plan.apid_compared_names(w)
+    assert REAL_INSTALL(w, installed_manifest(w["env"])) == []
+    stale = [e if e["name"] != "CONVERSATIONS_V3_STAGE" else {**e, "value": "beta"} for e in w["env"]]
+    assert REAL_INSTALL(w, installed_manifest(stale)) == ["CONVERSATIONS_V3_STAGE is 'beta' in the installed apid, 'all' in the wave"]
+    with pytest.raises(ValueError, match="pass --apid-manifest"):
+        REAL_INSTALL(w, None)
+    assert REAL_INSTALL(wave_plan.wave("2A"), None) == []  # nothing compared, nothing to read
