@@ -611,7 +611,9 @@ def observation(name="2A", weight=10, **changes):
         "incumbent": {"requests": 9000, "status_5xx": 1, "p99_ms": 150},
         # wave_observe.py's shape: status-level parity, judged per route.
         "parity": {"level": "status", "routes": {wave_plan.route_key(r): judged() for r in w["routes"]}},
-        "pods": {"pods": 2, "restarts": 0, "max_memory_bytes": 100 * 2**20, "memory_limit_bytes": 2**30},
+        "pods": {"pods": 2, "restarts": 0, "max_memory_bytes": 100 * 2**20, "memory_limit_bytes": 2**30,
+                 "created": {"apid-a": "2026-12-15T14:56:51Z", "apid-b": "2026-12-15T14:57:04Z"}},
+        "window": {"start": "2026-12-15T16:39:10Z", "end": "2026-12-15T17:39:10Z"},
     }
     if wave_plan.backend_env_names(w):
         obs["backend_env"] = matching_backend(w)  # wave_observe.py reads it for a wave with backend preconditions
@@ -752,8 +754,8 @@ def test_receipts_wait_steps_through_50_under_its_own_latency_limit():
 
 
 @pytest.mark.parametrize("pods", [
-    {"pods": 2, "restarts": 1, "max_memory_bytes": 100 * 2**20, "memory_limit_bytes": 2**30},
-    {"pods": 2, "restarts": 0, "max_memory_bytes": 900 * 2**20, "memory_limit_bytes": 2**30},
+    {"pods": 2, "restarts": 1, "max_memory_bytes": 100 * 2**20, "memory_limit_bytes": 2**30, "created": {}},
+    {"pods": 2, "restarts": 0, "max_memory_bytes": 900 * 2**20, "memory_limit_bytes": 2**30, "created": {}},
 ])
 def test_receipts_wait_rolls_back_on_a_pod_restart_or_memory_near_the_limit(pods):
     assert decision(wave_plan.gate(receipts(pods=pods), "receipts-wait", REVISION, 10)) == {
@@ -1142,3 +1144,15 @@ def test_backend_env_names_without_a_wave_is_every_waves_drift_list():
     names = json.loads(out.stdout)
     assert out.returncode == 0 and "REVIEW_SURFACE_MODE" in names
     assert set(wave_plan.backend_env_names(wave_plan.wave("P1"))) <= set(names)
+
+
+def test_a_pod_replaced_inside_the_window_holds_as_its_own_reason():
+    """2A rollback (SCA-9167): a node scale-down swapped an apid pod on the same revision with no
+    restart; the gate now names it."""
+    swapped = {"apid-a": "2026-12-15T14:56:51Z", "apid-c": "2026-12-15T17:27:59Z"}
+    result = wave_plan.gate(observation("2A", pods__created=swapped), "2A", REVISION, 10)
+    assert result["decision"] == "HOLD"
+    assert "pods-replaced:apid-c (created after 2026-12-15T16:39:10Z)" in result["reasons"]
+    for missing in ({"pods__created": None}, {"window": {}}):
+        with pytest.raises(ValueError, match="window.start` and `pods.created"):
+            wave_plan.gate(observation("2A", **missing), "2A", REVISION, 10)

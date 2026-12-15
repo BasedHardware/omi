@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 from copy import deepcopy
 import json
+from datetime import datetime
 from pathlib import Path
 import re
 import sys
@@ -259,6 +260,15 @@ def route_preconditions(w: dict) -> list[tuple[str, dict]]:
     wave serves any of them."""
     keys = {route_key(r) for r in w['routes']}
     return [(n, pre) for n, pre in CONTRACT.get('routePreconditions', {}).items() if keys & set(pre['routes'])]
+
+
+
+def _utc(value: str) -> datetime:
+    """An RFC 3339 time with a zone (Kubernetes and the window both write Z)."""
+    t = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    if t.tzinfo is None:
+        raise ValueError(f'{value!r} has no time zone')
+    return t
 
 
 def backend_env_names(w: dict) -> list[str]:
@@ -640,8 +650,16 @@ def gate(observation: dict, name: str, revision: str, weight: int, accept_unobse
                         f'two samples in the window)')
         counts = seen['counts'].get(revision, {})
         thin += [f'refused:{k} ({counter} {canary._count(v)})' for k, v in sorted(counts.items()) if canary._count(v)]
+    # A pod created after the window started replaced one that served in it: the load balancer
+    # may have sent requests to the leaving pod, and the observation no longer describes one
+    # steady pod set. It holds as its own reason, whatever else the window shows (SCA-9167).
+    pods, start = observation.get('pods') or {}, (observation.get('window') or {}).get('start')
+    if not isinstance(pods.get('created'), dict) or not start:
+        raise ValueError('the observation must carry `window.start` and `pods.created` (wave_observe.py reads both)')
+    replaced = sorted(n for n, t in pods['created'].items() if _utc(t) > _utc(start))
+    if replaced:
+        thin.append(f'pods-replaced:{",".join(replaced)} (created after {start})')
     if 'maxPodRestarts' in limits:
-        pods = observation['pods']
         if canary._count(pods['restarts']) > limits['maxPodRestarts'] or (
                 canary._count(pods['max_memory_bytes']) > limits['maxMemoryRatio'] * canary._count(pods['memory_limit_bytes'])):
             breaches.append('pods')

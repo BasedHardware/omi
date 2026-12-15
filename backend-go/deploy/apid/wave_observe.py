@@ -215,8 +215,11 @@ def pods(pod_list: dict, top: str) -> tuple[list[str], dict]:
     used = [_bytes(line.split()[2]) for line in top.splitlines() if line.strip()]
     if len(used) != len(items) or len(limits) != 1:
         raise ValueError('kubectl top must cover every apid pod, under one memory limit')
+    # Creation times show a pod replaced during the window, which restarts and revisions do not
+    # (2A rollback, SCA-9167: a node scale-down swapped a pod on the same revision).
+    created = {p['metadata']['name']: p['metadata']['creationTimestamp'] for p in items}
     return revisions, {'pods': len(items), 'restarts': restarts, 'max_memory_bytes': max(used),
-                       'memory_limit_bytes': limits.pop()}
+                       'memory_limit_bytes': limits.pop(), 'created': created}
 
 
 def pods_by_revision(pod_list: dict) -> dict:
