@@ -658,6 +658,92 @@ case(
     ),
 )
 
+# ---- cases: neutral minimum titles ----------------------------------------------------------
+
+ECHO = [segment(0, 'Okay so this is   the start of it. And then more.'), segment(1, 'Second line here.')]
+ECHO_TITLE = 'Okay so this is the start of it.'
+SHORT = dict(started_at=START, finished_at=START + timedelta(seconds=30), transcript_segments=ECHO)
+case(
+    'rowprep-minimum-title-short-zoned',
+    base_row(structured={'title': ECHO_TITLE, 'overview': ''}, **SHORT),
+    time_zone='America/New_York',
+)
+case('rowprep-minimum-title-short-utc', base_row(structured={'title': ECHO_TITLE}, **SHORT), time_zone=None)
+case(
+    'rowprep-minimum-title-floor',
+    base_row(
+        structured={'title': 'Whatever', 'title_provenance': 'server_minimum'},
+        summary_blocked_reason='content_below_floor',
+        started_at=START,
+    ),
+    time_zone='Asia/Kolkata',
+)
+case(
+    'rowprep-minimum-title-floor-decision',
+    base_row(
+        structured={'title': 'Whatever', 'title_provenance': 'historical_minimum'},
+        relevance_decision={'verdict': 'keep', 'reason': 'content_below_floor'},
+        started_at=None,
+    ),
+)
+case(
+    'rowprep-minimum-title-owed',
+    base_row(
+        structured={'title': 'Stand in', 'title_provenance': 'historical_minimum'},
+        summary_due_at=START,
+        started_at=datetime(2026, 12, 14, 0, 5, tzinfo=timezone.utc),
+    ),
+    time_zone='Europe/Berlin',
+)
+case(
+    'rowprep-minimum-title-real-title-kept',
+    base_row(structured={'title': 'A real generated title'}, **SHORT),
+    time_zone='America/New_York',
+)
+case('rowprep-minimum-title-user-title', base_row(user_title='Mine', structured={'title': ECHO_TITLE}, **SHORT))
+case(
+    'rowprep-minimum-title-dead-letter',
+    base_row(finalization_status='dead_letter', structured={'title': ECHO_TITLE}, **SHORT),
+)
+LAZY = [segment(0, 'one two three four five six seven eight nine ten'), segment(1, 'More.')]
+case(
+    'rowprep-minimum-title-lazy-preview',
+    base_row(structured={'title': 'one two three four five six seven eight'}, transcript_segments=LAZY,
+             started_at=START),
+    time_zone='America/Los_Angeles',
+)
+case(
+    'rowprep-minimum-title-zone-failed',
+    base_row(structured={'title': ECHO_TITLE}, **SHORT),
+    time_zone=FAIL,
+)
+case('rowprep-minimum-title-zone-budget', base_row(structured={'title': ECHO_TITLE}, **SHORT), time_zone=BUDGET)
+case('rowprep-minimum-title-zone-unknown', base_row(structured={'title': ECHO_TITLE}, **SHORT), time_zone='Mars/Base')
+case(
+    'rowprep-minimum-title-long-echo',
+    base_row(
+        structured={'title': 'This sentence keeps going well past the sixty character'},
+        transcript_segments=[segment(0, 'This sentence keeps going well past the sixty character budget so it is cut')],
+        started_at=START,
+        finished_at=START + timedelta(seconds=10),
+    ),
+)
+UNICODE_ECHO = 'Ça a été une très très longue journée à Zürich\u3000avec énormément de réunions ici'
+case(
+    'rowprep-minimum-title-unicode-echo',
+    base_row(
+        structured={'title': 'Ça a été une très très longue journée à Zürich avec'},
+        transcript_segments=[segment(0, UNICODE_ECHO)],
+        started_at=START,
+        finished_at=START + timedelta(seconds=60),
+    ),
+)
+case('rowprep-minimum-title-structured-not-a-map', base_row(structured='text title', **SHORT))
+case(
+    'rowprep-minimum-title-decision-not-a-map',
+    base_row(structured={'title': 'x'}, relevance_decision='discard', started_at=START),
+)
+
 
 if __name__ == '__main__':
     json.dump([run(spec) for spec in CASES], sys.stdout, indent=1, sort_keys=True)

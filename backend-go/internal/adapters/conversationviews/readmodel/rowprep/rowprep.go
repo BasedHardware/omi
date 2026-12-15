@@ -70,7 +70,11 @@ func Prepare(s readmodel.Stored, t readmodel.Transcript, owner string, c crypt.C
 	if err := hydrate(data); err != nil {
 		return nil, false, err
 	}
-	return readmodel.Row(data), true, nil
+	titled, err := neutralizeTitle(data, facts.TimeZone)
+	if err != nil {
+		return nil, false, err
+	}
+	return readmodel.Row(titled), true, nil
 }
 
 // popReadOnly drops what only another reader may supply: the current admission and the
