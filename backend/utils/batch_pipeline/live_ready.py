@@ -5,15 +5,17 @@ import time
 from dataclasses import dataclass
 from typing import Iterable, cast
 
+from google.api_core.exceptions import DeadlineExceeded
 from google.cloud.firestore import FieldFilter
 
 from config.batch_pipeline import live_window_seconds
 from database.batch_pipeline_store import is_admissible_ready
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from utils.batch_pipeline.contracts import MAX_CAPTURE_DURATION_SECONDS
 
 QUERY_TIMEOUT_SECONDS = 10
-# Four Firestore reads are made in sequence. Preserve the established 10 s
-# per-query cap while bounding the complete sample to their 40 s total.
+# Three counts and a candidate scan share the original 40 s budget.
+# A progressing scan can use time left over by the counts.
 READ_DEADLINE_SECONDS = 4 * QUERY_TIMEOUT_SECONDS
 
 
@@ -54,6 +56,24 @@ def summarize(jobs: Iterable[dict], now: float, window: int, unmeasured: int) ->
     return LiveReady(units, now - oldest_end if units else 0.0, unmeasured)
 
 
+def _candidate_rows(candidates, deadline: float) -> Iterable[dict]:
+    # The SDK consults retry._predicate even on a mid-stream timeout.
+    # Disable automatic retries and resume only after making progress.
+    query = candidates
+    for attempt in range(4):
+        last = None
+        try:
+            for doc in query.stream(retry=FIRESTORE_NO_RETRY, timeout=_remaining_timeout(deadline)):
+                last = doc
+                yield doc.to_dict()
+            return
+        except DeadlineExceeded:
+            if last is None or attempt == 3:
+                raise
+            # A snapshot cursor includes the document ID for equal sort keys.
+            query = candidates.start_after(last)
+
+
 def sample_live_ready(client, namespace: str, now: float) -> LiveReady:
     deadline = time.monotonic() + READ_DEADLINE_SECONDS
     window = live_window_seconds()
@@ -66,11 +86,8 @@ def sample_live_ready(client, namespace: str, now: float) -> LiveReady:
     )
 
     def count(query):
-        value = (
-            query.count()
-            .get(retry=None, timeout=_remaining_timeout(deadline, reserve_seconds=QUERY_TIMEOUT_SECONDS))[0][0]
-            .value
-        )
+        timeout = _remaining_timeout(deadline, reserve_seconds=QUERY_TIMEOUT_SECONDS)
+        value = query.count().get(retry=FIRESTORE_NO_RETRY, timeout=timeout)[0][0].value
         # The pinned SDK may decode an integer zero as a double zero.
         if type(value) not in (int, float) or (type(value) is float and value != 0) or value < 0:
             raise ValueError('invalid ready count')
@@ -107,5 +124,4 @@ def sample_live_ready(client, namespace: str, now: float) -> LiveReady:
             ]
         )
     )
-    docs = candidates.stream(retry=None, timeout=_remaining_timeout(deadline))
-    return summarize((doc.to_dict() for doc in docs), now, window, unmeasured)
+    return summarize(_candidate_rows(candidates, deadline), now, window, unmeasured)
