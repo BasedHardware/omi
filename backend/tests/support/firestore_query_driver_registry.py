@@ -1999,7 +1999,6 @@ _add(
         'database.feedback.list_negative_events', base={'start_at': T0, 'end_at': T1}, neutrals={'limit': _LIMIT}
     )
 )
-_add(DriverEntry('database.feedback.list_report_dates', neutrals={'limit': _LIMIT}))
 _add(
     DriverEntry(
         'database.focus_sessions.get_focus_sessions',
@@ -2484,7 +2483,13 @@ _add(
             'categories': [None, ['one'], ['one', 'two']],
             'extra_field_paths': [None, ('created_at',)],
         },
-        neutrals={'limit': _LIMIT, 'offset': _OFFSET, 'budget': _BUDGET},
+        neutrals={
+            'limit': _LIMIT,
+            'offset': _OFFSET,
+            'budget': _BUDGET,
+            'hide_home': (False, 'python list predicate; no query effect'),
+            'kind': (None, 'python list predicate; no query effect'),
+        },
     )
 )
 _add(
@@ -2498,7 +2503,12 @@ _add(
             'categories': [None, ['one'], ['one', 'two']],
             'extra_field_paths': [None, ('created_at',)],
         },
-        neutrals={'limit': _LIMIT, 'budget': _BUDGET},
+        neutrals={
+            'limit': _LIMIT,
+            'budget': _BUDGET,
+            'hide_home': (False, 'python list predicate; no query effect'),
+            'kind': (None, 'python list predicate; no query effect'),
+        },
     )
 )
 _add(
@@ -2506,7 +2516,13 @@ _add(
         'database.mcp_conversation_pages.get_mcp_conversation_ingest_page',
         base={'uid': UID, 'ingested_since': T0, 'query_started': T1},
         domains={'after': [None, (T0, 'doc-1')]},
-        neutrals={'limit': _LIMIT, 'budget': _BUDGET, 'pin': (None, 'watermark state; no filter effect')},
+        neutrals={
+            'limit': _LIMIT,
+            'budget': _BUDGET,
+            'pin': (None, 'watermark state; no filter effect'),
+            'hide_home': (False, 'python list predicate; no query effect'),
+            'kind': (None, 'python list predicate; no query effect'),
+        },
     )
 )
 _add(DriverEntry('database.mcp_oauth.list_user_grants', base={'uid': UID}))
@@ -4858,12 +4874,13 @@ for _key, _reason in (
     _add(SkipEntry(_key, reason=_reason, body_digest=BODY_DIGEST[_key]))
 
 
-# Support operator CLI (scripts/support/ops.py): audited, ticket-scoped operator reads, never serving.
+# Support operator CLI (scripts/support/ops.py): audited, ticket-scoped operator reads; list_legal_holds also batch cleanup.
 for _key, _reason in (
     (
         'database.legal_holds.list_legal_holds',
-        'Support operator CLI `hold list` only: bounded limit() scan of the small legal_holds collection by '
-        'document id (no filter, no order); active/review state filtered in Python.',
+        'Support operator CLI `hold list`, and batch artifact cleanup at most once a minute (SCA-8001): bounded '
+        'limit() scan of the small legal_holds collection by document id (no filter, no order); active/review '
+        'state filtered in Python.',
     ),
     (
         'utils.support.holds._events',

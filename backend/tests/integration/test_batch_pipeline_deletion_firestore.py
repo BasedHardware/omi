@@ -58,6 +58,7 @@ def cleanup_completed_artifacts(store, now, **kwargs):
     while the scan's moving bound (SCA-8001) relies on due times being written at or after the clock."""
     retention.CLEANUP.reset()
     retention.CLEANUP.loaded = True
+    kwargs.setdefault('read_legal_holds', lambda _limit: [])  # no legal holds in these proofs
     return retention.cleanup_completed_artifacts(store, now, **kwargs)
 
 

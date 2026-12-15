@@ -20,6 +20,8 @@ import urllib.request
 
 from verify_mobile_release_admission import (
     ANDROID_CHECK_NAME,
+    ANDROID_EMULATOR_STEP,
+    ANDROID_QUEUE_CHECK_NAME,
     EXPECTED_REPOSITORY,
     MAIN_BRANCH,
     MAIN_MERGE_GROUP_PREFIX,
@@ -163,8 +165,10 @@ def collect_from_github(get: JsonGetter, *, repository: str, source_sha: str, pl
     def authenticated_check(name, events):
         candidates = []
         for check in check_runs:
+            job_name = check.get("name")
+            queue_android = name == ANDROID_CHECK_NAME and job_name == ANDROID_QUEUE_CHECK_NAME
             if not (
-                check.get("name") == name
+                (job_name == name or queue_android)
                 and check.get("status") == "completed"
                 and check.get("conclusion") == "success"
                 and check.get("head_sha") == source_sha
@@ -201,6 +205,7 @@ def collect_from_github(get: JsonGetter, *, repository: str, source_sha: str, pl
                 run.get("name") == MOBILE_WORKFLOW_NAME
                 and run.get("path") == MOBILE_WORKFLOW_PATH
                 and run.get("event") in events
+                and (not queue_android or run.get("event") == "merge_group")
                 and run.get("status") == "completed"
                 and run.get("conclusion") == "success"
                 and run.get("run_attempt") == 1
@@ -217,22 +222,36 @@ def collect_from_github(get: JsonGetter, *, repository: str, source_sha: str, pl
                     key="jobs",
                     label=f"{name} jobs",
                 )
-            _one(
+            job = _one(
                 run_jobs[run_id],
-                label=f"{name} job",
+                label=f"{job_name} job",
                 predicate=lambda job: str(job.get("id")) == job_id
-                and job.get("name") == name
+                and job.get("name") == job_name
                 and job.get("status") == "completed"
                 and job.get("conclusion") == "success",
             )
-            candidates.append((check, run))
+            step = None
+            if queue_android:
+                # A scope-only run can be green while skipping every emulator step.
+                steps = job.get("steps")
+                if not isinstance(steps, list):
+                    continue
+                matches = [s for s in steps if isinstance(s, dict) and s.get("name") == ANDROID_EMULATOR_STEP]
+                if (
+                    len(matches) != 1
+                    or matches[0].get("status") != "completed"
+                    or matches[0].get("conclusion") != "success"
+                ):
+                    continue
+                step = {key: matches[0][key] for key in ("name", "status", "conclusion")}
+            candidates.append((check, run, step))
         if not candidates:
             raise AdmissionCollectionError(f"no first-attempt successful canonical {name} for source")
         # Multiple separate first-attempt manual runs are fine: each must prove
         # this same immutable main source. Reruns never qualify.
         return candidates[0]
 
-    aggregate, mobile_run = authenticated_check(MOBILE_CHECK_NAME, {"push", "workflow_dispatch", "merge_group"})
+    aggregate, mobile_run, _ = authenticated_check(MOBILE_CHECK_NAME, {"push", "workflow_dispatch", "merge_group"})
     proof = {
         "schema_version": 1,
         "repository": repository,
@@ -270,7 +289,7 @@ def collect_from_github(get: JsonGetter, *, repository: str, source_sha: str, pl
     if isinstance(mobile_head_repository, dict) and isinstance(mobile_head_repository.get("full_name"), str):
         proof["mobile_aggregate"]["head_repository"] = mobile_head_repository["full_name"]
     if platform == "android":
-        check, run = authenticated_check(ANDROID_CHECK_NAME, {"push", "workflow_dispatch", "merge_group"})
+        check, run, step = authenticated_check(ANDROID_CHECK_NAME, {"push", "workflow_dispatch", "merge_group"})
         proof["android_acceptance"] = {
             "check_name": check["name"],
             "workflow_name": run["name"],
@@ -283,6 +302,8 @@ def collect_from_github(get: JsonGetter, *, repository: str, source_sha: str, pl
             "head_sha": run["head_sha"],
             "repository": repository,
         }
+        if step is not None:
+            proof["android_acceptance"]["emulator_step"] = step
         android_head_repository = run.get("head_repository")
         if isinstance(android_head_repository, dict) and isinstance(android_head_repository.get("full_name"), str):
             proof["android_acceptance"]["head_repository"] = android_head_repository["full_name"]

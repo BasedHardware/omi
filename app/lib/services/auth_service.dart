@@ -1040,10 +1040,20 @@ class AuthService {
   Future<void> _restoreOnboardingState() async {
     try {
       OnboardingSyncRuntime.wake();
-      final session = captureSessionSnapshot();
+      final prefs = SharedPreferencesUtil();
+      final session = captureSessionSnapshot(expectedUid: prefs.uid);
       if (session == null) return;
       final pendingSourceAtStart = OnboardingSyncRuntime.hasPendingAcquisitionSource;
-      final localSourceAtStart = SharedPreferencesUtil().foundOmiSource;
+      final localSourceAtStart = prefs.foundOmiSource;
+      final pendingLanguage = prefs.pendingPrimaryLanguage;
+      // Session expiry clears the display cache while retaining pending choices.
+      // Restore this account's local selection even if the server is unavailable.
+      if (pendingLanguage.isNotEmpty &&
+          (!prefs.hasSetPrimaryLanguage || prefs.userPrimaryLanguage != pendingLanguage)) {
+        await prefs.savePrimaryLanguage(pendingLanguage);
+        if (!isSessionSnapshotCurrent(session)) return;
+      }
+      final languageRevisionAtStart = prefs.primaryLanguageWriteRevision;
       final state = await getUserOnboardingState();
       if (state != null && isSessionSnapshotCurrent(session)) {
         if (state['completed'] == true) {
@@ -1058,11 +1068,19 @@ class AuthService {
             SharedPreferencesUtil().foundOmiSource == localSourceAtStart) {
           SharedPreferencesUtil().foundOmiSource = acquisitionSource;
         }
-        // Restore language from server if not already set locally
+        // A stale GET can return after the pending choice has already synced.
+        bool canRestoreLanguage() =>
+            pendingLanguage.isEmpty &&
+            prefs.pendingPrimaryLanguage.isEmpty &&
+            prefs.primaryLanguageWriteRevision == languageRevisionAtStart;
+        if (!canRestoreLanguage()) return;
         final serverLanguage = await getUserPrimaryLanguage();
-        if (serverLanguage != null && serverLanguage.isNotEmpty && isSessionSnapshotCurrent(session)) {
-          SharedPreferencesUtil().userPrimaryLanguage = serverLanguage;
-          SharedPreferencesUtil().hasSetPrimaryLanguage = true;
+        if (serverLanguage != null &&
+            serverLanguage.isNotEmpty &&
+            isSessionSnapshotCurrent(session) &&
+            canRestoreLanguage()) {
+          prefs.userPrimaryLanguage = serverLanguage;
+          prefs.hasSetPrimaryLanguage = true;
         }
       }
     } catch (e) {

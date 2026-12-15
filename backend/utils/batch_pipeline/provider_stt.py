@@ -668,13 +668,13 @@ def _wav(pcm: bytes) -> bytes:
     return output.getvalue()
 
 
-async def _vendor_words(service: str, wav: bytes, duration: float, language: str | None) -> Any:
-    """One awaited vendor call; failures become ``VendorCallFailure`` with a typed outcome."""
+async def _vendor_words(service: str, wav: bytes, duration: float, language: str | None, terms=None) -> Any:
+    """One vendor call; failures become ``VendorCallFailure``. ``terms`` reach Modulate only (no fee)."""
     if service == 'modulate':
         from utils.stt.modulate_batch import ModulateBatchError, modulate_batch_async
 
         try:
-            return await modulate_batch_async(wav, language=language, mark_fallback=True)
+            return await modulate_batch_async(wav, language=language, mark_fallback=True, custom_terms=terms)
         except ModulateBatchError as error:
             raise VendorCallFailure('provider', 'provider_failed', _MODULATE_OUTCOMES[error.kind]) from None
     if service == 'soniox':
@@ -740,6 +740,7 @@ async def transcribe_async(item: WorkItem, language: str | None, inspected: tupl
     """One vendor call, awaited on the event loop: Velma batch has no submit/poll mode, so the
     open request holds a socket, never an executor thread. No client retry (one paid POST)."""
     from utils.batch_pipeline.word_validation import validate_words
+    from utils.dream_vocabulary import batch_custom_terms
     from utils.stt.allowance_session import Operation, current, track
 
     pcm, duration, spans = inspected
@@ -748,10 +749,11 @@ async def transcribe_async(item: WorkItem, language: str | None, inspected: tupl
     scope = current.get()
     if scope is None or scope.uid != item.owner_id or scope.operation != f'batch-unit:{item.segment_id}':
         scope = Operation(item.owner_id, 'batch_provider', operation=f'batch-unit:{item.segment_id}', seconds=duration)
+    terms = await batch_custom_terms(item.owner_id) if service == 'modulate' else None
     try:
         async with track(scope):
             await scope.reserve_async(service)
-            response = await _vendor_words(service, _wav(pcm), duration, language)
+            response = await _vendor_words(service, _wav(pcm), duration, language, terms)
     except (RecoveryFailure, BatchPrivacyBlocked):
         raise
     except Exception:

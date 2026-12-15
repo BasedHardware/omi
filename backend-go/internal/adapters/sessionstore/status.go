@@ -120,3 +120,58 @@ func (status *UploadStatus) addChunk(result *UploadResult, state session.State, 
 		status.Status = "processing"
 	}
 }
+
+// Upload names one admitted upload of one owner.
+type Upload struct{ UID, Handle string }
+
+// Finished returns the uploads whose Status is terminal (completed, partial_failure or
+// failed), in one query for every owner. It is a wake for a long poll, not an answer: the
+// caller rereads each finished upload with Status inside the owner's tenant scope, which
+// applies the erasure fence this cross-owner read does not.
+func (s *Store) Finished(ctx context.Context, uploads []Upload) ([]Upload, error) {
+	if len(uploads) == 0 {
+		return nil, nil
+	}
+	uids, handles := make([]string, len(uploads)), make([]string, len(uploads))
+	for i, u := range uploads {
+		uids[i], handles[i] = u.UID, u.Handle
+	}
+	rows, err := s.pool.Query(ctx, `SELECT w.uid, w.handle, c.state,
+		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),
+		c.result IS NOT NULL,COALESCE(s.conversation_id,''),
+		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false)
+		FROM unnest($1::text[],$2::text[]) AS w(uid,handle)
+		JOIN session_chunks c ON c.uid=w.uid AND c.upload_ids @> ARRAY[w.handle]
+		JOIN queue_tenants t ON t.uid=c.uid LEFT JOIN sessions s ON s.uid=c.uid AND s.session_id=c.session_id`, uids, handles)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	statuses := map[Upload]*UploadStatus{}
+	for rows.Next() {
+		var u Upload
+		var state session.State
+		var deleted, dirty, hasResult, creates bool
+		var cid string
+		if err := rows.Scan(&u.UID, &u.Handle, &state, &deleted, &dirty, &hasResult, &cid, &creates); err != nil {
+			return nil, err
+		}
+		status := statuses[u]
+		if status == nil {
+			status = &UploadStatus{}
+			statuses[u] = status
+		}
+		status.addChunk(&UploadResult{}, state, deleted, dirty, hasResult, cid, creates)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var finished []Upload
+	for _, u := range uploads {
+		if status := statuses[u]; status != nil && status.Total > 0 && status.Processed == status.Total {
+			finished = append(finished, u)
+			delete(statuses, u)
+		}
+	}
+	return finished, nil
+}

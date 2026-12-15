@@ -18,12 +18,17 @@ from pathlib import Path
 import re
 import sys
 
+import urlmap
+
 CONTRACT = json.loads((Path(__file__).parent / 'canary.json').read_text())
 ROOT = f'https://www.googleapis.com/compute/v1/projects/{CONTRACT["project"]}/global/backendServices/'
 INCUMBENT = ROOT + CONTRACT['incumbentBackendService']
 TARGET = ROOT + CONTRACT['canaryBackendService']
 PATH = CONTRACT['path']
 STAGES = tuple(CONTRACT['stages'])
+# Route-rule mode (urlmap.py): update-policy's managed rule, GET only, above every converted rule.
+PRIORITY, DESCRIPTION = 10, 'apid update-policy'
+ROUTES = [('GET', PATH)]
 
 
 def rule(weight: int) -> dict:
@@ -40,25 +45,34 @@ def _matcher(snapshot: dict) -> dict:
     if len(hosts) != 1 or hosts[0]['hosts'] != [CONTRACT['host']]:
         raise ValueError('expected a host rule exclusive to api.omi.me')
     matched = [m for m in snapshot['pathMatchers'] if m['name'] == hosts[0]['pathMatcher']]
-    if len(matched) != 1 or matched[0].get('routeRules'):
-        raise ValueError('expected one path-rule matcher for api.omi.me')
+    if len(matched) != 1:
+        raise ValueError('expected one path matcher for api.omi.me')
+    urlmap.mode(matched[0])  # path rules or route rules, never both
     return matched[0]
 
 
-def _fallthrough(matcher: dict) -> str:
+def _fallthrough(matcher: dict, path: str = PATH, rules: list | None = None) -> str:
     """The service the path reaches with no exact rule: longest matching `/*` prefix, else the default."""
     best, service = -1, matcher.get('defaultService')
-    for r in matcher.get('pathRules', []):
+    for r in matcher.get('pathRules', []) if rules is None else rules:
         for p in r['paths']:
-            if p.endswith('/*') and PATH.startswith(p[:-1]) and len(p) > best:
+            if p.endswith('/*') and path.startswith(p[:-1]) and len(p) > best:
                 if 'service' not in r:
                     raise ValueError('a weighted wildcard rule covers the canary path')
                 best, service = len(p), r['service']
     return service
 
 
+def _to_apid(r: dict) -> bool:
+    weighted = r.get('routeAction', {}).get('weightedBackendServices', [])
+    return r.get('service') == TARGET or any(w.get('backendService') == TARGET and w.get('weight') for w in weighted)
+
+
 def current_weight(snapshot: dict) -> int:
+    """The update-policy stage. Other apid rules (wave_plan.py waves) do not affect it."""
     matcher = _matcher(snapshot)
+    if urlmap.mode(matcher) == 'route':
+        return urlmap.managed_weight(matcher, ROUTES, PRIORITY, DESCRIPTION, STAGES, INCUMBENT, TARGET)
     if _fallthrough(matcher) != INCUMBENT:
         raise ValueError('the canary path does not fall through to the backend incumbent')
     rules = [r for r in matcher.get('pathRules', []) if PATH in r['paths']]
@@ -71,7 +85,8 @@ def current_weight(snapshot: dict) -> int:
 
 
 def plan(snapshot: dict, from_weight: int, to_weight: int) -> dict:
-    """A fingerprint-fenced patch: forward one stage at a time, or straight back to the inverse."""
+    """A fingerprint-fenced patch: forward one stage at a time, or straight back to the inverse.
+    On route rules it also carries the map's `tests`, regenerated for the planned matcher."""
     if from_weight not in STAGES or to_weight not in STAGES:
         raise ValueError('weight is outside the reviewed stage plan')
     if to_weight > from_weight and STAGES.index(to_weight) != STAGES.index(from_weight) + 1:
@@ -82,6 +97,11 @@ def plan(snapshot: dict, from_weight: int, to_weight: int) -> dict:
         raise ValueError('the live route differs from the expected stage')
     matchers = deepcopy(snapshot['pathMatchers'])
     matcher = _matcher({**snapshot, 'pathMatchers': matchers})
+    if urlmap.mode(matcher) == 'route':
+        planned = urlmap.managed_plan(matcher, ROUTES, PRIORITY, DESCRIPTION, to_weight, INCUMBENT, TARGET)
+        matchers[matchers.index(matcher)] = planned
+        return {'fingerprint': snapshot['fingerprint'], 'pathMatchers': matchers,
+                'tests': urlmap.with_tests(snapshot.get('tests', []), CONTRACT['host'], planned)}
     matcher['pathRules'] = [r for r in matcher.get('pathRules', []) if PATH not in r['paths']]
     if to_weight:
         matcher['pathRules'].append(rule(to_weight))
@@ -110,12 +130,18 @@ def gate(observation: dict, revision: str, weight: int) -> dict:
     The observation covers one window of the api.omi.me load balancer for the canary path,
     split by arm, for exactly one apid revision. Any breach rolls back, even on thin data.
     """
-    slo = CONTRACT['slo']
-    if weight not in STAGES[1:]:
+    return evaluate(observation, revision, weight, in_scope=observation.get('path') == PATH,
+                    stages=STAGES, slo=CONTRACT['slo'], inverse=CONTRACT['inverseWeight'])
+
+
+def evaluate(observation: dict, revision: str, weight: int, *, in_scope: bool, stages: tuple, slo: dict,
+             inverse: int, thin_extra: tuple = (), served_nothing: tuple = ('status_405',)) -> dict:
+    """The gate shared by the update-policy canary and the domain-unit waves (wave_plan.py)."""
+    if weight not in stages[1:]:
         raise ValueError('the gate runs only at a positive stage')
     if not re.fullmatch(r'[a-f0-9]{40}', revision):
         raise ValueError('revision is the 40-hex omi_image_revision label of the canary pods')
-    if observation.get('path') != PATH or observation.get('weight') != weight:
+    if not in_scope or observation.get('weight') != weight:
         raise ValueError('observation is for another route or stage')
     if observation.get('revisions') != [revision]:
         # Mixed or foreign revisions cannot be attributed: refuse rather than guess.
@@ -148,10 +174,10 @@ def gate(observation: dict, revision: str, weight: int) -> dict:
             if not str(headers.get(name, '')).startswith(prefix):
                 breaches.append('header:' + name)
     preflights = _count(non_get[slo['corsPreflight']['countField']])
-    if _count(non_get['status_405']) + preflights != _count(non_get['requests']):
+    if sum(_count(non_get[f]) for f in served_nothing) + preflights != _count(non_get['requests']):
         breaches.append('method')
     if breaches:
-        return {'decision': 'ROLLBACK', 'to_weight': CONTRACT['inverseWeight'], 'reasons': breaches}
+        return {'decision': 'ROLLBACK', 'to_weight': inverse, 'reasons': breaches}
     thin = [] if reference else ['baseline']
     if _count(observation['window_minutes']) < slo['minWindowMinutes']:
         thin.append('window')
@@ -159,11 +185,12 @@ def gate(observation: dict, revision: str, weight: int) -> dict:
         thin.append('requests')
     if parity['samples'] == 0:
         thin.append('parity')
+    thin.extend(thin_extra)
     if thin:
         return {'decision': 'HOLD', 'to_weight': weight, 'reasons': thin}
-    if weight == STAGES[-1]:
+    if weight == stages[-1]:
         return {'decision': 'SERVING', 'to_weight': weight, 'reasons': []}
-    return {'decision': 'ADVANCE', 'to_weight': STAGES[STAGES.index(weight) + 1], 'reasons': []}
+    return {'decision': 'ADVANCE', 'to_weight': stages[stages.index(weight) + 1], 'reasons': []}
 
 
 def main(argv: list[str]) -> int:

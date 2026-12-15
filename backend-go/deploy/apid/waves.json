@@ -1,0 +1,103 @@
+{
+  "stages": [0, 10, 100],
+  "inverseWeight": 0,
+  "sloOverrides": {"requiredHeaders": {}},
+  "waves": [
+    {
+      "name": "2A",
+      "allowlist": ["desktop", "updates"],
+      "secretEnv": [
+        {"name": "GITHUB_TOKEN", "secret": "prod-omi-backend-secrets", "key": "GITHUB_TOKEN"}
+      ],
+      "env": [],
+      "iam": [],
+      "routes": [
+        {"unit": "updates", "method": "GET", "pattern": "/v2/firmware/latest"},
+        {"unit": "updates", "method": "GET", "pattern": "/v2/firmware/stable"},
+        {"unit": "updates", "method": "GET", "pattern": "/v2/firmware/version"},
+        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/appcast.xml"},
+        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/download/latest"},
+        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/download/beta"},
+        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/download/windows"},
+        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/update-feed/windows"},
+        {"unit": "desktop", "method": "GET", "pattern": "/.well-known/apple-developer-domain-association.txt"},
+        {"unit": "desktop", "method": "GET", "pattern": "/v2/agent/status"}
+      ]
+    },
+    {
+      "name": "2B",
+      "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users",
+                    "action-items", "user-content", "telemetry"],
+      "secretEnv": [
+        {"name": "GITHUB_TOKEN", "secret": "prod-omi-backend-secrets", "key": "GITHUB_TOKEN"},
+        {"name": "ADMIN_KEY", "secret": "prod-omi-backend-secrets", "key": "ADMIN_KEY"},
+        {"name": "GOOGLE_MAPS_API_KEY", "secret": "prod-omi-backend-secrets", "key": "GOOGLE_MAPS_API_KEY"}
+      ],
+      "env": [
+        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
+        {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"}
+      ],
+      "iam": ["datastore.entities.list on projects/based-hardware/databases/omi-uc1"],
+      "routes": [
+        {"unit": "edge", "method": "GET", "pattern": "/v1/health"},
+        {"unit": "edge", "method": "HEAD", "pattern": "/v1/health"},
+        {"unit": "edge", "method": "GET", "pattern": "/v1/static-map"},
+        {"unit": "edge", "method": "GET", "pattern": "/v1/jit/knowledge-ledger/prompt-snapshot"},
+        {"unit": "edge", "method": "GET", "pattern": "/v1/jit/knowledge-ledger/mirror-snapshot"},
+        {"unit": "edge", "method": "GET", "pattern": "/v1/jit/rollout-decision"},
+        {"unit": "edge", "method": "GET", "pattern": "/v1/jit/trigger-snapshot"},
+        {"unit": "edge", "method": "GET", "pattern": "/v1/proactivity/feed"},
+        {"unit": "edge", "method": "GET", "pattern": "/v1/flags"},
+        {"unit": "edge", "method": "GET", "pattern": "/v1/trends"},
+        {"unit": "edge", "method": "GET", "pattern": "/v1/frame-requests/temporary/{request_id}/image", "urlPath": "/v1/frame-requests/temporary/*"},
+        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/releases/{release_id}", "urlPath": "/v2/desktop/releases/*"},
+        {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/paywall"},
+        {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/trial"},
+        {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/llm-usage/top-features"},
+        {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/llm-usage/total"},
+        {"unit": "entitlements", "method": "GET", "pattern": "/v1/users/me/usage"},
+        {"unit": "goals", "method": "GET", "pattern": "/v1/goals/all"},
+        {"unit": "goals", "method": "GET", "pattern": "/v1/goals/canonical/list"},
+        {"unit": "goals", "method": "GET", "pattern": "/v1/daily-score"},
+        {"unit": "goals", "method": "GET", "pattern": "/v1/scores"},
+        {"unit": "insights", "method": "GET", "pattern": "/v1/knowledge-graph/canonical"},
+        {"unit": "staged-tasks", "method": "GET", "pattern": "/v1/candidates/control"},
+        {"unit": "users", "method": "GET", "pattern": "/v1/users/profile"},
+        {"unit": "users", "method": "GET", "pattern": "/v1/users/available-languages"},
+        {"unit": "action-items", "method": "GET", "pattern": "/v1/action-items/shared/{token}", "urlPath": "/v1/action-items/shared/*"},
+        {"unit": "user-content", "method": "GET", "pattern": "/v1/daily-summaries/{summary_id}/shared", "urlPath": "/v1/daily-summaries/*"},
+        {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/changelogs"},
+        {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/features"},
+        {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/general"},
+        {"unit": "telemetry", "method": "GET", "pattern": "/v1/announcements/all"},
+        {"unit": "telemetry", "method": "GET", "pattern": "/v1/telemetry/client/aggregates"}
+      ]
+    },
+    {
+      "name": "2C",
+      "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users",
+                    "action-items", "user-content", "telemetry", "review", "chat-sessions", "conversations"],
+      "secretEnv": [
+        {"name": "GITHUB_TOKEN", "secret": "prod-omi-backend-secrets", "key": "GITHUB_TOKEN"},
+        {"name": "ADMIN_KEY", "secret": "prod-omi-backend-secrets", "key": "ADMIN_KEY"},
+        {"name": "GOOGLE_MAPS_API_KEY", "secret": "prod-omi-backend-secrets", "key": "GOOGLE_MAPS_API_KEY"},
+        {"name": "ENCRYPTION_SECRET", "secret": "prod-omi-backend-secrets", "key": "ENCRYPTION_SECRET"}
+      ],
+      "env": [
+        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
+        {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"},
+        {"name": "REVIEW_SURFACE_MODE", "value": "on"}
+      ],
+      "iam": ["datastore.entities.list on projects/based-hardware/databases/omi-uc1"],
+      "routes": [
+        {"unit": "review", "method": "GET", "pattern": "/v1/entities"},
+        {"unit": "review", "method": "GET", "pattern": "/v1/review/open-loops"},
+        {"unit": "review", "method": "GET", "pattern": "/v1/review/changes"},
+        {"unit": "chat-sessions", "method": "GET", "pattern": "/v2/desktop/messages/reconcile"},
+        {"unit": "chat-sessions", "method": "GET", "pattern": "/v1/users/stats/chat-messages"},
+        {"unit": "conversations", "method": "GET", "pattern": "/v1/conversations/count"},
+        {"unit": "conversations", "method": "GET", "pattern": "/v1/conversations/hidden-noise-counts"}
+      ]
+    }
+  ]
+}

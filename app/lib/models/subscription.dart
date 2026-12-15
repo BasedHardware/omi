@@ -206,6 +206,15 @@ class Subscription {
 
   bool get billedByPlay => provider == 'play';
 
+  /// True when this entitlement is backed by a recurring Stripe subscription
+  /// (`sub_...`). Granted plans (missing id or one-time `pi_...` org grants) and
+  /// Google Play plans have no recurring Stripe subscription to modify or cancel.
+  bool get hasRecurringStripeSubscription =>
+      !billedByPlay &&
+      stripeSubscriptionId != null &&
+      stripeSubscriptionId!.isNotEmpty &&
+      !stripeSubscriptionId!.startsWith('pi_');
+
   factory Subscription.fromJson(Map<String, dynamic> json) {
     return Subscription.fromGenerated(wire.GeneratedSubscription.fromJson(json));
   }
