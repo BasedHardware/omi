@@ -11,6 +11,7 @@ printed patch itself behind the map fingerprint.
   python3 wave_plan.py current URLMAP.json --wave 2A
   python3 wave_plan.py plan URLMAP.json --wave 2A --from-weight 0 --to-weight 10
   python3 wave_plan.py gate OBSERVATION.json --wave 2A --revision <40 hex> --weight 10
+  python3 wave_plan.py guard URLMAP.json MANIFEST.yaml   # gcp_backend.yml apid-install/rollback
 
 A URL-map path rule matches every method. A path therefore joins a wave only if Python serves
 exactly the wave's methods there, so no write can land on read-only apid (`audit`).
@@ -109,6 +110,50 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int) -> dict:
     return {'fingerprint': snapshot['fingerprint'], 'pathMatchers': matchers}
 
 
+def routed_units(snapshot: dict) -> set[str]:
+    """The units that live URL-map rules send traffic to. Refuses an apid rule it cannot attribute."""
+    matcher = canary._matcher(snapshot)
+    if matcher.get('defaultService') == canary.TARGET:
+        raise ValueError('the api.omi.me default service is apid')
+    rules = matcher.get('pathRules', [])
+    units, claimed = set(), []
+    if canary.current_weight(snapshot):
+        units.add('updates')
+        claimed += [r for r in rules if canary.PATH in r['paths']]
+    for name, w in WAVES.items():
+        if current_weight(snapshot, name):
+            units |= {r['unit'] for r in w['routes']}
+            claimed += [r for r in rules if set(paths(w)) & set(r['paths'])]
+    for r in rules:
+        if canary._to_apid(r) and r not in claimed:
+            raise ValueError(f'a live rule for {r["paths"]} routes to apid outside every reviewed stage')
+    return units
+
+
+def guard(snapshot: dict, allowlist: list[str]) -> dict:
+    """The one refusal for a rolling apid install or rollback: the release about to run must
+    still load every unit the URL map routes to apid. Anything else may roll while serving."""
+    routed = routed_units(snapshot)
+    missing = sorted(routed - set(allowlist))
+    if missing:
+        raise ValueError(f'the release would drop routed units {missing}; plan their routes to 0 first')
+    return {'routed': sorted(routed), 'allowlist': allowlist}
+
+
+def manifest_allowlist(manifest: str) -> list[str]:
+    """The --allowlist of the apid container in a rendered or stored Helm manifest."""
+    import yaml
+
+    deployments = [d for d in yaml.safe_load_all(manifest) if d and d.get('kind') == 'Deployment']
+    if len(deployments) != 1:
+        raise ValueError('expected one Deployment in the apid manifest')
+    (container,) = deployments[0]['spec']['template']['spec']['containers']
+    found = [a.split('=', 1)[1] for a in container['args'] if a.startswith('--allowlist=')]
+    if len(found) != 1:
+        raise ValueError('expected one --allowlist argument')
+    return found[0].split(',')
+
+
 def gate(observation: dict, name: str, revision: str, weight: int) -> dict:
     """canary.py's SLO gate over the whole wave, plus a parity sample for every GET route.
 
@@ -204,6 +249,9 @@ def main(argv: list[str]) -> int:
     p.add_argument('--wave', required=True)
     p.add_argument('--from-weight', type=int, required=True)
     p.add_argument('--to-weight', type=int, required=True)
+    r = sub.add_parser('guard')
+    r.add_argument('snapshot', type=Path)
+    r.add_argument('manifest', type=Path)
     g = sub.add_parser('gate')
     g.add_argument('observation', type=Path)
     g.add_argument('--wave', required=True)
@@ -219,6 +267,8 @@ def main(argv: list[str]) -> int:
             result = values(args.wave)
         elif args.command == 'current':
             result = {'wave': args.wave, 'weight': current_weight(json.loads(args.snapshot.read_text()), args.wave)}
+        elif args.command == 'guard':
+            result = guard(json.loads(args.snapshot.read_text()), manifest_allowlist(args.manifest.read_text()))
         elif args.command == 'plan':
             result = plan(json.loads(args.snapshot.read_text()), args.wave, args.from_weight, args.to_weight)
         else:

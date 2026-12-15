@@ -112,6 +112,11 @@ metadata:
   name: {{ .Release.Name }}
 spec:
   replicas: {{ .Values.replicaCount }}
+  # Config and image changes roll under live traffic: a new pod must pass readiness (stores
+  # reachable, every allowlisted unit mounted at startup) before an old one stops.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
   selector:
     matchLabels: {{ toYaml $labels | nindent 6 }}
   template:
