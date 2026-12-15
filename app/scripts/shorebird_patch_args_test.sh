@@ -21,7 +21,7 @@ for platform in ios android; do
   export CM_TAG="v1.2.3+1111-r1-$platform-patch-cm"
   note="Omi OTA base $platform 1.2.3+1111 $flags"
   tag "$note"
-  [[ "$(bash "$script" "$platform")" == "--release-version=1.2.3+1111 --dart-define=OMI_SHOREBIRD=true $flags" ]]
+  [[ "$(bash "$script" "$platform")" == "--release-version=1.2.3+1111 --build-name=1.2.3 --build-number=1111 --dart-define=OMI_SHOREBIRD=true $flags" ]]
   CM_TAG="v1.2.3+1111-r2-$platform-patch-cm"
   tag "$note --allow-native-diffs"
   refuse "$platform"

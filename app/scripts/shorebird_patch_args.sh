@@ -22,4 +22,4 @@ if [[ "$flags" == "$note" || ! "$flags" =~ $pattern || "${BASH_REMATCH[3]}" != "
   echo "Use the exact Omi OTA base line from the matching store build as the tag subject" >&2
   exit 2
 fi
-printf '%s\n' "--release-version=$version+$build --dart-define=OMI_SHOREBIRD=true $flags"
+printf '%s\n' "--release-version=$version+$build --build-name=$version --build-number=$build --dart-define=OMI_SHOREBIRD=true $flags"
