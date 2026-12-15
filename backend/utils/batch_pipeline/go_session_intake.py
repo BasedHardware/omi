@@ -205,6 +205,7 @@ def _submit_admitted(uid, upload, total_files, lane, journal):
     try:
         return upload.submit(total_files, lane, send_by=admit_by, **journal)
     except go_session.AdmissionNotSent:
+        batch_rollout.go_intake_deadline.inc()
         return None
 
 

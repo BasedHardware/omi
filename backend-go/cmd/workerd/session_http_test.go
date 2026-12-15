@@ -394,18 +394,21 @@ func TestSessionAdmissionAcceptsOnlyWithinTheProofExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var outcomes []string
+	stored := error(nil)
 	admit := func(now, expires time.Time) (int, int, time.Duration) {
 		t.Helper()
 		calls, limit := 0, time.Duration(0)
-		edge := sessionHTTP{clock: clock.Fixed{T: now}, admitUpload: func(ctx context.Context, _ string, _ []sessionprivacy.Capture, _ float64, _ func() error) error {
-			calls++
-			deadline, ok := ctx.Deadline()
-			if !ok {
-				t.Fatal("admission ran without a deadline")
-			}
-			limit = time.Until(deadline)
-			return nil
-		}}
+		edge := sessionHTTP{clock: clock.Fixed{T: now}, observeIntake: func(o string) { outcomes = append(outcomes, o) },
+			admitUpload: func(ctx context.Context, _ string, _ []sessionprivacy.Capture, _ float64, _ func() error) error {
+				calls++
+				deadline, ok := ctx.Deadline()
+				if !ok {
+					t.Fatal("admission ran without a deadline")
+				}
+				limit = time.Until(deadline)
+				return stored
+			}}
 		response := httptest.NewRecorder()
 		edge.admit(response, httptest.NewRequest(http.MethodPost, sessionAdmissionPath, bytes.NewReader(body)),
 			sessionOwnerProof{uid: "owner", expires: expires})
@@ -415,6 +418,16 @@ func TestSessionAdmissionAcceptsOnlyWithinTheProofExpiry(t *testing.T) {
 	if code, calls, _ := admit(time.Unix(200, 0), time.Unix(200, 0)); code != http.StatusUnauthorized || calls != 0 {
 		t.Fatalf("expired proof = %d with %d admissions", code, calls)
 	}
+	// The store's fence refused the commit: the same answer, counted the same way.
+	stored = session.ErrExpired
+	if code, _, _ := admit(time.Unix(100, 0), time.Unix(110, 0)); code != http.StatusUnauthorized {
+		t.Fatalf("fenced admission = %d", code)
+	}
+	stored = nil
+	if !slices.Equal(outcomes, []string{"expired", "expired"}) {
+		t.Fatalf("intake outcomes = %v", outcomes)
+	}
+	outcomes = nil
 	// Admission runs under the proof's remaining life, capped at 25 s.
 	for _, tc := range []struct {
 		expires  int64

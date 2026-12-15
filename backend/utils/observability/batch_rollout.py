@@ -41,6 +41,8 @@ python_intake_ok = INTAKE.labels('python', 'ok', _REVISION)
 python_intake_error = INTAKE.labels('python', 'error', _REVISION)
 go_intake_ok = INTAKE.labels('go', 'ok', _REVISION)
 go_intake_error = INTAKE.labels('go', 'error', _REVISION)
+# Sends that could not leave within the admission deadline after the cohort check (SCA-9064).
+go_intake_deadline = INTAKE.labels('go', 'deadline', _REVISION)
 go_admission_required = FAILURES.labels('python', 'go_admission_required', _REVISION)
 invalid_engine_pin = FAILURES.labels('python', 'invalid_engine_pin', _REVISION)
 custody_conflict = FAILURES.labels('python', 'custody_conflict', _REVISION)

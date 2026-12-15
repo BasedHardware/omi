@@ -181,6 +181,9 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 	if !proof.expires.IsZero() {
 		remaining := proof.expires.Sub(s.clock.Now())
 		if remaining <= 0 {
+			if s.observeIntake != nil {
+				s.observeIntake("expired")
+			}
 			batchComputeError(w, http.StatusUnauthorized)
 			return
 		}
@@ -207,8 +210,9 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		switch {
 		case err == nil:
 			s.observeIntake("ok")
-		case errors.Is(err, session.ErrDeleted), errors.Is(err, queue.ErrErased), errors.Is(err, session.ErrInvalid),
-			errors.Is(err, session.ErrExpired):
+		case errors.Is(err, session.ErrExpired):
+			s.observeIntake("expired")
+		case errors.Is(err, session.ErrDeleted), errors.Is(err, queue.ErrErased), errors.Is(err, session.ErrInvalid):
 			// Policy refusals and bad input are neither successful work nor service failures.
 		default:
 			s.observeIntake("error")

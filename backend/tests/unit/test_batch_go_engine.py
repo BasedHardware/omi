@@ -338,9 +338,13 @@ def test_a_stall_after_the_recheck_inside_the_admission_deadline_is_admitted(mon
 
 def test_a_stall_after_the_recheck_past_the_admission_deadline_sends_nothing(monkeypatch):
     """SCA-9064: the cohort check and the acceptance are at most 25 s apart."""
+    from utils.observability import batch_rollout
+
+    before = batch_rollout.go_intake_deadline._value.get()
     response, posts = admit_one_unit(monkeypatch, close_before_send=False, stall=25.0)
     unavailable = go_session_intake.sync_unavailable_response()
     assert posts == []
+    assert batch_rollout.go_intake_deadline._value.get() == before + 1  # the 2% rung measures the share
     assert (response.status_code, response.body) == (unavailable.status_code, unavailable.body)
 
 
