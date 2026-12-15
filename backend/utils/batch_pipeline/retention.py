@@ -713,15 +713,16 @@ def _late_owners(
 
 
 def _read_legal_holds(limit: int) -> list[dict]:
-    from database import legal_holds
+    """The default when a caller passes no reader: it raises, so that caller's pass deletes nothing. Serving passes
+    the real one (serving._read_legal_holds); importing database.legal_holds here would put about 1,000 modules into
+    the batch worker's closure, which imports this module but never cleans."""
+    raise LookupError('no legal-hold reader')
 
-    return legal_holds.list_legal_holds(active_only=False, limit=limit)
 
-
-def _legal_held_owners(tally) -> frozenset[str] | None:
+def _legal_held_owners(tally, read: Callable[[int], list[dict]]) -> frozenset[str] | None:
     """Owners under an active legal hold, read now; None (unreadable, or over the cap) stops the pass."""
     try:
-        holds = _read_legal_holds(CLEANUP_LEGAL_HOLDS_CAP + 1)
+        holds = read(CLEANUP_LEGAL_HOLDS_CAP + 1)
     except Exception as error:
         tally['legal_holds_error'] += 1
         logger.warning(
@@ -842,8 +843,11 @@ def cleanup_completed_artifacts(
     pace: float | None = None,
     clock: Callable[[], float] = time.monotonic,
     lease: Any = None,
+    read_legal_holds: Callable[[int], list[dict]] | None = None,
 ) -> int:
     """Delete due objects, then their receipts, at the rule's pace. Returns receipts deleted.
+
+    ``read_legal_holds(limit)`` returns ``legal_holds`` documents with their ``uid``; without it nothing is deleted.
 
     ``pace`` (rows per second) replaces the rule for a caller that sets its own; ``limit`` caps a page.
     ``lease`` is the strict ``artifact_cleanup`` LeaderLease the caller just acquired: the pass runs under its
@@ -853,13 +857,20 @@ def cleanup_completed_artifacts(
         return 0  # Another maintenance path of this process is already cleaning.
     try:
         return _cleanup_pass(
-            store, now, _delete_cleanup_object if delete_uri is None else delete_uri, limit, pace, clock, lease
+            store,
+            now,
+            _delete_cleanup_object if delete_uri is None else delete_uri,
+            limit,
+            pace,
+            clock,
+            lease,
+            _read_legal_holds if read_legal_holds is None else read_legal_holds,
         )
     finally:
         CLEANUP.lock.release()
 
 
-def _cleanup_pass(store, now, delete_uri, limit, pace, clock, lease) -> int:
+def _cleanup_pass(store, now, delete_uri, limit, pace, clock, lease, read_legal_holds) -> int:
     state = CLEANUP
     guard = None
     if lease is not None:
@@ -915,7 +926,7 @@ def _cleanup_pass(store, now, delete_uri, limit, pace, clock, lease) -> int:
 
     def holds(rows) -> frozenset[str] | None:
         # After the rows are read and before any of their deletes start (CLEANUP_LEGAL_HOLDS_CAP).
-        legal = _legal_held_owners(tally) if rows else frozenset()
+        legal = _legal_held_owners(tally, read_legal_holds) if rows else frozenset()
         if legal is None:
             result.mode = 'legal_holds_unknown'
         return legal

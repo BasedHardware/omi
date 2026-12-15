@@ -1609,3 +1609,16 @@ def test_clean_artifacts_keeps_a_cleanup_error_inside_the_pass():
     service = Serving(store, cleanup=Mock(side_effect=TimeoutError('synthetic')))
     service.clean_artifacts()  # logged, not raised: the loop and maintenance go on
     service.cleanup.assert_called_once()
+
+
+def test_serving_reads_every_legal_hold_document_for_cleanup(monkeypatch):
+    """SCA-8001: serving passes cleanup its hold reader, so the batch worker never imports database.legal_holds."""
+    from database import legal_holds
+    from utils.batch_pipeline import serving
+
+    calls = []
+    monkeypatch.setattr(
+        legal_holds, 'list_legal_holds', lambda **kwargs: calls.append(kwargs) or [{'uid': 'u', 'active': True}]
+    )
+    assert serving._read_legal_holds(7) == [{'uid': 'u', 'active': True}]
+    assert calls == [{'active_only': False, 'limit': 7}]

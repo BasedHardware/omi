@@ -14,6 +14,7 @@ from utils.batch_pipeline.leader import ARTIFACT_CLEANUP, LeaderLease
 
 NOW = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
 OWNER = 'synthetic'
+DEFAULT_READ_LEGAL_HOLDS = retention._read_legal_holds  # before any test stubs it
 
 
 class Table:
@@ -780,3 +781,18 @@ def test_a_failed_hold_read_mid_pass_hands_no_row_of_that_page(table, monkeypatc
     assert retention.cleanup_completed_artifacts(Store(table), NOW, delete_uri=deleter(table), pace=100) == 500
     assert len(table.live) == 200  # the second page waits; the next pass reads it again
     assert retention.CLEANUP.after[1] == 'row-00499'
+
+
+def test_a_caller_without_a_legal_hold_reader_deletes_nothing(table, monkeypatch):
+    """Only serving passes a reader (serving._read_legal_holds); any other caller fails closed."""
+    table.add('due', NOW - timedelta(hours=2))
+    monkeypatch.setattr(retention, '_read_legal_holds', DEFAULT_READ_LEGAL_HOLDS)
+    assert retention.cleanup_completed_artifacts(Store(table), NOW, delete_uri=deleter(table)) == 0
+    assert 'due' in table.live and table.events == []
+    held = []
+    reader = lambda limit: held.append(limit) or []
+    assert (
+        retention.cleanup_completed_artifacts(Store(table), NOW, delete_uri=deleter(table), read_legal_holds=reader)
+        == 1
+    )
+    assert held == [retention.CLEANUP_LEGAL_HOLDS_CAP + 1]

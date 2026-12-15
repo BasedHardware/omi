@@ -2,6 +2,7 @@
 
 import random
 import asyncio
+import functools
 from functools import lru_cache
 from datetime import datetime, timezone
 import logging
@@ -747,7 +748,7 @@ def _serving_for_stage(stage: str) -> Serving:
         metrics=metrics,
         projector=projector,
         outbox=ProjectionOutbox(store, projector, clock=time.time),
-        cleanup=cleanup_completed_artifacts,
+        cleanup=functools.partial(cleanup_completed_artifacts, read_legal_holds=_read_legal_holds),
         reap_staging=reap,
         enrichment_sweep=reprocess.sweep,
         # Supervisor ticks every 20s; a lapsed holder hands over within 60s.
@@ -757,6 +758,14 @@ def _serving_for_stage(stage: str) -> Serving:
         # lapses, so two passes never overlap (retention.CLEANUP_LEASE_MARGIN_SECONDS).
         cleanup_leader=LeaderLease(store, ARTIFACT_CLEANUP, ttl_seconds=CLEANUP_LEASE_TTL_SECONDS),
     )
+
+
+def _read_legal_holds(limit: int) -> list[dict]:
+    """Artifact cleanup's legal-hold reader (SCA-8001). It lives here, the only production caller of cleanup, so the
+    batch worker, which imports retention, does not import database.legal_holds."""
+    from database import legal_holds
+
+    return legal_holds.list_legal_holds(active_only=False, limit=limit)
 
 
 @lru_cache(maxsize=1)
