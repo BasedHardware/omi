@@ -13,7 +13,12 @@
     "review-open-loops": {
       "why": "Go dates open-loop cards by the noon split and always serves the route (reviewstore/open_loops.go, cmd/apid/units.go completedDay nil). Python equals it only while the daily-recap flag is off and the route is enabled (backend/utils/open_loops/service.py:66-78, routers/review.py:134).",
       "routes": ["GET /v1/review/open-loops"],
-      "backendEnv": {"off": ["CALLS_RECAP_MODE"], "defaultOn": ["OPEN_LOOPS_ENABLED"]}
+      "backendEnv": {"modeOff": ["CALLS_RECAP_MODE"], "defaultOn": ["OPEN_LOOPS_ENABLED"]}
+    },
+    "review-surface": {
+      "why": "Python's review router answers 404 review_surface_disabled unless REVIEW_SURFACE_MODE is on (backend/routers/review.py:44-49); apid serves these routes under its own pinned value.",
+      "routes": ["GET /v1/entities", "GET /v1/review/open-loops", "GET /v1/review/changes"],
+      "backendEnv": {"sameAsApid": ["REVIEW_SURFACE_MODE"]}
     },
     "conversation-reads": {
       "why": "The Go conversation read model (lane/apid-conv-read, LANES.md) equals Python only under this backend configuration.",

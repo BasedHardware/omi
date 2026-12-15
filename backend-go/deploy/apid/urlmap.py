@@ -30,7 +30,7 @@ from __future__ import annotations
 from copy import deepcopy
 from itertools import product
 import re
-from urllib.parse import unquote, unquote_plus
+from urllib.parse import quote, unquote, unquote_plus
 
 TARGET_KEYS = ('service', 'routeAction', 'urlRedirect')
 METHODS = ('GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS')
@@ -267,45 +267,52 @@ def native_matches(routes: list[tuple]) -> list[dict]:
                                                       *deepcopy(preds.get('headerMatches', []))]}
         if preds.get('queryParameterMatches'):
             m['queryParameterMatches'] = deepcopy(preds['queryParameterMatches'])
-        path_predicate(m)
+        if any('regexMatch' in p for _, _, p in _value_predicates(m)):
+            raise ValueError(f'{method} {url_path}: a wave route takes exactMatch or presentMatch; a regexMatch '
+                             'selects requests no sampler can produce, so its plan could not be checked')
         out.append(m)
     return out
 
 
+def _enc(v: str) -> str:
+    return quote(v, safe='')
+
+
 def predicate_sample(path: str, match: dict):
     """A request that satisfies a matchRule's query and header predicates on `path`: a URL, or
-    (URL, headers) when it holds header predicates. None when a regexMatch leaves no value to
-    synthesize."""
+    (URL, headers) when it holds header predicates. Names and values are percent-encoded. A
+    regexMatch has no value to synthesize, so a matchRule holding one is refused: a map with
+    it cannot be dry-diffed or planned (see README)."""
     query, headers = [], []
     for kind, name, p in _value_predicates(match):
         if 'regexMatch' in p:
-            return None
+            raise ValueError(f'cannot sample regexMatch {p}: the dry diff and plans need a request it selects')
         value = p.get('exactMatch', 'url-map-sample')
         (query if kind == 'query' else headers).append((name, value))
-    url = path + ('?' + '&'.join(f'{n}={v}' for n, v in query) if query else '')
+    url = path + ('?' + '&'.join(f'{_enc(n)}={_enc(v)}' for n, v in query) if query else '')
     return (url, tuple(headers)) if headers else url
 
 
 def edge_samples(path: str, match: dict) -> list:
     """The unverified shapes around a matchRule's query predicates: each predicated parameter
-    repeated with another value (either order), and its exact value with `+` / `%2B` / `%20`
-    / a percent-encoded first character, so the dry diff shows how each reads."""
+    repeated with another value (either order), and its value spelled other ways: a space as
+    `+`, a trailing `+`, a trailing `%2B`, a percent-encoded first character (`%20` for an
+    empty value), so the dry diff shows how each reads."""
     base = predicate_sample(path, match)
-    if base is None:
-        return []
     url, headers = (base, ()) if isinstance(base, str) else base
     if '?' not in url:
         return []
+    pairs = [q.partition('=')[::2] for q in url.split('?', 1)[1].split('&')]
     out = []
-    pairs = [q.split('=', 1) for q in url.split('?', 1)[1].split('&')]
     for i, (n, v) in enumerate(pairs):
-        def variant(new_pairs):
-            u = path + '?' + '&'.join(f'{a}={b}' for a, b in new_pairs)
+        def variant(*new):
+            u = path + '?' + '&'.join(f'{a}={b}' for a, b in pairs[:i] + list(new) + pairs[i + 1:])
             return (u, headers) if headers else u
-        out.append(variant(pairs[:i] + [[n, v], [n, 'other']] + pairs[i + 1:]))
-        out.append(variant(pairs[:i] + [[n, 'other'], [n, v]] + pairs[i + 1:]))
-        for enc in ([v.replace('_', '+'), v + '+'] if v else []) + [v + '%2B', '%' + format(ord(v[0]), '02X') + v[1:] if v else '%20']:
-            out.append(variant(pairs[:i] + [[n, enc]] + pairs[i + 1:]))
+        out += [variant((n, v), (n, 'other')), variant((n, 'other'), (n, v))]
+        raw = unquote(v)
+        spelled = [v.replace('%20', '+'), v.replace('_', '+'), v + '+', v + '%2B',
+                   '%' + format(ord(raw[0]), '02X') + _enc(raw[1:]) if raw else '%20']
+        out += [variant((n, e)) for e in dict.fromkeys(spelled) if e != v]
     return out
 
 
@@ -329,17 +336,21 @@ def rule_samples(matcher: dict) -> list:
         out += [sample(p) for p in rule['paths']]
     for rule in matcher.get('routeRules', []):
         for m in rule['matchRules']:
-            key, value = path_predicate(m)
-            if key == 'fullPathMatch':
-                path = value
-            elif key == 'prefixMatch':
-                path = value + 'url-map-sample'
-            else:
-                path = re.sub(r'\{[^}]*\}', 'sample', value.replace('**', 'a/b').replace('*', 'sample'))
+            path = match_path(m)
             out.append(path)
-            if _value_predicates(m) and (s := predicate_sample(path, m)) is not None:
-                out.append(s)
+            if _value_predicates(m):
+                out.append(predicate_sample(path, m))
     return out
+
+
+def match_path(m: dict) -> str:
+    """The one request path every sampler uses for a matchRule's path predicate."""
+    key, value = path_predicate(m)
+    if key == 'fullPathMatch':
+        return value
+    if key == 'prefixMatch':
+        return value + 'url-map-sample'
+    return re.sub(r'\{[^}]*\}', 'sample', value.replace('**', 'a/b').replace('*', 'sample'))
 
 
 def predicate_edges(matcher: dict) -> list:
@@ -348,8 +359,7 @@ def predicate_edges(matcher: dict) -> list:
     for rule in matcher.get('routeRules', []):
         for m in rule['matchRules']:
             if _value_predicates(m):
-                path = rule_samples({'routeRules': [{**rule, 'matchRules': [m]}]})[0]
-                out += edge_samples(path, m)
+                out += edge_samples(match_path(m), m)
     return out
 
 
@@ -579,8 +589,7 @@ def route_requests(routes: list[tuple]) -> list[tuple]:
         out.append((method, sample(p)))
         if extra and extra[0]:
             (m,) = native_matches([(method, p, extra[0])])
-            if (s := predicate_sample(sample(p), m)) is not None:
-                out.append((method, s))
+            out.append((method, predicate_sample(match_path(m), m)))
     return out
 
 
@@ -590,6 +599,6 @@ def _edge_of(s, routes: list[tuple]) -> bool:
     for method, p, *extra in routes:
         if extra and extra[0]:
             (m,) = native_matches([(method, p, extra[0])])
-            if s in edge_samples(sample(p), m):
+            if s in edge_samples(match_path(m), m):
                 return True
     return False

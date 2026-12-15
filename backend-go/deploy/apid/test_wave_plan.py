@@ -247,9 +247,11 @@ def test_audit_refuses_a_unit_with_no_read_only_route():
 # --- URL-map plan ----------------------------------------------------------------------------
 
 
-# Production backend-p62105d8-40152 at ro-prod 2026-12-15T13:52Z: CALLS_RECAP_MODE=off,
-# OPEN_LOOPS_ENABLED unset. Walks and stage tests plan 2C (open-loops precondition) against it.
-OPEN_LOOPS_BACKEND = {"backend-prod-00001": [{"name": "CALLS_RECAP_MODE", "value": "off"}]}
+# Production backend-p7011d70-43692 and backend-p7233630-41874 at ro-prod 2026-12-15T14:12Z:
+# CALLS_RECAP_MODE=off, REVIEW_SURFACE_MODE=on, OPEN_LOOPS_ENABLED unset. Walks and stage tests
+# plan 2C (review preconditions) against it.
+OPEN_LOOPS_BACKEND = {"backend-prod-00001": [{"name": "CALLS_RECAP_MODE", "value": "off"},
+                                             {"name": "REVIEW_SURFACE_MODE", "value": "on"}]}
 
 
 @pytest.fixture(autouse=True)
@@ -258,7 +260,7 @@ def open_loops_backend(monkeypatch):
 
     def drift(w, backend_env):
         names = set(wave_plan.backend_env_names(w))
-        if backend_env is None and names and names <= {"CALLS_RECAP_MODE", "OPEN_LOOPS_ENABLED"}:
+        if backend_env is None and names and names <= {"CALLS_RECAP_MODE", "OPEN_LOOPS_ENABLED", "REVIEW_SURFACE_MODE"}:
             backend_env = OPEN_LOOPS_BACKEND
         return real(w, backend_env)
     monkeypatch.setattr(wave_plan, "backend_drift", drift)
@@ -860,16 +862,22 @@ def test_2c_keeps_only_the_routes_cleared_to_the_leaf():
                     "GET /v1/users/stats/chat-messages"}
     assert not any(k.split(" ", 1)[1] in wave_plan.paths(w) for w in wave_plan.CONTRACT["waves"] for k in out)
     # The conversation drift list does not apply; only the open-loops one does.
-    assert [n for n, _ in wave_plan.route_preconditions(wave_plan.wave("2C"))] == ["review-open-loops"]
+    assert [n for n, _ in wave_plan.route_preconditions(wave_plan.wave("2C"))] == ["review-open-loops", "review-surface"]
 
 
 def test_open_loops_equals_python_only_while_recap_mode_is_off_and_the_route_is_on():
     w = wave_plan.wave("2C")
     assert wave_plan.backend_drift(w, OPEN_LOOPS_BACKEND) == ([], [])
+    on = ("REVIEW_SURFACE_MODE", "on")
     env = lambda *entries: {"backend-prod-00001": [{"name": n, "value": v} for n, v in entries]}
-    for entries, problem in (((("CALLS_RECAP_MODE", "serve"),), "CALLS_RECAP_MODE must be set to a false word"),
-                             ((), "CALLS_RECAP_MODE must be set to a false word"),
-                             ((("CALLS_RECAP_MODE", "off"), ("OPEN_LOOPS_ENABLED", "false")), "OPEN_LOOPS_ENABLED='false' is off")):
+    for entries, problem in (((("CALLS_RECAP_MODE", "serve"), on), "CALLS_RECAP_MODE must be the mode word 'off'"),
+                             # refactor_modes reads `false` as the mode's default (shadow), not off.
+                             ((("CALLS_RECAP_MODE", "false"), on), "Python reads 'false' as its default mode"),
+                             ((on,), "CALLS_RECAP_MODE must be the mode word 'off'"),
+                             ((("CALLS_RECAP_MODE", "off"), ("OPEN_LOOPS_ENABLED", "false"), on), "OPEN_LOOPS_ENABLED='false' is off"),
+                             # routers/review.py:44-49 404s every review route unless the surface is on.
+                             ((("CALLS_RECAP_MODE", "off"),), "REVIEW_SURFACE_MODE is None on backend, 'on'"),
+                             ((("CALLS_RECAP_MODE", "off"), ("REVIEW_SURFACE_MODE", "off")), "REVIEW_SURFACE_MODE is 'off' on backend")):
         problems, _ = wave_plan.backend_drift(w, env(*entries))
         assert len(problems) == 1 and problem in problems[0], problems
     with pytest.raises(ValueError, match="names outside the drift list"):
@@ -985,7 +993,7 @@ def test_unscraped_or_unexported_refusals_hold_and_no_flag_accepts_them(monkeypa
 def test_backend_env_names_cli():
     out = subprocess.run([sys.executable, HERE / "wave_plan.py", "backend-env-names", "--wave", "2C"],
                          capture_output=True, text=True, check=True)
-    assert json.loads(out.stdout) == ["CALLS_RECAP_MODE", "OPEN_LOOPS_ENABLED"]
+    assert json.loads(out.stdout) == ["CALLS_RECAP_MODE", "OPEN_LOOPS_ENABLED", "REVIEW_SURFACE_MODE"]
     out = subprocess.run([sys.executable, HERE / "wave_plan.py", "backend-env-names", "--wave", "2A"],
                          capture_output=True, text=True, check=True)
     assert json.loads(out.stdout) == []

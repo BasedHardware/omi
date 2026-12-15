@@ -277,7 +277,11 @@ builds and checks it (`urlmap.py`, `test_urlmap.py`).
     under `unverified`. A wave that uses predicates must show, by a replay of real traffic, that
     no request of such a shape arrives that Go would answer differently.
   - **Tests and samples.** A URL-map test holds a path with no query, so a predicated request gets
-    no test; the bare path's test still asserts `backend`.
+    no test; the bare path's test still asserts `backend`. Samples percent-encode names and values.
+  - **Regex is read, not emitted.** `resolve` reads a `regexMatch` already in the map. A wave route
+    takes only `exactMatch` or `presentMatch`, and a map holding a `regexMatch` refuses to be
+    sampled, so its dry diff and plans stop: no sampler can produce the requests a regex selects,
+    and an unsampled rule would pass the checks unseen.
   - **Ownership.** A plan claims a rule on its own paths only when that rule holds no query or
     header predicate. Another owner's predicated rule stays, and the fall-through check refuses it
     if it intercepts the wave's requests.
@@ -416,9 +420,25 @@ those messages with 200 and signs the thumbnails. The scan budget itself matches
 `review-open-loops`). apid dates cards by the noon split and always serves the route
 (`reviewstore/open_loops.go`; `cmd/apid/units.go` builds it without the recap-mode day). Python
 equals that only while backend `CALLS_RECAP_MODE` is off (`utils/open_loops/service.py`
-`cards_display_day`) and `OPEN_LOOPS_ENABLED` is not off (`routers/review.py`). Both were read at
-ro-prod on 2026-12-15T13:52Z (`backend-p62105d8-40152`): `CALLS_RECAP_MODE=off`,
-`OPEN_LOOPS_ENABLED` unset. So planning 2C takes `--backend-env` with those two names (step 1 below).
+`cards_display_day`) and `OPEN_LOOPS_ENABLED` is not off (`routers/review.py`).
+
+`CALLS_RECAP_MODE` is a refactor mode, and `refactor_modes._parse_mode` reads any value other than
+`off`/`shadow`/`serve` as its default (`shadow`). So the precondition requires the word `off`
+itself (`modeOff`), not any false word.
+
+A second precondition, `review-surface`, covers all three review routes in 2C (`/v1/entities`,
+`/v1/review/open-loops`, `/v1/review/changes`). Python's review router answers 404 unless
+`REVIEW_SURFACE_MODE` is `on` (`routers/review.py:44-49`), so the backend value must equal apid's
+pinned `on`.
+
+Read at ro-prod on 2026-12-15T14:12Z on both serving revisions (`backend-p7011d70-43692`,
+`backend-p7233630-41874`): `CALLS_RECAP_MODE=off`, `REVIEW_SURFACE_MODE=on`, `OPEN_LOOPS_ENABLED`
+unset. Planning 2C takes `--backend-env` with those three names (step 1 below).
+
+**A precondition's backend names are frozen while its wave routes.** The drift check runs when a
+stage is planned, not while traffic flows. Before changing one of a routed wave's
+`backendEnv` names on backend (`wave_plan.py backend-env-names --wave W` lists them), plan that
+wave to 0, change the flag, then walk the wave again from step 1.
 
 2D's POSTs write nothing on either side: Python answers them with 410 tombstones, inert stubs,
 or (`migrate-staged`) a dry-run inventory, and apid serves the same answers read-only.
