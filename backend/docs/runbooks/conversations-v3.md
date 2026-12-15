@@ -40,8 +40,10 @@ containing this PR; unset/invalid yields unknown and cannot qualify deletion evi
 ## Stage queues
 
 Rollout switch `stage_queues` (Omi flag store rule, per account, default off; one reader,
-`utils/conversations/v3/handoff.py`). It only chooses where the next stage of an owner's work runs. Design and
-evidence: `backend/docs/listen_pusher_pipeline/changes/2026-11-30-v3-builder-stage-queues.md`.
+`utils/conversations/v3/handoff.py`). It chooses whether background summaries and memories run in their own
+stage queues or inline; user-End wakes (`manual_end_id`, `native_manual_ready`, `finish_wake`) route onto
+`conversations-v3-user` regardless of `stage_queues` (falling back to `conversations-v3` on enqueue failure).
+Design and evidence: `backend/docs/listen_pusher_pipeline/changes/2026-11-30-v3-builder-stage-queues.md`.
 
 | Queue | Carries | Handler |
 |---|---|---|
@@ -101,8 +103,10 @@ conversation's summary.
 Cloud Tasks reconcile deliveries share a 120-second monotonic budget across builder passes, inline
 summaries and subsequent work. Outline and notes model waits use the remaining budget. Admission of
 additional work pauses at a safe boundary, and the route returns HTTP 409 `policy_defer` to retry the
-original payload. A delivery that settled a summary before the budget ran out instead re-creates the same
-payload, due now, on the queue that delivered it, and answers 200 `continued`; a refused name, a failed create
+original payload. A delivery that settled a summary before the budget ran out instead re-creates the task 3 s ahead
+(`CONTINUATION_DELAY_SECONDS`) so the current handler unwinds cleanly, on the queue that delivered it—or back
+onto `conversations-v3` with `lane='user'` stripped if a `conversations-v3-user` delivery yielded on
+background rows after its manual Ends settled—and answers 200 `continued`; a refused name, a failed create
 or missing Cloud Tasks headers keep the 409
 ([change note](../listen_pusher_pipeline/changes/2026-12-13-budget-yield-continuation.md)). Rows a user ended
 are written first on every lane, so an End that lands during such a chain is written on the next pass.

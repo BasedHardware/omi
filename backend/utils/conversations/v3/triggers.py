@@ -206,9 +206,8 @@ def enqueue(
         builder_queue = queue()
         url = base + RECONCILE_PATH
         created = None
-        # A user's End travels on its own queue for an account whose stages are split (handoff.py); the task
-        # then groups the account and writes that conversation's summary back to back. If that queue refuses
-        # the task, the wake goes out exactly as before.
+        # A user's End travels on its own queue (handoff.py); the task groups the account and writes that
+        # conversation's summary back to back. If that queue refuses the task, the wake goes out as before.
         lane = handoff.wake_lane(
             uid, user_end=bool(manual_end_id) or native_manual_ready is not None or finish_wake is not None
         )
@@ -353,21 +352,30 @@ def enqueue_summary(uid, row, *, source, user_ended=False):
     return created
 
 
+CONTINUATION_DELAY_SECONDS = 3
+
+
 def enqueue_continuation(uid, payload, *, queue_name, task_name, retry):
-    """The same reconcile task again, due now, for a delivery that settled a summary and then spent its pass
-    budget. Without it the queue retries that delivery after its backoff (30 s or more), once per summary of a
-    backlog. Named by the delivery's task name and retry count: a second delivery of the same attempt is refused
-    instead of starting another pass. True when this call created the task, False when the name was refused;
-    raises when the task cannot be created."""
+    """The same reconcile task again, scheduled ``CONTINUATION_DELAY_SECONDS`` ahead, for a delivery that
+    settled a summary and then spent its pass budget. Without it the queue retries that delivery after its
+    backoff (30 s or more), once per summary of a backlog; the short delay lets the current handler unwind
+    before Cloud Tasks dispatches the next pass. Named by the delivery's task name and retry count: a
+    second delivery of the same attempt is refused instead of starting another pass. True when this call
+    created the task, False when the name was refused; raises when the task cannot be created."""
     if queue_name not in {queue(), *(queue(kind) for kind in handoff.SUFFIXES)}:
         raise ValueError('continuation_queue_unknown')
     if not task_name:
         raise ValueError('continuation_task_unnamed')
     owner = hashlib.sha256(uid.encode()).hexdigest()[:32]
     attempt = hashlib.sha256(f'{task_name}:{retry}'.encode()).hexdigest()[:32]
+    schedule_at = math.ceil(time.time()) + CONTINUATION_DELAY_SECONDS
     try:
         created = enqueue_named_task(
-            queue_name, task_base() + RECONCILE_PATH, f'conversations-v3-{owner}-continue-{attempt}', payload
+            queue_name,
+            task_base() + RECONCILE_PATH,
+            f'conversations-v3-{owner}-continue-{attempt}',
+            payload,
+            schedule_at=schedule_at,
         )
     except Exception:
         wake_attribution.wake('budget_continuation', 'error')
