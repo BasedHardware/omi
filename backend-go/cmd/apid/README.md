@@ -136,6 +136,7 @@ allowlist before any client opens.
 | staged-tasks | 10 | 8 | 4 | 8 | 4 |
 | synchttp-receipts-wait | 1 | 1 | 0 | 1 | 0 |
 | synchttp-status-poll | 1 | 1 | 1 | 1 | 1 |
+| synchttp-upload | 1 | 0 | 0 | 0 | 0 |
 | task-integrations-reads | 2 | 2 | 2 | 2 | 2 |
 | task-presence | 1 | 1 | 0 | 1 | 0 |
 | telemetry | 22 | 7 | 7 | 7 | 7 |
@@ -380,3 +381,20 @@ a cleartext password:
 - a pooled connection keeps working after its token expires;
 - connections made after expiry log in with new tokens;
 - a stale token is refused, and the error does not carry it.
+
+## synchttp-upload
+
+To select just the write route, use `--mode=routes --allowlist=synchttp-upload`
+with a `--routes` file containing `POST /v2/sync-local-files`. The read-only
+selection excludes it. Use the libopus build and the same Firestore project,
+Redis, `OMI_ENV_STAGE`, `ENCRYPTION_SECRET`, optional `SYNC_CONTENT_ID_SECRET`,
+`GO_BATCH_SESSION_BUCKET` and `GO_BATCH_SESSION_NAMESPACE` as the serving
+sync and worker processes. `APID_DATABASE_URL` must point at the migrated
+workerd database with session admission and erasure-barrier access. The
+read-only status login alone is insufficient.
+
+[Upload intake](../../internal/adapters/syncintake/README.md) requires an
+external Go pin and active cohort. Keep enrolment, handback, legacy content
+receipts, native Record, repair, recovery and unsupported account modes out
+of this route. An uncertain upload receives no acceptance or deletion proof.
+No URL map, database grants, bucket policy or deployment changes here.
