@@ -98,8 +98,16 @@ def rule(w: dict, weight: int) -> dict:
     return {'paths': paths(w), 'routeAction': {'weightedBackendServices': weights}}
 
 
-def routes(w: dict) -> list[tuple[str, str]]:
-    return [(r['method'], url_path(r)) for r in w['routes']]
+PREDICATES = ('queryParameterMatches', 'headerMatches')
+
+
+def predicates(route: dict) -> dict:
+    """A route's query and header predicates (URL-map form), ANDed with its method and path."""
+    return {k: route[k] for k in PREDICATES if route.get(k)}
+
+
+def routes(w: dict) -> list[tuple[str, str, dict]]:
+    return [(r['method'], url_path(r), predicates(r)) for r in w['routes']]
 
 
 def priority(name: str) -> int:
@@ -119,6 +127,7 @@ def managed() -> list[dict]:
 
 def _path_mode(w: dict) -> None:
     bad = [p for p in paths(w) if not urlmap.path_rule_expressible(p)]
+    bad += [f"{r['method']} {url_path(r)} {sorted(predicates(r))}" for r in w['routes'] if predicates(r)]
     if bad:
         raise ValueError(f'path rules cannot express {bad}; convert api.omi.me to route rules first')
 
@@ -444,11 +453,16 @@ def dry_diff(before: dict, after: dict, apid_routes: list[dict] = (), python_rou
     if [t for t in before.get('tests', []) if t.get('host') != host] != [t for t in after.get('tests', []) if t.get('host') != host]:
         problems.append('tests for other hosts changed')
     samples = urlmap.rule_samples(a) + urlmap.rule_samples(b) + _samples(list(apid_routes), list(python_routes))
+    samples += urlmap.predicate_edges(a) + urlmap.predicate_edges(b)
     samples += [t['path'] for t in after.get('tests', []) if t.get('host') == host]
     problems += urlmap.test_failures(host, b, after.get('tests', []))
     changed = urlmap.diff(a, b, samples)
+    # Requests whose target in `after` turns on a point the reference leaves open (urlmap
+    # READINGS); shown whether or not they changed.
+    unverified = [f'{m} {urlmap.show(s)}: {urlmap._name(t)}' for s in sorted(set(samples), key=urlmap.show)
+                  for m in urlmap.METHODS if 'unverified' in (t := urlmap.resolve(b, m, *urlmap._request(s)))]
     return {'equivalent': not problems and not changed, 'problems': problems, 'changed': changed,
-            'samples': len(set(samples)) * len(urlmap.METHODS),
+            'unverified': unverified, 'samples': len(set(samples)) * len(urlmap.METHODS),
             'before': urlmap.counts(a), 'after': urlmap.check_limits(b), 'limits': urlmap.LIMITS,
             'tests': len(after.get('tests', []))}
 
