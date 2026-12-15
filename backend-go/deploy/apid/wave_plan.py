@@ -370,6 +370,9 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffi
     if to_weight > from_weight and low_traffic(w) and not low_traffic_accepted_by.strip():
         raise ValueError(f'wave {name} expects {expected_requests(w):.1f} requests in its 10% hour, under the '
                          f'floor of {MIN_REQUESTS_FLOOR}: plan it forward only with --accept-low-traffic "<who accepted>"')
+    blocked = [f'{n}: {pre["blocked"]}' for n, pre in route_preconditions(w) if pre.get('blocked')]
+    if to_weight > from_weight and blocked:
+        raise ValueError(f'wave {name} serves a blocked route: ' + '; '.join(blocked))
     if to_weight > from_weight:
         unit_preconditions(w, python_documents)
         problems, _ = backend_drift(w, backend_env)

@@ -3,7 +3,9 @@ package chatsessionstore
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"math"
 	"slices"
 	"strconv"
@@ -44,7 +46,8 @@ func parsePyJSON(text string) (any, bool) {
 	if err != nil {
 		return nil, false
 	}
-	if _, err = d.Token(); err == nil {
+	// json.loads refuses anything but whitespace after the value.
+	if _, err = d.Token(); !errors.Is(err, io.EOF) {
 		return nil, false
 	}
 	return value, true

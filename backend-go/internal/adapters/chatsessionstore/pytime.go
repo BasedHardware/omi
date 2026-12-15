@@ -78,7 +78,7 @@ func pyDatetime(value any) (pyTime, bool) {
 			offset, loc = &off, time.FixedZone("", off)
 		}
 		t := time.Date(n(m[1]), time.Month(n(m[2])), n(m[3]), n(m[4]), n(m[5]), n(m[6]), frac, loc)
-		if t.Day() != n(m[3]) || t.Hour() != n(m[4]) || t.Minute() != n(m[5]) || t.Second() != n(m[6]) {
+		if year := n(m[1]); year < 1 || t.Year() != year || t.Month() != time.Month(n(m[2])) || t.Day() != n(m[3]) || t.Hour() != n(m[4]) || t.Minute() != n(m[5]) || t.Second() != n(m[6]) {
 			return pyTime{}, false
 		}
 		return pyTime{t: t, offset: offset}, true

@@ -156,6 +156,12 @@ CASES = [
         'resources': [{'thumbnailURL': f'{OWNER}/r.png'}, {'thumbnailUrl': f'{OWNER}/s.png', 'thumbnailURL': ''}],
         'content_blocks': [{'type': 'text'}]}))]},
     {'name': 'metadata mentions attachments but is not JSON', 'messages': [msg('m1', 10, metadata='attachments: {')]},
+    {'name': 'metadata JSON with trailing text', 'messages': [msg('m1', 10, metadata=json.dumps({
+        'attachments': [{'thumbnail': f'{OWNER}/a.png'}]}) + ' trailing')]},
+    {'name': 'file created_at month 13 or year 0 skips the message', 'messages': [
+        msg('m1', 10, files=[file('m13', created_at='2026-13-01T00:00:00Z')]),
+        msg('m2', 20, memories=[{'id': 'c1', 'structured': {'title': 'T', 'emoji': 'x'}, 'created_at': '0000-01-01T00:00:00Z'}]),
+        msg('m3', 30)]},
     {'name': 'enhanced text with a file', 'messages': [msg('m1', 10, data_protection_level='enhanced',
                                                          text='ENCRYPT:secret words', files=[file('f1')])]},
 ]

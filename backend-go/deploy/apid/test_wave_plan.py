@@ -990,6 +990,17 @@ def test_the_backend_read_carries_only_plain_drift_list_names(monkeypatch):
         wave_plan.plan(snapshot(), "C1", 0, 10, backend_env=two)
 
 
+def test_a_blocked_route_never_plans_forward(monkeypatch):
+    # apid has no thumbnail signer: reconcile serves only Python-cached URLs, which age out.
+    w = {**deepcopy(wave_plan.wave("2C")), "name": "R1",
+         "routes": [{"unit": "chat-sessions", "method": "GET", "pattern": "/v2/desktop/messages/reconcile"}]}
+    monkeypatch.setitem(wave_plan.WAVES, "R1", w)
+    with pytest.raises(ValueError, match="blocked route: msg-reconcile: .*signBlob"):
+        wave_plan.plan(snapshot(), "R1", 0, 10, low_traffic_accepted_by="test")
+    staged = snapshot(wave_plan.rule(w, 10))
+    assert wave_plan.current_weight(apply(staged, wave_plan.plan(staged, "R1", 10, 0)), "R1") == 0  # inverse open
+
+
 def seen(counts=None, targets=2, series=4, revision=REVISION, sampled=None, pods=2):
     """wave_observe.py's `refusals`: kubectl pods, Managed Prometheus coverage, exported series and counts."""
     return {"counter": "omi_apid_conversation_read_refused_total", "pods": {REVISION: pods},
