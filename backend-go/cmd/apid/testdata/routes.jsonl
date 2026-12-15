@@ -168,6 +168,7 @@
 {"unit":"screen-frames","method":"POST","path":"/v1/frame-requests/{request_id}/state","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
 {"unit":"screen-frames","method":"POST","path":"/v1/frame-requests/{request_id}/upload","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
 {"unit":"screen-frames","method":"POST","path":"/v1/screen-activity/sync","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
+{"unit":"speech-stt-availability","method":"GET","path":"/v3/speech-profile/stt-availability","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"staged-tasks","method":"GET","path":"/v1/candidates","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"staged-tasks","method":"GET","path":"/v1/candidates/control","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"staged-tasks","method":"GET","path":"/v1/candidates/{candidate_id}","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
@@ -180,6 +181,8 @@
 {"unit":"staged-tasks","method":"POST","path":"/v1/staged-tasks/migrate-conversation-items","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"synchttp-receipts-wait","method":"POST","path":"/v2/sync-local-files/receipts/wait","effect":"read_with_cache","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"synchttp-status-poll","method":"GET","path":"/v2/sync-local-files/{job_id}","effect":"read_with_cache","auth_activity":"read_only","mountable_in_mode":true}
+{"unit":"task-integrations-reads","method":"GET","path":"/v1/task-integrations","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
+{"unit":"task-integrations-reads","method":"GET","path":"/v1/task-integrations/default","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"task-presence","method":"POST","path":"/v1/conversations/task-presence","effect":"read_with_cache","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"telemetry","method":"DELETE","path":"/v1/announcements/{announcement_id}","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
 {"unit":"telemetry","method":"GET","path":"/email/unsubscribe","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}

@@ -10,6 +10,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/desktop"
 	"github.com/BasedHardware/omi/backend-go/internal/api/edge"
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
+	"github.com/BasedHardware/omi/backend-go/internal/api/taskintegrations"
+	"github.com/BasedHardware/omi/backend-go/internal/api/transcribehttp"
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates"
 	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -78,9 +80,11 @@ func registeredUnits() registry {
 		full((*batch).pilot),
 		reads((*batch).review),
 		mixed((*batch).frames, "/v1/conversations/{conversation_id}/shared/screenshots"),
+		readUnit(transcribehttp.AvailabilityDeclaration(), (*batch).sttAvailability),
 		mixed((*batch).tasks, "/v1/staged-tasks"),
 		receiptsWait(),
 		statusPoll(),
+		readUnit(taskintegrations.ReadsDeclaration(), (*batch).taskIntegrationReads),
 		taskPresence(),
 		mixed((*batch).telemetry),
 		readUnit(updates.Declaration(), (*batch).updates,
