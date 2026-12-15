@@ -16,15 +16,15 @@ type ReadMetrics struct {
 func NewReadMetrics(reg prometheus.Registerer) (*ReadMetrics, error) {
 	m := &ReadMetrics{
 		refusedTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "apid_conversation_read_refused_total",
+			Name: "omi_apid_conversation_read_refused_total",
 			Help: "Conversation reads answered with a typed error instead of a row, by route and reason.",
 		}, []string{"route", "reason"}),
 		truncatedTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "apid_conversation_read_truncated_total",
+			Name: "omi_apid_conversation_read_truncated_total",
 			Help: "Conversation list pages cut short by the read budget, by route and cause (documents, deadline, loader).",
 		}, []string{"route", "cause"}),
 		cutoffMissing: prometheus.NewCounter(prometheus.CounterOpts{
-			Name: "apid_conversation_read_cutoff_missing_total",
+			Name: "omi_apid_conversation_read_cutoff_missing_total",
 			Help: "v3 Home reads answered legacy because the owner has no stored Home cutoff, which Python would create.",
 		}),
 	}

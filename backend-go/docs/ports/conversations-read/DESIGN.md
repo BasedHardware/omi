@@ -28,7 +28,7 @@ What serves today: nothing; integration step I1 (#28675, open) serves the captur
 | Go-refuses (`convwire.ErrUnproven`, `readmodel.ErrUnprovable` including storedcodec's `unprovable` transcript outcome, non-timestamp refill, odd subscription period end, locked list `structured`) | 503 `{"detail":"Conversation projection unavailable"}` with `Retry-After: 2`. Python never answers these rows this way; the body is the unit's existing 503 text, and clients act on the status. Open: the stage gate stops on any count |
 
 ## Counters
-Specified, and added by integration step I1 (open until it merges): `apid_conversation_read_refused_total{route,reason}` (reason: a fixed component string), `apid_conversation_read_truncated_total{route,cause}` (cause: `documents`, `deadline` or `loader`) and `apid_conversation_read_cutoff_missing_total`.
+Added by integration step I1 (#28675) in `conversationviews/metrics.go`, registered on apid's registry once per process, named with the `omi_` prefix `rolloutcheck` requires: `omi_apid_conversation_read_refused_total{route,reason}` (reason: a fixed component or integration string; route `list` from I1), `omi_apid_conversation_read_truncated_total{route,cause}` (cause: `documents`, `deadline` or `loader`) and `omi_apid_conversation_read_cutoff_missing_total` (registered; incremented from I3, when the indexed Home arm is served).
 
 ## Cut or deferred
 - **Cut:** C8 `listbookmark` and offset pages. `readmodel.Anchor` stays nil, so `Plan` and `Fill` keep their signatures for C8's return.
