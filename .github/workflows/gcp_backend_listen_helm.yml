@@ -435,7 +435,7 @@ jobs:
         run: |
           set -euo pipefail
           # Pin: git ls-tree HEAD -- $listen_scripts | git hash-object --stdin. Re-pin only when one of these changes.
-          reviewed_listen_scripts=d71d41acd56112856db3e73fa02b437005edcb6b
+          reviewed_listen_scripts=92ae791acec437a2f5923f0f400324d8b6e90b69
           listen_scripts=(.github/scripts/{listen_helm_env_overrides.py,listen_overlay_evidence.py,listen_runtime.py,listen_runtime_manifest.json})
           test "$(git rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
           test "$(git ls-tree HEAD -- "${listen_scripts[@]}" | git hash-object --stdin)" = "$reviewed_listen_scripts"

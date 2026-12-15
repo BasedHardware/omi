@@ -264,7 +264,7 @@ def _routes(url_map: Mapping[str, Any]) -> tuple[list[tuple[str, str]], str]:
         for marker, service in (
             ("backend-sync-backfill", "backend-sync-backfill"),
             ("backend-integration", "backend-integration"),
-            ("receipts", "backend-integration"),  # receipt waits, docs/runbooks/receipts-wait-route.md
+            ("receipts", "backend-integration"),  # receipt-wait backend (route never applied, SCA-8243)
             ("backend-sync", "backend-sync"),
             ("backend-listen", "backend-listen"),
             ("backend", "backend"),

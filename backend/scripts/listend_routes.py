@@ -11,7 +11,15 @@ import time
 
 from prometheus_client.parser import text_string_to_metric_families
 
-from scripts.listen_canary_routes import BACKEND_ROOT, INCUMBENT, SECOND_SLOT, URL_MAP, active_backend, listen_rule
+from scripts.listen_canary_routes import (
+    BACKEND_ROOT,
+    INCUMBENT,
+    SECOND_SLOT,
+    URL_MAP,
+    active_backend,
+    listen_rules,
+    listen_tests,
+)
 
 PATH = '/v4/listen'
 
@@ -48,20 +56,31 @@ def install(before: dict, route: dict, receiver: dict) -> dict:
         raise ValueError('receiver does not admit exactly the relay pod networks')
     incumbent = active_backend(before)
     matchers = deepcopy(before['pathMatchers'])
-    rule = listen_rule(before, matchers)
-    if rule['paths'].count(PATH) != 1:
-        raise ValueError('ambiguous listen route')
-    rules = next(matcher['pathRules'] for matcher in matchers if any(r is rule for r in matcher.get('pathRules', [])))
-    relay = deepcopy(rule)
-    rule['paths'].remove(PATH)
-    relay['paths'] = [PATH]
+    listen = listen_rules(before, matchers)
+    # A route-rule matcher (SCA-9172) already gives /v4/listen a rule of its own.
+    relays = [rule for rule in listen if rule.get('matchRules') == [{'fullPathMatch': PATH}]]
+    if relays:
+        (relay,) = relays
+    else:
+        rule = listen[0]
+        if rule['paths'].count(PATH) != 1:
+            raise ValueError('ambiguous listen route')
+        rules = next(
+            matcher['pathRules'] for matcher in matchers if any(r is rule for r in matcher.get('pathRules', []))
+        )
+        relay = deepcopy(rule)
+        rule['paths'].remove(PATH)
+        relay['paths'] = [PATH]
+        rules.append(relay)
     del relay['service']
     relay.setdefault('routeAction', {})['weightedBackendServices'] = [
         {'backendService': incumbent, 'weight': 100 - share},
         {'backendService': BACKEND_ROOT + backend, 'weight': share},
     ]
-    rules.append(relay)
-    return {'fingerprint': before['fingerprint'], 'pathMatchers': matchers}
+    patch = {'fingerprint': before['fingerprint'], 'pathMatchers': matchers}
+    if 'tests' in before:
+        patch['tests'] = listen_tests(before, matchers)
+    return patch
 
 
 def inverse(before: dict, route: dict, receiver: dict, live: dict) -> dict:
@@ -71,12 +90,16 @@ def inverse(before: dict, route: dict, receiver: dict, live: dict) -> dict:
         live['name'] != before['name']
         or live['hostRules'] != before['hostRules']
         or live['pathMatchers'] != expected['pathMatchers']
+        or live.get('tests') != expected.get('tests')
         or not isinstance(live['fingerprint'], str)
         or not live['fingerprint']
         or live['fingerprint'] == before['fingerprint']
     ):
         raise ValueError('live URL map does not match the admitted relay route')
-    return {'fingerprint': live['fingerprint'], 'pathMatchers': before['pathMatchers']}
+    patch = {'fingerprint': live['fingerprint'], 'pathMatchers': before['pathMatchers']}
+    if 'tests' in before:
+        patch['tests'] = before['tests']
+    return patch
 
 
 def drained(before: dict, evidence: dict, now: int) -> dict:
