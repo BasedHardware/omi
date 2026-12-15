@@ -1040,12 +1040,19 @@ class AuthService {
   Future<void> _restoreOnboardingState() async {
     try {
       OnboardingSyncRuntime.wake();
-      final session = captureSessionSnapshot();
+      final prefs = SharedPreferencesUtil();
+      final session = captureSessionSnapshot(expectedUid: prefs.uid);
       if (session == null) return;
       final pendingSourceAtStart = OnboardingSyncRuntime.hasPendingAcquisitionSource;
-      final prefs = SharedPreferencesUtil();
       final localSourceAtStart = prefs.foundOmiSource;
-      final pendingLanguageAtStart = prefs.pendingPrimaryLanguage.isNotEmpty;
+      final pendingLanguage = prefs.pendingPrimaryLanguage;
+      // Session expiry clears the display cache while retaining pending choices.
+      // Restore this account's local selection even if the server is unavailable.
+      if (pendingLanguage.isNotEmpty &&
+          (!prefs.hasSetPrimaryLanguage || prefs.userPrimaryLanguage != pendingLanguage)) {
+        await prefs.savePrimaryLanguage(pendingLanguage);
+        if (!isSessionSnapshotCurrent(session)) return;
+      }
       final languageRevisionAtStart = prefs.primaryLanguageWriteRevision;
       final state = await getUserOnboardingState();
       if (state != null && isSessionSnapshotCurrent(session)) {
@@ -1063,7 +1070,7 @@ class AuthService {
         }
         // A stale GET can return after the pending choice has already synced.
         bool canRestoreLanguage() =>
-            !pendingLanguageAtStart &&
+            pendingLanguage.isEmpty &&
             prefs.pendingPrimaryLanguage.isEmpty &&
             prefs.primaryLanguageWriteRevision == languageRevisionAtStart;
         if (!canRestoreLanguage()) return;

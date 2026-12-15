@@ -396,8 +396,8 @@ class HomeProvider extends ChangeNotifier {
       if (localSave != null && (!await localSave || !isLatest())) return false;
       if (!prefs.hasSetPrimaryLanguage || prefs.userPrimaryLanguage != language) {
         if (!await prefs.savePrimaryLanguage(language) || !isLatest()) return false;
-        _publishPrimaryLanguage(language);
       }
+      if (!hasSetPrimaryLanguage || userPrimaryLanguage != language) _publishPrimaryLanguage(language);
       final mode = await setUserPrimaryLanguage(language, canSend: isLatest, execution: _languageExecution);
       if (mode == null || !isLatest()) return false;
 
