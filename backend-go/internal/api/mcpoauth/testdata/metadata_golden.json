@@ -1,6 +1,7 @@
 {
  "source": "backend/routers/mcp_sse.py",
  "host": "api.omi.me",
+ "env": {},
  "cases": [
   {
    "method": "GET",

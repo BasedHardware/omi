@@ -32,6 +32,22 @@
         [
           "GET",
           "/.well-known/oauth-protected-resource/v1/mcp/sse"
+        ],
+        [
+          "HEAD",
+          "/.well-known/oauth-authorization-server"
+        ],
+        [
+          "HEAD",
+          "/.well-known/oauth-protected-resource"
+        ],
+        [
+          "HEAD",
+          "/.well-known/oauth-protected-resource/v1/mcp"
+        ],
+        [
+          "HEAD",
+          "/.well-known/oauth-protected-resource/v1/mcp/sse"
         ]
       ]
     },

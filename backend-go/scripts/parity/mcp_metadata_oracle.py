@@ -6,6 +6,10 @@ balancer's forwarded host and scheme headers, and counts every Firestore read
 call. Writes ``internal/api/mcpoauth/testdata/metadata_golden.json``.
 
     cd backend-go && ../backend/.venv/bin/python -I scripts/parity/mcp_metadata_oracle.py
+    cd backend-go && ../backend/.venv/bin/python -I scripts/parity/mcp_metadata_oracle.py --prod
+
+``--prod`` sets both URL env vars to the values production serves (read from the public
+documents on api.omi.me, 2026-12-15T06:09Z) and writes ``metadata_golden_prod.json``.
 """
 
 import json
@@ -15,8 +19,12 @@ from pathlib import Path
 
 go = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(go.parent / 'backend'))
-for name in ('MCP_AUTHORIZATION_SERVER_URL', 'MCP_RESOURCE_URL'):
+PROD = {'MCP_AUTHORIZATION_SERVER_URL': 'https://api.omi.me', 'MCP_RESOURCE_URL': 'https://api.omi.me/v1/mcp/sse'}
+prod = sys.argv[1:] == ['--prod']
+for name in PROD:
     os.environ.pop(name, None)
+if prod:
+    os.environ.update(PROD)
 # Any real Firestore call fails fast instead of reaching a project.
 os.environ.update(
     FIRESTORE_EMULATOR_HOST='127.0.0.1:1',
@@ -80,6 +88,7 @@ for path in paths:
             'body': reply.content.decode(),
             'firestore_reads': len(reads) - before,
         })
-out = go / 'internal/api/mcpoauth/testdata/metadata_golden.json'
-out.write_text(json.dumps({'source': 'backend/routers/mcp_sse.py', 'host': 'api.omi.me', 'cases': cases}, indent=1) + '\n')
+out = go / ('internal/api/mcpoauth/testdata/metadata_golden' + ('_prod' if prod else '') + '.json')
+record = {'source': 'backend/routers/mcp_sse.py', 'host': 'api.omi.me', 'env': PROD if prod else {}, 'cases': cases}
+out.write_text(json.dumps(record, indent=1) + '\n')
 print(f'{len(cases)} cases, {len(reads)} Firestore read calls -> {out.relative_to(go)}')

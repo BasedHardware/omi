@@ -23,8 +23,18 @@ func (g countingGate) Status(context.Context, string) (apix.Marker, error) {
 // TestMetadataMatchesPython replays the golden that scripts/parity/mcp_metadata_oracle.py
 // records from backend/routers/mcp_sse.py for host api.omi.me: status, Content-Type,
 // Content-Length and body bytes must be equal, with the load balancer's forwarded headers.
+// The _prod golden pins the issuer and resource production serves (apid's chart must set them).
 func TestMetadataMatchesPython(t *testing.T) {
-	raw, err := os.ReadFile("testdata/metadata_golden.json")
+	t.Run("defaults", func(t *testing.T) { matchGolden(t, "testdata/metadata_golden.json", MetadataConfig{}) })
+	t.Run("production", func(t *testing.T) {
+		matchGolden(t, "testdata/metadata_golden_prod.json",
+			MetadataConfig{Issuer: "https://api.omi.me", Resource: "https://api.omi.me/v1/mcp/sse"})
+	})
+}
+
+func matchGolden(t *testing.T, path string, cfg MetadataConfig) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +52,7 @@ func TestMetadataMatchesPython(t *testing.T) {
 	if err = json.Unmarshal(raw, &golden); err != nil || len(golden.Cases) != 8 {
 		t.Fatal("golden", err, len(golden.Cases))
 	}
-	unit, err := MetadataUnit(MetadataConfig{})
+	unit, err := MetadataUnit(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

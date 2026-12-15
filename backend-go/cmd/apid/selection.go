@@ -8,7 +8,9 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/appscatalog"
 	"github.com/BasedHardware/omi/backend-go/internal/api/desktop"
 	"github.com/BasedHardware/omi/backend-go/internal/api/edge"
+	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates"
+	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
 )
@@ -61,6 +63,8 @@ func registeredUnits() registry {
 			"/v1/apps", "/v2/apps", "/v2/apps/capability/{capability_id}/grouped", "/v2/apps/search",
 			"/v1/approved-apps", "/v1/apps/popular", "/v1/apps/{app_id}"),
 		readUnit(desktop.Declaration(), (*batch).desktop),
+		readUnit(mcpoauth.MetadataDeclaration(), (*batch).mcpMetadata),
+		readUnit(userstail.AccountReadsDeclaration(), (*batch).accountReads),
 		reads((*batch).entitlements),
 		reads((*batch).memories),
 		reads((*batch).review),
