@@ -432,15 +432,16 @@ def test_a_wave_below_the_request_floor_needs_a_named_acceptance(tmp_path):
     assert wave_plan.current_weight(apply(live, wave_plan.plan(live, "2D", 0, 10, "David")), "2D") == 10
     staged = snapshot(wave_plan.rule(wave_plan.wave("2D"), 10))
     assert wave_plan.current_weight(apply(staged, wave_plan.plan(staged, "2D", 10, 0)), "2D") == 0  # inverse open
-    # The CLI, without the fixtures: refused on the floor, then (accepted) on the boost, which
-    # this branch's values-prod.yaml does not carry yet.
+    # The CLI, without the fixtures: refused on the floor, then planned once accepted (the real
+    # values-prod.yaml carries the boost since #28647), echoing who accepted for the receipt.
     (tmp_path / "map.json").write_text(json.dumps(live))
     cli = [sys.executable, HERE / "wave_plan.py", "plan", tmp_path / "map.json", "--wave", "2D",
            "--from-weight", "0", "--to-weight", "10"]
     out = subprocess.run(cli, capture_output=True, text=True)
     assert out.returncode == 2 and "accept-low-traffic" in out.stderr
     out = subprocess.run([*cli, "--accept-low-traffic", "David"], capture_output=True, text=True)
-    assert out.returncode == 2 and "rateLimitBoost" in out.stderr and "accept-low-traffic" not in out.stderr
+    assert out.returncode == 0 and "low traffic accepted by: David" in out.stderr
+    assert wave_plan.current_weight(apply(live, json.loads(out.stdout)), "2D") == 10
 
 
 def test_plan_keeps_other_services_rules_untouched():

@@ -26,6 +26,11 @@
   "seed_review_by": "2026-11-15",
   "budget": 147,
   "names": {
+    "K_SERVICE": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-15",
+      "reason": "Cloud Run service identity gates long Finish provider telemetry to Integration (SCA-4434)"
+    },
     "BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED": {
       "owner": "Goal: Churn",
       "review_by": "2027-01-15",
@@ -118,6 +123,10 @@
       "owner": "omi-pipeline",
       "review_by": "2026-12-18",
       "registry": "config/feature-flags.yaml"
+    },
+    "BATCH_PIPELINE_ADMISSION_API_URL": {
+      "owner": "margin / SCA-5987 Track 1A",
+      "review_by": "2027-01-15"
     },
     "BATCH_PIPELINE_API_URL": {
       "seeded": "2026-10-25"

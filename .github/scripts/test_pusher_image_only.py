@@ -29,26 +29,36 @@ OTHER_BASELINE = f"{REPO}@sha256:" + "c" * 64
 PREVIEW_RUN = 41
 CANARY_RUN = 42
 REAL_STATUS_REPORT = control.deploy_status_report
-MONITOR_TARGET = "k8s1-5245918b-prod-omi-backend-prod-omi-pusher-8080-a5e82c64"
 OLD_RECEIPT_TIME = "2020-01-01T00:00:00Z"
 
 
-def lb_points(start, end, *, errors_per_minute=0, slow_requests=False):
-    for minute in range(start + 60, end + 1, 60):
-        counts = [0, 0, 200] if slow_requests else [0, 200, 0]
-        yield minute, {}, {"response_code_class": "200"}, {
-            "distributionValue": {
-                "count": "200", "bucketCounts": counts, "bucketOptions": {"explicitBuckets": {"bounds": [0, 100, 500]}},
-            },
-        }
-        if errors_per_minute:
-            yield minute, {}, {"response_code_class": "500"}, {
-                "distributionValue": {
-                    "count": str(errors_per_minute), "bucketCounts": [0, errors_per_minute],
-                    "bucketOptions": {"explicitBuckets": {"bounds": [0, 100, 500]}},
-                },
-            }
+SERVING_PODS = {"pusher-one", "pusher-two"}
 
+
+def prometheus_result(query, end, *, errors=0, p95=0.1, empty=False, missing_pod=None, missing_latency=None):
+    guard = control.request_guard
+    pods = sorted(SERVING_PODS)
+    if query == guard.http_query(guard.SELECTOR):
+        values = [] if empty else [
+            ({"pod": pod, "status_class": status}, {"1xx": 1500, "5xx": errors / 2}.get(status, 0))
+            for pod in pods if pod != missing_pod
+            for status in sorted(guard.STATUS_CLASSES)
+        ]
+    elif query == guard.scrape_query(guard.SELECTOR):
+        values = [({"pod": pod}, 5) for pod in pods]
+    elif query == guard.success_count_query(guard.SELECTOR):
+        values = [({"pod": pod}, 1500) for pod in pods if pod != missing_latency]
+    elif query == guard.p95_query(guard.selector_for(SERVING_PODS)):
+        values = [({}, p95)]
+    else:
+        raise AssertionError(f"Unexpected query: {query}")
+    return {
+        "status": "success",
+        "data": {
+            "resultType": "vector",
+            "result": [{"metric": labels, "value": [end, str(value)]} for labels, value in values],
+        },
+    }
 
 
 def resolve(obj, path):
@@ -149,8 +159,6 @@ class FakeLive:
             return copy.deepcopy(self.config_map) if name == "prod-omi-backend-config" else None
         if resource == "pods":
             return {"items": []}
-        if resource == "ingress":
-            return {"metadata": {"annotations": {"ingress.kubernetes.io/backends": json.dumps({MONITOR_TARGET: "HEALTHY"})}}}
         if resource in self.admission:
             return {
                 "metadata": {},
@@ -282,7 +290,7 @@ class ImageOnlyTest(unittest.TestCase):
             patch.object(
                 control,
                 "verify_ready",
-                side_effect=lambda _live, deployment, image, **_kwargs: {"deployment_uid": "deploy-uid", "generation": deployment["metadata"]["generation"], "ready_replicas": 3, "image": image},
+                side_effect=lambda _live, deployment, image, **_kwargs: {"deployment_uid": "deploy-uid", "generation": deployment["metadata"]["generation"], "ready_replicas": len(SERVING_PODS), "image": image, "pods": [{"name": pod} for pod in sorted(SERVING_PODS)]},
             )
         )
         self.status_report = self.enterContext(patch.object(control, "deploy_status_report"))
@@ -293,8 +301,8 @@ class ImageOnlyTest(unittest.TestCase):
             self.wall_time += seconds
 
         self.enterContext(patch.object(control.time, "sleep", side_effect=advance))
-        self.monitor_points = self.enterContext(patch.object(
-            control.request_guard, "backend_points", side_effect=lambda *args: lb_points(*args[-2:]),
+        self.prometheus_query = self.enterContext(patch.object(
+            control.request_guard.Prometheus, "query", side_effect=prometheus_result,
         ))
 
     def result(self, mode):
@@ -452,18 +460,17 @@ class ImageOnlyTest(unittest.TestCase):
 
     def test_production_error_and_latency_trips_restore_and_print_the_pinned_digest(self):
         for dimension, regression in (
-            ("request_errors", {"errors_per_minute": 12}), ("p95_latency", {"slow_requests": True}),
+            ("request_errors", {"errors": 180}), ("p95_latency", {"p95": 0.5}),
         ):
             with self.subTest(dimension=dimension):
                 self.fake.requests.clear()
-                self.monitor_points.reset_mock()
+                self.prometheus_query.reset_mock()
 
-                def monitor(*args):
-                    self.assertEqual(args[-3]["resource.labels.backend_target_name"], MONITOR_TARGET)
+                def monitor(query, end):
                     is_candidate = control.image_of(self.fake.deployment(), control.TARGET) == CANDIDATE
-                    return lb_points(*args[-2:], **(regression if is_candidate else {}))
+                    return prometheus_result(query, end, **(regression if is_candidate else {}))
 
-                self.monitor_points.side_effect = monitor
+                self.prometheus_query.side_effect = monitor
                 code, receipt = self.automatic_main()
                 self.assertEqual(code, 1)
                 self.assertEqual(receipt["status"], "REVERSED")
@@ -474,9 +481,11 @@ class ImageOnlyTest(unittest.TestCase):
                 self.assertEqual(receipt["serving_image"], BASELINE)
                 self.assertEqual([ops[-1]["value"] for ops in live_patches(self.fake)], [CANDIDATE, BASELINE])
                 self.assertEqual(self.fake.deployment()["spec"], FakeLive().deployment()["spec"])
-                incumbent, candidate = (call.args[-2:] for call in self.monitor_points.call_args_list)
-                self.assertLess(incumbent[1], candidate[0])
-                self.assertEqual(incumbent[1] - incumbent[0], candidate[1] - candidate[0])
+                incumbent = receipt["request_guard"]["incumbent"]
+                candidate = receipt["request_guard"]["candidate"]
+                self.assertLess(incumbent["end"], candidate["start"])
+                self.assertEqual(incumbent["end"] - incumbent["start"], candidate["end"] - candidate["start"])
+                self.assertEqual(receipt["request_guard_metric"], control.request_guard.METRIC)
 
     def test_candidate_sample_starts_after_terminating_incumbent_pods_drain(self):
         old_pods_drained = None
@@ -496,21 +505,49 @@ class ImageOnlyTest(unittest.TestCase):
         self.assertGreater(sample_start, old_pods_drained)
 
     def test_missing_incumbent_telemetry_refuses_before_a_live_write(self):
-        self.monitor_points.side_effect = lambda *args: iter(())
+        self.prometheus_query.side_effect = lambda query, end: prometheus_result(query, end, empty=True)
         code, receipt = self.automatic_main()
         self.assertEqual((code, receipt["status"], receipt["stage"]), (1, "REFUSED", "verify_incumbent_request_metrics"))
+        self.assertEqual(receipt["reason"], "production_request_guard_no_rows")
         self.assertEqual(live_patches(self.fake), [])
 
-    def test_missing_candidate_telemetry_restores_incumbent(self):
-        def monitor(*args):
-            if control.image_of(self.fake.deployment(), control.TARGET) == CANDIDATE:
-                return iter(())
-            return lb_points(*args[-2:])
+    def test_failed_incumbent_query_refuses_with_unavailable_reason(self):
+        self.prometheus_query.side_effect = OSError("query failed")
+        code, receipt = self.automatic_main()
+        self.assertEqual((code, receipt["reason"]), (1, "production_request_guard_telemetry_unavailable"))
+        self.assertEqual(live_patches(self.fake), [])
 
-        self.monitor_points.side_effect = monitor
+    def test_partial_incumbent_coverage_refuses_before_a_live_write(self):
+        self.prometheus_query.side_effect = lambda query, end: prometheus_result(query, end, missing_pod="pusher-two")
+        code, receipt = self.automatic_main()
+        self.assertEqual((code, receipt["reason"]), (1, "production_request_guard_telemetry_unavailable"))
+        self.assertEqual(live_patches(self.fake), [])
+
+    def test_partial_candidate_coverage_restores_incumbent(self):
+        for missing in ({"missing_pod": "pusher-two"}, {"missing_latency": "pusher-two"}):
+            with self.subTest(missing=missing):
+                self.fake.requests.clear()
+
+                def monitor(query, end):
+                    candidate = control.image_of(self.fake.deployment(), control.TARGET) == CANDIDATE
+                    return prometheus_result(query, end, **(missing if candidate else {}))
+
+                self.prometheus_query.side_effect = monitor
+                code, receipt = self.automatic_main()
+                self.assertEqual((code, receipt["status"]), (1, "REVERSED"))
+                self.assertEqual(receipt["post_write_failure"], "production_request_guard_telemetry_unavailable")
+                self.assertEqual(receipt["serving_image"], BASELINE)
+
+    def test_missing_candidate_telemetry_restores_incumbent(self):
+        def monitor(query, end):
+            candidate = control.image_of(self.fake.deployment(), control.TARGET) == CANDIDATE
+            return prometheus_result(query, end, empty=candidate)
+
+        self.prometheus_query.side_effect = monitor
         code, receipt = self.automatic_main()
         self.assertEqual((code, receipt["status"]), (1, "REVERSED"))
         self.assertEqual(receipt["reason"], "PRODUCTION_REQUEST_GUARD_UNPROVEN_REVERSED")
+        self.assertEqual(receipt["post_write_failure"], "production_request_guard_no_rows")
         self.assertEqual(receipt["serving_image"], BASELINE)
 
     def test_baseline_comparison_cannot_include_a_previous_deployment(self):

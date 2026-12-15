@@ -1,0 +1,50 @@
+package main
+
+import (
+	"context"
+	"testing"
+
+	"github.com/BasedHardware/omi/backend-go/internal/pushd"
+)
+
+// nopPort satisfies every custody port and does nothing.
+type nopPort struct{}
+
+func (nopPort) Append(pushd.CustodyRun) ([]pushd.SealedWindow, error) { return nil, nil }
+func (nopPort) Cut() (pushd.SealedWindow, bool, error)                { return pushd.SealedWindow{}, false, nil }
+func (nopPort) Bytes() int                                            { return 0 }
+func (nopPort) Commit(context.Context, string, bool, pushd.Window) (pushd.Receipt, error) {
+	return pushd.Receipt{}, nil
+}
+func (nopPort) Begin(context.Context, string, string, string) (bool, bool, error) {
+	return false, false, nil
+}
+func (nopPort) Renew(context.Context, string, string, string) (bool, error)   { return false, nil }
+func (nopPort) Clear(context.Context, string, string, string) error           { return nil }
+func (nopPort) Seal(context.Context, string, string) (sealOutcome, error)     { return "", nil }
+func (nopPort) MarkFailed(context.Context, string, string) error              { return nil }
+func (nopPort) Abandon(context.Context, string, string, string) (bool, error) { return false, nil }
+func (nopPort) Mark(context.Context, string, []string) error                  { return nil }
+
+// A binary builds a custody session only when every lane's port is present: any one missing
+// leaves custody incomplete, and serve refused.
+func TestCustodyPortsAreCompleteOnlyWithEveryPort(t *testing.T) {
+	t.Parallel()
+	windows := newWindowBuffer(func(int, string, bool) windowBuffer { return nopPort{} })
+	all := custodyPorts{writer: nopPort{}, windows: windows, tokens: nopPort{}, debt: nopPort{}}
+	if !all.complete() {
+		t.Fatal("every port present must be complete")
+	}
+	for name, drop := range map[string]func(*custodyPorts){
+		"writer":  func(p *custodyPorts) { p.writer = nil },
+		"windows": func(p *custodyPorts) { p.windows = nil },
+		"tokens":  func(p *custodyPorts) { p.tokens = nil },
+		"debt":    func(p *custodyPorts) { p.debt = nil },
+	} {
+		p := all
+		drop(&p)
+		if p.complete() {
+			t.Fatalf("custody without %s must be incomplete", name)
+		}
+	}
+}
