@@ -20,6 +20,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/deletionmarkercache"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/deletionmarkercache/deletionmarkercachetest"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
@@ -219,7 +220,7 @@ func testBatchHTTP(t *testing.T, wantAuth []string, wantSHA string) {
 	}
 	const feed = "/v1/proactivity/feed"
 	apidRequest(t, client, "GET", base+feed, admin+uid, 200)
-	bench.Mark(t, uid, map[string]any{"wipe_status": "running"})
+	deletionmarkercachetest.Mark(t, redistest.Open(t, os.Getenv), bench, uid, map[string]any{"wipe_status": "running"})
 	apidRequest(t, client, "GET", base+feed, admin+uid, 403)
 	// backend/utils/other/endpoints.py distinguishes absent and invalid credentials.
 	for token, detail := range map[string]string{"": "Authorization header not found", "malformed": "Invalid authorization token"} {
