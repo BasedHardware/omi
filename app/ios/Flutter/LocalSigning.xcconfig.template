@@ -1,0 +1,9 @@
+// Optional local signing override for self-built / self-hosted iOS builds.
+// 1. Copy this file to LocalSigning.xcconfig (git-ignored).
+// 2. Set your Apple Developer Team ID and custom bundle identifier below so
+//    local builds do not dirty tracked xcconfig or project files.
+// Applies to dev, prod, and default (Debug/Release) flavors (Runner,
+// BatteryWidget, and omiWatchApp). Does not apply to RunnerRayBanDat, which
+// hardcodes its bundle identifier and team in project.pbxproj.
+// DEVELOPMENT_TEAM = YOUR_TEAM_ID
+// APP_BUNDLE_IDENTIFIER = com.example.omi.dev
