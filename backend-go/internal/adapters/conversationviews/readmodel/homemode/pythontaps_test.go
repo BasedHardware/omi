@@ -78,9 +78,10 @@ func (r recorded) newOwner(uid string) *owner {
 }
 
 func checkHomeTap(t *testing.T, tap readmodeltest.Tap) {
+	t.Helper()
 	in := readmodeltest.Input(t, tap)
 	rec := loadRecorded(t, tap.Case)
-	uid, _ := in["uid"].(string)
+	uid := as[string](in["uid"])
 	var got any
 	switch tap.Oracle {
 	case "routers.conversations:read_page":
@@ -124,11 +125,12 @@ func checkHomeTap(t *testing.T, tap readmodeltest.Tap) {
 }
 
 func checkReadPage(t *testing.T, tap readmodeltest.Tap, rec recorded, in map[string]any) {
+	t.Helper()
 	r := listRequest(t, rec, in)
 	f := readFacts(r, rec.env, NewCaches(16), rec.reads(r.Owner))
-	asked, _ := in["facts"].(map[string]any)
+	asked := as[map[string]any](in["facts"])
 	first := func(name string) any {
-		values, _ := asked[name].([]any)
+		values := as[[]any](asked[name])
 		if len(values) == 0 {
 			return nil
 		}
@@ -136,7 +138,7 @@ func checkReadPage(t *testing.T, tap readmodeltest.Tap, rec recorded, in map[str
 	}
 	// A fact Python did not ask is false or nil in Go.
 	for name, gotValue := range map[string]bool{"conversations_v3_enabled": f.V3, "v3_intake_held_out": f.HeldOut, "enabled": f.Indexed} {
-		want, _ := first(name).(bool)
+		want := as[bool](first(name))
 		if gotValue != want {
 			t.Errorf("%s fact %s: Go %v, Python %v (asked %v)", tap.Case, name, gotValue, want, asked[name])
 		}
@@ -156,12 +158,12 @@ func checkReadPage(t *testing.T, tap readmodeltest.Tap, rec recorded, in map[str
 	if err != nil {
 		t.Fatal(err)
 	}
-	reads, _ := output.(map[string]any)["reads"].([]any)
+	reads := as[[]any](as[map[string]any](output)["reads"])
 	if len(reads) == 0 {
 		t.Fatalf("%s: no recorded page read", tap.Case)
 	}
 	// The router's own read finishes last; an indexed read's inner legacy windows come first.
-	want, _ := reads[len(reads)-1].(map[string]any)
+	want := as[map[string]any](reads[len(reads)-1])
 	offset, cursor := any(int64(r.Offset)), any(nil)
 	if r.Cursor != nil {
 		cursor = *r.Cursor
@@ -184,11 +186,11 @@ func listRequest(t *testing.T, rec recorded, in map[string]any) readmodel.ListRe
 	t.Helper()
 	r := readmodel.ListRequest{Owner: rec.owner, Limit: 100, Now: rec.given.Clock}
 	statuses := "processing,completed"
-	pairs, _ := in["query"].([]any)
+	pairs := as[[]any](in["query"])
 	for _, pair := range pairs {
-		kv, _ := pair.([]any)
-		key, _ := kv[0].(string)
-		value, _ := kv[1].(string)
+		kv := as[[]any](pair)
+		key := as[string](kv[0])
+		value := as[string](kv[1])
 		switch key {
 		case "limit":
 			r.Limit = atoi(t, value)
@@ -246,4 +248,14 @@ func parseDate(t *testing.T, s string) (time.Time, bool) {
 		t.Fatalf("date %q: %v", s, err)
 	}
 	return at, true
+}
+
+// as is v as a T, or T's zero value when v is not one (an absent or null recorded value).
+func as[T any](v any) T {
+	x, ok := v.(T)
+	if !ok {
+		var zero T
+		return zero
+	}
+	return x
 }

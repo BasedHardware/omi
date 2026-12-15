@@ -98,12 +98,13 @@ func (r *replay) read(t *testing.T, fn func(readmodel.Source, *readmodel.Budget)
 }
 
 func (r *replay) check(t *testing.T, tap readmodeltest.Tap) {
+	t.Helper()
 	in := readmodeltest.Input(t, tap)
 	output, err := readmodeltest.DecodeValue(tap.Output)
 	if tap.Output != nil && err != nil {
 		t.Fatal(err)
 	}
-	out, _ := output.(map[string]any)
+	out := as[map[string]any](output)
 	pythonReads := -1
 	if n, ok := out["firestore_reads"].(int64); ok {
 		pythonReads = int(n)
@@ -116,7 +117,7 @@ func (r *replay) check(t *testing.T, tap readmodeltest.Tap) {
 	}
 	switch tap.Oracle {
 	case "firestore:run_query":
-		parent, _ := in["parent"].(string)
+		parent := as[string](in["parent"])
 		want := strs(out["ids"])
 		if parent == "users/"+r.owner {
 			got := r.window(t, want)
@@ -140,8 +141,8 @@ func (r *replay) check(t *testing.T, tap readmodeltest.Tap) {
 		r.checkGet(t, tap, strs(in["documents"]), strs(out["found"]))
 		billed(len(strs(in["documents"])))
 	case "database.conversations:get_conversation":
-		id, _ := in["conversation_id"].(string)
-		ret, _ := readmodeltest.Return(t, tap).(map[string]any)
+		id := as[string](in["conversation_id"])
+		ret := as[map[string]any](readmodeltest.Return(t, tap))
 		var found bool
 		var photos []any
 		r.read(t, func(s readmodel.Source, _ *readmodel.Budget) {
@@ -158,7 +159,7 @@ func (r *replay) check(t *testing.T, tap readmodeltest.Tap) {
 			t.Fatalf("%s get %s: Go found %v, Python %v (%s)", tap.Case, id, found, wantFound, tap.Error)
 		}
 		if ret != nil {
-			if want, _ := ret["photos"].([]any); len(photos) != len(want) {
+			if want := as[[]any](ret["photos"]); len(photos) != len(want) {
 				t.Errorf("%s photos of %s: Go %d, Python %d", tap.Case, id, len(photos), len(want))
 			}
 		}
@@ -171,13 +172,13 @@ func (r *replay) check(t *testing.T, tap readmodeltest.Tap) {
 		// detailread's (C11) bridge resolution over Get and Tombstoned: each of its document
 		// reads is its own batch_get tap above. Here: the source row and the target Python
 		// returned exist in this store.
-		id, _ := in["conversation_id"].(string)
+		id := as[string](in["conversation_id"])
 		r.read(t, func(s readmodel.Source, _ *readmodel.Budget) {
 			if _, found, err := s.Get(id); err != nil || !found {
 				t.Fatalf("%s: source %s found %v, %v", tap.Case, id, found, err)
 			}
 			if ret, ok := readmodeltest.Return(t, tap).(map[string]any); ok {
-				target, _ := ret["id"].(string)
+				target := as[string](ret["id"])
 				if _, found, err := s.Get(target); err != nil || !found {
 					t.Fatalf("%s: target %s found %v, %v", tap.Case, target, found, err)
 				}
@@ -304,7 +305,7 @@ func (r *replay) window(t *testing.T, want []string) []string {
 		got[i] = "users/" + r.owner + "/conversations/" + row.ID
 	}
 	for _, path := range want { // the next window resumes after Python's last row
-		at, _ := r.given.Documents[path]["created_at"].(time.Time)
+		at := as[time.Time](r.given.Documents[path]["created_at"])
 		r.last = &readmodel.Position{CreatedAt: at, ID: path[strings.LastIndex(path, "/")+1:]}
 	}
 	return got
@@ -345,19 +346,19 @@ func loadPages(t *testing.T) map[string][]pageStart {
 		in := readmodeltest.Input(t, tap)
 		if tap.Oracle == "database.conversations:_collect_cursor_conversation_page" {
 			// It runs inside the _collect_visible page that follows it.
-			mark, _ := in["bookmark"].(map[string]any)
-			at, _ := mark["created_at"].(time.Time)
-			name, _ := mark["__name__"].(string)
+			mark := as[map[string]any](in["bookmark"])
+			at := as[time.Time](mark["created_at"])
+			name := as[string](mark["__name__"])
 			bookmark = &readmodel.Position{CreatedAt: at, ID: name}
 			continue
 		}
 		p := pageStart{filters: queryFilters(t, in["conversations_ref"]), after: bookmark}
 		bookmark = nil
 		if first, ok := in["first_page_ref"].(map[string]any); ok {
-			q, _ := first["$query"].(map[string]any)
-			start, _ := q["startAt"].(map[string]any)
-			values, _ := start["values"].([]any)
-			if before, _ := start["before"].(bool); !before || len(values) != 1 {
+			q := as[map[string]any](first["$query"])
+			start := as[map[string]any](q["startAt"])
+			values := as[[]any](start["values"])
+			if before := as[bool](start["before"]); !before || len(values) != 1 {
 				t.Fatalf("%s: first page starts %v", tap.Case, start)
 			}
 			at, ok := restValue(t, values[0]).(time.Time)
@@ -374,14 +375,14 @@ func loadPages(t *testing.T) map[string][]pageStart {
 // queryFilters is a recorded Firestore query's where clause as readmodel filters, in order.
 func queryFilters(t *testing.T, ref any) []readmodel.Filter {
 	t.Helper()
-	q, _ := ref.(map[string]any)["$query"].(map[string]any)
-	where, _ := q["where"].(map[string]any)
+	q := as[map[string]any](as[map[string]any](ref)["$query"])
+	where := as[map[string]any](q["where"])
 	var leaves []any
 	if composite, ok := where["compositeFilter"].(map[string]any); ok {
 		if composite["op"] != "AND" {
 			t.Fatalf("composite %v", composite["op"])
 		}
-		leaves, _ = composite["filters"].([]any)
+		leaves = as[[]any](composite["filters"])
 	} else if where != nil {
 		leaves = []any{where}
 	}
@@ -389,8 +390,8 @@ func queryFilters(t *testing.T, ref any) []readmodel.Filter {
 		"LESS_THAN": "<", "LESS_THAN_OR_EQUAL": "<="}
 	var out []readmodel.Filter
 	for _, leaf := range leaves {
-		f, _ := leaf.(map[string]any)["fieldFilter"].(map[string]any)
-		field, _ := f["field"].(map[string]any)["fieldPath"].(string)
+		f := as[map[string]any](as[map[string]any](leaf)["fieldFilter"])
+		field := as[string](as[map[string]any](f["field"])["fieldPath"])
 		op, ok := ops[fmt.Sprint(f["op"])]
 		if !ok {
 			t.Fatalf("filter op %v", f["op"])
@@ -419,11 +420,21 @@ func restValue(t *testing.T, v any) any {
 }
 
 func strs(v any) []string {
-	items, _ := v.([]any)
+	items := as[[]any](v)
 	out := []string{}
 	for _, item := range items {
-		s, _ := item.(string)
+		s := as[string](item)
 		out = append(out, s)
 	}
 	return out
+}
+
+// as is v as a T, or T's zero value when v is not one (an absent or null recorded value).
+func as[T any](v any) T {
+	x, ok := v.(T)
+	if !ok {
+		var zero T
+		return zero
+	}
+	return x
 }

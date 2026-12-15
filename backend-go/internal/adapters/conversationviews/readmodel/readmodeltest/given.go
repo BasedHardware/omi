@@ -6,8 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 )
@@ -28,7 +28,7 @@ type Given struct {
 // LoadGiven reads the given of the corpus case whose id is caseID (a tap's Case).
 func LoadGiven(tb testing.TB, caseID string) Given {
 	tb.Helper()
-	raw, err := os.ReadFile(filepath.Join(CorpusDir, caseID+".json"))
+	raw, err := fs.ReadFile(os.DirFS(CorpusDir), caseID+".json")
 	if err != nil {
 		tb.Fatalf("corpus: %v", err)
 	}
@@ -39,7 +39,8 @@ func LoadGiven(tb testing.TB, caseID string) Given {
 			Redis     map[string]string          `json:"redis"`
 			Firestore map[string]json.RawMessage `json:"firestore"`
 			Packed    *struct {
-				Encoding, Data string
+				Encoding string `json:"encoding"`
+				Data     string `json:"data"`
 			} `json:"firestore_packed"`
 		} `json:"given"`
 	}
@@ -59,7 +60,11 @@ func LoadGiven(tb testing.TB, caseID string) Given {
 		if err != nil {
 			tb.Fatalf("corpus %s: %s: %v", caseID, path, err)
 		}
-		g.Documents[path] = fields.(map[string]any)
+		m, ok := fields.(map[string]any)
+		if !ok {
+			tb.Fatalf("corpus %s: %s: not a document", caseID, path)
+		}
+		g.Documents[path] = m
 	}
 	return g
 }

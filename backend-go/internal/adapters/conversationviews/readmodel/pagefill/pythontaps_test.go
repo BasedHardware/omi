@@ -42,6 +42,7 @@ func TestRecordedPythonTaps(t *testing.T) {
 }
 
 func checkPageTap(t *testing.T, taps []readmodeltest.Tap, i int, nb neighbours) {
+	t.Helper()
 	tap := taps[i]
 	switch tap.Oracle {
 	case "utils.other.list_budget:ListReadBudget.charge", "utils.other.list_budget:ListReadBudget.check":
@@ -53,7 +54,7 @@ func checkPageTap(t *testing.T, taps []readmodeltest.Tap, i int, nb neighbours) 
 		// A page Python aborted (it raised) leaves no finished window record to count, and its
 		// request answers 500 whatever it charged: only its error is compared.
 		if !isInner(in) && tap.Error == "" {
-			if want := pageCharge(t, tap.Case, in["uid"].(string)); got.charged != want {
+			if want := pageCharge(t, tap.Case, as[string](in["uid"])); got.charged != want {
 				t.Errorf("%s: Go charged %d documents, Python's page charged %d", tap.Case, got.charged, want)
 			}
 		}
@@ -93,8 +94,9 @@ func enclosing(t *testing.T, taps []readmodeltest.Tap, i int) readmodeltest.Tap 
 // and the exhaustion after the call must equal Python's. The recorder's budgets carry no
 // deadline that passes, so the clock stays before it.
 func checkBudgetTap(t *testing.T, tap readmodeltest.Tap) {
+	t.Helper()
 	in := readmodeltest.Input(t, tap)
-	self := in["self"].(map[string]any)
+	self := as[map[string]any](in["self"])
 	b := &readmodel.Budget{MaxDocuments: atoi(t, self["_max_documents"]), Charged: atoi(t, self["docs_scanned"]),
 		ReadDeadline: recordedNow.Add(time.Hour)}
 	f := &filler{b: b, clk: &ticks{base: recordedNow}}
@@ -162,13 +164,13 @@ func isInner(in map[string]any) bool { _, ok := in["home_branch"].(string); retu
 // the hybrid Home read), and the branch read for a hybrid's inner recent or tail call.
 func replayPage(t *testing.T, tap readmodeltest.Tap, in map[string]any, nb neighbours) page {
 	t.Helper()
-	uid := in["uid"].(string)
+	uid := as[string](in["uid"])
 	r := pageRequest(t, in)
 	src := &fakeSource{rows: caseRows(t, tap.Case, uid)}
 	opts := visibilityKey(in)
 	out := page{minted: map[string]readmodel.Position{}}
 	visible := func(fields map[string]any) (bool, error) {
-		id, _ := fields["id"].(string)
+		id := as[string](fields["id"])
 		answer, ok := nb.visible[tap.Case][id+opts]
 		if !ok {
 			return false, fmt.Errorf("row %s: Python never judged its visibility with %s", id, opts)
@@ -191,8 +193,8 @@ func replayPage(t *testing.T, tap readmodeltest.Tap, in map[string]any, nb neigh
 		return token
 	}
 	var scout func(map[string]any) bool
-	hideHome, _ := in["hide_home"].(bool)
-	includeRecordings, _ := in["include_recordings"].(bool)
+	hideHome := as[bool](in["hide_home"])
+	includeRecordings := as[bool](in["include_recordings"])
 	scout = scoutHidden(includeRecordings, hideHome) // OMI_LIST_LEAN_SKIP_ENABLED is unset: on
 	b := &readmodel.Budget{MaxDocuments: 25000, ReadDeadline: recordedNow.Add(time.Hour)}
 	clk := &ticks{base: recordedNow}
@@ -205,7 +207,7 @@ func replayPage(t *testing.T, tap readmodeltest.Tap, in map[string]any, nb neigh
 	var result readmodel.PageResult
 	var err error
 	if branch, ok := in["home_branch"].(string); ok {
-		cutoff := in["home_cutoff"].(time.Time)
+		cutoff := as[time.Time](in["home_cutoff"])
 		f := &filler{src: src, r: r, visible: visible, prepare: prepare, mint: mint, b: b, clk: clk, scout: scout}
 		result.Checkpoint, _, err = f.read(branch, r.Limit, cur, &cutoff, 0)
 		result.Rows = f.rows
@@ -218,7 +220,7 @@ func replayPage(t *testing.T, tap readmodeltest.Tap, in map[string]any, nb neigh
 	}
 	out.totals, out.err, out.charged = result.Checkpoint, err, b.Charged
 	for _, row := range result.Rows {
-		id, _ := row["id"].(string)
+		id := as[string](row["id"])
 		out.ids = append(out.ids, id)
 	}
 	return out
@@ -227,12 +229,12 @@ func replayPage(t *testing.T, tap readmodeltest.Tap, in map[string]any, nb neigh
 // pageRequest is the list request a recorded page call carries.
 func pageRequest(t *testing.T, in map[string]any) readmodel.ListRequest {
 	t.Helper()
-	r := readmodel.ListRequest{Owner: in["uid"].(string), Limit: atoi(t, in["limit"]), Now: recordedNow}
+	r := readmodel.ListRequest{Owner: as[string](in["uid"]), Limit: atoi(t, in["limit"]), Now: recordedNow}
 	if offset, ok := in["offset"]; ok && offset != nil {
 		r.Offset = atoi(t, offset)
 	}
 	r.Statuses, r.Sources = strs(in["statuses"]), strs(in["sources"])
-	r.IncludeDiscarded, _ = in["include_discarded"].(bool)
+	r.IncludeDiscarded = as[bool](in["include_discarded"])
 	r.Start, r.StartNaive = dateBound(in["start_date"])
 	r.End, r.EndNaive = dateBound(in["end_date"])
 	if folder, ok := in["folder_id"].(string); ok {
@@ -262,10 +264,10 @@ func dateBound(v any) (*time.Time, bool) {
 }
 
 func strs(v any) []string {
-	items, _ := v.([]any)
+	items := as[[]any](v)
 	out := []string{}
 	for _, item := range items {
-		s, _ := item.(string)
+		s := as[string](item)
 		out = append(out, s)
 	}
 	return out
@@ -275,7 +277,7 @@ func strs(v any) []string {
 func visibilityKey(in map[string]any) string {
 	var b strings.Builder
 	for _, name := range []string{"include_discarded", "include_recordings", "hide_home", "capture_only", "show_held"} {
-		v, _ := in[name].(bool)
+		v := as[bool](in[name])
 		fmt.Fprintf(&b, "|%s=%t", name, v)
 	}
 	return b.String()
@@ -314,7 +316,10 @@ func tokenPosition(token string) *readmodel.Position {
 	if err != nil || len(raw) <= 32 {
 		return nil
 	}
-	var payload struct{ TS, ID string }
+	var payload struct {
+		TS string `json:"ts"`
+		ID string `json:"id"`
+	}
 	if json.Unmarshal(raw[32:], &payload) != nil {
 		return nil
 	}
@@ -337,15 +342,15 @@ func pageWant(t *testing.T, tap readmodeltest.Tap, totals string) want {
 	if tap.Error != "" {
 		return w
 	}
-	rows, _ := readmodeltest.Return(t, tap).([]any)
+	rows := as[[]any](readmodeltest.Return(t, tap))
 	if tap.Oracle == "database.conversations:_collect_cursor_conversation_page" {
-		rows, _ = rows[0].([]any)
+		rows = as[[]any](rows[0])
 	}
 	for _, row := range rows {
-		id, _ := row.(map[string]any)["id"].(string)
+		id := as[string](as[map[string]any](row)["id"])
 		w.ids = append(w.ids, id)
 	}
-	w.totals, _ = readmodeltest.Mutated(t, tap)[totals].(map[string]any)
+	w.totals = as[map[string]any](readmodeltest.Mutated(t, tap)[totals])
 	return w
 }
 
@@ -373,7 +378,7 @@ func comparePage(t *testing.T, tap readmodeltest.Tap, got page, w want) {
 	if _, reported := w.totals["next_cursor"]; !reported {
 		return
 	}
-	token, _ := w.totals["next_cursor"].(string)
+	token := as[string](w.totals["next_cursor"])
 	switch {
 	case token == "" && c.NextCursor != "":
 		t.Errorf("%s next cursor: Go %s, Python none", tap.Case, c.NextCursor)
@@ -398,17 +403,17 @@ func pageCharge(t *testing.T, caseID, uid string) int {
 		if err != nil {
 			t.Fatal(err)
 		}
-		o := output.(map[string]any)
+		o := as[map[string]any](output)
 		switch tap.Oracle {
 		case "firestore:run_query":
 			if in["parent"] == "users/"+uid {
-				ids, _ := o["ids"].([]any)
+				ids := as[[]any](o["ids"])
 				n += len(ids)
 			}
 		case "firestore:batch_get":
-			docs, _ := in["documents"].([]any)
+			docs := as[[]any](in["documents"])
 			if in["mask"] == nil && len(docs) > 0 && allConversations(docs, uid) {
-				found, _ := o["found"].([]any)
+				found := as[[]any](o["found"])
 				n += len(found)
 			}
 		}
@@ -418,7 +423,7 @@ func pageCharge(t *testing.T, caseID, uid string) int {
 
 func allConversations(docs []any, uid string) bool {
 	for _, d := range docs {
-		s, _ := d.(string)
+		s := as[string](d)
 		parts := strings.Split(s, "/")
 		if len(parts) != 4 || parts[1] != uid || parts[2] != "conversations" {
 			return false
@@ -444,10 +449,10 @@ func loadNeighbours(t *testing.T) neighbours {
 	nb := neighbours{visible: map[string]map[string]bool{}, prepared: map[string]map[string]prepared{}}
 	for _, tap := range readmodeltest.Load(t, rowvisibleTaps, "database.conversations:is_visible_conversation") {
 		in := readmodeltest.Input(t, tap)
-		conv, _ := in["conversation"].(map[string]any)
-		id, _ := conv["id"].(string)
+		conv := as[map[string]any](in["conversation"])
+		id := as[string](conv["id"])
 		key := id + visibilityKey(in)
-		answer, _ := readmodeltest.Return(t, tap).(bool)
+		answer := as[bool](readmodeltest.Return(t, tap))
 		if nb.visible[tap.Case] == nil {
 			nb.visible[tap.Case] = map[string]bool{}
 		}
@@ -458,8 +463,8 @@ func loadNeighbours(t *testing.T) neighbours {
 	}
 	for _, tap := range readmodeltest.Load(t, rowprepTaps, "database.conversations:prepare_conversation_for_read") {
 		in := readmodeltest.Input(t, tap)
-		conv, _ := in["conversation_data"].(map[string]any)
-		id, _ := conv["id"].(string)
+		conv := as[map[string]any](in["conversation_data"])
+		id := as[string](conv["id"])
 		p := prepared{err: tap.Error}
 		if row, ok := readmodeltest.Return(t, tap).(map[string]any); ok {
 			p.row = row
@@ -470,4 +475,14 @@ func loadNeighbours(t *testing.T) neighbours {
 		nb.prepared[tap.Case][id] = p
 	}
 	return nb
+}
+
+// as is v as a T, or T's zero value when v is not one (an absent or null recorded value).
+func as[T any](v any) T {
+	x, ok := v.(T)
+	if !ok {
+		var zero T
+		return zero
+	}
+	return x
 }

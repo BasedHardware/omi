@@ -30,8 +30,9 @@ func TestRecordedPythonTaps(t *testing.T) {
 }
 
 func checkVisibleTap(t *testing.T, tap readmodeltest.Tap) {
+	t.Helper()
 	in := readmodeltest.Input(t, tap)
-	opt := func(name string) bool { b, _ := in[name].(bool); return b }
+	opt := func(name string) bool { return as[bool](in[name]) }
 	now := pyTimestamp(recordedNow)
 	var got bool
 	var err error
@@ -48,8 +49,8 @@ func checkVisibleTap(t *testing.T, tap readmodeltest.Tap) {
 		})
 	case "database.conversations:_Scout.hidden":
 		self := fieldsOf(in["self"])
-		includeRecordings, _ := self["include_recordings"].(bool)
-		hideHome, _ := self["hide_home"].(bool)
+		includeRecordings := as[bool](self["include_recordings"])
+		hideHome := as[bool](self["hide_home"])
 		got = ScoutHidden(fieldsOf(in["row"]), includeRecordings, hideHome)
 	case "routers.conversations:_assert_detail_visible":
 		var include *bool
@@ -97,6 +98,16 @@ func checkVisibleTap(t *testing.T, tap readmodeltest.Tap) {
 }
 
 func fieldsOf(v any) map[string]any {
-	m, _ := v.(map[string]any)
+	m := as[map[string]any](v)
 	return m
+}
+
+// as is v as a T, or T's zero value when v is not one (an absent or null recorded value).
+func as[T any](v any) T {
+	x, ok := v.(T)
+	if !ok {
+		var zero T
+		return zero
+	}
+	return x
 }

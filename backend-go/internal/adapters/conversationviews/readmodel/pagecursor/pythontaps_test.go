@@ -34,23 +34,24 @@ func TestRecordedPythonTaps(t *testing.T) {
 }
 
 func checkCursorTap(t *testing.T, codec Codec, tap readmodeltest.Tap) {
+	t.Helper()
 	in := readmodeltest.Input(t, tap)
 	switch tap.Oracle {
 	case "utils.conversation_page_cursor:query_scope":
-		params, _ := in["parameters"].(map[string]any)
+		params := as[map[string]any](in["parameters"])
 		readmodeltest.Equal(t, tap, Scope(scopeDict(t, params)), readmodeltest.Return(t, tap))
 	case "utils.conversation_page_cursor:encode_cursor":
-		at, _ := in["timestamp"].(time.Time)
-		id, _ := in["document_id"].(string)
-		scope, _ := in["scope"].(string)
+		at := as[time.Time](in["timestamp"])
+		id := as[string](in["document_id"])
+		scope := as[string](in["scope"])
 		got, err := codec.Encode(readmodel.Position{CreatedAt: at, ID: id}, scope, recordedNow)
 		if err != nil {
 			t.Fatalf("%s: Encode: %v", tap.Case, err)
 		}
 		readmodeltest.Equal(t, tap, got, readmodeltest.Return(t, tap))
 	case "utils.conversation_page_cursor:decode_cursor":
-		token, _ := in["token"].(string)
-		scope, _ := in["scope"].(string)
+		token := as[string](in["token"])
+		scope := as[string](in["scope"])
 		got, err := codec.Decode(token, scope, recordedNow)
 		if tap.Error != "" {
 			if !strings.HasPrefix(tap.Error, "ValueError") || !errors.Is(err, ErrInvalid) {
@@ -95,4 +96,14 @@ func scopeDict(t *testing.T, params map[string]any) readmodel.ScopeDict {
 		}
 	}
 	return d
+}
+
+// as is v as a T, or T's zero value when v is not one (an absent or null recorded value).
+func as[T any](v any) T {
+	x, ok := v.(T)
+	if !ok {
+		var zero T
+		return zero
+	}
+	return x
 }
