@@ -2,8 +2,12 @@ package storedcodec
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/readmodeltest"
 )
 
 // Where Python's decoders accept more than Go's, Go refuses with ErrUnprovable and the
@@ -66,6 +70,52 @@ func TestProvableEdges(t *testing.T) {
 			v, err := RevealJSON(codec, owner, seal(t, owner, tc.plain), false)
 			if err != nil || (tc.want != nil && !same(v, tc.want)) {
 				t.Fatalf("got %#v, %v; want %#v", v, err, tc.want)
+			}
+		})
+	}
+}
+
+// A multipart part is json.loads on bytes, not on strict UTF-8 (measured on Python 3.11.15):
+// a UTF-8 BOM, UTF-16 and a UTF-8-encoded surrogate load, 0xFF raises. An unprovable part
+// followed by a part that fails is unavailable, because Python raises on the later part.
+func TestMultipartPartJSON(t *testing.T) {
+	t.Parallel()
+	part := deflate(t, `[{"id":"p1","text":"a"}]`)
+	utf16 := []byte{0xff, 0xfe}
+	for _, r := range `[{"id":"t"}]` {
+		utf16 = append(utf16, byte(r), 0)
+	}
+	cases := []struct {
+		name    string
+		part    []byte
+		tail    string
+		outcome readmodel.TranscriptOutcome
+	}{
+		{"storedcodec-multipart-tail-utf8-bom-ok", part, "\xef\xbb\xbf" + `[{"id":"t"}]`, outcomeOK},
+		{"storedcodec-multipart-tail-double-bom", part, "\xef\xbb\xbf\xef\xbb\xbf[]", outcomeUnavailable},
+		{"storedcodec-multipart-tail-encoded-surrogate", part, "[{\"t\":\"\xed\xa0\x80\"}]", outcomeUnprovable},
+		{"storedcodec-multipart-tail-utf16", part, string(utf16), outcomeUnprovable},
+		{"storedcodec-multipart-tail-bad-utf8", part, "[{\"t\":\"\xff\"}]", outcomeUnavailable},
+		{"storedcodec-multipart-unprovable-part-then-corrupt-tail", deflate(t, `[{"t":NaN}]`), "[{", outcomeUnavailable},
+		{"storedcodec-multipart-unprovable-part-then-ok-tail", deflate(t, `[{"t":NaN}]`), `[{"id":"t"}]`, outcomeUnprovable},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := map[string]any{
+				"format": multipartFormat, "conversation_id": "c1",
+				"parts": []any{id(tc.part)}, "tail": deflate(t, tc.tail),
+			}
+			pointer := func(map[string]any) ([]any, error) { return []any{tc.part}, nil }
+			got := Transcript(codec, owner, map[string]any{"transcript_segments": m}, pointer)
+			if got.Outcome != tc.outcome {
+				t.Fatalf("outcome %s, want %s", got.Outcome, tc.outcome)
+			}
+			if tc.outcome == outcomeOK {
+				want := []any{map[string]any{"id": "p1", "text": "a"}, map[string]any{"id": "t"}}
+				if !readmodeltest.Same(got.Segments, want) || !slices.Equal(got.PartEnds, []int{1, 2}) {
+					t.Fatalf("segments %#v ends %v", got.Segments, got.PartEnds)
+				}
 			}
 		})
 	}
