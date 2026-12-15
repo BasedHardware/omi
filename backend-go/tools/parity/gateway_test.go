@@ -12,8 +12,10 @@ func TestGatewayRequiresExactlyOneTerminalResultPerCase(t *testing.T) {
 		actions []string
 		want    int
 	}{
-		{"pass", []string{"run", "pass"}, exitOK},
-		{"difference", []string{"fail"}, exitDiff},
+		{"pass", []string{"run", "output", "pass"}, exitOK},
+		{"difference", []string{"output", "fail"}, exitDiff},
+		{"emulator failure", []string{"fail"}, exitSetup},
+		{"no observation", []string{"pass"}, exitSetup},
 		{"missing", nil, exitSetup},
 		{"skipped", []string{"skip"}, exitSetup},
 		{"duplicate", []string{"pass", "pass"}, exitSetup},
@@ -21,7 +23,7 @@ func TestGatewayRequiresExactlyOneTerminalResultPerCase(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var raw string
 			for _, action := range tc.actions {
-				raw += fmt.Sprintf(`{"Test":"%s/example","Action":"%s"}`, gatewayOracle, action)
+				raw += fmt.Sprintf(`{"Test":"%s/example","Action":"%s","Output":"oracle_test.go:10: gateway observation complete"}`, gatewayOracle, action)
 			}
 			r := &unitReport{Total: 1}
 			if err := gatewayResults([]byte(raw), nil, map[string]json.RawMessage{"example": nil}, r); err != nil {

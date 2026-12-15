@@ -90,7 +90,7 @@ func runUnit(ctx context.Context, t tree, reg registry, opts runOptions) *unitRe
 	report.Harness = short(digest)
 	if opts.unit == "gateway" {
 		if err := runGateway(ctx, t, u, opts, report); err != nil {
-			return fail(err)
+			report.Setup = append(report.Setup, err.Error())
 		}
 		if err := report.write(t); err != nil {
 			return fail(err)

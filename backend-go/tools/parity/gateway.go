@@ -60,13 +60,17 @@ func runGateway(ctx context.Context, t tree, u unit, opts runOptions, r *unitRep
 
 func gatewayResults(raw []byte, runErr error, expected map[string]json.RawMessage, r *unitReport) error {
 	events := json.NewDecoder(bytes.NewReader(raw))
+	observed := make(map[string]bool)
 	var results []caseResult
 	for events.More() {
-		var e struct{ Test, Action string }
+		var e struct{ Test, Action, Output string }
 		if err := events.Decode(&e); err != nil {
 			return err
 		}
 		id, ok := strings.CutPrefix(e.Test, gatewayOracle+"/")
+		if ok && e.Action == "output" && strings.HasSuffix(strings.TrimSpace(e.Output), ": gateway observation complete") {
+			observed[id] = true
+		}
 		if !ok || (e.Action != "pass" && e.Action != "fail" && e.Action != "skip") {
 			continue
 		}
@@ -74,11 +78,14 @@ func gatewayResults(raw []byte, runErr error, expected map[string]json.RawMessag
 			return fmt.Errorf("unexpected or repeated gateway case %q", id)
 		}
 		delete(expected, id)
-		one := caseResult{ID: id, Passed: e.Action == "pass", Comparisons: 1}
-		switch e.Action {
-		case "skip":
-			one.Error = "gateway replay skipped"
-		case "fail":
+		one := caseResult{ID: id, Passed: e.Action == "pass"}
+		if !observed[id] || e.Action == "skip" {
+			one.Passed = false
+			one.Error = "gateway replay did not complete"
+		} else {
+			one.Comparisons = 1
+		}
+		if e.Action == "fail" && observed[id] {
 			one.Differences = []difference{{Pointer: "/", Kind: "gateway_replay"}}
 		}
 		results = append(results, one)

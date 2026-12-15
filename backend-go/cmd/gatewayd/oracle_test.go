@@ -38,14 +38,15 @@ const (
 )
 
 type recordedCase struct {
-	Status        int               `json:"status"`
-	Headers       map[string]string `json:"headers"`
-	Body          string            `json:"body"`
-	ProviderCalls []string          `json:"provider_calls"`
-	Attempts      []map[string]any  `json:"attempts"`
-	UserDays      int               `json:"user_days"`
-	Claims        []map[string]any  `json:"claims"`
-	Results       int               `json:"results"`
+	duplicateMismatch bool
+	Status            int               `json:"status"`
+	Headers           map[string]string `json:"headers"`
+	Body              string            `json:"body"`
+	ProviderCalls     []string          `json:"provider_calls"`
+	Attempts          []map[string]any  `json:"attempts"`
+	UserDays          int               `json:"user_days"`
+	Claims            []map[string]any  `json:"claims"`
+	Results           int               `json:"results"`
 }
 
 type corpusCase struct {
@@ -125,6 +126,11 @@ func TestTheGoUnitAnswersTheCorpusAsThePythonGatewayDid(t *testing.T) {
 				t.Fatalf("case id mismatch %q", c.ID)
 			}
 			got := replay(t, c)
+			// The shared runner distinguishes an incomplete observation from a mismatch.
+			t.Log("gateway observation complete")
+			if got.duplicateMismatch {
+				t.Error("duplicate key must replay the same success with one provider call")
+			}
 			if id == "gateway-injected-fault-is-unknown-500" {
 				if want.Status != 500 || want.Body != `{"detail":"internal server error"}` || got.Body != `{"detail":"Internal Server Error"}` || len(want.ProviderCalls)+len(want.Attempts) != 0 {
 					t.Fatal("unexpected panic response or side effect")
@@ -233,6 +239,7 @@ func replay(t *testing.T, c corpusCase) recordedCase {
 	if injected != nil && !injected.Load() {
 		t.Fatal("handler fault did not fire")
 	}
+	var duplicateMismatch bool
 	if c.ID == "gateway-keyed-first-post-commits-result-and-attempt" {
 		request.Body, err = request.GetBody()
 		if err != nil {
@@ -244,12 +251,13 @@ func replay(t *testing.T, c corpusCase) recordedCase {
 		}
 		data, err := io.ReadAll(duplicate.Body)
 		closeErr := duplicate.Body.Close()
-		if err != nil || closeErr != nil || response.StatusCode != 200 || duplicate.StatusCode != 200 || !bytes.Equal(text, data) || len(g.provider.Calls()) != 1 {
-			t.Fatal("duplicate key must replay the same success with one provider call")
+		if err != nil || closeErr != nil {
+			t.Fatalf("read duplicate: %v, close: %v", err, closeErr)
 		}
+		duplicateMismatch = response.StatusCode != 200 || duplicate.StatusCode != 200 || !bytes.Equal(text, data) || len(g.provider.Calls()) != 1
 		t.Logf("duplicate-key provider_calls=%d", len(g.provider.Calls()))
 	}
-	got := recordedCase{Status: response.StatusCode, Body: string(text), Headers: map[string]string{}}
+	got := recordedCase{duplicateMismatch: duplicateMismatch, Status: response.StatusCode, Body: string(text), Headers: map[string]string{}}
 	for _, name := range []string{"x-omi-idempotency-key", "cache-control", "retry-after", "www-authenticate", "x-omi-request-id"} {
 		if value := response.Header.Get(name); value != "" {
 			got.Headers[name] = value
