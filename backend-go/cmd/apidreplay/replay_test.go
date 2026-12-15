@@ -144,7 +144,7 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, mount 
 	})
 	// As cmd/apid's openDocs: a fenced commit that rotates a batch privacy token
 	// invalidates Python's batch privacy decision cache in Redis.
-	docs.OnPrivacyCommits(privacywindow.New(rdb, project, "").Invalidate)
+	docs.OnPrivacyCommits(privacywindow.New(rdb, clock.System{}, project, "").Invalidate)
 	emulator := restEmulator{base: "http://" + host, documents: "projects/" + project + "/databases/(default)/documents"}
 	emulator.seed(t, c.Given.Firestore)
 	t.Cleanup(func() { deleteOwnerKeys(t, rdb, uid) })
