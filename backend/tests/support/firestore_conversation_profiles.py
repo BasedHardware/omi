@@ -88,6 +88,7 @@ WITHOUT_PHOTOS_PROFILES = (
     _list_profile('prior-meeting-context', start_date=[FROZEN_NOW], end_date=[FROZEN_LATER]),
     _list_profile('ai-profile-recent', start_date=[FROZEN_NOW - timedelta(days=7)], end_date=[FROZEN_NOW]),
     _list_profile('wrapped-2025', statuses=[['completed']], start_date=[FROZEN_NOW], end_date=[FROZEN_LATER]),
+    _list_profile('user-voice-recent', statuses=[['completed']]),
 )
 
 SCAN_PROFILES = (
