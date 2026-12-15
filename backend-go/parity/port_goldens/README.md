@@ -14,8 +14,9 @@ cd backend
 ... record --unit <unit-id> --dir <dir> --check   # record again, reversed, into a temp dir; bytes must match
 ```
 
-`--dir` keeps a unit's cases beside the Go package that replays them, for example
-`../backend-go/internal/api/users/testdata/w1`; without it the directory is
+`--dir` keeps a unit's cases beside the Go test that replays them, for example
+`../backend-go/cmd/apidreplay/testdata/users` (the W1 write wave, replayed by
+`go test ./cmd/apidreplay` on the emulator and Redis); without it the directory is
 `backend-go/parity/corpus/<unit-id>/`. `<unit-id>` must be in `backend-go/parity/units.json`.
 
 | File | Holds |
