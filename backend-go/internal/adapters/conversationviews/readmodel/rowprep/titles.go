@@ -111,7 +111,7 @@ func transcriptText(segments any) (string, error) {
 	return strings.Join(parts, " "), nil
 }
 
-// segmentText is str(segment.get('text') or '').strip().
+// segmentText is str(segment.get('text') or ”).strip().
 func segmentText(segment map[string]any) string {
 	if !truthy(segment["text"]) {
 		return ""

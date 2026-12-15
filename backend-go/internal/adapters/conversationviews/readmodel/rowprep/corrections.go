@@ -98,7 +98,7 @@ func applyEntries(stored any, entries []any) (any, error) {
 	return copied, nil
 }
 
-// textOr is segment.get('text', '').
+// textOr is segment.get('text', ”).
 func textOr(segment map[string]any) any {
 	if text, present := segment["text"]; present {
 		return text

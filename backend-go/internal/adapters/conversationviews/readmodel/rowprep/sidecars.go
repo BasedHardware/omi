@@ -32,12 +32,12 @@ func groupingFields() []string {
 
 // sidecarReveal is reveal_segments' running state over one list of segments.
 type sidecarReveal struct {
-	owner                       string
-	codec                       crypt.Codec
-	now                         float64
-	total, decoded              int
-	units                       []map[string]any // timing markers in the order they were accepted
-	scopes                      map[string]bool
+	owner                      string
+	codec                      crypt.Codec
+	now                        float64
+	total, decoded             int
+	units                      []map[string]any // timing markers in the order they were accepted
+	scopes                     map[string]bool
 	timingBytes, timingEncoded int
 }
 
