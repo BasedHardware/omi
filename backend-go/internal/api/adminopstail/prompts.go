@@ -8,12 +8,15 @@ import (
 	"strings"
 )
 
+// number reads a Firestore integer, truncating a double as Python's int() does.
 func number(v any, fallback int64) int64 {
-	n, ok := v.(int64)
-	if !ok {
-		return fallback
+	switch n := v.(type) {
+	case int64:
+		return n
+	case float64:
+		return int64(n)
 	}
-	return n
+	return fallback
 }
 
 func matches(doc Object, uid, channel string, build int) bool {
