@@ -30,9 +30,7 @@ func (s *Store) Default(ctx context.Context, call apix.Call) (taskintegrations.D
 // Status reads the projected provider state, then the default, without a fence
 // marker read: Python's stream plus get, read for read.
 func (s *Store) Status(ctx context.Context, call apix.Call) (taskintegrations.Status, error) {
-	connections, err := scanConnections(func(_ []string, page docstore.GroupScan) ([]docstore.ScanRow, error) {
-		return s.docs.ScanTenantChildrenUnfenced(ctx, call, page)
-	})
+	connections, err := scanConnections(ctx, call, s.docs.ScanTenantChildrenUnfenced)
 	if err != nil {
 		return taskintegrations.Status{}, err
 	}
@@ -40,11 +38,13 @@ func (s *Store) Status(ctx context.Context, call apix.Call) (taskintegrations.St
 	return taskintegrations.Status{Connections: connections, Default: selected}, err
 }
 
-func scanConnections(scan func([]string, docstore.GroupScan) ([]docstore.ScanRow, error)) (map[taskintegrations.AppKey]taskintegrations.Connection, error) {
+type pager func(context.Context, docstore.Live, docstore.GroupScan) ([]docstore.ScanRow, error)
+
+func scanConnections(ctx context.Context, call apix.Call, scan pager) (map[taskintegrations.AppKey]taskintegrations.Connection, error) {
 	page := docstore.GroupScan{Collection: integrations, Fields: []string{"connected"}, Limit: 100}
 	result := make(map[taskintegrations.AppKey]taskintegrations.Connection)
 	for {
-		rows, err := scan(nil, page)
+		rows, err := scan(ctx, call, page)
 		if err != nil {
 			return nil, err
 		}
