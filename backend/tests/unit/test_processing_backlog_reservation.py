@@ -399,7 +399,7 @@ def accepted_upgrade(h, *, remaining=50, cutoff=NOW + 20):
 @pytest.mark.parametrize('remaining', [50, None])
 def test_actual_accepted_upgrade_wins_over_scope_skip_only_after_reservation_clears(reservation, kind, remaining):
     h = reservation(kind)
-    h.choice.update(scope_skipped=True, cursor_audio={'at': 20, 'id': 'excluded'})
+    h.choice.update(scope_skipped=True, cursor_audio={'at': 20, 'id': 'excluded'}, rolled_into=PERIOD)
     intent = accepted_upgrade(h, remaining=remaining)
     assert intent['token'] == 'choice' and intent['pending_upgrade']['remaining'] == remaining
     assert not store.finish(UID, 'choice', 'owner', PERIOD)  # An actual reservation still owns the debit.
@@ -412,6 +412,7 @@ def test_actual_accepted_upgrade_wins_over_scope_skip_only_after_reservation_cle
     assert h.choice['reserved'] == {} and h.choice['scope_skipped'] is False
     assert h.choice['cursor_audio'] is None and h.choice['cursor_text'] is None
     assert h.choice['pending_upgrade'] == {} and h.choice['lease_until'] == 0
+    assert h.choice['rolled_into'] is None  # this month's own upgrade consent, not a carried one
     assert not store.checkpoint(UID, 'choice', 'owner', {'remaining': 0})
     # Replaying payment intent cannot extend this new token a second time.
     accepted_upgrade(h, remaining=1)

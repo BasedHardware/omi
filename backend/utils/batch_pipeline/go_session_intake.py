@@ -3,6 +3,7 @@
 from dataclasses import replace
 from functools import partial
 import hashlib
+import logging
 import time
 
 from prometheus_client import Counter
@@ -21,6 +22,7 @@ from database.batch_account_authority_schema import account_recording_policy_den
 from database.batch_engine_pin import (
     EnginePin,
     GoCohortRefused,
+    GoCustodyConflict,
     begin_go_handoff,
     finish_external_go_handback,
     park_external_go_owner,
@@ -38,12 +40,14 @@ from utils.batch_pipeline.intake_support import (
 )
 from utils.capture.batch_coverage import covered_response
 from utils.executors import db_executor, run_blocking, sync_executor
+from utils.observability import batch_rollout
 from utils.sync.admission_responses import sync_content_in_progress_response
 from utils.sync.legacy_dark import LegacySyncMode
 
-STEP0_DAILY_ATTEMPTS = 500
+STEP0_DAILY_ATTEMPTS = 20000
 DAY_SECONDS = 24 * 60 * 60
 PYTHON_PIN = EnginePin()
+logger = logging.getLogger(__name__)
 GO_HANDBACK = Counter(
     'omi_batch_pipeline_go_handback_total',
     'External Go Batch handback attempts, by observed result',
@@ -51,6 +55,13 @@ GO_HANDBACK = Counter(
 )
 GO_HANDBACK.labels('complete')
 GO_HANDBACK.labels('pending')
+GO_STEP0_REFUSALS = Counter(
+    'omi_batch_pipeline_go_step0_refusals_total',
+    'Step 0 Go Batch admission refusals before the Firestore pin read',
+    ['reason'],
+)
+GO_STEP0_REFUSALS.labels('daily_attempt_limit')
+GO_STEP0_REFUSALS.labels('counter_unavailable')
 
 
 def _default_pin_store():
@@ -81,8 +92,15 @@ def _reserve_step0_attempt(uid):
                 f'{day}:{owner}', 'batch-session-step0', STEP0_DAILY_ATTEMPTS, DAY_SECONDS
             )
     except RedisError as error:
+        GO_STEP0_REFUSALS.labels('counter_unavailable').inc()
+        logger.warning('event=go_session_step0_admission outcome=unavailable reason=counter_unavailable')
         raise GoAdmissionUnavailable('Go Batch Step 0 attempt counter unavailable') from error
     if not allowed:
+        GO_STEP0_REFUSALS.labels('daily_attempt_limit').inc()
+        logger.warning(
+            'event=go_session_step0_admission outcome=refused reason=daily_attempt_limit limit=%d',
+            STEP0_DAILY_ATTEMPTS,
+        )
         raise GoAdmissionUnavailable('Go Batch Step 0 daily attempt limit reached')
 
 
@@ -105,8 +123,10 @@ async def admission_pin(uid, store=None):
     try:
         pin = await _continue_handback(uid, store, pin)
     except GoCohortRefused as error:
+        logger.warning('event=go_session_admission outcome=unavailable reason=owner_draining')
         raise GoAdmissionUnavailable('Go Batch owner is draining') from error
     if pin.engine == 'to_python':
+        logger.warning('event=go_session_admission outcome=unavailable reason=owner_draining')
         raise GoAdmissionUnavailable('Go Batch owner is draining')
     return pin
 
@@ -139,7 +159,19 @@ async def enroll_external_owner(uid, store, content_id, pin, previous, mode, pol
 
 
 async def _continue_handback(uid, store, pin):
-    current = await run_blocking(sync_executor, finish_external_go_handback, store, uid, pin.epoch)
+    try:
+        current = await run_blocking(sync_executor, finish_external_go_handback, store, uid, pin.epoch)
+    except go_session.GoEpochDraining:
+        GO_HANDBACK.labels('pending').inc()
+        raise
+    except GoCustodyConflict:
+        batch_rollout.custody_conflict.inc()
+        raise
+    except BatchPrivacyBlocked:
+        raise
+    except Exception:
+        batch_rollout.handback_error.inc()
+        raise
     GO_HANDBACK.labels('complete' if current.engine == 'python' else 'pending').inc()
     return current
 
@@ -149,7 +181,16 @@ async def resume_external_handback(uid, store, pin):
         if pin.engine != 'to_python':
             if step0_session_cohort_contains(uid) or not external_batch_rollback_active():
                 return
-            pin = await run_blocking(db_executor, park_external_go_owner, store, uid)
+            try:
+                pin = await run_blocking(db_executor, park_external_go_owner, store, uid)
+            except GoCustodyConflict:
+                batch_rollout.custody_conflict.inc()
+                raise
+            except GoCohortRefused:
+                raise
+            except Exception:
+                batch_rollout.handback_error.inc()
+                raise
         await _continue_handback(uid, store, pin)
     except (GoCohortRefused, GoAdmissionUnavailable):
         return  # The owner still has custody; the client can retry.
@@ -259,7 +300,12 @@ async def admit_session_upload(
         journal = {'content_id': content_id} if not step0_session_cohort_contains(uid) else {}
         if journal and not content_id:
             return sync_unavailable_response()
-        receipt = await run_blocking(sync_executor, upload.submit, len(paths), lane, **journal)
+        try:
+            receipt = await run_blocking(sync_executor, upload.submit, len(paths), lane, **journal)
+        except Exception:
+            batch_rollout.go_intake_error.inc()
+            raise
+        batch_rollout.go_intake_ok.inc()
     finally:
         await run_blocking(sync_executor, upload.close)
     if evidence is not None and receipt['disposition'] == 'accepted':

@@ -18,7 +18,7 @@ from config.conversations_v3 import (
     surgical_cohesion_enabled,
 )
 from utils.conversations import quality_text
-from utils.conversations.v3 import policy, receipt_copy, sync_repeats
+from utils.conversations.v3 import pending_hold, policy, receipt_copy, sync_repeats
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH, FINISH_STAMP_FIELD
 from utils.speakers.display import outline_speaker_labels
 from config.output_language import episode_output_language_pinned
@@ -501,7 +501,7 @@ def stretches(
                 )
                 for old, o_start, o_end, rid in seen[left:right]
             ):
-                if dedupe_sync_repeats and sync_repeats.is_sync(segment):
+                if dedupe_sync_repeats and sync_repeats.is_sync(segment, row):
                     spent.append(
                         {'start': start, 'end': end, 'text': text, 'segment': segment, 'conversation_id': row['id']}
                     )
@@ -512,10 +512,10 @@ def stretches(
                 seen.insert(position, (normalized, start, end, row['id']))
             # Only a line this rule kept covers: a live line dropped as another recording's duplicate must
             # not also hide the sync line that kept its speech. A deleted live line still covers its copy.
-            if dedupe_sync_repeats and not independent_copy and sync_repeats.covers(segment):
+            if dedupe_sync_repeats and not independent_copy and sync_repeats.covers(segment, row):
                 covering.append((start, end, text))
             if any(start < utc(span['end']) and end > utc(span['start']) for span in row.get('deleted_spans') or []):
-                if dedupe_sync_repeats and sync_repeats.is_sync(segment):
+                if dedupe_sync_repeats and sync_repeats.is_sync(segment, row):
                     spent.append(
                         {'start': start, 'end': end, 'text': text, 'segment': segment, 'conversation_id': row['id']}
                     )
@@ -542,7 +542,12 @@ def stretches(
         if receipt_pairs:
             copies = [line for line in lines if line['conversation_id'] in receipt_pairs]
             lines = [line for line in lines if line['conversation_id'] not in receipt_pairs]
-        lines = copies + sync_repeats.hide(lines, (sync_repeats.Cover(*entry) for entry in covering), spent=spent)
+        lines = copies + sync_repeats.hide(
+            lines,
+            (sync_repeats.Cover(*entry) for entry in covering),
+            spent=spent,
+            recordings={row['id']: row for row in members},
+        )
     lines.sort(key=lambda line: (line['start'], line['conversation_id']))
     groups = []
     native_cuts = {
@@ -767,9 +772,13 @@ def stretches(
         ]
         group['settle_from'] = max([group['end'], *landed]) if settle_on_landing else group['end']
         age = now - group['settle_from']
-        group['locked'] = (age >= lock_delay and not continues) or group['manual_end']
+        # A capture beside the open stretch that still owes its transcript holds the lock; the wake moves with it.
+        pending = None if later else pending_hold.until(group, members, now, lock_delay)
+        group['locked'] = (age >= lock_delay and not continues and pending is None) or group['manual_end']
         group['finished'] = later or group['locked']
         group['outline_ready'] = group['finished'] or (age >= silence_gap and not continues)
+        if pending is not None and not group['locked']:
+            group['settle_from'] = max(group['settle_from'], pending - lock_delay)
         if group is closing:
             # Neither the lock delay nor an outline settles it while its Finish waits for speech.
             group['locked'] = group['finished'] = group['outline_ready'] = False

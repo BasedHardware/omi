@@ -29,7 +29,7 @@ from config.sync_bridge_containment import (
     contained_donor_merge_enabled,
     contained_donor_merge_mode,
 )
-from config.sync_finalize import sync_finalize_target_recovery_enabled
+from config.sync_finalize import sync_bridge_custody_keeps_source, sync_finalize_target_recovery_enabled
 from models.finalization_owner import python_owns_finalization
 from prometheus_client import Counter
 from utils.conversations.recorded_time import segment_span, segment_span_is_exact
@@ -280,6 +280,13 @@ def _finish_pending_live_bridge(uid: str, conversation_id: str, *, require_pytho
         logger.debug('event=sync_bridge outcome=superseded reason=pending_live_anchor')
         return conversation_id
     except SyncAssignmentConflict as error:
+        if error.subtype == SyncAssignmentConflictReason.V3_CUSTODY and sync_bridge_custody_keeps_source(uid):
+            # Custody refuses to fold this source into the target (any CustodyBlocked
+            # reason; most repeat on every retry). Keep the source as its own record, as
+            # assignment already does without an explicit target (#28140). The pending
+            # marker stays, so a later bridge can still fold it while custody allows.
+            logger.info('event=sync_bridge outcome=kept_source reason=v3_custody')
+            return conversation_id
         if error.subtype != SyncAssignmentConflictReason.CONTAINED_DONOR_NOT_CONTAINED:
             raise
         # The donor grew past the target between this read and the transaction.

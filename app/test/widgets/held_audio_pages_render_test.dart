@@ -192,10 +192,13 @@ Future<void> _loadFonts() async {
 }
 
 Future<void> _pumpPage(WidgetTester tester, Widget page,
-    {required bool dark, required List<SingleChildWidget> providers}) async {
-  tester.view.physicalSize = const Size(393, 852);
+    {required bool dark,
+    required List<SingleChildWidget> providers,
+    Size size = const Size(393, 852),
+    double topInset = 47}) async {
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
-  tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+  tester.view.padding = FakeViewPadding(top: topInset, bottom: 34);
   addTearDown(tester.view.reset);
   final brightness = dark ? Brightness.dark : Brightness.light;
   OmiColors.active = OmiColors.forBrightness(brightness);
@@ -298,12 +301,14 @@ void main() {
                 expect(find.text('Processing'), findsOneWidget);
                 expect(find.text('Process Now'), findsNothing);
               } else {
-                expect(find.text('Processes free after your minutes renew on Jan 1'), findsOneWidget);
+                expect(find.text('Saved on your phone. Our servers keep it 60\u00a0days.'), findsOneWidget);
+                expect(find.textContaining('Processes free'), findsNothing);
                 expect(find.text('Process Now'), remaining > 0 ? findsOneWidget : findsNothing);
               }
             }
             if (state == 'waiting-no-minutes') {
               expect(find.byKey(const Key('cloud_held_upgrade')), findsOneWidget);
+              expect(find.text('Upgrade to process now'), findsOneWidget);
               analytics.expectSingle(_allowanceEvent, {'source': 'held_audio', ..._heldAudioEventProperties});
             } else {
               expect(analytics.propertiesOf(_allowanceEvent), isEmpty);
@@ -312,6 +317,30 @@ void main() {
           });
         });
       }
+
+      // Evidence frame: on a 6.7" iPhone the whole page fits at its top, so the waiting card and
+      // the plan card above it both show in full (a 6.1" frame has to cut one of them).
+      testWidgets('waiting-no-minutes, whole page (6.7" iPhone)', (tester) async {
+        await withClock(Clock.fixed(_now), () async {
+          final usage = _usage(_subscription(remaining: 0, held: _held));
+          addTearDown(usage.dispose);
+          await _pumpPage(tester, const UsagePage(debugSkipFetch: true),
+              dark: dark,
+              size: const Size(430, 932),
+              topInset: 59,
+              providers: [
+                ChangeNotifierProvider<UsageProvider>.value(value: usage),
+                ChangeNotifierProvider<SyncProvider>.value(value: _FakeSync(const [])),
+              ]);
+          final card = find.byKey(const Key('cloud_held_audio_card'));
+          final tabs = tester.getRect(find.text('Today'));
+          final plan = tester.getRect(find.text('Free'));
+          expect(plan.top, greaterThan(tabs.bottom), reason: 'the plan card heading is not cut by the tabs');
+          expect(tester.getRect(card).bottom, lessThanOrEqualTo(932 - 16), reason: 'the waiting card shows in full');
+          expect(find.text('Upgrade to process now'), findsOneWidget);
+          await _shot(tester, 'plan-usage-waiting-no-minutes-whole', dark);
+        });
+      });
     });
 
     testWidgets('On the Way: the on-phone queue ($mode)', (tester) async {
@@ -386,19 +415,22 @@ void main() {
           ),
         ]);
         expect(find.byKey(const Key('conversation_detail_held_recording')), findsOneWidget);
-        expect(find.text('Upgrade'), findsOneWidget);
+        expect(find.text('Waiting to process'), findsOneWidget);
+        expect(find.text('Saved on your phone. Our servers keep it 60\u00a0days.'), findsOneWidget);
+        expect(find.textContaining('Processes free'), findsNothing);
+        expect(find.textContaining('Jan 1'), findsNothing);
         if (exhausted) {
+          // Upgrade is the only way offered, so the button says what it does.
+          expect(find.text('Upgrade to process now'), findsOneWidget);
+          expect(find.text('Upgrade'), findsNothing);
           expect(find.text('Process Now'), findsNothing);
           analytics.expectSingle(_allowanceEvent, {'source': 'held_recording_detail', ..._heldAudioEventProperties});
         } else {
-          expect(
-              find.text("Processes free after your minutes renew on Jan 1. Process it now with this month's minutes, "
-                  'or upgrade.'),
-              findsOneWidget);
           expect(find.text('Process Now'), findsOneWidget);
+          expect(find.text('Upgrade'), findsOneWidget);
           expect(analytics.propertiesOf(_allowanceEvent), isEmpty);
-          await _shot(tester, 'conversation-detail-process-now', dark);
         }
+        await _shot(tester, exhausted ? 'conversation-detail-exhausted' : 'conversation-detail-process-now', dark);
       });
     });
 
@@ -434,7 +466,8 @@ void main() {
             ]);
         await tester.pump(const Duration(milliseconds: 600));
         expect(find.byKey(const Key('activity_held_held-dec-1')), findsOneWidget);
-        expect(find.textContaining('Processes free after Jan 1'), findsNWidgets(2));
+        expect(find.textContaining('Waiting to process'), findsNWidgets(2));
+        expect(find.textContaining('Processes free'), findsNothing);
         if (exhausted) {
           expect(find.text('Upgrade'), findsNWidgets(2));
           analytics.expectSingle(_allowanceEvent, {'source': 'held_recording', ..._heldAudioEventProperties});

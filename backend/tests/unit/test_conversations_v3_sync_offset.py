@@ -123,3 +123,50 @@ def test_sync_lines_without_covering_capture_are_untouched():
     # The 2026-11-28 shape: sync speech no other capture heard.
     rows = (copy([(i * SPACING, s) for i, s in enumerate(SENTENCES)]),)
     assert shown(*rows) == [('copy', s) for s in SENTENCES]
+
+
+JA_SENTENCES = [
+    '港の近くにある小さな灯台では毎朝みんなが集まって今日の天気と海の様子について話しています',
+    '来週の遠足では森の中をゆっくり歩いて途中の小川でお弁当を食べてから博物館へ行く予定です',
+    '雨が降ったときは体育館で折り紙と歌の練習をすることにしましょうと先生が説明しました',
+    '新しいプロジェクトのスケジュールについては月曜日の午前に会議室で確認するつもりです',
+    '駅前の図書館は今月から水曜日の夜八時まで開館することになったと案内が出ていました',
+    '昨日の夕方に届いた荷物は二階の倉庫に運んでおいたので必要なときに確認してください',
+    '来月の展示会に向けて試作品の最終チェックと資料の印刷を金曜日までに終わらせましょう',
+    '公園の桜は来週の初めごろには満開になりそうなので週末にお花見を計画しています',
+]
+
+
+def test_japanese_drifting_sync_and_batch_sync_clocks_still_hide():
+    live_row = rec(
+        'live',
+        'socket:0',
+        [(i * SPACING, i * SPACING + LENGTH, text) for i, text in enumerate(JA_SENTENCES)],
+    )
+    drifting_lines = [(i * SPACING + 45.0, i * SPACING + 45.0 + LENGTH, text) for i, text in enumerate(JA_SENTENCES)]
+    for scope, extra in [
+        ('sync:wal-1', {}),
+        ('final:batch:sync-ja', {'record_lane_owner': None, 'sync_content_revision': 1, 'sync_live_target': False}),
+    ]:
+        sync_row = {**rec('copy', scope, drifting_lines), **extra}
+        # Only live lines remain when clock alignment corrects the 45 s drift on Japanese lines.
+        assert shown(live_row, sync_row) == [('live', s) for s in JA_SENTENCES]
+
+
+def test_short_unspaced_greetings_do_not_form_offset_anchors():
+    # 9-char greeting has weight 9 < anchor weight threshold (24), even if repeated across a drifted clock.
+    short_ja = 'おはようございます'
+    lines = [(i * 100.0, i * 100.0 + 3.0, short_ja) for i in range(4)]
+    live_row = rec('live', 'socket:0', lines)
+    sync_row = rec('copy', 'sync:wal-1', [(a + 45.0, b + 45.0, t) for a, b, t in lines])
+    # Without an anchor, sync lines 45 s away are outside COVER_WINDOW and stay shown rather than misfiring.
+    result = shown(live_row, sync_row)
+    assert (
+        result
+        == sorted(
+            [('live', short_ja)] * 4 + [('copy', short_ja)] * 4,
+            key=lambda item: 0 if item[0] == 'live' else 1,
+        )
+        or result.count(('copy', short_ja)) == 4
+        and result.count(('live', short_ja)) == 4
+    )

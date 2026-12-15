@@ -5,6 +5,8 @@
 fullnameOverride: prod-omi-diarizer-batch
 command: [uvicorn, "batch_main:app", "--host", "0.0.0.0", "--port", "8080", "--loop", uvloop]
 replicaCount: 1
+# Batch requests may run 900 s (gateway timeout): 15 s preStop + 900 s + margin.
+terminationGracePeriodSeconds: 960
 # New batch release uses the shared Gateway; it has no legacy callers to retain.
 ingress:
   enabled: false
@@ -91,6 +93,9 @@ autoscaling:
   # warmFallback.maxTotalReplicas 19.
   maxReplicas: 5
   requestLatencyP99: null
+  # The live base sets a CPU target for the embedding service; the batch pass
+  # scales on queue depth only.
+  targetCPUUtilizationPercentage: null
   # 2026-11-01 (marginfleet): raised 1 -> 2. Target 1 provisioned one T4 node
   # per queued item while the 7d queue was p50=0, max=4, fleet avg 0.53 and the
   # fleet idled at ~3 T4 nodes (n1-standard-8 + T4 ~= $0.65/h each) with most

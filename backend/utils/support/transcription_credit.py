@@ -2,8 +2,9 @@
 
 A grant gives one account extra managed transcription seconds, spent only after
 the plan's monthly allowance runs out, live and batch alike, until it expires
-(default 30 days, at most 90). It is the only writer of
-``users/{uid}.support_transcription_credit``; admission reads it in
+(default 30 days, at most 90). It writes
+``users/{uid}.support_transcription_credit`` (the one other writer is the automatic
+grace, ``utils/batch_pipeline/allowance_grace.py``); admission reads it in
 ``utils.subscription.resolve_transcription_allowance`` and the batch hold
 controller re-offers cap-held work at the owner's next check (about 5
 minutes) because a grant changes the owner's entitlement generation. This
@@ -154,6 +155,24 @@ def _view(raw: Any, now: float) -> list[dict[str, Any]]:
         }
         for grant in grants
     ]
+
+
+def grants_summary(uid: str, *, firestore_client: Any | None = None) -> dict[str, Any]:
+    """Read-only grant view for one account, without the parked-batch scan ``status`` adds."""
+    client = firestore_client if firestore_client is not None else _firestore_client()
+    now = _now()
+    exists, raw = _stored(client, uid)
+    grants = _view(raw, now) if exists else []
+    readable = not (grants and 'malformed' in grants[0])
+    active = [grant for grant in grants if readable and not grant['expired']]
+    return {
+        'switch_enabled': enabled(),
+        'readable': readable,
+        'grants': len(grants) if readable else None,
+        'active_grants': len(active),
+        'active_granted_seconds': sum(int(grant.get('seconds') or 0) for grant in active),
+        'next_expiry': min((grant['expires'] for grant in active), default=None),
+    }
 
 
 def status(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:

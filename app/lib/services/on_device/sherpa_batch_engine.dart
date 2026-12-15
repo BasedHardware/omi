@@ -1,5 +1,8 @@
 import 'dart:async';
 import 'dart:isolate';
+import 'dart:math';
+
+import 'package:crypto/crypto.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
@@ -7,7 +10,11 @@ import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 import 'package:omi/services/on_device/android_onnx_compatibility.dart';
 import 'package:omi/services/on_device/asr_model_catalog.dart';
 import 'package:omi/services/on_device/on_device_engine.dart';
+import 'package:omi/services/on_device/on_device_tuning.dart';
+import 'package:omi/services/on_device/sherpa_decode_guard.dart';
 import 'package:omi/services/sockets/on_device_transcript_quality_gate.dart';
+import 'package:omi/utils/audio/wav_bytes.dart';
+import 'package:omi/utils/logger.dart';
 
 /// Decoder threads. Two keeps a charging run off the phone's big cores most of the time; energy and
 /// thermal behaviour on real phones is unmeasured.
@@ -22,23 +29,47 @@ class PcmSamples {
   double get seconds => sampleRate == 0 ? 0 : samples.length / sampleRate;
 }
 
-/// Reads the canonical WAV the runner's transcoders write (44-byte header, PCM16 mono).
+/// Reads one bounded native decode window from a canonical mono PCM16 WAV.
 PcmSamples decodePcm16Wav(Uint8List bytes) {
+  final (pcm, rate) = _readWav(bytes);
+  return _decodePcm(pcm, rate);
+}
+
+/// Server-held WAVs can contain longer audio and trailing RIFF metadata.
+(Uint8List, int) _readWav(Uint8List bytes) {
   if (bytes.length < 44) throw const FormatException('WAV too short');
   final header = ByteData.sublistView(bytes);
-  final format = header.getUint16(20, Endian.little);
-  final channels = header.getUint16(22, Endian.little);
+  bool tag(int offset, String value) => String.fromCharCodes(bytes.sublist(offset, offset + 4)) == value;
   final rate = header.getUint32(24, Endian.little);
-  final bits = header.getUint16(34, Endian.little);
-  var length = header.getUint32(40, Endian.little);
-  if (format != 1 || channels != 1 || bits != 16 || rate == 0) {
-    throw const FormatException('Expected mono 16-bit PCM WAV');
+  final length = header.getUint32(40, Endian.little);
+  if (!tag(0, 'RIFF') ||
+      !tag(8, 'WAVE') ||
+      !tag(12, 'fmt ') ||
+      !tag(36, 'data') ||
+      header.getUint32(4, Endian.little) != bytes.length - 8 ||
+      header.getUint32(16, Endian.little) != 16 ||
+      header.getUint16(20, Endian.little) != 1 ||
+      header.getUint16(22, Endian.little) != 1 ||
+      rate < 8000 ||
+      rate > 48000 ||
+      header.getUint32(28, Endian.little) != rate * 2 ||
+      header.getUint16(32, Endian.little) != 2 ||
+      header.getUint16(34, Endian.little) != 16 ||
+      length == 0 ||
+      length.isOdd ||
+      length > bytes.length - 44) {
+    throw const FormatException('Invalid mono PCM16 WAV');
   }
-  if (length > bytes.length - 44) length = bytes.length - 44;
-  final count = length ~/ 2;
-  final pcm = ByteData.sublistView(bytes, 44, 44 + count * 2);
-  final samples = Float32List(count);
-  for (var i = 0; i < count; i++) {
+  return (Uint8List.sublistView(bytes, 44, 44 + length), rate);
+}
+
+PcmSamples _decodePcm(Uint8List bytes, int rate) {
+  if (bytes.length > rate * 2 * OnDeviceTuning.decodeChunkSeconds) {
+    throw const FormatException('WAV exceeds the native decode window');
+  }
+  final pcm = ByteData.sublistView(bytes);
+  final samples = Float32List(bytes.length ~/ 2);
+  for (var i = 0; i < samples.length; i++) {
     samples[i] = pcm.getInt16(i * 2, Endian.little) / 32768.0;
   }
   return PcmSamples(samples, rate);
@@ -124,11 +155,12 @@ sherpa.OfflineRecognizerConfig sherpaConfigFor(AsrModelSpec spec, String dir, St
 }
 
 class _WorkerStart {
-  const _WorkerStart(this.reply, this.spec, this.dir, this.language);
+  const _WorkerStart(this.reply, this.spec, this.dir, this.language, this.guard);
   final SendPort reply;
   final AsrModelId spec;
   final String dir;
   final String language;
+  final SherpaDecodeGuard? guard;
 }
 
 /// One recognizer in a worker isolate, loaded once and reused for every window of a run, so the
@@ -142,45 +174,58 @@ class SherpaBatchEngine {
   final StreamIterator<dynamic> _replies;
   bool _closed = false;
 
-  /// Whisper writes `[Music]`-style annotations and fillers on near-silence; the same gate the live
-  /// whisper.cpp provider uses drops them.
-  final OnDeviceTranscriptQualityGate _whisperGate = OnDeviceTranscriptQualityGate();
+  static Future<void> checkModel(AsrModelSpec spec, SherpaDecodeGuard guard) async {
+    try {
+      await guard.checkModel();
+    } on SherpaDecodeQuarantined catch (error) {
+      _throwWorkerFailure(error, spec);
+    }
+  }
 
   /// Loads [spec] from [dir]. Throws (audio stays queued) when the native library or model fails.
-  static Future<SherpaBatchEngine> open(AsrModelSpec spec, String dir, {required String language}) async {
+  static Future<SherpaBatchEngine> open(AsrModelSpec spec, String dir,
+      {required String language, SherpaDecodeGuard? guard}) async {
     requireCompatibleOnnx();
     final port = ReceivePort();
     final replies = StreamIterator<dynamic>(port);
-    final isolate = await Isolate.spawn(_worker, _WorkerStart(port.sendPort, spec.id, dir, language),
-        onError: port.sendPort, onExit: port.sendPort, debugName: 'sherpa-asr');
-    if (!await replies.moveNext()) throw StateError('Speech engine did not start');
-    final first = replies.current;
-    if (first is! SendPort) {
-      isolate.kill(priority: Isolate.immediate);
+    Isolate? isolate;
+    try {
+      isolate = await Isolate.spawn(_worker, _WorkerStart(port.sendPort, spec.id, dir, language, guard),
+          onError: port.sendPort, onExit: port.sendPort, debugName: 'sherpa-asr');
+      if (!await replies.moveNext()) throw StateError('Speech engine did not start');
+      final first = replies.current;
+      if (first is! SendPort) _throwWorkerFailure(first, spec);
+      return SherpaBatchEngine._(spec, isolate, first, replies);
+    } catch (_) {
+      isolate?.kill(priority: Isolate.immediate);
       port.close();
-      throw StateError('Speech engine failed to load: $first');
+      await replies.cancel();
+      rethrow;
     }
-    return SherpaBatchEngine._(spec, isolate, first, replies);
   }
 
-  /// Decodes one window (WAV, at most 30 seconds). [language] is fixed when the engine opens.
-  Future<OnDeviceBatchResult> transcribe(Uint8List wav, {required String language}) async {
+  /// The engine's language is fixed when it opens. Longer recordings are decoded in bounded windows.
+  Future<OnDeviceBatchResult> transcribe(Uint8List wav, {required String language, bool allowLongAudio = false}) async {
     if (_closed) throw StateError('Speech engine closed');
-    _requests.send(TransferableTypedData.fromList([wav]));
+    _requests.send((TransferableTypedData.fromList([wav]), allowLongAudio));
     if (!await _replies.moveNext()) throw StateError('Speech engine stopped');
     final reply = _replies.current;
-    if (reply is! List || reply.isEmpty || reply.first != 'ok') {
-      throw StateError('Speech engine failed: $reply');
+    if (reply is OnDeviceBatchResult) return reply;
+    _throwWorkerFailure(reply, spec);
+  }
+
+  static Never _throwWorkerFailure(Object? reply, AsrModelSpec spec) {
+    if (reply is SherpaDecodeQuarantined) {
+      Logger.warning({
+        'event': 'sherpa_decode_quarantined',
+        'model': spec.id.name,
+        'revision': spec.revision,
+        'scope': reply.scope.name,
+      });
+      throw reply;
     }
-    var text = (reply[1] as String).trim();
-    if (spec.id == AsrModelId.whisperSmall || spec.id == AsrModelId.whisperBase) {
-      text = _whisperGate.filter(text, audioData: wav) ?? '';
-    }
-    final tokens = (reply[2] as List).cast<String>();
-    final timestamps = (reply[3] as List).cast<double>();
-    final seconds = reply[4] as double;
-    final words = spec.id == AsrModelId.parakeetV3 ? wordsFromTokens(tokens, timestamps, seconds) : <OnDeviceWord>[];
-    return OnDeviceBatchResult(engine: spec.engine, text: text, words: words);
+    if (reply is FormatException) throw reply;
+    throw StateError('Speech engine failed: $reply');
   }
 
   Future<void> close() async {
@@ -193,37 +238,80 @@ class SherpaBatchEngine {
     await _replies.cancel();
   }
 
-  static void _worker(_WorkerStart start) {
+  static Future<void> _worker(_WorkerStart start) async {
+    final spec = asrModelSpec(start.spec);
     final sherpa.OfflineRecognizer recognizer;
     try {
+      await start.guard?.checkModel();
       sherpa.initBindings();
-      recognizer = sherpa.OfflineRecognizer(sherpaConfigFor(asrModelSpec(start.spec), start.dir, start.language));
-    } catch (e) {
-      start.reply.send('load: $e');
+      recognizer = sherpa.OfflineRecognizer(sherpaConfigFor(spec, start.dir, start.language));
+    } on SherpaDecodeQuarantined catch (error) {
+      start.reply.send(error);
+      return;
+    } catch (error) {
+      start.reply.send('load: $error');
       return;
     }
+    final isWhisper = spec.id == AsrModelId.whisperSmall || spec.id == AsrModelId.whisperBase;
+    final whisperGate = isWhisper ? OnDeviceTranscriptQualityGate() : null;
     final port = ReceivePort();
     start.reply.send(port.sendPort);
-    port.listen((message) {
-      if (message == null) {
-        recognizer.free();
-        port.close();
-        return;
-      }
-      try {
-        final pcm = decodePcm16Wav((message as TransferableTypedData).materialize().asUint8List());
-        final stream = recognizer.createStream();
+    try {
+      await for (final message in port) {
+        if (message == null) break;
         try {
-          stream.acceptWaveform(samples: pcm.samples, sampleRate: pcm.sampleRate);
-          recognizer.decode(stream);
-          final result = recognizer.getResult(stream);
-          start.reply.send(['ok', result.text, result.tokens, result.timestamps, pcm.seconds]);
-        } finally {
-          stream.free();
+          final (buffer, allowLongAudio) = message as (TransferableTypedData, bool);
+          final (audio, rate) = _readWav(buffer.materialize().asUint8List());
+          final windowBytes = rate * 2 * OnDeviceTuning.decodeChunkSeconds;
+          if (!allowLongAudio && audio.length > windowBytes) {
+            throw const FormatException('WAV exceeds the native decode window');
+          }
+          final texts = <String>[];
+          final words = <OnDeviceWord>[];
+          for (var offset = 0; offset < audio.length; offset += windowBytes) {
+            final window = Uint8List.sublistView(audio, offset, min(offset + windowBytes, audio.length));
+            final pcm = _decodePcm(window, rate);
+            sherpa.OfflineRecognizerResult decode() {
+              final stream = recognizer.createStream();
+              try {
+                stream.acceptWaveform(samples: pcm.samples, sampleRate: pcm.sampleRate);
+                recognizer.decode(stream);
+                return recognizer.getResult(stream);
+              } finally {
+                stream.free();
+              }
+            }
+
+            final guard = start.guard;
+            final result = guard == null ? decode() : await guard.decode('$rate:${sha256.convert(window)}', decode);
+            var text = result.text.trim();
+            if (whisperGate != null) {
+              final windowWav = WavBytes.fromPcm(window, sampleRate: rate, numChannels: 1).asBytes();
+              text = whisperGate.filter(text, audioData: windowWav) ?? '';
+            }
+            if (text.isNotEmpty) texts.add(text);
+            var localWords = spec.id == AsrModelId.parakeetV3
+                ? wordsFromTokens(result.tokens, result.timestamps, pcm.seconds)
+                : <OnDeviceWord>[];
+            if (audio.length > windowBytes && localWords.isEmpty && text.isNotEmpty) {
+              localWords = [OnDeviceWord(text, 0, pcm.seconds)];
+            }
+            final secondsOffset = offset / (rate * 2);
+            words.addAll(localWords
+                .map((word) => OnDeviceWord(word.text, word.start + secondsOffset, word.end + secondsOffset)));
+          }
+          start.reply.send(OnDeviceBatchResult(engine: spec.engine, text: texts.join(' '), words: words));
+        } on SherpaDecodeQuarantined catch (error) {
+          start.reply.send(error);
+        } on FormatException catch (error) {
+          start.reply.send(error);
+        } catch (error) {
+          start.reply.send('decode: $error');
         }
-      } catch (e) {
-        start.reply.send(['error', '$e']);
       }
-    });
+    } finally {
+      recognizer.free();
+      port.close();
+    }
   }
 }

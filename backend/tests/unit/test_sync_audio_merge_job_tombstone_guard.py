@@ -68,7 +68,7 @@ def _install_real_gcs_write_fence(monkeypatch):
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setenv('PROVIDER_MODE', 'gcp')
     monkeypatch.setattr(storage_mod, '_get_storage_client', lambda: _Client())
-    monkeypatch.setattr(storage_mod, '_uses_real_gcs_bucket', lambda bucket: True)
+    monkeypatch.setattr(storage_mod, 'uses_real_gcs_bucket', lambda bucket: True)
     monkeypatch.setattr(storage_mod, 'external_write_fence', blocked_fence)
     return fence_uids, uploads
 
@@ -429,3 +429,81 @@ class TestV1SingleFileAudioMergeTombstoneGuard:
         assert resp.status_code == 200
         assert b'"status":"failed_final"' in resp.body
         _assert_marker_fence_classified(caplog, fence_uids, uploads)
+
+
+class TestFencedUnavailableMarkerKeepsTheTask:
+    """A drop verdict whose marker is fenced must not consume the named task.
+
+    Acking leaves /urls pending behind the task's tombstone, so the handler
+    defers or retries while attempts remain, and acks only on the last one.
+    """
+
+    _v1_payload = {'uid': 'user-1', 'conversation_id': 'conv-active', 'audio_file_id': 'af1', 'timestamps': [100.0]}
+
+    async def _run_v1_chunks_missing(self, monkeypatch, *, max_attempts, enqueue):
+        _install_real_gcs_write_fence(monkeypatch)
+        with patch.object(routers_sync, 'try_acquire_job_run_lock', return_value='token-1'), patch.object(
+            routers_sync, 'release_job_run_lock'
+        ), patch.object(routers_sync, 'should_skip_background_account_mutation', return_value=False), patch.object(
+            routers_sync.conversations_db,
+            'get_conversation',
+            return_value=_make_conversation(conversation_id='conv-active'),
+        ), patch.object(
+            routers_sync.sync_playback, 'build_playback_artifact', side_effect=FileNotFoundError('chunk')
+        ), patch.object(
+            routers_sync, 'get_sync_tasks_max_attempts', return_value=max_attempts
+        ), patch.object(
+            routers_sync, 'enqueue_audio_merge_job_deferred', enqueue
+        ):
+            return await routers_sync.run_audio_merge_job(
+                TestV1SingleFileAudioMergeTombstoneGuard._FakeRequest(dict(self._v1_payload)), task_retry_count=0
+            )
+
+    @pytest.mark.anyio
+    async def test_v1_chunks_missing_defers_when_the_marker_is_fenced(self, monkeypatch):
+        enqueue = MagicMock()
+        resp = await self._run_v1_chunks_missing(monkeypatch, max_attempts=5, enqueue=enqueue)
+
+        assert resp.status_code == 200
+        assert b'"status":"deferred"' in resp.body
+        assert enqueue.call_args.args[0]['destructive_deferrals'] == 1
+
+    @pytest.mark.anyio
+    async def test_v1_chunks_missing_retries_when_the_deferral_cannot_be_enqueued(self, monkeypatch):
+        enqueue = MagicMock(side_effect=RuntimeError('queue unavailable'))
+        resp = await self._run_v1_chunks_missing(monkeypatch, max_attempts=5, enqueue=enqueue)
+
+        assert resp.status_code == 503
+        assert b'"status":"retry"' in resp.body
+
+    @pytest.mark.anyio
+    async def test_v1_chunks_missing_acks_on_the_last_attempt(self, monkeypatch):
+        enqueue = MagicMock(side_effect=RuntimeError('queue unavailable'))
+        resp = await self._run_v1_chunks_missing(monkeypatch, max_attempts=1, enqueue=enqueue)
+
+        assert resp.status_code == 200
+        assert b'"reason":"chunks_missing"' in resp.body
+
+    @pytest.mark.anyio
+    async def test_v2_chunks_missing_retries_when_the_marker_is_fenced(self, monkeypatch):
+        _install_real_gcs_write_fence(monkeypatch)
+        payload = {'schema_version': 2, 'uid': 'user-1', 'conversation_id': 'conv-active', 'fingerprint': 'fp-active'}
+        with patch.object(routers_sync, 'try_acquire_job_run_lock', return_value='token-1'), patch.object(
+            routers_sync, 'release_job_run_lock'
+        ), patch.object(routers_sync, 'should_skip_background_account_mutation', return_value=False), patch.object(
+            routers_sync.conversations_db,
+            'get_conversation',
+            return_value=_make_conversation(conversation_id='conv-active'),
+        ), patch.object(
+            routers_sync.sync_playback, 'conversation_merge_fingerprint', return_value='fp-active'
+        ), patch.object(
+            routers_sync.playback_build, 'build_conversation_playback_artifact', side_effect=FileNotFoundError('chunk')
+        ), patch.object(
+            routers_sync, 'get_sync_tasks_max_attempts', return_value=5
+        ), patch.object(
+            routers_sync, 'enqueue_audio_merge_job_deferred', MagicMock(side_effect=RuntimeError('queue unavailable'))
+        ):
+            resp = await routers_sync._run_conversation_merge_job(payload, task_retry_count=0)
+
+        assert resp.status_code == 503
+        assert b'"status":"retry"' in resp.body

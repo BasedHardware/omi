@@ -120,7 +120,9 @@ class TestGetConversationsByIds:
             "get_mcp_conversations_by_id",
             side_effect=_batch_fetch(rows),
         ):
-            result = sse.execute_tool(UID, "get_conversations_by_ids", {"conversation_ids": ["c", "missing", "a"]})
+            result = sse.execute_tool(
+                UID, "get_conversations_by_ids", {"conversation_ids": ["c", "missing", "a"], "format": "segments"}
+            )
         assert [item["id"] for item in result["conversations"]] == ["c", "a"]
         assert result["not_found"] == ["missing"]
         assert result["truncated"] is False
@@ -139,7 +141,9 @@ class TestGetConversationsByIds:
             "get_mcp_conversations_by_id",
             side_effect=_batch_fetch(rows),
         ):
-            result = sse.execute_tool(UID, "get_conversations_by_ids", {"conversation_ids": ["locked", "open"]})
+            result = sse.execute_tool(
+                UID, "get_conversations_by_ids", {"conversation_ids": ["locked", "open"], "format": "segments"}
+            )
         locked_item, open_item = result["conversations"]
         assert locked_item["id"] == "locked"
         assert locked_item["error"]["code"] == "paid_plan_required"
@@ -155,7 +159,9 @@ class TestGetConversationsByIds:
             {"id": "s2", "text": "beta", "speaker_id": 1},
         ]
         with patch.object(conversations_handler.conversations_db, "get_mcp_conversations_by_id", return_value=[conv]):
-            result = sse.execute_tool(UID, "get_conversations_by_ids", {"conversation_ids": ["c1"], "max_segments": 1})
+            result = sse.execute_tool(
+                UID, "get_conversations_by_ids", {"conversation_ids": ["c1"], "max_segments": 1, "format": "segments"}
+            )
         item = result["conversations"][0]
         assert item["truncated"] is True
         assert len(item["conversation"]["transcript_segments"]) == 1
@@ -169,7 +175,7 @@ class TestGetConversationsByIds:
             side_effect=_batch_fetch(rows),
         ):
             result = sse.execute_tool(
-                UID, "get_conversations_by_ids", {"conversation_ids": [f"c{i}" for i in range(6)]}
+                UID, "get_conversations_by_ids", {"conversation_ids": [f"c{i}" for i in range(6)], "format": "segments"}
             )
         assert result["truncated"] is True
         assert 0 < len(result["conversations"]) < 6
@@ -200,7 +206,7 @@ class TestGetConversationsByIds:
             conversations_handler.conversations_db, 'get_mcp_conversations_by_id', side_effect=_batch_fetch(rows)
         ):
             for _ in range(5):
-                args = {'conversation_ids': list(rows), 'max_segments': 200, 'max_chars': 20000}
+                args = {'conversation_ids': list(rows), 'max_segments': 200, 'max_chars': 20000, 'format': 'segments'}
                 if cursor:
                     args['cursor'] = cursor
                 result = sse.execute_tool(UID, 'get_conversations_by_ids', args)
@@ -228,7 +234,9 @@ class TestGetConversationsByIds:
             conversations_handler.conversations_db, 'get_mcp_conversations_by_id', return_value=[_conversation('c')]
         ):
             result = sse.execute_tool(
-                UID, 'get_conversations_by_ids', {'conversation_ids': ['c'], 'include_participants': False}
+                UID,
+                'get_conversations_by_ids',
+                {'conversation_ids': ['c'], 'include_participants': False, 'format': 'segments'},
             )
         detail = result['conversations'][0]['conversation']
         assert detail['participants_included'] is False
@@ -1087,6 +1095,8 @@ class TestGetConversationsIncludeTranscript:
     """include_transcript=true: verbatim transcripts for copy/sync agents, paged losslessly."""
 
     def _run(self, page_rows, docs, arguments, resume=None):
+        # These tests read the per-segment JSON; the hosted default is format=lines.
+        arguments = {"format": "segments", **arguments}
         page_fn = MagicMock(return_value=(page_rows, resume))
         with (
             patch.object(conversations_handler.mcp_conversation_pages, "get_mcp_conversation_cards_page", page_fn),
@@ -1184,7 +1194,12 @@ class TestGetConversationsIncludeTranscript:
             rest = sse.execute_tool(
                 UID,
                 "get_conversation_by_id",
-                {"conversation_id": "c1", "max_segments": 1, "cursor": card["transcript_next_cursor"]},
+                {
+                    "conversation_id": "c1",
+                    "max_segments": 1,
+                    "format": "segments",
+                    "cursor": card["transcript_next_cursor"],
+                },
             )
         assert [s["text"] for s in rest["conversation"]["transcript_segments"]] == ["beta"]
 
@@ -1313,7 +1328,8 @@ class TestMemoryKeysetPage:
     def test_bounded_scan_walk_terminates_at_scan_cap(self):
         service = MagicMock()
 
-        service.read.return_value = [_Mem(f'm{i}') for i in range(200)]
+        stored = [_Mem(f'm{i}') for i in range(200)]
+        service.read.side_effect = lambda uid, *, limit, offset, **kw: stored[offset : offset + limit]
         seen = []
         pages = 0
         cursor = None
@@ -1328,8 +1344,9 @@ class TestMemoryKeysetPage:
                 cursor = result.get("next_cursor")
                 if cursor is None:
                     break
-        # The bounded 200-row window drains without an unreachable offset cursor.
-        assert pages == 10
+        # Two full 100-row windows drain in order; the third window is empty,
+        # which ends paging without an unreachable cursor.
+        assert pages == 11
         assert cursor is None
         assert result["scan_truncated"] is True
         assert len(seen) == len(set(seen)) == 200
@@ -1355,7 +1372,7 @@ class TestBatchResponseBudgetOverHttp:
             "method": "tools/call",
             "params": {
                 "name": "get_conversations_by_ids",
-                "arguments": {"conversation_ids": list(rows)},
+                "arguments": {"conversation_ids": list(rows), "format": "segments"},
             },
         }
         with (

@@ -291,7 +291,7 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Ini akan menggabungkan $count perbualan menjadi satu. Semua kandungan akan digabungkan dan dijana semula.';
+    return 'Ini akan menggabungkan $count perbualan menjadi satu. Perbualan asal akan dipadam dan tidak boleh dipulihkan.';
   }
 
   @override
@@ -477,7 +477,7 @@ class AppLocalizationsMs extends AppLocalizations {
   String get integrations => 'Integrasi';
 
   @override
-  String get feedbackBug => 'Maklum Balas / Pepijat';
+  String get suggestFeature => 'Cadangkan ciri';
 
   @override
   String get helpCenter => 'Pusat Bantuan';
@@ -956,16 +956,6 @@ class AppLocalizationsMs extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used daripada $limit minit digunakan bulan ini';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used daripada $limit perkataan digunakan bulan ini';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used daripada $limit wawasan diperoleh bulan ini';
   }
 
   @override
@@ -4597,9 +4587,6 @@ class AppLocalizationsMs extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Tiada akses data khusus dikonfigurasi.';
 
   @override
-  String get basicPlanDescription => '300 minit premium + tanpa had pada peranti';
-
-  @override
   String get minutes => 'minit';
 
   @override
@@ -5870,9 +5857,6 @@ class AppLocalizationsMs extends AppLocalizations {
   String get cloudProvider => 'Pembekal Awan';
 
   @override
-  String get premiumMinutesInfo => '300 minit premium sebulan. Pilih Pada Peranti untuk transkripsi percuma tanpa had.';
-
-  @override
   String get viewUsage => 'Lihat penggunaan';
 
   @override
@@ -5949,10 +5933,6 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Pengurasan bateri akan meningkat dengan ketara.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 minit premium sebulan. Pilih Pada Peranti untuk transkripsi percuma tanpa had. ';
 
   @override
   String get audioProcessedLocally =>
@@ -7673,6 +7653,9 @@ class AppLocalizationsMs extends AppLocalizations {
   String mcpServerConnected(int count) {
     return '$count alat berjaya disambungkan';
   }
+
+  @override
+  String get mcpSignInNeeded => 'Sambungan ini memerlukan log masuk baharu.';
 
   @override
   String get mcpConnectionFailed => 'Gagal menyambung ke pelayan MCP';
@@ -10203,6 +10186,17 @@ class AppLocalizationsMs extends AppLocalizations {
       locale: localeName,
       other: '$count tugasan',
       one: '1 tugasan',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Anda ada $count tugasan yang belum selesai',
+      one: 'Anda ada 1 tugasan yang belum selesai',
     );
     return '$_temp0';
   }
@@ -14655,6 +14649,16 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Tahunan: $monthly/bln untuk tahun pertama';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Dibilkan setahun sekali: $price untuk tahun pertama, kemudian $yearly setahun';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Pelan yang sama, dibayar setahun sekali';
 
   @override
@@ -14666,10 +14670,23 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Tahun pertama';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/bln, $price setahun';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Perlu dibayar hari ini';
 
   @override
   String get yearlySwitchRenews => 'Diperbaharui';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date pada $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Termasuk kredit untuk baki bulan ini.';
@@ -15250,6 +15267,19 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Bayaran tahunan anda sebanyak $yearly tidak berjaya. Pada atau selepas $date kami akan memindahkan anda ke pelan bulanan pada harga $monthly sebulan. Kemas kini kad anda untuk kekal dengan pelan tahunan, atau batalkan di $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Anda kini menggunakan pelan bulanan';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'Pada $date, $price telah dicaj dan pelan diperbaharui setiap bulan. Batalkan di $settings. Untuk bayaran balik, tulis kepada $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Pelan Omi anda tidak bermula. Kemas kini kad anda untuk menghidupkannya.';
 
   @override
@@ -15339,12 +15369,7 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Anda telah menggunakan $minutes minit bulan ini';
-  }
-
-  @override
-  String get freeCapBody => 'Omi masih merakam. Pilih cara untuk terus mentranskripsi.';
+  String get freeCapBody => 'Omi masih merakam.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15357,6 +15382,12 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Mentranskripsi rakaman anda yang menunggu';
+
+  @override
+  String get planChoiceRowTitle => 'Omi masih merakam';
+
+  @override
+  String get planChoiceRowSubtitle => 'Pilih cara untuk terus mentranskripsi';
 
   @override
   String get freeCapPhoneSubtitle => 'Percuma. Kekal aktif sehingga anda bertukar semula.';
@@ -15631,6 +15662,13 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get shopOrderPlacedCheckEmail => 'Pesanan dibuat. Semak e-mel anda untuk pengesahan.';
+
+  @override
+  String get prepaidCodeOnlyEntry => 'Tebus kod prabayar';
+
+  @override
+  String get prepaidCodeOnlyDiscountError =>
+      'Hanya kod yang telah dibayar penuh terlebih dahulu boleh ditebus di sini.';
 
   @override
   String get prepaidCodeEntry => 'Ada kod?';
@@ -15947,7 +15985,7 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi sedang merakam perbualan sekarang. Selesaikannya dahulu, kemudian kembali untuk mengajar Omi suara anda.';
+      'Omi sedang merakam perbualan sekarang. Buka perbualan itu di bahagian atas Utama dan ketik “Tamatkan Perbualan”, kemudian kembali untuk mengajar Omi suara anda.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16066,7 +16104,7 @@ class AppLocalizationsMs extends AppLocalizations {
   String get homeLockedSubtitle => 'Disimpan dengan selamat · buka kunci untuk baca';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Disimpan dengan selamat sehingga had anda ditetapkan semula';
+  String get homeLockedSubtitleNoPlans => 'Disimpan dengan selamat · naik taraf untuk diproses';
 
   @override
   String get homeTakingLonger => 'Mengambil masa lebih lama daripada biasa';
@@ -16295,7 +16333,7 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Tiada dalam senarai? Hidupkan peranti, dekatkannya dengan telefon anda, kemudian padankan sebagai peranti baharu.';
+      'Peranti yang telah disediakan pada telefon ini disenaraikan di atas dan tidak akan muncul apabila anda memadankan peranti baharu. Tiada dalam senarai? Hidupkan peranti, pegang berhampiran telefon anda, kemudian padankan.';
 
   @override
   String get voiceSetupTitle => 'Ajar Omi mengenali suara';
@@ -16411,6 +16449,12 @@ class AppLocalizationsMs extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Tamatkan Perbualan dan Ajar';
 
   @override
+  String get voiceProfileOmiPaused => 'Omi anda dijeda. Sambung rakaman untuk mengajar Omi suara anda.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Tidak dapat menyambung rakaman. Cuba lagi.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Tidak dapat menamatkan perbualan. Cuba lagi.';
 
   @override
@@ -16469,6 +16513,18 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Menunggu untuk diproses';
+
+  @override
+  String get heldAudioWaitingStatus => 'Menunggu untuk diproses';
+
+  @override
+  String get heldAudioKeptNotice => 'Disimpan dalam telefon anda. Pelayan kami menyimpannya selama 60 hari.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Naik taraf untuk memproses sekarang';
+
+  @override
   String get cloudHeldAudioBody => 'Proses sekarang menggunakan minit bulan ini, bermula dengan rakaman terkini.';
 
   @override
@@ -16491,16 +16547,8 @@ class AppLocalizationsMs extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Tiada apa-apa yang menunggu untuk diproses';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Menunggu minit anda diperbaharui';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Diproses secara percuma selepas minit anda diperbaharui pada $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Diproses secara percuma selepas $date';
   }
 
   @override
@@ -17189,4 +17237,309 @@ class AppLocalizationsMs extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Baik. Jumaat pukul 10 masih kosong. Telefon kami sebelum Rabu dan kami simpan.';
+
+  @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Menyediakan $doneString daripada $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return '$savedString daripada $totalString fail disimpan. $failedString tidak dapat dibaca.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Ruang kosong tidak mencukupi. Menyimpan audio ini memerlukan kira-kira $gigabytesString GB.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count rakaman tidak dapat dipadankan dengan akaun anda',
+      one: '1 rakaman tidak dapat dipadankan dengan akaun anda',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Rakaman ini mungkin daripada akaun lain yang pernah digunakan pada telefon ini.',
+      one: 'Rakaman ini mungkin daripada akaun lain yang pernah digunakan pada telefon ini.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyDownloadAll => 'Muat turun semua';
+
+  @override
+  String get captureCheckSttKey => 'Semak kunci API';
+
+  @override
+  String get captureSttAudioRefused => 'Sebahagian audio tidak ditranskrip';
+
+  @override
+  String get capturePhoneWarm => 'Telefon panas, dijeda';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Dapatkan $days hari lagi secara percuma. Percubaan anda kini berlangsung hingga $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Dapatkan $days Hari Lagi Percuma';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Selesai. Percubaan percuma anda kini berlangsung hingga $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/bln untuk tahun pertama anda';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/bln untuk tahun seterusnya';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Dibilkan setahun sekali: $amount pada $date, kemudian $renewal setahun. Tiada caj hari ini.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Pelan anda bertukar kepada tahunan. Dibilkan setahun sekali: $amount pada $date, kemudian $renewal setahun. Tiada caj hari ini.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Kekal dengan $price/bln';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Selesai. Anda akan dicaj $amount pada $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount dibilkan pada $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Bersamaan $price/bln selama setahun, kemudian $renewal setahun. Tiada caj hari ini.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Pelan anda bertukar kepada tahunan. Bersamaan $price/bln selama setahun, kemudian $renewal setahun. Tiada caj hari ini.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Kekalkan pelan saya';
+
+  @override
+  String get deviceCalendarTitle => 'Kalendar Peranti';
+
+  @override
+  String get deviceCalendarConnectBody => 'Segerakkan kalendar dari peranti ini untuk nota mesyuarat dan sembang.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Akses kalendar dimatikan. Hidupkannya dalam Tetapan.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Tiada kalendar pada peranti ini.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Pada peranti ini';
+
+  @override
+  String get deviceCalendarSynced => 'Kalendar disegerakkan';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Tiada percubaan percuma';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, dicaj hari ini';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Inilah yang anda dapat dengan Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Audio anda disimpan pada telefon ini. Omi akan terus cuba memuat naiknya secara automatik.';
+
+  @override
+  String get syncBackupChecking =>
+      'Omi sedang menyemak sama ada pelayan menerima semua audio yang dirakam secara langsung.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Ini akan memadam semua $count fail audio dalam rakaman ini.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration pada telefon ini tanpa transkripsi yang disahkan';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Semak rakaman';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Hantar $duration rakaman daripada telefon ini kepada Omi untuk transkripsi? Ini menggunakan minit awan.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Hantar ke awan';
+
+  @override
+  String get syncKeepOnPhone => 'Kekalkan dalam telefon';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Rakaman ini tidak tersedia untuk transkripsi awan buat masa ini. Sila cuba lagi kemudian.';
+
+  @override
+  String get checkingRecording => 'Menyemak rakaman…';
+
+  @override
+  String get noFailedRecordings => 'Tiada rakaman gagal';
+
+  @override
+  String get reprocessShort => 'Proses Semula';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count sumber',
+      one: '1 sumber',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projek';
+
+  @override
+  String get taskProjectUnknown => 'Projek tidak tersedia';
+
+  @override
+  String get taskProjectNew => 'Projek Baharu';
+
+  @override
+  String get taskProjectRename => 'Namakan Semula Projek';
+
+  @override
+  String get taskProjectArchive => 'Arkibkan Projek';
+
+  @override
+  String get taskProjectRestore => 'Pulihkan Projek';
+
+  @override
+  String get taskProjectAnchor => 'Pilih tugas yang belum ditugaskan untuk memulakan projek ini.';
+
+  @override
+  String get taskProjectName => 'Nama projek';
+
+  @override
+  String get taskProjectMove => 'Alih ke Projek';
+
+  @override
+  String get taskProjectError => 'Tidak dapat mengemas kini projek. Cuba lagi.';
+
+  @override
+  String get taskProjectLoadError => 'Tidak dapat memuatkan projek.';
+
+  @override
+  String get taskProjectPartial =>
+      'Sebahagian tugas tidak dapat dialihkan. Semak bahawa projek dan tugas berkongsi matlamat yang sama.';
+
+  @override
+  String get taskProjectArchived => 'Diarkibkan';
+
+  @override
+  String get taskProjectMismatch => 'Pilih projek terbuka dengan matlamat yang sama.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Ditambah ke $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Tidak dapat mencipta projek baharu. Tugas ini mungkin sudah mempunyai projek.';
+
+  @override
+  String get projectCreateAction => 'Cipta Projek';
+
+  @override
+  String get projectFirstTask => 'Tugasan pertama';
+
+  @override
+  String get projectChooseTask => 'Pilih tugasan sedia ada';
+
+  @override
+  String get projectNoProjects => 'Belum ada projek';
+
+  @override
+  String get projectEmptyHint => 'Kumpulkan tugasan yang berkaitan dalam projek agar semuanya kekal bersama.';
+
+  @override
+  String get projectAlreadyExists => 'Projek dengan nama ini sudah wujud.';
+
+  @override
+  String get projectArchivedHint => 'Pulihkan projek ini sebelum menambah tugasan.';
+
+  @override
+  String get projectSavedTaskRetry => 'Tugasan disimpan. Cuba lagi untuk selesai mencipta projek.';
+
+  @override
+  String get projectUseTask => 'Guna tugasan ini';
+
+  @override
+  String get projectChooseTitle => 'Pilih Tugasan';
+
+  @override
+  String get projectCreatedFeedback => 'Projek dicipta';
+
+  @override
+  String get taskProjectPickerTitle => 'Projek';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Menunggu untuk dimuat naik';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Pada peranti sahaja';
 }

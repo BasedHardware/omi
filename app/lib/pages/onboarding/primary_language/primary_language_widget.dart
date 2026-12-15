@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -209,18 +208,8 @@ class _PrimaryLanguageWidgetState extends State<PrimaryLanguageWidget> {
     FocusManager.instance.primaryFocus?.unfocus();
     final homeProvider = Provider.of<HomeProvider>(context, listen: false);
     final userProvider = Provider.of<UserProvider>(context, listen: false);
-    final success = await homeProvider.updateUserPrimaryLanguage(selectedLanguage!, userProvider: userProvider);
-    if (!mounted) return;
-    if (!success) {
-      OmiHaptics.error();
-      OmiFeedback.error(
-        context,
-        context.l10n.failedToSetLanguage,
-        actionLabel: context.l10n.tryAgain,
-        onAction: () => unawaited(_continue()),
-      );
-      return;
-    }
+    final saved = await homeProvider.saveOnboardingPrimaryLanguage(selectedLanguage!, userProvider: userProvider);
+    if (!mounted || !saved) return;
     OmiHaptics.selection();
     widget.goNext();
   }

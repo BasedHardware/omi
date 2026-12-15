@@ -13,8 +13,16 @@ from starlette.responses import Response
 from config import record_seal_rules as lease
 from database import record_custody_append, record_token_lease_metrics, record_audio
 from utils.executors import db_executor, sync_executor, run_blocking
+from utils.sync import capture_receipt_telemetry
 
 logger = logging.getLogger(__name__)
+
+
+def _custody_503(detail: str, reason: str) -> HTTPException:
+    # Same answer as before; the bounded reason only names it for upload attribution (SCA-3376).
+    error = HTTPException(status_code=503, detail=detail)
+    capture_receipt_telemetry.mark(error, reason=reason, branch='custody_lease', memo='-')
+    return error
 
 
 class UploadState(TypedDict, total=False):
@@ -80,8 +88,8 @@ def custody_upload(fn: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[R]]:
                         )
                         logger.warning('event=record_token_lease_completion outcome=recovered_lost_fence')
                     if accepted_response(response) and not state.get('durable') and not state.get('no_append'):
-                        raise HTTPException(
-                            status_code=503, detail='Retain local audio until durable custody is available'
+                        raise _custody_503(
+                            'Retain local audio until durable custody is available', 'custody_not_durable'
                         )
                 elif accepted and state.get('late_observed'):
                     record_token_lease_metrics.LATE_APPEND.inc()
@@ -90,8 +98,11 @@ def custody_upload(fn: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[R]]:
                     'event=record_token_lease_completion outcome=unavailable exception_type=%s', type(error).__name__
                 )
                 if not state.get('no_append'):
-                    raise HTTPException(
-                        status_code=503, detail='Retain local audio and retry custody admission'
+                    # The answer is the same either way; keep the inner not-durable reason when that was the cause.
+                    marker = getattr(error, capture_receipt_telemetry.MARKER_ATTR, None)
+                    reason = 'custody_not_durable' if marker and marker[0] == 'custody_not_durable' else None
+                    raise _custody_503(
+                        'Retain local audio and retry custody admission', reason or 'custody_finish_unavailable'
                     ) from error
             finally:
                 _upload.reset(token)
@@ -117,7 +128,7 @@ async def begin_upload(uid: str, cid: str | None, job_id: str, *, recording_sess
     try:
         acquired = await run_blocking(db_executor, record_custody_append.begin, uid, cid, state['session'])
     except Exception as error:
-        raise HTTPException(status_code=503, detail='Retain local audio and retry custody admission') from error
+        raise _custody_503('Retain local audio and retry custody admission', 'custody_begin_unavailable') from error
     if not acquired:
         state.pop('session')
 

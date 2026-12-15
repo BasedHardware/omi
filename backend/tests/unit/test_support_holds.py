@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
 from database import legal_holds, support_actions
+from database.account_deletion_operational_holds import OperationalStorageHoldBlocked, assert_no_protected_object_hold
 from scripts.support import ops
 from utils.support import account, holds
 
@@ -99,9 +102,64 @@ class _Client:
         return _Transaction(self)
 
 
+class _Blob:
+    """GCS object metadata with PATCH semantics: changed fields only, a ``None`` metadata value deletes the key."""
+
+    def __init__(self, storage, name, *, temporary_hold=False, metadata=None, size=10):
+        self.storage, self.name, self.size = storage, name, size
+        self._stored = {"temporary_hold": temporary_hold, "metadata": dict(metadata or {})}
+        self.metageneration = 1
+        self.temporary_hold = temporary_hold
+        self.metadata = dict(metadata or {}) or None
+
+    def patch(self, if_metageneration_match=None):
+        if self.name in self.storage.fail_patch:
+            raise RuntimeError("412 precondition failed")
+        assert if_metageneration_match == self.metageneration
+        merged = dict(self._stored["metadata"])
+        for key, value in (self.metadata or {}).items():
+            if value is None:
+                merged.pop(key, None)
+            else:
+                merged[key] = value
+        self._stored = {"temporary_hold": self.temporary_hold, "metadata": merged}
+        self.metadata = dict(merged) or None
+        self.metageneration += 1
+        self.storage.patches.append(self.name)
+
+
+class _Storage:
+    def __init__(self):
+        self.blobs: dict[str, _Blob] = {}
+        self.patches: list[str] = []
+        self.fail_patch: set[str] = set()
+        self.listed: list[tuple[str, str, int | None]] = []
+
+    def add(self, name, **kwargs):
+        self.blobs[name] = _Blob(self, name, **kwargs)
+        return self.blobs[name]
+
+    def list_blobs(self, bucket, prefix, max_results=None):
+        self.listed.append((bucket, prefix, max_results))
+        rows = [blob for name, blob in sorted(self.blobs.items()) if name.startswith(prefix)]
+        for blob in rows:  # a fresh listing reflects what is stored, not unsaved local edits
+            blob.temporary_hold = blob._stored["temporary_hold"]
+            blob.metadata = dict(blob._stored["metadata"]) or None
+        return iter(rows[:max_results] if max_results is not None else rows)
+
+
+OWNER_KEY = hashlib.sha256(UID.encode()).hexdigest()
+STAGED = f"batch-pipeline/batch_pipeline_prod/owners/{OWNER_KEY}/seg-1/audio.enc"
+SESSION = f"batch-pipeline/batch_pipeline_prod/session-staging/owners/{OWNER_KEY}/seg-2/part.bin"
+OTHER = f"batch-pipeline/batch_pipeline_prod/owners/{hashlib.sha256(b'someone-else').hexdigest()}/seg/audio.enc"
+
+
 @pytest.fixture
 def client(monkeypatch):
     fake = _Client({f"users/{UID}": {"created_at": NOW, "language": "en", "email": "secret@example.com"}})
+    fake.storage = _Storage()
+    monkeypatch.setattr(holds, "_storage_client", lambda: fake.storage)
+    monkeypatch.delenv(holds.STAGING_BUCKET_ENV, raising=False)
     monkeypatch.setattr(holds, "_firestore_client", lambda: fake)
     monkeypatch.setattr(account, "_firestore_client", lambda: fake)
     monkeypatch.setattr(holds, "_now", lambda: NOW)
@@ -135,7 +193,13 @@ def test_place_dry_run_writes_only_the_audit_record(client):
     assert f"legal_holds/{UID}" not in client.docs
     (audit,) = _actions(client).values()
     assert audit["outcome"] == "succeeded" and audit["apply"] is False and audit["ticket"] == "ic-1"
-    assert audit["summary"] == {"already_active": False, "review_days": holds.DEFAULT_REVIEW_DAYS}
+    assert audit["summary"] == {
+        "already_active": False,
+        "review_days": holds.DEFAULT_REVIEW_DAYS,
+        "staging_objects": 0,
+        "staging_already_held": 0,
+        "staging_capped": False,
+    }
 
 
 def test_place_apply_records_ticket_actor_review_date_and_an_event_and_fences_deletion(client):
@@ -360,3 +424,129 @@ def test_hold_transaction_with_audit_and_event_reads_before_it_writes():
     assert strict.rows[("legal_holds", UID)]["active"] is False
     assert len([key for key in strict.rows if key[:3] == ("legal_holds", UID, "events")]) == 2
     assert all(transaction.has_written for transaction in strict.transactions)
+
+
+# --- GCS temporary holds on the batch staging bucket (60-day lifecycle Delete) ---
+
+
+def test_place_dry_run_counts_staging_objects_and_writes_nothing(client):
+    client.storage.add(STAGED, size=100)
+    client.storage.add(SESSION, size=50)
+    client.storage.add(OTHER)
+    result, record = _run(holds.place, _ctx(), review_by=None)
+    staging = result["staging"]
+    assert staging["bucket"] == holds.DEFAULT_STAGING_BUCKET
+    assert staging["objects"] == 2 and staging["bytes"] == 150 and staging["would_hold"] == 2
+    assert client.storage.patches == []
+    assert {prefix for _, prefix, _ in client.storage.listed} == set(holds._staging_prefixes(UID))
+    assert all(limit == holds.STAGING_SCAN_LIMIT + 1 for _, _, limit in client.storage.listed[:1])
+
+
+def test_place_apply_sets_temporary_hold_and_legal_markers(client):
+    staged = client.storage.add(STAGED)
+    session = client.storage.add(SESSION)
+    other = client.storage.add(OTHER)
+    result, record = _run(holds.place, _ctx(apply=True, ticket="ic-7"), review_by=None)
+    for blob in (staged, session):
+        assert blob._stored["temporary_hold"] is True
+        metadata = blob._stored["metadata"]
+        assert metadata["legal_hold_owner"] == "support_legal_hold"
+        assert metadata["legal_hold_uid"] == UID and metadata["legal_hold_ticket"] == "ic-7"
+        assert metadata["legal_hold_placed_at"] == NOW.isoformat()
+        assert metadata["legal_hold_prior_temporary_hold"] == "False"
+        # The account-wipe path treats these markers as a protected legal hold.
+        with pytest.raises(OperationalStorageHoldBlocked):
+            assert_no_protected_object_hold(SimpleNamespace(metadata=metadata))
+    assert other._stored == {"temporary_hold": False, "metadata": {}}
+    assert record.summary["staging_held"] == 2 and record.summary["staging_failed"] == 0
+    assert client.docs[f"legal_holds/{UID}"]["active"] is True
+
+
+def test_place_again_backfills_new_objects_and_skips_held_ones(client):
+    client.storage.add(STAGED)
+    _run(holds.place, _ctx(apply=True), review_by=None)
+    client.storage.patches.clear()
+    client.storage.add(SESSION)  # staged after the first placement
+    result, record = _run(holds.place, _ctx(apply=True), review_by=None)
+    assert client.storage.patches == [SESSION]
+    assert record.summary["already_active"] is True
+    assert record.summary["staging_already_held"] == 1 and record.summary["staging_held"] == 1
+
+
+def test_place_on_an_operationally_held_object_records_the_prior_hold(client):
+    blob = client.storage.add(STAGED, temporary_hold=True, metadata={"operational": "staging_custody"})
+    _run(holds.place, _ctx(apply=True), review_by=None)
+    assert blob._stored["metadata"]["legal_hold_prior_temporary_hold"] == "True"
+    assert blob._stored["metadata"]["operational"] == "staging_custody"
+
+
+def test_staging_patch_failure_is_reported_after_the_account_hold(client):
+    client.storage.add(STAGED)
+    client.storage.fail_patch.add(STAGED)
+    with pytest.raises(holds.HoldCommandError, match="rerun hold place"):
+        _run(holds.place, _ctx(apply=True), review_by=None)
+    assert client.docs[f"legal_holds/{UID}"]["active"] is True
+    (audit,) = _actions(client).values()
+    assert audit["outcome"] == "failed" and audit["summary"]["staging_failed"] == 1
+
+
+def test_capped_staging_scan_refuses_to_report_success(client, monkeypatch):
+    monkeypatch.setattr(holds, "STAGING_SCAN_LIMIT", 1)
+    client.storage.add(STAGED)
+    client.storage.add(f"batch-pipeline/batch_pipeline_prod/owners/{OWNER_KEY}/seg-9/audio.enc")
+    with pytest.raises(holds.HoldCommandError, match="cap"):
+        _run(holds.place, _ctx(apply=True), review_by=None)
+
+
+def test_release_clears_only_this_holds_markers_and_restores_operational_holds(client):
+    plain = client.storage.add(STAGED)
+    operational = client.storage.add(SESSION, temporary_hold=True, metadata={"operational": "staging_custody"})
+    _run(holds.place, _ctx(apply=True), review_by=None)
+    unrelated = client.storage.add(
+        f"batch-pipeline/batch_pipeline_prod/owners/{OWNER_KEY}/seg-3/audio.enc",
+        temporary_hold=True,
+        metadata={"operational": "upload_pending"},
+    )
+    client.storage.patches.clear()
+
+    dry, _ = _run(holds.release, _ctx())
+    assert dry["staging"]["would_release"] == 2 and client.storage.patches == []
+
+    result, record = _run(holds.release, _ctx(apply=True, ticket="ic-2"))
+    assert plain._stored == {"temporary_hold": False, "metadata": {}}
+    assert operational._stored == {"temporary_hold": True, "metadata": {"operational": "staging_custody"}}
+    assert unrelated._stored["temporary_hold"] is True and unrelated.name not in client.storage.patches
+    assert record.summary["staging_released"] == 2
+    assert client.docs[f"legal_holds/{UID}"]["active"] is False
+
+
+def test_release_can_finish_staging_cleanup_after_the_account_hold_is_released(client):
+    blob = client.storage.add(STAGED)
+    client.storage.add(SESSION)
+    _run(holds.place, _ctx(apply=True), review_by=None)
+    client.storage.fail_patch.add(SESSION)
+    with pytest.raises(holds.HoldCommandError, match="rerun hold release"):
+        _run(holds.release, _ctx(apply=True))
+    assert client.docs[f"legal_holds/{UID}"]["active"] is False
+    assert blob._stored["temporary_hold"] is False
+
+    client.storage.fail_patch.clear()
+    result, record = _run(holds.release, _ctx(apply=True))
+    assert record.summary["was_active"] is False and record.summary["staging_released"] == 1
+    with pytest.raises(holds.HoldCommandError, match="no active legal hold"):
+        _run(holds.release, _ctx(apply=True))
+
+
+def test_status_reports_staging_hold_coverage(client):
+    client.storage.add(STAGED)
+    _run(holds.place, _ctx(apply=True), review_by=None)
+    client.storage.add(SESSION)
+    status, record = _run(holds.status, _ctx())
+    assert status["staging"]["objects"] == 2 and status["staging"]["legal_held"] == 1
+    assert record.summary["staging_legal_held"] == 1
+
+
+def test_staging_bucket_follows_the_runtime_binding(client, monkeypatch):
+    monkeypatch.setenv(holds.STAGING_BUCKET_ENV, "based-hardware-dev-batch-pipeline-staging")
+    _run(holds.status, _ctx())
+    assert {bucket for bucket, _, _ in client.storage.listed} == {"based-hardware-dev-batch-pipeline-staging"}

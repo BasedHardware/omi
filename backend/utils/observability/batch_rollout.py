@@ -1,0 +1,83 @@
+# LIFECYCLE: permanent
+"""Application telemetry for the Go Batch rollback guard."""
+
+import math
+import os
+from contextvars import ContextVar
+from typing import Any, Mapping
+
+from prometheus_client import Counter, Histogram
+
+_REVISION = os.getenv('K_REVISION', '')
+
+INTAKE = Counter(
+    'omi_batch_rollout_intake_total',
+    'Logical Batch upload admission attempts at the shared Python edge',
+    ('engine', 'outcome', 'serving_revision'),
+)
+FAILURES = Counter(
+    'omi_batch_rollout_failures_total',
+    'Batch engine admission and custody failures',
+    ('engine', 'reason', 'serving_revision'),
+)
+SESSION = Counter(
+    'omi_batch_rollout_session_total',
+    'Durable Batch first-summary deliveries and fenced terminal first-summary failures',
+    ('engine', 'outcome', 'serving_revision'),
+)
+CLOSED_BUCKETS = (30, 60, 120, 180, 300, 600, 1800, 3600, 14400, 43200, 86400, 172800, 345600, 604800)
+CLOSED_TO_SUMMARY = Histogram(
+    'omi_batch_rollout_closed_to_summary_seconds',
+    'First usable durable Batch summary after the verified capture close clock',
+    ('engine', 'serving_revision'),
+    buckets=CLOSED_BUCKETS,
+)
+CLOSE_CLOCK = Counter(
+    'omi_batch_rollout_close_clock_total',
+    'Close clock evidence at the first usable durable Batch summary',
+    ('engine', 'outcome', 'serving_revision'),
+)
+SUMMARY_SOURCE: ContextVar[tuple[str, float] | None] = ContextVar('batch_rollout_summary_source', default=None)
+
+python_intake_ok = INTAKE.labels('python', 'ok', _REVISION)
+python_intake_error = INTAKE.labels('python', 'error', _REVISION)
+go_intake_ok = INTAKE.labels('go', 'ok', _REVISION)
+go_intake_error = INTAKE.labels('go', 'error', _REVISION)
+go_admission_required = FAILURES.labels('python', 'go_admission_required', _REVISION)
+invalid_engine_pin = FAILURES.labels('python', 'invalid_engine_pin', _REVISION)
+custody_conflict = FAILURES.labels('python', 'custody_conflict', _REVISION)
+handback_error = FAILURES.labels('python', 'handback_error', _REVISION)
+
+for _engine in ('go', 'python'):
+    CLOSED_TO_SUMMARY.labels(_engine, _REVISION)
+    for _outcome in ('observed', 'missing_clock', 'finish_mismatch', 'invalid_clock'):
+        CLOSE_CLOCK.labels(_engine, _outcome, _REVISION)
+    for _outcome in ('ok', 'error'):
+        SESSION.labels(_engine, _outcome, _REVISION)
+
+
+def summary_source(payload: Mapping[str, Any]) -> tuple[str, float] | None:
+    engine = payload.get('batch_rollout_engine')
+    accepted = payload.get('batch_rollout_accepted_at')
+    if (
+        engine not in ('python', 'go')
+        or accepted is None
+        or type(accepted) not in (float, int)
+        or not math.isfinite(accepted)
+        or accepted <= 0
+        or payload.get('effects_only')
+        or payload.get('summary_seen')
+        or payload.get('summary_seen_by')
+    ):
+        return None
+    return engine, accepted
+
+
+def observe_session(engine: str, outcome: str) -> None:
+    SESSION.labels(engine, outcome, _REVISION).inc()
+
+
+def observe_closed_to_summary(engine: str, outcome: str, seconds: float | None) -> None:
+    CLOSE_CLOCK.labels(engine, outcome, _REVISION).inc()
+    if seconds is not None:
+        CLOSED_TO_SUMMARY.labels(engine, _REVISION).observe(seconds)

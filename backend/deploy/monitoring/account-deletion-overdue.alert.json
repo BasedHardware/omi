@@ -1,0 +1,56 @@
+{
+  "displayName": "Account deletion overdue (more than 20 days unfinished)",
+  "enabled": true,
+  "combiner": "OR",
+  "notificationChannels": [],
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "An account deletion has been unfinished for more than 20 days; the statutory limit is one month. `event=account_deletion_overdue` logs carry the kind, count and oldest age. `blocked` waits on a storage hold release, `billing_failed` is parked on billing cancellation, `active` is failing or stuck, `undated` has no readable request time. Find the rows by `wipe_status` in `account_deletions`. Bind the environment's notification channels before applying. This declaration does not create resources."
+  },
+  "conditions": [
+    {
+      "displayName": "Unfinished deletion past 20 days (Cloud Run)",
+      "conditionThreshold": {
+        "filter": "resource.type=\"cloud_run_revision\" AND metric.type=\"logging.googleapis.com/user/account_deletion_overdue\"",
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0,
+        "duration": "0s",
+        "aggregations": [
+          {
+            "alignmentPeriod": "3600s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM",
+            "groupByFields": [
+              "metric.label.kind"
+            ]
+          }
+        ],
+        "trigger": {
+          "count": 1
+        }
+      }
+    },
+    {
+      "displayName": "Unfinished deletion past 20 days (GKE)",
+      "conditionThreshold": {
+        "filter": "resource.type=\"k8s_container\" AND metric.type=\"logging.googleapis.com/user/account_deletion_overdue\"",
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0,
+        "duration": "0s",
+        "aggregations": [
+          {
+            "alignmentPeriod": "3600s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM",
+            "groupByFields": [
+              "metric.label.kind"
+            ]
+          }
+        ],
+        "trigger": {
+          "count": 1
+        }
+      }
+    }
+  ]
+}

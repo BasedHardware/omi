@@ -16,6 +16,7 @@ import 'package:omi/pages/settings/settings_attention.dart';
 import 'package:omi/pages/capture/widgets/widgets.dart' show isOmiGlassDevice, openFirmwareUpdate;
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/analytics/intercom.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 import 'package:omi/widgets/header_circle_button.dart';
 
@@ -90,6 +91,7 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
         supportLinks: PlatformService.isIntercomSupported,
         android: PlatformService.isAndroid,
         rememberedDevice: context.read<DeviceProvider>().hasRememberedDevice,
+        supportChat: IntercomManager.instance.isIntercomEnabled,
       );
 
   // ---------------------------------------------------------------------------------------------
@@ -229,6 +231,12 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               title: l10n.connectAnAgent,
             ),
             _row(
+              SettingsDestination.getOmiForMac,
+              key: 'settings_row_get_omi_for_mac',
+              icon: FontAwesomeIcons.laptop,
+              title: l10n.getOmiForMac,
+            ),
+            _row(
               SettingsDestination.privacyGroup,
               key: 'settings_group_privacy',
               icon: FontAwesomeIcons.shield,
@@ -283,12 +291,20 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               icon: FontAwesomeIcons.circleQuestion,
               title: l10n.helpAndAbout,
             ),
+            // Starts an Intercom support conversation as the signed-in user.
+            if (IntercomManager.instance.isIntercomEnabled)
+              _row(
+                SettingsDestination.contactSupport,
+                key: 'settings_row_contact_support',
+                icon: FontAwesomeIcons.solidComments,
+                title: l10n.contactSupportAction,
+              ),
             if (PlatformService.isIntercomSupported)
               _row(
                 SettingsDestination.feedback,
                 key: 'settings_row_feedback',
-                icon: FontAwesomeIcons.solidEnvelope,
-                title: l10n.feedbackBug,
+                icon: FontAwesomeIcons.solidLightbulb,
+                title: l10n.suggestFeature,
               ),
           ],
         ),

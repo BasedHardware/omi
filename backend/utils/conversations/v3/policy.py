@@ -4,6 +4,8 @@ from collections.abc import Mapping
 import math
 from datetime import datetime, timedelta, timezone
 
+from config import historical_tier
+from config.llm_spend import v3_summary_first_open_gating_enabled
 from config.recorded_time_tolerances import CONTINUE_GAP_SECONDS
 from utils.conversations.fragment_visibility import BATCH_RECORD_OWNERS
 from utils.conversations.v3.finish_stamp import FINISH_STAMP_FIELD
@@ -74,6 +76,26 @@ CAPTURE_SKEW = timedelta(seconds=10)
 # How long a manual-end cut waits for the batch transcript of its own or a preceding sealed recording.
 # Equal to the default lock delay: a Finish never settles later than the same speech would without one.
 FINISH_WAIT = timedelta(minutes=5)
+
+
+def outline_recovery_target(row):
+    return (
+        row.get('v3_derived')
+        and row.get('status') == 'completed'
+        and row.get('v3_process_failure_reason') == 'outline'
+        and not any(row.get(key) for key in ('discarded', 'deleted', 'is_locked'))
+    )
+
+
+def needs_open_reconcile(row, *, promote_llm=False):
+    return row.get('v3_derived') and (
+        row.get('status') == 'in_progress'
+        or row.get('v3_unlocked')
+        or (
+            row.get('v3_process_failure_reason') == 'outline'
+            and (promote_llm or v3_summary_first_open_gating_enabled())
+        )
+    )
 
 
 def live_title_candidate(row):
@@ -253,7 +275,8 @@ def created_eligible(row):
     """A visible, completed, notes-bearing derived row owes one conversation-created delivery.
 
     Mirrors the legacy suppressions: discarded, locked, recordings, free-tier terminal minimums
-    (terminal_no_derived_effects) and silent backfill never fan out; hidden rows wait for visibility.
+    (terminal_no_derived_effects), historical-tier rows and silent backfill never fan out; hidden rows wait for
+    visibility.
     """
     return bool(
         row
@@ -271,6 +294,7 @@ def created_eligible(row):
         and row.get('home_hidden_reason') not in BELOW_MINIMUM_REASONS
         and not row.get('backfilled')
         and not row.get('terminal_no_derived_effects')
+        and not historical_tier.is_historical(row)
         and row.get('data_protection_level') != 'private'
         and not row.get('v3_process_failed')
         and row.get('status') == 'completed'
@@ -289,6 +313,9 @@ def builder_eligible(row):
         and row.get('data_protection_level') != 'private'
         and row.get('started_at')
         and not row.get('_v3_unreadable')
+        # A size-held recording none of whose lines a claim owns (conversations_v3.freeze_size_held) has nothing
+        # to plan; left in, its emptied transcript would read as one that has not landed yet.
+        and not (row.get('_v3_size_held') and not row.get('transcript_segments'))
     )
 
 

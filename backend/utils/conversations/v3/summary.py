@@ -17,13 +17,13 @@ from typing import Any
 from fastapi import HTTPException
 
 from config.conversations_v3 import live_recap_enabled
-from config.llm_spend import background_flex_retry_enabled, v3_summary_first_open_gating_enabled
+from config.llm_spend import background_flex_retry_enabled
 from database import conversations_v3 as store
 from models.conversation import Conversation
 from utils.conversations.admission import excluded_by_r20261026_02
 from utils.conversations import quality_levers
 from utils.conversations.llm_input_dedupe import observe_foreground_completion
-from utils.conversations.v3 import models, planner, policy, recap_telemetry, visibility
+from utils.conversations.v3 import Conflict, models, planner, policy, recap_telemetry, visibility
 from utils.conversations.v3.triggers import enqueue
 from utils.observability.fallback import record_fallback
 from utils.executors import run_blocking, db_executor, llm_executor
@@ -33,14 +33,6 @@ from utils.subscription import should_skip_omi_paid_postprocessing
 def fresh(row):
     covers, end = row.get('summary_covers_through'), row.get('finished_at')
     return bool(covers and end and end - covers < timedelta(minutes=5))
-
-
-def needs_open_reconcile(row):
-    return row.get('v3_derived') and (
-        row.get('status') == 'in_progress'
-        or row.get('v3_unlocked')
-        or (v3_summary_first_open_gating_enabled() and row.get('v3_process_failure_reason') == 'outline')
-    )
 
 
 def summary_eligible(row):
@@ -138,10 +130,16 @@ async def prepare(
         # No foreground model work: the stream serves the stored row, as processing would.
         return None
     check_cohort()
-    if promote_llm and background_flex_retry_enabled() and not live:
-        token = await run_blocking(db_executor, writers.acquire_open_summary, uid, row['id'])
-    else:
-        token = await run_blocking(db_executor, leases.acquire, uid, 'summary-' + row['id'])
+    try:
+        if promote_llm and background_flex_retry_enabled() and not live:
+            token = await run_blocking(db_executor, writers.acquire_open_summary, uid, row['id'])
+        else:
+            token = await run_blocking(db_executor, leases.acquire, uid, 'summary-' + row['id'])
+    except Conflict as error:
+        if str(error) != 'account_deletion':
+            raise
+        _record(observation, 'admission_refused')
+        raise HTTPException(403, 'account_deletion_in_progress') from error
     if token is None:
         _record(observation, 'lease_conflict')
         raise HTTPException(409, 'summary_in_progress')
@@ -340,7 +338,7 @@ async def stream(
         yield 'error: {"detail":"Summary unavailable; poll conversation detail"}\n\n'
     except Exception:
         _record(observation, 'stream_failed')
-        if not live and row.get('v3_derived') and not needs_open_reconcile(row):
+        if not live and row.get('v3_derived') and not policy.needs_open_reconcile(row):
             try:
                 await run_blocking(
                     db_executor,

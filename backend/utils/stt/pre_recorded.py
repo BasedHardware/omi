@@ -48,6 +48,7 @@ from utils.stt.outcomes import TranscriptionFailure
 from utils.stt.modulate_batch import MODULATE_TIMEOUT as _MODULATE_TIMEOUT, log_prerecorded_error as _log_modulate_err
 from utils.stt.modulate_batch import modulate_budget_refusal as _modulate_budget_refusal
 from utils.stt.modulate_batch import wav_duration_seconds as _wav_duration_seconds
+from utils.stt import long_finish_metrics
 from utils.stt.allowance_watch import observe_request
 from utils.stt.parakeet_request_metrics import observe_parakeet_request
 from utils.stt.soniox_batch import SonioxBatchError, transcribe as soniox_transcribe
@@ -686,6 +687,7 @@ def modulate_prerecorded_from_bytes(
 
     posted = False
     post_2xx = False
+    response = None
     burn_seconds = 0.0
 
     try:
@@ -730,6 +732,7 @@ def modulate_prerecorded_from_bytes(
         # The POST itself reached the vendor and was accepted; a later shape
         # validation failure is not a second burned POST.
         record_vendor_burn(ENDPOINT_STT, 'ok', burn_seconds)
+        long_finish_metrics.observe('modulate', burn_seconds, 'billable')
         return modulate_batch_words(response.json(), return_language, language)
 
     except TranscriptionFailure:
@@ -741,6 +744,8 @@ def modulate_prerecorded_from_bytes(
         if posted and _modulate_prior_failure.get() is not None:
             _modulate_prior_failure.set(True)
         if posted and not post_2xx:
+            if response is None or response.status_code >= 500:
+                long_finish_metrics.observe('modulate', burn_seconds, 'unknown')
             record_vendor_burn(ENDPOINT_STT, 'error', burn_seconds)
         _log_modulate_err(logger, e, attempts + 1)
         if fail_fast:
@@ -817,14 +822,15 @@ def modulate_prerecorded_from_bytes_with_soniox(
             raise
         duration = _wav_duration_seconds(audio_bytes)
         try:
-            words, detected_language = soniox_transcribe(
-                audio_bytes,
-                duration,
-                language=language,
-                failover=True,
-                diarize=diarize,
-                retry_rate_limits=False,
-            )
+            with long_finish_metrics.fallback_scope():
+                words, detected_language = soniox_transcribe(
+                    audio_bytes,
+                    duration,
+                    language=language,
+                    failover=True,
+                    diarize=diarize,
+                    retry_rate_limits=False,
+                )
         except Exception as soniox_error:
             if isinstance(soniox_error, SonioxBatchError) and soniox_error.kind != 'refused':
                 # Local surface/duration authorization has not attempted a vendor POST.
@@ -1114,14 +1120,15 @@ def parakeet_prerecorded_from_bytes(
             reason='config_incomplete',
             outcome='recovered',
         )
-        return modulate_prerecorded_from_bytes(
-            audio_bytes,
-            sample_rate=sample_rate,
-            diarize=diarize,
-            attempts=attempts,
-            return_language=return_language,
-            language=language,
-        )
+        with long_finish_metrics.fallback_scope():
+            return modulate_prerecorded_from_bytes(
+                audio_bytes,
+                sample_rate=sample_rate,
+                diarize=diarize,
+                attempts=attempts,
+                return_language=return_language,
+                language=language,
+            )
     logger.debug(
         f'parakeet_prerecorded_from_bytes bytes_len={len(audio_bytes)} {sample_rate} {diarize} {attempts} encoding={encoding}'
     )
@@ -1134,6 +1141,7 @@ def parakeet_prerecorded_from_bytes(
         if encoding:
             audio_bytes = _wrap_pcm_as_wav(audio_bytes, sample_rate, channels)
 
+        audio_seconds = _wav_duration_seconds(audio_bytes)
         files = {'file': ('audio.wav', BytesIO(audio_bytes), 'audio/wav')}
 
         use_v2 = diarize and os.getenv('PARAKEET_USE_V2', '1') == '1'
@@ -1147,19 +1155,21 @@ def parakeet_prerecorded_from_bytes(
         with httpx.Client(timeout=_verification_timeout(_PARAKEET_TIMEOUT)) as client:
             with observe_parakeet_request('v2' if use_v2 else 'v1'):
                 record_vendor_payload('parakeet', 'v2' if use_v2 else 'v1', len(audio_bytes))
-                observe_request('prerecorded', 'parakeet', _wav_duration_seconds(audio_bytes))
+                observe_request('prerecorded', 'parakeet', audio_seconds)
                 response = observe_sync_call('parakeet', client.post, url, files=files, data=data if data else None)
-            if response.status_code == 404 and use_v2:
+            used_v1_fallback = response.status_code == 404 and use_v2
+            if used_v1_fallback:
                 url = api_url.rstrip('/') + '/v1/transcribe'
                 client.timeout = _verification_timeout(_PARAKEET_TIMEOUT)
                 with observe_parakeet_request('v1'):
                     record_vendor_payload('parakeet', 'v1', len(audio_bytes))
-                    observe_request('prerecorded', 'parakeet', _wav_duration_seconds(audio_bytes))
+                    observe_request('prerecorded', 'parakeet', audio_seconds)
                     response = observe_sync_call(
                         'parakeet', client.post, url, files={'file': ('audio.wav', BytesIO(audio_bytes), 'audio/wav')}
                     )
                 use_v2 = False
         response.raise_for_status()
+        long_finish_metrics.observe('parakeet', audio_seconds, 'self_hosted', fallback=used_v1_fallback)
         payload: Any = response.json()
 
         # A Parakeet result always carries both keys, even for silence ({"text": "",
@@ -1570,7 +1580,7 @@ def _retrieve_user_speaker_id(words: List[Dict[str, Any]], skip_n_seconds: int) 
 
 
 def _merge_segments(
-    words: List[Dict[str, Any]], skip_n_seconds: int, user_speaker_id: Optional[str]
+    words: List[Dict[str, Any]], skip_n_seconds: int, user_speaker_id: Optional[str], *, owners=None
 ) -> List[Dict[str, Any]]:
     def split_long_entry(entry: Dict[str, Any]) -> List[Dict[str, Any]]:
         start = float(entry['start'])
@@ -1600,10 +1610,11 @@ def _merge_segments(
         return chunks
 
     segments: List[Dict[str, Any]] = []
-    for word in words:
+    for index, word in enumerate(words):
         if word['start'] < skip_n_seconds:
             continue
-        for entry in split_long_entry(word):
+        entries = split_long_entry(word)
+        for entry in entries:
             entry['is_user'] = entry['speaker'] == user_speaker_id if entry['speaker'] else False
 
             same_prev_speaker = entry['speaker'] == segments[-1]['speaker'] if segments else False
@@ -1622,6 +1633,8 @@ def _merge_segments(
                 segments[-1]['text'] += ' ' + entry['text']
             else:
                 segments.append(entry)
+        if owners is not None and len(entries) == 1 and word['speaker']:
+            owners[index] = len(segments) - 1
     return segments
 
 
@@ -1650,10 +1663,10 @@ def _segments_as_objects(
 
 
 def postprocess_words(
-    words: List[Dict[str, Any]], duration: int, skip_n_seconds: int = 0, *, preserve_timestamps: bool = False
+    words: List[Dict[str, Any]], duration: int, skip_n_seconds: int = 0, *, preserve_timestamps: bool = False, out=None
 ) -> List[TranscriptSegment]:
     cleaned_words = _words_cleaning(words, preserve_timestamps=preserve_timestamps)
     user_speaker_id = _retrieve_user_speaker_id(cleaned_words, skip_n_seconds)
-    segments = _merge_segments(cleaned_words, skip_n_seconds, user_speaker_id)
+    segments = _merge_segments(cleaned_words, skip_n_seconds, user_speaker_id, owners=out)
     segments_objs = _segments_as_objects(segments, preserve_timestamps=preserve_timestamps)
     return segments_objs

@@ -4,7 +4,16 @@ The reviewed workflow supplies a transport scoped to the selected service. Its
 replace(state, allocations) must condition a single full traffic replacement
 on state.etag, preserve existing tags, and wait (with a deadline) for Cloud Run
 to settle. read() returns explicit requested and observed revision maps.
-The guard must evaluate only the supplied UTC interval and return its verdict.
+The guard must evaluate only the supplied UTC interval and return its verdict
+and whether a PASS carries a clean promotion sample (see guard_command).
+
+Wire contract (selection -> workflow -> executor), unchanged in shape:
+holdback-v1;<donor>;<inverse>;<holdback>;<guard_seconds>. The evidence ramp is
+holdback 0 and guard_seconds = the max bake (RAMP_MAX_BAKE_SECONDS, 900), e.g.
+holdback-v1;backend-sync-a;backend-sync-a=100;0;900. A non-zero hold-back is
+the retired 95/5 plan: it still decodes so recover-run and restore-completed
+can return an in-flight operation to its inverse, but validate-plan and
+promote refuse it.
 """
 
 import argparse
@@ -30,17 +39,22 @@ else:
     import serving_has
 
 REVISION = re.compile(r'[a-z][a-z0-9-]{0,62}')
-# Values are (donor hold-back percentage points, post-promotion guard seconds).
-MIN_WINDOW = 30 * 60
-MAX_WINDOW = 4 * 60 * 60
 STAGE_SETTLE_SECONDS = 210  # The public load balancer reports samples up to 210s late.
 SETTLE_SECONDS = 600  # Existing route-log metric settlement allowance.
-HOLDBACK_BY_SERVICE = {
-    'backend': (5, 2 * 60 * 60),
-    'backend-sync': (5, 2 * 60 * 60),
-    'backend-sync-backfill': (5, 2 * 60 * 60),
-    'backend-integration': (5, 2 * 60 * 60),
-}
+SERVICES = ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration')
+# Evidence ramp (R-20261211-10): the candidate takes RAMP_SHARE points of the donor,
+# then moves to its full share on evidence alone. The guard first looks after
+# RAMP_MIN_BAKE_SECONDS at the canary share and again every minute after that. A
+# PASS with at least RAMP_MIN_REQUESTS candidate requests and no unexpected 5xx
+# promotes at once; otherwise a PASS at the plan's max bake promotes.
+RAMP_SHARE = 10
+RAMP_MIN_BAKE_SECONDS = 5 * 60
+RAMP_MAX_BAKE_SECONDS = 15 * 60
+RAMP_MIN_REQUESTS = 300
+MAX_WINDOW = 60 * 60  # guard_eval scores at most one hour in one read.
+# holdback-v1 plans with a non-zero hold-back (the retired 95/5 two-hour step)
+# still decode so an in-flight operation can be recovered. They never promote.
+LEGACY_WINDOWS = (30 * 60, 4 * 60 * 60)
 VERDICT_EXIT = {'PASS': 0, 'TRIP': 1, 'NO_COMPARATOR': 3, 'INSUFFICIENT_DATA': 4}
 
 
@@ -67,6 +81,9 @@ class TrafficState:
 
 REVISION_TARGET = 'TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION'
 RECOVERY_ANNOTATION = 'omi.me/holdback-recovery'
+# Cloud Run reports a move only once the receiving revision has its instances: the prod
+# `backend` 10 -> 50 step took 161 s (run 48925673026), so 90 s failed a healthy release.
+TRAFFIC_SETTLE_SECONDS = 600
 
 
 class CloudRunTraffic:
@@ -77,7 +94,7 @@ class CloudRunTraffic:
     """
 
     def __init__(self, project, region, service, request):
-        if service not in HOLDBACK_BY_SERVICE or not all(REVISION.fullmatch(value) for value in (project, region)):
+        if service not in SERVICES or not all(REVISION.fullmatch(value) for value in (project, region)):
             raise ValueError('invalid_cloud_run_target')
         self.service = service
         self.name = f'projects/{project}/locations/{region}/services/{service}'
@@ -177,7 +194,7 @@ class CloudRunTraffic:
         self._wait_for(state, target, annotations.get(RECOVERY_ANNOTATION))
 
     def _wait_for(self, state, target, marker):
-        deadline = time.monotonic() + 90
+        deadline = time.monotonic() + TRAFFIC_SETTLE_SECONDS
         while (remaining_seconds := deadline - time.monotonic()) > 0:
             live = self.read(timeout=min(15, remaining_seconds))
             current_marker = live.annotations.get(RECOVERY_ANNOTATION)
@@ -212,7 +229,7 @@ class CloudRunTraffic:
 
 
 def plan_for(service, inverse, donor, *, split):
-    return build_plan(service, inverse, donor, split, *HOLDBACK_BY_SERVICE[service])
+    return build_plan(service, inverse, donor, split, 0, RAMP_MAX_BAKE_SECONDS)
 
 
 def build_plan(service, inverse, donor, split, holdback, seconds):
@@ -227,13 +244,15 @@ def build_plan(service, inverse, donor, split, holdback, seconds):
         ):
             raise ValueError('invalid_inverse_split')
         traffic[revision] = int(percent)
+    # A zero hold-back is the evidence ramp, whose window is its max bake.
+    shortest, longest = LEGACY_WINDOWS if holdback else (RAMP_MIN_BAKE_SECONDS, MAX_WINDOW)
     if (
         split != (len(traffic) > 1)
         or sum(traffic.values()) != 100
         or type(holdback) is not int
         or type(seconds) is not int
-        or not 1 <= holdback < traffic.get(donor, 0) - int(split)
-        or not MIN_WINDOW <= seconds <= MAX_WINDOW
+        or not 0 <= holdback < traffic.get(donor, 0) - int(split)
+        or not shortest <= seconds <= longest
         or seconds % 60
     ):
         raise ValueError('invalid_inverse_split')
@@ -254,10 +273,18 @@ def encode_plan(plan):
 
 def decode_plan(service, wire):
     version, donor, inverse, holdback, seconds = wire.split(';')
-    if service not in HOLDBACK_BY_SERVICE or version != 'holdback-v1':
+    if service not in SERVICES or version != 'holdback-v1':
         raise ValueError('invalid_holdback_plan')
     plan = build_plan(service, inverse, donor, ',' in inverse, int(holdback), int(seconds))
     if encode_plan(plan) != wire:
+        raise ValueError('invalid_holdback_plan')
+    return plan
+
+
+def ramp_plan(service, wire):
+    """Decode a plan this executor may start: hold-back 0, the evidence ramp."""
+    plan = decode_plan(service, wire)
+    if plan['holdback']:
         raise ValueError('invalid_holdback_plan')
     return plan
 
@@ -272,13 +299,18 @@ def allocations(plan, candidate, donor_percent=0):
 
 
 def promotion_shares(plan, staged_backend=False):
+    """Donor percentages, in order, after each move of a plan's promotion."""
+    donor_share = plan['inverse'][plan['donor']]
+    if not plan['holdback']:
+        yield donor_share - min(RAMP_SHARE, donor_share - 1)
+        yield 0
+        return
+    # A retired hold-back plan: replayed only so owned_move can recover its operation.
     if staged_backend:
-        donor_share = plan['inverse'][plan['donor']]
         last_early_share = donor_share - plan['holdback'] - 1
         for candidate_share in sorted({min(share, last_early_share) for share in (10, 50)} - {0}):
             yield donor_share - candidate_share
     elif len(plan['inverse']) > 1:
-        donor_share = plan['inverse'][plan['donor']]
         yield donor_share - min(10, donor_share - plan['holdback'] - 1)
     yield plan['holdback']
     yield 0
@@ -422,16 +454,17 @@ def promote(
 ):
     """Guard a named candidate and return only after its final map is observed.
 
-    For a split service a guarded canary first borrows up to 10 percentage
-    points from the donor. At every step allocations of other revisions stay
-    fixed. A failed guard or move restores the original map if this operation
-    still owns the requested traffic.
+    The candidate first borrows up to RAMP_SHARE percentage points from the
+    donor, bakes there until the guard's evidence promotes it (see bake), then
+    takes the donor's whole share. Allocations of other revisions stay fixed.
+    A failed guard or move restores the original map if this operation still
+    owns the requested traffic.
 
     Every revision in the admitted inverse is checked against the published
     release floor before the first traffic move and again before that inverse
     is restored, so a guard failure cannot re-serve an ineligible revision.
     """
-    plan = decode_plan(service, wire)
+    plan = ramp_plan(service, wire)
     inverse, donor = plan['inverse'], plan['donor']
     if not valid_revision(service, candidate) or candidate in inverse:
         raise ValueError('invalid_candidate')
@@ -474,22 +507,37 @@ def promote(
     def next_minute():
         return clock().replace(second=0, microsecond=0) + timedelta(minutes=1)
 
-    def guard_window(current, duration, start):
-        end = start + timedelta(seconds=duration)
-        settled_at = end + timedelta(seconds=SETTLE_SECONDS)
-        sleep(max(0, math.ceil((settled_at - clock()).total_seconds())))
-        assert_guard_traffic(current)
-        if clock() < settled_at:
-            raise RuntimeError('guard_window_not_settled')
-        verdict = guard(service, candidate, donor, start, end)
-        unchanged = assert_guard_traffic(current)
-        if verdict in ('NO_COMPARATOR', 'INSUFFICIENT_DATA') and backend_stage is None:
-            raise Hold(verdict, unchanged)
-        if verdict != 'PASS':
+    def bake(current, start):
+        """Return the canary state once its guard evidence earns promotion.
+
+        Each look scores [start, start + bake] after the guard's settle. A TRIP
+        restores the inverse. A PASS promotes once it carries enough clean
+        candidate requests, or at the plan's max bake. Anything else at the max
+        bake holds (a scored Backend restores instead).
+        """
+        scored = 0
+        for seconds in range(RAMP_MIN_BAKE_SECONDS, plan['guard_seconds'] + 1, 60):
+            if backend_stage is not None:
+                for offset in range(scored, seconds, 60):
+                    current = score_minute(current, start + timedelta(seconds=offset))
+                scored = seconds
+            end = start + timedelta(seconds=seconds)
+            settled_at = end + timedelta(seconds=SETTLE_SECONDS)
+            sleep(max(0, math.ceil((settled_at - clock()).total_seconds())))
+            assert_guard_traffic(current)
+            if clock() < settled_at:
+                raise RuntimeError('guard_window_not_settled')
+            verdict, clean = guard(service, candidate, donor, start, end)
+            current = assert_guard_traffic(current)
             if verdict not in VERDICT_EXIT:
                 raise RuntimeError('invalid_guard_verdict')
-            raise RuntimeError(f'holdback_guard_{verdict.lower()}' if verdict != 'TRIP' else 'holdback_guard_tripped')
-        return unchanged
+            if verdict == 'TRIP':
+                raise RuntimeError('holdback_guard_tripped')
+            if verdict == 'PASS' and (clean is True or seconds == plan['guard_seconds']):
+                return current
+        if backend_stage is None:
+            raise Hold(verdict, current)
+        raise RuntimeError(f'holdback_guard_{verdict.lower()}')
 
     def score_minute(current, start):
         end = start + timedelta(minutes=1)
@@ -513,26 +561,17 @@ def promote(
         current = initial
         if backend_stage is not None:
             end = (clock() - timedelta(seconds=STAGE_SETTLE_SECONDS)).replace(second=0, microsecond=0)
-            backend_stage.capture(end - timedelta(minutes=1), end)
+            backend_stage.capture(end - timedelta(minutes=guard_eval.STAGE_BASELINE_MINUTES), end)
             current = assert_guard_traffic(initial)
-            *early_shares, holdback_share, final_share = promotion_shares(plan, staged_backend=True)
-            for share in early_shares:
-                current = move(current, share)
-                current = score_minute(current, next_minute())
-            current = move(current, holdback_share)
-            hold_start = next_minute()
-            for offset in range(0, plan['guard_seconds'], 60):
-                current = score_minute(current, hold_start + timedelta(seconds=offset))
-            current = guard_window(current, plan['guard_seconds'], hold_start)
-            promoted = move(current, final_share)
-            promoted = score_minute(promoted, next_minute())
-        else:
-            *guarded_shares, final_share = promotion_shares(plan)
-            windows = (MIN_WINDOW, plan['guard_seconds']) if len(guarded_shares) == 2 else (plan['guard_seconds'],)
-            for share, window in zip(guarded_shares, windows):
-                current = move(current, share)
-                current = guard_window(current, window, next_minute())
-            promoted = move(current, final_share)
+        canary_share, final_share = promotion_shares(plan)
+        current = bake(move(current, canary_share), next_minute())
+        promoted = move(current, final_share)
+        if backend_stage is not None:
+            # One minute cannot show sustained throttling: the receipt waits for
+            # as many full-traffic minutes as the guard's 429 window holds.
+            full_start = next_minute()
+            for offset in range(guard_eval.STAGE_THROTTLE_MINUTES):
+                promoted = score_minute(promoted, full_start + timedelta(minutes=offset))
         if on_promoted:
             on_promoted(promoted)
         return promoted.observed
@@ -562,40 +601,37 @@ def stamp(value):
 
 
 def guard_command(command, project, region, *, run=subprocess.run):
-    """Evaluate the full interval in supported chunks after its final settle."""
+    """Score one settled interval (at most MAX_WINDOW) and return (verdict, clean).
+
+    clean is True only for a PASS whose service-level candidate population has
+    at least RAMP_MIN_REQUESTS requests and no 5xx beyond designed refusals.
+    """
 
     def evaluate(service, candidate, inverse, start, end):
-        pending = 'PASS'
-        while start < end:
-            # Workstream 1 accepts up to an hour. Prefer 30-minute chunks and
-            # fold any shorter remainder into the last chunk.
-            remaining = end - start
-            stop = end if remaining < timedelta(hours=1) else start + timedelta(minutes=30)
-            inputs = dict(
-                service=service,
-                candidate=candidate,
-                inverse=inverse,
-                project=project,
-                region=region,
-                window=f'{stamp(start)}/{stamp(stop)}',
-            )
-            args = [arg for key, value in inputs.items() for arg in ('--' + key, value)]
-            try:
-                result = run([*command, *args], stdout=subprocess.PIPE, text=True, timeout=150)
-                evidence = json.loads(result.stdout)
-                verdict = evidence['verdict']
-                if result.returncode != VERDICT_EXIT[verdict] or any(
-                    evidence[key] != value for key, value in inputs.items()
-                ):
-                    raise ValueError('guard_binding_mismatch')
-            except (OSError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError) as exc:
-                raise RuntimeError('guard_evaluation_unproved') from exc
-            if verdict == 'TRIP':
-                return verdict
-            if verdict == 'NO_COMPARATOR' or (verdict == 'INSUFFICIENT_DATA' and pending == 'PASS'):
-                pending = verdict
-            start = stop
-        return pending
+        inputs = dict(
+            service=service,
+            candidate=candidate,
+            inverse=inverse,
+            project=project,
+            region=region,
+            window=f'{stamp(start)}/{stamp(end)}',
+        )
+        args = [arg for key, value in inputs.items() for arg in ('--' + key, value)]
+        try:
+            result = run([*command, *args], stdout=subprocess.PIPE, text=True, timeout=150)
+            evidence = json.loads(result.stdout)
+            verdict = evidence['verdict']
+            if result.returncode != VERDICT_EXIT[verdict] or any(
+                evidence[key] != value for key, value in inputs.items()
+            ):
+                raise ValueError('guard_binding_mismatch')
+            clean = False
+            if verdict == 'PASS':
+                sample = evidence['checks']['service']['candidate']
+                clean = sample['requests'] >= RAMP_MIN_REQUESTS and sample['5xx'] == 0
+        except (OSError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError) as exc:
+            raise RuntimeError('guard_evaluation_unproved') from exc
+        return verdict, clean
 
     return evaluate
 
@@ -683,6 +719,80 @@ class WorkflowGuardReader:
         return result.stdout
 
 
+# Never log arbitrary exception text, even a single token. Readers can raise
+# with credentials, request bodies, URLs or provider-controlled response keys.
+PUBLIC_REASONS = frozenset(
+    {
+        'backend_stage_baseline_unproved',
+        'backend_stage_candidate_unproved',
+        'backend_stage_gate_failed',
+        'backend_stage_page_budget',
+        'backend_stage_pagination_loop',
+        'backend_stage_window_not_settled',
+        'cloud_credentials_unavailable',
+        'cloud_run_traffic_unknown',
+        'guard_binding_mismatch',
+        'guard_credentials_unavailable',
+        'guard_evaluation_unproved',
+        'guard_read_deadline',
+        'guard_window_not_settled',
+        'holdback_binding_mismatch',
+        'holdback_guard_insufficient_data',
+        'holdback_guard_no_comparator',
+        'holdback_guard_tripped',
+        'image_source_unproven',
+        'incomplete_backend_stage_metrics',
+        'invalid_backend_edge_count',
+        'invalid_backend_instance_count',
+        'invalid_backend_latency_histogram',
+        'invalid_candidate',
+        'invalid_cloud_run_target',
+        'invalid_guard_verdict',
+        'invalid_holdback_plan',
+        'invalid_inverse_split',
+        'invalid_promotion_run_identity',
+        'named_inverse_mismatch',
+        'release_floor_refresh_failed',
+        'release_floor_rejected',
+        'revision_identity_mismatch',
+        'rollback_receipt_inverse_mismatch',
+        'rollback_receipt_map_mismatch',
+        'rollback_receipt_mismatch',
+        'rollback_run_binding_mismatch',
+        'rollback_traffic_ownership_lost',
+        'traffic_changed_during_guard',
+        'traffic_generation_unknown',
+        'traffic_identity_changed',
+        'traffic_move_not_observed',
+        'traffic_readback_mismatch',
+        'unexpected_backend_stage_interval',
+        'unexpected_backend_stage_point',
+        'unexpected_backend_stage_series',
+        'unexpected_guard_command',
+        'workflow_guard_requires_wif',
+    }
+)
+
+
+def report_failure(error):
+    kind = next(
+        cls.__name__
+        for cls in (TimeoutError, OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError)
+        if isinstance(error, cls)
+    )
+    token = error.args[0] if len(error.args) == 1 else None
+    allowed = {'count', 'interval', 'points', 'value', 'timeSeries'} if isinstance(error, KeyError) else PUBLIC_REASONS
+    reason = token if type(token) is str and token in allowed else 'unclassified'
+    message = f'HOLDBACK_FAILED {kind}: {reason} — inspect workflow traffic and guard evidence'
+    print(message, file=sys.stderr)
+    if path := os.getenv('GITHUB_STEP_SUMMARY'):
+        try:
+            with open(path, 'a', encoding='utf-8') as summary:
+                print(f'\n    {message}', file=summary)
+        except OSError:
+            print('Could not append holdback failure to the step summary.', file=sys.stderr)
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ['workflow-guard']:
@@ -697,7 +807,7 @@ def main(argv=None):
     commands = parser.add_subparsers(dest='mode', required=True)
     for mode in ('promote', 'validate-plan', 'restore-completed'):
         command = commands.add_parser(mode)
-        command.add_argument('--service', choices=HOLDBACK_BY_SERVICE, required=True)
+        command.add_argument('--service', choices=SERVICES, required=True)
         command.add_argument('--plan', required=True)
         command.add_argument('--binding', required=True)
         if mode != 'validate-plan':
@@ -740,7 +850,10 @@ def main(argv=None):
             return 0
         if hashlib.sha256(args.plan.encode()).hexdigest() != args.binding:
             raise ValueError('holdback_binding_mismatch')
-        plan = decode_plan(args.service, args.plan)
+        if args.mode == 'restore-completed':
+            plan = decode_plan(args.service, args.plan)  # A receipt may predate the evidence ramp.
+        else:
+            plan = ramp_plan(args.service, args.plan)
         if args.mode == 'validate-plan':
             return 0
         transport = CloudRunTraffic(args.project, args.region, args.service, gcloud_json)
@@ -818,8 +931,8 @@ def main(argv=None):
     except Hold as error:
         print(f'HOLDBACK_HELD {error}', file=sys.stderr)
         return 75
-    except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError):
-        print('HOLDBACK_FAILED inspect workflow traffic and guard evidence', file=sys.stderr)
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        report_failure(error)
         return 1
 
 

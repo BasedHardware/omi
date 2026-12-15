@@ -78,3 +78,13 @@ func TestGoogleAPIStatusUnwrapsUnavailableWithoutBody(t *testing.T) {
 		t.Fatalf("provider text leaked: %s", err.Error())
 	}
 }
+
+func TestProviderContextErrorsRetainIdentityWithoutProviderText(t *testing.T) {
+	t.Parallel()
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
+		err := unavailable(fmt.Errorf("private provider details: %w", cause))
+		if !errors.Is(err, ErrUnavailable) || !errors.Is(err, cause) || strings.Contains(err.Error(), "private") {
+			t.Errorf("provider error = %v, want %v", err, cause)
+		}
+	}
+}

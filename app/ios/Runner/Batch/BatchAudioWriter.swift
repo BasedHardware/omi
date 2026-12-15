@@ -24,10 +24,12 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
 
     init(
         defaults: UserDefaults = .standard,
-        decodeJSON: @escaping (Data) throws -> Any = { try JSONSerialization.jsonObject(with: $0) }
+        decodeJSON: @escaping (Data) throws -> Any = { try JSONSerialization.jsonObject(with: $0) },
+        gapMs: Int64 = 30_000
     ) {
         self.defaults = defaults
         self.decodeJSON = decodeJSON
+        self.gapMs = gapMs
         super.init(tag: "BatchWriter", queueLabel: "com.omi.batchAudioWriter", recoveryPrefix: "audio_omibatch_")
     }
 
@@ -44,7 +46,11 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
 
     private let maxFileBytes: Int64 = 32 * 1024 * 1024 // ~32 MB per file
     private let maxFileSeconds: Int64 = 900 // 15 min per file
-    private let gapMs: Int64 = 30_000 // start a new file after this silence gap
+    // A file ends this long after the device's last packet. The gap used to be noticed only when
+    // the next packet arrived, so a finished recording stayed an unfinalized .part (never synced)
+    // until the next sound; a timer on `queue` now closes it on time.
+    private let gapMs: Int64
+    private var gapCheckArmed = false
 
     private struct Config {
         let deviceId: String
@@ -114,6 +120,23 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
         }
     }
 
+    /// One pending check at a time, so a stream of packets schedules nothing per packet.
+    private func armGapCheck(afterMs: Int64) {
+        guard !gapCheckArmed else { return }
+        gapCheckArmed = true
+        queue.asyncAfter(deadline: .now() + .milliseconds(Int(afterMs))) { [weak self] in
+            guard let self else { return }
+            self.gapCheckArmed = false
+            guard self.isOpen, self.lastFrameMs > 0 else { return }
+            let idle = CheckedIntegerConversion.epochMs() - self.lastFrameMs
+            if idle >= self.gapMs {
+                self.closeCurrentLocked("gap")
+            } else {
+                self.armGapCheck(afterMs: self.gapMs - idle)
+            }
+        }
+    }
+
     private func writeFrames(_ frames: [Data], config: Config, admittedRevision: Int64) {
         // The callback may have queued work before a mute, unmute, or mode
         // transition. Retire that work before it can rotate/open a file.
@@ -125,7 +148,8 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
         let nowMs = CheckedIntegerConversion.epochMs()
 
         // Gap finalize: a pause longer than gapMs starts a new file (so the
-        // backend places resumed audio as a separate conversation).
+        // backend places resumed audio as a separate conversation). The timer
+        // normally closes it first; this catches a check that has not run yet.
         if isOpen, lastFrameMs > 0, nowMs - lastFrameMs > gapMs {
             closeCurrentLocked("gap")
         }
@@ -158,6 +182,7 @@ final class OmiBatchAudioWriter: BaseBatchAudioWriter {
         guard writeFramesLocked(frames) else { return }
 
         lastFrameMs = nowMs
+        armGapCheck(afterMs: gapMs)
         maybeFsyncLocked(nowMs: nowMs)
     }
 

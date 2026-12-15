@@ -28,8 +28,10 @@ from config.refactor_modes import cohort_configured
 from database import conversations as conversations_db
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database import account_cutover as account_cutover_db
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.read_boundary import MalformedDocError
 from database.conversation_finalization_values import parse_timestamp, uid_from_conversation_path
+from database.conversation_revisions import firestore_revision_datetime
 from database.conversation_terminal_effects import (
     begin_terminal_transaction_attempt,
     refresh_terminal_visibility_after_commit,
@@ -68,7 +70,7 @@ from config.finalization_notes import admit_v2_notes
 from utils.conversations.backfill_stats import same_timestamp_revision
 from utils.account_cutover.fence import background_job_should_skip_account
 from utils.conversations.terminal_relevance import stamp_terminal_decision
-from database.server_batch_capture_handoff import capture_allowed, manual_stop_patch
+from database.server_batch_capture_handoff import capture_allowed, manual_stop_patch, sealed_native_registration
 from utils.conversations import terminal_settled
 from utils.conversations.v3.finish_stamp import FINISH_STAMP_FIELD, finalization_finish_stamp
 from utils.conversations.processing_trigger import (
@@ -80,16 +82,18 @@ from utils.conversations.processing_trigger import (
 from utils.conversations.lifecycle_clocks import speech_clock
 from utils.conversations.recovery import (
     TERMINAL_NO_DERIVED_EFFECTS_FIELD,
+    native_preview_capture_authorized,
     raw_transcript_bytes,
     recovery_audio_file_ids,
+    sealed_native_capture_owes_transcript,
     structured_has_protected_content,
 )
 
 from utils.observability.queue_flow import record_queue_rows
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
-from database.conversation_finalization_schema import FINALIZATION_HISTORY_TTL
-from database.conversation_finalization_schema import FINALIZATION_JOBS_COLLECTION
-from database import native_finish_transcript
+from database.conversation_finalization_schema import FINALIZATION_HISTORY_TTL, FINALIZATION_JOBS_COLLECTION
+from database.conversation_finalization_schema import LIVE_ARCHIVE_IDLE_RECHECK_INTERVAL, LIVE_ARCHIVE_UNCOMMITTED
+from database import finalization_queue_age, native_finish_transcript
 
 CONVERSATIONS_COLLECTION = 'conversations'
 # This projection starts at the first release that writes terminal outcomes.
@@ -102,17 +106,14 @@ FINALIZATION_PROJECTION_SHARD_COUNT = 16
 
 FinalizationJobStatus = Literal['queued', 'leased', 'completed', 'dead_letter', 'blocked_byok']
 TERMINAL_JOB_STATUSES = frozenset({'completed', 'dead_letter'})
-NONTERMINAL_JOB_STATUSES = frozenset({'queued', 'leased', 'blocked_byok'})
 DEFAULT_LEASE_SECONDS = 1500
 DEFAULT_RECONCILE_STALE_SECONDS = 300
-LIVE_ARCHIVE_UNCOMMITTED = 'live_archive_uncommitted'
 LIVE_ARCHIVE_RECHECK_INTERVAL = timedelta(seconds=10)
-# Past this bound an uncommitted archive takes the counted not-closed retry again.
-LIVE_ARCHIVE_MAX_WAIT = timedelta(minutes=10)
-
-
-class LiveArchiveWaitExpired(Exception):
-    """The live archive stayed uncommitted for LIVE_ARCHIVE_MAX_WAIT; the job was not written."""
+LIVE_ARCHIVE_FAST_RECHECK_WINDOW = timedelta(minutes=10)
+LIVE_ARCHIVE_SLOW_RECHECK_INTERVAL = timedelta(minutes=1)
+# A socket silent for an hour rarely commits. Minutely rechecks of those jobs would fill the
+# reconcile passes and hold up every other due retry.
+LIVE_ARCHIVE_SLOW_RECHECK_WINDOW = timedelta(hours=1)
 
 
 OWNERSHIP_RECHECK_INTERVAL = timedelta(hours=1)
@@ -1027,6 +1028,15 @@ def _claim_finalization_job_txn(
         return _claim_result('blocked_byok')
     if int(job.get('dispatch_generation') or 1) != dispatch_generation:
         return _claim_result('stale_generation')
+    if (
+        count_worker_claim
+        and status == 'queued'
+        and job.get('last_failure_code') == LIVE_ARCHIVE_UNCOMMITTED
+        and not isinstance(job.get('dispatch_requested_at'), datetime)
+    ):
+        # Reconciliation owns redispatch after an archive wait. ACK duplicates
+        # of the delivery that yielded instead of letting them bypass the wait.
+        return _claim_result('not_actionable')
     if job.get('finalization_waiting_on_owner'):
         return _claim_result('not_actionable')
     if job.get('sync_revision_waiting') and not (
@@ -1168,10 +1178,9 @@ def mark_finalization_completed(
     )
 
 
-def _is_client_finalize(job: Mapping[str, Any]) -> bool:
-    """The user ended this capture. Uses the documented resolver, so a legacy force_process job counts."""
+def _matches_processing_trigger(job: Mapping[str, Any], expected: ProcessingTrigger) -> bool:
     try:
-        return trigger_for_finalization_job(job) is ProcessingTrigger.CLIENT_FINALIZE
+        return trigger_for_finalization_job(job) is expected
     except ValueError:
         return False
 
@@ -1187,11 +1196,12 @@ def _complete_server_batch_capture_txn(
     lease_epoch: int,
     now: datetime,
     projection_collection: Any | None = None,
+    register_native: Callable[[Any, dict], bool] | None = None,
 ) -> str:
     """Commit the raw-capture handoff and its job terminal as one generation.
 
-    No external fanout is owed by a zero-preview capture: register_recording
-    already reserved its durable batch obligation. All reads precede writes.
+    No external fanout is owed by a zero-preview capture. Its durable batch
+    obligation is either already registered or enlisted in this transaction.
 
     A user finish (``client_finalize``) of a v3 recording also stores ``v3_manual_end_requested``.
     An explicit stop with native provenance waits for the sealed transcript projection.
@@ -1219,7 +1229,18 @@ def _complete_server_batch_capture_txn(
         and current.get('finalization_job_id') == job_ref.id
         and current.get('finalization_revision') == revision
     )
-    allowed = capture_allowed(capture, current)
+    allowed = (
+        capture_allowed(capture, current)
+        if register_native is None
+        else (
+            _matches_processing_trigger(job, ProcessingTrigger.CAPTURE_END)
+            and capture.get('_recovery_transcript_decoded') is True
+            and not capture.get('transcript_segments')
+            and not capture.get('photos')
+            and sealed_native_capture_owes_transcript(capture)
+            and sealed_native_capture_owes_transcript(current)
+        )
+    )
     # Only this primitive's committed terminal is an idempotent success. A
     # generic completed/fenced job must never authorize a raw-capture handoff.
     if job.get('status') == 'completed':
@@ -1236,16 +1257,31 @@ def _complete_server_batch_capture_txn(
         )
     if not _is_current_lease(job, dispatch_generation, lease_epoch):
         return 'lease_conflict'
+    if (
+        register_native is not None
+        and bound
+        and current.get('status') == 'processing'
+        and native_preview_capture_authorized(current)
+    ):
+        # The read path supplies Firestore's snapshot revision. Late text or a
+        # changed capture must go back through normal finalization admission.
+        revision_read = firestore_revision_datetime(getattr(conversation_snapshot, 'update_time', None))
+        if revision_read is None or capture.get('updated_at') != revision_read:
+            return 'capture_changed'
     if not bound or not allowed or current.get('status') != 'processing':
         transaction.update(job_ref, _fenced_finalization_update(now))
         _record_projection_delta(transaction, projection_collection, job, leased=-1, completed=1, stale=1)
         return 'fenced'
+    if register_native is not None and not register_native(transaction, {**current, 'id': conversation_id}):
+        return 'capture_changed'
 
     terminal = {**current, 'status': 'completed'}
     stamp_terminal_decision(terminal, path='lifecycle_terminal')
     manual_end_update: dict[str, Any] = (
         {'v3_manual_end_requested': True}
-        if current.get('recording') is True and _is_client_finalize(job) and server_batch.manual_end_marker_enabled()
+        if current.get('recording') is True
+        and _matches_processing_trigger(job, ProcessingTrigger.CLIENT_FINALIZE)
+        and server_batch.manual_end_marker_enabled()
         else {}
     )
     if manual_end_update and not current.get(FINISH_STAMP_FIELD):
@@ -1308,20 +1344,26 @@ def complete_server_batch_capture(
     lease_epoch: int,
     *,
     firestore_client: Any = None,
+    register_sealed_native: bool = False,
 ) -> str:
     client = _client(firestore_client)
-    result = track_queue_transaction(firestore.transactional)(_complete_server_batch_capture_txn)(
-        client.transaction(),
-        _job_ref(client, job_id),
-        _conversation_ref(client, uid, conversation_id),
-        uid,
-        conversation_id,
-        capture,
-        dispatch_generation,
-        lease_epoch,
-        _now(),
-        client.collection(FINALIZATION_PROJECTION_COLLECTION),
-    )
+    register_native = sealed_native_registration(client, uid, conversation_id) if register_sealed_native else None
+    try:
+        result = track_queue_transaction(firestore.transactional)(_complete_server_batch_capture_txn)(
+            client.transaction(),
+            _job_ref(client, job_id),
+            _conversation_ref(client, uid, conversation_id),
+            uid,
+            conversation_id,
+            capture,
+            dispatch_generation,
+            lease_epoch,
+            _now(),
+            client.collection(FINALIZATION_PROJECTION_COLLECTION),
+            register_native,
+        )
+    except BatchPrivacyBlocked:
+        return 'fenced'
     if result == 'completed':
         # These observers may read and start their own transactions, so they
         # must run after the atomic owner commit (also safe on redelivery).
@@ -1740,13 +1782,16 @@ def _mark_finalization_retryable_txn(
     park = failure_code == FINALIZATION_OWNER_REFUSAL and not count_attempt and ownership_target_id is not None
     waiting_for_archive = failure_code == LIVE_ARCHIVE_UNCOMMITTED and not count_attempt
     wait_started = parse_timestamp(job.get('live_archive_wait_started_at')) or now
-    if waiting_for_archive and now >= wait_started + LIVE_ARCHIVE_MAX_WAIT:
-        raise LiveArchiveWaitExpired(failure_code)
     retry_after = get_finalization_reconcile_stale_after()
     if park:
         retry_after = OWNERSHIP_RECHECK_INTERVAL
     elif waiting_for_archive:
-        retry_after = LIVE_ARCHIVE_RECHECK_INTERVAL
+        if now < wait_started + LIVE_ARCHIVE_FAST_RECHECK_WINDOW:
+            retry_after = LIVE_ARCHIVE_RECHECK_INTERVAL
+        elif now < wait_started + LIVE_ARCHIVE_SLOW_RECHECK_WINDOW:
+            retry_after = LIVE_ARCHIVE_SLOW_RECHECK_INTERVAL
+        else:
+            retry_after = LIVE_ARCHIVE_IDLE_RECHECK_INTERVAL
     transaction.update(
         job_ref,
         {
@@ -3774,9 +3819,10 @@ def advance_byok_abandonment_sweep_cursor(
 def get_finalization_job_summary(*, firestore_client: Any = None) -> dict[str, float | int]:
     """Publish generation-scoped outcomes and all-generation terminal inventory.
 
-    Only this startup/periodic summary performs the two server-side COUNTs;
+    Only this startup/periodic summary performs the three server-side COUNTs;
     no job documents are downloaded for stock or the rolling abandonment count.
-    Other totals retain fixed shard reads; ages read one indexed row per status.
+    Other totals retain fixed shard reads. Ages read one indexed row per status,
+    except queued and leased: see ``finalization_queue_age`` for that bounded walk.
     """
     client = _client(firestore_client)
     now = _now()
@@ -3838,11 +3884,10 @@ def get_finalization_job_summary(*, firestore_client: Any = None) -> dict[str, f
         .get()
     )
 
-    # One indexed oldest-row read per status, independent of terminal history.
-    oldest_age_seconds = 0.0
+    # Ordered by age, independent of terminal history.
     oldest_blocked_byok_age_seconds = 0.0
     oldest_dead_letter_age_seconds = 0.0
-    for status in sorted(NONTERMINAL_JOB_STATUSES | {'dead_letter'}):
+    for status in ('blocked_byok', 'dead_letter'):
         clock = 'terminal_at' if status == 'dead_letter' else 'created_at'
         spec = (
             FINALIZATION_OLDEST_DEAD_LETTER_QUERY if status == 'dead_letter' else FINALIZATION_OLDEST_NONTERMINAL_QUERY
@@ -3856,10 +3901,8 @@ def get_finalization_job_summary(*, firestore_client: Any = None) -> dict[str, f
                 age = max(0.0, (now - clock_at).total_seconds())
                 if status == 'blocked_byok':
                     oldest_blocked_byok_age_seconds = max(oldest_blocked_byok_age_seconds, age)
-                elif status == 'dead_letter':
-                    oldest_dead_letter_age_seconds = max(oldest_dead_letter_age_seconds, age)
                 else:
-                    oldest_age_seconds = max(oldest_age_seconds, age)
+                    oldest_dead_letter_age_seconds = max(oldest_dead_letter_age_seconds, age)
     return {
         'accepted': totals['accepted'],
         'success': totals['success'],
@@ -3875,7 +3918,7 @@ def get_finalization_job_summary(*, firestore_client: Any = None) -> dict[str, f
         # Every admitted generation terminal transition writes an outcome.
         # Historical terminals are intentionally out of this bounded generation.
         'terminal_unknown': 0,
-        'oldest_nonterminal_age_seconds': oldest_age_seconds,
         'oldest_blocked_byok_age_seconds': oldest_blocked_byok_age_seconds,
         'oldest_dead_letter_age_seconds': oldest_dead_letter_age_seconds,
+        **finalization_queue_age.queue_ages(jobs_collection, now),
     }
