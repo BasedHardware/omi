@@ -125,6 +125,12 @@ validates the tag, checked-out commit, and tag-resolved commit before invoking
 Flutter. A malformed tag, platform mismatch, or source mismatch stops the
 build.
 
+With the platform's Shorebird switch on, a store tag must be platform-specific
+(`-mobile-cm` is refused) and an iOS tag must carry an even build. Android
+rounds its Play-floor allocation up to the next odd code, and build provenance
+accepts only that exact allocated code above the tag
+(`FC-mobile-shared-ota-release-identity`).
+
 ## Admission evidence
 
 The release source must have both of these successful checks on the exact SHA:
@@ -165,7 +171,17 @@ journeys on that exact candidate using the base dependency lockfile.
 Record the base, ordered fixes, tree and candidate commit with the results.
 The command never uploads or publishes anything. Admission evidence for a
 different commit cannot authorize this candidate. The store and production
-patch workflows still require the exact source proofs above.
+store workflows still require the exact `main` source proofs above.
+
+To ship that candidate as a production patch, push the `release/ota-*` branch
+to `BasedHardware/omi` and run **Mobile App Checks** on it with
+`workflow_dispatch` (once; reruns do not count). The patch workflows read the
+store source from the tag's `Omi OTA base` line and pass it to admission as
+`--patch-base`. A source on `main` keeps the main proofs. A source off `main`
+needs the base to be an ancestor of both current `main` and the source, plus
+first-attempt `workflow_dispatch` **Mobile Release Eligibility** (and, for
+Android, **Android Emulator Acceptance**) on that `release/ota-*` branch at
+the exact SHA. Forks, other branches and reruns fail closed.
 
 ## Store and distribution behavior
 
@@ -667,7 +683,11 @@ binary for each platform still goes through its usual store process.
 Use OTA for reviewed Dart fixes to existing behavior. Route features,
 permissions, native code, plugins, assets and migrations through the stores.
 Check the entire delta since the store source, including generated inputs.
-Keep the normal release-admission checks. Never override Shorebird diff checks.
+`shorebird_patch_args.sh` refuses any change under `app/` since the base other
+than Dart code, tests, docs, `app/scripts`, desktop and web targets, and the
+other platform's native project. Keep the normal release-admission checks.
+Never override Shorebird diff checks. Failed patch builds email the release
+recipients.
 
 1. Copy the exact `Omi OTA base …` line from the store build log. On the
    eligible fix commit create an annotated tag with that subject, for example

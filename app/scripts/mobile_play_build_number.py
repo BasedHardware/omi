@@ -7,12 +7,16 @@ any upload it can never be reused.  The internal-auto lane keeps allocating
 carry a build number the Play store has already burned.  The tag number stays
 authoritative while it is above the floor; otherwise ``floor + 1`` is
 allocated so a prod publish can never collide with an already-used code.
+
+Shorebird Android releases (``OMI_SHOREBIRD_ANDROID=true``) additionally keep
+to odd codes, because iOS owns the even ones in the shared Shorebird app.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -21,25 +25,29 @@ from mobile_store_version import StoreLookupError, parse_play_output
 
 BUILD_NUMBER_SOURCE_TAG = "tag"
 BUILD_NUMBER_SOURCE_PLAY_FLOOR = "play_floor"
+BUILD_NUMBER_SOURCE_SHOREBIRD_PARITY = "shorebird_parity"
 
 
-def resolve_build_number(tag_number: int, play_output: str) -> tuple[int, str]:
+def resolve_build_number(tag_number: int, play_output: str, *, shorebird: bool = False) -> tuple[int, str]:
     """Return ``(build_number, source)`` for a tag number and a Play read.
 
     ``play_output`` is the raw ``google-play get-latest-build-number``
     stdout; blank output is an explicit empty-history result and keeps the
-    tag number.
+    tag number.  ``shorebird`` rounds the result up to the next odd code.
     """
     snapshot = parse_play_output(play_output)
-    if snapshot.status == "empty":
-        return tag_number, BUILD_NUMBER_SOURCE_TAG
-    floor = snapshot.build_number
-    assert floor is not None, "available snapshots always carry a build number"
-    if floor < tag_number:
-        return tag_number, BUILD_NUMBER_SOURCE_TAG
-    if floor >= MAX_BUILD_NUMBER:
+    floor = snapshot.build_number if snapshot.status != "empty" else None
+    if floor is None or floor < tag_number:
+        number, source = tag_number, BUILD_NUMBER_SOURCE_TAG
+    else:
+        number, source = floor + 1, BUILD_NUMBER_SOURCE_PLAY_FLOOR
+    if shorebird and number % 2 == 0:
+        number += 1
+        if source == BUILD_NUMBER_SOURCE_TAG:
+            source = BUILD_NUMBER_SOURCE_SHOREBIRD_PARITY
+    if number > MAX_BUILD_NUMBER:
         raise StoreLookupError("play floor leaves no allocatable build number")
-    return floor + 1, BUILD_NUMBER_SOURCE_PLAY_FLOOR
+    return number, source
 
 
 def _require_tag_number(value: str) -> int:
@@ -75,7 +83,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         tag_number = _require_tag_number(args.tag_number)
-        build_number, source = resolve_build_number(tag_number, _read_play_output(args.play_output))
+        build_number, source = resolve_build_number(
+            tag_number,
+            _read_play_output(args.play_output),
+            shorebird=os.environ.get("OMI_SHOREBIRD_ANDROID") == "true",
+        )
     except (OSError, ValueError) as error:
         parser.error(str(error))
     print(json.dumps({"build_number": build_number, "source": source}, sort_keys=True))

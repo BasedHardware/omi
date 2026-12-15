@@ -974,6 +974,11 @@ workflows:
           rm -f "$PLAY_LOOKUP"
           TAG_BUILD_NUMBER="$BUILD_NUMBER"
           BUILD_NUMBER="$(jq -er '.build_number' <<<"$PLAY_PLAN")"
+          export BUILD_NUMBER
+          if [[ "$BUILD_NUMBER" != "$TAG_BUILD_NUMBER" ]]; then
+            # Provenance accepts only this exact allocated code above the tag.
+            export OMI_PLAY_ALLOCATED_BUILD_NUMBER="$BUILD_NUMBER"
+          fi
           echo "Android build number $BUILD_NUMBER (tag $TAG_BUILD_NUMBER, source: $(jq -r '.source' <<<"$PLAY_PLAN"))"
           echo "BUILD_NAME=$BUILD_NAME" >> "$CM_ENV"
           echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$CM_ENV"
@@ -1146,14 +1151,17 @@ workflows:
         script: |
           set -euo pipefail
           CHECKED_OUT_SHA="$(git rev-parse HEAD)"
+          # The store build's source from the tag; it lets admission accept a
+          # release/ota-* hotfix that cherry-picks Dart fixes onto it.
+          BASE_SHA="$(bash scripts/shorebird_patch_args.sh ios --print-base-sha)"
           ADMISSION_PROOF="$(mktemp)"
           trap 'rm -f "$ADMISSION_PROOF"' EXIT
           python3 ../.github/scripts/collect_mobile_release_admission.py \
             --platform ios --sha "$CHECKED_OUT_SHA" --repository "${GITHUB_REPOSITORY:-BasedHardware/omi}" \
-            --token "${GITHUB_TOKEN:-}" --output "$ADMISSION_PROOF"
+            --token "${GITHUB_TOKEN:-}" --output "$ADMISSION_PROOF" --patch-base "$BASE_SHA"
           python3 ../.github/scripts/verify_mobile_release_admission.py \
             --platform ios --sha "$CHECKED_OUT_SHA" --repository "${GITHUB_REPOSITORY:-BasedHardware/omi}" \
-            --proof "$ADMISSION_PROOF"
+            --proof "$ADMISSION_PROOF" --patch-base "$BASE_SHA"
           xcode-project use-profiles
           scripts/build_provenance_dart_defines.sh
           PATCH_ARGS="$(bash scripts/shorebird_patch_args.sh ios)"
@@ -1173,7 +1181,7 @@ workflows:
           - i@m13v.com
         notify:
           success: true
-          failure: false
+          failure: true
 
   # Retained only for local artifact diagnostics; it has no trigger or publisher.
   macos-prod-legacy-no-publish:
@@ -1809,7 +1817,10 @@ workflows:
             echo "Patch tag must identify the checked-out source." >&2
             exit 1
           fi
-          bash scripts/admit_android_source.sh "$CHECKED_OUT_SHA"
+          # The store build's source from the tag; it lets admission accept a
+          # release/ota-* hotfix that cherry-picks Dart fixes onto it.
+          BASE_SHA="$(bash scripts/shorebird_patch_args.sh android --print-base-sha)"
+          bash scripts/admit_android_source.sh "$CHECKED_OUT_SHA" "$BASE_SHA"
 
           scripts/build_provenance_dart_defines.sh
           PATCH_ARGS="$(bash scripts/shorebird_patch_args.sh android)"
@@ -1828,7 +1839,7 @@ workflows:
           - i@m13v.com
         notify:
           success: true
-          failure: false
+          failure: true
 
   # ============================================
   # OMI DESKTOP SWIFT RELEASE
