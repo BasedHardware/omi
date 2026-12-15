@@ -1019,26 +1019,53 @@ def get_plan_features(plan: PlanType, simplified: bool = False) -> List[str]:
 
 
 def _has_active_stripe_subscription(uid: str) -> bool:
-    """Check Stripe directly for active subscriptions owned by this user.
+    """Check Stripe directly for live non-canceling subscriptions owned by this user.
 
     This catches cases where Firestore hasn't been updated yet (e.g. webhook
-    write hasn't propagated) but Stripe already has an active subscription.
+    write hasn't propagated) or the 60 s S4 subscription cache is still warm,
+    but Stripe already has an active, trialing, or dunning subscription.
     """
     customer_id = users_db.get_stripe_customer_id(uid)
     if not customer_id:
         return False
     try:
-        subs = stripe.Subscription.list(customer=customer_id, status='active', limit=5)
-        for sub in subs.data:
+        subs = stripe.Subscription.list(customer=customer_id, status='all', limit=100)
+        items = subs.auto_paging_iter() if hasattr(subs, 'auto_paging_iter') else subs.data
+        for sub in items:
             sub_dict: Dict[str, Any] = sub.to_dict()  # type: ignore[reportDeprecated]  # stripe public serialization API
-            if sub_dict.get('cancel_at_period_end'):
+            metadata = sub_dict.get('metadata') or {}
+            if metadata.get('app_id'):
                 continue
-            if sub_dict.get('metadata', {}).get('uid') == uid:
+            status = sub_dict.get('status')
+            if status in ('canceled', 'incomplete_expired'):
+                continue
+            if sub_dict.get('cancel_at_period_end') and status == 'active':
+                continue
+            if metadata.get('uid') in (None, uid):
                 return True
     except Exception as e:
         logger.error(f"Error checking Stripe for active subscriptions: {e}")
         return True  # fail-closed: block checkout if Stripe is unreachable
     return False
+
+
+def _check_stripe_checkout_lag(uid: str, target_price_id: Optional[str]) -> Tuple[bool, str]:
+    """Guard new Checkout against Firestore/cache read-after-write lag by checking Stripe."""
+    if _has_active_stripe_subscription(uid):
+        return False, "User already has an active subscription (pending sync)"
+    # A cancel-at-period-end subscription is still active until the period
+    # ends but is skipped by _has_active_stripe_subscription (it continues
+    # past cancel_at_period_end subs). Enforce the same defer-plan-change rule
+    # so a different target price can't be checked out before the current
+    # period ends, while allowing same-price reactivation.
+    pending_cancel_sub = find_active_paid_subscription_for_user(uid)
+    if pending_cancel_sub is not None and is_pending_cancellation(pending_cancel_sub):
+        if target_price_id and not price_ids_match_plan_and_interval(
+            pending_cancel_sub.current_price_id, target_price_id
+        ):
+            return False, "Plan changes are available after the current subscription ends"
+        return True, "User can reactivate the current subscription"
+    return True, "User can make payment"
 
 
 def find_active_paid_subscription_for_user(uid: str) -> Optional[Subscription]:
@@ -1291,25 +1318,11 @@ def can_user_make_payment(uid: str, target_price_id: Optional[str] = None) -> Tu
     # If no subscription or basic plan, check Stripe as source of truth
     # to guard against Firestore read-after-write lag
     if not subscription or subscription.plan == PlanType.basic:
-        if _has_active_stripe_subscription(uid):
-            return False, "User already has an active subscription (pending sync)"
-        # A cancel-at-period-end subscription is still active until the period
-        # ends but is skipped by _has_active_stripe_subscription (it continues
-        # past cancel_at_period_end subs). Enforce the same defer-plan-change rule
-        # so a different target price can't be checked out before the current
-        # period ends, while allowing same-price reactivation.
-        pending_cancel_sub = find_active_paid_subscription_for_user(uid)
-        if pending_cancel_sub is not None and is_pending_cancellation(pending_cancel_sub):
-            if target_price_id and not price_ids_match_plan_and_interval(
-                pending_cancel_sub.current_price_id, target_price_id
-            ):
-                return False, "Plan changes are available after the current subscription ends"
-            return True, "User can reactivate the current subscription"
-        return True, "User can make payment"
+        return _check_stripe_checkout_lag(uid, target_price_id)
 
-    # If unlimited plan but inactive, user can pay
+    # If unlimited plan but inactive, check Stripe for lag before allowing new checkout
     if is_paid_plan(subscription.plan) and subscription.status == SubscriptionStatus.inactive:
-        return True, "User can make payment"
+        return _check_stripe_checkout_lag(uid, target_price_id)
 
     # If subscription is canceled (cancel_at_period_end=True), allow resubscription
     # This handles the case where user canceled but period hasn't ended yet
@@ -1335,12 +1348,21 @@ def can_user_make_payment(uid: str, target_price_id: Optional[str] = None) -> Tu
 
     # If unlimited plan and active, check if this is a plan change
     if is_paid_plan(subscription.plan) and subscription.status == SubscriptionStatus.active:
+        has_recurring_stripe_sub = (subscription.stripe_subscription_id or '').startswith('sub_')
         if subscription.current_period_end:
             period_end_dt = datetime.fromtimestamp(subscription.current_period_end, tz=timezone.utc)
 
-            # If subscription has expired, user can pay
+            # If subscription has expired, check Stripe for lag before allowing new checkout
             if period_end_dt <= datetime.now(timezone.utc):
-                return True, "User's subscription has expired, can make new payment"
+                return _check_stripe_checkout_lag(uid, target_price_id)
+
+            # A granted paid plan (no recurring Stripe sub_ id, e.g. promotional backer grant
+            # or one-time pi_ org payment) starts Checkout instead of upgrading an existing sub.
+            # Run the same Stripe-side lag check as Basic so double-clicks cannot create two subs.
+            if not has_recurring_stripe_sub:
+                if target_price_id:
+                    return _check_stripe_checkout_lag(uid, target_price_id)
+                return False, "User already has an active subscription for this plan"
 
             # If target price is provided, check if it's different from current plan
             if target_price_id:
@@ -1364,6 +1386,9 @@ def can_user_make_payment(uid: str, target_price_id: Optional[str] = None) -> Tu
 
             # Same plan, active subscription
             return False, "User already has an active subscription for this plan"
+
+        if not has_recurring_stripe_sub:
+            return _check_stripe_checkout_lag(uid, target_price_id)
 
     return True, "User can make payment"
 

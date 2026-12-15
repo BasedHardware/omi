@@ -672,14 +672,19 @@ def test_apid_modes_publish_off_the_train_and_install_only_at_weight_zero():
     assert 'route["weight"] == 0' in render
     provenance = steps['Verify the image was built from the admitted source']['run']
     assert '"$revision" != "$ADMITTED_SHA" && "$image_tree" != "$tree"' in provenance
-    # The live URL map, not the Helm stage, decides traffic: both writes refuse while it routes to apid.
+    # apid rolls under live traffic; both writes refuse only a release that drops a unit the live
+    # URL map routes to apid (ruling event:ev-df168545de37282ef240).
     names = [s['name'] for s in helm['steps']]
-    url_map = names.index('Refuse while the URL map routes traffic to apid')
+    url_map = names.index('Refuse a release that would drop a routed unit')
     assert url_map < names.index('Install chart at weight 0') and url_map < names.index(
         'Roll back to requested revision'
     )
-    assert 'if' not in steps['Refuse while the URL map routes traffic to apid']
-    assert 'canary.current_weight(' in steps['Refuse while the URL map routes traffic to apid']['run']
+    guard = steps['Refuse a release that would drop a routed unit']
+    assert 'if' not in guard
+    assert 'wave_plan.py" guard "$RUNNER_TEMP/url-map.json" "$RUNNER_TEMP/apid.yaml"' in guard['run']
+    assert 'get manifest "$RELEASE" --revision "$APID_HELM_REVISION"' in guard['run']
+    verify = steps['Verify rollout, image and NEG']['run']
+    assert '.status.containerStatuses[0].imageID' in verify and 'manifest_allowlist' in verify
     before = steps['Record current release']['run']
     assert 'serviceaccount/$SERVICE_ACCOUNT' in before
     # A rollback may only restore a weight-0 revision.
