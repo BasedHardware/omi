@@ -27,6 +27,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdcustody"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdowner"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdprojection"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdrecord"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -140,9 +141,11 @@ func TestIntegratedCustodyReadsPerWindowAndRelease(t *testing.T) {
 		Producer: pushdrecord.Producer{Pod: "pushd-harness", StartedAt: float64(time.Now().Add(-time.Minute).Unix())},
 		Config:   pushdrecord.Config{Stage: "prod", RefusedStamp: true, NativeWake: true},
 	}}
-	// L3's marker adapter has not landed: the debt port is the journaling fake.
-	debt := &fakeDebt{j: &journal{}}
-	ports := custodyPorts{writer: writer, windows: newC1Windows, tokens: tokens, debt: debt}
+	debtDocs := openHarnessStore(t, project, host, prefixedAccounting(m, "custody_debt_"))
+	ports := custodyPorts{
+		writer: writer, windows: newC1Windows, tokens: tokens,
+		debt: pushdprojection.Debt{Docs: debtDocs, Clock: clock.System{}},
+	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx := t.Context()
 
@@ -156,13 +159,13 @@ func TestIntegratedCustodyReadsPerWindowAndRelease(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	fenceReads, tokenReads := custodyReads(t, m)
+	fenceReads, tokenReads, debtReads := custodyReads(t, m)
 	committed := value(m.custodyWindows.WithLabelValues("committed"))
-	t.Logf("C3 harness (integrated): %.1f fence reads per committed window (%v reads, %v windows, %d GCS creates); "+
-		"%v token reads for one begin", fenceReads/committed, fenceReads, committed, inserts.Load(), tokenReads)
-	if committed != windows || inserts.Load() != 2*windows || fenceReads != 12*windows {
-		t.Fatalf("committed %v windows, %d creates, %v fence reads; want %d, %d, %d",
-			committed, inserts.Load(), fenceReads, windows, 2*windows, 12*windows)
+	t.Logf("C3 harness (integrated): %.1f fence reads and %.1f debt reads per committed window (%v and %v reads, %v windows, %d GCS creates); "+
+		"%v token reads for one begin", fenceReads/committed, debtReads/committed, fenceReads, debtReads, committed, inserts.Load(), tokenReads)
+	if committed != windows || inserts.Load() != 2*windows || fenceReads != 12*windows || debtReads != windows {
+		t.Fatalf("committed %v windows, %d creates, %v fence and %v debt reads; want %d, %d, %d, %d",
+			committed, inserts.Load(), fenceReads, debtReads, windows, 2*windows, 12*windows, windows)
 	}
 	token := c.minted["c"]
 	held := rowOf(t, raw, "c")
@@ -176,7 +179,7 @@ func TestIntegratedCustodyReadsPerWindowAndRelease(t *testing.T) {
 		value(m.custodySeals.WithLabelValues("sealed")) != 1 {
 		t.Fatalf("after the drain the token is cleared, the marker removed and the record sealed: %v", released)
 	}
-	_, tokenReads = custodyReads(t, m)
+	_, tokenReads, _ = custodyReads(t, m)
 	t.Logf("C3 harness (integrated): %v token reads for one conversation's begin, clear and seal", tokenReads)
 
 	lostPorts := ports
@@ -215,9 +218,9 @@ func (f *failFirst) Commit(ctx context.Context, uid string, encrypted bool, w pu
 	return f.inner.Commit(ctx, uid, encrypted, w)
 }
 
-// custodyReads sums omi_pushd_firestore_reads_total for the fence (custody_*) and the token
-// store (custody_token_*).
-func custodyReads(t *testing.T, m *metrics) (fence, token float64) {
+// custodyReads sums omi_pushd_firestore_reads_total for the fence (custody_*), the token
+// store (custody_token_*) and the debt marker (custody_debt_*).
+func custodyReads(t *testing.T, m *metrics) (fence, token, debt float64) {
 	t.Helper()
 	families, err := m.registry.Gather()
 	if err != nil {
@@ -233,13 +236,15 @@ func custodyReads(t *testing.T, m *metrics) (fence, token float64) {
 				case label.GetName() != "op":
 				case strings.HasPrefix(op, "custody_token_"):
 					token += metric.GetCounter().GetValue()
+				case strings.HasPrefix(op, "custody_debt_"):
+					debt += metric.GetCounter().GetValue()
 				case strings.HasPrefix(op, "custody_"):
 					fence += metric.GetCounter().GetValue()
 				}
 			}
 		}
 	}
-	return fence, token
+	return fence, token, debt
 }
 
 func openHarnessStore(t *testing.T, project, host string, accounting docstore.Accounting) *docstore.Store {

@@ -320,7 +320,9 @@ func (c *custodySession) discard() {
 // markDebt writes the projection debt every committed conversation owes, in one Mark:
 // defer_close_refresh's durable marker without the in-process playback coordinator. A
 // failed write keeps the debt owed; the next flush, the tail or the drain writes it again.
-// A fenced socket writes nothing: the deletion executor owns its rows.
+// A fenced socket writes nothing: the deletion executor owns its rows. One Mark per flush
+// and the drain's retries are sequential, so one socket never marks one conversation twice
+// at the same instant (the marker's version is its write time).
 func (c *custodySession) markDebt(ctx context.Context) {
 	if c.fenced || len(c.owed) == 0 {
 		return
@@ -329,6 +331,14 @@ func (c *custodySession) markDebt(ctx context.Context) {
 	call, cancel := context.WithTimeout(ctx, closeMetadataDeadline)
 	err := c.debt.Mark(call, c.uid, cids)
 	cancel()
+	if errors.Is(err, docstore.ErrOwnerDeleting) {
+		// The owner is being deleted: like a fenced commit, nothing more is written and the
+		// deletion executor owns the rows. Python's mark_many has no fence and would write.
+		c.fenced = true
+		c.discard()
+		c.m.custodyDebt.WithLabelValues("fenced").Inc()
+		return
+	}
 	if err != nil {
 		c.m.custodyDebt.WithLabelValues("error").Inc()
 		c.log.Warn("pushd custody projection debt not marked", "error_type", errorType(err))

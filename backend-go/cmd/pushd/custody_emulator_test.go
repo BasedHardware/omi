@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdowner"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdprojection"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdrecord"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -21,14 +22,13 @@ import (
 
 // The L2 interruption and D4 cases on the integrated adapters against the Firestore
 // emulator: the real C1 window buffer, the C2 token store (pushdrecord), the owner fence
-// (pushdowner) and the GCS writer (pushdcustody) on fake GCS. The debt port is the journaling
-// fake until lane L3's marker adapter lands.
+// (pushdowner), the GCS writer (pushdcustody) on fake GCS and the L3 debt marker
+// (pushdprojection).
 
 type emulatorCustody struct {
 	m     *metrics
 	raw   *docstore.Store
 	ports custodyPorts
-	debt  *fakeDebt
 	log   *slog.Logger
 }
 
@@ -56,9 +56,9 @@ func openEmulatorCustody(t *testing.T, leases pushdrecord.LeaseSettings) emulato
 		Docs: tokenDocs, Clock: clock.System{}, Leases: leases, Config: config,
 		Producer: pushdrecord.Producer{Pod: "pushd-emulator", StartedAt: float64(time.Now().Add(-time.Minute).Unix())},
 	}}
-	debt := &fakeDebt{j: &journal{}}
+	debt := pushdprojection.Debt{Docs: openHarnessStore(t, project, host, prefixedAccounting(m, "custody_debt_")), Clock: clock.System{}}
 	return emulatorCustody{
-		m: m, raw: raw, debt: debt, log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		m: m, raw: raw, log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		ports: custodyPorts{writer: writer, windows: newC1Windows, tokens: tokens, debt: debt},
 	}
 }
@@ -117,8 +117,10 @@ func TestEmulatorReconnectMidConversationReleasesEachExactToken(t *testing.T) {
 		value(e.m.custodySeals.WithLabelValues("sealed")) != 1 {
 		t.Fatalf("the reconnect's release clears its token and seals: %v", released)
 	}
-	if e.debt.j.count("mark:r") != 2 || value(e.m.custodyWindows.WithLabelValues("committed")) != 2 {
-		t.Fatalf("each socket's committed window owes its debt: %q", e.debt.j.all())
+	marker := e.marker(t, "r")
+	if marker["kind"] != "record_projection_rebuild_due" || marker["conversation_id"] != "r" ||
+		value(e.m.custodyDebt.WithLabelValues("marked")) != 2 || value(e.m.custodyWindows.WithLabelValues("committed")) != 2 {
+		t.Fatalf("each socket's committed window marks the conversation's debt: %v", marker)
 	}
 }
 
@@ -170,6 +172,23 @@ func TestEmulatorRecoveryRefusedFailsClosedBeforeAnyCustodyWrite(t *testing.T) {
 	if !c.finish(t.Context(), "late") || value(e.m.custodyTokens.WithLabelValues("clear", "ok")) != 0 {
 		t.Fatal("a failed recording settles without its socket clearing it")
 	}
+}
+
+// marker reads record_projection_rebuild_jobs/{sha256(json([uid, cid]))}.
+func (e emulatorCustody) marker(t *testing.T, cid string) map[string]any {
+	t.Helper()
+	ref, err := docstore.Doc("record_projection_rebuild_jobs", hex.EncodeToString(digestOf(`["u","`+cid+`"]`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := e.raw.FencedRead(t.Context(), harnessOwner("u"), "u", func(tx *docstore.Tx) error {
+		_, getErr := tx.Get(ref, &fields)
+		return getErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return fields
 }
 
 func digestOf(s string) []byte {

@@ -516,3 +516,30 @@ func TestAWindowThatFailsItsSealNeverReachesTheWriter(t *testing.T) {
 	}
 	requireOrder(t, f.j, "begin:a:", "append:a", "mark_failed:a")
 }
+
+// A deleting owner refuses the debt marker as it refuses a commit: the socket latches fenced,
+// writes nothing more, and leaves its tokens to the deletion executor. Python's mark_many has
+// no fence and would write the marker.
+func TestDebtMarkerRefusedForADeletingOwnerFencesTheSocket(t *testing.T) {
+	t.Parallel()
+	f := newCustodyFixture()
+	f.debt.err = docstore.ErrOwnerDeleting
+	m := newMetrics()
+	c := f.session(m)
+	if err := c.switchConversation(t.Context(), pushd.ConversationSwitch{To: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.audio(t.Context(), pushd.CustodyRun{ConversationID: "a", PCM: seconds(60)}); err != nil {
+		t.Fatal(err)
+	}
+	c.tail(t.Context())
+	c.drain(t.Context())
+	if !c.fenced || len(c.owed) != 0 || value(m.custodyDebt.WithLabelValues("fenced")) != 1 {
+		t.Fatalf("a deleting owner fences the socket: %q", f.j.all())
+	}
+	for _, op := range []string{"mark:", "clear:", "seal:"} {
+		if f.j.count(op) != 0 {
+			t.Fatalf("a fenced socket writes nothing more: %q", f.j.all())
+		}
+	}
+}

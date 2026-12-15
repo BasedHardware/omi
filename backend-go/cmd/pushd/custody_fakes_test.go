@@ -291,11 +291,16 @@ type fakeDebt struct {
 	j    *journal
 	mu   sync.Mutex
 	fail int
+	// err, when set, fails every Mark with it.
+	err error
 }
 
 func (f *fakeDebt) Mark(_ context.Context, _ string, cids []string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.err != nil {
+		return f.err
+	}
 	if f.fail > 0 {
 		f.fail--
 		f.j.add("mark_error")

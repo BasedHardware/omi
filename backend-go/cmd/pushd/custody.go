@@ -11,6 +11,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdcustody"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdowner"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdprojection"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -28,7 +29,8 @@ type custodian interface {
 }
 
 // openCustody opens PUSHD_CUSTODY=live: the Firestore owner fence, the GCS custody writer,
-// the C1 window buffer and the C2 producer token store on the same Firestore store. Opening
+// the C1 window buffer, the C2 producer token store and the L3 projection debt marker on the
+// same Firestore database. Opening
 // makes no RPC; it reads /proc once for the producer identity. It returns the custody ports,
 // the owner source the settings read goes through, and a release function.
 func openCustody(ctx context.Context, a adapterConfig, m *metrics) (custodyPorts, ownerSource, func() error, error) {
@@ -46,15 +48,23 @@ func openCustody(ctx context.Context, a adapterConfig, m *metrics) (custodyPorts
 	if err != nil {
 		return custodyPorts{}, nil, nil, errors.Join(fmt.Errorf("pushd custody token firestore: %w", err), docs.Close())
 	}
-	release := func() error { return errors.Join(tokenDocs.Close(), docs.Close()) }
+	// The debt marker has its own client too: one deletion-marker read per Mark, which is per
+	// committed window (op custody_debt_<kind>). Python's mark_many reads nothing.
+	debtDocs, err := docstore.Open(ctx, a.firestore, prefixedAccounting(m, "custody_debt_"))
+	if err != nil {
+		return custodyPorts{}, nil, nil, errors.Join(fmt.Errorf("pushd custody debt firestore: %w", err),
+			tokenDocs.Close(), docs.Close())
+	}
+	release := func() error { return errors.Join(debtDocs.Close(), tokenDocs.Close(), docs.Close()) }
 	tokens, err := openRecordStore(tokenDocs, a.record, os.ReadFile, m)
 	if err != nil {
 		return custodyPorts{}, nil, nil, errors.Join(err, release())
 	}
 	owner := pushdowner.Store{Docs: docs, Clock: clock.System{}}
-	// debt stays nil until lane L3's marker adapter lands: the ports are then incomplete, so
-	// no custody session is built, and serve is refused (adapters.go unported) besides.
-	ports := custodyPorts{writer: newCustodian(storage.Objects, a, owner), windows: newC1Windows, tokens: tokens}
+	ports := custodyPorts{
+		writer: newCustodian(storage.Objects, a, owner), windows: newC1Windows, tokens: tokens,
+		debt: pushdprojection.Debt{Docs: debtDocs, Clock: clock.System{}},
+	}
 	return ports, owner, release, nil
 }
 

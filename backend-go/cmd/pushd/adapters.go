@@ -30,7 +30,7 @@ const (
 // revision that cannot finalize. README.md says what each one needs.
 func unported() []string {
 	return []string{
-		"private-cloud custody windows (the window seal and the projection debt marker are not wired yet)",
+		"private-cloud custody windows (until the L1 seal #28663 and the L3 debt marker #28664 are merged)",
 	}
 }
 
