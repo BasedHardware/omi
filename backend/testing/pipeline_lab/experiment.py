@@ -30,7 +30,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from testing.pipeline_lab.store import atomic_write_json, lab_root, read_json, read_jsonl
 
-# Summable per-day numbers on the scorecard, in print order. Lower is better for all but Home cards.
+# Per-day numbers in print order. Recompute fragmentation over the combined speech hours.
 SCORECARD = (
     'live_cards',
     'cards_shown_on_home',
@@ -46,6 +46,7 @@ SCORECARD = (
     'action_item_duplicate_pairs',
     'daily_summary_present',
     'daily_highlight_episodes',
+    'daily_overflow_mentions',
     'r20261026_02_total_leaks',
     'placeholder_or_generic_title_shown_count',
     'dup_adjacent_title',

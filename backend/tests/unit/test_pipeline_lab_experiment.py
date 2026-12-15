@@ -354,12 +354,16 @@ def test_compare_unions_speech_and_weights_fragmentation_by_total_speech(tmp_pat
     second = card(1, 'Second')
     second['segments'][0]['end'] = 120
     run = write_run(tmp_path, 'day1-base', [first, second])
-    summary = {'highlights': [{'conversation_ids': ['a', 'b']}, {'conversation_ids': ['b']}]}
+    summary = {
+        'highlights': [{'conversation_ids': ['a', 'b']}, {'conversation_ids': ['b']}],
+        'overview': 'Recap\n- One (18m)\n- Two (8m)\n- Three',
+    }
     (run / 'day.json').write_text(json.dumps({'daily_summary': summary}))
     write_run(tmp_path, 'day2-base', [first, {**second, 'discarded': True}])
     result = experiment.compare(root=tmp_path, arms=['base'], days=['day1', 'day2'], baseline='base')
     totals = result['totals']['base']
     assert totals['daily_highlight_episodes'] == 2
+    assert totals['daily_overflow_mentions'] == 2
     assert totals['speech_hours'] == pytest.approx(5 / 60, abs=1e-6)
     assert totals['cards_per_speech_hour'] == 36
 

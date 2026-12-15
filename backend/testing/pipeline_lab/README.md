@@ -196,6 +196,13 @@ baseline, and `**` where a delta exceeds the `|noise arm − baseline|` floor. B
 `dup_adjacent_title`, `title_lang_mismatch`, `title_lag`, `recording_topic_burial`, per-lane
 `all_lane_cost_*` (uniform rates, cache hits priced), `non_200_calls`, and with `--ground-truth` (`{"start",
 "end"}` rows; labels are never read) `hidden_real_min`. Output is numbers, arm labels and days only.
+The fragmentation rate divides all non-discarded cards by the union of their speech intervals in hours,
+summed across days before division. A recording counts as buried at most once. It needs ten minutes
+inside a locked non-passive card, less than half the card's span, and at least 50 in-card words with no
+topic overlap with the title. The scorecard also shows task, duplicate, loop and junk counts. Daily recall
+reports distinct linked episodes per day and separately counts duration bullets in the overview when
+highlight slots fill. These are coverage proxies. They do not judge the quality of the generated text.
+
 Replay mode records zero incremental upstream spend, while recorded latencies and token counts
 remain available.
 

@@ -767,6 +767,8 @@ def experiment_metrics(
     out: Numbers = {
         'live_cards': len(live),
         'speech_hours': _speech_hours(live),
+        # The daily guard names a rescued topic as a duration bullet once all highlight slots are full.
+        'daily_overflow_mentions': len(regex.findall(r'(?m)^- .+ \(\d+m\)$', str(summary.get('overview') or ''))),
         'daily_highlight_episodes': len(
             {
                 cid
