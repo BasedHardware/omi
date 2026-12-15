@@ -53,6 +53,9 @@ func (p pyTime) format() string {
 // YYYY-MM-DD, then 'T', 't' or ' ', then HH:MM[:SS[.fraction]], then nothing (naive), Z, z,
 // ±HH:MM or ±HHMM. Fractions past microseconds are truncated. Anything else is unproven.
 func parseDatetime(s string) (pyTime, error) {
+	if s == "" || ((s[0] < '0' || s[0] > '9') && s[0] != '+' && s[0] != '-') {
+		return pyTime{}, invalid("datetime string %q", s) // Pydantic parses only digit- or sign-led text
+	}
 	if len(s) < 16 || s[4] != '-' || s[7] != '-' || (s[10] != 'T' && s[10] != 't' && s[10] != ' ') || s[13] != ':' {
 		return pyTime{}, unproven("datetime string form %q", s)
 	}
@@ -103,6 +106,8 @@ func parseZone(rest string) (loc *time.Location, naive bool, err error) {
 	case rest == "Z" || rest == "z":
 		return time.UTC, false, nil
 	case (len(rest) == 6 && rest[3] == ':') || len(rest) == 5:
+	case len(rest) == 3 && (rest[0] == '+' || rest[0] == '-') && digits(rest[1:]) >= 0:
+		return nil, false, invalid("hour-only datetime offset %q", rest) // Pydantic rejects it
 	default:
 		return nil, false, unproven("datetime offset %q", rest)
 	}

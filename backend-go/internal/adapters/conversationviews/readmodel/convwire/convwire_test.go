@@ -81,8 +81,8 @@ func TestOracle(t *testing.T) {
 				t.Errorf("%s: want ErrUnproven (%s), got %v", c.Name, c.GoRefuses, err)
 			}
 		case c.Error != "":
-			if err == nil {
-				t.Errorf("%s: Python raised %s, Go wrote %s", c.Name, c.Error, got)
+			if !errors.Is(err, ErrInvalid) {
+				t.Errorf("%s: Python raised %s, want ErrInvalid, got %v (wrote %s)", c.Name, c.Error, err, got)
 			}
 		case err != nil:
 			t.Errorf("%s: %v", c.Name, err)
@@ -257,6 +257,21 @@ func TestRefusesGoTypesDocstoreDoesNotProduce(t *testing.T) {
 	}
 	if _, err := Encode(row); !errors.Is(err, ErrUnproven) {
 		t.Fatalf("want ErrUnproven for []string, got %v", err)
+	}
+}
+
+// TestReceiptSpeakerIDGoInt covers a receipt built in Go with an int speaker_id, which the
+// oracle's int64 decoding cannot produce.
+func TestReceiptSpeakerIDGoInt(t *testing.T) {
+	receipt := map[string]any{"segments": map[string]any{
+		"s": map[string]any{"speaker_id": 4, "rejection": map[string]any{"kind": "not_a_person"}},
+	}}
+	got, err := projectExcludedSpeakers(map[string]any{"manual_speaker_assignments": receipt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids, ok := got["excluded_speakers"].([]any); !ok || len(ids) != 1 || ids[0] != int64(4) {
+		t.Fatalf("excluded_speakers = %v", got["excluded_speakers"])
 	}
 }
 

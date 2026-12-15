@@ -411,6 +411,8 @@ CASES = [
     {'name': 'datetime-string-leap-day', 'rows': [base(arrival_at='2028-02-29T00:00:00Z', recorded_start='2026-02-29T00:00:00Z')]},
     {'name': 'datetime-string-naive-fraction', 'rows': [base(arrival_at='2026-03-04T05:06:07.25')]},
     {'name': 'datetime-string-bad', 'rows': [base(arrival_at='not a time')]},
+    {'name': 'datetime-string-empty', 'rows': [base(arrival_at='')]},
+    {'name': 'datetime-string-leading-space', 'rows': [base(arrival_at=' 2026-03-04T05:06:07Z')]},
     {'name': 'datetime-int-unix', 'rows': [base(arrival_at=1772600767)]},
     {'name': 'datetime-date-only-string', 'rows': [base(arrival_at='2026-03-04')]},
     # --- numbers

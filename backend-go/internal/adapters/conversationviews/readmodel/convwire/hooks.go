@@ -172,7 +172,7 @@ func rejectedSpeakers(receipt map[string]any) (map[int64]any, error) {
 			continue
 		}
 		switch id := entry["speaker_id"].(type) {
-		case int64, bool:
+		case int64, int, bool:
 			n, _ := number(id)
 			decisions[int64(n)] = append(decisions[int64(n)], entry)
 		}
