@@ -436,7 +436,7 @@ def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ce
     sized = {w["name"]: wave_plan.slo(w)["minCanaryRequests"] for w in wave_plan.CONTRACT["waves"]}
     assert sized == {"2A": 128, "2B": 300, "2C": 10, "2D": 10, "receipts-wait": 300}
     assert int(61644 / 24 * 0.10 / 2) == 128  # 2A, sized
-    assert 3171 / 24 * 0.10 / 2 < 10 <= 3171 / 24 * 0.10  # 2C: the floor, and still plannable
+    assert 2883 / 24 * 0.10 / 2 < 10 <= 2883 / 24 * 0.10  # 2C: the floor, and still plannable
     assert [w["name"] for w in wave_plan.CONTRACT["waves"] if wave_plan.low_traffic(w)] == ["2D"]
     # Every other gate condition is canary.json's, apart from the measured latency cap.
     own = ("minCanaryRequests", "maxP99Ms")
@@ -828,8 +828,11 @@ def backend(**changes):
             + SECRET_REFS}
 
 
-def test_the_drift_list_applies_to_conversation_reads_not_to_the_count_route():
-    assert "GET /v1/conversations/count" in {wave_plan.route_key(r) for r in wave_plan.wave("2C")["routes"]}
+def test_the_drift_list_applies_to_conversation_reads_not_to_2c():
+    keys = {wave_plan.route_key(r) for r in wave_plan.wave("2C")["routes"]}
+    # /count is out until Go counts by aggregation (Go walks up to 2,000 documents and 503s past them).
+    assert "GET /v1/conversations/hidden-noise-counts" in keys and "GET /v1/conversations/count" not in keys
+    assert not any("/v1/conversations/count" in wave_plan.paths(w) for w in wave_plan.CONTRACT["waves"])
     assert wave_plan.route_preconditions(wave_plan.wave("2C")) == []
     assert wave_plan.backend_drift(wave_plan.wave("2C"), None) == ([], [])
 
