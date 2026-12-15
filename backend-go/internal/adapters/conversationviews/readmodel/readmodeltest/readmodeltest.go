@@ -22,9 +22,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -46,8 +46,9 @@ type Tap = readmodel.Tap
 // none is named), in case then call order. It fails the test when the directory holds none.
 func Load(tb testing.TB, dir string, oracles ...string) []Tap {
 	tb.Helper()
-	paths, err := filepath.Glob(filepath.Join(dir, "*.json"))
-	zipped, zerr := filepath.Glob(filepath.Join(dir, "*.json.gz"))
+	fsys := os.DirFS(dir)
+	paths, err := fs.Glob(fsys, "*.json")
+	zipped, zerr := fs.Glob(fsys, "*.json.gz")
 	paths = append(paths, zipped...)
 	if err != nil || zerr != nil || len(paths) == 0 {
 		tb.Fatalf("goldens: no tap files in %s (err %v)", dir, err)
@@ -59,7 +60,7 @@ func Load(tb testing.TB, dir string, oracles ...string) []Tap {
 	}
 	var out []Tap
 	for _, path := range paths {
-		raw, err := readFile(path)
+		raw, err := readFile(fsys, path)
 		if err != nil {
 			tb.Fatalf("goldens: %v", err)
 		}
@@ -79,8 +80,8 @@ func Load(tb testing.TB, dir string, oracles ...string) []Tap {
 	return out
 }
 
-func readFile(path string) ([]byte, error) {
-	raw, err := os.ReadFile(path) //nolint:gosec // a test reads its own testdata
+func readFile(fsys fs.FS, path string) ([]byte, error) {
+	raw, err := fs.ReadFile(fsys, path)
 	if err != nil || !strings.HasSuffix(path, ".gz") {
 		return raw, err
 	}
@@ -215,7 +216,8 @@ func DecodeValue(raw json.RawMessage) (any, error) {
 func decodeKind(kind string, body json.RawMessage) (any, error) {
 	switch kind {
 	case "nullValue":
-		return nil, nil //nolint:nilnil // a null Value is Go nil, and decoding it did not fail
+		var null any // a null Value decodes to Go nil, and decoding it did not fail
+		return null, nil
 	case "booleanValue":
 		var b bool
 		err := json.Unmarshal(body, &b)
