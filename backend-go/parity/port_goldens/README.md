@@ -83,5 +83,5 @@ def _taps(run: Run):                   # run.case, run.project, run.app, run.fak
 State a case can set up today: `given.firestore` (REST `Value` encoding, `Emulator.seed`),
 `given.redis` / `given.redis_sets` / `given.objects` (`_seed_side_stores`), `given.providers`
 (the loopback stub), `given.clock` (`freeze_clock`, `_request_clock`), `given.id_seed`
-(`seed_ids`), `given.redis_down` (`_redis_outage`). Process environment is set once in
-`_hermetic_app`; a per-case `given.env` would be applied there, before the app is imported.
+(`seed_ids`), `given.redis_down` (`_redis_outage`), `given.env` (string variables applied last in
+`_hermetic_app`, before the app is imported; an empty string unsets the variable).

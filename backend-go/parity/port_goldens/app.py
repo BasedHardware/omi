@@ -209,7 +209,7 @@ def _count_query_shape(cost: _Cost) -> None:
     FirestoreClient.run_query = run_query
 
 
-def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked, unit: str):
+def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked, unit: str, env: dict | None = None):
     """Import the real app the way the hermetic e2e harness does, minus its Firestore fake."""
     for path in (str(BACKEND_DIR), str(E2E_DIR)):
         if path not in sys.path:
@@ -248,6 +248,15 @@ def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked, unit: str
         for name in ('MARKETPLACE_APP_REVIEWERS', 'ANDROID_BILLING', 'OMI_PLUGIN_TRANSPORT_JSON'):
             os.environ.pop(name, None)
         os.environ['BUCKET_APP_THUMBNAILS'] = 'app-thumbnails'
+    # given.env: per-case variables, applied last and before the app is imported. An empty
+    # string removes the variable, so a case can unset what the e2e environment sets.
+    for name, value in (env or {}).items():
+        if not isinstance(value, str):
+            raise ValueError(f'given.env[{name!r}] must be a string')
+        if value:
+            os.environ[name] = value
+        else:
+            os.environ.pop(name, None)
 
     import google.auth
     import google.auth.credentials
@@ -549,7 +558,7 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
 
         install_firestore_meter()
         _count_query_shape(cost)
-        app, fake_redis = _hermetic_app(project, stub, blocked, unit)
+        app, fake_redis = _hermetic_app(project, stub, blocked, unit, given.get('env'))
 
         emulator.clear()
         emulator.seed(given.get('firestore') or {})
