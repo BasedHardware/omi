@@ -92,6 +92,7 @@ const (
 	reasonCompactRows        = "compact_rows"
 	reasonRedisUnset         = "redis_unset"
 	reasonCutoffMissing      = "cutoff_missing"
+	reasonHomeRaises         = "home_raises" // homeproject.RaiseError: one label, whatever field raised
 	routeList                = "list"
 )
 
@@ -125,7 +126,7 @@ func classify(err error) error {
 	case errors.Is(err, rowvisible.ErrPythonRaises):
 		return raise(reasonVisibleRaises)
 	case errors.As(err, &home):
-		return raise("home_" + home.Reason)
+		return raise(reasonHomeRaises)
 	case errors.Is(err, pagefill.ErrRefillNotTimestamp):
 		return refuse(reasonRefillNonTimestamp)
 	}
@@ -141,7 +142,7 @@ func (s *Store) ListPage(ctx context.Context, call apix.Call, f conversations.Fi
 	var r refusal
 	switch {
 	case errors.As(err, &r):
-		s.list.metrics.refused(routeList, r.reason)
+		s.list.metrics.refused(routeList, r)
 	case err == nil && page.Truncated:
 		s.list.metrics.truncated(routeList, cause)
 	}
@@ -250,7 +251,6 @@ func (s *Store) homeMode(ctx context.Context, tx docstore.TenantReadTx, f conver
 	if facts.CutoffRead == homemode.CutoffMissing {
 		// home_visibility_index.cutoff certifies and creates the cutoff (a write Go does not
 		// make) and answers the indexed arm.
-		l.metrics.missingCutoff()
 		return readmodel.HomeMode{}, refusal{reasonCutoffMissing, conversations.ErrUnsupported}
 	}
 	mode := homemode.Resolve(req, facts)

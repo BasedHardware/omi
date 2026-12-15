@@ -246,7 +246,7 @@ func serveCase(t *testing.T, c corpusCase, adapter bool) corpusReply {
 		if c.When.Path == "/v1/conversations" {
 			route = routeList
 		}
-		if err := metrics.refusedTotal.WithLabelValues(route, reason).Write(&counted); err != nil {
+		if err := metrics.counter(route, reason).WithLabelValues(route, reason).Write(&counted); err != nil {
 			t.Fatal(err)
 		}
 		if counted.GetCounter().GetValue() == 1 {

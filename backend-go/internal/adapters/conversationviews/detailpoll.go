@@ -51,7 +51,7 @@ func (s *Store) DetailBody(ctx context.Context, call apix.Call, q conversations.
 	body, err := s.detailBody(ctx, call, q)
 	err = classify(err)
 	if r, ok := errors.AsType[refusal](err); ok {
-		s.list.metrics.refused(routeDetail, r.reason)
+		s.list.metrics.refused(routeDetail, r)
 	}
 	return body, err
 }

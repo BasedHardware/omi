@@ -9,27 +9,27 @@ What serves today: nothing in production. Merged into this branch, not yet route
 - **I3** (open PR): every `GET /v1/conversations` at offset 0 or with a cursor, in every Home mode, through `homemode` → the page fill (with `pagefill.Scout` while `OMI_LIST_LEAN_SKIP_ENABLED` is on) → `homeproject.ListRow` → the wire. An offset page stays on Python (`unsupported_shape`). Corpus: 48/48 list cases byte-equal through the handler; the default Home bills one read more than Python (homemode's own fenced transaction), and `hidden-run-page1` reads one window past the hidden cap.
 - I4 and I6 are open; I5 is cut.
 
-Refusals on the served shapes. `ErrUnsupported` keeps the request on Python (never a 5xx); a counted refusal answers 503 with `Retry-After: 2` and increments `omi_apid_conversation_read_refused_total{route,reason}`:
+Refusals on the served shapes. Nothing in apid forwards a request to Python: `ErrUnsupported` answers 503 `{"detail":"Conversation projection unavailable"}` without `Retry-After` (`internal/api/conversations/unit.go` `responseError`), and a refusal answers the same body with `Retry-After: 2`. A shape stays on Python only if a URL-map rule keeps it off Go. Every reason goes to exactly one counter, each series exported at 0 from startup (`metrics.go` `routeReasons`, `deferredReason`; `TestReadMetricsExportEverySeries`, `TestReadMetricsOneCounterPerReason`, `TestRefusalSitesListed`): `omi_apid_conversation_read_deferred_total{route,reason}` only for a shape a route rule excludes, `omi_apid_conversation_read_refused_total{route,reason}` for everything else, which holds a stage:
 
-| Reason | Route | Answer | When | What clears it |
-| --- | --- | --- | --- | --- |
-| `unsupported_shape` | list, detail | stays on Python | a list page at offset > 0; a detail shape other than `status_poll=1` | I4, I6 |
-| `query_invalid`, `date_offset` | list | stays on Python | a parameter FastAPI answers 422 for (its body lists every invalid parameter); a date with a non-zero UTC offset, which Python keeps in the cursor scope | none needed: Python answers |
-| `compact_rows` | list | stays on Python | `X-Omi-Home-List-Transcript: 1` while `OMI_INDEXED_LIST_READS_ENABLED` is on (compact Home rows, not ported) | porting compact rows |
-| `cutoff_missing` | list | stays on Python | a negotiated Home read with no stored cutoff: Python certifies and creates it (a write) and answers indexed | the cutoff existing |
-| `redis_unset` | list | 503 | the default Home on an apid with no Redis configured (`REDIS_DB_HOST`) | mounting Redis |
-| `cursor_lever_partial` | list | stays on Python | `conversation_list_cursor` is neither 0 nor 100 | the lever at 0 or 100 |
-| `pending_audio_card` | list, detail | stays on Python | detail: the owner's pending-audio-card id, answered from an unstored card; list: the first page of a v3 Home for `X-App-Platform` ios or android, which Python's flag store may lead with that card | porting or retiring that experiment |
-| `enrichment_owed` | detail | stays on Python | a deferred row Python would enrich on this read | enrichment leaving the read path |
-| `paid_lock_heal` | detail | stays on Python | a paid, active owner's locked row, which Python heals with a write | the paid-lock heal leaving the read path (David; `int-detail-heal-hard-stop`) |
-| `admission_unread` | list, detail | 503 | Detail (`readAdmission`, `detailpoll.go`) and list (`listAdmissions`, `listadmission.go`: `read_admissions(uid, rows, budget=budget)`, `routers/conversations.py:1664`; the page's pending rows 30 a query, at most 256 job reads, each query billed `max(1, jobs)` and charged to the page budget), on the `prod` and `dev` stages, three conditions where Go cannot prove Python's answer: (1) the batch-job read (`read_jobs`, at most 256) fails or a job does not decode, where Python degrades to no admission; (2) the row id is not a non-empty string; (3) `home_transcription_max_age_seconds` reaches back to the epoch, where Python's `_recent` tells a missing job clock from 0 and Go cannot. Otherwise the admission is read and served: `detail-admission-held-poll` and `-processing-poll` equal Python through the handler, `detail-admission-held`/`-processing` at `DetailBody` (#28701), and `home-admissions-dev` through the list handler (I3) | (1) a job read Go can prove; (2) none expected: the id is the Firestore document id; (3) a max-age below the clock |
-| `live_recap_cohort_unset` | detail | 503 | `CONVERSATIONS_V3_LIVE_RECAP_COHORT` not mounted for apid and the cohort decides the row | the chart mounting the value (Lane A) |
-| `subscription_unparsed` | detail | 503 | a locked row whose stored subscription Go parses differently (`int-subscription-odd-period-end`) | parsing those forms as Python does |
-| `subscription_unread` | detail | 503 | the subscription read for a locked row failed (Python answers 503 too) | none; transient |
-| `id_unaddressable` | detail | 503 | an id Firestore cannot address as a document path (`docstore.ErrPath`) | docstore addressing that id |
-| `unprovable`, `wire_unproven`, `refill_nontimestamp` | list, detail | 503 | a stored value or wire form Go cannot reproduce exactly; recorded: a UTF-16 multipart transcript part, which Python's `json.loads` transcodes and serves (`detail-poll-unprovable-utf16`, `scripts-unprovable`). A UTF-8 BOM part is served equal to Python, and an unprovable part beside a failing one answers Python's 500 | `int-unprovable-sites`, `int-wire-unproven`, `int-refill-nontimestamp` |
+| Reason | Route | Answer | Counter | Route rule that keeps it off Go | When | What clears it |
+| --- | --- | --- | --- | --- | --- | --- |
+| `unsupported_shape` | list, detail | 503, no `Retry-After` | list: deferred; detail: not counted here (`decodeDetail`, `unit.go:177`, answers it; the request metric's reason is `conversation_projection_unavailable`) | list: query `offset` not 0 (regex `^([+-]?0*[^0].*\|[+-]?)$` → Python, Lane A `ROUTE-SHAPES.md` row a); detail: `status_poll=1` only | a list page at offset > 0; a detail shape other than `status_poll=1` | I4, I6 |
+| `query_invalid`, `date_offset` | list | 503, no `Retry-After` | refused | none for `query_invalid` (open set); `date_offset`: a `start_date`/`end_date` offset regex, superset, not yet confirmed by Lane A | a parameter FastAPI answers 422 for (its body lists every invalid parameter); a date with a non-zero UTC offset, which Python keeps in the cursor scope | none needed: Python answers |
+| `compact_rows` | list | 503, no `Retry-After` | deferred | header `X-Omi-Home-List-Transcript: 1` → Python (not needed while `OMI_INDEXED_LIST_READS_ENABLED` is unset) | `X-Omi-Home-List-Transcript: 1` while `OMI_INDEXED_LIST_READS_ENABLED` is on (compact Home rows, not ported) | porting compact rows |
+| `cutoff_missing` | list | 503, no `Retry-After` | refused | none: owner data | a negotiated Home read with no stored cutoff: Python certifies and creates it (a write) and answers indexed | the cutoff existing |
+| `redis_unset` | list | 503, `Retry-After: 2` | refused | none: apid config | the default Home on an apid with no Redis configured (`REDIS_DB_HOST`) | mounting Redis |
+| `cursor_lever_partial` | list | 503, no `Retry-After` | refused | none: lever config (every list request refuses while the lever is partial) | `conversation_list_cursor` is neither 0 nor 100 | the lever at 0 or 100 |
+| `pending_audio_card` | list, detail | 503, no `Retry-After` | deferred (list); refused (detail) | list: header `X-App-Platform` ios/android on a request with no `cursor` that is not the capture poll → Python (superset); detail: none (the card id is a per-owner UUIDv5) | detail: the owner's pending-audio-card id, answered from an unstored card; list: the first page of a v3 Home for `X-App-Platform` ios or android, which Python's flag store may lead with that card | porting or retiring that experiment |
+| `enrichment_owed` | detail | 503, no `Retry-After` | refused | none: row data | a deferred row Python would enrich on this read | enrichment leaving the read path |
+| `paid_lock_heal` | detail | 503, no `Retry-After` | refused | none: row data | a paid, active owner's locked row, which Python heals with a write | the paid-lock heal leaving the read path (David; `int-detail-heal-hard-stop`) |
+| `admission_unread` | list, detail | 503, `Retry-After: 2` | refused | none: row data | Detail (`readAdmission`, `detailpoll.go`) and list (`listAdmissions`, `listadmission.go`: `read_admissions(uid, rows, budget=budget)`, `routers/conversations.py:1664`; the page's pending rows 30 a query, at most 256 job reads, each query billed `max(1, jobs)` and charged to the page budget), on the `prod` and `dev` stages, three conditions where Go cannot prove Python's answer: (1) the batch-job read (`read_jobs`, at most 256) fails or a job does not decode, where Python degrades to no admission; (2) the row id is not a non-empty string; (3) `home_transcription_max_age_seconds` reaches back to the epoch, where Python's `_recent` tells a missing job clock from 0 and Go cannot. Otherwise the admission is read and served: `detail-admission-held-poll` and `-processing-poll` equal Python through the handler, `detail-admission-held`/`-processing` at `DetailBody` (#28701), and `home-admissions-dev` through the list handler (I3) | (1) a job read Go can prove; (2) none expected: the id is the Firestore document id; (3) a max-age below the clock |
+| `live_recap_cohort_unset` | detail | 503, `Retry-After: 2` | refused | none: apid config | `CONVERSATIONS_V3_LIVE_RECAP_COHORT` not mounted for apid and the cohort decides the row | the chart mounting the value (Lane A) |
+| `subscription_unparsed` | detail | 503, `Retry-After: 2` | refused | none: row data | a locked row whose stored subscription Go parses differently (`int-subscription-odd-period-end`) | parsing those forms as Python does |
+| `subscription_unread` | detail | 503, `Retry-After: 2` | refused | none | the subscription read for a locked row failed (Python answers 503 too) | none; transient |
+| `id_unaddressable` | detail | 503, `Retry-After: 2` | refused | none | an id Firestore cannot address as a document path (`docstore.ErrPath`) | docstore addressing that id |
+| `unprovable`, `wire_unproven`, `refill_nontimestamp` | list, detail | 503, `Retry-After: 2` | refused | none: row data | a stored value or wire form Go cannot reproduce exactly; recorded: a UTF-16 multipart transcript part, which Python's `json.loads` transcodes and serves (`detail-poll-unprovable-utf16`, `scripts-unprovable`). A UTF-8 BOM part is served equal to Python, and an unprovable part beside a failing one answers Python's 500 | `int-unprovable-sites`, `int-wire-unproven`, `int-refill-nontimestamp` |
 
-Where Python raises (`transcript_unavailable`, `rowprep_raises`, `visible_raises`, `wire_invalid`), Go answers Python's 500; these are not refusals.
+Where Python raises (`transcript_unavailable`, `rowprep_raises`, `visible_raises`, `wire_invalid`, `home_raises` for any `homeproject.RaiseError`), Go answers Python's 500. These count in `refused_total` too: no route rule excludes them, and a 500 Go raises where Python does not is a user-visible error the stage gate must see.
 
 - **List:** `ListRequest` (with `SourcesSent`) → `homemode` (legacy or indexed Home, cutoff) → `convstore.New(tx, owner, &budget)` → `pagefill.Fill`, with:
   - visibility: `rowvisible.Visible`;
@@ -49,15 +49,17 @@ Where Python raises (`transcript_unavailable`, `rowprep_raises`, `visible_raises
 ## Error mapping
 | Component outcome | Answer |
 | --- | --- |
-| `pagefill.ErrUnsupported`, or any shape outside the served gate (for example `offset > 0`) | `conversations.ErrUnsupported`: the request stays on Python by route rule, and no user ever sees a 5xx for it |
+| `pagefill.ErrUnsupported`, or any shape outside the served gate (for example `offset > 0`) | `conversations.ErrUnsupported`: 503 without `Retry-After`. It stays on Python only where a URL-map rule keeps it off Go (the table's route-rule column); otherwise the user sees the 503 |
 | Python-raises (`rowvisible.ErrPythonRaises`, `*homeproject.RaiseError`) | 500 for the whole request |
 | Go-refuses (`convwire.ErrUnproven`, `readmodel.ErrUnprovable` including storedcodec's `unprovable` transcript outcome, non-timestamp refill, odd subscription period end, locked list `structured`) | 503 `{"detail":"Conversation projection unavailable"}` with `Retry-After: 2`. Python never answers these rows this way; the body is the unit's existing 503 text, and clients act on the status. Open: the stage gate stops on any count |
 
 ## Counters
 In code since I1 (`internal/adapters/conversationviews/metrics.go`):
-- `omi_apid_conversation_read_refused_total{route,reason}` (reason: a fixed component string);
-- `omi_apid_conversation_read_truncated_total{route,cause}` (cause: `documents`, `deadline` or `loader`);
-- `omi_apid_conversation_read_cutoff_missing_total`.
+- `omi_apid_conversation_read_refused_total{route,reason}`: every refusal and raise no route rule excludes; holds a stage;
+- `omi_apid_conversation_read_deferred_total{route,reason}`: list `unsupported_shape`, `pending_audio_card`, `compact_rows` only;
+- `omi_apid_conversation_read_truncated_total{route,cause}` (cause: `documents`, `deadline` or `loader`).
+
+Every route/reason series of the first two is exported at 0 from startup.
 
 ## Cut or deferred
 - **Not ported:** `retry_wire`, which is unreachable on GET: its only caller on `origin/main` is `backend/routers/conversations.py:1197`, inside `POST /v1/conversations/{conversation_id}/reprocess`.

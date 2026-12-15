@@ -119,7 +119,7 @@ func (f listFixture) counted(name string, labels map[string]string) float64 {
 }
 
 func (f listFixture) refused(reason string) float64 {
-	return f.counted("omi_apid_conversation_read_refused_total", map[string]string{"route": routeList, "reason": reason})
+	return f.counted(counterName(f.t, routeList, reason), map[string]string{"route": routeList, "reason": reason})
 }
 
 func (f listFixture) truncated(cause string) float64 {
@@ -217,14 +217,14 @@ func TestListRaiseRule(t *testing.T) {
 		res.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
 		t.Fatalf("locked row without notes: %d %q %s", res.Code, res.Header().Get("Content-Type"), res.Body)
 	}
-	if f.refused("home_locked_structured_not_dict") != 1 {
+	if f.refused(reasonHomeRaises) != 1 {
 		t.Errorf("raise not counted")
 	}
 	// rowvisible raises only on completed rows, which the capture query never returns; its
 	// mapping is checked directly.
 	for err, reason := range map[error]string{
 		fmt.Errorf("wrapped: %w", rowvisible.ErrPythonRaises): reasonVisibleRaises,
-		&homeproject.RaiseError{Reason: "unhashable_status"}:  "home_unhashable_status",
+		&homeproject.RaiseError{Reason: "unhashable_status"}:  reasonHomeRaises,
 		fmt.Errorf("row 0: %w", convwire.ErrInvalid):          reasonWireInvalid,
 	} {
 		var r refusal
@@ -335,31 +335,6 @@ func TestListReadDeadlineContext(t *testing.T) {
 	}
 	if f.truncated("deadline") != 1 {
 		t.Errorf("deadline cut not counted")
-	}
-}
-
-// The counters every refusal and cut reports to, by their exported names.
-func TestReadMetricNames(t *testing.T) {
-	t.Parallel()
-	reg := prometheus.NewRegistry()
-	m, err := NewReadMetrics(reg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m.refused(routeList, reasonWireUnproven)
-	m.truncated(routeList, "documents")
-	families, err := reg.Gather()
-	if err != nil {
-		t.Fatal(err)
-	}
-	names := map[string]bool{}
-	for _, family := range families {
-		names[family.GetName()] = true
-	}
-	for _, name := range []string{"omi_apid_conversation_read_refused_total", "omi_apid_conversation_read_truncated_total", "omi_apid_conversation_read_cutoff_missing_total"} {
-		if !names[name] {
-			t.Errorf("missing %s in %v", name, names)
-		}
 	}
 }
 

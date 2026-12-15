@@ -89,12 +89,12 @@ const (
 
 // Reasons the list decode leaves a request on Python.
 const (
-	// queryInvalid: FastAPI answers a 422 listing every invalid parameter; Go does not
-	// reproduce that body.
-	queryInvalid = "query_invalid"
-	// dateOffset: a date with a UTC offset other than zero; Python keeps the offset in the
+	// ReasonQueryInvalid is a query FastAPI answers with a 422 listing every invalid parameter; Go does
+	// not reproduce that body.
+	ReasonQueryInvalid = "query_invalid"
+	// ReasonDateOffset is a date with a UTC offset other than zero; Python keeps the offset in the
 	// cursor scope (str(datetime)), Go does not.
-	dateOffset = "date_offset"
+	ReasonDateOffset = "date_offset"
 )
 
 // decodeList is get_conversations' parameter handling (routers/conversations.py): Python's
@@ -109,10 +109,10 @@ func decodeList(in apix.Input) (Filter, *apix.Error) {
 	end, endNaive, endOK := listDate(in, "end_date")
 	switch {
 	case !startOK || !endOK || slices.ContainsFunc([]*apix.Error{issue, discardedIssue, starredIssue}, invalid):
-		f.Unsupported = queryInvalid
+		f.Unsupported = ReasonQueryInvalid
 		return f, nil
 	case start != nil && !startNaive && start.Location() != time.UTC, end != nil && !endNaive && end.Location() != time.UTC:
-		f.Unsupported = dateOffset
+		f.Unsupported = ReasonDateOffset
 		return f, nil
 	}
 	f.Limit, f.Offset, f.Starred = limit, offset, starred
