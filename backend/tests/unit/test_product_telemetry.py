@@ -384,3 +384,27 @@ def test_sdk_delivery_error_callback_reports_without_batch_content(caplog, monke
     fallback.assert_called_once()
     assert 'private' not in caplog.text
     assert 'secret-batch' not in caplog.text
+
+
+@pytest.mark.parametrize('service', ['backend', ''])
+def test_auto_monthly_server_events_use_the_experiment_client_only(monkeypatch, service):
+    monkeypatch.setenv('K_SERVICE', service)
+    monkeypatch.setenv('POSTHOG_EXPERIMENT_CAPTURE_TOKEN', 'phc_experiment')
+    monkeypatch.setenv('POSTHOG_PROJECT_API_KEY', 'disabled')
+    sdk = Mock()
+    factory = Mock(return_value=sdk)
+    monkeypatch.setattr(telemetry.importlib, 'import_module', lambda _: SimpleNamespace(Posthog=factory))
+    for name in ('Assigned', 'Notice Sent', 'Paid', 'Declined', 'Skipped'):
+        props = {'$insert_id': 'stable'} if name == 'Assigned' else {}
+        event = f'Subscription Auto Monthly {name}'
+        assert telemetry.emit_product_event(uid='a', event=event, properties=props)
+        assert sdk.capture.call_args.kwargs.get('uuid') == props.get('$insert_id')
+    assert factory.call_count == 1
+    assert factory.call_args.kwargs['sync_mode'] is True
+    assert factory.call_args.kwargs['project_api_key'] == 'phc_experiment'
+    for unrelated in ('Subscription Auto Monthly Other', 'Push Token Status', 'Billing Subscription Started'):
+        assert telemetry.get_server_posthog_client(unrelated) is None
+    for silence in ('$feature_flag_called', 'Skip Day Recording Days', 'First Week Silence Day Recorded'):
+        assert telemetry.get_server_posthog_client(silence) is (None if service else sdk)
+    monkeypatch.setenv('POSTHOG_EXPERIMENT_CAPTURE_TOKEN', 'disabled')
+    assert telemetry.get_server_posthog_client('Subscription Auto Monthly Paid') is None
