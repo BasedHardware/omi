@@ -24,9 +24,11 @@ NAMES = list(wave_plan.WAVES)
 
 
 
-# Production backend-p62105d8-40152 at ro-prod 2026-12-15T13:52Z: CALLS_RECAP_MODE=off,
-# OPEN_LOOPS_ENABLED unset. Walks and stage tests plan 2C (open-loops precondition) against it.
-OPEN_LOOPS_BACKEND = {"backend-prod-00001": [{"name": "CALLS_RECAP_MODE", "value": "off"}]}
+# Production backend-p7011d70-43692 and backend-p7233630-41874 at ro-prod 2026-12-15T14:12Z:
+# CALLS_RECAP_MODE=off, REVIEW_SURFACE_MODE=on, OPEN_LOOPS_ENABLED unset. Walks and stage tests
+# plan 2C (review preconditions) against it.
+OPEN_LOOPS_BACKEND = {"backend-prod-00001": [{"name": "CALLS_RECAP_MODE", "value": "off"},
+                                             {"name": "REVIEW_SURFACE_MODE", "value": "on"}]}
 
 
 @pytest.fixture(autouse=True)
@@ -35,7 +37,7 @@ def open_loops_backend(monkeypatch):
 
     def drift(w, backend_env):
         names = set(wave_plan.backend_env_names(w))
-        if backend_env is None and names and names <= {"CALLS_RECAP_MODE", "OPEN_LOOPS_ENABLED"}:
+        if backend_env is None and names and names <= {"CALLS_RECAP_MODE", "OPEN_LOOPS_ENABLED", "REVIEW_SURFACE_MODE"}:
             backend_env = OPEN_LOOPS_BACKEND
         return real(w, backend_env)
     monkeypatch.setattr(wave_plan, "backend_drift", drift)
