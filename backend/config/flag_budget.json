@@ -85,6 +85,11 @@
       "owner": "batch record lane",
       "review_by": "2026-12-28"
     },
+    "BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED": {
+      "owner": "Goal: Margin",
+      "review_by": "2027-01-15",
+      "reason": "SCA-5987 PR B kill switch: speculative write-free dispatch receipts at the ASR handoff (2.0 s bound); unset restores the serial recheck without an image roll."
+    },
     "BATCH_ADMISSION_BATCHED_RECHECK_ENABLED": {
       "owner": "Goal: Margin",
       "review_by": "2027-01-15",
