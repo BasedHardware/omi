@@ -1,0 +1,595 @@
+"""Write the `conversations-read` cases: seeded states and the request shapes clients send (SCA-9191).
+
+    cd backend && ../backend-go/scripts/with-firestore.sh env PYTHONPATH=../backend-go \\
+        .venv/bin/python -m parity.port_goldens.conv_cases [--out DIR]
+
+Every stored row is written through Python's own write encoder (`encode_conversation_for_write`,
+and `transcript_multipart.prepare_write` for parts), never typed by hand, except the forms a
+writer no longer produces (marked `legacy` below). Values are invented (`uid-test-conv-*`).
+
+A case whose request needs another case's answer (a cursor page) is written only once that case
+has been recorded: run this, record, run this again, record again. Existing `then` fields are
+kept, so a second run does not erase recordings; `record` rewrites them.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from .app import BACKEND_DIR, E2E_DIR, TEST_ADMIN_KEY
+from .conv_taps import value
+from .snapshot import canonical, corpus_dir
+
+UNIT = 'conversations-read'
+UTC = timezone.utc
+CLOCK = datetime(2026, 12, 8, 12, 0, 0, tzinfo=UTC)
+CLOCK_TEXT = '2026-12-08T12:00:00Z'
+BASE = datetime(2026, 12, 8, 10, 0, 0, 123456, tzinfo=UTC)
+# The pinned base environment: the prod `backend` values that change these reads
+# (backend/deploy/runtime_env/prod.overlay.yaml, read from Git, not from the cluster), except
+# `conversation_list_bookmark`, 100 in prod and 0 here: the bookmark component (C8) and offset
+# pages are cut from the Go port, so its page ones write no `clbm:` map, and the recorder's
+# `redis_changed` cannot hold that map's zlib bytes.
+PROD_LEVERS = (
+    '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,'
+    '"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,'
+    '"conversation_list_bookmark":0,"conversation_list_bookmark_shadow":0,"conversation_list_cursor":100,'
+    '"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,'
+    '"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,'
+    '"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,'
+    '"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,'
+    '"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,'
+    '"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}'
+)
+BASE_ENV = {
+    'FIRESTORE_READ_LEVERS': PROD_LEVERS,
+    'CONVERSATIONS_V3': 'on',
+    'CONVERSATIONS_V3_STAGE': 'all',
+    'OMI_HOME_VISIBILITY_INDEX_STAGE': 'beta',
+    'OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT': '100',
+    'OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT': '2026-12-02T05:15:00Z',
+    'CONVERSATIONS_V3_LIVE_RECAP_COHORT': '',
+}
+
+# The measured list shapes (KB apid-conversations-read-parity-2026-12-15.md section 1).
+CAPTURE = [['include_discarded', 'false'], ['limit', '1'], ['offset', '0'], ['statuses', 'in_progress']]
+HOME = [['include_discarded', 'false'], ['limit', '50'], ['offset', '0'], ['statuses', '']]
+SCRIPTS = [['limit', '10'], ['statuses', 'completed']]
+
+
+def _setup_python():
+    for path in (str(BACKEND_DIR), str(E2E_DIR)):
+        if path not in sys.path:
+            sys.path.insert(0, path)
+    import os
+
+    from .app import freeze_clock
+
+    os.chdir(BACKEND_DIR)
+    # The write encoder stamps arrival_at from datetime.now: freeze it at the cases' given.clock
+    # so a regenerated case has the same bytes. (It also reads the owner's user document, so
+    # time.time stays real: gRPC deadlines run on it.)
+    freeze_clock(CLOCK)
+    # Encryption draws its nonces from os.urandom: a seeded stream instead, so a regenerated case
+    # has the same ciphertext and its recorded `then` stays valid. Set before any backend import,
+    # because transcript_multipart binds `urandom` at import.
+    import hashlib
+
+    drawn = {'n': 0}
+
+    def seeded_urandom(size: int) -> bytes:
+        out = b''
+        while len(out) < size:
+            drawn['n'] += 1
+            out += hashlib.sha256(f'conv-cases-urandom:{drawn["n"]}'.encode()).digest()
+        return out[:size]
+
+    os.urandom = seeded_urandom
+    import conftest  # noqa: F401 - the e2e environment (ENCRYPTION_SECRET) the recorder also uses
+
+
+def auth(uid: str) -> list:
+    return [['Authorization', f'Bearer {TEST_ADMIN_KEY}{uid}']]
+
+
+class Owner:
+    """One synthetic owner: a user document, rows stored through the write encoder, side stores."""
+
+    def __init__(self, uid: str):
+        self.uid = uid
+        self.docs: dict[str, dict] = {f'users/{uid}': {'uid': uid, 'language': 'en', 'name': 'Fixture'}}
+        self.redis: dict[str, str] = {}
+
+    def put(self, path: str, fields: dict) -> None:
+        self.docs[path] = fields
+
+    def row(self, ident: str, at: datetime | None = None, *, level: str = 'standard', segments: int = 3, **over):
+        from database.conversations import encode_conversation_for_write
+        from models.conversation import Conversation, ConversationStatus, Structured
+        from models.transcript_segment import TranscriptSegment
+        from utils.conversations.projection_payload import omit_null_processing_state
+
+        at = at or BASE
+        texts = [
+            TranscriptSegment(
+                id=f'{ident}-s{n}',
+                text=f'Synthetic line {n}.',
+                speaker=f'SPEAKER_0{n % 2}',
+                is_user=n % 2 == 0,
+                start=n * 2.5,
+                end=n * 2.5 + 2.0,
+            ).model_dump(mode='json')
+            for n in range(segments)
+        ]
+        model = Conversation(
+            id=ident,
+            created_at=at,
+            started_at=at,
+            finished_at=at + timedelta(seconds=7),
+            structured=Structured(title=f'Synthetic {ident}', overview='Synthetic overview.'),
+            language='en',
+            transcript_segments=[],
+            photos=[],
+            status=ConversationStatus.completed,
+        )
+        payload = omit_null_processing_state(model.model_dump())
+        payload['transcript_segments'] = texts
+        payload.update(over)
+        payload['data_protection_level'] = level
+        stored = encode_conversation_for_write(self.uid, payload, level, allow_offload=False)
+        # Every writer since the Home index fence stamps the visibility bit on a full replacement.
+        from database import home_visibility_index
+
+        home_visibility_index.stamp(stored)
+        self.put(f'users/{self.uid}/conversations/{ident}', stored)
+        return payload, stored
+
+    def multipart(self, ident: str, at: datetime, *, level: str = 'standard', drop_part: bool = False):
+        """A transcript in parts, as conversations_v3's batch commit writes one."""
+        from database import transcript_multipart as tm
+
+        payload, stored = self.row(ident, at, level=level, segments=tm._SEGMENTS_PER_PART + 4)
+        row = dict(payload, **{tm.DOCUMENT_OVERFLOW: True})
+        candidate = tm.prepare_write(self.uid, row, {}, stored)
+        if candidate is None:
+            raise SystemExit(f'conv_cases: {ident} did not partition')
+        stored = dict(stored, transcript_segments=candidate['manifest'], transcript_parts_present=True)
+        self.put(f'users/{self.uid}/conversations/{ident}', stored)
+        for n, (key, blob) in enumerate(sorted(candidate['writes'].items())):
+            if drop_part and n == 0:
+                continue
+            self.put(f'users/{self.uid}/conversations/{ident}/transcript_parts/{key}', {'blob': blob})
+
+    def given(self, **extra) -> dict:
+        out = {
+            'clock': CLOCK_TEXT,
+            'id_seed': 1,
+            'env': dict(BASE_ENV),
+            'firestore': {path: {'fields': value(fields)['mapValue']['fields']} for path, fields in self.docs.items()},
+            'redis': dict(self.redis),
+        }
+        for key, item in extra.items():
+            if key == 'env':
+                out['env'].update(item)
+            else:
+                out[key] = item
+        return out
+
+
+def case(
+    name: str,
+    owner: Owner,
+    query: list,
+    *,
+    path: str = '/v1/conversations',
+    headers=None,
+    rules=None,
+    note: str = '',
+    **given,
+) -> dict:
+    return {
+        'schema': 'parity-case/v1',
+        'unit': UNIT,
+        'id': f'{UNIT}-{name}',
+        'rules': rules or ['SCA-9191'],
+        'note': note,
+        # A row's `updated_at` is its Firestore update time, the store's own clock.
+        'normalize': ['server-timestamp-in-window'],
+        'given': owner.given(**given),
+        'when': {
+            'method': 'GET',
+            'path': path,
+            'query': query,
+            'headers': auth(owner.uid) + (headers or []),
+            'json': None,
+        },
+    }
+
+
+def detail(name: str, owner: Owner, ident: str, query=None, **kw) -> dict:
+    return case(name, owner, query or [], path=f'/v1/conversations/{ident}', **kw)
+
+
+def capture_owners() -> list[dict]:
+    """Slice 1's capture-poll owners (backend-go/scripts/parity/seed.py on lane/apid-conv-capture-poll)."""
+    from models.conversation import ConversationStatus
+
+    live = dict(
+        status=ConversationStatus.in_progress.value,
+        private_cloud_sync_enabled=True,
+        client_device_id='device-hash',
+        client_platform='ios',
+    )
+
+    def batch_wait(hours):
+        pending = CLOCK - timedelta(hours=hours, minutes=10)
+        return dict(
+            transcript_segments=[],
+            record_lane_owner='batch_live_v1',
+            has_content=False,
+            home_transcription_pending_at=pending,
+            home_transcription_deadline_at=pending + timedelta(hours=2),
+        )
+
+    older = BASE - timedelta(hours=1)
+    owners = {
+        'none': [('done', dict(status='completed'), None)],
+        'one': [('live', {}, None)],
+        'tie': [('a-live', {}, None), ('b-live', {}, None), ('older', {}, older)],
+        'enhanced': [('live', {}, None)],
+        'empty': [('live', dict(transcript_segments=[]), None)],
+        'recording': [('live', dict(recording=True), None)],
+        'locked': [('live', dict(is_locked=True), None)],
+        'derived': [('live', dict(v3_derived=True), None), ('older', {}, older)],
+        'duplicate': [('live', dict(dream_duplicate_of='other'), None)],
+        'deleted': [('live', dict(deleted=True), None), ('older', {}, older)],
+        'bridge': [('live', dict(sync_bridge_pending={'expires_at': 4102444800.0}), None)],
+        'discarded': [('live', dict(discarded=True), None)],
+        'deleting': [('live', {}, None)],
+        'batch-live': [('live', batch_wait(0), None)],
+        'batch-stale': [('live', batch_wait(3), None)],
+    }
+    cases = []
+    for name, rows in owners.items():
+        owner = Owner(f'uid-test-conv-capture-{name}')
+        level = 'enhanced' if name == 'enhanced' else 'standard'
+        for ident, over, at in rows:
+            owner.row(ident, at, level=level, **{**live, **over})
+        if name == 'deleting':
+            owner.put(f'account_deletions/{owner.uid}', {'wipe_status': 'pending'})
+        cases.append(case(f'capture-{name}', owner, CAPTURE, headers=[['X-Omi-Home-Ownership', '1']]))
+    return cases
+
+
+def form_owner() -> Owner:
+    """One row in each stored transcript form, newest first in this order."""
+    owner = Owner('uid-test-conv-forms')
+    at = lambda n: BASE - timedelta(minutes=n)  # noqa: E731
+    owner.row('f-compressed', at(1))
+    owner.row('f-enhanced', at(2), level='enhanced')
+    payload, _ = owner.row('f-inline', at(3))
+    # legacy: a plain segment list with no compression flag, the form before compression.
+    legacy = copy.deepcopy(owner.docs[f'users/{owner.uid}/conversations/f-inline'])
+    legacy['transcript_segments'] = payload['transcript_segments']
+    legacy['transcript_segments_compressed'] = False
+    owner.put(f'users/{owner.uid}/conversations/f-inline', legacy)
+    owner.multipart('f-multipart', at(4))
+    owner.multipart('f-multipart-enhanced', at(5), level='enhanced')
+    owner.row('f-corrupt-enhanced', at(7), level='enhanced')
+    owner.docs[f'users/{owner.uid}/conversations/f-corrupt-enhanced']['transcript_segments'] = 'not-a-ciphertext'
+    owner.row('f-corrupt-compressed', at(8))
+    owner.docs[f'users/{owner.uid}/conversations/f-corrupt-compressed']['transcript_segments'] = b'not zlib'
+    owner.row('f-sync-bridge', at(9), sync_bridge_pending={'expires_at': 4102444800.0})
+    owner.row('f-user-title', at(10), user_title='Owner title')
+    return owner
+
+
+FORMS = [
+    'f-compressed',
+    'f-enhanced',
+    'f-inline',
+    'f-multipart',
+    'f-multipart-enhanced',
+    'f-corrupt-enhanced',
+    'f-corrupt-compressed',
+    'f-sync-bridge',
+    'f-user-title',
+]
+
+
+def form_cases() -> list[dict]:
+    owner = form_owner()
+    cases = [
+        case('scripts-forms', owner, SCRIPTS, note='every stored form on one page (limit,statuses: scripts)'),
+        case(
+            'home-forms-legacy',
+            owner,
+            HOME,
+            headers=[['X-Omi-Home-Page-Mode', 'auto']],
+            note='Home page one, owner not v3: legacy',
+        ),
+        case(
+            'archive-forms',
+            owner,
+            [['include_discarded', 'true'], ['limit', '50'], ['offset', '0'], ['statuses', 'processing,completed']],
+        ),
+    ]
+    for ident in FORMS:
+        cases.append(detail(f'detail-poll-{ident}', owner, ident, [['status_poll', '1']]))
+    return cases
+
+
+def part_absent_cases() -> list[dict]:
+    """A multipart transcript one of whose parts is missing: Python fails the whole read."""
+    owner = Owner('uid-test-conv-part-absent')
+    owner.row('p-ok', BASE)
+    owner.multipart('p-part-absent', BASE - timedelta(minutes=1), drop_part=True)
+    return [
+        case('scripts-part-absent', owner, SCRIPTS, note='a missing transcript part on a listed row'),
+        detail('detail-poll-part-absent', owner, 'p-part-absent', [['status_poll', '1']]),
+    ]
+
+
+def facts_cases() -> list[dict]:
+    """Rows whose preparation reads per-owner facts (C3): a time zone, voice authority, corrections."""
+    cases = []
+    echo = {'title': 'Synthetic line 0.', 'overview': '', 'emoji': '🧠', 'category': 'other'}
+    for name, zone in (('facts-zone', 'America/New_York'), ('facts-no-zone', None)):
+        owner = Owner(f'uid-test-conv-{name}')
+        if zone:
+            owner.docs[f'users/{owner.uid}']['time_zone'] = zone
+        owner.row('m-minimum', BASE, structured=echo)
+        payload, _ = owner.row('m-voice', BASE - timedelta(minutes=1))
+        voiced = copy.deepcopy(payload['transcript_segments'])
+        voiced[0]['recurring_voice_id'] = 'rv-synthetic'
+        owner.row('m-voice', BASE - timedelta(minutes=1), transcript_segments=voiced)
+        owner.row('m-corrected', BASE - timedelta(minutes=2), has_transcript_corrections=True)
+        cases.append(case(f'scripts-{name}', owner, SCRIPTS, note='rows that read owner facts while prepared'))
+        cases.append(detail(f'detail-poll-{name}-minimum', owner, 'm-minimum', [['status_poll', '1']]))
+    return cases
+
+
+def tie_owner() -> Owner:
+    """Five rows, three sharing one created_at: a limit-2 page boundary falls inside the tie."""
+    owner = Owner('uid-test-conv-tie')
+    owner.row('t1', BASE)
+    for ident in ('t2', 't3', 't4'):
+        owner.row(ident, BASE - timedelta(minutes=5))
+    owner.row('t5', BASE - timedelta(minutes=10))
+    return owner
+
+
+def tie_cases(recorded: dict) -> list[dict]:
+    owner = tie_owner()
+    page = [['include_discarded', 'false'], ['limit', '2'], ['offset', '0'], ['statuses', '']]
+    cursor_only = [['limit', '2'], ['statuses', 'completed']]
+    cases = [
+        case('tie-home-page1', owner, page, note='sort-key tie across a page boundary, page one'),
+        case('tie-scripts-page1', owner, cursor_only, note='scripts cursor shape, page one'),
+    ]
+    for first, query, prefix in (
+        ('tie-home-page1', page, 'tie-home'),
+        ('tie-scripts-page1', cursor_only, 'tie-scripts'),
+    ):
+        for n in (2, 3):
+            previous = recorded.get(f'{UNIT}-{first if n == 2 else f"{prefix}-page{n - 1}"}')
+            token = ((previous or {}).get('then') or {}).get('headers', {}).get('x-omi-next-cursor')
+            if not token:
+                continue
+            cases.append(
+                case(
+                    f'{prefix}-page{n}',
+                    owner,
+                    query + [['cursor', token]],
+                    note=f'page {n} by the Python-minted cursor of page {n - 1}',
+                )
+            )
+    cases.append(
+        case(
+            'cursor-tampered',
+            owner,
+            cursor_only + [['cursor', 'v1.tampered.token']],
+            note='an unknown or stale cursor falls back to offset',
+        )
+    )
+    return cases
+
+
+def home_owner(uid: str, *, capable=True, beta=True, cutoff: datetime | None = None) -> Owner:
+    owner = Owner(uid)
+    if capable:
+        owner.redis[f'conversations_v3:client_capable:{uid}'] = '1'
+    if beta:
+        owner.redis[f'episodes:client_seen:{uid}'] = '1'
+    if cutoff is not None:
+        owner.put(f'users/{uid}/home_list_index/cutoff', {'cutoff': cutoff, 'certified_at': cutoff, 'version': 1})
+    # Recent rows (above the cutoff), one v3-derived card, one hidden from Home, one older row.
+    owner.row('h-recent', BASE, v3_derived=True)
+    owner.row('h-hidden', BASE - timedelta(minutes=1), home_hidden=True, v3_derived=True)
+    owner.row('h-legacy-piece', BASE - timedelta(minutes=2))
+    owner.row('h-old', BASE - timedelta(days=3))
+    return owner
+
+
+def home_cases() -> list[dict]:
+    cutoff = BASE - timedelta(days=1)
+    indexed = home_owner('uid-test-conv-home-indexed', cutoff=cutoff)
+    unfenced = home_owner('uid-test-conv-home-unfenced', cutoff=None)
+    absent = home_owner('uid-test-conv-home-cutoff-absent', cutoff=None)
+    v3_off = home_owner('uid-test-conv-home-v3-off', capable=False, beta=False, cutoff=cutoff)
+    mode = lambda m: [['X-Omi-Home-Page-Mode', m]] if m else []  # noqa: E731
+    continuation = [['include_discarded', 'false'], ['limit', '50'], ['offset', '2'], ['statuses', '']]
+    return [
+        case('home-indexed-auto', indexed, HOME, headers=mode('auto')),
+        case('home-indexed-indexed', indexed, HOME, headers=mode('indexed')),
+        case('home-indexed-legacy', indexed, HOME, headers=mode('legacy')),
+        case('home-indexed-absent', indexed, HOME, note='no mode header: an older app'),
+        case(
+            'home-indexed-auto-offset',
+            indexed,
+            continuation,
+            headers=mode('auto'),
+            note='an auto continuation restarts at page one, legacy',
+        ),
+        case(
+            'home-indexed-indexed-offset',
+            indexed,
+            continuation,
+            headers=mode('indexed'),
+            note='a cursorless indexed continuation restarts at page one, legacy',
+        ),
+        case(
+            'home-indexed-drill-in',
+            indexed,
+            HOME + [['start_date', '2026-12-08T00:00:00Z']],
+            headers=mode('auto'),
+            note='Home day drill-in: not default Home',
+        ),
+        case(
+            'home-unfenced-indexed',
+            unfenced,
+            HOME,
+            headers=mode('indexed'),
+            env={'OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT': ''},
+            note='no writer fence: no cutoff, so Python answers legacy (the answer Go gives with no stored cutoff)',
+        ),
+        case(
+            'home-cutoff-absent-auto',
+            absent,
+            HOME,
+            headers=mode('auto'),
+            note='derived: Python certifies and creates the cutoff (a write); Go answers legacy, as in home-unfenced-indexed',
+        ),
+        case('home-v3-off-auto', v3_off, HOME, headers=mode('auto')),
+        case('home-v3-killed', indexed, HOME, headers=mode('auto'), env={'CONVERSATIONS_V3': 'off'}),
+        case(
+            'home-index-killed',
+            indexed,
+            HOME,
+            headers=mode('indexed'),
+            env={'OMI_HOME_VISIBILITY_INDEX_ENABLED': 'false'},
+        ),
+        case(
+            'dated-range',
+            indexed,
+            HOME + [['start_date', '2026-12-05T00:00:00Z'], ['end_date', '2026-12-08T23:59:59Z']],
+        ),
+        case(
+            'dated-range-naive',
+            indexed,
+            HOME + [['start_date', '2026-12-05T00:00:00'], ['end_date', '2026-12-08T23:59:59']],
+        ),
+        case(
+            'dated-range-inverted',
+            indexed,
+            HOME + [['start_date', '2026-12-09T00:00:00Z'], ['end_date', '2026-12-08T00:00:00Z']],
+        ),
+    ]
+
+
+def detail_cases() -> list[dict]:
+    owner = Owner('uid-test-conv-detail')
+    live = dict(status='in_progress', private_cloud_sync_enabled=True)
+    owner.row('d-live', BASE, **live)
+    owner.row('d-recording', BASE - timedelta(minutes=1), recording=True, **live)
+    owner.row('d-deleted', BASE - timedelta(minutes=2), deleted=True, discarded=True)
+    owner.row('d-target', BASE - timedelta(minutes=3))
+    owner.row('d-merged', BASE - timedelta(minutes=4), deleted=True, discarded=True, sync_merged_into='d-target')
+    owner.row('d-gone-target', BASE - timedelta(minutes=5), deleted=True, discarded=True)
+    owner.row(
+        'd-merged-gone', BASE - timedelta(minutes=6), deleted=True, discarded=True, sync_merged_into='d-gone-target'
+    )
+    owner.row('d-locked', BASE - timedelta(minutes=7), is_locked=True)
+    owner.row('d-discarded', BASE - timedelta(minutes=8), discarded=True)
+    owner.row('d-other-source', BASE - timedelta(minutes=9), source='friend')
+    owner.row('d-photos', BASE - timedelta(minutes=10))
+    owner.put(
+        f'users/{owner.uid}/conversations/d-photos/photos/p1',
+        {
+            'id': 'p1',
+            'base64': 'aGVsbG8=',
+            'description': 'Synthetic photo',
+            'created_at': BASE,
+            'discarded': False,
+            'data_protection_level': 'standard',
+        },
+    )
+    poll = [['status_poll', '1']]
+    recap = {'CONVERSATIONS_V3_LIVE_RECAP_COHORT': f'uid:{owner.uid}'}
+    return [
+        detail('detail-poll-live', owner, 'd-live', poll, note='status_poll=1 on a row being recorded (macOS)'),
+        detail('detail-poll-live-recap', owner, 'd-live', poll, env=recap, note='live recap cohort member'),
+        detail('detail-poll-missing', owner, 'd-missing', poll),
+        detail('detail-poll-recording', owner, 'd-recording', poll),
+        detail('detail-poll-deleted', owner, 'd-deleted', poll),
+        detail('detail-poll-merged', owner, 'd-merged', poll, note='sync bridge to a live target'),
+        detail('detail-poll-merged-gone', owner, 'd-merged-gone', poll, note='sync bridge to a deleted target'),
+        detail('detail-poll-locked', owner, 'd-locked', poll, note='locked, owner not paid: 402'),
+        detail('detail-poll-discarded', owner, 'd-discarded', poll),
+        detail('detail-poll-discarded-hidden', owner, 'd-discarded', poll + [['include_discarded', 'false']]),
+        detail('detail-poll-discarded-shown', owner, 'd-discarded', poll + [['include_discarded', 'true']]),
+        detail('detail-source-omi', owner, 'd-target', [['source', 'omi']]),
+        detail('detail-source-omi-mismatch', owner, 'd-other-source', [['source', 'omi']]),
+        detail('detail-source-other', owner, 'd-target', [['source', 'friend']]),
+        detail('detail-poll-photos', owner, 'd-photos', poll),
+    ]
+
+
+DERIVED = {
+    f'{UNIT}-home-cutoff-absent-auto': (
+        'Python certifies and creates users/{uid}/home_list_index/cutoff on first use (a write Go does not make, '
+        'contract section 4). Go answers legacy, which is Python\'s own answer with no cutoff: '
+        'home-unfenced-indexed records it.'
+    ),
+}
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog='python -m parity.port_goldens.conv_cases')
+    parser.add_argument('--out', help='case directory (default backend-go/parity/corpus/conversations-read)')
+    args = parser.parse_args(argv)
+    out = Path(args.out).resolve() if args.out else corpus_dir(UNIT)
+    out.mkdir(parents=True, exist_ok=True)
+    _setup_python()
+    recorded = {}
+    for path in out.glob('*.json'):
+        if path.name not in {'MANIFEST.json', 'openapi.json'}:
+            data = json.loads(path.read_text(encoding='utf-8'))
+            recorded[data.get('id')] = data
+    cases = (
+        capture_owners()
+        + form_cases()
+        + part_absent_cases()
+        + facts_cases()
+        + tie_cases(recorded)
+        + home_cases()
+        + detail_cases()
+    )
+    seen = set()
+    written = 0
+    for item in cases:
+        if item['id'] in seen:
+            raise SystemExit(f'conv_cases: duplicate case {item["id"]}')
+        seen.add(item['id'])
+        if item['id'] in DERIVED:
+            item['derived'] = DERIVED[item['id']]
+        previous = recorded.get(item['id']) or {}
+        for field in ('then', 'python', 'expect_go'):
+            if field in previous:
+                item[field] = previous[field]
+        (out / f'{item["id"]}.json').write_text(canonical(item), encoding='utf-8')
+        written += 1
+    for path in out.glob(f'{UNIT}-*.json'):
+        if path.stem not in seen:  # a case this generator no longer writes
+            path.unlink()
+    print(f'conv_cases: wrote {written} cases to {out}')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
