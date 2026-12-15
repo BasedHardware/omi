@@ -74,7 +74,7 @@ def test_enabled_publishes_only_the_neg_and_declares_the_stage(weight):
     (container,) = pod["containers"]
     assert container["args"] == [
         "--mode=read-only", "--allowlist=desktop,updates", "--listen=0.0.0.0:8080", "--ops-listen=127.0.0.1:9090",
-    ]
+    ]  # boost 1 is apid's default: no flag, so an image older than --rate-limit-boost still starts
     assert pod["serviceAccountName"] == "apid" and pod["automountServiceAccountToken"] is False
     assert env_of(objects) == {
         "OMI_ENV_STAGE": "dev", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151",
@@ -155,6 +155,8 @@ def test_prod_values_render_the_weight_zero_release():
     assert container["image"] == f"gcr.io/based-hardware/apid@{DIGEST}"
     assert pod["serviceAccountName"] == "prod-omi-apid"
     assert container["resources"] == {"requests": {"cpu": "250m", "memory": "256Mi"}, "limits": {"cpu": "1", "memory": "1Gi"}}
+    # Python's limits are base x RATE_LIMIT_BOOST (100 on the prod backend); apid applies the same.
+    assert "--rate-limit-boost=100" in container["args"]
     assert env_of(objects) == {
         "OMI_ENV_STAGE": "prod", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151", "REDIS_DB_PASSWORD": REDIS_PASSWORD,
         "FIRESTORE_PROJECT": "based-hardware", "FIRESTORE_DATABASE_ID": "omi-uc1",
@@ -175,6 +177,20 @@ def test_prod_values_render_the_weight_zero_release():
     }
     route = json.loads(objects["ConfigMap"]["data"]["route.json"])
     assert route["weight"] == 0 and route["neg"] == "prod-apid-neg" and route["revision"] == REVISION
+
+
+@pytest.mark.parametrize("boost", ["0", "-1", "null"])
+def test_chart_refuses_a_missing_or_non_positive_rate_limit_boost(boost):
+    assert refuses(*INSTALL, "--set", f"rateLimitBoost={boost}")
+    assert refuses(*INSTALL, "--set-string", "rateLimitBoost=100")  # a string is not the typed boost
+
+
+def test_chart_refuses_a_boost_above_apids_ceiling(tmp_path):
+    # Python has no ceiling; apid refuses above 1e6 so no limit overflows int64. Fail at render.
+    for boost, refused in (("1.0e17", True), ("1000001", True), ("1000000", False)):
+        values = tmp_path / "boost.yaml"
+        values.write_text(f"rateLimitBoost: {boost}\n")
+        assert refuses(*INSTALL, "-f", str(values)) is refused, boost
 
 
 def test_prod_values_refuse_a_missing_digest_or_traffic():

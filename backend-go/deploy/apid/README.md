@@ -96,6 +96,22 @@ Firestore access is read-only. The canary route reads
 Redis serves the readiness check; any `updates` cache entries use Python's own
 `cache:` keys (`internal/adapters/updatesstore/README.md`).
 
+### Rate limits follow the incumbent's boost
+
+Python serves `max(1, int(base × RATE_LIMIT_BOOST))` for every policy outside its exempt list
+(`backend/utils/rate_limit_config.py`, `get_effective_limit`). The prod `backend` runs
+`RATE_LIMIT_BOOST=100`, with `RATE_LIMIT_BOOST_EXEMPT` and `RATE_LIMIT_SHADOW_MODE` unset
+(revision `backend-p715f3b8-04994`, read at `ro-prod` 2026-12-15T04:40Z). apid takes the boost
+as a typed flag, never from the environment: the chart's `rateLimitBoost` becomes
+`--rate-limit-boost`. `values-prod.yaml` sets it to 100. At 1 (apid's default) the chart omits
+the flag. The exempt list is compiled in, copied from Python's default; `cmd/apid`'s
+`TestBoostExemptIsPythonsDefault` fails when Python's list changes. Both services charge the
+same `rl:{policy}:{uid}` counters, so a split route never doubles anyone's allowance.
+
+Install order: an apid binary older than `--rate-limit-boost` rejects the flag and exits, so
+the install rolls back. Run the image-only step at this change's merge SHA or later before an
+`apid-install` with `rateLimitBoost` other than 1.
+
 ### Prerequisites, each separately approved
 
 1. Workload Identity binding for the service account: IAM, David's approval.
@@ -405,15 +421,21 @@ write_map() {
 1. `ro-prod`: confirm the running pods load the wave's units:
    `kubectl --context=gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend get pods -l app.kubernetes.io/name=apid -o json`.
    Every pod's `--allowlist=` must include them (`python3 wave_plan.py values --wave W`).
-   For a wave with a `boostedRateLimit` route (2B, 2C, 2D), also read `RATE_LIMIT_BOOST`,
-   `RATE_LIMIT_BOOST_EXEMPT` and `RATE_LIMIT_SHADOW_MODE` on the serving Cloud Run `backend`
-   revision named in `status.traffic`. Print only those three variables, never the whole env:
-   `gcloud run revisions describe REV --region us-central1 --format=json | jq '[.spec.containers[0].env[] | select(.name | startswith("RATE_LIMIT_"))]'`.
-   Refuse the stage unless the boost equals `rateLimitBoost`
-   in `values-prod.yaml` and the other two are unset. apid applies the boost and Python's
-   default exempt list. Without the boost, apid answers 429 at 1/100 of Python's limit.
-   `wave_plan.py plan` refuses a forward stage of such a wave until `values-prod.yaml` and the
-   chart carry `rateLimitBoost` (`incumbentRateLimitBoost` in `waves.json`).
+   For a wave with a `boostedRateLimit` route (2B, 2C, 2D), two more reads; refuse the stage
+   unless both pass. `wave_plan.py plan` checks only the checkout's `values-prod.yaml` and chart
+   (`incumbentRateLimitBoost` in `waves.json`), never the running pods or the incumbent.
+   - apid: every running pod passes the boost. This must print `true`:
+     `kubectl --context=gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend get pods -l app.kubernetes.io/name=apid -o json | jq '[.items[] | select(.metadata.deletionTimestamp == null) | .spec.containers[0].args | index("--rate-limit-boost=100") != null] | length > 0 and all'`
+   - The incumbent: on each Cloud Run `backend` revision with positive traffic, `RATE_LIMIT_BOOST`
+     equals `rateLimitBoost` in `values-prod.yaml` (100) and `RATE_LIMIT_BOOST_EXEMPT` and
+     `RATE_LIMIT_SHADOW_MODE` are unset. Print only those three variables, never the whole env:
+     `gcloud run services describe backend --region us-central1 --format=json | jq -r '.status.traffic[] | select(.percent > 0) | .revisionName'`,
+     then for each revision
+     `gcloud run revisions describe REV --region us-central1 --format=json | jq -c '[.spec.containers[0].env[] | select(.name | startswith("RATE_LIMIT_"))]'`
+     must print exactly `[{"name":"RATE_LIMIT_BOOST","value":"100"}]` (read 2026-12-15T09:24Z on
+     both serving revisions; the apid check printed `false` then, before the boost install).
+   apid applies the boost and Python's default exempt list; without the boost it answers 429 at
+   1/100 of Python's limit.
 2. `ro-prod`: `gcloud compute url-maps describe custom-domains-49a4 --global --format=json > MAP.json`,
    then `python3 wave_plan.py current MAP.json --wave W` must print the stage you expect.
 3. `python3 wave_plan.py plan MAP.json --wave W --from-weight F --to-weight T > patch.json`. The

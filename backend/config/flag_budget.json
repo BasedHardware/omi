@@ -119,6 +119,10 @@
       "review_by": "2026-12-18",
       "registry": "config/feature-flags.yaml"
     },
+    "BATCH_PIPELINE_ADMISSION_API_URL": {
+      "owner": "margin / SCA-5987 Track 1A",
+      "review_by": "2027-01-15"
+    },
     "BATCH_PIPELINE_API_URL": {
       "seeded": "2026-10-25"
     },

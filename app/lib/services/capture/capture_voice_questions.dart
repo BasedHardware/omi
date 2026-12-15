@@ -12,6 +12,7 @@ extension _CaptureVoiceQuestions on CaptureController {
     String deviceId,
     List<List<int>> data, {
     bool allowWhenDisabled = false,
+    bool stoppedByTap = false,
   }) async {
     final submissionGeneration = _voiceCommandSubmissionGeneration;
     final deviceRevision = _deviceIdentityRevision;
@@ -40,6 +41,13 @@ extension _CaptureVoiceQuestions on CaptureController {
       finish(const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable));
       return;
     }
+    // Acknowledge the stop gesture before codec lookup or upload. BLE must never hold up the question.
+    if (stoppedByTap) {
+      unawaited(_playSpeakerHaptic(deviceId, 1).catchError((Object error) {
+        Logger.warning('Pendant stop haptic failed: ${error.runtimeType}');
+        return false;
+      }));
+    }
     late final BleAudioCodec codec;
     try {
       codec = await _getAudioCodec(_recordingDevice!.id).timeout(const Duration(seconds: 10));
@@ -61,7 +69,7 @@ extension _CaptureVoiceQuestions on CaptureController {
       final result = await externalActions.sendVoiceMessageStreamToServer(
         data,
         onFirstChunkRecived: () {
-          if (isCurrent()) _playSpeakerHaptic(deviceId, 2);
+          if (!stoppedByTap && isCurrent()) _playSpeakerHaptic(deviceId, 2);
         },
         codec: codec,
         playResponseAudio: true,

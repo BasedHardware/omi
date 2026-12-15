@@ -68,8 +68,9 @@ class SelectorException:
     body_digest: str
 
 
+# Renewed under the per-selector review in SCA-9212.
 def _legacy(reason, max_rows, cadence, removal, body_digest, *, owner='batch owner-state / lead2'):
-    return SelectorException(owner, reason, max_rows, cadence, date(2026, 12, 18), removal, body_digest)
+    return SelectorException(owner, reason, max_rows, cadence, date(2027, 1, 31), removal, body_digest)
 
 
 # Exceptions pin the executable builder and its response bound. A cursor in
@@ -117,14 +118,6 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'operator-paced one-off page',
         'Remove the migration after old retry stock is retired',
         'e35642c43b85be89615421ae50a40dc92ea4339e10489e6d4b17f2e1c0da414f',
-    ),
-    'utils.batch_pipeline.allowance_legacy_release.firestore_held_page': _legacy(
-        'SCA-6157 one-time legacy release walks each held owner once; the transaction fences every row',
-        100,
-        'operator-paced one-off owner walk',
-        'Delete the legacy release tool after the 2026-12 pass completes',
-        '715c9b47ddbe3ca8a7f639ae6e5acb12dd0e2f18d5ed89e87f77331f2c3ae9d3',
-        owner='omi-pipeline',
     ),
     'database.batch_pipeline_admission_view.read_held_units': SelectorException(
         'batch-pipeline',
@@ -193,7 +186,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'their previous query state',
         64,
         'paced recovery windows and failed-hold parking on the recovery leader',
-        date(2026, 12, 18),
+        date(2027, 1, 31),
         'Retire with recovery_candidates when the due recovery inbox replaces both state scans',
         '67710a395e66d1428fca36a632a9b79b944ef189dbd716fbe5bb15b418d54db5',
     ),
@@ -335,7 +328,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'A Home read, not a worker selector: one owner, capture time bounded below, nothing is claimed or retried',
         160,
         'per first default Home page and per read of the row by id, from a phone on an account with pending_audio_card on',
-        date(2026, 12, 18),
+        date(2027, 1, 31),
         'Retire with the pending_audio_card experiment, or read a per-owner waiting-audio marker instead',
         '21871315ebcda251f2aed7d564184b7dd90874baa03b10f378fe9273ffeafb10',
     ),

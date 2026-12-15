@@ -425,7 +425,7 @@ backend and backend-sync-backfill mount the same routers. The GPU workers, recor
 | Worker `Scheduler.defer(held_reason='allowance_exhausted')` | Unchanged. The worker parks only on a refusal from admission, which a legacy unit no longer gets |
 | Provider-STT route, `ProviderSttStage._prepare` (both checks) | Skipped with `legacy_period`. The intent mint records `legacy_usage_period`, and the reservation uses that month |
 | Quarantine recovery (Modulate redrive, second provider) and speech redrive (preflight, guarded take-over) | Skipped with `legacy_period`, counted once per pass. Every paid recovery intent records `legacy_usage_period` in its own transaction |
-| Allowance release, `Scheduler.release_allowance_in_transaction` (controller and the script below) | A legacy row rejoins at DEEP at most, so it never outranks new or incident-window work |
+| Allowance release, `Scheduler.release_allowance_in_transaction` (controller) | A legacy row rejoins at DEEP at most, so it never outranks new or incident-window work |
 | Fair use (`get_hard_restriction_status`, daily ceiling), the backfill speech reservation, privacy | Unchanged |
 | Intake parking, intake language probe, sync upload admission | Not legacy units (enqueued now); unchanged |
 
@@ -445,53 +445,9 @@ would be a separate usage repair.
 every reading role is pinned `off`. Activation then flips the four roles in one runtime-env change.
 Recorded stamps bill on any build that has this code, whatever the switch reads.
 
-### One-time release of re-parked legacy rows
+### November backfill closed
 
-Rows re-parked before the deploy stay in `allowance_held` with
-`allowance_held_at` after the acknowledged generation's cutoff. The controller
-would not offer them again until the owner's entitlement changes.
-`scripts/batch_pipeline_allowance_legacy_release.py` returns them to `ready`.
-Run it only after activation serves on backend-sync and backend-integration;
-before that, admission would re-park every released row.
-
-It walks `allowance_holds` owners in document order (pages of 20, projection
-`active`/`held_count`, inactive owners skipped). For each owner it walks the
-`allowance_held` rows by `(capture_at, segment_id)` on the existing
-`{stage}_batch_allowance_owner` index, reading a field projection only. Each
-candidate (`enqueued_at` before the cutoff) is re-read and fenced in its own
-transaction, exactly as the controller's release:
-`Scheduler.release_allowance_in_transaction` relinks it with
-`compute_decision=unattempted`, and the owner's `held_count` decreases in the
-same transaction. Rows refused this month stay held. Privacy-blocked rows are
-counted as `fenced` and left for the controller's revoke path.
-
-Dry-run (default; counts only; ro-prod or prod-operator):
-
-```sh
-python backend/scripts/batch_pipeline_allowance_legacy_release.py --stage prod --dry-run --max-owner-pages 1000
-```
-
-Apply (prod-operator, release owner, after the approval is on SCA-6157):
-
-```sh
-python backend/scripts/batch_pipeline_allowance_legacy_release.py --stage prod --apply --confirm-approved-release \
-  --max-owner-pages 1000 --concurrency 8 --max-rows-per-second 50   # rate required, <= 100
-```
-
-Run one driver process only. The checkpoint
-(`<namespace>_migrations/allowance_legacy_release_v1`) advances only after a
-whole owner page succeeds. A failed page is not checkpointed, and a rerun
-resumes at that page; replay is a no-op. Stop on any error line, or when a pass
-releases more than the dry-run candidate count plus 10%. Done when a second pass
-releases 0 rows.
-
-Planning: at about 200k held rows (`omi_batch_allowance_held_units` about 196k on
-2026-12-01, not all legacy), 50 rows/s is about 70 minutes per pass, and about
-35 minutes at the 100 rows/s ceiling. The reserve is 64 reads per released row
-plus one projected read per scanned row: under 13M reads per pass.
-Released rows go back through normal admission and the GPU lanes at DEEP at
-most; a row admitted as FRESH or RECENT keeps that as `admitted_priority`. Watch `omi_stt_cap_dispatch_decisions{reason="legacy_period"}`,
-`omi_batch_allowance_held_units`, and live-open `allowance_exhausted`.
+The one-time November allowance release, including its dry run and ramp, is closed under SCA-6157. For current allowance holds, see [Readers, writers and sweeps](#readers-writers-and-sweeps).
 
 **Next rollover:** the cutoff is a fixed constant. Units enqueued in December and
 parked on an exhausted December allowance are not legacy, so the 2027-01-01
