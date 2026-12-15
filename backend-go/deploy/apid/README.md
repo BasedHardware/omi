@@ -72,10 +72,12 @@ Both run as a rolling update under live traffic (ruling `event:ev-df168545de3728
 2026-12-14T22:35Z). The Deployment rolls with `maxUnavailable: 0, maxSurge: 1`, and a new pod
 takes traffic only once Ready. Readiness requires Redis and Firestore to be reachable, and
 apid mounts every allowlisted unit before it listens, so a unit that cannot build never becomes
-Ready. The PodDisruptionBudget keeps one pod. Helm `--rollback-on-failure --wait` reverts a roll
-that never becomes Ready. After the roll the job reads the running pods. Every live pod must be
-Ready, on the release's image digest (`status.containerStatuses[].imageID`) and the release's
-allowlist; otherwise the job restores the prior revision.
+Ready. The PodDisruptionBudget keeps one pod. After the roll the job reads the running pods. Every
+live pod must be Ready, on the release's image digest (`status.containerStatuses[].imageID`) and
+the release's allowlist. On an install, Helm `--rollback-on-failure --wait` reverts a roll that
+never becomes Ready, and a failed pod check restores the prior revision (a first install has none
+to restore). A rollback runs `helm rollback --wait` only: if it fails, the old pods keep serving
+under `maxUnavailable: 0`, the job fails, and Release dispatches the next step itself.
 
 The one refusal (`wave_plan.py guard`, run before the Helm write) is physical. The release about
 to run, the rendered chart for an install or the stored manifest for a rollback, must load every
