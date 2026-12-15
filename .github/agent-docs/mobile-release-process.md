@@ -84,7 +84,7 @@ Set these secrets in the GitHub `release` environment before enabling the route.
 | `APP_STORE_CONNECT_ISSUER_ID` | ASC integration issuer ID |
 | `APP_STORE_CONNECT_KEY_ID` | ASC integration key ID |
 | `APP_STORE_CONNECT_PRIVATE_KEY` | ASC integration private key, as multiline `.p8` PEM |
-| `GCLOUD_SERVICE_ACCOUNT_CREDENTIALS` | Service account JSON for Android Publisher and Play Vitals. Grant BigQuery query and dataset read permissions if Crashlytics export is enabled. |
+| `GCLOUD_SERVICE_ACCOUNT_CREDENTIALS` | Service account JSON for Android Publisher and Play Vitals. Android also requires BigQuery job creation and read access to the Android Firebase export tables. |
 | `POSTHOG_PERSONAL_API_KEY` | Release-health queries and updates to the three release sampling functions |
 | `APP_REVIEW_CONFIG_SUBMISSION_TOKEN` (optional) | Authenticates store-submission receipts sent by the daily production train |
 
@@ -442,6 +442,24 @@ Gate receipts: see "Intraday exposure ladder" above. Automatic Android
 observation stamps a second-precision receipt into the Play release name so a
 retry inside an observation window cannot hop twice. The legacy Android path
 continues to use minute-precision receipts.
+
+### Android native crashes
+
+On admission, replacement and each staged hop, query Play Developer Reporting
+`errorIssues:search` for the exact version code over seven UTC dates through today.
+This runs even when the hourly rate series is empty. A native signal, Sherpa
+decode crash, or issue `94919e2bb34fa4c41345e3a2f0120cd3` halts the build.
+A failed or incomplete issue search holds it. Build 1771 remains blocked.
+
+Android also reads the last 24 hours of the `com_friend_ios_ANDROID_REALTIME`
+tables in `firebase_sessions` and `firebase_crashlytics` (project
+`CRASHLYTICS_BQ_PROJECT`, default `based-hardware`). A native fatal halts even
+before a session arrives. Compare distinct affected installs against the higher
+of twice baseline and 1.5% for ANRs or 2.5% for fatal crashes. Use 1727 as
+the reference for 1776 and 1783. Below 20 installs a rate breach holds.
+Initial admission may have zero non-test sessions. A hop requires non-test
+sessions. Stale or unreadable exports hold both stages. These checks cannot
+expire or be bypassed with a train override.
 
 ### Ladder liveness and automatic brakes (SCA-6956)
 
