@@ -317,3 +317,15 @@ func TestDetailStaysOnPython(t *testing.T) {
 		t.Errorf("deferred status poll: %d %s", res.Code, res.Body)
 	}
 }
+
+// int-raise-rule on detail: the settling check Python runs on a completed row raises on an
+// unhashable record_lane_owner (frozenset membership), so the request answers 500, counted.
+func TestDetailVisibleRaises(t *testing.T) {
+	t.Parallel()
+	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+	f.capture("settling", listNow.Add(-time.Minute), map[string]any{"status": "completed", "record_lane_owner": []any{"batch_live_v1"}})
+	res := f.detail("settling", poll+"&include_discarded=false")
+	if res.Code != http.StatusInternalServerError || res.Body.String() != "Internal Server Error" || f.refusedDetail(reasonVisibleRaises) != 1 {
+		t.Fatalf("%d %s", res.Code, res.Body)
+	}
+}
