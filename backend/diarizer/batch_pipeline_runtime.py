@@ -282,11 +282,12 @@ async def supervise(
         # still refreshes its queue gauges, so the HPA never goes blind when
         # every replica is busy. Failures retain the last sample and freshness.
         while True:
+            started = time.monotonic()
             try:
                 await pump.sample_metrics()
             except Exception as error:
                 logger.warning('event=batch_queue_metrics outcome=retry exception_type=%s', type(error).__name__)
-            await asyncio.sleep(METRICS_SAMPLE_SECONDS)
+            await asyncio.sleep(max(0, METRICS_SAMPLE_SECONDS - (time.monotonic() - started)))
 
     async def renew_sampler_lease(lease: LeaderLease):
         while True:
@@ -391,6 +392,8 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             # Keep queue freshness inside the adapter's 60s window. Lease
             # checks and the per-pod heartbeat still run every 15s.
             oldest_min_refresh_seconds=2 * METRICS_SAMPLE_SECONDS,
+            retry_min_refresh_seconds=90,
+            lifecycle_refresh_seconds=480,
         )
         pump_factory = Pump
         go_endpoint = compute_endpoint()
