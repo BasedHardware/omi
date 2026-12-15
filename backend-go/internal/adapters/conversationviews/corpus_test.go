@@ -252,7 +252,15 @@ func corpusMismatch(t *testing.T, c corpusCase, got corpusReply, window [2]time.
 			diffs = append(diffs, "extra header "+lower)
 		}
 	}
-	if want, have := canonicalJSON(t, c.Then.Body, window), canonicalJSON(t, got.body, window); want != have {
+	// The recorder keeps a body that is not JSON as {"$text": body}.
+	var text struct {
+		Text *string `json:"$text"`
+	}
+	if json.Unmarshal(c.Then.Body, &text) == nil && text.Text != nil {
+		if *text.Text != string(got.body) {
+			diffs = append(diffs, "text body\n  want "+*text.Text+"\n  have "+string(got.body))
+		}
+	} else if want, have := canonicalJSON(t, c.Then.Body, window), canonicalJSON(t, got.body, window); want != have {
 		diffs = append(diffs, "body\n  want "+want+"\n  have "+have)
 	}
 	return strings.Join(diffs, "; ")
