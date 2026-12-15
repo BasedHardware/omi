@@ -162,6 +162,7 @@ spec:
         {{- with .instance.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
+        omi_image_revision: {{ $imageDigest | trimPrefix "sha256:" | trunc 40 | quote }}
     spec:
       serviceAccountName: {{ required "dedicated Workload Identity serviceAccountName required" .Values.serviceAccountName }}
       {{- if .instance.borrowedPools }}

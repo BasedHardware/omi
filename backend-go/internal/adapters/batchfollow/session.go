@@ -127,6 +127,11 @@ func (s SessionOutbox) sessionSummaryPatch(tx *docstore.Tx, ref docstore.Ref, cu
 	// The SQL gate has already waited the entire quiet interval.
 	patch["due_at"], patch["task_due_at"] = epochSeconds(now), epochSeconds(now)
 	patch["go_session_summary"], patch["task_token"] = row.ID, token
+	kind, _ := row.Kind.Normalize()
+	if kind == session.ExternalUpload && !row.LastChunkAt.IsZero() {
+		patch["batch_rollout_engine"] = "go"
+		patch["batch_rollout_accepted_at"] = epochSeconds(row.LastChunkAt)
+	}
 	s.count("write")
 	if err := tx.Set(ref, patch); err != nil {
 		return nil, err

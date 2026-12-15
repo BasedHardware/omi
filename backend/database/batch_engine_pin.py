@@ -15,6 +15,7 @@ from config.rollout_cohorts import legacy_sync_mode
 from database.batch_account_authority import account_authority_writer_enabled
 from database.batch_account_authority_schema import PRIVACY_COLLECTION, account_recording_policy_denies
 from database.batch_go_privacy import GO_BATCH_CUSTODY
+from utils.observability import batch_rollout
 
 EXTERNAL_PIN = 'go_batch_external'
 
@@ -53,6 +54,7 @@ def read_pin(owner: Mapping) -> EnginePin:
         return EnginePin()
     engine, epoch = owner.get('batch_engine'), owner.get('batch_engine_epoch')
     if engine not in ('python', 'to_go', 'go', 'to_python') or type(epoch) is not int or not 0 < epoch < 2**63:
+        batch_rollout.invalid_engine_pin.inc()
         raise InvalidEnginePin('invalid batch engine fence')
     return EnginePin(engine, epoch)
 
@@ -64,6 +66,7 @@ def require_python_admission(owner: Mapping, *, reserved_recording: bool = False
     if reserved_recording and pin.admits_go and EXTERNAL_PIN not in owner:
         return
     if pin.engine != 'python':
+        batch_rollout.go_admission_required.inc()
         raise GoAdmissionRequired(pin)
 
 
@@ -78,6 +81,10 @@ def pin_fields(owner: Mapping) -> dict:
 
 class GoCohortRefused(RuntimeError):
     """The owner cannot enter the first Go cohort."""
+
+
+class GoCustodyConflict(GoCohortRefused):
+    """Existing durable custody cannot be reconciled with the handback."""
 
 
 def require_go_cohort(uid: str, user: Mapping) -> None:
@@ -180,7 +187,7 @@ def finish_external_go_handback(store, uid: str, sealed_epoch: int) -> EnginePin
     if pin == EnginePin('python', sealed_epoch + 1):
         return pin
     if pin != EnginePin('to_python', sealed_epoch) or owner.get(EXTERNAL_PIN) is not True:
-        raise GoCohortRefused('Go Batch handback epoch changed')
+        raise GoCustodyConflict('Go Batch handback epoch changed')
     after = owner.get('go_batch_handback_cursor', '')
     receipts = sealed_receipts(uid, sealed_epoch, after)
     if receipts:
@@ -203,7 +210,7 @@ def _project_external_receipts(store, uid, expected, after, receipts):
     def project(tx):
         owner = ref.get(transaction=tx).to_dict() or {}
         if read_pin(owner) != expected:
-            raise GoCohortRefused('Go Batch handback epoch changed')
+            raise GoCustodyConflict('Go Batch handback epoch changed')
         if owner.get('go_batch_handback_cursor', '') != after:
             return  # another retry already committed this page
         assert_batch_write_allowed(client, tx, uid)
@@ -214,7 +221,7 @@ def _project_external_receipts(store, uid, expected, after, receipts):
             if not current.exists:
                 writes.append((target, handle, cancelled))
             elif (current.to_dict().get('engine'), current.to_dict().get('job_id')) != ('go', handle):
-                raise GoCohortRefused('upload already has conflicting durable custody')
+                raise GoCustodyConflict('upload already has conflicting durable custody')
         for target, handle, cancelled in writes:
             tx.create(
                 target,
@@ -243,13 +250,13 @@ def _transition_handback(store, uid: str, *, sealed_epoch: int | None) -> Engine
         if sealed_epoch is not None and pin == EnginePin('python', sealed_epoch + 1):
             return pin
         if owner.get(EXTERNAL_PIN) is not True:
-            raise GoCohortRefused('owner is outside external Go Batch custody')
+            raise GoCustodyConflict('owner is outside external Go Batch custody')
         if sealed_epoch is None and (pin.admits_go or pin.engine == 'to_python'):
             following = EnginePin('to_python', pin.epoch)
         elif sealed_epoch is not None and pin == EnginePin('to_python', sealed_epoch) and pin.epoch < 2**63 - 1:
             following = EnginePin('python', pin.epoch + 1)
         else:
-            raise GoCohortRefused('Go Batch handback epoch changed')
+            raise GoCustodyConflict('Go Batch handback epoch changed')
         if pin != following:
             tx.update(
                 ref,
