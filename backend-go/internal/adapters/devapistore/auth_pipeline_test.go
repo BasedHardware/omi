@@ -123,3 +123,27 @@ func TestStoreFailureInTheKeyCheckAnswersPythonsUnhandled500(t *testing.T) {
 		})
 	}
 }
+
+// D7. A uid that is not a document id is not refused by the key check. Python's deletion
+// fence cannot read its marker and answers 503 account_deletion_state_unavailable
+// (endpoints.py:103-118); apix's gate gives the same answer, on a miss and on the hit after.
+// Go writes nothing for an owner no fence can guard.
+func TestUIDThatIsNotADocumentIDAnswersPythons503(t *testing.T) {
+	t.Parallel()
+	b := openAuth(t)
+	if _, err := b.store.Raw.Doc("dev_api_keys/key-1").Set(t.Context(), map[string]any{
+		"user_id": "uid-test/owner", "hashed_key": b.hash, "name": "fixture",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const body = `{"detail":{"code":"account_deletion_state_unavailable","retryable":true}}`
+	expectResponse(t, b.serve(t), 503, body)
+	expectResponse(t, b.serve(t), 503, body)
+	snap, err := b.store.Raw.Doc("dev_api_keys/key-1").Get(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := snap.Data()["last_used_at"]; ok {
+		t.Fatal("stamped a key whose owner has no readable deletion fence")
+	}
+}

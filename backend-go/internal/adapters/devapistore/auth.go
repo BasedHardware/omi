@@ -159,6 +159,10 @@ func (a *Authenticator) lookupDocument(ctx context.Context, hash string, useCach
 	switch err := a.touch(ctx, key.UserID, key.KeyID, a.now.Now()); {
 	case errors.Is(err, docstore.ErrMissing):
 		return credential{}, unknownKey()
+	case errors.Is(err, docstore.ErrPath):
+		// The uid is not a document id, so no deletion fence can guard a write. Python's
+		// fence raises reading it and answers 503 (endpoints.py:103-118); apix's gate does
+		// the same, so the key is admitted unstamped.
 	case err != nil:
 		return credential{}, internalError()
 	}
@@ -190,10 +194,11 @@ func decodeCache(data map[string]any) (credential, bool) {
 	return key, validIdentity(key) && validScopes
 }
 
+// validIdentity is api_key_auth_user_id plus a non-empty key id (api_key_metadata.py:209-216,
+// dev_api_key.py:284-287). A uid that is not a document id passes, as in Python, and meets
+// the deletion gate's 503.
 func validIdentity(key credential) bool {
-	_, err := docstore.Doc("users", key.UserID)
-	_, keyErr := docstore.Doc(devCollection, key.KeyID)
-	return err == nil && keyErr == nil && strings.TrimSpace(key.UserID) == key.UserID && !containsSecret(key.UserID)
+	return key.UserID != "" && key.KeyID != "" && strings.TrimSpace(key.UserID) == key.UserID && !containsSecret(key.UserID)
 }
 
 func containsSecret(value string) bool {
