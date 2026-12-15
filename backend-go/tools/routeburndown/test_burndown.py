@@ -172,10 +172,6 @@ class BurndownTest(unittest.TestCase):
         self.assertIn('| **total** |', out)
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 class TrafficQueryTest(unittest.TestCase):
     """F3: a matched route keeps its count however small; only unmatched classes under 50 fold."""
 
@@ -226,3 +222,7 @@ class TrafficQueryTest(unittest.TestCase):
         )
         self.assertIn("TIMESTAMP('2026-12-14T03:51:17Z')", sql)
         self.assertIn("'20261214', '20261215'", sql)
+
+
+if __name__ == '__main__':
+    unittest.main()
