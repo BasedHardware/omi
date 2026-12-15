@@ -138,8 +138,8 @@ type fakeSource struct {
 	tombReads  int
 }
 
-func (f *fakeSource) Window(readmodel.Query) ([]readmodel.Stored, error) {
-	return nil, errors.New("not used")
+func (f *fakeSource) Window(readmodel.Query, func(readmodel.Stored) (bool, error)) error {
+	return errors.New("not used")
 }
 
 func (f *fakeSource) Hydrate([]string, []string) (map[string]readmodel.Stored, error) {

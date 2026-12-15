@@ -43,8 +43,8 @@ func New(tx docstore.TenantReadTx, owner string, b *readmodel.Budget) readmodel.
 	return store{tx: tx, owner: owner, budget: b}
 }
 
-// Window reads one query window. Filters apply in the order given, which is Python's.
-func (s store) Window(q readmodel.Query) ([]readmodel.Stored, error) {
+// Window streams one query window. Filters apply in the order given, which is Python's.
+func (s store) Window(q readmodel.Query, each func(readmodel.Stored) (bool, error)) error {
 	scan := docstore.GroupScan{
 		Collection:           collection,
 		Orders:               []docstore.ScanOrder{{Field: "created_at", Descending: true}},
@@ -61,42 +61,51 @@ func (s store) Window(q readmodel.Query) ([]readmodel.Stored, error) {
 		scan.AfterPath = "users/" + s.owner + "/" + collection + "/" + q.After.ID
 	}
 	// A Home tail window starts at the cutoff, inclusive; its later pages resume after a row.
-	children := func(scan docstore.GroupScan) ([]docstore.ScanRow, error) { return s.tx.ScanChildren(nil, scan) }
+	children := func(scan docstore.GroupScan, fn func(docstore.ScanRow) (bool, error)) error {
+		return s.tx.ScanChildrenEach(nil, scan, fn)
+	}
 	first := children
 	if q.At != nil {
 		at := *q.At
-		first = func(scan docstore.GroupScan) ([]docstore.ScanRow, error) { return s.tx.ScanAt(nil, scan, at) }
+		first = func(scan docstore.GroupScan, fn func(docstore.ScanRow) (bool, error)) error {
+			return s.tx.ScanAtEach(nil, scan, fn, at)
+		}
 	}
-	rows, err := scanAll(scan, q.Limit, first, children)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]readmodel.Stored, len(rows))
-	for i, row := range rows {
-		out[i] = stored(row)
-	}
-	return out, nil
+	return scanAll(scan, q.Limit, first, children, func(row docstore.ScanRow) (bool, error) { return each(stored(row)) })
 }
 
-// scanAll reads up to limit rows as pages of at most 500: first, then each later page after
-// the last row read, in the same snapshot. A page shorter than asked ends the read.
-func scanAll(scan docstore.GroupScan, limit int, first, next func(docstore.GroupScan) ([]docstore.ScanRow, error)) ([]docstore.ScanRow, error) {
-	var rows []docstore.ScanRow
+// scanAll streams up to limit rows to each as pages of at most 500: first, then each later
+// page after the last row read, in the same snapshot. A page shorter than asked ends the read,
+// and so does the first row each stops at.
+func scanAll(scan docstore.GroupScan, limit int, first, next scanPage, each func(docstore.ScanRow) (bool, error)) error {
+	total := 0
 	for read := first; ; read = next {
-		scan.Limit = min(page, limit-len(rows))
-		got, err := read(scan)
-		if err != nil {
-			return nil, err
+		scan.Limit = min(page, limit-total)
+		got := 0
+		var last docstore.ScanRow
+		stopped := false
+		err := read(scan, func(row docstore.ScanRow) (bool, error) {
+			got++
+			last = row
+			stop, err := each(row)
+			stopped = stop
+			return stop, err
+		})
+		if err != nil || stopped {
+			return err
 		}
-		rows = append(rows, got...)
-		if len(got) < scan.Limit || len(rows) == limit {
-			return rows, nil
+		total += got
+		if got < scan.Limit || total == limit {
+			return nil
 		}
-		if scan, err = scan.AfterRow(got[len(got)-1]); err != nil {
-			return nil, err
+		if scan, err = scan.AfterRow(last); err != nil {
+			return err
 		}
 	}
 }
+
+// scanPage streams one page of a window.
+type scanPage func(docstore.GroupScan, func(docstore.ScanRow) (bool, error)) error
 
 // Hydrate reads ids in one batch. A missing id is absent from the result. fields, when
 // set, is the field mask Python's get_all applies, applied here to the read document.
@@ -184,10 +193,14 @@ func (s store) Tombstoned(id string) (bool, error) {
 // order, as Python's unordered photos_ref.stream() returns them. id is the conversation's
 // stored id field, which Python's with_photos uses. Each photo charges one.
 func (s store) Photos(id string) ([]any, error) {
-	read := func(scan docstore.GroupScan) ([]docstore.ScanRow, error) {
-		return s.tx.ScanChildren([]string{collection, id}, scan)
+	read := func(scan docstore.GroupScan, fn func(docstore.ScanRow) (bool, error)) error {
+		return s.tx.ScanChildrenEach([]string{collection, id}, scan, fn)
 	}
-	rows, err := scanAll(docstore.GroupScan{Collection: "photos", FullDocument: true}, math.MaxInt, read, read)
+	var rows []docstore.ScanRow
+	err := scanAll(docstore.GroupScan{Collection: "photos", FullDocument: true}, math.MaxInt, read, read, func(row docstore.ScanRow) (bool, error) {
+		rows = append(rows, row)
+		return false, nil
+	})
 	if err != nil {
 		return nil, err
 	}

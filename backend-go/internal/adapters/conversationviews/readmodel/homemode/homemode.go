@@ -109,34 +109,28 @@ func Resolve(r readmodel.ListRequest, f Facts) readmodel.HomeMode {
 // ReadFacts reads what Resolve needs for r, in Python's order and with its short circuits:
 // nothing unless r is the default Home; the holdout only for a v3 owner; the index admission
 // and cutoff only for a negotiated request that is not restarted. c is the process's caches
-// (NewCaches); r.Now is their clock. tx is a fenced read of r.Owner (rollout_cohorts/{owner}
-// and users/{owner}/home_list_index/cutoff); rc is the Redis that holds Python's client
+// (NewCaches); r.Now is their clock. tx is the request's one fenced read of r.Owner, the
+// snapshot the page reads too (rollout_cohorts/{owner} and users/{owner}/home_list_index/cutoff,
+// so the deletion marker is read once per request); rc is the Redis that holds Python's client
 // markers. env is a lookup with presence, like os.LookupEnv. Every failure reads as Python's
 // fallback and is listed in Facts.Faults, so there is no error.
-func ReadFacts(ctx context.Context, tx *docstore.Tx, rc *redisx.Client, c *Caches, r readmodel.ListRequest, env func(string) (string, bool)) Facts {
-	owner := r.Owner
+func ReadFacts(ctx context.Context, tx docstore.TenantReadTx, rc *redisx.Client, c *Caches, r readmodel.ListRequest, env func(string) (string, bool)) Facts {
 	return readFacts(r, env, c, reads{
 		exists: func(key string) (bool, error) {
 			v, err := rc.Do(ctx, "EXISTS", key)
 			return err == nil && v.Int > 0, err
 		},
 		cohorts: func() (map[string]any, bool, error) {
-			return getDoc(tx, "rollout_cohorts", owner)
+			var fields map[string]any
+			found, err := tx.RolloutCohorts(&fields)
+			return fields, found, err
 		},
 		cutoff: func() (map[string]any, bool, error) {
-			return getDoc(tx, "users", owner, "home_list_index", "cutoff")
+			var fields map[string]any
+			found, err := tx.Get([]string{"home_list_index", "cutoff"}, &fields)
+			return fields, found, err
 		},
 	})
-}
-
-func getDoc(tx *docstore.Tx, collection, id string, more ...string) (map[string]any, bool, error) {
-	ref, err := docstore.Doc(collection, id, more...)
-	if err != nil {
-		return nil, false, err
-	}
-	var fields map[string]any
-	found, err := tx.Get(ref, &fields)
-	return fields, found, err
 }
 
 // reads are ReadFacts' three stores, so the branch logic tests without servers.

@@ -134,21 +134,20 @@ func (a *archiveScan) scan() error {
 				return err
 			}
 		}
-		rows, err := a.f.window(q, first)
+		done := false
+		fetched, err := a.f.window(q, first, func(s *readmodel.Stored) (bool, error) {
+			var stepErr error
+			done, stepErr = a.row(s)
+			return done, stepErr
+		})
 		if err != nil {
 			return err
 		}
-		for i := range rows {
-			done, stepErr := a.row(&rows[i])
-			if stepErr != nil {
-				return stepErr
-			}
-			if done {
-				a.hasMore = true
-				return nil
-			}
+		if done {
+			a.hasMore = true
+			return nil
 		}
-		if len(rows) < q.Limit {
+		if fetched < q.Limit {
 			return nil
 		}
 	}
@@ -226,21 +225,20 @@ func (p *pageFill) run(q readmodel.Query) error {
 func (p *pageFill) fill(q readmodel.Query) error {
 	batch := q.Limit
 	for refill := 1; ; refill++ {
-		rows, err := p.f.window(q, true)
+		done := false
+		fetched, err := p.f.window(q, true, func(s *readmodel.Stored) (bool, error) {
+			var stepErr error
+			done, stepErr = p.row(s)
+			return done, stepErr
+		})
 		if err != nil {
 			return err
 		}
-		for i := range rows {
-			done, stepErr := p.row(&rows[i])
-			if stepErr != nil {
-				return stepErr
-			}
-			if done {
-				p.hasMore = true
-				return nil
-			}
+		if done {
+			p.hasMore = true
+			return nil
 		}
-		if len(rows) < batch || p.last == nil {
+		if fetched < batch || p.last == nil {
 			return nil
 		}
 		batch = p.refill(batch, refill == 1)
@@ -335,34 +333,29 @@ func (p *pageFill) lean(batch int) error {
 // scoutWindow streams one lean window: hidden rows are consumed, the rest become candidates.
 // A spent budget rewinds to just before the first candidate, which was never read in full.
 func (p *pageFill) scoutWindow(q readmodel.Query) (pending []candidate, stop bool, fetched int, err error) {
-	rows, err := p.f.window(q, true)
-	if err != nil {
-		return nil, false, 0, err
-	}
-	for i := range rows {
-		s := &rows[i]
+	fetched, err = p.f.window(q, true, func(s *readmodel.Stored) (bool, error) {
 		hidden, stepErr := p.scoutRow(s)
 		if stepErr != nil {
 			if isExhausted(stepErr) && len(pending) > 0 {
 				p.rewind(pending[0])
 			}
-			return nil, false, 0, stepErr
+			return true, stepErr
 		}
 		if hidden {
 			p.advance(s)
 			p.skipped++
-			if p.skipped >= hiddenCap {
-				return pending, true, i + 1, nil
-			}
-			continue
+			stop = p.skipped >= hiddenCap
+			return stop, nil
 		}
 		pending = append(pending, candidate{doc: s, count: p.consumed, lastBefore: p.last})
 		p.advance(s)
-		if p.rows+len(pending) >= p.limit {
-			return pending, true, i + 1, nil
-		}
+		stop = p.rows+len(pending) >= p.limit
+		return stop, nil
+	})
+	if err != nil {
+		return nil, false, 0, err
 	}
-	return pending, false, len(rows), nil
+	return pending, stop, fetched, nil
 }
 
 func (p *pageFill) scoutRow(s *readmodel.Stored) (bool, error) {

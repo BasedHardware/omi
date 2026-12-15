@@ -42,6 +42,16 @@ func (t TenantReadTx) Get(path []string, dst any) (bool, error) {
 	return t.tx.Get(ref, dst)
 }
 
+// RolloutCohorts reads rollout_cohorts/{tenant}, the fenced owner's rollout membership (owner
+// data: account erasure deletes it), in the snapshot that passed the fence.
+func (t TenantReadTx) RolloutCohorts(dst any) (bool, error) {
+	ref, err := Doc("rollout_cohorts", t.tx.owner)
+	if err != nil {
+		return false, err
+	}
+	return t.tx.Get(ref, dst)
+}
+
 // ScanChildren reads one page under a tenant-relative parent. Row paths
 // retain their database-relative form for use with GroupScan.AfterRow.
 func (t TenantReadTx) ScanChildren(parent []string, scan GroupScan) ([]ScanRow, error) {
@@ -50,6 +60,15 @@ func (t TenantReadTx) ScanChildren(parent []string, scan GroupScan) ([]ScanRow, 
 		return nil, err
 	}
 	return t.tx.ScanChildren(ref, scan)
+}
+
+// ScanChildrenEach streams one page under a tenant-relative parent, as Tx.ScanChildrenEach.
+func (t TenantReadTx) ScanChildrenEach(parent []string, scan GroupScan, fn func(ScanRow) (bool, error)) error {
+	ref, err := Doc("users", t.tx.owner, parent...)
+	if err != nil {
+		return err
+	}
+	return t.tx.ScanChildrenEach(ref, scan, fn)
 }
 
 // CountChildren counts documents matching every filter in a single direct

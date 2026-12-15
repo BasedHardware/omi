@@ -119,7 +119,9 @@ type Query struct {
 
 // Source is the read-only snapshot a request reads through. convstore implements it.
 type Source interface {
-	Window(q Query) ([]Stored, error)
+	// Window streams q's rows in order to each and stops the query at the first row each
+	// stops at or fails on, as Python's streamed query does: rows past it are never read.
+	Window(q Query, each func(Stored) (stop bool, err error)) error
 	Hydrate(ids []string, fields []string) (map[string]Stored, error)
 	Get(id string) (Stored, bool, error)
 	// Tombstoned reports whether the owner's deleted_conversations/{id} marker exists, which

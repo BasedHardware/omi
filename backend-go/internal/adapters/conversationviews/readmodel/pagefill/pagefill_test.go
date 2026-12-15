@@ -77,9 +77,9 @@ func TestFillMatchesPython(t *testing.T) {
 	}
 }
 
-// checkWindows holds Go's reads to Python's: the same queries, never a larger limit, and the
-// rows Python pulled as a prefix of Go's. A limit cut by the budget reads exactly the rows
-// Python pulled, the row that ran the budget out included.
+// checkWindows holds Go's reads to Python's: the same queries, never a larger limit, and
+// exactly the rows Python pulled from each, since both stop a streamed window at the same row
+// (a limit cut by the budget included, with the row that ran the budget out).
 func checkWindows(t *testing.T, c oracleCase, src *fakeSource) {
 	t.Helper()
 	py := c.Expect.Windows
@@ -123,9 +123,7 @@ func checkWindows(t *testing.T, c oracleCase, src *fakeSource) {
 		switch {
 		case q.Limit > *w.Limit:
 			t.Errorf("%s limit: got %d, Python %d", label, q.Limit, *w.Limit)
-		case q.Limit < *w.Limit && len(res) != w.Pulled:
-			t.Errorf("%s: a budget-cut window read %d rows, Python pulled %d", label, len(res), w.Pulled)
-		case len(res) < w.Pulled:
+		case len(res) != w.Pulled:
 			t.Errorf("%s: read %d rows, Python pulled %d", label, len(res), w.Pulled)
 		}
 	}

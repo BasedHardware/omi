@@ -74,14 +74,16 @@ func (f *filler) guard() error {
 	return nil
 }
 
-// window reads one query. Python charges each streamed row as it is pulled and stops at the
-// first charge past the allowance, so the window asks for at most that row: one past what
-// remains, or one row once the budget is spent. guarded is false only for the archive scan's
-// later windows, which Python reads as one stream with one deadline check before it.
-func (f *filler) window(q readmodel.Query, guarded bool) ([]readmodel.Stored, error) {
+// window streams one query to each, which reports whether the page stops at that row; it
+// returns the rows read. Like Python's streamed query the read stops at that row, so no row
+// past it is read. Python charges each streamed row as it is pulled and stops at the first
+// charge past the allowance, so the window asks for at most that row: one past what remains,
+// or one row once the budget is spent. guarded is false only for the archive scan's later
+// windows, which Python reads as one stream with one deadline check before it.
+func (f *filler) window(q readmodel.Query, guarded bool, each func(*readmodel.Stored) (bool, error)) (int, error) {
 	if guarded {
 		if err := f.guard(); err != nil {
-			return nil, err
+			return 0, err
 		}
 	}
 	stop := 1
@@ -89,5 +91,10 @@ func (f *filler) window(q readmodel.Query, guarded bool) ([]readmodel.Stored, er
 		stop = max(1, f.b.MaxDocuments-f.b.Charged+1)
 	}
 	q.Limit = min(q.Limit, stop)
-	return f.src.Window(q)
+	fetched := 0
+	err := f.src.Window(q, func(s readmodel.Stored) (bool, error) {
+		fetched++
+		return each(&s)
+	})
+	return fetched, err
 }

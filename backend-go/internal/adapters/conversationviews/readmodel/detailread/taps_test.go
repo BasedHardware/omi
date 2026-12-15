@@ -248,8 +248,8 @@ func storeFor(t *testing.T, stores map[string]*tapStore, name string) *tapStore 
 
 func (s *tapStore) prefix() string { return "users/" + s.uid + "/" }
 
-func (s *tapStore) Window(readmodel.Query) ([]readmodel.Stored, error) {
-	return nil, errors.New("not on the detail path")
+func (s *tapStore) Window(readmodel.Query, func(readmodel.Stored) (bool, error)) error {
+	return errors.New("not on the detail path")
 }
 
 func (s *tapStore) Hydrate([]string, []string) (map[string]readmodel.Stored, error) {
