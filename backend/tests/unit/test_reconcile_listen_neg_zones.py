@@ -459,21 +459,28 @@ class ReconcileListenNegZonesTest(unittest.TestCase):
 class ListenDrainingWorkflowContractTest(unittest.TestCase):
     STEP = "Enforce prod listen LB connection draining timeout"
 
-    def test_draining_floor_runs_after_auth_and_before_any_listen_roll(self):
+    def test_draining_floor_runs_after_auth_and_before_every_listen_roll(self):
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         steps = workflow["jobs"]["helm-upgrade"]["steps"]
         names = [step.get("name") for step in steps]
         index = names.index(self.STEP)
         for earlier in ("Google Auth (prod WIF)", "Set up gcloud"):
             self.assertLess(names.index(earlier), index)
-        for later in ("Run the protected weighted Listen rollout", "Upgrade backend-listen Helm chart"):
+        for later in (
+            "Run the protected weighted Listen rollout",
+            "Upgrade backend-listen Helm chart",
+            "Roll back backend-listen Helm release",
+            "Replace only the admitted Listen image",
+        ):
             self.assertGreater(names.index(later), index)
 
         step = steps[index]
         condition = step["if"]
         self.assertIn("github.event.inputs.environment == 'prod'", condition)
         self.assertIn("(github.event.inputs.mode || 'deploy') == 'deploy'", condition)
-        self.assertIn("inputs.mode == 'weighted'", condition)
+        for mode in ("weighted", "image-only", "rollback"):
+            self.assertIn(f"inputs.mode == '{mode}'", condition)
+        self.assertEqual(step["continue-on-error"], "${{ inputs.mode == 'rollback' }}")
         script = step["run"]
         self.assertEqual(script.count("--draining-only --min-draining-timeout 300"), 2)
         self.assertIn("--backend-service custom-domains-api-omi-me-backend-listen-49a4-be", script)
