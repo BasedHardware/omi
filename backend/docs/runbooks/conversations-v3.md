@@ -606,7 +606,9 @@ one-line windows) parks with `v3_bounded_pending_attempted` already set. The own
 `CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS` is bound on every loader from its Secret Manager secret, pinned to
 one version (`deploy/runtime_env/prod.overlay.yaml`). Version 1 is `none` and admits nobody; version 2 admits
 the first measured owner (#27655); version 3 is version 2 plus one watch-high parked owner (David 2026-12-15,
-SCA-9095). Rollback from version 3: pin version 2. Owner tags never go in Git (this repository is public), so the list reaches
+SCA-9095); version 4 is version 3 plus Support's parked account (Chief of Staff 2026-12-15 after #28497 24h
+clean check; paired with `CONVERSATIONS_V3_LOCKED_DAILY_PASSES` `'40'` on all four loaders). Rollback from
+version 4 / `'40'`: pin `version: '3'` and `CONVERSATIONS_V3_LOCKED_DAILY_PASSES` `'20'`. Owner tags never go in Git (this repository is public), so the list reaches
 the loaders only through Secret Manager. Rollback: pin version 1 and roll the four loaders.
 
 **Before the first owner (done 2026-12-10, #27910; kept for a rebuild).** This step needs an operator with Secret Manager and
@@ -649,7 +651,7 @@ and the owner is woken again each minute, so the budget counts attempts. Every b
 owner charges one attempt to `v3_locked_day` / `v3_locked_passes` on the builder lease, in its own
 transaction under the held lease, before the load reads anything. That covers a capped attempt and each
 smaller-page retry, a commit interrupted after a committed prefix, a smaller page that fits the origin
-bound, and a parked pass. `CONVERSATIONS_V3_LOCKED_DAILY_PASSES` (default 20) is the day's budget. A
+bound, and a parked pass. `CONVERSATIONS_V3_LOCKED_DAILY_PASSES` (default 20; production sets 40) is the day's budget. A
 spent day, a lease that is not held, or a charge that cannot be written loads with the origin bound, so
 the owner parks as before.
 
