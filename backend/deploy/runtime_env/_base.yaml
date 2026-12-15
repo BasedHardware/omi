@@ -1280,6 +1280,12 @@ environment_shared:
           ACCOUNT_CUTOVER_ENFORCEMENT:
             value: 'off'
             category: rollout
+          LOCKED_CONTENT_RESET_RECOVERY_ENABLED:
+            value: 'false'
+            category: rollout
+          DIRECTORY_ROUTING_MODE:
+            value: 'off'
+            category: rollout
           DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE:
             value: '0.01'
             category: rollout
@@ -1650,6 +1656,12 @@ environment_shared:
             value: gateway
             category: rollout
           ACCOUNT_CUTOVER_ENFORCEMENT:
+            value: 'off'
+            category: rollout
+          LOCKED_CONTENT_RESET_RECOVERY_ENABLED:
+            value: 'false'
+            category: rollout
+          DIRECTORY_ROUTING_MODE:
             value: 'off'
             category: rollout
           SYNC_BACKFILL_MAX_AGE_SECONDS:
@@ -2033,6 +2045,12 @@ environment_shared:
           ACCOUNT_CUTOVER_ENFORCEMENT:
             value: 'off'
             category: rollout
+          LOCKED_CONTENT_RESET_RECOVERY_ENABLED:
+            value: 'false'
+            category: rollout
+          DIRECTORY_ROUTING_MODE:
+            value: 'off'
+            category: rollout
           SYNC_BACKFILL_MAX_AGE_SECONDS:
             provisional: true
             value: '2592000'
@@ -2382,6 +2400,12 @@ environment_shared:
             value: gateway
             category: rollout
           ACCOUNT_CUTOVER_ENFORCEMENT:
+            value: 'off'
+            category: rollout
+          LOCKED_CONTENT_RESET_RECOVERY_ENABLED:
+            value: 'false'
+            category: rollout
+          DIRECTORY_ROUTING_MODE:
             value: 'off'
             category: rollout
           MEMORY_TYPESENSE_COLLECTION:

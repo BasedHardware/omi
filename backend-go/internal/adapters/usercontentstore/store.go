@@ -19,6 +19,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/writeacct"
 )
 
 // Store connects the content routes to Firestore and Redis.
@@ -145,7 +146,9 @@ func (s *Store) Usage(ctx context.Context, c apix.Call, u usercontent.Usage) err
 	if err != nil {
 		return err
 	}
+	seeding := false
 	err = s.docs.Fenced(ctx, c, owner, func(tx *docstore.Tx) error {
+		seeding = false
 		row, readErr := usageCounters(tx, ref, u, now)
 		if readErr != nil {
 			return readErr
@@ -164,18 +167,37 @@ func (s *Store) Usage(ctx context.Context, c apix.Call, u usercontent.Usage) err
 		if len(schedule) == 0 {
 			return nil
 		}
+		seeding = true
 		if parentExists {
 			return tx.Update(parent, schedule)
 		}
 		return createScheduledOwner(tx, parent, owner, schedule)
 	})
+	countUsage(ctx, err, scheduleKnown, seeding)
 	if err == nil && !scheduleKnown && s.cache != nil && c.Err() == nil {
-		cacheErr := s.cache.SetEX(ctx, hint, "{\"time_zone\":"+strconv.Quote(u.Zone)+"}", 6*time.Hour)
+		// Byte-equal to Python's json.dumps({'time_zone': zone}); the zone is a validated IANA name.
+		cacheErr := s.cache.SetEX(ctx, hint, "{\"time_zone\": "+strconv.Quote(u.Zone)+"}", 6*time.Hour)
+		writeacct.Record(ctx, writeacct.TZHint, writeacct.Result(cacheErr))
 		if cacheErr != nil {
 			return c.Err()
 		}
 	}
 	return err
+}
+
+// countUsage records the usage row, the time-zone seed and, when the hint made both
+// unnecessary, the hint itself. The hint write is counted where it happens.
+func countUsage(ctx context.Context, err error, scheduleKnown, seeding bool) {
+	writeacct.Record(ctx, writeacct.UsageRow, writeacct.Result(err))
+	switch {
+	case scheduleKnown:
+		writeacct.Record(ctx, writeacct.TZSeed, writeacct.SkippedKnown)
+		writeacct.Record(ctx, writeacct.TZHint, writeacct.SkippedKnown)
+	case seeding:
+		writeacct.Record(ctx, writeacct.TZSeed, writeacct.Result(err))
+	case err == nil:
+		writeacct.Record(ctx, writeacct.TZSeed, writeacct.SkippedKnown)
+	}
 }
 
 func usageCounters(tx *docstore.Tx, ref docstore.Ref, u usercontent.Usage, now time.Time) (record, error) {

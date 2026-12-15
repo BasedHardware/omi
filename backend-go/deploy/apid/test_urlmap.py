@@ -760,6 +760,8 @@ HOME_PAGES = [
     "/v1/conversations?include_discarded=false&limit=1", "/v1/conversations?statuses=in_progress",
     "/v1/conversations?limit=1", "/v1/conversations?statuses=in_progress&limit=2",
     "/v1/conversations?statuses=in_progress,processing&limit=1",
+    # P1's guard: a capture poll carrying offset stays on Python (Go refuses offset > 0).
+    "/v1/conversations?statuses=in_progress&limit=1&offset=20", "/v1/conversations?statuses=in_progress&limit=1&offset=0",
 ]
 CLIENTS = [(), (("X-App-Platform", "ios"),), (("X-App-Platform", "android"),),
            (("X-Omi-Home-Page-Mode", "indexed"), ("X-Omi-Home-List-Transcript", "1"))]
@@ -791,3 +793,98 @@ def test_the_poll_waves_move_only_the_polls_and_never_a_home_page():
             assert target == {"service": canary.TARGET} or canary.TARGET in json.dumps(target), (weight, url)
             for method in ("HEAD", "POST", "DELETE", "OPTIONS"):
                 assert urlmap.resolve(m, method, url) == {"service": canary.INCUMBENT}
+
+
+# --- Guards: requests on a wave's path that stay on Python at every weight ----------------------
+
+GUARD_ROUTE = {"unit": "updates", "method": "GET", "pattern": "/v1/guard-test", **POLL}
+OFFSET_GUARD = {"method": "GET", "pattern": "/v1/guard-test", "queryParameterMatches": [{"name": "offset", "presentMatch": True}]}
+MODE_GUARDS = [{"method": "GET", "pattern": "/v1/guard-test",
+                "headerMatches": [{"headerName": "X-Omi-Home-Page-Mode", "exactMatch": v}]} for v in ("auto", "indexed")]
+POLL_URL = "/v1/guard-test?statuses=in_progress&limit=1"
+
+
+def guard_wave(monkeypatch, guards=(OFFSET_GUARD,), name="guard-test"):
+    w = {**deepcopy(wave_plan.wave("2A")), "name": name, "routes": [GUARD_ROUTE], "guards": list(guards)}
+    monkeypatch.setitem(wave_plan.WAVES, name, w)
+    return w
+
+
+def walk(snap, name):
+    st = wave_plan.stages(wave_plan.wave(name))
+    for a, b in zip(st, st[1:]):
+        snap = apply(snap, wave_plan.plan(snap, name, a, b))
+        yield b, snap
+
+
+def test_guards_stand_above_the_wave_rule_at_every_weight_and_leave_with_it(monkeypatch):
+    guard_wave(monkeypatch, [OFFSET_GUARD, *MODE_GUARDS])
+    start = converted(live(canary.rule(100)))
+    for weight, snap in walk(start, "guard-test"):
+        m = api(snap)
+        assert wave_plan.current_weight(snap, "guard-test") == weight
+        (g,) = urlmap.managed_guards(m, "apid wave guard-test")
+        (r,) = [x for x in m["routeRules"] if x.get("description") == "apid wave guard-test"]
+        assert g["priority"] < r["priority"] and g["service"] == canary.INCUMBENT and len(g["matchRules"]) == 3
+        # Every request a guard selects stays on Python, even when it also matches the wave.
+        for url, headers in ((POLL_URL + "&offset=20", ()), (POLL_URL + "&offset=0", ()),
+                             (POLL_URL, (("X-Omi-Home-Page-Mode", "auto"),)), (POLL_URL, (("X-Omi-Home-Page-Mode", "indexed"),))):
+            assert urlmap.resolve(m, "GET", url, headers) == {"service": canary.INCUMBENT}, (weight, url, headers)
+        # Everything else the wave selects moves; a header value other than the guarded ones moves too.
+        for headers in ((), (("X-Omi-Home-Page-Mode", "legacy"),)):
+            assert urlmap.resolve(m, "GET", POLL_URL, headers) != {"service": canary.INCUMBENT}
+        assert_tests_hold(snap)
+        back = apply(snap, wave_plan.plan(snap, "guard-test", weight, 0))
+        assert back["pathMatchers"] == start["pathMatchers"]  # the inverse removes rule and guards together
+        assert wave_plan.dry_diff(snap, back)["problems"] == []
+
+
+def test_a_weighted_wave_rule_without_its_guards_is_refused(monkeypatch):
+    guard_wave(monkeypatch)
+    snap = next(walk(converted(live()), "guard-test"))[1]
+    m = api(snap)
+    stripped = deepcopy(snap)
+    api(stripped)["routeRules"] = [r for r in m["routeRules"] if not r.get("description", "").endswith(" guards")]
+    with pytest.raises(ValueError, match="without all its guards"):
+        wave_plan.current_weight(stripped, "guard-test")
+    with pytest.raises(ValueError, match="without all its guards"):
+        wave_plan.plan(stripped, "guard-test", 10, 100)
+    assert any("without all its guards" in p for p in wave_plan.dry_diff(snap, stripped)["problems"])
+    # Guards below the wave rule are not guards.
+    below = deepcopy(snap)
+    for r in api(below)["routeRules"]:
+        if r.get("description", "").endswith(" guards"):
+            r["priority"] = wave_plan.priority("guard-test") + 1
+    with pytest.raises(ValueError, match="guards"):
+        wave_plan.current_weight(below, "guard-test")
+    # A drifted guard is refused, and so is another rule on the guard slot.
+    drifted = deepcopy(snap)
+    for r in api(drifted)["routeRules"]:
+        if r.get("description", "").endswith(" guards"):
+            r["matchRules"][0]["queryParameterMatches"][0] = {"name": "offset", "exactMatch": "5"}
+    with pytest.raises(ValueError, match="differ from the reviewed guards"):
+        wave_plan.current_weight(drifted, "guard-test")
+    clash = converted(live())
+    api(clash)["routeRules"].append({"priority": wave_plan.guard_priority("guard-test"), "matchRules": [{"fullPathMatch": "/x"}],
+                                     "service": SYNC})
+    with pytest.raises(ValueError, match="priority"):
+        wave_plan.plan(clash, "guard-test", 0, 10)
+
+
+def test_guards_at_weight_zero_are_not_live_rules_and_a_plan_clears_them(monkeypatch):
+    guard_wave(monkeypatch)
+    snap = next(walk(converted(live()), "guard-test"))[1]
+    left = deepcopy(snap)  # the wave rule removed by hand, its guards left behind
+    api(left)["routeRules"] = [r for r in api(snap)["routeRules"] if r.get("description") != "apid wave guard-test"]
+    assert wave_plan.current_weight(left, "guard-test") == 0
+    assert urlmap.managed_rules(api(left), "apid wave guard-test", {"/v1/guard-test"}) == []
+    assert urlmap.managed_guards(api(apply(left, wave_plan.plan(left, "guard-test", 0, 0))), "apid wave guard-test") == []
+
+
+def test_guards_take_no_regex_and_path_rules_refuse_them(monkeypatch):
+    guard_wave(monkeypatch, [{**OFFSET_GUARD, "queryParameterMatches": [{"name": "offset", "regexMatch": "[1-9]"}]}])
+    with pytest.raises(ValueError, match="exactMatch or presentMatch"):
+        wave_plan.plan(converted(live()), "guard-test", 0, 10)
+    guard_wave(monkeypatch)
+    with pytest.raises(ValueError, match="cannot express"):
+        wave_plan.plan(live(), "guard-test", 0, 10)

@@ -16,9 +16,17 @@ type manifestRoute struct {
 	Effect       string `json:"effect"`
 	AuthActivity string `json:"auth_activity"`
 	Mountable    bool   `json:"mountable_in_mode"`
+	// Writable marks a route listed in --routes; only --mode=routes sets it.
+	Writable bool `json:"writable,omitempty"`
 }
 
-func (reg registry) dumpRoutes(out io.Writer, mode SelectionMode, names []string) error {
+func (reg registry) dumpRoutes(out io.Writer, mode SelectionMode, names []string, writes map[RouteKey]bool) error {
+	if mode == ModeRoutes {
+		// Refuse exactly what boot refuses.
+		if _, err := reg.resolveRoutes(mode, names, writes); err != nil {
+			return err
+		}
+	}
 	if names == nil {
 		for _, d := range reg {
 			names = append(names, d.Declaration.Name)
@@ -33,7 +41,7 @@ func (reg registry) dumpRoutes(out io.Writer, mode SelectionMode, names []string
 		}
 		for _, d := range selected {
 			for _, r := range d.Declaration.Routes {
-				rows = append(rows, d.manifestRow(mode, r))
+				rows = append(rows, d.manifestRow(mode, r, writes[RouteKey{r.Method, r.Pattern}]))
 			}
 		}
 	}
@@ -43,10 +51,10 @@ func (reg registry) dumpRoutes(out io.Writer, mode SelectionMode, names []string
 	return json.NewEncoder(out).Encode(rows)
 }
 
-func (d UnitDescriptor) manifestRow(mode SelectionMode, r apix.Route) manifestRoute {
+func (d UnitDescriptor) manifestRow(mode SelectionMode, r apix.Route, listed bool) manifestRoute {
 	e := r.Policy.Effect
 	row := manifestRoute{Unit: d.Declaration.Name, Method: r.Method, Path: r.Pattern,
-		Mountable: mode == ModeFull || (mode == ModeReadOnly && d.readOnly(r))}
+		Mountable: mode == ModeFull || listed || d.readOnly(r), Writable: listed}
 	switch r.Policy.AuthActivity {
 	case apix.AuthReadOnly:
 		row.AuthActivity = "read_only"

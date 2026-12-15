@@ -12,12 +12,15 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/desktopstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/taskintegrationsstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/updatesstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/adminopstail"
 	"github.com/BasedHardware/omi/backend-go/internal/api/appscatalog"
 	"github.com/BasedHardware/omi/backend-go/internal/api/desktop"
 	"github.com/BasedHardware/omi/backend-go/internal/api/edge"
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
+	"github.com/BasedHardware/omi/backend-go/internal/api/taskintegrations"
+	"github.com/BasedHardware/omi/backend-go/internal/api/transcribehttp"
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates"
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
@@ -42,6 +45,8 @@ func requiresRedis(name string) bool {
 		"memories",
 		"review",
 		"screen-frames",
+		"speech-stt-availability",
+		"task-integrations-reads",
 		"task-presence",
 		"userstail",
 		"workstreams":
@@ -113,6 +118,12 @@ func (b *batch) desktopPrompts() (apix.Unit, error) {
 func (b *batch) accountReads() (apix.Unit, error) {
 	s := accountreadsstore.New(b.docs)
 	return userstail.AccountReadsUnit(userstail.AccountReadsPorts{Control: s, Deletion: s, GraceDays: deletionAdmission(false, false).WindowDays})
+}
+
+func (b *batch) sttAvailability() (apix.Unit, error) { return transcribehttp.AvailabilityUnit() }
+
+func (b *batch) taskIntegrationReads() (apix.Unit, error) {
+	return taskintegrations.ReadsUnit(taskintegrationsstore.New(b.docs, nil, nil, nil))
 }
 
 func (b *batch) catalog() (apix.Unit, error) {

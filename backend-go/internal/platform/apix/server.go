@@ -57,6 +57,10 @@ type Config struct {
 	Fences []Fence
 	// ActivityHook is required only by routes declaring AuthWithActivityHooks.
 	ActivityHook ActivityHook
+	// RequestScope, when set, wraps each routed request: the context it returns is the one
+	// admission, the activity hook and the handler see, and done is told the status
+	// written once the request ends. A binary uses it to count per-request effects.
+	RequestScope func(ctx context.Context, method, pattern string) (scoped context.Context, done func(status int))
 }
 
 // DefaultTimeouts returns the duration Python gives each class when no environment
