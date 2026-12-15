@@ -17,6 +17,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	// Conversation reads render dates in owners' time zones; embed the zone database so the
+	// answer never depends on the image's /usr/share/zoneinfo.
+	_ "time/tzdata"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"

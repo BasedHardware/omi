@@ -139,7 +139,15 @@ func (b *batch) chats() (apix.Unit, error) {
 }
 
 func (b *batch) conversations() (apix.Unit, error) {
-	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithBatchStage(strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE"))), slog.Default())
+	if b.metrics != nil && b.conversationReads == nil {
+		m, err := conversationviews.NewReadMetrics(b.metrics)
+		if err != nil {
+			return apix.Unit{}, err
+		}
+		b.conversationReads = m
+	}
+	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithBatchStage(strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE"))), slog.Default()).
+		WithList(b.conversationList, clock.System{}, b.conversationReads)
 	return conversations.Unit(views, clock.System{}), nil
 }
 
