@@ -137,8 +137,10 @@ Its wall/RTF scenarios remain unqualified until the lead fills the timing table.
 
 ### Protected record custody
 
-While a protected owner admits Go sessions (`to_go` or `go`), the native
-record drain can finish an existing `record_pending` reservation on Python.
+For protected and external owners pinned to `to_go` or `go`, Python can
+finish an existing native `record_pending` reservation. An external pin
+requires `go_batch_external=true`. Closing the percentage to zero does
+not require another sync upload before that recording can finish.
 The reservation must match the owner, conversation, privacy generation and
 canonical record identity. The admission transaction checks the current seal
 and claims the content ledger with the jobs. A partial page also checks the
@@ -148,7 +150,9 @@ the Python log. Ordinary sync and WAL admission keep their existing fences.
 With `GO_BATCH_NATIVE_RECORD_ROUTE=on`, an eligible listed record may go to
 workerd. Its claim rechecks the owner epoch, reservation and sealed revision
 before writing the Go fence and submit token. Ambiguous replies retain Go
-custody. The reverse seal (`to_python`) and external pins grant no exception.
+custody. External pins cannot claim native recordings on Go, even for
+a listed owner. During the reverse seal (`to_python`), Python admission
+and ordered merge remain fenced until handback completes.
 
 ### Batch projection summary custody
 

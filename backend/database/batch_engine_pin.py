@@ -31,6 +31,12 @@ class EnginePin:
     def admits_go(self) -> bool:
         return self.engine in ('to_go', 'go')
 
+    def permits_reserved_recording(self, owner: Mapping) -> bool:
+        # Sync custody is separate from an existing native reservation. A
+        # closed ramp need not wait for another upload to drain that record.
+        # Only absent (protected) or exactly True (external) are valid markers.
+        return self.admits_go and (EXTERNAL_PIN not in owner or owner[EXTERNAL_PIN] is True)
+
     @property
     def merges_python(self) -> bool:
         # to_go drains Python. Go drains during to_python until the reverse seal.
@@ -61,9 +67,7 @@ def read_pin(owner: Mapping) -> EnginePin:
 
 def require_python_admission(owner: Mapping, *, reserved_recording: bool = False) -> None:
     pin = read_pin(owner)
-    # Protected session uploads and already-reserved native captures have
-    # distinct custody. Neither external handoff nor the reverse seal opts in.
-    if reserved_recording and pin.admits_go and EXTERNAL_PIN not in owner:
+    if reserved_recording and pin.permits_reserved_recording(owner):
         return
     if pin.engine != 'python':
         batch_rollout.go_admission_required.inc()

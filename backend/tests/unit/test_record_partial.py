@@ -1259,7 +1259,8 @@ async def test_record_probe_keeps_each_windows_speech(monkeypatch, speech_first,
     assert calls == ([2, 2] if speech_first else [30])
 
 
-async def test_partial_page_cannot_cross_go_parent_custody(source, audio):
+@pytest.mark.parametrize('marker', [{}, {'go_batch_external': True}])
+async def test_partial_page_cannot_cross_go_parent_custody(source, audio, marker):
     store, client, _ = source
     audio.add(100)
     assert finish(source) == 'partial_finished'
@@ -1267,7 +1268,7 @@ async def test_partial_page_cannot_cross_go_parent_custody(source, audio):
     parent = pending(source)
     page = record_partial.page_content(parent['partial_run'])
     owner = record_partial.owner_key('synthetic')
-    client.rows[('batch_pipeline_dev_owners', owner)] = {'batch_engine': 'go', 'batch_engine_epoch': 3}
+    client.rows[('batch_pipeline_dev_owners', owner)] = {'batch_engine': 'go', 'batch_engine_epoch': 3, **marker}
     key = 'synthetic/' + parent['record_content_id']
     store.run(lambda tx: tx.put('content', key, {'engine': 'go', 'kind': 'native_record', 'job_id': 'held'}))
     await audio.drain()
@@ -1276,3 +1277,32 @@ async def test_partial_page_cannot_cross_go_parent_custody(source, audio):
     store.run(lambda tx: tx.put('content', key, {}))
     await audio.drain()
     assert store.run(lambda tx: tx.get('content', 'synthetic/' + page))['dispatch_protocol'] == 'batch_v1'
+
+
+async def test_external_pin_rejects_a_copied_partial_parent_at_another_key(source, audio, monkeypatch):
+    from database.batch_engine_pin import GoAdmissionRequired
+
+    store, client, _ = source
+    audio.add(100)
+    assert finish(source) == 'partial_finished'
+    await audio.drain()
+    parent = pending(source)
+    owner = record_partial.owner_key('synthetic')
+    client.rows[('batch_pipeline_dev_owners', owner)] = {
+        'batch_engine': 'go',
+        'batch_engine_epoch': 3,
+        'go_batch_external': True,
+    }
+    store.run(lambda tx: tx.put('jobs', 'other', dict(parent, segment_id='other')))
+    original = record_partial.admit_record_units
+
+    def redirect(*args, **kwargs):
+        kwargs['intake']['record_partial_parent'] = 'other'
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(record_partial, 'admit_record_units', redirect)
+    with pytest.raises(GoAdmissionRequired):
+        await audio.drain()
+    page = record_partial.page_content(parent['partial_run'])
+    assert not store.run(lambda tx: tx.get('content', 'synthetic/' + page))
+    assert pending(source)['state'] == 'record_pending'

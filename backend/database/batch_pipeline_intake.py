@@ -248,9 +248,10 @@ def admit(
         # record_origin alone also describes ordinary desktop sync uploads.
         native_reservation = False
         if binding.native_record and binding.record_origin and reserved_recording and binding.target_conversation_id:
-            parent_content = record_identity(binding.owner_id, binding.target_conversation_id)[0]
+            parent_content, parent_segment = record_identity(binding.owner_id, binding.target_conversation_id)
             native_reservation = (
-                pending.get('record_content_id') == parent_content
+                (partial_parent or binding.segment_ids[0]) == parent_segment
+                and pending.get('record_content_id') == parent_content
                 and pending.get('privacy_generation') == binding.privacy_generation
                 and all(item.conversation_id == binding.target_conversation_id for item in items)
             )
