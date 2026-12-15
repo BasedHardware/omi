@@ -59,6 +59,7 @@ type ListRequest struct {
 	Owner                  string
 	Limit, Offset          int
 	Statuses, Sources      []string // after Python's defaulting and splitting
+	SourcesSent            bool     // raw sources parameter non-empty: Python's reveal reads the raw string, so "," is not the default Home
 	IncludeDiscarded       bool
 	Start, End             *time.Time
 	StartNaive, EndNaive   bool // str(datetime) in the scope differs for naive input

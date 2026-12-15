@@ -40,7 +40,7 @@ func TestShapes(t *testing.T) {
 		},
 		Visibility{IncludeDiscarded: true, Presentation: true, IncludeRecordings: true, HideHome: true,
 			CaptureOnly: true, ShowHeld: true, Now: at},
-		ListRequest{Owner: owner, Limit: 1, Offset: 0, Statuses: []string{"in_progress"}, Sources: nil,
+		ListRequest{Owner: owner, Limit: 1, Offset: 0, Statuses: []string{"in_progress"}, Sources: nil, SourcesSent: true,
 			IncludeDiscarded: false, Start: &at, End: &at, StartNaive: true, EndNaive: false, FolderID: &owner,
 			Starred: &starred, Cursor: &mode, HomeModeHeader: &mode, Now: at},
 		HomeMode{DefaultHome: true, V3Home: true, ShowHeld: false, Arm: "indexed", Echo: true, Cutoff: &at, Restart: false},
