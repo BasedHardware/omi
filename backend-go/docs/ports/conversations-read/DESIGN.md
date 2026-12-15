@@ -1,0 +1,57 @@
+# conversations-read: the read model for the conversation list and detail (SCA-9191)
+
+This unit is the Go read model behind `GET /v1/conversations` and `GET /v1/conversations/{id}`. It is built from components under `internal/adapters/conversationviews/readmodel/`, each over the shared types in `readmodel.go`. The routes, the D4 admission, the folder embedding and the committed-view renderer are in [the conversations note](../conversations/DESIGN.md). This note does not repeat them. Python reference: the corpus `MANIFEST.json` (`python.commit`, currently `79afbb481ffd`).
+
+## Component chain
+- **List:** `ListRequest` (with `SourcesSent`) → `homemode` (legacy or indexed Home, cutoff) → `convstore.New(tx, owner, &budget)` → `pagefill.Fill`, with:
+  - visibility: `rowvisible.Visible`;
+  - prepare: `storedcodec.Transcript` → `rowprep.Prepare`, given `rowfacts` and `voicefacts`;
+  - cursor: `pagecursor`.
+
+  Then `homeproject.ListRow` → `convwire.EncodeList`.
+- **Detail:** `detailread.Resolve` (tombstone, sync bridge) → decode and `rowprep` → `detailread.LiveSummary` → `homeproject.DetailHold` → `detailread.PresentNoteSections` → `convwire.Encode`.
+- Components import only `readmodel` and allowed platform packages, never each other (archcheck roles). Only the integration in `conversationviews` composes them.
+
+## Rules
+1. **Budget.** There is one `*readmodel.Budget` per list request. Only `pagefill` charges the rows that `Window` and `Hydrate` return, row by row as Python's `budgeted_stream_iter` does. `convstore` charges only `Get`, `Photos` and `Subscription`, +1 per existing document. The part-blob loader charges +1 per blob. Nothing on the detail path checks the budget. A spent budget truncates the page, as Python's `_PageFill` does; it is not an error.
+2. **Python raises → Go does not serve the row.** Where Python raises (a 500), the component returns a typed error and the whole request fails, never a skipped row.
+3. **Go cannot prove the bytes → a typed, counted refusal**, never a guess.
+4. **Cost.** Go bills no more Firestore reads per request than Python's recorded `then.cost`. Known allowance: `int-window-500-boundary`, at most +1.
+
+## Error mapping
+| Component outcome | Answer |
+| --- | --- |
+| `pagefill.ErrUnsupported`, or any shape outside the served gate (for example `offset > 0`) | `conversations.ErrUnsupported`: the request stays on Python by route rule, and no user ever sees a 5xx for it |
+| Python-raises (`rowvisible.ErrPythonRaises`, `*homeproject.RaiseError`) | 500 for the whole request |
+| Go-refuses (`convwire.ErrUnproven`, `readmodel.ErrUnprovable`, non-timestamp refill, odd subscription period end, locked list `structured`) | 503 with Python's retry body and `Retry-After: 2` |
+
+## Counters
+Specified, and added by integration step I1 (open until it merges): `apid_conversation_read_refused_total{route,reason}` (reason: a fixed component string), `apid_conversation_read_truncated_total{route,cause}` (cause: `documents`, `deadline` or `loader`) and `apid_conversation_read_cutoff_missing_total`.
+
+## Cut or deferred
+- **Cut:** C8 `listbookmark` and offset pages. `readmodel.Anchor` stays nil, so `Plan` and `Fill` keep their signatures for C8's return.
+- **Deferred:** the Home list stays capped pending the paid-lock decision, and detail stays at partial weight until the paid-lock heal leaves the read path (`int-detail-heal-hard-stop`).
+
+## Implicit state
+- Python creates `users/{uid}/home_list_index/cutoff` on first indexed use, a write Go does not make. With no cutoff, Go answers legacy Home, which is Python's own answer without one, and counts it.
+- The transcribing hold is derived at read time from row stamps and the clock (`transcribing_hold.deadline`: a 24 h bound from the pending, deadline or episode stamp, moved by `record_admitted_at`). No job or cache lookup is involved.
+- Python's `read_admissions` is live only on the `prod` and `dev` stages. It is not recorded; open.
+- A cursor is a stateless signed token: an HMAC under `ENCRYPTION_SECRET`, with the query scope hash and a TTL. Go and Python mint byte-equal tokens (`internal/adapters/conversationviews/readmodel/pagecursor/testdata/crosscheck.sh`).
+- Home mode reads the Redis keys `conversations_v3:client_capable:{uid}` and `episodes:client_seen:{uid}`, and never writes them.
+
+## Crash and race table
+The read path writes nothing, so a crash at any step leaves no state, and a retry re-reads. The lock, deletion, part-rewrite and visibility interleavings are in [the conversations note](../conversations/DESIGN.md#crash-and-race-table).
+
+| Interleaving | Durable authority | Result and retry |
+| --- | --- | --- |
+| Rows change between a cursor's mint and its use | the stored sort key the token names | the next page resumes after that position, as in Python |
+| The hold deadline passes between two reads | row stamps and the clock | the next read shows `Couldn't transcribe`; no write either way |
+| Python creates the cutoff during a Go read | the cutoff document in Go's snapshot | absent → legacy and counted; the next read is indexed |
+| The budget or deadline runs out mid-page | none (request-scoped) | a truncated page; the client pages on |
+
+## How parity is proven
+The proof is `backend-go/parity/corpus/conversations-read/`: recorded-Python cases with `then.taps` at every component boundary, unpacked per component to `readmodel/<pkg>/testdata/goldens/taps.json.gz`. Each component's test scores its taps at 1.00. To re-record or check, run from `backend/`:
+
+`../backend-go/scripts/with-firestore.sh ../backend-go/parity/port_goldens/conv_record.sh [--check]`
+
+`parity/port_goldens/conv_cases.py` generates the cases (seeds through Python's write encoder; synthetic owners only), and `readmodel/readmodeltest` loads the taps in Go.
