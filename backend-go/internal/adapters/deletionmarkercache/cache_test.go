@@ -16,6 +16,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/deletionmarkercache/deletionmarkercachetest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
@@ -124,7 +125,8 @@ func pythonWriter(t *testing.T, client *redisx.Client, name, u, token string) {
 }
 
 func TestScriptsArePythons(t *testing.T) {
-	if pythonScript(t, "_READ") != readScript || pythonScript(t, "_PUBLISH") != publishScript {
+	if pythonScript(t, "_READ") != readScript || pythonScript(t, "_PUBLISH") != publishScript ||
+		pythonScript(t, "_BEGIN") != deletionmarkercachetest.Begin || pythonScript(t, "_END") != deletionmarkercachetest.End {
 		t.Fatal("Go's scripts differ from backend/database/fsr_read_cache.py")
 	}
 	src, err := os.ReadFile(pythonCache)

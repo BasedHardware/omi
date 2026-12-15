@@ -47,10 +47,10 @@ samples for promotion.
 
 | Metric | Emitter and event | Metric labels |
 |---|---|---|
-| `omi_batch_rollout_intake_total` | Python sync edge, once per logical attempt at the selected engine's final admission boundary. A new or replayed durable receipt is `ok`. A failed attempt to obtain one is `error`. Go multipart RPCs count as one attempt at the edge. | `engine=go\|python`, `outcome=ok\|error`, `serving_revision` |
-| `omi_batch_rollout_session_total` | Shared Python enrichment consumer, for claimed, stamped first-summary work. Counts a processed callback as `ok`, and dependency retries, unavailable or unreadable output, or uncaught failures as `error`. Ordinary custody deferrals, lost claims and superseded work do not count. The label identifies the engine that produced the obligation. | `engine=go\|python`, `outcome=ok\|error`, `serving_revision` |
+| `omi_batch_rollout_intake_total` | Python sync edge, once per logical attempt at the selected engine's final admission boundary. A new or replayed durable receipt is `ok`. A failed attempt to obtain one is `error`. Go multipart RPCs count as one attempt at the edge. A Go send that could not leave within 25 s of its cohort check is `deadline` (SCA-9064). | `engine=go\|python`, `outcome=ok\|error\|deadline`, `serving_revision` |
+| `omi_batch_rollout_session_total` | Python enrichment on the serving task handler, for stamped first-summary obligations. The first usable summary commit counts as `ok`. Successfully parking a current obligation for unreadable input or exhausting its empty-output budget without a banked summary counts as `error`. Retries, deferrals, stale work, and intentional discards add zero. The engine label identifies the producer of the obligation. | `engine=go\|python`, `outcome=ok\|error`, `serving_revision` |
 | `omi_batch_rollout_completed_units_total` | Workerd and Python scheduler. A new fenced settlement of a successful compute unit counts once in each engine, including silence and no recoverable speech. A replay of the same settlement adds zero. The counters measure each engine's native unit and can include work outside the external comparison cohort. | `engine=go\|python` |
-| `omi_batch_rollout_closed_to_summary_seconds` | Shared Python summary commit path. Observe the first usable durable summary for a stamped obligation from the last-speech timestamp when it agrees with the persisted finish. Both engines use the existing closed-to-summary bucket boundaries. | `engine=go\|python`, `serving_revision`, `le` on buckets |
+| `omi_batch_rollout_closed_to_summary_seconds` | Shared Python summary commit path. Observe the first usable durable summary for a stamped obligation from the canonical `sync_recorded_end_at` written by either assignment engine, or explicit `last_speech_at` when that receipt is absent. The close must agree with the effective persisted finish and pass clock validation. Both engines use the existing closed-to-summary bucket boundaries. | `engine=go\|python`, `serving_revision`, `le` on buckets |
 | `omi_batch_rollout_close_clock_total` | Same commit path. Counts the clock evidence for each first durable summary on a stamped obligation, including coverage gaps. | `engine=go\|python`, `outcome=observed\|missing_clock\|finish_mismatch\|invalid_clock`, `serving_revision` |
 | `omi_batch_rollout_failures_total` | Python, on the engine-fence rejection or failed handback. The explicit `go_admission_required` reason records the typed exception. Malformed pins, conflicting custody and other handback failures have separate reasons. An acknowledged drain in progress does not increment a failure. | `engine=python`, `reason=go_admission_required\|invalid_engine_pin\|custody_conflict\|handback_error`, `serving_revision` |
 | `omi_go_batch_custody_failures_total` | Workerd, at external admission or seal. A stale sealed epoch and a conflicting existing manifest have distinct reasons. Seal store failures and sealed-receipt read failures are separately visible. | `reason=epoch_sealed\|receipt_conflict\|seal_error\|sealed_receipts_error` |
@@ -72,6 +72,16 @@ leave the comparison open. Go adapter billing needs a crosswalk to the same
 eligible logical units as Python and complete billed-operation receipts.
 Clock coverage and the eligibility of the session and completion observations
 still require a matched census.
+Each closed-to-summary observation is a first-summary success with an
+accepted close clock. Use the close clock outcomes to measure coverage against
+all first-summary successes. An enrichment obligation may collect audio from
+multiple compute units. Reconcile those populations in the paired replay
+before using either as an eligible-unit denominator. Start the comparison
+after the session metric's serving revision changes, so the window contains
+only the durable-outcome definition.
+The Go external-upload publisher records the session capture end on its
+placeholder and later publications. A session with an untrusted chunk clock
+is excluded from latency observations.
 The proposed 15-minute intake/session/units/latency floors remain unverified
 at 2% (50/50/50/5), 25% (500/500/500/50) and 100% (2,000/2,000/2,000/200).
 

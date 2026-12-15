@@ -19,7 +19,7 @@
 {{- fail "the canary route admits only /v2/desktop/update-policy" }}
 {{- end }}
 {{- /* Units apid can load in --mode=read-only (cmd/apid --dump-routes --mode=read-only). */}}
-{{- $readOnlyUnits := list "action-items" "appscatalog" "chat-sessions" "conversations" "desktop" "edge" "entitlements" "folders" "goals" "insights" "memories" "review" "screen-frames" "staged-tasks" "telemetry" "updates" "user-content" "users" }}
+{{- $readOnlyUnits := list "action-items" "appscatalog" "chat-sessions" "conversations" "desktop" "edge" "entitlements" "folders" "goals" "insights" "memories" "review" "screen-frames" "staged-tasks" "telemetry" "updates" "user-content" "users" "synchttp-receipts-wait" }}
 {{- $allowlist := $canary.allowlist }}
 {{- if not (kindIs "slice" $allowlist) }}
 {{- fail "canary.allowlist must be a list of read-only units" }}
@@ -37,7 +37,7 @@
 {{- end }}
 {{- /* Existing keys only: references to the backend's Secret, never new secrets. */}}
 {{- $secretNames := list "GITHUB_TOKEN" "ADMIN_KEY" "GOOGLE_MAPS_API_KEY" "ENCRYPTION_SECRET" }}
-{{- $envNames := list "ADMIN_KEY_AUTH_ENABLED" "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD" "REVIEW_SURFACE_MODE" "DESKTOP_UPDATE_POINTERS_MODE" "APID_DELETION_MARKER_CACHE" "FSR_DELETION_NEGATIVE_TTL_SECONDS" }}
+{{- $envNames := list "ADMIN_KEY_AUTH_ENABLED" "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD" "REVIEW_SURFACE_MODE" "DESKTOP_UPDATE_POINTERS_MODE" "APID_DELETION_MARKER_CACHE" "FSR_DELETION_NEGATIVE_TTL_SECONDS" "APID_DATABASE_URL" "APID_DATABASE_IAM_AUTH" }}
 {{- $extraNames := list }}
 {{- range $canary.secretEnv }}
 {{- if not (and (has .name $secretNames) .secret .key) }}
@@ -47,9 +47,23 @@
 {{- end }}
 {{- range $canary.env }}
 {{- if not (and (has .name $envNames) (kindIs "string" .value)) }}
-{{- fail "canary.env entries are {name, value} with a string value and name in ADMIN_KEY_AUTH_ENABLED, MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD, REVIEW_SURFACE_MODE, DESKTOP_UPDATE_POINTERS_MODE, APID_DELETION_MARKER_CACHE, FSR_DELETION_NEGATIVE_TTL_SECONDS" }}
+{{- fail "canary.env entries are {name, value} with a string value and name in ADMIN_KEY_AUTH_ENABLED, MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD, REVIEW_SURFACE_MODE, DESKTOP_UPDATE_POINTERS_MODE, APID_DELETION_MARKER_CACHE, FSR_DELETION_NEGATIVE_TTL_SECONDS, APID_DATABASE_URL, APID_DATABASE_IAM_AUTH" }}
 {{- end }}
 {{- $extraNames = append $extraNames .name }}
+{{- if eq .name "APID_DATABASE_URL" }}
+{{- /* Cloud SQL IAM login (#28610): no password anywhere in the URL, and TLS required. */}}
+{{- if not (regexMatch "^postgres://[^:@/]+@[^/@]+/[A-Za-z0-9_]+\\?sslmode=(require|verify-ca|verify-full)$" .value) }}
+{{- fail "APID_DATABASE_URL is postgres://<IAM user>@<host>:<port>/<db>?sslmode=require: no password, TLS required" }}
+{{- end }}
+{{- end }}
+{{- if and (eq .name "APID_DATABASE_IAM_AUTH") (ne .value "true") }}
+{{- fail "APID_DATABASE_IAM_AUTH must be \"true\": apid logs in to Cloud SQL as its own service account, never with a password" }}
+{{- end }}
+{{- end }}
+{{- if has "synchttp-receipts-wait" $allowlist }}
+{{- if not (and (has "APID_DATABASE_URL" $extraNames) (has "APID_DATABASE_IAM_AUTH" $extraNames)) }}
+{{- fail "canary.allowlist unit synchttp-receipts-wait requires APID_DATABASE_URL and APID_DATABASE_IAM_AUTH in canary.env" }}
+{{- end }}
 {{- end }}
 {{- if ne (len (uniq $extraNames)) (len $extraNames) }}
 {{- fail "canary.secretEnv and canary.env repeat a name" }}

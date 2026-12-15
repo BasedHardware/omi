@@ -106,6 +106,7 @@ func (x *exchange) gate(ctx context.Context) *reply {
 	}
 	decision := rules.Gate(marker.Exists, marker.Status)
 	if !decision.Blocked {
+		x.gated = true
 		return nil
 	}
 	refused := fromRules(rules.GateRefused(decision))

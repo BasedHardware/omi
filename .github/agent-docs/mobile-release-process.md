@@ -23,7 +23,9 @@ rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
    Apple review overlaps soak. The approved binary must pass admission before
    the train attaches a phase and requests release. An unfinished phase blocks
    normal submissions. A paused phase needs an operator.
-3. **Android** retains the Tue/Thu 13:30 UTC train and 10% initial exposure.
+3. **The regular train** checks both stores at 01:30 and 13:30 UTC daily.
+   Android begins at 10% exposure. Active rollouts retain their observation
+   windows. The iOS cycle and TestFlight soak still apply.
 4. **Rollout watch** checks every four hours. Both Codemagic dispatchers wait
    up to 120 minutes including queue time and propagate terminal failures.
 
@@ -203,6 +205,8 @@ The internal dispatcher advances an iOS or Android baseline only after explicit
 platform-matched distribution evidence. Upload/build completion alone is not a
 distribution receipt. The current destination policy remains TestFlight
 internal for iOS and Play internal with alpha promotion for Android.
+For a pinned main build, the dispatcher uses the verified checkout SHA.
+The clone can include later changes that still need a build.
 
 Play held changes (2026-10-26 → 10-27, 2026-10-28 → 11-21, again since
 2026-11-21 16:53Z): Play's requirement for the `changesNotSentForReview`
@@ -250,7 +254,9 @@ changesNotSentForReview to true", and fails on anything else. It records the
 mode Play accepted as the artifact `play-internal-publish-<normal|held>.json`
 (and the log line `PLAY_INTERNAL_PUBLISH_MODE=`). `mobile_distribution.py`
 counts the build as distributed only when that step succeeded and exactly one
-mode artifact exists, and attaches the mode as `play_review_mode`. When the
+mode artifact exists, and attaches the mode as `play_review_mode`. When
+Codemagic bundles the receipt, the dispatcher checks the ZIP entry, schema,
+internal track and matching mode before advancing the baseline. When the
 newest distributed build is `held`, the dispatcher prints the reminder below.
 A normal-mode build reaches internal testers at once. A held one is committed
 but not installable until Send for review is pressed.
@@ -439,7 +445,7 @@ continues to use minute-precision receipts.
 
 ### Ladder liveness and automatic brakes (SCA-6956)
 
-`mobile_rollout_watch.yml` runs every 4 hours independently of the Tue/Thu
+`mobile_rollout_watch.yml` runs every 4 hours independently of the twice-daily
 production train (the legacy 26-hour cross-platform `LADDER FROZEN` coupling
 and `gate_freeze_override` input were retired under SCA-6956). On every tick,
 each active rollout is evaluated directly through `app/scripts/mobile_release_health.py`:
@@ -600,13 +606,15 @@ and verifies the new submission through its regular App Store readback.
   The collector authenticates the GitHub run/check evidence before the local
   verifier accepts it; a missing token fails the tag build closed.
 - Codemagic internal dispatch passes an evaluated source-SHA pin as an
-  environment variable; the internal workflow compares it with its checked-out
-  `HEAD` before doing build work. A branch move therefore fails closed.
+  environment variable. The checkout step verifies that the clone contains
+  the pin, then checks out that exact commit or fails before building.
 - The dispatcher fetches Codemagic build details and requires a normalized,
   platform-matched post-publish receipt before a platform baseline advances.
-  iOS requires every App Store Connect task to succeed; Android requires the
-  settled Codemagic publishing action. Missing, failed, or unknown evidence
-  keeps that platform pending.
+  Both platforms require successful publishing. On iOS the separate App
+  Store Connect distribution task must succeed. A `finished` task needs a
+  matching build ID, completion time and explicit null error. Android also
+  requires the Play step and receipt above for self-healing publishes.
+  Missing, failed, or unknown evidence keeps that platform pending.
 - App Store Connect beta-group membership and automatic distribution are
   operator-owned. An uploaded/processed IPA is not proof that the intended
   group can receive it; verify the configured group and its capabilities in
@@ -628,3 +636,42 @@ time spent waiting in Publishing overview therefore uses part of the 14-day
 protection window. A held production draft also blocks the rollout brake's
 stage path by design; use Play Console to resolve that state during an
 incident.
+
+## Signed Shorebird fixes
+
+Run the Codemagic `mobile-shorebird-check` before enabling a platform. The
+`omi_mobile_ota` group holds the encrypted service-account key. Only set
+`OMI_SHOREBIRD_IOS=true` or `OMI_SHOREBIRD_ANDROID=true` after testing a
+signed dev release, patch activation and rollback. Unset means ordinary
+Flutter. A failed enabled release stops the build. The first compatible
+binary for each platform still goes through its usual store process.
+
+Use OTA for reviewed Dart fixes to existing behavior. Route features,
+permissions, native code, plugins, assets and migrations through the stores.
+Check the entire delta since the store source, including generated inputs.
+Keep the normal release-admission checks. Never override Shorebird diff checks.
+
+1. Copy the exact `Omi OTA base …` line from the store build log. On the
+   eligible fix commit create an annotated tag with that subject, for example
+   `git tag -a v1.2.3+1234-r1-ios-patch-cm -m "$base_line" "$fix_sha"`.
+   Push that individual tag. Use `android` for Play and increment the retry
+   suffix for each new attempt. The source tag identifies the fix. The base
+   compiler flags preserve binary provenance.
+2. Codemagic targets only the specified release on staging. From `app/`,
+   use `shorebird preview --flavor prod --release-version 1.2.3+1234 --track staging -d DEVICE`.
+   Verify startup, recording, sync, offline behavior and a natural restart
+   on the target device. Check the actual patch number in Shorebird.
+3. For a verified fix start a limited rollout using
+   `shorebird patches promote --flavor prod --platforms ios --release-version 1.2.3+1234 --patch-number 1 --rollout 10`.
+   Check crash, startup, recording and sync health before using
+   `shorebird patches rollout` with the same release, patch and platform and
+   `--percentage 50`, then 100. Hold on missing evidence. For a regression use
+   `shorebird patches rollback --flavor prod --platforms ios --release-version 1.2.3+1234 --patch-number 1`.
+   Verify on a device after the rollback check and next cold launch.
+   Clearing the CI switch affects future builds only.
+
+Join platform, store build and running `shorebird_patch` in analytics to the
+Shorebird patch source revision. Zero means the base binary. Measure merge
+to first observed production use separately from 24-hour reach among
+previously active installations. Keep unobserved installs in the denominator.
+A download alone does not count. Recording sessions are never restarted.

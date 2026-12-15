@@ -11,15 +11,19 @@ from __future__ import annotations
 
 import argparse
 import http.client
+import io
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
 import urllib.request
+import zipfile
+import zlib
 from typing import Any, Iterable, Optional
 
-from mobile_distribution import PLAY_REVIEW_MODE_KEY, is_baseline_eligible, normalize_codemagic_build
+from mobile_distribution import PLAY_REVIEW_MODE_KEY, SETTLED_STATUSES, is_baseline_eligible, normalize_codemagic_build
 
 BUILDS_API = "https://api.codemagic.io/builds"
 MOBILE_WORKFLOWS = ("ios-internal-auto", "android-internal-auto")
@@ -207,6 +211,41 @@ def newest_built_sha(builds: Iterable[dict[str, Any]], *, platform: str = "ios")
     return build_sha(newest) if newest is not None else None
 
 
+def _bundle_mode(artifact: dict, token: str) -> str | None:
+    """Read the small Play receipt from Codemagic's bundled extra artifacts."""
+    url = artifact.get("url")
+    size = artifact.get("size")
+    if (
+        not isinstance(url, str)
+        or not re.fullmatch(r"https://api[.]codemagic[.]io/artifacts/[a-f0-9-]{36}/[a-f0-9-]{36}/[A-Za-z0-9_-]+[.]zip", url)
+        or url.rsplit("/", 1)[1] != artifact.get("name")
+        or not isinstance(size, int)
+        or not 0 < size <= 65536
+    ):
+        return None
+    request = urllib.request.Request(url)
+    request.add_unredirected_header("x-auth-token", token)
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            raw = response.read(size + 1)
+        if len(raw) != size:
+            return None
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            files = [f for f in archive.infolist() if not f.is_dir()]
+            if len(files) != 1 or files[0].file_size > 1024:
+                return None
+            match = re.fullmatch(r"build/play-internal-publish/play-internal-publish-(normal|held)[.]json", files[0].filename)
+            if not match:
+                return None
+            mode = match.group(1)
+            receipt = json.loads(archive.read(files[0]))
+            if receipt == {"schema": "omi-play-internal-publish/v1", "track": "internal", "mode": mode}:
+                return mode
+    except (OSError, ValueError, RuntimeError, EOFError, http.client.HTTPException, zipfile.BadZipFile, zlib.error):
+        return None
+    return None
+
+
 def last_built(
     app_id: str, workflow_id: str, token: str, *, platform: Optional[str] = None
 ) -> Optional[dict[str, Any]]:
@@ -214,7 +253,7 @@ def last_built(
     selected_platform = platform or WORKFLOW_PLATFORMS.get(workflow_id)
     if selected_platform is None:
         raise DispatchError(f"unknown mobile workflow {workflow_id}")
-    detailed_builds: list[dict[str, Any]] = []
+    details = []
     for build in payload.get("builds") or []:
         if not isinstance(build, dict):
             continue
@@ -225,10 +264,25 @@ def last_built(
             candidate = detail_payload.get("build", detail_payload)
             if isinstance(candidate, dict):
                 detail = candidate
-        detailed_builds.append(
-            normalize_codemagic_build(detail, platform=selected_platform, workflow_id=workflow_id)
+        if detail.get("appId", build.get("appId", app_id)) != app_id:
+            continue
+        if detail.get("branch", build.get("branch", "main")) != "main":
+            continue
+        if str(detail.get("status")).lower() not in SETTLED_STATUSES:
+            continue
+        details.append(detail)
+    # Stop after the newest eligible timestamp instead of fetching every old ZIP.
+    candidates = []
+    for detail in sorted(details, key=lambda row: str(row.get("createdAt") or ""), reverse=True):
+        if candidates and candidates[0].get("createdAt") != detail.get("createdAt"):
+            break
+        normalized = normalize_codemagic_build(
+            detail, platform=selected_platform, workflow_id=workflow_id,
+            read_bundle_mode=lambda artifact: _bundle_mode(artifact, token),
         )
-    return newest_built(detailed_builds, platform=selected_platform)
+        if is_baseline_eligible(normalized, platform=selected_platform):
+            candidates.append(normalized)
+    return newest_built(candidates, platform=selected_platform)
 
 
 def is_ancestor(sha: str) -> bool:

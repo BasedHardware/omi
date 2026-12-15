@@ -10,6 +10,7 @@ from enum import Enum
 from typing import Any
 
 from google.api_core.exceptions import FailedPrecondition, NotFound
+from utils.observability import batch_rollout
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 
@@ -89,24 +90,24 @@ def record_empty_failure(
     outbox = client.collection(collection).document(document_id)
 
     @track_queue_transaction(firestore.transactional)
-    def commit(transaction: Any) -> EmptyFailureOutcome:
+    def commit(transaction: Any) -> tuple[EmptyFailureOutcome, tuple[str, float] | None]:
         old = outbox.get(transaction=transaction).to_dict() or {}
         if old.get('owner') != owner or old.get('task_token') != token or old.get('dormant'):
-            return EmptyFailureOutcome.STALE
+            return EmptyFailureOutcome.STALE, None
         if expected_version is not None and old.get('version') != expected_version:
-            return EmptyFailureOutcome.SUPERSEDED
+            return EmptyFailureOutcome.SUPERSEDED, None
         reference = (
             client.collection('users').document(old['uid']).collection('conversations').document(old['conversation_id'])
         )
         conversation = reference.get(transaction=transaction).to_dict() or {}
         if not python_owns_finalization(conversation):
-            return EmptyFailureOutcome.OWNER_MISMATCH
+            return EmptyFailureOutcome.OWNER_MISMATCH, None
         enriched = bool(conversation.get('summary_output_present') or conversation.get('summary_completed_at'))
         if not enriched and conversation.get('summary_processing_owner') != owner:
             # This worker still owns the outbox, but lost the content fence.
             # Record the custody race without charging either failure budget.
             transaction.update(outbox, {'summary_empty_outcome': EmptyFailureOutcome.OWNER_MISMATCH.value})
-            return EmptyFailureOutcome.OWNER_MISMATCH
+            return EmptyFailureOutcome.OWNER_MISMATCH, None
         failures = min(MAX_EMPTY_FAILURES, old.get('summary_empty_failures', 0) + 1)
         blocked = failures >= MAX_EMPTY_FAILURES
         updates: dict[str, Any] = {
@@ -158,19 +159,23 @@ def record_empty_failure(
         if conversation_updates:
             transaction.update(reference, conversation_updates)
         transaction.update(outbox, updates)
-        return EmptyFailureOutcome.BLOCKED if blocked else EmptyFailureOutcome.RETRY
+        source = batch_rollout.summary_source(old) if blocked and not enriched else None
+        return (EmptyFailureOutcome.BLOCKED if blocked else EmptyFailureOutcome.RETRY), source
 
     try:
         # ``_Transactional`` replays the same transaction id on contention, which cannot
         # work once Firestore has retired that id; ``run_transactional`` restarts with a
         # fresh one. A strike that still cannot land must not fail the request: the row
         # keeps its debt and the caller re-arms it for a bounded retry.
-        return run_transactional(client, commit)
+        result, failed_source = run_transactional(client, commit)
     except Exception as error:
         if not is_retryable_firestore_transaction_error(error):
             raise
         logger.warning('event=summary_empty_failure outcome=unavailable reason=%s', firestore_failure_reason(error))
         return EmptyFailureOutcome.UNAVAILABLE
+    if failed_source is not None:
+        batch_rollout.observe_session(failed_source[0], 'error')
+    return result
 
 
 def record_first_week_attempt_failure(

@@ -37,6 +37,7 @@ type exchange struct {
 	start        time.Time
 	principal    Principal
 	authed       bool
+	gated        bool // the deletion gate read the tenant's marker and admitted it
 	cancelStream context.CancelFunc
 
 	status     int
