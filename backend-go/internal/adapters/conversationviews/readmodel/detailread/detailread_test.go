@@ -124,6 +124,8 @@ type fakeSource struct {
 	photos     map[string][]any
 	paid       string
 	photoReads int
+	subNow     time.Time
+	tombReads  int
 }
 
 func (f *fakeSource) Window(readmodel.Query) ([]readmodel.Stored, error) {
@@ -149,7 +151,8 @@ func (f *fakeSource) Photos(id string) ([]any, error) {
 	return f.photos[id], nil
 }
 
-func (f *fakeSource) Subscription() (active, paid bool, err error) {
+func (f *fakeSource) Subscription(now time.Time) (active, paid bool, err error) {
+	f.subNow = now
 	switch f.paid {
 	case "paid":
 		return true, true, nil
@@ -160,7 +163,17 @@ func (f *fakeSource) Subscription() (active, paid bool, err error) {
 	}
 }
 
-func (f *fakeSource) Tombstoned(id string) (bool, error) { return f.tombstones[id], nil }
+func (f *fakeSource) Tombstoned(id string) (bool, error) {
+	f.tombReads++
+	return f.tombstones[id], nil
+}
+
+// testNow is the request clock the tests pass; Python's subscription check is replaced in the
+// oracle, so its value only has to reach Subscription.
+func testNow() time.Time { return time.Date(2026, 12, 1, 10, 30, 0, 0, time.UTC) }
+
+// noBlobAbsent: every synthetic oracle row prepares (inline transcripts).
+func noBlobAbsent(readmodel.Stored) bool { return false }
 
 // TestResolveMatchesPython replays get_conversation_by_id's answers: Resolve, then the source
 // check, over the same stored documents. The synthetic rows are visible and prepare to
@@ -199,7 +212,7 @@ func TestResolveMatchesPython(t *testing.T) {
 }
 
 func detailAnswer(src *fakeSource, owner string, q readmodel.DetailQuery) map[string]any {
-	stored, err := Resolve(src, owner, q)
+	stored, err := Resolve(src, owner, q, testNow(), noBlobAbsent)
 	if err == nil {
 		err = CheckSource(readmodel.Row(stored.Fields), q)
 	}
@@ -253,22 +266,45 @@ func TestDumpsMatchesPython(t *testing.T) {
 	}
 }
 
-// TestResolveWithoutTombstonesRefusesBridge: a source that cannot read deleted_conversations
-// never serves a bridge successor, but still serves a row that is not deleted.
-func TestResolveWithoutTombstonesRefusesBridge(t *testing.T) {
-	inner := &fakeSource{rows: map[string]map[string]any{
-		"donor": {"id": "donor", "deleted": true, "sync_merged_into": "live"},
-		"live":  {"id": "live", "has_photos": false},
-	}}
-	src := struct{ readmodel.Source }{inner}
-	if _, err := Resolve(src, "u", readmodel.DetailQuery{ID: "donor"}); !errors.Is(err, ErrBridgeUnchecked) {
-		t.Fatalf("bridge: err = %v, want ErrBridgeUnchecked", err)
+// TestResolveBlobAbsent is read from routers/conversations.py:312-316 and
+// sync_conversation_snapshot.read_redirected: Python prepares the requested row, and a bridge's
+// survivor, before any other check, so a row whose preparation reads as None is 404 before the
+// bridge, recording and lock checks. Lane R records these with C1's row_absent outcome.
+func TestResolveBlobAbsent(t *testing.T) {
+	rows := map[string]map[string]any{
+		"locked":   {"id": "locked", "is_locked": true, "absent": true, "has_photos": false},
+		"donor":    {"id": "donor", "deleted": true, "sync_merged_into": "live", "absent": true},
+		"donor2":   {"id": "donor2", "deleted": true, "sync_merged_into": "gone"},
+		"gone":     {"id": "gone", "absent": true},
+		"live":     {"id": "live", "has_photos": false},
+		"paidlock": {"id": "paidlock", "is_locked": true, "has_photos": false},
 	}
-	if stored, err := Resolve(src, "u", readmodel.DetailQuery{ID: "live"}); err != nil || stored.ID != "live" {
-		t.Fatalf("direct: %v %v", stored.ID, err)
+	absent := func(s readmodel.Stored) bool { return s.Fields["absent"] == true }
+	cases := []struct {
+		id         string
+		paid       string
+		wantStatus int
+		wantTombs  int
+	}{
+		{"locked", "paid", 404, 0},
+		{"donor", "", 404, 0},
+		{"donor2", "", 404, 2},
+		{"paidlock", "paid", 503, 0},
 	}
-	if inner.photoReads != 0 {
-		t.Fatalf("has_photos false read photos %d times", inner.photoReads)
+	for _, c := range cases {
+		src := &fakeSource{rows: rows, paid: c.paid}
+		_, err := Resolve(src, "u", readmodel.DetailQuery{ID: c.id}, testNow(), absent)
+		refusal, ok := errors.AsType[RefusalError](err)
+		if !ok || refusal.Status != c.wantStatus || src.tombReads != c.wantTombs {
+			t.Errorf("%s: err %v, tombstone reads %d; want %d and %d", c.id, err, src.tombReads, c.wantStatus, c.wantTombs)
+		}
+		if c.id == "paidlock" && !src.subNow.Equal(testNow()) {
+			t.Errorf("Subscription got now %v, want %v", src.subNow, testNow())
+		}
+	}
+	src := &fakeSource{rows: rows}
+	if stored, err := Resolve(src, "u", readmodel.DetailQuery{ID: "live"}, testNow(), absent); err != nil || stored.ID != "live" || src.photoReads != 0 {
+		t.Fatalf("live: %v %v, photo reads %d (has_photos false reads none)", stored.ID, err, src.photoReads)
 	}
 }
 

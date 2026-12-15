@@ -15,7 +15,6 @@
 package detailread
 
 import (
-	"errors"
 	"maps"
 	"net/http"
 	"strings"
@@ -43,17 +42,6 @@ const (
 	maxRedirectIDSize = 256
 )
 
-// ErrBridgeUnchecked means a soft-deleted row points at a successor, but the source cannot read
-// users/{uid}/deleted_conversations, which Python checks at every hop. Go does not serve a
-// successor it cannot prove the owner kept.
-var ErrBridgeUnchecked = errors.New("detailread: source cannot read conversation tombstones")
-
-// Tombstones is what following a sync bridge needs beyond readmodel.Source: whether
-// users/{uid}/deleted_conversations/{id} exists.
-type Tombstones interface {
-	Tombstoned(id string) (bool, error)
-}
-
 func notFound() error { return RefusalError{http.StatusNotFound, detailNotFound} }
 
 // Resolve is _get_valid_conversation_by_id(follow_sync_bridge=True) without the heal: the stored
@@ -61,14 +49,18 @@ func notFound() error { return RefusalError{http.StatusNotFound, detailNotFound}
 //
 // A locked row is never healed. Python heals it when the owner is an active paid subscriber
 // within allowance; Go answers 503 with Python's own retry text for every active paid owner
-// (contract §4), and 402 otherwise, as Python does. A row whose prepare reads as None must still
-// answer 404: the caller prepares the returned row and answers 404 when Prepare reports false.
-func Resolve(src readmodel.Source, owner string, q readmodel.DetailQuery) (readmodel.Stored, error) {
+// (contract §4), and 402 otherwise, as Python does; now is the subscription's clock.
+//
+// Python prepares a row before it looks at it, and a row whose preparation reads as None is
+// missing. blobAbsent reports that for a stored row (storedcodec's row_absent); Resolve asks it
+// of the requested row before the bridge, recording and lock checks, and of a bridge's survivor
+// after its hops, as Python prepares the survivor it hydrates.
+func Resolve(src readmodel.Source, owner string, q readmodel.DetailQuery, now time.Time, blobAbsent func(readmodel.Stored) bool) (readmodel.Stored, error) {
 	row, found, err := src.Get(q.ID)
 	if err != nil {
 		return readmodel.Stored{}, err
 	}
-	if !found || len(row.Fields) == 0 {
+	if !found || len(row.Fields) == 0 || blobAbsent(row) {
 		return readmodel.Stored{}, notFound()
 	}
 	bridged := truthy(row.Fields["deleted"])
@@ -76,7 +68,7 @@ func Resolve(src readmodel.Source, owner string, q readmodel.DetailQuery) (readm
 		if !truthy(row.Fields["sync_merged_into"]) {
 			return readmodel.Stored{}, notFound()
 		}
-		if row, found, err = follow(src, owner, q.ID, row); err != nil || !found {
+		if row, found, err = follow(src, owner, q.ID, row); err != nil || !found || blobAbsent(row) {
 			return readmodel.Stored{}, orNotFound(err)
 		}
 	}
@@ -84,7 +76,7 @@ func Resolve(src readmodel.Source, owner string, q readmodel.DetailQuery) (readm
 		return readmodel.Stored{}, notFound()
 	}
 	if truthy(row.Fields["is_locked"]) {
-		return readmodel.Stored{}, lockAnswer(src, row.Fields)
+		return readmodel.Stored{}, lockAnswer(src, row.Fields, now)
 	}
 	return withPhotos(src, row, bridged)
 }
@@ -99,9 +91,9 @@ func orNotFound(err error) error {
 // lockAnswer is what Python answers for a locked row when it cannot heal it. PaidLockRecovery
 // skips a processing_deferred row without reading the subscription; any failure to read the
 // entitlement is RecoveryUnavailable (503).
-func lockAnswer(src readmodel.Source, fields map[string]any) error {
+func lockAnswer(src readmodel.Source, fields map[string]any, now time.Time) error {
 	if !truthy(fields["processing_deferred"]) {
-		active, paid, err := src.Subscription()
+		active, paid, err := src.Subscription(now)
 		if err != nil || active && paid {
 			return RefusalError{http.StatusServiceUnavailable, detailLockRetry}
 		}
@@ -113,10 +105,6 @@ func lockAnswer(src readmodel.Source, fields map[string]any) error {
 // tombstone; the first row that is not deleted is the survivor. The first hop reuses the read
 // the caller already made, where Python reads it again.
 func follow(src readmodel.Source, owner, id string, first readmodel.Stored) (readmodel.Stored, bool, error) {
-	tombs, ok := src.(Tombstones)
-	if !ok {
-		return readmodel.Stored{}, false, ErrBridgeUnchecked
-	}
 	seen := map[string]bool{}
 	row := first
 	for hop := range maxRedirectHops {
@@ -124,7 +112,7 @@ func follow(src readmodel.Source, owner, id string, first readmodel.Stored) (rea
 			return readmodel.Stored{}, false, nil
 		}
 		seen[id] = true
-		found, err := hopRow(src, tombs, id, hop, &row)
+		found, err := hopRow(src, id, hop, &row)
 		if err != nil || !found || !ownHop(row.Fields, owner, id) {
 			return readmodel.Stored{}, false, err
 		}
@@ -145,8 +133,8 @@ func redirectID(id string) bool {
 }
 
 // hopRow checks the hop's tombstone, then reads it; hop 0 is the row already read.
-func hopRow(src readmodel.Source, tombs Tombstones, id string, hop int, row *readmodel.Stored) (bool, error) {
-	gone, err := tombs.Tombstoned(id)
+func hopRow(src readmodel.Source, id string, hop int, row *readmodel.Stored) (bool, error) {
+	gone, err := src.Tombstoned(id)
 	if err != nil || gone {
 		return false, err
 	}
@@ -228,11 +216,14 @@ func OwesEnrichment(r readmodel.Row, q readmodel.DetailQuery) bool {
 // legacy recap redaction, then the generated-note citation cleanup. liveRecap must be
 // `r["id"] == q.ID && LiveRecap(owner, cohort)`: a followed bridge never reads the live recap.
 //
-// Python runs present_generated_note_sections after transcribing_hold and historical_projection
-// (DetailHold). Those set only structured.title, status and wire flags, never sections,
-// overview, transcript_segments, v3_derived or v3_notes_written, so running it here gives the
-// same row; the one exception is historical_projection reading present() on sections this
-// cleanup emptied, on a row that is both historical and v3 notes.
+// Python runs the live-summary block before transcribing_hold and historical_projection
+// (homeproject.DetailHold) and present_generated_note_sections after them, so no single place
+// for Finish matches Python on every row:
+//   - before DetailHold, historical_projection reads present() on note sections this cleanup
+//     emptied (a historical-tier row whose v3 notes are only citations);
+//   - after DetailHold, placeholder_title_wire reads notes_pending() on sections the legacy recap
+//     redaction has not yet removed (an in-progress v3 row with a fallback title, no overview
+//     and section bodies keeps its title, where Python serves an empty one).
 func Finish(r readmodel.Row, c crypt.Codec, owner string, liveRecap bool) readmodel.Row {
 	out := make(readmodel.Row, len(r)+1)
 	maps.Copy(out, r)
