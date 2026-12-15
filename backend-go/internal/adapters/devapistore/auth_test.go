@@ -163,7 +163,7 @@ func TestScopesFromFirestoreAndRedis(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			decoded, valid := decodeCache(string(payload))
+			decoded, valid := decodeCache(fields)
 			expectScopes(t, decoded.Scopes, c.want, nil)
 			if valid != c.valid {
 				t.Fatalf("cache eligibility = %v, want %v", valid, c.valid)
@@ -345,4 +345,39 @@ func TestUnreadableMarkerLetsFirestoreDecide(t *testing.T) {
 			t.Fatalf("want 401, got %v", refusal)
 		}
 	})
+}
+
+// D5. Python leaves a payload that is not a JSON object in place and disables the positive
+// cache for that request: no hit, no fill (api_key_cache.py:93-115). A JSON object that fails
+// validation is a miss and is refilled.
+func TestCachePayloadThatIsNotAnObjectIsLeftInPlace(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		payload string
+		refill  bool
+	}{
+		{payload: "not json"}, {payload: "[1, 2]"}, {payload: "null"}, {payload: `"text"`}, {payload: "42"},
+		{payload: "{}", refill: true}, {payload: `{"user_id": "uid-test-owner"}`, refill: true},
+	} {
+		t.Run(c.payload, func(t *testing.T) {
+			t.Parallel()
+			b := openAuth(t)
+			b.seed(t, true, []any{"goals:read"})
+			do(t, b.probe.Client, "SET", contextKey(b.hash), c.payload)
+			principal, refusal := b.authenticate(t.Context())
+			expectScopes(t, principal.Scopes, []string{"goals:read"}, refusal)
+			stored := do(t, b.probe.Client, "GET", contextKey(b.hash)).Str
+			if c.refill {
+				b.expectCost(t, 5, 1, 1, 1)
+				if stored == c.payload {
+					t.Fatal("an invalid object was not refilled")
+				}
+				return
+			}
+			b.expectCost(t, 5, 0, 1, 1)
+			if stored != c.payload {
+				t.Fatalf("malformed entry replaced with %q", stored)
+			}
+		})
+	}
 }

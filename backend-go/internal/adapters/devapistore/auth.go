@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -179,9 +178,10 @@ func decodeCredential(fields map[string]any, id string) (credential, bool) {
 	return credential{UserID: uid, KeyID: id, AppID: appID, Scopes: scopes, Version: cacheVersion}, reusable
 }
 
-func decodeCache(raw string) (credential, bool) {
-	var data map[string]any
-	if json.Unmarshal([]byte(raw), &data) != nil || data["auth_context_version"] != float64(cacheVersion) || data["app_id"] != appID {
+// decodeCache validates a cached JSON object as _valid_cached_auth_context does. An invalid
+// one is a miss, refilled from Firestore.
+func decodeCache(data map[string]any) (credential, bool) {
+	if data["auth_context_version"] != float64(cacheVersion) || data["app_id"] != appID {
 		return credential{}, false
 	}
 	id := textField(data, "key_id")
