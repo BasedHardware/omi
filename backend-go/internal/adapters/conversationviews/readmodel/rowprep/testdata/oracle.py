@@ -451,6 +451,102 @@ case(
     suggestable=['rv-allowed'],
 )
 
+# ---- cases: manual speaker assignments ------------------------------------------------------
+
+LABELLED = [
+    segment(0, 'Speaker one says.', speaker_id=1, speaker='SPEAKER_01', speaker_id_scope='scope-a'),
+    segment(1, 'Speaker two says.', speaker_id=2, speaker='SPEAKER_02', speaker_id_scope='scope-a'),
+    segment(2, 'Speaker zero says.', speaker_id=0, speaker='SPEAKER_00', speaker_id_scope='scope-a',
+            person_id='p-kept', speaker_match_source='voice'),
+    segment(3, 'Already labelled.', speaker_id=3, speaker='SPEAKER_03', speaker_id_scope='scope-a',
+            person_id='p-3', speaker_identity_status='not_user', speaker_label_source='manual'),
+]
+RECEIPT = {
+    'speakers': {
+        '1': {'person_id': 'p-1', 'is_user': False, 'generation': 2},
+        '2': {'rejection': {'kind': 'not_a_person'}, 'generation': 3},
+        ' 3 ': {'person_id': 'p-3', 'generation': 1},
+    },
+    'segments': {'seg-0': {'is_user': True, 'generation': 5}},
+    'voices': {'["scope-a","SPEAKER_0"]': {'person_id': 'p-voice', 'generation': 4, 'source': 'carried'}},
+}
+case('rowprep-manual-speakers-inline', base_row(transcript_segments=LABELLED, manual_speaker_assignments=RECEIPT))
+case(
+    'rowprep-manual-speakers-compressed',
+    base_row(
+        transcript_segments=LABELLED,
+        manual_speaker_assignments=zipped_json(RECEIPT),
+        manual_speaker_assignments_compressed=True,
+    ),
+)
+case(
+    'rowprep-manual-speakers-encrypted',
+    base_row(
+        transcript_segments=LABELLED,
+        manual_speaker_assignments=sealed_json(RECEIPT),
+        manual_speaker_assignments_compressed=True,
+    ),
+)
+case(
+    'rowprep-manual-speakers-corrupt',
+    base_row(
+        transcript_segments=LABELLED,
+        manual_speaker_assignments=b'not zlib',
+        manual_speaker_assignments_compressed=True,
+    ),
+)
+case('rowprep-manual-speakers-not-a-map', base_row(transcript_segments=LABELLED, manual_speaker_assignments=[1, 2]))
+case('rowprep-manual-speakers-null', base_row(transcript_segments=LABELLED, manual_speaker_assignments=None))
+case('rowprep-manual-speakers-no-transcript', base_row(manual_speaker_assignments=RECEIPT))
+case(
+    'rowprep-manual-speakers-rejection-overridden',
+    base_row(
+        transcript_segments=LABELLED,
+        manual_speaker_assignments={
+            'speakers': {'2': {'rejection': {'kind': 'not_me'}, 'generation': 3}},
+            'segments': {'seg-x': {'speaker_id': 2, 'person_id': 'p-later', 'generation': 6}},
+        },
+    ),
+)
+case(
+    'rowprep-manual-speakers-scoped',
+    base_row(
+        transcript_segments=LABELLED,
+        manual_speaker_assignments={
+            'speakers': {
+                '1': {'person_id': 'p-carried', 'source': 'carried', 'speaker_id_scope': 'scope-b', 'generation': 1},
+                '2': {'person_id': 'p-legacy', 'source': 'recording_legacy', 'generation': 1},
+                '0': {'rejection': {'kind': 'not_me'}, 'speaker_id_scope': 'scope-b', 'generation': 1},
+            },
+            'segments': {
+                'seg-3': {'segment_only': True, 'rejection': {'kind': 'not_me'}, 'generation': 9},
+            },
+        },
+    ),
+)
+case(
+    'rowprep-manual-speakers-generation-type-clash',
+    base_row(
+        transcript_segments=LABELLED,
+        manual_speaker_assignments={
+            'speakers': {'1': {'person_id': 'p-1', 'generation': 'two'}},
+            'segments': {'seg-0': {'is_user': True, 'generation': 1}},
+        },
+    ),
+)
+SEALED_LABELLED = [segment(0, 'Sealed speaker one.', speaker_id=1)]
+case(
+    'rowprep-manual-speakers-enhanced',
+    base_row(
+        data_protection_level='enhanced',
+        transcript_segments=sealed_json(SEALED_LABELLED),
+        transcript_segments_compressed=True,
+        manual_speaker_assignments=sealed_json({'speakers': {'1': {'person_id': 'p-1', 'generation': 1}}}),
+        manual_speaker_assignments_compressed=True,
+    ),
+    transcript=('encrypted', 'ok', SEALED_LABELLED),
+)
+
 
 if __name__ == '__main__':
     json.dump([run(spec) for spec in CASES], sys.stdout, indent=1, sort_keys=True)

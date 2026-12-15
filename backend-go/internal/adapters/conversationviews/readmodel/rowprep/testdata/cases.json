@@ -899,7 +899,7 @@
       }
      },
      "transcript_segments": {
-      "stringValue": "1cOFnBPOch32OEYbBz+YTFFU7gvdqfovnit8/Lyp+D9nnG1GcKDDHzUFALC2UX4F/zwhLW6G0rzE+bhFIRdWRDMQgQqRf/isK32dy0NusqWAGCHDbRQT01fo7jvB1MqLGBH7wFYJA0HKXcY3hEDmSV+DnXiz2Xa5EGOFIJrwa1CHqcneP1dB3dbpGT69fOLjJHqkebpBCyDO1KkwjItliATW4VUS6FIlqDLffQAYD2xzN+fvkJ18zyqj9yesmk5eZAbwrQ38iD26RHiYglnYTh184ap2b6NJ/B+1/xE+XVGrAQ7AGKQBwgHes+8/mq/2MgD9GZXiPQ0flfwsPBcoDwe/dMxJyy8W"
+      "stringValue": "3B08aEtFFrsUejSwhX9xcl86flE5XlNx5Ph7GURhiZQMi38qghz4QXujSk4Uc0hkXW20e9W+OjnG/8WlROGvPZLvOBM2H3aRMzamsS3g5OMvcKmuu//mPSnCdZ5exZR5r//B+t0bFuGXJ8HtMJP78UaqLZujfNirjHLwQiF3sqQ6yhazEkdCcE+gpHZ0M8titb0SHXdbf4ifENBsMYdmK6cC7h3nMix8CAZxK8moQsqRbociRYRa+l8t0bbRPTF7BiVJcLwWdRGJ4NZgq27Va903ID4T45JKSkeWseVkgbaZQcYaLYb5VWxVznTpuwrotU4xA9Cl5vfNA84xWeWjQGUdAF//dFYm"
      },
      "transcript_segments_compressed": {
       "booleanValue": true
@@ -1998,7 +1998,7 @@
       }
      },
      "user_corrections": {
-      "stringValue": "Z+NOTAbVMS1kxsAw6igeVamw/RS8CZW0S8lWPXu5M9WmEvye+pn4Td90dvANfW7mAtWN0YnKlK3FStKLi86hkAexobhQw5uATqRAINV/"
+      "stringValue": "laniuT/B4+ela+Adl5itKKMeGPjmmP4GK9CD4th7HHrq6yJ/JuX+iaNQl2VDcqNrTU1xuCady5MBDIgzjFJyYVtkLCYJxQ/wcjgrYwrB"
      },
      "user_corrections_compressed": {
       "booleanValue": true
@@ -3392,7 +3392,7 @@
             "stringValue": "SPEAKER_00"
            },
            "speaker_grouping_internal": {
-            "stringValue": "Do+nWy9rS6Kwn670eIwfGEbHXz6geTRUp4KXhIeo6VNJzLMMjrz7e0RfLuJorWzwk0Mu9mn8YblDBJQMaRdeZt1f5aTu13D5ZfDRG1BstHW/Sa2zjgITWiUHX4LFz0+ZQdPv9xQRttEYYCJhMsDKRKLQT/wn/WbSVsgtQ15RlZs+rxTKX6faN++v3b10hyzUbzzVqj8Ukw/XhuZrUeLxUt/0WBEBiwXcBDm2Mgfv0yxyg5wbuxTtrWnV/QSKYunR0MuV1kVDJQWu4x26hc4="
+            "stringValue": "gKOWbPHtBbVB9YKEnKJcdiVzsaM1eNjn7gJaWBC7JVU1B93wHtiK6cUtscHGptviDkC0ohxjSIn9NGbZDleh1Z13QoCg4TltcPEdDFp5m/gWwhR6ntzAC5K8CIklRSUE1TBACU30dP3UoohXKRIHKAvyBu7ZxLg11BSyGvsd/986VA1u/FhjfBj8oy/O6AdwBasDcvyIgZDlIyUzsq2tuQQevB+bkOONuMsUTuvFz/2vssTqxUKqXzad9MOgGiEhj+17tsIc6YP3vAWjUs4="
            },
            "speaker_id": {
             "integerValue": "0"
@@ -3506,7 +3506,7 @@
           "stringValue": "SPEAKER_00"
          },
          "speaker_grouping_internal": {
-          "stringValue": "Do+nWy9rS6Kwn670eIwfGEbHXz6geTRUp4KXhIeo6VNJzLMMjrz7e0RfLuJorWzwk0Mu9mn8YblDBJQMaRdeZt1f5aTu13D5ZfDRG1BstHW/Sa2zjgITWiUHX4LFz0+ZQdPv9xQRttEYYCJhMsDKRKLQT/wn/WbSVsgtQ15RlZs+rxTKX6faN++v3b10hyzUbzzVqj8Ukw/XhuZrUeLxUt/0WBEBiwXcBDm2Mgfv0yxyg5wbuxTtrWnV/QSKYunR0MuV1kVDJQWu4x26hc4="
+          "stringValue": "gKOWbPHtBbVB9YKEnKJcdiVzsaM1eNjn7gJaWBC7JVU1B93wHtiK6cUtscHGptviDkC0ohxjSIn9NGbZDleh1Z13QoCg4TltcPEdDFp5m/gWwhR6ntzAC5K8CIklRSUE1TBACU30dP3UoohXKRIHKAvyBu7ZxLg11BSyGvsd/986VA1u/FhjfBj8oy/O6AdwBasDcvyIgZDlIyUzsq2tuQQevB+bkOONuMsUTuvFz/2vssTqxUKqXzad9MOgGiEhj+17tsIc6YP3vAWjUs4="
          },
          "speaker_id": {
           "integerValue": "0"
@@ -3769,7 +3769,7 @@
             "stringValue": "SPEAKER_00"
            },
            "speaker_grouping_internal": {
-            "stringValue": "s9cl7HfaHapCOEv93yntnWGU27Pbh6hlZcF2y02qcPfz82dcJVb42l2xNthIbgwan/6YVWJ9OdsodRi08G4UoXrWPNJle7+EHtktQSus0Q2VWYXv+VMxaDp09srut1EEuX5v6kRydlaUGcN9CZfSUKMp0fhPp73FhKyuQyKX01sQLd/jyPfxJPAD2oui/xI3TL0Kdj8Jpw5K9b06PgGvPhfJwJWYQuWAkKkuO5ytPGrdTO95oEqcNj4="
+            "stringValue": "CAHsHyWWxHguCXE7lL83SYeXpBH5Qx0UpJ14pRWK5NvMEXG6j7zfrdUTm3sIklvPGJoBawCuYbmABYRFHSDZdvZcZiO5m7VEpuuFYNhcWja5N/9WLR2WSn+9pDXXN2KNZhGTFStRFX+iinWdAHXgm5kQ/vmg1Kx42soQnhre14OWOS3R0Y8J9da/7oTd6z7meTSIAv2d+ccA0B/AusfBiKEfkeCSRCshQbfwv9eL2YFTS+HS1SP5Zno="
            },
            "speaker_id": {
             "integerValue": "0"
@@ -3802,7 +3802,7 @@
             "stringValue": "SPEAKER_01"
            },
            "speaker_grouping_internal": {
-            "stringValue": "ihThB/MF1dsFWtoQKkc3u2051AwV7pnHjmpK/TnyUj4jU2dyeGJ0EbVc+5VySxb2G5m8xPXn/dBPcrfGw7vISflGgjFWwsanmHafkF0KkaQLQoQZtyCmLMtT7xDuk/AN2mTU4eEJc8ujScFiBA7BkV03nyrinW+ACOPlP93ftT1dp/V4liztNQIQDD9JYgK8LYo="
+            "stringValue": "Ytb9KJjnMfa7jdlSq7vz47hLAsLHDlWJMcUjSasYHAm6Fz6FiGt4Vbw2lM9HddU7XRzKXN5kAONnhVDZDsmuGZndsshbFwk+xiBc+YqnvMdj3rLop7ynrr9M+nULJfcYFbkPbAqkvrXvyvyYje01Rw508kO1Htvoo7zm+69q17AJyfSytuNt1u7j4J7HKwpghXo="
            },
            "speaker_id": {
             "integerValue": "1"
@@ -3835,7 +3835,7 @@
             "stringValue": "SPEAKER_02"
            },
            "speaker_grouping_internal": {
-            "stringValue": "sM6xOUg7XYw9WFlYbceUoYcadVgrISIo9qcYSyri6YlgEaNG7KadTzszuxr75X1aA9euGHimsbYuxHNnaH005wEbh+blsPk1FMtK9O40QEawgoKpr5ORUScEJYkdzIHeh5oMocxPkxTZLruVGusg/UVQupsAt7FqGqBokYquik8MKRlKk8YcoGIIMU+/aKfD/n0vPpn2GEcR3w=="
+            "stringValue": "mDBzg2omnfCc9wfwKHaNgp03WxNOGpGgOL8gMJMyvTwLjBsfuuKkTY20xXhWF7Gfs3sA6breVyKhBb+SjQjz+g/ycTNGTfRg30VpTkEAN+pKC+bSUDYrUf0tQBtNHZqJP0JpNl1OzuyZ71Q2dIZ3YV5waDJvj0x/OYusbMPztlOly1pa0+xeJquXH7nYpZ13eGj6F1gW58oBgQ=="
            },
            "speaker_id": {
             "integerValue": "2"
@@ -3901,7 +3901,7 @@
           "stringValue": "SPEAKER_00"
          },
          "speaker_grouping_internal": {
-          "stringValue": "s9cl7HfaHapCOEv93yntnWGU27Pbh6hlZcF2y02qcPfz82dcJVb42l2xNthIbgwan/6YVWJ9OdsodRi08G4UoXrWPNJle7+EHtktQSus0Q2VWYXv+VMxaDp09srut1EEuX5v6kRydlaUGcN9CZfSUKMp0fhPp73FhKyuQyKX01sQLd/jyPfxJPAD2oui/xI3TL0Kdj8Jpw5K9b06PgGvPhfJwJWYQuWAkKkuO5ytPGrdTO95oEqcNj4="
+          "stringValue": "CAHsHyWWxHguCXE7lL83SYeXpBH5Qx0UpJ14pRWK5NvMEXG6j7zfrdUTm3sIklvPGJoBawCuYbmABYRFHSDZdvZcZiO5m7VEpuuFYNhcWja5N/9WLR2WSn+9pDXXN2KNZhGTFStRFX+iinWdAHXgm5kQ/vmg1Kx42soQnhre14OWOS3R0Y8J9da/7oTd6z7meTSIAv2d+ccA0B/AusfBiKEfkeCSRCshQbfwv9eL2YFTS+HS1SP5Zno="
          },
          "speaker_id": {
           "integerValue": "0"
@@ -3934,7 +3934,7 @@
           "stringValue": "SPEAKER_01"
          },
          "speaker_grouping_internal": {
-          "stringValue": "ihThB/MF1dsFWtoQKkc3u2051AwV7pnHjmpK/TnyUj4jU2dyeGJ0EbVc+5VySxb2G5m8xPXn/dBPcrfGw7vISflGgjFWwsanmHafkF0KkaQLQoQZtyCmLMtT7xDuk/AN2mTU4eEJc8ujScFiBA7BkV03nyrinW+ACOPlP93ftT1dp/V4liztNQIQDD9JYgK8LYo="
+          "stringValue": "Ytb9KJjnMfa7jdlSq7vz47hLAsLHDlWJMcUjSasYHAm6Fz6FiGt4Vbw2lM9HddU7XRzKXN5kAONnhVDZDsmuGZndsshbFwk+xiBc+YqnvMdj3rLop7ynrr9M+nULJfcYFbkPbAqkvrXvyvyYje01Rw508kO1Htvoo7zm+69q17AJyfSytuNt1u7j4J7HKwpghXo="
          },
          "speaker_id": {
           "integerValue": "1"
@@ -3967,7 +3967,7 @@
           "stringValue": "SPEAKER_02"
          },
          "speaker_grouping_internal": {
-          "stringValue": "sM6xOUg7XYw9WFlYbceUoYcadVgrISIo9qcYSyri6YlgEaNG7KadTzszuxr75X1aA9euGHimsbYuxHNnaH005wEbh+blsPk1FMtK9O40QEawgoKpr5ORUScEJYkdzIHeh5oMocxPkxTZLruVGusg/UVQupsAt7FqGqBokYquik8MKRlKk8YcoGIIMU+/aKfD/n0vPpn2GEcR3w=="
+          "stringValue": "mDBzg2omnfCc9wfwKHaNgp03WxNOGpGgOL8gMJMyvTwLjBsfuuKkTY20xXhWF7Gfs3sA6breVyKhBb+SjQjz+g/ycTNGTfRg30VpTkEAN+pKC+bSUDYrUf0tQBtNHZqJP0JpNl1OzuyZ71Q2dIZ3YV5waDJvj0x/OYusbMPztlOly1pa0+xeJquXH7nYpZ13eGj6F1gW58oBgQ=="
          },
          "speaker_id": {
           "integerValue": "2"
@@ -4197,7 +4197,7 @@
             "stringValue": "SPEAKER_00"
            },
            "speaker_grouping_internal": {
-            "stringValue": "JzI2C7bjb+v3KhljyBzUce/Xq5HFsqfxOcDAlyROAvTQUPCM//eMc2r644zcas7LJ/T843MgdM8nkKuWwDJAWx3xd+eCxQEsz3gYQNTMyZ7rfW/sgtQ="
+            "stringValue": "OTk14DvjJX7ixvaK2cadRJ+0A1JcdkbZjPl+lEMdf6kQvHUNY/MM0gLXCdsjo15Kj/v6KhEZdsDSkmhnKJ+iXq+DbM1SM82Hcx1fJuJFu8vDyCZtlT8="
            },
            "speaker_id": {
             "integerValue": "0"
@@ -4338,7 +4338,7 @@
             "stringValue": "SPEAKER_01"
            },
            "speaker_grouping_internal": {
-            "stringValue": "ROXNQ48IwfKCT2nEVnmzDqZxZne+Mkl7qmxGoIta4FLTh0om1/6a8n5Odnf15CB/x5s6Sf6DdDkZyg=="
+            "stringValue": "AEOsDCLoUQBgsHyNvCjhi4XU1QmthTsI6HAgBm7wzoHDhBXOsskwAJQDTcDjL6cAo7mHbmvCOuXVcg=="
            },
            "speaker_id": {
             "integerValue": "1"
@@ -4407,7 +4407,7 @@
           "stringValue": "SPEAKER_00"
          },
          "speaker_grouping_internal": {
-          "stringValue": "JzI2C7bjb+v3KhljyBzUce/Xq5HFsqfxOcDAlyROAvTQUPCM//eMc2r644zcas7LJ/T843MgdM8nkKuWwDJAWx3xd+eCxQEsz3gYQNTMyZ7rfW/sgtQ="
+          "stringValue": "OTk14DvjJX7ixvaK2cadRJ+0A1JcdkbZjPl+lEMdf6kQvHUNY/MM0gLXCdsjo15Kj/v6KhEZdsDSkmhnKJ+iXq+DbM1SM82Hcx1fJuJFu8vDyCZtlT8="
          },
          "speaker_id": {
           "integerValue": "0"
@@ -4548,7 +4548,7 @@
           "stringValue": "SPEAKER_01"
          },
          "speaker_grouping_internal": {
-          "stringValue": "ROXNQ48IwfKCT2nEVnmzDqZxZne+Mkl7qmxGoIta4FLTh0om1/6a8n5Odnf15CB/x5s6Sf6DdDkZyg=="
+          "stringValue": "AEOsDCLoUQBgsHyNvCjhi4XU1QmthTsI6HAgBm7wzoHDhBXOsskwAJQDTcDjL6cAo7mHbmvCOuXVcg=="
          },
          "speaker_id": {
           "integerValue": "1"
@@ -4835,7 +4835,7 @@
             "stringValue": "SPEAKER_00"
            },
            "speaker_grouping_internal": {
-            "stringValue": "6zvcgWhcycJnM+S07mjxPGPZtJOsuzQDL5PsNjrFwPbkGdiZspRKbSI7AW2zpQ4NyrsibCNAdTSIfjpcTT6u99DapHtTENVUrhMZKKIuf0bw0Y8qFlxrNgqzPynYG9MNxOsbactgHlwVk50+Stwfpgfp1BtjInbhh6rrHEGI2KNd6bRV6A250IfU/ZcwdNBkEFUWTMr5TVX7wVSvK45Tgek6aJ9MuArC80vIqi1VZqVN/ebD+eNyzDfLg1HKafkRbl7qJG+HdSgDF5NA7Mc/AGNF6HM="
+            "stringValue": "AW1xkpaRMLJL03blGfRsq2km64CGwZX1+0R2lE9nBggQ8YL7qgfh47ZJyCJrA1DevHhvuBaP2gLEp9CybqMm2P/JcqHMKOXgueCVPDQyAN3eCEzbEjgAx2b6jkBWlgIvxiEWpkTk/oTpmtbpioJbwK6hDnxBeazo1ZxIyMO4Ept3Erybk/qVyt0wtUbTC3FgYIY377xzWqdYqEASHLcy0VtD8udxIHC2glTLnzpVJQ2SwVBRBg0BbF5M2Xe1s4kC79eouS3HL9u5gbhP82jD1ZBNgCA="
            },
            "speaker_id": {
             "integerValue": "0"
@@ -4898,7 +4898,7 @@
             "stringValue": "SPEAKER_02"
            },
            "speaker_grouping_internal": {
-            "stringValue": "8+p2BKXh5kJ8BPlZbKbFp1kj6ycSiudfcYFKchelNme1rE7TCK2Xy9vxs5AaAhPdKwtQo0rnvfLkjzHCrJVJVRIYFmbzGiKOKa2YRA21Xc8JVBfkhmxPpsB04ZRHFItBYd1n2g4s5N74AKM3gkSXh+DyTSNkqcSzs0vn/qPXXIoLRU/pDtRKv58ATotwitrDpyY9Tt5sXs4wVvqVo3GH72QrClsGVgw="
+            "stringValue": "pf/YhU9xSHy2kiZV4IOva+v4PJOImJgz7tn1E/eWnkAhu/+bzdo/CQdFVQ5LtZV0goKKX/Q01gW4Lfy9C2YVLmbkE0XoCnHCa4OptIcI9YltH0avgcMOYZbhAhO5/fCZjTc14COaS97DeiRiXfNODMDiefFnInNbsEHMDsjKPUe7nKLn/O8detF+Wxst7O6O5lUWpb/DOigYnh7etHLg3tTK8KYjdto="
            },
            "speaker_id": {
             "integerValue": "2"
@@ -4931,7 +4931,7 @@
             "stringValue": "SPEAKER_00"
            },
            "speaker_grouping_internal": {
-            "stringValue": "mIB4Q5Yx2PafPOecANnwX22wgERqmuJkHw8XFY8IC2g41DzqJ2MGpxTwJc31LQhTpTxYwv/5/I6iiQLsrOH6viyOdth8bUeM6WQBS8wZHVqQwAjeOQc9U9q80AtBLiGt5lcSSZ0UcP46eqb1KpMp9p0y9OLiAmGAo3OahBoL3u1dlxO9aHs2Vnjyv0qSmjeRd/hunEt9ewgi4scPPP45u0rKlyktBONbKoeGRD4AGQ=="
+            "stringValue": "vFLmDjaqmS1tLOR6fXZRd42AJ4bX/ZA/V7LOQqbqo3vtIFeSiUQDJdYuLbOtiAqwzsaBtYAvUnh6HXdEPSNyaOuWNPdTFvkFoEEW7/lgkdZFnHsg1rGnNObi1eSPWKO0kS0BSrq9e0Ov18xJfUWM5zLxdbkvNrxYPzsp8gzpoJODlY9LinC6s5iGyHxJaGxQM0prdQ0h5E6nXMSc2rgdKcalNydIkQGLeircT3EcIA=="
            },
            "speaker_id": {
             "integerValue": "0"
@@ -4964,7 +4964,7 @@
             "stringValue": "SPEAKER_01"
            },
            "speaker_grouping_internal": {
-            "stringValue": "+NHJ8C4N3gWZrHg1PE2V+V8qxbIgmznnTuZpaoannZNjGN7RuBYUakWj9VP3xmjVw3yjLNvRy+tma6/ZPA6h/aEuCJJeqTd/5AwWPP7sVmWnv5YN8Wi3ODuBkqeSoi+sESnh/06iULrjyPDpm2C694+INIdYFIfYt3/L7gXqhGDoop6sBqli+drZCvLiwhVeKE4x4Nl/BLtn0Tvz1UAku1FEqhr2EYssAoY="
+            "stringValue": "DLIQn+RYhf2oQDQX4xPeYHNWwGFa1txfaukfo7RS7aNxcJUALS++LkxIfcoogU/rTQwAWy8xJFEcKOQNowBBjqgp2MIG+97bS2fGb91V32npLEKmujq/Uw89EVypLPnyn95b6Q3p+q6SKKwRazu867s/m0b3bHH+6CGA1+MZJg5K5j6ol6i6GY3OmTDf72ARqQpATMUZ2vnUtpvr1F1qb4gKPeaFQ2mCwEo="
            },
            "speaker_id": {
             "integerValue": "1"
@@ -4997,7 +4997,7 @@
             "stringValue": "SPEAKER_02"
            },
            "speaker_grouping_internal": {
-            "stringValue": "OcWQKM3h4h9CoByOBfuym5C1bTVeNX9SBE3Wcl6U63kdC9MFkHBkWrW3Z7jr12TItvJyTz76484xzADiP9NT0aWAe9LNk2r5pqyMrgXUU2UJCt2cz+MuS9iWaKcJImKKDMwAtZ2tUDIz3RJbeD9D7gLUFdrYdzvT2wjMAbMf/SDaL1R7ZJrmdgiBBOo9xrbQH3MDnQMHwrbOmrmz7mxsqDVOTR71n1NpnnsZ"
+            "stringValue": "ub6/w8u6qs/k4+ZW715qWd6WQQCW11+SdGEjh98N+utPJqrVjeb+DY4f37TTqkyT9V6i/bYukc3GpKfo5K5OGdYL0ylrZZyuiAb0MsiT+X2OoY4UAbID9xGfhLdNKKEvcPr9WkRaT83Y1C+l61d0ViozyIpIiUTLhtVl1sWkHhu/mdjxnnHb9T5zI6gcxynCAzXx74busb4s3CMn6XX8vcCr/irfBiWCGkbo"
            },
            "speaker_id": {
             "integerValue": "2"
@@ -5063,7 +5063,7 @@
           "stringValue": "SPEAKER_00"
          },
          "speaker_grouping_internal": {
-          "stringValue": "6zvcgWhcycJnM+S07mjxPGPZtJOsuzQDL5PsNjrFwPbkGdiZspRKbSI7AW2zpQ4NyrsibCNAdTSIfjpcTT6u99DapHtTENVUrhMZKKIuf0bw0Y8qFlxrNgqzPynYG9MNxOsbactgHlwVk50+Stwfpgfp1BtjInbhh6rrHEGI2KNd6bRV6A250IfU/ZcwdNBkEFUWTMr5TVX7wVSvK45Tgek6aJ9MuArC80vIqi1VZqVN/ebD+eNyzDfLg1HKafkRbl7qJG+HdSgDF5NA7Mc/AGNF6HM="
+          "stringValue": "AW1xkpaRMLJL03blGfRsq2km64CGwZX1+0R2lE9nBggQ8YL7qgfh47ZJyCJrA1DevHhvuBaP2gLEp9CybqMm2P/JcqHMKOXgueCVPDQyAN3eCEzbEjgAx2b6jkBWlgIvxiEWpkTk/oTpmtbpioJbwK6hDnxBeazo1ZxIyMO4Ept3Erybk/qVyt0wtUbTC3FgYIY377xzWqdYqEASHLcy0VtD8udxIHC2glTLnzpVJQ2SwVBRBg0BbF5M2Xe1s4kC79eouS3HL9u5gbhP82jD1ZBNgCA="
          },
          "speaker_id": {
           "integerValue": "0"
@@ -5126,7 +5126,7 @@
           "stringValue": "SPEAKER_02"
          },
          "speaker_grouping_internal": {
-          "stringValue": "8+p2BKXh5kJ8BPlZbKbFp1kj6ycSiudfcYFKchelNme1rE7TCK2Xy9vxs5AaAhPdKwtQo0rnvfLkjzHCrJVJVRIYFmbzGiKOKa2YRA21Xc8JVBfkhmxPpsB04ZRHFItBYd1n2g4s5N74AKM3gkSXh+DyTSNkqcSzs0vn/qPXXIoLRU/pDtRKv58ATotwitrDpyY9Tt5sXs4wVvqVo3GH72QrClsGVgw="
+          "stringValue": "pf/YhU9xSHy2kiZV4IOva+v4PJOImJgz7tn1E/eWnkAhu/+bzdo/CQdFVQ5LtZV0goKKX/Q01gW4Lfy9C2YVLmbkE0XoCnHCa4OptIcI9YltH0avgcMOYZbhAhO5/fCZjTc14COaS97DeiRiXfNODMDiefFnInNbsEHMDsjKPUe7nKLn/O8detF+Wxst7O6O5lUWpb/DOigYnh7etHLg3tTK8KYjdto="
          },
          "speaker_id": {
           "integerValue": "2"
@@ -5159,7 +5159,7 @@
           "stringValue": "SPEAKER_00"
          },
          "speaker_grouping_internal": {
-          "stringValue": "mIB4Q5Yx2PafPOecANnwX22wgERqmuJkHw8XFY8IC2g41DzqJ2MGpxTwJc31LQhTpTxYwv/5/I6iiQLsrOH6viyOdth8bUeM6WQBS8wZHVqQwAjeOQc9U9q80AtBLiGt5lcSSZ0UcP46eqb1KpMp9p0y9OLiAmGAo3OahBoL3u1dlxO9aHs2Vnjyv0qSmjeRd/hunEt9ewgi4scPPP45u0rKlyktBONbKoeGRD4AGQ=="
+          "stringValue": "vFLmDjaqmS1tLOR6fXZRd42AJ4bX/ZA/V7LOQqbqo3vtIFeSiUQDJdYuLbOtiAqwzsaBtYAvUnh6HXdEPSNyaOuWNPdTFvkFoEEW7/lgkdZFnHsg1rGnNObi1eSPWKO0kS0BSrq9e0Ov18xJfUWM5zLxdbkvNrxYPzsp8gzpoJODlY9LinC6s5iGyHxJaGxQM0prdQ0h5E6nXMSc2rgdKcalNydIkQGLeircT3EcIA=="
          },
          "speaker_id": {
           "integerValue": "0"
@@ -5192,7 +5192,7 @@
           "stringValue": "SPEAKER_01"
          },
          "speaker_grouping_internal": {
-          "stringValue": "+NHJ8C4N3gWZrHg1PE2V+V8qxbIgmznnTuZpaoannZNjGN7RuBYUakWj9VP3xmjVw3yjLNvRy+tma6/ZPA6h/aEuCJJeqTd/5AwWPP7sVmWnv5YN8Wi3ODuBkqeSoi+sESnh/06iULrjyPDpm2C694+INIdYFIfYt3/L7gXqhGDoop6sBqli+drZCvLiwhVeKE4x4Nl/BLtn0Tvz1UAku1FEqhr2EYssAoY="
+          "stringValue": "DLIQn+RYhf2oQDQX4xPeYHNWwGFa1txfaukfo7RS7aNxcJUALS++LkxIfcoogU/rTQwAWy8xJFEcKOQNowBBjqgp2MIG+97bS2fGb91V32npLEKmujq/Uw89EVypLPnyn95b6Q3p+q6SKKwRazu867s/m0b3bHH+6CGA1+MZJg5K5j6ol6i6GY3OmTDf72ARqQpATMUZ2vnUtpvr1F1qb4gKPeaFQ2mCwEo="
          },
          "speaker_id": {
           "integerValue": "1"
@@ -5225,7 +5225,7 @@
           "stringValue": "SPEAKER_02"
          },
          "speaker_grouping_internal": {
-          "stringValue": "OcWQKM3h4h9CoByOBfuym5C1bTVeNX9SBE3Wcl6U63kdC9MFkHBkWrW3Z7jr12TItvJyTz76484xzADiP9NT0aWAe9LNk2r5pqyMrgXUU2UJCt2cz+MuS9iWaKcJImKKDMwAtZ2tUDIz3RJbeD9D7gLUFdrYdzvT2wjMAbMf/SDaL1R7ZJrmdgiBBOo9xrbQH3MDnQMHwrbOmrmz7mxsqDVOTR71n1NpnnsZ"
+          "stringValue": "ub6/w8u6qs/k4+ZW715qWd6WQQCW11+SdGEjh98N+utPJqrVjeb+DY4f37TTqkyT9V6i/bYukc3GpKfo5K5OGdYL0ylrZZyuiAb0MsiT+X2OoY4UAbID9xGfhLdNKKEvcPr9WkRaT83Y1C+l61d0ViozyIpIiUTLhtVl1sWkHhu/mdjxnnHb9T5zI6gcxynCAzXx74busb4s3CMn6XX8vcCr/irfBiWCGkbo"
          },
          "speaker_id": {
           "integerValue": "2"
@@ -13270,7 +13270,7 @@
             "stringValue": "SPEAKER_01"
            },
            "speaker_grouping_internal": {
-            "stringValue": "fp8isW7Ft29dn6jEM3RYO4b61ETsvN3uqsZOG6aPzfWi+8FqgD0KruotHH6ZLeRRfY9xYvn9zEOR2UQGFmQUIWLoW68hS4qtjr6DptbS/Jbb/dfz4qYTsQ=="
+            "stringValue": "kwlRzl4X/vc5eGq8vl9XWNQyjvF4fA8l9P1kWcU50zRurwfNH6mbVHtBjh6xzkE1UVk5ck9grOUpVeMfvodD3+2kjrNOQ5kQ09LyX2M5ccofC5yAgplwcg=="
            },
            "speaker_id": {
             "integerValue": "1"
@@ -13303,7 +13303,7 @@
             "stringValue": "SPEAKER_02"
            },
            "speaker_grouping_internal": {
-            "stringValue": "wjONMARcYE2GKzhvoOdjXFM0pnntN+NLULeOa0guDDiJ1npzkeYuuXjadHQhJsVFTYI18Fmqbfc0LVv3Mh0fX0gH4PS1xl27WK3doMmHLA16cmPfy7PWWg=="
+            "stringValue": "o1PgcwI6L3SeKLFm0Q6Vg+P8fFBszcHvkEksTaraLoPV1T2czUXP6xwW2zyI9RF09cfnqnSwjbaNxClD42fHl9wZYr644mUqNDZ/p7o1M80yxfkCInfIQw=="
            },
            "speaker_id": {
             "integerValue": "2"
@@ -21049,7 +21049,7 @@
           "stringValue": "SPEAKER_01"
          },
          "speaker_grouping_internal": {
-          "stringValue": "fp8isW7Ft29dn6jEM3RYO4b61ETsvN3uqsZOG6aPzfWi+8FqgD0KruotHH6ZLeRRfY9xYvn9zEOR2UQGFmQUIWLoW68hS4qtjr6DptbS/Jbb/dfz4qYTsQ=="
+          "stringValue": "kwlRzl4X/vc5eGq8vl9XWNQyjvF4fA8l9P1kWcU50zRurwfNH6mbVHtBjh6xzkE1UVk5ck9grOUpVeMfvodD3+2kjrNOQ5kQ09LyX2M5ccofC5yAgplwcg=="
          },
          "speaker_id": {
           "integerValue": "1"
@@ -21082,7 +21082,7 @@
           "stringValue": "SPEAKER_02"
          },
          "speaker_grouping_internal": {
-          "stringValue": "wjONMARcYE2GKzhvoOdjXFM0pnntN+NLULeOa0guDDiJ1npzkeYuuXjadHQhJsVFTYI18Fmqbfc0LVv3Mh0fX0gH4PS1xl27WK3doMmHLA16cmPfy7PWWg=="
+          "stringValue": "o1PgcwI6L3SeKLFm0Q6Vg+P8fFBszcHvkEksTaraLoPV1T2czUXP6xwW2zyI9RF09cfnqnSwjbaNxClD42fHl9wZYr644mUqNDZ/p7o1M80yxfkCInfIQw=="
          },
          "speaker_id": {
           "integerValue": "2"
@@ -28935,7 +28935,7 @@
       }
      },
      "transcript_segments": {
-      "stringValue": "8CgxmzV0mX0B0PmgZ8+zGydXsB43eRr+EzRVL5jF1TiJWb7Tk+RXQ+gSk9hWj3RfzBheJ789O2J6+LMstaxggD3kMBN7bNhZpxIkpiWImkI1c8LDkGDJK8G3JuzJXFZaHOPnTx8kdw9OgDcFvoREWDPNk+OWsompXVqnk8YnsVsWwGxIOiEs8fCg+2VF77sX7buOiRuFdZBj0/3z6IAVg99NZJPLlBBC21Xkb5dRQWsdXIbg8ivOdKhcoOL/q7fdcwYB5iDRvVY9ChUhGUhKx8SxpVdZrw381d8MXNrprYdoEIxqJt19KUqX+ymWlnwv0voEY/uc0ajpW6Y0imbr6uLuPCUEF6tEm3p5iFqQXDZ998rARD5OnSGwZ0hpQpbbEt8RRZWtsEsnHSCHNhboccG73BwNiBI/A/YmHPrLarEUNPxKOOmzIoztIkMOoIs2HxYn0Ews6nOu2uafR55fTCzE5TDukxf+FQbv8ER3keGfyq45sXYY7pixSfSFPBqpNVuOUcJFuqFo/9U4UEt+83RAX1Se/J7SyYIp/pN4Uj03xZdH9t47I2zvLK6ihM0ra1/3GgG4WoRqwAWK0bo/fle+C2ewh3KujdIBwYj6vnjbc3UaaL7ypJip2y9hhgXWHtlaBMpWM9hnhwSMyD//yvAs9E8="
+      "stringValue": "ggBHVWWMKoejVvOskkLV8F/7d+Oxu8FsfqQd3th7FqZN0I/npSku84S/fwEmH5gTJtJrgv2qmVSQOIkrwuEOjFVq0G/YyZ4GGtNbeCwSAW1hHLzoLTuxAHnk9DwlneM3gz+uNU1Dxe/PH6yw93bfeQU++yBg2IiBdo+DsVUcOayO+dJkR7iz+g7OtZnOpaC8MUYUBPLXOdYNys566ORQxXXlqlOkWxxWIqOjdxIeimH4qCNdHiElvtrIpXB87Lr+oz3ij+4JafikPQrjw/ZUlktyRo17ptQc6ElO4lgLD9PK5GaHnZGwJXBoYKh3yWg+F+apOWepfsZL13f00tHHjibhxW5PQowZtbFdiJlWLDbCcwxGHUIM0jIloVml/sHZHQDl7T3WFJxX/cdDCJ1sgjF9+tAu6giYj4vNQ01XFI8TJckBCWcg/qGydDSuM4CGDK/OudN8q3FTAYkYhSKf5tphU7zvn9IIqPHbPhEpCYqJm4cX6DswFov42XF82ErNsJpKcJCWaQiNvtr/gz1ywBP+hA7Rgz5MyNuQWvSG1v9BGdImPan3aF/PsztIY3OutjyBNadPPcubm5S6mbMskR1HLpgnszNtn3/Rk/03aG2l/oa7GLcVOpzm0FkbeA0kECGsVba2k+jBIqV7TU9MrwdT"
      },
      "transcript_segments_compressed": {
       "booleanValue": true
@@ -28989,7 +28989,7 @@
           "stringValue": "SPEAKER_00"
          },
          "speaker_grouping_internal": {
-          "stringValue": "vEwohKRrFHS1cTUTGG2KaKnAgZv1hPDDEgRDEd9HtDo2+Aj6JGDVJnJUvwzFFAWVUgxO2A2NssYzf0wFR6ndiCVgpAzRZ/fCMFoCvL168gqEoqcPQfY="
+          "stringValue": "/gdhvSJalHoIVzynozPhZZrI/dYOfLGQTi/ZBh74BhTYsiQgpQjB9TQ0rt/uW9JnJVolZlEZrRuA9lIhocWXss4F8Gcp2jcqVvFhXso+LjMVfX9UpiI="
          },
          "speaker_id": {
           "integerValue": "0"
@@ -31510,7 +31510,7 @@
       }
      },
      "transcript_segments": {
-      "stringValue": "N485PN/FQzbq8OpYZu3oEaEt8LvZrxbYX3K//XJrBzRkv52DjbV4RMGuLKm1ErgF4LXHnZhlX89ucEc/lEkq0cZL12xzGJ02XPCwhzke9w+abX/BbGI5ir5MWe24ob84pT7MlJiK2zvVOMzT7GSTTv1n0Etd4wYx1tOnrimBYXRJ2MsdwTUmLWNl4q9kGISPUEJKn/2kRfuRPprQlmhropiF/irNijgq3+hymGahzOzL6yKwGUjq6tKL/rGlj6cgVFn+M+DSgAKZiyHDQjZmmfmwVL+6W3vkycCSiASh/kfeUmoRBBQKanijMTgIJBr5zEpIfiQM9m+2xvNlR4AOxq4rVNz270AWAURppHS3wyntUqdU40O2D3czTTWf/3LsYl2Sw+LpoRoezQuX+wqxbibOmvVkYvALiJqMAVNJP4GpHNIc0hqnVTcBQe1W2egtLQN73PvxsphpbysE2XdDzGxYbLaeBZv5Ajj/0d261zY="
+      "stringValue": "eDUBiy1Uclyhv0WDgOU8rB/m2XMT7shXtwed8EkpSBl9kV85BTR7wv5AlQqJgiNkZdn6LqUbvDuPo2asf4SfQfEHxAyvUSYzhqImA+Ft0BgRxrp+TELfG9xz/raHA/O3FyaHHRLOxzC2WHKz9m6YPsl5xSkk4zLRuRI/+TeRh7+ZbmCq6YvZkpSookhKRjDpJW4F0nNTMRNeCVhp7/MxeiQJViO8MVdlCkO+ceUSpZonZgWGzUZ0m/c54LTCmRjBTsE8JrcN7Z0MRGF/h79HhXLFLENAPy3e4VFDtdaH4YQDSW3yS98UOE15q78SE28x5EJeRE9FSuRk0ddCDylrqx/noZ9OkCBN1pNBTHZtZLAKMcc4HdLaJlWlE+Lw49e8WmHSIPZkYjhp6CBBULZiM0azvk9/STwf1qty5EMz6xxipbpJ9XvIVhox15g5c6/W8KElTY3FWRBM6ic0ZTpyJaSyETuAimWVfAqwWTPA3eQ="
      },
      "transcript_segments_compressed": {
       "booleanValue": true
@@ -31721,6 +31721,6213 @@
             },
             "text": {
              "stringValue": "Sealed revoked."
+            }
+           }
+          }
+         }
+        ]
+       }
+      },
+      "transcript_segments_compressed": {
+       "booleanValue": true
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-manual-speakers-inline",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "manual_speaker_assignments": {
+      "mapValue": {
+       "fields": {
+        "segments": {
+         "mapValue": {
+          "fields": {
+           "seg-0": {
+            "mapValue": {
+             "fields": {
+              "generation": {
+               "integerValue": "5"
+              },
+              "is_user": {
+               "booleanValue": true
+              }
+             }
+            }
+           }
+          }
+         }
+        },
+        "speakers": {
+         "mapValue": {
+          "fields": {
+           " 3 ": {
+            "mapValue": {
+             "fields": {
+              "generation": {
+               "integerValue": "1"
+              },
+              "person_id": {
+               "stringValue": "p-3"
+              }
+             }
+            }
+           },
+           "1": {
+            "mapValue": {
+             "fields": {
+              "generation": {
+               "integerValue": "2"
+              },
+              "is_user": {
+               "booleanValue": false
+              },
+              "person_id": {
+               "stringValue": "p-1"
+              }
+             }
+            }
+           },
+           "2": {
+            "mapValue": {
+             "fields": {
+              "generation": {
+               "integerValue": "3"
+              },
+              "rejection": {
+               "mapValue": {
+                "fields": {
+                 "kind": {
+                  "stringValue": "not_a_person"
+                 }
+                }
+               }
+              }
+             }
+            }
+           }
+          }
+         }
+        },
+        "voices": {
+         "mapValue": {
+          "fields": {
+           "[\"scope-a\",\"SPEAKER_0\"]": {
+            "mapValue": {
+             "fields": {
+              "generation": {
+               "integerValue": "4"
+              },
+              "person_id": {
+               "stringValue": "p-voice"
+              },
+              "source": {
+               "stringValue": "carried"
+              }
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     },
+     "transcript_segments": {
+      "arrayValue": {
+       "values": [
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 4.0
+           },
+           "id": {
+            "stringValue": "seg-0"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "nullValue": null
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_01"
+           },
+           "speaker_id": {
+            "integerValue": "1"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "start": {
+            "doubleValue": 0.0
+           },
+           "text": {
+            "stringValue": "Speaker one says."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 9.0
+           },
+           "id": {
+            "stringValue": "seg-1"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "nullValue": null
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_02"
+           },
+           "speaker_id": {
+            "integerValue": "2"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "start": {
+            "doubleValue": 5.0
+           },
+           "text": {
+            "stringValue": "Speaker two says."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 14.0
+           },
+           "id": {
+            "stringValue": "seg-2"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "stringValue": "p-kept"
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_00"
+           },
+           "speaker_id": {
+            "integerValue": "0"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "speaker_match_source": {
+            "stringValue": "voice"
+           },
+           "start": {
+            "doubleValue": 10.0
+           },
+           "text": {
+            "stringValue": "Speaker zero says."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 19.0
+           },
+           "id": {
+            "stringValue": "seg-3"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "stringValue": "p-3"
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_03"
+           },
+           "speaker_id": {
+            "integerValue": "3"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "speaker_identity_status": {
+            "stringValue": "not_user"
+           },
+           "speaker_label_source": {
+            "stringValue": "manual"
+           },
+           "start": {
+            "doubleValue": 15.0
+           },
+           "text": {
+            "stringValue": "Already labelled."
+           }
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "inline",
+   "outcome": "ok",
+   "segments": {
+    "arrayValue": {
+     "values": [
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 4.0
+         },
+         "id": {
+          "stringValue": "seg-0"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "nullValue": null
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_01"
+         },
+         "speaker_id": {
+          "integerValue": "1"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "start": {
+          "doubleValue": 0.0
+         },
+         "text": {
+          "stringValue": "Speaker one says."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 9.0
+         },
+         "id": {
+          "stringValue": "seg-1"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "nullValue": null
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_02"
+         },
+         "speaker_id": {
+          "integerValue": "2"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "start": {
+          "doubleValue": 5.0
+         },
+         "text": {
+          "stringValue": "Speaker two says."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 14.0
+         },
+         "id": {
+          "stringValue": "seg-2"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "stringValue": "p-kept"
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_00"
+         },
+         "speaker_id": {
+          "integerValue": "0"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "speaker_match_source": {
+          "stringValue": "voice"
+         },
+         "start": {
+          "doubleValue": 10.0
+         },
+         "text": {
+          "stringValue": "Speaker zero says."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 19.0
+         },
+         "id": {
+          "stringValue": "seg-3"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "stringValue": "p-3"
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_03"
+         },
+         "speaker_id": {
+          "integerValue": "3"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "speaker_identity_status": {
+          "stringValue": "not_user"
+         },
+         "speaker_label_source": {
+          "stringValue": "manual"
+         },
+         "start": {
+          "doubleValue": 15.0
+         },
+         "text": {
+          "stringValue": "Already labelled."
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": false
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "manual_speaker_assignments": {
+       "mapValue": {
+        "fields": {
+         "segments": {
+          "mapValue": {
+           "fields": {
+            "seg-0": {
+             "mapValue": {
+              "fields": {
+               "generation": {
+                "integerValue": "5"
+               },
+               "is_user": {
+                "booleanValue": true
+               }
+              }
+             }
+            }
+           }
+          }
+         },
+         "speakers": {
+          "mapValue": {
+           "fields": {
+            " 3 ": {
+             "mapValue": {
+              "fields": {
+               "generation": {
+                "integerValue": "1"
+               },
+               "person_id": {
+                "stringValue": "p-3"
+               }
+              }
+             }
+            },
+            "1": {
+             "mapValue": {
+              "fields": {
+               "generation": {
+                "integerValue": "2"
+               },
+               "is_user": {
+                "booleanValue": false
+               },
+               "person_id": {
+                "stringValue": "p-1"
+               }
+              }
+             }
+            },
+            "2": {
+             "mapValue": {
+              "fields": {
+               "generation": {
+                "integerValue": "3"
+               },
+               "rejection": {
+                "mapValue": {
+                 "fields": {
+                  "kind": {
+                   "stringValue": "not_a_person"
+                  }
+                 }
+                }
+               }
+              }
+             }
+            }
+           }
+          }
+         },
+         "voices": {
+          "mapValue": {
+           "fields": {
+            "[\"scope-a\",\"SPEAKER_0\"]": {
+             "mapValue": {
+              "fields": {
+               "generation": {
+                "integerValue": "4"
+               },
+               "person_id": {
+                "stringValue": "p-voice"
+               },
+               "source": {
+                "stringValue": "carried"
+               }
+              }
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "status": {
+       "stringValue": "completed"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "category": {
+          "stringValue": "other"
+         },
+         "overview": {
+          "stringValue": "Notes."
+         },
+         "title": {
+          "stringValue": "Planning the garden"
+         }
+        }
+       }
+      },
+      "transcript_segments": {
+       "arrayValue": {
+        "values": [
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 4.0
+            },
+            "id": {
+             "stringValue": "seg-0"
+            },
+            "is_user": {
+             "booleanValue": true
+            },
+            "person_id": {
+             "nullValue": null
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_01"
+            },
+            "speaker_id": {
+             "integerValue": "1"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "speaker_identity_status": {
+             "stringValue": "user"
+            },
+            "speaker_label_source": {
+             "stringValue": "manual"
+            },
+            "speaker_match_source": {
+             "nullValue": null
+            },
+            "start": {
+             "doubleValue": 0.0
+            },
+            "text": {
+             "stringValue": "Speaker one says."
+            }
+           }
+          }
+         },
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 9.0
+            },
+            "id": {
+             "stringValue": "seg-1"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "nullValue": null
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_02"
+            },
+            "speaker_id": {
+             "integerValue": "2"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "speaker_identity_status": {
+             "stringValue": "unknown"
+            },
+            "speaker_label_source": {
+             "nullValue": null
+            },
+            "speaker_match_source": {
+             "nullValue": null
+            },
+            "start": {
+             "doubleValue": 5.0
+            },
+            "text": {
+             "stringValue": "Speaker two says."
+            }
+           }
+          }
+         },
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 14.0
+            },
+            "id": {
+             "stringValue": "seg-2"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "stringValue": "p-voice"
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_00"
+            },
+            "speaker_id": {
+             "integerValue": "0"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "speaker_identity_status": {
+             "stringValue": "not_user"
+            },
+            "speaker_label_source": {
+             "stringValue": "carried"
+            },
+            "speaker_match_source": {
+             "nullValue": null
+            },
+            "start": {
+             "doubleValue": 10.0
+            },
+            "text": {
+             "stringValue": "Speaker zero says."
+            }
+           }
+          }
+         },
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 19.0
+            },
+            "id": {
+             "stringValue": "seg-3"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "stringValue": "p-3"
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_03"
+            },
+            "speaker_id": {
+             "integerValue": "3"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "speaker_identity_status": {
+             "stringValue": "not_user"
+            },
+            "speaker_label_source": {
+             "stringValue": "manual"
+            },
+            "start": {
+             "doubleValue": 15.0
+            },
+            "text": {
+             "stringValue": "Already labelled."
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-manual-speakers-compressed",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "manual_speaker_assignments": {
+      "bytesValue": "eJxtjj0PgjAQhv9KczMkfOji5sDkYnQU0zRwkoq2TVtcSP+7RzExAZam9/R9r88IzqDo0To4sBHyeBoateKypQlMmkPCQDo+OLREHuLlkEiHCq3wUiuCRSBSxLbFJzY/PEIvVVyjtOeCz5shLOvlRFjJtr4vYZnOwxR32L1R+VmchjSLt7+ot8PKcx+rHy0bnIu3GlyjDaaihqSG67k6nqoLz2q4b8nE5kpoN+nowdITpRphrcQWQghfX6luKw=="
+     },
+     "manual_speaker_assignments_compressed": {
+      "booleanValue": true
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     },
+     "transcript_segments": {
+      "arrayValue": {
+       "values": [
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 4.0
+           },
+           "id": {
+            "stringValue": "seg-0"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "nullValue": null
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_01"
+           },
+           "speaker_id": {
+            "integerValue": "1"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "start": {
+            "doubleValue": 0.0
+           },
+           "text": {
+            "stringValue": "Speaker one says."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 9.0
+           },
+           "id": {
+            "stringValue": "seg-1"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "nullValue": null
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_02"
+           },
+           "speaker_id": {
+            "integerValue": "2"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "start": {
+            "doubleValue": 5.0
+           },
+           "text": {
+            "stringValue": "Speaker two says."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 14.0
+           },
+           "id": {
+            "stringValue": "seg-2"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "stringValue": "p-kept"
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_00"
+           },
+           "speaker_id": {
+            "integerValue": "0"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "speaker_match_source": {
+            "stringValue": "voice"
+           },
+           "start": {
+            "doubleValue": 10.0
+           },
+           "text": {
+            "stringValue": "Speaker zero says."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 19.0
+           },
+           "id": {
+            "stringValue": "seg-3"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "stringValue": "p-3"
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_03"
+           },
+           "speaker_id": {
+            "integerValue": "3"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "speaker_identity_status": {
+            "stringValue": "not_user"
+           },
+           "speaker_label_source": {
+            "stringValue": "manual"
+           },
+           "start": {
+            "doubleValue": 15.0
+           },
+           "text": {
+            "stringValue": "Already labelled."
+           }
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "inline",
+   "outcome": "ok",
+   "segments": {
+    "arrayValue": {
+     "values": [
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 4.0
+         },
+         "id": {
+          "stringValue": "seg-0"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "nullValue": null
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_01"
+         },
+         "speaker_id": {
+          "integerValue": "1"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "start": {
+          "doubleValue": 0.0
+         },
+         "text": {
+          "stringValue": "Speaker one says."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 9.0
+         },
+         "id": {
+          "stringValue": "seg-1"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "nullValue": null
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_02"
+         },
+         "speaker_id": {
+          "integerValue": "2"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "start": {
+          "doubleValue": 5.0
+         },
+         "text": {
+          "stringValue": "Speaker two says."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 14.0
+         },
+         "id": {
+          "stringValue": "seg-2"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "stringValue": "p-kept"
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_00"
+         },
+         "speaker_id": {
+          "integerValue": "0"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "speaker_match_source": {
+          "stringValue": "voice"
+         },
+         "start": {
+          "doubleValue": 10.0
+         },
+         "text": {
+          "stringValue": "Speaker zero says."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 19.0
+         },
+         "id": {
+          "stringValue": "seg-3"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "stringValue": "p-3"
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_03"
+         },
+         "speaker_id": {
+          "integerValue": "3"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "speaker_identity_status": {
+          "stringValue": "not_user"
+         },
+         "speaker_label_source": {
+          "stringValue": "manual"
+         },
+         "start": {
+          "doubleValue": 15.0
+         },
+         "text": {
+          "stringValue": "Already labelled."
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": false
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "manual_speaker_assignments": {
+       "mapValue": {
+        "fields": {
+         "segments": {
+          "mapValue": {
+           "fields": {
+            "seg-0": {
+             "mapValue": {
+              "fields": {
+               "generation": {
+                "integerValue": "5"
+               },
+               "is_user": {
+                "booleanValue": true
+               }
+              }
+             }
+            }
+           }
+          }
+         },
+         "speakers": {
+          "mapValue": {
+           "fields": {
+            " 3 ": {
+             "mapValue": {
+              "fields": {
+               "generation": {
+                "integerValue": "1"
+               },
+               "person_id": {
+                "stringValue": "p-3"
+               }
+              }
+             }
+            },
+            "1": {
+             "mapValue": {
+              "fields": {
+               "generation": {
+                "integerValue": "2"
+               },
+               "is_user": {
+                "booleanValue": false
+               },
+               "person_id": {
+                "stringValue": "p-1"
+               }
+              }
+             }
+            },
+            "2": {
+             "mapValue": {
+              "fields": {
+               "generation": {
+                "integerValue": "3"
+               },
+               "rejection": {
+                "mapValue": {
+                 "fields": {
+                  "kind": {
+                   "stringValue": "not_a_person"
+                  }
+                 }
+                }
+               }
+              }
+             }
+            }
+           }
+          }
+         },
+         "voices": {
+          "mapValue": {
+           "fields": {
+            "[\"scope-a\",\"SPEAKER_0\"]": {
+             "mapValue": {
+              "fields": {
+               "generation": {
+                "integerValue": "4"
+               },
+               "person_id": {
+                "stringValue": "p-voice"
+               },
+               "source": {
+                "stringValue": "carried"
+               }
+              }
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      },
+      "manual_speaker_assignments_compressed": {
+       "booleanValue": true
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "status": {
+       "stringValue": "completed"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "category": {
+          "stringValue": "other"
+         },
+         "overview": {
+          "stringValue": "Notes."
+         },
+         "title": {
+          "stringValue": "Planning the garden"
+         }
+        }
+       }
+      },
+      "transcript_segments": {
+       "arrayValue": {
+        "values": [
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 4.0
+            },
+            "id": {
+             "stringValue": "seg-0"
+            },
+            "is_user": {
+             "booleanValue": true
+            },
+            "person_id": {
+             "nullValue": null
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_01"
+            },
+            "speaker_id": {
+             "integerValue": "1"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "speaker_identity_status": {
+             "stringValue": "user"
+            },
+            "speaker_label_source": {
+             "stringValue": "manual"
+            },
+            "speaker_match_source": {
+             "nullValue": null
+            },
+            "start": {
+             "doubleValue": 0.0
+            },
+            "text": {
+             "stringValue": "Speaker one says."
+            }
+           }
+          }
+         },
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 9.0
+            },
+            "id": {
+             "stringValue": "seg-1"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "nullValue": null
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_02"
+            },
+            "speaker_id": {
+             "integerValue": "2"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "speaker_identity_status": {
+             "stringValue": "unknown"
+            },
+            "speaker_label_source": {
+             "nullValue": null
+            },
+            "speaker_match_source": {
+             "nullValue": null
+            },
+            "start": {
+             "doubleValue": 5.0
+            },
+            "text": {
+             "stringValue": "Speaker two says."
+            }
+           }
+          }
+         },
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 14.0
+            },
+            "id": {
+             "stringValue": "seg-2"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "stringValue": "p-voice"
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_00"
+            },
+            "speaker_id": {
+             "integerValue": "0"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "speaker_identity_status": {
+             "stringValue": "not_user"
+            },
+            "speaker_label_source": {
+             "stringValue": "carried"
+            },
+            "speaker_match_source": {
+             "nullValue": null
+            },
+            "start": {
+             "doubleValue": 10.0
+            },
+            "text": {
+             "stringValue": "Speaker zero says."
+            }
+           }
+          }
+         },
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 19.0
+            },
+            "id": {
+             "stringValue": "seg-3"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "stringValue": "p-3"
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_03"
+            },
+            "speaker_id": {
+             "integerValue": "3"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "speaker_identity_status": {
+             "stringValue": "not_user"
+            },
+            "speaker_label_source": {
+             "stringValue": "manual"
+            },
+            "start": {
+             "doubleValue": 15.0
+            },
+            "text": {
+             "stringValue": "Already labelled."
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-manual-speakers-encrypted",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "manual_speaker_assignments": {
+      "stringValue": "3bcFAfdsPwwDNjqY7i1LuwreyAyXqqbExOtDxIh21/WZBxhalNnKqhVRuxOdjisLVrSxYKJ8bUpFyDWo66dmg/z9YfWP77ZS8uFG3pz0yA7Y36NfCRjvigyh5U+Kzr13AtNI/wo2io8QXbPn3Fg/S6oOMFKrZbbQrAnK6vcr9fmzbZW2EscweEfzRxFe5P5V+D1OSGVoYp2Wat3P6+gYwU9HrJuT3mUjAIylHlNx4xX+Fvr0ocam8nYsCUwpSpfivKfGa9LsZxw9hgQlthgbFDK09NxBrbMlnOERNFib6HI6ufHyufyRZ3k4l9I0IlFiRMNL2wkzPs4QANnXPwnrrMWSBz2eTiZ4yPU5CxWp/eKOiri+YnqYM8EK+drxuoYGIj+xZYw5hTLGD8Y0KBkwoDiDfwGdhUsCJh/Li3WkkFyUgMqAafRp17tQtJxVrTXqnTej54zdq7+vW777tRLuzeVBi7ohbF+YgB2XQmf+3SnzU4UQpNIkZuHiGDFpX2BHQMpi8lYButoEBunpspurezwoQI+MqKOM"
+     },
+     "manual_speaker_assignments_compressed": {
+      "booleanValue": true
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     },
+     "transcript_segments": {
+      "arrayValue": {
+       "values": [
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 4.0
+           },
+           "id": {
+            "stringValue": "seg-0"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "nullValue": null
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_01"
+           },
+           "speaker_id": {
+            "integerValue": "1"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "start": {
+            "doubleValue": 0.0
+           },
+           "text": {
+            "stringValue": "Speaker one says."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 9.0
+           },
+           "id": {
+            "stringValue": "seg-1"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "nullValue": null
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_02"
+           },
+           "speaker_id": {
+            "integerValue": "2"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "start": {
+            "doubleValue": 5.0
+           },
+           "text": {
+            "stringValue": "Speaker two says."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 14.0
+           },
+           "id": {
+            "stringValue": "seg-2"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "stringValue": "p-kept"
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_00"
+           },
+           "speaker_id": {
+            "integerValue": "0"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "speaker_match_source": {
+            "stringValue": "voice"
+           },
+           "start": {
+            "doubleValue": 10.0
+           },
+           "text": {
+            "stringValue": "Speaker zero says."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 19.0
+           },
+           "id": {
+            "stringValue": "seg-3"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "stringValue": "p-3"
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_03"
+           },
+           "speaker_id": {
+            "integerValue": "3"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "speaker_identity_status": {
+            "stringValue": "not_user"
+           },
+           "speaker_label_source": {
+            "stringValue": "manual"
+           },
+           "start": {
+            "doubleValue": 15.0
+           },
+           "text": {
+            "stringValue": "Already labelled."
+           }
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "inline",
+   "outcome": "ok",
+   "segments": {
+    "arrayValue": {
+     "values": [
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 4.0
+         },
+         "id": {
+          "stringValue": "seg-0"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "nullValue": null
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_01"
+         },
+         "speaker_id": {
+          "integerValue": "1"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "start": {
+          "doubleValue": 0.0
+         },
+         "text": {
+          "stringValue": "Speaker one says."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 9.0
+         },
+         "id": {
+          "stringValue": "seg-1"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "nullValue": null
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_02"
+         },
+         "speaker_id": {
+          "integerValue": "2"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "start": {
+          "doubleValue": 5.0
+         },
+         "text": {
+          "stringValue": "Speaker two says."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 14.0
+         },
+         "id": {
+          "stringValue": "seg-2"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "stringValue": "p-kept"
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_00"
+         },
+         "speaker_id": {
+          "integerValue": "0"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "speaker_match_source": {
+          "stringValue": "voice"
+         },
+         "start": {
+          "doubleValue": 10.0
+         },
+         "text": {
+          "stringValue": "Speaker zero says."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 19.0
+         },
+         "id": {
+          "stringValue": "seg-3"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "stringValue": "p-3"
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_03"
+         },
+         "speaker_id": {
+          "integerValue": "3"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "speaker_identity_status": {
+          "stringValue": "not_user"
+         },
+         "speaker_label_source": {
+          "stringValue": "manual"
+         },
+         "start": {
+          "doubleValue": 15.0
+         },
+         "text": {
+          "stringValue": "Already labelled."
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": false
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "manual_speaker_assignments": {
+       "mapValue": {
+        "fields": {
+         "segments": {
+          "mapValue": {
+           "fields": {
+            "seg-0": {
+             "mapValue": {
+              "fields": {
+               "generation": {
+                "integerValue": "5"
+               },
+               "is_user": {
+                "booleanValue": true
+               }
+              }
+             }
+            }
+           }
+          }
+         },
+         "speakers": {
+          "mapValue": {
+           "fields": {
+            " 3 ": {
+             "mapValue": {
+              "fields": {
+               "generation": {
+                "integerValue": "1"
+               },
+               "person_id": {
+                "stringValue": "p-3"
+               }
+              }
+             }
+            },
+            "1": {
+             "mapValue": {
+              "fields": {
+               "generation": {
+                "integerValue": "2"
+               },
+               "is_user": {
+                "booleanValue": false
+               },
+               "person_id": {
+                "stringValue": "p-1"
+               }
+              }
+             }
+            },
+            "2": {
+             "mapValue": {
+              "fields": {
+               "generation": {
+                "integerValue": "3"
+               },
+               "rejection": {
+                "mapValue": {
+                 "fields": {
+                  "kind": {
+                   "stringValue": "not_a_person"
+                  }
+                 }
+                }
+               }
+              }
+             }
+            }
+           }
+          }
+         },
+         "voices": {
+          "mapValue": {
+           "fields": {
+            "[\"scope-a\",\"SPEAKER_0\"]": {
+             "mapValue": {
+              "fields": {
+               "generation": {
+                "integerValue": "4"
+               },
+               "person_id": {
+                "stringValue": "p-voice"
+               },
+               "source": {
+                "stringValue": "carried"
+               }
+              }
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      },
+      "manual_speaker_assignments_compressed": {
+       "booleanValue": true
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "status": {
+       "stringValue": "completed"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "category": {
+          "stringValue": "other"
+         },
+         "overview": {
+          "stringValue": "Notes."
+         },
+         "title": {
+          "stringValue": "Planning the garden"
+         }
+        }
+       }
+      },
+      "transcript_segments": {
+       "arrayValue": {
+        "values": [
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 4.0
+            },
+            "id": {
+             "stringValue": "seg-0"
+            },
+            "is_user": {
+             "booleanValue": true
+            },
+            "person_id": {
+             "nullValue": null
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_01"
+            },
+            "speaker_id": {
+             "integerValue": "1"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "speaker_identity_status": {
+             "stringValue": "user"
+            },
+            "speaker_label_source": {
+             "stringValue": "manual"
+            },
+            "speaker_match_source": {
+             "nullValue": null
+            },
+            "start": {
+             "doubleValue": 0.0
+            },
+            "text": {
+             "stringValue": "Speaker one says."
+            }
+           }
+          }
+         },
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 9.0
+            },
+            "id": {
+             "stringValue": "seg-1"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "nullValue": null
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_02"
+            },
+            "speaker_id": {
+             "integerValue": "2"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "speaker_identity_status": {
+             "stringValue": "unknown"
+            },
+            "speaker_label_source": {
+             "nullValue": null
+            },
+            "speaker_match_source": {
+             "nullValue": null
+            },
+            "start": {
+             "doubleValue": 5.0
+            },
+            "text": {
+             "stringValue": "Speaker two says."
+            }
+           }
+          }
+         },
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 14.0
+            },
+            "id": {
+             "stringValue": "seg-2"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "stringValue": "p-voice"
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_00"
+            },
+            "speaker_id": {
+             "integerValue": "0"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "speaker_identity_status": {
+             "stringValue": "not_user"
+            },
+            "speaker_label_source": {
+             "stringValue": "carried"
+            },
+            "speaker_match_source": {
+             "nullValue": null
+            },
+            "start": {
+             "doubleValue": 10.0
+            },
+            "text": {
+             "stringValue": "Speaker zero says."
+            }
+           }
+          }
+         },
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 19.0
+            },
+            "id": {
+             "stringValue": "seg-3"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "stringValue": "p-3"
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_03"
+            },
+            "speaker_id": {
+             "integerValue": "3"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "speaker_identity_status": {
+             "stringValue": "not_user"
+            },
+            "speaker_label_source": {
+             "stringValue": "manual"
+            },
+            "start": {
+             "doubleValue": 15.0
+            },
+            "text": {
+             "stringValue": "Already labelled."
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-manual-speakers-corrupt",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "manual_speaker_assignments": {
+      "bytesValue": "bm90IHpsaWI="
+     },
+     "manual_speaker_assignments_compressed": {
+      "booleanValue": true
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     },
+     "transcript_segments": {
+      "arrayValue": {
+       "values": [
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 4.0
+           },
+           "id": {
+            "stringValue": "seg-0"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "nullValue": null
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_01"
+           },
+           "speaker_id": {
+            "integerValue": "1"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "start": {
+            "doubleValue": 0.0
+           },
+           "text": {
+            "stringValue": "Speaker one says."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 9.0
+           },
+           "id": {
+            "stringValue": "seg-1"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "nullValue": null
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_02"
+           },
+           "speaker_id": {
+            "integerValue": "2"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "start": {
+            "doubleValue": 5.0
+           },
+           "text": {
+            "stringValue": "Speaker two says."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 14.0
+           },
+           "id": {
+            "stringValue": "seg-2"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "stringValue": "p-kept"
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_00"
+           },
+           "speaker_id": {
+            "integerValue": "0"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "speaker_match_source": {
+            "stringValue": "voice"
+           },
+           "start": {
+            "doubleValue": 10.0
+           },
+           "text": {
+            "stringValue": "Speaker zero says."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 19.0
+           },
+           "id": {
+            "stringValue": "seg-3"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "stringValue": "p-3"
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_03"
+           },
+           "speaker_id": {
+            "integerValue": "3"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "speaker_identity_status": {
+            "stringValue": "not_user"
+           },
+           "speaker_label_source": {
+            "stringValue": "manual"
+           },
+           "start": {
+            "doubleValue": 15.0
+           },
+           "text": {
+            "stringValue": "Already labelled."
+           }
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "inline",
+   "outcome": "ok",
+   "segments": {
+    "arrayValue": {
+     "values": [
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 4.0
+         },
+         "id": {
+          "stringValue": "seg-0"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "nullValue": null
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_01"
+         },
+         "speaker_id": {
+          "integerValue": "1"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "start": {
+          "doubleValue": 0.0
+         },
+         "text": {
+          "stringValue": "Speaker one says."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 9.0
+         },
+         "id": {
+          "stringValue": "seg-1"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "nullValue": null
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_02"
+         },
+         "speaker_id": {
+          "integerValue": "2"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "start": {
+          "doubleValue": 5.0
+         },
+         "text": {
+          "stringValue": "Speaker two says."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 14.0
+         },
+         "id": {
+          "stringValue": "seg-2"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "stringValue": "p-kept"
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_00"
+         },
+         "speaker_id": {
+          "integerValue": "0"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "speaker_match_source": {
+          "stringValue": "voice"
+         },
+         "start": {
+          "doubleValue": 10.0
+         },
+         "text": {
+          "stringValue": "Speaker zero says."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 19.0
+         },
+         "id": {
+          "stringValue": "seg-3"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "stringValue": "p-3"
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_03"
+         },
+         "speaker_id": {
+          "integerValue": "3"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "speaker_identity_status": {
+          "stringValue": "not_user"
+         },
+         "speaker_label_source": {
+          "stringValue": "manual"
+         },
+         "start": {
+          "doubleValue": 15.0
+         },
+         "text": {
+          "stringValue": "Already labelled."
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": false
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "manual_speaker_assignments": {
+       "mapValue": {
+        "fields": {}
+       }
+      },
+      "manual_speaker_assignments_compressed": {
+       "booleanValue": true
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "status": {
+       "stringValue": "completed"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "category": {
+          "stringValue": "other"
+         },
+         "overview": {
+          "stringValue": "Notes."
+         },
+         "title": {
+          "stringValue": "Planning the garden"
+         }
+        }
+       }
+      },
+      "transcript_segments": {
+       "arrayValue": {
+        "values": [
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 4.0
+            },
+            "id": {
+             "stringValue": "seg-0"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "nullValue": null
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_01"
+            },
+            "speaker_id": {
+             "integerValue": "1"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "start": {
+             "doubleValue": 0.0
+            },
+            "text": {
+             "stringValue": "Speaker one says."
+            }
+           }
+          }
+         },
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 9.0
+            },
+            "id": {
+             "stringValue": "seg-1"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "nullValue": null
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_02"
+            },
+            "speaker_id": {
+             "integerValue": "2"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "start": {
+             "doubleValue": 5.0
+            },
+            "text": {
+             "stringValue": "Speaker two says."
+            }
+           }
+          }
+         },
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 14.0
+            },
+            "id": {
+             "stringValue": "seg-2"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "stringValue": "p-kept"
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_00"
+            },
+            "speaker_id": {
+             "integerValue": "0"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "speaker_match_source": {
+             "stringValue": "voice"
+            },
+            "start": {
+             "doubleValue": 10.0
+            },
+            "text": {
+             "stringValue": "Speaker zero says."
+            }
+           }
+          }
+         },
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 19.0
+            },
+            "id": {
+             "stringValue": "seg-3"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "stringValue": "p-3"
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_03"
+            },
+            "speaker_id": {
+             "integerValue": "3"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "speaker_identity_status": {
+             "stringValue": "not_user"
+            },
+            "speaker_label_source": {
+             "stringValue": "manual"
+            },
+            "start": {
+             "doubleValue": 15.0
+            },
+            "text": {
+             "stringValue": "Already labelled."
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-manual-speakers-not-a-map",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "manual_speaker_assignments": {
+      "arrayValue": {
+       "values": [
+        {
+         "integerValue": "1"
+        },
+        {
+         "integerValue": "2"
+        }
+       ]
+      }
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     },
+     "transcript_segments": {
+      "arrayValue": {
+       "values": [
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 4.0
+           },
+           "id": {
+            "stringValue": "seg-0"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "nullValue": null
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_01"
+           },
+           "speaker_id": {
+            "integerValue": "1"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "start": {
+            "doubleValue": 0.0
+           },
+           "text": {
+            "stringValue": "Speaker one says."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 9.0
+           },
+           "id": {
+            "stringValue": "seg-1"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "nullValue": null
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_02"
+           },
+           "speaker_id": {
+            "integerValue": "2"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "start": {
+            "doubleValue": 5.0
+           },
+           "text": {
+            "stringValue": "Speaker two says."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 14.0
+           },
+           "id": {
+            "stringValue": "seg-2"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "stringValue": "p-kept"
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_00"
+           },
+           "speaker_id": {
+            "integerValue": "0"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "speaker_match_source": {
+            "stringValue": "voice"
+           },
+           "start": {
+            "doubleValue": 10.0
+           },
+           "text": {
+            "stringValue": "Speaker zero says."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 19.0
+           },
+           "id": {
+            "stringValue": "seg-3"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "stringValue": "p-3"
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_03"
+           },
+           "speaker_id": {
+            "integerValue": "3"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "speaker_identity_status": {
+            "stringValue": "not_user"
+           },
+           "speaker_label_source": {
+            "stringValue": "manual"
+           },
+           "start": {
+            "doubleValue": 15.0
+           },
+           "text": {
+            "stringValue": "Already labelled."
+           }
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "inline",
+   "outcome": "ok",
+   "segments": {
+    "arrayValue": {
+     "values": [
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 4.0
+         },
+         "id": {
+          "stringValue": "seg-0"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "nullValue": null
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_01"
+         },
+         "speaker_id": {
+          "integerValue": "1"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "start": {
+          "doubleValue": 0.0
+         },
+         "text": {
+          "stringValue": "Speaker one says."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 9.0
+         },
+         "id": {
+          "stringValue": "seg-1"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "nullValue": null
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_02"
+         },
+         "speaker_id": {
+          "integerValue": "2"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "start": {
+          "doubleValue": 5.0
+         },
+         "text": {
+          "stringValue": "Speaker two says."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 14.0
+         },
+         "id": {
+          "stringValue": "seg-2"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "stringValue": "p-kept"
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_00"
+         },
+         "speaker_id": {
+          "integerValue": "0"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "speaker_match_source": {
+          "stringValue": "voice"
+         },
+         "start": {
+          "doubleValue": 10.0
+         },
+         "text": {
+          "stringValue": "Speaker zero says."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 19.0
+         },
+         "id": {
+          "stringValue": "seg-3"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "stringValue": "p-3"
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_03"
+         },
+         "speaker_id": {
+          "integerValue": "3"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "speaker_identity_status": {
+          "stringValue": "not_user"
+         },
+         "speaker_label_source": {
+          "stringValue": "manual"
+         },
+         "start": {
+          "doubleValue": 15.0
+         },
+         "text": {
+          "stringValue": "Already labelled."
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": false
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "manual_speaker_assignments": {
+       "mapValue": {
+        "fields": {}
+       }
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "status": {
+       "stringValue": "completed"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "category": {
+          "stringValue": "other"
+         },
+         "overview": {
+          "stringValue": "Notes."
+         },
+         "title": {
+          "stringValue": "Planning the garden"
+         }
+        }
+       }
+      },
+      "transcript_segments": {
+       "arrayValue": {
+        "values": [
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 4.0
+            },
+            "id": {
+             "stringValue": "seg-0"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "nullValue": null
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_01"
+            },
+            "speaker_id": {
+             "integerValue": "1"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "start": {
+             "doubleValue": 0.0
+            },
+            "text": {
+             "stringValue": "Speaker one says."
+            }
+           }
+          }
+         },
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 9.0
+            },
+            "id": {
+             "stringValue": "seg-1"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "nullValue": null
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_02"
+            },
+            "speaker_id": {
+             "integerValue": "2"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "start": {
+             "doubleValue": 5.0
+            },
+            "text": {
+             "stringValue": "Speaker two says."
+            }
+           }
+          }
+         },
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 14.0
+            },
+            "id": {
+             "stringValue": "seg-2"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "stringValue": "p-kept"
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_00"
+            },
+            "speaker_id": {
+             "integerValue": "0"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "speaker_match_source": {
+             "stringValue": "voice"
+            },
+            "start": {
+             "doubleValue": 10.0
+            },
+            "text": {
+             "stringValue": "Speaker zero says."
+            }
+           }
+          }
+         },
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 19.0
+            },
+            "id": {
+             "stringValue": "seg-3"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "stringValue": "p-3"
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_03"
+            },
+            "speaker_id": {
+             "integerValue": "3"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "speaker_identity_status": {
+             "stringValue": "not_user"
+            },
+            "speaker_label_source": {
+             "stringValue": "manual"
+            },
+            "start": {
+             "doubleValue": 15.0
+            },
+            "text": {
+             "stringValue": "Already labelled."
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-manual-speakers-null",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "manual_speaker_assignments": {
+      "nullValue": null
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     },
+     "transcript_segments": {
+      "arrayValue": {
+       "values": [
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 4.0
+           },
+           "id": {
+            "stringValue": "seg-0"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "nullValue": null
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_01"
+           },
+           "speaker_id": {
+            "integerValue": "1"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "start": {
+            "doubleValue": 0.0
+           },
+           "text": {
+            "stringValue": "Speaker one says."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 9.0
+           },
+           "id": {
+            "stringValue": "seg-1"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "nullValue": null
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_02"
+           },
+           "speaker_id": {
+            "integerValue": "2"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "start": {
+            "doubleValue": 5.0
+           },
+           "text": {
+            "stringValue": "Speaker two says."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 14.0
+           },
+           "id": {
+            "stringValue": "seg-2"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "stringValue": "p-kept"
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_00"
+           },
+           "speaker_id": {
+            "integerValue": "0"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "speaker_match_source": {
+            "stringValue": "voice"
+           },
+           "start": {
+            "doubleValue": 10.0
+           },
+           "text": {
+            "stringValue": "Speaker zero says."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 19.0
+           },
+           "id": {
+            "stringValue": "seg-3"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "stringValue": "p-3"
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_03"
+           },
+           "speaker_id": {
+            "integerValue": "3"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "speaker_identity_status": {
+            "stringValue": "not_user"
+           },
+           "speaker_label_source": {
+            "stringValue": "manual"
+           },
+           "start": {
+            "doubleValue": 15.0
+           },
+           "text": {
+            "stringValue": "Already labelled."
+           }
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "inline",
+   "outcome": "ok",
+   "segments": {
+    "arrayValue": {
+     "values": [
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 4.0
+         },
+         "id": {
+          "stringValue": "seg-0"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "nullValue": null
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_01"
+         },
+         "speaker_id": {
+          "integerValue": "1"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "start": {
+          "doubleValue": 0.0
+         },
+         "text": {
+          "stringValue": "Speaker one says."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 9.0
+         },
+         "id": {
+          "stringValue": "seg-1"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "nullValue": null
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_02"
+         },
+         "speaker_id": {
+          "integerValue": "2"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "start": {
+          "doubleValue": 5.0
+         },
+         "text": {
+          "stringValue": "Speaker two says."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 14.0
+         },
+         "id": {
+          "stringValue": "seg-2"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "stringValue": "p-kept"
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_00"
+         },
+         "speaker_id": {
+          "integerValue": "0"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "speaker_match_source": {
+          "stringValue": "voice"
+         },
+         "start": {
+          "doubleValue": 10.0
+         },
+         "text": {
+          "stringValue": "Speaker zero says."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 19.0
+         },
+         "id": {
+          "stringValue": "seg-3"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "stringValue": "p-3"
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_03"
+         },
+         "speaker_id": {
+          "integerValue": "3"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "speaker_identity_status": {
+          "stringValue": "not_user"
+         },
+         "speaker_label_source": {
+          "stringValue": "manual"
+         },
+         "start": {
+          "doubleValue": 15.0
+         },
+         "text": {
+          "stringValue": "Already labelled."
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": false
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "manual_speaker_assignments": {
+       "mapValue": {
+        "fields": {}
+       }
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "status": {
+       "stringValue": "completed"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "category": {
+          "stringValue": "other"
+         },
+         "overview": {
+          "stringValue": "Notes."
+         },
+         "title": {
+          "stringValue": "Planning the garden"
+         }
+        }
+       }
+      },
+      "transcript_segments": {
+       "arrayValue": {
+        "values": [
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 4.0
+            },
+            "id": {
+             "stringValue": "seg-0"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "nullValue": null
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_01"
+            },
+            "speaker_id": {
+             "integerValue": "1"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "start": {
+             "doubleValue": 0.0
+            },
+            "text": {
+             "stringValue": "Speaker one says."
+            }
+           }
+          }
+         },
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 9.0
+            },
+            "id": {
+             "stringValue": "seg-1"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "nullValue": null
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_02"
+            },
+            "speaker_id": {
+             "integerValue": "2"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "start": {
+             "doubleValue": 5.0
+            },
+            "text": {
+             "stringValue": "Speaker two says."
+            }
+           }
+          }
+         },
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 14.0
+            },
+            "id": {
+             "stringValue": "seg-2"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "stringValue": "p-kept"
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_00"
+            },
+            "speaker_id": {
+             "integerValue": "0"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "speaker_match_source": {
+             "stringValue": "voice"
+            },
+            "start": {
+             "doubleValue": 10.0
+            },
+            "text": {
+             "stringValue": "Speaker zero says."
+            }
+           }
+          }
+         },
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 19.0
+            },
+            "id": {
+             "stringValue": "seg-3"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "stringValue": "p-3"
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_03"
+            },
+            "speaker_id": {
+             "integerValue": "3"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "speaker_identity_status": {
+             "stringValue": "not_user"
+            },
+            "speaker_label_source": {
+             "stringValue": "manual"
+            },
+            "start": {
+             "doubleValue": 15.0
+            },
+            "text": {
+             "stringValue": "Already labelled."
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-manual-speakers-no-transcript",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "manual_speaker_assignments": {
+      "mapValue": {
+       "fields": {
+        "segments": {
+         "mapValue": {
+          "fields": {
+           "seg-0": {
+            "mapValue": {
+             "fields": {
+              "generation": {
+               "integerValue": "5"
+              },
+              "is_user": {
+               "booleanValue": true
+              }
+             }
+            }
+           }
+          }
+         }
+        },
+        "speakers": {
+         "mapValue": {
+          "fields": {
+           " 3 ": {
+            "mapValue": {
+             "fields": {
+              "generation": {
+               "integerValue": "1"
+              },
+              "person_id": {
+               "stringValue": "p-3"
+              }
+             }
+            }
+           },
+           "1": {
+            "mapValue": {
+             "fields": {
+              "generation": {
+               "integerValue": "2"
+              },
+              "is_user": {
+               "booleanValue": false
+              },
+              "person_id": {
+               "stringValue": "p-1"
+              }
+             }
+            }
+           },
+           "2": {
+            "mapValue": {
+             "fields": {
+              "generation": {
+               "integerValue": "3"
+              },
+              "rejection": {
+               "mapValue": {
+                "fields": {
+                 "kind": {
+                  "stringValue": "not_a_person"
+                 }
+                }
+               }
+              }
+             }
+            }
+           }
+          }
+         }
+        },
+        "voices": {
+         "mapValue": {
+          "fields": {
+           "[\"scope-a\",\"SPEAKER_0\"]": {
+            "mapValue": {
+             "fields": {
+              "generation": {
+               "integerValue": "4"
+              },
+              "person_id": {
+               "stringValue": "p-voice"
+              },
+              "source": {
+               "stringValue": "carried"
+              }
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "absent",
+   "outcome": "ok",
+   "segments": null
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": false
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "manual_speaker_assignments": {
+       "mapValue": {
+        "fields": {
+         "segments": {
+          "mapValue": {
+           "fields": {
+            "seg-0": {
+             "mapValue": {
+              "fields": {
+               "generation": {
+                "integerValue": "5"
+               },
+               "is_user": {
+                "booleanValue": true
+               }
+              }
+             }
+            }
+           }
+          }
+         },
+         "speakers": {
+          "mapValue": {
+           "fields": {
+            " 3 ": {
+             "mapValue": {
+              "fields": {
+               "generation": {
+                "integerValue": "1"
+               },
+               "person_id": {
+                "stringValue": "p-3"
+               }
+              }
+             }
+            },
+            "1": {
+             "mapValue": {
+              "fields": {
+               "generation": {
+                "integerValue": "2"
+               },
+               "is_user": {
+                "booleanValue": false
+               },
+               "person_id": {
+                "stringValue": "p-1"
+               }
+              }
+             }
+            },
+            "2": {
+             "mapValue": {
+              "fields": {
+               "generation": {
+                "integerValue": "3"
+               },
+               "rejection": {
+                "mapValue": {
+                 "fields": {
+                  "kind": {
+                   "stringValue": "not_a_person"
+                  }
+                 }
+                }
+               }
+              }
+             }
+            }
+           }
+          }
+         },
+         "voices": {
+          "mapValue": {
+           "fields": {
+            "[\"scope-a\",\"SPEAKER_0\"]": {
+             "mapValue": {
+              "fields": {
+               "generation": {
+                "integerValue": "4"
+               },
+               "person_id": {
+                "stringValue": "p-voice"
+               },
+               "source": {
+                "stringValue": "carried"
+               }
+              }
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "status": {
+       "stringValue": "completed"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "category": {
+          "stringValue": "other"
+         },
+         "overview": {
+          "stringValue": "Notes."
+         },
+         "title": {
+          "stringValue": "Planning the garden"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-manual-speakers-rejection-overridden",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "manual_speaker_assignments": {
+      "mapValue": {
+       "fields": {
+        "segments": {
+         "mapValue": {
+          "fields": {
+           "seg-x": {
+            "mapValue": {
+             "fields": {
+              "generation": {
+               "integerValue": "6"
+              },
+              "person_id": {
+               "stringValue": "p-later"
+              },
+              "speaker_id": {
+               "integerValue": "2"
+              }
+             }
+            }
+           }
+          }
+         }
+        },
+        "speakers": {
+         "mapValue": {
+          "fields": {
+           "2": {
+            "mapValue": {
+             "fields": {
+              "generation": {
+               "integerValue": "3"
+              },
+              "rejection": {
+               "mapValue": {
+                "fields": {
+                 "kind": {
+                  "stringValue": "not_me"
+                 }
+                }
+               }
+              }
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     },
+     "transcript_segments": {
+      "arrayValue": {
+       "values": [
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 4.0
+           },
+           "id": {
+            "stringValue": "seg-0"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "nullValue": null
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_01"
+           },
+           "speaker_id": {
+            "integerValue": "1"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "start": {
+            "doubleValue": 0.0
+           },
+           "text": {
+            "stringValue": "Speaker one says."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 9.0
+           },
+           "id": {
+            "stringValue": "seg-1"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "nullValue": null
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_02"
+           },
+           "speaker_id": {
+            "integerValue": "2"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "start": {
+            "doubleValue": 5.0
+           },
+           "text": {
+            "stringValue": "Speaker two says."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 14.0
+           },
+           "id": {
+            "stringValue": "seg-2"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "stringValue": "p-kept"
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_00"
+           },
+           "speaker_id": {
+            "integerValue": "0"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "speaker_match_source": {
+            "stringValue": "voice"
+           },
+           "start": {
+            "doubleValue": 10.0
+           },
+           "text": {
+            "stringValue": "Speaker zero says."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 19.0
+           },
+           "id": {
+            "stringValue": "seg-3"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "stringValue": "p-3"
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_03"
+           },
+           "speaker_id": {
+            "integerValue": "3"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "speaker_identity_status": {
+            "stringValue": "not_user"
+           },
+           "speaker_label_source": {
+            "stringValue": "manual"
+           },
+           "start": {
+            "doubleValue": 15.0
+           },
+           "text": {
+            "stringValue": "Already labelled."
+           }
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "inline",
+   "outcome": "ok",
+   "segments": {
+    "arrayValue": {
+     "values": [
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 4.0
+         },
+         "id": {
+          "stringValue": "seg-0"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "nullValue": null
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_01"
+         },
+         "speaker_id": {
+          "integerValue": "1"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "start": {
+          "doubleValue": 0.0
+         },
+         "text": {
+          "stringValue": "Speaker one says."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 9.0
+         },
+         "id": {
+          "stringValue": "seg-1"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "nullValue": null
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_02"
+         },
+         "speaker_id": {
+          "integerValue": "2"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "start": {
+          "doubleValue": 5.0
+         },
+         "text": {
+          "stringValue": "Speaker two says."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 14.0
+         },
+         "id": {
+          "stringValue": "seg-2"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "stringValue": "p-kept"
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_00"
+         },
+         "speaker_id": {
+          "integerValue": "0"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "speaker_match_source": {
+          "stringValue": "voice"
+         },
+         "start": {
+          "doubleValue": 10.0
+         },
+         "text": {
+          "stringValue": "Speaker zero says."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 19.0
+         },
+         "id": {
+          "stringValue": "seg-3"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "stringValue": "p-3"
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_03"
+         },
+         "speaker_id": {
+          "integerValue": "3"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "speaker_identity_status": {
+          "stringValue": "not_user"
+         },
+         "speaker_label_source": {
+          "stringValue": "manual"
+         },
+         "start": {
+          "doubleValue": 15.0
+         },
+         "text": {
+          "stringValue": "Already labelled."
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": false
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "manual_speaker_assignments": {
+       "mapValue": {
+        "fields": {
+         "segments": {
+          "mapValue": {
+           "fields": {
+            "seg-x": {
+             "mapValue": {
+              "fields": {
+               "generation": {
+                "integerValue": "6"
+               },
+               "person_id": {
+                "stringValue": "p-later"
+               },
+               "speaker_id": {
+                "integerValue": "2"
+               }
+              }
+             }
+            }
+           }
+          }
+         },
+         "speakers": {
+          "mapValue": {
+           "fields": {
+            "2": {
+             "mapValue": {
+              "fields": {
+               "generation": {
+                "integerValue": "3"
+               },
+               "rejection": {
+                "mapValue": {
+                 "fields": {
+                  "kind": {
+                   "stringValue": "not_me"
+                  }
+                 }
+                }
+               }
+              }
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "status": {
+       "stringValue": "completed"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "category": {
+          "stringValue": "other"
+         },
+         "overview": {
+          "stringValue": "Notes."
+         },
+         "title": {
+          "stringValue": "Planning the garden"
+         }
+        }
+       }
+      },
+      "transcript_segments": {
+       "arrayValue": {
+        "values": [
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 4.0
+            },
+            "id": {
+             "stringValue": "seg-0"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "nullValue": null
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_01"
+            },
+            "speaker_id": {
+             "integerValue": "1"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "start": {
+             "doubleValue": 0.0
+            },
+            "text": {
+             "stringValue": "Speaker one says."
+            }
+           }
+          }
+         },
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 9.0
+            },
+            "id": {
+             "stringValue": "seg-1"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "nullValue": null
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_02"
+            },
+            "speaker_id": {
+             "integerValue": "2"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "speaker_identity_status": {
+             "stringValue": "unknown"
+            },
+            "speaker_label_source": {
+             "nullValue": null
+            },
+            "speaker_match_source": {
+             "nullValue": null
+            },
+            "start": {
+             "doubleValue": 5.0
+            },
+            "text": {
+             "stringValue": "Speaker two says."
+            }
+           }
+          }
+         },
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 14.0
+            },
+            "id": {
+             "stringValue": "seg-2"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "stringValue": "p-kept"
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_00"
+            },
+            "speaker_id": {
+             "integerValue": "0"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "speaker_match_source": {
+             "stringValue": "voice"
+            },
+            "start": {
+             "doubleValue": 10.0
+            },
+            "text": {
+             "stringValue": "Speaker zero says."
+            }
+           }
+          }
+         },
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 19.0
+            },
+            "id": {
+             "stringValue": "seg-3"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "stringValue": "p-3"
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_03"
+            },
+            "speaker_id": {
+             "integerValue": "3"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "speaker_identity_status": {
+             "stringValue": "not_user"
+            },
+            "speaker_label_source": {
+             "stringValue": "manual"
+            },
+            "start": {
+             "doubleValue": 15.0
+            },
+            "text": {
+             "stringValue": "Already labelled."
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-manual-speakers-scoped",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "manual_speaker_assignments": {
+      "mapValue": {
+       "fields": {
+        "segments": {
+         "mapValue": {
+          "fields": {
+           "seg-3": {
+            "mapValue": {
+             "fields": {
+              "generation": {
+               "integerValue": "9"
+              },
+              "rejection": {
+               "mapValue": {
+                "fields": {
+                 "kind": {
+                  "stringValue": "not_me"
+                 }
+                }
+               }
+              },
+              "segment_only": {
+               "booleanValue": true
+              }
+             }
+            }
+           }
+          }
+         }
+        },
+        "speakers": {
+         "mapValue": {
+          "fields": {
+           "0": {
+            "mapValue": {
+             "fields": {
+              "generation": {
+               "integerValue": "1"
+              },
+              "rejection": {
+               "mapValue": {
+                "fields": {
+                 "kind": {
+                  "stringValue": "not_me"
+                 }
+                }
+               }
+              },
+              "speaker_id_scope": {
+               "stringValue": "scope-b"
+              }
+             }
+            }
+           },
+           "1": {
+            "mapValue": {
+             "fields": {
+              "generation": {
+               "integerValue": "1"
+              },
+              "person_id": {
+               "stringValue": "p-carried"
+              },
+              "source": {
+               "stringValue": "carried"
+              },
+              "speaker_id_scope": {
+               "stringValue": "scope-b"
+              }
+             }
+            }
+           },
+           "2": {
+            "mapValue": {
+             "fields": {
+              "generation": {
+               "integerValue": "1"
+              },
+              "person_id": {
+               "stringValue": "p-legacy"
+              },
+              "source": {
+               "stringValue": "recording_legacy"
+              }
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     },
+     "transcript_segments": {
+      "arrayValue": {
+       "values": [
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 4.0
+           },
+           "id": {
+            "stringValue": "seg-0"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "nullValue": null
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_01"
+           },
+           "speaker_id": {
+            "integerValue": "1"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "start": {
+            "doubleValue": 0.0
+           },
+           "text": {
+            "stringValue": "Speaker one says."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 9.0
+           },
+           "id": {
+            "stringValue": "seg-1"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "nullValue": null
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_02"
+           },
+           "speaker_id": {
+            "integerValue": "2"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "start": {
+            "doubleValue": 5.0
+           },
+           "text": {
+            "stringValue": "Speaker two says."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 14.0
+           },
+           "id": {
+            "stringValue": "seg-2"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "stringValue": "p-kept"
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_00"
+           },
+           "speaker_id": {
+            "integerValue": "0"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "speaker_match_source": {
+            "stringValue": "voice"
+           },
+           "start": {
+            "doubleValue": 10.0
+           },
+           "text": {
+            "stringValue": "Speaker zero says."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 19.0
+           },
+           "id": {
+            "stringValue": "seg-3"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "stringValue": "p-3"
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_03"
+           },
+           "speaker_id": {
+            "integerValue": "3"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "speaker_identity_status": {
+            "stringValue": "not_user"
+           },
+           "speaker_label_source": {
+            "stringValue": "manual"
+           },
+           "start": {
+            "doubleValue": 15.0
+           },
+           "text": {
+            "stringValue": "Already labelled."
+           }
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "inline",
+   "outcome": "ok",
+   "segments": {
+    "arrayValue": {
+     "values": [
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 4.0
+         },
+         "id": {
+          "stringValue": "seg-0"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "nullValue": null
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_01"
+         },
+         "speaker_id": {
+          "integerValue": "1"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "start": {
+          "doubleValue": 0.0
+         },
+         "text": {
+          "stringValue": "Speaker one says."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 9.0
+         },
+         "id": {
+          "stringValue": "seg-1"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "nullValue": null
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_02"
+         },
+         "speaker_id": {
+          "integerValue": "2"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "start": {
+          "doubleValue": 5.0
+         },
+         "text": {
+          "stringValue": "Speaker two says."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 14.0
+         },
+         "id": {
+          "stringValue": "seg-2"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "stringValue": "p-kept"
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_00"
+         },
+         "speaker_id": {
+          "integerValue": "0"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "speaker_match_source": {
+          "stringValue": "voice"
+         },
+         "start": {
+          "doubleValue": 10.0
+         },
+         "text": {
+          "stringValue": "Speaker zero says."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 19.0
+         },
+         "id": {
+          "stringValue": "seg-3"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "stringValue": "p-3"
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_03"
+         },
+         "speaker_id": {
+          "integerValue": "3"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "speaker_identity_status": {
+          "stringValue": "not_user"
+         },
+         "speaker_label_source": {
+          "stringValue": "manual"
+         },
+         "start": {
+          "doubleValue": 15.0
+         },
+         "text": {
+          "stringValue": "Already labelled."
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": false
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "manual_speaker_assignments": {
+       "mapValue": {
+        "fields": {
+         "segments": {
+          "mapValue": {
+           "fields": {
+            "seg-3": {
+             "mapValue": {
+              "fields": {
+               "generation": {
+                "integerValue": "9"
+               },
+               "rejection": {
+                "mapValue": {
+                 "fields": {
+                  "kind": {
+                   "stringValue": "not_me"
+                  }
+                 }
+                }
+               },
+               "segment_only": {
+                "booleanValue": true
+               }
+              }
+             }
+            }
+           }
+          }
+         },
+         "speakers": {
+          "mapValue": {
+           "fields": {
+            "0": {
+             "mapValue": {
+              "fields": {
+               "generation": {
+                "integerValue": "1"
+               },
+               "rejection": {
+                "mapValue": {
+                 "fields": {
+                  "kind": {
+                   "stringValue": "not_me"
+                  }
+                 }
+                }
+               },
+               "speaker_id_scope": {
+                "stringValue": "scope-b"
+               }
+              }
+             }
+            },
+            "1": {
+             "mapValue": {
+              "fields": {
+               "generation": {
+                "integerValue": "1"
+               },
+               "person_id": {
+                "stringValue": "p-carried"
+               },
+               "source": {
+                "stringValue": "carried"
+               },
+               "speaker_id_scope": {
+                "stringValue": "scope-b"
+               }
+              }
+             }
+            },
+            "2": {
+             "mapValue": {
+              "fields": {
+               "generation": {
+                "integerValue": "1"
+               },
+               "person_id": {
+                "stringValue": "p-legacy"
+               },
+               "source": {
+                "stringValue": "recording_legacy"
+               }
+              }
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "status": {
+       "stringValue": "completed"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "category": {
+          "stringValue": "other"
+         },
+         "overview": {
+          "stringValue": "Notes."
+         },
+         "title": {
+          "stringValue": "Planning the garden"
+         }
+        }
+       }
+      },
+      "transcript_segments": {
+       "arrayValue": {
+        "values": [
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 4.0
+            },
+            "id": {
+             "stringValue": "seg-0"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "nullValue": null
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_01"
+            },
+            "speaker_id": {
+             "integerValue": "1"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "start": {
+             "doubleValue": 0.0
+            },
+            "text": {
+             "stringValue": "Speaker one says."
+            }
+           }
+          }
+         },
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 9.0
+            },
+            "id": {
+             "stringValue": "seg-1"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "nullValue": null
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_02"
+            },
+            "speaker_id": {
+             "integerValue": "2"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "start": {
+             "doubleValue": 5.0
+            },
+            "text": {
+             "stringValue": "Speaker two says."
+            }
+           }
+          }
+         },
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 14.0
+            },
+            "id": {
+             "stringValue": "seg-2"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "nullValue": null
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_00"
+            },
+            "speaker_id": {
+             "integerValue": "0"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "speaker_identity_status": {
+             "stringValue": "unknown"
+            },
+            "speaker_label_source": {
+             "nullValue": null
+            },
+            "speaker_match_source": {
+             "nullValue": null
+            },
+            "start": {
+             "doubleValue": 10.0
+            },
+            "text": {
+             "stringValue": "Speaker zero says."
+            }
+           }
+          }
+         },
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 19.0
+            },
+            "id": {
+             "stringValue": "seg-3"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "stringValue": "p-3"
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_03"
+            },
+            "speaker_id": {
+             "integerValue": "3"
+            },
+            "speaker_id_scope": {
+             "stringValue": "scope-a"
+            },
+            "speaker_identity_status": {
+             "stringValue": "not_user"
+            },
+            "speaker_label_source": {
+             "stringValue": "manual"
+            },
+            "start": {
+             "doubleValue": 15.0
+            },
+            "text": {
+             "stringValue": "Already labelled."
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-manual-speakers-generation-type-clash",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "manual_speaker_assignments": {
+      "mapValue": {
+       "fields": {
+        "segments": {
+         "mapValue": {
+          "fields": {
+           "seg-0": {
+            "mapValue": {
+             "fields": {
+              "generation": {
+               "integerValue": "1"
+              },
+              "is_user": {
+               "booleanValue": true
+              }
+             }
+            }
+           }
+          }
+         }
+        },
+        "speakers": {
+         "mapValue": {
+          "fields": {
+           "1": {
+            "mapValue": {
+             "fields": {
+              "generation": {
+               "stringValue": "two"
+              },
+              "person_id": {
+               "stringValue": "p-1"
+              }
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     },
+     "transcript_segments": {
+      "arrayValue": {
+       "values": [
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 4.0
+           },
+           "id": {
+            "stringValue": "seg-0"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "nullValue": null
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_01"
+           },
+           "speaker_id": {
+            "integerValue": "1"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "start": {
+            "doubleValue": 0.0
+           },
+           "text": {
+            "stringValue": "Speaker one says."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 9.0
+           },
+           "id": {
+            "stringValue": "seg-1"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "nullValue": null
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_02"
+           },
+           "speaker_id": {
+            "integerValue": "2"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "start": {
+            "doubleValue": 5.0
+           },
+           "text": {
+            "stringValue": "Speaker two says."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 14.0
+           },
+           "id": {
+            "stringValue": "seg-2"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "stringValue": "p-kept"
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_00"
+           },
+           "speaker_id": {
+            "integerValue": "0"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "speaker_match_source": {
+            "stringValue": "voice"
+           },
+           "start": {
+            "doubleValue": 10.0
+           },
+           "text": {
+            "stringValue": "Speaker zero says."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 19.0
+           },
+           "id": {
+            "stringValue": "seg-3"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "stringValue": "p-3"
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_03"
+           },
+           "speaker_id": {
+            "integerValue": "3"
+           },
+           "speaker_id_scope": {
+            "stringValue": "scope-a"
+           },
+           "speaker_identity_status": {
+            "stringValue": "not_user"
+           },
+           "speaker_label_source": {
+            "stringValue": "manual"
+           },
+           "start": {
+            "doubleValue": 15.0
+           },
+           "text": {
+            "stringValue": "Already labelled."
+           }
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "inline",
+   "outcome": "ok",
+   "segments": {
+    "arrayValue": {
+     "values": [
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 4.0
+         },
+         "id": {
+          "stringValue": "seg-0"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "nullValue": null
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_01"
+         },
+         "speaker_id": {
+          "integerValue": "1"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "start": {
+          "doubleValue": 0.0
+         },
+         "text": {
+          "stringValue": "Speaker one says."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 9.0
+         },
+         "id": {
+          "stringValue": "seg-1"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "nullValue": null
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_02"
+         },
+         "speaker_id": {
+          "integerValue": "2"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "start": {
+          "doubleValue": 5.0
+         },
+         "text": {
+          "stringValue": "Speaker two says."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 14.0
+         },
+         "id": {
+          "stringValue": "seg-2"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "stringValue": "p-kept"
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_00"
+         },
+         "speaker_id": {
+          "integerValue": "0"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "speaker_match_source": {
+          "stringValue": "voice"
+         },
+         "start": {
+          "doubleValue": 10.0
+         },
+         "text": {
+          "stringValue": "Speaker zero says."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 19.0
+         },
+         "id": {
+          "stringValue": "seg-3"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "stringValue": "p-3"
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_03"
+         },
+         "speaker_id": {
+          "integerValue": "3"
+         },
+         "speaker_id_scope": {
+          "stringValue": "scope-a"
+         },
+         "speaker_identity_status": {
+          "stringValue": "not_user"
+         },
+         "speaker_label_source": {
+          "stringValue": "manual"
+         },
+         "start": {
+          "doubleValue": 15.0
+         },
+         "text": {
+          "stringValue": "Already labelled."
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  },
+  "want": {
+   "error": "TypeError"
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-manual-speakers-enhanced",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "data_protection_level": {
+      "stringValue": "enhanced"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "manual_speaker_assignments": {
+      "stringValue": "lZ1vsNMSkXPWy8f3TeA94YVSdt211WlYh7JHLlSI2J9KWLBa095GMuYr+QEc/BLIKClbJcAIi5gYVrUTt5YVE31nxa4T0LlkkxtDGw8amsD57ZISW+qU3LCbtGr5ntCDesL++g6AhU8YnidGlpoNzh1tDGKnVDVZ8ir1JUOR9G+nNt4ETIQkRLFy4S0KZB3P3B4="
+     },
+     "manual_speaker_assignments_compressed": {
+      "booleanValue": true
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     },
+     "transcript_segments": {
+      "stringValue": "0B/6d8QBFmIdZ4BFkyvfhpB/TZnSwwa529xMvAK/F6VUriNG9WmLr9jc9ERbPSN8QKDUe5jL9aApiwTjRV4seQJDMYjEfzjQrlQKabWwKqV8ZGzItNSSBirVhZHnm4RReEaU6YBYI3BNspsHSQPmpoIInWIFD81woU/iQMg5X8MdPJfakfGRNMCCEBhh7vxJRMHwy8IxAfSc37JlPUVk0Lc1kJdRZIyGNP3/0mLdccKDX5kXFdMw6/zf2TQBubV4hIJttwtYcKgN+kCPINB4z2umPxNqv0eqYkt3dOZ6MFffy8IzWGccZQ9CB1UbSd0Ot/cj6n492cnCdxeUcxqxIUEUdcU+Z6q1rqvyiw=="
+     },
+     "transcript_segments_compressed": {
+      "booleanValue": true
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "encrypted",
+   "outcome": "ok",
+   "segments": {
+    "arrayValue": {
+     "values": [
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 4.0
+         },
+         "id": {
+          "stringValue": "seg-0"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "nullValue": null
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_00"
+         },
+         "speaker_id": {
+          "integerValue": "1"
+         },
+         "start": {
+          "doubleValue": 0.0
+         },
+         "text": {
+          "stringValue": "Sealed speaker one."
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "data_protection_level": {
+       "stringValue": "enhanced"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": false
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "manual_speaker_assignments": {
+       "mapValue": {
+        "fields": {
+         "speakers": {
+          "mapValue": {
+           "fields": {
+            "1": {
+             "mapValue": {
+              "fields": {
+               "generation": {
+                "integerValue": "1"
+               },
+               "person_id": {
+                "stringValue": "p-1"
+               }
+              }
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      },
+      "manual_speaker_assignments_compressed": {
+       "booleanValue": true
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "status": {
+       "stringValue": "completed"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "category": {
+          "stringValue": "other"
+         },
+         "overview": {
+          "stringValue": "Notes."
+         },
+         "title": {
+          "stringValue": "Planning the garden"
+         }
+        }
+       }
+      },
+      "transcript_segments": {
+       "arrayValue": {
+        "values": [
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 4.0
+            },
+            "id": {
+             "stringValue": "seg-0"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "stringValue": "p-1"
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_00"
+            },
+            "speaker_id": {
+             "integerValue": "1"
+            },
+            "speaker_identity_status": {
+             "stringValue": "not_user"
+            },
+            "speaker_label_source": {
+             "stringValue": "manual"
+            },
+            "speaker_match_source": {
+             "nullValue": null
+            },
+            "start": {
+             "doubleValue": 0.0
+            },
+            "text": {
+             "stringValue": "Sealed speaker one."
             }
            }
           }

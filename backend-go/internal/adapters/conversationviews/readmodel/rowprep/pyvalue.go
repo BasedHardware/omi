@@ -404,3 +404,166 @@ func jsonString(s string) string {
 	b.WriteByte('"')
 	return b.String()
 }
+
+// integral is the int key a value hashes equal to in a dict keyed by int: an int, a bool, or a
+// float with an integral value.
+func integral(v any) (int64, bool) {
+	n, ok := number(v)
+	if !ok || n != math.Trunc(n) || math.Abs(n) > 1<<62 {
+		return 0, false
+	}
+	return int64(n), true
+}
+
+// intOrBool is isinstance(v, int), which includes bool.
+func intOrBool(v any) (int64, bool) {
+	if b, ok := v.(bool); ok {
+		if b {
+			return 1, true
+		}
+		return 0, true
+	}
+	return integer(v)
+}
+
+// parseInt is int(s) for a str: surrounding white space, a sign, Unicode decimal digits and
+// single underscores between digits.
+func parseInt(s string) (int64, bool) {
+	s = strip(s)
+	negative := strings.HasPrefix(s, "-")
+	s = strings.TrimLeft(s, "+-")
+	if strings.HasPrefix(s, "_") || strings.HasSuffix(s, "_") || strings.Contains(s, "__") {
+		return 0, false
+	}
+	digits, ok := decimalDigits(strings.ReplaceAll(s, "_", ""))
+	if !ok || len(s) == 0 {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(digits, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	if negative {
+		n = -n
+	}
+	return n, true
+}
+
+// decimalDigits reads a run of Unicode decimal digits (Python's \d and int()) as an ASCII
+// decimal without leading zeros.
+func decimalDigits(s string) (string, bool) {
+	if s == "" {
+		return "", false
+	}
+	var b strings.Builder
+	for _, r := range s {
+		d, ok := digitValue(r)
+		if !ok {
+			return "", false
+		}
+		b.WriteByte(byte('0' + d))
+	}
+	out := strings.TrimLeft(b.String(), "0")
+	if out == "" {
+		out = "0"
+	}
+	return out, true
+}
+
+// digitValue is unicodedata.decimal(r): Unicode lays every decimal digit run out from 0 to 9.
+func digitValue(r rune) (int, bool) {
+	for _, rng := range unicode.Nd.R16 {
+		if lo, hi := rune(rng.Lo), rune(rng.Hi); r >= lo && r <= hi {
+			return int(r-lo) % 10, true
+		}
+	}
+	for _, rng := range unicode.Nd.R32 {
+		if lo, hi := rune(rng.Lo), rune(rng.Hi); r >= lo && r <= hi {
+			return int(r-lo) % 10, true
+		}
+	}
+	return 0, false
+}
+
+// ordering is the outcome of a Python comparison; unordered is a NaN on either side.
+type ordering struct{ cmp, ordered int }
+
+func (o ordering) gt() bool { return o.ordered == 1 && o.cmp > 0 }
+func (o ordering) ge() bool { return o.ordered == 1 && o.cmp >= 0 }
+func (o ordering) le() bool { return o.ordered == 1 && o.cmp <= 0 }
+
+// compare orders two values as Python's <, > and >= do, raising TypeError for values of kinds
+// Python does not order against each other (None included).
+func compare(a, b any) (ordering, error) {
+	if x, ok := number(a); ok {
+		y, ok := number(b)
+		if !ok {
+			return ordering{}, fmt.Errorf("rowprep: compare %T with %T: %w", a, b, errPython)
+		}
+		if math.IsNaN(x) || math.IsNaN(y) {
+			return ordering{}, nil
+		}
+		switch {
+		case x < y:
+			return ordering{-1, 1}, nil
+		case x > y:
+			return ordering{1, 1}, nil
+		}
+		return ordering{0, 1}, nil
+	}
+	x, isString := a.(string)
+	y, bothStrings := b.(string)
+	if !isString || !bothStrings {
+		return ordering{}, fmt.Errorf("rowprep: compare %T with %T: %w", a, b, errPython)
+	}
+	return ordering{strings.Compare(x, y), 1}, nil
+}
+
+// compactJSON is json.dumps(v, separators=(',', ':')) for the scalar values a stored key holds.
+// Maps keep sorted key order, where Python would keep insertion order.
+func compactJSON(v any) (string, error) {
+	switch x := v.(type) {
+	case nil:
+		return "null", nil
+	case bool:
+		if x {
+			return "true", nil
+		}
+		return "false", nil
+	case int64, int:
+		return pyStr(x), nil
+	case float64:
+		switch {
+		case math.IsNaN(x):
+			return "NaN", nil
+		case math.IsInf(x, 1):
+			return "Infinity", nil
+		case math.IsInf(x, -1):
+			return "-Infinity", nil
+		}
+		return pyFloat(x), nil
+	case string:
+		return jsonString(x), nil
+	case []any:
+		parts := make([]string, len(x))
+		for i, item := range x {
+			s, err := compactJSON(item)
+			if err != nil {
+				return "", err
+			}
+			parts[i] = s
+		}
+		return "[" + strings.Join(parts, ",") + "]", nil
+	case map[string]any:
+		parts := make([]string, 0, len(x))
+		for _, k := range sortedKeys(x) {
+			s, err := compactJSON(x[k])
+			if err != nil {
+				return "", err
+			}
+			parts = append(parts, jsonString(k)+":"+s)
+		}
+		return "{" + strings.Join(parts, ",") + "}", nil
+	}
+	return "", fmt.Errorf("rowprep: %T is not JSON serializable: %w", v, errPython)
+}

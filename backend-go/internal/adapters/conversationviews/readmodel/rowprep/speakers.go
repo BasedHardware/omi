@@ -1,6 +1,11 @@
 package rowprep
 
-import "fmt"
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+)
 
 // filterSegments is database/recurring_voice_privacy.filter_segments: a segment keeps its
 // recurring_voice_id only while the owner still allows that voice to be suggested. It reads
@@ -41,4 +46,282 @@ func filterSegments(segments []any, suggestable func() (map[string]bool, error))
 		}
 	}
 	return nil
+}
+
+// revealManualAssignments is _reveal_manual_speaker_assignments_for_read: an unreadable or
+// non-map receipt reads as {}, and a non-empty receipt relabels the transcript.
+func revealManualAssignments(data map[string]any, reveal func(any, bool) (any, error)) error {
+	raw, present := data["manual_speaker_assignments"]
+	if !present {
+		return nil
+	}
+	receipt := map[string]any{}
+	if raw != nil {
+		if v, err := reveal(raw, truthy(data["manual_speaker_assignments_compressed"])); err == nil {
+			if m, ok := v.(map[string]any); ok {
+				receipt = m
+			}
+		}
+	}
+	data["manual_speaker_assignments"] = receipt
+	segments, ok := data[fieldSegments].([]any)
+	if len(receipt) == 0 || !ok {
+		return nil
+	}
+	assigned, err := applyManualAssignments(segments, receipt)
+	if err != nil {
+		return err
+	}
+	data[fieldSegments] = assigned
+	return nil
+}
+
+// section is _receipt_section: a wrong-typed section reads as empty.
+func section(receipt map[string]any, key string) map[string]any {
+	if m, ok := receipt[key].(map[string]any); ok {
+		return m
+	}
+	return map[string]any{}
+}
+
+// applyManualAssignments is manual_speaker_assignments.apply_manual_assignments.
+func applyManualAssignments(segments []any, receipt map[string]any) ([]any, error) {
+	if len(section(receipt, "speakers")) == 0 && len(section(receipt, "segments")) == 0 &&
+		len(section(receipt, "voices")) == 0 {
+		return segments, nil
+	}
+	rejected, err := rejectedSpeakers(receipt)
+	if err != nil {
+		return nil, err
+	}
+	var result []any
+	for index, item := range segments {
+		segment, ok := item.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("rowprep: manual assignment over a %T segment: %w", item, errPython)
+		}
+		labels, err := manualLabels(segment, receipt, rejected)
+		if err != nil {
+			return nil, err
+		}
+		if labels == nil {
+			continue
+		}
+		if result == nil {
+			result = slices.Clone(segments)
+		}
+		copied := maps.Clone(segment)
+		maps.Copy(copied, labels)
+		result[index] = copied
+	}
+	if result == nil {
+		return segments, nil
+	}
+	return result, nil
+}
+
+// manualLabels returns the five fields the winning decision writes, or nil when there is no
+// decision, an excerpt "not me" spares another person, or the segment already carries them.
+func manualLabels(segment, receipt map[string]any, rejected map[int64]map[string]any) (map[string]any, error) {
+	decision, err := assignmentDecision(segment, receipt, rejected)
+	if decision == nil || err != nil {
+		return nil, err
+	}
+	if truthy(decision["segment_only"]) {
+		rejection, err := mapping(decision["rejection"])
+		if err != nil {
+			return nil, err
+		}
+		if equal(rejection["kind"], "not_me") && !truthy(segment["is_user"]) && truthy(segment["person_id"]) {
+			return nil, nil
+		}
+	}
+	isUser, personID := truthy(decision["is_user"]), decision["person_id"]
+	status := "unknown"
+	if isUser {
+		status = "user"
+	} else if truthy(personID) {
+		status = "not_user"
+	}
+	var source any
+	if truthy(decision["person_id"]) || truthy(decision["is_user"]) {
+		source = "manual"
+		if equal(decision["source"], "carried") {
+			source = "carried"
+		}
+	}
+	if equal(segment["is_user"], isUser) && equal(segment["person_id"], personID) &&
+		equal(segment["speaker_identity_status"], status) && segment["speaker_match_source"] == nil &&
+		equal(segment["speaker_label_source"], source) {
+		return nil, nil
+	}
+	return map[string]any{
+		"is_user": isUser, "person_id": personID, "speaker_identity_status": status,
+		"speaker_match_source": nil, "speaker_label_source": source,
+	}, nil
+}
+
+// assignmentDecision is manual_assignment_decision: the newest of the segment override, the
+// whole-voice entry, a standing rejection and the recording-voice entry.
+func assignmentDecision(segment, receipt map[string]any, rejected map[int64]map[string]any) (map[string]any, error) {
+	id, speakerID := segment["id"], segment["speaker_id"]
+	if !hashable(id) || !hashable(speakerID) {
+		return nil, fmt.Errorf("rowprep: unhashable segment key: %w", errPython)
+	}
+	var bySegment, bySpeaker, negative map[string]any
+	if s, ok := id.(string); ok {
+		bySegment, _ = section(receipt, "segments")[s].(map[string]any)
+	}
+	bySpeaker, _ = section(receipt, "speakers")[pyStr(speakerID)].(map[string]any)
+	if n, ok := integral(speakerID); ok {
+		negative = rejected[n]
+	}
+	scope := segment["speaker_id_scope"]
+	if bySpeaker != nil && equal(bySpeaker["source"], "carried") && !equal(bySpeaker["speaker_id_scope"], scope) {
+		bySpeaker = nil
+	}
+	if bySpeaker != nil && equal(bySpeaker["source"], "recording_legacy") && truthy(scope) {
+		bySpeaker = nil
+	}
+	if negative != nil && negative["speaker_id_scope"] != nil && !equal(negative["speaker_id_scope"], scope) {
+		negative = nil
+	}
+	voice, err := recordingVoiceDecision(segment, receipt)
+	if err != nil {
+		return nil, err
+	}
+	var best map[string]any
+	for _, decision := range []map[string]any{bySegment, bySpeaker, negative, voice} {
+		if len(decision) == 0 {
+			continue
+		}
+		if best == nil {
+			best = decision
+			continue
+		}
+		newer, err := compare(generation(decision), generation(best))
+		if err != nil {
+			return nil, err
+		}
+		if newer.gt() {
+			best = decision
+		}
+	}
+	return best, nil
+}
+
+// generation is entry.get('generation', 0).
+func generation(entry map[string]any) any {
+	if g, present := entry["generation"]; present {
+		return g
+	}
+	return int64(0)
+}
+
+// recordingVoiceDecision is recording_voice_decision: the receipt's entry for this recording's
+// (scope, canonical speaker label) voice.
+func recordingVoiceDecision(segment, receipt map[string]any) (map[string]any, error) {
+	scope, label := segment["speaker_id_scope"], segment["speaker"]
+	if !truthy(scope) || !truthy(label) {
+		return nil, nil
+	}
+	scopeJSON, err := compactJSON(scope)
+	if err != nil {
+		return nil, err
+	}
+	key := "[" + scopeJSON + "," + jsonString(canonicalSpeakerLabel(pyStr(label))) + "]"
+	entry, _ := section(receipt, "voices")[key].(map[string]any)
+	return entry, nil
+}
+
+// canonicalSpeakerLabel is speaker_identity.canonical_speaker_label: SPEAKER_02 is SPEAKER_2.
+func canonicalSpeakerLabel(label string) string {
+	digits, ok := strings.CutPrefix(label, "SPEAKER_")
+	if !ok {
+		return label
+	}
+	digits = strings.TrimSuffix(digits, "\n") // re's $ also matches before a final newline
+	value, ok := decimalDigits(digits)
+	if !ok {
+		return label
+	}
+	return "SPEAKER_" + value
+}
+
+// rejectedSpeakers is speaker_exclusion.receipt_rejected_speakers: speaker id to the rejection
+// that still stands, one no newer positive decision for that voice overrides.
+func rejectedSpeakers(receipt map[string]any) (map[int64]map[string]any, error) {
+	var order []int64
+	decisions := map[int64][]map[string]any{}
+	add := func(id int64, entry map[string]any) {
+		if _, seen := decisions[id]; !seen {
+			order = append(order, id)
+		}
+		decisions[id] = append(decisions[id], entry)
+	}
+	speakers := section(receipt, "speakers")
+	for _, key := range sortedKeys(speakers) {
+		entry, ok := speakers[key].(map[string]any)
+		if id, isInt := parseInt(key); ok && isInt {
+			add(id, entry)
+		}
+	}
+	overrides := section(receipt, "segments")
+	for _, key := range sortedKeys(overrides) {
+		entry, ok := overrides[key].(map[string]any)
+		if !ok || truthy(entry["segment_only"]) {
+			continue
+		}
+		if id, isInt := intOrBool(entry["speaker_id"]); isInt {
+			add(id, entry)
+		}
+	}
+	rejected := map[int64]map[string]any{}
+	for _, id := range order {
+		rejection, err := standingRejection(decisions[id])
+		if err != nil {
+			return nil, err
+		}
+		if rejection != nil {
+			rejected[id] = rejection
+		}
+	}
+	return rejected, nil
+}
+
+func standingRejection(entries []map[string]any) (map[string]any, error) {
+	var rejection map[string]any
+	var positive any = int64(-1)
+	for _, entry := range entries {
+		g := generation(entry)
+		if !truthy(entry["rejection"]) {
+			newer, err := compare(g, positive)
+			if err != nil {
+				return nil, err
+			}
+			if newer.gt() {
+				positive = g
+			}
+			continue
+		}
+		if rejection == nil {
+			rejection = entry
+			continue
+		}
+		order, err := compare(g, generation(rejection))
+		if err != nil {
+			return nil, err
+		}
+		if order.ge() {
+			rejection = entry
+		}
+	}
+	if rejection == nil {
+		return nil, nil
+	}
+	order, err := compare(positive, generation(rejection))
+	if err != nil || !order.le() {
+		return nil, err
+	}
+	return rejection, nil
 }
