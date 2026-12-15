@@ -8,11 +8,12 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdrecord"
+	"github.com/BasedHardware/omi/backend-go/internal/pushd"
 )
 
 // The real C1 and C2 types satisfy the custody session's ports.
 var (
-	_ windowBuffer = sealingWindows{}
+	_ windowBuffer = (*pushd.WindowBuffer)(nil)
 	_ recordTokens = recordStore{}
 )
 

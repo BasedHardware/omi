@@ -251,7 +251,8 @@ type fakeWriter struct {
 	started chan struct{}
 }
 
-func (f *fakeWriter) Commit(_ context.Context, _ string, _ bool, w pushd.Window) (pushd.Receipt, error) {
+func (f *fakeWriter) Commit(_ context.Context, _ string, _ bool, sealed pushd.SealedWindow) (pushd.Receipt, error) {
+	w := sealed.Window()
 	f.mu.Lock()
 	gate, started := f.block, f.started
 	f.mu.Unlock()

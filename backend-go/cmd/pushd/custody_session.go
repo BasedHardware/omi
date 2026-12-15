@@ -220,10 +220,12 @@ func (c *custodySession) take(ctx context.Context) {
 }
 
 // refused counts a run or window that is not custody and fails its conversation's
-// recording, so its token is held for repair and never cleared by this socket.
+// recording, so its token is held for repair and never cleared by this socket. The failure
+// marker is sticky, so it is written once per conversation: a window that fails its seal
+// stays in the buffer, and every later run of that conversation is refused with it.
 func (c *custodySession) refused(ctx context.Context, cid string) {
 	c.m.custodyWindows.WithLabelValues("refused").Inc()
-	if cid != "" {
+	if cid != "" && !c.failed[cid] {
 		c.fail(ctx, cid)
 	}
 }
@@ -264,7 +266,7 @@ func (c *custodySession) flush(ctx context.Context, tail bool) error {
 // outcome: latched, never rerun, its token held.
 func (c *custodySession) commit(ctx context.Context, sealed pushd.SealedWindow) error {
 	w := sealed.Window()
-	receipt, err := c.writer.Commit(ctx, c.uid, c.encrypted, w)
+	receipt, err := c.writer.Commit(ctx, c.uid, c.encrypted, sealed)
 	switch {
 	case err == nil:
 		c.retained = c.retained[1:]

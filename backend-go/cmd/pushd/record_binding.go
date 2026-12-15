@@ -20,33 +20,7 @@ import (
 
 // newC1Windows is C1's per-socket buffer behind the windowBuffer port.
 func newC1Windows(sampleRate int, root string, timelineV2 bool) windowBuffer {
-	return sealingWindows{pushd.NewWindowBuffer(sampleRate, root, timelineV2)}
-}
-
-// sealingWindows seals each window C1's buffer closes. It exists until lane L1 makes
-// pushd.WindowBuffer return sealed windows itself; newC1Windows then returns the buffer.
-type sealingWindows struct{ *pushd.WindowBuffer }
-
-func (s sealingWindows) Append(run pushd.CustodyRun) ([]pushd.SealedWindow, error) {
-	windows, err := s.WindowBuffer.Append(run)
-	sealed := make([]pushd.SealedWindow, 0, len(windows))
-	for _, w := range windows {
-		one, sealErr := pushd.Seal(w)
-		if sealErr != nil {
-			return sealed, sealErr
-		}
-		sealed = append(sealed, one)
-	}
-	return sealed, err
-}
-
-func (s sealingWindows) Cut() (pushd.SealedWindow, bool, error) {
-	w, ok := s.WindowBuffer.Cut()
-	if !ok {
-		return pushd.SealedWindow{}, false, nil
-	}
-	sealed, err := pushd.Seal(w)
-	return sealed, err == nil, err
+	return pushd.NewWindowBuffer(sampleRate, root, timelineV2)
 }
 
 // recordStore is pushdrecord.Store behind the recordTokens port: its transactions as they

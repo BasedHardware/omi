@@ -208,7 +208,7 @@ type failFirst struct {
 	failed atomic.Bool
 }
 
-func (f *failFirst) Commit(ctx context.Context, uid string, encrypted bool, w pushd.Window) (pushd.Receipt, error) {
+func (f *failFirst) Commit(ctx context.Context, uid string, encrypted bool, w pushd.SealedWindow) (pushd.Receipt, error) {
 	if f.failed.CompareAndSwap(false, true) {
 		return pushd.Receipt{}, pushdcustody.ErrStorage
 	}
