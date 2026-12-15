@@ -49,6 +49,24 @@
       "recoverable": false,
       "routes": [],
       "rules": []
+    },
+    "activity": {
+      "case_floor": 12,
+      "go_paths": [
+        "cmd/apid/activity.go",
+        "cmd/apidreplay/**",
+        "internal/adapters/usernotificationstore/activity.go",
+        "internal/platform/apix/admit.go"
+      ],
+      "kind": "http",
+      "lane": "apid-activity-hook",
+      "python_sources": [
+        "backend/utils/other/endpoints.py",
+        "backend/database/users.py",
+        "backend/database/redis_db.py",
+        "backend/utils/client_device.py"
+      ],
+      "routes": []
     }
   },
   "version": 1
