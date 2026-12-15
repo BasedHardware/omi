@@ -56,8 +56,9 @@ func TestAccountReads(t *testing.T) {
 		if r.Method != d.Method || r.Pattern != d.Pattern || r.Policy.Effect != d.Policy.Effect || r.Policy.AuthActivity != apix.AuthReadOnly || d.Policy.AuthActivity != apix.AuthReadOnly {
 			t.Fatal(r.Pattern, d.Pattern)
 		}
-		if r.Policy.Effect != apix.EffectPureRead {
-			t.Fatal(r.Pattern, r.Policy.Effect)
+		// None is one of byok.py's recovery paths, so the BYOK fence validates each.
+		if r.Policy.Effect != apix.EffectPureRead || r.Policy.BYOK != apix.BYOKValidate {
+			t.Fatal(r.Pattern, r.Policy.Effect, r.Policy.BYOK)
 		}
 		got = append(got, r.Method+" "+r.Pattern)
 	}

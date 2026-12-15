@@ -52,9 +52,10 @@ func accountReads(p AccountReadsPorts) apix.Unit {
 		r.Handle = fn
 		return r
 	}
-	// get_current_user_uid_for_deletion_status: no deletion fence and no BYOK check, so a
-	// deleting account still reads its own state.
-	status := apix.Policy{Auth: []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, Deletion: apix.GateOpen, BYOK: apix.BYOKRecovery, RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault, Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainAuth, MaxBodyBytes: apix.BodyNone, Effect: apix.EffectPureRead}
+	// get_current_user_uid_for_deletion_status opens no deletion fence, so a deleting
+	// account still reads its own state. Python's BYOK middleware still validates the path:
+	// it is not one of byok.py's recovery paths.
+	status := apix.Policy{Auth: []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, Deletion: apix.GateOpen, RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault, Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainAuth, MaxBodyBytes: apix.BodyNone, Effect: apix.EffectPureRead}
 	return apix.Unit{Name: "account-reads", Reasons: tail.Reasons, Routes: []apix.Route{
 		shared("/v1/account/cutover/control", control),
 		route("GET", "/v1/users/deletion-status", status, func(ctx context.Context, c call, _ input) (output, error) {
