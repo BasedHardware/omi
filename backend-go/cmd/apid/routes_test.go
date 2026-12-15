@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -206,13 +207,13 @@ func checkUnitTable(t *testing.T, rows []manifestRoute) {
 			n[0]++
 			if read {
 				n[1]++
-				if r.Method == "GET" {
+				if r.Method == http.MethodGet {
 					n[2]++
 				}
 			}
 			if r.Mountable {
 				n[3]++
-				if r.Method == "GET" {
+				if r.Method == http.MethodGet {
 					n[4]++
 				}
 			}
