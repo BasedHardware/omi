@@ -55,16 +55,22 @@ function duration(ms: number | null): string {
   return `${Math.round(ms / 60_000)} min`;
 }
 
+function isNotReporting(job: OpsJob): boolean {
+  return job.enabled && !job.last_status && job.schedule !== null;
+}
+
 function StatusBadge({ job }: { job: OpsJob }) {
   if (!job.enabled) return <Badge variant="outline">Off</Badge>;
   if (!job.last_status)
-    return (
+    return isNotReporting(job) ? (
       <Badge
         variant="secondary"
         title="Not wrapped yet, or has not run since it was"
       >
         Not reporting
       </Badge>
+    ) : (
+      <Badge variant="secondary">Always-on</Badge>
     );
   if (job.last_status === "ok")
     return (
@@ -192,7 +198,7 @@ export default function OpsJobsPage() {
           j.last_status !== "skipped"
       ).length,
       off: jobs.filter((j) => !j.enabled).length,
-      silent: jobs.filter((j) => j.enabled && !j.last_status).length,
+      silent: jobs.filter(isNotReporting).length,
     }),
     [jobs]
   );
@@ -212,7 +218,7 @@ export default function OpsJobsPage() {
       )
         return false;
       if (filter === "off" && j.enabled) return false;
-      if (filter === "silent" && !(j.enabled && !j.last_status)) return false;
+      if (filter === "silent" && !isNotReporting(j)) return false;
       if (!q) return true;
       return [j.name, j.id, j.description, j.owner, j.schedule]
         .filter(Boolean)
