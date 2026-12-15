@@ -29,15 +29,23 @@ SECOND_SLOT = BACKEND_ROOT + 'custom-domains-api-omi-me-backend-listen-slot-b-49
 SHARES = (0, *(stage.share for stage in STAGES), 100)
 
 
-def listen_rule(snapshot: dict, matchers: list[dict]) -> dict:
+def listen_rules(snapshot: dict, matchers: list[dict]) -> list[dict]:
+    """The rules that carry the Listen paths: the one path rule, or one route rule per path.
+
+    A route-rule matcher (SCA-9172) holds one rule per former path, exact paths as
+    `fullPathMatch`. The same checks apply: every capture path, only declared paths, and
+    every Listen rule routed alike, so a split moves them together.
+    """
     if snapshot['name'] != URL_MAP or not isinstance(snapshot['fingerprint'], str) or not snapshot['fingerprint']:
         raise ValueError('expected a fingerprinted production Listen URL map')
     hosts = [rule for rule in snapshot['hostRules'] if HOST in rule['hosts']]
     if len(hosts) != 1 or hosts[0]['hosts'] != [HOST]:
         raise ValueError('expected a Listen host rule exclusive to api.omi.me')
     matched = [matcher for matcher in matchers if matcher['name'] == hosts[0]['pathMatcher']]
-    if len(matched) != 1 or matched[0].get('routeRules'):
+    if len(matched) != 1 or (matched[0].get('routeRules') and matched[0].get('pathRules')):
         raise ValueError('expected one path-rule matcher for the Listen host')
+    if matched[0].get('routeRules'):
+        return _listen_route_rules(matched[0]['routeRules'])
     rules = [rule for rule in matched[0]['pathRules'] if PATHS.intersection(rule['paths'])]
     if len(rules) != 1 or not PATHS <= frozenset(rules[0]['paths']):
         raise ValueError('expected one rule carrying the Listen capture paths')
@@ -48,7 +56,81 @@ def listen_rule(snapshot: dict, matchers: list[dict]) -> dict:
         raise ValueError('expected the declared Listen paths in one exclusive rule')
     if rule.get('urlRedirect'):
         raise ValueError('Listen path unexpectedly redirects')
-    return rule
+    return [rule]
+
+
+def _reaches(match: dict, path: str) -> bool:
+    return match.get('fullPathMatch') == path or ('prefixMatch' in match and path.startswith(match['prefixMatch']))
+
+
+def _listen_route_rules(route_rules: list[dict]) -> list[dict]:
+    # Any rule a Listen path can reach, a prefix included, must be one exact Listen path.
+    rules = sorted(
+        (rule for rule in route_rules if any(_reaches(m, p) for m in rule['matchRules'] for p in RULE_PATHS)),
+        key=lambda rule: rule['priority'],
+    )
+    paths = [rule['matchRules'][0].get('fullPathMatch') for rule in rules]
+    if any(rule['matchRules'] != [{'fullPathMatch': path}] for rule, path in zip(rules, paths)):
+        raise ValueError('expected the declared Listen paths in one exclusive rule')
+    if not PATHS <= frozenset(paths) or len(set(paths)) != len(paths):
+        raise ValueError('expected one rule carrying the Listen capture paths')
+
+    def routing(rule: dict) -> dict:
+        return {key: value for key, value in rule.items() if key not in ('matchRules', 'priority', 'description')}
+
+    if any(routing(rule) != routing(rules[0]) for rule in rules):
+        raise ValueError('Listen route rules are not routed alike')
+    if rules[0].get('urlRedirect'):
+        raise ValueError('Listen path unexpectedly redirects')
+    return rules
+
+
+def listen_rule(snapshot: dict, matchers: list[dict]) -> dict:
+    """The Listen route; on route rules, the first of its rules (they are routed alike)."""
+    return listen_rules(snapshot, matchers)[0]
+
+
+def listen_tests(snapshot: dict, matchers: list[dict]) -> list[dict]:
+    """The map's `tests` after a planned change to `matchers`.
+
+    A URL-map test asserts one backend, so a Listen path keeps (or regains) its test while its
+    rule names one service and has none while it is weighted, as the conversion does for
+    weighted rules. A regained test goes back where the conversion puts it: before the first
+    test whose path a later-ranked route rule serves.
+    """
+    name = next(rule['pathMatcher'] for rule in snapshot['hostRules'] if HOST in rule['hosts'])
+    matcher = next(m for m in matchers if m['name'] == name)
+    ranked = sorted(matcher.get('routeRules', []), key=lambda rule: rule['priority'])
+    by_path = {path: rule for rule in matcher.get('pathRules', []) for path in rule['paths'] if path in RULE_PATHS}
+    by_path.update({rule['matchRules'][0].get('fullPathMatch'): rule for rule in ranked})
+    tests, seen = [], set()
+    for test in snapshot['tests']:
+        if test['host'] != HOST or test['path'] not in RULE_PATHS or test['path'] not in by_path:
+            tests.append(test)
+        elif 'service' in by_path[test['path']]:
+            tests.append({**test, 'service': by_path[test['path']]['service']})
+            seen.add(test['path'])
+    missing = [path for path in sorted(RULE_PATHS) if path not in seen and 'service' in by_path.get(path, {})]
+    if not missing:
+        return tests
+
+    def rank(path: str) -> int:
+        return next((i for i, rule in enumerate(ranked) if any(_reaches(m, path) for m in rule['matchRules'])), -1)
+
+    missing.sort(key=rank)
+    at = next(
+        (
+            i
+            for i, test in enumerate(tests)
+            if ranked and test['host'] == HOST and rank(test['path']) > rank(missing[-1])
+        ),
+        len(tests),
+    )
+    regained = [
+        {'description': f'api {path}', 'host': HOST, 'path': path, 'service': by_path[path]['service']}
+        for path in missing
+    ]
+    return tests[:at] + regained + tests[at:]
 
 
 def plan(snapshot: dict, incumbent: str, expected_share: int, target_share: int) -> dict:
@@ -60,7 +142,8 @@ def plan(snapshot: dict, incumbent: str, expected_share: int, target_share: int)
     if target_share and SHARES.index(target_share) != SHARES.index(expected_share) + 1:
         raise ValueError('a forward change must advance one stage')
     matchers = deepcopy(snapshot['pathMatchers'])
-    rule = listen_rule(snapshot, matchers)
+    rules = listen_rules(snapshot, matchers)
+    rule = rules[0]
 
     def weights(share: int) -> list[dict]:
         return [
@@ -77,16 +160,21 @@ def plan(snapshot: dict, incumbent: str, expected_share: int, target_share: int)
     elif 'service' in rule or configured_weights not in (weights(expected_share), weights(expected_share)[::-1]):
         raise ValueError('live weighted route differs from expected stage')
 
-    # Preserve unrelated matchers and all non-weight fields in the Listen rule.
-    if target_share in (0, 100):
-        rule['service'] = incumbent if target_share == 0 else candidate
-        action.pop('weightedBackendServices', None)
-        if not action:
-            rule.pop('routeAction', None)
-    else:
-        rule.pop('service', None)
-        rule.setdefault('routeAction', {})['weightedBackendServices'] = weights(target_share)
-    return {'fingerprint': snapshot['fingerprint'], 'pathMatchers': matchers}
+    # Preserve unrelated matchers and all non-weight fields in the Listen rules.
+    for rule in rules:
+        action = rule.get('routeAction', {})
+        if target_share in (0, 100):
+            rule['service'] = incumbent if target_share == 0 else candidate
+            action.pop('weightedBackendServices', None)
+            if not action:
+                rule.pop('routeAction', None)
+        else:
+            rule.pop('service', None)
+            rule.setdefault('routeAction', {})['weightedBackendServices'] = weights(target_share)
+    patch = {'fingerprint': snapshot['fingerprint'], 'pathMatchers': matchers}
+    if 'tests' in snapshot:
+        patch['tests'] = listen_tests(snapshot, matchers)
+    return patch
 
 
 def active_backend(snapshot: dict) -> str:

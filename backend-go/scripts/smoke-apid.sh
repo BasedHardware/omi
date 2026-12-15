@@ -3,7 +3,9 @@
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-reads=account-reads,action-items,appscatalog,chat-sessions,conversations,desktop,desktop-prompts,edge,entitlements,folders,goals,insights,mcp-metadata,memories,review,screen-frames,staged-tasks,synchttp-receipts-wait,synchttp-status-poll,task-presence,telemetry,updates,user-content,users
+routes=cmd/apid/testdata/routes.jsonl
+# The read allowlist: every unit with a mountable route in the pinned inventory.
+reads=$(python3 -c 'import json, sys; print(",".join(sorted({r["unit"] for r in map(json.loads, open(sys.argv[1])) if r["mountable_in_mode"]})))' "$routes")
 if [[ -n ${FIRESTORE_EMULATOR_HOST:-} && -n ${REDIS_TEST_ADDR:-} && -n ${TEST_DATABASE_URL:-} ]]; then
     go test -count=1 -v -run "^TestCombinedHTTP$" ./cmd/apid
 fi
@@ -22,7 +24,7 @@ compare_manifest() {
 compare_manifest all --mode=all
 compare_manifest inventory --mode=read-only
 compare_manifest selected --mode=read-only --allowlist="$reads"
-python3 - "$work" "$reads" <<'PY'
+python3 - "$work" "$reads" "$routes" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -32,20 +34,20 @@ all_routes, inventory, selected = [
     json.loads((root / f"{name}.json").read_bytes())
     for name in ("all", "inventory", "selected")
 ]
-assert len(all_routes) == len(inventory) == 283
-assert len({row["unit"] for row in inventory}) == 31
-assert len({(row["method"], row["path"]) for row in inventory}) == 283
+pinned = [json.loads(line) for line in Path(sys.argv[3]).read_text().splitlines()]
+assert inventory == pinned, "read-only dump differs from " + sys.argv[3]
+assert len(all_routes) == len(inventory) == len({(row["method"], row["path"]) for row in inventory})
 assert inventory == sorted(inventory, key=lambda r: (r["unit"], r["method"], r["path"]))
 assert all_routes == [dict(row, mountable_in_mode=True) for row in inventory]
 names = set(sys.argv[2].split(","))
 assert selected == [r for r in inventory if r["unit"] in names]
 mounted = [r for r in inventory if r["mountable_in_mode"]]
-assert len(mounted) == 125
 assert {r["unit"] for r in mounted} == names
 reads = [r for r in inventory if r["effect"] in ("pure_read", "read_with_cache")]
-assert len(reads) == 158
-assert sum(r["method"] == "GET" for r in reads) == 141
 assert mounted == [r for r in reads if r["auth_activity"] == "read_only"]
-assert sum(r["method"] == "GET" for r in mounted) == 108
-print("31 units, 283 unique routes, 158 read handlers (141 GET), 125 mountable reads (108 GET) across 24 units, 3 byte-identical dumps")
+units = len({r["unit"] for r in inventory})
+read_gets = sum(r["method"] == "GET" for r in reads)
+mounted_gets = sum(r["method"] == "GET" for r in mounted)
+print(f"{units} units, {len(inventory)} unique routes, {len(reads)} read handlers ({read_gets} GET), "
+      f"{len(mounted)} mountable reads ({mounted_gets} GET) across {len(names)} units, 3 byte-identical dumps")
 PY

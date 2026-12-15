@@ -5,26 +5,16 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
-func supported() []string {
-	return []string{"memories.read", "memories.write", "conversations.read", "action_items.read", "action_items.write", "goals.read", "chat.read", "screen_activity.read", "people.read", "people.rename", "people.cleanup"}
-}
+func supported() []string { return rules.SupportedScopes() }
+
+// connector is one generated CONNECTOR_ACCESS_REGISTRY entry; name is one of rules.ConnectorNames.
 func connector(name string) object {
-	ids, required := []string{}, []string{}
-	defaults := []string{"memories.read", "conversations.read", "action_items.read", "goals.read"}
-	switch name {
-	case "chatgpt":
-		ids = []string{"omi-chatgpt-prod", "omi-chatgpt-dev"}
-		required = defaults
-	case "claude":
-		ids = []string{"omi-claude-prod", "omi-claude-dev"}
-		defaults = []string{}
-	case "muse":
-		ids = []string{"meta-muse"}
-	}
-	return object{"client_ids": ids, "required_scopes": required, "default_scopes": defaults}
+	c := rules.Connectors()[name]
+	return object{"client_ids": c.ClientIDs, "required_scopes": c.RequiredScopes, "default_scopes": c.DefaultScopes}
 }
 func (p Ports) createKey(ctx context.Context, c apix.Call, in apix.Input) (output, error) {
 	d, bad := body(in)
@@ -39,7 +29,7 @@ func (p Ports) createKey(ctx context.Context, c apix.Call, in apix.Input) (outpu
 		return output{}, problem(422, "Key name cannot be empty")
 	}
 	explicit := d["scopes"] != nil
-	scopes := supported()[:10]
+	scopes := rules.DefaultScopes()
 	if explicit {
 		values := valueOrZero[[]any](d["scopes"])
 		scopes = []string{}
@@ -74,7 +64,7 @@ func (p Ports) deleteKey(ctx context.Context, c apix.Call, in apix.Input) (outpu
 func (p Ports) grants(ctx context.Context, c apix.Call, _ apix.Input) (output, error) {
 	grants, err := p.Store(ctx, c, c.Tenant()).Grants()
 	access := object{}
-	for _, k := range []string{"chatgpt", "mcp_api_key", "claude", "muse"} {
+	for _, k := range rules.ConnectorNames() {
 		access[k] = connector(k)
 	}
 	return output{Body: object{"grants": grants, "connector_access": access}}, err

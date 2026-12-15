@@ -39,6 +39,7 @@ from database import record_notes_hold
 from database import users as users_db
 from models.finalization_owner import CUSTODY_FIELD, ENGINE_FIELD
 from config import held_backlog
+from utils.observability import batch_rollout
 from utils.observability.fallback import record_fallback
 from utils.observability.queue_flow import record_queue_rows
 from utils.observability.queue_flow_transaction import stage_queue_rows
@@ -700,12 +701,12 @@ class FirestoreEnrichmentOutbox:
         return self._mutate(claim.row_id, renew)
 
     def record_summary(self, claim: Claim) -> bool:
-        """Enrichment-only: this lease delivered the first summary, so ``ack`` keeps a dormant receipt."""
+        """Record delivery before ack so a replacement lease retains the first-summary receipt."""
 
         def seen(old):
             if not _holds(old, claim):
                 return old, False
-            return {**old, 'summary_seen_by': claim.lease_token}, True
+            return {**old, 'summary_seen': True, 'summary_seen_by': claim.lease_token}, True
 
         return self._mutate(claim.row_id, seen)
 
@@ -722,7 +723,7 @@ class FirestoreEnrichmentOutbox:
         def finish(old):
             observed.clear()
             if not _holds(old, claim):
-                return old, (False, None)
+                return old, (False, None, None)
             old = {key: value for key, value in old.items() if key != 'deferred_since'}  # A completed callback ends it.
             if not custody_conflict:
                 old.pop('v3_custody_defers', None)
@@ -740,7 +741,8 @@ class FirestoreEnrichmentOutbox:
             if old['version'] == version:
                 if retained_hold:
                     # Retain the obligation and its reason without waking it again.
-                    old.pop('summary_seen_by', None)
+                    if old.pop('summary_seen_by', None):
+                        old['summary_seen'] = True
                     old.update(
                         dormant=True,
                         due_at=None,
@@ -750,10 +752,11 @@ class FirestoreEnrichmentOutbox:
                         held_reason=reason,
                         held_at=now,
                     )
-                    return old, (True, None)
+                    source = batch_rollout.summary_source(old) if reason == 'transcript_unreadable' else None
+                    return old, (True, None, source)
                 if summary_seen:
-                    return _summary_receipt(old, now=now), (True, None)
-                return None, (True, None)
+                    return _summary_receipt(old, now=now), (True, None, None)
+                return None, (True, None, None)
             pending = dict(old)
             pending.pop('summary_seen_by', None)
             if summary_seen:
@@ -765,9 +768,11 @@ class FirestoreEnrichmentOutbox:
                     due_at=now + outbox.settle_seconds(),
                 )
             pending.update(lease_until=0, owner=None, task_token=uuid.uuid4().hex, task_due_at=pending['due_at'])
-            return pending, (True, pending)
+            return pending, (True, pending, None)
 
-        settled, pending = self._mutate(claim.row_id, finish)
+        settled, pending, failed_source = self._mutate(claim.row_id, finish)
+        if failed_source is not None:
+            batch_rollout.observe_session(failed_source[0], 'error')
         _observe_streak(observed, settled)
         if pending is not None:
             self._rearmed(pending)
