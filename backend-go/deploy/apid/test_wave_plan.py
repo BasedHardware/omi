@@ -17,10 +17,17 @@ sys.path.insert(0, str(HERE))
 import canary  # noqa: E402
 import wave_plan  # noqa: E402
 
+REAL_TRAFFIC = {"test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ceiling",
+                "test_a_wave_below_the_request_floor_needs_a_named_acceptance"}
+
+
 @pytest.fixture(autouse=True)
-def boost_installed(monkeypatch):
-    """Plans below assume the prod chart passes the incumbent's boost; one test removes it."""
+def boost_installed(monkeypatch, request):
+    """Plans below assume the prod chart passes the incumbent's boost (one test removes it) and
+    that every wave clears the request floor (the REAL_TRAFFIC tests use the measured counts)."""
     monkeypatch.setattr(wave_plan, "boost_installed", lambda: True)
+    if request.node.originalname not in REAL_TRAFFIC:
+        monkeypatch.setattr(wave_plan, "low_traffic", lambda w: False)
 
 
 DIGEST = "sha256:" + "a" * 64
@@ -402,6 +409,38 @@ def test_boosted_rate_limits_match_python():
             boosted = name if name in config.RATE_POLICIES and name not in config.BOOST_EXEMPT_POLICIES else None
             assert r.get("boostedRateLimit") == boosted, f"{w['name']} {r['method']} {r['pattern']}"
     assert wave_plan.CONTRACT["incumbentRateLimitBoost"] == 100
+
+
+def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ceiling():
+    # Half of a 10% hour of measured 24 h traffic (lead decision, SCA-9164), floor 10, ceiling 300.
+    sized = {w["name"]: wave_plan.slo(w)["minCanaryRequests"] for w in wave_plan.CONTRACT["waves"]}
+    assert sized == {"2A": 128, "2B": 300, "2C": 10, "2D": 10, "receipts-wait": 300}
+    assert int(61644 / 24 * 0.10 / 2) == 128  # 2A, sized
+    assert 3171 / 24 * 0.10 / 2 < 10 <= 3171 / 24 * 0.10  # 2C: the floor, and still plannable
+    assert [w["name"] for w in wave_plan.CONTRACT["waves"] if wave_plan.low_traffic(w)] == ["2D"]
+    # Every other gate condition is canary.json's.
+    assert {k: v for k, v in wave_plan.slo(wave_plan.wave("2C")).items() if k != "minCanaryRequests"} == {
+        k: v for k, v in wave_plan.SLO.items() if k != "minCanaryRequests"}
+
+
+def test_a_wave_below_the_request_floor_needs_a_named_acceptance(tmp_path):
+    live = snapshot()
+    with pytest.raises(ValueError, match="accept-low-traffic"):
+        wave_plan.plan(live, "2D", 0, 10)
+    with pytest.raises(ValueError, match="accept-low-traffic"):
+        wave_plan.plan(live, "2D", 0, 10, "  ")
+    assert wave_plan.current_weight(apply(live, wave_plan.plan(live, "2D", 0, 10, "David")), "2D") == 10
+    staged = snapshot(wave_plan.rule(wave_plan.wave("2D"), 10))
+    assert wave_plan.current_weight(apply(staged, wave_plan.plan(staged, "2D", 10, 0)), "2D") == 0  # inverse open
+    # The CLI, without the fixtures: refused on the floor, then (accepted) on the boost, which
+    # this branch's values-prod.yaml does not carry yet.
+    (tmp_path / "map.json").write_text(json.dumps(live))
+    cli = [sys.executable, HERE / "wave_plan.py", "plan", tmp_path / "map.json", "--wave", "2D",
+           "--from-weight", "0", "--to-weight", "10"]
+    out = subprocess.run(cli, capture_output=True, text=True)
+    assert out.returncode == 2 and "accept-low-traffic" in out.stderr
+    out = subprocess.run([*cli, "--accept-low-traffic", "David"], capture_output=True, text=True)
+    assert out.returncode == 2 and "rateLimitBoost" in out.stderr and "accept-low-traffic" not in out.stderr
 
 
 def test_plan_keeps_other_services_rules_untouched():

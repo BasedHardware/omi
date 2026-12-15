@@ -331,6 +331,24 @@ no automatic acceptance: the lead decides at stage time from the incumbent count
 overrides a 5xx, latency, method, parity or pod breach; each returns `ROLLBACK` to 0, and the
 inverse from any stage is `plan --to-weight 0`.
 
+**Request minimum per wave** (lead decision on SCA-9164, 2026-12-15). A stage needs
+`minCanaryRequests`: half the requests its first stage (10% for one hour) should see, from the
+wave's measured 24 h traffic (`dailyRequests` in `waves.json`). It is at least 10 and at most
+300; every other limit is unchanged.
+
+| Wave | 24 h requests | Expected in the 10% hour | Minimum |
+| --- | ---: | ---: | ---: |
+| 2A | 61,644 | 257 | 128 |
+| 2B | 170,516 | 711 | 300 |
+| 2C | 3,171 | 13 | 10 (floor) |
+| 2D | 3 | 0.01 | refused, see below |
+| receipts-wait | 2,023,561 | 8,432 | 300 |
+
+2A–2D were read at `ro-prod` from load-balancer logs (`wave_observe.py`), 2026-12-14T05:41Z to
+2026-12-15T05:41Z; receipts-wait comes from the Cloud Run request sink (KB, 2026-12-14). A wave
+expecting fewer requests than the floor (2D) cannot be planned forward without
+`--accept-low-traffic "<who accepted>"`, which `plan` echoes on stderr for the stage receipt.
+
 The limits are `canary.json`'s, except that the content type is left out (a wave mixes XML,
 redirects and JSON), plus each wave's own `stages` and `slo` in `waves.json`. receipts-wait
 holds an empty wait about 20 s by design (incumbent day of 2026-12-14: 2,023,561 requests, 5

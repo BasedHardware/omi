@@ -6,6 +6,7 @@
   "waves": [
     {
       "name": "2A",
+      "dailyRequests": {"count": 61644, "source": "load-balancer logs at ro-prod (wave_observe.py), 2026-12-14T05:41Z to 2026-12-15T05:41Z"},
       "allowlist": ["desktop", "updates"],
       "secretEnv": [
         {"name": "GITHUB_TOKEN", "secret": "prod-omi-backend-secrets", "key": "GITHUB_TOKEN"}
@@ -27,6 +28,7 @@
     },
     {
       "name": "2B",
+      "dailyRequests": {"count": 170516, "source": "load-balancer logs at ro-prod (wave_observe.py), 2026-12-14T05:41Z to 2026-12-15T05:41Z"},
       "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users",
                     "action-items", "user-content", "telemetry"],
       "secretEnv": [
@@ -79,6 +81,7 @@
     },
     {
       "name": "2C",
+      "dailyRequests": {"count": 3171, "source": "load-balancer logs at ro-prod (wave_observe.py), 2026-12-14T05:41Z to 2026-12-15T05:41Z"},
       "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users",
                     "action-items", "user-content", "telemetry", "review", "chat-sessions", "conversations"],
       "secretEnv": [
@@ -108,6 +111,7 @@
     },
     {
       "name": "2D",
+      "dailyRequests": {"count": 3, "source": "load-balancer logs at ro-prod (wave_observe.py), 2026-12-14T05:41Z to 2026-12-15T05:41Z"},
       "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users",
                     "action-items", "user-content", "telemetry", "review", "chat-sessions", "conversations"],
       "secretEnv": [
@@ -139,6 +143,7 @@
     },
     {
       "name": "receipts-wait",
+      "dailyRequests": {"count": 2023561, "source": "Cloud Run backend request log sink, 2026-12-13T23:00Z to 2026-12-14T23:00Z (KB 2026-12-14-backend-request-seconds-by-route.md)"},
       "stages": [0, 10, 50, 100],
       "slo": {"maxP99Ms": 25000, "maxPodRestarts": 0, "maxMemoryRatio": 0.8},
       "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users",
@@ -160,9 +165,9 @@
       "iam": [
         "datastore.entities.list on projects/based-hardware/databases/omi-uc1",
         "datastore.databases.get on projects/based-hardware/databases/omi-uc1 (apidFirestoreGet, added 2026-12-15T03:25Z: tenant reads run in a Firestore transaction)",
-        "roles/cloudsql.instanceUser on prod-jobs (held)",
-        "IAM database user apid-runtime@based-hardware.iam on prod-jobs (exists)",
-        "apid-reader-grants.sql applied for that user (not observable at ro-prod)"
+        "roles/cloudsql.instanceUser on prod-jobs, condition prod-jobs-only (applied 2026-12-15T01:18Z, same record)",
+        "IAM database user apid-runtime@based-hardware.iam on prod-jobs (created 2026-12-15T01:18Z, same record)",
+        "apid-reader-grants.sql applied to that user as workerd_migrator, 2026-12-15T01:18Z (approved by David, anx event:ev-f651242d0ac191f997d3; omi-workspace data/run-2026-12-15-apid-reader-role)"
       ],
       "routes": [
         {"unit": "synchttp-receipts-wait", "method": "POST", "pattern": "/v2/sync-local-files/receipts/wait"}

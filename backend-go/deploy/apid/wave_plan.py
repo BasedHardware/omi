@@ -39,9 +39,26 @@ def stages(w: dict) -> tuple:
     return tuple(w.get('stages', CONTRACT['stages']))
 
 
+# The first stage's window: 10% for one hour. A wave needs half the requests that window
+# should see, between these bounds (lead decision on SCA-9164, 2026-12-15).
+MIN_REQUESTS_FLOOR, MIN_REQUESTS_CEILING = 10, 300
+
+
+def expected_requests(w: dict) -> float:
+    """Requests the 10% stage should see in one hour, from the wave's measured 24 h traffic."""
+    return w['dailyRequests']['count'] / 24 * 0.10
+
+
+def low_traffic(w: dict) -> bool:
+    """Below the floor no window can show a clean sample: plans need a named acceptance."""
+    return expected_requests(w) < MIN_REQUESTS_FLOOR
+
+
 def slo(w: dict) -> dict:
-    """canary.json's limits, the wave-wide overrides, then the wave's own (a long poll's p99)."""
-    return {**SLO, **w.get('slo', {})}
+    """canary.json's limits, the wave-wide overrides, the wave's sized request minimum, then the
+    wave's own (a long poll's p99)."""
+    sized = min(MIN_REQUESTS_CEILING, max(MIN_REQUESTS_FLOOR, int(expected_requests(w) / 2)))
+    return {**SLO, 'minCanaryRequests': sized, **w.get('slo', {})}
 
 
 def route_key(route: dict) -> str:
@@ -121,7 +138,7 @@ def boost_installed() -> bool:
             and '--rate-limit-boost=' in (here / 'templates' / 'apid.yaml').read_text())
 
 
-def plan(snapshot: dict, name: str, from_weight: int, to_weight: int) -> dict:
+def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffic_accepted_by: str = '') -> dict:
     """A fingerprint-fenced patch: forward one stage at a time, or straight back to weight 0."""
     w = wave(name)
     st = stages(w)
@@ -133,6 +150,9 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int) -> dict:
         raise ValueError('a backward change must return to weight 0')
     if current_weight(snapshot, name) != from_weight:
         raise ValueError('the live wave differs from the expected stage')
+    if to_weight > from_weight and low_traffic(w) and not low_traffic_accepted_by.strip():
+        raise ValueError(f'wave {name} expects {expected_requests(w):.1f} requests in its 10% hour, under the '
+                         f'floor of {MIN_REQUESTS_FLOOR}: plan it forward only with --accept-low-traffic "<who accepted>"')
     boosted = sorted({r['boostedRateLimit'] for r in w['routes'] if 'boostedRateLimit' in r})
     if to_weight > from_weight and boosted and not boost_installed():
         # Without the boost apid answers 429 at 1/100 of Python's limit.
@@ -331,6 +351,8 @@ def main(argv: list[str]) -> int:
     p.add_argument('--wave', required=True)
     p.add_argument('--from-weight', type=int, required=True)
     p.add_argument('--to-weight', type=int, required=True)
+    p.add_argument('--accept-low-traffic', default='', metavar='WHO',
+                   help='who accepted planning a wave below the request floor (echoed on stderr)')
     r = sub.add_parser('guard')
     r.add_argument('snapshot', type=Path)
     r.add_argument('manifest', type=Path)
@@ -354,7 +376,10 @@ def main(argv: list[str]) -> int:
         elif args.command == 'guard':
             result = guard(json.loads(args.snapshot.read_text()), manifest_allowlist(args.manifest.read_text()))
         elif args.command == 'plan':
-            result = plan(json.loads(args.snapshot.read_text()), args.wave, args.from_weight, args.to_weight)
+            result = plan(json.loads(args.snapshot.read_text()), args.wave, args.from_weight, args.to_weight,
+                          args.accept_low_traffic)
+            if args.accept_low_traffic and low_traffic(wave(args.wave)):
+                print(f'low traffic accepted by: {args.accept_low_traffic}', file=sys.stderr)
         else:
             result = gate(json.loads(args.observation.read_text()), args.wave, args.revision, args.weight,
                           tuple(args.accept_unobserved))
