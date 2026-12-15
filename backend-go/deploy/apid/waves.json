@@ -57,6 +57,17 @@
       "refusalCounter": "omi_apid_usage_quota_byok_refusals_total",
       "byHand": ["URL map: a header-presence rule keeps GET /v1/users/me/usage-quota on Python for each of X-BYOK-OpenAI, X-BYOK-Anthropic, X-BYOK-Gemini, X-BYOK-OpenRouter and X-BYOK-Deepgram (backend/utils/byok.py BYOK_HEADERS); the planner has no header-present-to-Python guard rule yet (headerMatches route matches to apid only)"]
     },
+    "msg-reconcile": {
+      "why": "chatsessionstore signs chat file thumbnails from Python's signed URL cache (Redis urls:chat_files/{bucket}/{path}) and has no signer: apid's identity lacks iam.serviceAccounts.signBlob on itself and storage.objects.get on the chat-files bucket, so a page holding a thumbnail the cache cannot answer refuses 503 chat_thumbnail_unsigned. Python signs those with CHAT_FILES_SIGNED_URLS_ENABLED on (its default) in BUCKET_CHAT_FILES.",
+      "routes": ["GET /v2/desktop/messages/reconcile"],
+      "backendEnv": {
+        "defaultOn": ["CHAT_FILES_SIGNED_URLS_ENABLED"],
+        "sameAsApid": ["BUCKET_CHAT_FILES"]
+      },
+      "blocked": "apid has no thumbnail signer: until apid's identity holds iam.serviceAccounts.signBlob on itself and storage.objects.get on the chat-files bucket (David's IAM change) and units.go wires Thumbnails.Sign, a page whose thumbnail Python has not signed in the last ~4 days answers 503, and every one does once Python stops serving the route",
+      "refusalCounter": "omi_apid_chat_thumbnail_unsigned_total",
+      "byHand": ["Redis: apid's chart host is the instance Python's backend writes (read one urls:chat_files/ key Python wrote from apid).", "Refusal rate: the counter stays near 0 over a stage; until David grants apid signBlob and bucket read (an IAM change), a cache miss refuses rather than signs."]
+    },
     "kg-canonical": {
       "why": "insightstore signs and accepts canonical graph cursors as Python does only with Python's cursor secret and TTL; a page then pages across both backends.",
       "routes": ["GET /v1/knowledge-graph/canonical"],

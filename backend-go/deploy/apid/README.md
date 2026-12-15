@@ -429,12 +429,13 @@ follows the cursors gets the same set (both cursors resume after the last consum
 page itself differs from Python's, which no Python contract allows, at the same status. It returns
 once Go fills the page as Python does.
 
-`GET /v2/desktop/messages/reconcile` left 2C on the same day. Go (`chatsessionstore/history.go`
-`projectMessage`) answers 503 `history_gated` for a message that has `files`, `memories`,
-`evidence`, `chart_data`, metadata thumbnails to sign, or a protection level it cannot open, and
-one such message fails the whole page. Python (`routers/chat_sessions.py` `reconcile_messages`,
-`database/chat.py` `get_messages_reconcile_page`, `utils/other/chat_file_thumbnails.py`) serves
-those messages with 200 and signs the thumbnails. The scan budget itself matches Python's.
+`GET /v2/desktop/messages/reconcile` left 2C on the same day: Go answered 503 `history_gated`
+for a message with `files`, `memories`, `evidence`, `chart_data` or metadata thumbnails, which
+Python serves. Go now projects those as Python does (`chatsessionstore/rich.go`,
+`TestReconcileReplay`) and signs thumbnails from Python's signed URL cache. apid has no signer
+(its identity lacks `signBlob` and the chat-files bucket), so a cache miss answers 503
+`chat_thumbnail_unsigned`, counted by `omi_apid_chat_thumbnail_unsigned_total`; it returns under
+`routePreconditions["msg-reconcile"]`.
 
 `GET /v1/review/open-loops` is out of 2C. apid dates cards by the noon split and always serves
 the route (`reviewstore/open_loops.go`; `cmd/apid/units.go:126-132` builds it on, without the

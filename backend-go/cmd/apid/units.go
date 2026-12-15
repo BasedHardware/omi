@@ -56,6 +56,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 type constructor func(*batch) (apix.Unit, error)
@@ -134,9 +136,24 @@ func (b *batch) review() (apix.Unit, error) {
 	return u, nil
 }
 
+// chats signs chat file thumbnails from Python's signed URL cache only: apid has no signer
+// (its identity lacks signBlob and the chat-files bucket), so a cache miss refuses the page
+// (503), counted from startup.
 func (b *batch) chats() (apix.Unit, error) {
 	codec := crypt.New(b.secret)
-	s := chatsessionstore.New(b.docs, clock.System{}, rand.Text, &codec)
+	thumbs := &chatsessionstore.Thumbnails{Bucket: os.Getenv("BUCKET_CHAT_FILES")}
+	if b.redis != nil {
+		thumbs.Cache = chatsessionstore.RedisURLCache{Redis: b.redis}
+	}
+	if b.metrics != nil {
+		refused := prometheus.NewCounter(prometheus.CounterOpts{Name: "omi_apid_chat_thumbnail_unsigned_total",
+			Help: "Chat history pages apid refused (503) holding a thumbnail Python's signed URL cache could not answer."})
+		if err := b.metrics.Register(refused); err != nil {
+			return apix.Unit{}, err
+		}
+		thumbs.Refused = refused.Inc
+	}
+	s := chatsessionstore.New(b.docs, clock.System{}, rand.Text, &codec).WithThumbnails(thumbs)
 	return chatsessions.Unit(s, s), nil
 }
 
