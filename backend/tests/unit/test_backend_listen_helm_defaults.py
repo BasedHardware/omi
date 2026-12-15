@@ -338,17 +338,23 @@ def test_prod_listen_hpa_scales_on_cpu_with_socket_guards():
 ADAPTER_DIR = ROOT / "backend" / "charts" / "monitoring" / "prometheus-adapter"
 
 
-@pytest.mark.parametrize('env', ['prod', 'dev'])
-def test_listen_requests_guard_counts_only_successful_upgrades(env):
-    """The requests-per-pod HPA guard counts sessions, not rejected handshakes.
-
-    Counting every LB response code let Cloud Armor 429s and pre-upgrade 403s (78%
-    of the prod counter on 2026-12-10) pin listen at maxReplicas while CPU sat far
-    below its target. Both environments filter to the 101 upgrade response.
-    """
+def _listen_requests_rule(env):
     config = yaml.safe_load((ADAPTER_DIR / f'{env}_omi_prometheus_adapter.yaml').read_text())
     rules = [rule for rule in config['rules']['external'] if rule['name']['as'] == 'backend_listen_requests_per_pod']
     assert len(rules) == 1
-    assert 'response_code="101"' in rules[0]['metricsQuery']
-    # With no upgrade samples the ratio has no series; zero keeps the HPA computing.
-    assert rules[0]['metricsQuery'].rstrip().endswith('or vector(0)')
+    return rules[0]
+
+
+def test_dev_listen_requests_guard_counts_only_successful_upgrades():
+    """Dev counts sessions, not rejected handshakes; zero keeps the HPA computing."""
+    query = _listen_requests_rule('dev')['metricsQuery']
+    assert 'response_code="101"' in query
+    assert query.rstrip().endswith('or vector(0)')
+
+
+def test_prod_listen_requests_guard_counts_every_response_code():
+    """SCA-8045 revert: the prod 101-only guard failed its 24h lag gate, so prod
+    counts every LB response code again, as it did before #27963."""
+    query = _listen_requests_rule('prod')['metricsQuery']
+    assert 'response_code' not in query
+    assert 'or vector(0)' not in query
