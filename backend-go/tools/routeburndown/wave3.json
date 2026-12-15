@@ -1,0 +1,22 @@
+{
+  "_comment": "Wave 3 reads (SCA-9201): the lanes merged into lane/apid-wave3-reads and the exact routes each must make mountable read-only in apid. Shares are of backend requests, 24 h to 2026-12-15T03:51Z. Lane briefs: KB projects/backend-target-architecture/flip-readiness-2026-12-15/apid.md section 4.",
+  "lanes": [
+    {"lane": "apid-w3-developer", "unit": "developer", "share": 0.0204, "routes": [
+      ["GET", "/v1/dev/user/conversations"], ["GET", "/v1/dev/user/conversations/{conversation_id}"],
+      ["GET", "/v1/dev/user/action-items"], ["GET", "/v1/dev/user/memories"], ["GET", "/v1/dev/user/daily-summaries"],
+      ["GET", "/v1/dev/user/folders"], ["GET", "/v1/dev/user/goals"], ["GET", "/v1/dev/user/people"], ["GET", "/v1/dev/user/profile"]]},
+    {"lane": "apid-w3-desktop-prompts", "unit": "desktop-prompts", "share": 0.0069, "routes": [
+      ["GET", "/v2/desktop/prompts"], ["GET", "/v1/dream/runs"]]},
+    {"lane": "apid-w3-mcp-metadata", "unit": "mcp-metadata", "share": 0.0051, "routes": [
+      ["GET", "/.well-known/oauth-authorization-server"], ["GET", "/.well-known/oauth-protected-resource"],
+      ["GET", "/.well-known/oauth-protected-resource/v1/mcp"], ["GET", "/.well-known/oauth-protected-resource/v1/mcp/sse"]]},
+    {"lane": "apid-w3-account-reads", "unit": "account-reads", "share": 0.0044, "routes": [
+      ["GET", "/v1/account/cutover/control"], ["GET", "/v1/users/deletion-status"], ["GET", "/v1/users/me/usage-quota"]]},
+    {"lane": "apid-w3-small-units", "unit": "chatread, transcribehttp, taskintegrations", "share": 0.0032, "routes": [
+      ["GET", "/v2/messages"], ["GET", "/v3/speech-profile"], ["GET", "/v3/speech-profile/stt-availability"],
+      ["GET", "/v1/task-integrations"], ["GET", "/v1/task-integrations/default"]]},
+    {"lane": "apid-w3-review-reads", "unit": "reviewworktail", "share": 0.0028, "routes": [
+      ["GET", "/v2/review/items"], ["GET", "/v1/pending-work"], ["GET", "/v1/conversations/{conversation_id}/entities"],
+      ["GET", "/v1/review/items"], ["GET", "/v1/entities/{entity_id}/page"]]}
+  ]
+}
