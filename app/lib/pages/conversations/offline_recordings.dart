@@ -115,4 +115,11 @@ class PendingAudio {
 
   /// The recordings [waitingSeconds] counts, for a count when their length is unknown.
   final waiting = <Wal>[];
+
+  /// [waiting] as the classic page lists recordings ([groupOfflineRecordings]), once per snapshot.
+  int waitingRecordings({required int nowSeconds}) => _waitingRecordings ??= groupOfflineRecordings(
+        List.of(waiting)..sort((a, b) => b.timerStart.compareTo(a.timerStart)),
+        nowSeconds: nowSeconds,
+      ).length;
+  int? _waitingRecordings;
 }

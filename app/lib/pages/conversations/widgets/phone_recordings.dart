@@ -33,9 +33,12 @@ enum HeldFile { unknown, available, missing }
 
 /// Offline Sync's read-only check that the signed-in account's held files
 /// ([walIsUserHeldCandidate]) are still on this phone. Only files recorded for this account count;
-/// owner-unknown files are never claimed for whoever is signed in. One per page; each file is read once per
-/// page and account, and only when the held set changes ([WalDerivedViews.heldRevision]), never
-/// on progress. No native intake, ledger write or upload. Display only.
+/// owner-unknown files are never claimed for whoever is signed in. One per page. Each hold
+/// ([WalDerivedViews.heldEpochOf]) is read once per account; a release and re-hold, a replaced WAL
+/// at the same path or a changed length is a new hold and is read again, and an answer about an
+/// earlier hold or account is dropped. The page hears once per held-set revision, when every read
+/// of that revision is in, never per file and never on progress. No native intake, ledger write or
+/// upload. Display only.
 class HeldOnPhone extends ChangeNotifier {
   @visibleForTesting
   static Future<int> Function(String file) fileBytes = _diskBytes;
@@ -50,15 +53,19 @@ class HeldOnPhone extends ChangeNotifier {
     }
   }
 
-  /// Held-set reads since the page opened; progress ticks must not add any.
+  /// Held-set snapshots since the page opened; progress ticks must not add any.
   @visibleForTesting
   int recomputes = 0;
 
   Object? _key;
   String _uid = '';
-  int _session = 0;
-  final _files = <String, HeldFile>{};
-  List<Wal> _held = const [];
+  WalDerivedViews? _views;
+  int _snapshot = 0;
+  // By hold epoch, for the signed-in account only.
+  final _reads = <int, Future<void>>{};
+  final _results = <int, HeldFile>{};
+  // The published snapshot: each held file of this account with its epoch and state.
+  Map<Wal, (int, HeldFile)> _state = Map.identity();
   int? _seconds;
   bool _unresolved = false;
   bool _disposed = false;
@@ -69,9 +76,11 @@ class HeldOnPhone extends ChangeNotifier {
   /// Length of the confirmed held files, or null when none is confirmed.
   int? get availableSeconds => _seconds;
 
-  HeldFile? fileOf(Wal w) => walIsUserHeldCandidate(w) && _ours(w) ? _files[w.filePath] ?? HeldFile.unknown : null;
-
-  bool _ours(Wal w) => _uid.isNotEmpty && w.ownerUid == _uid;
+  HeldFile? fileOf(Wal w) {
+    if (!walIsUserHeldCandidate(w) || _uid.isEmpty || w.ownerUid != _uid) return null;
+    final entry = _state[w];
+    return entry != null && entry.$1 == _views?.heldEpochOf(w) ? entry.$2 : HeldFile.unknown;
+  }
 
   /// Call from build. Constant time unless the held set or the account changed.
   void watch(WalDerivedViews views) {
@@ -79,37 +88,59 @@ class HeldOnPhone extends ChangeNotifier {
     final key = (identityHashCode(views), views.heldRevision, uid);
     if (key == _key) return;
     _key = key;
+    _views = views;
     recomputes++;
     if (uid != _uid) {
-      _files.clear();
-      _session++;
+      _reads.clear();
+      _results.clear();
+      _uid = uid;
     }
-    _uid = uid;
-    final session = _session;
-    _held = views.userHeldCandidates.where(_ours).toList(growable: false);
-    for (final w in _held) {
-      final file = w.filePath!;
-      if (_files.containsKey(file)) continue;
-      _files[file] = HeldFile.unknown;
-      fileBytes(file).catchError((Object _) => 0).then((bytes) {
-        if (_disposed || session != _session || _files[file] != HeldFile.unknown) return;
-        _files[file] = bytes > 0 ? HeldFile.available : HeldFile.missing;
-        _summarize();
-        notifyListeners();
-      });
+    final snapshot = ++_snapshot;
+    final held = <(Wal, int)>[];
+    if (uid.isNotEmpty) {
+      for (final w in views.userHeldCandidates) {
+        final epoch = views.heldEpochOf(w);
+        if (w.ownerUid == uid && epoch != null) held.add((w, epoch));
+      }
     }
-    _summarize();
+    final live = {for (final (_, epoch) in held) epoch};
+    _reads.removeWhere((epoch, _) => !live.contains(epoch));
+    _results.removeWhere((epoch, _) => !live.contains(epoch));
+    final pending = <Future<void>>[];
+    for (final (w, epoch) in held) {
+      if (_results.containsKey(epoch)) continue;
+      pending.add(_reads[epoch] ??= _read(w.filePath!, epoch));
+    }
+    _publish(held);
+    if (pending.isEmpty) return;
+    Future.wait(pending).then((_) {
+      if (_disposed || snapshot != _snapshot) return;
+      _publish(held);
+      notifyListeners();
+    });
   }
 
-  void _summarize() {
+  Future<void> _read(String file, int epoch) {
+    late final Future<void> read;
+    read = Future.sync(() => fileBytes(file)).then((bytes) => bytes, onError: (Object _) => 0).then((bytes) {
+      if (_disposed || !identical(_reads[epoch], read)) return;
+      _results[epoch] = bytes > 0 ? HeldFile.available : HeldFile.missing;
+    });
+    return read;
+  }
+
+  void _publish(List<(Wal, int)> held) {
+    final state = Map<Wal, (int, HeldFile)>.identity();
     var unresolved = false, found = false, seconds = 0;
-    for (final w in _held) {
-      final state = _files[w.filePath];
-      if (state == HeldFile.unknown) unresolved = true;
-      if (state != HeldFile.available) continue;
+    for (final (w, epoch) in held) {
+      final file = _results[epoch] ?? HeldFile.unknown;
+      state[w] = (epoch, file);
+      if (file == HeldFile.unknown) unresolved = true;
+      if (file != HeldFile.available) continue;
       found = true;
       seconds += w.seconds > 0 ? w.seconds : 0;
     }
+    _state = state;
     _unresolved = unresolved;
     _seconds = found ? seconds : null;
   }
@@ -117,15 +148,16 @@ class HeldOnPhone extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _reads.clear();
     super.dispose();
   }
 }
 
 /// The row of a recording with held files, or null when the page's own wording applies.
-/// Errors and activity on any file keep their wording ([failed]); so do recordings with files
-/// that upload by themselves, whose wording comes from those files only ([automatic]). A whole
-/// held recording reads as saved only when every file is confirmed, and never as retrying: no
-/// automatic retry runs for it.
+/// Classic's failed sync of the recording ([failed]) keeps its wording. Held files that wait for
+/// their owner run no automatic retry, so they never set the wording of a recording with other
+/// files: that comes from the other files only ([automatic]), including real failures and work
+/// in progress. A whole held recording reads as saved only when every file is confirmed.
 ({List<Wal> automatic, String? label})? heldRowLabel(List<Wal> members, HeldOnPhone? held, AppLocalizations l,
     {bool failed = false}) {
   if (held == null || failed) return null;
@@ -133,8 +165,7 @@ class HeldOnPhone extends ChangeNotifier {
   var anyHeld = false, allAvailable = true;
   for (final w in members) {
     final state = w.syncDisplayState;
-    if (state != WalSyncDisplayState.waiting && state != WalSyncDisplayState.retrying) return null;
-    final file = held.fileOf(w);
+    final file = state == WalSyncDisplayState.waiting || state == WalSyncDisplayState.retrying ? held.fileOf(w) : null;
     if (file == null) {
       automatic.add(w);
     } else {

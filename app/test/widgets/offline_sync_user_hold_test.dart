@@ -25,10 +25,12 @@ import 'package:omi/ui/ui.dart';
 /// Offline Sync #1): two minutes held while the card said "All recordings synced" and the row said
 /// "Couldn't process, retrying". Review round 1 of #28705: record-wait copies, failure and activity
 /// precedence, whole-recording rows, the ready count, a read-only availability check and no
-/// inventory work on progress.
+/// inventory work on progress. Round 2: holds scoped to account and revision, one publish per revision,
+/// classic recording identity for the unknown-length count, and mixed active rows.
 class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
   _Sync(this.wals);
-  final List<Wal> wals;
+  List<Wal> wals;
+  int sortedReads = 0;
   Wal? failed;
   @override
   SyncState get syncState => const SyncState();
@@ -52,7 +54,11 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   ({int doneSeconds, int totalSeconds, bool tracked}) get offlineServerProcessingSeconds =>
       (doneSeconds: 0, totalSeconds: 0, tracked: true);
   @override
-  List<Wal> get displaySortedWals => List.of(wals)..sort((a, b) => b.timerStart.compareTo(a.timerStart));
+  List<Wal> get displaySortedWals {
+    sortedReads++;
+    return List.of(wals)..sort((a, b) => b.timerStart.compareTo(a.timerStart));
+  }
+
   @override
   StorageAmounts get storageAmounts => StorageAmounts.of(const []);
   @override
@@ -109,6 +115,8 @@ Wal _phone(int i,
         int seconds = 60,
         String? owner = 'owner-a',
         String? conversationId,
+        String? session,
+        String? path,
         bool playbackCopy = false,
         WalStatus status = WalStatus.miss}) =>
     Wal(
@@ -118,7 +126,8 @@ Wal _phone(int i,
       status: status,
       storage: WalStorage.disk,
       device: 'omi',
-      filePath: 'audio_hold_$i.bin',
+      filePath: path ?? 'audio_hold_$i.bin',
+      recordingSessionId: session,
       ownerUid: owner,
       holdForUser: held,
       retryCount: tries,
@@ -443,6 +452,227 @@ void main() {
       expect(find.text('1 recording ready to sync'), findsOneWidget);
       expect(find.text('2 recordings ready to sync'), findsNothing);
       expect(find.text('1m audio saved locally'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  // Round 2, finding 1: a hold is checked for itself, never by an answer about an earlier one.
+  for (final MapEntry(key: name, value: page) in _pages.entries) {
+    group('Offline Sync ($name), round 2', () {
+      for (final present in [true, false]) {
+        testWidgets('a re-held file is read again (${present ? 'bytes removed' : 'bytes back'})', (tester) async {
+          final hold = _phone(0);
+          final disk = _Disk({hold.filePath!: present ? 16384 : 0});
+          final sync = _Sync([hold]);
+          await _pump(tester, page(), sync);
+          expect(find.text(present ? '1m audio saved locally' : allSynced), findsOneWidget);
+          hold.holdForUser = false;
+          sync.changed();
+          await tester.pump();
+          disk.bytes[hold.filePath!] = present ? 0 : 16384;
+          final answer = Completer<int>();
+          disk.queued[hold.filePath!] = [answer];
+          hold.holdForUser = true;
+          sync.changed();
+          await tester.pump();
+          expect(find.text(noNew), findsOneWidget, reason: 'neutral until the new hold is read');
+          expect(find.textContaining('audio saved locally'), findsNothing);
+          expect(find.text(saved), findsNothing);
+          answer.complete(present ? 0 : 16384);
+          await tester.pump();
+          await tester.pump();
+          if (present) {
+            expect(find.textContaining('audio saved locally'), findsNothing);
+            expect(find.text(saved), findsNothing);
+            expect(find.text(allSynced), findsOneWidget);
+          } else {
+            expect(find.text('1m audio saved locally'), findsOneWidget);
+            expect(find.text(saved), findsWidgets);
+          }
+          expect(tester.takeException(), isNull);
+        });
+      }
+
+      testWidgets('a late answer from before a release never stands for the re-hold', (tester) async {
+        final hold = _phone(0);
+        final early = Completer<int>(), late = Completer<int>();
+        _Disk.of([hold]).queued[hold.filePath!] = [early, late];
+        final sync = _Sync([hold]);
+        await _pump(tester, page(), sync);
+        hold.holdForUser = false;
+        sync.changed();
+        await tester.pump();
+        hold.holdForUser = true;
+        sync.changed();
+        await tester.pump();
+        early.complete(16384);
+        await tester.pump();
+        await tester.pump();
+        expect(find.textContaining('audio saved locally'), findsNothing);
+        expect(find.text(saved), findsNothing);
+        expect(find.text(noNew), findsOneWidget);
+        late.complete(0);
+        await tester.pump();
+        await tester.pump();
+        expect(find.textContaining('audio saved locally'), findsNothing);
+        expect(find.text(allSynced), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('a release and re-hold before the next refresh is still a new hold', (tester) async {
+        final hold = _phone(0);
+        final disk = _Disk.of([hold]);
+        final sync = _Sync([hold]);
+        await _pump(tester, page(), sync);
+        expect(find.text('1m audio saved locally'), findsOneWidget);
+        disk.bytes[hold.filePath!] = 0;
+        hold.holdForUser = false;
+        hold.holdForUser = true;
+        sync.changed();
+        await tester.pump();
+        await tester.pump();
+        expect(find.textContaining('audio saved locally'), findsNothing);
+        expect(find.text(saved), findsNothing);
+        expect(disk.reads.length, 2);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('a WAL replaced at the same path, or a new length, is read again', (tester) async {
+        final hold = _phone(0);
+        final disk = _Disk.of([hold]);
+        final sync = _Sync([hold]);
+        await _pump(tester, page(), sync);
+        expect(find.text('1m audio saved locally'), findsOneWidget);
+        disk.bytes[hold.filePath!] = 0;
+        hold.seconds = 120;
+        sync.changed();
+        await tester.pump();
+        await tester.pump();
+        expect(find.textContaining('audio saved locally'), findsNothing, reason: 'no 2m for a deleted file');
+        expect(find.text(saved), findsNothing);
+        disk.bytes[hold.filePath!] = 16384;
+        sync.wals = [_phone(0, seconds: 180, path: hold.filePath)];
+        sync.changed();
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('3m audio saved locally'), findsOneWidget);
+        expect(disk.reads.length, 3);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('another account signing in sees no claim, and a late answer for the first is dropped',
+          (tester) async {
+        final mine = _phone(0), theirs = _phone(1, owner: 'owner-b');
+        final slow = Completer<int>();
+        final disk = _Disk.of([mine, theirs])..delayed[mine.filePath!] = slow;
+        final sync = _Sync([mine, theirs]);
+        await _pump(tester, page(), sync);
+        SharedPreferencesUtil().uid = 'owner-b';
+        sync.changed();
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('1m audio saved locally'), findsOneWidget, reason: 'only B’s minute');
+        slow.complete(16384);
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('1m audio saved locally'), findsOneWidget);
+        expect(find.text('2m audio saved locally'), findsNothing);
+        expect(disk.reads.where((f) => f == theirs.filePath).length, 1);
+        expect(tester.takeException(), isNull);
+      });
+
+      // Round 2, finding 2: staggered answers publish once, with no per-file page work.
+      testWidgets('eight staggered reads publish once and rebuild once', (tester) async {
+        final wals = [for (var i = 0; i < 8; i++) _phone(i * 3)];
+        final disk = _Disk.of(wals);
+        final answers = [for (final w in wals) disk.delayed[w.filePath!] = Completer<int>()];
+        final sync = _Sync(wals);
+        await _pump(tester, page(), sync);
+        expect(find.text(noNew), findsOneWidget);
+        // One plain rebuild, for the cost of a single page build.
+        var before = sync.sortedReads;
+        sync.changed();
+        await tester.pump();
+        final perBuild = sync.sortedReads - before;
+        final held = Provider.of<HeldOnPhone>(tester.element(find.text(waiting).first), listen: false);
+        var notified = 0;
+        held.addListener(() => notified++);
+        final recomputes = held.recomputes;
+        before = sync.sortedReads;
+        for (final answer in answers) {
+          answer.complete(16384);
+          await tester.pump();
+          if (answer != answers.last) expect(find.text(noNew), findsOneWidget, reason: 'no partial claim');
+        }
+        await tester.pump();
+        expect(notified, 1);
+        expect(sync.sortedReads - before, perBuild, reason: 'one rebuild for all eight answers');
+        expect(held.recomputes, recomputes, reason: 'answers never rescan the inventory');
+        expect(disk.reads.length, 8);
+        expect(find.text('8m audio saved locally'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+
+      // Round 2, finding 4: a waiting hold never sets the wording of a recording that is moving.
+      for (final heldNewest in [true, false]) {
+        testWidgets(
+            'a hold beside a file that is uploading reads as syncing (held ${heldNewest ? 'newest' : 'oldest'})',
+            (tester) async {
+          final hold = _phone(heldNewest ? 1 : 0, tries: 1);
+          final moving = _phone(heldNewest ? 0 : 1, held: false, tries: 0)..isSyncing = true;
+          _Disk.of([hold]);
+          await _pump(tester, page(), _Sync([hold, moving]));
+          expect(find.text(retrying), findsNothing, reason: 'only the hold has a try, and it is not retried');
+          if (name == 'classic') {
+            // Classic lists the hold apart from the moving file.
+            expect(find.text(saved), findsOneWidget);
+          } else {
+            expect(find.text(saved), findsNothing, reason: 'a recording still moving is not all saved');
+          }
+          expect(find.text('Syncing…'), findsWidgets);
+          expect(find.text('Try Again'), findsWidgets, reason: 'actions are unchanged');
+          expect(tester.takeException(), isNull);
+        });
+      }
+    });
+  }
+
+  test('a hold for 64 files is read once each and published once', () async {
+    SharedPreferences.setMockInitialValues({'uid': 'owner-a'});
+    await SharedPreferencesUtil.init();
+    final wals = [for (var i = 0; i < 64; i++) _phone(i * 3)];
+    final disk = _Disk.of(wals);
+    final answers = [for (final w in wals) disk.delayed[w.filePath!] = Completer<int>()];
+    final views = WalDerivedViews(wals);
+    addTearDown(views.dispose);
+    final held = HeldOnPhone();
+    addTearDown(held.dispose);
+    var notified = 0;
+    held.addListener(() => notified++);
+    held.watch(views);
+    for (final answer in answers) {
+      answer.complete(16384);
+      await Future<void>.delayed(Duration.zero);
+      held.watch(views);
+    }
+    await Future<void>.delayed(Duration.zero);
+    expect(notified, 1);
+    expect(held.recomputes, 1);
+    expect(disk.reads.length, 64);
+    expect(held.availableSeconds, 64 * 60);
+  });
+
+  // Round 2, finding 3: the classic count uses the classic recording identity.
+  for (final sameSession in [false, true]) {
+    testWidgets('classic: two ready files of unknown length, ${sameSession ? 'one' : 'two'} session(s)',
+        (tester) async {
+      final wals = [
+        _phone(1, held: false, tries: 0, seconds: 0, session: 'session-a'),
+        _phone(0, held: false, tries: 0, seconds: 0, session: sameSession ? 'session-a' : 'session-b'),
+      ];
+      _Disk.of(wals);
+      await _pump(tester, const SyncPage(), _Sync(wals));
+      expect(find.text(sameSession ? '1 recording ready to sync' : '2 recordings ready to sync'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }

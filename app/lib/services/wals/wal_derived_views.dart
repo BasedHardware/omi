@@ -206,6 +206,7 @@ class WalDerivedViews {
     if (old == null) return;
     _countPhone(old, -1);
     if (old.held != null) heldRevision++;
+    _heldEpochs.remove(w);
     _unindexId(old.id, w);
     displayCounts[old.display] = displayCounts[old.display]! - 1;
     statusCounts[old.status] = statusCounts[old.status]! - 1;
@@ -313,7 +314,19 @@ class WalDerivedViews {
   /// length; byte progress leaves it alone, so held-audio totals are recomputed only then.
   int heldRevision = 0;
   List<Wal> get userHeldCandidates => _list(10, newest: true);
-  void _changed(Wal wal) => _dirty.add(wal);
+
+  /// One number per hold, never reused (not even across instances): a release and re-hold, a
+  /// replaced WAL at the same path or a changed file, owner or length gets a new one, so an answer
+  /// about the earlier hold can never stand for this one.
+  int? heldEpochOf(Wal w) => _heldEpochs[w];
+  static int _heldEpochSeq = 0;
+  final _heldEpochs = HashMap<Wal, int>.identity();
+
+  void _changed(Wal wal) {
+    _dirty.add(wal);
+    // A release ends the hold at once, even if it is re-held before the next refresh.
+    if (_heldEpochs.containsKey(wal) && !walIsUserHeldCandidate(wal)) _heldEpochs.remove(wal);
+  }
 
   void refresh() {
     if (_dirty.isEmpty) return;
@@ -335,7 +348,14 @@ class WalDerivedViews {
     final next = _ViewEntry(w);
     if (old != null) _countPhone(old, -1);
     _countPhone(next, 1);
-    if (old?.held != next.held) heldRevision++;
+    if (old?.held != next.held || (next.held != null && !_heldEpochs.containsKey(w))) {
+      heldRevision++;
+      if (next.held != null) {
+        _heldEpochs[w] = ++_heldEpochSeq;
+      } else {
+        _heldEpochs.remove(w);
+      }
+    }
     if (old != null && old.start != next.start) sortRevision++;
     if (old?.id != next.id) {
       if (old != null) {

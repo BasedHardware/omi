@@ -8,7 +8,6 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/offline_recordings.dart';
-import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/pages/conversations/recording_display_date.dart';
 import 'package:omi/pages/conversations/widgets/phone_recordings.dart';
 import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
@@ -668,7 +667,7 @@ class _SyncPageState extends State<SyncPage> {
       final seconds = audio.waitingSeconds;
       title = seconds > 0
           ? l.syncCardReadyAmount(dur(seconds))
-          : l.syncCardReadyCount(groupRecordingBlocks(audio.waiting).length);
+          : l.syncCardReadyCount(audio.waitingRecordings(nowSeconds: clock.now().millisecondsSinceEpoch ~/ 1000));
       // Recordings kept for the owner are not in the ready amount; name them once, apart.
       final heldSeconds = _held.unresolved ? null : _held.availableSeconds;
       if (heldSeconds != null) subtitle = heldOnPhoneTitle(heldSeconds, l);
