@@ -137,16 +137,20 @@ func (s *Store) capturePage(ctx context.Context, call apix.Call, f conversations
 	defer cancel()
 	var b readmodel.Budget
 	var result readmodel.PageResult
-	var loader bool
+	var loader, filled bool
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		b, loader = fresh, false
 		var err error
 		result, err = s.fill(ctx, tx, req, &b, &loader)
+		filled = err == nil
 		return err
 	})
 	if err != nil && pastDeadline(ctx, err, l.clk, &b) {
-		// A read stopped by the deadline serves Python's empty prefix.
-		result, err = readmodel.PageResult{Checkpoint: readmodel.Checkpoint{HasMore: true}, Truncated: true}, nil
+		// A read the deadline stops serves Python's prefix: the filled page, or none.
+		if !filled {
+			result = readmodel.PageResult{Checkpoint: readmodel.Checkpoint{HasMore: true}}
+		}
+		result.Truncated, err = true, nil
 	}
 	if err != nil {
 		return conversations.ListPage{}, "", err
