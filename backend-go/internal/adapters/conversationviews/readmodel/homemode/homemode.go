@@ -169,9 +169,10 @@ func readFacts(r readmodel.ListRequest, env func(string) (string, bool), c *Cach
 }
 
 // defaultHome is read_page's default_home: no reveal filter and no date bound. reveal is
-// include_discarded, sources, folder_id (non-empty), starred, or statuses other than the default.
+// include_discarded, a sent sources value (the raw string: "," reveals although it splits to
+// nothing), folder_id (non-empty), starred, or statuses other than the default.
 func defaultHome(r readmodel.ListRequest) bool {
-	reveal := r.IncludeDiscarded || len(r.Sources) > 0 || (r.FolderID != nil && *r.FolderID != "") ||
+	reveal := r.IncludeDiscarded || r.SourcesSent || (r.FolderID != nil && *r.FolderID != "") ||
 		r.Starred != nil || strings.Join(r.Statuses, ",") != "processing,completed"
 	return !reveal && r.Start == nil && r.End == nil
 }

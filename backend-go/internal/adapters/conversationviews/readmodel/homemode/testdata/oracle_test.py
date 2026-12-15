@@ -36,6 +36,8 @@ FILTERS = {
     'spaced': {'statuses': 'processing, completed'},
     'discarded': {'include_discarded': True},
     'sources': {'sources': 'omi'},
+    'sources-comma': {'sources': ','},
+    'sources-space': {'sources': ' '},
     'folder': {'folder_id': 'f1'},
     'folder-empty': {'folder_id': ''},
     'starred': {'starred': False},

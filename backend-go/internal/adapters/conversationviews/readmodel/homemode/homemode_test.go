@@ -81,7 +81,7 @@ func (c oracleCase) request() readmodel.ListRequest {
 		r.IncludeDiscarded = *p.IncludeDiscarded
 	}
 	if p.Sources != nil {
-		r.Sources = splitList(*p.Sources)
+		r.Sources, r.SourcesSent = splitList(*p.Sources), *p.Sources != ""
 	}
 	return r
 }
