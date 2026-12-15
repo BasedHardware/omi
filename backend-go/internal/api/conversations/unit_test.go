@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
@@ -213,6 +214,25 @@ func TestCapturePollGate(t *testing.T) {
 		}
 		if tc.served && (f.Limit != 1 || f.Offset != 0 || f.IncludeDiscarded || f.HideHome || len(f.Statuses) != 1 || f.Statuses[0] != "in_progress") {
 			t.Errorf("%s: filter %+v", tc.query, f)
+		}
+	}
+}
+
+// Timestamps render as Pydantic does: six microsecond digits, or none at a whole microsecond-free second.
+func TestWireTimeMatchesPydantic(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		nanos int
+		want  string
+	}{
+		{0, "2026-03-01T09:30:15Z"},
+		{999, "2026-03-01T09:30:15Z"},
+		{120000000, "2026-03-01T09:30:15.120000Z"},
+		{123456789, "2026-03-01T09:30:15.123456Z"},
+	} {
+		stamp := time.Date(2026, 3, 1, 9, 30, 15, tc.nanos, time.UTC)
+		if got := Render(Detail{CreatedAt: stamp, UpdatedAt: stamp})["updated_at"]; got != tc.want {
+			t.Errorf("%d: %v", tc.nanos, got)
 		}
 	}
 }

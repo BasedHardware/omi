@@ -31,17 +31,17 @@ func Render(row Detail) map[string]any {
 	}
 	maps.Copy(body, row.Stored)
 	body["id"] = row.ID
-	body["created_at"], body["updated_at"], body["arrival_at"] = row.CreatedAt, nil, row.CreatedAt
+	body["created_at"], body["updated_at"], body["arrival_at"] = wireTime(row.CreatedAt), nil, wireTime(row.CreatedAt)
 	if !row.UpdatedAt.IsZero() {
-		body["updated_at"] = row.UpdatedAt
+		body["updated_at"] = wireTime(row.UpdatedAt)
 	}
-	body["started_at"], body["finished_at"] = row.StartedAt, row.FinishedAt
+	body["started_at"], body["finished_at"] = wireTimePtr(row.StartedAt), wireTimePtr(row.FinishedAt)
 	body["recorded_start"], body["recorded_end"] = recordedSpan(row)
 	body["clock"], body["screenshot_sharing_enabled"] = "legacy", true
 	body["folder_id"], body["discarded"], body["starred"], body["is_locked"] = row.FolderID, row.Discarded, row.Starred, row.Locked
 	if row.StoredTiming != nil {
 		body["arrival_at"], body["recorded_start"], body["recorded_end"], body["clock"] =
-			row.StoredTiming.Arrival, row.StoredTiming.Start, row.StoredTiming.End, row.StoredTiming.Clock
+			wireTimePtr(row.StoredTiming.Arrival), wireTimePtr(row.StoredTiming.Start), wireTimePtr(row.StoredTiming.End), row.StoredTiming.Clock
 	}
 	body["language"] = row.Language
 	body["recording"], body["home_hidden"], body["v3_derived"] = row.Recording, row.HomeHidden, row.Derived
@@ -108,8 +108,9 @@ func recordedSpan(row Detail) (any, any) {
 	return wireTime(start), wireTime(end)
 }
 
+// wireTime is Pydantic's datetime: microseconds, six digits, or none when they are zero.
 func wireTime(stamp time.Time) string {
-	if stamp.Nanosecond() == 0 {
+	if stamp.Nanosecond()/1000 == 0 {
 		return stamp.UTC().Format(time.RFC3339)
 	}
 	return stamp.UTC().Format("2006-01-02T15:04:05.000000Z")
@@ -134,4 +135,11 @@ func renderLifecycle(body map[string]any, row Detail) {
 	if row.Transcribing || row.Overdue || row.Admission != "" {
 		body["summary_retryable"] = false
 	}
+}
+
+func wireTimePtr(stamp *time.Time) any {
+	if stamp == nil {
+		return nil
+	}
+	return wireTime(*stamp)
 }
