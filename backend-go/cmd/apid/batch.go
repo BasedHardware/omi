@@ -338,7 +338,7 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 	if b.redis != nil {
 		// Python's writers invalidate the batch privacy decision cache after every commit
 		// that rotates an owner's token; apid's writes do the same on the same Redis.
-		docs.OnPrivacyCommits(privacywindow.New(b.redis, project, primary.Database).Invalidate)
+		docs.OnPrivacyCommits(privacywindow.New(b.redis, clock.System{}, project, primary.Database).Invalidate)
 	}
 	b.docs = docs
 	receipts := slices.Contains(names, synchttp.ReceiptsWaitName)

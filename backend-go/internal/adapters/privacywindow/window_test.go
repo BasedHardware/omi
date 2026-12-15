@@ -1,15 +1,20 @@
 package privacywindow_test
 
 import (
+	"bytes"
+	"net"
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/privacywindow"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/writeacct"
 )
@@ -20,7 +25,7 @@ func TestKey(t *testing.T) {
 		"":        "batch-privacy-write-window:v1:projects/p/databases/(default):ab12",
 		"omi-uc1": "batch-privacy-write-window:v1:projects/p/databases/omi-uc1:ab12",
 	} {
-		if got := privacywindow.New(nil, "p", database).Key(token); got != want {
+		if got := privacywindow.New(nil, clock.System{}, "p", database).Key(token); got != want {
 			t.Errorf("%q: %s", database, got)
 		}
 	}
@@ -28,7 +33,7 @@ func TestKey(t *testing.T) {
 
 func TestInvalidate(t *testing.T) {
 	redis := redistest.Open(t, os.Getenv)
-	w := privacywindow.New(redis, "demo-window", "")
+	w := privacywindow.New(redis, clock.System{}, "demo-window", "")
 	reg := prometheus.NewRegistry()
 	const route = "PATCH /v1/users/onboarding"
 	meter, err := writeacct.New(reg, map[string][]writeacct.Effect{route: {writeacct.PrivacyWindow, writeacct.PrivacyToken}})
@@ -116,4 +121,80 @@ func TestInvalidate(t *testing.T) {
 	if !regexp.MustCompile(`^batch-privacy-write-window:v1:projects/demo-window/databases/\(default\):[0-9a-f]{64}$`).MatchString(key) {
 		t.Fatalf("key %s", key)
 	}
+}
+
+type stepClock struct{ t time.Time }
+
+func (c *stepClock) Now() time.Time                       { return c.t }
+func (c *stepClock) After(time.Duration) <-chan time.Time { return nil }
+
+// silentRedis accepts connections and never answers; it counts the EVAL commands sent.
+type silentRedis struct {
+	mu    sync.Mutex
+	evals int
+}
+
+func (s *silentRedis) serve(l net.Listener) {
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		go func() {
+			buf := make([]byte, 4096)
+			for {
+				n, err := c.Read(buf)
+				s.mu.Lock()
+				s.evals += bytes.Count(buf[:n], []byte("EVAL"))
+				s.mu.Unlock()
+				if err != nil {
+					return
+				}
+			}
+		}()
+	}
+}
+
+func (s *silentRedis) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.evals
+}
+
+// A stalled Redis costs one bounded call, then is skipped for the backoff; the commit
+// already happened, so the request is never held for the client's 5 s call timeout.
+func TestInvalidateBoundedWithBackoff(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	server := &silentRedis{}
+	go server.serve(l)
+	client, err := redisx.New(redisx.Config{Addr: l.Addr().String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	now := &stepClock{t: time.Unix(1_765_771_234, 0)}
+	w := privacywindow.New(client, now, "p", "")
+	token := strings.Repeat("cd", 32)
+	waitFor := func(want int) {
+		t.Helper()
+		for range 200 {
+			if server.count() == want {
+				return
+			}
+			<-time.After(5 * time.Millisecond)
+		}
+		t.Fatalf("EVALs %d, want %d", server.count(), want)
+	}
+	w.Invalidate(t.Context(), []string{token}, now.t)
+	waitFor(1)
+	now.t = now.t.Add(4 * time.Second)
+	w.Invalidate(t.Context(), []string{token}, now.t)
+	waitFor(1)
+	now.t = now.t.Add(2 * time.Second)
+	w.Invalidate(t.Context(), []string{token}, now.t)
+	waitFor(2)
 }

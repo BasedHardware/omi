@@ -87,7 +87,7 @@ func TestW1WriteAccounting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := w1Bench{t: t, reg: reg, meter: meter, window: privacywindow.New(redis, "demo-apid", "")}
+	b := w1Bench{t: t, reg: reg, meter: meter, window: privacywindow.New(redis, clock.System{}, "demo-apid", "")}
 	bench.Store.OnPrivacyCommits(b.window.Invalidate)
 	profiles := userstore.New(bench.Store, redis, "1", slog.New(slog.DiscardHandler))
 	uid := "apid-w1-" + rand.Text()

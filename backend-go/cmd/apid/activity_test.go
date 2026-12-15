@@ -10,6 +10,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/privacywindow"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/writeacct"
@@ -29,7 +30,7 @@ func TestRouteScopedActivityHook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := w1Bench{t: t, reg: reg, meter: meter, window: privacywindow.New(redis, "demo-apid", "")}
+	b := w1Bench{t: t, reg: reg, meter: meter, window: privacywindow.New(redis, clock.System{}, "demo-apid", "")}
 	bench.Store.OnPrivacyCommits(b.window.Invalidate)
 	const route = "PATCH /v1/users/onboarding"
 	user := "apid-hook-" + rand.Text()
