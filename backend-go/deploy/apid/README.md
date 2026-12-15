@@ -336,7 +336,7 @@ Each wave lists its whole cumulative `canary.allowlist`, and each is one path ru
 | Wave | Units added to the allowlist | Routes | URL-map paths |
 | --- | --- | ---: | --- |
 | 2A | none (`desktop`, `updates` already load) | 10 | `/v2/firmware/{latest,stable,version}`, `/v2/desktop/appcast.xml`, `/v2/desktop/download/{latest,beta,windows}`, `/v2/desktop/update-feed/windows`, `/.well-known/apple-developer-domain-association.txt`, `/v2/agent/status` |
-| 2B | `edge`, `entitlements`, `goals`, `insights`, `staged-tasks`, `users`, `action-items`, `user-content`, `telemetry` | 32 | edge: `/v1/health` (GET, HEAD), `/v1/static-map`, `/v1/jit/knowledge-ledger/{prompt,mirror}-snapshot`, `/v1/jit/rollout-decision`, `/v1/jit/trigger-snapshot`, `/v1/proactivity/feed`, `/v1/flags`, `/v1/trends`, `/v1/frame-requests/temporary/*`; updates: `/v2/desktop/releases/*`; entitlements: `/v1/users/me/{paywall,trial,usage}`, `/v1/users/me/llm-usage/{top-features,total}`; goals: `/v1/goals/all`, `/v1/goals/canonical/list`, `/v1/daily-score`, `/v1/scores`; insights: `/v1/knowledge-graph/canonical`; staged-tasks: `/v1/candidates/control`; users: `/v1/users/profile`, `/v1/users/available-languages`; action-items: `/v1/action-items/shared/*`; user-content: `/v1/daily-summaries/*`; telemetry: `/v1/announcements/{changelogs,features,general,all}`, `/v1/telemetry/client/aggregates` |
+| 2B | `edge`, `entitlements`, `goals`, `insights` (loaded; none of its routes is in 2B), `staged-tasks`, `users`, `action-items`, `user-content`, `telemetry` | 31 | edge: `/v1/health` (GET, HEAD), `/v1/static-map`, `/v1/jit/knowledge-ledger/{prompt,mirror}-snapshot`, `/v1/jit/rollout-decision`, `/v1/jit/trigger-snapshot`, `/v1/proactivity/feed`, `/v1/flags`, `/v1/trends`, `/v1/frame-requests/temporary/*`; updates: `/v2/desktop/releases/*`; entitlements: `/v1/users/me/{paywall,trial,usage}`, `/v1/users/me/llm-usage/{top-features,total}`; goals: `/v1/goals/all`, `/v1/goals/canonical/list`, `/v1/daily-score`, `/v1/scores`; staged-tasks: `/v1/candidates/control`; users: `/v1/users/profile`, `/v1/users/available-languages`; action-items: `/v1/action-items/shared/*`; user-content: `/v1/daily-summaries/*`; telemetry: `/v1/announcements/{changelogs,features,general,all}`, `/v1/telemetry/client/aggregates` | (`/v1/knowledge-graph/canonical` is out: see below)
 | 2C | `review`, `chat-sessions`, `conversations` (loaded; none of its routes is in 2C) | 5 | `/v1/entities`, `/v1/review/open-loops`, `/v1/review/changes`, `/v2/desktop/messages/reconcile`, `/v1/users/stats/chat-messages` (`/v1/conversations/count` and `/v1/conversations/hidden-noise-counts` are out: see below) |
 | 2D | none | 9 (POST) | desktop: `/v2/agent/provision`, `/v2/agent/vm/stop-self`; edge: `/v1/jit/trigger-feedback`, `/v1/jit/proactivity/reservations`, `/v1/proactivity/items/*` (`{item_id}/outcomes`); staged-tasks: `/v1/staged-tasks/migrate`, `/v1/staged-tasks/migrate-conversation-items`, `/v1/action-items/restore-legacy-conversation-items`, `/v1/candidates/migrate-staged` |
 | receipts-wait | `synchttp-receipts-wait` | 1 (POST) | `/v2/sync-local-files/receipts/wait`, stages 0, 10, 50, 100 |
@@ -362,6 +362,15 @@ rows from the counts. Python (`backend/database/hidden_noise_counts.py` `count_h
 streams up to 1,001 rows and filters on row fields only, with no tombstone lookup. So the body
 can differ from Python's and Go bills up to about twice the reads, at the same status: the gate
 sees neither. It returns with the `/count` port.
+
+`GET /v1/knowledge-graph/canonical` left 2B on the same day. Python
+(`backend/utils/memory/canonical_graph.py` `get_canonical_knowledge_graph`, lines 419-499) keeps
+scanning until the page holds `limit` visible items or the items run out, so it never answers a
+short page with `has_more: true`. Go (`insightstore/canonical.go` `loadAtlas`) stops after 5,000
+scanned rows and answers the visible items so far with `has_more` and a cursor. A client that
+follows the cursors gets the same set (both cursors resume after the last consumed row), but the
+page itself differs from Python's, which no Python contract allows, at the same status. It returns
+once Go fills the page as Python does.
 
 2D's POSTs write nothing on either side: Python answers them with 410 tombstones, inert stubs,
 or (`migrate-staged`) a dry-run inventory, and apid serves the same answers read-only.
@@ -506,7 +515,7 @@ wave's measured 24 h traffic (`dailyRequests` in `waves.json`). It is at least 1
 | Wave | 24 h requests | Expected in the 10% hour | Minimum |
 | --- | ---: | ---: | ---: |
 | 2A | 61,644 | 257 | 128 |
-| 2B | 170,516 | 711 | 300 |
+| 2B | 170,490 | 711 | 300 |
 | 2C | 2,883 | 12 | 10 (floor) |
 | 2D | 3 | 0.01 | refused, see below |
 | receipts-wait | 2,023,561 | 8,432 | 300 |

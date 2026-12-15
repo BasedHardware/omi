@@ -190,6 +190,7 @@ def dumps():
             python.append({"method": r["method"], "path": r["pattern"]})
     # apid mounts conversations read-only though no wave routes it (count and hidden-noise-counts left 2C).
     apid.append({"unit": "conversations", "method": "GET", "path": "/v1/conversations/count", "mountable_in_mode": True})
+    apid.append({"unit": "insights", "method": "GET", "path": "/v1/knowledge-graph/canonical", "mountable_in_mode": True})
     return apid, python
 
 
@@ -747,9 +748,11 @@ def test_guard_allows_any_release_while_nothing_routes():
 def test_guard_allows_rolls_that_keep_every_routed_unit():
     live = staged(("policy", 0, 1), ("2A", 0, 10), ("2A", 10, 100), ("2B", 0, 10))
     allow = wave_plan.wave("2B")["allowlist"]
-    assert wave_plan.guard(live, allow)["routed"] == sorted(set(allow))
+    # insights loads for 2B but none of its routes moves (knowledge-graph/canonical left 2B).
+    routed = sorted(set(allow) - {"insights"})
+    assert wave_plan.guard(live, allow)["routed"] == routed
     # A superset (loading 2C ahead of its routes) is also fine.
-    assert wave_plan.guard(live, wave_plan.wave("2C")["allowlist"])["routed"] == sorted(set(allow))
+    assert wave_plan.guard(live, wave_plan.wave("2C")["allowlist"])["routed"] == routed
 
 
 @pytest.mark.parametrize(("moves", "allowlist", "dropped"), [

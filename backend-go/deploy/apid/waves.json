@@ -68,7 +68,7 @@
     },
     {
       "name": "2B",
-      "dailyRequests": {"count": 170516, "source": "load-balancer logs at ro-prod (wave_observe.py), 2026-12-14T05:41Z to 2026-12-15T05:41Z"},
+      "dailyRequests": {"count": 170490, "source": "load-balancer logs at ro-prod (wave_observe.py), 2026-12-14T05:41Z to 2026-12-15T05:41Z: 170516, less GET /v1/knowledge-graph/canonical (26), taken out of 2B on 2026-12-15"},
       "slo": {"maxP99Ms": 20000},
       "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users",
                     "action-items", "user-content", "telemetry"],
@@ -107,7 +107,6 @@
         {"unit": "goals", "method": "GET", "pattern": "/v1/goals/canonical/list"},
         {"unit": "goals", "method": "GET", "pattern": "/v1/daily-score"},
         {"unit": "goals", "method": "GET", "pattern": "/v1/scores"},
-        {"unit": "insights", "method": "GET", "pattern": "/v1/knowledge-graph/canonical", "boostedRateLimit": "knowledge_graph:canonical"},
         {"unit": "staged-tasks", "method": "GET", "pattern": "/v1/candidates/control"},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/profile"},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/available-languages"},
