@@ -37,6 +37,9 @@ QUEUE_OWNER_UIDS = frozenset(
         'omi-flow-enrichment-parked',
         'omi-flow-allowance-refusals',
         'omi-flow-cap-snapshot-stale',
+        'omi-enrichment-recovery-failing',
+        'omi-summary-auto-retry-failing',
+        'omi-batch-delivered-share-stale',
     }
 )
 

@@ -22,15 +22,26 @@ from unittest.mock import Mock
 import pytest
 
 from config.batch_pipeline import scheduler_control_key
+from config.batch_pipeline_vendor_health import HealthSettings, Thresholds
+from config.policy import BatchUnitPolicy
+from database import batch_pipeline_intake
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database import batch_pipeline_projection_outbox as projection_outbox
+from database.batch_pipeline_store import AGED_READY_SCAN_LIMIT
+from database.jobstore.outbox_pg import PostgresOutbox
+from database.outbox import Claim, OutboxKind
+from database.outbox_provider_stt import FirestoreProviderSttOutbox
+from testing.outbox_sim import SimOutbox
 from testing.store_fixtures import store_backend  # noqa: F401  (the parametrized fixture)
+from utils.batch_pipeline import overflow_pump
 from utils.batch_pipeline import scheduler as scheduler_module
-from utils.batch_pipeline.contracts import Priority, WorkItem, WorkResult
+from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem, WorkResult
 from utils.batch_pipeline.merge import OrderedMerge
 from utils.batch_pipeline.projection_discovery import ProjectionDiscovery
 from utils.batch_pipeline.projection_outbox import ProjectionOutbox
+from utils.batch_pipeline.provider_stt_admission import PENDING
 from utils.batch_pipeline.scheduler import Scheduler, owner_key as scheduler_owner_key
+from utils.batch_pipeline.vendor_health import MemoryStore, VendorHealthService
 
 pytestmark = pytest.mark.integration
 
@@ -330,6 +341,7 @@ def test_control_candidate_picks_lowest_service_then_availability(h):
             ('control', 'idle', control(p1_service=0.0, p1_active=False)),
             ('control', 'later', control(p1_service=1.0, p1_batch_available_at=50.0)),
             ('control', 'neg', control(p1_service=-1.0)),
+            ('control', 'backlog', {'p3_active': True, 'p3_service': 2.0, 'p3_batch_available_at': 1.0}),
         ],
     )
     assert h.store.control_candidate(1, 'batch', 10.0) == 'low'
@@ -343,8 +355,9 @@ def test_control_candidate_picks_lowest_service_then_availability(h):
     choices = h.store.control_candidates(1, 'batch', 60.0, worker_id='worker')
     assert set(choices[:2]) == {'low', 'later'} and choices[-1] == 'high'
     assert h.store.control_candidate(1, 'batch', 60.0, worker_id='worker', exclude=choices[:2]) == 'high'
+    assert h.store.control_candidate(Priority.BACKLOG, 'batch', 1.0) == 'backlog'
     with pytest.raises(ValueError):
-        h.store.control_candidate(3, 'batch', 1.0)
+        h.store.control_candidate(4, 'batch', 1.0)
     with pytest.raises(ValueError):
         h.store.control_candidate(1, 'gpu', 1.0)
 
@@ -481,13 +494,14 @@ def test_service_frontier_is_the_maximum_virtual_time_or_zero(h):
         [
             ('control', 'a', {'p1_service': 2.5}),
             ('control', 'b', {'p1_service': 7.5}),
-            ('control', 'c', {'p2_service': 99.0}),
+            ('control', 'c', {'p2_service': 99.0, 'p3_service': 3.5}),
         ],
     )
     assert h.store.run(lambda tx: tx.service_frontier(1)) == 7.5
     assert h.store.run(lambda tx: tx.service_frontier(2)) == 99.0
+    assert h.store.run(lambda tx: tx.service_frontier(Priority.BACKLOG)) == 3.5
     with pytest.raises(ValueError):
-        h.store.run(lambda tx: tx.service_frontier(3))
+        h.store.run(lambda tx: tx.service_frontier(4))
 
 
 # -- privacy fence ---------------------------------------------------------------------------------------
@@ -589,6 +603,35 @@ def test_privacy_defer_moves_only_due_blocked_record_pending_available_at(h):
     assert h.store.defer_privacy_blocked_record('ready', 910.0, 10.0) is False  # not record_pending
     assert h.store.defer_privacy_blocked_record('other', 910.0, 10.0) is False  # other owner unblocked
     assert h.store.defer_privacy_blocked_record('missing', 910.0, 10.0) is False  # purged: never created
+    assert h.store.run(lambda tx: tx.get('jobs', 'missing')) == {}
+
+
+def test_overflow_privacy_defer_moves_only_due_blocked_stamped_ready_overflow_due_at(h):
+    # #27881: the overflow pump's scan defer, the same contract as the record defer above.
+    stamped = {'compute_decision': {'outcome': 'unattempted'}, 'overflow_language': 'en', 'overflow_due_at': 5.0}
+    put_all(
+        h,
+        [
+            ('jobs', 'due', job(h, 'due', **stamped)),
+            ('jobs', 'later', job(h, 'later', **{**stamped, 'overflow_due_at': 50.0})),
+            ('jobs', 'unstamped', job(h, 'unstamped', compute_decision={'outcome': 'unattempted'})),
+            ('jobs', 'offered', job(h, 'offered', **{**stamped, 'compute_decision': {'outcome': 'admitted'}})),
+            ('jobs', 'leased', job(h, 'leased', **{**stamped, 'state': 'leased'})),
+            ('jobs', 'other', job(h, 'other', owner='p', **stamped)),
+        ],
+    )
+    before = h.store.run(lambda tx: tx.get('jobs', 'due'))
+    assert h.store.defer_privacy_blocked_overflow('due', 910.0, 10.0) is False  # not blocked: the pump owns it
+    h.customer.block_privacy(h.uid('o'))
+    assert h.store.defer_privacy_blocked_overflow('due', 910.0, 10.0) is True
+    after = h.store.run(lambda tx: tx.get('jobs', 'due'))
+    assert after == {**before, 'overflow_due_at': 910.0}  # nothing but overflow_due_at changed
+    assert h.store.defer_privacy_blocked_overflow('due', 1810.0, 20.0) is False  # no longer due
+    for segment in ('later', 'unstamped', 'offered', 'leased', 'other'):
+        row = h.store.run(lambda tx, segment=segment: tx.get('jobs', segment))
+        assert h.store.defer_privacy_blocked_overflow(segment, 910.0, 10.0) is False, segment
+        assert h.store.run(lambda tx, segment=segment: tx.get('jobs', segment)) == row
+    assert h.store.defer_privacy_blocked_overflow('missing', 910.0, 10.0) is False  # purged: never created
     assert h.store.run(lambda tx: tx.get('jobs', 'missing')) == {}
 
 
@@ -816,6 +859,145 @@ def test_pl666_projection_due_page_filters_before_limiting(h, monkeypatch):
         b_tie,
         outbox.DueObligation(outbox.Obligation('a-future', 1), 10.001),
     ]
+
+
+@pytest.fixture
+def vendor_overflow(h, monkeypatch):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
+    monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_VENDOR_OVERFLOW_ENTER_SECONDS', '1200')
+    monkeypatch.setenv('BATCH_PIPELINE_PROVIDER_MERGE_MEMBERSHIP_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED', 'false')
+    monkeypatch.setenv('BATCH_PIPELINE_PROVIDER_FRESH_CAPTURE_LAG_SECONDS', '3600')
+    now = 1_800_000_000.0
+    wakes = []
+
+    def create_wake(row_id, token, available_at):
+        wakes.append((row_id, token, available_at))
+
+    if h.name == 'emulator':
+        client = h.customer.client
+        collection = f'{h.namespace}_provider_stt_outbox'
+        outbox = FirestoreProviderSttOutbox(client, collection=collection, create_wake=create_wake)
+
+        def cleanup():
+            for doc in client.collection(collection).stream():
+                doc.reference.delete()
+
+        h.cleanup_steps.append(cleanup)
+    elif h.name == 'postgres':
+        outbox = PostgresOutbox(OutboxKind.PROVIDER_STT, h.store, create_wake=create_wake)
+    else:
+        outbox = SimOutbox(OutboxKind.PROVIDER_STT, create_wake=create_wake)
+        run = h.store.run
+
+        def run_with_outbox(body):
+            with outbox.transaction():
+                return run(body)
+
+        monkeypatch.setattr(h.store, 'run', run_with_outbox)
+
+    settings = HealthSettings(Thresholds(), {'modulate': Thresholds(max_in_flight=2)}, {})
+    health = VendorHealthService(
+        shared=MemoryStore(),
+        settings=lambda: settings,
+        enabled=lambda: True,
+        clock=lambda: now,
+        background=False,
+    )
+    return now, outbox, health, wakes
+
+
+def admit_overflow_unit(h, segment, owner, enqueued_at, admission_lag):
+    uid = h.uid(owner)
+    work = WorkItem(
+        segment,
+        uid,
+        enqueued_at - 30.0 - admission_lag,
+        f'gs://synthetic/audio/{segment}',
+        30.0,
+        Priority.RECENT,
+        privacy_generation=0,
+        requires_compute_admission=True,
+    )
+    binding = ProjectionBinding(uid, f'bp_{segment}', f'content-{segment}', (segment,), language='en')
+    receipt = batch_pipeline_intake.admit(
+        h.store,
+        [work],
+        binding,
+        enqueued_at,
+        namespace=h.namespace,
+        policy=BatchUnitPolicy(batch_enabled=True),
+        overflow_language='en',
+    )
+    assert receipt['outcome'] == 'batch'
+
+
+def run_overflow_pass(h, now, outbox, health):
+    return overflow_pump.run_pass(
+        h.store,
+        outbox,
+        health,
+        now=now,
+        vendors_for=lambda language: ('modulate',),
+        in_cohort=lambda job: True,
+    )
+
+
+def test_pl1019_overflow_reaches_work_after_fenced_due_page(h, vendor_overflow, monkeypatch):
+    # #27965 defers privacy-blocked rows out of aged_ready by default; switch the defer off here
+    # so this test keeps pinning the #27885/#27940 tie-breaking continuation cursor fallback.
+    monkeypatch.setenv('RECORD_DRAIN_PRIVACY_DEFER_SECONDS', '0')
+    now, outbox, health, wakes = vendor_overflow
+    blocked_ids = [f'{index:064x}' for index in range(1, AGED_READY_SCAN_LIMIT + 1)]
+    eligible = f'{AGED_READY_SCAN_LIMIT + 1:064x}'
+    # All jobs have the same due time. A timestamp-only continuation skips the eligible successor.
+    for segment in blocked_ids:
+        admit_overflow_unit(h, segment, 'o', now - 1300, admission_lag=10)
+    admit_overflow_unit(h, eligible, 'p', now - 1300, admission_lag=10)
+    before = h.store.aged_ready(now, AGED_READY_SCAN_LIMIT)
+    assert [row['segment_id'] for row in before] == blocked_ids
+    h.customer.block_privacy(h.uid('o'))
+
+    result = run_overflow_pass(h, now, outbox, health)
+
+    assert (result.scanned, result.settled, result.moved) == (AGED_READY_SCAN_LIMIT + 1, 0, 1)
+    assert h.store.run(lambda tx: tx.get('jobs', eligible))['state'] == PENDING
+    assert h.store.aged_ready(now, AGED_READY_SCAN_LIMIT) == before
+    assert health.free_slots('modulate') == 1
+
+    assert run_overflow_pass(h, now, outbox, health).moved == 0
+    assert health.free_slots('modulate') == 1
+    [(row_id, token, _)] = wakes
+    claim = outbox.claim_key(row_id, token, 60.0, now=now)
+    assert isinstance(claim, Claim)
+    assert claim.owner_id == h.uid('p') and claim.payload == {'segment_id': eligible}
+
+
+def test_pl1020_overflow_uses_destination_merge_class(h, vendor_overflow, monkeypatch):
+    now, outbox, health, wakes = vendor_overflow
+    reserve_slot = Mock(wraps=health.reserve_slot)
+    monkeypatch.setattr(health, 'reserve_slot', reserve_slot)
+    eligible, too_old = f'{1:064x}', f'{2:064x}'
+    admit_overflow_unit(h, eligible, 'o', now - 1300, admission_lag=3600)
+    admit_overflow_unit(h, too_old, 'p', now - 1300, admission_lag=3601)
+    assert h.store.run(lambda tx: tx.get('jobs', eligible))['fresh_capture'] is False
+
+    result = run_overflow_pass(h, now, outbox, health)
+
+    assert (result.scanned, result.settled, result.moved) == (2, 1, 1)
+    reserve_slot.assert_called_once_with('modulate', eligible)
+    moved = h.store.run(lambda tx: tx.get('jobs', eligible))
+    assert moved['state'] == PENDING and moved['fresh_capture'] is True and moved['late_upload'] is True
+    assert moved['stt_route']['provider_service'] == 'modulate'
+    assert health.free_slots('modulate') == 1
+    assert not h.store.aged_ready(now, AGED_READY_SCAN_LIMIT)
+    assert [lease.item.segment_id for lease in Scheduler(h.store).pull(now, limit=1)] == [too_old]
+
+    [(row_id, token, _)] = wakes
+    claim = outbox.claim_key(row_id, token, 60.0, now=now)
+    assert isinstance(claim, Claim)
+    assert claim.owner_id == h.uid('o') and claim.payload == {'segment_id': eligible}
 
 
 def test_pl939_lost_wake_recovers_behind_old_projection_debt(h, monkeypatch):
@@ -1230,6 +1412,8 @@ def test_ready_for_capacity_counts_only_due_admissible_ready_work(h):
     )
     assert h.store.ready_for_capacity(1, 100.0) == 2
     assert h.store.ready_for_capacity(2, 100.0) == 1
+    assert h.store.ready_for_capacity(1, 100.0, since=9.0) == 2
+    assert h.store.ready_for_capacity(1, 100.0, since=10.0) == 0  # due before the window: never counted
     empty = h.store.ready_for_capacity(0, 100.0)
     assert empty == 0 and type(empty) is int
 

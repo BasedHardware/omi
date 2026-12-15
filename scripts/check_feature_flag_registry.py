@@ -44,7 +44,15 @@ AS_OF = re.compile(r"<!-- feature-flag-registry as-of: (\d{4}-\d{2}-\d{2}) -->")
 MAX_UNRAMPED_PER_OWNER = 5
 ACCOUNT_OWNERS = {"dazheng"}
 # Keys use owner_tokens(); exceptions require an ISO expires date and reason.
-OWNER_BACKLOG_EXCEPTIONS: dict[str, dict[str, str]] = {}
+OWNER_BACKLOG_EXCEPTIONS: dict[str, dict[str, str]] = {
+    # Needed only while SCA-9157 PR 1 adds its flag (merged flags are base keys); the Pipeline goal owner
+    # approves it with DESIGN: OK and ramps or retires the six stale Goal: Pipeline rows separately.
+    "goal: pipeline": {
+        "expires": "2026-12-21",
+        "reason": "SCA-9157 dark Parakeet phrase-boosting switch (ramp due 2027-01-31) behind six stale rows",
+        "keys": "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED",
+    },
+}
 
 REGISTRY_PATH = "config/feature-flags.yaml"
 BASELINE_PATH = "config/feature-flag-registry-baseline.json"
@@ -275,6 +283,10 @@ def check_owner_backlog(
                     f"after this diff (cap {MAX_UNRAMPED_PER_OWNER}); ramp or retire before adding"
                 )
             exception = OWNER_BACKLOG_EXCEPTIONS.get(owner)
+            # An exception may name the only keys it admits (comma-separated); others still hit the cap.
+            if exception is not None and "keys" in exception:
+                if entry["key"] not in {key.strip() for key in exception["keys"].split(",")}:
+                    exception = None
             if exception is None:
                 errors.append(message)
                 continue
@@ -363,6 +375,13 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
     known = set(flags) | set(alias_to_key) | ignored | retired
     reads = extract_code_reads(root, known)
     present = {read.key for read in reads}
+    # A baseline row exists to grandfather a live flag's past-due deadline. Once the key is
+    # retired or gone from the registry (and nothing reads it), the row is stale: delete it.
+    for key in sorted(baseline.keys() - flags.keys()):
+        if key in retired:
+            errors.append(f"{BASELINE_PATH}: stale row for retired key {key}; delete it")
+        elif key not in present:
+            errors.append(f"{BASELINE_PATH}: stale row for {key}, which is absent from {REGISTRY_PATH}; delete it")
     # With no comparison available, enforce deadlines on all rows. The
     # committed baseline requires a merge-base for its shrink-only contract.
     touched = set(flags)

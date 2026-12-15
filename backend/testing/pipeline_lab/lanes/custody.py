@@ -25,7 +25,7 @@ This driver runs that path synchronously, in process, with no emulator:
 | Recovery | real ``QuarantineRecovery.recover``: guard rules, strict VAD, ``recovery_recognizers.transcribe``, second provider, silence closure | yes |
 | Recovery vendors | ``pre_recorded.modulate_prerecorded_from_bytes`` and ``soniox_batch.transcribe`` replaced by ``VendorCassette`` (sha256 of the exact bytes sent); a Velma body is parsed by the product's ``modulate_batch_words`` | cassette |
 | Encrypted artifacts | in memory (``_Artifacts``): the staged WAV with its intake context, worker and recovery payloads | stand-in |
-| Projection | real ``projection_segments`` on the settled payload | yes |
+| Projection | real ``build_incoming`` and Home writers on the settled payload | yes |
 
 Each stage runs under its production service env from ``deploy/runtime_env.yaml`` (intake: ``backend-sync``;
 worker: gke ``parakeet``; recovery: ``backend-integration``) plus the lab pins in :data:`LAB_PINS`, reported in
@@ -85,7 +85,9 @@ PRODUCTION_STEPS = [
     'QuarantineRecovery.recover',
     'recovery_recognizers.transcribe',
     'pre_recorded.modulate_batch_words',
-    'projection_segments',
+    'build_incoming',
+    'apply_at_write',
+    'planner.build',
 ]
 SIMULATED_STEPS = [
     'lid(LidCache cassette)',
@@ -399,9 +401,9 @@ class _Artifacts:
         self.objects[uri], self.stage_of[uri] = payload, 'worker'
         return uri
 
-    def find_recovery_result(self, item, token):
+    def recover_result(self, item, token):
         uri = f'lab://recovery/{item.segment_id}/{token}'
-        return uri if uri in self.objects else None
+        return (uri, self.load_result(item, uri)) if uri in self.objects else None
 
     def persist_recovery_result(self, item, payload, token) -> str:
         uri = f'lab://recovery/{item.segment_id}/{token}'
@@ -483,7 +485,7 @@ def replay_custody(
     from testing.pipeline_sim.store import CustomerData, SimStore
     from utils.batch_pipeline import quarantine_recovery as recovery_module
     from utils.batch_pipeline.audio import with_context
-    from utils.batch_pipeline.contracts import PoolCapacity, Priority, ProjectionBinding, WorkItem
+    from utils.batch_pipeline.contracts import PoolCapacity, Priority, ProjectionBinding, WorkItem, bound_vad_receipt
     from utils.batch_pipeline.intake import (  # pyright: ignore[reportPrivateUsage]
         _frozen_language_proof,
         _guarded_unit_enqueue,
@@ -492,7 +494,7 @@ def replay_custody(
     from utils.batch_pipeline import record_language
     from utils.batch_pipeline.provider_stt import ProviderSttStage
     from utils.stt import allowance_watch, modulate_batch
-    from utils.batch_pipeline.projection_segments import projection_segments
+    from utils.batch_pipeline.projection import build_incoming
     from utils.batch_pipeline.pump import Pump
     from utils.batch_pipeline.quarantine_recovery import QuarantineRecovery
     from utils.batch_pipeline.scheduler import Scheduler
@@ -704,6 +706,7 @@ def replay_custody(
                 continue
             if item.segment_id not in unit_enqueues:
                 reports[item.segment_id]['worker'] = _failure_of(job)
+                reports[item.segment_id]['bound_worker_vad'] = bound_vad_receipt(job, job.get('worker_vad_receipt'))
             outcome = recovery.recover(item.segment_id, LAB_UID)
             failure = _recovery_failure(store.get('jobs', item.segment_id) or {})
             reports[item.segment_id]['recovery'] = f'{outcome}({failure})' if failure else outcome
@@ -724,19 +727,53 @@ def replay_custody(
         report['words_provider'] = payload.get('words_provider')
         if not payload.get('words'):
             continue
-        for segment in projection_segments(item, binding, payload):
+        with _stage(envs['recovery']):
+            incoming = build_incoming(item, binding, payload)
+            report['raw_words'] = len(payload['words'])
+            report.update(_home_results(incoming))
+        for segment in incoming['transcript_segments']:
             result.segments.append(
                 {
                     'conversation_id': conversation_id,
                     'unit': report['unit'],
-                    'start': segment.start,
-                    'end': segment.end,
-                    'text': segment.text,
-                    'words_provider': segment.stt_provider or 'parakeet',
+                    'start': segment['start'],
+                    'end': segment['end'],
+                    'text': segment['text'],
+                    'words_provider': segment['stt_provider'] or 'parakeet',
                     'stage': stage,
                 }
             )
     result.driver['vendor_served'] = list(vendor.served)
+    return result
+
+
+def _home_results(incoming):
+    from datetime import timedelta
+    from models.conversation import Conversation
+    from utils.conversations.admission import apply_at_write
+    from utils.conversations.v3 import planner
+
+    card = Conversation(**incoming)
+    apply_at_write(card, 'sync_update', user_kept=False)
+    result = {'legacy_home_reason': card.home_hidden_reason}
+    if incoming['transcript_segments']:
+        rid = incoming['id']
+        lines = [
+            dict(
+                conversation_id=rid,
+                start=card.started_at + timedelta(seconds=seg['start']),
+                end=card.started_at + timedelta(seconds=seg['end']),
+                text=seg['text'],
+                segment=seg,
+            )
+            for seg in incoming['transcript_segments']
+        ]
+        entry = dict(first_line=1, kind='conversation', title=card.structured.title, line='', sections=[], people=[])
+        groups = [dict(lines=lines, finished=True, manual_end=False)]
+        windows = planner.windows(groups, [[entry]])
+        result['v3_home_reasons'] = [
+            planner.build('lab', window, {rid: incoming})['home_hidden_reason'] for window in windows
+        ]
     return result
 
 

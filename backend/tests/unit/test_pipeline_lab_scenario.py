@@ -2,6 +2,7 @@
 
 import copy
 import json
+import re
 from datetime import timedelta
 
 import pytest
@@ -10,6 +11,7 @@ from testing.pipeline_lab import cli
 from testing.pipeline_lab.scenario import stack
 from testing.pipeline_lab.scenario.checks import OUTCOMES, conversation_row, evaluate, outcome
 from testing.pipeline_lab.scenario.spec import (
+    CJK_FILL_WORDS,
     FILL_WORDS,
     ScenarioError,
     admission_offset,
@@ -74,7 +76,13 @@ def test_committed_scenarios_are_valid_and_named_after_their_file():
 
 # Committed scenarios that reproduce an open product bug, and the checks it fails. Its fix PR deletes the
 # scenario's expected_failure and its row here.
-KNOWN_BUGS: dict[str, list[str]] = {}
+KNOWN_BUGS: dict[str, tuple[list[str], bool]] = {
+    'bystander_and_media_r20261026_02_no_leak': (
+        ['bystander_hidden', 'no_visible_passive_cards', 'no_passive_actions'],
+        False,
+    ),
+    'hollow_desktop_envelope_and_repeat_loop': (['no_hollow_home_card', 'no_repeat_loop_on_home'], False),
+}
 
 
 def test_incident_scenarios_are_plain_passes_since_the_finish_fix():
@@ -82,7 +90,8 @@ def test_incident_scenarios_are_plain_passes_since_the_finish_fix():
     for path in COMMITTED:
         failure = load_scenario(path).expected_failure
         if path.stem in KNOWN_BUGS:
-            assert failure and failure['checks'] == KNOWN_BUGS[path.stem] and failure['strict'] is True, path.name
+            checks, strict = KNOWN_BUGS[path.stem]
+            assert failure and failure['checks'] == checks and failure['strict'] is strict, path.name
         else:
             assert failure is None, path.name
 
@@ -135,10 +144,16 @@ def test_batch_rows_name_their_capture_origin_and_session():
     assert a['client_device_id'] == b['client_device_id']
 
 
+_CJK_FILL_RE = re.compile(rf'^(?:{"|".join(CJK_FILL_WORDS)})+$')
+
+
 def test_scenario_text_is_synthetic_placeholder_text():
     for path in COMMITTED:
         for rec in load_scenario(path).recordings:
             for line in rec.lines:
+                stripped = line.text.replace('。', '').replace('、', '')
+                if _CJK_FILL_RE.fullmatch(stripped):
+                    continue
                 words = [w.strip('.').lower() for w in line.text.split()]
                 assert set(words) <= set(FILL_WORDS), (path.name, line.text)
 

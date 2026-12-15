@@ -179,7 +179,11 @@ def _restore_stubbed_modules():
 
 
 for _mod_name in _stubs:
-    _register_module(_mod_name, _AutoMockModule(_mod_name))
+    _stub = _register_module(_mod_name, _AutoMockModule(_mod_name))
+    if _mod_name == 'utils.conversations.v3.manual_cuts':
+        _stub.ENDED_AT_HEADER = 'X-Omi-Ended-At'
+    elif _mod_name == 'utils.conversations.v3.end_requests':
+        _stub.TAPPED_AT_HEADER = 'X-Omi-End-Tapped-At'
 
 sys.modules['firebase_admin.auth'].InvalidIdTokenError = type('InvalidIdTokenError', (Exception,), {})
 

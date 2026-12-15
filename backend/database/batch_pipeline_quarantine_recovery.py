@@ -7,6 +7,12 @@ from uuid import uuid4
 
 from google.api_core.exceptions import FailedPrecondition
 
+from database.batch_pipeline_staging import (
+    result_attach_retirement_enabled,
+    retire_attached_result,
+    run_result_attach,
+)
+from database.batch_privacy_cert import post_intake_scope
 from database.firestore_read_origin import read_origin
 from database.batch_pipeline_recovery_fence import RecoveryFence
 from database.batch_pipeline_legacy_period import record_period
@@ -29,6 +35,7 @@ from utils.batch_pipeline.contracts import (
 )
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
 from utils.batch_pipeline.input_retention import (
+    age_deleted,
     held_input_leg,
     input_expiring,
     staged_at,
@@ -192,6 +199,13 @@ class RecoveryStore(RecoveryFence):
     # subclasses replace this with explicit server settings or None (refuse).
     server_flags: Any = PROCESS_ENVIRONMENT
 
+    def _run(self, body):
+        # Recovery operates on admitted work. Scope both the explicit fence
+        # and the buffered-write fence to the existing post-intake certificate.
+        # A miss still walks live and uses the store's bounded contention retry.
+        with post_intake_scope():
+            return self.store.run(body)
+
     def expire_held(self, segment_id, now):
         if not batch_held_dead_letter_enabled():
             return 'disabled'
@@ -215,7 +229,7 @@ class RecoveryStore(RecoveryFence):
                 type(quarantined_at) not in (float, int)
                 or not 0 < quarantined_at < before
                 or staged is None
-                or now - staged >= TERMINAL_SECONDS
+                or (age_deleted(job) and now - staged >= TERMINAL_SECONDS)
                 or not Scheduler.held_requeue_eligible(tx, job, now, allow_dead=False)
             ):
                 return False
@@ -223,7 +237,7 @@ class RecoveryStore(RecoveryFence):
             tx.put('jobs', segment_id, job)
             return True
 
-        return self.store.run(commit)
+        return self._run(commit)
 
     def requeue_quarantined(self, segment_id, now, *, dead_before=None, expected_job=None):
         """Operator and nightly entry: retain the content/privacy ownership CAS.
@@ -331,7 +345,7 @@ class RecoveryStore(RecoveryFence):
                 tx.put('jobs', segment_id, job)
             return job if job.get('recovery_state') in {'prepared', 'running'} else None
 
-        return self.store.run(commit)
+        return self._run(commit)
 
     def claim_wake(self, segment_id, token, now, lease_seconds, *, queue='', expected_seq=0):
         """Reserve the next delivery wake for a prepared intent.
@@ -363,7 +377,7 @@ class RecoveryStore(RecoveryFence):
             tx.put('jobs', segment_id, job)
             return current + 1
 
-        return self.store.run(commit)
+        return self._run(commit)
 
     def extend_wake(self, segment_id, token, seq, now, lease_seconds, *, probe_error=False):
         """Keep wake ``seq`` leased because its task still exists (or custody is unknown)."""
@@ -386,7 +400,7 @@ class RecoveryStore(RecoveryFence):
             tx.put('jobs', segment_id, job)
             return True
 
-        return self.store.run(commit)
+        return self._run(commit)
 
     def shorten_wake(self, segment_id, seq, now, rewake_seconds):
         """Re-arm sooner after wake ``seq`` was delivered (or failed to enqueue)
@@ -412,7 +426,7 @@ class RecoveryStore(RecoveryFence):
             tx.put('jobs', segment_id, job)
             return True
 
-        return self.store.run(commit)
+        return self._run(commit)
 
     def start(
         self,
@@ -497,7 +511,7 @@ class RecoveryStore(RecoveryFence):
             tx.put('jobs', segment_id, job)
             return True
 
-        return self.store.run(commit)
+        return self._run(commit)
 
     def observe_vad(self, segment_id, token, seconds):
         """A prepared intent can retain measured evidence without authorizing STT."""
@@ -517,7 +531,7 @@ class RecoveryStore(RecoveryFence):
                 tx.put('jobs', segment_id, job)
             return True
 
-        return self.store.run(commit)
+        return self._run(commit)
 
     def retry_missing_result(self, segment_id, token, now):
         """Requeue a paid words or no-vendor floor intent once; fence every old writer.
@@ -569,7 +583,7 @@ class RecoveryStore(RecoveryFence):
             tx.put('jobs', segment_id, job)
             return 'requeued'
 
-        return self.store.run(commit)
+        return self._run(commit)
 
     def hold_duration_limit(self, segment_id, token, now, *, audio_uri, audio_seconds):
         """Retain an impossible independent recovery without starting a paid intent."""
@@ -611,7 +625,7 @@ class RecoveryStore(RecoveryFence):
             tx.put('jobs', segment_id, job)
             return True
 
-        return self.store.run(commit)
+        return self._run(commit)
 
     def hold_invalid_manifest(self, segment_id, token, now, *, audio_uri):
         return self._hold_unrecoverable_input(
@@ -656,7 +670,7 @@ class RecoveryStore(RecoveryFence):
             tx.put('jobs', segment_id, job)
             return True
 
-        return self.store.run(commit)
+        return self._run(commit)
 
     def start_duration_limited(
         self,
@@ -719,7 +733,7 @@ class RecoveryStore(RecoveryFence):
             tx.put('jobs', segment_id, job)
             return True
 
-        return self.store.run(commit)
+        return self._run(commit)
 
     def retry_paid_takeover(self, segment_id, token, now, *, legacy_usage_period=None):
         """One explicit operator retry, with a new token fencing late writers."""
@@ -754,7 +768,7 @@ class RecoveryStore(RecoveryFence):
             tx.put('jobs', segment_id, job)
             return next_token
 
-        return self.store.run(commit)
+        return self._run(commit)
 
     def settle(
         self,
@@ -770,6 +784,8 @@ class RecoveryStore(RecoveryFence):
         speech_floor_limit_seconds=None,
         previous_token=None,
     ):
+        retirement = bool(result_uri) and result_attach_retirement_enabled()
+
         def commit(tx):
             job, _ = self.checked(tx, segment_id)
             existing = tx.get('results', segment_id)
@@ -853,6 +869,7 @@ class RecoveryStore(RecoveryFence):
                         raise ValueError('closed recovery failure required')
                     job['recovery']['failure'] = dict(failure)
             else:
+                retire_attached_result(tx, job, segment_id, result_uri, enabled=retirement)
                 owner = tx.get('owners', owner_key(job['owner_id']))
                 job.update(
                     result=WorkResult(segment_id, result_uri, outcome).to_dict(),
@@ -870,7 +887,7 @@ class RecoveryStore(RecoveryFence):
             return True, job['duration_seconds'] if result_uri is not None else 0
 
         settled: list = []
-        changed, seconds = self.store.run(commit)
+        changed, seconds = run_result_attach(self._run, commit, result_uri, enabled=retirement)
         if changed and settled:
             recognizers, census, guarded = settled[0]
             record_recovery_settlement(
@@ -887,7 +904,10 @@ class RecoveryStore(RecoveryFence):
 
 
 def expire_input_in_transaction(tx, job, now):
-    """Use the existing held scan and content/privacy CAS; never delete retained artifacts."""
+    """Use the existing held scan and content/privacy CAS; never delete retained artifacts.
+
+    Only an input the bucket still deletes by age can expire. Kept inputs stay held at any age.
+    """
     from config.refactor_modes import batch_input_expiring_enabled
     from utils.batch_pipeline.input_retention import held_input_leg, staged_enqueue, TERMINAL_SECONDS, REASON
     from utils.batch_pipeline.held_terminal import assignment_held_without_recovery
@@ -899,6 +919,7 @@ def expire_input_in_transaction(tx, job, now):
     lease = job.get('lease_until', 0)
     if (
         stamp is None
+        or not age_deleted(job)
         or not leg
         or not math.isfinite(now)
         or now < stamp + TERMINAL_SECONDS
@@ -1184,6 +1205,11 @@ def cancel_fenced_recovery(store, segment_id):
                 conversation_ids=ids,
                 expected_generation=binding.privacy_generation,
             )
+            # A revoked journal generation leaves the account privacy row unchanged.
+            if job.get('journal_generation') is not None:
+                from database.pendant_journal_intake import check_journal_generation
+
+                check_journal_generation(store.client, transaction, binding.owner_id, job['journal_generation'])
         except BatchPrivacyBlocked:
             transaction.update(ref, {'recovery_state': 'cancelled'})
             return True
@@ -1285,6 +1311,8 @@ class SilenceDispositionStore(RecoveryStore):
         if not empty_asr_disposition_enabled():
             return False
 
+        retirement = bool(result_uri) and result_attach_retirement_enabled()
+
         def commit(tx):
             job, binding = self.checked(tx, segment_id, allow_completed_silence=True)
             existing = tx.get('results', segment_id)
@@ -1313,6 +1341,7 @@ class SilenceDispositionStore(RecoveryStore):
                     job['measured_held_vad_speech_seconds'] = census
                     tx.put('jobs', segment_id, job)
                 return False
+            retire_attached_result(tx, job, segment_id, result_uri, enabled=retirement)
             owner = tx.get('owners', owner_key(job['owner_id']))
             job['measured_held_vad_speech_seconds'] = held_vad_census(job, measured_held_vad_speech_seconds)
             owner['revision'] = owner.get('revision', 0) + 1
@@ -1328,4 +1357,4 @@ class SilenceDispositionStore(RecoveryStore):
             tx.put('jobs', segment_id, job)
             return True
 
-        return self.store.run(commit)
+        return run_result_attach(self.store.run, commit, result_uri, enabled=retirement)

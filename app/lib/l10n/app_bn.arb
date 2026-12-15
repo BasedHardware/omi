@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "এটি {count} টি কথোপকথনকে একটিতে একত্রিত করবে। সমস্ত বিষয়বস্তু মার্জ এবং পুনরায় তৈরি করা হবে।",
+    "mergeConversationsMessage": "এটি {count} টি কথোপকথনকে একটিতে একত্রিত করবে। মূল কথোপকথনগুলি মুছে ফেলা হবে এবং পুনরুদ্ধার করা যাবে না।",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "প্রতিক্রিয়া / বাগ",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "একটি ফিচার প্রস্তাব করুন",
     "helpCenter": "সহায়তা কেন্দ্র",
     "@helpCenter": {
         "description": "Help center menu item"
@@ -1095,28 +1092,6 @@
             },
             "limit": {
                 "type": "int"
-            }
-        }
-    },
-    "wordsUsedThisMonth": "এই মাসে {limit} শব্দের মধ্যে {used} ব্যবহৃত হয়েছে",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "এই মাসে {limit} অন্তর্দৃষ্টির মধ্যে {used} প্রাপ্ত হয়েছে",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
             }
         }
     },
@@ -5298,10 +5273,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "৩০০ প্রিমিয়াম মিনিট + ডিভাইসে আনলিমিটেড",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "মিনিট",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7045,10 +7016,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "প্রতি মাসে ৩০০ প্রিমিয়াম মিনিট। সীমাহীন বিনামূল্যে ট্রান্সক্রিপশনের জন্য \"ডিভাইসে\" বেছে নিন।",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "ব্যবহার দেখুন",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7155,10 +7122,6 @@
     "batteryDrainSignificantly": "ব্যাটারি ড্রেইন উল্লেখযোগ্যভাবে বৃদ্ধি পাবে।",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "প্রতি মাসে ৩০০ প্রিমিয়াম মিনিট। সীমাহীন বিনামূল্যে ট্রান্সক্রিপশনের জন্য \"ডিভাইসে\" বেছে নিন। ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "অডিও স্থানীয়ভাবে প্রক্রিয়া করা হয়। অফলাইনে কাজ করে, আরও ব্যক্তিগত, কিন্তু আরও ব্যাটারি ব্যবহার করে।",
     "@audioProcessedLocally": {
@@ -9316,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "এই সংযোগের জন্য নতুন করে সাইন ইন করতে হবে।",
     "mcpConnectionFailed": "MCP সার্ভারে সংযোগ ব্যর্থ হয়েছে",
     "authorizingMcpServer": "অনুমোদন করা হচ্ছে…",
     "whereDidYouHearAboutOmi": "আপনি আমাদের সম্পর্কে কীভাবে জানলেন?",
@@ -10620,6 +10584,7 @@
     "noPeopleYet": "এখনও কোনো ব্যক্তি নেই",
     "deleteTasksTitle": "{count, plural, =1{১টি কাজ মুছবেন?} other{{count}টি কাজ মুছবেন?}}",
     "tasksCountLabel": "{count, plural, =1{১টি কাজ} other{{count}টি কাজ}}",
+    "homeUnresolvedTasks": "{count, plural, =1{আপনার ১টি অসমাপ্ত কাজ আছে} other{আপনার {count}টি অসমাপ্ত কাজ আছে}}",
     "sharedTasksAdded": "{count, plural, =1{আপনার তালিকায় ১টি কাজ যোগ হয়েছে} other{আপনার তালিকায় {count}টি কাজ যোগ হয়েছে}}",
     "sharedTasksAddButton": "{count, plural, =1{১টি কাজ যোগ করুন} other{{count}টি কাজ যোগ করুন}}",
     "sharedTasksTitle": "{name} {count, plural, =1{১টি কাজ শেয়ার করেছেন} other{{count}টি কাজ শেয়ার করেছেন}}",
@@ -11821,11 +11786,16 @@
     "yearlySwitchTitle": "বার্ষিকে যান",
     "yearlySwitchRowSavings": "বছরে {amount} সাশ্রয় করুন",
     "yearlySwitchHomeTitle": "বার্ষিক পেমেন্টে বছরে {amount} সাশ্রয় করুন",
+    "yearlySwitchFirstYearHeadline": "বার্ষিক: প্রথম বছর মাসে {monthly}",
+    "yearlySwitchFirstYearBilled": "বছরে একবার বিল: প্রথম বছর {price}, তারপর বছরে {yearly}",
     "yearlySwitchHomeSubtitle": "একই প্ল্যান, বছরে একবার বিল",
     "yearlySwitchPlanLabel": "প্ল্যান",
     "yearlySwitchPlanValue": "{plan}, বছরে {price}",
+    "yearlySwitchFirstYearLabel": "প্রথম বছর",
+    "yearlySwitchFirstYearValue": "মাসে {monthly}, বছরে {price}",
     "yearlySwitchDueToday": "আজ দেয়",
     "yearlySwitchRenews": "নবায়ন",
+    "yearlySwitchRenewsAt": "{date}, {price}",
     "yearlySwitchCreditNote": "এই মাসের বাকি সময়ের ক্রেডিট অন্তর্ভুক্ত।",
     "yearlySwitchDeclined": "পেমেন্ট প্রত্যাখ্যাত হয়েছে। আপনি এখনও মাসিক প্ল্যানে আছেন।",
     "yearlySwitchFailed": "পরিবর্তন করা যায়নি। আপনি এখনও মাসিক প্ল্যানে আছেন।",
@@ -12106,6 +12076,9 @@
     "referralClaimShort": "নিন",
     "paymentDeclinedTitle": "আপনার কার্ড প্রত্যাখ্যাত হয়েছে",
     "paymentDeclinedMonthlyMessage": "কার্ডটি আপডেট করুন, অথবা {plan} আবার পান মাসে {price}-এ",
+    "paymentDeclinedAutoMonthlyMessage": "আপনার {yearly}-এর বার্ষিক পেমেন্ট সম্পন্ন হয়নি। {date} তারিখে বা তার পরে আমরা আপনাকে মাসে {monthly} মূল্যের মাসিক প্ল্যানে সরিয়ে দেব। বার্ষিক প্ল্যানে থাকতে আপনার কার্ড আপডেট করুন, অথবা {settings} থেকে বাতিল করুন।",
+    "monthlyMoveTitle": "আপনি এখন মাসিক প্ল্যানে আছেন",
+    "monthlyMoveMessage": "{date} তারিখে {price} চার্জ করা হয়েছে এবং এটি প্রতি মাসে নবায়ন হবে। {settings} থেকে বাতিল করুন। রিফান্ডের জন্য লিখুন: {email}।",
     "trialChargeDeclinedMessage": "আপনার Omi প্ল্যান শুরু হয়নি। চালু করতে আপনার কার্ড আপডেট করুন।",
     "paymentDeclinedMessage": "আবার {plan} পেতে কার্ডটি আপডেট করুন",
     "hasLinkedTasksLabel": "সংযুক্ত কাজ আছে",
@@ -12126,12 +12099,13 @@
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
     "freeMinutesUsedTitle": "{used}/{limit, plural, one{{limit} ফ্রি মিনিট} other{{limit} ফ্রি মিনিট}} ব্যবহৃত",
     "freeMinutesResets": "{date} রিসেট হবে",
-    "freeCapTitle": "এই মাসের {minutes} মিনিট ব্যবহার হয়ে গেছে",
-    "freeCapBody": "Omi এখনও রেকর্ড করছে। কীভাবে ট্রান্সক্রিপশন চালিয়ে যাবেন বেছে নিন।",
+    "freeCapBody": "Omi এখনও রেকর্ড করছে।",
     "omiProPlanName": "Omi Pro",
     "freeCapProUnlimited": "সীমাহীন ক্লাউড ট্রান্সক্রিপশন",
     "freeCapProAccuracy": "সেরা নির্ভুলতা",
     "freeCapProWaiting": "আপনার অপেক্ষমাণ রেকর্ডিং ট্রান্সক্রাইব করে",
+    "planChoiceRowTitle": "Omi এখনও রেকর্ড করছে",
+    "planChoiceRowSubtitle": "কীভাবে ট্রান্সক্রিপশন চালিয়ে যাবেন বেছে নিন",
     "freeCapPhoneSubtitle": "বিনামূল্যে। ফিরে না যাওয়া পর্যন্ত চালু থাকবে।",
     "transcribingOnThisPhone": "এই ফোনে ট্রান্সক্রাইব হচ্ছে",
     "getPro": "Pro নিন",
@@ -12216,6 +12190,8 @@
     "playPaidAppUnavailable": "Android-এ উপলভ্য নয়",
     "pageNotAvailableInApp": "এই পৃষ্ঠাটি অ্যাপে উপলব্ধ নয়।",
     "shopOrderPlacedCheckEmail": "অর্ডার দেওয়া হয়েছে। নিশ্চিতকরণের জন্য আপনার ইমেল দেখুন।",
+    "prepaidCodeOnlyEntry": "প্রিপেইড কোড ব্যবহার করুন",
+    "prepaidCodeOnlyDiscountError": "এখানে শুধু সম্পূর্ণ অগ্রিম পরিশোধিত কোড ব্যবহার করা যায়।",
     "prepaidCodeEntry": "কোড আছে?",
     "prepaidCodeTitle": "কোড রিডিম করুন",
     "prepaidCodeFieldHint": "আপনার কোড লিখুন",
@@ -12263,7 +12239,7 @@
     "syncDetailsBeingChecked": "সংরক্ষিত কথোপকথনের ব্যাকআপ কপি",
     "homeLockedTitle": "{count, plural, =1{1টি রেকর্ডিং অপেক্ষমাণ} other{{count}টি রেকর্ডিং অপেক্ষমাণ}}",
     "homeLockedSubtitle": "নিরাপদে সংরক্ষিত · পড়তে আনলক করুন",
-    "homeLockedSubtitleNoPlans": "আপনার সীমা রিসেট হওয়া পর্যন্ত নিরাপদে সংরক্ষিত",
+    "homeLockedSubtitleNoPlans": "নিরাপদে সংরক্ষিত · প্রক্রিয়া করতে আপগ্রেড করুন",
     "homeTakingLonger": "সাধারণের চেয়ে বেশি সময় নিচ্ছে",
     "homeFinishingOpensWhenReady": "প্রস্তুত হওয়ামাত্রই খুলে যাবে",
     "activityOnThisPhone": "এই ফোনে",
@@ -12292,7 +12268,7 @@
     "firstMemoryKeepTalking": "কথা বলতে থাকুন…",
     "pairingClosedCheckLight": "কোনো আলো নেই? চালু করতে বোতামটি একবার চাপুন।",
     "pairingClosedCheckCharge": "এখনও আলো নেই? কয়েক মিনিট চার্জ করুন।",
-    "pairingClosedCheckNear": "Omi ফোনের পাশে ধরে রাখুন, তারপর আবার চেষ্টা করুন।",
+    "pairingClosedCheckNear": "ডিভাইসটি আপনার ফোনের পাশে রেখে আবার চেষ্টা করুন।",
     "pairingPickerClosed": "পেয়ারিং উইন্ডো বন্ধ করা হয়েছে।",
     "syncCardNoNewRecordings": "সিঙ্ক করার মতো নতুন রেকর্ডিং নেই",
     "localAudioKeepRecentConfirmTitle": "শুধু গত ৭ দিন রাখবেন?",
@@ -12322,7 +12298,7 @@
     "firstMemoryFreeTalkPhone": "শুধু কথা বলুন। আপাতত Omi আপনার ফোন দিয়ে শুনছে।",
     "consentPromiseEncrypted": "পাঠানোর সময় ও সংরক্ষণের সময় এনক্রিপ্ট করা থাকে।",
     "deviceUploadingQueue": "{duration} আপলোড হচ্ছে",
-    "voiceProfileRecordingInProgress": "Omi এখন একটি কথোপকথন রেকর্ড করছে। আগে সেটি শেষ করুন, তারপর Omi-কে আপনার কণ্ঠ শেখাতে ফিরে আসুন।",
+    "voiceProfileRecordingInProgress": "Omi এখন একটি কথোপকথন রেকর্ড করছে। হোম-এর একেবারে উপরে সেটি খুলুন এবং “কথোপকথন শেষ করুন” ট্যাপ করুন, তারপর Omi-কে আপনার কণ্ঠ শেখাতে ফিরে আসুন।",
     "speakerClipStop": "ক্লিপ থামান",
     "localAudioKeepAlwaysSubtitle": "প্রতিটি রেকর্ডিং এই ফোনে থাকে।",
     "firstMemoryTranscriptPlaceholder": "আপনি কথা বললে আপনার কথাগুলো এখানে দেখা যাবে।",
@@ -12400,7 +12376,7 @@
     "pairingRemoveDevice": "Omi থেকে সরান",
     "pairingRemoveDeviceFailed": "এই ডিভাইসটি সরানো যায়নি। আবার চেষ্টা করুন, অথবা সেটিংস > Omi > অ্যাক্সেসরিজ থেকে সরান।",
     "pairingPairNewDevice": "নতুন ডিভাইস পেয়ার করুন",
-    "pairingNewDeviceHint": "তালিকায় নেই? এটি চালু করুন, ফোনের কাছে রাখুন, তারপর নতুন ডিভাইস হিসেবে পেয়ার করুন।",
+    "pairingNewDeviceHint": "এই ফোনে আগে থেকে সেট আপ করা ডিভাইসগুলো উপরের তালিকায় আছে এবং নতুন ডিভাইস পেয়ার করার সময় সেগুলো দেখা যাবে না। তালিকায় নেই? ডিভাইসটি চালু করুন, ফোনের কাছে ধরুন, তারপর পেয়ার করুন।",
     "voiceSetupTitle": "কণ্ঠস্বর চিনতে Omi-কে শেখান",
     "voiceSetupProgress": "সম্পন্ন: {done}/{total}",
     "voiceSetupReadyTitle": "কণ্ঠস্বর শনাক্তকরণ চালু আছে",
@@ -12431,6 +12407,8 @@
     "peopleDeletePartial": "সবাইকে মুছতে পারেনি: মুছে ফেলা হয়েছে {deleted}/{total}। বাকিদের জন্য আবার চেষ্টা করুন।",
     "voiceProfileEndToTeach": "Omi এখন একটি কথোপকথন রেকর্ড করছে। এটি শেষ করুন; Omi যথারীতি সেটি সংরক্ষণ করবে, তারপর আপনার কণ্ঠস্বর শুনবে।",
     "voiceProfileEndAndTeach": "কথোপকথন শেষ করে শেখান",
+    "voiceProfileOmiPaused": "আপনার Omi বিরতিতে আছে। Omi-কে আপনার কণ্ঠস্বর শেখাতে রেকর্ডিং চালু করুন।",
+    "voiceProfileCouldNotResume": "রেকর্ডিং আবার শুরু করা যায়নি। আবার চেষ্টা করুন।",
     "voiceProfileCouldNotEnd": "কথোপকথন শেষ করা যায়নি। আবার চেষ্টা করুন।",
     "voiceSetupReadyEmpty": "কথোপকথনে কারও নাম বলুন, Omi কণ্ঠ চিনে নেবে",
     "storageOnThisPhone": "এই ফোনে",
@@ -12453,9 +12431,7 @@
     "heldProcessPartial": "{processed} প্রসেস হচ্ছে। এই মাসের মিনিটে {left} করা যাবে না।",
     "heldProcessNoMinutes": "এই মাসে আর কোনো মিনিট বাকি নেই",
     "heldProcessNothingWaiting": "প্রসেস করার জন্য কিছু অপেক্ষায় নেই",
-    "onTheWayCloudHeldTitle": "আপনার মিনিট রিনিউ হওয়ার অপেক্ষায়",
     "cloudHeldAudioStatus": "{date}-এ আপনার মিনিট রিনিউ হলে বিনামূল্যে এটি প্রসেস হবে",
-    "heldProcessesFreeAfter": "{date}-এর পরে বিনামূল্যে প্রসেস হবে",
     "heldConversationBody": "{date}-এ আপনার মিনিট রিনিউ হলে বিনামূল্যে এটি প্রসেস হবে। এই মাসের মিনিট ব্যবহার করে এখনই প্রসেস করুন, অথবা আপগ্রেড করুন।",
     "onTheWayCloudHeldSubtitle": "{date}-এর পরে বিনামূল্যে প্রসেস হবে, অথবা এখনই প্রসেস করতে আপগ্রেড করুন",
     "onDeviceChargingOnly": "শুধু চার্জ দেওয়ার সময় ডাউনলোড করুন",
@@ -12643,5 +12619,83 @@
     "homeSampleConversationTask": "শুক্রবার ১০টা নিশ্চিত করতে বুধবারের মধ্যে ডেন্টাল অফিসে ফোন করুন",
     "homeSampleConversationLine1": "হ্যালো, ডেন্টাল অফিস থেকে বলছি। আপনার বৃহস্পতিবারের দাঁত পরিষ্কারের সময় বদলাতে হবে।",
     "homeSampleConversationLine2": "শুক্রবার হতে পারে। আমি দেখে আপনাকে ফোন করছি।",
-    "homeSampleConversationLine3": "ঠিক আছে। শুক্রবার ১০টা খালি আছে। বুধবারের মধ্যে ফোন করলে আমরা রেখে দেব।"
+    "homeSampleConversationLine3": "ঠিক আছে। শুক্রবার ১০টা খালি আছে। বুধবারের মধ্যে ফোন করলে আমরা রেখে দেব।",
+    "phoneOnlySavePreparing": "প্রস্তুত হচ্ছে {done}/{total}",
+    "phoneOnlySavePartial": "সংরক্ষিত: {saved}/{total}টি ফাইল। পড়া যায়নি: {failed}টি।",
+    "phoneOnlySaveNoSpace": "যথেষ্ট খালি জায়গা নেই। এই অডিও সংরক্ষণ করতে প্রায় {gigabytes} GB খালি জায়গা লাগবে।",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1টি রেকর্ডিং আপনার অ্যাকাউন্টের সঙ্গে মেলানো যাচ্ছে না} other{{count}টি রেকর্ডিং আপনার অ্যাকাউন্টের সঙ্গে মেলানো যাচ্ছে না}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{এটি এই ফোনে ব্যবহৃত অন্য কোনো অ্যাকাউন্টের হতে পারে।} other{এগুলো এই ফোনে ব্যবহৃত অন্য কোনো অ্যাকাউন্টের হতে পারে।}}",
+    "phoneOnlyDownloadAll": "সব ডাউনলোড করুন",
+    "captureCheckSttKey": "API কী পরীক্ষা করুন",
+    "captureSttAudioRefused": "কিছু অডিও প্রতিলিপি হয়নি",
+    "capturePhoneWarm": "ফোন গরম, বিরতি",
+    "heldAudioWaitingTitle": "প্রসেস হওয়ার অপেক্ষায়",
+    "heldAudioWaitingStatus": "প্রসেস হওয়ার অপেক্ষায়",
+    "heldAudioKeptNotice": "আপনার ফোনে সংরক্ষিত। আমাদের সার্ভার এটিকে ৬০ দিন রাখে।",
+    "heldAudioUpgradeToProcess": "এখনই প্রসেস করতে আপগ্রেড করুন",
+    "cancelOfferMoreDaysBody": "আরও {days} দিন বিনামূল্যে নিন। আপনার ট্রায়াল এখন {date} পর্যন্ত চলবে।",
+    "cancelOfferMoreDaysAccept": "আরও {days} দিন বিনামূল্যে নিন",
+    "cancelOfferMoreDaysApplied": "হয়ে গেছে। আপনার বিনামূল্যের ট্রায়াল এখন {date} পর্যন্ত চলবে।",
+    "cancelOfferPerMonthFirstYear": "প্রথম বছরে {price}/মাস",
+    "cancelOfferPerMonthNextYear": "পরের বছরে {price}/মাস",
+    "cancelOfferBilledYearly": "বছরে একবার বিল: {amount} ({date} তারিখে), তারপর বছরে {renewal}। আজ কোনো টাকা কাটা হবে না।",
+    "cancelOfferSwitchToYearly": "আপনার প্ল্যান বার্ষিকে বদলে যাবে। বছরে একবার বিল: {amount} ({date} তারিখে), তারপর বছরে {renewal}। আজ কোনো টাকা কাটা হবে না।",
+    "cancelOfferStayPerMonth": "{price}/মাসে থাকুন",
+    "cancelOfferBilledApplied": "হয়ে গেছে। {amount} কাটা হবে {date} তারিখে।",
+    "cancelOfferConfirmTitle": "{amount} বিল হবে {date} তারিখে",
+    "cancelOfferConfirmBody": "অর্থাৎ বছরজুড়ে {price}/মাস, তারপর বছরে {renewal}। আজ কোনো টাকা কাটা হবে না।",
+    "cancelOfferConfirmSwitchBody": "আপনার প্ল্যান বার্ষিকে বদলে যাবে। অর্থাৎ বছরজুড়ে {price}/মাস, তারপর বছরে {renewal}। আজ কোনো টাকা কাটা হবে না।",
+    "cancelOfferConfirmKeep": "আমার প্ল্যান রাখুন",
+    "deviceCalendarTitle": "ডিভাইস ক্যালেন্ডার",
+    "deviceCalendarConnectBody": "মিটিং নোট এবং চ্যাটের জন্য এই ডিভাইস থেকে ক্যালেন্ডার সিঙ্ক করুন।",
+    "deviceCalendarAccessOff": "ক্যালেন্ডার অ্যাক্সেস বন্ধ আছে। সেটিংসে এটি চালু করুন।",
+    "deviceCalendarNoCalendars": "এই ডিভাইসে কোনো ক্যালেন্ডার নেই।",
+    "deviceCalendarOnThisDevice": "এই ডিভাইসে",
+    "deviceCalendarSynced": "ক্যালেন্ডার সিঙ্ক হয়েছে",
+    "paywallTrialMonthlyNoTrial": "কোনো ফ্রি ট্রায়াল নেই",
+    "paywallTrialChargedToday": "{price}, আজই চার্জ হবে",
+    "paywallPlanHeadline": "Omi Pro-তে আপনি যা পাবেন।",
+    "syncWaitingAutoRetry": "আপনার অডিও এই ফোনে সংরক্ষিত আছে। Omi এটি স্বয়ংক্রিয়ভাবে আপলোড করার চেষ্টা চালিয়ে যাবে।",
+    "syncBackupChecking": "Omi যাচাই করছে সার্ভার লাইভে রেকর্ড করা সমস্ত অডিও পেয়েছে কিনা।",
+    "syncDeleteWholeRecording": "এটি এই রেকর্ডিংয়ের মোট {count}টি অডিও ফাইল মুছে ফেলবে।",
+    "syncPhonePending": "এই ফোনে নিশ্চিতকৃত ট্রান্সক্রিপশন ছাড়া {duration}",
+    "syncReviewRecordings": "রেকর্ডিং পর্যালোচনা করুন",
+    "syncPhoneReviewBody": "এই ফোন থেকে {duration} রেকর্ডিং ট্রান্সক্রিপশনের জন্য Omi-তে পাঠাবেন? এতে ক্লাউড মিনিট ব্যবহৃত হবে।",
+    "syncSendToCloud": "ক্লাউডে পাঠান",
+    "syncKeepOnPhone": "ফোনে রাখুন",
+    "syncPhoneReviewFailed": "এই রেকর্ডিংগুলি এখন ক্লাউড ট্রান্সক্রিপশনের জন্য উপলব্ধ নয়। অনুগ্রহ করে পরে আবার চেষ্টা করুন।",
+    "checkingRecording": "রেকর্ডিং যাচাই করা হচ্ছে…",
+    "noFailedRecordings": "কোনো ব্যর্থ রেকর্ডিং নেই",
+    "reprocessShort": "পুনরায় প্রক্রিয়া করুন",
+    "chatSourcesCount": "{count, plural, =1{1টি উৎস} other{{count}টি উৎস}}",
+    "taskProjects": "প্রজেক্ট",
+    "taskProjectUnknown": "প্রজেক্ট অনুপলব্ধ",
+    "taskProjectNew": "নতুন প্রজেক্ট",
+    "taskProjectRename": "প্রজেক্টের নাম পরিবর্তন করুন",
+    "taskProjectArchive": "প্রজেক্ট আর্কাইভ করুন",
+    "taskProjectRestore": "প্রজেক্ট পুনরুদ্ধার করুন",
+    "taskProjectAnchor": "এই প্রজেক্ট শুরু করতে অ্যাসাইন করা হয়নি এমন একটি কাজ বেছে নিন।",
+    "taskProjectName": "প্রজেক্টের নাম",
+    "taskProjectMove": "প্রজেক্টে সরান",
+    "taskProjectError": "প্রজেক্ট আপডেট করা যায়নি। আবার চেষ্টা করুন।",
+    "taskProjectLoadError": "প্রজেক্টগুলি লোড করা যায়নি।",
+    "taskProjectPartial": "কিছু কাজ সরানো যায়নি। প্রজেক্ট এবং কাজগুলির লক্ষ্য একই কিনা দেখে নিন।",
+    "taskProjectArchived": "আর্কাইভ করা হয়েছে",
+    "taskProjectMismatch": "একই লক্ষ্যের একটি খোলা প্রজেক্ট বেছে নিন।",
+    "taskProjectAuto": "{name}-এ যোগ করা হয়েছে",
+    "taskProjectCreateFailed": "নতুন প্রজেক্ট তৈরি করা যায়নি। এই কাজের ইতিমধ্যে একটি প্রজেক্ট থাকতে পারে।",
+    "projectCreateAction": "প্রজেক্ট তৈরি করুন",
+    "projectFirstTask": "প্রথম কাজ",
+    "projectChooseTask": "বিদ্যমান কাজ বেছে নিন",
+    "projectNoProjects": "এখনও কোনো প্রজেক্ট নেই",
+    "projectEmptyHint": "সম্পর্কিত কাজগুলো একটি প্রজেক্টে গোষ্ঠীভুক্ত করুন যাতে সেগুলো একসাথে থাকে।",
+    "projectAlreadyExists": "এই নামে একটি প্রজেক্ট ইতিমধ্যে রয়েছে।",
+    "projectArchivedHint": "কাজ যোগ করার আগে এই প্রজেক্টটি পুনরুদ্ধার করুন।",
+    "projectSavedTaskRetry": "কাজ সংরক্ষিত হয়েছে। প্রজেক্ট তৈরি শেষ করতে আবার চেষ্টা করুন।",
+    "projectUseTask": "এই কাজটি ব্যবহার করুন",
+    "projectChooseTitle": "একটি কাজ বেছে নিন",
+    "projectCreatedFeedback": "প্রজেক্ট তৈরি হয়েছে",
+    "taskProjectPickerTitle": "প্রজেক্ট",
+    "syncDetailsWaitingToUpload": "আপলোডের অপেক্ষায়",
+    "syncDetailsOnDeviceOnly": "শুধু ডিভাইসে"
 }

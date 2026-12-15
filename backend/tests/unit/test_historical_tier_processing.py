@@ -201,3 +201,139 @@ def test_the_automatic_short_circuit_keeps_the_refresh_write_fences(monkeypatch,
         else {'smart_merge_refresh': (2, 'refresh-1')}
     )
     assert calls == [expected]
+
+
+@pytest.mark.parametrize(
+    'mode, calls, deferred',
+    [('deterministic', 0, False), ('title_emoji', 1, False), ('title_emoji_full_on_open', 1, True)],
+)
+def test_idle_automatic_trigger_skips_full_llm(monkeypatch, pc, mode, calls, deferred):
+    from database import conversation_idle_policy as jobs
+    import sys
+
+    marker = dict(mode=mode, opened_at=None)
+    row = _existing_desktop('idle-row').model_copy(update={'idle_backlog': marker})
+    title = MagicMock(return_value=('Planning lunch', 'Unused overview'))
+    monkeypatch.setitem(sys.modules, 'utils.sync.minimal_redrive', SimpleNamespace(generate_title=title))
+    monkeypatch.setattr(jobs, 'idle_processing_policy', lambda *args, **kwargs: (marker, bool(calls)))
+    spies = _spy_managed_effects(monkeypatch, pc)
+    _forbid_funded_block(monkeypatch, pc)
+    writes = _capture_all_persists(monkeypatch, pc)
+    pc.process_conversation('uid', 'en', row, trigger=ProcessingTrigger.SYNC_UPDATE)
+    assert title.call_count == calls
+    assert writes[-1]['deferred'] is deferred
+    assert writes[-1]['status'] == 'completed'
+    for key in ('get_structured', 'extract_memories', 'extract_memories_inner', 'trigger_apps', 'assign_folder'):
+        spies[key].assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'mode, granted, trigger, switch',
+    [
+        ('title_emoji_full_on_open', True, ProcessingTrigger.FIRST_OPEN, 'on'),
+        ('title_emoji_full_on_open', False, ProcessingTrigger.FIRST_OPEN, 'off'),
+        ('title_emoji_full_on_open', False, ProcessingTrigger.USER_REPROCESS, 'on'),
+        ('full', False, ProcessingTrigger.USER_REPROCESS, 'on'),
+        ('full', False, ProcessingTrigger.MERGE, 'on'),
+        ('full', True, ProcessingTrigger.FIRST_OPEN, 'on'),
+        ('full', True, ProcessingTrigger.SYNC_UPDATE, 'on'),
+    ],
+)
+def test_idle_open_exemption_checks_receipt_trigger_and_switch(monkeypatch, pc, mode, granted, trigger, switch):
+    from datetime import datetime, timezone
+    from database import conversation_idle_policy as jobs
+
+    now = datetime.now(timezone.utc)
+    marker = dict(mode=mode, opened_at=now)
+    row = _existing_desktop('idle-row').model_copy(update={'idle_backlog': marker})
+    monkeypatch.setattr(jobs, 'idle_processing_policy', lambda *args, **kwargs: (marker, False))
+    monkeypatch.setenv('BATCH_IDLE_BACKLOG_OPEN_EXEMPT', switch)
+    monkeypatch.setattr(pc.funded_processing, 'enabled', lambda *_: True)
+    allowed = MagicMock(return_value=False)
+    monkeypatch.setattr(pc.funded_processing, 'processing_allowed', allowed)
+    spies = _spy_managed_effects(monkeypatch, pc)
+    _stub_completed_for_normal_path(monkeypatch, pc)
+    _capture_all_persists(monkeypatch, pc)
+    monkeypatch.setattr(pc, 'submit_with_context', MagicMock())
+    pc.process_conversation('uid', 'en', row, trigger=trigger, idle_first_open_at=now)
+    assert bool(spies['get_structured'].call_count) == granted
+    assert bool(allowed.call_count) != granted
+
+
+def test_idle_model_factory_budget_is_owner_feature_and_invocation_scoped(monkeypatch):
+    import contextvars
+    from datetime import datetime, timezone
+    from utils import funded_processing, generated_compute as compute
+    from utils.conversations import historical_minimum
+    from database import conversation_idle_policy as jobs
+
+    now = datetime.now(timezone.utc)
+    marker = dict(mode='title_emoji_full_on_open', opened_at=None, conversation_id='idle-row')
+    row = _existing_desktop('idle-row').model_copy(update={'idle_backlog': marker})
+    monkeypatch.setattr(jobs, 'idle_processing_policy', lambda *args, claim_title: (marker, claim_title))
+    monkeypatch.setattr(compute, 'generated_compute_configured', lambda: True)
+    monkeypatch.setattr(compute, 'execution_admission_enabled', lambda *args: True)
+    monkeypatch.setattr(funded_processing, 'processing_allowed', lambda *args, **kwargs: False)
+    monkeypatch.setattr(funded_processing, 'consent_allows', lambda *_: True)
+
+    def allowed(uid, feature):
+        return compute.generated_compute_allowed(uid, feature, allow_byok=False)
+
+    with compute.idle_dispatch_scope('uid', row):
+        historical_minimum.idle_policy('uid', row, ProcessingTrigger.SYNC_UPDATE, None)
+        assert allowed('uid', 'sync_redrive_title')
+        assert not allowed('uid', 'conversation_structure')
+    marker['opened_at'] = now
+    with compute.idle_dispatch_scope('uid', row):
+        historical_minimum.idle_policy('uid', row, ProcessingTrigger.FIRST_OPEN, now)
+        assert allowed('uid', 'conversation_structure')
+        assert not allowed('other', 'conversation_structure')
+        copy = contextvars.copy_context()
+    assert not copy.run(allowed, 'uid', 'conversation_structure')
+
+
+def test_a_held_backlog_summary_is_summary_only_on_an_ordinary_legacy_row(monkeypatch, pc):
+    monkeypatch.setattr(pc.funded_processing, 'enabled', lambda *_: False)
+    spies = _spy_managed_effects(monkeypatch, pc)
+    spies['get_structured'].return_value = (Structured(title='Real title', overview='A real summary'), False)
+    monkeypatch.setattr(pc, 'finish_home_salience', lambda uid, structured, conversation, **_: structured)
+    monkeypatch.setattr(pc.notification_db, 'get_user_time_zone', lambda uid: None)
+    payloads = _capture_all_persists(monkeypatch, pc)
+    monkeypatch.setattr(pc, 'submit_with_context', MagicMock(side_effect=AssertionError('no derived work')))
+    disposition = []
+
+    result = pc.process_conversation(
+        'uid',
+        'en',
+        _existing_desktop(),
+        trigger=ProcessingTrigger.HELD_BACKLOG_SUMMARY,
+        derived_effects_disposition_observer=disposition.append,
+    )
+
+    spies['get_structured'].assert_called_once()
+    assert spies['get_structured'].call_args.kwargs['summary_app_selected'] is True  # first party only
+    for key in ('extract_memories', 'extract_memories_inner', 'trigger_apps', 'assign_folder'):
+        spies[key].assert_not_called()
+    assert payloads[-1][pc.TERMINAL_NO_DERIVED_EFFECTS_FIELD] is True
+    assert payloads[-1]['structured']['overview'] == 'A real summary'
+    assert disposition[-1] is pc.DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS
+    assert result.structured.overview == 'A real summary'
+    # The persisted summary is what Home reads: the row is ready, not a stand-in to hide.
+    from utils.conversations import home_step
+
+    persisted = {**_existing_desktop().model_dump(mode='json'), **payloads[-1]}
+    assert home_step.classify(persisted) == home_step.READY
+
+
+def test_a_held_backlog_summary_refuses_an_unpriced_transcript_before_any_model_call(monkeypatch, pc):
+    from config import held_backlog
+
+    spies = _spy_managed_effects(monkeypatch, pc)
+    payloads = _capture_all_persists(monkeypatch, pc)
+    monkeypatch.setattr(held_backlog, 'MAX_TRANSCRIPT_CHARS', 10)
+    row = _historical()
+    assert sum(len(segment.text) for segment in row.transcript_segments) > 10
+    with pytest.raises(held_backlog.OverBound):
+        pc.process_conversation('uid', 'en', row, trigger=ProcessingTrigger.HELD_BACKLOG_SUMMARY)
+    spies['get_structured'].assert_not_called()
+    assert payloads == []

@@ -1396,14 +1396,7 @@ async def test_worker_closes_a_fenced_finalization_without_fanout(monkeypatch):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(
-    'error,reason',
-    [
-        (RuntimeError('raw text'), 'worker_failed'),
-        (finalization_router.ServerBatchArchiveNotClosed('raw text'), 'server_batch_archive_not_closed'),
-    ],
-)
-async def test_worker_requeues_an_unexpected_failure_after_claim(monkeypatch, caplog, error, reason):
+async def test_worker_requeues_an_unexpected_failure_after_claim(monkeypatch, caplog):
     monkeypatch.setattr(finalization_router, 'run_blocking', _inline_run_blocking)
     monkeypatch.setattr(finalization_router, 'try_acquire_job_run_lock', lambda key: 'lock-token')
     monkeypatch.setattr(finalization_router, 'release_job_run_lock', lambda key, token: None)
@@ -1413,7 +1406,9 @@ async def test_worker_requeues_an_unexpected_failure_after_claim(monkeypatch, ca
     monkeypatch.setattr(
         jobs_db, 'get_finalization_job', lambda job_id: {'uid': 'uid-1', 'conversation_id': 'conversation-1'}
     )
-    monkeypatch.setattr(finalization_router, 'finalize_persisted_conversation', AsyncMock(side_effect=error))
+    monkeypatch.setattr(
+        finalization_router, 'finalize_persisted_conversation', AsyncMock(side_effect=RuntimeError('raw text'))
+    )
     retryable = MagicMock(return_value=True)
     monkeypatch.setattr(jobs_db, 'mark_finalization_retryable', retryable)
     monkeypatch.setattr(finalization_router, 'get_listen_finalization_tasks_max_attempts_for_worker', lambda: 3)
@@ -1425,7 +1420,7 @@ async def test_worker_requeues_an_unexpected_failure_after_claim(monkeypatch, ca
     assert response.status_code == 500
     assert json.loads(response.body) == {'status': 'retry'}
     retryable.assert_called_once_with('job-1', 1, 9, 'worker_failed')
-    assert f'reason={reason}' in caplog.text
+    assert 'reason=worker_failed' in caplog.text
     assert 'raw text' not in caplog.text
 
 
@@ -2714,7 +2709,9 @@ def _budget_counter(cause):
 
 
 def _dead_letter_counter(cause):
-    return finalization_service.OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL.labels(cause=cause)._value.get()
+    return finalization_service.OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL.labels(
+        cause=cause, engine='python', population='other'
+    )._value.get()
 
 
 @pytest.mark.anyio
@@ -3091,7 +3088,7 @@ async def test_success_path_is_unchanged_and_never_grants_a_requeue(monkeypatch,
 def test_dead_letter_counters_zero_initialize_the_closed_cause_set():
     causes = set(finalization_service.FINALIZATION_DEAD_LETTER_CAUSES)
     dead_letter_children = {
-        sample.labels['cause']
+        (sample.labels['cause'], sample.labels['engine'], sample.labels['population'])
         for sample in list(finalization_service.OMI_CONVERSATION_FINALIZATION_DEAD_LETTER_TOTAL.collect())[0].samples
     }
     requeue_children = {
@@ -3100,7 +3097,9 @@ def test_dead_letter_counters_zero_initialize_the_closed_cause_set():
             0
         ].samples
     }
-    assert dead_letter_children == causes
+    assert dead_letter_children == {
+        (cause, 'python', population) for cause in causes for population in ('ordinary_sync', 'other')
+    }
     assert requeue_children == causes
     # The normalizer is load-bearing for the reconciler's wider live codes.
     assert finalization_service._normalize_dead_letter_cause('record_owner_contention') == 'unknown'

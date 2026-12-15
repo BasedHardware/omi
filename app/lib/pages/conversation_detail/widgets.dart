@@ -222,7 +222,7 @@ class ReprocessDiscardedWidget extends StatelessWidget {
 /// otherwise the tab would offer "Generate Summary", which can only be answered 409 again.
 bool summaryRetrySlotApplies(ServerConversation conversation) {
   if (conversation.isTranscriptionAllowanceHeld || conversation.isAdmittedForTranscription) return false;
-  return TranscriptionPendingConversations.contains(conversation.id) ||
+  return TranscriptionPendingConversations.shows(conversation) ||
       (isFailedConversation(conversation) && !conversation.discarded && !conversation.isLocked) ||
       conversation.showsSummaryRetry ||
       (conversation.status == ConversationStatus.failed && !conversation.discarded && !conversation.isLocked);
@@ -251,7 +251,7 @@ class SummaryRetryWidget extends StatelessWidget {
             child: OmiLoadingState(label: context.l10n.summarizingConversation),
           );
         }
-        if (TranscriptionPendingConversations.contains(provider.conversation.id)) {
+        if (TranscriptionPendingConversations.shows(provider.conversation)) {
           return _SummaryWaitingNotice(
             key: const Key('conversation_detail_transcription_pending'),
             title: context.l10n.summaryTranscriptionPendingTitle,
@@ -575,17 +575,15 @@ class GetAppsWidgets extends StatelessWidget {
               // until then this month's minutes can process this conversation now (§4, by conversation).
               final capturedAt = conversation.startedAt ?? conversation.createdAt;
               final started = heldFreeProcessingStarted(capturedAt, clock.now());
-              final date = heldFreeDateLabel(OmiDateFormat.of(context).localeName, heldFreeProcessingDate(capturedAt));
               if (!started && usage != null && usage.hasAllowanceLeft) {
-                // The body offers "…or upgrade": a free plan that can see plans gets the button.
                 final plan = usage.subscription?.subscription.plan;
                 final canUpgrade = upgradeMinutes != null ||
                     (usage.showSubscriptionUI && plan != null && !plan.isPaid && !plan.isUnknown);
                 return SliverToBoxAdapter(
                   child: _SummaryWaitingNotice(
                     key: const Key('conversation_detail_held_recording'),
-                    title: l.summaryTranscriptionPendingTitle,
-                    body: l.heldConversationBody(date),
+                    title: l.heldAudioWaitingTitle,
+                    body: l.heldAudioKeptNotice,
                     actionLabel: l.processNow,
                     onAction: () => processHeldAudioWithMinutes(context, conversationId: conversation.id),
                     secondaryLabel: canUpgrade ? l.upgrade : null,
@@ -601,9 +599,9 @@ class GetAppsWidgets extends StatelessWidget {
                   source: AllowanceBlockShownSource.heldRecordingDetail,
                   child: _SummaryWaitingNotice(
                     key: const Key('conversation_detail_held_recording'),
-                    title: l.summaryTranscriptionPendingTitle,
-                    body: started ? l.cloudHeldAudioProcessing : l.cloudHeldAudioStatus(date),
-                    actionLabel: offersUpgrade ? l.upgrade : null,
+                    title: started ? l.cloudHeldAudioProcessing : l.heldAudioWaitingTitle,
+                    body: l.heldAudioKeptNotice,
+                    actionLabel: offersUpgrade ? l.heldAudioUpgradeToProcess : null,
                     onAction: offersUpgrade ? upgrade : null,
                   ),
                 ),

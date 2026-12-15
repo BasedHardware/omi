@@ -39,6 +39,45 @@ void _publish(MobileBatchUploadHold hold, Wal wal) {
 }
 
 void main() {
+  test('release clocks stay per WAL through delayed publication', () {
+    fakeAsync((time) {
+      var inFlight = false;
+      var wakes = 0;
+      final hold = MobileBatchUploadHold(
+        enabled: () => true,
+        wake: () => wakes++,
+        now: () => _start.add(time.elapsed),
+        transferInFlight: () => inFlight,
+      );
+      final first = _wal(1, 7);
+      final second = _wal(2, 7);
+      final delayed = _wal(3, 7);
+      _publish(hold, first);
+      time.elapse(const Duration(seconds: 5));
+      _publish(hold, second);
+      hold.sealed(delayed);
+
+      inFlight = true;
+      time.elapse(const Duration(seconds: 5));
+      hold.captureEnded('recording');
+      final releaseAt = _start.add(const Duration(seconds: 10)).millisecondsSinceEpoch;
+      expect(wakes, 1);
+      for (final wal in [first, second]) {
+        expect(hold.releaseFor(wal)?.releasedAtMs, releaseAt);
+        expect(hold.releaseFor(wal)?.overlapAtMs, releaseAt);
+      }
+      expect(hold.releaseFor(delayed)?.releasedAtMs, releaseAt);
+      expect(hold.releaseFor(delayed)?.overlapAtMs, isNull);
+
+      time.elapse(const Duration(seconds: 20));
+      expect(hold.published(delayed), isTrue);
+      expect(wakes, 2);
+      expect(hold.releaseFor(delayed)?.releasedAtMs, releaseAt);
+      expect(hold.releaseFor(delayed)?.overlapAtMs, releaseAt + 20000);
+      expect(hold.releaseFor(_wal(4, 7)), isNull);
+    });
+  });
+
   test('hold gate uses the registered mobile flag key', () {
     final registry = File('../config/feature-flags.yaml').readAsStringSync();
     expect(registry, contains('"key":"${MobileBatchUploadHoldGate.enabledFlag}"'));
@@ -390,6 +429,10 @@ void main() {
     expect(traces.last?.recovered, isFalse);
     expect(traces.last?.journalRecovery, WalJournalRecovery.recovered);
     expect(traces.last?.holdSealedAtMs, _start.millisecondsSinceEpoch);
+    expect(traces.first?.holdDurationMs, 0);
+    expect(traces.first?.holdReleasedAtMs, _start.millisecondsSinceEpoch);
+    expect(traces.last?.holdDurationMs, isNull);
+    expect(traces.last?.holdReleasedAtMs, isNull);
     expect(await File('${directory.path}/${file.filePath}').readAsBytes(), [1, 0, 0, 0, 1]);
   });
 

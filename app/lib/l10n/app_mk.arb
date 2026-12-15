@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "Ово ќе ги спои {count} разговори во еден. Сва содржина ќе биде спојена и регенерирана.",
+    "mergeConversationsMessage": "Ово ќе ги спои {count} разговори во еден. Оригиналните разговори ќе бидат избришани и нема да можат да се вратат.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "Повратна информација / Грешка",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "Предложи функција",
     "helpCenter": "Центар за помош",
     "@helpCenter": {
         "description": "Help center menu item"
@@ -1095,28 +1092,6 @@
             },
             "limit": {
                 "type": "int"
-            }
-        }
-    },
-    "wordsUsedThisMonth": "{used} од {limit} зборови користени овој месец",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "{used} од {limit} увиди добиени овој месец",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
             }
         }
     },
@@ -5298,10 +5273,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "300 премиум минути + неограничено на уред",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "минути",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7045,10 +7016,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "300 премиум минути месечно. Изберете „На уред“ за неограничена бесплатна транскрипција.",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "Преглед на користење",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7155,10 +7122,6 @@
     "batteryDrainSignificantly": "Потрошувачката на батеријата ќе се зголеми значајно.",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "300 премиум минути месечно. Изберете „На уред“ за неограничена бесплатна транскрипција. ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "Аудиото се обработува локално. Работи без интернет, поприватно, но користи повеќе батеријата.",
     "@audioProcessedLocally": {
@@ -9316,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "За оваа врска е потребна нова најава.",
     "mcpConnectionFailed": "Неуспешна врска со MCP сервер",
     "authorizingMcpServer": "Овластување…",
     "whereDidYouHearAboutOmi": "Како ви се натипа Omi?",
@@ -10620,6 +10584,7 @@
     "noPeopleYet": "Сè уште нема лица",
     "deleteTasksTitle": "{count, plural, =1{Да се избрише 1 задача?} other{Да се избришат {count} задачи?}}",
     "tasksCountLabel": "{count, plural, =1{1 задача} other{{count} задачи}}",
+    "homeUnresolvedTasks": "{count, plural, =1{Имате 1 незавршена задача} other{Имате {count} незавршени задачи}}",
     "sharedTasksAdded": "{count, plural, =1{Додадена е 1 задача во вашата листа} other{Додадени се {count} задачи во вашата листа}}",
     "sharedTasksAddButton": "{count, plural, =1{Додај 1 задача} other{Додај {count} задачи}}",
     "sharedTasksTitle": "{name} сподели {count, plural, =1{1 задача} other{{count} задачи}}",
@@ -11821,11 +11786,16 @@
     "yearlySwitchTitle": "Префрли на годишно",
     "yearlySwitchRowSavings": "Заштедете {amount} годишно",
     "yearlySwitchHomeTitle": "Заштедете {amount} годишно со годишно плаќање",
+    "yearlySwitchFirstYearHeadline": "Годишно: {monthly}/мес. првата година",
+    "yearlySwitchFirstYearBilled": "Се наплаќа годишно: {price} за првата година, потоа {yearly} годишно",
     "yearlySwitchHomeSubtitle": "Истиот план, плаќање еднаш годишно",
     "yearlySwitchPlanLabel": "План",
     "yearlySwitchPlanValue": "{plan}, {price} годишно",
+    "yearlySwitchFirstYearLabel": "Прва година",
+    "yearlySwitchFirstYearValue": "{monthly}/мес., {price} годишно",
     "yearlySwitchDueToday": "За плаќање денес",
     "yearlySwitchRenews": "Обновување",
+    "yearlySwitchRenewsAt": "{date} за {price}",
     "yearlySwitchCreditNote": "Вклучува кредит за остатокот од овој месец.",
     "yearlySwitchDeclined": "Плаќањето е одбиено. И понатаму плаќате месечно.",
     "yearlySwitchFailed": "Префрлањето не успеа. И понатаму плаќате месечно.",
@@ -12106,6 +12076,9 @@
     "referralClaimShort": "Преземи",
     "paymentDeclinedTitle": "Вашата картичка е одбиена",
     "paymentDeclinedMonthlyMessage": "Ажурирајте ја картичката или вратете го {plan} за {price} месечно",
+    "paymentDeclinedAutoMonthlyMessage": "Вашето годишно плаќање од {yearly} не помина. На {date} или потоа ќе ве префрлиме на месечниот план за {monthly} месечно. Ажурирајте ја картичката за да останете на годишниот, или откажете во {settings}.",
+    "monthlyMoveTitle": "Сега сте на месечниот план",
+    "monthlyMoveMessage": "На {date} беа наплатени {price} и планот се обновува месечно. Откажете во {settings}. За враќање на парите, пишете на {email}.",
     "trialChargeDeclinedMessage": "Вашиот Omi план не започна. Ажурирајте ја картичката за да го вклучите.",
     "paymentDeclinedMessage": "Ажурирајте ја картичката за да го вратите {plan}",
     "hasLinkedTasksLabel": "Има поврзани задачи",
@@ -12126,12 +12099,13 @@
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
     "freeMinutesUsedTitle": "Искористени {used} од {limit, plural, one{{limit} бесплатна минута} other{{limit} бесплатни минути}}",
     "freeMinutesResets": "Се обновува на {date}",
-    "freeCapTitle": "Ги искористивте {minutes} минути за овој месец",
-    "freeCapBody": "Omi сè уште снима. Изберете како да продолжи транскрипцијата.",
+    "freeCapBody": "Omi сè уште снима.",
     "omiProPlanName": "Omi Pro",
     "freeCapProUnlimited": "Неограничена транскрипција во облак",
     "freeCapProAccuracy": "Најдобра точност",
     "freeCapProWaiting": "Ги транскрибира вашите снимки што чекаат",
+    "planChoiceRowTitle": "Omi сè уште снима",
+    "planChoiceRowSubtitle": "Изберете како да продолжи транскрипцијата",
     "freeCapPhoneSubtitle": "Бесплатно. Останува вклучено додека не се вратите.",
     "transcribingOnThisPhone": "Транскрипција на овој телефон",
     "getPro": "Земете Pro",
@@ -12216,6 +12190,8 @@
     "playPaidAppUnavailable": "Не е достапно на Android",
     "pageNotAvailableInApp": "Оваа страница не е достапна во апликацијата.",
     "shopOrderPlacedCheckEmail": "Нарачката е направена. Потврдата ќе ја најдете во е-поштата.",
+    "prepaidCodeOnlyEntry": "Искористи однапред платен код",
+    "prepaidCodeOnlyDiscountError": "Тука може да се искористат само целосно однапред платени кодови.",
     "prepaidCodeEntry": "Имате код?",
     "prepaidCodeTitle": "Искористете код",
     "prepaidCodeFieldHint": "Внесете го вашиот код",
@@ -12263,7 +12239,7 @@
     "syncDetailsBeingChecked": "Резервни копии од зачуваните разговори",
     "homeLockedTitle": "{count, plural, =1{1 запис чека} other{{count} записи чекаат}}",
     "homeLockedSubtitle": "Зачувани безбедно · отклучи за читање",
-    "homeLockedSubtitleNoPlans": "Зачувани безбедно додека не се обнови вашиот лимит",
+    "homeLockedSubtitleNoPlans": "Безбедно зачувани · надградете за обработка",
     "homeTakingLonger": "Потребно е повеќе време од вообичаено",
     "homeFinishingOpensWhenReady": "Ќе се отвори штом ќе биде подготвено",
     "activityOnThisPhone": "На овој телефон",
@@ -12292,7 +12268,7 @@
     "firstMemoryKeepTalking": "Продолжете да зборувате…",
     "pairingClosedCheckLight": "Нема светло? Притиснете го копчето еднаш за да го вклучите.",
     "pairingClosedCheckCharge": "Сè уште нема светло? Полнете го неколку минути.",
-    "pairingClosedCheckNear": "Држете го Omi до телефонот, па обидете се повторно.",
+    "pairingClosedCheckNear": "Држете го уредот до телефонот, па обидете се повторно.",
     "pairingPickerClosed": "Прозорецот за спарување беше затворен.",
     "syncCardNoNewRecordings": "Нема нови снимки за синхронизирање",
     "localAudioKeepRecentConfirmTitle": "Да се зачуваат само последните 7 дена?",
@@ -12322,7 +12298,7 @@
     "firstMemoryFreeTalkPhone": "Само зборувајте. Засега Omi слуша преку вашиот телефон.",
     "consentPromiseEncrypted": "Шифрирани при пренос и складирање.",
     "deviceUploadingQueue": "Се прикачува {duration}",
-    "voiceProfileRecordingInProgress": "Omi снима разговор во моментов. Прво завршете го, па вратете се за да го научите Omi на вашиот глас.",
+    "voiceProfileRecordingInProgress": "Omi снима разговор во моментов. Отворете го најгоре на Почетна и допрете „Крај разговор“, па вратете се за да го научите Omi на вашиот глас.",
     "speakerClipStop": "Запри го клипот",
     "localAudioKeepAlwaysSubtitle": "Секоја снимка останува на овој телефон.",
     "firstMemoryTranscriptPlaceholder": "Вашите зборови ќе се појавуваат тука додека зборувате.",
@@ -12400,7 +12376,7 @@
     "pairingRemoveDevice": "Отстрани од Omi",
     "pairingRemoveDeviceFailed": "Овој уред не може да се отстрани. Обидете се повторно или отстранете го во Поставки > Omi > Додатоци.",
     "pairingPairNewDevice": "Спари нов уред",
-    "pairingNewDeviceHint": "Не е на списокот? Вклучете го уредот, држете го блиску до телефонот и спарете го како нов уред.",
+    "pairingNewDeviceHint": "Уредите кои веќе се поставени на овој телефон се наведени погоре и нема да се појават кога ќе спарувате нов уред. Го нема во списокот? Вклучете го, држете го близу до телефонот, а потоа спарувајте го.",
     "voiceSetupTitle": "Научете го Omi да препознава гласови",
     "voiceSetupProgress": "{done}/{total} завршени",
     "voiceSetupReadyTitle": "Препознавањето глас е вклучено",
@@ -12431,6 +12407,8 @@
     "peopleDeletePartial": "Не можеа да се избришат сите: избришани се {deleted}/{total}. Обидете се повторно за останатите.",
     "voiceProfileEndToTeach": "Omi снима разговор во моментов. Завршете го, па Omi ќе го зачува како и обично и потоа ќе го слуша вашиот глас.",
     "voiceProfileEndAndTeach": "Заврши го разговорот и научи го",
+    "voiceProfileOmiPaused": "Вашиот Omi е паузиран. Продолжете со снимањето за да го научите Omi на вашиот глас.",
+    "voiceProfileCouldNotResume": "Снимањето не можеше да продолжи. Обидете се повторно.",
     "voiceProfileCouldNotEnd": "Разговорот не можеше да се заврши. Обидете се повторно.",
     "voiceSetupReadyEmpty": "Наведете нечие име во разговор и Omi ќе го научи гласот на таа личност",
     "storageOnThisPhone": "На овој телефон",
@@ -12453,9 +12431,7 @@
     "heldProcessPartial": "Се обработува {processed}. {left} не се вклопи во минутите за овој месец.",
     "heldProcessNoMinutes": "Нема преостанати минути за овој месец",
     "heldProcessNothingWaiting": "Нема ништо што чека обработка",
-    "onTheWayCloudHeldTitle": "Се чека обновување на минутите",
     "cloudHeldAudioStatus": "Бесплатно се обработува откако минутите ќе се обноват на {date}",
-    "heldProcessesFreeAfter": "Бесплатно се обработува по {date}",
     "heldConversationBody": "Бесплатно се обработува откако минутите ќе се обноват на {date}. Обработи го сега со минутите за овој месец или надгради го планот.",
     "onTheWayCloudHeldSubtitle": "Бесплатно се обработува по {date}, или надгради го планот за да го обработиш сега",
     "onDeviceChargingOnly": "Преземај само додека се полни",
@@ -12643,5 +12619,83 @@
     "homeSampleConversationTask": "Јавете се во стоматолошката ординација до среда за да потврдите петок во 10",
     "homeSampleConversationLine1": "Добар ден, од стоматолошката ординација сме. Мора да го поместиме вашето чистење во четврток.",
     "homeSampleConversationLine2": "Петок би можел да ми одговара. Ќе проверам и ќе ве повикам.",
-    "homeSampleConversationLine3": "Во ред. Петок во 10 е слободно. Јавете се до среда и ќе го чуваме."
+    "homeSampleConversationLine3": "Во ред. Петок во 10 е слободно. Јавете се до среда и ќе го чуваме.",
+    "phoneOnlySavePreparing": "Подготовка {done} од {total}",
+    "phoneOnlySavePartial": "Зачувани: {saved} од {total} датотеки. Не можеа да се прочитаат: {failed}.",
+    "phoneOnlySaveNoSpace": "Нема доволно слободен простор. За зачувување на овој звук потребни се околу {gigabytes} GB.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 снимка не може да се поврзе со вашата сметка} other{{count} снимки не можат да се поврзат со вашата сметка}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Можеби е од друга сметка користена на овој телефон.} other{Можеби се од друга сметка користена на овој телефон.}}",
+    "phoneOnlyDownloadAll": "Преземи сè",
+    "captureCheckSttKey": "Проверете го API клучот",
+    "captureSttAudioRefused": "Дел од аудиото не е транскрибиран",
+    "capturePhoneWarm": "Телефонот е загреан, пауза",
+    "heldAudioWaitingTitle": "Чека обработка",
+    "heldAudioWaitingStatus": "Чека обработка",
+    "heldAudioKeptNotice": "Зачувано на вашиот телефон. Нашите сервери го чуваат 60 дена.",
+    "heldAudioUpgradeToProcess": "Надградете за да обработите сега",
+    "cancelOfferMoreDaysBody": "Добијте уште {days} дена бесплатно. Вашиот пробен период сега трае до {date}.",
+    "cancelOfferMoreDaysAccept": "Добијте уште {days} дена бесплатно",
+    "cancelOfferMoreDaysApplied": "Готово. Вашиот бесплатен пробен период сега трае до {date}.",
+    "cancelOfferPerMonthFirstYear": "{price}/мес. за првата година",
+    "cancelOfferPerMonthNextYear": "{price}/мес. за следната година",
+    "cancelOfferBilledYearly": "Годишна наплата: {amount} на {date}, потоа {renewal} годишно. Денес не се наплаќа ништо.",
+    "cancelOfferSwitchToYearly": "Вашиот план преминува на годишен. Годишна наплата: {amount} на {date}, потоа {renewal} годишно. Денес не се наплаќа ништо.",
+    "cancelOfferStayPerMonth": "Останете за {price}/мес.",
+    "cancelOfferBilledApplied": "Готово. Ќе ви биде наплатено {amount} на {date}.",
+    "cancelOfferConfirmTitle": "{amount} ќе се наплатат на {date}",
+    "cancelOfferConfirmBody": "Тоа е {price}/мес. за годината, потоа {renewal} годишно. Денес не се наплаќа ништо.",
+    "cancelOfferConfirmSwitchBody": "Вашиот план преминува на годишен. Тоа е {price}/мес. за годината, потоа {renewal} годишно. Денес не се наплаќа ништо.",
+    "cancelOfferConfirmKeep": "Задржи го мојот план",
+    "deviceCalendarTitle": "Календар на уредот",
+    "deviceCalendarConnectBody": "Синхронизирајте календари од овој уред за белешки од состаноци и разговори.",
+    "deviceCalendarAccessOff": "Пристапот до календарот е исклучен. Вклучете го во Поставки.",
+    "deviceCalendarNoCalendars": "Нема календари на овој уред.",
+    "deviceCalendarOnThisDevice": "На овој уред",
+    "deviceCalendarSynced": "Календарот е синхронизиран",
+    "paywallTrialMonthlyNoTrial": "Без бесплатен пробен период",
+    "paywallTrialChargedToday": "{price}, се наплаќа денес",
+    "paywallPlanHeadline": "Еве што добивате со Omi Pro.",
+    "syncWaitingAutoRetry": "Вашето аудио е зачувано на овој телефон. Omi ќе продолжи автоматски да се обидува да го прикачи.",
+    "syncBackupChecking": "Omi проверува дали серверот ги прими сите аудио записи снимени во живо.",
+    "syncDeleteWholeRecording": "Ова ќе ги избрише сите {count} аудио датотеки од ова снимање.",
+    "syncPhonePending": "{duration} на овој телефон без потврдена транскрипција",
+    "syncReviewRecordings": "Прегледај записи",
+    "syncPhoneReviewBody": "Да испратите {duration} записи од овој телефон на Omi за транскрипција? Ова користи минути од облакот.",
+    "syncSendToCloud": "Испрати во облак",
+    "syncKeepOnPhone": "Задржи на телефон",
+    "syncPhoneReviewFailed": "Овие записи моментално не се достапни за транскрипција во облакот. Обидете се повторно подоцна.",
+    "checkingRecording": "Се проверува снимањето…",
+    "noFailedRecordings": "Нема неуспешни снимки",
+    "reprocessShort": "Преработи",
+    "chatSourcesCount": "{count, plural, =1{1 извор} other{{count} извори}}",
+    "taskProjects": "Проекти",
+    "taskProjectUnknown": "Проектот е недостапен",
+    "taskProjectNew": "Нов проект",
+    "taskProjectRename": "Преименувај проект",
+    "taskProjectArchive": "Архивирај проект",
+    "taskProjectRestore": "Врати проект",
+    "taskProjectAnchor": "Изберете недоделена задача за да го започнете овој проект.",
+    "taskProjectName": "Име на проектот",
+    "taskProjectMove": "Премести во проект",
+    "taskProjectError": "Не успеа да се ажурира проектот. Обидете се повторно.",
+    "taskProjectLoadError": "Не успеа да се вчитаат проектите.",
+    "taskProjectPartial": "Некои задачи не успеаја да се преместат. Проверете дали проектот и задачите имаат иста цел.",
+    "taskProjectArchived": "Архивиран",
+    "taskProjectMismatch": "Изберете отворен проект со иста цел.",
+    "taskProjectAuto": "Додадено во {name}",
+    "taskProjectCreateFailed": "Не успеа да се создаде нов проект. Можеби оваа задача веќе има проект.",
+    "projectCreateAction": "Креирај проект",
+    "projectFirstTask": "Прва задача",
+    "projectChooseTask": "Избери постоечна задача",
+    "projectNoProjects": "Сè уште нема проекти",
+    "projectEmptyHint": "Групирајте поврзани задачи во проект за да бидат заедно.",
+    "projectAlreadyExists": "Проект со ова име веќе постои.",
+    "projectArchivedHint": "Вратете го овој проект пред да додадете задачи.",
+    "projectSavedTaskRetry": "Задачата е зачувана. Обидете се повторно за да го завршите креирањето на проектот.",
+    "projectUseTask": "Користи ја оваа задача",
+    "projectChooseTitle": "Избери задача",
+    "projectCreatedFeedback": "Проектот е креиран",
+    "taskProjectPickerTitle": "Проект",
+    "syncDetailsWaitingToUpload": "Се чека подигнување",
+    "syncDetailsOnDeviceOnly": "Само на уред"
 }

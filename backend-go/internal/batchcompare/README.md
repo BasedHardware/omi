@@ -43,3 +43,19 @@ Metered decision records can attach `evidence.firestore` with `reads` and
 `writes` for the same prepared input as their counterpart. Comparison rejects
 one-sided cost evidence and counts each operation over the 5% allowance as
 a gap. Final-state qualification requires the same counters on both snapshots.
+
+## Record-replacement replay oracle
+
+`testdata/record/golden.json` holds Python replay-oracle cases for
+provisional-record replacement. `testdata/record/generate.py` writes them
+(run it with `backend/.venv/bin/python` from the product checkout). Each step
+holds the replacement span, the decoded prepared input, Python's plan and the
+per-part Firestore reads and writes. `CompareRecordReplacement` compares two
+plans field for field and keeps missing and null distinct. Timestamps compare
+as instants. Each operation may exceed Python's count by at most 5%.
+
+| Rule | Verification |
+| --- | --- |
+| The oracle covers provisional replacement, manual End, partial preservation, held sibling, restore-pending discard, automatic-discard revival and terminal-empty receipts | `TestRecordOracleCoversReplacementSemantics` |
+| A field, transcript, survivor or instant difference, or a read over budget, is a gap; one-sided counts are an input error | `TestRecordReplacementComparatorMutations`, `TestRecordReplacementInstants` |
+| Go matches every case | `TestRecordReplacementPythonParity` (in `internal/adapters/batchconv`) |

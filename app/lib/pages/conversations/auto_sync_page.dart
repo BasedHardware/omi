@@ -13,6 +13,7 @@ import 'package:omi/pages/conversations/sync_pending_work.dart'
 import 'package:omi/pages/conversations/private_cloud_sync_page.dart';
 import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/pages/conversations/recording_display_date.dart';
+import 'package:omi/pages/conversations/widgets/phone_recordings.dart';
 import 'package:omi/pages/conversations/widgets/device_download_meter.dart';
 import 'package:omi/pages/conversations/widgets/device_storage_card.dart';
 import 'package:omi/pages/conversations/widgets/offline_sync_storage_sheet.dart';
@@ -81,8 +82,17 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         // Compute the lists once per build and pass them down — the
         // SliverList.builder uses them via index, so filtering again inside
         // itemBuilder would re-sort+re-filter on every visible row.
+        // A waiting or retrying backup copy of a saved conversation is internal custody, not pending
+        // user work (ruling David 2026-12-14): it stays on disk and still uploads, but is not listed
+        // here, matching the status card's readyWals. A failed copy still lists under its attention title.
         final toSync = hasAnyRecording
-            ? syncProvider.displaySortedWals.where((w) => w.syncDisplayState != WalSyncDisplayState.synced).toList()
+            ? syncProvider.displaySortedWals
+                .where((w) =>
+                    w.syncDisplayState != WalSyncDisplayState.synced &&
+                    !((w.syncDisplayState == WalSyncDisplayState.waiting ||
+                            w.syncDisplayState == WalSyncDisplayState.retrying) &&
+                        walIsConversationCopy(w)))
+                .toList()
             : const <Wal>[];
         final filteredWals = !hasAnyRecording
             ? const <Wal>[]
@@ -108,6 +118,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                     AutoUploadOffLine(
                         wals: syncProvider.derivedWals.pendingWork,
                         off: autoUploadOffShown(syncing: syncProvider.syncState.isSyncing)),
+                    PhoneRecordings(syncProvider),
                     const OnDeviceChargerWaitLine(),
                     if (syncState.hasError) ...[const SizedBox(height: 16), _buildErrorCard(syncState, syncProvider)],
                     if (ringFirmware && deviceProvider.ringStatus != null) ...[
@@ -154,7 +165,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         )
         .toList();
     // Backup copies of conversations the server already has are not ready to sync and never headline
-    // the card (ruling David 2026-11-29); the sync details sheet lists them.
+    // the card (ruling David 2026-12-14); only the sync details support export counts them.
     final readyWals = waitingWals.where((w) => !walIsConversationCopy(w)).toList();
     final pipeline = p.pipelineStatus(online: context.read<ConnectivityProvider?>()?.isConnected ?? true);
 
@@ -221,7 +232,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       barFraction = job.tracked && job.doneSeconds > 0 ? job.doneSeconds / job.totalSeconds : null;
       if (isActive) action = statusActionPill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
     } else if (attentionWals.isNotEmpty) {
-      title = l.syncCardNeedsAttention(groupRecordingBlocks(attentionWals).length);
+      title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(groupRecordingBlocks(attentionWals).length)}';
       // A deliberate retry re-arms spent budgets and retained request refusals.
       // Missing files and permanent audio/lookback verdicts stay excluded.
       if (p.retryableAttentionWals.isNotEmpty) {
@@ -248,15 +259,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
       action = statusActionPill(l.syncDetailsTitle, OmiColors.accent,
           () => showSyncDetailsSheet(context, onHowSyncingWorks: () => _showInfoSheet(context)));
-    } else if (waitingWals.isNotEmpty) {
-      // Only backup copies of saved conversations remain: calm, but no completion claim while
-      // they have not uploaded. The sync details sheet lists them.
-      title = l.syncCardNoNewRecordings;
-      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
     } else {
-      // All synced, or nothing recorded yet: the same calm baseline, so the card never pops in/out.
-      // A server-held upload was never transcribed, so no completion claim while one is kept.
-      title = p.uploadedWals.any((w) => w.serverHeld) ? l.syncCardNoNewRecordings : l.syncCardAllBackedUp;
+      // Backup copies of saved conversations alone are internal custody, not user work, so they
+      // never hold back the synced claim (ruling David 2026-12-14). They stay on disk and upload.
+      title = idleSyncTitle(p, l);
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
     }
     // Independent of the branch above: a sync that created conversations can
@@ -443,29 +449,33 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     Widget chip(WalDisplayFilter f, String label) {
       final selected = _filter == f;
       return Expanded(
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => setState(() => _filter = f),
-          child: Container(
-            margin: const EdgeInsets.symmetric(horizontal: 2),
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: selected ? OmiColors.textPrimary.withValues(alpha: 0.08) : Colors.transparent,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: selected ? OmiColors.textPrimary : OmiColors.textTertiary,
-                fontSize: 13,
-                fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
+        child: Semantics(
+            button: true,
+            selected: selected,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => setState(() => _filter = f),
+              child: Container(
+                constraints: const BoxConstraints(minHeight: kOmiMinTapTarget),
+                margin: const EdgeInsets.symmetric(horizontal: 2),
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: selected ? OmiColors.textPrimary.withValues(alpha: 0.08) : Colors.transparent,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: selected ? OmiColors.textPrimary : OmiColors.textTertiary,
+                    fontSize: 13,
+                    fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
+                  ),
+                ),
               ),
-            ),
-          ),
-        ),
+            )),
       );
     }
 
@@ -853,6 +863,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
       return (OmiColors.textSecondary, context.l10n.syncDetailsTranscribing);
     }
+    if ((block ?? [wal]).every((w) => w.processing.isPhonePending)) {
+      return (OmiColors.textTertiary, context.l10n.storageOnThisPhone);
+    }
     final state = wal.syncDisplayState;
     var (color, _, label) = _rowVisual(state, rejectionReason: wal.uploadRejectionReason);
     final off = autoUploadOffShown(syncing: context.read<SyncProvider>().syncState.isSyncing);
@@ -869,10 +882,6 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       label = phase == SyncPhase.downloadingFromDevice
           ? context.l10n.syncStatusDownloadingFromDevice
           : context.l10n.syncStatusOnDevice;
-    }
-    // A backup copy of a saved conversation is kept on the phone; it is not waiting its turn.
-    if (state == WalSyncDisplayState.waiting && (block ?? [wal]).every(walIsConversationCopy)) {
-      label = context.l10n.storageOnThisPhone;
     }
     return (color, label);
   }

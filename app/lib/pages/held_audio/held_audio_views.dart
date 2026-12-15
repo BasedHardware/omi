@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/schema/conversation.dart';
@@ -14,27 +13,22 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/widgets/freemium_switch_dialog.dart';
 
 /// Contract v5 §5 (David 2026-12-01): cloud-held audio is processed free once its capture month has
 /// closed, that is from the 1st of the next UTC month, when the monthly minutes renew.
-DateTime heldFreeProcessingDate(DateTime capturedAt) {
+DateTime _heldFreeProcessingDate(DateTime capturedAt) {
   final utc = capturedAt.toUtc();
   return DateTime.utc(utc.year, utc.month + 1);
 }
 
-/// "Jan 1": the UTC calendar day of [date], in [localeName].
-String heldFreeDateLabel(String localeName, DateTime date) => DateFormat.MMMd(localeName).format(date.toUtc());
-
 /// Whether audio captured at [capturedAt] already waits in the free idle lane at [now].
 bool heldFreeProcessingStarted(DateTime capturedAt, DateTime now) =>
-    !now.toUtc().isBefore(heldFreeProcessingDate(capturedAt));
+    !now.toUtc().isBefore(_heldFreeProcessingDate(capturedAt));
 
-/// One-line status for a held recording captured at [capturedAt]: "Processes free after Jan 1", or
-/// "Processing" once its month has closed and the idle lane can take it.
-String heldRecordingStatus(AppLocalizations l, String localeName, DateTime capturedAt, DateTime now) =>
-    heldFreeProcessingStarted(capturedAt, now)
-        ? l.cloudHeldAudioProcessing
-        : l.heldProcessesFreeAfter(heldFreeDateLabel(localeName, heldFreeProcessingDate(capturedAt)));
+/// Short status for a held recording, without promising a processing date.
+String heldRecordingStatus(AppLocalizations l, DateTime capturedAt, DateTime now) =>
+    heldFreeProcessingStarted(capturedAt, now) ? l.cloudHeldAudioProcessing : l.heldAudioWaitingStatus;
 
 /// Same eligibility as the on-device overflow offer: this phone can run the engine.
 bool heldAudioPhoneEligible(OnDeviceTranscriptionController controller) {
@@ -46,13 +40,17 @@ bool heldAudioPhoneEligible(OnDeviceTranscriptionController controller) {
 
 /// Unlock on held audio opens what the free-cap sheet's Upgrade opens: the router's paywall (the
 /// trial offer for a reader who can still get one), else the plans sheet for this usage entry.
-void openHeldAudioPlans(BuildContext context) => unawaited(_openHeldAudioPlans(context));
+void openHeldAudioPlans(BuildContext context) => unawaited(openHeldAudioPlansAsync(context));
 
-Future<void> _openHeldAudioPlans(BuildContext context) async {
-  if (await PaywallRouter.openVariant(context, source: 'held_audio')) return;
-  if (!context.mounted) return;
-  await openContextualPlans(context, source: 'held_audio', trigger: 'usage_budget');
-}
+/// Async variant of [openHeldAudioPlans] for callers that await completion (e.g. double-tap guards).
+Future<void> openHeldAudioPlansAsync(BuildContext context) => FreemiumSwitchHandler.runGuardedUpgradeFlow(
+      context,
+      () async {
+        if (await PaywallRouter.openVariant(context, source: 'held_audio')) return;
+        if (!context.mounted) return;
+        await openContextualPlans(context, source: 'held_audio', trigger: 'usage_budget');
+      },
+    );
 
 /// The current Basic limit is useful for the Upgrade action on a confirmed hold.
 /// A recording stays held until its own admission changes, even when the plan has minutes again.

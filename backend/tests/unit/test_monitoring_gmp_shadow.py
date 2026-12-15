@@ -4,10 +4,15 @@ import importlib.util
 import io
 import json
 import re
+import shutil
+import subprocess
 from email.message import Message
 from pathlib import Path
 
 import pytest
+import yaml
+
+from scripts.diff_prod_adapter import SLOT_B_LISTEN_RULES
 
 SCRIPT = Path(__file__).resolve().parents[2] / 'scripts/monitoring_gmp_shadow.py'
 spec = importlib.util.spec_from_file_location('monitoring_gmp_shadow', SCRIPT)
@@ -80,6 +85,97 @@ def test_committed_inventory_is_current():
     committed = json.loads((s.MONITORING / 'gmp-query-migration-inventory.json').read_text())
     assert committed == s.inventory()
     assert committed['combined_equals_split']
+
+
+def test_listen_zero_ready_pages_only_for_a_deployment_with_desired_replicas(tmp_path):
+    rules = json.loads((s.MONITORING / 'alerts/traffic-zero.json').read_text())
+    rule = next(rule for rule in rules if rule['uid'] == 'tz_backend_listen_pods_zero')
+    query, _, threshold = rule['data']
+    assert rule['condition'] == threshold['refId']
+    assert threshold['model']['conditions'][0]['evaluator'] == {'type': 'gt', 'params': [0]}
+    promtool = shutil.which('promtool')
+    if promtool is None:
+        pytest.skip('promtool is required to evaluate the alert expression')
+
+    def series(metric, deployment, values):
+        return {'series': f'{metric}{{namespace="prod-omi-backend",deployment="{deployment}"}}', 'values': values}
+
+    incumbent = 'prod-omi-backend-listen'
+    candidate = 'prod-omi-backend-listen-slot-b'
+    expr = f'({query["model"]["expr"]}) > 0'
+    fixture = {
+        'tests': [
+            {
+                'interval': '1m',
+                'input_series': [
+                    series('kube_deployment_spec_replicas', incumbent, '4 0'),
+                    series('kube_deployment_status_replicas_ready', incumbent, '0 0'),
+                    series('kube_deployment_spec_replicas', candidate, '4 4'),
+                    series('kube_deployment_status_replicas_ready', candidate, '4 4'),
+                ],
+                'promql_expr_test': [
+                    {
+                        'expr': expr,
+                        'eval_time': '0m',
+                        'exp_samples': [{'labels': f'{{deployment="{incumbent}"}}', 'value': 1}],
+                    },
+                    {'expr': expr, 'eval_time': '1m', 'exp_samples': []},
+                ],
+            }
+        ]
+    }
+    fixture_path = tmp_path / 'listen-zero-ready.test.yml'
+    fixture_path.write_text(json.dumps(fixture))
+    subprocess.run([promtool, 'test', 'rules', str(fixture_path)], check=True, timeout=30)
+
+
+def test_slot_b_request_rule_filters_successful_upgrades_and_matches_the_pin():
+    adapter = yaml.safe_load((s.MONITORING / 'prometheus-adapter/prod_omi_prometheus_adapter.yaml').read_text())
+    rules = {rule['name']['as']: rule for rule in adapter['rules']['external']}
+    slot_b = rules['backend_listen_requests_per_pod_slot_b']
+    assert slot_b in SLOT_B_LISTEN_RULES
+    assert slot_b['metricsQuery'] == rules['backend_listen_requests_per_pod']['metricsQuery'].replace(
+        'prod-omi-backend-listen"', 'prod-omi-backend-listen-slot-b"'
+    ).replace('backend-listen-49a4-be"', 'backend-listen-slot-b-49a4-be"')
+    assert 'response_code="101"' in slot_b['metricsQuery']
+    assert slot_b['metricsQuery'].endswith(' or vector(0)')
+
+
+def test_rejected_slot_b_handshake_burst_does_not_increase_hpa_metric(tmp_path):
+    promtool = shutil.which('promtool')
+    if promtool is None:
+        pytest.skip('promtool is required to evaluate the HPA expression')
+
+    adapter = yaml.safe_load((s.MONITORING / 'prometheus-adapter/prod_omi_prometheus_adapter.yaml').read_text())
+    rule = next(
+        rule for rule in adapter['rules']['external'] if rule['name']['as'] == 'backend_listen_requests_per_pod_slot_b'
+    )
+    rejects = rule['seriesQuery'].replace('}', ',response_code="429"}')
+    upgrades = rule['seriesQuery'].replace('}', ',response_code="101"}')
+    replicas = 'kube_deployment_status_replicas{deployment="prod-omi-backend-listen-slot-b"}'
+    fixture = {
+        'tests': [
+            {
+                'interval': '1m',
+                'input_series': [
+                    {'series': replicas, 'values': '2+0x10'},
+                    {'series': rejects, 'values': '10000+0x10'},
+                    *successful,
+                ],
+                'promql_expr_test': [
+                    {
+                        'expr': rule['metricsQuery'],
+                        'eval_time': '10m',
+                        'exp_samples': [{'labels': '{}', 'value': expected}],
+                    }
+                ],
+            }
+            for successful, expected in (([], 0), ([{'series': upgrades, 'values': '8+0x10'}], 4))
+        ]
+    }
+    fixture_path = tmp_path / 'listen-slot-b-upgrades.test.yml'
+    fixture_path.write_text(json.dumps(fixture))
+    subprocess.run([promtool, 'test', 'rules', str(fixture_path)], check=True, timeout=30)
 
 
 def test_mapping_names_are_explicit_and_custom_metrics_keep_source():

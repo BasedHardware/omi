@@ -48,6 +48,7 @@ import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/coordinators/provider_capture_external_actions.dart';
 import 'package:omi/core/app_shell.dart';
+import 'package:omi/core/primary_language_sync.dart';
 import 'package:omi/env/backend_url_override.dart';
 import 'package:omi/env/dev_env.dart';
 import 'package:omi/env/env.dart';
@@ -131,6 +132,7 @@ import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/notification_channel_strings.dart';
+import 'package:omi/services/billing/superwall_session.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 
 /// Firebase parameters for the current flavor, resolved identically in every engine.
@@ -621,6 +623,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     identityEpoch: () => AnalyticsManager.identityEpoch,
     diagnosticsEnabled: () => SharedPreferencesUtil().devLogsToFileEnabled,
   );
+  final ScreenContextObserver _screenContext = ScreenContextObserver();
 
   @override
   void initState() {
@@ -761,7 +764,14 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
             return EpisodeProvider()..suppressed = (() => v3.suppressesLegacy);
           },
         ),
-        ChangeNotifierProvider(create: (context) => UsageProvider()),
+        ChangeNotifierProvider(
+          create: (context) {
+            final usage = UsageProvider();
+            // Superwall follows the account and its plan; only for accounts its flag enrolls.
+            SuperwallSession.start(usage);
+            return usage;
+          },
+        ),
         ChangeNotifierProxyProvider<AppProvider, MessageProvider>(
           create: (context) => MessageProvider(),
           update: (BuildContext context, value, MessageProvider? previous) =>
@@ -848,7 +858,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
             debugShowCheckedModeBanner: F.env == Environment.dev,
             title: F.title,
             navigatorKey: MyApp.navigatorKey,
-            navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry],
+            navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry, _screenContext],
             locale: context.watch<LocaleProvider>().locale,
             localizationsDelegates: const [
               AppLocalizations.delegate,
@@ -870,11 +880,13 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
                 child: KeyedSubtree(key: ValueKey(brightness), child: child!),
               );
               final guidedContent = BluetoothGuidanceListener(child: content);
-              return ExperimentalDesignScope(
-                child: SessionReplayScope(
-                  child: PlatformService.isIOS && Env.posthogApiKey != null
-                      ? RageClickContextTracker(child: guidedContent)
-                      : guidedContent,
+              return PrimaryLanguageSync(
+                child: ExperimentalDesignScope(
+                  child: SessionReplayScope(
+                    child: PlatformService.isIOS && Env.posthogApiKey != null
+                        ? RageClickContextTracker(child: guidedContent)
+                        : guidedContent,
+                  ),
                 ),
               );
             },

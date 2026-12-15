@@ -90,6 +90,7 @@ from utils.chat import (
     transcribe_pcm_bytes,
 )
 from utils.voice_answer_delivery import VoiceAnswerDelivery, VoiceAnswerStreamingResponse
+from utils.other.owned_paths import cleanup_temp_voice_wavs as _cleanup_temp_voice_wavs, is_sync_path_segment
 from utils.sync.files import retrieve_file_paths, decode_files_to_wav
 from routers import chat_video
 from utils.stt.streaming import STTService, connect_stt_socket_with_fallback, drain_stt_socket
@@ -184,15 +185,6 @@ def _transcription_http_error(failure: TranscriptionFailure, error: BaseExceptio
         f'retryable={failure.retryable} stage={stage} error_kind={kind}'
     )
     return HTTPException(status_code=failure.status_code, detail=failure.as_detail())
-
-
-def _cleanup_temp_voice_wavs(paths: List[str], uid: str) -> None:
-    for path in paths:
-        if path.startswith(f'/tmp/{uid}_') or Path(path).resolve().parent == Path('syncing', uid).resolve():
-            try:
-                Path(path).unlink()
-            except OSError:
-                pass
 
 
 class MessageReportResponse(BaseModel):
@@ -778,7 +770,9 @@ async def transcribe_voice_message(
 
     # Process all files in a single loop
     def _save_wav(path, file_obj):
-        with open(path, "wb") as buffer:
+        if not is_sync_path_segment(uid):
+            raise HTTPException(status_code=400, detail='Invalid voice directory')
+        with open(path, "xb") as buffer:
             shutil.copyfileobj(file_obj, buffer)
 
     try:

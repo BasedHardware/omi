@@ -376,3 +376,26 @@ def test_url_dispatch_reports_served_provider_to_sync_without_changing_tuple_sha
         on_provider_served=served,
     ) == (WORDS, 'en')
     served.assert_called_once_with('soniox', 'stt-async-v6')
+
+
+@pytest.mark.parametrize('attempt', ['initial', 'retry'])
+@pytest.mark.parametrize('failure', [budget_failure(), ModulateQuotaError('open breaker', breaker_open=True)])
+def test_integration_attributes_modulate_to_soniox_usage_to_fallback(vendors, monkeypatch, failure, attempt):
+    from utils.stt import long_finish_metrics
+
+    monkeypatch.setenv('K_SERVICE', 'backend-integration')
+    vendors.modulate.side_effect = failure
+
+    def soniox(audio, duration, **kwargs):
+        long_finish_metrics.observe('soniox', duration, 'billable')
+        return WORDS, 'en'
+
+    vendors.soniox.side_effect = soniox
+    fallback = long_finish_metrics.AUDIO.labels('soniox', 'fallback', 'billable')
+    original = long_finish_metrics.AUDIO.labels('soniox', attempt, 'billable')
+    before_fallback, before_original = fallback._value.get(), original._value.get()
+    with long_finish_metrics.attempt_scope(attempt):
+        assert stt.modulate_prerecorded_from_bytes_with_soniox(wav_bytes(), language='en') == WORDS
+        long_finish_metrics.observe('soniox', 1, 'billable')
+    assert fallback._value.get() == before_fallback + 2
+    assert original._value.get() == before_original + 1

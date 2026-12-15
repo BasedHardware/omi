@@ -6,6 +6,7 @@ exhausted tasks in bounded batches, including a crash between mark and enqueue.
 """
 
 from __future__ import annotations
+from utils.observability import batch_rollout
 from utils.observability.delivery import record_delivery
 from utils.observability.sweep_age import skip_ancient
 from utils.observability.fallback import record_fallback
@@ -41,7 +42,8 @@ from config.summary_guarantee import (
     preserves_admitted,
 )
 from config.policy import FirstSummaryPolicy, resolve_stage_policy
-from config.sync_reprocess import settle_seconds
+from config.sync_reprocess import settle_seconds, stuck_defer_wait_seconds
+from utils.enrichment import age_gate
 from utils.enrichment.row_cas import COLLECTION as COLLECTION, ResultT, Row, compare_and_swap as _cas
 from utils.enrichment.retry_reason import FirstSummaryCallbackPending as FirstSummaryCallbackPending
 from utils.sync import processing_hold
@@ -72,9 +74,8 @@ OWNERSHIP_PROBE_SECONDS = 3600
 # Custody deferrals whose cause can outlive the obligation: a merge redirect that
 # never resolves, a missing row, or a live target/bridge that never settles. On
 # 2026-11-01 about 1.7k such rows, most of them days old, were re-polled every
-# 30-120s: ~80% of backend-sync's /v2/sync-jobs/run deliveries. Once one reason
-# has deferred a row past the grace (``deferred_since``), it polls hourly;
-# custody, sweep repair and the eventual resume are unchanged.
+# 30-120s: ~80% of backend-sync's /v2/sync-jobs/run deliveries. A reason's episode (``deferred_since``)
+# polls hourly past the grace, or backs off sooner for live custody: ``stuck_defer_wait_seconds``.
 STUCK_DEFER_REASONS = frozenset(
     {'redirect_unresolved', 'conversation_missing', 'open_live_target', 'pending_live_bridge'}
 )
@@ -117,11 +118,11 @@ def custody_deferred_since(row: Row, reason: str, now: float) -> float:
 
 
 def custody_defer_until(context: Row, deferred_since: float, now: float) -> float:
-    """Next wake for a callback custody deferral; long-stuck causes poll hourly."""
-    due = context.get('defer_until', now + LIVE_DEFER_SECONDS)
-    if context.get('defer_reason') in STUCK_DEFER_REASONS and now - deferred_since >= STUCK_DEFER_GRACE_SECONDS:
-        return max(due, now + STUCK_DEFER_POLL_SECONDS)
-    return due
+    """Next wake for a callback custody deferral; long-stuck causes back off, never before ``defer_until``."""
+    due, reason = context.get('defer_until', now + LIVE_DEFER_SECONDS), context.get('defer_reason')
+    grace, poll = STUCK_DEFER_GRACE_SECONDS, STUCK_DEFER_POLL_SECONDS
+    wait = reason in STUCK_DEFER_REASONS and stuck_defer_wait_seconds(reason, now - deferred_since, grace, poll)
+    return max(due, now + wait) if wait else due
 
 
 def _is_document_size_limit(error: BaseException) -> bool:
@@ -635,6 +636,9 @@ def mark_update(
         row['dormant'] = False
         row['summary_repair'] = False
         row['effects_only'] = effects_only
+        if 'batch_rollout_engine' in row:
+            row['batch_rollout_engine'] = None
+            row['batch_rollout_accepted_at'] = None
 
         if first_summary_pending(row):
             row['summary_deadline_at'] = min(
@@ -857,6 +861,15 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
             return old, ('stale', None)
         if old.get('lease_until', 0) > current:
             return old, ('busy', None)
+        # This legacy runner has no transactional pilot budget.
+        if old.get(age_gate.held_backlog.FIELD) is True:
+            park = age_gate.expiration_patch(old, None, now=current, allow_pilot=False)
+            if park:
+                return park, ('parked', None)
+        if age_gate.parked(old) or (
+            old.get('deferred_reason') in age_gate.LIVE_CUSTODY_DEFERRALS and age_gate.expired(old, now=current)
+        ):
+            return age_gate.park_row(old, now=current), ('parked', None)
         row = dict(old)
         stamp_claim_policy(row, cache, stamps)
         if row.get('sync_hold') and not processing_hold.enabled_for(row):
@@ -885,6 +898,8 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
         record_notes_hold.record_timeout(get_firestore_client(), claim_owner[0], expired_sources, now=current)
     if status in {'deferred', 'busy'}:
         record_queue_rows('enrichment_outbox', 'noop')
+    if status == 'parked':
+        age_gate.record_parked()
     if status == 'deferred':
         assert row is not None
         _enqueue(row)
@@ -935,6 +950,7 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
         accept_token = summary_delivery.ACCEPT_CONTEXT.set(row.get('first_pending_at'))
         context_token = summary_delivery.REPAIR_CONTEXT.set(row if row.get('summary_repair') else None)
         admitted_token = ADMITTED_OWNER.set(row['uid'] if preserves_admitted(row) else None)
+        batch_token = batch_rollout.SUMMARY_SOURCE.set(batch_rollout.summary_source(row))
         try:
             with _heartbeat(document_id, task_token, owner, process_context) if process_context else nullcontext():
                 output = process(row['uid'], row['conversation_id'], row['language'])
@@ -1033,6 +1049,7 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
                     logger.exception('event=first_week_attempt_receipt outcome=unavailable')
             raise
         finally:
+            batch_rollout.SUMMARY_SOURCE.reset(batch_token)
             ADMITTED_OWNER.reset(admitted_token)
             summary_delivery.REPAIR_CONTEXT.reset(context_token)
             summary_delivery.LANE_CONTEXT.reset(lane_token)
@@ -1048,16 +1065,21 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
         # conversation is not touched: the content stays, only the enrichment
         # debt is parked until something shrinks the row.
 
-        def hold(old: Row | None) -> tuple[Row | None, None]:
+        def hold(old: Row | None) -> tuple[Row | None, tuple[str, float] | None]:
             if old is None or old.get('owner') != owner or old.get('task_token') != task_token:
                 return old, None
             parked = dict(old)
             parked.update(
                 dormant=True, due_at=None, lease_until=0, owner=None, held_reason=held_reason, held_at=current
             )
-            return parked, None
+            source = None
+            if held_reason == TRANSCRIPT_UNREADABLE_REASON and old.get('version') == row.get('version'):
+                source = batch_rollout.summary_source(old)
+            return parked, source
 
-        _mutate(document_id, hold)
+        failed_source = _mutate(document_id, hold)
+        if failed_source is not None:
+            batch_rollout.observe_session(failed_source[0], 'error')
         from utils.observability.fallback import record_fallback
 
         record_fallback(
@@ -1195,7 +1217,7 @@ def sweep(
     ``sync_reprocess_scan`` checkpoint. An expired lease is fenced and re-woken under a new token, and
     ``wake_check_after`` throttles a row only once its wake was created.
     """
-    from utils.enrichment import age_gate, scan as enrichment_scan
+    from utils.enrichment import scan as enrichment_scan
 
     current = time.time() if now is None else now
     counts = {'repaired': 0, 'error': 0}
@@ -1341,7 +1363,8 @@ def sweep(
             if expired:
                 # Fence the old holder (invariant 1) and retire its delivery: its task already ran.
                 row.update(owner=None, lease_until=0, task_token=uuid.uuid4().hex, task_due_at=current)
-                row.pop('summary_seen_by', None)
+                if row.pop('summary_seen_by', None):
+                    row['summary_seen'] = True
 
             row['wake_check_after'] = current + WAKE_CHECK_SECONDS
             if not expired and not injected and not promoted and first_summary_pending(row):
@@ -1352,15 +1375,19 @@ def sweep(
             return row, ('expired' if expired else 'ready', row)
 
         def prepare_repair(old: Row | None) -> tuple[Row | None, tuple[str, Row | None]]:
+            if old is None or (old.get('lease_until') or 0) > current:
+                return old, ('skipped', None)
+            if not injected and age_gate.parked(old):
+                if age_gate.needs_park_repair(old):
+                    return age_gate.park_row(old, now=current), ('parked', None)
+                return old, ('skipped', None)
             if ownership_parked(candidate):
                 old, released_now = released(old)
                 if not released_now:
                     return old, ('skipped', None)
-            if old is None or old.get('dormant') or old.get('lease_until', 0) > current:
+            if old is None or old.get('dormant'):
                 return old, ('skipped', None)
             if not injected:
-                if age_gate.parked(old):
-                    return old, ('parked', None)
                 expired = age_gate.expiration_patch(old, client, now=current)
                 if expired:
                     return expired, ('parked', None)

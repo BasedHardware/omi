@@ -32,6 +32,7 @@ from utils.sync import legacy_dark
 @pytest.mark.asyncio
 @pytest.mark.parametrize('mode', ['merged', 'individual'])
 async def test_mobile_hold_headers_survive_coalescing_and_publication(client, tmp_path, monkeypatch, mode):
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
     start = int(router.time.time())
     counts = []
     for with_seal_age in (False, True):
@@ -265,11 +266,19 @@ def test_completion_reads_before_writes_and_replay_does_not_extend_expiry(receip
     client, binding, ledger, intake_ref, content_ref = receipts
     transaction = client.transaction()
     prepared = completion.prepare(client, 'synthetic', transaction, binding, ledger)
-    result = {'new_memories': [], 'updated_memories': [], 'failed_segments': 0, 'total_segments': 2, 'errors': []}
+    result = {
+        'new_memories': [],
+        'updated_memories': [],
+        'failed_segments': 0,
+        'total_segments': 2,
+        'errors': [],
+        'speech_detected_no_text': True,
+    }
     completion.write(transaction, prepared, result, 100)
     saved = deepcopy(client.rows)
     assert saved[content_ref.path]['status'] == 'completed'
     assert saved[content_ref.path]['result']['total_segments'] == 1
+    assert saved[content_ref.path]['result']['speech_detected_no_text'] is True
     assert saved[intake_ref.path]['coalesce_target'] == binding.job_id
     ledger['status'] = 'completed'
     prepared = completion.prepare(client, 'synthetic', client.transaction(), binding, ledger)

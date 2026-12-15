@@ -158,6 +158,19 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "(sum(increase(omi_batch_pipeline_vendor_attempt_audio_seconds_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill|backend-integration\",provider=\"soniox\"}[24h])) / 3600) or vector(0)",
+      "file": "alerts/backend-sync.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_pipeline_vendor_attempt_audio_seconds_total"
+      ],
+      "owner_title": "Batch Soniox - over 900 audio-h/day",
+      "owner_uid": "omi-batch-soniox-hours-warning",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "sum(increase(omi_capture_retry_cap_total{outcome=\"quarantine\"}[30m])) or vector(0)",
       "file": "alerts/backlog-state-machine.json",
       "issues": [],
@@ -546,6 +559,20 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "max(max_over_time(omi_held_content_paid_oldest_age_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\"}[2h]) and (time() - max_over_time(omi_held_content_paid_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\"}[2h]) < 1800)) > 86400",
+      "file": "alerts/batch-census.json",
+      "issues": [],
+      "metrics": [
+        "omi_held_content_paid_observed_at_seconds",
+        "omi_held_content_paid_oldest_age_seconds"
+      ],
+      "owner_title": "Actionable paid hold older than 24 hours",
+      "owner_uid": "omi-flow-cap-paid-hold-age",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds)) or vector(1e9)",
       "file": "alerts/batch-census.json",
       "issues": [],
@@ -582,6 +609,19 @@
       ],
       "owner_title": "Batch transcripts - one language delivered well below its own baseline",
       "owner_uid": "omi-batch-delivered-share-language",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(min(omi_batch_pipeline_delivered_share_sample_age_seconds{job=\"omi-cloud-run-application-metrics\"}) >= bool 600) or vector(1)",
+      "file": "alerts/batch-delivered-share.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_pipeline_delivered_share_sample_age_seconds"
+      ],
+      "owner_title": "Batch delivered share sampler stale or missing",
+      "owner_uid": "omi-batch-delivered-share-stale",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
@@ -624,6 +664,33 @@
       "owner_uid": "omi-batch-held-expired-volume",
       "panel": null,
       "pointer": "/data/2/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_batch_idle_backlog_promoted_total[24h]))",
+      "file": "alerts/batch-idle-backlog.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_idle_backlog_promoted_total"
+      ],
+      "owner_title": "Idle backlog needed retention promotion",
+      "owner_uid": "omi-batch-idle-promoted",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max(omi_batch_held_oldest_age_seconds{leg=\"idle_backlog\"} and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) < 1200)))",
+      "file": "alerts/batch-idle-backlog.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_held_oldest_age_seconds",
+        "omi_batch_timeliness_observed_at_seconds"
+      ],
+      "owner_title": "Idle backlog input reached 50 days",
+      "owner_uid": "omi-batch-idle-50d",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -2033,6 +2100,65 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "((sum(increase(omi_batch_pipeline_vendor_overflow_diverted_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\"}[5m])) or vector(0)) < bool 1) * on () (min_over_time((sum(max by (provider) (omi_batch_pipeline_vendor_in_flight_limit{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\"}) - max by (provider) (omi_batch_pipeline_vendor_in_flight{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\"})))[5m:1m]) >= bool 8) * on () clamp_max((max(omi_batch_pipeline_admissible_ready_units{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-batch-pipeline-worker\",priority=\"deep\"}) >= bool 500) + (max(omi_batch_pipeline_admissible_ready_units{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-batch-pipeline-worker\",priority=\"fresh\"}) >= bool 300), 1)",
+      "file": "alerts/loop-progress.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_pipeline_admissible_ready_units",
+        "omi_batch_pipeline_vendor_in_flight",
+        "omi_batch_pipeline_vendor_in_flight_limit",
+        "omi_batch_pipeline_vendor_overflow_diverted_total"
+      ],
+      "owner_title": "Batch overflow pump - nothing moved while vendor slots are free and the GPU ring waits",
+      "owner_uid": "omi-batch-overflow-pump-stalled",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(sum by (loop) (increase(omi_scan_loop_rows_total{project_id=\"based-hardware\",outcome=~\"stayed|error\"}[10m])) > 0) and on (loop) ((time() - max by (loop) (omi_scan_loop_last_progress_timestamp_seconds{project_id=\"based-hardware\"})) > 600) and on (loop) ((time() - max by (loop) (omi_scan_loop_last_pass_timestamp_seconds{project_id=\"based-hardware\"})) < 600)",
+      "file": "alerts/loop-progress.json",
+      "issues": [],
+      "metrics": [
+        "omi_scan_loop_last_pass_timestamp_seconds",
+        "omi_scan_loop_last_progress_timestamp_seconds",
+        "omi_scan_loop_rows_total"
+      ],
+      "owner_title": "Scan loop - rows stay in the scan and nothing progressed for 10 minutes",
+      "owner_uid": "omi-scan-loop-no-progress",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(1801 * max by (loop) (absent_over_time(omi_scan_loop_last_pass_timestamp_seconds{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\",loop=\"artifact_cleanup\"}[30m]) or absent_over_time(omi_scan_loop_last_pass_timestamp_seconds{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\",loop=\"staging_reaper\"}[30m]) or absent_over_time(omi_scan_loop_last_pass_timestamp_seconds{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\",loop=\"batch_lease_recovery\"}[30m]) or absent_over_time(omi_scan_loop_last_pass_timestamp_seconds{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\",loop=\"batch_retry_recovery\"}[30m])) and on () (max_over_time(omi_batch_leader_lease_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\",role=\"upload_coalescing_scan\",outcome=\"attempt\"}[10m]) and on (instance) max_over_time(omi_scan_loop_last_progress_timestamp_seconds{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\"}[10m])) and on () max_over_time(omi_scan_loop_last_progress_timestamp_seconds{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\"}[10m] offset 30m)) or on (loop) (time() - max by (loop) (omi_scan_loop_last_pass_timestamp_seconds{project_id=\"based-hardware\"}))",
+      "file": "alerts/loop-progress.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_leader_lease_total",
+        "omi_scan_loop_last_pass_timestamp_seconds",
+        "omi_scan_loop_last_progress_timestamp_seconds"
+      ],
+      "owner_title": "Scan loop - no pass for 30 minutes",
+      "owner_uid": "omi-scan-loop-pass-stale",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "count_over_time(((sum by (namespace, job, event, exception_type) (increase(omi_log_exception_events_total{project_id=\"based-hardware\",event!=\"_other\",exception_type!~\"Aborted|BatchPrivacyBlocked|DestructiveOperationInProgress|FirestoreContentionExhausted|ProjectionBlocked|ProjectionPredecessorPending|ProjectionReplay|SyncAssignmentConflict|SyncAssignmentSuperseded\"}[5m])) > 0) unless on (event, exception_type) (omi_log_exception_events_total{project_id=\"based-hardware\",event=\"batch_allowance_intake\",exception_type=~\"TimeoutError\"} or omi_log_exception_events_total{project_id=\"based-hardware\",event=\"batch_final_pass\",exception_type=~\"ReferenceUnavailable\"} or omi_log_exception_events_total{project_id=\"based-hardware\",event=\"batch_frontier_reseed\",exception_type=~\"DeadlineExceeded|ValueError\"} or omi_log_exception_events_total{project_id=\"based-hardware\",event=\"batch_identity_evidence\",exception_type=~\"IncompleteCoverage|PermissionError|ReferenceUnavailable\"} or omi_log_exception_events_total{project_id=\"based-hardware\",event=\"batch_provider_stt\",exception_type=~\"RuntimeError\"} or omi_log_exception_events_total{project_id=\"based-hardware\",event=\"episode_context_fallback\",exception_type=~\"TimeoutError\"} or omi_log_exception_events_total{project_id=\"based-hardware\",event=\"episode_default_context\",exception_type=~\"TimeoutError\"} or omi_log_exception_events_total{project_id=\"based-hardware\",event=\"occasion_retention\",exception_type=~\"RuntimeError\"} or omi_log_exception_events_total{project_id=\"based-hardware\",event=\"owner_identity_availability\",exception_type=~\"ValueError\"} or omi_log_exception_events_total{project_id=\"based-hardware\",event=\"refactor_shadow\",exception_type=~\"ValueError\"}))[1h:5m])",
+      "file": "alerts/loop-progress.json",
+      "issues": [],
+      "metrics": [
+        "omi_log_exception_events_total"
+      ],
+      "owner_title": "Error loop - the same event and exception type in 11 of 12 five-minute buckets",
+      "owner_uid": "omi-error-loop-repeating",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "sum(increase(omi_owner_recognition_conversations_total{project_id=\"based-hardware\",cluster=~\"prod-omi-gke|__run__\",job=~\"prod-omi-pusher-bulk|omi-cloud-run-application-metrics\",surface=~\"live|sync\",outcome=~\"owner_identified|owner_not_identified|single_speaker_all_owner|no_owner_profile\"}[2h]))",
       "file": "alerts/owner-recognition.json",
       "issues": [],
@@ -2151,6 +2277,34 @@
       ],
       "owner_title": "Pipeline census gate receipt is older than one hour",
       "owner_uid": "omi-pipeline-ledger-gate-receipt-stale",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(sum by (component) (increase(omi_recovery_failed_total{job=\"omi-cloud-run-application-metrics\",component!=\"summary_auto_retry\"}[30m])) >= 3) and (sum by (component) (increase(omi_recovery_failed_total{job=\"omi-cloud-run-application-metrics\",component!=\"summary_auto_retry\"}[30m])) >= 0.5 * sum by (component) (increase(omi_recovery_attempted_total{job=\"omi-cloud-run-application-metrics\",component!=\"summary_auto_retry\"}[30m]))) and (sum by (component) (increase(omi_recovery_attempted_total{job=\"omi-cloud-run-application-metrics\",component!=\"summary_auto_retry\"}[30m])) > 0)",
+      "file": "alerts/processing-recovery.json",
+      "issues": [],
+      "metrics": [
+        "omi_recovery_attempted_total",
+        "omi_recovery_failed_total"
+      ],
+      "owner_title": "Enrichment recovery repeatedly fails",
+      "owner_uid": "omi-enrichment-recovery-failing",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(sum(increase(omi_summary_auto_retry_total{job=\"omi-cloud-run-application-metrics\",outcome=~\"failed|error\"}[1h])) >= 3) and (sum(increase(omi_summary_auto_retry_total{job=\"omi-cloud-run-application-metrics\",outcome=~\"failed|error\"}[1h])) >= 0.5 * sum(increase(omi_recovery_attempted_total{job=\"omi-cloud-run-application-metrics\",component=\"summary_auto_retry\"}[1h]))) and (sum(increase(omi_recovery_attempted_total{job=\"omi-cloud-run-application-metrics\",component=\"summary_auto_retry\"}[1h])) > 0)",
+      "file": "alerts/processing-recovery.json",
+      "issues": [],
+      "metrics": [
+        "omi_recovery_attempted_total",
+        "omi_summary_auto_retry_total"
+      ],
+      "owner_title": "Automatic summary retries repeatedly fail",
+      "owner_uid": "omi-summary-auto-retry-failing",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
@@ -2936,6 +3090,23 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "(((sum by (zone, listen_slot) (omi_listen_lb_ready_pods) > 0) unless on (zone, listen_slot) ((label_replace(sum by (zone) (label_replace(avg_over_time(avg without (instance) (stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name=\"custom-domains-api-omi-me-backend-listen-49a4-be\",backend_name=\"prod-backend-listen-neg\",backend_type=\"NETWORK_ENDPOINT_GROUP\",backend_scope_type=\"ZONE\"})[10m:1m]), \"zone\", \"$1\", \"backend_scope\", \"(.+)\")), \"listen_slot\", \"a\", \"zone\", \".+\") or label_replace(sum by (zone) (label_replace(avg_over_time(avg without (instance) (stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name=\"custom-domains-api-omi-me-backend-listen-slot-b-49a4-be\",backend_name=\"prod-backend-listen-slot-b-neg\",backend_type=\"NETWORK_ENDPOINT_GROUP\",backend_scope_type=\"ZONE\"})[10m:1m]), \"zone\", \"$1\", \"backend_scope\", \"(.+)\")), \"listen_slot\", \"b\", \"zone\", \".+\")) > 0)) and on (listen_slot) (sum by (listen_slot) ((label_replace(sum by (zone) (label_replace(avg_over_time(avg without (instance) (stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name=\"custom-domains-api-omi-me-backend-listen-49a4-be\",backend_name=\"prod-backend-listen-neg\",backend_type=\"NETWORK_ENDPOINT_GROUP\",backend_scope_type=\"ZONE\"})[10m:1m]), \"zone\", \"$1\", \"backend_scope\", \"(.+)\")), \"listen_slot\", \"a\", \"zone\", \".+\") or label_replace(sum by (zone) (label_replace(avg_over_time(avg without (instance) (stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name=\"custom-domains-api-omi-me-backend-listen-slot-b-49a4-be\",backend_name=\"prod-backend-listen-slot-b-neg\",backend_type=\"NETWORK_ENDPOINT_GROUP\",backend_scope_type=\"ZONE\"})[10m:1m]), \"zone\", \"$1\", \"backend_scope\", \"(.+)\")), \"listen_slot\", \"b\", \"zone\", \".+\"))) > 0) and on (listen_slot) (omi_listen_lb_routed == 1)) or (sum by (zone, listen_slot) (omi_listen_lb_ready_pods) * 0)",
+      "file": "alerts/transcription-services.json",
+      "issues": [
+        "dashboard variables/macros require explicit expansion before shadow"
+      ],
+      "metrics": [
+        "omi_listen_lb_ready_pods",
+        "omi_listen_lb_routed",
+        "stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count"
+      ],
+      "owner_title": "Backend-listen - Ready NEG zone receives no LB traffic",
+      "owner_uid": "omi-listen-neg-zone-no-traffic",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "label_replace(((sum(increase(omi_listen_demand_failure_detail_total{job=\"backend-listen-metrics\",demand_cohort=\"admitted\",reason=\"gate_unavailable\",outcome=\"degraded\"}[15m])) / clamp_min(sum(increase(omi_live_session_transcript_outcome_total{job=\"backend-listen-metrics\",demand_cohort=\"admitted\"}[15m])), 1)) > 0.1) and on () (sum(increase(omi_live_session_transcript_outcome_total{job=\"backend-listen-metrics\",demand_cohort=\"admitted\"}[15m])) >= 50), \"gate_scope\", \"admitted\", \"\", \"\") or label_replace(((sum(increase(omi_fallback_total{job=\"backend-listen-metrics\",component=~\"stt_selection|stt_live_session\",to_mode=\"vendor\",reason=\"gate_unavailable\",outcome=\"degraded\"}[15m])) / clamp_min(sum(increase(omi_live_session_transcript_outcome_total{job=\"backend-listen-metrics\"}[15m])), 1)) > 0.6) and on () (sum(increase(omi_live_session_transcript_outcome_total{job=\"backend-listen-metrics\"}[15m])) >= 100), \"gate_scope\", \"all_sessions_guard\", \"\", \"\")",
       "file": "alerts/transcription-services.json",
       "issues": [],
@@ -2951,12 +3122,13 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(sum by (zone) (omi_listen_lb_attached_ready_endpoints) / on (zone) sum by (zone) (omi_listen_lb_ready_pods) < bool 0.8) and on (zone) (sum by (zone) (omi_listen_lb_ready_pods) >= bool 5)",
+      "expression": "((sum by (zone, listen_slot) (omi_listen_lb_attached_ready_endpoints) / on (zone, listen_slot) sum by (zone, listen_slot) (omi_listen_lb_ready_pods) < bool 0.8) and on (zone, listen_slot) (sum by (zone, listen_slot) (omi_listen_lb_ready_pods) >= bool 5)) and on (listen_slot) (omi_listen_lb_routed == 1)",
       "file": "alerts/transcription-services.json",
       "issues": [],
       "metrics": [
         "omi_listen_lb_attached_ready_endpoints",
-        "omi_listen_lb_ready_pods"
+        "omi_listen_lb_ready_pods",
+        "omi_listen_lb_routed"
       ],
       "owner_title": "Backend-listen - attached Ready endpoint coverage is below 80%",
       "owner_uid": "omi-listen-neg-endpoint-coverage",
@@ -2965,12 +3137,13 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(sum by (zone) (omi_listen_lb_neg_attached) == bool 0) and on (zone) (sum by (zone) (omi_listen_lb_neg_endpoints) > bool 0)",
+      "expression": "((sum by (zone, listen_slot) (omi_listen_lb_neg_attached) == bool 0) and on (zone, listen_slot) (sum by (zone, listen_slot) (omi_listen_lb_neg_endpoints) > bool 0)) and on (listen_slot) (omi_listen_lb_routed == 1)",
       "file": "alerts/transcription-services.json",
       "issues": [],
       "metrics": [
         "omi_listen_lb_neg_attached",
-        "omi_listen_lb_neg_endpoints"
+        "omi_listen_lb_neg_endpoints",
+        "omi_listen_lb_routed"
       ],
       "owner_title": "Backend-listen - zonal NEG endpoints are not attached",
       "owner_uid": "omi-listen-neg-endpoints-unattached",
@@ -2979,7 +3152,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(time() - max(omi_listen_lb_exporter_last_success_timestamp_seconds) > bool 300) or on () absent(omi_listen_lb_exporter_last_success_timestamp_seconds)",
+      "expression": "(time() - min(omi_listen_lb_exporter_last_success_timestamp_seconds) > 300) or on () (count(omi_listen_lb_exporter_last_success_timestamp_seconds) < 2) or on () absent(omi_listen_lb_exporter_last_success_timestamp_seconds) or on () vector(0)",
       "file": "alerts/transcription-services.json",
       "issues": [],
       "metrics": [
@@ -7161,7 +7334,7 @@
   ],
   "counts": {
     "explicit_bridge": 22,
-    "query_consumers": 463
+    "query_consumers": 475
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

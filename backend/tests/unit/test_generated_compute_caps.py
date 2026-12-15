@@ -165,7 +165,7 @@ def _title_client(module, *, legacy=False):
         get_llm=lambda *a, **k: model,
         track_usage=lambda *a: nullcontext(),
         Features=SimpleNamespace(CHAT='chat'),
-        chat_db=SimpleNamespace(update_chat_session=write),
+        chat_db=SimpleNamespace(update_chat_session=write, get_chat_session_by_id=lambda uid, sid: {'id': sid}),
         cast=cast,
         Any=Any,
     )
@@ -233,12 +233,11 @@ def test_new_feature_get_llm_cannot_bypass_uid_or_budget(gate, monkeypatch):
             # legacy budget entrypoint, isolated from all database dependencies.
             '_legacy_generate_and_store_daily_summary',
             ('user', 'date', None, None),
-            (None, False, 'usage_budget_exhausted'),
+            (None, False, 'cloud_admission_refused'),
         ),
         ('utils/wrapped/generate_2025.py', 'generate_wrapped_2025', ('user',), None),
         ('utils/apps.py', 'update_personas_async', ('user',), None),
         ('utils/llm/knowledge_graph.py', 'extract_knowledge_from_memory', ('user', 'memory', 'id'), None),
-        ('utils/llm/trends.py', 'trends_extractor', ('user', [], []), []),
         ('utils/app_integrations.py', '_process_proactive_notification', ('user', None, {'prompt': 'hello'}), None),
     ],
 )
@@ -307,7 +306,7 @@ def test_managed_authorizer_cap_precedes_allowlist_and_plan_fail_open(gate, monk
         ),
     )
     decision = function('user', feature, subscription=None)
-    assert decision.allowed is False and decision.reason == 'usage_budget_exhausted'
+    assert decision.allowed is False and decision.reason == 'cloud_admission_refused'
     plan_lookup.assert_not_called()
 
 

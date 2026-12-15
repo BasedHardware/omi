@@ -3,12 +3,19 @@
 import hashlib
 from dataclasses import dataclass
 import math
+from config import batch_idle_backlog
+
 import logging
 import random
 from threading import Lock
 import uuid
 from time import monotonic, time as wall_time
 
+from database.batch_pipeline_staging import (
+    result_attach_retirement_enabled,
+    retire_attached_result,
+    run_result_attach,
+)
 from database.batch_engine_pin import require_python_admission
 from utils.observability.queue_flow import record_queue_rows
 from database.batch_pipeline_store import Store, Transaction, pull_operation
@@ -32,17 +39,24 @@ from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_en
 from database.batch_pipeline_policy import stage_in_transaction, record_policy_observations, check_unit_privacy
 from utils.batch_pipeline.correctness_metrics import record as record_correctness
 from utils.batch_pipeline.contracts import LeasedWork, Priority, WorkItem, WorkResult, PoolCapacity, attach_held_vad
+from utils.batch_pipeline.queue_transaction import (
+    PullTransaction as _OwnWrites,
+    probe_queue_head,
+    unlink_ready_in_transaction as unlink_ready_in_transaction,
+)
 from utils.batch_pipeline.capacity import within_unit_ceiling
 from utils.batch_pipeline.metrics import QueueMetrics
 from utils.batch_pipeline.packing_counterfactual import job_observation, sampled as packing_sampled
 from utils.batch_pipeline.control import activate, consume_frontier_hint, field, migrate_legacy, read_control
 from utils.batch_pipeline.errors import error_site_field, validate_worker_failure
 from utils.batch_pipeline.held_terminal import retained_digest_changed_held
+from utils.batch_pipeline.input_retention import sync_input_age_deleted
 from utils.batch_pipeline.retry_policy import quarantine_job, expire_lease, observe_recovery
 from config.backlog_state_machine import MAX_HELD_REDRIVES, held_redrive_budget_enabled, held_redrive_counter_enabled
 from database import batch_pipeline_allowance_hold as allowance_hold
-from database.batch_pipeline_legacy_period import legacy_period
+from database.batch_pipeline_legacy_period import legacy_period, stamped_period
 from database.batch_pipeline_recovery_discovery import RecoveryCaller, RecoveryQuery
+from database.guarded_scan import GuardedScan
 
 QUANTUM_SECONDS = 30.0
 LEASE_SECONDS = 120.0
@@ -52,8 +66,14 @@ MAX_VISITS = 128
 # The walk visits another queue only below this many buffered writes (flush
 # refuses 450); a stop commits the rotations so far and the next pull resumes.
 PULL_WRITE_HEADROOM = 300
+BACKLOG_PULL_LIMIT = 8
 HEAD_OWNER_BUDGET = 64
 CONTENTION_BACKOFF_CAP_SECONDS = 30.0
+# Recovery scans (SCA-7909): a due row whose recovery raises or is refused never blocks the rows behind
+# it. Retry rows are paged past and resumed after on the next pass; lease discovery is a bounded hint
+# list, so its rows are guarded one by one.
+RETRY_RECOVERY_SCAN = GuardedScan('batch_retry_recovery', page_size=100, max_pages=2)
+LEASE_RECOVERY_SCAN = GuardedScan('batch_lease_recovery', page_size=100, max_pages=1)
 PULL_CLAIM_SECONDS = 30.0
 logger = logging.getLogger(__name__)
 
@@ -112,117 +132,8 @@ def _append(tx: Transaction, control: dict, job: dict, *, admitting: bool = Fals
         tx.put('control', control_key, control)
 
 
-def unlink_ready_in_transaction(tx: Transaction, job: dict) -> bool:
-    """Take a ready ``job`` out of its owner's GPU FIFO; False (nothing written) if it is not linked.
-
-    A head leaves as a lease takes it in ``_pull_shard`` (the next unit becomes the head; an emptied
-    queue leaves its shard's ring), without DRR service: nothing ran on a GPU. A unit further back is
-    spliced out after its one ready predecessor, as ``_prefer_merge_head`` splices a promoted head.
-    For a caller that moves the unit to another stage in the same transaction (vendor overflow).
-    """
-    priority = int(job['priority'])
-    queue_key = f"{priority}_{job['owner_key']}"
-    queue = tx.get('queues', queue_key)
-    if not queue or not queue.get('head'):
-        return False
-    if queue['head'] != job['segment_id']:
-        previous = tx.ready_predecessor(job['owner_key'], priority, job['segment_id'])
-        if not previous or previous.get('state') != 'ready' or previous.get('next') != job['segment_id']:
-            return False
-        previous['next'] = job.get('next', '')
-        tx.put('jobs', previous['segment_id'], previous)
-        if queue.get('tail') == job['segment_id']:
-            queue['tail'] = previous['segment_id']
-        tx.put('queues', queue_key, queue)
-        return True
-    control_key = scheduler_control_key(job['owner_key'])
-    control = read_control(tx, control_key)
-    ring = control['rings'][str(priority)]
-    queue['head'] = job.get('next', '')
-    if not queue['head']:
-        queue.update(tail='', deficit=0.0, continuing=False)
-        while queue_key in ring:
-            ring.remove(queue_key)
-        control[field(priority, 'active')] = bool(ring)
-        tx.put('control', control_key, control)
-    tx.put('queues', queue_key, queue)
-    return True
-
-
 def _pool_allows(job: dict, max_seconds: float) -> bool:
     return within_unit_ceiling(job['duration_seconds'], max_seconds)
-
-
-class _OwnWrites:
-    """A pull transaction whose index queries see the jobs it already wrote.
-
-    Firestore and Postgres transactions buffer writes until commit, and their
-    index queries read the snapshot. Once one transaction leases or splices
-    several units, a later query must not return those units as still ready.
-    """
-
-    def __init__(self, tx: Transaction):
-        self._tx, self._jobs, self._written = tx, set(), set()
-
-    def __getattr__(self, name):
-        return getattr(self._tx, name)  # Store-specific helpers pass through unchanged.
-
-    def get(self, table: str, key: str) -> dict:
-        return self._tx.get(table, key)
-
-    def get_existing(self, table: str, key: str) -> dict | None:
-        return self._tx.get_existing(table, key)
-
-    def put(self, table: str, key: str, value: dict) -> None:
-        if table == 'jobs':
-            self._jobs.add(key)
-        self._written.add((table, key))
-        self._tx.put(table, key, value)
-
-    def buffered_writes(self) -> int:
-        return len(self._written)
-
-    def patch(self, table: str, key: str, fields: dict) -> None:
-        self._tx.patch(table, key, fields)
-
-    def _own(self, job: dict | None) -> dict | None:
-        return self._tx.get('jobs', job['segment_id']) if job and job['segment_id'] in self._jobs else job
-
-    def first_pending(self, owner_key: str) -> dict | None:
-        return self._own(self._tx.first_pending(owner_key))
-
-    def pending_page(self, owner_key: str, limit: int) -> list[dict]:
-        return [own for job in self._tx.pending_page(owner_key, limit) if (own := self._own(job)) is not None]
-
-    def first_ready_pending(self, owner_key: str) -> dict | None:
-        return self._own(self._tx.first_ready_pending(owner_key))
-
-    def fresh_first_pending(self, owner_key: str) -> dict | None:
-        return self._own(self._tx.fresh_first_pending(owner_key))
-
-    def fresh_first_ready_pending(self, owner_key: str) -> dict | None:
-        return self._own(self._tx.fresh_first_ready_pending(owner_key))
-
-    def ready_predecessor(self, owner_key: str, priority: int, segment_id: str) -> dict | None:
-        return self._own(self._tx.ready_predecessor(owner_key, priority, segment_id))
-
-    def protected_ready(self, owner_key: str, priority: int, now: float, *, after=None) -> list[dict]:
-        rows = []
-        for job in self._tx.protected_ready(owner_key, priority, now, after=after):
-            current = self._own(job)
-            if current is not None:
-                rows.append(current)
-        return rows
-
-    def service_frontier(self, priority: int) -> float:
-        return self._tx.service_frontier(priority)
-
-    def check_privacy(self, uid: str, conversation_ids=(), expected_generation: int | None = None) -> int:
-        return self._tx.check_privacy(uid, conversation_ids, expected_generation)
-
-    def probe_write_privacy(self, uid: str, conversation_ids=(), expected_generation: int | None = None) -> int:
-        probe = getattr(self._tx, '_probe_write_privacy', self._tx.check_privacy)
-        return probe(uid, conversation_ids, expected_generation)
 
 
 def _prefer_merge_head(
@@ -270,6 +181,9 @@ def _prefer_merge_head(
                 (linked['conversation_id'],) if linked.get('conversation_id') else (),
                 linked.get('privacy_generation'),
             )
+            check_journal = getattr(tx, 'check_journal', None)  # PullTransaction; see check_unit_privacy
+            if check_journal is not None:
+                check_journal(linked['owner_id'], linked.get('journal_generation'))
     except BatchPrivacyBlocked:
         return job
     if not stage_in_transaction(tx, head, 'scheduler', observations=observations, candidates=candidates).head_priority:
@@ -422,8 +336,24 @@ class Scheduler:
 
     @staticmethod
     def enqueue_in_transaction(
-        tx: Transaction, item: WorkItem, now: float, *, policy=None, park_allowance: bool = False, service_priority=None
+        tx: Transaction,
+        item: WorkItem,
+        now: float,
+        *,
+        policy=None,
+        park_allowance: bool = False,
+        service_priority=None,
+        reserved_recording: bool = False,
+        silence_result: WorkResult | None = None,
     ) -> bool:
+        if item.priority == Priority.BACKLOG or service_priority == Priority.BACKLOG:
+            raise ValueError('only held audio may enter the idle backlog')
+        if silence_result is not None and (
+            item.requires_compute_admission
+            or silence_result.segment_id != item.segment_id
+            or silence_result.outcome != 'silence'
+        ):
+            raise ValueError('intake result must be a fenced zero-compute silence result')
         if getattr(item, 'source_alias_of', None):
             raise ValueError('source aliases cannot enter paid queues')
         if item.shadow:
@@ -450,7 +380,7 @@ class Scheduler:
         policy = policy or resolve_batch_policy(item.owner_id)
         key = owner_key(item.owner_id)
         owner = tx.get('owners', key)
-        require_python_admission(owner)
+        require_python_admission(owner, reserved_recording=reserved_recording)
         watermark = owner.get('watermark')
         job = {
             # Unstamped work keeps the legacy document shape; readers default to None.
@@ -476,15 +406,20 @@ class Scheduler:
             # Merge class only: fresh rows commit ahead of the owner's catch-up backlog.
             'fresh_capture': now - item.capture_at - item.duration_seconds <= FRESH_CAPTURE_LAG_SECONDS,
         }
-        parked = (
+        sync_input_age_deleted(job)
+        if silence_result is not None:
+            job.update(state='result_ready', result=silence_result.to_dict(), ready_at=now)
+            job.pop('compute_decision')
+            job['intake_vad_speech_seconds'] = 0.0
+            tx.put('jobs', item.segment_id, job)
+        elif not (
             park_allowance
             and not previous
             and item.requires_compute_admission
             and policy.stt_route == 'parakeet'
             and policy.provider_reason != 'byok'
             and allowance_hold.park(tx, job, now, at_intake=True)
-        )
-        if not parked:
+        ):
             if service_priority is not None and int(service_priority) < int(item.priority):
                 # Served ahead of its class; identity, spending and enrichment keep the admitted one.
                 job.update(admitted_priority=int(item.priority), priority=int(service_priority))
@@ -538,6 +473,7 @@ class Scheduler:
                     protected=protected,
                     discovery_budget=discovery_budget,
                     service_plan=service_plan,
+                    backlog_ok=not result and batch_idle_backlog.enabled(),
                     service_slots=min(backfill_budget, limit - len(result)),
                 )
             except Exception as error:
@@ -580,6 +516,8 @@ class Scheduler:
             if not leases:
                 break
             result.extend(leases)
+            if leases[0].item.priority == Priority.BACKLOG:
+                break
             backfill_budget -= sum(lease.item.priority != Priority.FRESH for lease in leases)
         if not contention_deferred:
             with self._contention_lock:
@@ -655,17 +593,26 @@ class Scheduler:
         discovery_budget: list[int] | None = None,
         service_plan: dict | None = None,
         service_slots=0,
+        backlog_ok=False,
     ) -> list[LeasedWork]:
         if discovery_budget is None:
             discovery_budget = [0, 0, 0]
         if service_plan is None:
             service_plan = {}
-        for priority, protected_phase in self._service_phases(protected, service_plan, service_slots or max_backfill):
+        from itertools import chain
+
+        phases = self._service_phases(protected, service_plan, service_slots or max_backfill)
+        higher_busy = False
+        for priority, protected_phase in chain(phases, [(Priority.BACKLOG, False)] if backlog_ok else []):
+            if priority == Priority.BACKLOG and higher_busy:
+                return []
             if priority != Priority.FRESH and not allow_backfill:
                 break
             max_leases = max_fresh if priority == Priority.FRESH else max_backfill
             service_key = 'protected' if protected_phase else priority
-            if protected and priority != Priority.FRESH:
+            if priority == Priority.BACKLOG:
+                max_leases = min(max_leases, BACKLOG_PULL_LIMIT)
+            if protected and priority in (Priority.RECENT, Priority.DEEP):
                 max_leases = min(max_leases, service_plan['quota'][service_key])
             if max_leases < 1:
                 break
@@ -722,7 +669,7 @@ class Scheduler:
                 else:
                     receipts, eligible = self._pull_shard(now, shard, priority, max_seconds, max_leases)
                 if receipts:
-                    if protected and priority != Priority.FRESH:
+                    if protected and priority in (Priority.RECENT, Priority.DEEP):
                         service_plan['quota'][service_key] -= len(receipts)
                     for _, enqueued_at, relet in receipts:
                         if self.metrics:
@@ -737,6 +684,7 @@ class Scheduler:
                                 pass  # Metrics cannot turn an issued lease into a failed pull.
                     return [lease for lease, _, _ in receipts]
                 if eligible == 'busy':
+                    higher_busy = True
                     excluded.add(shard)
                     busy = True
                     continue
@@ -848,11 +796,7 @@ class Scheduler:
                 job.setdefault('unit_kind', 'conversation')
                 if queue_key not in eligible_queues and queue_key not in blocked:
                     try:
-                        tx.probe_write_privacy(
-                            job['owner_id'],
-                            (job['conversation_id'],) if job.get('conversation_id') else (),
-                            job.get('privacy_generation'),
-                        )
+                        probe_queue_head(tx, job)
                     except BatchPrivacyBlocked:
                         blocked.add(queue_key)
                         observations.append(('parked_privacy', None))
@@ -876,11 +820,7 @@ class Scheduler:
                         park = None
                         try:
                             if job['segment_id'] != privacy_checked_segment:
-                                tx.probe_write_privacy(
-                                    job['owner_id'],
-                                    (job['conversation_id'],) if job.get('conversation_id') else (),
-                                    job.get('privacy_generation'),
-                                )
+                                probe_queue_head(tx, job)
                             stage_in_transaction(tx, job, 'scheduler', candidates=candidates)
                             allowed = _pool_allows(job, max_seconds)
                         except BatchPrivacyBlocked:
@@ -1018,6 +958,8 @@ class Scheduler:
         return self.store.run(commit)
 
     def complete(self, result: WorkResult, token: str, now: float) -> bool:
+        retirement = bool(result.result_uri) and result_attach_retirement_enabled()
+
         def commit(tx):
             job = tx.get('jobs', result.segment_id)
             if job.get('state') in {'result_ready', 'committed'}:
@@ -1026,6 +968,7 @@ class Scheduler:
                 return False, False, 0, {}
             if job.get('requires_compute_admission') and job.get('compute_admission_token') != token:
                 return False, False, 0, {}
+            retire_attached_result(tx, job, result.segment_id, result.result_uri, enabled=retirement)
             packing = job_observation(job)
             job.update(state='result_ready', result=result.to_dict(), ready_at=now)
             job.pop('retry_started_at', None)
@@ -1034,7 +977,9 @@ class Scheduler:
             tx.put('jobs', result.segment_id, job)
             return True, True, job['duration_seconds'], packing
 
-        accepted, changed, seconds, packing = self.store.run(commit)
+        accepted, changed, seconds, packing = run_result_attach(
+            self.store.run, commit, result.result_uri, enabled=retirement
+        )
         if changed and self.metrics:
             self.metrics.record('completed')
             try:
@@ -1215,89 +1160,187 @@ class Scheduler:
         recovered = 0
         candidates, observations = {}, []
         protected = protected_share.enabled()
+        offered: set[str] = set()
 
-        def recover_page(segments, discovery=None):
+        def recover_one(segment_id: str, state: str, protected_ids: set, discovery=None) -> bool:
+            """True when the row left its due scan: recovered, or quarantined behind the privacy fence."""
             nonlocal recovered
-            for segment_id in segments:
+            offered.add(segment_id)
 
-                def commit(tx: Transaction):
-                    observations.clear()
-                    job = tx.get('jobs', segment_id)
-                    if state == 'leased' and job.get('state') == 'leased' and job['lease_until'] <= now:
-                        outcome = expire_lease(
-                            tx,
-                            job,
-                            now,
-                            stage_policy=stage_in_transaction,
-                            candidates=candidates,
-                            observations=observations,
-                            defer=_defer,
-                        )
-                    elif state == 'retry' and job.get('state') == 'retry' and job['available_at'] <= now:
-                        if segment_id in protected_ids and not protected_share.eligible(job, now):
-                            return None
-                        return (requeue_due_retry(tx, job, now), 0, None)
-                    else:
+            def commit(tx: Transaction):
+                observations.clear()
+                job = tx.get('jobs', segment_id)
+                if state == 'leased' and job.get('state') == 'leased' and job['lease_until'] <= now:
+                    outcome = expire_lease(
+                        tx,
+                        job,
+                        now,
+                        stage_policy=stage_in_transaction,
+                        candidates=candidates,
+                        observations=observations,
+                        defer=_defer,
+                    )
+                elif state == 'retry' and job.get('state') == 'retry' and job['available_at'] <= now:
+                    if segment_id in protected_ids and not protected_share.eligible(job, now):
                         return None
-                    tx.put('jobs', segment_id, job)
-                    return outcome
+                    return (requeue_due_retry(tx, job, now), 0, None)
+                else:
+                    return None
+                tx.put('jobs', segment_id, job)
+                return outcome
 
-                try:
-                    outcome = self.store.run(commit)
-                    record_policy_observations(observations)
-                except BatchPrivacyBlocked:
-                    self.store.quarantine_fenced(segment_id, now)
-                    if discovery is not None:
-                        discovery.candidate(False)
-                    continue
+            try:
+                outcome = self.store.run(commit)
+                record_policy_observations(observations)
+            except BatchPrivacyBlocked:
+                # The fence-exempt path: the row leaves the due scan without an ordinary job write.
                 if discovery is not None:
-                    discovery.candidate(bool(outcome))
-                if outcome:
-                    recovered += 1
-                    observe_recovery(outcome, self.metrics)
+                    discovery.candidate(False)
+                return bool(self.store.quarantine_fenced(segment_id, now))
+            except Exception:
+                # Discovery needs feedback for every hinted row, or the whole recovery call fails on exit.
+                if discovery is not None:
+                    discovery.candidate(False)
+                raise
+            if discovery is not None:
+                discovery.candidate(bool(outcome))
+            if outcome:
+                recovered += 1
+                observe_recovery(outcome, self.metrics)
+                return True
+            return False
+
+        def recover_hinted(segments, discovery=None):
+            # Discovery hints are already bounded and rotate on their own; guard each row.
+            LEASE_RECOVERY_SCAN.run_rows(
+                segments, lambda segment_id: recover_one(segment_id, 'leased', set(), discovery)
+            )
+
+        def recover_due(state: str, size: int, protected_ids: set) -> int:
+            """The oldest due rows of ``state``; rows that stay never block the rows behind them."""
+            page = getattr(self.store, 'due_page', None)
+            scan = LEASE_RECOVERY_SCAN if state == 'leased' else RETRY_RECOVERY_SCAN
+            if page is None:  # A store without a cursor (tests, legacy adapters): one guarded page.
+                return scan.run_rows(
+                    self.store.due(state, now, size), lambda segment_id: recover_one(segment_id, state, protected_ids)
+                ).read
+            return scan.run(
+                lambda after, limit: page(state, now, limit, after),
+                lambda row: recover_one(row[0], state, protected_ids),
+                key=lambda row: (row[1], row[0]),
+                # The protected retry share fetches fewer ordinary rows (75 of 100): a full short page is
+                # not the end of the due rows.
+                page_size=min(size, scan.page_size),
+            ).read
 
         for state in ('leased', 'retry'):
-            protected_ids = set()
             if state == 'leased':
-                recover_page(query.discover(), query)
+                recover_hinted(query.discover(), query)
                 if query.needs_primary():
-                    recover_page(query.primary('hint_ineligible'), query)
+                    recover_hinted(query.primary('hint_ineligible'), query)
             elif protected:
                 size = max(1, min(limit, protected_share.RETRY_PAGE_SIZE))
                 reserved = max(1, size * protected_share.retry_reserve_percent() // 100)
-                # Preserve at least one oldest-due discovery, even for limit=1.
-                ordinary = self.store.due(state, now, max(1, size - reserved))
                 with self._share_lock:
                     page = self.store.protected_retries(now, reserved, after=self._protected_retry_after)
                     self._protected_retry_after = [page[-1]['capture_at'], page[-1]['segment_id']] if page else None
                 protected_ids = {row['segment_id'] for row in page if protected_share.eligible(row, now)}
-                segments = list(dict.fromkeys([*ordinary, *sorted(protected_ids)]))
+                # Preserve at least one oldest-due discovery, even for limit=1.
+                ordinary = recover_due(state, max(1, size - reserved), protected_ids)
                 if self.metrics:
                     try:
-                        self.metrics.record_discovery('retry', max(1, len(ordinary)) + max(1, len(page)))
+                        self.metrics.record_discovery('retry', max(1, ordinary) + max(1, len(page)))
                     except Exception:
                         pass
-                recover_page(segments)
+                RETRY_RECOVERY_SCAN.run_rows(
+                    sorted(protected_ids - offered), lambda segment_id: recover_one(segment_id, state, protected_ids)
+                )
             else:
-                recover_page(self.store.due(state, now, limit))
+                recover_due(state, limit, set())
         return recovered
 
     @staticmethod
-    def release_allowance_in_transaction(tx: Transaction, job: dict, now: float) -> None:
-        """Capture-ordered owner release rejoins DRR; current admission is still mandatory.
-
-        Pre-rollover stock (SCA-6157) rejoins at DEEP at most, so released backlog never
-        outranks new or incident-window work. Like ``requeue_due_retry``, this only lowers
-        the service class; ``admitted_priority`` stays the row's identity.
-        """
+    def release_allowance_in_transaction(tx: Transaction, job: dict, now: float, *, idle=False) -> None:
+        """Capture-ordered owner release rejoins DRR; current admission is still mandatory."""
+        if not idle and job.pop('idle_backlog', None):
+            job['priority'] = job['admitted_priority']
         allowance_hold.restore_retry(job, now)
-        if legacy_period(job) is not None and job['priority'] < Priority.DEEP:
+        if not idle and job['priority'] < Priority.DEEP and (stamped_period(job) or legacy_period(job)):
             job.setdefault('admitted_priority', job['priority'])
             job['priority'] = int(Priority.DEEP)
         job.update(state='ready', compute_decision={'outcome': 'unattempted'})
         control = read_control(tx, scheduler_control_key(job['owner_key']))
         _append(tx, control, job)
         tx.put('jobs', job['segment_id'], job)
+
+    @staticmethod
+    def release_backlog_in_transaction(tx, job, now, *, promote=False):
+        if job.get('state') != allowance_hold.STATE:
+            return False
+        marker = job.get('idle_backlog') or {}
+        capture = batch_idle_backlog.trustworthy_capture(job, now)
+        if capture is None:
+            if not promote:
+                return False
+            # Preserve the corrupt original for diagnosis; WorkItem requires a
+            # finite clock. Mark receipt-clock geometry as untrusted for projection.
+            if batch_idle_backlog.promotion_reason(job, now) == 'invalid_clocks':
+                marker['invalid_clocks'] = True
+            if 'invalid_capture_at' not in job:
+                job['invalid_capture_at'] = job.get('capture_at')
+                job.update(capture_at=now, capture_time_trust='untrusted')
+            period = batch_idle_backlog.capture_period(batch_idle_backlog.capture_cutoff(now + 600) - 1)
+        elif capture < batch_idle_backlog.capture_cutoff(now):
+            period = batch_idle_backlog.capture_period(capture)
+        else:
+            return False
+        releases = marker.get('releases', 0)
+        if releases >= 3 and not promote:
+            return False
+        key = job['owner_key']
+        row = tx.get(allowance_hold.OWNERS, key)
+        if not row.get('held_count'):
+            return False
+        enqueued_at = job.get('enqueued_at')
+        if type(enqueued_at) not in (float, int) or not math.isfinite(enqueued_at) or enqueued_at <= 0:
+            job['enqueued_at'] = capture or now
+        job.setdefault('admitted_priority', job['priority'])
+        job.update(
+            priority=int(Priority.DEEP if promote else Priority.BACKLOG),
+            idle_backlog=dict(marker, period=marker.get('period', period), released_at=now, releases=releases + 1),
+        )
+        row['held_count'] -= 1
+        row['active'] = row['held_count'] > 0
+        Scheduler.release_allowance_in_transaction(tx, job, now, idle=True)
+        tx.put(allowance_hold.OWNERS, key, row)
+        return True
+
+    @staticmethod
+    def reclaim_backlog_in_transaction(tx, job, now):
+        if not (job.get('state') == 'ready' and job.get('priority') == Priority.BACKLOG and job.get('idle_backlog')):
+            return False
+        if not unlink_ready_in_transaction(tx, job):
+            return False
+        job.pop('idle_backlog')
+        job.update(priority=job['admitted_priority'], available_at=now)
+        control = read_control(tx, scheduler_control_key(job['owner_key']))
+        _append(tx, control, job)
+        tx.put('jobs', job['segment_id'], job)
+        return True
+
+    @staticmethod
+    def promote_backlog_in_transaction(tx, job, now):
+        if job.get('state') == allowance_hold.STATE:
+            return Scheduler.release_backlog_in_transaction(tx, job, now, promote=True)
+        if not (job.get('state') == 'ready' and job.get('priority') == Priority.BACKLOG and job.get('idle_backlog')):
+            return False
+        if not unlink_ready_in_transaction(tx, job):
+            return False
+        job.update(priority=int(Priority.DEEP), available_at=now)
+        control = read_control(tx, scheduler_control_key(job['owner_key']))
+        _append(tx, control, job)
+        tx.put('jobs', job['segment_id'], job)
+        return True
 
     @staticmethod
     def restore_audio_in_transaction(tx: Transaction, job: dict, now: float) -> None:
@@ -1321,6 +1364,7 @@ class Scheduler:
             raise ValueError('verified missing-input repair required')
         control = read_control(tx, scheduler_control_key(job['owner_key']))
         job.update(state='ready', available_at=now, merge_pending=True, token='', lease_until=0.0)
+        sync_input_age_deleted(job)
         _append(tx, control, job)
         tx.put('jobs', job['segment_id'], job)
 
@@ -1378,10 +1422,10 @@ class Scheduler:
         owner = tx.get('owners', job['owner_key'])
         owner['revision'] = owner.get('revision', 0) + 1
         if job.get('state') == 'quarantine_parked':
-            from utils.batch_pipeline.input_retention import staged_enqueue, TERMINAL_SECONDS
+            from utils.batch_pipeline.input_retention import age_deleted, staged_enqueue, TERMINAL_SECONDS
 
             staged = staged_enqueue(job)
-            if staged is None or now - staged >= TERMINAL_SECONDS:
+            if staged is None or (age_deleted(job) and now - staged >= TERMINAL_SECONDS):
                 return None
             job.pop('quarantine_parked_at', None)
             job.pop('recovery_state', None)

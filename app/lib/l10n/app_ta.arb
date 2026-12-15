@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "இது {count} உரையாடல்களை ஒன்றாக ஒருங்கிணைக்கும். அனைத்து உள்ளடக்கம் ஒருங்கிணைக்கப்பட்டு மீண்டும் உருவாக்கப்படும்.",
+    "mergeConversationsMessage": "இது {count} உரையாடல்களை ஒன்றாக ஒருங்கிணைக்கும். அசல் உரையாடல்கள் நீக்கப்படும், அவற்றை மீட்டெடுக்க முடியாது.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "கருத்து / பிழை",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "அம்சத்தைப் பரிந்துரைக்கவும்",
     "helpCenter": "உதவி மையம்",
     "@helpCenter": {
         "description": "Help center menu item"
@@ -1095,28 +1092,6 @@
             },
             "limit": {
                 "type": "int"
-            }
-        }
-    },
-    "wordsUsedThisMonth": "{used} / {limit} சொற்கள் இந்த மாதம் பயன்படுத்தப்பட்டுள்ளன",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "{used} / {limit} அंतर्दृष्टि இந்த மாதம் பெறப்பட்டுள்ளன",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
             }
         }
     },
@@ -5298,10 +5273,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "300 பிரீமியம் நிமிषங்கள் + சாதனத்தில் வரம்பிலாவை",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "நிமிషங்கள்",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7045,10 +7016,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "மாதத்திற்கு 300 பிரீமியம் நிமிடங்கள். வரம்பற்ற இலவச எழுத்துப்படியாக்கத்திற்கு \"சாதனத்தில்\" என்பதைத் தேர்ந்தெடுக்கவும்.",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "பயன்பாட்டைக் கவனிக்கவும்",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7155,10 +7122,6 @@
     "batteryDrainSignificantly": "பேட்டரி வெளியேற்றம் கணிசமாக அதிகரிக்கும்।",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "மாதத்திற்கு 300 பிரீமியம் நிமிடங்கள். வரம்பற்ற இலவச எழுத்துப்படியாக்கத்திற்கு \"சாதனத்தில்\" என்பதைத் தேர்ந்தெடுக்கவும். ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "ஆடியோ உள்ளூரிலேயே செயலாக்கப்படுகிறது। அफ்லைனில் செயல்படுகிறது, மேலும் தனியுரிமை இருக்கிறது, ஆனால் அதிக பேட்டரி பயன்படுத்துகிறது।",
     "@audioProcessedLocally": {
@@ -9316,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "இந்த இணைப்புக்கு மீண்டும் உள்நுழைய வேண்டும்.",
     "mcpConnectionFailed": "MCP சேவையகத்துடன் இணைக்க முடியவில்லை",
     "authorizingMcpServer": "அங்கீகாரம் கொடுக்கப்படுகிறது…",
     "whereDidYouHearAboutOmi": "நீங்கள் எங்களை எப்படிக் கண்டுபிடித்தீர்கள்?",
@@ -10620,6 +10584,7 @@
     "noPeopleYet": "இன்னும் நபர்கள் இல்லை",
     "deleteTasksTitle": "{count, plural, =1{1 பணியை நீக்கவா?} other{{count} பணிகளை நீக்கவா?}}",
     "tasksCountLabel": "{count, plural, =1{1 பணி} other{{count} பணிகள்}}",
+    "homeUnresolvedTasks": "{count, plural, =1{முடிக்காத பணி 1 உள்ளது} other{முடிக்காத பணிகள் {count} உள்ளன}}",
     "sharedTasksAdded": "{count, plural, =1{உங்கள் பட்டியலில் 1 பணி சேர்க்கப்பட்டது} other{உங்கள் பட்டியலில் {count} பணிகள் சேர்க்கப்பட்டன}}",
     "sharedTasksAddButton": "{count, plural, =1{1 பணியைச் சேர்} other{{count} பணிகளைச் சேர்}}",
     "sharedTasksTitle": "{name} {count, plural, =1{1 பணியைப் பகிர்ந்தார்} other{{count} பணிகளைப் பகிர்ந்தார்}}",
@@ -11821,11 +11786,16 @@
     "yearlySwitchTitle": "ஆண்டுக்கு மாறவும்",
     "yearlySwitchRowSavings": "ஆண்டுக்கு {amount} சேமிக்கவும்",
     "yearlySwitchHomeTitle": "ஆண்டுக் கட்டணத்தில் ஆண்டுக்கு {amount} சேமிக்கவும்",
+    "yearlySwitchFirstYearHeadline": "ஆண்டு: முதல் ஆண்டு மாதம் {monthly}",
+    "yearlySwitchFirstYearBilled": "ஆண்டுக்கு ஒருமுறை கட்டணம்: முதல் ஆண்டு {price}, பின்னர் ஆண்டுக்கு {yearly}",
     "yearlySwitchHomeSubtitle": "அதே திட்டம், ஆண்டுக்கு ஒருமுறை கட்டணம்",
     "yearlySwitchPlanLabel": "திட்டம்",
     "yearlySwitchPlanValue": "{plan}, ஆண்டுக்கு {price}",
+    "yearlySwitchFirstYearLabel": "முதல் ஆண்டு",
+    "yearlySwitchFirstYearValue": "மாதம் {monthly}, ஆண்டுக்கு {price}",
     "yearlySwitchDueToday": "இன்று செலுத்த வேண்டியது",
     "yearlySwitchRenews": "புதுப்பிப்பு",
+    "yearlySwitchRenewsAt": "{date} அன்று {price}",
     "yearlySwitchCreditNote": "இந்த மாதத்தின் மீதி நாட்களுக்கான கிரெடிட் சேர்க்கப்பட்டுள்ளது.",
     "yearlySwitchDeclined": "கட்டணம் நிராகரிக்கப்பட்டது. நீங்கள் இன்னும் மாதாந்திர திட்டத்தில் உள்ளீர்கள்.",
     "yearlySwitchFailed": "மாற்ற முடியவில்லை. நீங்கள் இன்னும் மாதாந்திர திட்டத்தில் உள்ளீர்கள்.",
@@ -12106,6 +12076,9 @@
     "referralClaimShort": "பெறுக",
     "paymentDeclinedTitle": "உங்கள் கார்டு நிராகரிக்கப்பட்டது",
     "paymentDeclinedMonthlyMessage": "கார்டைப் புதுப்பிக்கவும், அல்லது {plan} ஐ மாதம் {price}க்கு மீண்டும் பெறவும்",
+    "paymentDeclinedAutoMonthlyMessage": "உங்கள் {yearly} ஆண்டுக் கட்டணம் செலுத்தப்படவில்லை. {date} அன்று அல்லது அதன் பிறகு, மாதம் {monthly} கட்டணத்தில் மாதாந்திரத் திட்டத்திற்கு உங்களை மாற்றுவோம். ஆண்டுத் திட்டத்தில் தொடர உங்கள் கார்டைப் புதுப்பிக்கவும், அல்லது {settings} இல் ரத்து செய்யவும்.",
+    "monthlyMoveTitle": "நீங்கள் இப்போது மாதாந்திரத் திட்டத்தில் உள்ளீர்கள்",
+    "monthlyMoveMessage": "{date} அன்று {price} வசூலிக்கப்பட்டது, இது மாதந்தோறும் புதுப்பிக்கப்படும். {settings} இல் ரத்து செய்யவும். பணத்தைத் திரும்பப் பெற {email} க்கு எழுதவும்.",
     "trialChargeDeclinedMessage": "உங்கள் Omi திட்டம் தொடங்கவில்லை. அதை இயக்க உங்கள் கார்டைப் புதுப்பிக்கவும்.",
     "paymentDeclinedMessage": "{plan} மீண்டும் பெற கார்டைப் புதுப்பிக்கவும்",
     "hasLinkedTasksLabel": "இணைக்கப்பட்ட பணிகள் உள்ளன",
@@ -12126,12 +12099,13 @@
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
     "freeMinutesUsedTitle": "{used}/{limit, plural, one{{limit} இலவச நிமிடம்} other{{limit} இலவச நிமிடங்கள்}} பயன்படுத்தப்பட்டன",
     "freeMinutesResets": "{date} அன்று மீட்டமைப்பு",
-    "freeCapTitle": "இந்த மாதத்தின் {minutes} நிமிடங்களைப் பயன்படுத்திவிட்டீர்கள்",
-    "freeCapBody": "Omi இன்னும் பதிவு செய்கிறது. எப்படி எழுத்துப்படியைத் தொடர்வது என்பதைத் தேர்வுசெய்க.",
+    "freeCapBody": "Omi இன்னும் பதிவு செய்கிறது.",
     "omiProPlanName": "Omi Pro",
     "freeCapProUnlimited": "வரம்பற்ற கிளவுட் எழுத்துப்படி",
     "freeCapProAccuracy": "சிறந்த துல்லியம்",
     "freeCapProWaiting": "காத்திருக்கும் பதிவுகளை எழுத்துப்படியாக்குகிறது",
+    "planChoiceRowTitle": "Omi இன்னும் பதிவு செய்கிறது",
+    "planChoiceRowSubtitle": "எப்படி எழுத்துப்படியைத் தொடர்வது என்பதைத் தேர்வுசெய்க",
     "freeCapPhoneSubtitle": "இலவசம். நீங்கள் மீண்டும் மாற்றும் வரை இயங்கும்.",
     "transcribingOnThisPhone": "இந்தத் தொலைபேசியில் எழுத்துப்படியாக்குகிறது",
     "getPro": "Pro பெறுக",
@@ -12216,6 +12190,8 @@
     "playPaidAppUnavailable": "Android இல் கிடைக்காது",
     "pageNotAvailableInApp": "இந்தப் பக்கம் ஆப்பில் கிடைக்காது.",
     "shopOrderPlacedCheckEmail": "ஆர்டர் செய்யப்பட்டது. உறுதிப்படுத்தலுக்கு உங்கள் மின்னஞ்சலைப் பாருங்கள்.",
+    "prepaidCodeOnlyEntry": "முன்பணம் செலுத்திய குறியீட்டைப் பயன்படுத்தவும்",
+    "prepaidCodeOnlyDiscountError": "முழுமையாக முன்பணம் செலுத்திய குறியீடுகளை மட்டுமே இங்கே பயன்படுத்த முடியும்.",
     "prepaidCodeEntry": "குறியீடு உள்ளதா?",
     "prepaidCodeTitle": "குறியீட்டைப் பயன்படுத்து",
     "prepaidCodeFieldHint": "உங்கள் குறியீட்டை உள்ளிடவும்",
@@ -12263,7 +12239,7 @@
     "syncDetailsBeingChecked": "சேமிக்கப்பட்ட உரையாடல்களின் காப்புப் பிரதிகள்",
     "homeLockedTitle": "{count, plural, =1{1 பதிவு காத்திருக்கிறது} other{{count} பதிவுகள் காத்திருக்கின்றன}}",
     "homeLockedSubtitle": "பாதுகாப்பாகச் சேமிக்கப்பட்டது · படிக்கத் திறக்கவும்",
-    "homeLockedSubtitleNoPlans": "உங்கள் வரம்பு புதுப்பிக்கப்படும் வரை பாதுகாப்பாகச் சேமிக்கப்பட்டிருக்கும்",
+    "homeLockedSubtitleNoPlans": "பாதுகாப்பாகச் சேமிக்கப்பட்டது · செயலாக்கம் செய்ய மேம்படுத்தவும்",
     "homeTakingLonger": "வழக்கத்திற்கு மாறாக அதிக நேரம் எடுக்கிறது",
     "homeFinishingOpensWhenReady": "தயாரானதும் உடனே திறக்கும்",
     "activityOnThisPhone": "இந்த ஃபோனில்",
@@ -12292,7 +12268,7 @@
     "firstMemoryKeepTalking": "தொடர்ந்து பேசுங்கள்…",
     "pairingClosedCheckLight": "விளக்கு இல்லையா? இயக்க பொத்தானை ஒருமுறை அழுத்துங்கள்.",
     "pairingClosedCheckCharge": "இன்னும் விளக்கு இல்லையா? சில நிமிடங்கள் சார்ஜ் செய்யுங்கள்.",
-    "pairingClosedCheckNear": "Omi-ஐ ஃபோன் அருகில் வைத்து மீண்டும் முயலுங்கள்.",
+    "pairingClosedCheckNear": "உங்கள் சாதனத்தை ஃபோனுக்கு அருகில் வைத்து மீண்டும் முயலுங்கள்.",
     "pairingPickerClosed": "இணைத்தல் சாளரம் மூடப்பட்டது.",
     "syncCardNoNewRecordings": "ஒத்திசைக்க புதிய பதிவுகள் இல்லை",
     "localAudioKeepRecentConfirmTitle": "கடந்த 7 நாட்களை மட்டும் வைத்திருக்கவா?",
@@ -12322,7 +12298,7 @@
     "firstMemoryFreeTalkPhone": "பேசத் தொடங்குங்கள். இப்போதைக்கு Omi உங்கள் ஃபோன் மூலம் கேட்கிறது.",
     "consentPromiseEncrypted": "அனுப்பும்போதும் சேமிக்கும்போதும் குறியாக்கம் செய்யப்படும்.",
     "deviceUploadingQueue": "{duration} பதிவேற்றப்படுகிறது",
-    "voiceProfileRecordingInProgress": "Omi இப்போது உரையாடலைப் பதிவுசெய்கிறது. முதலில் அதை முடித்துவிட்டு, உங்கள் குரலை Omi-க்குக் கற்பிக்க மீண்டும் வாருங்கள்.",
+    "voiceProfileRecordingInProgress": "Omi இப்போது உரையாடலைப் பதிவுசெய்கிறது. முகப்பின் மேலே அதைத் திறந்து “உரையாடல் முடிக்கவும்” என்பதைத் தட்டவும், பிறகு உங்கள் குரலை Omi-க்குக் கற்பிக்க மீண்டும் வாருங்கள்.",
     "speakerClipStop": "கிளிப்பை நிறுத்து",
     "localAudioKeepAlwaysSubtitle": "ஒவ்வொரு பதிவும் இந்த ஃபோனில் இருக்கும்.",
     "firstMemoryTranscriptPlaceholder": "நீங்கள் பேசும்போது உங்கள் வார்த்தைகள் இங்கே தோன்றும்.",
@@ -12400,7 +12376,7 @@
     "pairingRemoveDevice": "Omi-இலிருந்து அகற்று",
     "pairingRemoveDeviceFailed": "இந்தச் சாதனத்தை அகற்ற முடியவில்லை. மீண்டும் முயலுங்கள் அல்லது அமைப்புகள் > Omi > துணைக்கருவிகள் என்பதில் அகற்றுங்கள்.",
     "pairingPairNewDevice": "புதிய சாதனத்தை இணைக்கவும்",
-    "pairingNewDeviceHint": "பட்டியலில் இல்லையா? அதை இயக்கி, உங்கள் தொலைபேசிக்கு அருகில் வைத்திருந்து, புதிய சாதனமாக இணைக்கவும்.",
+    "pairingNewDeviceHint": "இந்த ஃபோனில் ஏற்கனவே அமைக்கப்பட்ட சாதனங்கள் மேலே பட்டியலிடப்பட்டுள்ளன, புதிய சாதனத்தை இணைக்கும்போது அவை தோன்றாது. பட்டியலில் இல்லையா? அதை இயக்கி, உங்கள் ஃபோனுக்கு அருகில் பிடித்திருந்து, பின்னர் அதை இணைக்கவும்.",
     "voiceSetupTitle": "குரல்களை அடையாளம் காண Omi-க்குப் பயிற்சி அளிக்கவும்",
     "voiceSetupProgress": "{done}/{total} முடிந்தது",
     "voiceSetupReadyTitle": "குரல் அடையாளம் இயக்கத்தில் உள்ளது",
@@ -12431,6 +12407,8 @@
     "peopleDeletePartial": "அனைவரையும் நீக்க முடியவில்லை: {deleted}/{total} நீக்கப்பட்டனர். மீதமுள்ளவர்களை நீக்க மீண்டும் முயற்சிக்கவும்.",
     "voiceProfileEndToTeach": "Omi இப்போது உரையாடலைப் பதிவுசெய்கிறது. அதை முடித்தால், Omi வழக்கம்போல் சேமித்துவிட்டு உங்கள் குரலைக் கேட்கத் தொடங்கும்.",
     "voiceProfileEndAndTeach": "உரையாடலை முடித்து Omi-க்குப் பயிற்சி அளி",
+    "voiceProfileOmiPaused": "உங்கள் Omi இடைநிறுத்தப்பட்டுள்ளது. Omi-க்கு உங்கள் குரலைக் கற்பிக்க பதிவைத் தொடரவும்.",
+    "voiceProfileCouldNotResume": "பதிவைத் தொடர முடியவில்லை. மீண்டும் முயலவும்.",
     "voiceProfileCouldNotEnd": "உரையாடலை முடிக்க முடியவில்லை. மீண்டும் முயலவும்.",
     "voiceSetupReadyEmpty": "உரையாடலில் ஒருவரின் பெயரைக் குறிப்பிடுங்கள்; Omi அந்தக் குரலை அடையாளம் காணக் கற்றுக்கொள்ளும்",
     "storageOnThisPhone": "இந்த ஃபோனில்",
@@ -12453,9 +12431,7 @@
     "heldProcessPartial": "{processed} செயலாக்கப்படுகிறது. இந்த மாத நிமிடங்களுக்குள் {left} சேரவில்லை.",
     "heldProcessNoMinutes": "இந்த மாதம் நிமிடங்கள் மீதமில்லை",
     "heldProcessNothingWaiting": "செயலாக்க எதுவும் காத்திருக்கவில்லை",
-    "onTheWayCloudHeldTitle": "நிமிடங்கள் புதுப்பிக்கக் காத்திருக்கிறது",
     "cloudHeldAudioStatus": "{date} அன்று நிமிடங்கள் புதுப்பிக்கப்பட்டதும் இலவசமாகச் செயலாக்கப்படும்",
-    "heldProcessesFreeAfter": "{date}-க்குப் பிறகு இலவசமாகச் செயலாக்கப்படும்",
     "heldConversationBody": "{date} அன்று நிமிடங்கள் புதுப்பிக்கப்பட்டதும் இலவசமாகச் செயலாக்கப்படும். இந்த மாத நிமிடங்களைப் பயன்படுத்தி இப்போதே செயலாக்குங்கள் அல்லது மேம்படுத்துங்கள்.",
     "onTheWayCloudHeldSubtitle": "{date}-க்குப் பிறகு இலவசமாகச் செயலாக்கப்படும்; அல்லது இப்போதே செயலாக்க மேம்படுத்துங்கள்",
     "onDeviceChargingOnly": "சார்ஜ் செய்யும்போது மட்டும் பதிவிறக்கு",
@@ -12643,5 +12619,83 @@
     "homeSampleConversationTask": "வெள்ளிக்கிழமை 10 மணியை உறுதிசெய்ய புதன்கிழமைக்குள் பல் மருத்துவமனையை அழைக்கவும்",
     "homeSampleConversationLine1": "வணக்கம், பல் மருத்துவமனையிலிருந்து பேசுகிறோம். உங்கள் வியாழக்கிழமை சுத்தம் செய்யும் நேரத்தை மாற்ற வேண்டும்.",
     "homeSampleConversationLine2": "வெள்ளிக்கிழமை சரியாக இருக்கலாம். பார்த்துவிட்டு திரும்ப அழைக்கிறேன்.",
-    "homeSampleConversationLine3": "சரி. வெள்ளிக்கிழமை 10 மணி காலியாக உள்ளது. புதன்கிழமைக்குள் அழையுங்கள், நாங்கள் அதை வைத்திருக்கிறோம்."
+    "homeSampleConversationLine3": "சரி. வெள்ளிக்கிழமை 10 மணி காலியாக உள்ளது. புதன்கிழமைக்குள் அழையுங்கள், நாங்கள் அதை வைத்திருக்கிறோம்.",
+    "phoneOnlySavePreparing": "தயாராகிறது {done}/{total}",
+    "phoneOnlySavePartial": "சேமிக்கப்பட்டவை: {saved}/{total} கோப்புகள். படிக்க முடியாதவை: {failed}.",
+    "phoneOnlySaveNoSpace": "போதுமான இடம் இல்லை. இந்த ஆடியோவைச் சேமிக்க சுமார் {gigabytes} GB இடம் தேவை.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 பதிவை உங்கள் கணக்குடன் பொருத்த முடியவில்லை} other{{count} பதிவுகளை உங்கள் கணக்குடன் பொருத்த முடியவில்லை}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{இது இந்த ஃபோனில் பயன்படுத்தப்பட்ட வேறொரு கணக்கிலிருந்து வந்திருக்கலாம்.} other{இவை இந்த ஃபோனில் பயன்படுத்தப்பட்ட வேறொரு கணக்கிலிருந்து வந்திருக்கலாம்.}}",
+    "phoneOnlyDownloadAll": "அனைத்தையும் பதிவிறக்கவும்",
+    "captureCheckSttKey": "API விசையைச் சரிபார்க்கவும்",
+    "captureSttAudioRefused": "சில ஆடியோவுக்கு எழுத்துப்பெயர்ப்பு இல்லை",
+    "capturePhoneWarm": "ஃபோன் வெப்பமாகிறது, இடைநிறுத்தம்",
+    "heldAudioWaitingTitle": "செயலாக்கம் நிலுவையில் உள்ளது",
+    "heldAudioWaitingStatus": "செயலாக்கம் நிலுவையில் உள்ளது",
+    "heldAudioKeptNotice": "உங்கள் போனில் சேமிக்கப்பட்டுள்ளது. எங்கள் சேவையகங்கள் அதை 60 நாட்கள் வைத்திருக்கும்.",
+    "heldAudioUpgradeToProcess": "இப்போதே செயலாக்க மேம்படுத்தவும்",
+    "cancelOfferMoreDaysBody": "மேலும் {days} நாட்கள் இலவசமாகப் பெறுங்கள். உங்கள் சோதனை இப்போது {date} வரை நீடிக்கும்.",
+    "cancelOfferMoreDaysAccept": "மேலும் {days} நாட்கள் இலவசமாகப் பெறுக",
+    "cancelOfferMoreDaysApplied": "முடிந்தது. உங்கள் இலவச சோதனை இப்போது {date} வரை நீடிக்கும்.",
+    "cancelOfferPerMonthFirstYear": "முதல் ஆண்டுக்கு {price}/மாதம்",
+    "cancelOfferPerMonthNextYear": "அடுத்த ஆண்டுக்கு {price}/மாதம்",
+    "cancelOfferBilledYearly": "ஆண்டுக்கு ஒருமுறை கட்டணம்: {amount} ({date} அன்று), பிறகு ஆண்டுக்கு {renewal}. இன்று எந்தக் கட்டணமும் வசூலிக்கப்படாது.",
+    "cancelOfferSwitchToYearly": "உங்கள் திட்டம் ஆண்டுத் திட்டமாக மாறும். ஆண்டுக்கு ஒருமுறை கட்டணம்: {amount} ({date} அன்று), பிறகு ஆண்டுக்கு {renewal}. இன்று எந்தக் கட்டணமும் வசூலிக்கப்படாது.",
+    "cancelOfferStayPerMonth": "{price}/மாதம் கட்டணத்தில் தொடரவும்",
+    "cancelOfferBilledApplied": "முடிந்தது. {amount} தொகை {date} அன்று வசூலிக்கப்படும்.",
+    "cancelOfferConfirmTitle": "{amount} ({date} அன்று வசூலிக்கப்படும்)",
+    "cancelOfferConfirmBody": "அதாவது ஆண்டு முழுவதும் {price}/மாதம், பிறகு ஆண்டுக்கு {renewal}. இன்று எந்தக் கட்டணமும் வசூலிக்கப்படாது.",
+    "cancelOfferConfirmSwitchBody": "உங்கள் திட்டம் ஆண்டுத் திட்டமாக மாறும். அதாவது ஆண்டு முழுவதும் {price}/மாதம், பிறகு ஆண்டுக்கு {renewal}. இன்று எந்தக் கட்டணமும் வசூலிக்கப்படாது.",
+    "cancelOfferConfirmKeep": "என் திட்டத்தைத் தொடரவும்",
+    "deviceCalendarTitle": "சாதன நாட்காட்டி",
+    "deviceCalendarConnectBody": "கூட்டக் குறிப்புகள் மற்றும் அரட்டைக்காக இந்தச் சாதனத்திலிருந்து நாட்காட்டிகளை ஒத்திசைக்கவும்.",
+    "deviceCalendarAccessOff": "நாட்காட்டி அணுகல் முடக்கப்பட்டுள்ளது. அமைப்புகளில் அதை இயக்கவும்.",
+    "deviceCalendarNoCalendars": "இந்தச் சாதனத்தில் நாட்காட்டிகள் இல்லை.",
+    "deviceCalendarOnThisDevice": "இந்தச் சாதனத்தில்",
+    "deviceCalendarSynced": "நாட்காட்டி ஒத்திசைக்கப்பட்டுள்ளது",
+    "paywallTrialMonthlyNoTrial": "இலவச சோதனை இல்லை",
+    "paywallTrialChargedToday": "{price}, இன்றே கட்டணம்",
+    "paywallPlanHeadline": "Omi Pro மூலம் நீங்கள் பெறுவது இதோ.",
+    "syncWaitingAutoRetry": "உங்கள் ஆடியோ இந்த ஃபோனில் சேமிக்கப்பட்டுள்ளது. Omi அதை தானாகவே பதிவேற்றுவதற்குத் தொடர்ந்து முயற்சிக்கும்.",
+    "syncBackupChecking": "நேரலையில் பதிவு செய்யப்பட்ட அனைத்து ஆடியோவையும் சர்வர் பெற்றுள்ளதா என்று Omi சரிபார்க்கிறது.",
+    "syncDeleteWholeRecording": "இது இந்தப் பதிவில் உள்ள அனைத்து {count} ஆடியோ கோப்புகளையும் நீக்கும்.",
+    "syncPhonePending": "இந்த ஃபோனில் உறுதிப்படுத்தப்பட்ட டிரான்ஸ்கிரிப்ஷன் இல்லாத {duration}",
+    "syncReviewRecordings": "பதிவுகளை மதிப்பாய்வு செய்யவும்",
+    "syncPhoneReviewBody": "இந்த ஃபோனில் உள்ள {duration} பதிவுகளை டிரான்ஸ்கிரிப்ஷனுக்காக Omi-க்கு அனுப்பவா? இது க்ளவுட் நிமிடங்களைப் பயன்படுத்தும்.",
+    "syncSendToCloud": "க்ளவுட்டுக்கு அனுப்பவும்",
+    "syncKeepOnPhone": "ஃபோனில் வைத்திருக்கவும்",
+    "syncPhoneReviewFailed": "இந்தப் பதிவுகள் தற்போது க்ளவுட் டிரான்ஸ்கிரிப்ஷனுக்குக் கிடைக்கவில்லை. பின்னர் மீண்டும் முயலுங்கள்.",
+    "checkingRecording": "பதிவைச் சரிபார்க்கிறது…",
+    "noFailedRecordings": "தோல்வியுற்ற பதிவுகள் இல்லை",
+    "reprocessShort": "மீண்டும் செயலாக்கவும்",
+    "chatSourcesCount": "{count, plural, =1{1 மூலம்} other{{count} மூலங்கள்}}",
+    "taskProjects": "திட்டங்கள்",
+    "taskProjectUnknown": "திட்டம் கிடைக்கவில்லை",
+    "taskProjectNew": "புதிய திட்டம்",
+    "taskProjectRename": "திட்டத்தின் பெயரை மாற்றவும்",
+    "taskProjectArchive": "திட்டத்தைக் காப்பகப்படுத்தவும்",
+    "taskProjectRestore": "திட்டத்தை மீட்டமைக்கவும்",
+    "taskProjectAnchor": "இந்தத் திட்டத்தைத் தொடங்க ஒதுக்கப்படாத பணியைத் தேர்ந்தெடுக்கவும்.",
+    "taskProjectName": "திட்டப் பெயர்",
+    "taskProjectMove": "திட்டத்திற்கு நகர்த்தவும்",
+    "taskProjectError": "திட்டத்தைப் புதுப்பிக்க முடியவில்லை. மீண்டும் முயலுங்கள்.",
+    "taskProjectLoadError": "திட்டங்களை ஏற்ற முடியவில்லை.",
+    "taskProjectPartial": "சில பணிகளை நகர்த்த முடியவில்லை. திட்டமும் பணிகளும் ஒரே இலக்கைப் பகிர்கின்றனவா எனச் சரிபார்க்கவும்.",
+    "taskProjectArchived": "காப்பகப்படுத்தப்பட்டது",
+    "taskProjectMismatch": "ஒரே இலக்குள்ள திறந்த திட்டத்தைத் தேர்ந்தெடுக்கவும்.",
+    "taskProjectAuto": "{name} இல் சேர்க்கப்பட்டது",
+    "taskProjectCreateFailed": "புதிய திட்டத்தை உருவாக்க முடியவில்லை. இந்தப் பணிக்கு ஏற்கனவே ஒரு திட்டம் இருக்கலாம்.",
+    "projectCreateAction": "ப்ராஜெக்டை உருவாக்கவும்",
+    "projectFirstTask": "முதல் பணி",
+    "projectChooseTask": "ஏற்கனவே உள்ள பணியைத் தேர்ந்தெடுக்கவும்",
+    "projectNoProjects": "இன்னும் ப்ராஜெக்ட்கள் இல்லை",
+    "projectEmptyHint": "தொடர்புடைய பணிகளை ஒரு ப்ராஜெக்டில் குழுவாக்கி ஒன்றாக வைக்கவும்.",
+    "projectAlreadyExists": "இந்தப் பெயரில் ஒரு ப்ராஜெக்ட் ஏற்கனவே உள்ளது.",
+    "projectArchivedHint": "பணிகளைச் சேர்க்கும் முன் இந்தப் ப்ராஜெக்டை மீட்டெடுக்கவும்.",
+    "projectSavedTaskRetry": "பணி சேமிக்கப்பட்டது. ப்ராஜெக்டை உருவாக்குவதை முடிக்க மீண்டும் முயலுங்கள்.",
+    "projectUseTask": "இந்தப் பணியைப் பயன்படுத்தவும்",
+    "projectChooseTitle": "பணியைத் தேர்ந்தெடுக்கவும்",
+    "projectCreatedFeedback": "ப்ராஜெக்ட் உருவாக்கப்பட்டது",
+    "taskProjectPickerTitle": "ப்ராஜெக்ட்",
+    "syncDetailsWaitingToUpload": "பதிவேற்றுவதற்காக காத்திருக்கிறது",
+    "syncDetailsOnDeviceOnly": "சாதனத்தில் மட்டுமே"
 }

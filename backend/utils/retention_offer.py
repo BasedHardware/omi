@@ -5,24 +5,19 @@ live subscription and clears any scheduled cancellation, so the reader stays sub
 """
 
 import logging
-import uuid
 from dataclasses import dataclass
 from typing import Any, Optional
 
 import stripe
 
 from config import prepaid_code_redeem
-from utils import local_currency
+from utils import local_currency, offer_redemption
 
 logger = logging.getLogger(__name__)
 
 COUPON_ID = 'omi-retention-50off-3mo'
 PERCENT_OFF = 50
 DURATION_MONTHS = 3
-USED_METADATA_KEY = 'omi_retention_offer_subscription'  # the subscription that claimed it
-APPLIED_METADATA_KEY = 'omi_retention_offer_applied'  # on the subscription, written with the discount
-LOCK_TTL_SECONDS = 120
-
 _ELIGIBLE_STATUSES = frozenset({'active', 'past_due'})
 
 
@@ -65,6 +60,13 @@ def _has_discount(sub: Any) -> bool:
     return bool(_get(sub, 'discounts'))
 
 
+def _has_cancel_offer(sub: Any, customer: Any) -> bool:
+    return bool(
+        _get(_get(customer, 'metadata'), offer_redemption.CANCEL_CLAIM)
+        or _get(_get(sub, 'metadata'), offer_redemption.CANCEL_APPLIED)
+    )
+
+
 def evaluate(sub: Any, customer: Any) -> RetentionOffer:
     """Pure eligibility check over a retrieved Stripe subscription (with price) and its customer."""
     if sub is None:
@@ -75,14 +77,14 @@ def evaluate(sub: Any, customer: Any) -> RetentionOffer:
         return _ineligible('prepaid')
     if _get(sub, 'status') not in _ELIGIBLE_STATUSES:
         return _ineligible('status')
-    if _get(_get(sub, 'metadata') or {}, APPLIED_METADATA_KEY):
+    if _has_cancel_offer(sub, customer) or _get(_get(sub, 'metadata') or {}, offer_redemption.STAY_APPLIED):
         return _ineligible('already_used')
     if _get(sub, 'schedule'):
         return _ineligible('scheduled_change')
     if _has_discount(sub):
         return _ineligible('already_discounted')
     metadata = _get(customer, 'metadata') or {}
-    claimed_by = _get(metadata, USED_METADATA_KEY)
+    claimed_by = _get(metadata, offer_redemption.STAY_CLAIM)
     if claimed_by and claimed_by != _get(sub, 'id'):
         return _ineligible('already_used')
     items = _get(_get(sub, 'items'), 'data') or []
@@ -114,19 +116,12 @@ def evaluate(sub: Any, customer: Any) -> RetentionOffer:
     )
 
 
-def _retrieve(subscription_id: str):
-    sub = stripe.Subscription.retrieve(subscription_id, expand=['items.data.price', 'discounts'])
-    customer_id = _get(sub, 'customer')
-    customer = stripe.Customer.retrieve(customer_id) if customer_id else None
-    return sub, customer
-
-
 def get_offer(subscription_id: Optional[str]) -> RetentionOffer:
     """Never raises: a Stripe failure hides the offer instead of breaking the cancel flow."""
     if not subscription_id:
         return _ineligible('no_subscription')
     try:
-        sub, customer = _retrieve(subscription_id)
+        sub, customer = offer_redemption.retrieve_subscription(subscription_id)
         return evaluate(sub, customer)
     except Exception as exc:  # noqa: BLE001 - offer is optional
         logger.warning('retention offer lookup failed: %s', type(exc).__name__)
@@ -146,37 +141,6 @@ def _ensure_coupon() -> None:
         )
 
 
-_RELEASE_IF_OWNER = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
-
-
-_RENEW_IF_OWNER = (
-    "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('expire', KEYS[1], ARGV[2]) else return 0 end"
-)
-
-
-def _hold_lock(customer_id: str, token: str) -> None:
-    """Renews the lease right before a Stripe write; a worker that lost it stops without writing."""
-    from database.redis_db import r
-
-    if not r.eval(_RENEW_IF_OWNER, 1, f'retention_offer:{customer_id}', token, LOCK_TTL_SECONDS):
-        raise ValueError('lease_lost')
-
-
-def _acquire_lock(customer_id: str) -> Optional[str]:
-    """Per-customer lease; returns the owner token, or None when another worker holds it."""
-    from database.redis_db import r
-
-    token = uuid.uuid4().hex
-    return token if r.set(f'retention_offer:{customer_id}', token, ex=LOCK_TTL_SECONDS, nx=True) else None
-
-
-def _release_lock(customer_id: str, token: str) -> None:
-    """Deletes the lease only if this worker still owns it."""
-    from database.redis_db import r
-
-    r.eval(_RELEASE_IF_OWNER, 1, f'retention_offer:{customer_id}', token)
-
-
 def accept(subscription_id: str) -> RetentionOffer:
     """Claim the offer for this customer, then discount the subscription and keep it renewing.
 
@@ -191,47 +155,44 @@ def accept(subscription_id: str) -> RetentionOffer:
       offer never returns after the 3 discounted months end.
     A retry after any partial failure finishes the same redemption. Raises ValueError(reason).
     """
-    sub, _ = _retrieve(subscription_id)
-    customer_id = _get(sub, 'customer')
-    if not customer_id:
-        raise ValueError('no_customer')
-    token = _acquire_lock(customer_id)
+    _, customer = offer_redemption.retrieve_subscription(subscription_id)
+    customer_id = customer['id']
+    token = offer_redemption.acquire_lock(customer_id)
     if not token:
         raise ValueError('in_progress')
     try:
         # Decide only on state read under the lease: a request that read before another worker
         # redeemed must see that redemption, not its stale copy.
-        sub = stripe.Subscription.retrieve(subscription_id, expand=['items.data.price', 'discounts'])
-        customer = stripe.Customer.retrieve(customer_id)
-        claimed_by = _get(_get(customer, 'metadata') or {}, USED_METADATA_KEY)
-        if claimed_by and claimed_by != subscription_id:
+        sub, customer = offer_redemption.retrieve_subscription(subscription_id, expected_customer=customer_id)
+        claimed_by = _get(_get(customer, 'metadata') or {}, offer_redemption.STAY_CLAIM)
+        if _has_cancel_offer(sub, customer) or (claimed_by and claimed_by != subscription_id):
             raise ValueError('already_used')
-        applied = bool(_get(_get(sub, 'metadata') or {}, APPLIED_METADATA_KEY))
+        applied = bool(_get(_get(sub, 'metadata') or {}, offer_redemption.STAY_APPLIED))
         if applied or _has_retention_coupon(sub):
             if not _has_retention_coupon(sub):
                 raise ValueError('already_used')  # redeemed earlier and the discount has ended
             # Retry after a lost response: finish the bookkeeping, never reapply.
             if not claimed_by:
-                _hold_lock(customer_id, token)
-                _claim(customer_id, subscription_id)
+                offer_redemption.hold_lock(customer_id, token)
+                offer_redemption.claim(customer_id, subscription_id, offer_redemption.STAY_CLAIM)
             # Never touch cancel_at_period_end here: a cancellation made after the redemption
             # belongs to the reader, and a late or repeated request must not undo it.
             if not applied:
-                _hold_lock(customer_id, token)
-                stripe.Subscription.modify(subscription_id, metadata={APPLIED_METADATA_KEY: '1'})
+                offer_redemption.hold_lock(customer_id, token)
+                stripe.Subscription.modify(subscription_id, metadata={offer_redemption.STAY_APPLIED: '1'})
             return RetentionOffer(eligible=True, reason='already_applied')
         offer = evaluate(sub, customer)
         if not offer.eligible:
             raise ValueError(offer.reason)
         if not claimed_by:
-            _hold_lock(customer_id, token)
-            _claim(customer_id, subscription_id)
+            offer_redemption.hold_lock(customer_id, token)
+            offer_redemption.claim(customer_id, subscription_id, offer_redemption.STAY_CLAIM)
         _ensure_coupon()
-        _hold_lock(customer_id, token)
+        offer_redemption.hold_lock(customer_id, token)
         _apply(subscription_id)
         return offer
     finally:
-        _release_lock(customer_id, token)
+        offer_redemption.release_lock(customer_id, token)
 
 
 def _apply(subscription_id: str) -> None:
@@ -248,7 +209,7 @@ def _apply(subscription_id: str) -> None:
             subscription_id,
             discounts=[{'coupon': COUPON_ID}],
             cancel_at_period_end=False,
-            metadata={APPLIED_METADATA_KEY: '1'},
+            metadata={offer_redemption.STAY_APPLIED: '1'},
             idempotency_key=f'retention-apply-{subscription_id}',
         )
         return
@@ -256,30 +217,4 @@ def _apply(subscription_id: str) -> None:
         sub = stripe.Subscription.retrieve(subscription_id, expand=['discounts'])
     if _has_retention_coupon(sub):
         return  # the write landed even though the response failed
-    raise ValueError('unavailable')
-
-
-def _claim(customer_id: str, subscription_id: str) -> None:
-    """Record this subscription as the customer's one redemption.
-
-    The per-customer idempotency key blocks a stale worker from claiming for a second
-    subscription. Stripe also caches a 5xx under that key for 24h, so a failure is never retried
-    blind: the customer is re-read and the saved claim decides.
-    """
-    try:
-        stripe.Customer.modify(
-            customer_id,
-            metadata={USED_METADATA_KEY: subscription_id},
-            idempotency_key=f'retention-claim-{customer_id}',
-        )
-        return
-    except stripe.IdempotencyError:
-        raise ValueError('already_used')
-    except stripe.StripeError:
-        claimed_by = _get(_get(stripe.Customer.retrieve(customer_id), 'metadata') or {}, USED_METADATA_KEY)
-    if claimed_by == subscription_id:
-        return  # the write landed even though the response failed
-    if claimed_by:
-        raise ValueError('already_used')
-    # Nothing claimed and the key holds a cached failure: no claim, no discount; retry after it expires.
     raise ValueError('unavailable')

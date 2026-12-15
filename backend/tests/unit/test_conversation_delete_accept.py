@@ -21,12 +21,15 @@ from fastapi.testclient import TestClient
 
 from database import conversation_batch_purge_jobs as purge_jobs
 from database import conversation_tombstones, legal_holds
+from database.account_deletion_projection_fence import ACCOUNT_DELETION_COLLECTION
 from routers import conversations
 from routers import users as users_router
 from utils import cloud_tasks
 from utils.conversations import deletion_batch_purge
+from utils.memory.memory_system import CanonicalApplyStateUnavailable, ensure_canonical_apply_control_state
 from utils.other import storage
 from utils.support import holds
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_conversation_delete_gate_wait import (  # noqa: F401 - fixtures
     GATE_PATH,
     HOLD_PATH,
@@ -98,6 +101,12 @@ def _advance(client, seconds):
 def plane(monkeypatch, gate_client):
     """One in-memory Firestore for rows, tombstones, obligations, the gate and the hold."""
     client = gate_client
+
+    def document(path):
+        collection, document_id = path.split('/', 1)
+        return client.collection(collection).document(document_id)
+
+    monkeypatch.setattr(client, 'document', document, raising=False)
     monkeypatch.setattr(conversation_tombstones, 'db', client)
     monkeypatch.setattr(conversation_tombstones, '_in_transaction', lambda _c, body: body(_Transaction(client)))
     monkeypatch.setattr('database._client.get_firestore_client', lambda: client)
@@ -306,6 +315,57 @@ def test_account_deletion_supersedes_an_accepted_delete(plane, cascade):
     assert outcomes == ['no_tombstone']
     assert cascade.erased == []
     assert _erasure(plane, 'c1') is None
+
+
+@pytest.mark.parametrize('race', [False, True])
+def test_account_deletion_projection_fence_holds_erasure(plane, cascade, monkeypatch, race):
+    plane.docs[GATE_PATH] = _gate_doc()
+    assert _accept_behind_peer(cascade).status_code == 204
+    plane.docs.pop(GATE_PATH)
+    deletion_batch_purge.reconcile_conversation_batch_purges()
+    job, generation, _ = cascade.sent[-1]
+    marker_path = f'{ACCOUNT_DELETION_COLLECTION}/{UID}'
+    marker = {'wipe_status': 'running'}
+    if not race:
+        plane.docs[marker_path] = marker
+
+    def erase(uid, _cid, _sources):
+        # The marker arrives after preflight but before canonical apply.
+        plane.docs[marker_path] = marker
+        client = StrictFirestore({(ACCOUNT_DELETION_COLLECTION, uid): marker})
+        ensure_canonical_apply_control_state(uid, db_client=client)
+        pytest.fail('canonical apply crossed the deletion fence')
+
+    eraser = MagicMock(side_effect=erase)
+    monkeypatch.setattr(conversations, 'erase_accepted_conversation', eraser)
+    cascade.app.include_router(users_router.router)
+    cascade.app.dependency_overrides[users_router.verify_conversation_batch_purge_cloud_tasks_oidc] = lambda: 0
+    before = purge_jobs._now()
+    with TestClient(cascade.app) as client:
+        response = client.post(
+            '/v1/conversations/deletion-batch-purges/run',
+            json={'job_id': job, 'generation': generation, 'kind': 'erasure'},
+        )
+    assert response.status_code == 200 and response.json()['outcome'] == 'held'
+    assert eraser.call_count == int(race)
+    owed = _erasure(plane, 'c1')
+    assert owed['last_outcome'] == 'held' and owed['lease_until'] is None
+    assert owed['due_at'] >= before + timedelta(seconds=purge_jobs.HOLD_RECHECK_SECONDS)
+    assert _hidden(plane, 'c1') and _tombstone(plane, 'c1') and not cascade.erased
+
+
+@pytest.mark.parametrize('failure', ['unreadable', 'malformed'])
+def test_canonical_apply_state_failures_still_fail_erasure(plane, cascade, failure):
+    plane.docs[GATE_PATH] = _gate_doc()
+    assert _accept_behind_peer(cascade).status_code == 204
+    plane.docs.pop(GATE_PATH)
+    deletion_batch_purge.reconcile_conversation_batch_purges()
+    job, generation, _ = cascade.sent[-1]
+    eraser = MagicMock(side_effect=CanonicalApplyStateUnavailable(f'canonical apply control state is {failure}'))
+    with pytest.raises(CanonicalApplyStateUnavailable, match=failure):
+        purge_jobs.run_erasure_job(job, generation, erase=eraser)
+    assert _erasure(plane, 'c1')['last_outcome'] == 'failed'
+    assert _hidden(plane, 'c1') and not cascade.erased
 
 
 def test_reconciler_redrives_a_lost_erasure_task_and_an_old_consumer_cannot_drop_it(plane, cascade):

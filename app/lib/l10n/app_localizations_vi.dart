@@ -292,7 +292,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Thao tác này sẽ kết hợp $count cuộc trò chuyện thành một. Tất cả nội dung sẽ được gộp và tạo lại.';
+    return 'Thao tác này sẽ kết hợp $count cuộc trò chuyện thành một. Các cuộc trò chuyện gốc sẽ bị xóa và không thể khôi phục.';
   }
 
   @override
@@ -478,7 +478,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get integrations => 'Tích hợp';
 
   @override
-  String get feedbackBug => 'Phản hồi / Báo lỗi';
+  String get suggestFeature => 'Đề xuất tính năng';
 
   @override
   String get helpCenter => 'Trung tâm trợ giúp';
@@ -958,16 +958,6 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return 'Đã sử dụng $used trong số $limit phút trong tháng này';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return 'Đã sử dụng $used trong số $limit từ trong tháng này';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return 'Đã thu được $used trong số $limit thông tin chi tiết trong tháng này';
   }
 
   @override
@@ -4594,9 +4584,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Không có quyền truy cập dữ liệu cụ thể nào được cấu hình.';
 
   @override
-  String get basicPlanDescription => '300 phút cao cấp + không giới hạn trên thiết bị';
-
-  @override
   String get minutes => 'phút';
 
   @override
@@ -5864,10 +5851,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get cloudProvider => 'Nhà cung cấp đám mây';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 phút cao cấp mỗi tháng. Chọn Trên thiết bị để phiên âm miễn phí không giới hạn.';
-
-  @override
   String get viewUsage => 'Xem mức sử dụng';
 
   @override
@@ -5941,10 +5924,6 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Tiêu hao pin sẽ tăng đáng kể.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 phút cao cấp mỗi tháng. Chọn Trên thiết bị để phiên âm miễn phí không giới hạn. ';
 
   @override
   String get audioProcessedLocally =>
@@ -7659,6 +7638,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String mcpServerConnected(int count) {
     return 'Đã kết nối thành công $count công cụ';
   }
+
+  @override
+  String get mcpSignInNeeded => 'Kết nối này cần đăng nhập lại.';
 
   @override
   String get mcpConnectionFailed => 'Không thể kết nối đến máy chủ MCP';
@@ -10180,6 +10162,17 @@ class AppLocalizationsVi extends AppLocalizations {
       locale: localeName,
       other: '$count việc',
       one: '1 việc',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Bạn có $count việc chưa hoàn thành',
+      one: 'Bạn có 1 việc chưa hoàn thành',
     );
     return '$_temp0';
   }
@@ -14618,6 +14611,16 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Theo năm: $monthly/tháng năm đầu';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Thanh toán theo năm: năm đầu $price, sau đó $yearly mỗi năm';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Cùng gói, thanh toán mỗi năm một lần';
 
   @override
@@ -14629,10 +14632,23 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Năm đầu';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/tháng, $price mỗi năm';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Thanh toán hôm nay';
 
   @override
   String get yearlySwitchRenews => 'Gia hạn';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date với giá $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Đã gồm khoản tín dụng cho phần còn lại của tháng này.';
@@ -15213,6 +15229,19 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Khoản thanh toán hằng năm $yearly của bạn không thành công. Từ ngày $date trở đi, chúng tôi sẽ chuyển bạn sang gói hằng tháng với giá $monthly mỗi tháng. Hãy cập nhật thẻ để tiếp tục gói hằng năm, hoặc hủy trong $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Bạn hiện đang dùng gói hằng tháng';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'Vào ngày $date, $price đã được trừ và gói sẽ gia hạn hằng tháng. Hủy trong $settings. Để được hoàn tiền, hãy viết thư tới $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Gói Omi của bạn chưa bắt đầu. Hãy cập nhật thẻ để bật gói.';
 
   @override
@@ -15302,12 +15331,7 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Bạn đã dùng hết $minutes phút của tháng này';
-  }
-
-  @override
-  String get freeCapBody => 'Omi vẫn đang ghi âm. Chọn cách tiếp tục chép lời.';
+  String get freeCapBody => 'Omi vẫn đang ghi âm.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15320,6 +15344,12 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Chép lời các bản ghi đang chờ';
+
+  @override
+  String get planChoiceRowTitle => 'Omi vẫn đang ghi âm';
+
+  @override
+  String get planChoiceRowSubtitle => 'Chọn cách tiếp tục chép lời';
 
   @override
   String get freeCapPhoneSubtitle => 'Miễn phí. Giữ nguyên cho đến khi bạn chuyển lại.';
@@ -15596,6 +15626,12 @@ class AppLocalizationsVi extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Đã đặt hàng. Kiểm tra email để xem xác nhận.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Đổi mã trả trước';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Chỉ có thể đổi mã đã được thanh toán đầy đủ trước tại đây.';
+
+  @override
   String get prepaidCodeEntry => 'Bạn có mã?';
 
   @override
@@ -15843,7 +15879,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get pairingClosedCheckCharge => 'Vẫn không có đèn? Sạc trong vài phút.';
 
   @override
-  String get pairingClosedCheckNear => 'Để Omi cạnh điện thoại, rồi thử lại.';
+  String get pairingClosedCheckNear => 'Đặt thiết bị cạnh điện thoại, rồi thử lại.';
 
   @override
   String get pairingPickerClosed => 'Đã đóng cửa sổ ghép nối.';
@@ -15909,7 +15945,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi đang ghi âm một cuộc trò chuyện. Hãy kết thúc trước rồi quay lại để dạy Omi giọng nói của bạn.';
+      'Omi đang ghi âm một cuộc trò chuyện. Hãy mở cuộc trò chuyện đó ở đầu Trang chủ và nhấn “Kết thúc cuộc trò chuyện”, rồi quay lại để dạy Omi giọng nói của bạn.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16028,7 +16064,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get homeLockedSubtitle => 'Được lưu an toàn · Mở khóa để đọc';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Được lưu an toàn cho đến khi hạn mức của bạn được đặt lại';
+  String get homeLockedSubtitleNoPlans => 'Được lưu trữ an toàn · Nâng cấp để xử lý';
 
   @override
   String get homeTakingLonger => 'Mất lâu hơn bình thường';
@@ -16257,7 +16293,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Không thấy trong danh sách? Hãy bật thiết bị, đặt gần điện thoại rồi ghép nối như thiết bị mới.';
+      'Các thiết bị đã thiết lập trên điện thoại này sẽ hiển thị ở phía trên và không xuất hiện khi bạn ghép nối một thiết bị mới. Không có trong danh sách? Hãy bật thiết bị, giữ gần điện thoại của bạn, rồi ghép nối.';
 
   @override
   String get voiceSetupTitle => 'Dạy Omi nhận biết giọng nói';
@@ -16373,6 +16409,12 @@ class AppLocalizationsVi extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Kết thúc cuộc trò chuyện và dạy';
 
   @override
+  String get voiceProfileOmiPaused => 'Omi của bạn đang tạm dừng. Hãy tiếp tục ghi âm để dạy Omi giọng nói của bạn.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Không thể tiếp tục ghi âm. Hãy thử lại.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Không thể kết thúc cuộc trò chuyện. Hãy thử lại.';
 
   @override
@@ -16431,6 +16473,18 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Đang chờ xử lý';
+
+  @override
+  String get heldAudioWaitingStatus => 'Đang chờ xử lý';
+
+  @override
+  String get heldAudioKeptNotice => 'Đã lưu trên điện thoại của bạn. Máy chủ của chúng tôi giữ nó trong 60 ngày.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Nâng cấp để xử lý ngay';
+
+  @override
   String get cloudHeldAudioBody => 'Xử lý ngay sẽ dùng số phút của tháng này, bắt đầu từ bản ghi mới nhất.';
 
   @override
@@ -16453,16 +16507,8 @@ class AppLocalizationsVi extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Không có gì đang chờ xử lý';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Đang chờ gia hạn số phút';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Được xử lý miễn phí sau khi số phút của bạn được gia hạn vào $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Được xử lý miễn phí sau $date';
   }
 
   @override
@@ -17147,4 +17193,308 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Được ạ. Thứ Sáu lúc 10 giờ còn trống. Bạn gọi lại trước thứ Tư thì chúng tôi giữ chỗ.';
+
+  @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Đang chuẩn bị $doneString/$totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'Đã lưu $savedString/$totalString tệp. Không đọc được $failedString tệp.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Không đủ dung lượng trống. Cần khoảng $gigabytesString GB trống để lưu âm thanh này.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count bản ghi âm không thể khớp với tài khoản của bạn',
+      one: '1 bản ghi âm không thể khớp với tài khoản của bạn',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Các bản ghi âm này có thể đến từ một tài khoản khác đã dùng trên điện thoại này.',
+      one: 'Bản ghi âm này có thể đến từ một tài khoản khác đã dùng trên điện thoại này.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneOnlyDownloadAll => 'Tải xuống tất cả';
+
+  @override
+  String get captureCheckSttKey => 'Kiểm tra khóa API';
+
+  @override
+  String get captureSttAudioRefused => 'Một phần âm thanh chưa được phiên âm';
+
+  @override
+  String get capturePhoneWarm => 'Điện thoại nóng, tạm dừng';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Nhận thêm $days ngày miễn phí. Bản dùng thử của bạn giờ kéo dài đến $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Nhận thêm $days ngày miễn phí';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Xong. Bản dùng thử miễn phí của bạn giờ kéo dài đến $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/tháng cho năm đầu tiên';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/tháng cho năm tiếp theo';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Thanh toán mỗi năm một lần: $amount vào $date, sau đó $renewal mỗi năm. Hôm nay bạn không bị trừ tiền.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Gói của bạn chuyển sang thanh toán theo năm. Thanh toán mỗi năm một lần: $amount vào $date, sau đó $renewal mỗi năm. Hôm nay bạn không bị trừ tiền.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Ở lại với $price/tháng';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Xong. Bạn sẽ bị tính $amount vào $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount, thanh toán vào $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Tương đương $price/tháng trong một năm, sau đó $renewal mỗi năm. Hôm nay bạn không bị trừ tiền.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Gói của bạn chuyển sang thanh toán theo năm. Tương đương $price/tháng trong một năm, sau đó $renewal mỗi năm. Hôm nay bạn không bị trừ tiền.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Giữ gói của tôi';
+
+  @override
+  String get deviceCalendarTitle => 'Lịch trên thiết bị';
+
+  @override
+  String get deviceCalendarConnectBody => 'Đồng bộ lịch từ thiết bị này cho ghi chú cuộc họp và trò chuyện.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Quyền truy cập lịch đang tắt. Bật trong Cài đặt.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Không có lịch trên thiết bị này.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Trên thiết bị này';
+
+  @override
+  String get deviceCalendarSynced => 'Đã đồng bộ lịch';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Không có dùng thử miễn phí';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, thu phí hôm nay';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Đây là những gì bạn nhận được với Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Âm thanh của bạn đã được lưu trên điện thoại này. Omi sẽ tiếp tục cố gắng tải lên tự động.';
+
+  @override
+  String get syncBackupChecking => 'Omi đang kiểm tra xem máy chủ đã nhận tất cả âm thanh được ghi trực tiếp hay chưa.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Thao tác này sẽ xóa tất cả $count tệp âm thanh trong bản ghi này.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration trên điện thoại này chưa được xác nhận chép lời';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Xem lại bản ghi âm';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Gửi $duration bản ghi âm từ điện thoại này đến Omi để chép lời? Thao tác này sẽ dùng số phút đám mây.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Gửi lên đám mây';
+
+  @override
+  String get syncKeepOnPhone => 'Lưu trên điện thoại';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Hiện chưa thể chép lời trên đám mây cho các bản ghi âm này. Vui lòng thử lại sau.';
+
+  @override
+  String get checkingRecording => 'Đang kiểm tra bản ghi…';
+
+  @override
+  String get noFailedRecordings => 'Không có bản ghi thất bại';
+
+  @override
+  String get reprocessShort => 'Xử lý lại';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count nguồn',
+      one: '1 nguồn',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Dự án';
+
+  @override
+  String get taskProjectUnknown => 'Dự án không khả dụng';
+
+  @override
+  String get taskProjectNew => 'Dự án mới';
+
+  @override
+  String get taskProjectRename => 'Đổi tên dự án';
+
+  @override
+  String get taskProjectArchive => 'Lưu trữ dự án';
+
+  @override
+  String get taskProjectRestore => 'Khôi phục dự án';
+
+  @override
+  String get taskProjectAnchor => 'Chọn một nhiệm vụ chưa được chỉ định để bắt đầu dự án này.';
+
+  @override
+  String get taskProjectName => 'Tên dự án';
+
+  @override
+  String get taskProjectMove => 'Chuyển đến dự án';
+
+  @override
+  String get taskProjectError => 'Không thể cập nhật dự án. Vui lòng thử lại.';
+
+  @override
+  String get taskProjectLoadError => 'Không thể tải dự án.';
+
+  @override
+  String get taskProjectPartial =>
+      'Không thể di chuyển một số nhiệm vụ. Hãy kiểm tra dự án và các nhiệm vụ có cùng mục tiêu.';
+
+  @override
+  String get taskProjectArchived => 'Đã lưu trữ';
+
+  @override
+  String get taskProjectMismatch => 'Chọn một dự án đang mở có cùng mục tiêu.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Đã thêm vào $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Không thể tạo dự án mới. Nhiệm vụ này có thể đã có dự án.';
+
+  @override
+  String get projectCreateAction => 'Tạo dự án';
+
+  @override
+  String get projectFirstTask => 'Nhiệm vụ đầu tiên';
+
+  @override
+  String get projectChooseTask => 'Chọn nhiệm vụ hiện có';
+
+  @override
+  String get projectNoProjects => 'Chưa có dự án nào';
+
+  @override
+  String get projectEmptyHint => 'Nhóm các nhiệm vụ liên quan vào một dự án để giữ chúng cùng nhau.';
+
+  @override
+  String get projectAlreadyExists => 'Đã có dự án với tên này.';
+
+  @override
+  String get projectArchivedHint => 'Khôi phục dự án này trước khi thêm nhiệm vụ.';
+
+  @override
+  String get projectSavedTaskRetry => 'Đã lưu nhiệm vụ. Hãy thử lại để hoàn tất việc tạo dự án.';
+
+  @override
+  String get projectUseTask => 'Dùng nhiệm vụ này';
+
+  @override
+  String get projectChooseTitle => 'Chọn nhiệm vụ';
+
+  @override
+  String get projectCreatedFeedback => 'Đã tạo dự án';
+
+  @override
+  String get taskProjectPickerTitle => 'Dự án';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Đang chờ tải lên';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Chỉ trên thiết bị';
 }

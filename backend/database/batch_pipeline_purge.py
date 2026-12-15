@@ -324,7 +324,7 @@ def _erase_artifact(
     namespace: str,
     snapshot: Any,
     data: dict[str, Any],
-    delete_uri: Callable[[str, str], None],
+    delete_uri: Callable[[str, str], object],
     fence: Callable[[Any], None] | None = None,
     client: Any = None,
 ) -> bool:
@@ -375,7 +375,7 @@ def purge_batch_owner(
     reason: str = 'deleted',
     protection_generation: int | None = None,
     namespaces: Iterable[str] = NAMESPACES,
-    delete_uri: Callable[[str, str], None] | None = None,
+    delete_uri: Callable[[str, str], object] | None = None,
 ) -> int:
     """Fence first; erase objects before metadata so partial failures can retry.
 
@@ -421,6 +421,10 @@ def purge_batch_owner(
         delete_uri = delete_batch_object
     # Sweep before deleting reservations: crash orphans have no receipt URI.
     # Failure leaves metadata and quota reachable and the purge incomplete.
+    if default_storage_cleanup and conversation_id is None:
+        from database.pendant_journal_erasure import erase_owner
+
+        erase_owner(uid, client=client)
     if default_storage_cleanup:
         purge_record_wal_owner(uid, conversation_id)
     deleted = 0
@@ -533,7 +537,7 @@ def _purge_owner_fairness(client: Any, namespace: str, key: str, *, preserve_pin
         control = snapshot.to_dict() or {'rings': {}}
         owner_ref = client.collection(f'{namespace}_owners').document(key)
         pin = pin_fields(owner_ref.get(transaction=transaction).to_dict() or {}) if preserve_pin else {}
-        queue_keys = {f'{priority}_{key}' for priority in range(3)}
+        queue_keys = {f'{priority}_{key}' for priority in range(4)}
         for priority, ring in control.get('rings', {}).items():
             control['rings'][priority] = [value for value in ring if value not in queue_keys]
         if snapshot.exists:
@@ -547,7 +551,7 @@ def _purge_owner_fairness(client: Any, namespace: str, key: str, *, preserve_pin
         transaction.delete(client.collection(f'{namespace}_merge_holds').document(key))
 
     remove(client.transaction())
-    queues = [('queues', f'{priority}_{key}') for priority in range(3)]
+    queues = [('queues', f'{priority}_{key}') for priority in range(4)]
     mirror_refresh(namespace, [('control', scheduler_control_key(key)), ('owners', key), *queues])
 
 

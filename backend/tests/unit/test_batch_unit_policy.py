@@ -99,7 +99,11 @@ def test_cohort_registry_and_live_switch_contract():
             if key
             in {
                 'BATCH_ALLOWANCE_PARK_ENABLED',
+                'BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED',
+                'BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED',
+                'BATCH_IDLE_BACKLOG_OPEN_EXEMPT',
                 'BATCH_ALLOWANCE_INTAKE_PARK_ENABLED',
+                'BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED',
                 'BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED',
                 'BATCH_PIPELINE_SERVING_PROJECTION_SWEEP',
                 'BATCH_PIPELINE_PROJECTION_STRIPING_ENABLED',

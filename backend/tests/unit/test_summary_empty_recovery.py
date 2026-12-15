@@ -13,8 +13,8 @@ from services import summary_debt_repair as repair
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_sync_cross_job_assignment import chunk, intake
 from utils.conversations import summary_delivery as delivery
-from utils.enrichment import custody, outbox
-from utils.observability import queue_flow_transaction
+from utils.enrichment import age_gate, custody, outbox
+from utils.observability import batch_rollout, queue_flow_transaction
 
 CONVERSATION = ('users', 'u', 'conversations', 'c')
 KEY = outbox.key('u', 'c')
@@ -246,9 +246,14 @@ def test_first_week_nonempty_attempt_failure_persists_receipt(store, monkeypatch
     assert store.rows[CONVERSATION]['first_week_outcome'] is None
 
 
-def test_three_owned_empty_outputs_exhaust_once_and_preserve_structured_content(store):
-    store.rows[OUTBOX].update(dormant=False, summary_empty_failures=0)
+@pytest.mark.parametrize('engine', ['go', 'python'])
+def test_three_owned_empty_outputs_exhaust_once_and_preserve_structured_content(store, engine, monkeypatch):
+    store.rows[OUTBOX].update(
+        dormant=False, summary_empty_failures=0, batch_rollout_engine=engine, batch_rollout_accepted_at=1
+    )
     store.rows[CONVERSATION].update(summary_blocked_reason=None, summary_due_at=220)
+    tracked = Mock()
+    monkeypatch.setattr(batch_rollout, 'observe_session', tracked)
     before = deepcopy(store.rows[CONVERSATION]['structured'])
     outcomes = [
         summary_processing.record_empty_failure(store, outbox.COLLECTION, KEY, 'worker', 'old-token') for _ in range(3)
@@ -262,6 +267,11 @@ def test_three_owned_empty_outputs_exhaust_once_and_preserve_structured_content(
     assert store.rows[OUTBOX].get('expires_at') is None
     assert store.rows[CONVERSATION]['summary_due_at'] is None
     assert store.rows[CONVERSATION]['structured'] == before
+    assert (
+        summary_processing.record_empty_failure(store, outbox.COLLECTION, KEY, 'worker', 'old-token')
+        is summary_processing.EmptyFailureOutcome.STALE
+    )
+    tracked.assert_called_once_with(engine, 'error')
 
 
 def test_lost_ack_preserves_a_banked_summary_despite_owner_change(store, monkeypatch):
@@ -338,7 +348,14 @@ def test_final_record_replacement_rearms_in_its_assignment_transaction(store, re
 
 @pytest.mark.parametrize(
     'target,expected',
-    [('absent', []), ('receipt', []), ('live', ['done']), *((r, ['parked']) for r in delivery.EMPTY_BLOCKED_REASONS)],
+    [
+        ('absent', []),
+        ('receipt', []),
+        ('live', ['done']),
+        ('age_gate', ['parked']),
+        ('leased_age_gate', []),
+        *((r, ['parked']) for r in delivery.EMPTY_BLOCKED_REASONS),
+    ],
 )
 def test_redirect_accounts_for_surviving_custody_and_preserves_empty_budgets(store, monkeypatch, target, expected):
     donor_key = outbox.key('u', 'donor')
@@ -350,6 +367,11 @@ def test_redirect_accounts_for_surviving_custody_and_preserves_empty_budgets(sto
         store.rows[OUTBOX] = {'dormant': True, 'summary_seen': True}
     elif target == 'live':
         store.rows[OUTBOX].update(dormant=False, due_at=240, summary_blocked_reason=None)
+    elif target in {'age_gate', 'leased_age_gate'}:
+        store.rows[OUTBOX] = age_gate.park_row(store.rows[OUTBOX], now=100)
+        store.rows[OUTBOX].update(merge_hold=True, summary_blocked_reason=None)
+        if target == 'leased_age_gate':
+            store.rows[OUTBOX].update(dormant=False, due_at=240, lease_until=250, owner='other-worker')
     else:
         store.rows[OUTBOX]['summary_blocked_reason'] = target
 
@@ -363,6 +385,12 @@ def test_redirect_accounts_for_surviving_custody_and_preserves_empty_budgets(sto
     monkeypatch.setattr(queue_flow_transaction, 'record_queue_rows', lambda *args: events.append(args))
     monkeypatch.setattr(outbox, 'get_firestore_client', lambda: store)
     monkeypatch.setattr(custody, 'assert_batch_write_allowed', privacy_snapshot)
+    if target == 'leased_age_gate':
+        with pytest.raises(outbox.FirstSummaryCallbackPending, match='waiting for a lease'):
+            custody.transfer_redirect(donor_key, 'old-token', 'worker', 'c', now=200)
+        assert source in store.rows and store.rows[OUTBOX]['owner'] == 'other-worker'
+        assert not events
+        return
     result = custody.transfer_redirect(donor_key, 'old-token', 'worker', 'c', now=200)
     assert source not in store.rows
     assert events == [('enrichment_outbox', event, 1) for event in expected]
@@ -370,6 +398,10 @@ def test_redirect_accounts_for_surviving_custody_and_preserves_empty_budgets(sto
     if target in delivery.EMPTY_BLOCKED_REASONS:
         assert result is None and pending['dormant'] and pending['due_at'] is None
         assert pending['summary_blocked_reason'] == target and pending['summary_empty_failures'] == 3
+    elif target == 'age_gate':
+        assert result is None and pending['dormant'] and pending['due_at'] is None
+        assert pending['deferred_reason'] == age_gate.REASON and pending['deferred_since'] == 100
+        assert pending['merge_hold'] and pending['task_due_at'] is None
     else:
         assert result and not pending['dormant'] and pending['due_at'] == 220
 

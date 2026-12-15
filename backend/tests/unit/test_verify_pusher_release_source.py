@@ -60,7 +60,7 @@ def history(tmp_path_factory):
         path = repository / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes((ROOT / relative).read_bytes())
-    control = repository / "backend/scripts/shared_helper.py"
+    control = repository / "backend/scripts/pusher_prod_canary.py"
     control.parent.mkdir(parents=True, exist_ok=True)
     control.write_text("# control v1\n")
     manifest = repository / "backend/deploy/runtime_env.yaml"
@@ -82,15 +82,36 @@ def history(tmp_path_factory):
         _git(repository, "commit", "-qm", message)
         return _git(repository, "rev-parse", "HEAD")
 
+    for relative in (
+        "backend/charts/pusher/prod_omi_pusher_values.yaml",
+        ".github/workflows/gcp_backend_pusher.yml",
+    ):
+        path = repository / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes((ROOT / relative).read_bytes())
+    unrelated = repository / "backend/scripts/run-emulator-proofs.sh"
+    unrelated.write_text("# emulator v1\n")
     source = commit("qualified source")
-    (repository / "unrelated-runtime.py").write_text("# next runtime\n")
+    unrelated.write_text("# emulator v2\n")
     policy["environments"]["prod"]["cloud_run"]["backend"]["env"]["OTHER_FLAG"] = "true"
     manifest.write_text(yaml.safe_dump(policy))
     workflow = commit("unrelated main movement")
+    unrelated.write_text("# emulator v3\n")
+    unrelated_main = commit("another unrelated script change")
+    _git(repository, "checkout", "-q", "--detach", workflow)
     control.write_text("# control v2\n")
     changed_controls = commit("new deployment control")
     policy_commits = {}
-    for kind in ("pusher", "config_map", "chart", "alert", "missing", "inverse_helper", "inverse_dependency"):
+    for kind in (
+        "pusher",
+        "config_map",
+        "chart",
+        "alert",
+        "missing",
+        "inverse_helper",
+        "inverse_dependency",
+        "workflow",
+    ):
         _git(repository, "checkout", "-q", "--detach", workflow)
         if kind in {"pusher", "config_map"}:
             changed = yaml.safe_load(manifest.read_text())
@@ -104,8 +125,12 @@ def history(tmp_path_factory):
             path = repository / ".github/scripts" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("# changed canary inverse producer\n")
+        elif kind == "workflow":
+            path = repository / ".github/workflows/gcp_backend_pusher.yml"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("name: changed Pusher workflow\n")
         else:
-            relative = "pusher/values.yaml" if kind == "chart" else "monitoring/alerts/policy.yaml"
+            relative = "pusher/prod_omi_pusher_values.yaml" if kind == "chart" else "monitoring/alerts/policy.yaml"
             path = repository / "backend/charts" / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("policy: changed\n")
@@ -117,6 +142,7 @@ def history(tmp_path_factory):
         repository=repository,
         source=source,
         workflow=workflow,
+        unrelated_main=unrelated_main,
         changed_controls=changed_controls,
         policy_commits=policy_commits,
         foreign=foreign,
@@ -135,6 +161,7 @@ def admitted_history(history, isolated_git_env):
 
 def test_unrelated_main_advance_preserves_exact_pin_and_blank_defaults(admitted_history):
     h = admitted_history
+    _git(h.repository, "update-ref", "refs/remotes/origin/main", h.unrelated_main)
     assert h.verifier.admit_source(h.repository, release_sha=h.source, workflow_sha=h.workflow) == h.source
     assert h.verifier.admit_source(h.repository, release_sha="", workflow_sha=h.workflow) == h.workflow
 
@@ -167,9 +194,9 @@ def test_changed_or_stale_deployment_controls_refuse(admitted_history):
 
 
 @pytest.mark.parametrize(
-    "kind", ["pusher", "config_map", "chart", "alert", "missing", "inverse_helper", "inverse_dependency"]
+    "kind", ["pusher", "config_map", "chart", "alert", "missing", "inverse_helper", "inverse_dependency", "workflow"]
 )
-def test_runtime_and_monitoring_policy_cannot_be_downgraded_by_a_pin(admitted_history, kind):
+def test_policy_and_workflow_cannot_be_downgraded_by_a_pin(admitted_history, kind):
     h = admitted_history
     changed = h.policy_commits[kind]
     _git(h.repository, "update-ref", "refs/remotes/origin/main", changed)

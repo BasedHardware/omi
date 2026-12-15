@@ -180,9 +180,9 @@ def apply_silent(store, artifacts, sid, uid, key, approved_digest, *, server_fla
     except UnpinnedPolicyRefused:
         return 'policy_unpinned'
     token = job['silence_disposition']['token']
-    uri = artifacts.find_recovery_result(item, token)
-    if uri:
-        payload = artifacts.load_result(item, uri)
+    recovered = artifacts.recover_result(item, token)
+    if recovered is not None:
+        uri, payload = recovered
         require(result_outcome(payload) == 'silence', 'different_artifact_outcome')
     else:
         payload = silence_payload(duration)

@@ -14,7 +14,7 @@ import importlib
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from google.api_core.exceptions import Aborted
+from google.api_core.exceptions import Aborted, InvalidArgument
 from google.cloud import firestore
 
 
@@ -100,13 +100,13 @@ def test_atomic_projection_and_claim(strict, monkeypatch, mode, wipe_status):
     monkeypatch.delenv('CONVERSATIONS_V3_BATCH_COMMIT_READS', raising=False)
     if mode == 'off':
         monkeypatch.setenv('CONVERSATIONS_V3_BATCH_COMMIT_READS', 'off')
-    batch_get = Mock(wraps=strict.get_all)
-    monkeypatch.setattr(strict, 'get_all', batch_get)
     recording = {'recording': True, 'v3_pending': True}
     strict.rows[R] = recording.copy()
+    token = leases.acquire('synthetic', 'builder', firestore_client=strict)
+    batch_get = Mock(wraps=strict.get_all)
+    monkeypatch.setattr(strict, 'get_all', batch_get)
     if wipe_status is not None:
         strict.rows[(ACCOUNT_DELETION_COLLECTION, 'synthetic')] = {'wipe_status': wipe_status}
-    token = leases.acquire('synthetic', 'builder', firestore_client=strict)
     source = {'id': 'r', 'recording': True, '_v3_revision': 1}
     row = {
         'id': 'c',
@@ -1312,8 +1312,8 @@ def test_summary_commit_respects_account_deletion_marker(strict, wipe_status):
     card = R[:-1] + ('card',)
     original = {'id': 'card', 'status': 'processing', 'v3_derived': True}
     strict.rows[card] = original.copy()
-    strict.rows[(ACCOUNT_DELETION_COLLECTION, 'synthetic')] = {'wipe_status': wipe_status}
     token = leases.acquire('synthetic', 'summary-card', firestore_client=strict)
+    strict.rows[(ACCOUNT_DELETION_COLLECTION, 'synthetic')] = {'wipe_status': wipe_status}
     structured = {'title': 'Synthetic'}
 
     if wipe_status == 'pending':
@@ -1635,6 +1635,34 @@ def test_open_can_promote_summary_only_until_background_result_returns(strict):
     assert leases.acquire(uid, key, promote_llm=True, firestore_client=strict) is not None
     with pytest.raises(store.Conflict, match='lease_lost'):
         leases.mark_llm_preemptible(uid, key, token, False, firestore_client=strict)
+
+
+@pytest.mark.parametrize('failures', [1, 3])
+def test_mark_llm_preemptible_restarts_expired_transactions(strict, monkeypatch, failures):
+    uid, key = 'synthetic', 'builder'
+    token = leases.acquire(uid, key, firestore_client=strict)
+    attempts = []
+
+    def transactional(body):
+        def run(tx):
+            attempts.append(tx)
+            if len(attempts) <= failures:
+                raise InvalidArgument('The referenced transaction has expired or is no longer valid.')
+            return body(tx)
+
+        return run
+
+    monkeypatch.setattr(leases.firestore, 'transactional', transactional)
+    if failures == 3:
+        with pytest.raises(FirestoreContentionExhausted):
+            leases.mark_llm_preemptible(uid, key, token, True, firestore_client=strict)
+        assert 'llm_preemptible' not in strict.rows[L]
+        assert len(attempts) == 3
+    else:
+        leases.mark_llm_preemptible(uid, key, token, True, firestore_client=strict)
+        assert strict.rows[L]['llm_preemptible'] is True
+        assert len(attempts) == 2
+    assert len({id(tx) for tx in attempts}) == len(attempts)
 
 
 @pytest.mark.asyncio

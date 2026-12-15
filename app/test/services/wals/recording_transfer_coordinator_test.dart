@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
+import 'package:omi/services/wals/sync_transfer_keep_alive.dart';
 import 'package:omi/services/wals/sync_wake_scope.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart' show ringDrainRecoveryEnabled;
@@ -285,6 +287,21 @@ void main() {
       expect(harness.liveCaptureDrainPasses, 1);
     });
 
+    test('reviewed historical audio gets a backlog pass without a manual retry or ring read', () async {
+      final harness = _TransferHarness();
+      addTearDown(harness.dispose);
+      var manualReads = 0;
+      harness.coordinator.onManualRingWake = () async {
+        manualReads++;
+        return true;
+      };
+      await harness.coordinator.wake(WakeTrigger.phoneBacklogReady);
+      expect(harness.drainPasses, 1);
+      expect(harness.liveCaptureDrainPasses, 0);
+      expect(harness.retryBudgetResets, 0);
+      expect(manualReads, 0);
+    });
+
     test('the watchdog wakes a backlog pass only while recordings are pending', () async {
       final harness = _TransferHarness();
       addTearDown(harness.dispose);
@@ -520,6 +537,73 @@ void main() {
       expect(harness.scheduledCooldowns, hasLength(1));
     });
 
+    test('a refused Android lease leaves WALs queued until a later wake', () async {
+      final refused = Completer<void>();
+      var starts = 0;
+      final keepAlive = SyncTransferKeepAlive(
+        isAndroid: () => true,
+        start: () async {
+          starts++;
+          if (starts == 1) await refused.future;
+          throw StateError('foreground-service quota exhausted');
+        },
+      );
+      late final _TransferHarness harness;
+      harness = _TransferHarness(
+        acquireTransferLease: () => keepAlive.acquireForTransfer(
+          foreground: harness.coordinator.foregroundState,
+          onBackgroundLeaseLost: harness.coordinator.cancelUnprotectedPass,
+        ),
+      );
+      addTearDown(harness.dispose);
+      harness.coordinator.setForeground(false);
+
+      final initial = harness.coordinator.wake(WakeTrigger.watchdog);
+      final coalesced = harness.coordinator.wake(WakeTrigger.connectivityRestored);
+      refused.complete();
+      await Future.wait([initial, coalesced]);
+      expect(starts, 1);
+      expect(harness.drainedWalIds, isEmpty);
+      expect(harness.backlog, ['wal-1']);
+      expect(harness.scheduledCooldowns, isEmpty);
+
+      harness.coordinator.setForeground(true);
+      await harness.coordinator.wake(WakeTrigger.userRetry);
+      expect(starts, 2);
+      expect(keepAlive.isHeld, isFalse);
+      expect(harness.drainedWalIds, ['wal-1']);
+    });
+
+    test('an expired Android lease stops a background pass before its next WAL stage', () async {
+      Future<dynamic> Function(MethodCall)? nativeHandler;
+      final keepAlive = SyncTransferKeepAlive(
+        isAndroid: () => true,
+        start: () async {},
+        stop: () async {},
+        installNativeHandler: (handler) => nativeHandler = handler,
+      );
+      final gate = Completer<void>();
+      late final _TransferHarness harness;
+      harness = _TransferHarness(
+        acquireTransferLease: () => keepAlive.acquireForTransfer(
+          foreground: harness.coordinator.foregroundState,
+          onBackgroundLeaseLost: harness.coordinator.cancelUnprotectedPass,
+        ),
+      )..reconcileGate = gate;
+      addTearDown(harness.dispose);
+      harness.coordinator.setForeground(false);
+
+      final pass = harness.coordinator.wake(WakeTrigger.watchdog);
+      await Future<void>.delayed(Duration.zero);
+      expect(harness.reconcilePasses, 1);
+      await nativeHandler!(const MethodCall('expired', {'generation': 0, 'reason': 'timeout'}));
+      gate.complete();
+      await pass;
+      expect(harness.discoveryPasses, 0);
+      expect(harness.drainPasses, 0);
+      expect(harness.backlog, ['wal-1']);
+    });
+
     for (final hook in ['start', 'finish']) {
       test('a failing keep-alive $hook hook reports to the caller once without an unhandled error', () async {
         final sentinel = StateError('keep-alive $hook hook failed');
@@ -637,6 +721,35 @@ void main() {
       expect(harness.drainedWalIds, ['wal-1', 'due-mobile-batch']);
     });
 
+    for (final background in [true, false]) {
+      test('a ready phone wake survives ${background ? 'backgrounding' : 'manual ring cancellation'}', () async {
+        final harness = _TransferHarness(backlog: ['file-1']);
+        addTearDown(harness.dispose);
+        final gate = harness.drainGate = Completer<void>();
+        final current = harness.coordinator.wake(WakeTrigger.startup);
+        await _settle();
+        expect(harness.drainPasses, 1);
+
+        harness.backlog.add('released-phone-wal');
+        unawaited(harness.coordinator.wake(WakeTrigger.mobileBatchReady));
+        if (background) {
+          unawaited(harness.coordinator.wake(WakeTrigger.userRetry));
+          harness.coordinator.setForeground(false);
+        } else {
+          unawaited(harness.coordinator.wake(WakeTrigger.manualRingUpload));
+          harness.coordinator.cancelManualRingSync();
+        }
+
+        harness.drainGate = null;
+        gate.complete();
+        await current;
+        await harness.coordinator.waitUntilIdle();
+        expect(harness.drainedWalIds, ['file-1', 'released-phone-wal']);
+        expect(harness.liveCaptureDrainPasses, 1);
+        expect(harness.maximumConcurrentDrains, 1);
+      });
+    }
+
     for (final trigger in [WakeTrigger.mobileBatchReady, WakeTrigger.periodic]) {
       test('${trigger.name}: a phone file that closes during the second background pass', () async {
         final harness = _TransferHarness(backlog: ['file-1']);
@@ -659,6 +772,9 @@ void main() {
         // The last file of the recording: nothing closes after it to wake the coordinator again.
         harness.backlog.add('file-3');
         unawaited(harness.coordinator.wake(trigger));
+        if (trigger == WakeTrigger.mobileBatchReady) {
+          unawaited(harness.coordinator.wake(WakeTrigger.manualRingUpload));
+        }
         harness.drainGate = null;
         secondGate.complete();
         await first;
@@ -674,6 +790,47 @@ void main() {
         }
       });
     }
+
+    test('the second background drain only claims ready wakes in its pending snapshot', () async {
+      final backlog = ['file-1'];
+      final drained = <String>[];
+      var snapshot = <String>[];
+      var pacedPasses = 0;
+      late final RecordingTransferCoordinator coordinator;
+
+      Future<RecordingTransferDrainResult> drain() async {
+        drained.addAll(snapshot);
+        backlog.removeWhere(snapshot.contains);
+        return const RecordingTransferDrainResult(attempted: true, failed: false, needsReconciliation: false);
+      }
+
+      coordinator = RecordingTransferCoordinator(
+        reconcile: () async {},
+        discover: () async {},
+        refreshPending: () async => snapshot = List.of(backlog),
+        drain: drain,
+        drainLiveCapture: drain,
+        autoUploadEnabled: () => true,
+        backlogPaced: () async {
+          if (++pacedPasses == 1) {
+            backlog.add('file-2');
+            unawaited(coordinator.wake(WakeTrigger.periodic));
+          } else {
+            backlog.add('released-after-refresh');
+            unawaited(coordinator.wake(WakeTrigger.mobileBatchReady));
+            unawaited(coordinator.wake(WakeTrigger.manualRingUpload));
+          }
+          return false;
+        },
+      );
+      addTearDown(coordinator.dispose);
+      coordinator.setForeground(false);
+
+      await coordinator.wake(WakeTrigger.periodic);
+      await coordinator.waitUntilIdle();
+      expect(drained, ['file-1', 'file-2', 'released-after-refresh']);
+      expect(pacedPasses, 2);
+    });
 
     test('startup resumes a pending backlog once without loss or duplication', () async {
       final sharedBacklog = <String>['pending-wal'];
@@ -1007,6 +1164,40 @@ void main() {
   });
 
   group('locked_uplink_park upload hold (SCA-7213, SCA-7247)', () {
+    test('parking during the asynchronous pacing read holds the backlog drain', () async {
+      final pacingStarted = Completer<void>();
+      final pacingResult = Completer<bool>();
+      final harness = _TransferHarness(backlogPaced: () {
+        if (!pacingStarted.isCompleted) pacingStarted.complete();
+        return pacingResult.future;
+      });
+      addTearDown(harness.dispose);
+      harness.coordinator.setForeground(false);
+
+      final pass = harness.coordinator.wake(WakeTrigger.watchdog);
+      await pacingStarted.future;
+      expect(harness.coordinator.hasActiveBackgroundBacklogPass, isTrue);
+      harness.coordinator.holdsBacklogForParkedUplink = () => true;
+      pacingResult.complete(false);
+      await pass;
+
+      expect(harness.drainPasses, 0);
+      expect(harness.liveCaptureDrainPasses, 1);
+      expect(harness.discoveryPasses, 1);
+      expect(harness.coordinator.hasActiveBackgroundBacklogPass, isFalse);
+    });
+
+    test('unparking resumes backlog without device discovery', () async {
+      final harness = _TransferHarness();
+      addTearDown(harness.dispose);
+      harness.coordinator.setForeground(false);
+      await harness.coordinator.wake(WakeTrigger.parkedUplinkUnparked);
+
+      expect(harness.drainPasses, 1);
+      expect(harness.liveCaptureDrainPasses, 0);
+      expect(harness.discoveryPasses, 0);
+    });
+
     test('a parked uplink holds background HTTP reconcile and uploads while preserving device discovery', () async {
       final harness = _TransferHarness();
       addTearDown(harness.dispose);

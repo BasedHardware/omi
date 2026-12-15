@@ -28,7 +28,9 @@ from google.rpc import status_pb2  # noqa: E402
 
 import database.firestore_document_probe as reads  # noqa: E402
 import database.firestore_write_probe as probe  # noqa: E402
+from database.firestore_workload import Workload, firestore_workload
 from database.firestore_read_origin import read_origin  # noqa: E402
+from utils.observability.queue_flow_transaction import track_queue_transaction  # noqa: E402
 
 ROOT = 'projects/p/databases/(default)/documents'
 
@@ -42,8 +44,8 @@ def _by_origin(collection, op, origin):
     return probe.FIRESTORE_BILLED_WRITES_BY_ORIGIN.labels(collection=collection, op=op, origin=origin)._value.get()
 
 
-def _by_caller(collection, op, caller):
-    value = probe.FIRESTORE_BILLED_WRITES_BY_CALLER.labels(collection=collection, op=op, caller=caller)._value.get()
+def _by_caller(collection, op, caller, workload=Workload.OTHER):
+    value = probe.FIRESTORE_BILLED_WRITES_BY_CALLER.labels(collection, op, caller, *workload.value)._value.get()
     return float(value or 0)
 
 
@@ -340,7 +342,7 @@ def test_bulk_writer_tracks_each_submitter_through_worker_and_retry(transport, s
             writer.create(collection.document('m1'), {'x': 1})
 
     def submit_second():
-        with read_origin('job:bulk_second'):
+        with read_origin('job:bulk_second'), firestore_workload(Workload.PYTHON_ORDINARY_SYNC):
             writer.update(collection.document('m2'), {'x': 2})
             writer.delete(collection.document('m3'))
 
@@ -351,8 +353,9 @@ def test_bulk_writer_tracks_each_submitter_through_worker_and_retry(transport, s
         return False
 
     before_create = _by_caller('users/memories', 'create', f'{__name__}:submit_first')
-    before_update = _by_caller('users/memories', 'update', f'{__name__}:submit_second')
-    before_delete = _by_caller('users/memories', 'delete', f'{__name__}:submit_second')
+    before_update = _by_caller('users/memories', 'update', f'{__name__}:submit_second', Workload.PYTHON_ORDINARY_SYNC)
+    before_delete = _by_caller('users/memories', 'delete', f'{__name__}:submit_second', Workload.PYTHON_ORDINARY_SYNC)
+    unrelated_update = _by_caller('users/memories', 'update', f'{__name__}:submit_second')
     origins = (
         _by_origin('users/memories', 'create', 'job:bulk_first'),
         _by_origin('users/memories', 'update', 'job:bulk_second'),
@@ -367,8 +370,15 @@ def test_bulk_writer_tracks_each_submitter_through_worker_and_retry(transport, s
     writer.close()
     assert len(transport.requests) == 2
     assert _by_caller('users/memories', 'create', f'{__name__}:submit_first') == before_create + 1
-    assert _by_caller('users/memories', 'update', f'{__name__}:submit_second') == before_update + 1
-    assert _by_caller('users/memories', 'delete', f'{__name__}:submit_second') == before_delete
+    assert (
+        _by_caller('users/memories', 'update', f'{__name__}:submit_second', Workload.PYTHON_ORDINARY_SYNC)
+        == before_update + 1
+    )
+    assert (
+        _by_caller('users/memories', 'delete', f'{__name__}:submit_second', Workload.PYTHON_ORDINARY_SYNC)
+        == before_delete
+    )
+    assert _by_caller('users/memories', 'update', f'{__name__}:submit_second') == unrelated_update
     assert _by_origin('users/memories', 'create', 'job:bulk_first') == origins[0] + 1
     assert _by_origin('users/memories', 'update', 'job:bulk_second') == origins[1] + 1
     assert _by_origin('users/memories', 'delete', 'job:bulk_second') == origins[2]
@@ -616,3 +626,26 @@ def test_transcript_pointer_runners_name_their_conversation_writer(function):
     assert probe._is_write_plumbing('database.transcript_pointer', function)
     assert probe._is_write_plumbing('database.transcript_multipart', 'read')
     assert not probe._is_write_plumbing('database.transcript_pointer', 'offload_inline_transcript')
+
+
+def test_queue_flow_transaction_keeps_noop_caller(client, transport):
+    caller = f'{__name__}:test_queue_flow_transaction_keeps_noop_caller'
+    wrapper = 'utils.observability.queue_flow_transaction:run'
+    real_noops = probe.FIRESTORE_NOOP_WRITES_BY_CALLER.labels(collection='users/memories', caller=caller)
+    wrapper_noops = probe.FIRESTORE_NOOP_WRITES_BY_CALLER.labels(collection='users/memories', caller=wrapper)
+    before = real_noops._value.get(), wrapper_noops._value.get()
+    committed = datetime.datetime(2026, 11, 1, 12, tzinfo=datetime.timezone.utc)
+    transport.response = CommitResponse(
+        commit_time=committed,
+        write_results=[WriteResult(update_time=committed - datetime.timedelta(seconds=1))],
+    )
+    ref = client.collection('users').document('u1').collection('memories').document('m1')
+
+    @track_queue_transaction(firestore.transactional)
+    def operation(transaction):
+        transaction.update(ref, {'x': 1})
+
+    operation(client.transaction())
+    assert len(transport.requests) == 1
+    assert real_noops._value.get() == before[0] + 1
+    assert wrapper_noops._value.get() == before[1]

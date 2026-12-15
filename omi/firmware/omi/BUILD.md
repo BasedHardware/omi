@@ -54,13 +54,23 @@ MCUboot's `boot_version_cmp` rejects strictly lower `major.minor.rev`
 `iv_build_num` (see [`tools/cv1/source_review/bootstrap_matrix.py`](../tools/cv1/source_review/bootstrap_matrix.py)).
 
 To bounce freely between local builds — or re-test an older commit — over BLE
-without bumping patch versions or using SWD:
+without bumping patch versions or using SWD, use [`scripts/dev_ota.py`](../scripts/dev_ota.py):
 
-1. In [`omi.conf`](omi.conf), set `CONFIG_MCUBOOT_IMGTOOL_SIGN_VERSION` equal to
-   (or above) the pendant's current `major.minor.rev` (`X.Y.Z` or `X.Y.Z+uint32`;
-   `imgtool` requires a numeric build if `+` is used).
-2. Give `CONFIG_BT_DIS_FW_REV_STR` in [`omi.conf`](omi.conf) a distinct SemVer
-   `+build` suffix (e.g. `3.0.26+exp1`, `3.0.26+old`) so the app's install
+```bash
+python3 omi/firmware/scripts/dev_ota.py --tag exp1 --out /tmp/cv1-dev-ota
+```
+
+The script leaves [`omi.conf`](omi.conf) untouched, passes an out-of-tree
+`-Domi_EXTRA_CONF_FILE` that keeps `CONFIG_MCUBOOT_IMGTOOL_SIGN_VERSION` at
+`X.Y.Z` (refusing higher values unless `--allow-higher-sign-version` is set,
+e.g. when re-testing an older commit on a pendant already running a newer
+`X.Y.Z`), sets `CONFIG_BT_DIS_FW_REV_STR="X.Y.Z+<tag>"`, and outputs a verified
+app-only `Omi_CV1_OTA_vX.Y.Z+<tag>.zip` + `omi-X.Y.Z+<tag>.signed.bin`:
+
+1. **Same `major.minor.rev` in the MCUboot header** avoids permanently raising
+   the pendant's anti-rollback floor, so you can flash back to stock `X.Y.Z`,
+   switch to another `X.Y.Z+<tag>`, or update to future releases freely over BLE.
+2. **Distinct SemVer `+build` suffix in BLE DIS** ensures the app's install
    verifier ([`firmware_install_verification.dart`](../../../app/lib/utils/firmware_install_verification.dart),
    which checks `observed != fromVersion`) reports **Installed** instead of a
    false `notInstalled`. Both app ([`device.dart`](../../../app/lib/utils/device.dart))

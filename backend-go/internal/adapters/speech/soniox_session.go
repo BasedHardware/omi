@@ -63,6 +63,9 @@ type sonioxToken struct {
 // SendReserved reuses Python's async Soniox file/transcription protocol. The
 // paid create is issued once, after the caller consumed the SQL grant.
 func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in Request) (Transcript, error) {
+	if err := ctx.Err(); err != nil {
+		return Transcript{}, unbilledSendError{err}
+	}
 	if err := a.Err(); err != nil {
 		return Transcript{}, unbilledSendError{err}
 	}
@@ -90,7 +93,20 @@ func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in
 	if err != nil {
 		return Transcript{}, unbilledSendError{failure(CauseInvalidReply)}
 	}
-	defer s.remove(ctx, "/files/"+fileID.String())
+	filePath := "/files/" + fileID.String()
+	var path string
+	release := func() {
+		if path != "" {
+			s.remove(ctx, path)
+		}
+		s.remove(ctx, filePath)
+	}
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			release()
+		}
+	}()
 	payload, err := json.Marshal(map[string]any{
 		"model": "stt-async-v6", "file_id": fileID.String(), "enable_speaker_diarization": !in.DisableDiarization,
 		"enable_language_identification": true,
@@ -106,15 +122,24 @@ func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in
 	if err != nil {
 		return Transcript{}, failure(CauseInvalidReply)
 	}
-	path := "/transcriptions/" + id.String()
-	defer s.remove(ctx, path)
+	path = "/transcriptions/" + id.String()
+	out, err := s.readTranscript(call, path, transcription, in.Language)
+	if err != nil {
+		return Transcript{}, err
+	}
+	out.Release = release
+	handedOff = true
+	return out, nil
+}
+
+func (s *ReservedSoniox) readTranscript(call context.Context, path string, transcription sonioxState, language string) (Transcript, error) {
 	for transcription.Status != "completed" {
 		if transcription.Status != "queued" && transcription.Status != "processing" {
 			return Transcript{}, failure(CauseInvalidReply)
 		}
 		select {
 		case <-call.Done():
-			return Transcript{}, failure(CauseUnresolved)
+			return Transcript{}, call.Err()
 		case <-s.clock.After(2 * time.Second):
 		}
 		if err := s.call(call, http.MethodGet, path, "", nil, &transcription); err != nil {
@@ -125,7 +150,7 @@ func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in
 	if err := s.call(call, http.MethodGet, path+"/transcript", "", nil, &result); err != nil {
 		return Transcript{}, err
 	}
-	return sonioxTranscript(result, in.Language)
+	return sonioxTranscript(result, language)
 }
 
 func (s *ReservedSoniox) call(ctx context.Context, method, path, contentType string, body io.Reader, dst any) error {
@@ -139,11 +164,11 @@ func (s *ReservedSoniox) call(ctx context.Context, method, path, contentType str
 	}
 	resp, err := s.http.Do(req)
 	if err != nil {
-		return failure(CauseUnresolved)
+		return unresolvedSend(ctx)
 	}
 	raw, oversized, readErr := readReply(resp)
 	if oversized || readErr != nil {
-		return failure(CauseUnresolved)
+		return unresolvedSend(ctx)
 	}
 	if method == http.MethodDelete && resp.StatusCode == http.StatusNotFound {
 		return nil

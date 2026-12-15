@@ -24,8 +24,12 @@ class WalWavWorkItem {
   final int bitsPerSample;
   final OpusFrameDecoder? opusFrameDecoder;
 
+  /// Where the finished WAV is published; null gives it a unique name in [tempDirectory].
+  final String? outputPath;
+
   const WalWavWorkItem.cached({required this.walId, required this.cachedWavPath})
       : inputPath = null,
+        outputPath = null,
         memoryFrames = const [],
         tempDirectory = null,
         isOpus = false,
@@ -44,7 +48,23 @@ class WalWavWorkItem {
     required this.channels,
     required this.bitsPerSample,
     this.opusFrameDecoder,
+    this.outputPath,
   }) : cachedWavPath = null;
+}
+
+/// A saved file's name from its recording's start time, in local time, so a folder of saved audio
+/// sorts by when it was recorded: `omi-2026-12-13_14-05-32.wav`. A second file that starts in the
+/// same second gets `-2`, then `-3`, and so on. [taken] holds the names already given in this save.
+String datedWavName(int startSeconds, Set<String> taken) {
+  final t = DateTime.fromMillisecondsSinceEpoch(startSeconds * 1000);
+  String two(int v) => v.toString().padLeft(2, '0');
+  final base = 'omi-${t.year.toString().padLeft(4, '0')}-${two(t.month)}-${two(t.day)}'
+      '_${two(t.hour)}-${two(t.minute)}-${two(t.second)}';
+  var name = '$base.wav';
+  for (var n = 2; !taken.add(name); n++) {
+    name = '$base-$n.wav';
+  }
+  return name;
 }
 
 class RecordingWavJob {
@@ -67,7 +87,7 @@ Future<IsolateWavResult> decodeWalWorkItemInIsolate(WalWavWorkItem item) async {
     final path = await _decodeToWav(item, '${scratch.path}/part.wav');
     if (path == null) return IsolateWavResult(null);
     // A unique, complete output survives for playback/share. Only job-owned scratch is removed.
-    final published = await File(path).rename('${scratch.path}.wav');
+    final published = await File(path).rename(item.outputPath ?? '${scratch.path}.wav');
     return IsolateWavResult(published.path);
   } finally {
     await scratch.delete(recursive: true);

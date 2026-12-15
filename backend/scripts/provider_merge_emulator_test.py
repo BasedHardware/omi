@@ -62,7 +62,7 @@ class Artifacts:
     def persist_recovery_result(self, item, payload, token):
         return f'gs://synthetic/results/{item.segment_id}/{token}.enc'
 
-    def find_recovery_result(self, item, token):
+    def recover_result(self, item, token):
         return None
 
 

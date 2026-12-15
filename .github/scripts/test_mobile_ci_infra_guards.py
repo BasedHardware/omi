@@ -37,6 +37,15 @@ Infrastructure failures on mobile-app-checks.yml:
   :posthog_flutter:compileDebugKotlin failed on main (run 44867593537).
   The root build must force a 3.x release on every project, because the
   plugin resolves its own compile classpath.
+* Flutter action ref. subosito/flutter-action deletes and re-creates its moving
+  `v2` tag on every release, so a job that resolves actions while the tag is
+  gone dies in "Prepare all required actions" with "unable to resolve action
+  `subosito/flutter-action@v2`, unable to find version `v2`" before any step
+  runs: 2026-12-13 Repo Checks/Formatting and Mobile PR Checks/Dart Analyze &
+  Tests on PR 28462 (runs 49169047347 job 151255620999, 49169047549 job
+  151256229721) failed on attempt 1 and passed on the same commit's attempt 2,
+  minutes after the re-created tag was published. Every use must name a full
+  commit SHA, which GitHub resolves without a moving ref.
 """
 
 import os
@@ -73,6 +82,11 @@ ANALYZE_AND_TEST_TIMEOUT_MINUTES = 50
 BUILD_GRADLE_NDK_PIN_RE = re.compile(
     r'ndkVersion\s+System\.getenv\(\)\["NDK_VERSION"\]\s*\?:\s*"([0-9][0-9.]*)"'
 )
+
+# subosito/flutter-action moves `v2` by deleting and re-creating the tag, so a
+# use that names a version ref can fail at action setup on any repo workflow.
+FLUTTER_ACTION_USE_RE = re.compile(r"uses:\s*subosito/flutter-action@([^\s#]+)")
+IMMUTABLE_ACTION_SHA_RE = re.compile(r"\A[0-9a-f]{40}\Z")
 
 
 def load_workflow() -> dict:
@@ -123,11 +137,28 @@ class MobileCIInfraGuardTests(unittest.TestCase):
             "android-emulator-checks-merge-group": "android-emulator-checks",
             "ios-compile-check-merge-group": "ios-compile-check",
         }
+        # Each lane's own detect-changes selector names the run_* output that
+        # merge-group-scope publishes for it.
+        lane_of_variant = {}
+        for variant in variant_to_pr:
+            scope_step = next(step for step in self.jobs[variant]["steps"] if step.get("id") == "merge_group_scope")
+            lane_of_variant[variant] = "run_" + scope_step["with"]["selector"]
+        self.assertEqual(
+            set(lane_of_variant.values()),
+            {"run_generated", "run_dart", "run_journeys", "run_android", "run_ios"},
+        )
         for variant, pr_job in variant_to_pr.items():
             with self.subTest(job=variant):
                 job = self.jobs[variant]
-                self.assertEqual(job["if"], "github.event_name == 'merge_group'")
-                self.assertNotIn("needs", job)
+                lane = lane_of_variant[variant]
+                # Skipped only on an explicit `false` from merge-group-scope; an
+                # empty output (the probe failed) still runs the lane.
+                self.assertEqual(
+                    job["if"],
+                    "${{ github.event_name == 'merge_group' && !cancelled() && "
+                    f"needs.merge-group-scope.outputs.{lane} != 'false' }}}}",
+                )
+                self.assertEqual(job["needs"], "merge-group-scope")
                 checkout = next(i for i, step in enumerate(job["steps"]) if step.get("uses") == "actions/checkout@v7")
                 scope = next(i for i, step in enumerate(job["steps"]) if step.get("id") == "merge_group_scope")
                 self.assertEqual(job["steps"][scope]["uses"], "./.github/actions/detect-changes")
@@ -138,11 +169,31 @@ class MobileCIInfraGuardTests(unittest.TestCase):
                 self.assertEqual(self.jobs[pr_job]["needs"], "changes")
                 self.assertIn("github.event_name != 'merge_group'", self.jobs[pr_job]["if"])
 
+        probe = self.jobs["merge-group-scope"]
+        self.assertEqual(probe["if"], "github.event_name == 'merge_group'")
+        self.assertNotIn("needs", probe)
+        probe_scope = next(step for step in probe["steps"] if step.get("id") == "scope")
+        self.assertEqual(probe_scope["uses"], "./.github/actions/detect-changes")
+        self.assertIs(probe_scope.get("continue-on-error"), True)
+        for lane in set(lane_of_variant.values()):
+            # Published only when detection succeeded; otherwise empty, so the
+            # lane runs and self-scopes.
+            self.assertEqual(
+                probe["outputs"][lane],
+                "${{ steps.scope.outcome == 'success' && steps.scope.outputs.diff_base != '' && "
+                f"steps.scope.outputs.{lane} || '' }}}}",
+            )
+        base_fetch = next(step for step in probe["steps"] if step.get("name") == "Fetch merge-group base commit")
+        self.assertIn("--depth=1", base_fetch["run"])
+        self.assertLess(probe["steps"].index(base_fetch), probe["steps"].index(probe_scope))
+
         gate = self.jobs["mobile-release-eligibility"]
-        self.assertTrue(set(variant_to_pr) <= set(gate["needs"]))
+        self.assertTrue(set(variant_to_pr) | {"merge-group-scope"} <= set(gate["needs"]))
         source = (REPO_ROOT / ".github/workflows/mobile-app-checks.yml").read_text(encoding="utf-8")
         gate_source = source.split("  mobile-release-eligibility:\n", 1)[1].split("  post-merge-failure-issues:\n", 1)[0]
         self.assertIn('if [[ "$CHANGES_RESULT" != skipped ]]', gate_source)
+        self.assertIn('if [[ "$lane_selected" == false ]]', gate_source)
+        self.assertIn('if [[ "$result" != skipped ]]', gate_source)
         self.assertIn('if [[ "$scope_ready" != true ]]', gate_source)
         self.assertIn('if [[ "$selected" != true && "$selected" != false ]]', gate_source)
         self.assertIn('if [[ "$result" != success ]]', gate_source)
@@ -266,6 +317,29 @@ class MobileCIInfraGuardTests(unittest.TestCase):
                 java_index = actions.index("actions/setup-java")
                 self.assertEqual(str(steps[java_index]["with"]["java-version"]), "21")
                 self.assertLess(java_index, actions.index("subosito/flutter-action"))
+
+    def test_every_flutter_action_use_is_pinned_to_a_commit_sha(self) -> None:
+        # Resolving `v2` needs a live tag lookup in "Prepare all required
+        # actions"; the moving tag is absent for a moment on each release and
+        # the job fails before any step runs. A commit SHA needs no ref lookup.
+        uses: dict[Path, set[str]] = {}
+        workflows = REPO_ROOT / ".github" / "workflows"
+        for path in sorted([*workflows.glob("*.yml"), *workflows.glob("*.yaml")]):
+            refs = FLUTTER_ACTION_USE_RE.findall(path.read_text(encoding="utf-8"))
+            if refs:
+                uses[path.relative_to(REPO_ROOT)] = set(refs)
+        self.assertTrue(uses, "no subosito/flutter-action use found; this guard would cover nothing")
+        for path, refs in uses.items():
+            with self.subTest(workflow=str(path)):
+                for ref in sorted(refs):
+                    self.assertRegex(
+                        ref,
+                        IMMUTABLE_ACTION_SHA_RE,
+                        f"{path}: subosito/flutter-action@{ref} must be a full commit SHA "
+                        "(for example the commit a v2.x.y release tag points at), because the "
+                        "moving v2 tag is briefly unresolvable on every flutter-action release "
+                        "and the job fails before its first step",
+                    )
 
     def test_ndk_pin_matches_build_gradle_fallback(self) -> None:
         expected = build_gradle_ndk_pin()

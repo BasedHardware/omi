@@ -11,11 +11,13 @@ from __future__ import annotations
 import datetime as dt
 import importlib.util
 import json
+import os
 import pathlib
 import subprocess
 import sys
 
 import pytest
+import yaml
 
 _FINOPS = pathlib.Path(__file__).resolve().parents[2] / "scripts" / "finops"
 _BACKEND = pathlib.Path(__file__).resolve().parents[2]
@@ -272,8 +274,6 @@ def test_cloudrun_entry_identity_fails_closed_without_adc(monkeypatch):
     monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
     monkeypatch.setenv("FINOPS_AUTH", "cloudrun")
     # mask ambient gcloud ADC for a deterministic no-ADC environment
-    import os
-
     env = {k: v for k, v in os.environ.items() if k != "GOOGLE_APPLICATION_CREDENTIALS"}
     env["FINOPS_ADC_MASK_DIR"] = "1"
     # run with a scrubbed CLOUDSDK_CONFIG so ~/.config/gcloud ADC is invisible
@@ -367,8 +367,6 @@ def test_pull_log_tail_is_what_cloud_logging_will_see(tmp_path, monkeypatch):
 def test_deploy_workflow_updates_the_job_by_a_verified_full_sha_digest(cloudrun):
     """SCA-6861: the job is updated only by a registry digest whose image records the
     full source SHA; never by a mutable or short tag."""
-    import yaml
-
     steps = yaml.safe_load(_WORKFLOW.read_text())["jobs"]["deploy"]["steps"]
     by_name = {step["name"]: step for step in steps}
     names = [step["name"] for step in steps]
@@ -377,11 +375,15 @@ def test_deploy_workflow_updates_the_job_by_a_verified_full_sha_digest(cloudrun)
     verify = by_name["Verify the pushed digest records the full source SHA"]
     assert verify["id"] == "digest"
     script = verify["run"]
-    for check in ("^[0-9a-f]{40}$", "git rev-parse HEAD", "image_summary.digest", 'docker pull -q "$REPO@$digest"'):
+    for check in ("^[0-9a-f]{40}$", "image_summary.digest", 'docker pull -q "$REPO@$digest"'):
         assert check in script
+    assert '[[ "$label" == "$FULL_SHA" ]]' in script
+    assert "digest $digest records revision '$label', expected $FULL_SHA" in script
+    assert "exit 1" in script.split('[[ "$label" == "$FULL_SHA" ]]', 1)[1]
     assert 'org.opencontainers.image.revision' in script and 'echo "image=$REPO@$digest"' in script
     deploy = by_name["Deploy to Cloud Run Job"]["run"]
     assert '--image="${{ steps.digest.outputs.image }}"' in deploy
+    assert "--labels=source-sha=${{ steps.image-tag.outputs.full_sha }}" in deploy
     assert "outputs.short_sha }}\" \\" not in deploy.split("--image=")[1].splitlines()[0]
     assert (
         names.index("Push verified runtime image")

@@ -465,6 +465,10 @@ def get_current_user_uid_no_byok_validation(
     return uid
 
 
+class _WebSocketTokenRejected(WebSocketException):
+    """The auth boundary rejected the supplied credentials."""
+
+
 def _verify_ws_auth(authorization: str) -> str:
     """Common WebSocket auth — verifies token, returns uid.
 
@@ -474,9 +478,9 @@ def _verify_ws_auth(authorization: str) -> str:
     4004 when it should force re-login.
     """
     if not authorization:
-        raise WebSocketException(code=1008, reason="Authorization header not found")
+        raise _WebSocketTokenRejected(code=1008, reason="Authorization header not found")
     elif len(str(authorization).split(' ')) != 2:
-        raise WebSocketException(code=1008, reason="Invalid authorization token")
+        raise _WebSocketTokenRejected(code=1008, reason="Invalid authorization token")
 
     try:
         token = authorization.split(' ')[1]
@@ -485,6 +489,8 @@ def _verify_ws_auth(authorization: str) -> str:
     except (InvalidIdTokenError, CertificateFetchError) as e:
         close_code, reason = _get_ws_auth_close(e)
         _log_ws_auth_rejection(close_code, e)
+        if not isinstance(e, CertificateFetchError):
+            raise _WebSocketTokenRejected(code=close_code, reason=reason) from e
         raise WebSocketException(code=close_code, reason=reason)
     except WebSocketException:
         raise
@@ -562,7 +568,17 @@ async def get_current_user_uid_ws_listen(
         from utils.product_telemetry import bind_websocket_telemetry_context
 
         bind_websocket_telemetry_context(websocket.headers)
-    uid = await run_critical_ws(_verify_ws_auth, authorization)
+    try:
+        uid = await run_critical_ws(_verify_ws_auth, authorization)
+    except _WebSocketTokenRejected as error:
+        if (
+            websocket is not None  # pyright: ignore[reportUnnecessaryComparison]
+            and websocket.url.path == '/v4/listen'
+            and websocket.headers.get('x-omi-edge-auth-shadow') == '1'
+            and 'websocket.http.response' in websocket.scope.get('extensions', {})
+        ):
+            raise HTTPException(status_code=403, headers={'X-Omi-Edge-Auth-Verdict': 'rejected'}) from error
+        raise
     await run_blocking(db_executor, enforce_account_deletion_ws_access, uid)
     if cutover_enforcement_enabled() and websocket is not None:  # pyright: ignore[reportUnnecessaryComparison]
         await run_blocking(

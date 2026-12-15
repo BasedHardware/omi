@@ -280,8 +280,9 @@ def test_omitted_image_opt_in_refuses_before_registry_transport(service):
 def test_global_lock_and_closed_default_remain_unchanged():
     workflow = yaml.safe_load((ROOT / '.github/workflows/gcp_backend.yml').read_text())
     assert workflow['concurrency'] == {
-        # Build-only takes a per-commit build group, not the deploy lock (David, 2026-12-01).
-        'group': "${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}",
+        # Build-only takes a per-commit build group, not the deploy lock (David, 2026-12-01); the
+        # immutable Go image publishes take a per-(artifact, commit) group (David, 2026-12-12).
+        'group': "${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'apid-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}",
         'cancel-in-progress': False,
     }
     assert ACTION['inputs']['cloud_run_service']['default'] == 'all'
@@ -330,11 +331,19 @@ def test_step_census_refuses_an_unclassified_new_step():
     assert memory['if'] == (
         "${{ inputs.runtime_env == 'prod' && inputs.integration_only != 'true' && "
         "(inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend' || "
-        "inputs.cloud_run_service == 'backend-sync') }}"
+        "inputs.cloud_run_service == 'backend-sync' || inputs.cloud_run_service == 'backend-integration') }}"
+    )
+    # The slot-A preflight reads the URL map only for production deploys that include Listen.
+    listen = step('Verify production all-targets deploy can write Listen slot A')
+    assert listen['if'] == (
+        "${{ inputs.runtime_env == 'prod' && inputs.deploy_targets == 'all' && inputs.integration_only != 'true' }}"
+    )
+    assert listen['run'] == (
+        'python3 "$DEPLOY_CONTROL_SCRIPTS/verify_backend_release_vector.py" --preflight-listen-slot-a'
     )
     assert (
         hashlib.sha256(json.dumps([s['name'] for s in STEPS]).encode()).hexdigest()
-        == "6c8daf89d74f06f89c9b15650d6035a0f697e526566f37a67320b04968ca3275"
+        == "48f3d2257ceace34424bf3095be113f30306acd96ed791da50d72041804fb27e"
     )
 
 
@@ -449,10 +458,8 @@ def test_selected_workflow_binds_admitted_inverse(tmp_path, service, inverse_kin
         emitted = dict(line.split('=', 1) for line in output.read_text().splitlines())
         assert emitted['rollback_revision'] == inverse
         assert 'inputs.selected_rollback_revision' in workflow['run-name']
-        assert (
-            'needs.validate-production-boundary.outputs.rollback_revision'
-            in jobs['deploy']['steps'][1]['with']['rollback_revision']
-        )
+        deploy = next(s for s in jobs['deploy']['steps'] if s.get('uses') == './.github/actions/deploy-backend-stack')
+        assert 'needs.validate-production-boundary.outputs.rollback_revision' in deploy['with']['rollback_revision']
         boundary = subprocess.run(
             ['bash', '-c', render(step('Validate deploy profile boundary')['run'])],
             env=dict(
@@ -614,3 +621,76 @@ def test_real_sync_routing_step_composes_only_local_expectations(tmp_path):
     assert (tmp_path / 'sync-routing.env').read_text().strip() == overlay
     validation = step('Validate backend runtime env after deploy')['run']
     assert '--sync-routing-env-file' in validation
+
+
+def test_apid_modes_publish_off_the_train_and_install_only_at_weight_zero():
+    """SCA-9016: apid-image-only pushes an immutable image off prod-train; apid-install and
+    apid-rollback mutate GKE under prod-train and can never admit traffic."""
+    workflow = yaml.safe_load((ROOT / '.github/workflows/gcp_backend.yml').read_text())
+    inputs = workflow[True]['workflow_dispatch']['inputs']
+    assert {'apid-image-only', 'apid-install', 'apid-rollback'} <= set(inputs['mode']['options'])
+    assert inputs['apid_digest']['default'] == '' and inputs['apid_helm_revision']['default'] == ''
+    # GitHub caps workflow_dispatch at 25 inputs.
+    assert len(inputs) <= 25
+
+    group = workflow['concurrency']['group']
+    off_train = group.split("'prod-train'")[0]
+    assert "github.event.inputs.mode == 'apid-image-only'" in off_train
+    assert 'apid-install' not in group and 'apid-rollback' not in group
+
+    jobs = workflow['jobs']
+    for mode in ('apid-image-only', 'apid-install', 'apid-rollback'):
+        assert f"github.event.inputs.mode == '{mode}'" in jobs['validate-production-boundary']['if']
+        assert f"github.event.inputs.mode == '{mode}'" in jobs['firestore_readiness']['if']
+
+    publish = jobs['publish-apid']
+    assert "inputs.mode == 'apid-image-only'" in publish['if'] and publish['environment'] == 'prod'
+    build = next(s for s in publish['steps'] if s['name'] == 'Publish admitted apid image')['run']
+    assert '--platform linux/amd64' in build and '--file backend-go/Dockerfile.apid backend-go' in build
+    assert '"org.opencontainers.image.revision=$ADMITTED_SHA"' in build and '"omi.apid.backend-go-tree=$tree"' in build
+    assert (
+        'repository="gcr.io/based-hardware/apid"' in build
+        and 'tree_image="$repository:tree-$recipe-${tree:0:20}"' in build
+    )
+
+    helm = jobs['apid-helm']
+    assert "(inputs.mode == 'apid-install' || inputs.mode == 'apid-rollback')" in helm['if']
+    assert helm['environment'] == 'prod' and "needs.firestore_readiness.outputs.break_glass == 'false'" in helm['if']
+    assert helm['env']['RELEASE'] == 'prod-omi-apid' and helm['env']['NAMESPACE'] == 'prod-omi-backend'
+    steps = {s['name']: s for s in helm['steps']}
+    assert steps['Install Helm']['with']['version'] == 'v4.2.4'
+    # Inputs are validated before any checkout or cloud credential.
+    assert helm['steps'][0]['name'] == 'Validate apid inputs'
+    validate = steps['Validate apid inputs']['run']
+    assert '[[ "$APID_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]' in validate
+    assert '[[ "$APID_HELM_REVISION" =~ ^[1-9][0-9]*$ ]]' in validate
+    install = steps['Install chart at weight 0']['run']
+    assert '--set canary.weight=0 --set trafficEnabled=false' in install
+    assert 'helm upgrade --install "$RELEASE"' in install
+    render = steps['Render the weight-0 release']['run']
+    assert '--set canary.weight=0 --set trafficEnabled=false' in render
+    assert 'route["weight"] == 0' in render
+    provenance = steps['Verify the image was built from the admitted source']['run']
+    assert '"$revision" != "$ADMITTED_SHA" && "$image_tree" != "$tree"' in provenance
+    # apid rolls under live traffic; both writes refuse only a release that drops a unit the live
+    # URL map routes to apid (ruling event:ev-df168545de37282ef240).
+    names = [s['name'] for s in helm['steps']]
+    url_map = names.index('Refuse a release that would drop a routed unit')
+    assert url_map < names.index('Install chart at weight 0') and url_map < names.index(
+        'Roll back to requested revision'
+    )
+    guard = steps['Refuse a release that would drop a routed unit']
+    assert 'if' not in guard
+    assert 'wave_plan.py" guard "$RUNNER_TEMP/url-map.json" "$RUNNER_TEMP/apid.yaml"' in guard['run']
+    assert 'get manifest "$RELEASE" --revision "$APID_HELM_REVISION"' in guard['run']
+    verify = steps['Verify rollout, image and NEG']['run']
+    assert '.status.containerStatuses[0].imageID' in verify and 'manifest_allowlist' in verify
+    before = steps['Record current release']['run']
+    assert 'serviceaccount/$SERVICE_ACCOUNT' in before
+    # A rollback may only restore a weight-0 revision.
+    assert "(.canary.weight // 0) == 0 and (.trafficEnabled // false) == false" in before
+    rollback = steps['Roll back to requested revision']['run']
+    assert 'helm -n "$NAMESPACE" rollback "$RELEASE" "$APID_HELM_REVISION" --wait --timeout 5m' in rollback
+    # Every helm write in the job names the allowlisted release and never sets a positive weight.
+    for step in helm['steps']:
+        assert 'canary.weight=1' not in step.get('run', '') and 'canary.weight=10' not in step.get('run', '')

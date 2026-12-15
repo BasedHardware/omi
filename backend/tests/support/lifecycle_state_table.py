@@ -190,7 +190,6 @@ DEADLINE_ENTRIES = {
     'batch:leased': (entry('utils/batch_pipeline/scheduler.py', 'stage_ready_lease', 'state', 'leased'),),
     'summary_debt:pending': (
         entry('utils/conversations/summary_delivery.py', 'prepare', 'summary_first_pending_at', inplace=True),
-        entry('utils/sync/processing_hold.py', 'settlement_patch', 'summary_first_pending_at', inplace=True),
     ),
     'fair_use:warning': (
         entry(
@@ -359,9 +358,18 @@ STATES = (
             exit=Exit('sweeper', 'utils/batch_pipeline/allowance_hold.py:AllowanceHolds.tick'),
             metric='omi_batch_allowance_held_units',
             alert_required=False,
-            deadline_exemption='SCA-2195: allowance policy parking has no recording expiry; owner generation releases it.',
+            deadline_exemption=(
+                'SCA-2195/SCA-6157: an authority change (plan, grant, paid coverage, support credit) releases it; '
+                'a plain usage-month rollover does not. The staged input is kept at any age (#27930): the bucket '
+                'moves it to Coldline at day 60 and no age ends the hold. The phone retains its local copy.'
+            ),
             entry_writers=(Writer('database/batch_pipeline_allowance_hold.py', 'park'),),
-            note='Current held/allowance_exhausted only; custody retained, outside retry and pending-work sweeps.',
+            note=(
+                'Current held/allowance_exhausted only. A usage-month rollover does not release; authority '
+                'changes do. No age ends it (#27930). '
+                'When enabled, idle release uses closed capture months and day-45 promotion. '
+                'Outside retry and pending-work sweeps.'
+            ),
         ),
     )
     + tuple(
@@ -547,6 +555,8 @@ STATES = (
             stamped=True,
             metric='listen_finalization_oldest_nonterminal_age_seconds',
             alert=Alert('omi-capture-oldest-nonterminal', 'agent'),
+            note='Missing-audio waits with an on-time recheck are left out of the alerted age; '
+            'omi-finalization-archive-waits covers those',
         ),
         row(
             'finalization',

@@ -5,15 +5,26 @@ from config.conversations_v3 import (
     absorb_late_speech_enabled,
     home_lists_short,
     quality_guards_enabled,
+    stale_overview_reset_enabled,
     surgical_cohesion_enabled,
     transcript_size_cap_enabled,
     uncertain_background_min_words,
 )
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
-from utils.conversations.v3 import late_sync, metrics, policy, pre_filter, receipt_copy, sync_repeats, visibility
+from utils.conversations.v3 import (
+    late_sync,
+    metrics,
+    policy,
+    receipt_copy,
+    sync_repeats,
+    visibility,
+)
+import utils.conversations.v3.quality_guards as quality_guards
+import utils.conversations.v3.section_clip as section_clip
+from utils.conversations.v3.late_absorb import ABSORB_REACH, absorb_unowned
 from utils.conversations.v3.outline import SILENCE, playback_origin, sitdown as is_sitdown
-from utils.conversations.admission import home_hide_reason
+from utils.conversations.admission import user_curated, home_hide_reason
 from utils.conversations.v3.word_floor import text_word_count
 
 import json
@@ -160,22 +171,30 @@ class _Evidence:
         return True
 
 
-def present_in(old_segments):
+def present_in(old_segments, *, recordings=None):
     """The append dedupe of a retained row: whether a segment (timed from the row's start) is already in it."""
     keys = {(s.get('id'), s.get('start'), s.get('end')) for s in old_segments}
     # A line the batch final pass split is still present: by its id and span, or by its pieces' joined text.
     whole_lines = unsplit_lines(old_segments)
     keys.update((line['id'], line['start'], line['end']) for line in whole_lines)
     comparable = old_segments + whole_lines
-    # A device-sync line never changes once transcribed, but sync_repeats may show it whole or trimmed
-    # (its stored id with other text and span), and the kill switch can flip between the two. A finished
-    # copy keeps the variant it stored; appending the other would show the copy twice.
-    stored_sync_ids = {s.get('id') for s in old_segments if s.get('id') and sync_repeats.is_sync(s)}
+    # A device-sync line never changes once transcribed, but sync_repeats may show it whole or trimmed (its
+    # stored id with other text and span), and the kill switch can flip between the two. A finished copy keeps
+    # the variant it stored (sync_repeats.stored_segments may only shrink it); appending another shows it twice.
+    sync_ids = {
+        s.get('id')
+        for rec in (recordings or {}).values()
+        for s in rec.get('transcript_segments') or ()
+        if isinstance(s, dict) and s.get('id') and sync_repeats.is_sync(s, rec)
+    }
+    stored_sync_ids = {
+        s.get('id') for s in old_segments if s.get('id') and (sync_repeats.is_sync(s) or s.get('id') in sync_ids)
+    }
 
     def already_present(segment, *, compare_text=True, fuzzy=True):
         if (segment.get('id'), segment.get('start'), segment.get('end')) in keys:
             return True
-        if segment.get('id') in stored_sync_ids and sync_repeats.is_sync(segment):
+        if segment.get('id') in stored_sync_ids and (sync_repeats.is_sync(segment) or segment.get('id') in sync_ids):
             return True
         if not compare_text:
             return False
@@ -202,15 +221,6 @@ def present_in(old_segments):
 def word_count(lines):
     """Words the lines show: a sync repeat ``sync_repeats`` hid is not shown, so it does not count."""
     return sum(text_word_count(line.get('text') or '') for line in lines if not line.get(sync_repeats.HIDDEN))
-
-
-def late_rewrite(*, previous_words, new_words, ended_at, now, rewrites):
-    return (
-        rewrites == 0
-        and new_words > 0
-        and timedelta(0) <= now - ended_at <= timedelta(days=1)
-        and (new_words >= 100 or new_words >= previous_words * 0.1)
-    )
 
 
 def _capped(lines, sections=(), ownership=None, *, size_cap=False, budget=None, size_cuts=None, evidence_cuts=None):
@@ -277,10 +287,11 @@ def _capped(lines, sections=(), ownership=None, *, size_cap=False, budget=None, 
                 evidence.add(costs[i])
             size += next_size
             latest = max(latest, lines[i]['end'])
-        if cut is None and len(lines) - offset == 1 and latest <= limit:
-            break  # a source segment is atomic
         if cut is None:
-            raise ValueError('single_transcript_segment_exceeds_two_hours')
+            # A source segment is atomic, even if its own clock spans more than CAP.
+            cut = offset + 1
+            if cut == len(lines):
+                break
         parts.append(lines[offset:cut])
         if size_cap:
             remaining -= sum(sizes[offset:cut])
@@ -545,6 +556,7 @@ def windows(
                     **entry,
                     STRETCH_FIELD: stretch_key(group),
                     'lines': part,
+                    'sections': section_clip.anchored(entry.get('sections'), group['lines']),
                     'manual_end': bool(
                         group.get('manual_end') and end == len(group['lines']) and part_index == len(capped) - 1
                     ),
@@ -595,7 +607,8 @@ def windows(
                     <= CAP
                 ):
                     if cohesion:
-                        prior['sections'] = _as_sections([prior, candidate], primary=prior)[0]['sections']
+                        merged = _as_sections([prior, candidate], primary=prior)[0]['sections']
+                        prior['sections'] = section_clip.anchor_rest(merged, part[0])
                     prior['lines'].extend(part)
                     if cohesion and sitdown:
                         prior['_stretch_words'] = word_count(prior['lines'])
@@ -711,6 +724,30 @@ def ending_cut(finished_at, cuts, silence_gap):
     return cut if cut is not None and cut - finished_at < silence_gap else None
 
 
+# Notes fields a rebuilt card drops with the notes it no longer matches (``_notes_lost_span``).
+_NOTES_FIELDS = ('overview', 'sections', 'participants', 'gist')
+
+
+def _notes_lost_span(existing, start, end):
+    """Whether a rebuilt card no longer holds most of the speech its notes summarized: its new span covers under
+    half of ``[started_at, summary_covers_through]`` (a split or shrink, or a card that moved off that speech).
+    Its overview and sections then describe another card's talk (``CONVERSATIONS_V3_STALE_OVERVIEW_RESET``)."""
+    began, covers = existing.get('started_at'), existing.get('summary_covers_through')
+    if (
+        not stale_overview_reset_enabled()
+        or not isinstance(began, datetime)
+        or not isinstance(covers, datetime)
+        or existing.get('manual_end')
+        or existing.get('backfilled')
+        or user_curated(existing)
+    ):
+        return False
+    summarized = covers - began
+    if summarized <= timedelta(0):
+        return False
+    return min(end, covers) - max(start, began) < summarized / 2
+
+
 def build(uid, window, recordings, existing=None, *, allocated=None):
     lines = window['lines']
     start, end = lines[0]['start'], max(line['end'] for line in lines)
@@ -789,7 +826,7 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
     if existing is not None and retained:
         # Finished copies own user edits and mixed-source merge speech. Append
         # new recorded lines rather than rebuilding away those edits/windows.
-        old_segments = deepcopy(existing.get('transcript_segments') or [])
+        old_segments = sync_repeats.stored_segments(existing, lines, recordings)  # a stored sync repeat may shrink
         shift = (existing['started_at'] - start).total_seconds() if grows else 0.0
         if shift:
             # The card now starts at absorbed earlier speech: stored offsets move to the new start.
@@ -797,7 +834,7 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
                 old['start'] = float(old.get('start') or 0) + shift
                 if old.get('end') is not None:
                     old['end'] = float(old['end']) + shift
-        already_present = present_in(old_segments)
+        already_present = present_in(old_segments, recordings=recordings)
         # A corroborated receipt line was already trimmed to its own words; an uncorroborated one is appended
         # unless it exactly repeats a stored line, so its possible BLE-gap words are never lost to a near match.
         paired = receipt_copy.paired_sources(recordings.values()) if sync_repeats.enabled() else {}
@@ -834,6 +871,14 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         )
     prior = existing or {}
     structured = prior.get('structured', {})
+    # A rebuilt card that lost the speech its notes describe is written again from its own outline.
+    stale_notes = bool(existing and not retained and _notes_lost_span(existing, start, end))
+    if stale_notes:
+        logger.info('event=v3_stale_notes_reset')
+        structured = {k: v for k, v in structured.items() if k not in _NOTES_FIELDS}
+        prior = {**prior, 'structured': structured, 'title_locked': False}
+        for key in ('summary_covers_through', 'v3_notes_written'):
+            prior.pop(key, None)
     preview = bool(window.get('_title_preview') or prior.get('v3_unlocked'))
     title_locked = bool(prior.get('title_locked') and (not preview or prior.get('user_title')))
     title = (prior.get('user_title') if preview else None) or (
@@ -861,8 +906,10 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
     )
     outline_kind = window.get('outline_kind', window['kind'])
     if quality_guards_enabled():
-        # A non-owner repeat loop is stored once on the card; owner speech and the recordings never change.
-        segments, _ = pre_filter.collapse_segments(segments)
+        # Non-owner loops and cross-speaker echoes are stored once, script islands left out; recordings never change.
+        segments, _ = quality_guards.project_segments(
+            segments, language=first.get('language'), resolution=prior.get('speaker_resolution')
+        )
     own_words = word_count(segments)
     words = window.get('_stretch_words', own_words)
     if (
@@ -893,15 +940,17 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         else home_hide_reason(
             title=title,
             words=own_words,
+            segments=segments,
             seconds=(end - start).total_seconds(),
-            # A retained native-Finish card with a valid visibility receipt stays on Home like a manual end.
-            manual_end=manual_end or keeps_native_visibility,
+            manual_end=manual_end or keeps_native_visibility,  # a valid native-Finish receipt counts as manual
+            outline_kind=outline_kind,
         )
     )
-    if quality_hide:  # written once, at build time: a Home list read never decodes a transcript to judge a row
+    if quality_hide and not user_curated(prior):
         hidden, reason = True, quality_hide
     row: dict[str, Any] = {
         **(existing or {}),
+        **({'summary_covers_through': None, 'v3_notes_written': False} if stale_notes else {}),
         'id': cid,
         'v3_derived': True,
         'manual_end': manual_end,
@@ -977,7 +1026,7 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         'recording_pieces': pieces,
         'audio_files': files,
         'structured': {
-            **(existing or {}).get('structured', {}),
+            **structured,
             'title': title or '',
             # A manual Finish publishes its name before notes. The outline's one-line
             # topic is not the summary the user is waiting for.
@@ -1014,9 +1063,10 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
             row[SIZE_EXTENDED_FIELD] = True  # kept across live rewrites: the prior's fields carry into each build
     if prior.get(policy.LIVE_TITLE_STATE) == 'published' and not keep_live_title:
         row[policy.LIVE_TITLE_STATE] = 'attempted'
-    if not (existing or {}).get('summary_covers_through'):
+    if not prior.get('summary_covers_through'):
         row['structured']['sections'] = [
-            {'heading': str(s.get('title') or '')[:120], 'body_markdown': ''} for s in window.get('sections') or []
+            {'heading': str(s.get('title') or '')[:120], 'body_markdown': ''}
+            for s in section_clip.own(window.get('sections'), lines)
         ]
         row['structured']['participants'] = [
             {'name': name, 'source': 'transcript'} for name in window.get('people') or []
@@ -1259,15 +1309,11 @@ def _contains_line(row, line, spans):
     return _holds_line(row, line)
 
 
-# Late speech joins the published card after it only across pauses up to this long (``_absorb_unowned``).
-ABSORB_REACH = timedelta(minutes=5)
-
-
 def _absorbing(owner, now, *, burst=False):
     """A published finished card that may take late speech: never a deleted or discarded one (its speech stays
     gone), never one still open (``is_unlocked``: ordinary planning and the size check own its extent), and only
-    while its one late notes rewrite is available. A corroborated burst may finish appending its transcript
-    after the rewrite. The notes budget remains one per card."""
+    while its first late notes rewrite is available, unless ``burst``: a later burst still appends its transcript
+    (``late_absorb``), and its notes are rewritten at most twice after publish (``late_absorb.late_rewrite``)."""
     if owner is None or owner.get('deleted') or owner.get('discarded') or is_unlocked(owner):
         return False
     ended = owner.get('finished_at')
@@ -1276,38 +1322,9 @@ def _absorbing(owner, now, *, burst=False):
 
 
 def _absorb_unowned(owners, now=None, lines=None, recordings=None):
-    """Give each unowned line of one planned window the next published owner after it in the window. The
-    outline planned the window as one conversation, so late speech before or inside a published card
-    belongs with it. Speech after the window's last published line stays its own (it is the live
-    continuation, not late speech). A deleted or discarded owner is a barrier: nothing joins it.
-
-    With ``lines``, late speech reaches its owner only through pauses of at most ``ABSORB_REACH``, line to
-    line. A pass loads only the recordings it plans, so a stretch can bridge half an hour that other published
-    cards fill: unbounded, a late piece joined a card 30 minutes after it and that card then spanned them all."""
-    result = list(owners)
-    carry, edge, keys = None, None, None
-    partitions = {}
-    for index in range(len(owners) - 1, -1, -1):
-        owner = owners[index]
-        line = lines[index] if lines is not None else None
-        if owner is not None:
-            carry = owner if _absorbing(owner, now) else None
-            if carry is not None and recordings:
-                if carry['id'] not in partitions:
-                    partitions[carry['id']] = late_sync.clock_partition(carry, recordings)
-                keys = partitions[carry['id']]
-            edge = line['start'] if line is not None else None
-        elif carry is not None:
-            if line is not None and (
-                (edge is not None and edge - line['end'] > ABSORB_REACH)
-                or (recordings and not late_sync.can_prepend(keys, recordings.get(line['conversation_id'], {})))
-            ):
-                carry = None
-                continue
-            result[index] = carry
-            if line is not None:
-                edge = line['start']
-    return result
+    """Late speech before or inside a published card of one planned window joins it (``late_absorb``). The outline
+    planned the window as one conversation; speech after its last published line is the live continuation."""
+    return absorb_unowned(owners, now, lines, recordings, absorbing=_absorbing)
 
 
 def preserve_finished_windows(

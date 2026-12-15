@@ -256,6 +256,29 @@ void main() {
     expect(find.textContaining('catching up'), findsNothing);
   });
 
+  for (final kept in [false, true]) {
+    testWidgets('unmeasured phone audio stays visible without an upload promise (allowance held=$kept)',
+        (tester) async {
+      final phone = _wal(DateTime(2026, 10, 18, 8), 0, WalStatus.miss)
+        ..onDeviceOnly = true
+        ..keptForAllowance = kept;
+      await _pump(tester, [phone]);
+      expect(find.text('All recordings are synced'), findsNothing);
+      expect(find.textContaining('Uploads by itself'), findsNothing);
+      expect(find.text('Audio waiting on phone'), findsOneWidget);
+      expect(find.byKey(const Key('on_the_way_footnote')), findsNothing);
+    });
+  }
+
+  testWidgets('phone-only duration stays separate from the day’s cloud queue', (tester) async {
+    await _pump(tester, [
+      _wal(DateTime(2026, 10, 18, 8), 120, WalStatus.miss)..onDeviceOnly = true,
+      _wal(DateTime(2026, 10, 18, 7), 60, WalStatus.miss),
+    ]);
+    expect(find.textContaining('2m on this phone'), findsOneWidget);
+    expect(_dayTexts(tester, '2026-10-18')[1], '1 recording · 1m');
+  });
+
   testWidgets('a quiet failure alone is never all synced', (tester) async {
     await _pump(tester, [_wal(DateTime(2026, 10, 18, 8), 60, WalStatus.uploadRejected)]);
     expect(find.text('All recordings are synced'), findsNothing);
@@ -274,18 +297,22 @@ void main() {
 }
 
 void _heldAllowanceGroup() {
-  // SCA-6157 C (contract v5): held cloud audio processes free once its capture month has closed,
-  // after the minutes renew on the 1st; the row also offers the way out.
-  testWidgets('uploads parked behind the monthly allowance wait for minutes, never Transcribing', (tester) async {
+  testWidgets('uploads held by the monthly allowance show a waiting status', (tester) async {
     final renewal = DateTime(2026, 11, 1).millisecondsSinceEpoch ~/ 1000;
     await _pump(tester, [
       _wal(DateTime(2026, 10, 18, 8, 15), 40 * 60, WalStatus.uploaded)..allowanceHeldUntil = renewal,
       _wal(DateTime(2026, 10, 17, 10), 20 * 60, WalStatus.uploaded),
     ]);
-    expect(find.text('Waiting for your minutes to renew'), findsOneWidget);
-    expect(find.text('Processes free after Nov 1, or upgrade to process it now'), findsOneWidget);
-    expect(_dayTexts(tester, '2026-10-18').last, 'Processes free after Nov 1');
-    expect(_dayTexts(tester, '2026-10-17').last, isNot('Processes free after Nov 1'));
+    final notice = find.byKey(const Key('on_the_way_allowance_held'));
+    expect(find.descendant(of: notice, matching: find.text('Waiting to process')), findsOneWidget);
+    expect(find.descendant(of: notice, matching: find.text('Saved on your phone. Our servers keep it 60\u00a0days.')),
+        findsOneWidget);
+    // The whole row opens the plans; no trailing label squeezes the notice.
+    expect(find.descendant(of: notice, matching: find.text('Upgrade')), findsNothing);
+    expect(find.textContaining('Processes free'), findsNothing);
+    expect(find.textContaining('Nov 1'), findsNothing);
+    expect(_dayTexts(tester, '2026-10-18').last, 'Waiting to process');
+    expect(_dayTexts(tester, '2026-10-17').last, isNot('Waiting to process'));
   });
 
   testWidgets('a held date already past shows no allowance row', (tester) async {
