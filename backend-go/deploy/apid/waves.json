@@ -10,6 +10,11 @@
     }
   },
   "routePreconditions": {
+    "review-surface": {
+      "why": "Python's review router answers 404 review_surface_disabled unless REVIEW_SURFACE_MODE is on (backend/routers/review.py:44-49); apid serves these routes under its own pinned value.",
+      "routes": ["GET /v1/entities", "GET /v1/review/changes"],
+      "backendEnv": {"sameAsApid": ["REVIEW_SURFACE_MODE"]}
+    },
     "conversation-reads": {
       "why": "The Go conversation read model (lane/apid-conv-read, LANES.md) equals Python only under this backend configuration.",
       "routes": ["GET /v1/conversations", "GET /v1/conversations/{conversation_id}"],
@@ -133,7 +138,7 @@
     },
     {
       "name": "2C",
-      "dailyRequests": {"count": 2883, "source": "load-balancer logs at ro-prod (wave_observe.py), 2026-12-14T05:41Z to 2026-12-15T05:41Z: 3171, less GET /v1/conversations/count (288) and GET /v1/conversations/hidden-noise-counts (0), both taken out of 2C on 2026-12-15"},
+      "dailyRequests": {"count": 61, "source": "load-balancer logs at ro-prod (wave_observe.py), 2026-12-14T05:41Z to 2026-12-15T05:41Z: 3171, less GET /v1/conversations/count (288), GET /v1/conversations/hidden-noise-counts (0), GET /v2/desktop/messages/reconcile (245) and GET /v1/review/open-loops (2577, read 2026-12-15T15:03Z), taken out of 2C on 2026-12-15"},
       "slo": {"maxP99Ms": 10000},
       "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users",
                     "action-items", "user-content", "telemetry", "review", "chat-sessions", "conversations"],
@@ -154,9 +159,7 @@
       ],
       "routes": [
         {"unit": "review", "method": "GET", "pattern": "/v1/entities", "boostedRateLimit": "review:read"},
-        {"unit": "review", "method": "GET", "pattern": "/v1/review/open-loops", "boostedRateLimit": "review:read"},
         {"unit": "review", "method": "GET", "pattern": "/v1/review/changes", "boostedRateLimit": "review:read"},
-        {"unit": "chat-sessions", "method": "GET", "pattern": "/v2/desktop/messages/reconcile"},
         {"unit": "chat-sessions", "method": "GET", "pattern": "/v1/users/stats/chat-messages"}
       ]
     },

@@ -261,7 +261,7 @@ def backend_drift(w: dict, backend_env: dict | None) -> tuple[list[str], list[st
         return [], []
     names = backend_env_names(w)
     if not backend_env:
-        raise ValueError(f'wave {w["name"]} serves conversation reads: pass --backend-env with {names} read on '
+        raise ValueError(f'wave {w["name"]} has backend preconditions: pass --backend-env with {names} read on '
                          'every serving backend revision (README, One stage, step 1)')
     apid = {e['name']: e['value'] for e in w['env']}
     problems, notes = [], []
@@ -282,7 +282,7 @@ def backend_drift(w: dict, backend_env: dict | None) -> tuple[list[str], list[st
             problems += [f'{at}: {n} is non-empty' for n in rules.get('emptyOrUnset', []) if env.get(n, '').strip()]
             problems += [f'{at}: {n}={env[n]!r} is off; Go holds it on' for n in rules.get('defaultOn', [])
                          if n in env and env[n].strip().lower() in FALSE_WORDS]
-            problems += [f'{at}: {n} must be set to a false word (unset is on); Go never caches found statuses'
+            problems += [f'{at}: {n} must be set to a false word; Go runs as if it were off'
                          for n in rules.get('off', []) if env.get(n, '').strip().lower() not in FALSE_WORDS]
             problems += [f'{at}: {n} is {env.get(n)!r} on backend, {apid.get(n)!r} in apid\'s chart values'
                          for n in rules.get('sameAsApid', []) if env.get(n) != apid.get(n)]
