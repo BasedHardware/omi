@@ -684,20 +684,22 @@ no automatic acceptance: the lead decides at stage time from the incumbent count
 overrides a 5xx, latency, method, parity or pod breach; each returns `ROLLBACK` to 0, and the
 inverse from any stage is `plan --to-weight 0`.
 
-**Volumes and what Logging keeps.** Logging keeps one in ten 2xx/3xx request entries and every
-4xx and 5xx: the `_Default` sink exclusions `cost-audit-alb-success-sample` (load balancer) and
-`cost-audit-cloud-run-success-sample` (Cloud Run) drop the rest with `sample(insertId, 0.9)`.
+**Volumes and what Logging keeps.** Logging keeps one in ten 2xx/3xx and 429 request entries and
+every other 4xx and 5xx: the `_Default` sink exclusions `cost-audit-alb-success-sample` (load
+balancer), `cost-audit-cloud-run-success-sample` (Cloud Run) and `cost-request-429-sample` drop the
+rest with `sample(insertId, 0.9)`. Cloud Armor denies are also kept one in ten
+(`cost-lb-armor-deny-sample`); they never reach Cloud Run, so the sink's counts below hold none.
 `wave_observe.py` reads Logging, so the gate's counts are sampled rows on both arms. Its error
 ratios are about ten times the true ones (stricter, never blind); status sets, and so parity,
 are unaffected. True volumes come from the BigQuery request sink
 `cloud_run_logs.run_googleapis_com_requests_*`, which is complete (it leaves out `/health`
-paths). `dailyRequests` holds that volume and its 2xx/3xx share (`successes`), read 2026-12-14T15:00Z
+paths). `dailyRequests` holds that volume, its 2xx/3xx share (`successes`) and its 429s (`throttled`; 5 a day in all, all receipts-wait), read 2026-12-14T15:00Z
 to 2026-12-15T15:00Z at `ro-prod`, one aggregate query that classifies each `backend` request by
 the waves' own rules and scanned 6.5 GB (about $0.04).
 
 **Request minimum per wave** (lead decision on SCA-9164, 2026-12-15). A stage needs
 `minCanaryRequests`: half the logged rows its first stage (10% for one hour) should show, from
-the wave's 24 h traffic as Logging keeps it (every error, a tenth of the successes;
+the wave's 24 h traffic as Logging keeps it (a tenth of the successes and 429s, every other error;
 `wave_plan.logged_daily`). It is at least 10 and at most 300; every other limit is unchanged.
 
 | Wave | 24 h requests (sink) | 2xx/3xx | Logged rows a day | Expected in the 10% hour | Minimum |
@@ -706,7 +708,7 @@ the wave's 24 h traffic as Logging keeps it (every error, a tenth of the success
 | 2B | 1,717,692 | 1,714,604 | 174,548 | 727 | 300 |
 | 2C | 692 | 692 | 69 | 0.3 | refused, see below |
 | 2D | 29 | 29 | 3 | 0.01 | refused, see below |
-| receipts-wait | 2,238,272 | 2,237,942 | 224,124 | 934 | 300 |
+| receipts-wait | 2,238,272 | 2,237,942 (429s: 5) | 224,124 | 934 | 300 |
 | P1 | 2,691,485 | 2,691,464 | 269,167 | 1,122 | 300 |
 | P2 | 28,552 | 25,416 | 5,678 | 24 | 11 |
 
