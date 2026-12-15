@@ -392,6 +392,23 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
                 script = next(step["script"] for step in workflow["scripts"] if publish in step["script"])
                 self.assertLess(script.index("bash scripts/admit_android_source.sh"), script.index(publish))
 
+    def test_shorebird_patch_identity_and_staging(self):
+        import yaml
+
+        subprocess.run(["bash", "scripts/shorebird_patch_args_test.sh"], cwd=ROOT / "app", check=True)
+        workflows = yaml.safe_load((ROOT / "codemagic.yaml").read_text())["workflows"]
+        for platform in ("ios", "android"):
+            with self.subTest(platform=platform):
+                workflow = workflows[f"{platform}-prod-patch"]
+                publish = f"shorebird patch {platform}"
+                script = next(step["script"] for step in workflow["scripts"] if publish in step["script"])
+                self.assertIn("mobile_release_admission", workflow["environment"]["groups"])
+                self.assertLess(script.index(f"shorebird_patch_args.sh {platform}"), script.index(publish))
+                self.assertIn(f"{publish} --flavor prod --track staging $PATCH_ARGS", script)
+                self.assertNotIn("--allow-", script)
+                if platform == "ios":
+                    self.assertLess(script.index("verify_mobile_release_admission.py"), script.index(publish))
+
     def test_failed_android_admission_cannot_publish_a_production_patch(self):
         import yaml
 
