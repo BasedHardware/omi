@@ -400,11 +400,9 @@ func replayCorpus(t *testing.T, cases []corpusCase, adapter bool) {
 // adapterMismatch compares an adapter answer with Python's: the status, and the canonical body
 // of a served row.
 // acceptedRefusals are recorded rows Python serves that Go refuses by design, each for one
-// named, counted reason: read_admissions reads batch jobs Go does not port (admission_unread);
-// a UTF-16 multipart part Python's json.loads transcodes and Go does not (unprovable).
+// named, counted reason: a UTF-16 multipart part Python's json.loads transcodes and Go does not
+// (unprovable).
 var acceptedRefusals = map[string]string{
-	"conversations-read-detail-admission-held":        reasonAdmissionUnread,
-	"conversations-read-detail-admission-processing":  reasonAdmissionUnread,
 	"conversations-read-detail-poll-unprovable-utf16": reasonUnprovable,
 }
 

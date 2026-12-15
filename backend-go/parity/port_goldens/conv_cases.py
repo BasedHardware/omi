@@ -911,7 +911,7 @@ def detail_path_cases() -> list[dict]:
     recap = {'CONVERSATIONS_V3_LIVE_RECAP_COHORT': f'uid:{preview.uid}'}
     dev = {'OMI_ENV_STAGE': 'dev'}
     legacy = [['X-Omi-Home-Page-Mode', 'legacy']]
-    return [
+    cases = [
         detail('detail-citation-repair', paths, 'dp-citations', note='1: UUID citation units in stored v3 notes'),
         detail('detail-legacy-recap', paths, 'dp-legacy-recap', note='2: a legacy live recap, redacted'),
         case(
@@ -949,6 +949,30 @@ def detail_path_cases() -> list[dict]:
         detail('detail-admission-processing', admitted, 'ad-processing', env=dev),
         detail('detail-admission-held', admitted, 'ad-held', env=dev),
     ]
+    return cases + [poll_variant(item) for item in cases if item['id'] in POLLED]
+
+
+# The detail cases above, again as the macOS status poll sends them (status_poll=1): the shape I2 serves.
+POLLED = {
+    f'{UNIT}-{name}'
+    for name in (
+        'detail-admission-held',
+        'detail-admission-processing',
+        'detail-citation-repair',
+        'detail-historical',
+        'detail-legacy-recap',
+        'detail-live-preview',
+        'detail-photos-two',
+    )
+}
+
+
+def poll_variant(item: dict) -> dict:
+    polled = copy.deepcopy(item)
+    polled['id'] = f"{item['id']}-poll"
+    polled['note'] = (item.get('note') + '; ' if item.get('note') else '') + 'with status_poll=1'
+    polled['when']['query'] = item['when']['query'] + [['status_poll', '1']]
+    return polled
 
 
 def replant_part(owner: Owner, ident: str, index: int, encode) -> None:

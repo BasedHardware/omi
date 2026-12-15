@@ -17,7 +17,7 @@ Refusals on the served shapes. `ErrUnsupported` keeps the request on Python (nev
 | `pending_audio_card` | detail | stays on Python | the owner's pending-audio-card id, answered from an unstored card | porting or retiring that experiment |
 | `enrichment_owed` | detail | stays on Python | a deferred row Python would enrich on this read | enrichment leaving the read path |
 | `paid_lock_heal` | detail | stays on Python | a paid, active owner's locked row, which Python heals with a write | the paid-lock heal leaving the read path (David; `int-detail-heal-hard-stop`) |
-| `admission_unread` | list, detail | 503 | on the `prod` and `dev` stages, a row whose answer depends on `transcribing_hold.read_admissions` (batch jobs); recorded: `detail-admission-held`, `detail-admission-processing` | the batch-job admission read on that path |
+| `admission_unread` | list, detail | 503 | on the `prod` and `dev` stages, a row whose answer depends on `transcribing_hold.read_admissions` (batch jobs). List: always. Detail reads the jobs as Python does (served: `detail-admission-held`, `detail-admission-processing` and their `-poll` cases) and refuses only a failed or undecodable job read, or a `HOME_TRANSCRIPTION_MAX_AGE_SECONDS` window that reaches the epoch, where Go cannot tell a missing job clock from 0 | list: the batch-job admission read on that path; detail: none (Python degrades a failed read, which Go cannot prove) |
 | `live_recap_cohort_unset` | detail | 503 | `CONVERSATIONS_V3_LIVE_RECAP_COHORT` not mounted for apid and the cohort decides the row | the chart mounting the value (Lane A) |
 | `subscription_unparsed` | detail | 503 | a locked row whose stored subscription Go parses differently (`int-subscription-odd-period-end`) | parsing those forms as Python does |
 | `subscription_unread` | detail | 503 | the subscription read for a locked row failed (Python answers 503 too) | none; transient |
@@ -63,7 +63,7 @@ In code since I1 (`internal/adapters/conversationviews/metrics.go`):
 ## Implicit state
 - Python creates `users/{uid}/home_list_index/cutoff` on first indexed use, a write Go does not make. With no cutoff, Go answers legacy Home, which is Python's own answer without one, and counts it.
 - The transcribing hold is derived at read time from row stamps and the clock (`transcribing_hold.deadline`: a 24 h bound from the pending, deadline or episode stamp, moved by `record_admitted_at`). No job or cache lookup is involved.
-- Python's `read_admissions` is live only on the `prod` and `dev` stages. It is not recorded; open.
+- Python's `read_admissions` is live only on the `prod` and `dev` stages (`OMI_ENV_STAGE`, `utils/sync/stage.py`). Detail reads `batch_pipeline_{stage}_jobs` only where the hold's answer turns on the admission, a subset of Python's reads; recorded on `dev`.
 - A cursor is a stateless signed token: an HMAC under `ENCRYPTION_SECRET`, with the query scope hash and a TTL. Each side decodes the other's tokens (`internal/adapters/conversationviews/readmodel/pagecursor/testdata/crosscheck.sh`). Byte equality is open for a row Python deep-copies before minting, where Python writes a 6-digit stamp (`int-cursor-deepcopy-6digit-stamp`).
 - Home mode reads the Redis keys `conversations_v3:client_capable:{uid}` and `episodes:client_seen:{uid}`, and never writes them.
 
