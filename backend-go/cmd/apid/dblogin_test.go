@@ -41,6 +41,14 @@ func (m *mintedTokens) all() []string {
 	return append([]string(nil), m.minted...)
 }
 
+// hangingTokens is a token endpoint that accepts the request and never answers.
+type hangingTokens chan struct{}
+
+func (h hangingTokens) Token() (*oauth2.Token, error) {
+	<-h
+	return nil, errors.New("closed")
+}
+
 func noToken(t *testing.T, err error, tokens []string) {
 	t.Helper()
 	for _, token := range tokens {
@@ -122,6 +130,15 @@ func TestLoginTokenPerConnection(t *testing.T) {
 	}
 	if b.loginReady(context.Background()) == nil {
 		t.Fatal("readiness passed without a token")
+	}
+	// A token request that never answers fails the login at the caller's deadline.
+	hung := make(chan struct{})
+	defer close(hung)
+	b.loginTokens = hangingTokens(hung)
+	deadline, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if err = b.loginReady(deadline); !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, errLoginToken) {
+		t.Fatalf("hung token request: %v", err)
 	}
 	// Startup fails closed with the cause.
 	_, _, err = (&batch{loginTokens: tokens}).databaseLogin(t.Context())

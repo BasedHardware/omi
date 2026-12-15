@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/oauth2"
@@ -73,8 +74,8 @@ func (b *batch) databaseLogin(ctx context.Context) (string, func(context.Context
 	}
 	b.iamLogin = true
 	tokens := b.loginTokens
-	return url, func(_ context.Context, c *pgx.ConnConfig) error {
-		token, tokenErr := loginToken(tokens)
+	return url, func(connect context.Context, c *pgx.ConnConfig) error {
+		token, tokenErr := loginToken(connect, tokens)
 		if tokenErr != nil {
 			return tokenErr
 		}
@@ -83,22 +84,42 @@ func (b *batch) databaseLogin(ctx context.Context) (string, func(context.Context
 	}, nil
 }
 
-// loginToken asks the source for a token on every new connection. Cloud SQL checks it only
-// at login, so a pooled connection outlives it; the source hands out its cached token only
-// while it is valid and mints a new one before expiry, so no login sends an expired token.
-func loginToken(tokens oauth2.TokenSource) (string, error) {
-	token, err := tokens.Token()
-	if err != nil {
-		return "", fmt.Errorf("%w: %w", errLoginToken, err)
+// tokenTimeout bounds one token request, as Python's connect_timeout=10 bounds its login.
+const tokenTimeout = 10 * time.Second
+
+// loginToken asks the source for a token on every new connection, within ctx and
+// tokenTimeout: a token request that hangs fails the login instead of blocking it. Cloud SQL
+// checks the token only at login, so a pooled connection outlives it; the source hands out
+// its cached token only while it is valid and mints a new one before expiry, so no login
+// sends an expired token.
+func loginToken(ctx context.Context, tokens oauth2.TokenSource) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, tokenTimeout)
+	defer cancel()
+	type minted struct {
+		token *oauth2.Token
+		err   error
 	}
-	if !token.Valid() {
-		return "", fmt.Errorf("%w: the credentials returned an expired or empty token", errLoginToken)
+	got := make(chan minted, 1)
+	go func() {
+		token, err := tokens.Token()
+		got <- minted{token, err}
+	}()
+	select {
+	case <-ctx.Done():
+		return "", fmt.Errorf("%w: %w", errLoginToken, ctx.Err())
+	case m := <-got:
+		if m.err != nil {
+			return "", fmt.Errorf("%w: %w", errLoginToken, m.err)
+		}
+		if !m.token.Valid() {
+			return "", fmt.Errorf("%w: the credentials returned an expired or empty token", errLoginToken)
+		}
+		return m.token.AccessToken, nil
 	}
-	return token.AccessToken, nil
 }
 
 // loginReady is the readiness of IAM database login: a token can be had now.
-func (b *batch) loginReady(context.Context) error {
-	_, err := loginToken(b.loginTokens)
+func (b *batch) loginReady(ctx context.Context) error {
+	_, err := loginToken(ctx, b.loginTokens)
 	return err
 }
