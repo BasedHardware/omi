@@ -15,7 +15,7 @@ test:
 		../omi/src/lib/core/watchdog_supervisor.c -o $(BUILD_DIR)/test_state_machines
 	$(BUILD_DIR)/test_state_machines
 	$(CC) $(CFLAGS) -fsanitize=undefined -fno-sanitize-recover=all -Wno-unused-function -Wno-unused-parameter -Wno-unused-variable \
-		-Ibutton_stubs -I../omi/tests/stubs -iquote ../omi/src -iquote ../omi/src/lib/core \
+		-Ibutton_stubs -I../omi/tests/stubs -iquote ../omi/src -iquote ../omi/src/lib/core -iquote ../common \
 		test_button_boot_held.c ../omi/src/lib/core/button_fsm.c -o $(BUILD_DIR)/test_button_boot_held
 	$(BUILD_DIR)/test_button_boot_held
 	$(CC) $(CPPFLAGS) $(CFLAGS) test_safe_mode.c -o $(BUILD_DIR)/test_safe_mode

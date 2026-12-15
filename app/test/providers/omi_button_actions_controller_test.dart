@@ -14,6 +14,7 @@ import 'package:omi/env/env.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/device_onboarding_provider.dart';
 import 'package:omi/services/capture/capture_external_actions.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/sockets/transcription_service.dart';
@@ -65,6 +66,26 @@ class _NoSocketCaptureProvider extends CaptureProvider {
     // buildHeaders → AuthService.isSignedIn → FirebaseAuth, none of which are
     // testable without platform plugins.
     return null;
+  }
+}
+
+class _ButtonActionProbe extends _NoSocketCaptureProvider {
+  final ends = <({bool manualFinish, int? packet})>[];
+  final pauses = <CaptureMuteSource>[];
+
+  @override
+  Future<void> forceProcessingCurrentConversation({
+    bool manualFinish = false,
+    String? liveConversationId,
+    int? pendantEndPacket,
+    DateTime? tappedAt,
+  }) async {
+    ends.add((manualFinish: manualFinish, packet: pendantEndPacket));
+  }
+
+  @override
+  Future<void> pauseDeviceRecording({CaptureMuteSource source = CaptureMuteSource.other}) async {
+    pauses.add(source);
   }
 }
 
@@ -503,5 +524,92 @@ void main() {
     expect(provider.hasVoiceCommandSessionForTesting, isFalse);
     provider.dispose();
     onboarding.dispose();
+  });
+
+  test('trailing release after a tap-started question does not end the session', () {
+    final provider = _NoSocketCaptureProvider(speakerHaptic: (_, __) async => true);
+    provider.updateRecordingDevice(_device(DeviceType.omi));
+
+    provider.handleButtonEventForTesting('test-id', 1);
+    expect(provider.hasVoiceCommandSessionForTesting, isTrue);
+
+    // Firmware sends code 5 ~40 ms after every tap; must not kill tap-started sessions.
+    provider.handleButtonEventForTesting('test-id', 5);
+    expect(provider.hasVoiceCommandSessionForTesting, isTrue);
+    provider.dispose();
+  });
+
+  test('legacy hold then release ends the voice session', () {
+    final provider = _NoSocketCaptureProvider(speakerHaptic: (_, __) async => true);
+    provider.updateRecordingDevice(_device(DeviceType.omi));
+
+    provider.handleButtonEventForTesting('test-id', 3);
+    expect(provider.hasVoiceCommandSessionForTesting, isTrue);
+    provider.handleButtonEventForTesting('test-id', 5);
+    expect(provider.hasVoiceCommandSessionForTesting, isFalse);
+    provider.dispose();
+  });
+
+  test('remapped single tap to mute does not open a voice session', () {
+    final provider = _NoSocketCaptureProvider(speakerHaptic: (_, __) async => true);
+    provider.updateRecordingDevice(_device(DeviceType.omi));
+    SharedPreferencesUtil().singleTapAction = 2; // mute
+
+    provider.handleButtonEventForTesting('test-id', 1);
+    expect(provider.hasVoiceCommandSessionForTesting, isFalse);
+    provider.dispose();
+  });
+
+  test('progressive taps path fires ask on single when higher taps are off', () {
+    final provider = _NoSocketCaptureProvider(speakerHaptic: (_, __) async => true);
+    provider.updateRecordingDevice(_device(DeviceType.omi));
+    provider.deviceHasButtonTapsForTesting = true;
+    SharedPreferencesUtil().tripleTapAction = 3; // off
+    SharedPreferencesUtil().doubleTapAction = 3; // off
+
+    provider.handleButtonTapsForTesting('test-id', [1, 1]);
+    expect(provider.hasVoiceCommandSessionForTesting, isTrue);
+
+    // Legacy stream must not double-fire when taps capability is set.
+    provider.handleButtonEventForTesting('test-id', 1);
+    expect(provider.hasVoiceCommandSessionForTesting, isTrue);
+
+    // A second progressive tap ends the session.
+    provider.handleButtonTapsForTesting('test-id', [1, 1]);
+    expect(provider.hasVoiceCommandSessionForTesting, isFalse);
+    provider.dispose();
+  });
+  test('a CV1 double-tap End waits for the matching checkpoint', () {
+    final provider = _ButtonActionProbe();
+    addTearDown(provider.dispose);
+    provider.updateRecordingDevice(_device(DeviceType.omi));
+    provider.deviceHasButtonTapsForTesting = true;
+    SharedPreferencesUtil().doubleTapAction = 0;
+    SharedPreferencesUtil().tripleTapAction = 3;
+
+    provider.handleButtonTapsForTesting('test-id', [1, 1, 7, 0, 0, 0, 0, 0]);
+    provider.handleButtonTapsForTesting('test-id', [1, 2, 7, 0, 0, 0, 0, 0]);
+    provider.handleButtonEventForTesting('test-id', 2, pendantEndPacket: 9);
+    expect(provider.ends, isEmpty);
+
+    // An unrelated END cannot consume this sequence's checkpoint.
+    provider.handleButtonTapsForTesting('test-id', [2, 2, 6, 0, 9, 0, 1, 0]);
+    expect(provider.ends, isEmpty);
+    provider.handleButtonTapsForTesting('test-id', [2, 2, 7, 0, 42, 0, 1, 0]);
+    expect(provider.ends, [(manualFinish: true, packet: 42)]);
+  });
+
+  test('a progressive double-tap mute preserves pendant attribution', () {
+    final provider = _ButtonActionProbe();
+    addTearDown(provider.dispose);
+    provider.updateRecordingDevice(_device(DeviceType.omi));
+    SharedPreferencesUtil().doubleTapAction = 1;
+    SharedPreferencesUtil().tripleTapAction = 0;
+
+    provider.handleButtonTapsForTesting('test-id', [1, 1]);
+    provider.handleButtonTapsForTesting('test-id', [1, 2]);
+    expect(provider.pauses, isEmpty);
+    provider.handleButtonTapsForTesting('test-id', [2, 2]);
+    expect(provider.pauses, [CaptureMuteSource.pendantDoubleTap]);
   });
 }

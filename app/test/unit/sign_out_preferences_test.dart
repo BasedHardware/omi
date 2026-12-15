@@ -15,7 +15,9 @@ void main() {
     SharedPreferences.setMockInitialValues({
       'btDevice': '{"id":"AA:BB"}',
       'deviceName': 'Omi',
+      'singleTapAction': 1,
       'doubleTapAction': 2,
+      'tripleTapAction': 3,
       'showShortConversations': true,
       'uid': 'user-123',
       'givenName': 'Ada',
@@ -29,7 +31,9 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString('btDevice'), '{"id":"AA:BB"}');
     expect(prefs.getString('deviceName'), 'Omi');
+    expect(prefs.getInt('singleTapAction'), 1);
     expect(prefs.getInt('doubleTapAction'), 2);
+    expect(prefs.getInt('tripleTapAction'), 3);
     expect(prefs.getBool('showShortConversations'), isTrue);
   });
 
@@ -58,7 +62,7 @@ void main() {
     // After a cold start the store hands lists back as List<Object?>, not List<String>.
     SharedPreferences.setMockInitialValues({
       'uid': 'user-123',
-      deletedAccountUidsKey: <Object?>['dead-a', 'dead-b']
+      deletedAccountUidsKey: <Object?>['dead-a', 'dead-b'],
     });
     await SharedPreferencesUtil.init();
 

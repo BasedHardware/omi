@@ -43,6 +43,7 @@ from utils.tts import (
     TtsUpstreamError,
     get_tts_provider,
     open_gemini_mp3_stream,
+    open_gemini_pcm16_stream,
 )
 
 logger = logging.getLogger(__name__)
@@ -107,6 +108,31 @@ async def tts_synthesize(
     ),
 ):
     """Synthesize MP3 speech through Gemini, with a legacy rollback path."""
+    return await _synthesize(req, uid, pcm16=False)
+
+
+@router.post(
+    '/v2/tts/synthesize/pcm',
+    tags=['tts'],
+    response_class=StreamingResponse,
+    responses={
+        200: {
+            "description": "Signed little-endian mono PCM at 16 kHz.",
+            "content": {"audio/pcm": {"schema": {"type": "string", "format": "binary"}}},
+        }
+    },
+)
+async def tts_synthesize_pcm(
+    req: TtsSynthesizeRequest,
+    uid: str = Depends(
+        cast(Callable[..., str], _auth_module.with_rate_limit(auth.get_current_user_uid, "tts:synthesize"))
+    ),
+):
+    """Synthesize raw PCM for the DevKit speaker."""
+    return await _synthesize(req, uid, pcm16=True)
+
+
+async def _synthesize(req: TtsSynthesizeRequest, uid: str, *, pcm16: bool) -> StreamingResponse:
     if generated_compute_configured():
         await run_blocking(db_executor, require_generated_compute, uid, 'desktop_tts', allow_byok=False)
     if 'voice_id' in req.model_fields_set:
@@ -158,8 +184,9 @@ async def tts_synthesize(
         raise HTTPException(status_code=503, detail="TTS service not configured") from exc
 
     if provider == 'gemini':
+        open_audio = open_gemini_pcm16_stream if pcm16 else open_gemini_mp3_stream
         try:
-            audio_stream = await open_gemini_mp3_stream(
+            audio_stream = await open_audio(
                 text=text,
                 voice_id=voice_id,
                 client='mobile',
@@ -170,7 +197,10 @@ async def tts_synthesize(
             raise HTTPException(status_code=exc.status_code, detail="TTS upstream error") from exc
         except (TtsUnavailableError, TtsResponseError) as exc:
             raise HTTPException(status_code=502, detail="TTS upstream unavailable") from exc
-        return StreamingResponse(audio_stream, media_type="audio/mpeg")
+        return StreamingResponse(audio_stream, media_type="audio/pcm" if pcm16 else "audio/mpeg")
+
+    if pcm16:
+        raise HTTPException(status_code=503, detail="Wearable PCM is not available from the legacy TTS provider")
 
     api_key = os.getenv('ELEVENLABS_API_KEY')
     # model_id is client-controlled for released-client compatibility. Keep it

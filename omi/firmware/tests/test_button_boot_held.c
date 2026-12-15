@@ -30,6 +30,19 @@
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/kernel.h>
 
+/* A Zephyr characteristic expands to both a declaration and a value. */
+#undef BT_GATT_CHARACTERISTIC
+/* clang-format off */
+#define BT_GATT_CHARACTERISTIC(uuid, props, perm, read_fn, write_fn, user_data) \
+    {.tag = 2}, {.tag = 4, .ref1 = (const void *) (read_fn), .ref2 = (const void *) (write_fn)}
+/* clang-format on */
+
+static inline void sys_put_le16(uint16_t val, uint8_t dst[2])
+{
+    dst[0] = (uint8_t) val;
+    dst[1] = (uint8_t) (val >> 8);
+}
+
 static inline void sys_put_le32(uint32_t val, uint8_t dst[4])
 {
     dst[0] = (uint8_t) (val & 0xFFU);
@@ -68,6 +81,10 @@ static unsigned power_off_requests;
 static unsigned work_reschedules;
 static unsigned notify_count;
 static uint8_t last_notify_code;
+static unsigned progressive_notify_count;
+static uint8_t progressive_payload[8];
+static uint32_t simulated_audio_frame;
+static const struct bt_gatt_attr *progressive_notify_attr;
 
 bool is_off;
 
@@ -193,8 +210,15 @@ void bt_conn_unref(struct bt_conn *conn)
 
 int bt_gatt_notify(struct bt_conn *conn, const struct bt_gatt_attr *attr, const void *data, uint16_t len)
 {
-    ARG_UNUSED(attr);
     CHECK(conn != NULL && data != NULL && len > 0);
+    /* Progressive notifications use their own characteristic and don't
+     * contribute to the existing legacy button expectations. */
+    if (attr == progressive_notify_attr) {
+        CHECK(len == sizeof(progressive_payload));
+        memcpy(progressive_payload, data, len);
+        progressive_notify_count++;
+        return 0;
+    }
     notify_count++;
     last_notify_code = ((const uint8_t *) data)[0];
     return 0;
@@ -226,7 +250,7 @@ struct bt_conn *get_current_connection_ref(void)
 bool transport_audio_streaming(struct bt_conn *conn)
 {
     ARG_UNUSED(conn);
-    return false;
+    return simulated_audio_frame != 0;
 }
 
 void transport_request_power_off(void)
@@ -241,7 +265,7 @@ int transport_off(void)
 
 uint32_t mic_capture_frame(void)
 {
-    return 0;
+    return simulated_audio_frame;
 }
 
 void mic_off(void) {}
@@ -306,6 +330,9 @@ static void reset_env(int initial_pin, bool charging)
     work_reschedules = 0;
     notify_count = 0;
     last_notify_code = 0;
+    progressive_notify_count = 0;
+    progressive_notify_attr = &button_service.attrs[4];
+    simulated_audio_frame = 0;
     button_work.scheduled = false;
     button_work.due_ms = -1;
     tap_work.scheduled = false;
@@ -441,12 +468,43 @@ static void test_released_at_boot_long_press_works_immediately(void)
     CHECK(test_conn.refs == 0);
 }
 
+static void test_progressive_end_waits_for_captured_frame(void)
+{
+    reset_env(0, false);
+    CHECK(button_init() == 0);
+    for (int i = 0; i < 2; i++) {
+        sim_btn_pin = 1;
+        step_poll(BUTTON_CHECK_INTERVAL);
+        sim_btn_pin = 0;
+        step_poll(BUTTON_CHECK_INTERVAL);
+    }
+    CHECK(progressive_notify_count == 2);
+    CHECK(progressive_payload[0] == TAP_SEQUENCE_TAP && progressive_payload[1] == 2);
+    uint8_t sequence_lo = progressive_payload[2];
+    uint8_t sequence_hi = progressive_payload[3];
+
+    simulated_audio_frame = 42;
+    for (int i = 0; i < 16; i++) {
+        step_poll(BUTTON_CHECK_INTERVAL);
+    }
+    CHECK(progressive_notify_count == 2);
+    button_audio_frame(&test_conn, 41, true, 12);
+    CHECK(progressive_notify_count == 2);
+    button_audio_frame(&test_conn, 42, true, 13);
+    CHECK(progressive_notify_count == 3);
+    CHECK(progressive_payload[0] == TAP_SEQUENCE_END && progressive_payload[1] == 2);
+    CHECK(progressive_payload[2] == sequence_lo && progressive_payload[3] == sequence_hi);
+    CHECK(progressive_payload[4] == 12 && progressive_payload[5] == 0 && progressive_payload[6] == 1);
+    CHECK(test_conn.refs == 0);
+}
+
 int main(void)
 {
     test_init_states_pressed_vs_released();
     test_jammed_boot_hold_then_release_and_gestures(false);
     test_jammed_boot_hold_then_release_and_gestures(true);
     test_released_at_boot_long_press_works_immediately();
+    test_progressive_end_waits_for_captured_frame();
     puts("button.c boot-held init, jammed hold (off/on charger), release and post-release gestures passed");
     return 0;
 }

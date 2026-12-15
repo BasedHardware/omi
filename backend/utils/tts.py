@@ -299,7 +299,17 @@ async def _stop_process(process: asyncio.subprocess.Process) -> None:
 
 async def transcode_pcm_to_mp3(pcm_chunks: AsyncIterator[bytes]) -> AsyncGenerator[bytes, None]:
     """Incrementally convert Gemini's signed 16-bit mono PCM to MP3."""
+    async with aclosing(_transcode_gemini_audio(pcm_chunks, pcm16=False)) as stream:
+        async for chunk in stream:
+            yield chunk
 
+
+async def _transcode_gemini_audio(pcm_chunks: AsyncIterator[bytes], *, pcm16: bool) -> AsyncGenerator[bytes, None]:
+    output_args = (
+        ('-ar', '16000', '-codec:a', 'pcm_s16le', '-f', 's16le')
+        if pcm16
+        else ('-codec:a', 'libmp3lame', '-b:a', '128k', '-f', 'mp3')
+    )
     try:
         process = await asyncio.create_subprocess_exec(
             'ffmpeg',
@@ -314,12 +324,7 @@ async def transcode_pcm_to_mp3(pcm_chunks: AsyncIterator[bytes]) -> AsyncGenerat
             '1',
             '-i',
             'pipe:0',
-            '-codec:a',
-            'libmp3lame',
-            '-b:a',
-            '128k',
-            '-f',
-            'mp3',
+            *output_args,
             'pipe:1',
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
@@ -354,11 +359,13 @@ async def transcode_pcm_to_mp3(pcm_chunks: AsyncIterator[bytes]) -> AsyncGenerat
                 await task
 
 
-async def _gemini_mp3_stream(
+async def _gemini_audio_stream(
     response: httpx.Response,
     upstream_cm: object,
     semaphore: asyncio.Semaphore,
     metrics: TtsRequestLog,
+    *,
+    pcm16: bool,
 ) -> AsyncGenerator[bytes, None]:
     outcome = 'success'
     try:
@@ -367,8 +374,10 @@ async def _gemini_mp3_stream(
         # muxers can emit container bytes before consuming input; priming PCM
         # first keeps initial provider/SSE failures on the pre-header HTTP path.
         first_pcm = await anext(pcm_stream)
-        async with aclosing(transcode_pcm_to_mp3(_prepend_chunk(first_pcm, pcm_stream))) as mp3_stream:
-            async for chunk in mp3_stream:
+        source = _prepend_chunk(first_pcm, pcm_stream)
+        output = _transcode_gemini_audio(source, pcm16=True) if pcm16 else transcode_pcm_to_mp3(source)
+        async with aclosing(source), aclosing(output):
+            async for chunk in output:
                 metrics.mark_first_byte()
                 yield chunk
     except asyncio.CancelledError:
@@ -406,7 +415,17 @@ async def open_gemini_mp3_stream(
     style: str | None = None,
 ) -> AsyncIterator[bytes]:
     """Open, validate, and prime a Gemini-to-MP3 stream before HTTP headers."""
+    return await _open_gemini_audio_stream(text=text, voice_id=voice_id, client=client, style=style, pcm16=False)
 
+
+async def open_gemini_pcm16_stream(*, text: str, voice_id: str, client: TtsClient) -> AsyncIterator[bytes]:
+    """Return signed little-endian PCM at 16 kHz, one channel."""
+    return await _open_gemini_audio_stream(text=text, voice_id=voice_id, client=client, style=None, pcm16=True)
+
+
+async def _open_gemini_audio_stream(
+    *, text: str, voice_id: str, client: TtsClient, style: str | None, pcm16: bool
+) -> AsyncIterator[bytes]:
     metrics = TtsRequestLog(provider='gemini', model=GEMINI_TTS_MODEL, chars=len(text))
     api_key = os.getenv('GEMINI_API_KEY', '').strip()
     if not api_key:
@@ -452,7 +471,7 @@ async def open_gemini_mp3_stream(
                 metrics.finish(f'upstream_{status_code}')
         raise TtsUpstreamError(status_code)
 
-    stream = _gemini_mp3_stream(response, upstream_cm, semaphore, metrics)
+    stream = _gemini_audio_stream(response, upstream_cm, semaphore, metrics, pcm16=pcm16)
     try:
         first_chunk = await anext(stream)
     except StopAsyncIteration as exc:

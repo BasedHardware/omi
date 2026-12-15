@@ -44,7 +44,7 @@ set_source_files_properties(../src/sd_card.c PROPERTIES COMPILE_DEFINITIONS "CON
 # Do not add src/lib/core: its features.h would shadow glibc's <features.h>.
 # Core sources include their siblings with quotes, which needs no -I.
 # include/ carries the sim reset-register shim (hal/nrf_reset.h).
-target_include_directories(app PRIVATE ../src . include)
+target_include_directories(app PRIVATE ../src . include ${CMAKE_CURRENT_SOURCE_DIR}/../../common)
 
 # Runner side (host libc): reads boot.cfg / retained.bin in the boot's cwd.
 target_sources(native_simulator INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/host/sim_host.c)
