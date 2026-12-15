@@ -2,12 +2,13 @@
 
 **What changed.**
 
-- `utils/llm/known_spellings.user_vocabulary` is the only vocabulary reader. It returns explicit terms
-  (`transcription_preferences.vocabulary`, then accepted Dream spellings), trusted People names, and proper
-  nouns found in at least two memories (or one memory the user wrote or confirmed), read from at most 60
-  memories through `MemoryService` on every request. `utils/dream_vocabulary.keyterms` no longer reads Dream vocabulary itself;
-  it adapts the shared provider for STT, bounded to 0.75 s per read. In the notes "Known spellings" block an
-  explicit spelling wins over the same People name, as it does for STT.
+- `utils/llm/known_spellings.user_vocabulary` is the shared reader for vocabulary. The notes "Known
+  spellings" block uses accepted Dream vocabulary and trusted People names. STT also uses
+  `transcription_preferences.vocabulary` and proper nouns found in at least two memories (or one memory the
+  user wrote or confirmed), read from at most 60 memories through `MemoryService` per request.
+  `utils/dream_vocabulary.keyterms` adapts the shared provider for STT, bounded to 0.75 s per read. An
+  explicit spelling wins over the same People name. SCA-9247 removed the preference and memory queries
+  from conversation processing.
 - `DREAM_AGENT_VOCABULARY_STT` now defaults on. Parakeet takes the terms as keywords, as before. Modulate Velma-2
   takes them as `custom_terms`: managed live sessions send `{"custom_terms": [...]}` as the first text frame
   before audio, and the batch provider stage sends it as the `config` form field
