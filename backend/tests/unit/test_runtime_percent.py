@@ -438,3 +438,63 @@ def test_external_batch_keeps_other_last_known_good_but_refuses_stale_grants(mon
     snapshot = replace(snapshot, source='lkg')
     assert rp.runtime_percent(store.GO_BATCH_BUCKET_PERCENT, env_default=-1) == -1
     assert rp.runtime_percent('batch-pipeline', env_default=0) == 100
+
+
+GO = store.GO_BATCH_BUCKET_PERCENT
+
+
+def bind_go_batch(monkeypatch):
+    from config import go_batch
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setattr(
+        policy, '_percent_resolver', lambda name, default: rp.runtime_percent(name, env_default=default)
+    )
+    return go_batch
+
+
+def test_external_batch_grant_ends_at_expiry_of_the_firestore_read(monkeypatch, clock):
+    """SCA-9064: a firestore value past its TTL grants nothing and observes no rollback."""
+    from dataclasses import replace
+
+    go_batch = bind_go_batch(monkeypatch)
+    for percent, granted, rollback in ((100.0, True, False), (0.0, False, True)):
+        snapshot = rp.RampSnapshot(
+            revision=2, percents={GO: percent}, legacy_sync='dark', locked_by=None, source='firestore'
+        )
+        monkeypatch.setattr(rp, 'ramp_snapshot', lambda: snapshot)
+        snapshot = replace(snapshot, expires=clock[0] + 1e-6)
+        assert rp.runtime_percent(GO, env_default=-1) == percent
+        assert go_batch.external_session_cohort_contains('synthetic-owner') is granted
+        assert go_batch.external_batch_rollback_active() is rollback
+        for expires in (clock[0], clock[0] - 30.0):
+            snapshot = replace(snapshot, expires=expires)
+            assert rp.runtime_percent(GO, env_default=-1) == -1
+            assert go_batch.external_session_cohort_contains('synthetic-owner') is False
+            assert go_batch.external_batch_rollback_active() is False
+
+
+def test_refresh_in_flight_past_expiry_serves_env_default_for_external_batch(monkeypatch, clock):
+    """The only firestore snapshot past expiry is one whose next read has not finished."""
+    go_batch = bind_go_batch(monkeypatch)
+    submitted = []
+    monkeypatch.setattr(rp, '_background_submitter', submitted.append)
+    monkeypatch.setattr(
+        rp, '_cache', rp._RampCache(lambda: store.normalize_ramp_document(ramp_doc(percents={GO: 100.0})))
+    )
+    rp.runtime_percent(GO, env_default=-1)
+    submitted.pop()()  # the first read completes at t=1000
+    assert rp.runtime_percent(GO, env_default=-1) == 100.0
+    clock[0] += rp.TTL_SECONDS - 1e-3
+    assert go_batch.external_session_cohort_contains('synthetic-owner') is True
+    assert not submitted  # still fresh: no read scheduled
+    clock[0] += 1e-3
+    assert go_batch.external_session_cohort_contains('synthetic-owner') is False
+    assert len(submitted) == 1  # the refresh is scheduled and still in flight
+    assert rp.ramp_snapshot().source == 'firestore'
+    clock[0] += 600.0  # a refresh that never finishes never re-grants
+    assert rp.runtime_percent(GO, env_default=-1) == -1
+    assert go_batch.external_session_cohort_contains('synthetic-owner') is False
+    assert go_batch.external_batch_rollback_active() is False
+    submitted.pop()()
+    assert rp.runtime_percent(GO, env_default=-1) == 100.0
