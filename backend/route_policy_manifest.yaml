@@ -6,6 +6,8 @@
 schema_version: 1
 service: backend-main
 routes:
+  - {route_type: http, method: PUT, path: "/v1/apps/{app_id}/approve", policy: {review_status: reviewed, auth: {mechanisms: [admin_key], placement: handler, scopes: []}, byok: not_applicable, rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}, timeout_class: default_method, surface: admin, visibility: admin, data_domain: apps, deprecation: {state: active}, owner: backend}}
+  - {route_type: http, method: PUT, path: "/v1/apps/{app_id}/reject", policy: {review_status: reviewed, auth: {mechanisms: [admin_key], placement: handler, scopes: []}, byok: not_applicable, rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}, timeout_class: default_method, surface: admin, visibility: admin, data_domain: apps, deprecation: {state: active}, owner: backend}}
   - route_type: http
     method: PUT
     path: /v1/users/developer/webhook/{wtype}
