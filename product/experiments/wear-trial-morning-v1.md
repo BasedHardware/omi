@@ -1,7 +1,8 @@
 # Morning reminder and first week email
 
 Nik approved these two independent experiments on 2026-12-15. Neither changes a subscription.
-Both use a stable 50/50 split, keyed independently by account. The controls keep existing messages.
+Before the first push, Nik requested 90% test and 10% control for both channels.
+Assignments are independent and stable. The controls keep existing messages.
 PostHog receives $feature_flag_called with the arm on assignment. Its flags have zero targeting.
 A person in both experiments counts in both. Report overlap by arm before reading lift.
 
@@ -9,10 +10,10 @@ A person in both experiments counts in both. Report overlap by arm before readin
 
 The notifications job reads the backend-only Omi rule `wear-trial-morning-v1` in the existing
 10:00 local silent-device pass. A missing or inactive rule leaves that pass unchanged. The arm is
-`control` below 0.5 on the Omi hash of `wear-trial-morning-v1-arm` and uid, otherwise `test`.
+`control` for SHA-256 membership keys below floor(2^256 / 10), otherwise `test`.
 The launch cohort is frozen at 566 renewing Stripe trials with matching customer, subscription,
 proven phone-relayed pendant recording, timezone and token. Assignment occurs on the first eligible
-trial morning. The 293 control and 273 test accounts are upper bounds. Exclude lost eligibility
+trial morning. The 51 control and 515 test accounts are upper bounds. Exclude lost eligibility
 before dispatch. Keep every assigned owner in the readout, including failed deliveries.
 
 The operator refreshes one private document in the named flag database, path
@@ -26,7 +27,7 @@ Read budget is one point read per active pass, at most 96 scheduled reads per da
 
 Test uses seven rotating practical tips during trial. All test reminders use one shared
 notification slot per account and expire in the delivery queue after one hour. A Redis claim limits this to once per local
-date, at least 20 hours apart and at most 350 daily trial attempts per UTC day. Each attempt holds
+date, at least 20 hours apart and at most 515 daily trial attempts per UTC day. Each attempt holds
 the existing seven-day silent push cooldown. After trial, only the existing 24–72 hour window
 can qualify. Test also requires an entire missed local day and no recent upload or listen signal.
 Control keeps the existing 24–72 hour copy and cadence. No simultaneous first-week or skip-day
@@ -35,7 +36,10 @@ which does not prove a screen impression. Disable the Omi rule to stop experimen
 
 ## First week email
 
-Omi Support owns `wear-starter-email-v1` and its frozen, consented audience of recent trial or
+The initial `wear-starter-email-v1` delivery pilot remains at five controls and five test owners.
+Keep these ten out of `wear-starter-email-v2` and report the two waves separately.
+Omi Support assigns new eligible owners by a stable 90/10 account hash before sending.
+The consented audience consists of recent trial or
 paid starts with pendant evidence. Existing mail continues in both arms. Test adds one email
 about remembering commitments. Remove suppressions and overlapping sends before dispatch.
 Record both arms before delivery. Use acceptance and delivery receipts separately. Stop at

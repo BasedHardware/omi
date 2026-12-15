@@ -1160,6 +1160,13 @@ def test_a_server_cut_conversation_is_proven_by_the_recording_it_was_cut_from(re
     assert db.recording_relayed_by_phone_app('a', None, firestore_client=_Recordings(recording)) is False
 
 
+def test_morning_frozen_membership_lower_tenth_is_control():
+    boundary = (1 << 256) // 10
+    assert push.morning.arm_for(f'{boundary - 1:064x}') == 'control'
+    assert push.morning.arm_for(f'{boundary:064x}') == 'test'
+    assert push.morning.arm_for('f' * 64) == 'test'
+
+
 @pytest.fixture
 def morning_world(world: World, monkeypatch: pytest.MonkeyPatch):
     import hashlib
@@ -1175,12 +1182,13 @@ def morning_world(world: World, monkeypatch: pytest.MonkeyPatch):
         'resolve',
         lambda k, uid: SimpleNamespace(enabled=True) if k == push.morning.MORNING_FLAG_KEY else None,
     )
-    monkeypatch.setattr(push.morning.omi_flags, 'rollout_hash', lambda k, uid: 0.75 if state.arm == 'test' else 0.1)
+    monkeypatch.setattr(push.morning, 'arm_for', lambda key: state.arm)
     monkeypatch.setattr(push.claims, 'morning_assigned', lambda uid: state.assigned)
     monkeypatch.setattr(push.claims, 'mark_morning_assigned', lambda uid, arm: setattr(state, 'assigned', True))
     monkeypatch.setattr(push.notification_db, 'capture_since', lambda *args: None)
 
     def claim(uid, local, utc, cap):
+        assert cap == 515
         if local in state.sent_days:
             return False
         state.sent_days.add(local)

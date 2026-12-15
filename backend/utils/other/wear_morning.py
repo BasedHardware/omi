@@ -86,6 +86,11 @@ class Morning:
         return True
 
 
+def arm_for(member_key: str) -> str:
+    """The bottom tenth of the frozen SHA-256 membership keys keep usual reminders."""
+    return 'control' if int(member_key, 16) < (1 << 256) // 10 else 'test'
+
+
 def member(roster: Mapping[str, Any], uid: str, user: Mapping[str, Any], at: datetime) -> Morning | None:
     if not roster:
         return None
@@ -93,7 +98,8 @@ def member(roster: Mapping[str, Any], uid: str, user: Mapping[str, Any], at: dat
     sid = sub.get('stripe_subscription_id')
     if not sid or sub.get('prepaid') or sub.get('provider') == 'play':
         return None
-    interval = roster.get(hashlib.sha256(f'{uid}:{sid}'.encode()).hexdigest())
+    member_key = hashlib.sha256(f'{uid}:{sid}'.encode()).hexdigest()
+    interval = roster.get(member_key)
     if not interval or len(interval) != 2:
         return None
     start, end = interval
@@ -102,8 +108,7 @@ def member(roster: Mapping[str, Any], uid: str, user: Mapping[str, Any], at: dat
     flag = omi_flags.resolve(MORNING_FLAG_KEY, uid)
     if not flag or not flag.enabled:
         return None
-    arm = 'test' if omi_flags.rollout_hash(MORNING_FLAG_KEY + '-arm', uid) >= 0.5 else 'control'
-    return Morning(arm, start, end)
+    return Morning(arm_for(member_key), start, end)
 
 
 def missed_yesterday(uid: str, last: datetime, at: datetime, zone: str) -> bool:

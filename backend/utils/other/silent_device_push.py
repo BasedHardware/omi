@@ -285,7 +285,7 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
     day = _utc_day(at)
     if treatment and daily:
         local_day = at.astimezone(pytz.timezone(zone)).date().isoformat()
-        if not claims.claim_morning(uid, local_day, day, cap=350):
+        if not claims.claim_morning(uid, local_day, day, cap=515):
             return 'morning_claim_declined'
     else:
         if not claims.reserve_daily_slot(day, MAX_SENDS_PER_DAY):
