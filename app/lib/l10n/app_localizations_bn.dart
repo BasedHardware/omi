@@ -17477,4 +17477,10 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'প্রজেক্ট';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'আপলোডের অপেক্ষায়';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'শুধু ডিভাইসে';
 }

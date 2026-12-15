@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/appscatalog"
@@ -21,6 +22,9 @@ const (
 	ModeReadOnly SelectionMode = iota + 1
 	// ModeFull also permits units that construct write dependencies.
 	ModeFull
+	// ModeRoutes serves the allowlist as ModeReadOnly does, except that a unit owning a
+	// route listed in --routes is built with full wiring and also mounts those routes.
+	ModeRoutes
 )
 
 // RouteKey identifies a binding by its exact manifest method and pattern.
@@ -82,7 +86,20 @@ func registeredUnits() registry {
 		full((*batch).pilot),
 		full((*batch).notifications),
 		full((*batch).workstreams),
+		receiptsWait(),
 	}
+}
+
+// receiptsWait admits POST /v2/sync-local-files/receipts/wait to read-only serving. Its only
+// write is the per-account poll counter rl:sync_job_poll:{uid} (Python admit_sync_job_poll),
+// a derived rate-limit cache like the counters behind the approved GET cache reads; it never
+// writes Firestore or Postgres. Its admission is AuthReadOnly: Python's get_current_user_uid
+// also records device hints, which the same phone's upload and status calls to Python keep
+// recording.
+func receiptsWait() UnitDescriptor {
+	d := reads((*batch).receiptsWait)
+	d.CacheReads[RouteKey{"POST", "/v2/sync-local-files/receipts/wait"}] = true
+	return d
 }
 
 func (d UnitDescriptor) approveCache(method, pattern string) bool {
@@ -98,8 +115,8 @@ func (d UnitDescriptor) readOnly(r apix.Route) bool {
 
 // mount resolves the entire positive allowlist before invoking any constructor.
 // Call on a fresh server before listening and discard it on any error.
-func (reg registry) mount(deps *batch, server *apix.Server, mode SelectionMode, names []string) error {
-	selected, err := reg.resolve(mode, names)
+func (reg registry) mount(deps *batch, server *apix.Server, mode SelectionMode, names []string, writes map[RouteKey]bool) error {
+	selected, err := reg.resolveRoutes(mode, names, writes)
 	if err != nil {
 		return err
 	}
@@ -108,7 +125,7 @@ func (reg registry) mount(deps *batch, server *apix.Server, mode SelectionMode, 
 		if buildErr != nil {
 			return fmt.Errorf("build %s: %w", d.Declaration.Name, buildErr)
 		}
-		if mode == ModeReadOnly {
+		if mode == ModeReadOnly || mode == ModeRoutes && d.Mode == ModeReadOnly {
 			err = server.MountReadOnly(unit, d.approveCache)
 		} else {
 			err = server.Mount(unit)
@@ -121,8 +138,17 @@ func (reg registry) mount(deps *batch, server *apix.Server, mode SelectionMode, 
 }
 
 func (reg registry) resolve(mode SelectionMode, names []string) (registry, error) {
-	if mode != ModeReadOnly && mode != ModeFull {
+	return reg.resolveRoutes(mode, names, nil)
+}
+
+// resolveRoutes also takes the --routes list, which only ModeRoutes accepts. Every listed
+// route must belong to an allowlisted unit.
+func (reg registry) resolveRoutes(mode SelectionMode, names []string, writes map[RouteKey]bool) (registry, error) {
+	if mode != ModeReadOnly && mode != ModeFull && mode != ModeRoutes {
 		return nil, errors.New("unsupported selection mode")
+	}
+	if (mode == ModeRoutes) != (len(writes) > 0) {
+		return nil, errors.New("a route list requires --mode=routes, and --mode=routes requires one")
 	}
 	if len(names) == 0 {
 		return nil, errors.New("empty unit allowlist")
@@ -137,21 +163,79 @@ func (reg registry) resolve(mode SelectionMode, names []string) (registry, error
 	}
 	selected := make(registry, 0, len(names))
 	routes := make(map[string]string)
+	listed := 0
 	for _, name := range names {
 		d, ok := byName[name]
 		if !ok {
 			return nil, errors.New("unknown or repeated unit in allowlist")
 		}
 		delete(byName, name)
-		if mode == ModeReadOnly && d.Reads != nil {
+		check := mode
+		if mode == ModeRoutes {
+			var n int
+			var err error
+			if d, n, err = d.narrow(writes); err != nil {
+				return nil, err
+			}
+			listed += n
+			if check = ModeReadOnly; n > 0 {
+				check = ModeFull
+			}
+		} else if mode == ModeReadOnly && d.Reads != nil {
 			d = *d.Reads
 		}
-		if err := d.validate(mode, routes); err != nil {
+		if err := d.validate(check, routes); err != nil {
 			return nil, err
 		}
 		selected = append(selected, d)
 	}
+	if listed != len(writes) {
+		return nil, errors.New("a listed route is not declared by an allowlisted unit")
+	}
 	return selected, nil
+}
+
+// narrow selects a unit for ModeRoutes. A unit owning no listed route is the read-only
+// selection. A unit owning one is built with full wiring and binds only its listed
+// routes and its read-only-eligible routes. pilot (a parity fixture that persists
+// nothing) and DELETE routes are never listed.
+func (d UnitDescriptor) narrow(writes map[RouteKey]bool) (UnitDescriptor, int, error) {
+	var keep []apix.Route
+	listed := 0
+	for _, r := range d.Declaration.Routes {
+		switch {
+		case writes[RouteKey{r.Method, r.Pattern}]:
+			if d.Declaration.Name == "pilot" || r.Method == http.MethodDelete {
+				return UnitDescriptor{}, 0, fmt.Errorf("%s: %s %s cannot be served writable", d.Declaration.Name, r.Method, r.Pattern)
+			}
+			listed++
+			keep = append(keep, r)
+		case d.readOnly(r):
+			keep = append(keep, r)
+		}
+	}
+	if listed == 0 {
+		if d.Reads != nil {
+			return *d.Reads, 0, nil
+		}
+		return d, 0, nil
+	}
+	w := d
+	w.Mode = ModeFull
+	w.Declaration.Routes = keep
+	w.Build = func(b *batch) (map[RouteKey]Binding, error) {
+		all, err := d.Build(b)
+		if err != nil {
+			return nil, err
+		}
+		bindings := make(map[RouteKey]Binding, len(keep))
+		for _, r := range keep {
+			key := RouteKey{r.Method, r.Pattern}
+			bindings[key] = all[key]
+		}
+		return bindings, nil
+	}
+	return w, listed, nil
 }
 
 func (d UnitDescriptor) validate(mode SelectionMode, routes map[string]string) error {

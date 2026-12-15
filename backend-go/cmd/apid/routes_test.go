@@ -17,7 +17,7 @@ func TestDumpRoutesWithActivity(t *testing.T) {
 	p.AuthActivity = apix.AuthWithActivityHooks
 	reg := registry{d}
 	var out bytes.Buffer
-	if err := reg.dumpRoutes(&out, ModeReadOnly, nil); err != nil {
+	if err := reg.dumpRoutes(&out, ModeReadOnly, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	const want = `[{"unit":"owner","method":"GET","path":"/sample/owner","effect":"pure_read","auth_activity":"with_activity_hooks","mountable_in_mode":false}]`
@@ -91,16 +91,16 @@ func TestCombinedInventory(t *testing.T) {
 			}
 		}
 	}
-	if len(names) != 25 || len(effects) != 3 || effects[apix.EffectPureRead] != 116 || effects[apix.EffectReadWithCache] != 27 || effects[apix.EffectMutation] != 126 {
+	if len(names) != 26 || len(effects) != 3 || effects[apix.EffectPureRead] != 116 || effects[apix.EffectReadWithCache] != 28 || effects[apix.EffectMutation] != 126 {
 		t.Fatalf("units %v effects %v", names, effects)
 	}
 	for _, mode := range []SelectionMode{ModeFull, ModeReadOnly} {
 		var a, b bytes.Buffer
-		if err := reg.dumpRoutes(&a, mode, nil); err != nil {
+		if err := reg.dumpRoutes(&a, mode, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		slices.Reverse(names)
-		if err := reg.dumpRoutes(&b, mode, names); err != nil {
+		if err := reg.dumpRoutes(&b, mode, names, nil); err != nil {
 			t.Fatal(err)
 		}
 		if !bytes.Equal(a.Bytes(), b.Bytes()) {
@@ -125,7 +125,7 @@ func TestCombinedInventory(t *testing.T) {
 				count++
 			}
 		}
-		if len(rows) != 269 || mode == ModeReadOnly && count != 110 {
+		if len(rows) != 270 || mode == ModeReadOnly && count != 111 {
 			t.Fatalf("%d routes, %d mountable", len(rows), count)
 		}
 	}

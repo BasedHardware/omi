@@ -5221,5 +5221,7 @@
     "projectUseTask": "Použiť túto úlohu",
     "projectChooseTitle": "Vybrať úlohu",
     "projectCreatedFeedback": "Projekt bol vytvorený",
-    "taskProjectPickerTitle": "Projekt"
+    "taskProjectPickerTitle": "Projekt",
+    "syncDetailsWaitingToUpload": "Čaká na nahranie",
+    "syncDetailsOnDeviceOnly": "Iba v zariadení"
 }
