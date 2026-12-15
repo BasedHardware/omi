@@ -604,6 +604,12 @@ BigQuery sink, 2026-12-14T15:00Z to 2026-12-15T15:00Z:
 that would leave any client family (mobile, macOS, Windows) without a recording route on Python
 does not stage until apid records activity.
 
+apid can record (SCA-9306), dark: with `APID_READONLY_ACTIVITY=on`, a read-only route that records
+in Python (`cmd/apid/python_activity.json`, `python_activity=records` in the inventory) writes the
+same fields under the same throttle (`cmd/apid/README.md`). Turning it on is a chart change (the
+template does not pass the variable) plus the `apidFirestoreWrite` grant W1 plans; until then the
+rule above holds.
+
 receipts-wait needs an apid image containing #28598 (the unit) and #28610 (the IAM login), and
 the grants applied. `values-prod.yaml` loads the unit, so an install from an image without
 them fails readiness and rolls back on its own, and so does an install before the grants.

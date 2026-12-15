@@ -127,7 +127,8 @@ func TestCombinedInventory(t *testing.T) {
 		for _, row := range rows {
 			key := RouteKey{row.Method, row.Path}
 			order := row.Unit + " " + row.Method + " " + row.Path
-			if seen[key] || order <= prev || row.Mountable != (mode == ModeFull || row.Effect != "mutation" && row.AuthActivity == "read_only") {
+			if seen[key] || order <= prev || row.Mountable != (mode == ModeFull || row.Effect != "mutation" && row.AuthActivity == "read_only") ||
+				row.PythonActivity == "" {
 				t.Fatalf("invalid row: %+v", row)
 			}
 			seen[key] = true

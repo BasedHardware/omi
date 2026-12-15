@@ -66,7 +66,7 @@
       },
       "blocked": "apid has no thumbnail signer: until apid's identity holds iam.serviceAccounts.signBlob on itself and storage.objects.get on the chat-files bucket (David's IAM change) and units.go wires Thumbnails.Sign, a page whose thumbnail Python has not signed in the last ~4 days answers 503, and every one does once Python stops serving the route",
       "refusalCounter": "omi_apid_chat_thumbnail_unsigned_total",
-      "byHand": ["Redis: apid's chart host is the instance Python's backend writes (read one urls:chat_files/ key Python wrote from apid).", "Refusal rate: the counter stays near 0 over a stage; until David grants apid signBlob and bucket read (an IAM change), a cache miss refuses rather than signs."]
+      "byHand": ["Redis: apid's chart host is the instance Python's backend writes (read one urls:chat_files/ key Python wrote from apid).", "Refusal rate: the counter stays near 0 over a stage; until David grants apid signBlob and bucket read (an IAM change), a cache miss refuses rather than signs.", "Reads: bills one read more than Python (the in-read deletion check); returns to a wave only with the owner's amendment (SCA-9236) or the read removed"]
     },
     "kg-canonical": {
       "why": "insightstore signs and accepts canonical graph cursors as Python does only with Python's cursor secret and TTL; a page then pages across both backends.",
@@ -75,7 +75,7 @@
         "sameAsApid": ["MEMORY_V3_CURSOR_TTL_SECONDS"],
         "secretRefs": ["MEMORY_V3_CURSOR_SECRET"]
       },
-      "byHand": ["apid's canary.secretEnv carries MEMORY_V3_CURSOR_SECRET from prod-omi-backend-secrets, and one next_cursor Python issued pages on apid (the two secret stores hold the same value; no secret is read)"]
+      "byHand": ["apid's canary.secretEnv carries MEMORY_V3_CURSOR_SECRET from prod-omi-backend-secrets, and one next_cursor Python issued pages on apid (the two secret stores hold the same value; no secret is read)", "Reads: bills one read more than Python (the in-read deletion check); returns to a wave only with the owner's amendment (SCA-9236) or the read removed"]
     }
   },
   "sloOverrides": {"requiredHeaders": {}},
