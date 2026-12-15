@@ -682,10 +682,11 @@ overlay:
             version: '1'
           # SCA-2918 / #27655: locked-closure allowance owner list (owner tags, never in Git). Version 1 is `none`;
           # version 2 admits the first measured owner (David 2026-12-09: one owner first, then the rest); version 3 is
-          # version 2 plus one watch-high parked owner (David 2026-12-15, SCA-9095).
+          # version 2 plus one watch-high parked owner (David 2026-12-15, SCA-9095); version 4 is version 3 plus
+          # Support's parked account (Chief of Staff 2026-12-15 after #28497 24h clean check).
           CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
             secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
-            version: '3'
+            version: '4'
           CONVERSATIONS_V3_LIVE_RECAP_COHORT:
             secret: CONVERSATIONS_V3_LIVE_RECAP_COHORT
             version: '1'
@@ -793,7 +794,7 @@ overlay:
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
           CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
-          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
+          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '40', category: config}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
           CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
@@ -1267,10 +1268,11 @@ overlay:
             version: '1'
           # SCA-2918 / #27655: locked-closure allowance owner list (owner tags, never in Git). Version 1 is `none`;
           # version 2 admits the first measured owner (David 2026-12-09: one owner first, then the rest); version 3 is
-          # version 2 plus one watch-high parked owner (David 2026-12-15, SCA-9095).
+          # version 2 plus one watch-high parked owner (David 2026-12-15, SCA-9095); version 4 is version 3 plus
+          # Support's parked account (Chief of Staff 2026-12-15 after #28497 24h clean check).
           CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
             secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
-            version: '3'
+            version: '4'
           SONIOX_API_KEY:
             secret: SONIOX_API_KEY
             version: latest
@@ -1330,7 +1332,7 @@ overlay:
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
           CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
-          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
+          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '40', category: config}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
             value: 'off'
             category: rollout
@@ -1793,10 +1795,11 @@ overlay:
             version: '1'
           # SCA-2918 / #27655: locked-closure allowance owner list (owner tags, never in Git). Version 1 is `none`;
           # version 2 admits the first measured owner (David 2026-12-09: one owner first, then the rest); version 3 is
-          # version 2 plus one watch-high parked owner (David 2026-12-15, SCA-9095).
+          # version 2 plus one watch-high parked owner (David 2026-12-15, SCA-9095); version 4 is version 3 plus
+          # Support's parked account (Chief of Staff 2026-12-15 after #28497 24h clean check).
           CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
             secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
-            version: '3'
+            version: '4'
           SONIOX_API_KEY:
             secret: SONIOX_API_KEY
             version: latest
@@ -1895,7 +1898,7 @@ overlay:
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
           CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
-          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
+          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '40', category: config}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
           CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
@@ -2285,10 +2288,11 @@ overlay:
             version: '1'
           # SCA-2918 / #27655: locked-closure allowance owner list (owner tags, never in Git). Version 1 is `none`;
           # version 2 admits the first measured owner (David 2026-12-09: one owner first, then the rest); version 3 is
-          # version 2 plus one watch-high parked owner (David 2026-12-15, SCA-9095).
+          # version 2 plus one watch-high parked owner (David 2026-12-15, SCA-9095); version 4 is version 3 plus
+          # Support's parked account (Chief of Staff 2026-12-15 after #28497 24h clean check).
           CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
             secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
-            version: '3'
+            version: '4'
           SONIOX_API_KEY:
             secret: SONIOX_API_KEY
             version: latest
@@ -2356,7 +2360,7 @@ overlay:
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
           CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
-          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
+          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '40', category: config}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'off', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
           CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}

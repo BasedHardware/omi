@@ -4262,7 +4262,7 @@ environments:
               version: '1'
             CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
               secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
-              version: '3'
+              version: '4'
             CONVERSATIONS_V3_LIVE_RECAP_COHORT:
               secret: CONVERSATIONS_V3_LIVE_RECAP_COHORT
               version: '1'
@@ -4698,7 +4698,7 @@ environments:
               value: '16'
               category: config
             CONVERSATIONS_V3_LOCKED_DAILY_PASSES:
-              value: '20'
+              value: '40'
               category: config
             CONVERSATIONS_V3_LIVE_TITLE:
               value: 'on'
@@ -5029,7 +5029,7 @@ environments:
               version: '1'
             CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
               secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
-              version: '3'
+              version: '4'
             SONIOX_API_KEY:
               secret: SONIOX_API_KEY
               version: latest
@@ -5430,7 +5430,7 @@ environments:
               value: '16'
               category: config
             CONVERSATIONS_V3_LOCKED_DAILY_PASSES:
-              value: '20'
+              value: '40'
               category: config
             CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
             CONVERSATIONS_V3_BACKFILL:
@@ -5766,7 +5766,7 @@ environments:
               version: '1'
             CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
               secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
-              version: '3'
+              version: '4'
             SONIOX_API_KEY:
               secret: SONIOX_API_KEY
               version: latest
@@ -6140,7 +6140,7 @@ environments:
               value: '16'
               category: config
             CONVERSATIONS_V3_LOCKED_DAILY_PASSES:
-              value: '20'
+              value: '40'
               category: config
             CONVERSATIONS_V3_LIVE_TITLE:
               value: 'on'
@@ -6455,7 +6455,7 @@ environments:
               version: '1'
             CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
               secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
-              version: '3'
+              version: '4'
             SONIOX_API_KEY:
               secret: SONIOX_API_KEY
               version: latest
@@ -6784,7 +6784,7 @@ environments:
               value: '16'
               category: config
             CONVERSATIONS_V3_LOCKED_DAILY_PASSES:
-              value: '20'
+              value: '40'
               category: config
             CONVERSATIONS_V3_LIVE_TITLE:
               value: 'off'
