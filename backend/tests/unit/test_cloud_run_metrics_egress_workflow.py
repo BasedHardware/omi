@@ -5,6 +5,7 @@ Cloud Monitoring exporter and the Prometheus scrape configuration.
 """
 
 from pathlib import Path
+import copy
 import json
 import os
 import subprocess
@@ -13,6 +14,8 @@ import sys
 import pytest
 
 import yaml
+
+from scripts import sync_exporter_census as census
 
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = ROOT / '.github/workflows/gcp_cloud_run_metrics_egress.yml'
@@ -31,10 +34,17 @@ def _run_scripts(workflow: dict) -> str:
     return '\n'.join(str(step.get('run', '')) for step in steps)
 
 
+NO_SYNC = " && inputs.scope == 'all' && inputs.sync_mode == 'preflight' && inputs.sync_sha == '' && inputs.sync_revision == ''"
 MAIN_DEPLOY_CONDITION = (
+    "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
+    " && inputs.environment == 'prod' && (inputs.scope == 'sync-exporter' || (inputs.pager_only != true"
+    " && inputs.adapter_only != true && inputs.adapter_rollback_revision == ''))"
+)
+ALERT_CONDITION = (
     "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
     " && inputs.pager_only != true && inputs.environment == 'prod'"
     " && inputs.adapter_only != true && inputs.adapter_rollback_revision == ''"
+    " && github.event.inputs.import_grafana != 'false'" + NO_SYNC
 )
 
 
@@ -154,7 +164,7 @@ def test_grafana_writers_share_environment_lock_and_prod_checks_query_path():
     step = next(
         step for step in workflow['jobs']['deploy']['steps'] if step['name'] == 'Verify production GMP query path'
     )
-    assert step['if'] == "github.event.inputs.environment == 'prod'"
+    assert step['if'] == "github.event.inputs.environment == 'prod' && inputs.scope == 'all'"
     assert 'provision_monitoring_alerts.py --probe-datasources' in step['run']
     assert '--context gke_based-hardware_us-central1_prod-omi-gke' in step['run']
     assert step['env']['MONITOR_GRAFANA_TOKEN'] == '${{ secrets.MONITOR_GRAFANA_TOKEN }}'
@@ -188,7 +198,7 @@ def test_workflow_provisions_live_stt_alerts_independently_of_helm() -> None:
     assert 'Import allowlisted live-STT Grafana alerts' not in deploy_names
     assert 'Verify imported live-STT Grafana alert coverage' not in deploy_names
 
-    assert provision['if'] == f"{MAIN_DEPLOY_CONDITION} && github.event.inputs.import_grafana != 'false'"
+    assert provision['if'] == ALERT_CONDITION
     assert provision['environment'] == deploy['environment']
     assert provision['permissions'] == {'contents': 'read'}
     assert 'needs' not in provision
@@ -234,14 +244,12 @@ def test_pager_dispatch_can_only_run_the_protected_read_job() -> None:
     jobs = workflow['jobs']
     assert set(jobs) == {'deploy', 'provision-live-alerts', 'batch-pager-receipt', 'prometheus-adapter'}
     assert jobs['deploy']['if'] == MAIN_DEPLOY_CONDITION
-    assert jobs['provision-live-alerts']['if'] == (
-        f"{MAIN_DEPLOY_CONDITION} && github.event.inputs.import_grafana != 'false'"
-    )
+    assert jobs['provision-live-alerts']['if'] == ALERT_CONDITION
     pager = jobs['batch-pager-receipt']
     assert pager['if'] == (
         "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
         " && inputs.pager_only && inputs.environment == 'prod'"
-        " && inputs.adapter_only != true && inputs.adapter_rollback_revision == ''"
+        " && inputs.adapter_only != true && inputs.adapter_rollback_revision == ''" + NO_SYNC
     )
     assert pager['environment'] == 'prod'
     assert pager['permissions'] == {'contents': 'read'}
@@ -278,7 +286,7 @@ def test_deadman_is_prod_only_and_cannot_block_the_helm_rollout() -> None:
     validate = steps[names.index('Validate prod dead-man notification channels')]
     ensure = steps[names.index('Ensure external prod Grafana dead-man')]
     for step in (validate, ensure):
-        assert step['if'] == "github.event.inputs.environment == 'prod'"
+        assert step['if'] == "github.event.inputs.environment == 'prod' && inputs.scope == 'all'"
         assert step['env']['ALERT_CHANNELS'] == '${{ vars.MONITORING_DEADMAN_NOTIFICATION_CHANNELS }}'
     assert 'exit 1' in validate['run']
     assert 'must be created' in validate['run']
@@ -301,7 +309,7 @@ def test_production_verifies_operator_created_replicas_before_egress_success() -
         < names.index('Verify deployed egress resources')
     )
     step = steps[names.index(name)]
-    assert step['if'] == "github.event.inputs.environment == 'prod'"
+    assert step['if'] == "github.event.inputs.environment == 'prod' && inputs.scope == 'all'"
     script = step['run']
     assert script.index("wait --for=jsonpath='{.spec.replicas}'=2") < script.index('rollout status')
     assert 'gke_based-hardware_us-central1_prod-omi-gke' in script
@@ -333,7 +341,7 @@ def test_adapter_inputs_default_to_the_existing_behavior() -> None:
 def test_adapter_job_is_main_prod_only_and_isolated_from_other_jobs() -> None:
     jobs = _workflow()['jobs']
     adapter = jobs['prometheus-adapter']
-    assert adapter['if'] == ADAPTER_CONDITION
+    assert adapter['if'] == ADAPTER_CONDITION + NO_SYNC
     assert adapter['environment'] == 'prod'
     assert adapter['permissions'] == {'contents': 'read', 'id-token': 'write'}
     assert 'needs' not in adapter
@@ -771,3 +779,221 @@ def test_adapter_verify_fails_when_a_consumed_metric_is_dropped(tmp_path) -> Non
     assert result.returncode != 0
     assert 'HOLD' in result.stderr + result.stdout
     assert 'diarizer_request_latency_p99' in (tmp_path / 'kubectl.log').read_text()
+
+
+def test_sync_scope_excludes_every_other_reconciliation():
+    workflow = _workflow()
+    inputs = workflow['on']['workflow_dispatch']['inputs']
+    assert inputs['scope']['default'] == 'all'
+    assert inputs['scope']['options'] == ['all', 'sync-exporter']
+    assert inputs['sync_mode']['default'] == 'preflight'
+    jobs = workflow['jobs']
+    assert all(job['if'].endswith(NO_SYNC) for name, job in jobs.items() if name != 'deploy')
+    steps = jobs['deploy']['steps']
+    assert [s['name'] for s in steps if "inputs.scope == 'all'" not in s.get('if', '')] == [
+        'Checkout reviewed monitoring configuration',
+        'Validate sync exporter dispatch',
+        'Install Helm',
+        'Google Auth (prod WIF)',
+        'Google Auth',
+        'Get GKE credentials',
+        'Compare and reconcile only the sync exporter census prefix',
+    ]
+    scoped = next(s for s in steps if 'sync_exporter_census.py' in s.get('run', ''))
+    assert scoped['if'] == "inputs.scope == 'sync-exporter'"
+    assert 'sha256sum --check' in scoped['run']
+
+
+@pytest.mark.parametrize(
+    'changes,ok',
+    [
+        ({'SCOPE': 'all', 'REVIEWED_SHA': ''}, True),
+        ({}, True),
+        ({'MODE': 'apply', 'BASELINE': '11'}, True),
+        ({'MODE': 'rollback', 'BASELINE': '11'}, True),
+        ({'MODE': 'apply'}, False),
+        ({'MODE': 'rollback', 'BASELINE': '0'}, False),
+        ({'ADAPTER_ONLY': 'true'}, False),
+        ({'ADAPTER_REVISION': '2'}, False),
+        ({'PAGER_ONLY': 'true'}, False),
+        ({'ENV_SLUG': 'dev'}, False),
+        ({'REVIEWED_SHA': ''}, False),
+        ({'GITHUB_WORKFLOW_SHA': 'b' * 40}, False),
+        ({'GITHUB_SHA': 'b' * 40}, False),
+        ({'SCOPE': 'all'}, False),
+    ],
+)
+def test_sync_dispatch_inputs(changes, ok):
+    env = dict(
+        SCOPE='sync-exporter',
+        ENV_SLUG='prod',
+        MODE='preflight',
+        BASELINE='',
+        REVIEWED_SHA='a' * 40,
+        GITHUB_SHA='a' * 40,
+        GITHUB_WORKFLOW_SHA='a' * 40,
+        PAGER_ONLY='false',
+        ADAPTER_ONLY='false',
+        ADAPTER_REVISION='',
+    )
+    script = _workflow()['jobs']['deploy']['steps'][1]['run']
+    assert (subprocess.run(['bash', '-c', script], env=env | changes).returncode == 0) is ok
+
+
+@pytest.fixture
+def sync_release(monkeypatch, tmp_path):
+    # The live release has neither the census nor the allowance-held family declared in git.
+    name = census.RELEASE
+    prefix = 'prometheus.googleapis.com/omi_batch_timeliness_'
+    values = {'stackdriver': {'metrics': {'prefixes': [prefix], 'interval': '10m'}}, 'replicaCount': 1}
+    container = {
+        'name': 'prometheus-stackdriver-exporter',
+        'image': 'pinned',
+        'command': ['stackdriver_exporter'],
+        'args': [census.PREFIX + prefix, '--other'],
+    }
+    docs = [
+        {'kind': 'Deployment', 'metadata': {'name': name}, 'spec': {'template': {'spec': {'containers': [container]}}}},
+        {'kind': 'Service', 'metadata': {'name': name}, 'spec': {'ports': [{'port': 9255}]}},
+    ]
+    snapshots = {11: (values, docs)}
+    rows = [dict(revision=11, status='deployed', chart=census.CHART)]
+    writes = []
+
+    def render(config):
+        result = copy.deepcopy(docs)
+        census.exporter(result)['args'] = [census.PREFIX + x for x in census.prefixes(config)] + ['--other']
+        return result
+
+    def fake_helm(cmd, *args, stdin=None):
+        if cmd == 'history':
+            return json.dumps(rows[-2:])
+        if cmd == 'get':
+            v, m = snapshots[int(args[args.index('--revision') + 1])]
+            return json.dumps(v) if args[0] == 'values' else yaml.safe_dump_all(m)
+        if cmd == 'template':
+            return yaml.safe_dump_all(render(json.loads(stdin)))
+        assert args[0] == name and '--no-hooks' in args
+        writes.append(cmd)
+        if cmd == 'upgrade':
+            assert '--reuse-values' in args and '--install' not in args
+            key, data = args[args.index('--set-json') + 1].split('=', 1)
+            assert key == 'stackdriver.metrics.prefixes'
+            new = copy.deepcopy(values)
+            census.prefixes(new)[:] = json.loads(data)
+            snapshots[12] = (new, render(new))
+            description = args[args.index('--description') + 1]
+        else:
+            assert cmd == 'rollback' and args[1] == '11'
+            snapshots[13] = snapshots[11]
+            description = 'rollback'
+        rows[-1]['status'] = 'superseded'
+        rows.append(dict(revision=max(snapshots), status='deployed', chart=census.CHART, description=description))
+
+    monkeypatch.setenv('RUNNER_TEMP', str(tmp_path))
+    monkeypatch.setattr(census, 'helm', fake_helm)
+
+    def fake_kubectl(cmd, *args, stdin=None):
+        if cmd == 'rollout':
+            return ''
+        if cmd == 'get':
+            obj = copy.deepcopy(next(d for d in snapshots[max(snapshots)][1] if d['kind'] == args[0]))
+            meta = obj['metadata']
+            meta['resourceVersion'] = '123'
+            meta['annotations'] = {
+                'meta.helm.sh/release-name': name,
+                'meta.helm.sh/release-namespace': census.NAMESPACE,
+            }
+            if obj['kind'] == 'Service':
+                obj['spec'].update(clusterIP='10.0.0.1', clusterIPs=['10.0.0.1'])
+            else:
+                meta['annotations']['deployment.kubernetes.io/revision'] = '7'
+        else:
+            assert cmd == 'replace' and args == ('--dry-run=server', '-f', '-', '-o', 'json')
+            obj = json.loads(stdin)
+            assert obj['metadata']['resourceVersion'] == '123'
+        if obj['kind'] == 'Deployment':
+            obj['spec'].setdefault('replicas', 1)
+        return json.dumps(obj)
+
+    monkeypatch.setattr(census, 'kubectl', fake_kubectl)
+    return snapshots, rows, writes
+
+
+def test_sync_round_trip_uses_only_stored_helm_revision(sync_release, monkeypatch):
+    snapshots, _, writes = sync_release
+    census.reconcile('preflight', '')
+    assert writes == []
+    census.reconcile('apply', '11')
+    assert snapshots[12] == census.candidate(snapshots[11])
+    assert census.prefixes(snapshots[12][0]) == census.prefixes(snapshots[11][0]) + [census.CENSUS]
+    monkeypatch.delenv('RUNNER_TEMP')
+    census.reconcile('rollback', '11')
+    assert writes == ['upgrade', 'rollback'] and snapshots[13] == snapshots[11]
+
+
+@pytest.mark.parametrize('drift', ['stale', 'values', 'service', 'history', 'args'])
+def test_sync_rollback_refuses_unrelated_changes(sync_release, drift):
+    snapshots, rows, writes = sync_release
+    census.reconcile('apply', '11')
+    if drift == 'values':
+        snapshots[12][0]['replicaCount'] = 2
+    if drift == 'service':
+        snapshots[12][1][1]['metadata']['name'] = 'other'
+    if drift == 'history':
+        rows.pop(0)
+    if drift == 'args':
+        census.exporter(snapshots[12][1])['args'].append('--unexpected')
+    with pytest.raises(SystemExit):
+        census.reconcile('rollback', '10' if drift == 'stale' else '11')
+    assert writes == ['upgrade']
+
+
+@pytest.mark.parametrize('drift', ['chart', 'stale', 'prefix', 'args', 'duplicate', 'render'])
+def test_sync_forward_fails_before_writes(sync_release, drift):
+    snapshots, rows, writes = sync_release
+    values, docs = snapshots[11]
+    if drift == 'chart':
+        rows[0]['chart'] = 'other'
+    if drift == 'prefix':
+        census.prefixes(values).append(census.CENSUS)
+    if drift == 'args':
+        census.exporter(docs)['args'].append(census.PREFIX + 'other')
+    if drift == 'duplicate':
+        census.prefixes(values).append(census.prefixes(values)[0])
+    if drift == 'render':
+        census.exporter(docs)['args'][-1] = '--different'
+    with pytest.raises(SystemExit):
+        census.reconcile('apply', '10' if drift == 'stale' else '11')
+    assert writes == []
+
+
+@pytest.mark.parametrize('mode', ['preflight', 'apply', 'rollback'])
+@pytest.mark.parametrize('drift', ['replicas', 'env', 'annotation', 'service'])
+def test_sync_live_drift_holds_before_write(sync_release, monkeypatch, mode, drift):
+    _, _, writes = sync_release
+    if mode == 'rollback':
+        census.reconcile('apply', '11')
+        writes.clear()
+    clean = census.kubectl
+
+    def drifted(cmd, *args, stdin=None):
+        result = clean(cmd, *args, stdin=stdin)
+        if cmd != 'get':
+            return result
+        obj = json.loads(result)
+        if obj['kind'] == 'Deployment':
+            if drift == 'replicas':
+                obj['spec']['replicas'] = 2
+            if drift == 'env':
+                census.exporter([obj])['env'] = [{'name': 'OTHER', 'value': '1'}]
+            if drift == 'annotation':
+                obj['metadata']['annotations']['extra'] = 'changed'
+        elif drift == 'service':
+            obj['spec']['ports'][0]['port'] = 1234
+        return json.dumps(obj)
+
+    monkeypatch.setattr(census, 'kubectl', drifted)
+    with pytest.raises(SystemExit, match='drift'):
+        census.reconcile(mode, '' if mode == 'preflight' else '11')
+    assert writes == []
