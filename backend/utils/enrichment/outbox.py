@@ -6,6 +6,7 @@ exhausted tasks in bounded batches, including a crash between mark and enqueue.
 """
 
 from __future__ import annotations
+from utils.observability import batch_rollout
 from utils.observability.delivery import record_delivery
 from utils.observability.sweep_age import skip_ancient
 from utils.observability.fallback import record_fallback
@@ -949,6 +950,7 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
         accept_token = summary_delivery.ACCEPT_CONTEXT.set(row.get('first_pending_at'))
         context_token = summary_delivery.REPAIR_CONTEXT.set(row if row.get('summary_repair') else None)
         admitted_token = ADMITTED_OWNER.set(row['uid'] if preserves_admitted(row) else None)
+        batch_token = batch_rollout.SUMMARY_SOURCE.set(batch_rollout.summary_source(row))
         try:
             with _heartbeat(document_id, task_token, owner, process_context) if process_context else nullcontext():
                 output = process(row['uid'], row['conversation_id'], row['language'])
@@ -1047,6 +1049,7 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
                     logger.exception('event=first_week_attempt_receipt outcome=unavailable')
             raise
         finally:
+            batch_rollout.SUMMARY_SOURCE.reset(batch_token)
             ADMITTED_OWNER.reset(admitted_token)
             summary_delivery.REPAIR_CONTEXT.reset(context_token)
             summary_delivery.LANE_CONTEXT.reset(lane_token)
@@ -1062,16 +1065,21 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
         # conversation is not touched: the content stays, only the enrichment
         # debt is parked until something shrinks the row.
 
-        def hold(old: Row | None) -> tuple[Row | None, None]:
+        def hold(old: Row | None) -> tuple[Row | None, tuple[str, float] | None]:
             if old is None or old.get('owner') != owner or old.get('task_token') != task_token:
                 return old, None
             parked = dict(old)
             parked.update(
                 dormant=True, due_at=None, lease_until=0, owner=None, held_reason=held_reason, held_at=current
             )
-            return parked, None
+            source = None
+            if held_reason == TRANSCRIPT_UNREADABLE_REASON and old.get('version') == row.get('version'):
+                source = batch_rollout.summary_source(old)
+            return parked, source
 
-        _mutate(document_id, hold)
+        failed_source = _mutate(document_id, hold)
+        if failed_source is not None:
+            batch_rollout.observe_session(failed_source[0], 'error')
         from utils.observability.fallback import record_fallback
 
         record_fallback(
@@ -1355,7 +1363,8 @@ def sweep(
             if expired:
                 # Fence the old holder (invariant 1) and retire its delivery: its task already ran.
                 row.update(owner=None, lease_until=0, task_token=uuid.uuid4().hex, task_due_at=current)
-                row.pop('summary_seen_by', None)
+                if row.pop('summary_seen_by', None):
+                    row['summary_seen'] = True
 
             row['wake_check_after'] = current + WAKE_CHECK_SECONDS
             if not expired and not injected and not promoted and first_summary_pending(row):

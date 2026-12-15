@@ -336,7 +336,11 @@ workflows:
           fi
           STORE_INPUT="$(mktemp)"
           trap 'rm -f "$STORE_INPUT"' EXIT
-          export TF_RAW AS_RAW PLAY_RAW PLAY_BUNDLES_RAW
+          if ! PLAY_PRODUCTION_RAW=$(google-play tracks get --track production --package-name "$PACKAGE_NAME" --json 2>/dev/null); then
+            echo "Play production track lookup failed; refusing to guess a release version." >&2
+            exit 1
+          fi
+          export TF_RAW AS_RAW PLAY_RAW PLAY_BUNDLES_RAW PLAY_PRODUCTION_RAW
           python3 - "$STORE_INPUT" <<'PY'
           import json
           import os
@@ -348,6 +352,7 @@ workflows:
               "app_store": {"stdout": os.environ["AS_RAW"], "exit_code": 0},
               "play": {"stdout": os.environ["PLAY_RAW"], "exit_code": 0},
               "play_bundles": {"stdout": os.environ["PLAY_BUNDLES_RAW"], "exit_code": 0},
+              "play_production": {"stdout": os.environ["PLAY_PRODUCTION_RAW"], "exit_code": 0},
           }), encoding="utf-8")
           PY
           PUBSPEC_VERSION="$(grep '^version:' pubspec.yaml | sed 's/version: //' | tr -d ' ')"

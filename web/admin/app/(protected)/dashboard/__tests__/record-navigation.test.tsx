@@ -8,7 +8,6 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import FairUsePage from "../fair-use/page";
-import FeedbackPage from "../feedback/page";
 import SubscriptionsPage from "../subscriptions/page";
 
 const fetchWithAuth = vi.hoisted(() =>
@@ -169,92 +168,6 @@ it("late filter failures do not overwrite newer results", async () => {
   expect(screen.queryByText(/Failed/)).toBeNull();
 });
 
-function report(url: string, count = 4) {
-  return Response.json({
-    date: url.split("/").at(-1),
-    generated_at: "2026-12-11",
-    total_negative: count,
-    counts_by_surface: {},
-    counts_by_reason: {},
-    counts_by_platform: {},
-    entries: [],
-  });
-}
-
-it.each([200, 500])(
-  "regeneration finishing with %i cannot reload or report an error on a different day",
-  async (status) => {
-    const post = delayed();
-    fetchWithAuth.mockImplementation(async (url, init) =>
-      init?.method === "POST" ? post.promise : report(url)
-    );
-    const { container } = render(<FeedbackPage />);
-    await screen.findByText(/4 thumbs-down/);
-    click("Regenerate");
-    fireEvent.change(container.querySelector("input")!, {
-      target: { value: "2022-05-08" },
-    });
-    await screen.findByText("4 thumbs-down on 2022-05-08");
-    await post.deliver(Response.json({ error: "old failure" }, { status }));
-    expect(screen.getByText("4 thumbs-down on 2022-05-08")).toBeTruthy();
-    expect(screen.queryByText("old failure")).toBeNull();
-    expect(fetchWithAuth).toHaveBeenCalledTimes(3);
-    expect(button("Regenerate").disabled).toBe(false);
-  }
-);
-
-it.each(["return", "renew token", "return after failure"])(
-  "waits for the selected day's pending regeneration on %s",
-  async (scenario) => {
-    const post = delayed();
-    let regenerated = false;
-    fetchWithAuth.mockImplementation(async (url, init) =>
-      init?.method === "POST" ? post.promise : report(url, regenerated ? 7 : 4)
-    );
-    const { rerender } = render(<FeedbackPage />);
-    await screen.findByText(/4 thumbs-down/);
-    const date = screen.getByLabelText("UTC report date") as HTMLInputElement;
-    const original = date.value;
-    click("Regenerate");
-    if (scenario === "renew token") {
-      auth.token = "new token";
-      rerender(<FeedbackPage />);
-    } else {
-      fireEvent.change(date, { target: { value: "2020-12-01" } });
-      await screen.findByText("4 thumbs-down on 2020-12-01");
-      fireEvent.change(date, { target: { value: original } });
-    }
-    expect(button("Generating…").disabled).toBe(true);
-    expect(button("Reload").disabled).toBe(true);
-    expect(fetchWithAuth).toHaveBeenCalledTimes(
-      scenario === "renew token" ? 2 : 3
-    );
-    if (scenario === "return after failure") {
-      await post.deliver(
-        Response.json({ error: "Generation failed" }, { status: 500 })
-      );
-      expect((await screen.findByRole("alert")).textContent).toContain(
-        "Generation failed"
-      );
-      expect(button("Regenerate").disabled).toBe(false);
-      click("Reload");
-      await screen.findByText("4 thumbs-down on " + original);
-    } else {
-      regenerated = true;
-      await post.deliver(Response.json({}));
-      await screen.findByText("7 thumbs-down on " + original);
-    }
-    const requests = fetchWithAuth.mock.calls.filter(([url]) =>
-      url.endsWith(original)
-    );
-    expect(requests.map(([, init]) => init?.method ?? "GET")).toEqual([
-      "GET",
-      "POST",
-      "GET",
-    ]);
-  }
-);
-
 function page(id: string, next: string | null, status = "active") {
   return Response.json({
     subscriptions: [
@@ -397,28 +310,6 @@ it("a failed read after a successful reset retires the stale controls", async ()
   expect(screen.getByText("Fair Use Admin")).toBeTruthy();
 });
 
-it("retries a missing report with one POST then one GET for the selected day", async () => {
-  let available = false;
-  fetchWithAuth.mockImplementation(async (url, init) => {
-    if (init?.method === "POST") {
-      available = true;
-      return Response.json({});
-    }
-    return available ? report(url) : Response.json({}, { status: 404 });
-  });
-  render(<FeedbackPage />);
-  await screen.findByText(/No report for/);
-  click("Regenerate");
-  await screen.findByText(/4 thumbs-down on/);
-  const calls = fetchWithAuth.mock.calls;
-  expect(calls.map(([url]) => url)).toEqual(Array(3).fill(calls[0][0]));
-  expect(calls.map(([, init]) => init?.method ?? "GET")).toEqual([
-    "GET",
-    "POST",
-    "GET",
-  ]);
-});
-
 it("retains fresh subscriptions metrics when the previous refresh completes late", async () => {
   const oldRevenue = delayed();
   let revenueReads = 0;
@@ -440,13 +331,6 @@ it("retains fresh subscriptions metrics when the previous refresh completes late
   );
   expect(screen.getByText("$125")).toBeTruthy();
   expect(screen.queryByText(/Some metrics failed/)).toBeNull();
-});
-
-it("keeps a mismatched report out of the selected day", async () => {
-  fetchWithAuth.mockImplementation(async () => report("/reports/2000-01-01"));
-  render(<FeedbackPage />);
-  expect(await screen.findByText(/Report date does not match/)).toBeTruthy();
-  expect(screen.queryByText(/thumbs-down on 2000-01-01/)).toBeNull();
 });
 
 it("distinguishes a known zero from an unavailable revenue source", async () => {

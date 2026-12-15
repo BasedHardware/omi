@@ -58,13 +58,16 @@ type Writer struct {
 
 // Commit writes the window's media, then its manifest, and returns the receipt listen
 // receives in opcode 203. encrypted is the owner's data protection level being 'enhanced'.
-func (w Writer) Commit(ctx context.Context, uid string, encrypted bool, win pushd.Window) (pushd.Receipt, error) {
-	if err := win.Validate(); err != nil {
+// A window that is not the one pushd.Seal checked, or an invalid owner id, is refused
+// before the fence or any storage call.
+func (w Writer) Commit(ctx context.Context, uid string, encrypted bool, sealed pushd.SealedWindow) (pushd.Receipt, error) {
+	if err := sealed.Verify(); err != nil {
 		return pushd.Receipt{}, err
 	}
 	if uid == "" || uid == "." || uid == ".." || strings.Contains(uid, "/") {
 		return pushd.Receipt{}, pushd.ErrCustodyWindow
 	}
+	win := sealed.Window()
 	capture := win.Capture()
 	name := win.ObjectName()
 	media, err := w.archive(ctx, object{

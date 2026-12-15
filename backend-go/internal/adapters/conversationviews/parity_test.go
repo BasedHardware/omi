@@ -181,6 +181,12 @@ func TestVisibilityReceipts(t *testing.T) {
 		fields["discarded"] = false
 		seedDetail(t, b, id, fields)
 	}
+	now, home := time.Unix(100, 0), []string{"processing", "completed"}
+	lists := map[string]conversations.Filter{
+		"?start_date=2026-01-01":         {Now: now, Limit: 100, Statuses: home, HideHome: true, Start: new(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))},
+		"?statuses=processing,completed": {Now: now, Limit: 100, Statuses: home, HideHome: true},
+		"?include_discarded=true":        {Now: now, Limit: 100, Statuses: home, IncludeDiscarded: true},
+	}
 	for _, tc := range []struct {
 		suffix string
 		status int
@@ -188,12 +194,22 @@ func TestVisibilityReceipts(t *testing.T) {
 	}{
 		{"?start_date=2026-01-01", 200, 3}, {"?statuses=processing,completed", 200, 3}, {"?include_discarded=true", 200, 6}, {"/count", 200, 4}, {"/noise", 404, 0}, {"/active", 404, 0}, {"/expired", 200, 0}, {"/noise?include_discarded=true", 200, 0}, {"/star", 200, 0},
 	} {
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/conversations"+tc.suffix, nil)
-		req.Header.Set("Authorization", apitest.Bearer(ownerID))
-		res := httptest.NewRecorder()
-		kit.Handler().ServeHTTP(res, req)
-		if res.Code != tc.status {
-			t.Errorf("%s status %d want %d", tc.suffix, res.Code, tc.status)
+		code, raw := 200, []byte(nil)
+		if filter, ok := lists[tc.suffix]; ok {
+			// These list shapes stay on Python; render them as the route would.
+			raw, err = json.Marshal(listWire(t, s, ownerID, filter))
+			if err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/conversations"+tc.suffix, nil)
+			req.Header.Set("Authorization", apitest.Bearer(ownerID))
+			res := httptest.NewRecorder()
+			kit.Handler().ServeHTTP(res, req)
+			code, raw = res.Code, res.Body.Bytes()
+		}
+		if code != tc.status {
+			t.Errorf("%s status %d want %d", tc.suffix, code, tc.status)
 			continue
 		}
 		switch {
@@ -201,15 +217,15 @@ func TestVisibilityReceipts(t *testing.T) {
 			var body struct {
 				Count int `json:"count"`
 			}
-			if json.Unmarshal(res.Body.Bytes(), &body) != nil || body.Count != tc.size {
-				t.Errorf("count %s", res.Body.String())
+			if json.Unmarshal(raw, &body) != nil || body.Count != tc.size {
+				t.Errorf("count %s", raw)
 			}
 		case tc.size > 0:
 			var rows []struct {
 				ID        string `json:"id"`
 				Discarded bool   `json:"discarded"`
 			}
-			if json.Unmarshal(res.Body.Bytes(), &rows) != nil || len(rows) != tc.size {
+			if json.Unmarshal(raw, &rows) != nil || len(rows) != tc.size {
 				t.Errorf("%s size %d", tc.suffix, len(rows))
 			}
 			for _, r := range rows {
@@ -221,7 +237,7 @@ func TestVisibilityReceipts(t *testing.T) {
 			var row struct {
 				Discarded bool `json:"discarded"`
 			}
-			if json.Unmarshal(res.Body.Bytes(), &row) != nil || !row.Discarded {
+			if json.Unmarshal(raw, &row) != nil || !row.Discarded {
 				t.Error("archive lost effective discard")
 			}
 		}

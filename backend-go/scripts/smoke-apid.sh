@@ -40,12 +40,12 @@ assert all_routes == [dict(row, mountable_in_mode=True) for row in inventory]
 names = set(sys.argv[2].split(","))
 assert selected == [r for r in inventory if r["unit"] in names]
 mounted = [r for r in inventory if r["mountable_in_mode"]]
-assert len(mounted) == 113
+assert len(mounted) == 114
 assert {r["unit"] for r in mounted} == names
 reads = [r for r in inventory if r["effect"] in ("pure_read", "read_with_cache")]
-assert len(reads) == 146
-assert sum(r["method"] == "GET" for r in reads) == 133
+assert len(reads) == 147
+assert sum(r["method"] == "GET" for r in reads) == 134
 assert mounted == [r for r in reads if r["auth_activity"] == "read_only"]
-assert sum(r["method"] == "GET" for r in mounted) == 100
-print("28 units, 272 unique routes, 146 read handlers (133 GET), 113 mountable reads (100 GET) across 21 units, 3 byte-identical dumps")
+assert sum(r["method"] == "GET" for r in mounted) == 101
+print("28 units, 272 unique routes, 147 read handlers (134 GET), 114 mountable reads (101 GET) across 21 units, 3 byte-identical dumps")
 PY

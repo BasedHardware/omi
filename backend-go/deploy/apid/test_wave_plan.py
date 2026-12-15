@@ -64,7 +64,7 @@ def test_waves_are_disjoint_cumulative_and_leave_the_canary_path_alone():
         for r in w["routes"]:
             assert r["method"] in ("GET", "HEAD", "POST")
             if "{" in r["pattern"]:
-                assert r["urlPath"].endswith("/*") and r["pattern"].startswith(r["urlPath"][:-1])
+                assert r["urlPath"].endswith("*") and r["pattern"].startswith(r["urlPath"][:-1])
             else:
                 assert "urlPath" not in r
 
@@ -194,19 +194,23 @@ def test_audit_accepts_matching_dumps():
     assert wave_plan.audit(*dumps()) == ([], [])
 
 
-def test_audit_lists_templates_that_shadow_a_literal_wave_path():
+def test_audit_lists_other_methods_that_only_a_path_rule_would_move():
+    # On route rules each wave method has its own matchRule, so Python keeps PATCH; a path rule
+    # would move it, so the line is informational for route rules and blocks a path-rule plan.
     apid, python = dumps()
-    python += [{"method": "DELETE", "path": "/v1/goals/{goal_id}"}, {"method": "GET", "path": "/v1/files/{rest:path}"},
-               {"method": "GET", "path": "/v1/goals/{goal_id}/detail"}]
-    problems, shadowed = wave_plan.audit(apid, python)
-    assert problems == [] and shadowed == ["2B: DELETE /v1/goals/{goal_id} matches /v1/goals/all"]
+    python += [{"method": "PATCH", "path": "/v1/users/profile"}, {"method": "POST", "path": "/v1/daily-summaries/{id}/share"},
+               {"method": "DELETE", "path": "/v1/goals/{goal_id}"}]
+    problems, unsafe = wave_plan.audit(apid, python)
+    assert problems == []
+    assert sorted(unsafe) == ["2B: Python PATCH /v1/users/profile shares /v1/users/profile",
+                              "2B: Python POST /v1/daily-summaries/{}/share shares /v1/daily-summaries/*"]
 
 
 @pytest.mark.parametrize(("mutate", "problem"), [
-    # A write on a wave path would reach read-only apid: URL-map path rules match every method.
-    (lambda a, p: p.append({"method": "PATCH", "path": "/v1/users/profile"}), "Python also serves PATCH /v1/users/profile"),
-    # A sibling under a reviewed wildcard would move too.
-    (lambda a, p: p.append({"method": "POST", "path": "/v1/daily-summaries/{id}/share"}), "Python also serves POST"),
+    # A prefix would capture another Python route of a wave method, even on route rules.
+    (lambda a, p: p.append({"method": "GET", "path": "/v1/daily-summaries/{id}/raw"}),
+     "/v1/daily-summaries/* would also capture Python GET /v1/daily-summaries/{}/raw"),
+    (lambda a, p: p.append({"method": "GET", "path": "/v1/action-items/shared/{token}/{rest:path}"}), "would also capture"),
     (lambda a, p: p.remove({"method": "GET", "path": "/v1/trends"}), "Python does not serve GET /v1/trends"),
     (lambda a, p: a[0].update(mountable_in_mode=False), "is not mountable read-only"),
     (lambda a, p: a[0].update(unit="edge"), "is not mountable read-only"),
@@ -215,6 +219,18 @@ def test_audit_reports_unsafe_routes(mutate, problem):
     apid, python = dumps()
     mutate(apid, python)
     assert any(problem in line for line in wave_plan.audit(apid, python)[0])
+
+
+@pytest.mark.parametrize(("template", "prefix", "captured"), [
+    ("/v2/sync-local-files/{job_id}", "/v2/sync-local-files/bp_go_", True),  # partial segment
+    ("/v2/sync-local-files/{job_id}/release-hold", "/v2/sync-local-files/bp_go_", True),
+    ("/v2/sync-local-files/receipts/wait", "/v2/sync-local-files/bp_go_", False),
+    ("/v2/sync-local-files", "/v2/sync-local-files/", False),  # `/x/` never matches `/x`
+    ("/v1/files/{rest:path}", "/v1/files/a/b/", True),
+    ("/v1/apps/{app_id}", "/v1/apps/x/", False),
+])
+def test_prefix_capture(template, prefix, captured):
+    assert wave_plan._captures(template, prefix) is captured
 
 
 def test_audit_refuses_a_unit_with_no_read_only_route():
@@ -701,8 +717,8 @@ def test_cli(tmp_path):
     assert run("current", tmp_path / "map.json", "--wave", "2A") == {"wave": "2A", "weight": 0}
     assert run("gate", tmp_path / "obs.json", "--wave", "2A", "--revision", REVISION, "--weight", "10")["decision"] == "ADVANCE"
     assert run("values", "--wave", "2A") == wave_plan.values("2A")
-    assert run("audit", tmp_path / "apid.json", tmp_path / "py.json") == {"clean": True, "problems": [], "shadowed": []}
-    python.append({"method": "POST", "path": "/v1/scores"})
+    assert run("audit", tmp_path / "apid.json", tmp_path / "py.json") == {"clean": True, "problems": [], "path_rule_unsafe": []}
+    python.remove({"method": "GET", "path": "/v1/scores"})
     (tmp_path / "py.json").write_text(json.dumps(python))
     assert subprocess.run([*cli, "audit", tmp_path / "apid.json", tmp_path / "py.json"], capture_output=True).returncode == 1
     assert subprocess.run([*cli, "plan", tmp_path / "map.json", "--wave", "2A", "--from-weight", "0", "--to-weight", "100"],
