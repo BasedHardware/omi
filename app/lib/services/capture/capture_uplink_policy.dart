@@ -342,7 +342,12 @@ extension _CaptureUplinkPolicy on CaptureController {
   /// stream, [_bleBytesStream] and [_isWalSupported] are left alone; frames keep reaching the WAL.
   void _parkLockedUplink() {
     _markLockedUplinkPark('parked');
-    RecordingTransferCoordinator.instance.holdsBacklogForParkedUplink = _parkedUplinkBacklogHold;
+    final coordinator = RecordingTransferCoordinator.instance;
+    coordinator.holdsBacklogForParkedUplink = _parkedUplinkBacklogHold;
+    if (coordinator.hasActiveBackgroundBacklogPass) {
+      final syncs = _wal.getSyncs();
+      if (syncs is WalSyncs) syncs.cancelPhoneUploadPass();
+    }
     _liveRecovery.kickTimer?.cancel();
     _liveRecovery.kickTimer = null;
     _keepAliveTimer?.cancel();
@@ -363,6 +368,9 @@ extension _CaptureUplinkPolicy on CaptureController {
     _publishCaptureChange();
     _startKeepAliveServices();
     _kickLiveRecovery('locked_uplink_unpark');
+    if (shouldResumeParkedUplinkBacklog(reason)) {
+      unawaited(coordinator.wake(WakeTrigger.parkedUplinkUnparked));
+    }
   }
 
   /// While parked the uplink returns the moment durable custody stops holding every frame.
