@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -205,6 +206,16 @@ def resolve_next_release(
     return ReleasePlan(platform=platform, version=next_version, build_number=next_build)
 
 
+def shorebird_plan(plan: ReleasePlan) -> ReleasePlan:
+    # One Shorebird app uses one Flutter revision per version+build, even
+    # across platforms. The two store lanes can read the same floor at once.
+    parity = 0 if plan.platform == "ios" else 1
+    number = plan.build_number
+    if number % 2 != parity:
+        number += 1
+    return ReleasePlan(plan.platform, plan.version, _require_build(number, "Shorebird build number"))
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--platform", required=True, choices=("ios", "android"))
@@ -251,6 +262,8 @@ def main(argv: list[str] | None = None) -> int:
                 returncode=int(inputs["play_bundles"].get("exit_code", 0)),
             )
         plan = resolve_next_release(args.platform, args.pubspec_version, snapshots)
+        if os.environ.get(f"OMI_SHOREBIRD_{args.platform.upper()}") == "true":
+            plan = shorebird_plan(plan)
     except (KeyError, TypeError, ValueError) as error:
         parser.error(str(error))
     print(json.dumps({"platform": plan.platform, "version": plan.version, "build_number": plan.build_number}, sort_keys=True))

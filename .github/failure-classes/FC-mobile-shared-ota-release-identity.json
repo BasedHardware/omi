@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "FC-mobile-shared-ota-release-identity",
+  "family": "vendor-platform-behavior",
+  "violated_contract": "A shared Shorebird app cannot use different Flutter engine revisions for the same version and build across platforms. Separate store histories can independently allocate that identity.",
+  "canonical_prevention": "Partition automatic OTA build numbers by platform after resolving store floors. Reject exhaustion and test simultaneous allocation from matching store snapshots.",
+  "canonical_prevention_artifact": [
+    "app/scripts/mobile_store_version_test.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/scripts/mobile_store_version.py",
+    "codemagic.yaml"
+  ],
+  "status": "open"
+}

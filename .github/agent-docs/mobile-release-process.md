@@ -164,6 +164,13 @@ Play version codes are global and immutable, so reusing one fails the upload as
 a duplicate (2026-10-27/28: build 1527 was picked twice this way after a policy
 rejection orphaned its bundle; both reads fail closed like every other source).
 
+When the platform's Shorebird switch is enabled, automatic builds round the
+resolved number up to the next matching parity (even iOS, odd Android).
+Both platforms use one Shorebird app, which requires the same Flutter revision
+for every artifact of a version and build. The stores can otherwise allocate
+identical numbers while the engines differ. Keep explicit store tags distinct
+across platforms and target the original binary number for patches.
+
 The internal dispatcher advances an iOS or Android baseline only after explicit
 platform-matched distribution evidence. Upload/build completion alone is not a
 distribution receipt. The current destination policy remains TestFlight
