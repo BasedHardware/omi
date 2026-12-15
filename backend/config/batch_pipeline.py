@@ -264,6 +264,11 @@ def admission_parallel_calls_enabled() -> bool:
     return os.getenv('BATCH_ADMISSION_PARALLEL_CALLS', 'true').strip().lower() != 'false'
 
 
+def batched_recheck_enabled() -> bool:
+    """SCA-5987 PR A kill switch: one read-only recheck snapshot per admission batch; false restores per-lease."""
+    return os.getenv('BATCH_ADMISSION_BATCHED_RECHECK_ENABLED', 'true').strip().lower() != 'false'
+
+
 def dispatch_overlap_enabled() -> bool:
     return os.getenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'true').strip().lower() != 'false'
 
