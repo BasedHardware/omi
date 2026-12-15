@@ -8,6 +8,7 @@ printed patch itself behind the map fingerprint.
 
   python3 wave_plan.py audit APID_ROUTES.json PYTHON_ROUTES.json
   python3 wave_plan.py values --wave 2A
+  python3 wave_plan.py backend-env-names --wave W   # names to read on backend for a conversation-read wave
   python3 wave_plan.py current URLMAP.json --wave 2A
   python3 wave_plan.py plan URLMAP.json --wave 2A --from-weight 0 --to-weight 10
   python3 wave_plan.py gate OBSERVATION.json --wave 2A --revision <40 hex> --weight 10 [--accept-unobserved "GET /x" ...]
@@ -209,8 +210,88 @@ def unit_preconditions(w: dict, python_documents: dict | None) -> None:
                 raise ValueError(f'{unit}: Python serves {served} at {path}, Go would serve {fields}')
 
 
+FALSE_WORDS = frozenset(('0', 'false', 'off', 'no'))  # backend/config/refactor_modes.py _FALSE
+
+
+def route_preconditions(w: dict) -> list[tuple[str, dict]]:
+    """The route preconditions that apply to wave `w`: each names routes, and applies when the
+    wave serves any of them (2C's /v1/conversations/count does not make 2C a list wave)."""
+    keys = {route_key(r) for r in w['routes']}
+    return [(n, pre) for n, pre in CONTRACT.get('routePreconditions', {}).items() if keys & set(pre['routes'])]
+
+
+def backend_env_names(w: dict) -> list[str]:
+    """Every name the operator reads on the serving backend revisions for wave `w`'s drift check."""
+    names = set()
+    for _, pre in route_preconditions(w):
+        rules = pre['backendEnv']
+        for kind in ('unset', 'defaultOn', 'off', 'sameAsApid', 'reported', 'secretRefs'):
+            names.update(rules.get(kind, []))
+        if 'levers' in rules:
+            names.add(rules['levers']['name'])
+    return sorted(names)
+
+
+def lever(raw: str | None, key: str) -> int:
+    """One FIRESTORE_READ_LEVERS percentage as cmd/apid reads it: a JSON object; absent, invalid
+    or out of range is 0."""
+    try:
+        levers = json.loads(raw) if raw and raw.strip() else {}
+    except ValueError:
+        return 0
+    value = levers.get(key) if isinstance(levers, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 100 else 0
+
+
+def backend_drift(w: dict, backend_env: dict | None) -> tuple[list[str], list[str]]:
+    """(refusals, notes) for wave `w` against `backend_env`: {revision: [{name, value}]} for every
+    Cloud Run backend revision with positive traffic, read at ro-prod for backend_env_names(w).
+    apid's side is the wave's chart env; a name in neither is equal."""
+    pres = route_preconditions(w)
+    if not pres:
+        return [], []
+    names = backend_env_names(w)
+    if not backend_env:
+        raise ValueError(f'wave {w["name"]} serves conversation reads: pass --backend-env with {names} read on '
+                         'every serving backend revision (README, One stage, step 1)')
+    apid = {e['name']: e['value'] for e in w['env']}
+    problems, notes = [], []
+    for revision, entries in sorted(backend_env.items()):
+        allowed = {n for _, pre in pres for n in pre['backendEnv'].get('secretRefs', [])}
+        secret = {e['name'] for e in entries if 'value' not in e}
+        if secret - allowed or any('value' in e and e['name'] in allowed for e in entries):
+            raise ValueError(f'{revision}: {sorted(secret - allowed) or sorted(allowed)}: a drift-list value is a '
+                             'plain {name, value}; a secretRefs name is its {name, valueFrom} reference; read no secret')
+        env = {e['name']: e['value'] for e in entries if 'value' in e}
+        if (set(env) | secret) - set(names):
+            raise ValueError(f'{revision}: names outside the drift list: {sorted((set(env) | secret) - set(names))}')
+        notes += [f'{revision}: {n} comes from a secret reference; not read' for n in sorted(secret)]
+        for pname, pre in pres:
+            rules, at = pre['backendEnv'], f'{revision} ({pname})'
+            problems += [f'{at}: {n} is set; Go assumes it unset' for n in rules.get('unset', []) if n in env]
+            problems += [f'{at}: {n}={env[n]!r} is off; Go holds it on' for n in rules.get('defaultOn', [])
+                         if n in env and env[n].strip().lower() in FALSE_WORDS]
+            problems += [f'{at}: {n} must be set to a false word (unset is on); Go never caches found statuses'
+                         for n in rules.get('off', []) if env.get(n, '').strip().lower() not in FALSE_WORDS]
+            problems += [f'{at}: {n} is {env.get(n)!r} on backend, {apid.get(n)!r} in apid\'s chart values'
+                         for n in rules.get('sameAsApid', []) if env.get(n) != apid.get(n)]
+            if 'levers' in rules:
+                ln = rules['levers']['name']
+                for key in rules['levers']['keys']:
+                    py, go = lever(env.get(ln), key), lever(apid.get(ln), key)
+                    if 0 < py < 100:
+                        problems.append(f'{at}: {ln} {key}={py} is a partial rollout: Go has no per-uid cohort hash')
+                    elif py != go:
+                        problems.append(f'{at}: {ln} {key} is {py} on backend, {go} in apid\'s chart values')
+            notes += [f'{at}: {n} is {env.get(n)!r} on backend, {apid.get(n)!r} in apid (reported, not refused)'
+                      for n in rules.get('reported', []) if n not in secret]
+    for pname, pre in pres:
+        notes += [f'by hand ({pname}): {item}' for item in pre.get('byHand', [])]
+    return problems, notes
+
+
 def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffic_accepted_by: str = '',
-         python_documents: dict | None = None) -> dict:
+         python_documents: dict | None = None, backend_env: dict | None = None) -> dict:
     """A fingerprint-fenced patch: forward one stage at a time, or straight back to weight 0.
     On route rules it also carries the map's `tests`, regenerated for the planned matcher."""
     w = wave(name)
@@ -228,6 +309,9 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffi
                          f'floor of {MIN_REQUESTS_FLOOR}: plan it forward only with --accept-low-traffic "<who accepted>"')
     if to_weight > from_weight:
         unit_preconditions(w, python_documents)
+        problems, _ = backend_drift(w, backend_env)
+        if problems:
+            raise ValueError(f'wave {name}: the serving backend differs from what Go assumes:\n  ' + '\n  '.join(problems))
     boosted = sorted({r['boostedRateLimit'] for r in w['routes'] if 'boostedRateLimit' in r})
     if to_weight > from_weight and boosted and not boost_installed():
         # Without the boost apid answers 429 at 1/100 of Python's limit.
@@ -404,6 +488,15 @@ def gate(observation: dict, name: str, revision: str, weight: int, accept_unobse
             thin.append(f'unpaired:{k}')
         elif level not in ('url', 'pattern'):
             raise ValueError(f'unknown parity level {level!r} for {k}')
+    for pname, pre in route_preconditions(w):
+        # Each counted refusal is a request Go declined where Python serves: any at all stops the
+        # ramp (LANES.md); no flag accepts it.
+        counter, counts = pre.get('refusalCounter'), observation.get('refusals')
+        if counter and not isinstance(counts, dict):
+            raise ValueError(f'wave {name} serves {pname}: the observation must carry `refusals`, '
+                             f'{{"route reason": count}} of {counter} over the window (wave_observe.py --refusals)')
+        if counter:
+            thin += [f'refused:{k} ({counter} {canary._count(v)})' for k, v in sorted(counts.items()) if canary._count(v)]
     if 'maxPodRestarts' in limits:
         pods = observation['pods']
         if canary._count(pods['restarts']) > limits['maxPodRestarts'] or (
@@ -521,6 +614,8 @@ def main(argv: list[str]) -> int:
     a.add_argument('python_routes', type=Path)
     v = sub.add_parser('values')
     v.add_argument('--wave', required=True)
+    n = sub.add_parser('backend-env-names')
+    n.add_argument('--wave', required=True)
     c = sub.add_parser('current')
     c.add_argument('snapshot', type=Path)
     c.add_argument('--wave', required=True)
@@ -531,6 +626,8 @@ def main(argv: list[str]) -> int:
     p.add_argument('--to-weight', type=int, required=True)
     p.add_argument('--python-documents', type=Path, metavar='DOCS.json',
                    help='{path: document} of Python\'s public discovery documents, for a wave with unitPreconditions')
+    p.add_argument('--backend-env', type=Path, metavar='ENV.json',
+                   help='{revision: [{name, value}]} of backend-env-names on every serving backend revision')
     p.add_argument('--accept-low-traffic', default='', metavar='WHO',
                    help='who accepted planning a wave below the request floor (echoed on stderr)')
     r = sub.add_parser('guard')
@@ -567,6 +664,8 @@ def main(argv: list[str]) -> int:
             return 0 if result['equivalent'] else 1
         if args.command == 'values':
             result = values(args.wave)
+        elif args.command == 'backend-env-names':
+            result = backend_env_names(wave(args.wave))
         elif args.command == 'current':
             result = {'wave': args.wave, 'weight': current_weight(json.loads(args.snapshot.read_text()), args.wave)}
         elif args.command == 'restore':
@@ -576,9 +675,13 @@ def main(argv: list[str]) -> int:
         elif args.command == 'guard':
             result = guard(json.loads(args.snapshot.read_text()), manifest_allowlist(args.manifest.read_text()))
         elif args.command == 'plan':
+            backend_env = json.loads(args.backend_env.read_text()) if args.backend_env else None
             result = plan(json.loads(args.snapshot.read_text()), args.wave, args.from_weight, args.to_weight,
                           args.accept_low_traffic,
-                          json.loads(args.python_documents.read_text()) if args.python_documents else None)
+                          json.loads(args.python_documents.read_text()) if args.python_documents else None, backend_env)
+            if args.to_weight > args.from_weight:
+                for note in backend_drift(wave(args.wave), backend_env)[1]:
+                    print(note, file=sys.stderr)
             if args.accept_low_traffic and low_traffic(wave(args.wave)):
                 print(f'low traffic accepted by: {args.accept_low_traffic}', file=sys.stderr)
         else:

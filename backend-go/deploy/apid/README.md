@@ -560,6 +560,38 @@ write_map() {
      both serving revisions; the apid check printed `false` then, before the boost install).
    apid applies the boost and Python's default exempt list; without the boost it answers 429 at
    1/100 of Python's limit.
+   For a wave that serves conversation reads (`GET /v1/conversations` or
+   `GET /v1/conversations/{conversation_id}`; `routePreconditions` in `waves.json`), read the drift
+   list on every serving `backend` revision and pass it to `plan --backend-env ENV.json`. Print only
+   the listed names, never the whole env:
+   `names="$(python3 wave_plan.py backend-env-names --wave W)"`, then for each revision REV
+   `gcloud run revisions describe REV --region us-central1 --format=json | jq --argjson n "$names" '[.spec.containers[0].env[] | select(.name as $x | $n | index($x))]'`,
+   collected as `{"REV": [...], ...}`. The plan refuses on any of these, against apid's side (the
+   wave's chart env):
+   - set on `backend` while Go assumes it unset: `OMI_INDEXED_LIST_READS_ENABLED`,
+     `OMI_LIST_READ_MAX_DOCUMENTS`, `OMI_LIST_READ_BUDGET_SECONDS` (the capture poll's equivalence
+     needs both unset), `CONVERSATIONS_V3_HOLDOUT`, `CONVERSATIONS_V3_UID_ALLOWLIST`,
+     `LADDER_V1_RETIRE_PRO_ALIAS_ENABLED`;
+   - a default-on switch Go holds on, turned off with a false word (`0`, `false`, `off`, `no`):
+     `OMI_LIST_LEAN_SKIP_ENABLED`, `HOME_NEUTRAL_MINIMUM_TITLES` and C4's four Home switches;
+   - `DELETION_MARKER_FOUND_CACHE` not set to a false word (its unset default is on);
+   - a `HomeConfig` key, `FSR_CONVERSATION_CURSOR_TTL_SECONDS`, `FSR_DELETION_NEGATIVE_TTL_SECONDS` or
+     `HTTP_GET_TIMEOUT` whose value differs verbatim from apid's (absent on both is equal);
+   - a mirrored `FIRESTORE_READ_LEVERS` entry (`conversation_list_cursor`,
+     `conversation_list_bookmark`, `conversation_list_bookmark_shadow`, `deletion_marker_cache`)
+     that is partial (1-99: Go has no per-uid cohort hash) or differs from apid's. apid without the
+     levers reads them as 0 and mints no list cursors while Python does.
+   `CONVERSATIONS_V3_LIVE_RECAP_COHORT` is reported on stderr, not refused: mounting it is David's
+   decision, and until then the detail read refuses rows (`live_recap_cohort_unset`). It and
+   `BUCKET_OBJECT_LAKE` reach `backend` from secret references (read 2026-12-15T12:32Z), so the read
+   carries their `valueFrom` only and the plan reports them. By hand before the first stage:
+   `BUCKET_OBJECT_LAKE` is empty (Go's `BlobAbsent` is false for every row only then; reading the
+   value needs David's approved secret access; last read empty at 06:11Z), and apid's Redis (`prod-omi-backend-config` `REDIS_DB_HOST`, port 13151) is
+   the instance Python writes; read one key Python wrote.
+   The gate for such a wave needs the window's `omi_apid_conversation_read_refused_total{route,reason}`
+   (`wave_observe.py --refusals REFUSALS.json`, `{"route reason": count}`): any non-zero count
+   holds the stage, and no flag accepts it. Nothing scrapes apid's ops port yet, so that count
+   needs a metrics path before the first conversations stage.
 2. `ro-prod`: `gcloud compute url-maps describe custom-domains-49a4 --global --format=json > MAP.json`,
    then `python3 wave_plan.py current MAP.json --wave W` must print the stage you expect.
 3. `python3 wave_plan.py plan MAP.json --wave W --from-weight F --to-weight T > patch.json`. The

@@ -245,6 +245,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument('--end', required=True)
     parser.add_argument('--baseline', type=Path, help="the previous stage's observation (incumbent and its classes)")
     parser.add_argument('--context', default=KUBE_CONTEXT)
+    parser.add_argument('--refusals', type=Path, metavar='REFUSALS.json',
+                        help='{"route reason": count} of the wave\'s refusal counter over the window (conversation reads)')
     args = parser.parse_args(argv)
     try:
         w = wave_plan.wave(args.wave)
@@ -259,6 +261,11 @@ def main(argv: list[str]) -> int:
         revisions, pod_health = pods(json.loads(_run([*kube, 'get', 'pods', '-l', SELECTOR, '-o', 'json'])),
                                      _run([*kube, 'top', 'pods', '-l', SELECTOR, '--no-headers']))
         obs.update(revisions=revisions, pods=pod_health, window={'start': iso(start), 'end': iso(end)})
+        if args.refusals:
+            refusals = json.loads(args.refusals.read_text())
+            if not isinstance(refusals, dict) or not all(isinstance(v, int) and v >= 0 for v in refusals.values()):
+                raise ValueError('--refusals is {"route reason": count} with non-negative integer counts')
+            obs['refusals'] = refusals
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as exc:
         print(f'error: {exc}', file=sys.stderr)
         return 2

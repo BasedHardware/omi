@@ -9,6 +9,35 @@
                           "/.well-known/oauth-protected-resource/v1/mcp/sse", "/.well-known/oauth-authorization-server"]
     }
   },
+  "routePreconditions": {
+    "conversation-reads": {
+      "why": "The Go conversation read model (lane/apid-conv-read, LANES.md) equals Python only under this backend configuration.",
+      "routes": ["GET /v1/conversations", "GET /v1/conversations/{conversation_id}"],
+      "backendEnv": {
+        "unset": ["OMI_INDEXED_LIST_READS_ENABLED", "OMI_LIST_READ_MAX_DOCUMENTS", "OMI_LIST_READ_BUDGET_SECONDS",
+                  "CONVERSATIONS_V3_HOLDOUT", "CONVERSATIONS_V3_UID_ALLOWLIST", "LADDER_V1_RETIRE_PRO_ALIAS_ENABLED"],
+        "defaultOn": ["OMI_LIST_LEAN_SKIP_ENABLED", "HOME_NEUTRAL_MINIMUM_TITLES", "HOME_HIDE_BELOW_FLOOR_ROWS",
+                      "HOME_TRANSCRIPTION_PRESENTATION_GATE", "HOME_TRANSCRIPTION_SEAL_WAIT_ENABLED",
+                      "HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED"],
+        "off": ["DELETION_MARKER_FOUND_CACHE"],
+        "sameAsApid": ["CAPTURE_COVERAGE_MODE", "CONVERSATION_PENDING_TRANSCRIPTION_RETRY_ENABLED", "ENRICHMENT_MAX_AGE_HOURS",
+                       "FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED", "HISTORICAL_SUMMARY_ON_OPEN_ENABLED", "HOME_EMPTY_OUTPUT_NOISE",
+                       "HOME_PROCESSING_MAX_AGE_SECONDS", "HOME_SETTLED_EMPTY_WIRE_ENABLED",
+                       "HOME_STALE_EMPTY_CAPTURE_NOISE_ENABLED", "HOME_STEP_PROJECTION", "HOME_TRANSCRIPTION_DEADLINE_SECONDS",
+                       "HOME_TRANSCRIPTION_MAX_AGE_SECONDS", "HOME_TRANSCRIPTION_PRESENTATION_GATE",
+                       "HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED", "HOME_TRANSCRIPTION_SEAL_WAIT_ENABLED",
+                       "FSR_CONVERSATION_CURSOR_TTL_SECONDS", "FSR_DELETION_NEGATIVE_TTL_SECONDS", "HTTP_GET_TIMEOUT"],
+        "levers": {"name": "FIRESTORE_READ_LEVERS",
+                   "keys": ["conversation_list_cursor", "conversation_list_bookmark", "conversation_list_bookmark_shadow",
+                            "deletion_marker_cache"]},
+        "reported": ["CONVERSATIONS_V3_LIVE_RECAP_COHORT"],
+        "secretRefs": ["BUCKET_OBJECT_LAKE", "CONVERSATIONS_V3_LIVE_RECAP_COHORT"]
+      },
+      "refusalCounter": "omi_apid_conversation_read_refused_total",
+      "byHand": ["BUCKET_OBJECT_LAKE must be empty (Go's BlobAbsent is false for every row only then); backend takes it from a secret, so reading its value needs David's approved secret access (last read empty 2026-12-15T06:11Z).",
+                 "Redis: apid's chart host (prod-omi-backend-config REDIS_DB_HOST, port 13151) is the instance Python's backend writes; read one key Python wrote from apid before the first stage."]
+    }
+  },
   "sloOverrides": {"requiredHeaders": {}},
   "waves": [
     {
