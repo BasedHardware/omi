@@ -955,6 +955,23 @@ jobs:
             --namespace ${{ vars.ENV }}-omi-backend --deployment "${LISTEN_ACTIVE_RELEASE:-${LISTEN_RELEASE:-${{ vars.ENV }}-omi-backend-listen}}" \
             --external-secret ${{ vars.ENV }}-omi-backend-listen-private-env
 
+      # The jittered preStop drain closes Listen sockets over 20..260 s; the LB
+      # must keep a leaving endpoint's sockets that long (chart values comment,
+      # listen_canary_cloud.MIN_LB_DRAINING_SECONDS). Raise, never lower, the
+      # drain on both slots before any pod rolls: the weighted rollout requires
+      # slot B's settings to equal slot A's, and creates slot B from slot A.
+      - name: Enforce prod listen LB connection draining timeout
+        if: ${{ inputs.mode != 'evidence' && github.event.inputs.environment == 'prod' && ((github.event.inputs.mode || 'deploy') == 'deploy' || inputs.mode == 'weighted') }}
+        env:
+          DRAINING_PROJECT: ${{ vars.GCP_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          python3 backend/scripts/ops/reconcile_listen_neg_zones.py --draining-only --min-draining-timeout 300 \
+            --project "$DRAINING_PROJECT" --backend-service custom-domains-api-omi-me-backend-listen-49a4-be
+          python3 backend/scripts/ops/reconcile_listen_neg_zones.py --draining-only --min-draining-timeout 300 \
+            --project "$DRAINING_PROJECT" --backend-service custom-domains-api-omi-me-backend-listen-slot-b-49a4-be \
+            --allow-missing
+
       - name: Load the pinned artifact action for in-job requests
         if: ${{ inputs.mode != 'evidence' && inputs.mode == 'weighted' }}
         run: |
