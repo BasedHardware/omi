@@ -1,9 +1,13 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
-import 'package:omi/models/local_recording.dart';
+import 'package:omi/providers/local_recordings_provider.dart' show walVisibleToAccount;
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/wals.dart';
+import 'package:omi/services/wals/wal_derived_views.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
@@ -11,9 +15,12 @@ import 'package:omi/utils/l10n_extensions.dart';
 /// An empty cloud queue can still leave unfinished recordings here or at the server.
 /// Backup copies of saved conversations are internal custody, never user work (ruling David
 /// 2026-12-14), so they never hold back the synced claim.
-/// A recording the owner kept on this phone for their own upload ([heldFilesOnPhone]) is never
-/// "all synced": it reads as saved on this phone, with its length when known.
-String idleSyncTitle(SyncProvider sync, AppLocalizations l, {int? heldSeconds}) {
+/// A recording the owner kept on this phone for their own upload ([HeldOnPhone]) is never
+/// "all synced": it reads as saved on this phone once its file is confirmed, and makes no claim
+/// before that.
+String idleSyncTitle(SyncProvider sync, AppLocalizations l, {HeldOnPhone? held}) {
+  if (held != null && held.unresolved) return l.syncCardNoNewRecordings;
+  final heldSeconds = held?.availableSeconds;
   if (heldSeconds != null) return heldOnPhoneTitle(heldSeconds, l);
   return sync.hasPhoneOnlyPending || sync.derivedWals.hasPhoneKeptWaiting || sync.uploadedWals.any((w) => w.serverHeld)
       ? l.syncCardNoNewRecordings
@@ -23,39 +30,115 @@ String idleSyncTitle(SyncProvider sync, AppLocalizations l, {int? heldSeconds}) 
 String heldOnPhoneTitle(int seconds, AppLocalizations l) =>
     seconds > 0 ? l.audioSavedLocally(OmiDuration.compact(seconds, l)) : l.privateAndSecureOnDevice;
 
-/// Held files of the signed-in account whose audio is still on disk, as [LocalRecordingsProvider]
-/// lists them (it already drops other accounts' files).
-Set<String> heldFilesOnPhone(Iterable<LocalRecording>? held) => {
-      for (final r in held ?? const <LocalRecording>[])
-        if (r.sizeBytes > 0) r.fileName
-    };
+enum HeldFile { unknown, available, missing }
 
-/// A recording the owner kept on this phone and can still send themselves. Backup and playback
-/// copies, linked conversations and server holds never count (#28564). Display only: it grants no
-/// upload consent and never joins the automatic queue.
-bool isUserHeldOnPhone(Wal w, Set<String> onPhone) =>
-    w.holdForUser &&
-    w.processing == WalProcessing.userHeld &&
-    w.storage == WalStorage.disk &&
-    w.status == WalStatus.miss &&
-    !w.isSyncing &&
-    !w.playbackCopy &&
-    !w.serverHeld &&
-    w.conversationId == null &&
-    w.onDeviceConversation == null &&
-    onPhone.contains(w.filePath);
+/// Offline Sync's read-only check that the signed-in account's held files
+/// ([walIsUserHeldCandidate]) are still on this phone. One per page; each file is read once per
+/// page and account, and only when the held set changes ([WalDerivedViews.heldRevision]), never
+/// on progress. No native intake, ledger write or upload. Display only.
+class HeldOnPhone extends ChangeNotifier {
+  @visibleForTesting
+  static Future<int> Function(String file) fileBytes = _diskBytes;
 
-/// Audio length of [isUserHeldOnPhone] recordings, or null when there are none. Each file counts
-/// once; phone-only captures and allowance holds are counted elsewhere and never overlap.
-int? userHeldSeconds(SyncProvider sync, Set<String> onPhone) {
-  if (onPhone.isEmpty) return null;
-  var found = false, seconds = 0;
-  for (final w in sync.derivedWals.missing) {
-    if (!isUserHeldOnPhone(w, onPhone)) continue;
-    found = true;
-    seconds += w.seconds > 0 ? w.seconds : 0;
+  static Future<int> _diskBytes(String file) async {
+    final path = await Wal.getFilePath(file);
+    if (path == null) return 0;
+    try {
+      return await File(path).length();
+    } catch (_) {
+      return 0;
+    }
   }
-  return found ? seconds : null;
+
+  /// Held-set reads since the page opened; progress ticks must not add any.
+  @visibleForTesting
+  int recomputes = 0;
+
+  Object? _key;
+  String _uid = '';
+  final _files = <String, HeldFile>{};
+  List<Wal> _held = const [];
+  int? _seconds;
+  bool _unresolved = false;
+  bool _disposed = false;
+
+  /// A held file of this account is not checked yet: claim neither saved nor synced.
+  bool get unresolved => _unresolved;
+
+  /// Length of the confirmed held files, or null when none is confirmed.
+  int? get availableSeconds => _seconds;
+
+  HeldFile? fileOf(Wal w) =>
+      walIsUserHeldCandidate(w) && walVisibleToAccount(w, _uid) ? _files[w.filePath] ?? HeldFile.unknown : null;
+
+  /// Call from build. Constant time unless the held set or the account changed.
+  void watch(WalDerivedViews views) {
+    final uid = SharedPreferencesUtil().uid;
+    final key = (identityHashCode(views), views.heldRevision, uid);
+    if (key == _key) return;
+    _key = key;
+    recomputes++;
+    if (uid != _uid) _files.clear();
+    _uid = uid;
+    _held = views.userHeldCandidates.where((w) => walVisibleToAccount(w, uid)).toList(growable: false);
+    for (final w in _held) {
+      final file = w.filePath!;
+      if (_files.containsKey(file)) continue;
+      _files[file] = HeldFile.unknown;
+      fileBytes(file).catchError((Object _) => 0).then((bytes) {
+        if (_disposed || uid != _uid || _files[file] != HeldFile.unknown) return;
+        _files[file] = bytes > 0 ? HeldFile.available : HeldFile.missing;
+        _summarize();
+        notifyListeners();
+      });
+    }
+    _summarize();
+  }
+
+  void _summarize() {
+    var unresolved = false, found = false, seconds = 0;
+    for (final w in _held) {
+      final state = _files[w.filePath];
+      if (state == HeldFile.unknown) unresolved = true;
+      if (state != HeldFile.available) continue;
+      found = true;
+      seconds += w.seconds > 0 ? w.seconds : 0;
+    }
+    _unresolved = unresolved;
+    _seconds = found ? seconds : null;
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}
+
+/// The row of a recording with held files, or null when the page's own wording applies.
+/// Errors and activity on any file keep their wording ([failed]); so do recordings with files
+/// that upload by themselves, whose wording comes from those files only ([automatic]). A whole
+/// held recording reads as saved only when every file is confirmed, and never as retrying: no
+/// automatic retry runs for it.
+({List<Wal> automatic, String? label})? heldRowLabel(List<Wal> members, HeldOnPhone? held, AppLocalizations l,
+    {bool failed = false}) {
+  if (held == null || failed) return null;
+  final automatic = <Wal>[];
+  var anyHeld = false, allAvailable = true;
+  for (final w in members) {
+    final state = w.syncDisplayState;
+    if (state != WalSyncDisplayState.waiting && state != WalSyncDisplayState.retrying) return null;
+    final file = held.fileOf(w);
+    if (file == null) {
+      automatic.add(w);
+    } else {
+      anyHeld = true;
+      if (file != HeldFile.available) allAvailable = false;
+    }
+  }
+  if (!anyHeld) return null;
+  if (automatic.isNotEmpty) return (automatic: automatic, label: null);
+  return (automatic: const [], label: allAvailable ? l.privateAndSecureOnDevice : l.syncStatusWaiting);
 }
 
 /// Phone-only recordings are separate from the cloud queue and allowance holds.

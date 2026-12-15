@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -10,6 +8,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/offline_recordings.dart';
+import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/pages/conversations/recording_display_date.dart';
 import 'package:omi/pages/conversations/widgets/phone_recordings.dart';
 import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
@@ -18,7 +17,6 @@ import 'package:omi/pages/conversations/sync_pending_work.dart'
     show AutoUploadOffLine, walAttentionLabel, walWaitingLabel;
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/device_provider.dart';
-import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/services/wals.dart';
@@ -98,11 +96,15 @@ class WalListItem extends StatelessWidget {
     final start = members.last.timerStart;
     final selected = members.reversed.toList(growable: false);
     final ids = members.map((w) => w.id).toSet();
+    final held = context.read<HeldOnPhone?>();
     showOmiSheet<void>(
       context: context,
       title: title,
-      builder: (sheetContext) => ChangeNotifierProvider<SyncProvider>.value(
-        value: sync,
+      builder: (sheetContext) => MultiProvider(
+        providers: [
+          ChangeNotifierProvider<SyncProvider>.value(value: sync),
+          if (held != null) ChangeNotifierProvider<HeldOnPhone>.value(value: held),
+        ],
         child: Selector<SyncProvider, (List<Wal>, int)>(
           selector: (_, provider) => (provider.allWals, provider.allWals.length),
           shouldRebuild: (previous, next) => previous != next,
@@ -145,17 +147,19 @@ class WalListItem extends StatelessWidget {
 
   (Color, String) _rowStatus(BuildContext context, bool hasError, AutoUploadOff? uploadOff) {
     final l = context.l10n;
+    var wal = this.wal;
+    // Kept for the owner's own upload: no automatic retry runs, so it never reads as retrying.
+    final held = heldRowLabel(_members, context.watch<HeldOnPhone?>(), l, failed: hasError);
+    if (held != null) {
+      if (held.label != null) return (OmiColors.textTertiary, held.label!);
+      wal = held.automatic.first;
+    }
     // Listed as synced, but the server produced no conversation from it.
     if (wal.serverHeld) return (OmiColors.textTertiary, l.transcriptionUnavailable);
     if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
       return (OmiColors.textSecondary, l.syncDetailsTranscribing);
     }
     if (wal.processing.isPhonePending) return (OmiColors.textTertiary, l.storageOnThisPhone);
-    // Kept for the owner's own upload: no automatic retry runs, so it never reads as retrying.
-    if (wal.holdForUser &&
-        isUserHeldOnPhone(wal, heldFilesOnPhone(context.read<LocalRecordingsProvider?>()?.recordings))) {
-      return (OmiColors.textTertiary, l.privateAndSecureOnDevice);
-    }
     final state = wal.syncDisplayState;
     if (state == WalSyncDisplayState.syncing) {
       return (OmiColors.textSecondary, l.syncStatusBackingUp);
@@ -381,15 +385,25 @@ class _SyncPageState extends State<SyncPage> {
   final _pending = OfflineRecordingCache();
   final _synced = OfflineRecordingCache();
   final _failed = OfflineRecordingCache();
-  Set<String> _heldOnPhone = const {};
+  // Held recordings: confirmed on this phone, read only, before the page says so.
+  final _held = HeldOnPhone();
+  void _heldChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
+    _held.addListener(_heldChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<SyncProvider>().refreshWals();
-      // Held recordings are read from disk: confirm they are still on this phone before saying so.
-      unawaited(context.read<LocalRecordingsProvider?>()?.refresh());
     });
+  }
+
+  @override
+  void dispose() {
+    _held.dispose();
+    super.dispose();
   }
 
   Widget _buildSettingsItem({required FaIconData icon, required String title, String? status, VoidCallback? onTap}) {
@@ -583,7 +597,6 @@ class _SyncPageState extends State<SyncPage> {
     String dur(int seconds) => OmiDuration.compact(seconds, l);
     // An edge throttle clears by itself and needs nothing from the user, so it is not shown (David, 11-02).
     final paused = syncProvider.isRateLimited && syncProvider.rateLimitReason != RateLimitReason.edgeThrottle;
-    final heldSeconds = userHeldSeconds(syncProvider, _heldOnPhone);
 
     String title;
     String? subtitle;
@@ -653,8 +666,11 @@ class _SyncPageState extends State<SyncPage> {
       action = statusActionPill(l.sync, OmiColors.accent, () => _handleSyncWals(context, syncProvider));
     } else if (audio.hasWaiting) {
       final seconds = audio.waitingSeconds;
-      title = seconds > 0 ? l.syncCardReadyAmount(dur(seconds)) : l.syncCardReadyCount(_pending.pendingCount);
+      title = seconds > 0
+          ? l.syncCardReadyAmount(dur(seconds))
+          : l.syncCardReadyCount(groupRecordingBlocks(audio.waiting).length);
       // Recordings kept for the owner are not in the ready amount; name them once, apart.
+      final heldSeconds = _held.unresolved ? null : _held.availableSeconds;
       if (heldSeconds != null) subtitle = heldOnPhoneTitle(heldSeconds, l);
       action = statusActionPill(l.sync, OmiColors.accent, () {
         if (context.read<ConnectivityProvider>().isConnected) {
@@ -667,7 +683,7 @@ class _SyncPageState extends State<SyncPage> {
       title = l.deviceUploadsWaitingOnServer;
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
     } else {
-      title = idleSyncTitle(syncProvider, l, heldSeconds: heldSeconds);
+      title = idleSyncTitle(syncProvider, l, held: _held);
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
     }
 
@@ -827,7 +843,7 @@ class _SyncPageState extends State<SyncPage> {
     return Consumer<SyncProvider>(
       builder: (context, syncProvider, child) {
         final views = syncProvider.derivedWals;
-        _heldOnPhone = heldFilesOnPhone(context.watch<LocalRecordingsProvider?>()?.recordings);
+        _held.watch(views);
         final now = clock.now().millisecondsSinceEpoch ~/ 1000;
         _pending.update(views.legacyPending, nowSeconds: now);
         _synced.update(views.synced, nowSeconds: now);
@@ -879,7 +895,8 @@ class _SyncPageState extends State<SyncPage> {
                 SliverToBoxAdapter(
                     child: syncProvider.isLoadingWals ? const OmiLoadingState() : _buildEmptyState(context))
               else
-                _recordingList(syncProvider.statusFilter),
+                ChangeNotifierProvider<HeldOnPhone>.value(
+                    value: _held, child: _recordingList(syncProvider.statusFilter)),
               const SliverToBoxAdapter(child: SizedBox(height: 100)),
             ],
           ),

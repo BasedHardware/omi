@@ -102,6 +102,7 @@ class PendingAudio {
       } else if (w.status == WalStatus.miss && !walIsConversationCopy(w)) {
         hasWaiting = true;
         waitingSeconds += max<int>(0, w.seconds);
+        waiting.add(w);
       }
     }
   }
@@ -111,4 +112,7 @@ class PendingAudio {
   bool hasWaiting = false;
   int processingSeconds = 0;
   int waitingSeconds = 0;
+
+  /// The recordings [waitingSeconds] counts, for a count when their length is unknown.
+  final waiting = <Wal>[];
 }
