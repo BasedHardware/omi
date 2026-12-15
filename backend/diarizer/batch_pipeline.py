@@ -1184,20 +1184,28 @@ class PipelineWorker:
                 if not batch:
                     continue
 
-                def gate(backed=backed):
+                handed: dict[str, float] = {}
+
+                def gate(backed=backed, handed=handed):
                     # The worker's handoff to the model, read from one monotonic sample: every
                     # receipt-backed row still leased and at most RECEIPT_MAX_AGE_SECONDS old, inclusive.
+                    # Nothing else runs between this sample and the model call: telemetry waits.
                     assert receipts is not None
                     now = receipts.clock()
                     lost = [segment_id for segment_id in backed if receipts.is_lost(segment_id)]
                     late = [segment_id for segment_id, at in backed.items() if now - at > RECEIPT_MAX_AGE_SECONDS]
                     if lost or late:
                         raise ReceiptRefused(late, lost=lost)
-                    # The handoff happens now: account for it even if the model then raises.
-                    for segment_id, at in backed.items():
-                        worker_metrics.dispatch_receipt('used')
-                        worker_metrics.dispatch_receipt_age(now - at)
+                    handed.update({segment_id: now - at for segment_id, at in backed.items()})
+
+                def account_handoff(handed=handed):
+                    # After the attempt, pass or raise: the accepted sample, never a later reading.
+                    assert receipts is not None
+                    for segment_id, age in handed.items():
                         receipts.used.add(segment_id)
+                        worker_metrics.dispatch_receipt('used')
+                        worker_metrics.dispatch_receipt_age(age)
+                    handed.clear()
 
                 try:
                     hypotheses = None
@@ -1205,12 +1213,16 @@ class PipelineWorker:
                     while batch:
                         launch = {'before_launch': gate} if backed else {}
                         try:
-                            with asr_spend.windows(
-                                'primary', (spend_cohort(w.segment_id) for w in batch)
-                            ) as dispatch_outcomes:
-                                hypotheses = self.timings.call(
-                                    'asr', self.words.transcribe_batch, [w.samples for w in batch], **launch
-                                )
+                            try:
+                                with asr_spend.windows(
+                                    'primary', (spend_cohort(w.segment_id) for w in batch)
+                                ) as dispatch_outcomes:
+                                    hypotheses = self.timings.call(
+                                        'asr', self.words.transcribe_batch, [w.samples for w in batch], **launch
+                                    )
+                            finally:
+                                if handed:
+                                    account_handoff()
                             break
                         except ReceiptRefused as refused:
                             # First refusal: no launch happened. Every receipt-backed row
@@ -1223,16 +1235,23 @@ class PipelineWorker:
                             worker_metrics.dispatch_receipt('lost', len(lost))
                             worker_metrics.dispatch_receipt('expired', len(expired))
                             worker_metrics.dispatch_receipt('converted', len(backed.keys() - expired - lost))
-                            # A lost lease never retries, receipt-backed or not.
-                            for window in batch:
-                                if receipts.is_lost(window.segment_id):
-                                    held.add(window.segment_id)
-                                    held_reasons.setdefault(window.segment_id, '')
+
+                            # A lost lease never retries, receipt-backed or not: before the
+                            # conversion call and again after it, since loss can land during it.
+                            def drop_lost():
+                                assert receipts is not None
+                                for window in batch:
+                                    if window.segment_id in lost or receipts.is_lost(window.segment_id):
+                                        held.add(window.segment_id)
+                                        held_reasons.setdefault(window.segment_id, '')
+
+                            drop_lost()
                             batch = [w for w in batch if w.segment_id not in held]
                             # Every row about to retry is rechecked, the synchronously
                             # admitted ones too: the conversion call aged their admission.
                             if batch:
                                 hold(admission(required_of(batch)))
+                                drop_lost()
                             batch = [w for w in batch if w.segment_id not in held]
                             backed = {}
                     if hypotheses is None:

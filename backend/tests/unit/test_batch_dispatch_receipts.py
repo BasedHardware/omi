@@ -229,6 +229,55 @@ def test_lease_lost_during_a_mixed_fallback_never_reaches_the_model(outcomes):
     assert not outcomes['ages']
 
 
+def test_lease_lost_during_the_conversion_call_never_reaches_the_retry(outcomes):
+    # Margin r4-ack 1: a and b expire at the gate; while the conversion call is in flight
+    # b loses its lease and the call still answers allow. Only a and c launch.
+    flow = Flow(allowed={'a', 'b'})
+    flow.sync_delay = 2.1
+    lost = set()
+    work = [item('a', 2.0), item('b', 3.0), item('c', 4.0)]
+
+    def authorize(segments):
+        decisions = flow.authorize(segments)
+        if len(segments) > 1:
+            lost.add('b')
+        return decisions
+
+    results = flow.worker().process_batch(
+        work, authorize_dispatch=authorize, dispatch_receipts=flow.receipts(work, lost=lost)
+    )
+    by_id = {r.segment_id: r for r in results}
+    assert by_id['b'] == HeldWork('b', reason='')
+    assert by_id['a'].outcome == by_id['c'].outcome == 'success'
+    assert [event[1] for event in flow.events('sync')] == [('c',), ('a', 'b', 'c')]
+    assert [sorted(event[1]) for event in flow.events('asr')] == [[2.0, 4.0]]
+
+
+def test_handoff_telemetry_runs_after_the_model_call(monkeypatch):
+    # Margin r4-ack 2: nothing runs between the gate's sample and the model call.
+    flow = Flow(allowed={'a'})
+    flow.sync_delay = 1.9
+    seen = []
+
+    def slow(kind):
+        def record(*args):
+            seen.append((kind, args))
+            flow.log.append(('telemetry', (kind,) + args, flow.clock.now))
+            if kind == 'age' or args[:1] == ('used',):
+                flow.clock.now += 0.5  # handoff telemetry is slow
+
+        return record
+
+    monkeypatch.setattr(worker_metrics, 'dispatch_receipt', slow('outcome'))
+    monkeypatch.setattr(worker_metrics, 'dispatch_receipt_age', slow('age'))
+    work = [item('a'), item('b')]
+    flow.worker().process_batch(work, authorize_dispatch=flow.authorize, dispatch_receipts=flow.receipts(work))
+    assert flow.events('asr')[0][2] == 1.9  # launched at the accepted sample
+    handoff = [event[1] for event in flow.log[flow.log.index(flow.events('asr')[0]) :] if event[0] == 'telemetry']
+    assert ('outcome', 'used') in handoff and ('age', 1.9) in handoff
+    assert ('outcome', 'used') not in [event[1] for event in flow.log[: flow.log.index(flow.events('asr')[0])]]
+
+
 @pytest.mark.parametrize('age,outcome', [(1.5, 'stale'), (2.1, 'expired')])
 def test_an_answer_past_the_bound_at_assembly_counts_as_expired(outcomes, age, outcome):
     # Margin r4 B 2: the 1% expiry gate stays measurable when receipts arrive late.
