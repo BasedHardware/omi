@@ -21,9 +21,12 @@ import urllib.error
 import urllib.request
 import zipfile
 import zlib
+from pathlib import Path
 from typing import Any, Iterable, Optional
 
-from mobile_distribution import PLAY_REVIEW_MODE_KEY, SETTLED_STATUSES, is_baseline_eligible, normalize_codemagic_build
+from mobile_distribution import (
+    PLAY_REVIEW_MODE_KEY, SETTLED_STATUSES, _verified_pin, is_baseline_eligible, normalize_codemagic_build,
+)
 
 BUILDS_API = "https://api.codemagic.io/builds"
 MOBILE_WORKFLOWS = ("ios-internal-auto", "android-internal-auto")
@@ -313,6 +316,70 @@ def app_commits_since(sha: Optional[str]) -> list[str]:
     return [line for line in result.stdout.split() if line]
 
 
+def ios_beta_wait(app_id: str, token: str) -> str | None:
+    """Defer a duplicate archive only while a sibling is still in Beta App Review."""
+    if not os.environ.get("APP_STORE_CONNECT_ISSUER_ID"):
+        return None
+    (latest,) = _api_get(f"{BUILDS_API}?appId={app_id}&workflowId=ios-internal-auto&limit=1", token)["builds"]
+    if (latest["appId"] != app_id or latest["fileWorkflowId"] != "ios-internal-auto"
+            or latest["branch"] != "main" or latest["status"] != "finished"):
+        return None
+    (task,) = latest["appStoreConnectTasks"]
+    if (task["name"] != "App Store Connect distribution" or task["status"] != "failed"
+            or task["buildId"] != latest["_id"]):
+        return None
+    if not latest["dynamicConfig"]["environment"]["variables"].get("OMI_RELEASE_SOURCE_SHA"):
+        return None
+    pin = _verified_pin(latest, "ios", latest["buildActions"])
+    if not pin or not is_ancestor(pin) or subprocess.run(
+        ["git", "diff", "--quiet", pin, "HEAD", "--", "app", "codemagic.yaml"]
+    ).returncode:
+        return None
+    (ipa,) = [item for item in latest["artefacts"] if item["type"] == "ipa"]
+    version, number = ipa["version"], ipa["versionCode"]
+    if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", version) or not re.fullmatch(r"[1-9][0-9]*", number):
+        return None
+
+    scripts = str(Path(__file__).resolve().parents[2] / "app" / "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    import mobile_daily_train as train
+
+    status, payload = train._asc_rest_json(
+        "GET", f"/v1/builds?filter[app]={train.APP_ID}&filter[preReleaseVersion.platform]=IOS"
+        "&sort=-uploadedDate&limit=25&include=preReleaseVersion,buildBetaDetail",
+    )
+    if status != 200:
+        return None
+    return _waiting_for_sibling(payload, version, number)
+
+
+def _waiting_for_sibling(payload: dict, version: str, number: str) -> str | None:
+    included = {(r["type"], r["id"]): r["attributes"] for r in payload["included"]}
+    builds = payload["data"]
+    current = builds[0]
+    attrs = current["attributes"]
+    release = current["relationships"]["preReleaseVersion"]["data"]["id"]
+    if (included["preReleaseVersions", release]["version"] != version or attrs["version"] != number
+            or attrs["processingState"] != "VALID" or attrs["expired"] is not False):
+        return None
+
+    def detail(row):
+        return included["buildBetaDetails", row["relationships"]["buildBetaDetail"]["data"]["id"]]
+
+    if (detail(current)["internalBuildState"] != "IN_BETA_TESTING"
+            or detail(current)["externalBuildState"] != "READY_FOR_BETA_SUBMISSION"):
+        return None
+    for other in builds[1:]:
+        if (other["relationships"]["preReleaseVersion"]["data"]["id"] == release
+                and other["id"] != current["id"] and other["attributes"]["version"] != number
+                and other["attributes"]["expired"] is False
+                and other["attributes"]["processingState"] == "VALID"
+                and detail(other)["externalBuildState"] in ("WAITING_FOR_BETA_REVIEW", "IN_BETA_REVIEW")):
+            return f"{version}/{number}"
+    return None
+
+
 def valid_source_sha(source_sha: str) -> bool:
     return bool(source_sha and len(source_sha) == 40 and all(c in "0123456789abcdef" for c in source_sha))
 
@@ -389,14 +456,26 @@ def main(argv: Optional[list[str]] = None) -> int:
                     android_review_mode = baseline.get(PLAY_REVIEW_MODE_KEY)
             pending_by_workflow[workflow_id] = app_commits_since(baseline_sha)
 
+    # Keep pending counts and the distribution baseline intact. Recheck on every batch.
+    deferred = None
+    if pending_by_workflow.get("ios-internal-auto"):
+        try:
+            deferred = ios_beta_wait(args.app_id, token)
+        except Exception as exc:
+            print(f"iOS beta wait unconfirmed ({type(exc).__name__}), keeping the scheduled build")
+    targets = [w for w, commits in pending_by_workflow.items() if commits and not (deferred and w == "ios-internal-auto")]
     should, reason = decide_dispatch(
         event=args.event,
         actor=args.actor,
         commit_authors=[a for a in args.commit_authors.split(",") if a.strip()],
         instant_actors=instant_actors,
-        has_pending_app_commits=any(pending_by_workflow.values()),
+        has_pending_app_commits=bool(targets),
     )
 
+    if deferred:
+        print(f"ios-internal-auto deferred={deferred}: already in internal testing, another build in beta review")
+        if not should:
+            reason = "waiting for Beta App Review"
     summary = [f"event={args.event}", f"actor={args.actor}", f"dispatch={should}", f"reason={reason}"]
     for workflow_id, commits in pending_by_workflow.items():
         summary.append(f"{workflow_id}_pending={len(commits)}")
@@ -416,7 +495,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     if not should or args.dry_run:
         return 0
 
-    targets = [w for w, commits in pending_by_workflow.items() if commits] or list(MOBILE_WORKFLOWS)
+    if args.event != "schedule":
+        targets = list(MOBILE_WORKFLOWS)
     if any(not direct_android or target != ANDROID_WORKFLOW for target in targets) and not token:
         raise DispatchError("CODEMAGIC_API_TOKEN is required to dispatch")
     if direct_android and ANDROID_WORKFLOW in targets and (not github_token or args.branch != "main"):
