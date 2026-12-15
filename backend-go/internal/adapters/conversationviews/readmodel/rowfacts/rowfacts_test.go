@@ -7,6 +7,7 @@ package rowfacts
 // gets counts read RPCs (each billed one read, found or not); Charged is the budget charge.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -203,6 +204,12 @@ const rowsJSON = `[{"segment_id": "s1", "segment_index": 0, "start": 1.5, "befor
 	`"kind": "spelling", "source": "user", "change_id": "c1", ` +
 	`"created_at": {"__review_datetime__": "2026-11-30T08:00:00.250000+00:00"}, "undone": false}]`
 
+// goStamped is what convwritestore reviewTime writes; naiveStamped a naive isoformat().
+const (
+	goStamped    = `[{"created_at": {"__review_datetime__": "2026-12-01T09:00:00.123456789Z"}}]`
+	naiveStamped = `[{"created_at": {"__review_datetime__": "2026-12-01T09:00:00"}}]`
+)
+
 func wantRows() []any {
 	return []any{map[string]any{
 		"segment_id": "s1", "segment_index": int64(0), "start": 1.5, "before": "tha", "after": "the",
@@ -237,6 +244,10 @@ func TestOverlay(t *testing.T) {
 		{"rowfacts-overlay-stored-too-many", nil, map[string]any{"source": big}, nil, 1, 1},
 		{"rowfacts-overlay-stored-corrupt-ciphertext", nil, map[string]any{"source": map[string]any{"review_encrypted_v1": "bm90IHNlYWxlZA=="}}, nil, 1, 1},
 		{"rowfacts-overlay-stored-corrupt-other-field", nil, map[string]any{"source": plain, "summary": seal(t, "{not json")}, nil, 1, 1},
+		{"rowfacts-overlay-stored-trailing-closer", nil, map[string]any{"source": seal(t, "[]]")}, nil, 1, 1},
+		{"rowfacts-overlay-stored-corrupt-item", nil, map[string]any{"source": plain, "item": seal(t, "{")}, nil, 1, 1},
+		{"rowfacts-overlay-inline-go-written-stamp", map[string]any{"source": seal(t, goStamped)}, nil, []any{map[string]any{"created_at": start().Add(123456789)}}, 0, 0},
+		{"rowfacts-overlay-inline-naive-stamp", map[string]any{"source": seal(t, naiveStamped)}, nil, []any{map[string]any{"created_at": start()}}, 0, 0},
 		{"rowfacts-overlay-stored-empty-envelope", nil, map[string]any{"source": map[string]any{"review_encrypted_v1": ""}}, nil, 1, 1},
 	}
 	for _, tc := range cases {
@@ -291,6 +302,45 @@ func TestOverlayBudgetExhaustionPropagates(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 }
+
+func TestReadFailureAtDeadlineExhaustsBudget(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name     string
+		err      error
+		deadline time.Duration // ReadDeadline - now; now advances past it during the RPC
+		exhausts bool
+	}{
+		{"rowfacts-budget-rpc-deadline-exceeded", context.DeadlineExceeded, time.Minute, true},
+		{"rowfacts-budget-rpc-failed-past-deadline", errors.New("unavailable"), 0, true},
+		{"rowfacts-budget-rpc-failed-in-time", errors.New("unavailable"), time.Minute, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			store := &fakeStore{err: tc.err}
+			b := &readmodel.Budget{MaxDocuments: 10, ReadDeadline: start().Add(tc.deadline)}
+			clk := &stepClock{times: []time.Time{start().Add(-time.Minute), start()}}
+			_, err := newFacts(store.get, owner, codec(), clk, NewZoneCache(4), b).TimeZone()
+			if err == nil || errors.Is(err, ErrBudgetExhausted) != tc.exhausts {
+				t.Fatalf("err %v", err)
+			}
+		})
+	}
+}
+
+// stepClock returns its times in order, then repeats the last.
+type stepClock struct{ times []time.Time }
+
+func (c *stepClock) Now() time.Time {
+	now := c.times[0]
+	if len(c.times) > 1 {
+		c.times = c.times[1:]
+	}
+	return now
+}
+
+func (c *stepClock) After(time.Duration) <-chan time.Time { return nil }
 
 func TestSuggestableVoicesLeftToVoicefacts(t *testing.T) {
 	t.Parallel()

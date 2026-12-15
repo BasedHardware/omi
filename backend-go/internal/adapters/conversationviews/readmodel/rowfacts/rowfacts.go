@@ -6,9 +6,11 @@ package rowfacts
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"sync"
 	"time"
@@ -140,6 +142,11 @@ func (f *facts) read(path []string) (map[string]any, bool, error) {
 	var fields map[string]any
 	found, err := f.get(path, &fields)
 	if err != nil {
+		// Python maps the budget-derived RPC timeout to exhaustion. Here the request's
+		// context carries that deadline, so a failure at or past it is the same outcome.
+		if f.b != nil && (errors.Is(err, context.DeadlineExceeded) || !f.clk.Now().Before(f.b.ReadDeadline)) {
+			return nil, false, ErrBudgetExhausted
+		}
 		return nil, false, err
 	}
 	if f.b != nil && found {
@@ -265,7 +272,7 @@ func iterable(source any) ([]any, error) {
 // contentFields is review_store._CONTENT_FIELDS.
 func contentField(key string) bool {
 	switch key {
-	case "source", "change", "edits", "before", "memory_edit", "memory_hygiene", "summary", "transcript_overlay":
+	case "item", "source", "change", "edits", "before", "memory_edit", "memory_hygiene", "summary", "transcript_overlay":
 		return true
 	}
 	return false
@@ -311,7 +318,8 @@ func parseReviewJSON(plain []byte) (any, error) {
 	if err := decoder.Decode(&value); err != nil {
 		return nil, err
 	}
-	if decoder.More() {
+	// json.loads rejects anything after the value, including a stray ] or }.
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
 		return nil, errOverlay
 	}
 	return hook(value)
@@ -353,11 +361,11 @@ func hook(value any) (any, error) {
 	return value, nil
 }
 
-// fromISOFormat covers what datetime.isoformat() writes: aware (UTC offset) or naive,
-// with or without microseconds. The instant is kept in UTC, as docstore decodes timestamps;
+// fromISOFormat covers what writers store: Python's isoformat() (aware with an offset, or
+// naive) and Go's RFC 3339 with Z (convwritestore reviewTime), which fromisoformat accepts. The instant is kept in UTC, as docstore decodes timestamps;
 // a naive stamp is read as UTC.
 func fromISOFormat(text string) (time.Time, error) {
-	for _, layout := range []string{"2006-01-02T15:04:05.999999-07:00", "2006-01-02T15:04:05.999999"} {
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.999999999"} {
 		if stamp, err := time.Parse(layout, text); err == nil {
 			return stamp.UTC(), nil
 		}
