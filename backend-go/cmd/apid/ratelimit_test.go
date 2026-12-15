@@ -56,6 +56,9 @@ func TestRateLimitBoostFlag(t *testing.T) {
 			t.Errorf("accepted --rate-limit-boost=%q", value)
 		}
 	}
+	if _, err := parseArgs([]string{"--mode=read-only", units, "--unknown-sensitive-flag=secret"}); err == nil || strings.Contains(err.Error(), "sensitive") || strings.Contains(err.Error(), "secret") {
+		t.Errorf("an unknown flag's error must not echo argv: %v", err)
+	}
 	if _, err := parseArgs([]string{"--mode=read-only", units, "--rate-limit-boost=2", "--rate-limit-boost=3"}); err == nil {
 		t.Error("accepted a repeated boost")
 	}
