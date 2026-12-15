@@ -241,12 +241,13 @@ func resolveTarget(tx *docstore.Tx, uid, id string) (row, string, error) {
 		if target == nil || denied(target, "uses_custom_stt") {
 			return nil, "", api.ErrPrivacyBlocked
 		}
-		if target["record_lane_owner"] != nil {
-			return nil, "", api.ErrUnavailable
-		}
+		// A merged donor can retain its old lane owner. Check ownership on the survivor.
 		if target["deleted"] == true {
 			id = field[string](target, "sync_merged_into")
 			continue
+		}
+		if target["record_lane_owner"] != nil {
+			return nil, "", api.ErrUnavailable
 		}
 		if denied(target, "deleted", "discarded", "is_deleted") || target["deleted_at"] != nil {
 			return nil, "", api.ErrPrivacyBlocked
