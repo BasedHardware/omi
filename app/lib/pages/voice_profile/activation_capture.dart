@@ -574,7 +574,13 @@ class PipelineActivationCapture
       _segmentConversation.putIfAbsent(s.id, () => _countedConversation);
       _segmentWords[s.id] = _wordsOf(s.text).length;
     }
-    _segmentWords.removeWhere((id, _) => !present.contains(id) && _segmentConversation[id] == _countedConversation);
+    // A segment gone from its own conversation was merged into another one, which now holds its
+    // words: drop it so they count once. But when the server closes the conversation it empties the
+    // screen and names none until the next begins: those words were said, so they stay counted.
+    final closed = _capture.liveTranscriptStartedAt == null && _countedConversation != null;
+    if (!closed && current.isNotEmpty) {
+      _segmentWords.removeWhere((id, _) => !present.contains(id) && _segmentConversation[id] == _countedConversation);
+    }
     final total = _segmentWords.values.fold<int>(0, (sum, n) => sum + n);
     if (total > _heardWords) _heardWords = total;
   }

@@ -550,11 +550,49 @@ void main() {
         await pumpEventQueue();
         final third = page.markLiveText();
         capture.conversationStartedAt = DateTime.now();
-        capture.segments = [_said('n1', 'Buy milk.', 0)];
+        capture.segments = [_said('n1', 'Buy oat milk.', 0)];
         capture.notifyListeners();
         await pumpEventQueue();
-        expect(page.liveTextSince(third), 'Buy milk.', reason: 'a short answer in the new conversation is not hidden');
-        expect(page.voiceWords, 7, reason: 'words before the gap stay counted, the new ones add once');
+        expect(page.liveTextSince(third), 'Buy oat milk.',
+            reason: 'a short answer in the new conversation is not hidden');
+        expect(page.voiceWords, 10, reason: '7 words before the gap and 3 after, each counted once');
+        expect(page.enrollProgress.value, 1, reason: 'enough words to save the voice: "Got your voice"');
+        // The new conversation rewrites its segment as more is heard: still counted once.
+        capture.segments = [_said('n1', 'Buy oat milk today.', 0)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        expect(page.voiceWords, 11);
+      });
+
+      test('the voice is saved when the words on both sides of a closed conversation add up', () async {
+        capture.tapCodec = BleAudioCodec.pcm16;
+        // Seven seconds of audio, quiet enough that only words can fill the bar.
+        for (var i = 0; i < 70; i++) {
+          capture.deviceAudioTap!([0, 0, 0, ...List<int>.filled(3200, 0)]);
+        }
+        capture.segments = [_said('s1', 'You can call me Sam.', 2), _said('s2', 'And more.', 5)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        expect(page.enrollProgress.value, lessThan(1), reason: '7 words are not enough on their own');
+        capture.conversationStartedAt = null;
+        capture.segments = [];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        expect(page.voiceWords, 7, reason: 'the empty screen between conversations takes nothing away');
+        capture.conversationStartedAt = DateTime.now();
+        capture.segments = [_said('n1', 'Buy oat milk.', 0)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        expect(page.voiceWords, 10);
+        expect(
+          PipelineActivationCapture.worthEnrolling(
+            pcmBytes: 7 * 32000,
+            voicedSeconds: 0,
+            words: page.voiceWords,
+          ),
+          isTrue,
+          reason: '7 + 3 words with 7 s of audio is enough to save the voice',
+        );
       });
 
       test('words spoken just before a quick Back, written by the server after it, stay with their question', () async {
