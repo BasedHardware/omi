@@ -14,13 +14,20 @@ import (
 // (testdata/goldens/taps.json.gz). Where Python returns, the outcome is ok (or empty, Python's
 // swallowed []) and the segments are Python's; where Python raises, the outcome is
 // unavailable; where Python keeps a transcript that is not a list, it is unavailable too,
-// because the response model rejects it.
+// because the response model rejects it. The taps in readmodeltest.Refusals are the one exception.
 func TestRecordedTaps(t *testing.T) {
 	t.Parallel()
 	c := crypt.New(readmodeltest.RecorderSecret)
 	givens := map[string]readmodeltest.Given{}
 	taps := readmodeltest.Load(t, "testdata/goldens")
+	refusals := readmodeltest.Refusals()
+	reached := map[string]bool{}
 	for i, tap := range taps {
+		key := refusalKey(t, tap)
+		refused, isRefused := refusals[key]
+		if isRefused {
+			reached[key] = true
+		}
 		g, ok := givens[tap.Case]
 		if !ok {
 			g = readmodeltest.LoadGiven(t, tap.Case)
@@ -45,7 +52,7 @@ func TestRecordedTaps(t *testing.T) {
 				replayReveal(t, c, tap, in, uid)
 			case "decode_stored_transcript":
 				got := Transcript(c, uid, map[string]any{"transcript_segments": in["raw_segments"]}, loader)
-				replayTranscript(t, tap, got, in["raw_segments"] != nil, readmodeltest.Return(t, tap))
+				replayTranscript(t, tap, got, in["raw_segments"] != nil, readmodeltest.Return(t, tap), refused)
 			case "_decrypt_conversation_data":
 				data, isMap := in["conversation_data"].(map[string]any)
 				if !isMap {
@@ -57,13 +64,35 @@ func TestRecordedTaps(t *testing.T) {
 				if ret, ok := readmodeltest.Return(t, tap).(map[string]any); ok {
 					want = ret["transcript_segments"]
 				}
-				replayTranscript(t, tap, got, present, want)
+				replayTranscript(t, tap, got, present, want, refused)
 			default:
 				t.Fatalf("no replay for oracle %s", tap.Oracle)
 			}
 		})
 	}
-	t.Logf("%d storedcodec taps replayed", len(taps))
+	for key := range refusals {
+		if !reached[key] {
+			t.Errorf("refusal %s matches no tap: drop it", key)
+		}
+	}
+	t.Logf("%d storedcodec taps replayed, %d refusals", len(taps), len(refusals))
+}
+
+// refusalKey is case/conversation id for a transcript tap, "" for any other.
+func refusalKey(t *testing.T, tap readmodeltest.Tap) string {
+	t.Helper()
+	in := readmodeltest.Input(t, tap)
+	if raw, isMap := in["raw_segments"].(map[string]any); isMap {
+		if cid, isCID := raw["conversation_id"].(string); isCID {
+			return tap.Case + "/" + cid
+		}
+	}
+	if data, isMap := in["conversation_data"].(map[string]any); isMap {
+		if id, isID := data["id"].(string); isID {
+			return tap.Case + "/" + id
+		}
+	}
+	return ""
 }
 
 func replayReveal(t *testing.T, c crypt.Codec, tap readmodeltest.Tap, in map[string]any, uid string) {
@@ -86,10 +115,19 @@ func replayReveal(t *testing.T, c crypt.Codec, tap readmodeltest.Tap, in map[str
 }
 
 // replayTranscript checks one decode: present says the stored row had transcript_segments;
-// want is Python's decoded transcript_segments (nil when it raised).
-func replayTranscript(t *testing.T, tap readmodeltest.Tap, got readmodel.Transcript, present bool, want any) {
+// want is Python's decoded transcript_segments (nil when it raised); refused is the reason a
+// listed tap must answer unprovable ("" for every other tap).
+func replayTranscript(t *testing.T, tap readmodeltest.Tap, got readmodel.Transcript, present bool, want any, refused string) {
 	t.Helper()
 	switch list, isList := want.([]any); {
+	case refused != "":
+		if tap.Error != "" || !isList {
+			t.Fatalf("listed refusal (%s), but Python no longer serves it: drop the entry", refused)
+		}
+		if got.Outcome != outcomeUnprovable || got.Segments != nil {
+			t.Fatalf("listed refusal (%s): Go answered %s %s with %d segments, want unprovable",
+				refused, got.Form, got.Outcome, len(got.Segments))
+		}
 	case tap.Error != "":
 		if got.Outcome != outcomeUnavailable {
 			t.Fatalf("Python raised %s; Go answered %s %s", tap.Error, got.Form, got.Outcome)

@@ -22,7 +22,7 @@ Refusals on the served shapes. `ErrUnsupported` keeps the request on Python (nev
 | `subscription_unparsed` | detail | 503 | a locked row whose stored subscription Go parses differently (`int-subscription-odd-period-end`) | parsing those forms as Python does |
 | `subscription_unread` | detail | 503 | the subscription read for a locked row failed (Python answers 503 too) | none; transient |
 | `id_unaddressable` | detail | 503 | an id Firestore cannot address as a document path (`docstore.ErrPath`) | docstore addressing that id |
-| `unprovable`, `wire_unproven`, `refill_nontimestamp` | list, detail | 503 | a stored value or wire form Go cannot reproduce exactly | `int-unprovable-sites`, `int-wire-unproven`, `int-refill-nontimestamp` |
+| `unprovable`, `wire_unproven`, `refill_nontimestamp` | list, detail | 503 | a stored value or wire form Go cannot reproduce exactly; recorded: a UTF-16 multipart transcript part, which Python's `json.loads` transcodes and serves (`detail-poll-unprovable-utf16`, `scripts-unprovable`). A UTF-8 BOM part is served equal to Python, and an unprovable part beside a failing one answers Python's 500 | `int-unprovable-sites`, `int-wire-unproven`, `int-refill-nontimestamp` |
 
 Where Python raises (`transcript_unavailable`, `rowprep_raises`, `visible_raises`, `wire_invalid`), Go answers Python's 500; these are not refusals.
 

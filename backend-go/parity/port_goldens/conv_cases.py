@@ -975,6 +975,117 @@ def poll_variant(item: dict) -> dict:
     return polled
 
 
+def replant_part(owner: Owner, ident: str, index: int, encode) -> None:
+    """Re-seal part `index` of a multipart row with Python's own part codec (_seal_part, part_id), its
+    JSON re-encoded by `encode`. The write encoder only writes ASCII JSON, so a part in another
+    encoding can only be planted: the case is tampered, as the corrupt-form rows are."""
+    import zlib
+
+    from database import transcript_multipart as tm
+    from utils.encryption import derive_key
+
+    path = f'users/{owner.uid}/conversations/{ident}'
+    stored = copy.deepcopy(owner.docs[path])
+    manifest = stored['transcript_segments']
+    key = manifest['parts'][index]
+    blob = owner.docs[f'{path}/transcript_parts/{key}']['blob']
+    segments = json.loads(zlib.decompress(tm._open_part(owner.uid, ident, blob)))
+    encoded = encode(segments)
+    sealed = tm._seal_part(derive_key(owner.uid), tm._body_aad(owner.uid, ident), encoded)
+    new_key = tm.part_id(sealed)
+    del owner.docs[f'{path}/transcript_parts/{key}']
+    owner.put(f'{path}/transcript_parts/{new_key}', {'blob': sealed})
+    manifest['parts'][index] = new_key
+    manifest['decoded_sizes'][index] = len(encoded)
+    owner.put(path, stored)
+
+
+def utf16(segments) -> bytes:
+    return json.dumps(segments).encode('utf-16')  # with its byte-order mark, as Python writes utf-16
+
+
+def utf8_bom(segments) -> bytes:
+    return b'\xef\xbb\xbf' + json.dumps(segments).encode('utf-8')
+
+
+def unprovable_owners() -> tuple[Owner, Owner]:
+    """Multipart rows whose first part is valid JSON Python loads from non-UTF-8 bytes."""
+    plain = Owner('uid-test-conv-unprovable')
+    plain.multipart('u-utf16', BASE)
+    replant_part(plain, 'u-utf16', 0, utf16)
+    plain.multipart('u-bom', BASE - timedelta(minutes=1))
+    replant_part(plain, 'u-bom', 0, utf8_bom)
+    failing = Owner('uid-test-conv-unprovable-then-fail')
+    failing.multipart('u-utf16-bad-tail', BASE)
+    replant_part(failing, 'u-utf16-bad-tail', 0, utf16)
+    path = f'users/{failing.uid}/conversations/u-utf16-bad-tail'
+    # The inline tail no longer opens: AES-GCM authentication fails on these bytes.
+    failing.docs[path]['transcript_segments']['tail'] = b'\x00' * 64
+    return plain, failing
+
+
+def unprovable_cases() -> list[dict]:
+    plain, failing = unprovable_owners()
+    poll = [['status_poll', '1']]
+    return [
+        case('scripts-unprovable', plain, SCRIPTS, note='multipart parts in UTF-16 and UTF-8 with a BOM (tampered)'),
+        detail('detail-poll-unprovable-utf16', plain, 'u-utf16', poll),
+        detail('detail-poll-unprovable-bom', plain, 'u-bom', poll),
+        case('scripts-unprovable-then-fail', failing, SCRIPTS, note='a UTF-16 part, then a tail that fails (tampered)'),
+        detail('detail-poll-unprovable-then-fail', failing, 'u-utf16-bad-tail', poll),
+    ]
+
+
+def voice_owner() -> Owner:
+    """Recurring-voice profiles sealed with recurring_voices.seal, indexed by pool_token, as
+    write_profiles stores them: rv-recurring is suggestable; rv-candidate (one source) is not."""
+    from database import recurring_voices
+    from utils.speakers import auto_enroll as pools
+
+    owner = Owner('uid-test-conv-voices')
+    dim = pools.DIM
+    axis = lambda n: [1.0 if i == n else 0.0 for i in range(dim)]  # noqa: E731
+    at = (CLOCK - timedelta(days=1)).timestamp()
+    profiles = {
+        'rv-recurring': {
+            'state': 'recurring',
+            'entries': [
+                {'vector': axis(0), 'conversation_id': 'src-1', 'at': at},
+                {'vector': axis(0), 'conversation_id': 'src-2', 'at': at},
+            ],
+        },
+        'rv-candidate': {
+            'state': 'candidate',
+            'entries': [{'vector': axis(2), 'conversation_id': 'src-3', 'at': at}],
+        },
+    }
+    index = {}
+    for vid, profile in profiles.items():
+        blob = recurring_voices.seal(owner.uid, vid, profile)
+        owner.put(
+            f'users/{owner.uid}/{recurring_voices.COLLECTION}/{vid}',
+            {'sealed': blob, 'expires_at': datetime.fromtimestamp(at + pools.MAX_AGE_SECONDS, UTC)},
+        )
+        index[vid] = pools.pool_token(blob)
+    user = owner.docs[f'users/{owner.uid}']
+    user[recurring_voices.INDEX] = index
+    user['speaker_embedding'] = axis(1)  # far from both profiles: owner_safe
+    payload, _ = owner.row('vf-voiced', BASE)
+    voiced = copy.deepcopy(payload['transcript_segments'])
+    voiced[0]['recurring_voice_id'] = 'rv-recurring'
+    voiced[1]['recurring_voice_id'] = 'rv-candidate'
+    owner.row('vf-voiced', BASE, transcript_segments=voiced)
+    return owner
+
+
+def voice_cases() -> list[dict]:
+    owner = voice_owner()
+    return [
+        case('scripts-voices', owner, SCRIPTS, note='a suggestable recurring voice and a candidate'),
+        detail('detail-poll-voices', owner, 'vf-voiced', [['status_poll', '1']]),
+    ]
+
+
 def detail_cases() -> list[dict]:
     owner = Owner('uid-test-conv-detail')
     live = dict(status='in_progress', private_cloud_sync_enabled=True)
@@ -1057,6 +1168,8 @@ def main(argv: list[str]) -> int:
         + budget_cases(recorded)
         + sidecar_cases()
         + detail_path_cases()
+        + unprovable_cases()
+        + voice_cases()
     )
     seen = set()
     written = 0

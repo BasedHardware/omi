@@ -98,6 +98,8 @@ func TestMultipartPartJSON(t *testing.T) {
 		{"storedcodec-multipart-tail-bad-utf8", part, "[{\"t\":\"\xff\"}]", outcomeUnavailable},
 		{"storedcodec-multipart-unprovable-part-then-corrupt-tail", deflate(t, `[{"t":NaN}]`), "[{", outcomeUnavailable},
 		{"storedcodec-multipart-unprovable-part-then-ok-tail", deflate(t, `[{"t":NaN}]`), `[{"id":"t"}]`, outcomeUnprovable},
+		{"storedcodec-multipart-utf16-part-then-corrupt-tail", deflate(t, string(utf16)), "[{", outcomeUnavailable},
+		{"storedcodec-multipart-corrupt-part-then-utf16-tail", deflate(t, "[{"), string(utf16), outcomeUnavailable},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

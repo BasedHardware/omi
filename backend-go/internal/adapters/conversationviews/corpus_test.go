@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homeproject"
@@ -209,7 +210,17 @@ func serveCase(t *testing.T, c corpusCase, adapter bool) corpusReply {
 	}
 	res := httptest.NewRecorder()
 	kit.Handler().ServeHTTP(res, req)
-	return corpusReply{status: res.Code, header: res.Header(), body: res.Body.Bytes(), reads: *reads}
+	reply := corpusReply{status: res.Code, header: res.Header(), body: res.Body.Bytes(), reads: *reads}
+	if reason, ok := acceptedRefusals[c.ID]; ok {
+		var counted dto.Metric
+		if err := metrics.refusedTotal.WithLabelValues(routeDetail, reason).Write(&counted); err != nil {
+			t.Fatal(err)
+		}
+		if counted.GetCounter().GetValue() == 1 {
+			reply.refused = reason
+		}
+	}
+	return reply
 }
 
 // canonical is a JSON body with object keys sorted and numbers kept as written. A store update
@@ -254,6 +265,12 @@ func maskStamps(v any, window [2]time.Time) any {
 // sent, no X-Omi or Retry-After header Python did not send, and the canonical body.
 func corpusMismatch(t *testing.T, c corpusCase, got corpusReply, window [2]time.Time) string {
 	t.Helper()
+	if diff, pinned := acceptedRefusal(c, got); pinned {
+		if diff == "" && (got.header.Get("Retry-After") != "2" || !strings.Contains(string(got.body), "Conversation projection unavailable")) {
+			diff = "refusal answer: Retry-After " + got.header.Get("Retry-After") + ", body " + string(got.body)
+		}
+		return diff
+	}
 	var diffs []string
 	if got.status != c.Then.Status {
 		diffs = append(diffs, "status")
@@ -382,8 +399,30 @@ func replayCorpus(t *testing.T, cases []corpusCase, adapter bool) {
 
 // adapterMismatch compares an adapter answer with Python's: the status, and the canonical body
 // of a served row.
+// acceptedRefusals are recorded rows Python serves that Go refuses by design, each for one
+// named, counted reason: a UTF-16 multipart part Python's json.loads transcodes and Go does not
+// (unprovable).
+var acceptedRefusals = map[string]string{
+	"conversations-read-detail-poll-unprovable-utf16": reasonUnprovable,
+}
+
+// acceptedRefusal checks a pinned row's answer: the counted 503, never a body or another reason.
+func acceptedRefusal(c corpusCase, got corpusReply) (string, bool) {
+	reason, ok := acceptedRefusals[c.ID]
+	if !ok || c.Then.Status != http.StatusOK {
+		return "", false
+	}
+	if got.status != http.StatusServiceUnavailable || got.refused != reason {
+		return "want the counted refusal " + reason + ", got status " + strconv.Itoa(got.status) + " " + got.refused, true
+	}
+	return "", true
+}
+
 func adapterMismatch(t *testing.T, c corpusCase, got corpusReply, window [2]time.Time) string {
 	t.Helper()
+	if diff, pinned := acceptedRefusal(c, got); pinned {
+		return diff
+	}
 	if got.status != c.Then.Status {
 		return "status " + strconv.Itoa(got.status)
 	}
