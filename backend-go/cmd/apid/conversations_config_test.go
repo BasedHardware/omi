@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -77,9 +78,20 @@ func TestConversationListConfig(t *testing.T) {
 	}
 	t.Setenv("FIRESTORE_READ_LEVERS", `{"conversation_list_cursor":100}`)
 	t.Setenv("HOME_STEP_PROJECTION", "false")
+	t.Setenv("CONVERSATIONS_V3_LIVE_RECAP_COHORT", "") // restored after the test
+	if err := os.Unsetenv("CONVERSATIONS_V3_LIVE_RECAP_COHORT"); err != nil {
+		t.Fatal(err)
+	}
 	cfg := conversationListConfig("synthetic-secret-0123456789abcdef")
 	if !cfg.CursorEnabled || cfg.CursorPartial || cfg.Home["HOME_STEP_PROJECTION"] != "false" || cfg.Zones == nil {
 		t.Fatalf("config %+v", cfg)
+	}
+	if cfg.LiveRecapSet {
+		t.Error("an unset CONVERSATIONS_V3_LIVE_RECAP_COHORT must read as unset")
+	}
+	t.Setenv("CONVERSATIONS_V3_LIVE_RECAP_COHORT", "")
+	if empty := conversationListConfig("synthetic-secret-0123456789abcdef"); !empty.LiveRecapSet || empty.LiveRecapCohort != "" {
+		t.Errorf("an empty cohort is set: %+v", empty)
 	}
 	if _, set := cfg.Home["HOME_TRANSCRIPTION_SEAL_WAIT_ENABLED"]; set {
 		t.Error("an unset variable must be absent from HomeConfig")

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -119,11 +120,27 @@ func TestVisibilityReceipts(t *testing.T) {
 	}{
 		{"/count", 200, 4}, {"/noise", 404, 0}, {"/active", 404, 0}, {"/expired", 200, 0}, {"/noise?include_discarded=true", 200, 0}, {"/star", 200, 0},
 	} {
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/conversations"+tc.suffix, nil)
-		req.Header.Set("Authorization", apitest.Bearer(ownerID))
-		res := httptest.NewRecorder()
-		kit.Handler().ServeHTTP(res, req)
-		code, raw := res.Code, res.Body.Bytes()
+		code, raw := http.StatusOK, []byte(nil)
+		if tc.suffix == "/count" {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/conversations"+tc.suffix, nil)
+			req.Header.Set("Authorization", apitest.Bearer(ownerID))
+			res := httptest.NewRecorder()
+			kit.Handler().ServeHTTP(res, req)
+			code, raw = res.Code, res.Body.Bytes()
+		} else {
+			// The typed owner view (folders and shares); the detail route reads the components.
+			id, query, _ := strings.Cut(strings.TrimPrefix(tc.suffix, "/"), "?")
+			var discarded *bool
+			if query == "include_discarded=true" {
+				discarded = new(true)
+			}
+			var err error
+			if raw, err = ownerView(t, s, id, time.Unix(100, 0), discarded); errors.Is(err, ErrMissing) {
+				code = http.StatusNotFound
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		}
 		if code != tc.status {
 			t.Errorf("%s status %d want %d", tc.suffix, code, tc.status)
 			continue

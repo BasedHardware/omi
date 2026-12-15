@@ -3,14 +3,9 @@ package conversationviews
 import (
 	"encoding/json"
 	"log/slog"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
@@ -20,10 +15,6 @@ func TestAllowanceAdmissionOnHomeAndDetail(t *testing.T) {
 	b := docstoretest.Open(t)
 	s := New(b.Store, crypt.New("")).WithBatchStage("dev", slog.Default())
 	now := time.Unix(1800000000, 0)
-	kit, err := apitest.Mount(conversations.Unit(s, clock.Fixed{T: now}), apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
-	if err != nil {
-		t.Fatal(err)
-	}
 	seedDetail(t, b, "clip", map[string]any{
 		"status": "completed", "discarded": false, "record_lane_owner": "batch_sync_v1",
 		"structured": map[string]any{"title": "Discussion notes"}, "transcription_admission": "allowance_held",
@@ -48,14 +39,11 @@ func TestAllowanceAdmissionOnHomeAndDetail(t *testing.T) {
 			t.Fatal(err)
 		}
 		var rows []map[string]any
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/conversations/clip", nil)
-		req.Header.Set("Authorization", apitest.Bearer(ownerID))
-		res := httptest.NewRecorder()
-		kit.Handler().ServeHTTP(res, req)
-		if res.Code != http.StatusOK {
-			t.Fatalf("detail: %d %s", res.Code, res.Body.String())
+		raw, err := ownerView(t, s, "clip", now, nil)
+		if err != nil {
+			t.Fatalf("detail: %v", err)
 		}
-		body := []byte("[" + res.Body.String() + "]")
+		body := []byte("[" + string(raw) + "]")
 		if err := json.Unmarshal(body, &rows); err != nil {
 			t.Fatalf("rows %s, %v", body, err)
 		}

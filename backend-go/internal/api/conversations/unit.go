@@ -3,6 +3,7 @@ package conversations
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -105,7 +106,17 @@ type Detail struct {
 type Reader interface {
 	collectionReader
 	mediaReader
-	Detail(context.Context, apix.Call, DetailQuery) (Detail, error)
+	// DetailBody serves a detail status poll or source-constrained read through the
+	// conversation read components, encoded as Python's response body.
+	DetailBody(context.Context, apix.Call, DetailRead) (json.RawMessage, error)
+}
+
+// DetailRead is a detail request on a shape the unit serves (see detailShape).
+type DetailRead struct {
+	ID               string
+	Source           *string
+	IncludeDiscarded *bool // nil = omitted
+	StatusPoll       bool
 }
 
 const (
@@ -126,31 +137,47 @@ func Unit(reader Reader, clk clock.Clock) apix.Unit {
 		Timeout: apix.TimeoutDefault, MaxBodyBytes: apix.BodyNone,
 		Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainConversations,
 	}
+	// The detail read never heals a locked row or enriches a deferred one: those requests stay
+	// on Python (ErrUnsupported), so the route is a pure read.
+	detail := policy
+	detail.Effect = apix.EffectPureRead
 	routes := append(collectionRoutes(reader, policy, clk), apix.Route{
-		Method: "GET", Pattern: "/v1/conversations/{conversation_id}", Policy: policy,
-		Handle: apix.Typed(decodeDetail, func(ctx context.Context, call apix.Call, query DetailQuery) (Detail, error) {
-			query.Now = clk.Now()
-			detail, err := reader.Detail(ctx, call, query)
-			return detail, responseError(err)
-		}, func(detail Detail) apix.Output {
-			return apix.Output{Body: Render(detail)}
+		Method: "GET", Pattern: "/v1/conversations/{conversation_id}", Policy: detail,
+		Handle: apix.Typed(decodeDetail, func(ctx context.Context, call apix.Call, query DetailRead) (json.RawMessage, error) {
+			body, err := reader.DetailBody(ctx, call, query)
+			return body, responseError(err)
+		}, func(body json.RawMessage) apix.Output {
+			return apix.Output{Raw: body, Header: map[string]string{"Content-Type": "application/json"}}
 		}),
 	})
 	routes = append(routes, mediaRoutes(reader, policy)...)
 	return apix.Unit{Name: "conversations", Reasons: Reasons(), Routes: routes}
 }
 
-func decodeDetail(in apix.Input) (DetailQuery, *apix.Error) {
-	query := DetailQuery{ID: in.Path("conversation_id"), IncludeDiscarded: true, DefaultDiscarded: true}
+// detailShape admits only the status poll (status_poll=1, once) without on-open translation.
+// Python's other detail reads may enrich a deferred row (a write and an LLM call,
+// routers/conversations.py get_conversation_by_id) or write a first-open receipt, so they
+// stay on Python.
+func detailShape(in apix.Input) bool {
+	poll := in.Query("status_poll")
+	return len(poll) == 1 && poll[0] == "1" &&
+		len(in.Query("include_translations")) == 0 && len(in.Query("translation_cursor")) == 0
+}
+
+func decodeDetail(in apix.Input) (DetailRead, *apix.Error) {
+	query := DetailRead{ID: in.Path("conversation_id")}
 	if value, ok := queryValue(in, "source"); ok {
 		query.Source = &value
 	}
 	discarded, issue := queryBool(in, "include_discarded")
-	if discarded != nil {
-		query.IncludeDiscarded = *discarded
-		query.DefaultDiscarded = false
+	if issue != nil {
+		return DetailRead{}, issue
 	}
-	return query, issue
+	if !detailShape(in) {
+		return DetailRead{}, &apix.Error{Status: 503, Reason: unavailable, Detail: "Conversation projection unavailable"}
+	}
+	query.IncludeDiscarded, query.StatusPoll = discarded, true
+	return query, nil
 }
 
 // Reasons declares the unit-specific request outcomes.

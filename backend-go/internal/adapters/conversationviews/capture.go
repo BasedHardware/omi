@@ -36,6 +36,11 @@ type ListConfig struct {
 	ReadBudget   time.Duration
 	Home         readmodel.HomeConfig
 	Zones        *rowfacts.ZoneCache
+	// LiveRecapCohort is CONVERSATIONS_V3_LIVE_RECAP_COHORT, read by the detail route only.
+	// LiveRecapSet is false when apid's environment does not carry it: the detail route then
+	// serves a row only where the cohort cannot change the answer.
+	LiveRecapCohort string
+	LiveRecapSet    bool
 }
 
 // listRead is the list composition's process state.
@@ -45,6 +50,9 @@ type listRead struct {
 	metrics *ReadMetrics
 	// source wraps each request's Source; nil in production, a read tally in the parity test.
 	source func(readmodel.Source) readmodel.Source
+	// blobAbsent replaces storedcodec.BlobAbsent in tests: with the lake bucket unset no
+	// production row is blob-absent.
+	blobAbsent func(readmodel.Stored) bool
 }
 
 // WithList wires the list read components and the counters they report to.

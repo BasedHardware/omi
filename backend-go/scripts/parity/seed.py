@@ -290,8 +290,9 @@ def read_cases():
                 '/v1/conversations/hidden-noise-counts': dict(start_date='2025-04-01', end_date='2025-04-10'),
                 '/v1/entities': dict(type='project'),
                 '/v1/conversations': CAPTURE_POLL,
+                '/v1/conversations/item0': DETAIL_POLL,
             }.get(path, {})
-            if scenario == 'malformed' and query is not CAPTURE_POLL:
+            if scenario == 'malformed' and query is not CAPTURE_POLL and query is not DETAIL_POLL:
                 query = {}
             cases.append(dict(method='GET', path=path, query=query, headers=headers))
     return cases
@@ -299,6 +300,8 @@ def read_cases():
 
 # The Flutter capture screen's poll, the only list shape apid serves (SCA-9191).
 CAPTURE_POLL = dict(include_discarded='false', limit='1', offset='0', statuses='in_progress')
+# The detail status poll, the detail shape apid serves besides a source-constrained read (SCA-9191).
+DETAIL_POLL = dict(status_poll='1')
 
 
 def capture_cases():
