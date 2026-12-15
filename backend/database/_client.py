@@ -77,9 +77,10 @@ def _retry_query_after_exception(self: Any, exc: BaseException, retry: Any, tran
         return False
     if retry is gapic_v1.method.DEFAULT:
         retry = _run_query_retry(self._client._firestore_api._transport)
-        if retry is None:
-            # No policy to consult: let the original provider error surface intact.
-            return False
+    # Explicit retry=None disables retries. Preserve the original RPC error
+    # both in that case and when the default policy could not be resolved.
+    if retry is None:
+        return False
     return bool(retry._predicate(exc))
 
 
