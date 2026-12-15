@@ -110,7 +110,19 @@ jobs:
         with:
           ref: ${{ github.sha }}
 
+      - name: Check whether the scheduled iOS poll has work
+        id: ios-poll
+        if: ${{ github.event.schedule == '17,47 * * * *' && github.ref == 'refs/heads/main' }}
+        env:
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          POSTHOG_PERSONAL_API_KEY: ${{ secrets.POSTHOG_PERSONAL_API_KEY }}
+        run: |
+          timeout 90s python3 .github/scripts/ios_cycle_idle.py || echo "iOS poll check incomplete. Running full train."
+
       - name: Run the Codemagic train
+        if: ${{ steps.ios-poll.outputs.idle != 'true' }}
         env:
           CRASHLYTICS_BQ_PROJECT: ${{ vars.CRASHLYTICS_BQ_PROJECT }}
           CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
