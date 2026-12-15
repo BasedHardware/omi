@@ -292,7 +292,7 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'ఇది $count సంభాషణలను ఒకటిగా కలిపిస్తుంది. అన్ని కంటెంట్ విలీనం చేయబడుతుంది మరియు పునర్నిర్మించబడుతుంది.';
+    return 'ఇది $count సంభాషణలను ఒకటిగా కలిపిస్తుంది. అసలు సంభాషణలు తొలగించబడతాయి, వాటిని పునరుద్ధరించడం సాధ్యం కాదు.';
   }
 
   @override
@@ -7680,6 +7680,9 @@ class AppLocalizationsTe extends AppLocalizations {
   String mcpServerConnected(int count) {
     return '$count సాధనాలు విజయవంతంగా కనెక్ట్ చేయబడ్డాయి';
   }
+
+  @override
+  String get mcpSignInNeeded => 'ఈ కనెక్షన్ కోసం మళ్లీ సైన్ ఇన్ చేయాలి.';
 
   @override
   String get mcpConnectionFailed => 'MCP సర్వర్‌కు కనెక్ట్ చేయడం విఫలమైంది';
@@ -16005,7 +16008,7 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi ప్రస్తుతం సంభాషణను రికార్డ్ చేస్తోంది. ముందుగా దాన్ని ముగించి, ఆపై మీ స్వరాన్ని Omiకి నేర్పించడానికి తిరిగి రండి.';
+      'Omi ప్రస్తుతం సంభాషణను రికార్డ్ చేస్తోంది. హోమ్ పైభాగంలో దాన్ని తెరిచి “సంభాషణను ముగించండి” నొక్కండి, ఆపై మీ స్వరాన్ని Omiకి నేర్పించడానికి తిరిగి రండి.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16467,6 +16470,13 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'సంభాషణను ముగించి Omiకి నేర్పండి';
+
+  @override
+  String get voiceProfileOmiPaused =>
+      'మీ Omi పాజ్ చేయబడింది. Omiకి మీ స్వరాన్ని నేర్పించడానికి రికార్డింగ్‌ను కొనసాగించండి.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'రికార్డింగ్‌ను మళ్లీ ప్రారంభించలేకపోయింది. మళ్లీ ప్రయత్నించండి.';
 
   @override
   String get voiceProfileCouldNotEnd => 'సంభాషణను ముగించలేకపోయింది. మళ్లీ ప్రయత్నించండి.';
@@ -17250,6 +17260,58 @@ class AppLocalizationsTe extends AppLocalizations {
       'సరే. శుక్రవారం 10 గంటలు ఖాళీగా ఉంది. బుధవారం లోపు కాల్ చేయండి, మేము దాన్ని ఉంచుతాం.';
 
   @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'సిద్ధమవుతోంది $doneString/$totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'సేవ్ చేసినవి: $savedString/$totalString ఫైళ్లు. చదవలేనివి: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'తగినంత ఖాళీ స్థలం లేదు. ఈ ఆడియోను సేవ్ చేయడానికి సుమారు $gigabytesString GB ఖాళీ స్థలం కావాలి.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count రికార్డింగ్‌లను మీ ఖాతాతో సరిపోల్చలేకపోయాం',
+      one: '1 రికార్డింగ్‌ను మీ ఖాతాతో సరిపోల్చలేకపోయాం',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ఇవి ఈ ఫోన్‌లో ఉపయోగించిన వేరే ఖాతాకు చెందినవి కావచ్చు.',
+      one: 'ఇది ఈ ఫోన్‌లో ఉపయోగించిన వేరే ఖాతాకు చెందినది కావచ్చు.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'అన్నింటినీ డౌన్‌లోడ్ చేయండి';
 
   @override
@@ -17498,4 +17560,10 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'ప్రాజెక్ట్';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'అప్‌లోడ్ కోసం వేచి ఉంది';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'డివైస్‌లో మాత్రమే';
 }

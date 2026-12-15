@@ -776,6 +776,52 @@ class TestKeywordSearchAndHybrid:
         assert [row["memory_id"] for row in results] == [short_term.memory_id, long_term.memory_id]
         assert [row["tier"] for row in results] == [MemoryTier.short_term.value, MemoryTier.long_term.value]
 
+    def test_similarity_ranked_search_orders_by_cosine_not_keyword_position(self, mock_typesense, monkeypatch):
+        # Prod repro 2026-12-14: "where David lives" ranked a Korea memory first because
+        # every memory shares the keyword "David" and keyword ids lead the hybrid order.
+        korea = _long_term_item(
+            memory_id="mem_korea",
+            content="David likes Korea and considers it a good destination for digital nomads",
+        )
+        home = _long_term_item(memory_id="mem_home", content="David is currently based in New York City")
+        keyword_only = _long_term_item(memory_id="mem_keyword_only", content="David drinks oat milk")
+
+        monkeypatch.setattr(
+            "utils.memory.atom_keyword_index.keyword_search_memory_ids",
+            lambda *args, **kwargs: [korea.memory_id, keyword_only.memory_id],
+        )
+        _patch_product_search_items(monkeypatch, [korea, home, keyword_only])
+
+        def _vector_query(*args, **kwargs):
+            return _VectorResult(
+                hits=[
+                    _VectorHit(memory_id=home.memory_id, score=0.6017),
+                    _VectorHit(memory_id=korea.memory_id, score=0.41),
+                ]
+            )
+
+        def search(**kwargs):
+            return search_canonical_memories(
+                CANONICAL_UID,
+                "where David lives",
+                limit=5,
+                vector_query=_vector_query,
+                db_client=_data_protection_db(),
+                **kwargs,
+            )
+
+        hybrid = search()
+        # Hybrid order lets a keyword-only hit outrank the closest memory.
+        assert hybrid[0]["memory_id"] != home.memory_id
+        assert all("vector_score" not in row for row in hybrid)
+
+        ranked = search(similarity_ranked=True)
+        assert [(row["memory_id"], row["vector_score"]) for row in ranked] == [
+            (home.memory_id, 0.6017),
+            (korea.memory_id, 0.41),
+            (keyword_only.memory_id, 0.0),
+        ]
+
     def test_search_applies_item_filter_before_result_limit(self, mock_typesense, monkeypatch):
         facts = [
             _long_term_item(memory_id=f"mem_fact_{index}").model_copy(
@@ -957,6 +1003,86 @@ class TestKeywordSearchAndHybrid:
 
         assert len(matches) == 1
         assert matches[0].memory.id == item.memory_id
+
+
+def _scan_slots(items):
+    return [(canonical_adapter_mod.memory_item_to_memorydb(item), (item.updated_at, item.memory_id)) for item in items]
+
+
+class TestRecentExactWordCandidates:
+    """A memory saved before any index has it stays findable by its own words."""
+
+    def _search(self, monkeypatch, query, *, listed, stored=None, vector_ids=(), **kwargs):
+        scans = []
+
+        def _scan(uid, **scan_kwargs):
+            scans.append(scan_kwargs)
+            return listed, True
+
+        def _vector(*_args, **_kwargs):
+            hits = [types.SimpleNamespace(memory_id=memory_id, score=0.4) for memory_id in vector_ids]
+            return _EmptyVectorResult(hits=hits)
+
+        monkeypatch.setattr(canonical_adapter_mod, "read_canonical_scan_page", _scan)
+        _patch_product_search_items(monkeypatch, stored or [])
+        results = search_canonical_memories(
+            CANONICAL_UID, query, limit=5, vector_query=_vector, db_client=_data_protection_db(), **kwargs
+        )
+        return [row["memory_id"] for row in results], scans
+
+    def test_saved_memory_is_found_by_its_word_before_any_index_has_it(self, mock_typesense, monkeypatch):
+        # Prod 2026-12-14: a memory saved hours earlier was listed, had no keyword
+        # or vector entry, and a search for one of its words returned other memories.
+        saved = _long_term_item(
+            memory_id="mem-saved-today",
+            content="Paid order lines with zero stock move to Floship.",
+            tier=MemoryTier.short_term,
+        )
+        indexed = _long_term_item(memory_id="mem-indexed", content="Shipping partner handles hardware logistics")
+
+        ids, scans = self._search(
+            monkeypatch, "floship", listed=_scan_slots([saved]), stored=[saved, indexed], vector_ids=[indexed.memory_id]
+        )
+
+        assert ids == [saved.memory_id, indexed.memory_id]
+        assert len(scans) == 1 and scans[0]["limit"] == 100
+
+    def test_candidate_needs_every_query_word_as_a_whole_word(self, mock_typesense, monkeypatch):
+        both = _long_term_item(memory_id="mem-both", content="Call link only for deals above 1000 units")
+        one = _long_term_item(memory_id="mem-one", content="A call with the distributor")
+        substring = _long_term_item(memory_id="mem-substring", content="Recalled the linked item for some deals")
+        stored = [both, one, substring]
+
+        ids, _ = self._search(monkeypatch, "Call LINK deals", listed=_scan_slots(stored), stored=stored)
+
+        assert ids == [both.memory_id]
+
+    def test_listed_row_that_is_deleted_restricted_or_rejected_is_not_returned(self, mock_typesense, monkeypatch):
+        listed = [
+            _long_term_item(memory_id="mem-deleted", content="tea deleted"),
+            _long_term_item(memory_id="mem-restricted", content="tea restricted"),
+            _long_term_item(memory_id="mem-rejected", content="tea rejected"),
+            _long_term_item(memory_id="mem-kept", content="tea kept"),
+        ]
+        stored = [
+            listed[0].model_copy(update={"status": MemoryItemStatus.tombstoned}),
+            listed[1].model_copy(update={"sensitivity_labels": ["health"]}),
+            listed[2].model_copy(update={"promotion": {"user_review": False}}),
+            listed[3],
+        ]
+
+        ids, _ = self._search(monkeypatch, "tea", listed=_scan_slots(listed) + [(None, (None, "x"))], stored=stored)
+
+        assert ids == ["mem-kept"]
+
+    def test_no_scan_without_a_usable_word_or_outside_default_search(self, mock_typesense, monkeypatch):
+        item = _long_term_item(memory_id="mem-any", content="to be or no")
+
+        ids, scans = self._search(monkeypatch, "to be", listed=_scan_slots([item]), stored=[item])
+        assert (ids, scans) == ([], [])
+
+        _, scans = self._search(monkeypatch, "anything", listed=_scan_slots([item]), stored=[item], vector_only=True)
+        assert scans == []
 
 
 class TestPurgeAndRebuild:

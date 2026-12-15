@@ -447,6 +447,12 @@ class WorkflowContractTests(unittest.TestCase):
                 'workerd helm must retain kubectl -n "$NAMESPACE" wait --for=condition=complete "job/$job" --timeout=150s',
             ),
             (
+                'jq -e --arg sha "$manifest_sha" \'.manifest_sha256 | test("^[0-9a-f]{64}$") and . == $sha\' <<< "$RECEIPT"',
+                "true",
+                'workerd helm must retain jq -e --arg sha "$manifest_sha" '
+                '\'.manifest_sha256 | test("^[0-9a-f]{64}$") and . == $sha\' <<< "$RECEIPT"',
+            ),
+            (
                 'if [[ "$REVISION" == 0 ]]; then',
                 "if false; then",
                 'workerd helm must retain if [[ "$REVISION" == 0 ]]; then',
@@ -564,7 +570,7 @@ class WorkflowContractTests(unittest.TestCase):
           case "$*" in
             template*) cat "$RUNNER_TEMP/target" ;;
             *history*) echo '[{"revision":7,"chart":"workerd-0.1.0","status":"deployed"}]' ;;
-            *'get manifest'*) echo 'kind: Deployment' ;;
+            *'get manifest'*) cat "$RUNNER_TEMP/manifest" ;;
             *'get values'*) echo "$VALUES" ;;
             *) return 1 ;;
           esac
@@ -601,6 +607,7 @@ class WorkflowContractTests(unittest.TestCase):
                        VALUES=json.dumps({"image": {"digest": digest}}))
             (root / "live").write_text(json.dumps(live))
             (root / "target").write_text(json.dumps(live).replace(digest, target))
+            (root / "manifest").write_text("kind: Deployment\n")
 
             def run(step, **extra):
                 return subprocess.run(["bash", "-c", stubs + step["run"]], capture_output=True, text=True, env={**env, **extra})
@@ -634,6 +641,18 @@ class WorkflowContractTests(unittest.TestCase):
                     self.assertEqual(run(preflight, LISTENER_ADMISSION="enable-intake:" + "c" * 64).returncode, 0)
                 else:
                     self.assertEqual(run(preflight).returncode, 0)
+            # The stored rollback manifest is re-hashed right before install (WORKERD_PREWRITE manifest_sha256).
+            (root / "live").write_text(json.dumps(live))
+            self.assertEqual(run(recheck, RECEIPT=receipt).returncode, 0)
+            for manifest in ("kind: Deployment\nmetadata: {name: changed}\n", ""):
+                (root / "manifest").write_text(manifest)
+                result = run(recheck, RECEIPT=receipt)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Rollback manifest for revision 7", result.stderr)
+            (root / "manifest").write_text("kind: Deployment\n")
+            no_sha = json.loads(receipt)
+            no_sha["manifest_sha256"] = ""
+            self.assertNotEqual(run(recheck, RECEIPT=json.dumps(no_sha)).returncode, 0)
             (root / "live").write_text(json.dumps(live).replace("uid1", "uid2"))
             self.assertNotEqual(run(recheck, RECEIPT=receipt).returncode, 0)
 
@@ -1032,8 +1051,8 @@ class WorkflowContractTests(unittest.TestCase):
         self.mutate(
             root,
             CHECKER.MANUAL_WORKFLOW_PATH,
-            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow')\n",
-            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow') || true\n",
+            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow' || github.event.inputs.mode == 'apid-image-only' || github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback')\n",
+            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow' || github.event.inputs.mode == 'apid-image-only' || github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback') || true\n",
         )
         self.assertIn("manual source admission must use exactly the main-ref deploy condition", CHECKER.validate(root))
 
@@ -1292,8 +1311,8 @@ class WorkflowContractTests(unittest.TestCase):
         self.mutate(
             root,
             CHECKER.MANUAL_WORKFLOW_PATH,
-            "github.ref == 'refs/heads/main'",
-            "github.ref == 'refs/heads/release'",
+            "github.ref == 'refs/heads/main' &&\n      github.event.inputs.mode == 'repair-traffic-only'",
+            "github.ref == 'refs/heads/release' &&\n      github.event.inputs.mode == 'repair-traffic-only'",
         )
         self.assertIn("traffic-only repair must use exactly the main-ref recovery condition", CHECKER.validate(root))
 

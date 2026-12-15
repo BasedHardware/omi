@@ -238,6 +238,7 @@ participant lists, the speaker filter and every copied, shared or exported trans
   transcript heading omits its speaker count. A saved transcript names each speaker once per turn
   (consecutive lines from the same voice), so a change of voice is still visible.
 - When diarization splits into more than eight unnamed voices, group tiny-evidence voices as **Others** and omit exact counts in conversation headers and the transcript heading. `DiarizationLabel` keeps storage ids out of display text.
+- Speech the batch diarizer placed with no voice (`TranscriptSegment.isUnplacedSpeech`) is the plain **Speaker**: no number, no share of **Others**, and not one more speaker in a count. Naming one such line, or marking it "Not a Person", touches that line only, and it starts its own turn beside a voice whose speaker id it shares.
 - On-device overflow transcripts (`stt_provider=on_device:<engine>`) have one **unlabeled** voice: omit speaker names and the speaker count. Local engines never imply diarization or identity.
 - The speaker filter is "Filter by speaker" (`l10n.filterBySpeaker`), never the loudspeaker string
   `phoneSpeaker`.
@@ -303,7 +304,14 @@ for every locale (`hardcoded-text` counts `Text('…')` with letters in it).
   conversation display and timeout, payment methods, phone calls. Developer Settings keeps only
   developer tools (webhooks, MCP, API keys, firmware channels, experiments).
 - A setting applies when it changes. A page with a Save button is an editor (§2): it guards unsaved
-  edits.
+  edits. Developer webhook saves acknowledge only the values submitted; newer edits made during
+  the request remain unsaved and retain the Save/discard guard.
+- Saving an unrelated webhook leaves the cached audio URL and interval unchanged. The default
+  audio interval is applied only when the audio webhook itself is being saved.
+- Developer webhook loads, toggles and saves belong to the login session that opened the editor.
+  Account changes (including signing back into the same account) or page disposal stop new sends
+  and 401 replays; late responses cannot update cached fields, saved baselines or show a toast.
+  Verify this boundary with `test/providers/developer_mode_webhook_session_test.dart`.
 - Language is chosen in one place.
 
 ## 13. Page states

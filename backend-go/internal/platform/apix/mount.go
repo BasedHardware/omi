@@ -243,6 +243,9 @@ func (s *Server) routeProblems(route Route, facts rules.RouteFacts) []string {
 	if !route.Policy.Effect.Valid() {
 		problems = append(problems, prefix+"invalid Policy.Effect")
 	}
+	if problem := admissionOnlyProblem(route); problem != "" {
+		problems = append(problems, prefix+problem)
+	}
 	if route.Policy.BYOK != BYOKValidate && route.Policy.BYOK != BYOKRecovery {
 		problems = append(problems, prefix+"invalid Policy.BYOK")
 	}

@@ -371,6 +371,15 @@ def provider_is_enabled(provider: str, surface: STTServingSurface) -> bool:
     return surface in PROVIDER_SERVING_SURFACES.get(provider, frozenset())
 
 
+def deepgram_cloud_serves_streaming() -> bool:
+    """Whether a customer's own Deepgram key can pay for live streaming STT.
+
+    Billing exempts a BYOK Deepgram session from the managed allowance only
+    while Deepgram Cloud may serve streaming; otherwise Omi-funded providers do.
+    """
+    return provider_is_enabled(DEEPGRAM_CLOUD_PROVIDER, STTServingSurface.STREAMING)
+
+
 def model_is_enabled(model: str, surface: STTServingSurface) -> bool:
     """Return whether a model token may serve a surface.
 

@@ -1,10 +1,10 @@
-'use client';
+"use client";
 
-import { useState } from 'react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Skeleton } from '@/components/ui/skeleton';
+import { useState } from "react";
+import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -12,7 +12,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@/components/ui/table';
+} from "@/components/ui/table";
 import {
   Dialog,
   DialogContent,
@@ -20,306 +20,342 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog';
-import { useAffiliatePayouts, AffiliatePayout } from '@/hooks/useAffiliatePayouts';
-import { formatCurrency } from '@/lib/utils';
+} from "@/components/ui/dialog";
 import {
-  DollarSign,
-  Users,
-  RefreshCw,
-  Send,
-  AlertTriangle,
-  CheckCircle,
-  Megaphone,
-  MousePointerClick,
-} from 'lucide-react';
-import { toast } from 'sonner';
+  useAffiliatePayouts,
+  AffiliatePayout,
+} from "@/hooks/useAffiliatePayouts";
+import { useAdminAccess } from "@/hooks/useAdminAccess";
+import { formatCurrency } from "@/lib/utils";
+import { AlertTriangle, CheckCircle, RefreshCw, Send } from "lucide-react";
 
 export function PendingPayoutsTab() {
-  const { affiliates, loading, error, refresh, transfer } = useAffiliatePayouts();
-  const [transferring, setTransferring] = useState<number | null>(null);
-  const [confirmDialog, setConfirmDialog] = useState<AffiliatePayout | null>(null);
+  const {
+    affiliates,
+    outcomes,
+    requiresRefresh,
+    loading,
+    error,
+    refresh,
+    seconds,
+    transfer,
+    transferring,
+    ordersLoading,
+    ordersError,
+    loadOrders,
+  } = useAffiliatePayouts();
+  const { can, error: accessError } = useAdminAccess();
+  const canTransfer = !accessError && can("finance:write");
+  const [confirmId, setConfirmId] = useState<number | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const confirmed = affiliates.find((row) => row.affiliate_id === confirmId);
+  const busy = seconds > 0 || transferring !== null || ordersLoading !== null;
+  const ready = affiliates.filter((row) => row.stripe_account_id);
+  const waiting = affiliates.filter((row) => !row.stripe_account_id);
+  const sum = (rows: AffiliatePayout[]) =>
+    rows.reduce((total, row) => total + row.pending_amount, 0);
 
-  const totalPending = affiliates.reduce((sum, a) => sum + a.pending_amount, 0);
-  const withStripe = affiliates.filter((a) => a.stripe_account_id);
-  const withoutStripe = affiliates.filter((a) => !a.stripe_account_id);
+  async function handleTransfer(row: AffiliatePayout) {
+    setNotice(null);
+    const message = await transfer(row);
+    if (message) setNotice(message);
+    setConfirmId(null);
+  }
 
-  const handleTransfer = async (affiliate: AffiliatePayout) => {
-    if (!affiliate.stripe_account_id) {
-      toast.error('Affiliate has no Stripe account connected');
-      return;
+  function orders(row: AffiliatePayout) {
+    if (row.total_orders == null) {
+      return (
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => loadOrders(row.affiliate_id)}
+          disabled={busy}
+        >
+          {ordersLoading === row.affiliate_id
+            ? "Loading…"
+            : ordersError === row.affiliate_id
+            ? "Retry orders"
+            : "View orders"}
+        </Button>
+      );
     }
-    setTransferring(affiliate.affiliate_id);
-    try {
-      const result = await transfer(affiliate.affiliate_id);
-      if (result.partial) {
-        toast.warning(result.warning);
-      } else {
-        toast.success(
-          `Transferred ${formatCurrency(affiliate.pending_amount)} to ${affiliate.name} (${result.transfer_id})`
-        );
-      }
-      setConfirmDialog(null);
-      refresh();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Transfer failed');
-    } finally {
-      setTransferring(null);
-    }
-  };
-
-  if (loading) {
+    const sampled = (row.organic_orders ?? 0) + (row.ad_orders ?? 0);
     return (
-      <div className="space-y-6">
-        <div className="grid gap-4 md:grid-cols-3">
-          {[...Array(3)].map((_, i) => (
-            <Card key={i}>
-              <CardContent className="pt-6">
-                <Skeleton className="h-8 w-32 mb-2" />
-                <Skeleton className="h-4 w-20" />
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-        <Card>
-          <CardContent className="pt-6">
-            {[...Array(5)].map((_, i) => (
-              <Skeleton key={i} className="h-12 w-full mb-2" />
-            ))}
-          </CardContent>
-        </Card>
+      <div className="tabular-nums">
+        <span>{row.total_orders} approved</span>
+        {sampled > 0 && (
+          <p className="text-xs text-muted-foreground">
+            {row.total_orders > sampled ? `Sample of ${sampled} · ` : ""}
+            {row.organic_orders} organic · {row.ad_orders} ads
+          </p>
+        )}
       </div>
     );
   }
 
-  if (error) {
+  const reload = (
+    <Button
+      variant="outline"
+      size="sm"
+      disabled={busy || loading}
+      onClick={() => {
+        setNotice(null);
+        refresh();
+      }}
+    >
+      <RefreshCw className="mr-2 h-4 w-4" />
+      Refresh
+    </Button>
+  );
+
+  function group(rows: AffiliatePayout[], payable: boolean) {
+    if (!rows.length) return null;
     return (
-      <Card>
-        <CardContent className="pt-6 text-center text-destructive">{error}</CardContent>
-      </Card>
+      <section className="min-w-0 space-y-3">
+        <div className="flex items-center gap-2">
+          <h2 className="text-lg font-semibold tracking-tight">
+            {payable
+              ? "Ready for transfer"
+              : "Stripe setup or verification needed"}
+          </h2>
+          <Badge variant="secondary" className="tabular-nums">
+            {rows.length}
+          </Badge>
+        </div>
+        <div className="overflow-hidden rounded-xl border bg-card">
+          <Table className="block tabular-nums lg:table">
+            <TableHeader className="hidden bg-muted/40 lg:table-header-group">
+              <TableRow>
+                <TableHead>Affiliate</TableHead>
+                <TableHead>{payable ? "Ref code" : "Payment method"}</TableHead>
+                <TableHead>Orders</TableHead>
+                {payable && (
+                  <TableHead className="text-right">Earned</TableHead>
+                )}
+                {payable && <TableHead className="text-right">Paid</TableHead>}
+                <TableHead className="text-right">Pending</TableHead>
+                {payable && canTransfer && (
+                  <TableHead>
+                    <span className="sr-only">Action</span>
+                  </TableHead>
+                )}
+              </TableRow>
+            </TableHeader>
+            <TableBody className="block lg:table-row-group">
+              {rows.map((row) => (
+                <TableRow
+                  key={row.affiliate_id}
+                  className="grid grid-cols-2 items-center gap-3 p-4 lg:table-row max-lg:[&>td]:min-w-0 max-lg:[&>td]:p-0"
+                >
+                  <TableCell className="col-span-2 [overflow-wrap:anywhere]">
+                    <p className="font-medium">{row.name}</p>
+                    <p className="text-xs text-muted-foreground">{row.email}</p>
+                    {!payable && (
+                      <code className="text-xs">{row.ref_code}</code>
+                    )}
+                  </TableCell>
+                  <TableCell className="[overflow-wrap:anywhere]">
+                    <span className="block text-xs text-muted-foreground lg:hidden">
+                      {payable ? "Ref code" : "Payment"}
+                    </span>
+                    {payable ? (
+                      <code className="text-xs">{row.ref_code}</code>
+                    ) : (
+                      <Badge variant="outline">
+                        {row.payment_method || "None"}
+                      </Badge>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-right lg:text-left">
+                    {orders(row)}
+                  </TableCell>
+                  {payable && (
+                    <TableCell className="lg:text-right">
+                      <span className="block text-xs text-muted-foreground lg:hidden">
+                        Earned
+                      </span>
+                      {row.total_earned == null
+                        ? "N/A"
+                        : formatCurrency(row.total_earned)}
+                    </TableCell>
+                  )}
+                  {payable && (
+                    <TableCell className="text-right">
+                      <span className="block text-xs text-muted-foreground lg:hidden">
+                        Paid
+                      </span>
+                      {row.total_paid == null
+                        ? "N/A"
+                        : formatCurrency(row.total_paid)}
+                    </TableCell>
+                  )}
+                  <TableCell className="font-semibold lg:text-right">
+                    <span className="block text-xs font-normal text-muted-foreground lg:hidden">
+                      Pending
+                    </span>
+                    {formatCurrency(row.pending_amount)}
+                  </TableCell>
+                  {payable && canTransfer && (
+                    <TableCell className="text-right">
+                      <Button
+                        size="sm"
+                        disabled={busy || requiresRefresh}
+                        onClick={() => setConfirmId(row.affiliate_id)}
+                      >
+                        <Send className="mr-2 h-3.5 w-3.5" />
+                        Transfer
+                      </Button>
+                    </TableCell>
+                  )}
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      </section>
     );
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex justify-end">
-        <Button variant="outline" size="sm" onClick={refresh}>
-          <RefreshCw className="h-4 w-4 mr-2" />
-          Refresh
-        </Button>
-      </div>
-
-      <div className="grid gap-4 md:grid-cols-3">
+    <div className="min-w-0 space-y-6">
+      {Object.entries(outcomes).map(([id, outcome]) => (
+        <div
+          key={id}
+          role={outcome.needsReview ? "alert" : "status"}
+          className={`flex items-start gap-3 break-words rounded-lg border p-4 text-sm ${
+            outcome.needsReview
+              ? "border-amber-500/50 bg-amber-500/10"
+              : "border-emerald-500/30 bg-emerald-500/5"
+          }`}
+        >
+          {outcome.needsReview ? (
+            <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600" />
+          ) : (
+            <CheckCircle className="h-5 w-5 shrink-0 text-emerald-600" />
+          )}
+          <span className="min-w-0">{outcome.message}</span>
+        </div>
+      ))}
+      {notice && (
+        <p role="alert" className="text-sm font-medium">
+          {notice}
+        </p>
+      )}
+      {loading ? (
+        <div className="space-y-3" aria-label="Loading pending payouts">
+          <Skeleton className="h-28" />
+          <Skeleton className="h-60" />
+        </div>
+      ) : error ? (
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Pending</CardTitle>
-            <DollarSign className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{formatCurrency(totalPending)}</div>
-            <p className="text-xs text-muted-foreground mt-1">
-              {affiliates.length} affiliates above $10 minimum
+          <CardContent className="flex flex-wrap items-center justify-between gap-4 pt-6">
+            <div role="alert">
+              <h2 className="font-semibold">Couldn’t load pending payouts</h2>
+              <p className="text-sm text-muted-foreground">{error}</p>
+            </div>
+            {reload}
+          </CardContent>
+        </Card>
+      ) : (
+        <>
+          <section
+            aria-label="Payout summary"
+            className="flex flex-wrap items-center justify-between gap-5 rounded-xl border bg-muted/30 p-5"
+          >
+            <dl className="flex w-full flex-wrap gap-x-3 gap-y-4 tabular-nums sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:gap-x-10">
+              <div className="w-full sm:w-auto">
+                <dt className="text-sm text-muted-foreground">
+                  Pending in queue
+                </dt>
+                <dd className="text-3xl font-semibold tracking-tight">
+                  {formatCurrency(sum(affiliates))}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-sm text-muted-foreground">
+                  Ready · {ready.length}
+                </dt>
+                <dd className="text-xl font-medium">
+                  {formatCurrency(sum(ready))}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-sm text-muted-foreground">
+                  Unverified · {waiting.length}
+                </dt>
+                <dd className="text-xl font-medium">
+                  {formatCurrency(sum(waiting))}
+                </dd>
+              </div>
+            </dl>
+            {reload}
+          </section>
+          {group(ready, true)}
+          {group(waiting, false)}
+          {!affiliates.length && (
+            <p className="text-sm text-muted-foreground">
+              No other payouts at or above the $10 minimum.
             </p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Stripe Connected</CardTitle>
-            <CheckCircle className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{withStripe.length}</div>
-            <p className="text-xs text-muted-foreground mt-1">Ready for transfer</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">No Stripe</CardTitle>
-            <AlertTriangle className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{withoutStripe.length}</div>
-            <p className="text-xs text-muted-foreground mt-1">Need to connect Stripe first</p>
-          </CardContent>
-        </Card>
-      </div>
-
-      {withStripe.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Send className="h-5 w-5" />
-              Ready for Transfer ({withStripe.length})
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Affiliate</TableHead>
-                  <TableHead>Ref Code</TableHead>
-                  <TableHead>Orders</TableHead>
-                  <TableHead>Source</TableHead>
-                  <TableHead className="text-right">Earned</TableHead>
-                  <TableHead className="text-right">Paid</TableHead>
-                  <TableHead className="text-right">Pending</TableHead>
-                  <TableHead></TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {withStripe.map((a) => (
-                  <TableRow key={a.affiliate_id}>
-                    <TableCell>
-                      <div>
-                        <p className="font-medium">{a.name}</p>
-                        <p className="text-xs text-muted-foreground">{a.email}</p>
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <code className="text-xs">{a.ref_code}</code>
-                    </TableCell>
-                    <TableCell>{a.total_orders}</TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-2">
-                        {a.organic_orders > 0 && (
-                          <Badge variant="secondary" className="text-xs">
-                            <MousePointerClick className="h-3 w-3 mr-1" />
-                            {a.organic_orders}
-                          </Badge>
-                        )}
-                        {a.ad_orders > 0 && (
-                          <Badge variant="outline" className="text-xs">
-                            <Megaphone className="h-3 w-3 mr-1" />
-                            {a.ad_orders}
-                          </Badge>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-right">{formatCurrency(a.total_earned)}</TableCell>
-                    <TableCell className="text-right">{formatCurrency(a.total_paid)}</TableCell>
-                    <TableCell className="text-right font-medium">
-                      {formatCurrency(a.pending_amount)}
-                    </TableCell>
-                    <TableCell>
-                      <Button
-                        size="sm"
-                        onClick={() => setConfirmDialog(a)}
-                        disabled={transferring === a.affiliate_id}
-                      >
-                        {transferring === a.affiliate_id ? (
-                          <RefreshCw className="h-3 w-3 mr-1 animate-spin" />
-                        ) : (
-                          <Send className="h-3 w-3 mr-1" />
-                        )}
-                        Transfer
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
+          )}
+        </>
       )}
-
-      {withoutStripe.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Users className="h-5 w-5" />
-              No Stripe Connected ({withoutStripe.length})
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Affiliate</TableHead>
-                  <TableHead>Ref Code</TableHead>
-                  <TableHead>Payment Method</TableHead>
-                  <TableHead>Orders</TableHead>
-                  <TableHead className="text-right">Pending</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {withoutStripe.map((a) => (
-                  <TableRow key={a.affiliate_id}>
-                    <TableCell>
-                      <div>
-                        <p className="font-medium">{a.name}</p>
-                        <p className="text-xs text-muted-foreground">{a.email}</p>
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <code className="text-xs">{a.ref_code}</code>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="outline">{a.payment_method || 'none'}</Badge>
-                    </TableCell>
-                    <TableCell>{a.total_orders}</TableCell>
-                    <TableCell className="text-right font-medium">
-                      {formatCurrency(a.pending_amount)}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      )}
-
-      <Dialog open={!!confirmDialog} onOpenChange={() => setConfirmDialog(null)}>
-        <DialogContent>
+      <Dialog
+        open={canTransfer && !!confirmed && !loading}
+        onOpenChange={(open) => {
+          if (!open && transferring === null) setConfirmId(null);
+        }}
+      >
+        <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto [overflow-wrap:anywhere]">
           <DialogHeader>
             <DialogTitle>Confirm Transfer</DialogTitle>
             <DialogDescription>
-              Transfer {confirmDialog && formatCurrency(confirmDialog.pending_amount)} to{' '}
-              {confirmDialog?.name}?
+              Review the destination and amount before sending.
             </DialogDescription>
           </DialogHeader>
-          {confirmDialog && (
-            <div className="space-y-3 text-sm">
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Affiliate</span>
-                <span className="font-medium">{confirmDialog.name}</span>
+          {confirmed && (
+            <dl className="space-y-4 text-sm">
+              <div>
+                <dt className="text-muted-foreground">Affiliate</dt>
+                <dd className="break-words">
+                  {confirmed.name} · {confirmed.email}
+                </dd>
               </div>
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Email</span>
-                <span>{confirmDialog.email}</span>
+              <div>
+                <dt className="text-muted-foreground">Stripe account</dt>
+                <dd className="break-all font-mono">
+                  {confirmed.stripe_account_id}
+                </dd>
               </div>
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Stripe Account</span>
-                <code className="text-xs">{confirmDialog.stripe_account_id}</code>
+              <div>
+                <dt className="mb-1 text-muted-foreground">Orders</dt>
+                <dd>{orders(confirmed)}</dd>
               </div>
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Amount</span>
-                <span className="font-bold text-lg">
-                  {formatCurrency(confirmDialog.pending_amount)}
-                </span>
+              <div className="flex items-center justify-between border-t pt-4">
+                <dt>Amount</dt>
+                <dd className="text-2xl font-semibold tabular-nums">
+                  {formatCurrency(confirmed.pending_amount)}
+                </dd>
               </div>
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Orders</span>
-                <span>
-                  {confirmDialog.total_orders} total ({confirmDialog.organic_orders} organic,{' '}
-                  {confirmDialog.ad_orders} from ads)
-                </span>
-              </div>
-            </div>
+            </dl>
+          )}
+          {seconds > 0 && (
+            <p role="status" className="text-sm">
+              Wait {seconds}s before confirming.
+            </p>
           )}
           <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirmDialog(null)}>
+            <Button
+              variant="outline"
+              disabled={transferring !== null}
+              onClick={() => setConfirmId(null)}
+            >
               Cancel
             </Button>
             <Button
-              onClick={() => confirmDialog && handleTransfer(confirmDialog)}
-              disabled={transferring !== null}
+              disabled={busy || requiresRefresh}
+              onClick={() => confirmed && handleTransfer(confirmed)}
             >
-              {transferring ? (
-                <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
-              ) : (
-                <Send className="h-4 w-4 mr-2" />
-              )}
-              Confirm Transfer
+              {transferring !== null ? "Sending…" : "Confirm Transfer"}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -106,6 +106,13 @@ func routePolicy(method, path string) apix.Policy {
 		p.Headers = []string{"X-Omi-Custody-Repair-Protocol", "X-App-Version"}
 		if path == wait {
 			p.MaxBodyBytes = 1 << 20
+			// Only the per-account poll counter changes: a derived cache. The unit charges it
+			// after the receipt_long_poll check (Cache.Poll), so the shell does not.
+			p.Effect = apix.EffectReadWithCache
+		}
+		if path != release {
+			// Python charges admit_sync_job_poll in the handler; so does this package.
+			p.RateLimit = pollLimit()
 		}
 	case "/v1/sync-local-files":
 		p.Deprecated = true

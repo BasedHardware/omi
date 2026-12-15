@@ -25,7 +25,18 @@ import (
 // making it a startup or readiness dependency.
 func requiresRedis(name string) bool {
 	switch name {
-	case "userstail", "memories", "review", "entitlements", "chat-sessions", "conversations", "folders", "insights", "screen-frames", "workstreams":
+	// One unit per line, so units added on separate branches touch separate lines.
+	case "chat-sessions",
+		"conversations",
+		"entitlements",
+		"folders",
+		"insights",
+		"memories",
+		"review",
+		"screen-frames",
+		"task-presence",
+		"userstail",
+		"workstreams":
 		return false
 	default:
 		return true

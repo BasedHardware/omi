@@ -33,7 +33,9 @@ from utils.apps import update_personas_async
 from utils.llm.memories import identify_category_for_memory
 from utils.memory.memory_service import fetch_memory_dict
 from dependencies import (
+    ApiKeyAuth,
     require_mcp_scope,
+    require_mcp_scope_auth,
     get_current_user_id,
     get_mcp_memory_default_memory_read_context,
     get_mcp_memory_default_memory_write_context,
@@ -47,6 +49,8 @@ from utils.memory.product_authorization import (
     authorize_memory_external_default_memory_write,
 )
 from utils.mcp_memories import (
+    McpVerifiedAuth,
+    build_mcp_default_memory_read_context,
     parse_mcp_bool,
     parse_mcp_datetime,
     parse_mcp_int,
@@ -110,6 +114,7 @@ router = APIRouter(route_class=_McpRoute)
 # uses memories.read but does not read canonical memories or require a grant.
 get_uid_with_mcp_memories_read = require_mcp_scope(TOOL_REQUIRED_SCOPE["get_user_profile"])
 get_uid_with_mcp_conversations_read = require_mcp_scope(TOOL_REQUIRED_SCOPE["get_conversations"])
+get_auth_with_mcp_conversations_read = require_mcp_scope_auth(TOOL_REQUIRED_SCOPE["get_daily_summaries"])
 get_uid_with_mcp_action_items_read = require_mcp_scope(TOOL_REQUIRED_SCOPE["get_action_items"])
 get_uid_with_mcp_action_items_write = require_mcp_scope(TOOL_REQUIRED_SCOPE["create_action_item"])
 get_uid_with_mcp_goals_read = require_mcp_scope(TOOL_REQUIRED_SCOPE["get_goals"])
@@ -1340,11 +1345,20 @@ def get_daily_summaries(
     end_date: Optional[str] = None,
     cursor: Optional[str] = None,
     timezone: Optional[str] = None,
-    uid: str = Depends(get_uid_with_mcp_conversations_read),
+    auth: ApiKeyAuth = Depends(get_auth_with_mcp_conversations_read),
 ):
+    uid = auth.uid
     logger.info(f"get_daily_summaries {uid} limit={limit} offset={offset}")
     limit = max(1, min(limit, 100))
     offset = max(0, offset)
+    auth_context = build_mcp_default_memory_read_context(
+        McpVerifiedAuth(
+            uid=auth.uid,
+            app_id=auth.app_id,
+            key_id=auth.key_id,
+            scopes=tuple(auth.scopes or ()),
+        )
+    )
     result = _call_tool_handler(
         "get_daily_summaries",
         uid,
@@ -1356,6 +1370,7 @@ def get_daily_summaries(
             "cursor": cursor,
             "timezone": timezone,
         },
+        auth_context=auth_context,
     )
     _next_cursor_header(response, result.get("next_cursor"))
     return result["daily_summaries"]

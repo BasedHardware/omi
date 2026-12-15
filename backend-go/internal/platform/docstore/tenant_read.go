@@ -21,6 +21,9 @@ type tenantLive struct {
 
 func (l tenantLive) Tenant() string { return l.owner }
 
+// AdmissionFenced forwards the shell's admission-only check (FencedRead).
+func (l tenantLive) AdmissionFenced() bool { return admittedAtGate(l.Live) }
+
 // ReadTenant runs fn in the snapshot that allowed this tenant's fenced read.
 func (s *Store) ReadTenant(ctx context.Context, live Live, fn func(TenantReadTx) error) error {
 	owner := live.Tenant()

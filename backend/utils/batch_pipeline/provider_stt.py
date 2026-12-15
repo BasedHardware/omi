@@ -77,7 +77,7 @@ from utils.batch_pipeline.recovery_disposition import (
 )
 from utils.batch_pipeline.scheduler import owner_key
 from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, legacy_period, stamped_period
-from utils.batch_pipeline.input_retention import TERMINAL_SECONDS, staged_enqueue
+from utils.batch_pipeline.input_retention import TERMINAL_SECONDS, age_deleted, staged_enqueue
 from utils.batch_pipeline.provider_stt_admission import (
     ELIGIBILITY_SOURCE_FIELD,
     ELIGIBILITY_SOURCE_OBSERVED,
@@ -668,13 +668,13 @@ def _wav(pcm: bytes) -> bytes:
     return output.getvalue()
 
 
-async def _vendor_words(service: str, wav: bytes, duration: float, language: str | None) -> Any:
-    """One awaited vendor call; failures become ``VendorCallFailure`` with a typed outcome."""
+async def _vendor_words(service: str, wav: bytes, duration: float, language: str | None, terms=None) -> Any:
+    """One vendor call; failures become ``VendorCallFailure``. ``terms`` reach Modulate only (no fee)."""
     if service == 'modulate':
         from utils.stt.modulate_batch import ModulateBatchError, modulate_batch_async
 
         try:
-            return await modulate_batch_async(wav, language=language, mark_fallback=True)
+            return await modulate_batch_async(wav, language=language, mark_fallback=True, custom_terms=terms)
         except ModulateBatchError as error:
             raise VendorCallFailure('provider', 'provider_failed', _MODULATE_OUTCOMES[error.kind]) from None
     if service == 'soniox':
@@ -740,6 +740,7 @@ async def transcribe_async(item: WorkItem, language: str | None, inspected: tupl
     """One vendor call, awaited on the event loop: Velma batch has no submit/poll mode, so the
     open request holds a socket, never an executor thread. No client retry (one paid POST)."""
     from utils.batch_pipeline.word_validation import validate_words
+    from utils.dream_vocabulary import batch_custom_terms
     from utils.stt.allowance_session import Operation, current, track
 
     pcm, duration, spans = inspected
@@ -748,10 +749,11 @@ async def transcribe_async(item: WorkItem, language: str | None, inspected: tupl
     scope = current.get()
     if scope is None or scope.uid != item.owner_id or scope.operation != f'batch-unit:{item.segment_id}':
         scope = Operation(item.owner_id, 'batch_provider', operation=f'batch-unit:{item.segment_id}', seconds=duration)
+    terms = await batch_custom_terms(item.owner_id) if service == 'modulate' else None
     try:
         async with track(scope):
             await scope.reserve_async(service)
-            response = await _vendor_words(service, _wav(pcm), duration, language)
+            response = await _vendor_words(service, _wav(pcm), duration, language, terms)
     except (RecoveryFailure, BatchPrivacyBlocked):
         raise
     except Exception:
@@ -851,9 +853,9 @@ def _default_allowed(owner_id: str, seconds: float, service: str) -> tuple[bool,
 _DURABLE_DENIALS = frozenset({DispatchReason.ALLOWANCE_EXHAUSTED.value, DispatchReason.BUDGET_EXHAUSTED.value})
 
 
-# The retention contract defines the staged-audio lifecycle; the pipeline treats one day
-# before deletion as the end (input_retention.TERMINAL_SECONDS). Inside the unit's last day before that,
-# the hold re-checks at this interval whatever the configured window, and a longer window is cut
+# Kept audio has no last day, so its hold keeps the configured window (#27930). For session-staging/ audio the
+# pipeline treats one day before deletion as the end (input_retention.TERMINAL_SECONDS). Inside the last day
+# before that, the hold re-checks at this interval whatever the configured window, and a longer window is cut
 # so the next re-check lands no later than the start of that day. A renewal in the last day is
 # then seen as soon as it was when the window was 2 h.
 NEAR_EXPIRY_WINDOW_SECONDS = 86400.0
@@ -861,7 +863,7 @@ NEAR_EXPIRY_RECHECK_SECONDS = 7200.0
 
 
 def _hold_before_expiry(wait: float, job: dict | None, now: float | None) -> float:
-    if job is None or now is None or wait <= NEAR_EXPIRY_RECHECK_SECONDS:
+    if job is None or now is None or wait <= NEAR_EXPIRY_RECHECK_SECONDS or not age_deleted(job):
         return wait
     staged = staged_enqueue(job)
     if staged is None:
@@ -1504,11 +1506,11 @@ class ProviderSttStage:
             # No strict-VAD speech means _call_sync answered silence locally: no vendor call, so
             # nothing was sent or billed (attempt audio, vendor audio metrics and overflow spend).
             sent = 0.0 if intent.get('measured_vad_speech_seconds') == 0 else item.duration_seconds
-            now = self.clock()
-            staged_at = staged_enqueue(job) or job.get('enqueued_at', now)
-            # Job-side repair can reach attempts after the audio lifecycle. Settle them
-            # without scheduling a paid failover that would need the original input.
-            can_fail_over = now - staged_at < LIFECYCLE_SECONDS and failover_enabled() and self._armed()
+            now, staged_at = self.clock(), staged_enqueue(job)
+            # A paid failover needs the original input: kept (#27930), or inside its lifecycle after job-side repair.
+            kept = staged_at is not None and not age_deleted(job)
+            has_input = kept or now - (staged_at or job.get('enqueued_at', now)) < LIFECYCLE_SECONDS
+            can_fail_over = has_input and failover_enabled() and self._armed()
             settled = self.protocol.settle(
                 segment_id,
                 intent['token'],

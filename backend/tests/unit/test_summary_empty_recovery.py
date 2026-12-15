@@ -14,7 +14,7 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_sync_cross_job_assignment import chunk, intake
 from utils.conversations import summary_delivery as delivery
 from utils.enrichment import age_gate, custody, outbox
-from utils.observability import queue_flow_transaction
+from utils.observability import batch_rollout, queue_flow_transaction
 
 CONVERSATION = ('users', 'u', 'conversations', 'c')
 KEY = outbox.key('u', 'c')
@@ -246,9 +246,14 @@ def test_first_week_nonempty_attempt_failure_persists_receipt(store, monkeypatch
     assert store.rows[CONVERSATION]['first_week_outcome'] is None
 
 
-def test_three_owned_empty_outputs_exhaust_once_and_preserve_structured_content(store):
-    store.rows[OUTBOX].update(dormant=False, summary_empty_failures=0)
+@pytest.mark.parametrize('engine', ['go', 'python'])
+def test_three_owned_empty_outputs_exhaust_once_and_preserve_structured_content(store, engine, monkeypatch):
+    store.rows[OUTBOX].update(
+        dormant=False, summary_empty_failures=0, batch_rollout_engine=engine, batch_rollout_accepted_at=1
+    )
     store.rows[CONVERSATION].update(summary_blocked_reason=None, summary_due_at=220)
+    tracked = Mock()
+    monkeypatch.setattr(batch_rollout, 'observe_session', tracked)
     before = deepcopy(store.rows[CONVERSATION]['structured'])
     outcomes = [
         summary_processing.record_empty_failure(store, outbox.COLLECTION, KEY, 'worker', 'old-token') for _ in range(3)
@@ -262,6 +267,11 @@ def test_three_owned_empty_outputs_exhaust_once_and_preserve_structured_content(
     assert store.rows[OUTBOX].get('expires_at') is None
     assert store.rows[CONVERSATION]['summary_due_at'] is None
     assert store.rows[CONVERSATION]['structured'] == before
+    assert (
+        summary_processing.record_empty_failure(store, outbox.COLLECTION, KEY, 'worker', 'old-token')
+        is summary_processing.EmptyFailureOutcome.STALE
+    )
+    tracked.assert_called_once_with(engine, 'error')
 
 
 def test_lost_ack_preserves_a_banked_summary_despite_owner_change(store, monkeypatch):

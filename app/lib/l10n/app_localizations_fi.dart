@@ -290,7 +290,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Tämä yhdistää $count keskustelua yhdeksi. Kaikki sisältö yhdistetään ja luodaan uudelleen.';
+    return 'Tämä yhdistää $count keskustelua yhdeksi. Alkuperäiset keskustelut poistetaan, eikä niitä voi palauttaa.';
   }
 
   @override
@@ -7635,6 +7635,9 @@ class AppLocalizationsFi extends AppLocalizations {
   String mcpServerConnected(int count) {
     return '$count työkalua yhdistetty onnistuneesti';
   }
+
+  @override
+  String get mcpSignInNeeded => 'Tämä yhteys vaatii uuden kirjautumisen.';
 
   @override
   String get mcpConnectionFailed => 'MCP-palvelimeen yhdistäminen epäonnistui';
@@ -15946,7 +15949,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi tallentaa parhaillaan keskustelua. Lopeta se ensin ja palaa sitten opettamaan Omille äänesi.';
+      'Omi tallentaa parhaillaan keskustelua. Avaa se Koti-näkymän yläreunasta, napauta ”Lopeta keskustelu” ja palaa sitten opettamaan Omille äänesi.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16408,6 +16411,12 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Lopeta keskustelu ja opeta';
+
+  @override
+  String get voiceProfileOmiPaused => 'Omisi on keskeytetty. Jatka nauhoitusta, jotta voit opettaa Omille äänesi.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Nauhoitusta ei voitu jatkaa. Yritä uudelleen.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Keskustelua ei voitu lopettaa. Yritä uudelleen.';
@@ -17198,6 +17207,58 @@ class AppLocalizationsFi extends AppLocalizations {
       'Selvä. Perjantaina kello 10 on vapaata. Soittakaa keskiviikkoon mennessä, niin pidämme ajan.';
 
   @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Valmistellaan $doneString/$totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'Tallennettu $savedString/$totalString tiedostoa. Ei voitu lukea: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Vapaata tilaa ei ole tarpeeksi. Tämän äänen tallentamiseen tarvitaan noin $gigabytesString Gt.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count tallennetta ei voida yhdistää tiliisi',
+      one: 'Yhtä tallennetta ei voida yhdistää tiliisi',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ne voivat olla toiselta tililtä, jota on käytetty tässä puhelimessa.',
+      one: 'Se voi olla toiselta tililtä, jota on käytetty tässä puhelimessa.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Lataa kaikki';
 
   @override
@@ -17443,4 +17504,10 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekti';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Odottaa lataamista';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Vain laitteella';
 }

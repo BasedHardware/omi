@@ -347,10 +347,12 @@ from_segments_executor = MonitoredThreadPoolExecutor(
     thread_name_prefix="from-segments",
 )
 # Isolate read-only enrichment calls which can outlive their stage waiter.
+# Covers every active from_segments (8), ios_from_segments (4), and
+# macos_from_segments (8) worker plus headroom for abandoned reads.
 from_segments_enrichment_executor = MonitoredThreadPoolExecutor(
     name="from_segments_enrichment",
-    max_workers=8,
-    max_queue_size=4,
+    max_workers=20,
+    max_queue_size=8,
     wait_on_saturation=True,
     thread_name_prefix="from-segments-enrichment",
 )
@@ -363,6 +365,14 @@ ios_from_segments_executor = MonitoredThreadPoolExecutor(
     wait_on_saturation=True,
     thread_name_prefix="ios-from-segments",
 )
+# The same for keyed macOS uploads, kept apart so long Mac notes cannot hold up iOS.
+macos_from_segments_executor = MonitoredThreadPoolExecutor(
+    name="macos_from_segments",
+    max_workers=8,
+    max_queue_size=4,
+    wait_on_saturation=True,
+    thread_name_prefix="macos-from-segments",
+)
 # Optional per-window LID must not hold the shared sync coordination pool.
 # Bound outstanding calls; run_blocking awaits capacity without blocking a loop.
 record_language_executor = MonitoredThreadPoolExecutor(
@@ -371,6 +381,16 @@ record_language_executor = MonitoredThreadPoolExecutor(
     max_queue_size=8,
     wait_on_saturation=True,
     thread_name_prefix="record-language",
+)
+# Strict local intake VAD has a hard caller deadline, but running Python/native VAD
+# work cannot be stopped when that deadline expires. Keep abandoned scans away from
+# the record language pool so repeated timeouts cannot starve ordinary record work.
+intake_vad_executor = MonitoredThreadPoolExecutor(
+    name="intake_vad",
+    max_workers=4,
+    max_queue_size=0,
+    wait_on_saturation=True,
+    thread_name_prefix="intake-vad",
 )
 postprocess_executor = MonitoredThreadPoolExecutor(
     name="postprocess",
@@ -387,12 +407,27 @@ storage_executor = MonitoredThreadPoolExecutor(name="storage", max_workers=128, 
 # Revalidation is the bounded fan-out after batch identity decoding. Keep it
 # shared across conversations so concurrent passes cannot each create a pool.
 BATCH_IDENTITY_REVALIDATION_WORKERS = 8
+# Helpers are offered once per run. A full queue would leave a run to read alone
+# for its whole stage; unused entries are cancelled, so a long queue costs little.
+BATCH_IDENTITY_QUEUE = 512
 batch_identity_revalidation_executor = MonitoredThreadPoolExecutor(
     name="batch_identity_revalidation",
     max_workers=BATCH_IDENTITY_REVALIDATION_WORKERS,
-    max_queue_size=64,
+    max_queue_size=BATCH_IDENTITY_QUEUE,
     wait_on_saturation=True,
     thread_name_prefix="batch-identity-revalidation",
+)
+# Reference lookups before that decoding. Apart from revalidation, so one long
+# conversation's lookups cannot hold up another's last check before saving.
+# Each run also reads on its own thread: N runs in a process make at most N + 8
+# lookups at once and one run at most 9. Runs in their last check share the other
+# eight threads, so both stages together stay within N + 16.
+batch_identity_lookup_executor = MonitoredThreadPoolExecutor(
+    name="batch_identity_lookup",
+    max_workers=BATCH_IDENTITY_REVALIDATION_WORKERS,
+    max_queue_size=BATCH_IDENTITY_QUEUE,
+    wait_on_saturation=True,
+    thread_name_prefix="batch-identity-lookup",
 )
 # Optional playback discovery cannot consume mandatory custody/readback workers.
 # Its process coordinator admits at most two calls; this pool has no queue.
@@ -434,6 +469,13 @@ open_loops_executor = MonitoredThreadPoolExecutor(
     name="open_loops", max_workers=4, max_queue_size=64, thread_name_prefix="openloops"
 )
 
+# Labels-only speaker rerun offers (utils/conversations/speaker_label_rerun.py): one Redis count and one named
+# Cloud Task per timed-out End or v3 summary, off the resolver's thread so a slow Redis or Cloud Tasks never
+# lengthens the pass. A full queue drops the offer (ExecutorSaturatedError), counted as outcome saturated.
+speaker_label_offer_executor = MonitoredThreadPoolExecutor(
+    name="speaker_label_offer", max_workers=2, max_queue_size=64, thread_name_prefix="slr-offer"
+)
+
 _ALL_EXECUTORS = [
     quiet_replay_executor,
     critical_executor,
@@ -452,17 +494,21 @@ _ALL_EXECUTORS = [
     from_segments_executor,
     from_segments_enrichment_executor,
     ios_from_segments_executor,
+    macos_from_segments_executor,
     record_language_executor,
+    intake_vad_executor,
     postprocess_executor,
     cleanup_executor,
     erasure_executor,
     storage_executor,
     batch_identity_revalidation_executor,
+    batch_identity_lookup_executor,
     playback_metadata_executor,
     playback_debt_executor,
     speaker_tag_verify_executor,
     cimd_executor,
     open_loops_executor,
+    speaker_label_offer_executor,
 ]
 
 # refactor: superseded by bounded lifecycle pools when LIFECYCLE_V2_MODE=serve
@@ -743,7 +789,13 @@ def _log_background_failure(name: str, future: "Future[Any]") -> None:
     # grouping the account state as a crash at the openai SDK frame.
     halt_class = getattr(error, 'omi_byok_halt_class', None)
     if isinstance(halt_class, str) and halt_class:
-        logger.warning('background task %s halted reason=%s', name, halt_class)
+        logger.warning(
+            'background task %s halted reason=%s: byok=true failure_class=%s route=background_task/%s',
+            name,
+            halt_class,
+            halt_class,
+            name,
+        )
         return
     # A BYOK provider failure is the user's own provider account state, not a
     # server fault: one structured WARNING, never a traceback at ERROR.
@@ -760,7 +812,7 @@ def _log_background_failure(name: str, future: "Future[Any]") -> None:
 
 
 def _classify_byok_halt_in_context(fn: Callable[P, T]) -> Callable[P, T]:
-    """Run *fn* and, on failure, classify a raw BYOK quota halt while the
+    """Run *fn* and, on failure, classify a raw BYOK provider failure while the
     task's propagated contextvars (validated BYOK keys) are still live.
 
     The conversation boundary answers the same classification as a typed 429;
@@ -780,8 +832,9 @@ def _classify_byok_halt_in_context(fn: Callable[P, T]) -> Callable[P, T]:
             # into the GPU worker runtime image closure.
             gateway_error_contract = importlib.import_module('utils.llm.gateway_error_contract')
 
-            if gateway_error_contract.is_byok_quota_error(error):
-                setattr(error, 'omi_byok_halt_class', 'byok_quota')
+            failure = gateway_error_contract.classify_byok_provider_failure(error)
+            if failure is not None:
+                setattr(error, 'omi_byok_halt_class', failure.failure_class)
             raise
 
     return run

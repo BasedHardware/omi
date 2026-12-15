@@ -62,6 +62,7 @@ from database.firestore_read_metrics import FirestoreReadSite
 from database.legal_holds import DestructiveOperationInProgress, LegalHoldActive, LegalHoldAuthorityUnavailable
 from database.sync_bridges import mark_sync_bridge_cleaned
 from utils.cloud_tasks import is_audio_merge_dispatch_enabled
+from utils.conversations.v3 import Conflict as V3Conflict
 from utils.conversations.action_item_refresh import transfer_donor
 from utils.sync import processing_hold
 from utils.enrichment import outbox as enrichment_outbox
@@ -921,6 +922,10 @@ def refresh_survivor(
     try:
         _refresh_claimed(uid, survivor_id, claimed, owner=owner, skip_processing=skip_processing)
     except Exception as error:
+        if isinstance(error, V3Conflict) and str(error) == 'account_deletion':
+            if settled:
+                raise
+            return
         # A failed refresh must not park the owed refresh behind its own lease for
         # REFRESH_LEASE_SECONDS; compare-and-release so another owner's lease survives.
         try:
@@ -981,6 +986,10 @@ def _refresh_claimed(uid: str, survivor_id: str, claimed: int, *, owner: str, sk
             )
         except FinalizationOwnedElsewhere as error:
             raise processing_hold.finalization_owner_deferral(target_id=survivor_id) from error
+        except V3Conflict as error:
+            if str(error) != 'account_deletion':
+                record_conversation_smart_merge_refresh('failed')
+            raise
         except Exception:
             record_conversation_smart_merge_refresh('failed')
             raise

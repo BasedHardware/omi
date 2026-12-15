@@ -20,11 +20,10 @@ which total candidate loss trips at the routed ratio. An incumbent at
 
 | Candidate share | Minimum bake | Trip floor at 60% incumbent | Trip floor at 77% incumbent |
 | ---: | ---: | ---: | ---: |
-| 10% | 30 min | 10 | 19 |
-| 25% | 20 min | 12 | 22 |
-| 50% | 20 min | 14 | 29 |
-| 75% | 20 min | 9 | 16 |
-| 90% | 20 min | 4 | 7 |
+| 10% | 10 min | 10 | 19 |
+
+The 25%, 50%, 75% and 90% stages were retired on 2026-12-14. After the 10%
+stage passes, 100% of new sockets go to the candidate.
 
 At the 77% example, the first stage needs 19 sessions in the smaller arm and trips
 only on total candidate failure at that floor. With the measured median
@@ -116,9 +115,14 @@ or a timeout restores the recorded incumbent. Rollback makes no request.
 Release checks the final `listen-canary-receipt-RUN_ID-ATTEMPT` artifact for
 the verified serving slot and digest.
 
-The 100% step follows a successful 90% comparison and starts a 20-minute
+The 100% step follows a successful 10% comparison and starts a 5-minute
 watch against the last incumbent reading. After that watch, the promoted
-slot serves and the old slot drains. Both slots must expose the exact
+slot serves and the old slot drains actively. When the old slot's backend
+service keeps removed endpoints for at least 300 s
+(`connectionDraining.drainingTimeoutSec`), the adapter scales the old slot
+to zero. Each pod's preStop then closes its sockets with `1012` over 20 s
+plus 240 s, and the adapter waits at most 420 s. With a shorter LB drain it
+keeps the passive wait for zero sockets. Both slots must expose the exact
 reconnect and stream-error series after the off-peak instrumentation roll
 before peak activation. Release records the 24-hour follow-up reading.
 

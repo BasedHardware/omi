@@ -357,15 +357,20 @@ async def test_shadow_probes_fresh_checks_only_and_writes_no_alias(world, monkey
     monkeypatch.setattr(live_upload, 'packet_diff_mode', lambda _: 'shadow')
     calls = []
 
-    async def evaluate(**kwargs):
-        calls.append(kwargs['mode'])
-        return 'matched'
+    async def prepare_shadow(_paths):
+        calls.append('prepare')
+        return live_upload.record_wal_packet_diff.ShadowHandle(files=[('w.bin', 1, [])], _released=True)
 
-    monkeypatch.setattr(live_upload.record_wal_packet_diff, 'evaluate', evaluate)
+    def launch_shadow(handle, **_kwargs):
+        calls.append('launch')
+        handle.release()
+
+    monkeypatch.setattr(live_upload.record_wal_packet_diff, 'prepare_shadow', prepare_shadow)
+    monkeypatch.setattr(live_upload.record_wal_packet_diff, 'launch_shadow', launch_shadow)
     original_rows = world.store.rows.copy()
     assert (await world.upload()).status_code == 503
     assert (await world.upload()).status_code == 503
-    assert calls == ['shadow']
+    assert calls == ['prepare', 'launch']
     assert world.store.rows == original_rows
     assert world.counts == {'decode': 1, 'fetch': 1, 'artifacts': 1}
 
@@ -375,6 +380,12 @@ async def test_enforce_bypasses_shadow_negative_and_uses_existing_alias(world, m
         return 'matched'
 
     monkeypatch.setattr(live_upload.record_wal_packet_diff, 'evaluate', evaluate)
+
+    async def _noop_shadow(_paths):
+        return None
+
+    monkeypatch.setattr(live_upload.record_wal_packet_diff, 'prepare_shadow', _noop_shadow)
+
     monkeypatch.setattr(live_upload, 'packet_diff_mode', lambda _: 'shadow')
     assert (await world.upload()).status_code == 503
     monkeypatch.setattr(live_upload, 'packet_diff_mode', lambda _: 'enforce')

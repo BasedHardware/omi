@@ -1,13 +1,37 @@
 """Admission protocol fencing and rollback with synthetic content identities."""
 
+import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import json
+import threading
+from types import SimpleNamespace
+from typing import Any, cast
+from unittest.mock import Mock
 
 import pytest
 
+from config.policy import ProjectionPolicy
 from database.batch_pipeline_intake import AdmissionDisabled, admit
+from database.batch_pipeline_projection import ProjectionStore
+from database.batch_pipeline_store import FirestoreStore, Store
+from database.sync_ledger import sync_content_ledger_ref
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from database.batch_pipeline_staging import artifact_id
+from database.batch_pipeline_upload_metrics import INTAKE_SILENCE_DROPS
+from utils.batch_pipeline import intake, intake_silence
+from utils.batch_pipeline.artifacts import ArtifactStore, ProtectionContext
+from utils.batch_pipeline.audio import audio_unit
+from utils.batch_pipeline.contracts import WorkItem, WorkResult
+from utils.batch_pipeline.merge import OrderedMerge
+from utils.batch_pipeline.projection import Projector
+from utils.batch_pipeline.recovery_disposition import silence_payload
+from utils.batch_pipeline.scheduler import Scheduler
+from utils.stt import local_vad
+from utils.sync.legacy_dark import LegacySyncMode
 from config.record_audio import record_identity
+from tests.unit.test_batch_pipeline_artifacts import ObjectClient
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, item
 from utils.batch_pipeline import intake_support
 from utils.batch_pipeline.contracts import ProjectionBinding
@@ -410,7 +434,6 @@ async def test_store_initialization_leaves_event_loop_and_fails_closed(monkeypat
 
 def test_admitted_duration_emits_only_after_new_committed_ownership(cohort, monkeypatch):
     from database import batch_pipeline_intake as module
-    from unittest.mock import Mock
 
     metric = Mock()
     monkeypatch.setattr(module, 'record_correctness', metric)
@@ -629,7 +652,7 @@ def test_deleted_conversation_on_unfinished_upload_still_raises(cohort, monkeypa
         durable_status(store, 'synthetic-owner', 'bp_first')
 
 
-def upload_arguments():
+def upload_arguments() -> dict[str, Any]:
     return dict(
         uid='synthetic-owner',
         job_id='retry',
@@ -691,20 +714,14 @@ def allowance_upload(store, sibling_state='allowance_held'):
 
 
 @pytest.mark.parametrize('sibling_state', ['allowance_held', 'committed'])
-def test_an_upload_parked_on_the_allowance_says_when_without_writes(cohort, monkeypatch, sibling_state):
-    from utils.sync import held_audio_summary
-
+def test_held_upload_has_no_automatic_release_eta(cohort, sibling_state):
     store = MemoryStore()
     allowance_upload(store, sibling_state)
     before = dict(store.rows)
-    from utils.batch_pipeline import intake as intake_module
-
-    monkeypatch.setattr(intake_module.time, 'time', lambda: 1_764_400_000)
-    monkeypatch.setattr(held_audio_summary, 'next_utc_month_start', lambda now=None: 1_764_547_200)
     status = durable_status(store, 'synthetic-owner', 'bp_first')
     assert status['status'] == ('queued' if sibling_state == 'allowance_held' else 'processing')
     assert status['reason_code'] == 'allowance_held'
-    assert status['retry_after'] == 147_200 and status['poll_after_ms'] == 300000
+    assert status.get('retry_after') is None and status['poll_after_ms'] == 300000
     assert store.rows == before
 
 
@@ -714,6 +731,296 @@ def test_an_upload_with_other_waiting_work_keeps_the_plain_queued_answer(cohort,
     allowance_upload(store, sibling_state)
     status = durable_status(store, 'synthetic-owner', 'bp_first')
     assert status['status'] == 'queued' and 'reason_code' not in status and status['poll_after_ms'] == 3000
+
+
+@pytest.fixture
+def vad_intake(cohort, monkeypatch):
+    monkeypatch.setenv('OMI_ENV_STAGE', 'local')
+    store = MemoryStore()
+    monkeypatch.setattr(store, 'namespace', NAMESPACE, raising=False)
+    monkeypatch.setattr(intake, 'FirestoreStore', lambda _: store)
+    monkeypatch.setattr(intake, 'shadow_from_env', lambda store: store)
+    monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda _: LegacySyncMode.DARK)
+    monkeypatch.setattr(intake, 'current_stage', lambda: 'local')
+    monkeypatch.setattr(intake.time, 'time', lambda: 1000.0)
+    monkeypatch.delenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', raising=False)
+    monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'false')
+
+    def authorize(store, work, snapshots):
+        snapshots['user'] = {'language': 'en'}
+        return ProtectionContext('standard', 0)
+
+    def reserve(work, uri, kind, context, *, intake_silence=False, **_):
+        store.rows['artifacts', artifact_id(work.segment_id, uri)] = {
+            'uri': uri,
+            'kind': kind,
+            'owner_id': work.owner_id,
+            'privacy_generation': context.generation,
+            'write_pending_until': datetime.fromtimestamp(1100, timezone.utc),
+            'segment_id': work.segment_id,
+            'intake_silence_result': intake_silence,
+        }
+
+    artifacts = ArtifactStore(
+        ObjectClient(),
+        bucket='synthetic',
+        namespace=NAMESPACE,
+        authorize=lambda _: ProtectionContext('standard', 0),
+        key_for_owner=lambda _: b'k' * 32,
+        register_artifact=reserve,
+    )
+    monkeypatch.setattr(artifacts, 'stage_intake_silence', Mock(wraps=artifacts.stage_intake_silence))
+    monkeypatch.setattr(
+        intake,
+        'select_intake_route',
+        lambda *a, **k: (intake.SttRoute('parakeet', 'none', 'none', 'en'), False, None),
+    )
+    monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
+    monkeypatch.setattr(intake, 'artifacts_for', lambda _: artifacts)
+    monkeypatch.setattr(intake, '_cached_decode_refusal', _no_decode_refusal)
+    classify = Mock(
+        return_value=(
+            SimpleNamespace(language='en', parakeet_safe=True, evidence='audio_lid', confidence=1.0, probe_seconds=0.0),
+            None,
+        )
+    )
+
+    async def classify_unit(*args):
+        return classify(*args)
+
+    monkeypatch.setattr(intake, '_classify_unit', classify_unit)
+    probe = Mock(return_value=[])
+    monkeypatch.setattr(local_vad, 'offline_pcm_speech_segments', probe)
+    return store, artifacts, classify, probe
+
+
+async def _no_decode_refusal(*args):
+    return None, False
+
+
+def one_unit(max_seconds):
+    yield audio_unit(990.0, bytes(32000))
+
+
+def silence_drops():
+    return next(
+        sample.value
+        for metric in INTAKE_SILENCE_DROPS.collect()
+        for sample in metric.samples
+        if sample.name == 'omi_batch_pipeline_intake_silence_drops_total'
+    )
+
+
+@pytest.mark.asyncio
+async def test_intake_rejects_a_replaced_silence_generation_without_publishing_a_receipt(vad_intake):
+    store, artifacts, _, _ = vad_intake
+    stage = artifacts.stage_intake_silence
+
+    def replace_generation(work, *args, **kwargs):
+        uri = stage(work, *args, **kwargs)
+        reservation = store.rows['artifacts', artifact_id(work.segment_id, uri)]
+        reservation.update(result_reservation_id='reserved', result_object_generation='999')
+        return uri
+
+    artifacts.stage_intake_silence = replace_generation
+    before = silence_drops()
+    response = await intake.accept_upload(**upload_arguments(), decode=one_unit)
+    assert response is not None and response.status_code == 503
+    assert not any(table in {'jobs', 'content', 'queues'} for table, _ in store.rows)
+    assert silence_drops() == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('provider_route', [False, True])
+async def test_strict_silence_admits_same_result_as_gpu_with_no_dispatch_and_retains_audio(
+    vad_intake, monkeypatch, provider_route
+):
+    store, artifacts, classify, probe = vad_intake
+    if provider_route:
+        monkeypatch.setattr(
+            intake,
+            'select_intake_route',
+            lambda *a, **k: (intake.SttRoute('provider', 'unsupported_language', 'modulate', 'ja'), True, None),
+        )
+    outbox = Mock(side_effect=AssertionError('silence started a provider outbox'))
+    monkeypatch.setattr(intake, 'outbox_for', outbox)
+    dropped_before = silence_drops()
+
+    response = await intake.accept_upload(**upload_arguments(), decode=one_unit)
+    assert response is not None and response.status_code == 202
+    assert json.loads(bytes(response.body))['status'] == 'processing'  # Ordered projection follows intake.
+    outbox.assert_not_called()
+    classify.assert_not_called()
+    probe.assert_called_once_with(bytes(32000))
+    artifacts.stage_intake_silence.assert_called_once()
+    assert not any(table in {'queues', 'control'} for table, _ in store.rows)
+
+    job = next(value for (table, _), value in store.rows.items() if table == 'jobs')
+    assert job['state'] == 'result_ready'
+    assert job['intake_vad_speech_seconds'] == 0
+    assert job['attempt'] == 0
+    assert not job['requires_compute_admission']
+    result = WorkResult(job['segment_id'], job['result']['result_uri'], 'silence')
+    assert job['result'] == result.to_dict()
+    assert artifacts.load_result(WorkItem.from_dict(job), result.result_uri) == silence_payload(1.0)
+    assert artifacts.fetch_audio(WorkItem.from_dict(job))[:4] == b'RIFF'
+    assert store.rows['artifacts', artifact_id(job['segment_id'], job['audio_uri'])]['cleanup_after'] == (
+        datetime.fromtimestamp(1000, timezone.utc) + timedelta(hours=24)
+    )
+    assert silence_drops() == dropped_before + 1
+    duplicate = upload_arguments()
+    duplicate['job_id'] = 'duplicate'
+    reply = await intake.accept_upload(**duplicate, decode=one_unit)
+    assert reply is not None
+    assert json.loads(bytes(reply.body)) == json.loads(bytes(response.body))
+    assert silence_drops() == dropped_before + 1
+
+    previous = MemoryStore()
+    previous.rows = {key: value for key, value in store.rows.items() if key[0] != 'jobs'}
+    gpu_job = {**job, 'state': 'leased', 'attempt': 1, 'token': 'gpu-lease', 'lease_until': 1100.0}
+    gpu_job.pop('result')
+    previous.rows['jobs', job['segment_id']] = gpu_job
+    assert Scheduler(cast(Store, previous)).complete(result, 'gpu-lease', 1000.0)
+    assert OrderedMerge(store).commit_next(job['owner_id'], 1001.0) == (
+        OrderedMerge(cast(Store, previous)).commit_next(job['owner_id'], 1001.0)
+    )
+    status = _project_silence(store, job, monkeypatch)
+    assert status is not None
+    assert status == _project_silence(previous, job, monkeypatch)
+    assert status['status'] == 'completed'
+    assert status['poll_after_ms'] == 0
+    assert status['result'] == {
+        'new_memories': [],
+        'updated_memories': [],
+        'total_segments': 1,
+        'failed_segments': 0,
+        'errors': [],
+        'outcome': 'expected_silence',
+    }
+
+
+def _project_silence(memory, job, monkeypatch):
+    # Exercise real assignment and completion with the strict document fake.
+    client = StrictFirestore()
+    store = ProjectionStore(cast(FirestoreStore, SimpleNamespace(client=client, namespace=NAMESPACE)))
+    monkeypatch.setattr(store, 'run', lambda operation, **kw: operation(client.transaction()))
+    monkeypatch.setattr(store, '_mirror', lambda *a, **k: None)
+    binding = ProjectionBinding(**job['projection_binding'])
+    client.collection('users').document(binding.owner_id).create({'data_protection_level': 'standard'})
+    policy = ProjectionPolicy()
+    for (table, key), row in memory.rows.items():
+        if table in {'owners', 'jobs', 'results'}:
+            if table == 'jobs':
+                row = {**row, 'policy_parts': {'projection': policy.to_dict()}}
+            store.ref(table, key).create(row)
+    ledger_key = binding.owner_id + '/' + binding.content_id
+    ledger = sync_content_ledger_ref(client, binding.owner_id, binding.content_id)
+    ledger.create(memory.rows['content', ledger_key])
+    projector = Projector.__new__(Projector)
+    projector.store, projector.clock = store, lambda: 1002.0
+    monkeypatch.setattr(projector, 'publish_completion', lambda _, result, **kw: result)
+    sid = job['segment_id']
+    store.session(sid, binding, 1002.0, policy=policy).persist_empty(silence=True)
+    projector.complete_content(sid, binding, policy=policy, silence=True)
+    memory.rows['content', ledger_key] = ledger.get().to_dict()
+    return durable_status(memory, binding.owner_id, binding.job_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('decision', ['disabled', 'error', 'timeout', 'speech', 'stage_error'])
+async def test_no_confident_silence_keeps_compute_admission(vad_intake, monkeypatch, decision):
+    store, artifacts, classify, probe = vad_intake
+    if decision == 'disabled':
+        monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
+    elif decision == 'error':
+        probe.side_effect = RuntimeError('synthetic VAD failure')
+    elif decision == 'timeout':
+        monkeypatch.setattr(intake_silence, 'VAD_TIMEOUT_SECONDS', 0)
+    elif decision == 'stage_error':
+        artifacts.stage_intake_silence.side_effect = RuntimeError('synthetic result staging failure')
+    else:
+        probe.return_value = [{'start': 0.0, 'end': 0.032}]
+
+    response = await intake.accept_upload(**upload_arguments(), decode=one_unit)
+    assert response is not None and response.status_code == 202
+    assert json.loads(bytes(response.body))['status'] == 'queued'
+    classify.assert_called_once()
+    if decision == 'stage_error':
+        artifacts.stage_intake_silence.assert_called_once()
+    else:
+        artifacts.stage_intake_silence.assert_not_called()
+    job = next(value for (table, _), value in store.rows.items() if table == 'jobs')
+    assert job['state'] == 'ready' and job['requires_compute_admission']
+    assert 'cleanup_after' not in store.rows['artifacts', artifact_id(job['segment_id'], job['audio_uri'])]
+    if decision in {'disabled', 'timeout'}:
+        probe.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_timed_out_intake_vad_does_not_occupy_record_language_pool(monkeypatch):
+    from utils.executors import record_language_executor
+
+    pool = ThreadPoolExecutor(max_workers=1)
+    started, release = threading.Event(), threading.Event()
+
+    def blocked_vad(*_):
+        started.set()
+        release.wait(timeout=2)
+        return None, 0.0, []
+
+    monkeypatch.setattr(intake_silence, 'intake_vad_executor', pool)
+    monkeypatch.setattr(intake_silence, 'inspect_audio', blocked_vad)
+    monkeypatch.setattr(intake_silence, 'VAD_TIMEOUT_SECONDS', 0.5)
+    monkeypatch.setattr(intake_silence, 'record_fallback', Mock())
+    try:
+        task = asyncio.create_task(intake_silence.inspect_intake_audio(object(), b''))
+        assert await asyncio.wait_for(asyncio.to_thread(started.wait), timeout=1)
+        assert await task is None
+        assert record_language_executor.submit(lambda: 'available').result(timeout=1) == 'available'
+    finally:
+        release.set()
+        pool.shutdown(wait=True)
+
+
+@pytest.mark.asyncio
+async def test_long_intake_audio_skips_non_cancellable_full_unit_vad(monkeypatch):
+    inspect = Mock(side_effect=AssertionError('long units must bypass full-unit VAD'))
+    monkeypatch.setattr(intake_silence, 'inspect_audio', inspect)
+
+    item = SimpleNamespace(duration_seconds=intake_silence.MAX_VAD_SCAN_SECONDS + 0.01)
+    assert await intake_silence.silence_duration(item, b'') is None
+    inspect.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_sampled_all_silent_upload_skips_fallback_and_language_probe(vad_intake, monkeypatch):
+    store, _, classify, probe = vad_intake
+    monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED', 'true')
+    monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda _: LegacySyncMode.ON)
+    monkeypatch.setattr(intake, '_batch_admission', lambda *_: ('multi', 'unknown_multilingual_conversation'))
+    response = await intake.accept_upload(**upload_arguments(), decode=one_unit)
+    assert response is not None and response.status_code == 202
+    classify.assert_not_called()
+    probe.assert_called_once()
+    assert [row['state'] for (table, _), row in store.rows.items() if table == 'jobs'] == ['result_ready']
+
+
+@pytest.mark.asyncio
+async def test_mixed_upload_keeps_speech_in_the_gpu_ring(vad_intake):
+    store, _, classify, probe = vad_intake
+    probe.side_effect = [[], [{'start': 0.0, 'end': 0.032}]]
+
+    def mixed_units(max_seconds):
+        yield from one_unit(max_seconds)
+        yield audio_unit(992.0, bytes(32000))
+
+    response = await intake.accept_upload(**upload_arguments(), decode=mixed_units)
+    assert response is not None and response.status_code == 202
+    classify.assert_called_once()
+    jobs = sorted((row for (table, _), row in store.rows.items() if table == 'jobs'), key=lambda row: row['capture_at'])
+    assert [job['state'] for job in jobs] == ['result_ready', 'ready']
+    assert Scheduler(store).pull(1001.0)[0].item.segment_id == jobs[1]['segment_id']
 
 
 def test_batch_owned_upload_with_unsupported_language_uses_provider_even_with_legacy_on(cohort):

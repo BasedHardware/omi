@@ -237,6 +237,7 @@ def test_get_executor_metrics_returns_all_pools():
         'speaker_tag_verify',
         'cimd',
         'open_loops',
+        'speaker_label_offer',
     }
     assert expected <= names
     assert names == {executor.name for executor in _ALL_EXECUTORS}
@@ -395,6 +396,63 @@ def test_submit_with_context_logs_byok_quota_halt_without_traceback(caplog):
     # The provider's error body and the SDK traceback must not reach the log.
     assert not any(record.exc_info not in (None, (None, None, None)) for record in caplog.records)
     assert not any('openrouter.ai/settings/credits' in record.message for record in caplog.records)
+
+
+def test_submit_with_context_logs_openrouter_404_and_in_flight_budget_without_traceback(caplog):
+    """Raw OpenRouter 404 restriction and 402 in-flight budget halts stay WARNING with no traceback."""
+    import httpx
+    import openai
+
+    from utils.byok import set_byok_uid, set_validated_byok_keys
+
+    request = httpx.Request('POST', 'https://openrouter.ai/api/v1/chat/completions')
+    workspace_body = {
+        'error': {
+            'message': 'No endpoints found that can be served by your own provider keys. '
+            'This workspace is restricted to BYOK capacity. Add provider keys at https://openrouter.ai/workspaces/default/byok',
+            'code': 404,
+            'metadata': {'failed_routing_step': 'Add BYOK Endpoints'},
+        }
+    }
+    workspace_err = openai.NotFoundError(
+        f'Error code: 404 - {workspace_body}',
+        response=httpx.Response(404, request=request, json=workspace_body),
+        body=workspace_body,
+    )
+    in_flight_body = {
+        'error': {
+            'message': 'This request would exceed your available credits given your current in-flight requests.',
+            'code': 402,
+            'metadata': {'limit_source': 'openrouter_in_flight_budget'},
+        }
+    }
+    in_flight_err = openai.APIStatusError(
+        f'Error code: 402 - {in_flight_body}',
+        response=httpx.Response(402, request=request, json=in_flight_body),
+        body=in_flight_body,
+    )
+
+    set_validated_byok_keys({'openrouter': 'sk-or-byok-unit'}, 'uid_byok_executors')
+    try:
+        for err, expected_class in ((workspace_err, 'byok_invalid_key'), (in_flight_err, 'byok_rate_limit')):
+            caplog.clear()
+            with caplog.at_level(logging.INFO, logger='utils.executors'):
+                future = submit_with_context(_test_executor, lambda e=err: (_ for _ in ()).throw(e))
+                with pytest.raises(openai.APIStatusError):
+                    future.result(timeout=2)
+                time.sleep(0.05)
+
+            assert any(
+                f'halted reason={expected_class}' in r.message
+                and f'byok=true failure_class={expected_class}' in r.message
+                for r in caplog.records
+            )
+            assert not any(r.levelno >= logging.ERROR for r in caplog.records)
+            assert not any(r.exc_info not in (None, (None, None, None)) for r in caplog.records)
+            assert not any('openrouter.ai' in r.message for r in caplog.records)
+    finally:
+        set_validated_byok_keys({}, 'uid_byok_executors')
+        set_byok_uid(None)
 
 
 @pytest.mark.asyncio

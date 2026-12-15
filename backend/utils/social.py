@@ -10,9 +10,7 @@ from pydantic import BaseModel
 from ulid import ULID
 
 from database.apps import (
-    update_app_in_db,
-    upsert_app_to_db,
-    get_persona_by_id_db,
+    save_verified_twitter_persona,
     get_persona_by_username_twitter_handle_db,
     invalidate_public_approved_apps_cache,
 )
@@ -188,7 +186,7 @@ async def verify_latest_tweet(username: str, handle: str) -> Dict[str, Any]:
     return {"tweet": latest_tweet.text, "verified": False}
 
 
-async def upsert_persona_from_twitter_profile(username: str, handle: str, uid: str) -> Dict[str, Any]:
+async def upsert_persona_from_twitter_profile(username: str, handle: str, uid: str) -> Dict[str, Any] | None:
     """Create or update a persona based on Twitter profile and generate memories"""
     # Get Twitter profile data
     profile = await get_twitter_profile(handle)
@@ -196,8 +194,15 @@ async def upsert_persona_from_twitter_profile(username: str, handle: str, uid: s
     # Get tweets
     timeline = await get_twitter_timeline(handle)
 
-    # Create or update persona
-    persona = await run_blocking(db_executor, _create_or_update_persona, profile, username, uid, handle)
+    # Create or update persona using the canonical handle returned by the profile lookup
+    # so mixed-case input matches the existing record before ownership validation.
+    canonical_handle = (profile.profile or handle).strip()
+    existing = await run_blocking(db_executor, get_persona_by_username_twitter_handle_db, username, canonical_handle)
+    if existing is None and canonical_handle != handle:
+        existing = await run_blocking(db_executor, get_persona_by_username_twitter_handle_db, username, handle)
+    if existing is not None and existing.get('uid') != uid:
+        return None
+    persona = _create_or_update_persona(profile, username, uid, existing)
 
     # Generate persona prompt from tweets
     formatted_tweets = [{'tweet': tweet.text, 'posted_at': tweet.created_at} for tweet in timeline.timeline]
@@ -207,7 +212,15 @@ async def upsert_persona_from_twitter_profile(username: str, handle: str, uid: s
     persona['persona_prompt'] = persona_prompt
 
     # Save persona to database
-    await run_blocking(db_executor, upsert_app_to_db, persona)
+    fields = (
+        persona
+        if existing is None
+        else {key: persona[key] for key in ('twitter', 'status', 'approved', 'private', 'persona_prompt')}
+    )
+    if not await run_blocking(
+        db_executor, save_verified_twitter_persona, uid, persona['id'], fields, create=existing is None
+    ):
+        return None
     await run_blocking(db_executor, save_username, username, uid)
     await run_blocking(db_executor, invalidate_public_approved_apps_cache)
 
@@ -217,9 +230,10 @@ async def upsert_persona_from_twitter_profile(username: str, handle: str, uid: s
     return persona
 
 
-def _create_or_update_persona(profile: TwitterProfile, username: str, uid: str, handle: str) -> Dict[str, Any]:
+def _create_or_update_persona(
+    profile: TwitterProfile, username: str, uid: str, persona: Dict[str, Any] | None
+) -> Dict[str, Any]:
     """Create a new persona or update an existing one"""
-    persona = get_persona_by_username_twitter_handle_db(username, handle)
 
     # Create new persona if it doesn't exist
     if not persona:
@@ -258,32 +272,20 @@ def _create_or_update_persona(profile: TwitterProfile, username: str, uid: str, 
     return persona
 
 
-async def add_twitter_to_persona(handle: str, persona_id: str) -> Dict[str, Any]:
-    """Add Twitter account to an existing persona"""
-    persona = await run_blocking(db_executor, get_persona_by_id_db, persona_id)
-    if persona is None:
-        raise ValueError(f"Persona not found: {persona_id}")
+async def add_twitter_to_persona(handle: str, persona_id: str, uid: str) -> bool:
     profile = await get_twitter_profile(handle)
-
-    if 'twitter' not in persona['connected_accounts']:
-        persona['connected_accounts'].append('twitter')
-
-    persona['twitter'] = {
+    twitter = {
         "username": profile.profile,
         "avatar": profile.avatar,
         "connected_at": datetime.now(timezone.utc),
     }
-
-    await run_blocking(db_executor, update_app_in_db, persona)
+    linked = await run_blocking(db_executor, save_verified_twitter_persona, uid, persona_id, {'twitter': twitter})
+    if not linked:
+        return False
     await run_blocking(db_executor, invalidate_public_approved_apps_cache)
-
-    # Get tweets from the Twitter timeline
     timeline = await get_twitter_timeline(handle)
-
-    # Create memories from the tweets
     if timeline and timeline.timeline:
         await run_blocking(
-            postprocess_executor, create_memories_from_twitter_tweets, persona['uid'], persona_id, timeline.timeline
+            postprocess_executor, create_memories_from_twitter_tweets, uid, persona_id, timeline.timeline
         )
-
-    return persona
+    return True

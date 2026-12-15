@@ -26,6 +26,11 @@
   "seed_review_by": "2026-11-15",
   "budget": 147,
   "names": {
+    "K_SERVICE": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-15",
+      "reason": "Cloud Run service identity gates long Finish provider telemetry to Integration (SCA-4434)"
+    },
     "BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED": {
       "owner": "Goal: Churn",
       "review_by": "2027-01-15",
@@ -89,6 +94,11 @@
       "owner": "Goal: Pipeline",
       "review_by": "2026-12-14"
     },
+    "BATCH_ALLOWANCE_GPU_HOLD_RETRY_SECONDS": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-14",
+      "reason": "SCA-5987 Track 1A: GPU admission moves to backend-integration and keeps a 2 h hold apart from its 24 h provider-STT hold."
+    },
     "BATCH_ALLOWANCE_INTAKE_PARK_ENABLED": {
       "owner": "batch-pipeline",
       "review_by": "2026-12-14",
@@ -113,6 +123,10 @@
       "owner": "omi-pipeline",
       "review_by": "2026-12-18",
       "registry": "config/feature-flags.yaml"
+    },
+    "BATCH_PIPELINE_ADMISSION_API_URL": {
+      "owner": "margin / SCA-5987 Track 1A",
+      "review_by": "2027-01-15"
     },
     "BATCH_PIPELINE_API_URL": {
       "seeded": "2026-10-25"
@@ -331,6 +345,11 @@
       "review_by": "2026-12-06",
       "registry": "config/feature-flags.yaml"
     },
+    "BATCH_PIPELINE_PROJECTION_GONE_TARGET_HEAD_ENABLED": {
+      "owner": "omi-pipeline",
+      "review_by": "2027-01-15",
+      "registry": "config/feature-flags.yaml"
+    },
     "BATCH_PIPELINE_PROJECTION_HOLD_LOG_ENABLED": {
       "owner": "omi-pipeline",
       "review_by": "2026-12-08",
@@ -456,6 +475,11 @@
       "review_by": "2026-12-19",
       "registry": "config/feature-flags.yaml"
     },
+    "BATCH_PIPELINE_RETAINED_OPUS_DIGEST_TOLERANCE_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-28",
+      "registry": "config/feature-flags.yaml"
+    },
     "BATCH_PIPELINE_REUSE_LIVE_ENABLED": {
       "seeded": "2026-10-25"
     },
@@ -505,8 +529,8 @@
     },
     "BATCH_PIPELINE_STRICT_VAD_SHADOW_PERCENT": {
       "owner": "Pipeline lead",
-      "review_by": "2026-12-06",
-      "reason": "shadow readout pending; ramp or retire decision on SCA-3850"
+      "review_by": "2026-12-28",
+      "reason": "Retired to 0 after workerSilenceDispositionEnabled shipped at 100%; retain rollback read briefly before deleting the dead shadow code path"
     },
     "BATCH_PIPELINE_SWEEP_AGE_GATE": {
       "owner": "omi-pipeline",
@@ -660,6 +684,16 @@
       "owner": "Pipeline / Omi Control Owners (Sol)",
       "review_by": "2026-12-06",
       "reason": "Preserve vendor policy tuning for prices, caps, GPU floor and language coverage pending a permanent budget slot on SCA-3850"
+    },
+    "BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-14",
+      "reason": "Kill switch for the 2026-12-14 multilingual batch split (SCA-4917): false serves BATCH_VENDOR_ROUTE_TABLE_PREVIOUS; retire both with the next table change once the split reads clean"
+    },
+    "BATCH_VENDOR_ROUTE_TABLE_PREVIOUS": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-14",
+      "reason": "The route table BATCH_VENDOR_ROUTE_TABLE replaced (soniox-unsupported-1127), served only when BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED=false (SCA-4917)"
     },
     "BATCH_VENDOR_ROUTING_ENABLED": {
       "owner": "Pipeline / Omi Control Owners (Sol)",
@@ -1340,6 +1374,11 @@
       "review_by": "2026-12-06",
       "reason": "Production-use review and keep-or-retire decision due December 3 at 16:00 UTC, tracked on SCA-3850."
     },
+    "CLOUD_ADMISSION_GATE_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-26",
+      "registry": "config/feature-flags.yaml"
+    },
     "BATCH_RESULT_PROTOCOL_GUARD_ENABLED": {
       "owner": "pipeline-driver",
       "review_by": "2026-12-17",
@@ -1391,6 +1430,26 @@
       "owner": "Goal: Margin",
       "review_by": "2026-12-24",
       "reason": "SCA-3376 PR-0 telemetry kill switch for upload-answer attribution counters"
+    },
+    "BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "Missing live-target placement for held backlog units: default off, explicit owner list; delete with the switch once the pilot's held missing-target stock is placed"
+    },
+    "BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_OWNERS": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "Missing live-target placement for held backlog units: default off, explicit owner list; delete with the switch once the pilot's held missing-target stock is placed"
+    },
+    "BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "Missing live-target placement for held backlog units: the pilot run id stamped on every conversation placement creates, one for the whole pilot; empty runs nothing; delete with the switch"
+    },
+    "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-31",
+      "reason": "Per-owner Parakeet GPU phrase boosting kill switch: default off until vocabularies flow (PR 2) and a canary qualifies it; delete the switch once it is on at 100%"
     }
   },
   "retired_history": "docs/history/retired-pipeline-flags.json",

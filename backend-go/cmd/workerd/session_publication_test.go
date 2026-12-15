@@ -57,19 +57,37 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 		}
 	}
 	var chunks []session.Chunk
-	scope(func(a queue.Admitting) error {
-		for i, capture := range []float64{101, 100} {
-			key := session.Key(uid, capture, sha256.Sum256([]byte{byte(i)}))
+	admit := func(capture float64, metadata []byte) {
+		t.Helper()
+		scope(func(a queue.Admitting) error {
+			key := session.Key(uid, capture, sha256.Sum256([]byte{byte(capture)}))
 			row, _, err := s.Admit(ctx, a, session.Chunk{UID: uid, Key: key, State: session.Pending, Route: session.GPU,
-				CaptureStart: capture, CaptureEnd: capture + 1, Object: session.ObjectRef{URI: "gs://fixture/clip", Generation: 5}})
+				CaptureStart: capture, CaptureEnd: capture + 1, Metadata: metadata,
+				Object: session.ObjectRef{URI: "gs://fixture/clip", Generation: 5}})
 			if err != nil {
 				return err
 			}
 			chunks = append(chunks, row)
-		}
+			return nil
+		})
+	}
+	admit(100, nil)
+	scope(func(a queue.Admitting) error {
 		return s.Publish(ctx, a, chunks[0].SessionID, now, writer)
 	})
 	sid := chunks[0].SessionID
+	doc := owner.Collection("conversations").Doc(sid)
+	placeholder, setupErr := doc.Get(ctx)
+	if setupErr != nil {
+		t.Fatal(setupErr)
+	}
+	if fields := placeholder.Data(); fields["sync_recorded_end_at"] != time.Unix(101, 0).UTC() || fields["capture_time_trust"] != nil {
+		t.Fatalf("placeholder clock: close=%v trust=%v", fields["sync_recorded_end_at"], fields["capture_time_trust"])
+	}
+	admit(101, []byte(`{"untrusted_capture": true}`))
+	if chunks[1].SessionID != sid {
+		t.Fatalf("late chunk joined %q, want %q", chunks[1].SessionID, sid)
+	}
 	leases, setupErr := s.Claim(ctx, session.GPU, 2, 2, time.Minute)
 	if setupErr != nil || len(leases) != 2 || leases[0].Chunk.CaptureStart != 100 {
 		t.Fatalf("lease order: %+v %v", leases, setupErr)
@@ -114,12 +132,15 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 		}
 		return s.Publish(ctx, a, sid, now.Add(time.Minute), writer)
 	})
-	doc := owner.Collection("conversations").Doc(sid)
 	snapshot, setupErr := doc.Get(ctx)
 	if setupErr != nil {
 		t.Fatal(setupErr)
 	}
 	stored := snapshot.Data()
+	closeAt := time.Unix(102, 0).UTC()
+	if stored["finished_at"] != closeAt || stored["sync_recorded_end_at"] != closeAt || stored["capture_time_trust"] != "untrusted" {
+		t.Fatalf("published clock: finish=%v close=%v trust=%v", stored["finished_at"], stored["sync_recorded_end_at"], stored["capture_time_trust"])
+	}
 	raw, setupErr := json.Marshal(map[string]any{"base64": stored["transcript_segments"]})
 	if setupErr != nil {
 		t.Fatal(setupErr)

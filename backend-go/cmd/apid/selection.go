@@ -52,37 +52,71 @@ func registeredUnits() registry {
 	catalog := appscatalog.Unit(appscatalog.Ports{})
 	catalog.Name = "appscatalog"
 	return registry{
+		// Sorted by unit name (TestRegistrySorted): a unit added on another branch lands on another line.
+		mixed((*batch).actionItems),
+		readUnit(catalog, (*batch).catalog,
+			"/v1/apps", "/v2/apps", "/v2/apps/capability/{capability_id}/grouped", "/v2/apps/search",
+			"/v1/approved-apps", "/v1/apps/popular", "/v1/apps/{app_id}"),
+		full((*batch).sessions),
+		mixed((*batch).chats, "/v2/desktop/messages", "/v2/desktop/messages/reconcile"),
+		mixed((*batch).conversations),
+		readUnit(desktop.Declaration(), (*batch).desktop),
 		readUnit(edge.Unit(edge.Ports{}), (*batch).edge, "/v1/static-map", "/v1/flags"),
+		reads((*batch).entitlements),
+		mixed((*batch).folders),
+		mixed((*batch).goals),
+		mixed((*batch).insights),
+		full((*batch).integrations),
+		reads((*batch).memories),
+		full((*batch).phone),
+		full((*batch).pilot),
+		reads((*batch).review),
+		mixed((*batch).frames, "/v1/conversations/{conversation_id}/shared/screenshots"),
+		mixed((*batch).tasks, "/v1/staged-tasks"),
+		receiptsWait(),
+		statusPoll(),
+		taskPresence(),
+		mixed((*batch).telemetry),
 		readUnit(updates.Declaration(), (*batch).updates,
 			"/v2/firmware/latest", "/v2/firmware/stable", "/v2/firmware/version",
 			"/v2/desktop/appcast.xml", "/v2/desktop/download/latest", "/v2/desktop/download/beta",
 			"/v2/desktop/update-feed/windows", "/v2/desktop/download/windows"),
-		readUnit(catalog, (*batch).catalog,
-			"/v1/apps", "/v2/apps", "/v2/apps/capability/{capability_id}/grouped", "/v2/apps/search",
-			"/v1/approved-apps", "/v1/apps/popular", "/v1/apps/{app_id}"),
-		readUnit(desktop.Declaration(), (*batch).desktop),
-		reads((*batch).entitlements),
-		reads((*batch).memories),
-		reads((*batch).review),
-		mixed((*batch).actionItems),
-		mixed((*batch).chats, "/v2/desktop/messages", "/v2/desktop/messages/reconcile"),
-		mixed((*batch).conversations),
-		mixed((*batch).folders),
-		mixed((*batch).goals),
-		mixed((*batch).insights),
-		mixed((*batch).frames, "/v1/conversations/{conversation_id}/shared/screenshots"),
-		mixed((*batch).tasks, "/v1/staged-tasks"),
-		mixed((*batch).telemetry),
 		mixed((*batch).content),
-		mixed((*batch).users, "/v1/users/language", "/v1/users/transcription-preferences"),
-		full((*batch).integrations),
-		full((*batch).sessions),
-		full((*batch).phone),
-		full((*batch).userAudio),
-		full((*batch).pilot),
 		full((*batch).notifications),
+		mixed((*batch).users, "/v1/users/language", "/v1/users/transcription-preferences"),
+		full((*batch).userAudio),
 		full((*batch).workstreams),
 	}
+}
+
+// receiptsWait admits POST /v2/sync-local-files/receipts/wait to read-only serving. Its only
+// write is the per-account poll counter rl:sync_job_poll:{uid} (Python admit_sync_job_poll),
+// a derived rate-limit cache like the counters behind the approved GET cache reads; it never
+// writes Firestore or Postgres. Its admission is AuthReadOnly: Python's get_current_user_uid
+// also records device hints, which the same phone's upload and status calls to Python keep
+// recording.
+// taskPresence admits POST /v1/conversations/task-presence to read-only serving. Its only
+// write is Python's 15-second result cache entry ail:{uid}:{version}:{fingerprint}, shared
+// byte for byte with backend/database/conversation_task_links.py; it never writes Firestore.
+func taskPresence() UnitDescriptor {
+	d := reads((*batch).taskPresence)
+	d.CacheReads[RouteKey{"POST", "/v1/conversations/task-presence"}] = true
+	return d
+}
+
+func receiptsWait() UnitDescriptor {
+	d := reads((*batch).receiptsWait)
+	d.CacheReads[RouteKey{"POST", "/v2/sync-local-files/receipts/wait"}] = true
+	return d
+}
+
+// statusPoll admits GET /v2/sync-local-files/{job_id} to read-only serving for Go Batch
+// session handles. Its only write is the same per-account poll counter, and its admission
+// is AuthReadOnly for the same reason as receiptsWait's.
+func statusPoll() UnitDescriptor {
+	d := reads((*batch).statusPoll)
+	d.CacheReads[RouteKey{"GET", "/v2/sync-local-files/{job_id}"}] = true
+	return d
 }
 
 func (d UnitDescriptor) approveCache(method, pattern string) bool {

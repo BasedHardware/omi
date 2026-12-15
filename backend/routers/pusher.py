@@ -26,7 +26,13 @@ from utils.pusher_audio_projection import PusherAudioProjection
 from utils.batch_pipeline.record_projection_rebuild import projection_owner_gone
 from utils.pusher_record_barrier import PusherRecordBarrier
 from utils.pusher_storage_budget import RetainedPcmWindow, StoragePcmBudget, storage_pcm_budget_bytes
-from utils.observability.reasons import PusherPcmErrorReason, PusherPcmStage, ReasonFamily, reason_label
+from utils.observability.reasons import (
+    PusherPcmErrorReason,
+    PusherPcmStage,
+    PusherTriggerAuthOutcome,
+    ReasonFamily,
+    reason_label,
+)
 from utils.pusher_receive_metrics import SocketObservation, observe_work
 from utils.pusher_record_finish import (
     ProjectionQueueWaitTimeout,
@@ -48,6 +54,7 @@ from database.legal_holds import DestructiveOperationInProgress
 from utils.conversations.speaker_identity_retry import schedule_completed_identity_retries
 from utils.pusher_finalization import FINALIZATION_RESULT_PROTOCOL_LEGACY, process_conversation_task
 from config.pusher_record import close_notify_enabled, close_fast_path_enabled
+from config.refactor_modes import default_off
 from config.batch_pipeline_projection_rebuild import enabled as projection_debt_enabled
 from utils.pusher_protocol import record_close_ack_frame
 from utils.pusher_record_close import VERSION as RECORD_CLOSE_VERSION, PusherCloseState, result_frame
@@ -116,8 +123,10 @@ from utils.metrics import (
     PUSHER_STORAGE_PCM_BUDGET_LIMIT_BYTES,
     PUSHER_STORAGE_PCM_REFUSALS_TOTAL,
     PUSHER_STORAGE_PCM_ERRORS_TOTAL,
+    PUSHER_TRIGGER_AUTH_TOTAL,
 )
 from utils.readiness import ReadinessGate
+from utils.ws_drain import DRAIN_CLOSE_CODE, PUSHER_DRAIN
 from utils.observability.fallback import record_fallback
 from utils.observability.journeys import JourneyAttempt
 from utils.speaker_learning_jobs import run_authorized_person_learning, schedule_person_voice_learning_retry
@@ -131,8 +140,33 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def _pusher_lifespan(app: Any) -> AsyncIterator[None]:
     if not os.getenv('PUSHER_SHARED_SECRET'):
-        logger.warning('PUSHER_SHARED_SECRET is unset or empty; trigger stream verification is disabled')
+        if _shared_secret_required():
+            logger.error('PUSHER_SHARED_SECRET is unset or empty and required; every trigger stream will be refused')
+        else:
+            logger.warning('PUSHER_SHARED_SECRET is unset or empty; trigger stream verification is disabled')
     yield
+
+
+def _shared_secret_required() -> bool:
+    """Strict trigger-stream auth (SCA-8182). Off: a stream without the header is
+    still admitted so a rolling deploy can mount the secret on either side first.
+    On: refuse a missing secret, a missing header and a mismatch alike."""
+    return default_off('PUSHER_SHARED_SECRET_REQUIRED')
+
+
+def _trigger_auth_outcome(secret: str, presented: Optional[str], required: bool) -> PusherTriggerAuthOutcome:
+    if not secret:
+        return (
+            PusherTriggerAuthOutcome.REJECTED_NO_SECRET if required else PusherTriggerAuthOutcome.UNVERIFIED_NO_SECRET
+        )
+    if presented is None:
+        return (
+            PusherTriggerAuthOutcome.REJECTED_NO_HEADER if required else PusherTriggerAuthOutcome.UNVERIFIED_NO_HEADER
+        )
+    if hmac.compare_digest(presented.encode('latin-1'), secret.encode()):
+        return PusherTriggerAuthOutcome.VERIFIED
+    # A wrong header is refused in both modes, as before the flag existed.
+    return PusherTriggerAuthOutcome.REJECTED_MISMATCH
 
 
 router = APIRouter(lifespan=_pusher_lifespan)
@@ -557,6 +591,7 @@ async def _run_websocket_util_trigger(
     websocket_active = True
     shutdown_event = asyncio.Event()
     websocket_close_code = 1000
+    drain_close_sent = False
     application_failed = False
 
     try:
@@ -1395,7 +1430,7 @@ async def _run_websocket_util_trigger(
         audio_bytes_event.set()
 
     async def receive_tasks() -> None:
-        nonlocal websocket_active
+        nonlocal websocket_active, drain_close_sent
         nonlocal inline_finish_conversation
         nonlocal websocket_close_code
         nonlocal application_failed
@@ -2106,6 +2141,13 @@ async def _run_websocket_util_trigger(
                     application_failed = True
                     break
                 await process_frame(data)
+                if drain_close_requested.is_set():
+                    # Jittered rolling-update close (utils/ws_drain.py), sent between frames
+                    # like uvicorn's SIGTERM close; listen reconnects and replays on 1012.
+                    websocket_close_code, drain_close_sent = DRAIN_CLOSE_CODE, True
+                    await websocket.close(code=DRAIN_CLOSE_CODE)
+                    PUSHER_DRAIN.unregister(drain_key)  # acknowledge: the drain may let SIGTERM through
+                    break
 
         except ProjectionQueueWaitTimeout:
             observation.reason = 'queue_wait_timeout'
@@ -2177,6 +2219,7 @@ async def _run_websocket_util_trigger(
             with observe_work('drain'):
                 await drain_tasks(bg_main_tasks, timeout=BG_DRAIN_TIMEOUT, label="pusher_bg", cancel=False)
 
+    drain_key, drain_close_requested = PUSHER_DRAIN.register_flag()
     try:
         PUSHER_ACTIVE_WS_CONNECTIONS.inc()
         with record_futures.scope():
@@ -2259,10 +2302,11 @@ async def _run_websocket_util_trigger(
 
         if application_failed and observation.reason == 'peer':
             observation.reason = 'application_error'
+        PUSHER_DRAIN.unregister(drain_key)
         PUSHER_ACTIVE_WS_CONNECTIONS.dec()
         journey_attempt.finish(pusher_session_outcome(websocket_close_code, application_failed=application_failed))
 
-        if websocket.client_state == WebSocketState.CONNECTED:
+        if websocket.client_state == WebSocketState.CONNECTED and not drain_close_sent:
             try:
                 await websocket.close(code=websocket_close_code)
             except Exception as e:
@@ -2280,10 +2324,13 @@ async def websocket_endpoint_trigger(
     audio_custody: Optional[int] = None,
     record_close_protocol: Optional[int] = None,
 ) -> None:
-    secret = os.getenv('PUSHER_SHARED_SECRET')
-    if secret and not hmac.compare_digest(
-        websocket.headers.get('X-Pusher-Secret', '').encode('latin-1'), secret.encode()
-    ):
+    outcome = _trigger_auth_outcome(
+        os.getenv('PUSHER_SHARED_SECRET', ''), websocket.headers.get('X-Pusher-Secret'), _shared_secret_required()
+    )
+    PUSHER_TRIGGER_AUTH_TOTAL.labels(
+        outcome=reason_label(ReasonFamily.PUSHER_TRIGGER_AUTH, outcome, PusherTriggerAuthOutcome)
+    ).inc()
+    if outcome.startswith('rejected_'):
         await websocket.close(code=1008)
         return
 

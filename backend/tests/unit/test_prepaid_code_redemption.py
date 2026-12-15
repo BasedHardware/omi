@@ -583,17 +583,22 @@ def test_customer_portal_is_refused_for_a_prepaid_plan(monkeypatch, payment_rout
 
 def test_term_end_has_no_paid_through_grace_for_a_prepaid_plan():
     from routers.payment import _build_subscription_from_stripe_object
+    from utils.cancel_grace_reads import grace_end
 
+    paid = {'id': 'in_1', 'status': 'paid', 'total': 1999, 'amount_paid': 1999}
     ended = _prepaid_stripe_sub(status='canceled', current_period_end=NOW + 3600, cancel_at=NOW - 1)
-    row = _build_subscription_from_stripe_object(ended, grant_cancel_grace=True, now=NOW, period_paid=True)
+    assert grace_end(ended, NOW, paid) is None
+    row = _build_subscription_from_stripe_object(ended, grant_cancel_grace=True, now=NOW, kept_until=None)
     assert row.plan == PlanType.basic
     # An ordinary early cancel still keeps its paid-through grace.
     ordinary = {**ended, 'metadata': {'uid': UID}, 'items': {'data': [{'price': {'id': 'price_any'}}]}}
     import routers.payment as payment
 
+    kept_until = grace_end(ordinary, NOW, paid)
+    assert kept_until == NOW + 3600
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(payment, 'get_plan_type_from_price_id', lambda price_id: PlanType.unlimited_v2)
-        kept = _build_subscription_from_stripe_object(ordinary, grant_cancel_grace=True, now=NOW, period_paid=True)
+        kept = _build_subscription_from_stripe_object(ordinary, grant_cancel_grace=True, now=NOW, kept_until=kept_until)
     assert kept.plan == PlanType.unlimited_v2
 
 

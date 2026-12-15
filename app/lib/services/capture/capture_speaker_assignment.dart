@@ -28,8 +28,9 @@ mixin CaptureSpeakerAssignment on ChangeNotifier {
 
   /// "Not a person" exclusion path for [assignSpeakerToConversation]. The
   /// owning controller implements it: it owns the exclusion state, the
-  /// decision epoch and the transport seam.
-  Future<bool> excludeSpeakerFromConversation(int speakerId, List<String> segmentIds);
+  /// decision epoch and the transport seam. [lineOnly] covers the first of
+  /// [segmentIds] alone, and nothing when that line is gone.
+  Future<bool> excludeSpeakerFromConversation(int speakerId, List<String> segmentIds, {bool lineOnly = false});
   List<String> taggingSegmentIds = [];
 
   Future<void> _speakerAssignmentTail = Future.value();
@@ -45,10 +46,11 @@ mixin CaptureSpeakerAssignment on ChangeNotifier {
     List<String> segmentIds, {
     bool applyToSpeaker = false,
     bool notAPerson = false,
+    bool lineOnly = false,
     (String, String)? voice,
     ValueChanged<CaptureSpeakerSaveOutcome>? onSettled,
   }) async {
-    if (notAPerson) return excludeSpeakerFromConversation(speakerId, segmentIds);
+    if (notAPerson) return excludeSpeakerFromConversation(speakerId, segmentIds, lineOnly: lineOnly);
     final conversationId = speakerAssignmentConversation?.id;
     final sessionId = activeCaptureSessionId;
     if (segmentIds.isEmpty || conversationId == null || speakerAssignmentClosed) return false;
