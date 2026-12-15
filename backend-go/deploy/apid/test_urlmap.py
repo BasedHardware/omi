@@ -501,8 +501,9 @@ def test_header_predicates_exact_regex_and_present():
     preds = {"headerMatches": [{"headerName": "X-App-Platform", "exactMatch": "ios"},
                                {"headerName": "x-app-version", "regexMatch": "1\\.[0-9]+"},
                                {"headerName": "x-poll", "presentMatch": True}]}
-    m = {"defaultService": "py", "routeRules": [
-        {"priority": 1, "matchRules": urlmap.native_matches([("GET", "/a", preds)]), "service": "go"}]}
+    m = {"defaultService": "py", "routeRules": [{"priority": 1, "matchRules": [
+        {"fullPathMatch": "/a", "headerMatches": [{"headerName": ":method", "exactMatch": "GET"}, *preds["headerMatches"]]}],
+        "service": "go"}]}
     ok = (("x-app-platform", "ios"), ("X-App-Version", "1.2"), ("x-poll", ""))  # present with no value
     assert urlmap.resolve(m, "GET", "/a", ok) == {"service": "go"}
     assert urlmap.resolve(m, "GET", "/a", ok[:2]) == {"service": "py"}                       # x-poll absent
@@ -668,3 +669,37 @@ def test_native_matches_emit_query_and_header_predicates_after_the_method():
         urlmap.native_matches([("GET", "/a", {"pathMatch": "/b"})])
     with pytest.raises(ValueError):
         urlmap.native_matches([("GET", "/a", {"queryParameterMatches": [{"name": "q", "regexMatch": "\\1"}]})])
+
+
+def test_a_regex_predicate_is_resolved_but_never_emitted_or_sampled():
+    """Panel F1: a regexMatch selects requests no sampler produces, so a plan or dry diff holding
+    one could not check them. Wave routes refuse it; a map holding one refuses to be sampled."""
+    with pytest.raises(ValueError, match="exactMatch or presentMatch"):
+        urlmap.native_matches([("GET", "/v1/x", {"queryParameterMatches": [{"name": "offset", "regexMatch": "[1-9][0-9]*"}]})])
+    m = api(converted(live()))
+    m["routeRules"].append({"priority": 400, "matchRules": [
+        {"fullPathMatch": "/v1/x", "queryParameterMatches": [{"name": "offset", "regexMatch": "[1-9][0-9]*"}]}], "service": SYNC})
+    assert urlmap.resolve(m, "GET", "/v1/x?offset=20") == {"service": SYNC}
+    with pytest.raises(ValueError, match="cannot sample regexMatch"):
+        urlmap.rule_samples(m)
+
+
+def test_sample_values_are_percent_encoded():
+    """Panel F2: a value holding `&`, a space or `+` is sampled encoded, and its spellings parse."""
+    preds = {"queryParameterMatches": [{"name": "q", "exactMatch": "a&b c+d"}]}
+    (m,) = urlmap.native_matches([("GET", "/x", preds)])
+    url = urlmap.predicate_sample("/x", m)
+    assert url == "/x?q=a%26b%20c%2Bd"
+    rules = {"defaultService": "py", "routeRules": [{"priority": 1, "matchRules": [m], "service": "go"}]}
+    assert urlmap.resolve(rules, "GET", url) == {"unverified": ["go", "py"]}  # raw it is not `a&b c+d`
+    edges = urlmap.edge_samples("/x", m)
+    assert "/x?q=a%26b+c%2Bd" in edges and "/x?q=%61%26b%20c%2Bd" in edges
+
+
+def test_a_partial_segment_prefix_with_predicates_plans():
+    """Panel F3: every sampler uses one path per matchRule, so the plan's own request is not
+    mistaken for another's."""
+    m = api(converted(live()))
+    routes = [("GET", "/v2/sync-local-files/bp_go_*", {"queryParameterMatches": [{"name": "statuses", "exactMatch": "in_progress"}]})]
+    planned = urlmap.managed_plan(m, routes, 300, "apid test", 10, canary.INCUMBENT, canary.TARGET)
+    assert urlmap.managed_weight(planned, routes, 300, "apid test", (0, 10, 100), canary.INCUMBENT, canary.TARGET) == 10

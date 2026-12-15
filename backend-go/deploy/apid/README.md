@@ -277,7 +277,11 @@ builds and checks it (`urlmap.py`, `test_urlmap.py`).
     under `unverified`. A wave that uses predicates must show, by a replay of real traffic, that
     no request of such a shape arrives that Go would answer differently.
   - **Tests and samples.** A URL-map test holds a path with no query, so a predicated request gets
-    no test; the bare path's test still asserts `backend`.
+    no test; the bare path's test still asserts `backend`. Samples percent-encode names and values.
+  - **Regex is read, not emitted.** `resolve` reads a `regexMatch` already in the map. A wave route
+    takes only `exactMatch` or `presentMatch`, and a map holding a `regexMatch` refuses to be
+    sampled, so its dry diff and plans stop: no sampler can produce the requests a regex selects,
+    and an unsampled rule would pass the checks unseen.
   - **Ownership.** A plan claims a rule on its own paths only when that rule holds no query or
     header predicate. Another owner's predicated rule stays, and the fall-through check refuses it
     if it intercepts the wave's requests.
