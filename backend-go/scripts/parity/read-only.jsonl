@@ -19,6 +19,7 @@
 {"method":"GET","path":"/v2/chat-sessions/fixture"}
 {"method":"GET","path":"/v2/desktop/messages"}
 {"method":"GET","path":"/v2/desktop/messages/reconcile"}
+{"method":"GET","path":"/v1/conversations","query":{"include_discarded":"false","limit":"1","offset":"0","statuses":"in_progress"}}
 {"method":"GET","path":"/v1/conversations/count"}
 {"method":"GET","path":"/v1/conversations/hidden-noise-counts"}
 {"method":"GET","path":"/.well-known/apple-developer-domain-association.txt"}

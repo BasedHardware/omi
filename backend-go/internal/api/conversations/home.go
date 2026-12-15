@@ -5,11 +5,16 @@ import (
 	"time"
 )
 
-func renderPage(row Detail, now time.Time) map[string]any {
+// RenderPage is Render plus the Home list step.
+func RenderPage(row Detail, now time.Time) map[string]any {
 	body := Render(row)
 	anchor := row.CreatedAt
 	if row.FinishedAt != nil {
 		anchor = *row.FinishedAt
+	}
+	if row.Noise {
+		body["home_step"] = "noise"
+		return body
 	}
 	switch row.Status {
 	case "completed":
