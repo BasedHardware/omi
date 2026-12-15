@@ -7,6 +7,10 @@ envStage: prod
 # ro-prod 2026-12-15T04:40Z). apid serves Python's effective limits only when this matches it.
 rateLimitBoost: 100
 trafficEnabled: false
+# The wave gate and the deletion-gate counters (omi_apid_*) need apid's /metrics in Managed
+# Prometheus: two pods, one 15 s scrape target each.
+podMonitoring:
+  enabled: true
 image:
   repository: gcr.io/based-hardware/apid
   tag: ""

@@ -75,7 +75,7 @@ func TestBatchManifest(t *testing.T) {
 func TestBatchRejectsBeforeBoot(t *testing.T) {
 	for _, args := range [][]string{{"--mode=read-only"}, {"--mode=read-only", "--allowlist=edge,unknown"}, {"--mode=read-only", "--allowlist=edge", "--allowlist=edge"}, {"--mode=read-only", "--allowlist=edge,edge"},
 		{"--dump-routes", "--ops-listen=127.0.0.1:0"},
-		{"--mode=read-only", batchUnits, "--ops-listen=0.0.0.0:9090"}} {
+		{"--mode=read-only", batchUnits, "--ops-listen=10.0.0.1:9090"}} {
 		if err := run(t.Context(), args, io.Discard, registeredUnits()); err == nil {
 			t.Fatalf("accepted %v", args)
 		}
