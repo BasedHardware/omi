@@ -568,6 +568,9 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         _count_query_shape(cost)
         app, fake_redis = _hermetic_app(project, stub, blocked, unit, given.get('env'))
 
+        # A seeded document's update time is a server timestamp too; under load seeding runs
+        # seconds before the request, so the masked window starts here.
+        seeded = time.time()
         emulator.clear()
         emulator.seed(given.get('firestore') or {})
         _seed_side_stores(given, fake_redis)
@@ -609,7 +612,7 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
     errors.extend(f'provider call matched no given.providers row: {c["method"]} {c["path"]}' for c in stub.unmatched)
 
     hits: list[str] = []
-    window = (started, finished)
+    window = (min(seeded, started), finished)
     then = {
         'status': response.status_code,
         'headers': _response_headers(response),
