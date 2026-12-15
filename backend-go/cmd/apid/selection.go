@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/adminopstail"
 	"github.com/BasedHardware/omi/backend-go/internal/api/appscatalog"
 	"github.com/BasedHardware/omi/backend-go/internal/api/desktop"
 	"github.com/BasedHardware/omi/backend-go/internal/api/edge"
@@ -63,6 +64,7 @@ func registeredUnits() registry {
 			"/v1/apps", "/v2/apps", "/v2/apps/capability/{capability_id}/grouped", "/v2/apps/search",
 			"/v1/approved-apps", "/v1/apps/popular", "/v1/apps/{app_id}"),
 		readUnit(desktop.Declaration(), (*batch).desktop),
+		readUnit(adminopstail.PromptsDeclaration(), (*batch).desktopPrompts),
 		readUnit(mcpoauth.MetadataDeclaration(), (*batch).mcpMetadata),
 		readUnit(userstail.AccountReadsDeclaration(), (*batch).accountReads),
 		reads((*batch).entitlements),

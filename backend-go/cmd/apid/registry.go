@@ -7,11 +7,13 @@ import (
 	"os"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/accountreadsstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/adminopstailstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/appsstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/desktopstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/updatesstore"
+	"github.com/BasedHardware/omi/backend-go/internal/api/adminopstail"
 	"github.com/BasedHardware/omi/backend-go/internal/api/appscatalog"
 	"github.com/BasedHardware/omi/backend-go/internal/api/desktop"
 	"github.com/BasedHardware/omi/backend-go/internal/api/edge"
@@ -28,7 +30,7 @@ import (
 // making it a startup or readiness dependency.
 func requiresRedis(name string) bool {
 	switch name {
-	case "userstail", "account-reads", "mcp-metadata", "memories", "review", "entitlements", "chat-sessions", "conversations", "folders", "insights", "screen-frames", "workstreams":
+	case "userstail", "account-reads", "desktop-prompts", "mcp-metadata", "memories", "review", "entitlements", "chat-sessions", "conversations", "folders", "insights", "screen-frames", "workstreams":
 		return false
 	default:
 		return true
@@ -81,6 +83,17 @@ func (b *batch) edge() (apix.Unit, error) {
 // Python's before the unit takes traffic.
 func (b *batch) mcpMetadata() (apix.Unit, error) {
 	return mcpoauth.MetadataUnit(mcpoauth.MetadataConfig{Issuer: os.Getenv("MCP_AUTHORIZATION_SERVER_URL"), Resource: os.Getenv("MCP_RESOURCE_URL")})
+}
+
+func (b *batch) desktopPrompts() (apix.Unit, error) {
+	if b.docs == nil {
+		return adminopstail.PromptsDeclaration(), nil
+	}
+	prompts, err := adminopstailstore.NewPrompts(b.docs, clock.System{})
+	if err != nil {
+		return apix.Unit{}, err
+	}
+	return adminopstail.PromptsUnit(adminopstail.PromptsPorts{Prompts: prompts})
 }
 
 func (b *batch) accountReads() (apix.Unit, error) {

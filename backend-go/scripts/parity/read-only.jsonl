@@ -108,3 +108,4 @@
 {"method":"HEAD","path":"/.well-known/oauth-protected-resource/v1/mcp/sse"}
 {"method":"GET","path":"/v1/account/cutover/control"}
 {"method":"GET","path":"/v1/users/deletion-status"}
+{"method":"GET","path":"/v2/desktop/prompts"}
