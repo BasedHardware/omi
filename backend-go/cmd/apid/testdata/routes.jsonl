@@ -1,3 +1,5 @@
+{"unit":"account-reads","method":"GET","path":"/v1/account/cutover/control","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
+{"unit":"account-reads","method":"GET","path":"/v1/users/deletion-status","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"action-items","method":"DELETE","path":"/v1/action-items/{action_item_id}","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
 {"unit":"action-items","method":"GET","path":"/v1/action-items","effect":"read_with_cache","auth_activity":"with_activity_hooks","mountable_in_mode":false}
 {"unit":"action-items","method":"GET","path":"/v1/action-items/ids","effect":"pure_read","auth_activity":"with_activity_hooks","mountable_in_mode":false}
@@ -60,6 +62,7 @@
 {"unit":"desktop","method":"GET","path":"/{$}","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"desktop","method":"POST","path":"/v2/agent/provision","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"desktop","method":"POST","path":"/v2/agent/vm/stop-self","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
+{"unit":"desktop-prompts","method":"GET","path":"/v2/desktop/prompts","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"edge","method":"GET","path":"/metrics","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"edge","method":"GET","path":"/v1/flags","effect":"read_with_cache","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"edge","method":"GET","path":"/v1/frame-requests/temporary/{request_id}/image","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
@@ -127,6 +130,14 @@
 {"unit":"integrations","method":"GET","path":"/v1/messaging/links","effect":"read_with_cache","auth_activity":"with_activity_hooks","mountable_in_mode":false}
 {"unit":"integrations","method":"GET","path":"/v1/x/connection-status","effect":"pure_read","auth_activity":"with_activity_hooks","mountable_in_mode":false}
 {"unit":"integrations","method":"GET","path":"/v1/x/posts","effect":"pure_read","auth_activity":"with_activity_hooks","mountable_in_mode":false}
+{"unit":"mcp-metadata","method":"GET","path":"/.well-known/oauth-authorization-server","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
+{"unit":"mcp-metadata","method":"GET","path":"/.well-known/oauth-protected-resource","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
+{"unit":"mcp-metadata","method":"GET","path":"/.well-known/oauth-protected-resource/v1/mcp","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
+{"unit":"mcp-metadata","method":"GET","path":"/.well-known/oauth-protected-resource/v1/mcp/sse","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
+{"unit":"mcp-metadata","method":"HEAD","path":"/.well-known/oauth-authorization-server","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
+{"unit":"mcp-metadata","method":"HEAD","path":"/.well-known/oauth-protected-resource","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
+{"unit":"mcp-metadata","method":"HEAD","path":"/.well-known/oauth-protected-resource/v1/mcp","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
+{"unit":"mcp-metadata","method":"HEAD","path":"/.well-known/oauth-protected-resource/v1/mcp/sse","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"memories","method":"GET","path":"/v3/memories/review-queue/{review_id}","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"phone-calls","method":"DELETE","path":"/v1/phone/numbers/{phone_number_id}","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
 {"unit":"phone-calls","method":"GET","path":"/v1/phone/numbers","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}

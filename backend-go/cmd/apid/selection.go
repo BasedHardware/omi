@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/adminopstail"
 	"github.com/BasedHardware/omi/backend-go/internal/api/appscatalog"
 	"github.com/BasedHardware/omi/backend-go/internal/api/desktop"
 	"github.com/BasedHardware/omi/backend-go/internal/api/edge"
+	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates"
+	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
 )
@@ -53,6 +56,7 @@ func registeredUnits() registry {
 	catalog.Name = "appscatalog"
 	return registry{
 		// Sorted by unit name (TestRegistrySorted): a unit added on another branch lands on another line.
+		readUnit(userstail.AccountReadsDeclaration(), (*batch).accountReads),
 		mixed((*batch).actionItems),
 		readUnit(catalog, (*batch).catalog,
 			"/v1/apps", "/v2/apps", "/v2/apps/capability/{capability_id}/grouped", "/v2/apps/search",
@@ -61,12 +65,14 @@ func registeredUnits() registry {
 		mixed((*batch).chats, "/v2/desktop/messages", "/v2/desktop/messages/reconcile"),
 		mixed((*batch).conversations),
 		readUnit(desktop.Declaration(), (*batch).desktop),
+		readUnit(adminopstail.PromptsDeclaration(), (*batch).desktopPrompts),
 		readUnit(edge.Unit(edge.Ports{}), (*batch).edge, "/v1/static-map", "/v1/flags"),
 		reads((*batch).entitlements),
 		mixed((*batch).folders),
 		mixed((*batch).goals),
 		mixed((*batch).insights),
 		full((*batch).integrations),
+		readUnit(mcpoauth.MetadataDeclaration(), (*batch).mcpMetadata),
 		reads((*batch).memories),
 		full((*batch).phone),
 		full((*batch).pilot),

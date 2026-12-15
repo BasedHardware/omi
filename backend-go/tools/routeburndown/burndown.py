@@ -9,7 +9,8 @@ Joins four inputs and prints a Markdown table plus totals by status:
 - WAVES.json: `backend-go/deploy/apid/waves.json` (2A to 2C). Until Lane A merges it, read it from its branch:
   `git show origin/lane/apid-rolling-waves:backend-go/deploy/apid/waves.json > waves.json`.
 - TRAFFIC.csv: `service,method,template,requests,request_seconds,...`, one aggregate row per
-  collapsed path template (`traffic.sql`). Route templates and counts only; keep it out of Git.
+  Python route (`traffic_query.py`; matched routes at any volume). Route templates and counts only;
+  keep it out of Git.
 
 Statuses, first match wins:
 1. `decided.json` (beside this file): decided waves, parity gaps, slices, never-route paths, whole units.
@@ -17,10 +18,11 @@ Statuses, first match wins:
 3. apid mounts it read-only: a non-GET is `in wave 2D`; a GET is `ported, wave-ready`, or
    `ported, not wired` when it needs the production activity hook apid does not have yet.
 4. apid has it only in full mode (a write): `ported, not at parity`, as no write has replay parity.
-5. A path literal in a Go package under `internal/api` that no binary imports, whose source also names
-   the method: `ported, not wired` (inferred from source; method and path are not paired).
+5. A route declared in a Go package under `internal/api` that no binary imports: `ported, not wired`.
+   Inferred from source: a method declared with its path must match; a path built in a loop counts
+   with any method the package names, noted `method inferred`.
 6. Otherwise `not ported`. Traffic that matches no Python route is listed as `(no Python route)`; the
-   query's `(classes under 50)` remainder is listed as unattributed.
+   query's `(unmatched classes under 50)` remainder is listed as unattributed.
 """
 
 from __future__ import annotations
@@ -59,10 +61,33 @@ def template_regex(path: str) -> re.Pattern:
     )
 
 
-def unwired_literals(go_root: Path) -> dict[str, tuple[set[str], set[str]]]:
-    """(string literals, HTTP method literals) per internal/api package that no cmd/ file imports.
+# A Go string expression: literals and identifiers joined by `+` (`local + "/receipts/wait"`).
+_EXPR = r'(?:"[^"\n]*"|[A-Za-z_]\w*)(?:\s*\+\s*(?:"[^"\n]*"|[A-Za-z_]\w*))*'
+_CONST = re.compile(r'^\s*(?:const\s+|var\s+)?([A-Za-z_]\w*)\s*=\s*(' + _EXPR + r')\s*$', re.M)
+# A method declared together with its path: `{"GET", path}`, `Method: "GET", Pattern: path`, `add("GET", path`.
+_PAIR = re.compile(r'"(GET|HEAD|POST|PUT|PATCH|DELETE)"\s*,\s*(?:Pattern:\s*)?(' + _EXPR + ')')
 
-    A route built as `prefix + "tail"` is caught by joining two literals of the same package.
+
+def _resolve(expr: str, consts: dict[str, str]) -> str | None:
+    out = ''
+    for part in re.split(r'\s*\+\s*', expr):
+        if part.startswith('"'):
+            out += part[1:-1]
+        elif part in consts:
+            out += consts[part]
+        else:
+            return None
+    return out
+
+
+def unwired_literals(go_root: Path) -> dict[str, tuple[set[str], set[str], dict[str, set[str]]]]:
+    """(string literals, method literals, {path: methods declared with it}) per internal/api
+    package that no cmd/ file imports.
+
+    Pairs come from a method literal followed by a path expression whose constants resolve in the
+    package. A route built in a loop or helper has no pair; its path then counts with any method
+    the package names (`method inferred`), and a route built as `prefix + "tail"` is caught by
+    joining two literals of the same package.
     """
     imported = set()
     for f in (go_root / 'cmd').rglob('*.go'):
@@ -71,26 +96,40 @@ def unwired_literals(go_root: Path) -> dict[str, tuple[set[str], set[str]]]:
     for pkg in sorted(p for p in (go_root / 'internal' / 'api').iterdir() if p.is_dir()):
         if pkg.name in imported:
             continue
-        lits, methods = set(), set()
-        for f in pkg.glob('*.go'):
-            if not f.name.endswith('_test.go'):
-                text = f.read_text()
-                lits.update(re.findall(r'"([^"\s]+)"', text))
-                methods.update(re.findall(r'"(GET|HEAD|POST|PUT|PATCH|DELETE)"', text))
-        out[pkg.name] = ({norm(s) for s in lits}, methods)
+        texts = [f.read_text() for f in pkg.glob('*.go') if not f.name.endswith('_test.go')]
+        lits, methods, consts, pairs = set(), set(), {}, defaultdict(set)
+        for text in texts:
+            lits.update(re.findall(r'"([^"\s]+)"', text))
+            methods.update(re.findall(r'"(GET|HEAD|POST|PUT|PATCH|DELETE)"', text))
+        defs = [m for text in texts for m in _CONST.findall(text)]
+        for _ in range(4):  # constants built from constants
+            for name, expr in defs:
+                if (value := _resolve(expr, consts)) is not None:
+                    consts[name] = value
+        for text in texts:
+            for method, expr in _PAIR.findall(text):
+                if (path := _resolve(expr, consts)) is not None and path.startswith('/'):
+                    pairs[norm(path)].add(method)
+        out[pkg.name] = ({norm(s) for s in lits}, methods, dict(pairs))
     return out
 
 
-def unwired_unit(method: str, path: str, literals: dict[str, tuple[set[str], set[str]]]) -> str | None:
+def unwired_unit(method: str, path: str, literals) -> tuple[str, bool] | None:
+    """(package, paired) for the first unwired package that declares this route, else None.
+
+    A path the package pairs with methods counts only for those methods.
+    """
     want = norm(path)
-    for unit, (lits, methods) in literals.items():
-        if method not in methods:
+    for unit, (lits, methods, pairs) in literals.items():
+        if want in pairs:
+            if method in pairs[want]:
+                return unit, True
             continue
-        if want in lits:
-            return unit
-        for lit in lits:
-            if lit.startswith('/') and want.startswith(lit) and want[len(lit) :] in lits:
-                return unit
+        if method in methods and (
+            want in lits
+            or any(lit.startswith('/') and want.startswith(lit) and want[len(lit) :] in lits for lit in lits)
+        ):
+            return unit, False
     return None
 
 
@@ -127,8 +166,10 @@ def classify(python, apid_all, apid_ro, waves, decided, literals):
             out[key] = ('ported, not wired', unit, 'needs production activity hook', None)
         elif go:
             out[key] = ('ported, not at parity', unit, 'not mountable read-only', None)
-        elif u := unwired_unit(r['method'], r['path'], literals):
-            out[key] = ('ported, not wired', u, 'package not imported by apid', None)
+        elif found := unwired_unit(r['method'], r['path'], literals):
+            u, paired = found
+            note = 'package not imported by apid' + ('' if paired else '; method inferred')
+            out[key] = ('ported, not wired', u, note, None)
         else:
             out[key] = ('not ported', '', '', None)
     return out
@@ -143,11 +184,16 @@ def segments_match(template: str, observed: str) -> bool:
 def join(python, status, traffic):
     """Rows {service, method, path, requests, seconds, status, unit, note}, traffic matched in route order."""
     compiled = [(r['method'], r['path'], template_regex(r['path'])) for r in python]
+    routes = {(r['method'], r['path']) for r in python}
     rows: dict[tuple, dict] = {}
     seen = set()
     for t in traffic:
-        match = next(((m, p) for m, p, rx in compiled if m == t['method'] and rx.match(t['template'])), None) or next(
-            ((m, p) for m, p, _ in compiled if m == t['method'] and segments_match(p, t['template'])), None
+        # traffic_query.py reads a matched class out under its Python template: take that route first.
+        exact = (t['method'], t['template']) if (t['method'], t['template']) in routes else None
+        match = (
+            exact
+            or next(((m, p) for m, p, rx in compiled if m == t['method'] and rx.match(t['template'])), None)
+            or next(((m, p) for m, p, _ in compiled if m == t['method'] and segments_match(p, t['template'])), None)
         )
         if match is None:
             key = (t['service'], t['method'], t['template'])
@@ -155,7 +201,7 @@ def join(python, status, traffic):
                 ('never', '', 'CORS preflight', None)
                 if t['method'] == 'OPTIONS'
                 else (
-                    ('not ported', '', 'unattributed: classes under 50 requests', None)
+                    ('not ported', '', 'unattributed: unmatched classes under 50', None)
                     if t['template'].startswith('(')
                     else ('not ported', '', '(no Python route)', None)
                 )

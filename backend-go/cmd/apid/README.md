@@ -73,18 +73,21 @@ allowlist before any client opens.
 
 | Unit | Routes | Read handlers | Read GETs | Mountable reads | Mountable GETs |
 | --- | ---: | ---: | ---: | ---: | ---: |
+| account-reads | 2 | 2 | 2 | 2 | 2 |
 | action-items | 18 | 8 | 8 | 1 | 1 |
 | appscatalog | 15 | 15 | 15 | 15 | 15 |
 | authsession | 5 | 0 | 0 | 0 | 0 |
 | chat-sessions | 9 | 5 | 5 | 5 | 5 |
 | conversations | 8 | 3 | 3 | 3 | 3 |
 | desktop | 7 | 7 | 5 | 7 | 5 |
+| desktop-prompts | 1 | 1 | 1 | 1 | 1 |
 | edge | 16 | 16 | 11 | 16 | 11 |
 | entitlements | 6 | 6 | 6 | 6 | 6 |
 | folders | 9 | 2 | 2 | 2 | 2 |
 | goals | 18 | 9 | 9 | 9 | 9 |
 | insights | 9 | 4 | 4 | 4 | 4 |
 | integrations | 9 | 9 | 9 | 0 | 0 |
+| mcp-metadata | 8 | 8 | 4 | 8 | 4 |
 | memories | 1 | 1 | 1 | 1 | 1 |
 | phone-calls | 6 | 0 | 0 | 0 | 0 |
 | pilot | 2 | 0 | 0 | 0 | 0 |
