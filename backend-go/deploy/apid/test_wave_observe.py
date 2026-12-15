@@ -124,16 +124,18 @@ def test_p99_is_nearest_rank():
     assert wave_observe._p99([float(i) for i in range(1, 101)]) == 99.0 and wave_observe._p99([]) == 0
 
 
-def pod(revision=REVISION, restarts=0, memory='512Mi'):
-    return {'metadata': {'labels': {'omi_image_revision': revision}},
+def pod(revision=REVISION, restarts=0, memory='512Mi', name='apid-a', created='2026-12-15T14:56:51Z'):
+    return {'metadata': {'labels': {'omi_image_revision': revision}, 'name': name, 'creationTimestamp': created},
             'spec': {'containers': [{'name': 'apid', 'resources': {'limits': {'memory': memory}}}]},
             'status': {'containerStatuses': [{'restartCount': restarts}]}}
 
 
 def test_pods_reads_revisions_restarts_and_peak_memory():
-    revisions, health = wave_observe.pods({'items': [pod(), pod(restarts=2)]}, 'apid-a 3m 100Mi\napid-b 4m 200Mi\n')
+    revisions, health = wave_observe.pods({'items': [pod(), pod(restarts=2, name='apid-b', created='2026-12-15T17:27:59Z')]},
+                                          'apid-a 3m 100Mi\napid-b 4m 200Mi\n')
     assert revisions == [REVISION]
-    assert health == {'pods': 2, 'restarts': 2, 'max_memory_bytes': 200 * 2**20, 'memory_limit_bytes': 512 * 2**20}
+    assert health == {'pods': 2, 'restarts': 2, 'max_memory_bytes': 200 * 2**20, 'memory_limit_bytes': 512 * 2**20,
+                      'created': {'apid-a': '2026-12-15T14:56:51Z', 'apid-b': '2026-12-15T17:27:59Z'}}
 
 
 @pytest.mark.parametrize(('items', 'top'), [
@@ -153,7 +155,7 @@ def test_observation_feeds_the_gate(monkeypatch):
         [entry('POST', 200, receipts + f'?n={i % 50}', BACKEND, '20.000s') for i in range(3600)]
     obs = observe('receipts-wait', entries)
     _, health = wave_observe.pods({'items': [pod(memory='1Gi')]}, 'a 1m 100Mi')
-    obs.update(revisions=[REVISION], pods=health)
+    obs.update(revisions=[REVISION], pods=health, window={'start': '2026-12-15T16:39:10Z', 'end': '2026-12-15T17:39:10Z'})
     result = wave_plan.gate(obs, 'receipts-wait', REVISION, 10)
     assert result['decision'] == 'ADVANCE' and result['to_weight'] == 50
     assert result['routes'] == {'POST /v2/sync-local-files/receipts/wait': 'url'}

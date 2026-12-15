@@ -685,6 +685,36 @@ no automatic acceptance: the lead decides at stage time from the incumbent count
 overrides a 5xx, latency, method, parity or pod breach; each returns `ROLLBACK` to 0, and the
 inverse from any stage is `plan --to-weight 0`.
 
+**Pod replacement (SCA-9167).** The gate holds with `pods-replaced:<names>` when any apid pod
+was created after the window started: a pod swapped on the same revision shows in neither
+restarts nor revisions, and requests to the leaving pod may have failed. Restart the window from
+the replacement. `wave_observe.py` records each pod's `creationTimestamp` in `pods.created`, and
+the gate refuses an observation without it or without `window.start`.
+
+The wave 2A rollback (2026-12-15T17:39Z) came from one such swap: a cluster-autoscaler node
+scale-down deleted an apid pod, apid stopped accepting on SIGTERM, and the load balancer kept
+routing to it until the NEG detach finished (11.8 to 12.5 s per detach in the audit log), so one
+request got `503 failed_to_connect_to_backend`. The chart now sleeps 25 s in `preStop`, so a
+leaving pod serves until it is detached, and `terminationGracePeriodSeconds` is 45 (the sleep,
+apid's 8 s shutdown, the 2 s ops probe window and margin). apid pods have no node selector or
+spread constraint and land on any pool, so scale-downs of other workloads evict them; the PDB
+(`minAvailable: 1`) keeps one serving.
+
+The load-balancer side is not in this chart. Apply it only after an `apid-install` of this chart
+serves and every apid pod shows the `preStop` (`kubectl get pod -o jsonpath='{.spec.containers[0].lifecycle}'`),
+in this order, each with its rollback:
+
+| # | Change (David or Release; production infrastructure) | Rollback |
+| --- | --- | --- |
+| 0 | before either: `gcloud compute backend-services export custom-domains-api-omi-me-apid-49a4-be --global --destination=apid-be-before.yaml` | (the rollback source for 2) |
+| 1 | `gcloud compute backend-services update custom-domains-api-omi-me-apid-49a4-be --global --connection-draining-timeout=30` (now 0): requests already on a detaching endpoint finish instead of being cut | the same with `=0` |
+| 2 | optional: outlier detection on the same backend service (consecutive 5xx and gateway failures), so a failing endpoint is ejected between health checks | `gcloud compute backend-services import custom-domains-api-omi-me-apid-49a4-be --global --source=apid-be-before.yaml` |
+
+The health check (`prod-apid-healthcheck`, HTTP `/health` on 8080, 10 s interval, 2 failures)
+and the four zonal NEGs (`prod-apid-neg` in a, b, c, f, all attached) stay as they are. The GKE
+event "NEG is not attached to any BackendService with health checking" is the NEG controller's
+view of a backend service it did not create; it means only that no NEG readiness gate is added.
+
 **Volumes and what Logging keeps.** Logging keeps one in ten 2xx/3xx and 429 request entries and
 every other 4xx and 5xx: the `_Default` sink exclusions `cost-audit-alb-success-sample` (load
 balancer), `cost-audit-cloud-run-success-sample` (Cloud Run) and `cost-request-429-sample` drop the
