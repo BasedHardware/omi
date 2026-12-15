@@ -1,13 +1,13 @@
-package updatesstore_test
+package apidreplay
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -15,16 +15,20 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/updatesstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates"
+	"github.com/BasedHardware/omi/backend-go/internal/api/updates/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/safehttp"
 )
 
+// The updates unit's recorded parity case (U1, SCA-9167): the real GitHub client against a stub
+// that serves the case's rows, the real release-list store on Redis, and the unit's route.
+
 // recordedCase is the part of a parity-case/v1 file (recorded from Python by
 // parity/port_goldens) this replay reads.
-type recordedCase struct {
+type updatesCase struct {
 	Given struct {
 		Providers []struct {
 			Match struct {
@@ -53,13 +57,13 @@ type recordedCase struct {
 // U1 (SCA-9167): GitHub's page 2 fails, nothing is cached and no last-known-good list exists.
 // Python serves what page 1 held and caches it for a minute without recording it as last good;
 // Go must answer the same and leave the same keys.
-func TestAFailedRefreshWithNoLastGoodListReplaysPythonsRecordedAnswer(t *testing.T) {
-	data, err := os.ReadFile("../../api/updates/testdata/parity/updates-releases-failed-refresh-no-lkg-serves-what-it-read.json")
+func TestUpdatesAFailedRefreshWithNoLastGoodListReplaysPythonsRecordedAnswer(t *testing.T) {
+	data, err := os.ReadFile("../../internal/api/updates/testdata/parity/updates-releases-failed-refresh-no-lkg-serves-what-it-read.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var c recordedCase
-	if err := json.Unmarshal(data, &c); err != nil {
+	var c updatesCase
+	if err = json.Unmarshal(data, &c); err != nil {
 		t.Fatal(err)
 	}
 
@@ -76,7 +80,9 @@ func TestAFailedRefreshWithNoLastGoodListReplaysPythonsRecordedAnswer(t *testing
 			}
 			if matches {
 				w.WriteHeader(row.Respond.Status)
-				_, _ = w.Write(row.Respond.JSON)
+				if _, werr := w.Write(row.Respond.JSON); werr != nil {
+					t.Error(werr)
+				}
 				return
 			}
 		}
@@ -84,22 +90,27 @@ func TestAFailedRefreshWithNoLastGoodListReplaysPythonsRecordedAnswer(t *testing
 	}))
 	t.Cleanup(server.Close)
 
-	b := newBench(t)
+	redis := redistest.Open(t, os.Getenv)
+	namespace := redistest.Unique(t, "updatesreplay-") + ":"
 	github, err := githubreleases.New(githubreleases.Config{Base: server.URL}, safehttp.NewBreakers(clock.System{}), clock.System{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(github.Close)
-	lists, err := updatesstore.NewReleaseLists(b.redis, github, clock.Fixed{T: now}, b.namespace, nil)
+	at := clock.Fixed{T: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)} // the case's given.clock
+	lists, err := updatesstore.NewReleaseLists(redis, github, at, namespace, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	unit, err := updates.Unit(updates.Ports{
-		Registry: updatesstore.NewDocuments(docstoretest.Open(t).Store), Releases: lists, Pointers: resolver(t, b, &store{}),
-		Previews: noPreviews{}, Policies: noPolicy{}, Notices: noNotice{}, Clock: fixed, Mode: updates.PointersPrimary,
+		Registry: noUpdates{}, Releases: lists, Pointers: noUpdates{}, Previews: noUpdates{}, Policies: noUpdates{},
+		Notices: noUpdatesNotice{}, Clock: at, Mode: updates.PointersLegacy,
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	cacheKey := func(path string) string {
+		return "cache:" + base64.StdEncoding.EncodeToString([]byte(namespace+path))
 	}
 	query := map[string][]string{}
 	for _, pair := range c.When.Query {
@@ -121,8 +132,11 @@ func TestAFailedRefreshWithNoLastGoodListReplaysPythonsRecordedAnswer(t *testing
 	if status == 0 {
 		status = 200
 	}
-	body, _ := json.Marshal(out.Body)
-	if status != c.Then.Status || !sameJSON(t, body, c.Then.Body) {
+	body, err := json.Marshal(out.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status != c.Then.Status || !sameUpdatesJSON(t, body, c.Then.Body) {
 		t.Errorf("Go answered %d %s; Python %d %s", status, body, c.Then.Status, c.Then.Body)
 	}
 	if asked != 2 {
@@ -133,24 +147,60 @@ func TestAFailedRefreshWithNoLastGoodListReplaysPythonsRecordedAnswer(t *testing
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, ok := b.value(string(path))
+		got, ok, err := redis.Get(context.Background(), cacheKey(string(path)))
+		if err != nil {
+			t.Fatal(err)
+		}
 		want := c.Then.RedisAfter[key]
 		switch {
 		case want == nil && ok:
 			t.Errorf("%s: Go wrote %.120s; Python left it absent", path, got)
-		case want != nil && (!ok || !sameJSON(t, []byte(got), []byte(*want))):
+		case want != nil && (!ok || !sameUpdatesJSON(t, []byte(got), []byte(*want))):
 			t.Errorf("%s: Go holds %.120s; Python holds %.120s", path, got, *want)
 		case want != nil:
-			b.wantTTL(string(path), 60*time.Second) // Python's set_generic_cache(..., ttl=60)
+			ttl, err := redis.Do(context.Background(), "TTL", cacheKey(string(path)))
+			if err != nil || ttl.Int <= 0 || ttl.Int > 60 {
+				t.Errorf("%s: TTL %+v (%v); Python writes 60 s", path, ttl, err)
+			}
 		}
 	}
 }
 
-func sameJSON(t *testing.T, a, b []byte) bool {
+func sameUpdatesJSON(t *testing.T, a, b []byte) bool {
 	t.Helper()
 	var x, y any
 	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
 		return false
 	}
-	return reflect.DeepEqual(x, y)
+	// encoding/json sorts map keys, so equal values marshal to equal bytes.
+	cx, errX := json.Marshal(x)
+	cy, errY := json.Marshal(y)
+	return errX == nil && errY == nil && bytes.Equal(cx, cy)
 }
+
+// noUpdates stands in for every updates port the firmware route does not read.
+type noUpdates struct{}
+
+func (noUpdates) Release(context.Context, apix.Call, string) (rules.Manifest, bool, error) {
+	return rules.Manifest{}, false, nil
+}
+
+func (noUpdates) Resolve(context.Context, apix.Call, rules.Channel) updates.PointerLookup {
+	return updates.PointerLookup{}
+}
+
+func (noUpdates) Current(context.Context, apix.Call, string) (rules.PreviewManifest, bool, error) {
+	return rules.PreviewManifest{}, false, nil
+}
+
+func (noUpdates) Immutable(context.Context, apix.Call, string, string) (rules.PreviewManifest, bool, error) {
+	return rules.PreviewManifest{}, false, nil
+}
+
+func (noUpdates) Document(context.Context, apix.Call) (map[string]any, bool, error) {
+	return nil, false, nil
+}
+
+type noUpdatesNotice struct{}
+
+func (noUpdatesNotice) Current(context.Context, apix.Call) *rules.Notice { return nil }
