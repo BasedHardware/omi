@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 )
@@ -60,7 +61,7 @@ func safeText(v any) string {
 	if s, ok := v.(string); ok {
 		text = pyStrip(s)
 	}
-	if captureAvailability(text) || metaNarrationRe.MatchString(text) {
+	if captureAvailability(text) || wordMatch(metaNarrationRe, text) {
 		return ""
 	}
 	return text
@@ -72,7 +73,7 @@ func safeBody(v any) string {
 	if !ok {
 		return ""
 	}
-	if !captureAvailability(s) && !metaNarrationRe.MatchString(s) {
+	if !captureAvailability(s) && !wordMatch(metaNarrationRe, s) {
 		return s
 	}
 	var kept []string
@@ -94,7 +95,29 @@ func safeBody(v any) string {
 func captureAvailability(s string) bool {
 	for _, part := range splitSentences(s, true) {
 		trimmed := strings.TrimLeft(pyStrip(part), "-*• ")
-		if mechanicsRe.MatchString(trimmed) || japaneseMechanicsRe.MatchString(trimmed) {
+		if wordMatch(mechanicsRe, trimmed) || japaneseMechanicsRe.MatchString(trimmed) {
+			return true
+		}
+	}
+	return false
+}
+
+// wordMatch runs a pattern that uses \b with Python's Unicode word boundary. Go's \b knows
+// only ASCII word characters, so every other letter or number becomes '_' first: a word
+// character to Go's \b, absent from these patterns, and matched by '.' as the original was.
+// A rune whose case folding reaches an ASCII letter (K, ſ) stays, so (?i) still matches it.
+func wordMatch(re *regexp.Regexp, s string) bool {
+	return re.MatchString(strings.Map(func(r rune) rune {
+		if r < utf8.RuneSelf || (!unicode.IsLetter(r) && !unicode.IsNumber(r)) || foldsToASCII(r) {
+			return r
+		}
+		return '_'
+	}, s))
+}
+
+func foldsToASCII(r rune) bool {
+	for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+		if f < utf8.RuneSelf {
 			return true
 		}
 	}
@@ -183,9 +206,9 @@ func isPySpace(r rune) bool {
 
 func pyStrip(s string) string { return strings.TrimFunc(s, isPySpace) }
 
-// pyInt is int(s) for a decimal string: whitespace, a sign and single underscores between digits.
+// pyInt is int(s) for a decimal string: whitespace, a sign, Unicode digits and single underscores between digits.
 func pyInt(s string) (int64, bool) {
-	t := pyStrip(s)
+	t := asciiDigits(pyStrip(s))
 	if t != "" && (t[0] == '+' || t[0] == '-') {
 		if !pyDigits(t[1:]) {
 			return 0, false
@@ -209,11 +232,26 @@ func pyDigits(t string) bool {
 	return true
 }
 
+// asciiDigits rewrites Unicode decimal digits (category Nd) as ASCII, as int() and float() read
+// them. Nd digits come in runs that start at zero, so a digit's value is its offset mod 10.
+func asciiDigits(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < utf8.RuneSelf || !unicode.IsDigit(r) {
+			return r
+		}
+		start := r
+		for unicode.IsDigit(start - 1) {
+			start--
+		}
+		return '0' + (r-start)%10
+	}, s)
+}
+
 var pyFloatRe = regexp.MustCompile(`^[+-]?(?:(?:\d(?:_?\d)*)?\.?\d(?:_?\d)*|\d(?:_?\d)*\.)(?:[eE][+-]?\d(?:_?\d)*)?$`)
 
 // pyFloat is float(s): decimal literals with underscores, inf, infinity and nan.
 func pyFloat(s string) (float64, bool) {
-	t := pyStrip(s)
+	t := asciiDigits(pyStrip(s))
 	body := t
 	if body != "" && (body[0] == '+' || body[0] == '-') {
 		body = body[1:]

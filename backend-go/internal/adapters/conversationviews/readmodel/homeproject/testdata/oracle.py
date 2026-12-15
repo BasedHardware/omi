@@ -561,6 +561,39 @@ LIST_CASES = [
         None,
         {},
     ),
+    # Panel F1: Python's \b is Unicode-aware; no boundary between "discusses" and a CJK letter.
+    (
+        'narration-mixed-script-title',
+        capture(structured={'title': 'the speaker discusses東京', 'overview': ''}),
+        None,
+        {},
+    ),
+    (
+        'narration-cjk-then-space',
+        capture(structured={'title': '東京 the speaker discusses lunch', 'overview': ''}),
+        None,
+        {},
+    ),
+    (
+        'narration-accented-prefix',
+        capture(structured={'title': 'éthe speaker discusses lunch', 'overview': ''}),
+        None,
+        {},
+    ),
+    ('mechanics-cjk-suffix', capture(structured={'title': 'no transcript to summarize東', 'overview': ''}), None, {}),
+    # Panel F2: int() and float() read Unicode decimal digits.
+    (
+        'processing-arabic-digit-age-env',
+        {'id': 'c', 'status': 'processing', 'finished_at': ago(seconds=2), 'structured': {}},
+        None,
+        {'HOME_PROCESSING_MAX_AGE_SECONDS': '١'},
+    ),
+    (
+        'provisional-devanagari-age-gate-off',
+        provisional(summary_due_at=ago(days=9), created_at=ago(days=10)),
+        None,
+        {'ENRICHMENT_MAX_AGE_HOURS': '०'},
+    ),
     ('step-projection-off', capture(), None, {'HOME_STEP_PROJECTION': 'off'}),
     (
         'mechanics-title-is-not-a-title',

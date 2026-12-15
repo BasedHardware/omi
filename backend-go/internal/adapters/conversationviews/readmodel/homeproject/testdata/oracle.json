@@ -8832,6 +8832,676 @@
   },
   {
    "admission": null,
+   "case": "narration-mixed-script-title/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_step": "ready",
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": "the speaker discusses東京"
+    },
+    "transcript_segments": []
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": "the speaker discusses東京"
+    },
+    "transcript_segments": []
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "narration-mixed-script-title/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_step": "ready",
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": "the speaker discusses東京"
+    },
+    "transcript_segments": []
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": "the speaker discusses東京"
+    },
+    "transcript_segments": []
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "narration-cjk-then-space/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_step": "transcribing",
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "processing",
+    "structured": {
+     "overview": "",
+     "title": "Transcribing…"
+    },
+    "summary_retryable": false,
+    "transcript_segments": []
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": "東京 the speaker discusses lunch"
+    },
+    "transcript_segments": []
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "narration-cjk-then-space/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_step": "transcribing",
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "processing",
+    "structured": {
+     "overview": "",
+     "title": "Transcribing…"
+    },
+    "summary_retryable": false,
+    "transcript_segments": []
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": "東京 the speaker discusses lunch"
+    },
+    "transcript_segments": []
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "narration-accented-prefix/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_step": "transcribing",
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "processing",
+    "structured": {
+     "overview": "",
+     "title": "Transcribing…"
+    },
+    "summary_retryable": false,
+    "transcript_segments": []
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": "éthe speaker discusses lunch"
+    },
+    "transcript_segments": []
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "narration-accented-prefix/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_step": "transcribing",
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "processing",
+    "structured": {
+     "overview": "",
+     "title": "Transcribing…"
+    },
+    "summary_retryable": false,
+    "transcript_segments": []
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": "éthe speaker discusses lunch"
+    },
+    "transcript_segments": []
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "mechanics-cjk-suffix/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_step": "transcribing",
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "processing",
+    "structured": {
+     "overview": "",
+     "title": "Transcribing…"
+    },
+    "summary_retryable": false,
+    "transcript_segments": []
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": "no transcript to summarize東"
+    },
+    "transcript_segments": []
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "mechanics-cjk-suffix/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_step": "transcribing",
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "processing",
+    "structured": {
+     "overview": "",
+     "title": "Transcribing…"
+    },
+    "summary_retryable": false,
+    "transcript_segments": []
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": "no transcript to summarize東"
+    },
+    "transcript_segments": []
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "processing-arabic-digit-age-env/show_held=false",
+   "env": {
+    "HOME_PROCESSING_MAX_AGE_SECONDS": "١"
+   },
+   "kind": "list",
+   "out": {
+    "finished_at": {
+     "$dt": "2026-12-14T11:59:58+00:00"
+    },
+    "home_step": "failed",
+    "id": "c",
+    "status": "processing",
+    "structured": {}
+   },
+   "row": {
+    "finished_at": {
+     "$dt": "2026-12-14T11:59:58+00:00"
+    },
+    "id": "c",
+    "status": "processing",
+    "structured": {}
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "processing-arabic-digit-age-env/show_held=true",
+   "env": {
+    "HOME_PROCESSING_MAX_AGE_SECONDS": "١"
+   },
+   "kind": "list",
+   "out": {
+    "finished_at": {
+     "$dt": "2026-12-14T11:59:58+00:00"
+    },
+    "home_step": "failed",
+    "id": "c",
+    "status": "processing",
+    "structured": {}
+   },
+   "row": {
+    "finished_at": {
+     "$dt": "2026-12-14T11:59:58+00:00"
+    },
+    "id": "c",
+    "status": "processing",
+    "structured": {}
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "provisional-devanagari-age-gate-off/show_held=false",
+   "env": {
+    "ENRICHMENT_MAX_AGE_HOURS": "०"
+   },
+   "kind": "list",
+   "out": {
+    "created_at": {
+     "$dt": "2026-12-04T12:00:00+00:00"
+    },
+    "discarded": false,
+    "finished_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "home_step": "writing_notes",
+    "id": "conv-ready",
+    "started_at": {
+     "$dt": "2026-12-13T11:50:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": "So I was thinking about",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": {
+     "$dt": "2026-12-05T12:00:00+00:00"
+    },
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "speaker": "SPEAKER_00",
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ]
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-04T12:00:00+00:00"
+    },
+    "discarded": false,
+    "finished_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "id": "conv-ready",
+    "started_at": {
+     "$dt": "2026-12-13T11:50:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": "So I was thinking about",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": {
+     "$dt": "2026-12-05T12:00:00+00:00"
+    },
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "speaker": "SPEAKER_00",
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ]
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "provisional-devanagari-age-gate-off/show_held=true",
+   "env": {
+    "ENRICHMENT_MAX_AGE_HOURS": "०"
+   },
+   "kind": "list",
+   "out": {
+    "created_at": {
+     "$dt": "2026-12-04T12:00:00+00:00"
+    },
+    "discarded": false,
+    "finished_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "home_step": "writing_notes",
+    "id": "conv-ready",
+    "started_at": {
+     "$dt": "2026-12-13T11:50:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": "So I was thinking about",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": {
+     "$dt": "2026-12-05T12:00:00+00:00"
+    },
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "speaker": "SPEAKER_00",
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ]
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-04T12:00:00+00:00"
+    },
+    "discarded": false,
+    "finished_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "id": "conv-ready",
+    "started_at": {
+     "$dt": "2026-12-13T11:50:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": "So I was thinking about",
+     "title_provenance": "server_minimum"
+    },
+    "summary_due_at": {
+     "$dt": "2026-12-05T12:00:00+00:00"
+    },
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "speaker": "SPEAKER_00",
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ]
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
    "case": "step-projection-off/show_held=false",
    "env": {
     "HOME_STEP_PROJECTION": "off"
