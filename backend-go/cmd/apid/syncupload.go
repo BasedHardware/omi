@@ -90,11 +90,11 @@ func (b *batch) uploadUnit(received clock.Clock) (apix.Unit, error) {
 	store.Plans = &sessionstore.PlanReader{Docs: b.docs, Clock: clock.System{}}
 	intake := &syncintake.Store{
 		Stage: stage, Docs: b.docs, Clock: clock.System{}, Receipts: uploadReceipts{store},
-		Discard:   sessionprivacy.New(b.uploadPool).DiscardUncommitted,
-		Intake:    session.Intake{Queue: b.jobs, Store: store, Objects: b.uploadObjects},
-		Fence:     sessionprivacy.New(b.uploadPool).Admit,
-		Opus:      func() (syncintake.PacketDecoder, error) { return opusdec.NewOpus(16000) },
-		OverLimit: b.syncDailyLimit,
+		Discard: sessionprivacy.New(b.uploadPool).DiscardUncommitted,
+		Intake:  session.Intake{Queue: b.jobs, Store: store, Objects: b.uploadObjects},
+		Fence:   sessionprivacy.New(b.uploadPool).Admit,
+		Opus:    func() (syncintake.PacketDecoder, error) { return opusdec.NewOpus(16000) },
+		Usage:   b.syncSpeech,
 	}
 	if err = uploadLimits(intake); err != nil {
 		return apix.Unit{}, err
@@ -135,23 +135,54 @@ func uploadLimits(s *syncintake.Store) error {
 			return errors.New("invalid backfill cap")
 		}
 	}
-	return nil
+	s.Exempt = map[string]bool{}
+	for uid := range strings.SplitSeq(os.Getenv("FAIR_USE_EXEMPT_UIDS"), ",") {
+		if uid != "" {
+			s.Exempt[uid] = true
+		}
+	}
+	if s.Metered, err = speechLimits("", [3]int64{7200000, 28800000, 36000000}); err != nil {
+		return err
+	}
+	s.Unlimited, err = speechLimits("_UNLIMITED", [3]int64{14400000, 57600000, 72000000})
+	return err
 }
 
-func (b *batch) syncDailyLimit(ctx context.Context, c apix.Call, now time.Time, limit time.Duration) (bool, error) {
-	const sum = `local total=0
+// Defaults mirror the metered and unlimited transcription profiles in the plan catalog.
+func speechLimits(suffix string, caps [3]int64) (syncintake.Speech, error) {
+	for i, name := range []string{"FAIR_USE_DAILY_SPEECH_MS", "FAIR_USE_3DAY_SPEECH_MS", "FAIR_USE_WEEKLY_SPEECH_MS"} {
+		if raw := os.Getenv(name + suffix); raw != "" {
+			v, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || v < 0 {
+				return syncintake.Speech{}, errors.New("invalid sync speech limit")
+			}
+			caps[i] = v
+		}
+	}
+	return syncintake.Speech{Day: caps[0], ThreeDays: caps[1], Week: caps[2]}, nil
+}
+
+func (b *batch) syncSpeech(ctx context.Context, c apix.Call, now time.Time) (syncintake.Speech, error) {
+	const sum = `local total={0,0,0}
 for i=1,5,2 do
- local fields=redis.call('ZRANGEBYSCORE',KEYS[i],ARGV[1],'+inf')
- for _,field in ipairs(fields) do
-  total=total+tonumber(redis.call('HGET',KEYS[i+1],field) or '0')
+ local fields=redis.call('ZRANGEBYSCORE',KEYS[i],ARGV[3],'+inf','WITHSCORES')
+ for j=1,#fields,2 do
+  local ms=tonumber(redis.call('HGET',KEYS[i+1],fields[j]) or '0')
+  for k=1,3 do
+   if tonumber(fields[j+1])>=tonumber(ARGV[k]) then total[k]=total[k]+ms end
+  end
  end
 end
 return total`
+	cutoff := func(hours int) string { return strconv.FormatInt(now.Add(-time.Duration(hours)*time.Hour).Unix(), 10) }
 	uid := c.Tenant()
 	v, err := b.redis.Do(ctx, "EVAL", sum, "6", "fair_use:v2:speech:realtime:"+uid, "fair_use:v2:bucket:realtime:"+uid,
 		"fair_use:v2:speech:sync_fresh:"+uid, "fair_use:v2:bucket:sync_fresh:"+uid, "fair_use:speech:"+uid, "fair_use:bucket:"+uid,
-		strconv.FormatInt(now.Add(-24*time.Hour).Unix(), 10))
-	return v.Int >= limit.Milliseconds(), err
+		cutoff(24), cutoff(72), cutoff(168))
+	if err != nil || len(v.Items) != 3 {
+		return syncintake.Speech{}, errors.New("sync speech meter unavailable")
+	}
+	return syncintake.Speech{Day: v.Items[0].Int, ThreeDays: v.Items[1].Int, Week: v.Items[2].Int}, nil
 }
 
 type uploadReceipts struct{ *sessionstore.Store }

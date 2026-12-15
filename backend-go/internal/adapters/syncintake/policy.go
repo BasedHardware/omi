@@ -21,7 +21,9 @@ type row = map[string]any
 
 type authority struct {
 	epoch, generation int64
-	language          string
+	language, target  string
+	restrictUntil     time.Time
+	unlimited         bool
 }
 
 func read(tx *docstore.Tx, collection, id string, more ...string) (row, error) {
@@ -101,12 +103,12 @@ func (s *Store) authorize(ctx context.Context, c docstore.Live, b api.Batch, pol
 		if err != nil || user == nil {
 			return api.ErrUnavailable
 		}
-		auth.language, err = languageFor(tx, user, uid, b.Conversation)
+		auth.language, auth.target, err = targetPolicy(tx, user, uid, b.Conversation)
 		if err != nil {
 			return err
 		}
 		if policy != nil {
-			return s.checkLimits(tx, uid, b, user, policy)
+			return s.checkLimits(tx, uid, b, user, policy, &auth)
 		}
 		return nil
 	})
@@ -119,7 +121,7 @@ func (s *Store) authorize(ctx context.Context, c docstore.Live, b api.Batch, pol
 	return auth, err
 }
 
-func (s *Store) checkLimits(tx *docstore.Tx, uid string, b api.Batch, user row, p *api.Admission) error {
+func (s *Store) checkLimits(tx *docstore.Tx, uid string, b api.Batch, user row, p *api.Admission, auth *authority) error {
 	sub, err := rules.ParseSubscription(user, false)
 	if err != nil {
 		return api.ErrUnavailable
@@ -133,13 +135,15 @@ func (s *Store) checkLimits(tx *docstore.Tx, uid string, b api.Batch, user row, 
 	if (plan == "" || plan == rules.Basic) && user["new_free_transcription_grant"] != true {
 		return api.ErrUnavailable
 	}
-	if b.Lane == "fresh" && s.FairUse {
+	if b.Lane == "fresh" && s.FairUse && !s.Exempt[uid] {
 		state, e := read(tx, "users", uid, "fair_use_state", "current")
 		if e != nil {
 			return api.ErrUnavailable
 		}
-		if state["stage"] == "restrict" {
-			return api.ErrUnavailable
+		auth.restrictUntil = restriction(state)
+		switch sub.Plan {
+		case "unlimited", "unlimited_v2", "architect", "operator":
+			auth.unlimited = true
 		}
 	}
 	if b.Lane == "backfill" && plan == "unlimited_v2" && s.BackfillLimit > 0 {
@@ -154,12 +158,9 @@ func (s *Store) Preflight(ctx context.Context, c apix.Call, b api.Batch) (api.Ad
 	if p.Standby || p.BackfillPaused && b.Lane == "backfill" {
 		return p, nil
 	}
-	_, err := s.authorize(ctx, c, b, &p)
-	if err == nil && s.FairUse && b.Lane == "fresh" && s.DailyLimit > 0 {
-		p.Restricted, err = s.OverLimit(ctx, c, b.Received, s.DailyLimit)
-		if err != nil {
-			return p, api.ErrUnavailable
-		}
+	auth, err := s.authorize(ctx, c, b, &p)
+	if err == nil && s.FairUse && b.Lane == "fresh" && !s.Exempt[c.Tenant()] {
+		err = s.checkSpeech(ctx, c, b.Received, auth, &p)
 	}
 	return p, err
 }
@@ -192,34 +193,67 @@ func (s *Store) pin(tx *docstore.Tx, uid, hash string) (authority, error) {
 	return authority{epoch: epoch, generation: generation}, nil
 }
 
-func languageFor(tx *docstore.Tx, user row, uid, conversation string) (string, error) {
-	if user["migration_status"] != nil || user["private_cloud_sync_enabled"] != true ||
-		(user["data_protection_level"] != "enhanced" && user["data_protection_level"] != "standard") {
-		return "", api.ErrPrivacyBlocked
+// targetPolicy follows only server-owned merge redirects. A tombstone
+// always wins, even if a failed cascade left the source row readable.
+func targetPolicy(tx *docstore.Tx, user row, uid, conversation string) (string, string, error) {
+	syncEnabled, hasSync := user["private_cloud_sync_enabled"]
+	protection, hasProtection := user["data_protection_level"]
+	if user["migration_status"] != nil || hasSync && syncEnabled != true ||
+		hasProtection && protection != "enhanced" && protection != "standard" {
+		return "", "", api.ErrPrivacyBlocked
 	}
 	if keys, exists := user["byok"]; exists {
 		byok, valid := keys.(row)
 		if !valid || denied(byok, "active") {
-			return "", api.ErrUnavailable
+			return "", "", api.ErrUnavailable
 		}
 	}
 	language := field[string](user, "language")
 	if conversation != "" {
-		target, e := read(tx, "users", uid, "conversations", conversation)
-		if e != nil || target == nil {
-			return "", api.ErrUnavailable
+		target, id, err := resolveTarget(tx, uid, conversation)
+		if err != nil {
+			return "", "", err
 		}
-		if denied(target, "deleted", "discarded", "is_deleted", "uses_custom_stt") || target["deleted_at"] != nil {
-			return "", api.ErrPrivacyBlocked
-		}
-		if target["record_lane_owner"] != nil || target["merged_into"] != nil || target["redirect_to"] != nil {
-			return "", api.ErrUnavailable
-		}
+		conversation = id
 		if l := field[string](target, "language"); l != "" {
 			language = l
 		}
 	}
-	return gpuLanguage(language)
+	language, err := gpuLanguage(language)
+	return language, conversation, err
+}
+
+func resolveTarget(tx *docstore.Tx, uid, id string) (row, string, error) {
+	seen := map[string]bool{}
+	for len(seen) < 256 && id != "" && len(id) <= 256 && !strings.Contains(id, "/") && !seen[id] {
+		seen[id] = true
+		tomb, err := read(tx, "users", uid, "deleted_conversations", id)
+		if err != nil {
+			return nil, "", err
+		}
+		if tomb != nil {
+			return nil, "", api.ErrPrivacyBlocked
+		}
+		target, err := read(tx, "users", uid, "conversations", id)
+		if err != nil {
+			return nil, "", err
+		}
+		if target == nil || denied(target, "uses_custom_stt") {
+			return nil, "", api.ErrPrivacyBlocked
+		}
+		if target["record_lane_owner"] != nil {
+			return nil, "", api.ErrUnavailable
+		}
+		if target["deleted"] == true {
+			id = field[string](target, "sync_merged_into")
+			continue
+		}
+		if denied(target, "deleted", "discarded", "is_deleted") || target["deleted_at"] != nil {
+			return nil, "", api.ErrPrivacyBlocked
+		}
+		return target, id, nil
+	}
+	return nil, "", api.ErrPrivacyBlocked
 }
 
 func gpuLanguage(language string) (string, error) {

@@ -11,6 +11,7 @@ from pathlib import Path
 from utils.batch_pipeline.capture_decode import decode_units, is_deterministic_decode_failure
 from utils.batch_pipeline.go_session import Upload
 from utils.batch_pipeline.intake_support import start_response, sync_unavailable_response
+from utils.sync.capture_manifest import issue_capture_manifest
 from utils.sync.content_id import compute_sync_content_id
 
 
@@ -27,6 +28,14 @@ def record(case, files):
         path.write_bytes(raw)
         paths.append(str(path.resolve()))
     item['content_id'] = compute_sync_content_id(uid, paths)
+    if case == 'pcm':
+        item['manifest'] = issue_capture_manifest(
+            uid,
+            'ios_0123abcd',
+            'live',
+            [{'name': name, 'sha256': hashlib.sha256(data).hexdigest()} for name, data in files.items()],
+            now=1800000100,
+        )
     upload = Upload(uid)
     try:
         units = list(decode_units(paths))

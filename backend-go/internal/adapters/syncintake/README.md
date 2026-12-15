@@ -28,3 +28,12 @@ bucket's seven-day lifecycle. Account and conversation purge include originals.
   `PYTHONPATH=. PROVIDER_MODE=offline OMI_ENV_STAGE=offline .venv/bin/python ../backend-go/internal/adapters/syncintake/testdata/record.py`.
 * sessionprivacy TestOriginalRollbackAndPurge checks shared generations,
   ambiguous commits and conversation deletion.
+
+The conversation fence walks server-owned merge redirects and checks each
+deletion tombstone in the same snapshot. Missing account policy fields use
+the existing enhanced-protection and cloud-sync defaults. Fresh signed uploads
+use the live speech meter and the plan's three rolling limits. A tolerated
+clock offset shifts every decoded chunk together, preserving the original
+filenames and content ID. See cmd/apid TestSyncUploadTargetFence,
+TestSyncSilentPurge, TestSyncUploadClockSkewAndDefaults and
+TestSyncFreshRestrictions for the HTTP and storage regressions.

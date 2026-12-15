@@ -29,7 +29,9 @@ type Store struct {
 	Stage                            string
 	Standby, BackfillPaused, FairUse bool
 	BackfillLimit, DailyLimit        time.Duration
-	OverLimit                        func(context.Context, apix.Call, time.Time, time.Duration) (bool, error)
+	Exempt                           map[string]bool
+	Metered, Unlimited               Speech
+	Usage                            func(context.Context, apix.Call, time.Time) (Speech, error)
 	Opus                             func() (PacketDecoder, error)
 	Intake                           session.Intake
 	Fence                            func(context.Context, string, []pg.SessionCapture, float64, func() error) error
@@ -148,7 +150,7 @@ func (s *Store) commit(ctx context.Context, a queue.Admitting, b api.Batch, raw 
 	}
 	details := session.UploadDetails{EngineEpoch: auth.epoch, ContentID: b.ContentID, Files: len(raw), Lane: b.Lane, AcceptBy: deadline}
 	meta, err := json.Marshal(session.Metadata{EngineEpoch: auth.epoch, PrivacyGeneration: auth.generation, Language: auth.language,
-		Source: source(b.Files), ClientDeviceID: b.Device, ConversationID: b.Conversation, Locked: b.Locked, Fresh: b.Lane == "fresh"})
+		Source: source(b.Files), ClientDeviceID: b.Device, ConversationID: auth.target, Locked: b.Locked, Fresh: b.Lane == "fresh"})
 	if err != nil {
 		return api.Status{}, err
 	}
@@ -197,6 +199,17 @@ func (s *Store) stageOriginal(ctx context.Context, a queue.Admitting, b api.Batc
 		return nil, time.Time{}, api.ErrUnavailable
 	}
 	input, err := s.decode(ctx, b.Files, raw)
+	// Shift the whole decoded batch together so clock skew cannot stretch
+	// an interval or change ordering. The content HMAC covers the raw names.
+	var latest float64
+	for _, chunk := range input {
+		latest = max(latest, chunk.CaptureStart+chunk.Duration)
+	}
+	if skew := latest - float64(b.Received.UnixMicro())/1e6; skew > 0 {
+		for i := range input {
+			input[i].CaptureStart -= skew
+		}
+	}
 	deadline := s.Clock.Now().Add(25 * time.Second)
 	if err == nil {
 		err = s.recheck(ctx, a, b, auth)

@@ -49,7 +49,7 @@ func submitUpload(ctx context.Context, c apix.Call, b Batch, files []clip, intak
 	for i, f := range files {
 		// The recovery clock requires separate source isolation. Never
 		// silently reinterpret it as an ordinary session timestamp.
-		if strings.Contains(f.Name, "_clke") || f.Timestamp < 1704067200 || f.Timestamp > float64(b.Received.UnixMicro())/1e6 {
+		if strings.Contains(f.Name, "_clke") || f.Timestamp < 1704067200 {
 			return workerError(ErrUnavailable)
 		}
 		raw[i] = f.data
