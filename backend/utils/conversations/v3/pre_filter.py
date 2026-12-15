@@ -161,7 +161,7 @@ def _letters(text: str) -> tuple[int, int, int]:
     return len(_LETTER.findall(text)), len(_SCRIPT.findall(text)), len(_LATIN.findall(text))
 
 
-def _positively_not_owner(segment: Any, is_owner: Callable[[Any], bool], owner_compared: bool) -> bool:
+def positively_not_owner(segment: Any, is_owner: Callable[[Any], bool], owner_compared: bool) -> bool:
     """True only when speaker resolution positively proved this segment is not the wearer (#27687)."""
     if is_owner(segment) or segment_field(segment, 'speaker_label_source') in MANUAL_LABEL_SOURCES:
         return False
@@ -186,7 +186,7 @@ def _script_islands(
     for position, (segment, (mine, script, own_latin)) in enumerate(zip(segments, counts)):
         if not script or script < ISLAND_MIN_SHARE * mine or not isinstance(segment, Mapping):
             continue
-        if not _positively_not_owner(segment, is_owner, owner_compared):
+        if not positively_not_owner(segment, is_owner, owner_compared):
             continue
         start, end = segment_field(segment, 'start'), segment_field(segment, 'end')
         if not isinstance(start, (int, float)) or not isinstance(end, (int, float)) or end <= start:
@@ -242,10 +242,10 @@ def collapse_segments(
     ``language`` is the card's, ``owner_compared`` is True when a resolved receipt compared the owner voiceprint),
     intra-segment loops collapse, then runs of 3+ consecutive non-owner segments with the same text keep their first.
     Owner segments pass untouched (and end a run). One- and two-word loops collapse only in segments positively not
-    the owner (``_positively_not_owner``)."""
+    the owner (``positively_not_owner``)."""
 
     def proven(segment: Any) -> bool:
-        return _positively_not_owner(segment, is_owner, owner_compared)
+        return positively_not_owner(segment, is_owner, owner_compared)
 
     islands = _script_islands(segments, is_owner, language, owner_compared=owner_compared)
     remaining = [segment for position, segment in enumerate(segments) if position not in islands]

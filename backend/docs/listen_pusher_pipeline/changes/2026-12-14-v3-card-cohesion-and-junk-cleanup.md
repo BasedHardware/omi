@@ -10,13 +10,13 @@ call or changes the outline prompt.
 ## Recognizer loops and sparse script (`CONVERSATIONS_V3_JUNK_LOOP_GUARDS`)
 
 - `pre_filter`: a clause of one or two words said 8 or more times in a row by speakers positively proved not the
-  owner (`_positively_not_owner`, the #27687 rule) keeps one copy. This applies inside a segment and across
+  owner (`positively_not_owner`, the #27687 rule) keeps one copy. This applies inside a segment and across
   consecutive segments that say nothing else. A segment whose speaker identity is unresolved keeps every copy: it
   may be the owner's real speech. Runs of 3 to 7 copies ("yeah. yeah. yeah.") are backchannel and stay. Clauses of
   three or more words keep the existing rule of 3. A clause in unspaced script (はい, 对) never collapses and
   always counts in full on Home: in Japanese and Chinese it is real backchannel.
 - `visibility.hide_fragments`: a listed short card counts such a loop once against the 20-word fragment floor only
-  where `pre_filter` collapses it: speakers positively proved not the owner (`_positively_not_owner`). A loop whose
+  where `pre_filter` collapses it: speakers positively proved not the owner (`positively_not_owner`). A loop whose
   speaker is unresolved may be the owner and counts in full, so an unresolved "No." ×8 card is not discounted. The
   real "Takk." card (973da180: about 11 minutes, "Takk." ×40, identity unresolved) leaves Home through the existing
   hollow-envelope rule (at least 10 minutes, under 50 words), with its transcript intact. It also counts only its non-script words

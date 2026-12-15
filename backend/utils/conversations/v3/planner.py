@@ -767,7 +767,7 @@ def media_kind(window, existing=None, segments=()):
         return kind
     stored = existing or {}
     structured = stored.get('structured')
-    if any(visibility._owner_speech(segment) for segment in segments) or (
+    if any(visibility.owner_speech(segment) for segment in segments) or (
         isinstance(structured, dict) and structured.get('action_items')
     ):
         return kind

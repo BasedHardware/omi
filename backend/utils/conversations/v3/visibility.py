@@ -157,7 +157,7 @@ def _words(row):
     return sum(text_word_count(str(s.get('text') or '')) for s in row.get('transcript_segments') or [])
 
 
-def _owner_speech(segment):
+def owner_speech(segment):
     return segment.get('is_user') is True or segment.get('speaker_identity_status') == 'user'
 
 
@@ -165,7 +165,7 @@ def _fragment_words(row):
     """``_words`` as ``hide_fragments`` weighs them (``CONVERSATIONS_V3_JUNK_LOOP_GUARDS``); the transcript keeps
     every word, only Home's count changes. A one- or two-word loop (``pre_filter.SHORT_REPEAT_MIN_RUN``+ copies)
     counts once only where ``pre_filter`` collapses it: speakers positively proved not the owner
-    (``pre_filter._positively_not_owner``). An unresolved loop may be the wearer and counts in full; a long one
+    (``pre_filter.positively_not_owner``). An unresolved loop may be the wearer and counts in full; a long one
     ("Takk." forty times over eleven minutes) leaves Home as a hollow envelope (``admission.home_hide_reason``).
     Then a card with no recognised or hand-labelled owner speech, labelled with a spaced language (never
     ``multi`` or none), whose unspaced-script letters come slower than ``pre_filter.ISLAND_MAX_RATE`` a second over
@@ -184,10 +184,10 @@ def _fragment_words(row):
             or segment.get('speaker_label_source') in pre_filter.MANUAL_LABEL_SOURCES
         )
 
-    owner_compared = quality_guards._owner_compared(row.get('speaker_resolution'))
+    owner_compared = quality_guards.compared_owner(row.get('speaker_resolution'))
 
     def proven(segment):  # the transcript projection's collapse test, never wider
-        return pre_filter._positively_not_owner(segment, pre_filter.default_is_owner, owner_compared)
+        return pre_filter.positively_not_owner(segment, pre_filter.default_is_owner, owner_compared)
 
     counted, _ = pre_filter.collapse_short_runs(segments, proven)
     texts = [pre_filter.collapse_text(str(s.get('text') or ''), short=proven(s))[0] for s in counted]
@@ -232,7 +232,7 @@ def hide_fragments(rows, existing, reach=SHORT_BESIDE_REACH):
         key = _title_key(row)
         if _fragment_words(row) < UNCERTAIN_FRAGMENT_WORDS or (
             key
-            and not any(_owner_speech(s) for s in row.get('transcript_segments') or [])
+            and not any(owner_speech(s) for s in row.get('transcript_segments') or [])
             and any(other == key and m[0] - reach < end and start < m[1] + reach for other, m in media)
         ):
             row['home_hidden'] = True
