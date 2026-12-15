@@ -136,6 +136,16 @@ func standard(raw any, compressed bool) readmodel.Transcript {
 	return readmodel.Transcript{Form: formInline, Outcome: outcomeUnavailable}
 }
 
+// BlobAbsent reports whether Python's read path would answer None for this row because its
+// transcript blob is gone (transcript_pointer.TranscriptBlobAbsent, outcome "row_absent"). Only
+// an object-lake pointer can raise that, and only after fetching the object; with the prod lake
+// bucket unset (BUCKET_OBJECT_LAKE="") Python raises before any fetch, so no row is
+// blob-absent. A multipart part that is missing raises instead (Transcript answers
+// "unavailable"). The detail route calls this before its lock and bridge checks.
+func BlobAbsent(readmodel.Stored) bool {
+	return false
+}
+
 // RevealJSON is _reveal_json_value: a dict or list is returned as is; a string is decrypted
 // (falling back to itself, as encryption.decrypt does) and parsed, from lowercase-or-uppercase
 // hex of zlib when compressed; bytes are parsed from zlib when compressed. Anything else, and

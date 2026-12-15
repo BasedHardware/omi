@@ -294,3 +294,13 @@ func same(a, b any) bool {
 	}
 	return a == b
 }
+
+// TestBlobAbsent: with the prod lake bucket unset, Python raises before fetching a lake
+// object, so no row reads as None for a missing blob.
+func TestBlobAbsent(t *testing.T) {
+	for _, f := range []map[string]any{{"transcript_segments": lakePointer(owner)}, {"transcript_segments": segments()}, {}} {
+		if BlobAbsent(readmodel.Stored{ID: "c1", Fields: f}) {
+			t.Fatalf("blob absent for %v", f)
+		}
+	}
+}

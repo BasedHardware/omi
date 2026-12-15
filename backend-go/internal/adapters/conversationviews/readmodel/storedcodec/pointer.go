@@ -34,11 +34,11 @@ var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func pointerTranscript(c crypt.Codec, owner string, m map[string]any, pointer func(map[string]any) ([]any, error)) readmodel.Transcript {
 	if m["format"] == multipartFormat {
-		segments, ok := multipart(c, owner, m, pointer)
+		segments, ends, ok := multipart(c, owner, m, pointer)
 		if !ok {
 			return readmodel.Transcript{Form: formMultipart, Outcome: outcomeUnavailable}
 		}
-		return readmodel.Transcript{Form: formMultipart, Outcome: outcomeOK, Segments: segments}
+		return readmodel.Transcript{Form: formMultipart, Outcome: outcomeOK, Segments: segments, PartEnds: ends}
 	}
 	// object_lake.LakeObjectRef.from_pointer_dict and transcript_pointer._ref. A malformed or
 	// foreign pointer is LakeObjectCorrupt, which the read path turns into []. A valid one
@@ -196,18 +196,19 @@ func blobID(v any) string {
 
 // multipart is transcript_pointer.preload_pointer on a manifest: parse, load the parts, verify
 // each against its id, and decode every part and then the tail into one segment list.
-func multipart(c crypt.Codec, owner string, m map[string]any, pointer func(map[string]any) ([]any, error)) ([]any, bool) {
+// The second result is MultipartSegments.part_ends: each part's cumulative end, tail last.
+func multipart(c crypt.Codec, owner string, m map[string]any, pointer func(map[string]any) ([]any, error)) ([]any, []int, bool) {
 	man, ok := parseManifest(m)
 	if !ok || pointer == nil {
-		return nil, false
+		return nil, nil, false
 	}
 	blobs, err := pointer(m)
 	if err != nil || len(blobs) != len(man.parts) {
-		return nil, false
+		return nil, nil, false
 	}
 	for i, b := range blobs {
 		if !validBlob(b) || blobID(b) != man.parts[i] || (man.coded && !sealedBody(b)) {
-			return nil, false
+			return nil, nil, false
 		}
 	}
 	var aad []byte
@@ -216,15 +217,17 @@ func multipart(c crypt.Codec, owner string, m map[string]any, pointer func(map[s
 	}
 	remaining := int64(maxDecodedBytes)
 	var segments []any
+	var ends []int
 	for i, b := range append(blobs, man.tail) {
 		part, used, ok := decodePart(c, owner, aad, b, min(remaining, man.sizes[i]))
 		if !ok {
-			return nil, false
+			return nil, nil, false
 		}
 		remaining -= used
 		segments = append(segments, part...)
+		ends = append(ends, len(segments))
 	}
-	return segments, true
+	return segments, ends, true
 }
 
 // sealedBody is the owner_encrypted_binary_v2 shape check: bytes of at least nonce, tag and

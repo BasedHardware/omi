@@ -92,12 +92,32 @@ func TestMultipartAgainstPythonWriter(t *testing.T) {
 	}
 }
 
-// TestMultipartPartEnds is failing by design: Python's MultipartSegments keeps each part's end
-// so reveal_segments applies its evidence limits per part. readmodel.Transcript has no field
-// for them yet; the integrator adds PartEnds []int, then this test asserts [96 192 200] for the
-// "valid" vector and the skip goes.
+// TestMultipartPartEnds: Python's MultipartSegments keeps each part's cumulative end so
+// reveal_segments applies its sidecar limits per part. prepare_write cuts 200 segments into
+// two parts of 96 and a tail of 8.
 func TestMultipartPartEnds(t *testing.T) {
-	t.Skip("needs readmodel.Transcript.PartEnds (integrator change, forwarded by the lead)")
+	data, err := os.ReadFile("testdata/multipart_vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors multipartVectors
+	if err := json.Unmarshal(data, &vectors); err != nil {
+		t.Fatal(err)
+	}
+	tc := vectors.Cases[0]
+	m, ok := fromWire(t, tc.Manifest).(map[string]any)
+	parts, ok2 := fromWire(t, tc.Parts).([]any)
+	if tc.Name != "valid" || !ok || !ok2 {
+		t.Fatal("malformed vector")
+	}
+	got := Transcript(crypt.New(vectors.Secret), tc.Owner, map[string]any{"transcript_segments": m},
+		func(map[string]any) ([]any, error) { return parts, nil })
+	if len(got.PartEnds) != 3 || got.PartEnds[0] != 96 || got.PartEnds[1] != 192 || got.PartEnds[2] != 200 {
+		t.Fatalf("got part ends %v, want [96 192 200]", got.PartEnds)
+	}
+	if inline := Transcript(codec, owner, map[string]any{"transcript_segments": segments()}, nil); inline.PartEnds != nil {
+		t.Fatalf("inline form set part ends %v", inline.PartEnds)
+	}
 }
 
 func TestBodyAADMatchesPython(t *testing.T) {
