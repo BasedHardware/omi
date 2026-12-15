@@ -10,14 +10,9 @@
     }
   },
   "routePreconditions": {
-    "review-open-loops": {
-      "why": "Go dates open-loop cards by the noon split and always serves the route (reviewstore/open_loops.go, cmd/apid/units.go completedDay nil). Python equals it only while the daily-recap flag is off and the route is enabled (backend/utils/open_loops/service.py:66-78, routers/review.py:134).",
-      "routes": ["GET /v1/review/open-loops"],
-      "backendEnv": {"modeOff": ["CALLS_RECAP_MODE"], "defaultOn": ["OPEN_LOOPS_ENABLED"]}
-    },
     "review-surface": {
       "why": "Python's review router answers 404 review_surface_disabled unless REVIEW_SURFACE_MODE is on (backend/routers/review.py:44-49); apid serves these routes under its own pinned value.",
-      "routes": ["GET /v1/entities", "GET /v1/review/open-loops", "GET /v1/review/changes"],
+      "routes": ["GET /v1/entities", "GET /v1/review/changes"],
       "backendEnv": {"sameAsApid": ["REVIEW_SURFACE_MODE"]}
     },
     "conversation-reads": {
@@ -131,7 +126,7 @@
     },
     {
       "name": "2C",
-      "dailyRequests": {"count": 2638, "source": "load-balancer logs at ro-prod (wave_observe.py), 2026-12-14T05:41Z to 2026-12-15T05:41Z: 3171, less GET /v1/conversations/count (288), GET /v1/conversations/hidden-noise-counts (0) and GET /v2/desktop/messages/reconcile (245), taken out of 2C on 2026-12-15"},
+      "dailyRequests": {"count": 61, "source": "load-balancer logs at ro-prod (wave_observe.py), 2026-12-14T05:41Z to 2026-12-15T05:41Z: 3171, less GET /v1/conversations/count (288), GET /v1/conversations/hidden-noise-counts (0), GET /v2/desktop/messages/reconcile (245) and GET /v1/review/open-loops (2577, read 2026-12-15T15:03Z), taken out of 2C on 2026-12-15"},
       "slo": {"maxP99Ms": 10000},
       "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users",
                     "action-items", "user-content", "telemetry", "review", "chat-sessions", "conversations"],
@@ -152,7 +147,6 @@
       ],
       "routes": [
         {"unit": "review", "method": "GET", "pattern": "/v1/entities", "boostedRateLimit": "review:read"},
-        {"unit": "review", "method": "GET", "pattern": "/v1/review/open-loops", "boostedRateLimit": "review:read"},
         {"unit": "review", "method": "GET", "pattern": "/v1/review/changes", "boostedRateLimit": "review:read"},
         {"unit": "chat-sessions", "method": "GET", "pattern": "/v1/users/stats/chat-messages"}
       ]
