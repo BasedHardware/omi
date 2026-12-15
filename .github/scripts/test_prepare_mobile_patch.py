@@ -55,6 +55,24 @@ class CandidateTest(unittest.TestCase):
             [b"app/lib/more.dart", b"app/lib/start.dart"],
         )
 
+    def test_evidence_is_not_carried_into_the_candidate(self):
+        for filename in [
+            "app/docs/ux-contract.md",
+            ".agent-artifacts/ui-evidence/screen.png",
+            "app/changelog/unreleased/example.json",
+            "app/test/unit/change_test.dart",
+        ]:
+            path = Path(filename)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("fixture")
+            git("add", filename)
+        fix = self.commit("app/lib/extra.dart")
+        tree = prepare(self.base, [fix])["tree"]
+        self.assertEqual(
+            git("diff", "--name-only", self.base, tree).splitlines(),
+            [b"app/lib/extra.dart", b"app/test/unit/change_test.dart"],
+        )
+
     def test_rejects_invalid_sources_and_mixed_changes(self):
         Path("app/lib/start.dart").write_text("mixed")
         git("add", "app/lib/start.dart")

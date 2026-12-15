@@ -44,15 +44,32 @@ def prepare(base: str, fixes: list[str], *, create_branch: bool = False) -> dict
                     raise ValueError(f"Unexpected file mode for {path!r}")
                 if path.startswith(b"app/lib/") and path.endswith(b".dart"):
                     has_code = True
-                elif path.startswith(b"app/test/") and path.endswith(b".dart"):
+                elif path.startswith((b"app/test/", b"app/integration_test/")) and path.endswith(b".dart"):
                     continue
-                elif path.startswith(b"app/changelog/unreleased/") and path.endswith(b".json"):
+                elif path.startswith((b"app/changelog/unreleased/", b".github/failure-classes/")) and path.endswith(
+                    b".json"
+                ):
+                    continue
+                elif path.startswith(b".agent-artifacts/ui-evidence/") or (
+                    path.startswith(b"app/docs/") and path.endswith(b".md")
+                ):
                     continue
                 else:
                     raise ValueError(f"Cannot isolate {fix}: unsupported path {path!r}")
             if not has_code:
                 raise ValueError(f"No Dart runtime change in {fix}")
-            diff = git("diff", "--no-ext-diff", "--no-textconv", "--binary", "--no-renames", *pair)
+            diff = git(
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--binary",
+                "--no-renames",
+                *pair,
+                "--",
+                "app/lib",
+                "app/test",
+                "app/integration_test",
+            )
             git("apply", "--cached", "--whitespace=nowarn", index=index, data=diff)
         tree = git("write-tree", index=index).decode().strip()
     if not git("diff", "--name-only", base, tree, "--", "app/lib"):
