@@ -195,3 +195,30 @@ func TestNoAudioCustodyAckWithoutTheOptIn(t *testing.T) {
 		t.Logf("close: %v", err)
 	}
 }
+
+// A window the writer refuses as not the one sealed (pushd.ErrCustodyWindow) is handled as an
+// unknown outcome: never rerun, no 203, the socket closes 1011 and the token stays held. The
+// writer refuses it before any storage call today, but the session does not rely on that.
+func TestRefusedSealedWindowLatchesLikeAnUnknownOutcome(t *testing.T) {
+	t.Parallel()
+	f := newCustodyFixture()
+	f.writer.errs = []error{pushd.ErrCustodyWindow}
+	h := startHarness(t, testConfig(), privateCloudSinks(f))
+	ws := h.dial(t, "uid=u&sample_rate=16000&audio_custody=1")
+	send(t, ws, frameOf(pushd.OpConversationID, "a"))
+	send(t, ws, audioFrame(0, seconds(60)))
+	frames, code := readUntilClose(t, ws)
+	if code != pushd.CloseInternal {
+		t.Fatalf("close = %d, want 1011", code)
+	}
+	for _, op := range opcodes(frames) {
+		if op == byte(pushd.OpAudioCustodyAck) || op == 204 {
+			t.Fatalf("no 203 or 204 for a refused window: %v", opcodes(frames))
+		}
+	}
+	eventually(t, "socket closed", func() bool { return h.srv.sessions() == 0 })
+	if f.j.count("commit:") != 1 || f.j.count("clear:") != 0 || f.j.count("seal:") != 0 || f.j.count("mark:") != 0 ||
+		f.tokens.token("a") == "" || value(h.m.custodyWindows.WithLabelValues("unresolved")) != 1 {
+		t.Fatalf("one attempt, token held, nothing released: %q", f.j.all())
+	}
+}
