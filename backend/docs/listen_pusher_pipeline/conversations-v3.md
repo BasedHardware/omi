@@ -2,6 +2,30 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
+## Correcting an early title from the first notes
+
+`CONVERSATIONS_V3_NOTES_RETITLE` defaults on. The first automatic notes pass on a derived,
+title-locked card can take the title already proposed by the notes model. The card must still be
+writing, with at least 150 words and no late rewrite or user curation. The overview must support
+the proposal and share no topic word with the earlier title. Kana missing from the overview can
+also identify a fragment. The transaction checks the current stored row again, so a competing
+manual edit wins. A committed correction records `first_notes_correction` as the title change
+reason. This requires no second model request. Setting the switch to `off` keeps the previous
+title stability policy on future writes.
+
+## Daily synthesis coverage
+
+`CONVERSATIONS_V3_DAILY_RECALL` defaults on. After the single daily synthesis call, the builder
+checks the admitted episodes omitted by the model. It restores runs of at least three episodes
+with gaps up to 30 minutes, individual episodes of at least 30 rounded minutes, and episodes with
+a currency amount or financial term in the title or primary summary. An already covered episode
+breaks a run. Media, hidden cards and other excluded inputs remain outside this pass.
+
+The response keeps at most ten highlights. Extra model threads retain their labels and links in
+the last highlight. When slots are full, uncovered topics appear in the overview with durations.
+Setting the switch to `off` restores the 20-minute minimum for three-episode runs, the original
+long-episode rule and the previous ten-thread cutoff. Existing summaries are unchanged.
+
 ## Manual End and builder lock contention
 
 The per-account `end_lock_priority` rule defaults off and applies to manual End deliveries on the

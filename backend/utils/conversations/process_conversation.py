@@ -891,7 +891,9 @@ def _get_conversation_obj(
     if v3_policy.flag(conversation, 'title_locked'):
         structured.title = conversation.structured.title
         structured.emoji = conversation.structured.emoji
-    structured.title = quality_levers.synthesized_title(conversation, structured.title, proposed_title)
+    structured.title = quality_levers.synthesized_title(
+        conversation, structured.title, proposed_title, overview=structured.overview
+    )
     if relevance_discarded is False and not structured.title.strip():
         # Give kept partial outputs a deterministic title; explicit discards keep theirs empty.
         structured.title = deterministic_minimum_title(
