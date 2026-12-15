@@ -293,4 +293,3 @@ func TestCorpusCapturePoll(t *testing.T) {
 	}
 	t.Logf("corpus score %d/%d\n%s", pass, len(cases), strings.Join(table, "\n"))
 }
-

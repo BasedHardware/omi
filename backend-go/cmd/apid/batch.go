@@ -37,27 +37,27 @@ const registrySeriesBudget = 10_000
 
 // batch owns the shared clients for one server lifetime, including partial boot.
 type batch struct {
-	jobs           *queue.Store
-	audioPool      *pgxpool.Pool
-	mode           SelectionMode
-	secret         string
-	cursorKey      string
+	jobs      *queue.Store
+	audioPool *pgxpool.Pool
+	mode      SelectionMode
+	secret    string
+	cursorKey string
 	// conversationList and conversationReads are the conversation list's config and counters.
 	conversationList  conversationviews.ListConfig
 	conversationReads *conversationviews.ReadMetrics
-	unsubscribe    []byte
-	docs, flagDocs *docstore.Store
-	redis          *redisx.Client
-	redisRequired  bool
-	metrics        *prometheus.Registry
-	flags          *edgestore.Flags
-	github         *githubreleases.Client
-	githubConfig   githubreleases.Config
-	jwks           http.RoundTripper // Firebase key transport (see localAuth)
-	namespace      string
-	drain          <-chan struct{}
-	loops          []func(context.Context)
-	probes         map[string]func(context.Context) error // readiness of mounted units
+	unsubscribe       []byte
+	docs, flagDocs    *docstore.Store
+	redis             *redisx.Client
+	redisRequired     bool
+	metrics           *prometheus.Registry
+	flags             *edgestore.Flags
+	github            *githubreleases.Client
+	githubConfig      githubreleases.Config
+	jwks              http.RoundTripper // Firebase key transport (see localAuth)
+	namespace         string
+	drain             <-chan struct{}
+	loops             []func(context.Context)
+	probes            map[string]func(context.Context) error // readiness of mounted units
 }
 
 func (b *batch) close() error {

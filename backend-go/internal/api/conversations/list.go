@@ -24,11 +24,9 @@ type Filter struct {
 
 // Page is the result and storage progress of one scan.
 type Page struct {
-	Rows []Detail
-	// NextCursor is Python's signed X-Omi-Next-Cursor for the page's last scanned row.
-	NextCursor string
-	Scanned    int
-	More       bool
+	Rows    []Detail
+	Scanned int
+	More    bool
 }
 
 // ListPage is one served list page: the rows already encoded as Python's response body, and
