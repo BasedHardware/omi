@@ -624,7 +624,7 @@ Keep the normal release-admission checks. Never override Shorebird diff checks.
    `shorebird patches promote --flavor prod --platforms ios --release-version 1.2.3+1234 --patch-number 1 --rollout 10`.
    Check crash, startup, recording and sync health before using
    `shorebird patches rollout` with the same release, patch and platform and
-   `--rollout 50`, then 100. Hold on missing evidence. For a regression use
+   `--percentage 50`, then 100. Hold on missing evidence. For a regression use
    `shorebird patches rollback --flavor prod --platforms ios --release-version 1.2.3+1234 --patch-number 1`.
    Verify on a device after the rollback check and next cold launch.
    Clearing the CI switch affects future builds only.
