@@ -3,7 +3,28 @@
 This unit is the Go read model behind `GET /v1/conversations` and `GET /v1/conversations/{id}`. It is built from components under `internal/adapters/conversationviews/readmodel/`, each over the shared types in `readmodel.go`. The routes, the D4 admission, the folder embedding and the committed-view renderer are in [the conversations note](../conversations/DESIGN.md). This note does not repeat them. Python reference: the corpus `MANIFEST.json` (`python.commit`, currently `79afbb481ffd`).
 
 ## Component chain
-What serves today: nothing in production. Integration step I1 (#28675, merged into this branch) serves the capture poll (`statuses=in_progress&limit=1&offset=0`) through the list chain below, on the legacy Home arm without `homemode`. Home (I3), the detail poll (I2) and the rest are open.
+What serves today: nothing in production. Merged into this branch, not yet routed:
+- **I1** (#28675): the capture poll (`statuses=in_progress&limit=1&offset=0`, no cursor) through the list chain below, on the legacy Home arm without `homemode`.
+- **I2** (#28679, merged 2026-12-15 as `70444ed22bf2`): the detail poll, `GET /v1/conversations/{id}?status_poll=1`. A `source=` read and every other detail shape answer `ErrUnsupported` and stay on Python. Its corpus: 26/26 poll cases through the handler, and the other 12 detail cases at `DetailBody` (lane R's 13 detail-path seeds included); Go bills fewer reads than Python on every case.
+- Home (I3), I4 and I6 are open; I5 is cut.
+
+Refusals on the served shapes. `ErrUnsupported` keeps the request on Python (never a 5xx); a counted refusal answers 503 with `Retry-After: 2` and increments `omi_apid_conversation_read_refused_total{route,reason}`:
+
+| Reason | Route | Answer | When | What clears it |
+| --- | --- | --- | --- | --- |
+| `unsupported_shape` | list, detail | stays on Python | any shape other than the capture poll or `status_poll=1` | I3, I4, I6 |
+| `cursor_lever_partial` | list | stays on Python | `conversation_list_cursor` is neither 0 nor 100 | the lever at 0 or 100 |
+| `pending_audio_card` | detail | stays on Python | the owner's pending-audio-card id, answered from an unstored card | porting or retiring that experiment |
+| `enrichment_owed` | detail | stays on Python | a deferred row Python would enrich on this read | enrichment leaving the read path |
+| `paid_lock_heal` | detail | stays on Python | a paid, active owner's locked row, which Python heals with a write | the paid-lock heal leaving the read path (David; `int-detail-heal-hard-stop`) |
+| `admission_unread` | list, detail | 503 | on the `prod` and `dev` stages, a row whose answer depends on `transcribing_hold.read_admissions` (batch jobs); recorded: `detail-admission-held`, `detail-admission-processing` | the batch-job admission read on that path |
+| `live_recap_cohort_unset` | detail | 503 | `CONVERSATIONS_V3_LIVE_RECAP_COHORT` not mounted for apid and the cohort decides the row | the chart mounting the value (Lane A) |
+| `subscription_unparsed` | detail | 503 | a locked row whose stored subscription Go parses differently (`int-subscription-odd-period-end`) | parsing those forms as Python does |
+| `subscription_unread` | detail | 503 | the subscription read for a locked row failed (Python answers 503 too) | none; transient |
+| `id_unaddressable` | detail | 503 | an id Firestore cannot address as a document path (`docstore.ErrPath`) | docstore addressing that id |
+| `unprovable`, `wire_unproven`, `refill_nontimestamp` | list, detail | 503 | a stored value or wire form Go cannot reproduce exactly | `int-unprovable-sites`, `int-wire-unproven`, `int-refill-nontimestamp` |
+
+Where Python raises (`transcript_unavailable`, `rowprep_raises`, `visible_raises`, `wire_invalid`), Go answers Python's 500; these are not refusals.
 
 - **List:** `ListRequest` (with `SourcesSent`) → `homemode` (legacy or indexed Home, cutoff) → `convstore.New(tx, owner, &budget)` → `pagefill.Fill`, with:
   - visibility: `rowvisible.Visible`;
