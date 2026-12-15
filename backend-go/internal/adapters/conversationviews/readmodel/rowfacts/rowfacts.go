@@ -1,7 +1,9 @@
 // Package rowfacts reads the per-owner facts row preparation may need (SCA-9191): the
 // owner's stored time zone and a conversation's transcript correction overlay. Each is read
 // lazily, at most once per request, and charged to the request's budget as Python's
-// budgeted_document_get charges it. Recurring voices live in voicefacts.
+// budgeted_document_get charges it. A read that runs out of budget returns
+// readmodel.ErrBudgetExhausted; every other error is one Python's callers swallow.
+// Recurring voices live in voicefacts.
 package rowfacts
 
 import (
@@ -20,10 +22,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
-
-// ErrBudgetExhausted is Python's ListReadBudgetExhausted: the read must stop and the page
-// is truncated. Every other error is one Python's callers swallow (UTC, original segments).
-var ErrBudgetExhausted = errors.New("rowfacts: list read budget exhausted")
 
 // errOverlay is any failure Python raises inside the overlay read (ReviewNotFound,
 // ReviewConflict, a bad decrypt, bad JSON). transcripts.project swallows all of them alike.
@@ -137,7 +135,7 @@ func newFacts(get getter, owner string, c crypt.Codec, clk clock.Clock, zones *Z
 // 50 ms, then charge one document only when it exists and check the budget.
 func (f *facts) read(path []string) (map[string]any, bool, error) {
 	if f.b != nil && f.b.ReadDeadline.Sub(f.clk.Now()) <= minRPC {
-		return nil, false, ErrBudgetExhausted
+		return nil, false, readmodel.ErrBudgetExhausted
 	}
 	var fields map[string]any
 	found, err := f.get(path, &fields)
@@ -145,14 +143,14 @@ func (f *facts) read(path []string) (map[string]any, bool, error) {
 		// Python maps the budget-derived RPC timeout to exhaustion. Here the request's
 		// context carries that deadline, so a failure at or past it is the same outcome.
 		if f.b != nil && (errors.Is(err, context.DeadlineExceeded) || !f.clk.Now().Before(f.b.ReadDeadline)) {
-			return nil, false, ErrBudgetExhausted
+			return nil, false, readmodel.ErrBudgetExhausted
 		}
 		return nil, false, err
 	}
 	if f.b != nil && found {
 		f.b.Charged++
 		if f.b.Charged > f.b.MaxDocuments || !f.clk.Now().Before(f.b.ReadDeadline) {
-			return nil, false, ErrBudgetExhausted
+			return nil, false, readmodel.ErrBudgetExhausted
 		}
 	}
 	return fields, found, nil

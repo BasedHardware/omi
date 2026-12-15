@@ -125,7 +125,7 @@ func TestTimeZoneReadErrorIsNotCached(t *testing.T) {
 	store := &fakeStore{err: errors.New("unavailable")}
 	facts := request(store, zones, start(), budget(start()))
 	for range 2 {
-		if _, err := facts.TimeZone(); err == nil || errors.Is(err, ErrBudgetExhausted) {
+		if _, err := facts.TimeZone(); err == nil || errors.Is(err, readmodel.ErrBudgetExhausted) {
 			t.Fatalf("err %v", err)
 		}
 	}
@@ -180,7 +180,7 @@ func TestBudget(t *testing.T) {
 			store := &fakeStore{docs: tc.docs}
 			b := tc.b
 			_, err := request(store, NewZoneCache(4), start(), &b).TimeZone()
-			if errors.Is(err, ErrBudgetExhausted) != tc.exhausts || (err != nil && !tc.exhausts) {
+			if errors.Is(err, readmodel.ErrBudgetExhausted) != tc.exhausts || (err != nil && !tc.exhausts) {
 				t.Fatalf("err %v", err)
 			}
 			if store.gets != tc.gets || b.Charged != tc.charged {
@@ -262,7 +262,7 @@ func TestOverlay(t *testing.T) {
 			for range 2 { // the second call reuses this request's read
 				got, err := facts.Overlay("c1", tc.inline)
 				if tc.want == nil {
-					if err == nil || errors.Is(err, ErrBudgetExhausted) {
+					if err == nil || errors.Is(err, readmodel.ErrBudgetExhausted) {
 						t.Fatalf("got %v err %v, want a swallowed error", got, err)
 					}
 				} else if err != nil || !same(got, tc.want) {
@@ -298,7 +298,7 @@ func TestOverlayBudgetExhaustionPropagates(t *testing.T) {
 	t.Parallel()
 	store := &fakeStore{docs: map[string]map[string]any{"transcript_corrections/c1": {"source": []any{}}}}
 	b := &readmodel.Budget{MaxDocuments: 1, Charged: 1, ReadDeadline: start().Add(time.Minute)}
-	if _, err := request(store, NewZoneCache(4), start(), b).Overlay("c1", nil); !errors.Is(err, ErrBudgetExhausted) {
+	if _, err := request(store, NewZoneCache(4), start(), b).Overlay("c1", nil); !errors.Is(err, readmodel.ErrBudgetExhausted) {
 		t.Fatalf("err %v", err)
 	}
 }
@@ -322,7 +322,7 @@ func TestReadFailureAtDeadlineExhaustsBudget(t *testing.T) {
 			b := &readmodel.Budget{MaxDocuments: 10, ReadDeadline: start().Add(tc.deadline)}
 			clk := &stepClock{times: []time.Time{start().Add(-time.Minute), start()}}
 			_, err := newFacts(store.get, owner, codec(), clk, NewZoneCache(4), b).TimeZone()
-			if err == nil || errors.Is(err, ErrBudgetExhausted) != tc.exhausts {
+			if err == nil || errors.Is(err, readmodel.ErrBudgetExhausted) != tc.exhausts {
 				t.Fatalf("err %v", err)
 			}
 		})
