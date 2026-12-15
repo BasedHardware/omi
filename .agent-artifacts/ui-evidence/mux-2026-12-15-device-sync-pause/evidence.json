@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-device-onway-light-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Device Settings and On the Way during a 1,800 s server cooldown, light. Main says Uploading 2m and Uploads by itself; this change says Uploads paused for now 2m on both.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-device-onway-dark-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Same screens and state in dark mode, before and after.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-device-onway-ax5-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Same screens at the largest accessibility text size: the paused label and 2m wrap without clipping.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-check-my-omi-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Paid subscriber, cancel flow, Audio/transcription quality, Check My Omi: Device Settings and On the Way, before and after.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-device-after-cooldown-ends.png",
+      "platform": "mobile-ios",
+      "description": "A 20 s cooldown ran out while Device Settings stayed open: the tile returns to Uploading 2m with no navigation.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}
