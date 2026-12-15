@@ -412,6 +412,7 @@ def client(monkeypatch):
     app.include_router(rest.router)
     app.dependency_overrides[rest.get_uid_with_mcp_action_items_read] = lambda: UID
     app.dependency_overrides[rest.get_uid_with_mcp_conversations_read] = lambda: UID
+    app.dependency_overrides[rest.get_uid_with_mcp_conversations_list_read] = lambda: UID
     app.dependency_overrides[rest.get_auth_with_mcp_conversations_read] = lambda: SimpleNamespace(
         uid=UID, app_id="mcp-api", key_id="mcp-key", scopes=["conversations.read"]
     )
