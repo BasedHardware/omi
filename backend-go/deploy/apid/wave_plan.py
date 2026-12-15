@@ -225,7 +225,7 @@ def backend_env_names(w: dict) -> list[str]:
     names = set()
     for _, pre in route_preconditions(w):
         rules = pre['backendEnv']
-        for kind in ('unset', 'defaultOn', 'off', 'sameAsApid', 'reported', 'secretRefs'):
+        for kind in ('unset', 'emptyOrUnset', 'defaultOn', 'off', 'sameAsApid', 'reported', 'secretRefs'):
             names.update(rules.get(kind, []))
         if 'levers' in rules:
             names.add(rules['levers']['name'])
@@ -258,17 +258,19 @@ def backend_drift(w: dict, backend_env: dict | None) -> tuple[list[str], list[st
     problems, notes = [], []
     for revision, entries in sorted(backend_env.items()):
         allowed = {n for _, pre in pres for n in pre['backendEnv'].get('secretRefs', [])}
-        secret = {e['name'] for e in entries if 'value' not in e}
-        if secret - allowed or any('value' in e and e['name'] in allowed for e in entries):
+        # Cloud Run omits `value` for an empty plain variable: only `valueFrom` marks a reference.
+        secret = {e['name'] for e in entries if 'valueFrom' in e}
+        if secret - allowed or any('valueFrom' not in e and e['name'] in allowed for e in entries):
             raise ValueError(f'{revision}: {sorted(secret - allowed) or sorted(allowed)}: a drift-list value is a '
                              'plain {name, value}; a secretRefs name is its {name, valueFrom} reference; read no secret')
-        env = {e['name']: e['value'] for e in entries if 'value' in e}
+        env = {e['name']: e.get('value', '') for e in entries if 'valueFrom' not in e}
         if (set(env) | secret) - set(names):
             raise ValueError(f'{revision}: names outside the drift list: {sorted((set(env) | secret) - set(names))}')
         notes += [f'{revision}: {n} comes from a secret reference; not read' for n in sorted(secret)]
         for pname, pre in pres:
             rules, at = pre['backendEnv'], f'{revision} ({pname})'
             problems += [f'{at}: {n} is set; Go assumes it unset' for n in rules.get('unset', []) if n in env]
+            problems += [f'{at}: {n} is non-empty' for n in rules.get('emptyOrUnset', []) if env.get(n, '').strip()]
             problems += [f'{at}: {n}={env[n]!r} is off; Go holds it on' for n in rules.get('defaultOn', [])
                          if n in env and env[n].strip().lower() in FALSE_WORDS]
             problems += [f'{at}: {n} must be set to a false word (unset is on); Go never caches found statuses'

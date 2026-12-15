@@ -19,6 +19,7 @@
         "defaultOn": ["OMI_LIST_LEAN_SKIP_ENABLED", "HOME_NEUTRAL_MINIMUM_TITLES", "HOME_HIDE_BELOW_FLOOR_ROWS",
                       "HOME_TRANSCRIPTION_PRESENTATION_GATE", "HOME_TRANSCRIPTION_SEAL_WAIT_ENABLED",
                       "HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED"],
+        "emptyOrUnset": ["BUCKET_OBJECT_LAKE"],
         "off": ["DELETION_MARKER_FOUND_CACHE"],
         "sameAsApid": ["CAPTURE_COVERAGE_MODE", "CONVERSATION_PENDING_TRANSCRIPTION_RETRY_ENABLED", "ENRICHMENT_MAX_AGE_HOURS",
                        "FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED", "HISTORICAL_SUMMARY_ON_OPEN_ENABLED", "HOME_EMPTY_OUTPUT_NOISE",
@@ -31,11 +32,10 @@
                    "keys": ["conversation_list_cursor", "conversation_list_bookmark", "conversation_list_bookmark_shadow",
                             "deletion_marker_cache"]},
         "reported": ["CONVERSATIONS_V3_LIVE_RECAP_COHORT"],
-        "secretRefs": ["BUCKET_OBJECT_LAKE", "CONVERSATIONS_V3_LIVE_RECAP_COHORT"]
+        "secretRefs": ["CONVERSATIONS_V3_LIVE_RECAP_COHORT"]
       },
       "refusalCounter": "omi_apid_conversation_read_refused_total",
-      "byHand": ["BUCKET_OBJECT_LAKE must be empty (Go's BlobAbsent is false for every row only then); backend takes it from a secret, so reading its value needs David's approved secret access (last read empty 2026-12-15T06:11Z).",
-                 "Redis: apid's chart host (prod-omi-backend-config REDIS_DB_HOST, port 13151) is the instance Python's backend writes; read one key Python wrote from apid before the first stage."]
+      "byHand": ["Redis: apid's chart host (prod-omi-backend-config REDIS_DB_HOST, port 13151) is the instance Python's backend writes; read one key Python wrote from apid before the first stage."]
     }
   },
   "sloOverrides": {"requiredHeaders": {}},

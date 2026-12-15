@@ -793,22 +793,23 @@ def test_guard_cli_reads_the_rendered_manifest(tmp_path):
 
 LIST = "GET /v1/conversations"
 LEVERS = '{"conversation_list_cursor": 100, "conversation_list_bookmark": 100, "conversation_list_bookmark_shadow": 0, "deletion_marker_cache": 100, "subscription_cache": 100}'
-# Production backend-pd14c61a-36066 (100%) at ro-prod 2026-12-15T12:32Z, drift-list plain values only
-# (BUCKET_OBJECT_LAKE and CONVERSATIONS_V3_LIVE_RECAP_COHORT are secret references there).
-PROD_BACKEND = {"DELETION_MARKER_FOUND_CACHE": "false", "FIRESTORE_READ_LEVERS": LEVERS,
+# Production backend-pd14c61a-36066 and backend-p3d793cb-37702 at ro-prod 2026-12-15T12:32-12:35Z, drift-list
+# names only. BUCKET_OBJECT_LAKE is plain and empty (Cloud Run omits the empty `value`); only
+# CONVERSATIONS_V3_LIVE_RECAP_COHORT is a secret reference.
+PROD_BACKEND = {"BUCKET_OBJECT_LAKE": "", "DELETION_MARKER_FOUND_CACHE": "false", "FIRESTORE_READ_LEVERS": LEVERS,
                 "FSR_DELETION_NEGATIVE_TTL_SECONDS": "30", "HTTP_GET_TIMEOUT": "30",
                 "HOME_SETTLED_EMPTY_WIRE_ENABLED": "true", "HOME_TRANSCRIPTION_PRESENTATION_GATE": "true",
                 "HOME_TRANSCRIPTION_DEADLINE_SECONDS": "7200", "HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED": "true",
                 "HOME_TRANSCRIPTION_MAX_AGE_SECONDS": "86400", "HOME_PROCESSING_MAX_AGE_SECONDS": "21600",
                 "ENRICHMENT_MAX_AGE_HOURS": "72", "FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED": "true"}
-SECRET_REFS = [{"name": n, "valueFrom": {"secretKeyRef": {"name": "s", "key": n}}}
-               for n in ("BUCKET_OBJECT_LAKE", "CONVERSATIONS_V3_LIVE_RECAP_COHORT")]
+SECRET_REFS = [{"name": "CONVERSATIONS_V3_LIVE_RECAP_COHORT",
+                "valueFrom": {"secretKeyRef": {"name": "CONVERSATIONS_V3_LIVE_RECAP_COHORT", "key": "1"}}}]
 
 
 def conv_wave(monkeypatch, env=None):
     """A conversation-read wave (its own entry lands with the conversations promotion PR)."""
     apid = {**PROD_BACKEND, "FIRESTORE_READ_LEVERS": '{"conversation_list_cursor":100,"conversation_list_bookmark":100,"deletion_marker_cache":100}'}
-    apid.pop("DELETION_MARKER_FOUND_CACHE")
+    apid.pop("BUCKET_OBJECT_LAKE"), apid.pop("DELETION_MARKER_FOUND_CACHE")
     w = {**deepcopy(wave_plan.wave("2A")), "name": "C1",
          "env": [{"name": k, "value": v} for k, v in (apid if env is None else env).items()],
          "routes": [{"unit": "conversations", "method": "GET", "pattern": "/v1/conversations"}]}
@@ -818,7 +819,9 @@ def conv_wave(monkeypatch, env=None):
 
 def backend(**changes):
     env = {**PROD_BACKEND, **changes}
-    return {"backend-prod-00001": [{"name": k, "value": v} for k, v in env.items() if v is not None] + SECRET_REFS}
+    # As `gcloud run revisions describe` prints them: an empty plain value has no `value` key.
+    return {"backend-prod-00001": [{"name": k, **({"value": v} if v else {})} for k, v in env.items() if v is not None]
+            + SECRET_REFS}
 
 
 def test_the_drift_list_applies_to_conversation_reads_not_to_the_count_route():
@@ -839,7 +842,6 @@ def test_conversation_reads_plan_only_when_backend_matches_what_go_assumes(monke
     problems, notes = wave_plan.backend_drift(w, backend())
     assert problems == []
     assert "backend-prod-00001: CONVERSATIONS_V3_LIVE_RECAP_COHORT comes from a secret reference; not read" in notes
-    assert any(n.startswith("by hand (conversation-reads): BUCKET_OBJECT_LAKE must be empty") for n in notes)
     assert any(n.startswith("by hand (conversation-reads): Redis") for n in notes)
     staged = snapshot(wave_plan.rule(w, 10))
     assert wave_plan.current_weight(apply(staged, wave_plan.plan(staged, "C1", 10, 0)), "C1") == 0  # inverse open
@@ -848,6 +850,7 @@ def test_conversation_reads_plan_only_when_backend_matches_what_go_assumes(monke
 @pytest.mark.parametrize("changes, refused", [
     ({"OMI_LIST_READ_MAX_DOCUMENTS": "100"}, "OMI_LIST_READ_MAX_DOCUMENTS is set"),
     ({"OMI_INDEXED_LIST_READS_ENABLED": "true"}, "OMI_INDEXED_LIST_READS_ENABLED is set"),
+    ({"BUCKET_OBJECT_LAKE": "omi-lake"}, "BUCKET_OBJECT_LAKE is non-empty"),
     ({"OMI_LIST_LEAN_SKIP_ENABLED": "off"}, "OMI_LIST_LEAN_SKIP_ENABLED='off' is off"),
     ({"HOME_HIDE_BELOW_FLOOR_ROWS": "0"}, "HOME_HIDE_BELOW_FLOOR_ROWS='0' is off"),
     ({"DELETION_MARKER_FOUND_CACHE": None}, "DELETION_MARKER_FOUND_CACHE must be set to a false word"),
@@ -866,7 +869,7 @@ def test_each_drift_refuses_the_stage(monkeypatch, changes, refused):
 
 def test_apid_without_the_levers_mints_no_cursors_and_is_refused(monkeypatch):
     env = {**PROD_BACKEND}
-    env.pop("DELETION_MARKER_FOUND_CACHE"), env.pop("FIRESTORE_READ_LEVERS")
+    env.pop("BUCKET_OBJECT_LAKE"), env.pop("DELETION_MARKER_FOUND_CACHE"), env.pop("FIRESTORE_READ_LEVERS")
     conv_wave(monkeypatch, env=env)
     with pytest.raises(ValueError, match="conversation_list_cursor is 100 on backend, 0 in apid"):
         wave_plan.plan(snapshot(), "C1", 0, 10, backend_env=backend())
@@ -879,9 +882,13 @@ def test_the_backend_read_carries_only_plain_drift_list_names(monkeypatch):
     with pytest.raises(ValueError, match="read no secret"):
         wave_plan.plan(snapshot(), "C1", 0, 10, backend_env=secret)
     revealed = backend()
-    revealed["backend-prod-00001"][-2] = {"name": "BUCKET_OBJECT_LAKE", "value": ""}
+    revealed["backend-prod-00001"][-1] = {"name": "CONVERSATIONS_V3_LIVE_RECAP_COHORT", "value": "x"}
     with pytest.raises(ValueError, match="read no secret"):
         wave_plan.plan(snapshot(), "C1", 0, 10, backend_env=revealed)
+    lake_ref = backend(BUCKET_OBJECT_LAKE=None)
+    lake_ref["backend-prod-00001"].append({"name": "BUCKET_OBJECT_LAKE", "valueFrom": {"secretKeyRef": {}}})
+    with pytest.raises(ValueError, match="read no secret"):
+        wave_plan.plan(snapshot(), "C1", 0, 10, backend_env=lake_ref)
     extra = backend()
     extra["backend-prod-00001"].append({"name": "OPENAI_API_KEY", "value": "x"})
     with pytest.raises(ValueError, match="names outside the drift list"):

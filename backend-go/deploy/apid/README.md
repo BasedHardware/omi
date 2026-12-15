@@ -572,6 +572,9 @@ write_map() {
      `OMI_LIST_READ_MAX_DOCUMENTS`, `OMI_LIST_READ_BUDGET_SECONDS` (the capture poll's equivalence
      needs both unset), `CONVERSATIONS_V3_HOLDOUT`, `CONVERSATIONS_V3_UID_ALLOWLIST`,
      `LADDER_V1_RETIRE_PRO_ALIAS_ENABLED`;
+   - `BUCKET_OBJECT_LAKE` non-empty or a reference (Go's `BlobAbsent` is false for every row only while
+     it is empty; Cloud Run omits the `value` of an empty plain variable, so only `valueFrom` marks a
+     reference);
    - a default-on switch Go holds on, turned off with a false word (`0`, `false`, `off`, `no`):
      `OMI_LIST_LEAN_SKIP_ENABLED`, `HOME_NEUTRAL_MINIMUM_TITLES` and C4's four Home switches;
    - `DELETION_MARKER_FOUND_CACHE` not set to a false word (its unset default is on);
@@ -582,11 +585,9 @@ write_map() {
      that is partial (1-99: Go has no per-uid cohort hash) or differs from apid's. apid without the
      levers reads them as 0 and mints no list cursors while Python does.
    `CONVERSATIONS_V3_LIVE_RECAP_COHORT` is reported on stderr, not refused: mounting it is David's
-   decision, and until then the detail read refuses rows (`live_recap_cohort_unset`). It and
-   `BUCKET_OBJECT_LAKE` reach `backend` from secret references (read 2026-12-15T12:32Z), so the read
-   carries their `valueFrom` only and the plan reports them. By hand before the first stage:
-   `BUCKET_OBJECT_LAKE` is empty (Go's `BlobAbsent` is false for every row only then; reading the
-   value needs David's approved secret access; last read empty at 06:11Z), and apid's Redis (`prod-omi-backend-config` `REDIS_DB_HOST`, port 13151) is
+   decision, and until then the detail read refuses rows (`live_recap_cohort_unset`). It reaches
+   `backend` from a secret reference (read 2026-12-15T12:35Z), so the read carries its `valueFrom`
+   only and the plan reports it. By hand before the first stage: apid's Redis (`prod-omi-backend-config` `REDIS_DB_HOST`, port 13151) is
    the instance Python writes; read one key Python wrote.
    The gate for such a wave needs the window's `omi_apid_conversation_read_refused_total{route,reason}`
    (`wave_observe.py --refusals REFUSALS.json`, `{"route reason": count}`): any non-zero count
