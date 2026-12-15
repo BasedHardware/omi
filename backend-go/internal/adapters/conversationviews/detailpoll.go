@@ -46,8 +46,7 @@ const (
 func (s *Store) DetailBody(ctx context.Context, call apix.Call, q conversations.DetailRead) (json.RawMessage, error) {
 	body, err := s.detailBody(ctx, call, q)
 	err = classify(err)
-	var r refusal
-	if errors.As(err, &r) {
+	if r, ok := errors.AsType[refusal](err); ok {
 		s.list.metrics.refused(routeDetail, r.reason)
 	}
 	return body, err
@@ -78,7 +77,7 @@ func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner s
 	l := s.list
 	now := l.clk.Now()
 	b := &readmodel.Budget{MaxDocuments: math.MaxInt}
-	var src readmodel.Source = convstore.New(tx, owner, b)
+	src := convstore.New(tx, owner, b)
 	if l.source != nil {
 		src = l.source(src)
 	}

@@ -270,6 +270,7 @@ func corpusMismatch(t *testing.T, c corpusCase, got corpusReply, window [2]time.
 // Firestore emulator. Score 1.00 is every case equal. Go never bills more reads than Python's
 // recorded cost; the log carries both.
 func replayCorpus(t *testing.T, pattern string, want int) {
+	t.Helper()
 	cases := loadCases(t, pattern)
 	if len(cases) != want {
 		t.Fatalf("%d cases %s, want %d", len(cases), pattern, want)

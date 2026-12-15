@@ -46,7 +46,10 @@ func TestDetailQuery(t *testing.T) {
 		"status_poll=1&include_translations=false": false,
 		"source=omi&translation_cursor=x":          false,
 	} {
-		values, _ := url.ParseQuery(raw)
+		values, err := url.ParseQuery(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
 		query, refused := decodeDetail(apix.Input{
 			Path: func(string) string { return "note" }, Query: func(key string) []string { return values[key] },
 			Header: func(string) string { return "" },

@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -114,6 +113,25 @@ func oracleValue(t *testing.T, v any) any {
 	return v
 }
 
+func oracleMap(t *testing.T, m map[string]any) map[string]any {
+	t.Helper()
+	out, ok := oracleValue(t, m).(map[string]any)
+	if !ok {
+		t.Fatalf("oracle row %v is not a map", m)
+	}
+	return out
+}
+
+// canonicalRow is a row as JSON with sorted keys: times in RFC 3339, numbers as written.
+func canonicalRow(t *testing.T, r map[string]any) string {
+	t.Helper()
+	raw, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
 // int-detail-hold-finish-order: the composition's tail (live summary, hold, note cleanup)
 // gives Python's answer on detailread's two order rows, recorded from Python with its own
 // hold step: the in-progress v3 row whose fallback title Python serves empty, and the
@@ -144,17 +162,16 @@ func TestDetailHoldFinishOrder(t *testing.T) {
 		t.Fatalf("%d order rows, want 2", len(o.Order))
 	}
 	for _, c := range o.Order {
-		row := oracleValue(t, c.Row).(map[string]any)
-		in, out := oracleValue(t, c.HoldIn).(map[string]any), oracleValue(t, c.HoldOut).(map[string]any)
+		in, out := oracleMap(t, c.HoldIn), oracleMap(t, c.HoldOut)
 		hold := func(r readmodel.Row) (readmodel.Row, error) {
-			if !reflect.DeepEqual(map[string]any(r), in) {
-				t.Errorf("%s: hold input %v\nwant %v", c.Name, r, in)
+			if have, want := canonicalRow(t, r), canonicalRow(t, in); have != want {
+				t.Errorf("%s: hold input %s\nwant %s", c.Name, have, want)
 			}
 			return readmodel.Row(maps.Clone(out)), nil
 		}
-		got, err := detailTail(readmodel.Row(row), crypt.New(o.Secret), o.Owner, false, hold)
-		if err != nil || !reflect.DeepEqual(map[string]any(got), oracleValue(t, c.Then)) {
-			t.Errorf("%s: %v %v\nwant %v", c.Name, got, err, oracleValue(t, c.Then))
+		got, err := detailTail(readmodel.Row(oracleMap(t, c.Row)), crypt.New(o.Secret), o.Owner, false, hold)
+		if have, want := canonicalRow(t, got), canonicalRow(t, oracleMap(t, c.Then)); err != nil || have != want {
+			t.Errorf("%s: %s %v\nwant %s", c.Name, have, err, want)
 		}
 	}
 }
