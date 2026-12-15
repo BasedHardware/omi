@@ -70,7 +70,9 @@ For example, its normalized identity contains ``"event": "merge_group"``,
 ``"head_branch": "gh-readonly-queue/main/pr-123-<sha>"``, and
 ``"head_repository": "BasedHardware/omi"``.
 Android admission applies the same event-specific branch checks to its
-separate ``Android Emulator Acceptance`` job.
+separate ``Android Emulator Acceptance`` job. The queue-specific job
+also carries its completed emulator step since scope resolution can
+succeed without running the emulator.
 """
 
 from __future__ import annotations
@@ -88,6 +90,8 @@ RELEASE_WORKFLOW_NAME = "Release Eligibility"
 RELEASE_WORKFLOW_PATH = ".github/workflows/release-eligibility.yml"
 MOBILE_CHECK_NAME = "Mobile Release Eligibility"
 ANDROID_CHECK_NAME = "Android Emulator Acceptance"
+ANDROID_QUEUE_CHECK_NAME = f"{ANDROID_CHECK_NAME} (merge group)"
+ANDROID_EMULATOR_STEP = "Exercise actual native lifecycle and packaged startup"
 MOBILE_WORKFLOW_NAME = "Mobile App Checks"
 MOBILE_WORKFLOW_PATH = ".github/workflows/mobile-app-checks.yml"
 MAIN_MERGE_GROUP_PREFIX = "gh-readonly-queue/main/"
@@ -231,8 +235,16 @@ def _validate_mobile_aggregate(aggregate: object, *, sha: str) -> None:
 def _validate_android_acceptance(acceptance: object, *, sha: str) -> None:
     proof = _require_object(acceptance, label="android_acceptance")
     label = "android_acceptance"
+    if proof.get("check_name") == ANDROID_QUEUE_CHECK_NAME:
+        _require_string(proof, "event", "merge_group", label=label)
+        step_label = "android_acceptance.emulator_step"
+        step = _require_object(proof.get("emulator_step"), label=step_label)
+        _require_string(step, "name", ANDROID_EMULATOR_STEP, label=step_label)
+        _require_string(step, "status", "completed", label=step_label)
+        _require_string(step, "conclusion", "success", label=step_label)
+    else:
+        _require_string(proof, "check_name", ANDROID_CHECK_NAME, label=label)
     for key, expected in (
-        ("check_name", ANDROID_CHECK_NAME),
         ("workflow_name", MOBILE_WORKFLOW_NAME),
         ("workflow_path", MOBILE_WORKFLOW_PATH),
         ("status", "completed"),

@@ -140,7 +140,10 @@ and fixture tests live in `.github/scripts/verify_mobile_release_admission.py`.
 The source SHA must also be an ancestor of current `main`. The merge-group run
 must be the first successful attempt on the exact source SHA; a later push of
 that same queued commit is not required. Android tags additionally require a
-successful exact-SHA **Android Emulator Acceptance** job. Manual re-minting on
+successful exact-SHA **Android Emulator Acceptance** job. For the dedicated
+**Android Emulator Acceptance (merge group)** job, admission also requires
+successful execution of **Exercise actual native lifecycle and packaged startup**.
+A green scope check with the emulator skipped cannot admit a build. Manual re-minting on
 current `main` keeps the app-path coverage used for push admission; it cannot
 retroactively prove an older commit.
 
