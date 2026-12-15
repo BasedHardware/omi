@@ -11,6 +11,12 @@ words, so the step never finishes. PostHog, 48 h to 2026-12-09 21Z: iOS 1.0.605 
 120 skipped while listening, 5 finished (all 5 with live words). The app fix (#27555, full voice bar is enough)
 ships in iOS 1.0.606 and Android 1.0.607; this covers people who pair on an older build before they update.
 
+**Local preview (2026-12-10).** The first real session after rollout (iOS 1.0.605, 02:17Z) still got no live
+words: the build declares `local_preview=enabled`, the session was admitted to the local-preview lane, and its
+socket audio was claimed into batch custody (`listen_preview_batch_custody`). A first-run session on these builds
+is now refused there (`omi_listen_local_preview_sessions_total{outcome="first_run_voice"}`) and is not granted the
+phone-file lane (`mobile_standard_batch`), so its pendant audio stays on the socket with a live stream.
+
 **Cost and reach.** One extra `users/{uid}` read per connect, only for the listed builds. Sample of 400 daily
 actives on those builds: 380 completed onboarding, 2 have no `onboarding` field (they also go live).
 

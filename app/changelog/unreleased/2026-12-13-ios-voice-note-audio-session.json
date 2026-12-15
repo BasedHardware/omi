@@ -1,0 +1,4 @@
+{
+  "change": "On iPhone, finishing a voice note now releases the microphone and Bluetooth audio, so the app can sleep in the background and your headset leaves call mode.",
+  "platforms": ["ios"]
+}

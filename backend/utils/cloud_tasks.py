@@ -20,6 +20,7 @@ import os
 import re
 import time
 import uuid
+from datetime import datetime
 from typing import Any, Dict, Iterable, NamedTuple, Optional
 from urllib.parse import urlsplit
 
@@ -436,10 +437,12 @@ def enqueue_named_task(
     audience: Optional[str] = None,
     invoker_sa: Optional[str] = None,
     schedule_at: Optional[int] = None,
+    timeout: Optional[float] = None,
 ) -> bool:
     """Enqueue one named HTTP task. Duplicate names are treated as success —
     Cloud Tasks deduplicates named tasks. Any other failure raises.
 
+    ``timeout`` bounds the create call with no client retry; unset keeps the library default.
     Returns False when the name was refused as a duplicate, True when this call created the task."""
     project = os.getenv('SYNC_TASKS_PROJECT', '')
     location = os.getenv('SYNC_TASKS_LOCATION', '')
@@ -465,7 +468,8 @@ def enqueue_named_task(
         schedule_time=timestamp_pb2.Timestamp(seconds=schedule_at) if schedule_at is not None else None,
     )
     try:
-        client.create_task(parent=parent, task=task)  # type: ignore[reportUnknownMemberType]  # google.cloud.tasks_v2 partially untyped
+        bounded = {'timeout': timeout, 'retry': None} if timeout is not None else {}
+        client.create_task(parent=parent, task=task, **bounded)  # type: ignore[reportUnknownMemberType]  # google.cloud.tasks_v2 partially untyped
     except AlreadyExists:
         logger.info('task %s already enqueued, skipping duplicate', task_id)
         return False
@@ -494,6 +498,33 @@ def named_task_exists(queue: str, task_id: str) -> bool:
         return True
     except NotFound:
         return False
+
+
+def named_task_schedule(queue: str, task_id: str, *, timeout: float = 1.0) -> Optional[tuple[int, Optional[datetime]]]:
+    """``(dispatch_count, schedule_time)`` of the task holding a name, None when no task holds it (it finished,
+    or never existed). ``dispatch_count`` counts deliveries started, answered or not; ``schedule_time`` is when
+    the task is next due, None when the answer carries none.
+
+    BASIC view only (no payload). Any error other than NotFound raises: the caller decides what an unknown
+    answer means.
+    """
+    project, location = os.getenv('SYNC_TASKS_PROJECT', ''), os.getenv('SYNC_TASKS_LOCATION', '')
+    if not all((project, location, queue, task_id)):
+        raise RuntimeError('Cloud Tasks binding is incomplete')
+    client = _get_tasks_client()
+    try:
+        task = client.get_task(
+            request=tasks_v2.GetTaskRequest(
+                name=client.task_path(project, location, queue, task_id),
+                response_view=tasks_v2.Task.View.BASIC,
+            ),
+            retry=None,
+            timeout=timeout,
+        )
+    except NotFound:
+        return None
+    due = getattr(task, 'schedule_time', None)  # proto-plus reads a Timestamp back as a datetime, None when unset
+    return task.dispatch_count, due if isinstance(due, datetime) else None
 
 
 def enqueue_sync_job(payload: Dict[str, Any], *, dispatch_attempt: int = 0, schedule_at: Optional[int] = None) -> None:

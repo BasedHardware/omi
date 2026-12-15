@@ -9,7 +9,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -42,7 +42,7 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 	}
 	ops := map[string]int{}
 	writer := testSessionWriter(t, db, ops)
-	a := queue.AdmittingForTest(t, testSessionOwner)
+	a := queuetest.Admitting(t, testSessionOwner)
 	row := session.Session{UID: testSessionOwner, ID: "session", CaptureStart: 100, CaptureEnd: 101, Revision: 1}
 	target, setupErr := writer.Initialize(ctx, a, row)
 	if setupErr != nil || target.ID != row.ID || target.Live {
@@ -119,7 +119,7 @@ func TestSessionLiveReplaceKeepsTextAndSpeakerEdits(t *testing.T) {
 	}
 	ops := map[string]int{}
 	writer := testSessionWriter(t, db, ops)
-	a := queue.AdmittingForTest(t, testSessionOwner)
+	a := queuetest.Admitting(t, testSessionOwner)
 	row := session.Session{UID: testSessionOwner, ID: "session", CaptureStart: 100, CaptureEnd: 101, Revision: 1}
 	target, setupErr := writer.Initialize(ctx, a, row)
 	if setupErr != nil || target.ID != "live" || !target.Live {
@@ -132,6 +132,11 @@ func TestSessionLiveReplaceKeepsTextAndSpeakerEdits(t *testing.T) {
 	snap, setupErr := live.Get(ctx)
 	if setupErr != nil {
 		t.Fatal(setupErr)
+	}
+	if fields := snap.Data(); fields["sync_recorded_end_at"] != time.Unix(101, 0).UTC() ||
+		fields["finished_at"] != time.Unix(103, 0).UTC() {
+		t.Fatalf("live finish must stay separate from the capture receipt: finish=%v close=%v",
+			fields["finished_at"], fields["sync_recorded_end_at"])
 	}
 	logical, setupErr := decode(writer.Codec, row.UID, snap.Data())
 	if setupErr != nil {

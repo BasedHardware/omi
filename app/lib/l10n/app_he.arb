@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "פעולה זו תשלב {count} שיחות לאחת. כל התוכן יוזג ויוחדש.",
+    "mergeConversationsMessage": "פעולה זו תשלב {count} שיחות לאחת. השיחות המקוריות יימחקו ולא ניתן יהיה לשחזר אותן.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "משוב / באג",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "הצעת תכונה",
     "helpCenter": "מרכז עזרה",
     "@helpCenter": {
         "description": "Help center menu item"
@@ -1095,28 +1092,6 @@
             },
             "limit": {
                 "type": "int"
-            }
-        }
-    },
-    "wordsUsedThisMonth": "{used} מתוך {limit} מילים משומשות החודש",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "{used} מתוך {limit} תובנות שהתקבלו החודש",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
             }
         }
     },
@@ -5298,10 +5273,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "300 דקות פרימיום + בלתי מוגבל במכשיר",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "דקות",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7045,10 +7016,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "300 דקות פרימיום בחודש. בחר „על המכשיר” לתמלול חינמי ללא הגבלה.",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "הצג שימוש",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7155,10 +7122,6 @@
     "batteryDrainSignificantly": "זליגת הסוללה תגדל משמעותית.",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "300 דקות פרימיום בחודש. בחר „על המכשיר” לתמלול חינמי ללא הגבלה. ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "אודיו מעובד מקומית. עובד במצב לא מקוון, פרטי יותר, אך משתמש בסוללה יותר.",
     "@audioProcessedLocally": {
@@ -9316,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "החיבור הזה דורש התחברות מחדש.",
     "mcpConnectionFailed": "חיבור לשרת MCP נכשל",
     "authorizingMcpServer": "מאשר…",
     "whereDidYouHearAboutOmi": "איך גילית את Omi?",
@@ -10620,6 +10584,7 @@
     "noPeopleYet": "עדיין אין אנשים",
     "deleteTasksTitle": "{count, plural, =1{למחוק משימה אחת?} other{למחוק {count} משימות?}}",
     "tasksCountLabel": "{count, plural, =1{משימה אחת} other{{count} משימות}}",
+    "homeUnresolvedTasks": "{count, plural, =1{יש לך משימה אחת שלא הושלמה} other{יש לך {count} משימות שלא הושלמו}}",
     "sharedTasksAdded": "{count, plural, =1{משימה אחת נוספה לרשימה שלך} other{{count} משימות נוספו לרשימה שלך}}",
     "sharedTasksAddButton": "{count, plural, =1{הוספת משימה אחת} other{הוספת {count} משימות}}",
     "sharedTasksTitle": "{name} שיתף/ה {count, plural, =1{משימה אחת} other{{count} משימות}}",
@@ -11821,11 +11786,16 @@
     "yearlySwitchTitle": "מעבר לתשלום שנתי",
     "yearlySwitchRowSavings": "חסכו {amount} בשנה",
     "yearlySwitchHomeTitle": "חסכו {amount} בשנה עם תשלום שנתי",
+    "yearlySwitchFirstYearHeadline": "שנתי: {monthly} לחודש בשנה הראשונה",
+    "yearlySwitchFirstYearBilled": "חיוב שנתי: {price} לשנה הראשונה, ואז {yearly} לשנה",
     "yearlySwitchHomeSubtitle": "אותה תוכנית, תשלום פעם בשנה",
     "yearlySwitchPlanLabel": "תוכנית",
     "yearlySwitchPlanValue": "{plan}, {price} לשנה",
+    "yearlySwitchFirstYearLabel": "שנה ראשונה",
+    "yearlySwitchFirstYearValue": "{monthly} לחודש, {price} בשנה",
     "yearlySwitchDueToday": "לתשלום היום",
     "yearlySwitchRenews": "מתחדש",
+    "yearlySwitchRenewsAt": "{date} ב-{price}",
     "yearlySwitchCreditNote": "כולל זיכוי על יתרת החודש.",
     "yearlySwitchDeclined": "התשלום נדחה. נשארת בתשלום חודשי.",
     "yearlySwitchFailed": "המעבר נכשל. נשארת בתשלום חודשי.",
@@ -12106,6 +12076,9 @@
     "referralClaimShort": "קבלה",
     "paymentDeclinedTitle": "הכרטיס שלך נדחה",
     "paymentDeclinedMonthlyMessage": "עדכנו את הכרטיס או קבלו שוב את {plan} ב-{price} לחודש",
+    "paymentDeclinedAutoMonthlyMessage": "התשלום השנתי שלך בסך {yearly} לא עבר. ב-{date} או לאחר מכן נעביר אותך לתוכנית החודשית במחיר {monthly} לחודש. עדכן את הכרטיס כדי להישאר בתוכנית השנתית, או בטל ב-{settings}.",
+    "monthlyMoveTitle": "עברת לתוכנית החודשית",
+    "monthlyMoveMessage": "ב-{date} חויבו {price} והתוכנית מתחדשת מדי חודש. אפשר לבטל ב-{settings}. לקבלת החזר, כתוב אל {email}.",
     "trialChargeDeclinedMessage": "התוכנית שלך ב-Omi לא התחילה. עדכן את הכרטיס כדי להפעיל אותה.",
     "paymentDeclinedMessage": "עדכנו את הכרטיס כדי לקבל שוב את {plan}",
     "hasLinkedTasksLabel": "כולל משימות מקושרות",
@@ -12126,12 +12099,13 @@
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
     "freeMinutesUsedTitle": "נוצלו {used} מתוך {limit, plural, one{דקת חינם {limit}} other{{limit} דקות חינם}}",
     "freeMinutesResets": "מתאפס ב-{date}",
-    "freeCapTitle": "ניצלת את {minutes} הדקות של החודש",
-    "freeCapBody": "Omi ממשיך להקליט. בחרו איך להמשיך בתמלול.",
+    "freeCapBody": "Omi ממשיך להקליט.",
     "omiProPlanName": "Omi Pro",
     "freeCapProUnlimited": "תמלול בענן ללא הגבלה",
     "freeCapProAccuracy": "הדיוק הטוב ביותר",
     "freeCapProWaiting": "מתמלל את ההקלטות הממתינות שלך",
+    "planChoiceRowTitle": "Omi ממשיך להקליט",
+    "planChoiceRowSubtitle": "בחרו איך להמשיך בתמלול",
     "freeCapPhoneSubtitle": "חינם. נשאר פעיל עד שתחזרו.",
     "transcribingOnThisPhone": "מתמלל בטלפון הזה",
     "getPro": "קבלו Pro",
@@ -12216,6 +12190,8 @@
     "playPaidAppUnavailable": "לא זמין ב-Android",
     "pageNotAvailableInApp": "הדף הזה לא זמין באפליקציה.",
     "shopOrderPlacedCheckEmail": "ההזמנה בוצעה. האישור נשלח לאימייל שלך.",
+    "prepaidCodeOnlyEntry": "מימוש קוד ששולם מראש",
+    "prepaidCodeOnlyDiscountError": "אפשר לממש כאן רק קודים ששולמו במלואם מראש.",
     "prepaidCodeEntry": "יש לך קוד?",
     "prepaidCodeTitle": "מימוש קוד",
     "prepaidCodeFieldHint": "הזינו את הקוד שלכם",
@@ -12263,7 +12239,7 @@
     "syncDetailsBeingChecked": "עותקי גיבוי של שיחות שנשמרו",
     "homeLockedTitle": "{count, plural, =1{הקלטה אחת ממתינה} other{{count} הקלטות ממתינות}}",
     "homeLockedSubtitle": "נשמרה בבטחה · בטל נעילה כדי לקרוא",
-    "homeLockedSubtitleNoPlans": "נשמרה בבטחה עד שהמגבלה שלך מתאפסת",
+    "homeLockedSubtitleNoPlans": "נשמרות בבטחה · שדרג לעיבוד",
     "homeTakingLonger": "לוקח יותר זמן מהרגיל",
     "homeFinishingOpensWhenReady": "תיפתח ברגע שתהיה מוכנה",
     "activityOnThisPhone": "בטלפון הזה",
@@ -12322,7 +12298,7 @@
     "firstMemoryFreeTalkPhone": "פשוט דברו. כרגע Omi מקשיב דרך הטלפון.",
     "consentPromiseEncrypted": "המידע מוצפן בזמן העברה ובזמן אחסון.",
     "deviceUploadingQueue": "{duration} בהעלאה",
-    "voiceProfileRecordingInProgress": "Omi מקליט שיחה כרגע. סיימו אותה קודם, ואז חזרו ללמד את Omi את הקול שלכם.",
+    "voiceProfileRecordingInProgress": "Omi מקליט שיחה כרגע. פתחו אותה בראש מסך הבית והקישו על ״סיים שיחה״, ואז חזרו ללמד את Omi את הקול שלכם.",
     "speakerClipStop": "עצירת הקטע",
     "localAudioKeepAlwaysSubtitle": "כל ההקלטות נשארות בטלפון הזה.",
     "firstMemoryTranscriptPlaceholder": "המילים שלכם יופיעו כאן בזמן שתדברו.",
@@ -12400,7 +12376,7 @@
     "pairingRemoveDevice": "הסרה מ-Omi",
     "pairingRemoveDeviceFailed": "לא ניתן להסיר את המכשיר. אפשר לנסות שוב או להסיר אותו דרך הגדרות > Omi > אביזרים.",
     "pairingPairNewDevice": "צימוד מכשיר חדש",
-    "pairingNewDeviceHint": "המכשיר לא מופיע ברשימה? יש להפעיל אותו, להחזיק אותו קרוב לטלפון ואז לצמד אותו כמכשיר חדש.",
+    "pairingNewDeviceHint": "מכשירים שכבר הוגדרו בטלפון הזה מופיעים ברשימה למעלה ולא יופיעו בעת צימוד של מכשיר חדש. לא מופיע ברשימה? הפעל אותו, החזק אותו קרוב לטלפון שלך ואז בצע צימוד.",
     "voiceSetupTitle": "למדו את Omi לזהות קולות",
     "voiceSetupProgress": "{done}/{total} הושלמו",
     "voiceSetupReadyTitle": "זיהוי קולות מופעל",
@@ -12431,6 +12407,8 @@
     "peopleDeletePartial": "לא ניתן למחוק את כולם: {deleted}/{total} נמחקו. נסו שוב עבור השאר.",
     "voiceProfileEndToTeach": "Omi מקליט שיחה כרגע. סיימו אותה ו-Omi ישמור אותה כרגיל, ואז יקשיב לקול שלכם.",
     "voiceProfileEndAndTeach": "סיום השיחה ולימוד",
+    "voiceProfileOmiPaused": "ה-Omi שלך מושהה. המשך בהקלטה כדי ללמד את Omi את קולך.",
+    "voiceProfileCouldNotResume": "לא ניתן להמשיך בהקלטה. נסו שוב.",
     "voiceProfileCouldNotEnd": "לא ניתן לסיים את השיחה. נסו שוב.",
     "voiceSetupReadyEmpty": "ציינו שם של אדם בשיחה, ו-Omi ילמד לזהות את הקול",
     "storageOnThisPhone": "בטלפון הזה",
@@ -12453,9 +12431,7 @@
     "heldProcessPartial": "מעבד {processed}. לא ניתן לכלול {left} בדקות החודש.",
     "heldProcessNoMinutes": "לא נותרו דקות לחודש הזה",
     "heldProcessNothingWaiting": "אין דבר שממתין לעיבוד",
-    "onTheWayCloudHeldTitle": "ממתין לחידוש הדקות שלך",
     "cloudHeldAudioStatus": "יעובד בחינם לאחר חידוש הדקות שלך ב-{date}",
-    "heldProcessesFreeAfter": "יעובד בחינם אחרי {date}",
     "heldConversationBody": "יעובד בחינם לאחר חידוש הדקות שלך ב-{date}. אפשר לעבד עכשיו עם דקות החודש או לשדרג.",
     "onTheWayCloudHeldSubtitle": "יעובד בחינם אחרי {date}, או שדרג כדי לעבד אותו עכשיו",
     "onDeviceChargingOnly": "להוריד רק בזמן טעינה",
@@ -12643,5 +12619,83 @@
     "homeSampleConversationTask": "להתקשר למרפאת השיניים עד יום רביעי ולאשר את שישי ב-10",
     "homeSampleConversationLine1": "שלום, מדברים ממרפאת השיניים. אנחנו צריכים להזיז את הניקוי שלך ביום חמישי.",
     "homeSampleConversationLine2": "שישי יכול להתאים. אבדוק ואחזור אליכם.",
-    "homeSampleConversationLine3": "בסדר. שישי ב-10 פנוי. תתקשר עד יום רביעי ונשמור אותו."
+    "homeSampleConversationLine3": "בסדר. שישי ב-10 פנוי. תתקשר עד יום רביעי ונשמור אותו.",
+    "phoneOnlySavePreparing": "מכין {done} מתוך {total}",
+    "phoneOnlySavePartial": "נשמרו {saved} מתוך {total} קבצים. לא ניתן היה לקרוא {failed}.",
+    "phoneOnlySaveNoSpace": "אין מספיק מקום פנוי. שמירת השמע הזה דורשת כ-{gigabytes} GB פנויים.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{לא ניתן לשייך הקלטה אחת לחשבון שלך} other{לא ניתן לשייך {count} הקלטות לחשבון שלך}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{ייתכן שהיא שייכת לחשבון אחר שהיה בשימוש בטלפון הזה.} other{ייתכן שהן שייכות לחשבון אחר שהיה בשימוש בטלפון הזה.}}",
+    "phoneOnlyDownloadAll": "הורד הכול",
+    "captureCheckSttKey": "בדוק מפתח API",
+    "captureSttAudioRefused": "חלק מהאודיו לא מתומלל",
+    "capturePhoneWarm": "הטלפון חם, מושהה",
+    "heldAudioWaitingTitle": "בהמתנה לעיבוד",
+    "heldAudioWaitingStatus": "בהמתנה לעיבוד",
+    "heldAudioKeptNotice": "ההקלטה נשמרת בטלפון שלך. השרתים שלנו שומרים אותה 60 ימים.",
+    "heldAudioUpgradeToProcess": "שדרג לעיבוד מיידי",
+    "cancelOfferMoreDaysBody": "קבל עוד {days} ימים בחינם. תקופת הניסיון שלך נמשכת עכשיו עד {date}.",
+    "cancelOfferMoreDaysAccept": "קבל עוד {days} ימים בחינם",
+    "cancelOfferMoreDaysApplied": "בוצע. תקופת הניסיון החינמית שלך נמשכת עכשיו עד {date}.",
+    "cancelOfferPerMonthFirstYear": "{price}/חודש בשנה הראשונה",
+    "cancelOfferPerMonthNextYear": "{price}/חודש בשנה הבאה",
+    "cancelOfferBilledYearly": "חיוב שנתי: {amount} ב-{date}, ואז {renewal} לשנה. היום לא תחויב בכלום.",
+    "cancelOfferSwitchToYearly": "התוכנית שלך עוברת לחיוב שנתי. חיוב שנתי: {amount} ב-{date}, ואז {renewal} לשנה. היום לא תחויב בכלום.",
+    "cancelOfferStayPerMonth": "הישאר ב-{price}/חודש",
+    "cancelOfferBilledApplied": "בוצע. תחויב ב-{amount} ב-{date}.",
+    "cancelOfferConfirmTitle": "{amount} יחויבו ב-{date}",
+    "cancelOfferConfirmBody": "כלומר {price}/חודש למשך שנה, ואז {renewal} לשנה. היום לא תחויב בכלום.",
+    "cancelOfferConfirmSwitchBody": "התוכנית שלך עוברת לחיוב שנתי. כלומר {price}/חודש למשך שנה, ואז {renewal} לשנה. היום לא תחויב בכלום.",
+    "cancelOfferConfirmKeep": "השארת התוכנית שלי",
+    "deviceCalendarTitle": "יומן המכשיר",
+    "deviceCalendarConnectBody": "סנכרון יומנים מהמכשיר הזה עבור סיכומי פגישות וצ'אט.",
+    "deviceCalendarAccessOff": "הגישה ליומן כבויה. הפעל אותה בהגדרות.",
+    "deviceCalendarNoCalendars": "אין יומנים במכשיר הזה.",
+    "deviceCalendarOnThisDevice": "במכשיר הזה",
+    "deviceCalendarSynced": "היומן סונכרן",
+    "paywallTrialMonthlyNoTrial": "ללא תקופת ניסיון חינם",
+    "paywallTrialChargedToday": "{price}, החיוב היום",
+    "paywallPlanHeadline": "זה מה שמקבלים עם Omi Pro.",
+    "syncWaitingAutoRetry": "האודיו שלך נשמר בטלפון הזה. Omi ימשיך לנסות להעלות אותו באופן אוטומטי.",
+    "syncBackupChecking": "Omi בודק אם השרת קיבל את כל האודיו שהוקלט בשידור חי.",
+    "syncDeleteWholeRecording": "פעולה זו תמחק את כל {count} קובצי האודיו בהקלטה הזו.",
+    "syncPhonePending": "{duration} בטלפון הזה ללא תמלול מאושר",
+    "syncReviewRecordings": "סקירת הקלטות",
+    "syncPhoneReviewBody": "לשלוח {duration} של הקלטות מהטלפון הזה אל Omi לתמלול? פעולה זו תצרוך דקות ענן.",
+    "syncSendToCloud": "שלח לענן",
+    "syncKeepOnPhone": "השאר בטלפון",
+    "syncPhoneReviewFailed": "ההקלטות האלה אינן זמינות כרגע לתמלול בענן. אנא נסה שוב מאוחר יותר.",
+    "checkingRecording": "מתבצעת בדיקת הקלטה…",
+    "noFailedRecordings": "אין הקלטות שנכשלו",
+    "reprocessShort": "עבד מחדש",
+    "chatSourcesCount": "{count, plural, =1{מקור אחד} other{{count} מקורות}}",
+    "taskProjects": "פרויקטים",
+    "taskProjectUnknown": "הפרויקט לא זמין",
+    "taskProjectNew": "פרויקט חדש",
+    "taskProjectRename": "שינוי שם פרויקט",
+    "taskProjectArchive": "ארכוב פרויקט",
+    "taskProjectRestore": "שחזור פרויקט",
+    "taskProjectAnchor": "בחר משימה שלא הוקצתה כדי להתחיל את הפרויקט הזה.",
+    "taskProjectName": "שם הפרויקט",
+    "taskProjectMove": "העברה לפרויקט",
+    "taskProjectError": "לא ניתן היה לעדכן את הפרויקט. נסה שוב.",
+    "taskProjectLoadError": "לא ניתן היה לטעון את הפרויקטים.",
+    "taskProjectPartial": "לא ניתן היה להעביר חלק מהמשימות. ודא שלפרויקט ולמשימות יש את אותה מטרה.",
+    "taskProjectArchived": "הועבר לארכיון",
+    "taskProjectMismatch": "בחר פרויקט פתוח עם אותה מטרה.",
+    "taskProjectAuto": "נוסף ל-{name}",
+    "taskProjectCreateFailed": "לא ניתן היה ליצור פרויקט חדש. ייתכן שלמשימה הזו כבר יש פרויקט.",
+    "projectCreateAction": "יצירת פרויקט",
+    "projectFirstTask": "משימה ראשונה",
+    "projectChooseTask": "בחר משימה קיימת",
+    "projectNoProjects": "עדיין אין פרויקטים",
+    "projectEmptyHint": "קבץ משימות קשורות בפרויקט כדי לשמור אותן יחד.",
+    "projectAlreadyExists": "פרויקט בשם הזה כבר קיים.",
+    "projectArchivedHint": "שחזר את הפרויקט הזה לפני הוספת משימות.",
+    "projectSavedTaskRetry": "המשימה נשמרה. נסה שוב כדי לסיים את יצירת הפרויקט.",
+    "projectUseTask": "השתמש במשימה הזו",
+    "projectChooseTitle": "בחירת משימה",
+    "projectCreatedFeedback": "הפרויקט נוצר",
+    "taskProjectPickerTitle": "פרויקט",
+    "syncDetailsWaitingToUpload": "ממתין להעלאה",
+    "syncDetailsOnDeviceOnly": "במכשיר בלבד"
 }

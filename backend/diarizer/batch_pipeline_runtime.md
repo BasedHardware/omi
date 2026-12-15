@@ -33,9 +33,11 @@ and restarts the process.
 SIGTERM stops new pulls; the bounded current chain drains with A's 20-second
 lease renewals. Lost leases cannot complete. CUDA synchronizes before any result
 returns to the pump. Fatal CUDA state exits for Kubernetes replacement. The
-chart grants 1500 seconds for shutdown; lease expiry remains the recovery path
-if a process is forcibly lost. `/ready` opens only after model startup and
-closes on stop. `/health` requires the event loop to keep ticking. Queue metrics
+runtime gives that chain 360 seconds (`DRAIN_DEADLINE_SECONDS`); after that it
+refunds the leases the pump still holds (no attempt charge, claimable at once)
+and exits without waiting for CUDA. The chart grants 480 seconds for shutdown;
+lease expiry remains the recovery path if a process is forcibly lost. `/ready`
+opens only after model startup and closes on stop. `/health` requires the event loop to keep ticking. Queue metrics
 are served at `/metrics`. C's legacy result projection and D's deletion outbox
 maintenance run separately on the backend, with durable restart sweeps; importing
 legacy provider clients into the GPU image is unnecessary.
@@ -462,7 +464,7 @@ Worker strict-silence disposition is separately dark behind
 Silero inspection after empty ASR, before quarantine; ONNX and the VAD asset
 are packaged in this image. Enable only with an approved worker image rollout
 and worker flag change; setting it back to false restores empty-ASR quarantine.
-See `docs/listen_pusher_pipeline.mdx` for payload and recovery semantics.
+See `docs/listen_pusher_pipeline/batch-pipeline.md` for payload and recovery semantics.
 
 
 ### Paid quarantine recovery request lifetime

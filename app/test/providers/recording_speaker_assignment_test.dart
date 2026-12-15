@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/http/api_result.dart';
@@ -6,9 +7,12 @@ import 'package:omi/backend/http/api/recording_speakers.dart';
 import 'package:omi/backend/schema/recording_speakers.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/person.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
+import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
+import 'package:omi/ui/format/speaker_names.dart';
 import '../helpers/reprocess_fakes.dart';
 
 TranscriptSegment line(String id) => TranscriptSegment(
@@ -213,6 +217,42 @@ void main() {
     expect(p.recordingDisplaySegments.last.start, 60);
     expect(p.recordingSegments.last.start, 0);
     expect(p.sourceSpeakerId('b', 99), 1);
+    p.dispose();
+  });
+  test('naming one unplaced stretch names only it, and the recording view keeps the rest unnumbered', () async {
+    TranscriptSegment gap(String id, int n) => line(id)
+      ..speakerId = 7
+      ..speakerIdScope = 'scope'
+      ..speaker = 'BATCH_UNASSIGNED_unit_$n';
+    final calls = <List<Map<String, dynamic>>>[];
+    final p = ConversationDetailProvider(
+      fetchRecording: (_) async => RecordingTranscript([
+        for (final row in [gap('a', 0), gap('b', 1), line('c')..speakerIdScope = 'scope'])
+          RecordingLine('c1', row, scope: 'scope', label: row.speaker),
+      ]),
+      assignRecording: (_, selections, {required personId, required wholeRecording, episodeId}) async {
+        calls.add(selections);
+        return const ApiSuccess(1);
+      },
+    );
+    final c = conversation();
+    c.transcriptSegments
+      ..clear()
+      ..addAll([gap('a', 0), gap('b', 1), line('c')..speakerIdScope = 'scope']);
+    p.selectedDate = c.createdAt;
+    p.setCachedConversation(c);
+    await p.loadRecordingTranscript();
+    // The two stretches share a speaker id here, and the edit asks for every line of that speaker.
+    expect(p.voiceSegmentsFor('a', 7).map((row) => row.id), ['a']);
+    p.beginSpeakerLabelingSession();
+    expect(await p.startSpeakerAssignment(['a'], 'maya', speakerId: 7)!, isTrue);
+    expect(p.recordingSegments.map((row) => row.personId), ['maya', null, null]);
+    expect(calls.single.single['voice'], {'speaker_id_scope': 'scope', 'stream_speaker': 'BATCH_UNASSIGNED_unit_0'});
+
+    final maya = Person(id: 'maya', name: 'Maya', createdAt: DateTime(2026), updatedAt: DateTime(2026));
+    final shown = p.recordingDisplaySegments;
+    final names = SpeakerNames.forSegments(shown, people: [maya], l10n: lookupAppLocalizations(const Locale('en')));
+    expect(shown.map(names.forSegment), ['Maya', 'Speaker', 'Speaker 1']);
     p.dispose();
   });
   test('large recordings reserve Omi identity while allocating display voices', () async {

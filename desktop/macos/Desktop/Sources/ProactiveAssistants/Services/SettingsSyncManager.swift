@@ -5,41 +5,102 @@ import Foundation
 @MainActor
 class SettingsSyncManager {
   static let shared = SettingsSyncManager()
-  private init() {}
+  private let captureAuthorization: () -> RuntimeOwnerAuthorizationSnapshot?
+  private let authorizationIsCurrent: (RuntimeOwnerAuthorizationSnapshot) -> Bool
+  private let readSettings: (RuntimeOwnerAuthorizationSnapshot) async throws -> AssistantSettingsResponse
+  private let writeSettings:
+    (AssistantSettingsResponse, RuntimeOwnerAuthorizationSnapshot) async throws -> AssistantSettingsResponse
+  private let refreshVoice: () async -> Void
+  private var captureIntentRevision: UInt64 = 0
+  private var pendingCaptureWrite: (revision: UInt64, owner: RuntimeOwnerAuthorizationSnapshot)?
+  private var captureWriteTask: Task<Void, Never>?
+
+  private convenience init() {
+    self.init(
+      captureAuthorization: { RuntimeOwnerIdentity.captureAuthorizationSnapshot() },
+      authorizationIsCurrent: { RuntimeOwnerIdentity.isAuthorizationCurrent($0) },
+      readSettings: { try await APIClient.shared.getAssistantSettings(authorizationSnapshot: $0) },
+      writeSettings: { try await APIClient.shared.updateAssistantSettings($0, authorizationSnapshot: $1) },
+      refreshVoice: { await AssistantVoiceStore.shared.refresh() })
+  }
+
+  init(
+    captureAuthorization: @escaping () -> RuntimeOwnerAuthorizationSnapshot?,
+    authorizationIsCurrent: @escaping (RuntimeOwnerAuthorizationSnapshot) -> Bool,
+    readSettings: @escaping (RuntimeOwnerAuthorizationSnapshot) async throws -> AssistantSettingsResponse,
+    writeSettings:
+      @escaping (AssistantSettingsResponse, RuntimeOwnerAuthorizationSnapshot) async throws -> AssistantSettingsResponse,
+    refreshVoice: @escaping () async -> Void
+  ) {
+    self.captureAuthorization = captureAuthorization
+    self.authorizationIsCurrent = authorizationIsCurrent
+    self.readSettings = readSettings
+    self.writeSettings = writeSettings
+    self.refreshVoice = refreshVoice
+  }
 
   /// Pull settings from server and apply non-nil values to local singletons.
   func syncFromServer() async {
-    guard AuthService.shared.isSignedIn else { return }
+    guard let authorization = captureAuthorization() else { return }
+    let revision = captureIntentRevision
+    let readDuringCaptureWrite = pendingCaptureWrite?.owner == authorization
     do {
-      let remote = try await APIClient.shared.getAssistantSettings()
-      applyRemoteSettings(remote)
-      await AssistantVoiceStore.shared.refresh()
+      let remote = try await readSettings(authorization)
+      guard authorizationIsCurrent(authorization) else { return }
+      // Activation can begin a read immediately before/after a notification click.
+      // Its old account value must not undo a newer local choice or a pending PATCH.
+      applyRemoteSettings(
+        remote,
+        includeScreenAnalysis: revision == captureIntentRevision
+          && !readDuringCaptureWrite && pendingCaptureWrite?.owner != authorization)
+      await refreshVoice()
+      guard authorizationIsCurrent(authorization) else { return }
       log("SettingsSyncManager: synced from server")
     } catch {
+      guard authorizationIsCurrent(authorization) else { return }
       logError("SettingsSyncManager: failed to sync from server", error: error)
     }
   }
 
   /// Push all current local settings to the server.
   func syncToServer() async {
-    let settings = buildFromLocal()
-    do {
-      let _ = try await APIClient.shared.updateAssistantSettings(settings)
-      log("SettingsSyncManager: synced to server")
-    } catch {
-      logError("SettingsSyncManager: failed to sync to server", error: error)
-    }
+    await pushPartialUpdate(buildFromLocal())?.value
   }
 
   /// Fire-and-forget partial update to server.
-  func pushPartialUpdate(_ settings: AssistantSettingsResponse) {
-    Task {
+  @discardableResult
+  func pushPartialUpdate(_ settings: AssistantSettingsResponse) -> Task<Void, Never>? {
+    guard let authorization = captureAuthorization() else { return nil }
+    let changesCapture = settings.shared?.screenAnalysisEnabled != nil
+    if changesCapture {
+      captureIntentRevision &+= 1
+      pendingCaptureWrite = (captureIntentRevision, authorization)
+    }
+    let revision = captureIntentRevision
+    let previousWrite = changesCapture ? captureWriteTask : nil
+    let task = Task {
+      await previousWrite?.value
+      defer {
+        if changesCapture, pendingCaptureWrite?.revision == revision {
+          pendingCaptureWrite = nil
+          captureWriteTask = nil
+          captureIntentRevision &+= 1
+        }
+      }
+      guard authorizationIsCurrent(authorization),
+        !changesCapture || captureIntentRevision == revision
+      else { return }
       do {
-        let _ = try await APIClient.shared.updateAssistantSettings(settings)
+        _ = try await writeSettings(settings, authorization)
       } catch {
+        guard authorizationIsCurrent(authorization) else { return }
+        // Capture is local and may work offline. A failed push does not undo
+        // explicit On or release the durable Off hold; later fresh reads still apply.
         logError("SettingsSyncManager: failed to push partial update", error: error)
       }
     }
+    if changesCapture { captureWriteTask = task }
+    return task
   }
 
   /// Builds the narrow request used by capture-default migrations. A migration of one
@@ -52,6 +113,7 @@ class SettingsSyncManager {
   /// Records a user toggle on this Mac and pushes that one field.
   /// A local off stays off across later account syncs until the user turns capture back on.
   func setUserScreenAnalysisEnabled(_ enabled: Bool, push: Bool = true) {
+    captureIntentRevision &+= 1
     UserDefaults.standard.set(!enabled, forKey: .screenAnalysisHeldOffByUser)
     AssistantSettings.shared.screenAnalysisEnabled = enabled
     guard push, !shouldKeepLocalScreenAnalysisDefault else { return }
@@ -82,7 +144,7 @@ class SettingsSyncManager {
 
   /// Applies a server-authoritative snapshot, then notifies runtime owners to
   /// reconcile services whose persisted intent may have changed after launch.
-  func applyRemoteSettings(_ remote: AssistantSettingsResponse) {
+  func applyRemoteSettings(_ remote: AssistantSettingsResponse, includeScreenAnalysis: Bool = true) {
     // Shared settings
     if let shared = remote.shared {
       if let v = shared.cooldownInterval { AssistantSettings.shared.cooldownInterval = v }
@@ -91,7 +153,7 @@ class SettingsSyncManager {
       // Lazy-dev bundles keep their per-bundle capture preference instead of
       // importing another bundle's remote value. Capture defaults to enabled;
       // the runtime checks TCC without prompting when permission is absent.
-      if let v = shared.screenAnalysisEnabled, !shouldKeepLocalScreenAnalysisDefault {
+      if let v = shared.screenAnalysisEnabled, includeScreenAnalysis, !shouldKeepLocalScreenAnalysisDefault {
         AssistantSettings.shared.screenAnalysisEnabled = isScreenAnalysisHeldOffByUser ? false : v
       }
     }

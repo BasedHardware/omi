@@ -333,3 +333,28 @@ def test_prod_listen_hpa_scales_on_cpu_with_socket_guards():
     # leg; the floor drops to the residual (opt-outs + desktop) size. The 10-24
     # note's peak path (max 60, requests, guards) is unchanged. Rollback: 30.
     assert (hpa['spec']['minReplicas'], hpa['spec']['maxReplicas']) == (20, 60)
+
+
+ADAPTER_DIR = ROOT / "backend" / "charts" / "monitoring" / "prometheus-adapter"
+
+
+def _listen_requests_rule(env):
+    config = yaml.safe_load((ADAPTER_DIR / f'{env}_omi_prometheus_adapter.yaml').read_text())
+    rules = [rule for rule in config['rules']['external'] if rule['name']['as'] == 'backend_listen_requests_per_pod']
+    assert len(rules) == 1
+    return rules[0]
+
+
+def test_dev_listen_requests_guard_counts_only_successful_upgrades():
+    """Dev counts sessions, not rejected handshakes; zero keeps the HPA computing."""
+    query = _listen_requests_rule('dev')['metricsQuery']
+    assert 'response_code="101"' in query
+    assert query.rstrip().endswith('or vector(0)')
+
+
+def test_prod_listen_requests_guard_counts_every_response_code():
+    """SCA-8045 revert: the prod 101-only guard failed its 24h lag gate, so prod
+    counts every LB response code again, as it did before #27963."""
+    query = _listen_requests_rule('prod')['metricsQuery']
+    assert 'response_code' not in query
+    assert 'or vector(0)' not in query

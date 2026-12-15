@@ -1257,3 +1257,22 @@ async def test_record_probe_keeps_each_windows_speech(monkeypatch, speech_first,
     proof = await lid.classify_wav(SimpleNamespace(owner_id='u'), b'', None)
     assert proof['stt_language'] == expected
     assert calls == ([2, 2] if speech_first else [30])
+
+
+async def test_partial_page_cannot_cross_go_parent_custody(source, audio):
+    store, client, _ = source
+    audio.add(100)
+    assert finish(source) == 'partial_finished'
+    await audio.drain()
+    parent = pending(source)
+    page = record_partial.page_content(parent['partial_run'])
+    owner = record_partial.owner_key('synthetic')
+    client.rows[('batch_pipeline_dev_owners', owner)] = {'batch_engine': 'go', 'batch_engine_epoch': 3}
+    key = 'synthetic/' + parent['record_content_id']
+    store.run(lambda tx: tx.put('content', key, {'engine': 'go', 'kind': 'native_record', 'job_id': 'held'}))
+    await audio.drain()
+    assert not store.run(lambda tx: tx.get('content', 'synthetic/' + page))
+    assert pending(source)['state'] == 'record_pending'
+    store.run(lambda tx: tx.put('content', key, {}))
+    await audio.drain()
+    assert store.run(lambda tx: tx.get('content', 'synthetic/' + page))['dispatch_protocol'] == 'batch_v1'

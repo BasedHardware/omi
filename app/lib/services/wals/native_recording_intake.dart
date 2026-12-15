@@ -165,7 +165,9 @@ class NativeRecordingIntake {
         } catch (_) {/* keep on flag failure */}
         if (!off &&
             frames > 0 &&
-            await coverage.covers(owner, info.timerStart.toDouble(), info.timerStart + duration)) {
+            (await coverage.covers(owner, info.timerStart.toDouble(), info.timerStart + duration) ||
+                await ledger.watchLiveCoversPastLookback(
+                    owner, info.timerStart.toDouble(), info.timerStart + duration))) {
           if (generation != ledger.sessionGeneration || uid != SharedPreferencesUtil().uid) return;
           // The native receipt is deliberately retained: retransmission stays acknowledged.
           await file.delete();

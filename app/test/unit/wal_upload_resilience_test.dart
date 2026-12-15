@@ -143,6 +143,48 @@ void main() {
     );
   });
 
+  SyncUploadGate abortableUploadGate(Completer<void> started, Completer<void> aborted, {Completer<void>? finish}) =>
+      SyncUploadGate(
+        limiter: SyncRateLimiter.instance,
+        uploader: (files,
+            {onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation}) async {
+          throw StateError('the abortable upload path should be selected');
+        },
+        abortableUploader: (files,
+            {onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation,
+            required abortTrigger}) async {
+          if (!started.isCompleted) started.complete();
+          if (finish != null) {
+            await Future.any<void>([
+              finish.future,
+              abortTrigger.then<void>((_) {
+                if (!aborted.isCompleted) aborted.complete();
+                throw http.RequestAbortedException();
+              }),
+            ]);
+            return UploadFilesResult.queued('accepted');
+          }
+          await abortTrigger;
+          if (!aborted.isCompleted) aborted.complete();
+          throw http.RequestAbortedException();
+        },
+        fairUseStatusLoader: () async => {'stage': 'none'},
+      );
+
   tearDown(() async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
@@ -206,6 +248,52 @@ void main() {
       expect(gate.calls, 1);
     });
   }
+
+  test('canceling an active phone pass aborts its upload and leaves its WAL retryable', () async {
+    final started = Completer<void>();
+    final aborted = Completer<void>();
+    final phone = LocalWalSyncImpl(listener, uploadGate: abortableUploadGate(started, aborted));
+    final wal = _makeWal(
+      timerStart: DateTime.now().millisecondsSinceEpoch ~/ 1000 - 120,
+      filePath: 'audio_park_cancel.bin',
+    )..conversationId = 'park-cancel';
+    final file = File('${tempDir.path}/${wal.filePath}')..writeAsBytesSync([1, 0, 0, 0, 42]);
+    phone.testWals = [wal];
+
+    final pass = phone.syncAll();
+    await started.future;
+    phone.cancelSync();
+    await aborted.future;
+    await pass;
+
+    expect(wal.status, WalStatus.miss);
+    expect(wal.isSyncing, isFalse);
+    expect(await file.exists(), isTrue);
+  });
+
+  test('parked burst lets an active upload finish after its budget', () async {
+    final started = Completer<void>();
+    final aborted = Completer<void>();
+    final finish = Completer<void>();
+    final phone = LocalWalSyncImpl(listener, uploadGate: abortableUploadGate(started, aborted, finish: finish));
+    final wal = _makeWal(
+      timerStart: DateTime.now().millisecondsSinceEpoch ~/ 1000 - 120,
+      filePath: 'audio_park_burst.bin',
+    )..conversationId = 'park-burst';
+    final file = File('${tempDir.path}/${wal.filePath}')..writeAsBytesSync([1, 0, 0, 0, 42]);
+    phone.testWals = [wal];
+
+    final pass = phone.syncParkedBurst(burstBudget: const Duration(milliseconds: 300));
+    await started.future;
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    expect(aborted.isCompleted, isFalse, reason: 'the burst budget must not abort a batch already in flight');
+    finish.complete();
+    await pass;
+
+    expect(wal.status, WalStatus.uploaded);
+    expect(wal.isSyncing, isFalse);
+    expect(await file.exists(), isTrue);
+  });
 
   test('end watermark counts unknown clocks and refusals without counting accepted files or valid trailing silence',
       () {
@@ -999,7 +1087,11 @@ void main() {
               geolocation}) async {
             uploads++;
             return UploadFilesResult.done(
-              SyncLocalFilesResponse(newConversationIds: const [], updatedConversationIds: const ['recovered']),
+              SyncLocalFilesResponse(
+                newConversationIds: const [],
+                updatedConversationIds: const ['recovered'],
+                speechDetectedNoText: true,
+              ),
             );
           },
           fairUseStatusLoader: () async => {'stage': 'none'},
@@ -1020,6 +1112,7 @@ void main() {
         await manualSync.syncWal(wal: wal);
 
         expect(wal.status, WalStatus.synced, reason: '${terminalStatuses[index]} should honor an explicit retry');
+        expect(wal.speechDetectedNoText, isTrue);
       }
       expect(uploads, terminalStatuses.length);
     });
@@ -1051,7 +1144,11 @@ void main() {
             uploadedConversationId = conversationId;
             claimedLiveCapture = claimLiveCapture;
             return UploadFilesResult.done(
-              SyncLocalFilesResponse(newConversationIds: ['recovered'], updatedConversationIds: []),
+              SyncLocalFilesResponse(
+                newConversationIds: ['recovered'],
+                updatedConversationIds: [],
+                speechDetectedNoText: true,
+              ),
             );
           },
           fairUseStatusLoader: () async => {'stage': 'none'},
@@ -1071,6 +1168,7 @@ void main() {
       expect(claimedLiveCapture, isFalse, reason: 'an ID-less WAL creates a new server conversation');
       expect(result?.newConversationIds, ['recovered']);
       expect(wal.status, WalStatus.synced);
+      expect(wal.speechDetectedNoText, isTrue);
     });
 
     test('a paced live-capture drain (maxCaptureAge) uploads only audio inside the age (SCA-7171)', () async {

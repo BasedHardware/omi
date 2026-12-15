@@ -67,6 +67,11 @@ env:
     value: "omi-flags"
   - name: OMI_FLAGS_SOURCE
     value: "omi"
+  # SCA-6906: scoped Flex for background V3 outlines only (must match the runtime_env overlay).
+  # V3 summaries have their own switch, LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX, unset here (off).
+  # Rollback: set "off" here and in the overlay (docs/runbooks/conversation-flex-replay.md).
+  - name: LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX
+    value: "on"
   # Cohort admission uses a separate Redis connection from reservation evidence.
   - name: MENTOR_PIPELINE
     value: cohort
@@ -226,6 +231,10 @@ autoscaling:
   maxReplicas: 20
   targetCPUUtilizationPercentage: 70
   targetMemoryUtilizationPercentage: 70
+
+# HPA minReplicas is 2, so minAvailable 1 never blocks a node drain.
+podDisruptionBudget:
+  enabled: true
 
 nodeSelector: {}
 tolerations: []

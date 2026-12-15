@@ -282,3 +282,39 @@ def test_new_series_use_closed_labels():
                 assert set(sample.labels) <= {'stage', 'within_ttl', 'le'}
                 assert sample.labels.get('stage', 'total') in worker_metrics.DISPATCH_ADMISSION_STAGES
                 assert sample.labels.get('within_ttl', 'true') in ('true', 'false')
+
+
+@pytest.mark.asyncio
+async def test_dispatch_uses_two_disjoint_calls_for_three_plus_two_leases(monkeypatch):
+    monkeypatch.setenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_ADMISSION_PARALLEL_CALLS', 'true')
+    both_in_http = threading.Barrier(2)
+    calls = []
+
+    def authorize(leases):
+        calls.append([v.item.segment_id for v in leases])
+        both_in_http.wait(timeout=3)
+        return mixed_reply(leases)
+
+    pump = pump_for(authorize)
+    leases = [lease(f'unit{n}', owner=owner) for n, owner in enumerate('aaabb')]
+    receipt = await asyncio.to_thread(pump._authorize_dispatch, leases, asyncio.get_running_loop())
+    assert sorted(calls) == [['unit0', 'unit1', 'unit2'], ['unit3', 'unit4']]
+    assert receipt == mixed_reply(leases)
+    assert not pump._admission_locks
+
+
+@pytest.mark.asyncio
+async def test_blocked_owner_cannot_be_overtaken_by_a_later_call(monkeypatch):
+    monkeypatch.setenv('BATCH_ADMISSION_PARALLEL_CALLS', 'true')
+    calls = []
+
+    def authorize(leases):
+        calls.append([v.item.segment_id for v in leases])
+        return mixed_reply(leases)
+
+    # The middle call is blocked by b in the first call. The final call
+    # must wait for c in the middle call, even though it shares no b.
+    leases = [lease(f'unit{n}', owner=owner) for n, owner in enumerate('aaabbbcccddd')]
+    await pump_for(authorize)._authorize_flight(leases)
+    assert calls == [[f'unit{n}' for n in range(start, start + 4)] for start in (0, 4, 8)]

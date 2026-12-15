@@ -29,6 +29,9 @@ abstract final class SuperwallService {
   /// decline paywall there (today's paywall offers monthly at that moment).
   static const checkoutAbandonedPlacement = 'omi_checkout_abandoned';
 
+  /// The subscription cancel flow (`SuperwallCancelPage`): Superwall draws it, the app does the work.
+  static const cancelPlacement = 'omi_cancel';
+
   /// The Superwall entitlement both products grant; a paid Omi plan holds it.
   static const entitlement = 'pro';
 
@@ -121,6 +124,15 @@ abstract final class SuperwallService {
     if (!_ready || _identified == null || attributes.isEmpty) return;
     try {
       await Superwall.shared.setUserAttributes(attributes);
+    } catch (_) {}
+  }
+
+  /// Paywalls drawn from now on use the app's appearance instead of the phone's (the app can be
+  /// pinned Light on a dark phone). Nothing happens before [start].
+  static Future<void> setAppearance({required bool dark}) async {
+    if (!_ready) return;
+    try {
+      await Superwall.shared.setInterfaceStyle(dark ? InterfaceStyle.dark : InterfaceStyle.light);
     } catch (_) {}
   }
 
@@ -238,8 +250,7 @@ abstract final class SuperwallPurchases {
     unawaited(report(transactionId, sessionId: sessionId).catchError((_) {}));
   }
 
-  /// A restore the SDK asked for: the shipped restore. A free answer is a restore that found
-  /// nothing (the SDK says so); a failed read is a failure, never "nothing found".
+  /// Only a paid plan completes the restore and lets the SDK dismiss the paywall.
   static Future<RestorationResult> restore() async {
     final handler = _handlers.lastOrNull;
     if (handler == null) return RestorationResult.failed('No Omi paywall is open');
@@ -255,7 +266,7 @@ abstract final class SuperwallPurchases {
         return RestorationResult.restored;
       case SuperwallRestoreOutcome.free:
         await SuperwallService.setPaid(false);
-        return RestorationResult.restored;
+        return RestorationResult.failed('Nothing to restore');
       case SuperwallRestoreOutcome.failed:
         return RestorationResult.failed('Restore failed');
     }

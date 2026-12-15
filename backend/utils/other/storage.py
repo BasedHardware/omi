@@ -142,6 +142,7 @@ app_thumbnails_bucket = os.getenv('BUCKET_APP_THUMBNAILS')
 chat_files_bucket = os.getenv('BUCKET_CHAT_FILES')
 desktop_updates_bucket = os.getenv('BUCKET_DESKTOP_UPDATES')
 screen_frames_bucket = os.getenv('BUCKET_SCREEN_FRAMES')
+omiglass_bucket = (os.getenv('BUCKET_OMIGLASS') or '').strip() or None
 
 
 def get_private_cloud_sync_bucket() -> Any:
@@ -166,7 +167,7 @@ def _blob_public_url(blob: Any, bucket_name: Optional[str], path: str) -> str:
     return f'https://storage.googleapis.com/{bucket_name}/{path}'
 
 
-def _uses_real_gcs_bucket(bucket: Any) -> bool:
+def uses_real_gcs_bucket(bucket: Any) -> bool:
     """Return whether ``bucket`` is a concrete GCS bucket, not a test double.
 
     Storage unit tests inject lightweight bucket fakes. They represent the
@@ -196,7 +197,7 @@ def owner_storage_write_gate(uid: str, bucket: Any = None):
         raise ValueError('owner storage writes require a uid')
     stage = os.getenv('OMI_ENV_STAGE', '').strip().lower()
     provider_mode = os.getenv('PROVIDER_MODE', '').strip().lower()
-    if stage in {'local', 'offline'} or provider_mode == 'offline' or not _uses_real_gcs_bucket(bucket):
+    if stage in {'local', 'offline'} or provider_mode == 'offline' or not uses_real_gcs_bucket(bucket):
         yield None
         return
     with external_write_fence(uid):
@@ -228,7 +229,7 @@ def _delete_owner_bucket_prefix(
     return delete_owner_bucket_prefix(
         bucket,
         prefix,
-        real_gcs=_uses_real_gcs_bucket(bucket),
+        real_gcs=uses_real_gcs_bucket(bucket),
         account_deletion_uid=account_deletion_uid,
         object_name_allowed=object_name_allowed,
     )
@@ -245,24 +246,9 @@ def _delete_direct_chat_voice_objects(bucket: Any, uid: str) -> int:
     )
 
 
-def delete_all_user_storage_objects(uid: str) -> int:
-    """Purge every non-recordings configured GCS prefix owned by ``uid``.
-
-    The account deletion worker calls this while it owns the account-wide
-    destructive-operation gate. Prefix enumeration is intentionally broader
-    than Firestore's current ID inventories so playback, merge caches, stale
-    markers, and uploads from an in-flight request cannot survive the wipe.
-    ``delete_all_conversation_recordings`` handles its dedicated bucket in the
-    same account-deletion phase, preserving its existing operational metric.
-    """
-
-    if not uid:
-        return 0
-    stage = os.getenv('OMI_ENV_STAGE', '').strip().lower()
-    if stage in {'local', 'offline'} or os.getenv('PROVIDER_MODE', '').strip().lower() == 'offline':
-        return 0
-
-    configured: list[tuple[Optional[str], tuple[str, ...]]] = [
+def owner_storage_targets(uid: str) -> list[tuple[Optional[str], tuple[str, ...]]]:
+    """Every (bucket, prefixes) pair the account wipe purges below; the post-deletion check reads the same list."""
+    return [
         (speech_profiles_bucket, (f'{uid}/',)),
         (
             private_cloud_sync_bucket,
@@ -293,16 +279,42 @@ def delete_all_user_storage_objects(uid: str) -> int:
             canonical_regional_bucket(),
             tuple(f'{prefix}/{uid}/' for prefix in ('record-wal', 'raw-live', 'audio-outbox')),
         ),
-        (syncing_local_bucket, (f'syncing/{uid}/', f'/tmp/{uid}_')),
+        (syncing_local_bucket, (f'syncing/{uid}/', f'_incident-hold-1022/syncing/{uid}/', f'/tmp/{uid}_')),
         (
             os.getenv('BUCKET_AUDIO_DERIVED'),
             (f'merged/{uid}/', f'playback/{uid}/', f'syncing/{uid}/', f'/tmp/{uid}_', f'chunks/{uid}/'),
         ),
-        (chat_files_bucket, (f'{uid}/',)),
+        ((os.getenv('BUCKET_CHAT_FILES') or '').strip() or chat_files_bucket, (f'{uid}/',)),
+        (configured_screen_frames_bucket(), (f'{uid}/',)),
+        ((os.getenv('BUCKET_OMIGLASS') or '').strip() or omiglass_bucket, (f'{uid}/',)),
     ]
+
+
+def conversation_recordings_bucket() -> Optional[str]:
+    """This environment's recordings bucket; ``None`` when a deployment cannot have stored any."""
+    return (os.getenv('BUCKET_MEMORIES_RECORDINGS') or '').strip() or memories_recordings_bucket or None
+
+
+def delete_all_user_storage_objects(uid: str) -> int:
+    """Purge every non-recordings configured GCS prefix owned by ``uid``.
+
+    The account deletion worker calls this while it owns the account-wide
+    destructive-operation gate. Prefix enumeration is intentionally broader
+    than Firestore's current ID inventories so playback, merge caches, stale
+    markers, and uploads from an in-flight request cannot survive the wipe.
+    ``delete_all_conversation_recordings`` handles its dedicated bucket in the
+    same account-deletion phase, preserving its existing operational metric.
+    """
+
+    if not uid:
+        return 0
+    stage = os.getenv('OMI_ENV_STAGE', '').strip().lower()
+    if stage in {'local', 'offline'} or os.getenv('PROVIDER_MODE', '').strip().lower() == 'offline':
+        return 0
+
     deleted = 0
     seen_buckets: set[tuple[str, str]] = set()
-    for bucket_name, prefixes in configured:
+    for bucket_name, prefixes in owner_storage_targets(uid):
         if not bucket_name:
             continue
         bucket = (
@@ -584,13 +596,14 @@ def delete_all_conversation_recordings(uid: str) -> int:
     stage = os.getenv('OMI_ENV_STAGE', '').strip().lower()
     if stage in {'local', 'offline'} or os.getenv('PROVIDER_MODE', '').strip().lower() == 'offline':
         return 0
-    if not memories_recordings_bucket:
+    recordings_bucket = conversation_recordings_bucket()
+    if not recordings_bucket:
         # A required purge failure blocks the irreversible Firestore wipe (see
         # services/users/account_deletion.py), so an unconfigured bucket must not raise here:
         # uploads resolve the same name, so a deployment without it cannot have stored recordings.
         logger.warning('BUCKET_MEMORIES_RECORDINGS is not configured; skipping conversation recordings purge')
         return 0
-    bucket = _get_storage_client().bucket(memories_recordings_bucket)
+    bucket = _get_storage_client().bucket(recordings_bucket)
     # Trailing slash so a uid is not a prefix of another uid's folder (e.g. "abc" matching "abcd/").
     blobs = bucket.list_blobs(prefix=f"{uid}/")
     deleted = 0
@@ -681,7 +694,7 @@ def get_syncing_file_temporal_signed_url_with_receipt(
 def delete_syncing_temporal_file(file: str | SyncingTemporalFileReceipt):
     if isinstance(file, SyncingTemporalFileReceipt):
         bucket = _get_storage_client().bucket(file.bucket_name)
-        if file.generation is None and _uses_real_gcs_bucket(bucket):
+        if file.generation is None and uses_real_gcs_bucket(bucket):
             logger.warning('retaining staged chat input without a generation receipt')
             return
         delete_kwargs = {'if_generation_match': file.generation} if file.generation is not None else {}
@@ -799,24 +812,14 @@ def upload_audio_chunk(
     timestamp: float,
     data_protection_level: Optional[str] = None,
     playback_start: Optional[float] = None,
+    strict: bool = False,
 ) -> str:
-    """
-    Upload an audio chunk to Google Cloud Storage with optional encryption.
+    """Upload one PCM16 chunk (opus, optionally encrypted) keyed by its raw capture-clock ``timestamp``; returns the path.
 
-    Args:
-        chunk_data: Raw audio bytes (PCM16)
-        uid: User ID
-        conversation_id: Conversation ID
-        timestamp: Unix timestamp when chunk was recorded (raw capture clock)
-        data_protection_level: Optional cached protection level. When provided,
-            skips the per-chunk Firestore read. Falls back to DB read when None.
-        playback_start: Optional server-clock (skew-normalized) start for
-            playback wall math. Persisted beside the span metadata so a skewed
-            capture's wall offsets stay truthful while the blob key keeps the
-            raw capture-clock timestamp.
-
-    Returns:
-        GCS path of the uploaded chunk
+    A cached ``data_protection_level`` skips the per-chunk Firestore read. ``playback_start`` is the
+    server-clock (skew-normalized) start persisted beside the span metadata for playback wall math.
+    ``strict`` (batch playback): differing bytes under the key raise ``StoredChunkConflict`` instead of
+    overwriting, and a failed verification read propagates for the caller's bounded retry.
     """
     bucket = _get_storage_client().bucket(private_cloud_sync_bucket)
     protection_level = (
@@ -852,7 +855,7 @@ def upload_audio_chunk(
             # (the batch writer holds the same precondition).
             blob.upload_from_string(payload, content_type='application/octet-stream', if_generation_match=0)
         except PreconditionFailed:
-            verified_generation = _stored_chunk_generation(blob, uid, protection_level, upload_data)
+            verified_generation = _stored_chunk_generation(blob, uid, protection_level, upload_data, strict=strict)
             if verified_generation is not None:
                 # The committed generation already holds these exact bytes; an
                 # object written before SYNC admission may still lack the span
@@ -861,8 +864,9 @@ def upload_audio_chunk(
                 _backfill_chunk_metadata(blob, verified_generation, wanted_metadata)
                 del upload_data
                 return path
-            # Genuinely different bytes: keep the historical update-in-place
-            # semantics for this writer rather than fail the sync path.
+            if strict:  # A confirmed conflict: never overwrite the committed object.
+                raise StoredChunkConflict('stored chunk holds different bytes')
+            # Genuinely different bytes: keep the historical update-in-place semantics for legacy writers.
             blob.upload_from_string(payload, content_type='application/octet-stream')
 
     del upload_data
@@ -891,14 +895,19 @@ def _backfill_chunk_metadata(blob, generation: int, wanted: Optional[dict]) -> N
         return
 
 
-def _stored_chunk_generation(blob, uid: str, protection_level: str, plain_payload: bytes) -> Optional[int]:
+class StoredChunkConflict(RuntimeError):
+    """A strict chunk upload found different bytes already committed under its key."""
+
+
+def _stored_chunk_generation(
+    blob, uid: str, protection_level: str, plain_payload: bytes, *, strict: bool = False
+) -> Optional[int]:
     """The generation whose bytes are exactly this plaintext rendition, else None.
 
     Enhanced-protection objects are ciphertext with a random nonce, so identity
-    is decided on the decrypted plaintext digest. Any read failure is None:
-    uncertainty falls back to the writer's overwrite semantics, never to a
-    silent skip. The generation is pinned by reloading before the pinned read,
-    so the returned generation is the one the digest was verified against.
+    is decided on the decrypted plaintext digest. Any read failure is None
+    (overwrite semantics) unless ``strict``, which re-raises it. The generation
+    is pinned by reloading before the pinned read.
     """
     try:
         blob.reload(timeout=10, retry=None)
@@ -910,6 +919,8 @@ def _stored_chunk_generation(blob, uid: str, protection_level: str, plain_payloa
             return None
         return generation
     except Exception:
+        if strict:
+            raise
         return None
 
 
@@ -1260,12 +1271,12 @@ def count_retained_raw_conversation_objects(uid: str, conversation_id: str) -> i
     count = 0
     for bucket_name in filter(None, bucket_names):
         bucket = _get_storage_client().bucket(bucket_name)
-        listing_kwargs = {'versions': True} if _uses_real_gcs_bucket(bucket) else {}
+        listing_kwargs = {'versions': True} if uses_real_gcs_bucket(bucket) else {}
         for prefix in ('chunks', 'audio', 'raw-live'):
             count += sum(1 for _ in bucket.list_blobs(prefix=f'{prefix}/{uid}/{conversation_id}/', **listing_kwargs))
     if regional := canonical_regional_bucket():
         bucket = _get_storage_client().bucket(regional)
-        listing_kwargs = {'versions': True} if _uses_real_gcs_bucket(bucket) else {}
+        listing_kwargs = {'versions': True} if uses_real_gcs_bucket(bucket) else {}
         count += sum(1 for _ in bucket.list_blobs(prefix=f'raw-live/{uid}/{conversation_id}/', **listing_kwargs))
     return count
 
@@ -1293,7 +1304,7 @@ def delete_conversation_audio_files(uid: str, conversation_id: str, *, merged_in
             delete_owner_bucket_prefix(
                 bucket,
                 f'record-wal/{uid}/{conversation_id}/',
-                real_gcs=_uses_real_gcs_bucket(bucket),
+                real_gcs=uses_real_gcs_bucket(bucket),
                 tolerate_object_races=False,
             )
         if bucket_name == private_cloud_sync_bucket:
@@ -1319,7 +1330,7 @@ def delete_conversation_audio_files(uid: str, conversation_id: str, *, merged_in
             delete_owner_bucket_prefix(
                 bucket,
                 f'{prefix}/{uid}/{conversation_id}/',
-                real_gcs=_uses_real_gcs_bucket(bucket),
+                real_gcs=uses_real_gcs_bucket(bucket),
                 tolerate_object_races=False,
             )
         from database.raw_live_route_writes import delete_conversation_routes

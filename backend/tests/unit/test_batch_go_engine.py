@@ -6,6 +6,7 @@ import gzip
 import hashlib
 import json
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import MagicMock
 
 import httpx
@@ -21,6 +22,7 @@ from utils.batch_pipeline.audio import audio_unit, RATE
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
 from utils.batch_pipeline.scheduler import owner_key
+from utils.sync import capture_receipt_telemetry
 
 POLICY = BatchUnitPolicy(batch_enabled=True)
 NAMESPACE = 'batch_pipeline_test_edge'
@@ -180,7 +182,7 @@ def test_unpinned_intake_has_identical_documents_response_bytes_and_reads(monkey
         return (response.body, dict(response.headers), store.rows, reads[:])
 
     with monkeypatch.context() as legacy:
-        legacy.setattr(scheduler, 'require_python_admission', lambda owner: None)
+        legacy.setattr(scheduler, 'require_python_admission', lambda owner, **kwargs: None)
         baseline = run(admit)
     edge = run(lambda *a, **kw: go_engine.attempt_python_admission(admit, *a, **kw))
     assert baseline == edge
@@ -204,8 +206,9 @@ def test_two_hour_capture_uses_bounded_posts_with_one_upload_handle(monkeypatch)
         for offset in range(0, 7200, int(max_seconds)):
             yield replace(unit, capture_at=100 + offset)
 
-    def workerd(method, path, uid, body, *, byok):
+    def workerd(method, path, uid, body, *, byok, send_by=None):
         assert (method, path, uid, byok) == ('POST', go_session.ADMISSION_PATH, OWNER, False)
+        assert send_by is not None  # every request of the upload carries the admission deadline
         assert len(body) <= go_session.MAX_ADMISSION_BYTES
         end = body.index(b',"chunks":[')
         envelope = json.loads(body[:end] + b'}')
@@ -249,6 +252,147 @@ def test_two_hour_capture_uses_bounded_posts_with_one_upload_handle(monkeypatch)
     assert payload['job_id'] == 'bp_go_' + hashlib.sha256(''.join(posts[0][0]['chunk_keys']).encode()).hexdigest()
 
 
+def admit_one_unit(monkeypatch, *, close_before_send, stall=0.0, check_stall=0.0):
+    """One unit through the session intake; optionally close the cohort while the send task is queued."""
+    monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(go_session_intake, 'select_intake_route', lambda *args, **kwargs: (None, False, None))
+    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda uid: False)
+    admitted = [True]
+    now = [1_800_000_000.0]
+
+    def cohort(uid):
+        now[0] += check_stall  # a slow cohort check cannot extend the deadline taken before it
+        return admitted[0]
+
+    monkeypatch.setattr(go_session_intake, 'session_cohort_contains', cohort)
+    queued = go_session_intake.run_blocking
+
+    async def run_blocking(executor, fn, *args, **kwargs):
+        if fn is go_session_intake._submit_admitted and close_before_send:
+            admitted[0] = False  # the zero is written while the task waits on the executor
+        return await queued(executor, fn, *args, **kwargs)
+
+    monkeypatch.setattr(go_session_intake, 'run_blocking', run_blocking)
+    monkeypatch.setattr(go_session.time, 'time', lambda: now[0])
+    submit = go_session.Upload.submit
+
+    def stalled(upload, *args, **kwargs):
+        now[0] += stall  # the task stalls after the send-time cohort check, before any POST
+        return submit(upload, *args, **kwargs)
+
+    monkeypatch.setattr(go_session.Upload, 'submit', stalled)
+    posts = []
+
+    def workerd(method, path, uid, body, *, byok, send_by=None):
+        assert send_by == 1_800_000_000.0 + go_session.ADMISSION_DEADLINE_SECONDS
+        posts.append(path)
+        end = body.index(b',"chunks":[')
+        (key,) = json.loads(body[:end] + b'}')['chunk_keys']  # one chunk: the handle is its key
+        return {'version': 1, 'disposition': 'accepted', 'upload_id': 'bp_go_' + key}
+
+    monkeypatch.setattr(go_session, '_call', workerd)
+    response = asyncio.run(
+        go_session_intake.admit_session_upload(
+            OWNER,
+            ['one.bin'],
+            lambda max_seconds: iter([audio_unit(100, bytes(2 * RATE))]),
+            EnginePin('go', 1),
+            SimpleNamespace(generation=0),
+            staged_work()[0],
+            POLICY,
+            'multi',
+            'omi',
+            None,
+            False,
+            'backfill',
+            None,
+            intake_context=None,
+            store=None,
+            vendor_table=False,
+            unsupported=False,
+            user={},
+            content_id='content',
+        )
+    )
+    return response, posts
+
+
+def test_a_cohort_closed_before_the_queued_send_sends_nothing(monkeypatch):
+    """SCA-9064 F2: the decision and the POST are separated by the executor queue."""
+    response, posts = admit_one_unit(monkeypatch, close_before_send=True)
+    unavailable = go_session_intake.sync_unavailable_response()
+    assert posts == []
+    assert (response.status_code, response.body) == (unavailable.status_code, unavailable.body)
+
+
+def test_a_cohort_still_open_at_send_time_admits_as_before(monkeypatch):
+    response, posts = admit_one_unit(monkeypatch, close_before_send=False)
+    assert posts == [go_session.ADMISSION_PATH]
+    assert response.status_code == 202 and json.loads(response.body)['status'] == 'queued'
+
+
+def test_a_stall_after_the_recheck_inside_the_admission_deadline_is_admitted(monkeypatch):
+    from utils.observability import batch_rollout
+
+    attempted, refused = (batch_rollout.go_external_submit_attempted, batch_rollout.go_external_submit_deadline)
+    before = (attempted._value.get(), refused._value.get())
+    response, posts = admit_one_unit(monkeypatch, close_before_send=False, stall=24.0)
+    assert posts == [go_session.ADMISSION_PATH] and response.status_code == 202
+    assert (attempted._value.get(), refused._value.get()) == (before[0] + 1, before[1])
+
+
+def test_a_stall_after_the_recheck_past_the_admission_deadline_sends_nothing(monkeypatch):
+    """SCA-9064: the cohort check and the acceptance are at most 25 s apart."""
+    from utils.observability import batch_rollout
+
+    counters = (
+        batch_rollout.go_intake_deadline,
+        batch_rollout.go_external_submit_attempted,
+        batch_rollout.go_external_submit_deadline,
+    )
+    before = [c._value.get() for c in counters]
+    response, posts = admit_one_unit(monkeypatch, close_before_send=False, stall=25.0)
+    unavailable = go_session_intake.sync_unavailable_response()
+    assert posts == []
+    # The 2% rung reports external deadline refusals against attempted external submits.
+    assert [c._value.get() for c in counters] == [n + 1 for n in before]
+    assert (response.status_code, response.body) == (unavailable.status_code, unavailable.body)
+
+
+def test_the_admission_deadline_is_taken_before_the_cohort_check(monkeypatch):
+    response, posts = admit_one_unit(monkeypatch, close_before_send=False, stall=15.0, check_stall=10.0)
+    assert posts == [] and response.status_code == go_session_intake.sync_unavailable_response().status_code
+
+
+@pytest.mark.parametrize('send_by, expires', [(None, 1_800_000_030), (1_800_000_010.9, 1_800_000_010)])
+def test_the_owner_proof_never_outlives_the_send_deadline(monkeypatch, send_by, expires):
+    """The subject format is unchanged (<uid>:<expiry>:<funding>); only the expiry can be earlier."""
+    monkeypatch.setattr(go_session.time, 'time', lambda: 1_800_000_000.0)
+    monkeypatch.setattr(go_session, 'workerd_endpoint', lambda: ('https://workerd.internal', 'aud'))
+    monkeypatch.setattr(go_session, 'session_edge_key', lambda: 'k' * 32)
+    monkeypatch.setattr(go_session, 'fetch_id_token', lambda request, audience: 'token')
+    seen = {}
+
+    class Response:
+        status_code = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def stream(method, url, *, headers, **kwargs):
+        seen['owner'] = headers['X-Omi-Session-Owner']
+        return Response()
+
+    monkeypatch.setattr(go_session.httpx, 'stream', stream)
+    monkeypatch.setattr(go_session, 'read_workerd_receipt', lambda response, limit: '{}')
+    go_session._call('POST', go_session.ADMISSION_PATH, OWNER, b'{}', byok=False, send_by=send_by)
+    subject, expiry, funding = seen['owner'].split('.')[0].split(':')
+    assert (subject, int(expiry), funding) == (go_session._b64(OWNER.encode()), expires, 'platform')
+
+
 def test_go_pinned_intake_refuses_private_cloud_sync_off_before_decoding(monkeypatch):
     store = MemoryStore()
     monkeypatch.setattr(intake, 'current_stage', lambda: 'test')
@@ -283,6 +427,11 @@ def test_go_pinned_intake_refuses_private_cloud_sync_off_before_decoding(monkeyp
     )
     assert response.status_code == 409
     assert json.loads(response.body)['code'] == 'sync_batch_privacy_blocked'
+    assert getattr(response, capture_receipt_telemetry.MARKER_ATTR) == (
+        'sync_batch_privacy_blocked',
+        'recording_policy_changed',
+        '-',
+    )
 
 
 @pytest.mark.parametrize(
@@ -423,7 +572,7 @@ def test_upload_pin_read_is_cohort_only_and_disabled_transport_does_not_clear_go
     point_read.assert_called_once_with(OWNER, None)
 
 
-def test_step0_cap_charges_retries_before_the_pin_read_and_fails_closed(monkeypatch):
+def test_step0_cap_charges_retries_before_the_pin_read_and_fails_closed(monkeypatch, caplog):
     from database import redis_db
     from redis.exceptions import ConnectionError
 
@@ -435,19 +584,28 @@ def test_step0_cap_charges_retries_before_the_pin_read_and_fails_closed(monkeypa
     attempts = MagicMock(side_effect=[(True, 1, 86400), (False, 0, None), ConnectionError()])
     monkeypatch.setattr(redis_db, 'reserve_rate_limit_slot', attempts)
 
+    limit_before = go_session_intake.GO_STEP0_REFUSALS.labels('daily_attempt_limit')._value.get()
+    unavail_before = go_session_intake.GO_STEP0_REFUSALS.labels('counter_unavailable')._value.get()
+
     assert asyncio.run(go_session_intake.admission_pin('ordinary-python')) == EnginePin()
     attempts.assert_not_called()
 
     assert asyncio.run(go_session_intake.admission_pin(OWNER)) == EnginePin('go', 4)
-    with pytest.raises(go_session_intake.GoAdmissionUnavailable, match='daily attempt limit'):
-        asyncio.run(go_session_intake.admission_pin(OWNER))
-    with pytest.raises(go_session_intake.GoAdmissionUnavailable, match='counter unavailable'):
-        asyncio.run(go_session_intake.admission_pin(OWNER))
+    with caplog.at_level('WARNING', logger=go_session_intake.__name__):
+        with pytest.raises(go_session_intake.GoAdmissionUnavailable, match='daily attempt limit'):
+            asyncio.run(go_session_intake.admission_pin(OWNER))
+        with pytest.raises(go_session_intake.GoAdmissionUnavailable, match='counter unavailable'):
+            asyncio.run(go_session_intake.admission_pin(OWNER))
     point_read.assert_called_once_with(OWNER, None)
     assert attempts.call_count == 3
     key, policy, limit, window = attempts.call_args.args
     assert key.startswith('1:') and OWNER not in key
-    assert (policy, limit, window) == ('batch-session-step0', 500, 86400)
+    assert (policy, limit, window) == ('batch-session-step0', 20000, 86400)
+    assert go_session_intake.GO_STEP0_REFUSALS.labels('daily_attempt_limit')._value.get() == limit_before + 1
+    assert go_session_intake.GO_STEP0_REFUSALS.labels('counter_unavailable')._value.get() == unavail_before + 1
+    assert any('reason=daily_attempt_limit limit=20000' in rec.message for rec in caplog.records)
+    assert any('reason=counter_unavailable' in rec.message for rec in caplog.records)
+    assert all(OWNER not in rec.message for rec in caplog.records)
 
     monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', f'{OWNER},other')
     assert asyncio.run(go_session_intake.admission_pin('other')) == EnginePin()
@@ -479,3 +637,33 @@ def test_external_ramp_uses_one_point_read_for_members_and_no_step0_budget(monke
     point_read.assert_called_once()
     assert asyncio.run(go_session_intake.admission_pin(OWNER)) == EnginePin('go', 4)
     reserve.assert_called_once_with(OWNER)
+
+
+@pytest.mark.parametrize('engine', ['to_go', 'go', 'to_python'])
+def test_ordinary_python_ring_stays_fenced(engine):
+    from database.batch_engine_pin import GoAdmissionRequired
+
+    store = MemoryStore()
+    pin = {'batch_engine': engine, 'batch_engine_epoch': 4}
+    store.rows['owners', KEY] = pin
+    item = staged_work()[0]
+    binding = ProjectionBinding(OWNER, 'bp_first', 'content', ('first',), privacy_generation=0)
+    with pytest.raises(GoAdmissionRequired):
+        admit(cast(Any, store), [item], binding, 110, namespace=NAMESPACE, policy=POLICY)
+    assert store.rows == {('owners', KEY): pin}
+
+
+def test_full_go_pin_cannot_append_ordinary_python_result():
+    from utils.batch_pipeline.contracts import WorkResult
+    from utils.batch_pipeline.merge import OrderedMerge
+
+    store = MemoryStore()
+    queue = scheduler.Scheduler(cast(Any, store))
+    item = replace(staged_work()[0], requires_compute_admission=False)
+    queue.enqueue(item, 0)
+    lease = queue.pull(0)[0]
+    assert queue.complete(WorkResult(item.segment_id, 'gs://results/first'), lease.token, 1)
+    store.rows['owners', KEY].update(batch_engine='go', batch_engine_epoch=4)
+    assert OrderedMerge(cast(Any, store)).commit_next(OWNER, 2) is None
+    assert store.rows['jobs', item.segment_id]['state'] == 'result_ready'
+    assert ('results', item.segment_id) not in store.rows

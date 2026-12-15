@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import fakeredis
 import pytest
+from prometheus_client import REGISTRY
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from google.cloud.firestore_v1.transforms import Increment
@@ -24,6 +25,9 @@ from utils.other import endpoints as auth
 from database import fsr_read_cache as cache
 from utils import subscription
 from tests.unit.fixtures.shadow_usage_firestore import Transaction
+
+# The cache sends scripts by SHA; doubles that intercept a script map the SHA back to its source.
+_SCRIPT_BY_SHA = {sha: script for script, sha in cache._SHAS.items()}
 
 
 class Snapshot:
@@ -488,6 +492,8 @@ def test_redis_down_falls_back_to_firestore(env, monkeypatch, family):
         def eval(self, *args):
             raise ConnectionError('unavailable')
 
+        evalsha = eval
+
     monkeypatch.setattr(cache, '_redis', Down)
     for _ in range(2):
         if family == 'subscription_cache':
@@ -793,6 +799,12 @@ def test_failed_writer_end_leaves_persistent_fence(env, monkeypatch):
                 raise ConnectionError('end unavailable')
             return real.eval(script, *args)
 
+        def evalsha(self, sha, *args):
+            return self.eval(_SCRIPT_BY_SHA[sha], *args)
+
+        def time(self):
+            return real.time()
+
     monkeypatch.setattr(cache, '_redis', EndUnavailable)
     users.get_user_subscription('u')
     users.update_user_subscription('u', {'plan': 'operator', 'status': 'active'})
@@ -800,6 +812,57 @@ def test_failed_writer_end_leaves_persistent_fence(env, monkeypatch):
     assert users.get_user_subscription('u').plan == PlanType.operator
     assert users.get_user_subscription('u').plan == PlanType.operator
     assert len(env[0].reads) == 3
+
+
+@pytest.mark.parametrize('dedupe', [False, True])
+@pytest.mark.parametrize('grace,reason', [(False, 'plan_allowance_exhausted'), (True, 'admitted')])
+async def test_default_monthly_credits_shadow_real_funding_without_an_extra_read(
+    env, monkeypatch, dedupe, grace, reason
+):
+    store, _ = env
+    monkeypatch.delenv('CLOUD_ADMISSION_GATE_ENABLED', raising=False)
+    monkeypatch.setenv('CAPTURE_COVERAGE_MODE', 'serve')
+    monkeypatch.delenv('SUBSCRIPTION_LAUNCH_DATE', raising=False)
+    monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'false')
+    if dedupe:
+        enable(monkeypatch, 'request_read_dedupe')
+    if grace:
+        start = int(time.time()) - 1
+        store.docs['users/u']['cloud_admission_grace'] = {
+            'invoice_id': 'synthetic',
+            'started_at': start,
+            'expires_at': start + 172800,
+            'consumed_at': None,
+        }
+
+    def count():
+        return REGISTRY.get_sample_value('omi_cloud_admission_shadow_total', {'reason': reason}) or 0
+
+    before = count()
+    scope = cache.request_read_scope()
+    await anext(scope)
+    try:
+        assert subscription.has_transcription_credits('u', source='omi')
+    finally:
+        await scope.aclose()
+    assert count() == before + 1
+    assert len(store.reads) == (1 if dedupe else 2)
+    assert not store.writes
+
+
+def test_default_shadow_never_guesses_basic_funding_or_rereads_injected_facts(env, monkeypatch):
+    monkeypatch.delenv('CLOUD_ADMISSION_GATE_ENABLED', raising=False)
+    record = Mock()
+    monkeypatch.setattr(subscription, 'record_cloud_admission_shadow', record)
+    answer = subscription.resolve_transcription_allowance(
+        'u',
+        subscription=subscription.get_default_basic_subscription(),
+        byok_active=False,
+        usage={'transcription_seconds': 5},
+    )
+    assert answer.managed and answer.remaining_seconds == 17995
+    record.assert_called_once_with('unknown')
+    assert not env[0].reads and not env[0].writes
 
 
 def test_usage_allowance_exhausts_immediately_after_write(env, monkeypatch):
@@ -925,6 +988,12 @@ def test_both_invalidations_fail_staleness_expires_at_bound(env, monkeypatch, fa
                 raise ConnectionError('invalidation unavailable')
             return real.eval(script, *args)
 
+        def evalsha(self, sha, *args):
+            return self.eval(_SCRIPT_BY_SHA[sha], *args)
+
+        def time(self):
+            return real.time()
+
     monkeypatch.setattr(cache, '_redis', InvalidationsUnavailable)
     with cache.writing(family, 'u'):
         durable[0] = 1
@@ -988,6 +1057,12 @@ def test_delayed_publication_cannot_extend_deletion_bound(env, monkeypatch, dela
             if script == cache._PUBLISH:
                 clock[0] += delay
             return real.eval(script, *args)
+
+        def evalsha(self, sha, *args):
+            return self.eval(_SCRIPT_BY_SHA[sha], *args)
+
+        def time(self):
+            return real.time()
 
     monkeypatch.setattr(cache, '_redis', DelayedPublish)
     assert deletion.get_user_deletion_wipe_status('u') is None
@@ -1139,6 +1214,8 @@ def test_deletion_found_status_redis_error_reads_firestore(env, monkeypatch):
     class Down:
         def eval(self, *args):
             raise ConnectionError('unavailable')
+
+        evalsha = eval
 
     monkeypatch.setattr(cache, '_redis', Down)
     for _ in range(3):

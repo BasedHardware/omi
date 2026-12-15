@@ -25,6 +25,12 @@ from utils.conversations.v3 import policy, service
 AT = datetime(2026, 11, 16, tzinfo=timezone.utc)
 
 
+@pytest.fixture(autouse=True)
+def no_first_open_stamp(monkeypatch):
+    """An explicit open is counted off the request path (first_open.py); keep that out of these tests."""
+    monkeypatch.setattr(routes.v3_first_open, 'note', lambda uid, row: None)
+
+
 @pytest.fixture
 def outline_gateway(monkeypatch, stall):
     import asyncio
@@ -233,7 +239,7 @@ def test_v3_short_path_obeys_content_minimum(monkeypatch):
     monkeypatch.setattr(process, 'is_release_probe_uid', lambda uid: False)
     monkeypatch.setattr(process, 'content_minimum', lambda *a, **kw: minimum)
     monkeypatch.setattr(process, 'noise_hidden_from_home', lambda *a, **kw: False)
-    monkeypatch.setattr(process.v3_service.models, 'short_tasks', lambda *a: pytest.fail('noise bought tasks'))
+    monkeypatch.setattr(process.v3_service.models, 'short_tasks', lambda *a, **kw: pytest.fail('noise bought tasks'))
     row = Conversation(
         id='c',
         created_at=AT,
@@ -261,7 +267,7 @@ def test_short_threshold_and_covered_summary(monkeypatch, word, words, covered, 
     monkeypatch.setattr(process, 'selected_summary_app', lambda *a: False)
     calls = []
     monkeypatch.setattr(
-        process.v3_service.models, 'short_tasks', lambda uid, row: calls.append(row.id) or row.structured
+        process.v3_service.models, 'short_tasks', lambda uid, row, tz=None: calls.append(row.id) or row.structured
     )
     row = Conversation(
         id='c',
@@ -329,7 +335,7 @@ async def test_summary_route_returns_409_before_streaming_response(monkeypatch, 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('detail_intent', ['0', '1'])
+@pytest.mark.parametrize('detail_intent', [None, '0', '1'])
 @pytest.mark.parametrize('flex', [False, True])
 async def test_summary_stream_uses_main_generation_path_by_default(monkeypatch, detail_intent, flex):
     row = {'id': 'c', 'v3_derived': True, 'v3_process_failure_reason': 'outline'}
@@ -344,16 +350,19 @@ async def test_summary_stream_uses_main_generation_path_by_default(monkeypatch, 
     monkeypatch.setattr(routes, '_get_valid_conversation_by_id', lambda *a: row)
     monkeypatch.setattr(routes, 'require_generated_compute', lambda *a: None)
     monkeypatch.setattr(summary, 'prepare', prepare)
-    monkeypatch.setattr(
-        service, 'reconcile', lambda *a, **kw: pytest.fail('outline failure triggered on-open recovery')
-    )
+    reconcile = AsyncMock(return_value='busy')
+    monkeypatch.setattr(service, 'reconcile', reconcile)
 
-    response = await routes.conversation_summary_stream(
-        'c', 'u', request=SimpleNamespace(headers={'X-Omi-Recording-Detail': detail_intent})
-    )
+    headers = {} if detail_intent is None else {'X-Omi-Recording-Detail': detail_intent}
+    response = await routes.conversation_summary_stream('c', 'u', request=SimpleNamespace(headers=headers))
 
     assert response.status_code == 200
-    prepare.assert_awaited_once_with('u', row, promote_llm=flex and detail_intent == '1')
+    if flex and detail_intent == '1':
+        reconcile.assert_awaited_once_with('u', on_open=True, promote_llm=True, conversation_id='c')
+        prepare.assert_not_awaited()
+    else:
+        reconcile.assert_not_awaited()
+        prepare.assert_awaited_once_with('u', row, promote_llm=False)
     assert 'v3_process_pending' not in row
 
 
@@ -498,7 +507,9 @@ def real_notes_seam(monkeypatch):
     monkeypatch.setattr(process, 'is_release_probe_uid', lambda *a: False)
     monkeypatch.setattr(process, 'content_minimum', lambda *a, **k: pytest.fail('intent took content minimum'))
     monkeypatch.setattr(process, 'quiet_minimum', lambda *a, **k: pytest.fail('intent took quiet minimum'))
-    monkeypatch.setattr(process.v3_service.models, 'short_tasks', lambda *a: pytest.fail('intent took short path'))
+    monkeypatch.setattr(
+        process.v3_service.models, 'short_tasks', lambda *a, **kw: pytest.fail('intent took short path')
+    )
     monkeypatch.setattr(process.notification_db, 'get_user_time_zone', lambda *a: 'UTC')
     monkeypatch.setattr(process, 'resolve_output_language', lambda *a: 'en')
     monkeypatch.setattr(process, 'selected_summary_app', lambda *a: False)

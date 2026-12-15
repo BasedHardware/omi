@@ -19,6 +19,7 @@ from typing import Any, Dict, List
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 
+from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.conversations as conversations_db
 import database.redis_db as redis_db
 import database.screen_frames as screen_frames_db
@@ -418,6 +419,12 @@ def get_shared_conversation_screenshots(conversation_id: str):
     uid = redis_db.get_conversation_uid(conversation_id)
     if not uid:
         return EMPTY_FRAME_SET
+
+    try:
+        if account_deletion_blocks_user_work(uid):
+            return EMPTY_FRAME_SET
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
 
     try:
         conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)

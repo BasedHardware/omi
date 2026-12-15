@@ -1,5 +1,6 @@
 """Bounded re-eligibility for a previously used live rescue provider."""
 
+import logging
 from typing import Any, Callable
 
 from config.live_stt_replay import session_local_exclusion_release_enabled
@@ -17,6 +18,17 @@ from utils.stt.live_router import note_failed_route
 from utils.stt.recovery_state import RecoveryState
 from utils.stt.recovery_state import MAX_RECOVERY_TARGETS
 from config.live_stt_registry import routing_on
+from utils.stt.live_reason import LOCAL_DELIVERY_DEATH_REASONS
+from utils.journey_metrics_contract import bounded_app_build
+from utils.observability.transcription import bounded_client_platform
+from utils.product_metrics import sanitize_app_build
+from utils.stt.outcomes import bounded_provider
+
+logger = logging.getLogger(__name__)
+
+# Codec query values the listen route decodes; anything else logs as 'other'.
+# The runtime normalizes host.request.codec (opus_fs320 -> opus, lc3_fs1030 -> lc3) before a death can log.
+_LOGGED_CODECS = frozenset({'pcm8', 'pcm16', 'linear16', 'opus', 'opus_fs320', 'aac', 'lc3', 'lc3_fs1030'})
 
 
 def _router_active(managed: bool, receiver: Any) -> bool:
@@ -44,6 +56,8 @@ def note_session_local_exclusion(receiver: Any, dead_provider: str | None, reaso
     """
     if not dead_provider:
         return
+    if reason in LOCAL_DELIVERY_DEATH_REASONS:
+        log_local_delivery_death(receiver, dead_provider, reason)
     held = getattr(receiver, '_stt_session_local_exclusions', None)
     if not isinstance(held, dict):
         held = receiver._stt_session_local_exclusions = {}
@@ -51,6 +65,33 @@ def note_session_local_exclusion(receiver: Any, dead_provider: str | None, reaso
         held[dead_provider] = getattr(receiver.stt_socket, 'routing_target', None)
     else:
         held.pop(dead_provider, None)
+
+
+def log_local_delivery_death(receiver: Any, dead_provider: str, reason: str) -> None:
+    """One bounded line per serving leg that died of a local delivery bound. Never raises.
+
+    ``send_queue_full`` / ``replay_send_stalled`` / ``delivery_expired`` mean our
+    outbound audio path to the provider could not keep up with what the client sent,
+    so the cause usually sits with the client build's frame cadence rather than the
+    vendor (SCA-7923: Soniox ``send_queue_full`` rose from 12-02 alongside new mobile
+    builds). The fallback event carries no build, so this line names platform,
+    app_build and codec. Log-structured on purpose: app_build is too wide for a
+    Prometheus label. Closed vocabularies or bounded patterns only; no identifiers.
+    """
+    try:
+        host = receiver.host
+        context = getattr(host, 'client_device_context', None)
+        codec = getattr(getattr(host, 'request', None), 'codec', None)
+        logger.warning(
+            'live_stt_local_delivery_death provider=%s reason=%s platform=%s app_build=%s codec=%s',
+            bounded_provider(dead_provider),
+            reason if reason in LOCAL_DELIVERY_DEATH_REASONS else 'other',
+            bounded_client_platform(getattr(context, 'platform', None)),
+            bounded_app_build(sanitize_app_build(getattr(context, 'app_version', None))),
+            codec if codec in _LOGGED_CODECS else 'other',
+        )
+    except Exception as error:  # noqa: BLE001 - diagnostics must not affect failover
+        logger.warning('Live STT local delivery death log failed type=%s', type(error).__name__)
 
 
 def release_session_local_exclusions(receiver: Any, serving_family: str) -> None:

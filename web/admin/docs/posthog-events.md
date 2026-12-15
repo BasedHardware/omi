@@ -92,7 +92,7 @@ It measures reaching Continue on the voice step, not a saved voice profile.
 | `Recording Start Failed` | Flutter mobile capture | Exactly once when an ID was prepared but capture could not start; no `Recording Started` event is emitted for that attempt: [`RecordingLifecycleTelemetry`](../../../app/lib/services/capture/recording_lifecycle_telemetry.dart) | `recording_id`, `recording_source`, and closed `failure_class=permission_denied|capture_unavailable|pipeline_unavailable|pipeline_closed|user_discarded|unknown`. No raw errors. | Not alerted; start-failure numerator joined by `recording_id`. |
 | `Recording Upload Started` | Flutter mobile offline-audio queue (iOS/Android) | Once after account-cutover and rate-limit admission, immediately before every `/v2/sync-local-files` request: [`SyncUploadGate.upload`](../../../app/lib/services/wals/sync_upload_gate.dart) | Opaque `upload_attempt_id`; `recording_id` when the WAL is already bound to a conversation; `file_count`, `total_bytes`, boolean `claims_live_capture`, boolean `held_for_user` (a Transcribe Later recording the person sent, as opposed to automatic sync), and closed `upload_source=offline_audio_queue`. No filenames or paths. | Not alerted; denominator for upload completion/failure rate and latency. |
 | `Recording Upload Completed` | Flutter mobile offline-audio queue (iOS/Android) | Exactly once when an admitted upload request returns HTTP 200 (completed) or 202 (accepted): [`SyncUploadGate.upload`](../../../app/lib/services/wals/sync_upload_gate.dart) | Start-event fields plus `duration_seconds` and closed `result=accepted|completed`. | Not alerted; terminal success numerator joined by `upload_attempt_id`. |
-| `Recording Upload Failed` | Flutter mobile offline-audio queue (iOS/Android) | Exactly once when an admitted upload request throws; admission blocks do not masquerade as network attempts: [`SyncUploadGate.upload`](../../../app/lib/services/wals/sync_upload_gate.dart) | Start-event fields plus `duration_seconds` and closed `failure_class=rate_limited|timeout|network|authentication|server|unknown`. Never includes raw errors. | Not alerted; terminal failure numerator joined by `upload_attempt_id`. |
+| `Recording Upload Failed` | Flutter mobile offline-audio queue (iOS/Android) | Exactly once when an admitted upload request throws; admission blocks do not masquerade as network attempts: [`SyncUploadGate.upload`](../../../app/lib/services/wals/sync_upload_gate.dart) | Start-event fields plus `duration_seconds` and closed `failure_class=rate_limited|timeout|network|authentication|server|refused|unknown` (`refused` = the server answered a 4xx other than 401/403 (`authentication`), 429 (`rate_limited`) and 408 (`unknown`); before 2026-12-12 builds these were `unknown`). On a refusal, `server_code` carries the server's body code (for example `sync_batch_privacy_blocked`, `audio_decode_failed`) when it is one of the upload routes' listed codes (`syncUploadServerCodes`, a subset of the backend `BODY_CODES`); any other value is omitted, so it is never free text. Never includes raw errors. | Not alerted; terminal failure numerator joined by `upload_attempt_id`. |
 | `Transcript Started` | Backend `/v4/listen` provider lane | Once, when an Omi-owned live STT attempt receives its first nontrivial audio frame: [`LiveSTTAttempt`](../../../backend/utils/observability/transcription.py) | `recording_id`, `conversation_id` when allocated, closed `transcription_source`, bounded `stt_provider`, configured `stt_model`, `transcript_language`, and bounded `app_platform`. `uid` is only the PostHog `distinct_id`. No transcript content. | Not alerted; live transcription denominator. |
 | `Transcript Completed` | Backend `/v4/listen` provider lane | Exactly once when a nonempty transcript is successfully delivered to the client WebSocket: [`LiveSTTAttempt.finish`](../../../backend/utils/observability/transcription.py) | Start-event fields plus non-negative `duration_seconds` and bounded terminal `phase`. | Not alerted; terminal success and first-transcript latency joined by `recording_id`. |
 | `Transcript Failed` | Backend `/v4/listen` provider lane | Exactly once when an accepted live STT attempt terminates on a provider or pipeline failure before successful delivery: [`ListenSessionRuntime._finish_live_transcription`](../../../backend/routers/listen/runtime.py) | Start-event fields plus non-negative `duration_seconds` and bounded failure `phase`. Raw provider errors are excluded. | Not alerted; terminal failure numerator joined by `recording_id`. |
@@ -157,7 +157,9 @@ Chat and product analytics stay on PostHog. The admin reliability reader's repla
 **PostHog is for product analytics only.** Debugging and health signals
 (failures, retries, health samples, wedge/stuck/coverage observations) go to the
 client telemetry collector (#21449) and Prometheus, not to PostHog. Ruling:
-David Zhang, 2026-11-23 (SCA-3665); budget under $500 a month.
+David Zhang, 2026-11-23 (SCA-3665). The savings target is under $500 a month
+on the vendor billing projection. David set a standing $700/month ceiling
+on December 7, 2026 (SCA-3921).
 
 The ingestion config lives in
 [`contracts/analytics/posthog.json`](../../../contracts/analytics/posthog.json):
@@ -175,8 +177,7 @@ To change sampling:
    `PostHog estimate: $X/mo (base $Y/mo, delta $Z)` and fails when an event kept
    at 100% has no measured estimate or no reader, when a debug/ops event is
    kept above 2% without an unexpired waiver signed by David Zhang, when the
-   estimate exceeds `budget.monthly_usd` (a `budget.waiver` raises it to its
-   `monthly_usd` only while it is signed by David Zhang and unexpired), when
+   estimate exceeds the standing ceiling in `budget.monthly_usd`, when
    `feature_flags.measured_requests_per_day` is missing, or when a warehouse
    schema full-refreshes more than 1M rows per run. It also prints the
    estimate at flags = 0.
@@ -209,6 +210,19 @@ containing `onboard`, `paywall`, `subscri`, `purchase`, `checkout`, `trial`,
   `timeout` is the pairing flow's deadline, `failed` includes failures returned by
   the connection layer, and `stopped` covers leaving the flow or stopping its attempt.
   Pairing a new device is measured separately by `Connect Accessory Picker`.
+- `Connect Accessory Picker` and `Onboarding Accessory Picker` also carry what the
+  sheet's discovery found (omi#27313). `discovery_filtered` is false below iOS 26.1,
+  where the sheet lists its own finds and nothing else is observed. On iOS 26.1 and later:
+  - `found_count` counts discovery events and `rows_shown` counts the rows listed.
+  - `found_<entry>` counts finds per catalog descriptor, for example `found_limitless_name`.
+    `found_kind_<service|name|company|unmatched>` counts them per descriptor kind. iOS 26.3
+    hands back an empty descriptor, so a find is classified from its advertisement.
+  - `limitless_ad_service` and `limitless_ad_no_service` count Limitless finds whose
+    advertisement does or does not list the Limitless service UUID.
+  - `picker_empty` marks a closed sheet that never listed a row.
+
+  Every value is a bounded count; no event carries identifiers or names. Use the
+  [discovery query](../../../contracts/analytics/consumers/ios-accessory-picker-discovery.sql).
 
 SCA-6563 keeps `Connect Accessory Picker` in full. A read-only HogQL
 aggregate on PostHog project 302298, run at 04:26 UTC on Dec 8, 2026,
@@ -342,10 +356,14 @@ After step A, drift against the checked-in file should show only this event's
 keep-list and drop-stage input changes. At step B, plan and apply the
 checked-in file after the first full UTC day matches the raw-row reader.
 
-The waiver cap is tracked in `contracts/analytics/posthog.json` (`budget.waiver`): it
-covers residual `/flags` requests from older mobile builds and returns to the target
-budget once those builds upgrade (see `budget.waiver.reason`). Separately, four events with only presence
-checks or long-unviewed insights as readers also take the 2% default:
+CI enforces the standing $700/month ceiling in `budget.monthly_usd`, which
+has no expiry or renewal. The vendor billing projection target is under
+$500/month. Event-level sampling waivers expire and allow only the specified
+debug/ops event to exceed 2%. The cost estimate includes traffic from waived
+events.
+
+Four events with only presence checks or long-unviewed insights as readers
+also take the 2% default:
 `Rewind Screenshot Viewed`, `Battery Indicator Clicked`,
 `Apple Reminders Sync Completed` and `Action Items Page Opened`.
 

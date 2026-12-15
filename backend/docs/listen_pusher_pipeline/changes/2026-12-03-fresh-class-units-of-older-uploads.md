@@ -1,6 +1,6 @@
 # 2026-12-03: fresh class for the just-ended units of an older upload (flag `fresh_class_for_new_audio`)
 
-Contract: [Fresh class for new audio](../../listen_pusher_pipeline.mdx#fresh-class-for-new-audio).
+Contract: [Fresh class for new audio](../batch-pipeline.md#fresh-class-for-new-audio).
 
 ## Why
 

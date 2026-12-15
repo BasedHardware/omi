@@ -1,22 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireScope } from "@/lib/auth";
+import {
+  goaffproGet,
+  pendingRows,
+  GoAffProRateLimit,
+  rateLimitResponse,
+} from "@/lib/goaffpro";
 export const dynamic = "force-dynamic";
-
-const GOAFFPRO_BASE = "https://api.goaffpro.com/v1";
-const GOAFFPRO_TOKEN = process.env.GOAFFPRO_ACCESS_TOKEN || "";
-
-async function goaffproGet(path: string) {
-  const res = await fetch(`${GOAFFPRO_BASE}${path}`, {
-    headers: {
-      "x-goaffpro-access-token": GOAFFPRO_TOKEN,
-      "Content-Type": "application/json",
-    },
-  });
-  if (!res.ok) {
-    throw new Error(`GoAffPro error ${res.status}: ${await res.text()}`);
-  }
-  return res.json();
-}
 
 const LIST_FIELDS = [
   "id",
@@ -85,8 +75,10 @@ export async function GET(request: NextRequest) {
         const res = await goaffproGet(
           `/admin/affiliates/search?${params.toString()}`
         );
+        if (!Array.isArray(res.result?.affiliates))
+          throw new Error("Missing search results");
         return authResult.json({
-          affiliates: res.result?.affiliates || [],
+          affiliates: res.result.affiliates,
           has_more: false, // search endpoint doesn't paginate
           offset: 0,
           limit,
@@ -101,7 +93,8 @@ export async function GET(request: NextRequest) {
       if (status) params.set("status", status);
 
       const res = await goaffproGet(`/admin/affiliates?${params.toString()}`);
-      const affiliates = res.affiliates || [];
+      const affiliates = res.affiliates;
+      if (!Array.isArray(affiliates)) throw new Error("Missing affiliate list");
       return authResult.json({
         affiliates,
         has_more: affiliates.length === limit,
@@ -122,7 +115,11 @@ export async function GET(request: NextRequest) {
       const res = await goaffproGet(
         `/admin/affiliates?id=${id}&limit=1&fields=${DETAIL_FIELDS}`
       );
-      const affiliate = (res.affiliates || [])[0];
+      if (!Array.isArray(res.affiliates))
+        throw new Error("Missing affiliate list");
+      const affiliate = res.affiliates.find(
+        (entry: { id: number | string }) => String(entry.id) === id
+      );
       if (!affiliate) {
         return authResult.json(
           { error: "Affiliate not found" },
@@ -138,33 +135,50 @@ export async function GET(request: NextRequest) {
         goaffproGet(`/admin/payments/pending?affiliate_id=${id}`),
       ]);
 
-      const total_orders =
-        statsRes.status === "fulfilled" ? statsRes.value.total_results || 0 : 0;
+      // Honor the longer pause, even when a different request also failed.
+      let delay = 0;
+      for (const result of [statsRes, pendingRes]) {
+        if (
+          result.status === "rejected" &&
+          result.reason instanceof GoAffProRateLimit
+        ) {
+          delay = Math.max(delay, result.reason.seconds);
+        }
+      }
+      if (delay) throw new GoAffProRateLimit(delay);
+      if (statsRes.status === "rejected") throw statsRes.reason;
+      if (pendingRes.status === "rejected") throw pendingRes.reason;
+      const balances = pendingRows(pendingRes.value.pending);
+      const pendingEntry = balances.find(
+        (row) => String(row.affiliate_id) === id
+      );
+      if (balances.length && !pendingEntry)
+        throw new Error("Mismatched affiliate balance");
 
-      const pendingEntry =
-        pendingRes.status === "fulfilled"
-          ? (pendingRes.value.pending || [])[0]
-          : null;
+      // A one-order preview cannot supply a total. No pending row also
+      // doesn't tell us how much the affiliate earned or was paid historically.
+      const total_orders =
+        statsRes.value.total_results ??
+        (statsRes.value.orders?.length === 0 ? 0 : null);
 
       return authResult.json({
         affiliate,
         stats: {
           total_orders,
-          pending_amount: pendingEntry?.pending || 0,
-          total_earned: pendingEntry?.total_earned || 0,
-          total_paid: pendingEntry?.total_paid || 0,
+          pending_amount: pendingEntry?.pending ?? 0,
+          total_earned: pendingEntry?.total_earned ?? null,
+          total_paid: pendingEntry?.total_paid ?? null,
         },
       });
     }
 
     return authResult.json({ error: "Invalid action" }, { status: 400 });
   } catch (error) {
-    console.error("Affiliates API error:", error);
+    if (error instanceof GoAffProRateLimit)
+      return rateLimitResponse(authResult, error);
     return authResult.json(
-      {
-        error: error instanceof Error ? error.message : "Failed to fetch data",
-      },
-      { status: 500 }
+      { error: "Unable to load affiliates. Try refreshing." },
+      { status: 502 }
     );
   }
 }

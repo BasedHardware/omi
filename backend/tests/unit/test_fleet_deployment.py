@@ -136,12 +136,19 @@ def test_sidecars_attach_before_readiness_and_promotion_for_all_three_services(c
         assert '"backend-integration"' in exporter
 
 
-def test_integration_gmp_profile_only_adds_revision_attribution():
+def test_integration_gmp_profile_adds_revision_attribution_and_batch_dispatch_counter():
     deploy = ROOT / 'backend' / 'deploy'
     shared = yaml.safe_load((deploy / 'cloud_run_gmp_sync.yaml').read_text())
     integration = yaml.safe_load((deploy / 'cloud_run_gmp_backend_integration.yaml').read_text())
     assert shared['spec']['targetLabels']['metadata'] == ['service']
     shared['spec']['targetLabels']['metadata'].append('revision')
+    keep = shared['spec']['endpoints'][0]['metricRelabeling'][0]
+    keep['regex'] = keep['regex'].replace(
+        '|batch_pipeline_.*|',
+        # SCA-5987: GPU authorize-compute runs only on integration, so only it keeps the stage split.
+        '|batch_pipeline_.*|batch_realtime_webhook_dispatch_total|batch_compute_admission_stage_seconds_(bucket|count|sum)|',
+        1,
+    )
     assert integration == shared
 
 
