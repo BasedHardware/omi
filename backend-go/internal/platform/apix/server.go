@@ -61,9 +61,6 @@ type Config struct {
 	// admission, the activity hook and the handler see, and done is told the status
 	// written once the request ends. A binary uses it to count per-request effects.
 	RequestScope func(ctx context.Context, method, pattern string) (scoped context.Context, done func(status int))
-	// MetricsAddr, when set, is a third listener serving only GET /metrics, so a scraper on
-	// the pod network never reaches the ops probes. Empty means none.
-	MetricsAddr string
 }
 
 // DefaultTimeouts returns the duration Python gives each class when no environment
@@ -204,19 +201,8 @@ func (s *Server) OpsHandler() http.Handler {
 		w.WriteHeader(http.StatusOK)
 	})
 	mux.HandleFunc("GET /readyz", s.ready)
-	mux.Handle("GET /metrics", s.metricsHandler())
+	mux.Handle("GET /metrics", promhttp.HandlerFor(s.gather, promhttp.HandlerOpts{MaxRequestsInFlight: 2}))
 	return mux
-}
-
-// MetricsHandler serves GET /metrics only: what Serve listens with on Config.MetricsAddr.
-func (s *Server) MetricsHandler() http.Handler {
-	mux := http.NewServeMux()
-	mux.Handle("GET /metrics", s.metricsHandler())
-	return mux
-}
-
-func (s *Server) metricsHandler() http.Handler {
-	return promhttp.HandlerFor(s.gather, promhttp.HandlerOpts{MaxRequestsInFlight: 2})
 }
 
 func (s *Server) ready(w http.ResponseWriter, r *http.Request) {

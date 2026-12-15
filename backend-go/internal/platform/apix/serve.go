@@ -34,19 +34,9 @@ func (s *Server) ServeWithReady(ctx context.Context, ready func(api, ops net.Add
 	if err != nil {
 		return errors.Join(fmt.Errorf("listen on the ops address: %w", err), apiListener.Close())
 	}
-	var metricsListener net.Listener
-	if s.cfg.MetricsAddr != "" {
-		if metricsListener, err = listen.Listen(ctx, "tcp", s.cfg.MetricsAddr); err != nil {
-			return errors.Join(fmt.Errorf("listen on the metrics address: %w", err), apiListener.Close(), opsListener.Close())
-		}
-	}
 	if ready != nil {
 		if err := ready(apiListener.Addr(), opsListener.Addr()); err != nil {
-			err = errors.Join(err, apiListener.Close(), opsListener.Close())
-			if metricsListener != nil {
-				err = errors.Join(err, metricsListener.Close())
-			}
-			return err
+			return errors.Join(err, apiListener.Close(), opsListener.Close())
 		}
 	}
 	s.mu.Lock()
@@ -60,14 +50,9 @@ func (s *Server) ServeWithReady(ctx context.Context, ready func(api, ops net.Add
 	defer cutOff()
 	api := s.httpServer(base, s.Handler())
 	ops := s.httpServer(base, s.OpsHandler())
-	ended := make(chan error, 3)
+	ended := make(chan error, 2)
 	go serveOn(api, apiListener, "API", ended)
 	go serveOn(ops, opsListener, "ops", ended)
-	var scrape *http.Server
-	if metricsListener != nil {
-		scrape = s.httpServer(base, s.MetricsHandler())
-		go serveOn(scrape, metricsListener, "metrics", ended)
-	}
 
 	var serveErr error
 	select {
@@ -77,10 +62,10 @@ func (s *Server) ServeWithReady(ctx context.Context, ready func(api, ops net.Add
 	case serveErr = <-ended:
 		s.draining.Store(true)
 	}
-	return errors.Join(serveErr, s.shutdown(ctx, api, ops, scrape, cutOff))
+	return errors.Join(serveErr, s.shutdown(ctx, api, ops, cutOff))
 }
 
-func (s *Server) shutdown(ctx context.Context, api, ops, scrape *http.Server, cutOff context.CancelFunc) error {
+func (s *Server) shutdown(ctx context.Context, api, ops *http.Server, cutOff context.CancelFunc) error {
 	grace, endGrace := context.WithTimeout(context.WithoutCancel(ctx), s.cfg.ShutdownTimeout)
 	defer endGrace()
 	err := api.Shutdown(grace)
@@ -96,11 +81,6 @@ func (s *Server) shutdown(ctx context.Context, api, ops, scrape *http.Server, cu
 	defer endLast()
 	if opsErr := ops.Shutdown(last); opsErr != nil {
 		err = errors.Join(err, fmt.Errorf("ops shutdown: %w", opsErr), ops.Close())
-	}
-	if scrape != nil {
-		if scrapeErr := scrape.Shutdown(last); scrapeErr != nil {
-			err = errors.Join(err, fmt.Errorf("metrics shutdown: %w", scrapeErr), scrape.Close())
-		}
 	}
 	return err
 }

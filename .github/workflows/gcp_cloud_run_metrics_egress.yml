@@ -10,6 +10,24 @@ on:
         type: choice
         options:
           - prod
+      scope:
+        description: 'Use sync-exporter only for the isolated production census prefix.'
+        type: choice
+        default: all
+        options: [all, sync-exporter]
+      sync_mode:
+        description: 'Preflight is read-only. Apply and rollback require the same preflight baseline revision.'
+        type: choice
+        default: preflight
+        options: [preflight, apply, rollback]
+      sync_sha:
+        description: 'Full reviewed main SHA required for each sync-exporter dispatch.'
+        type: string
+        default: ''
+      sync_revision:
+        description: 'Helm revision before the census change. Leave blank for preflight.'
+        type: string
+        default: ''
       import_grafana:
         description: 'Import the live-STT Grafana alert rules into the selected environment. Default true keeps the existing behavior; set false to deploy the Helm and exporter changes without touching Grafana.'
         required: false
@@ -50,7 +68,7 @@ jobs:
   deploy:
     # workflow_dispatch can be started from any ref in the UI. Only reviewed
     # main configuration may receive deployment credentials.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only != true && inputs.environment == 'prod' && inputs.adapter_only != true && inputs.adapter_rollback_revision == ''
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.environment == 'prod' && (inputs.scope == 'sync-exporter' || (inputs.pager_only != true && inputs.adapter_only != true && inputs.adapter_rollback_revision == ''))
     environment: prod
     permissions:
       contents: read
@@ -63,9 +81,34 @@ jobs:
         with:
           ref: ${{ github.sha }}
 
+      - name: Validate sync exporter dispatch
+        env:
+          SCOPE: ${{ inputs.scope }}
+          MODE: ${{ inputs.sync_mode }}
+          REVIEWED_SHA: ${{ inputs.sync_sha }}
+          BASELINE: ${{ inputs.sync_revision }}
+          PAGER_ONLY: ${{ inputs.pager_only }}
+          ADAPTER_ONLY: ${{ inputs.adapter_only }}
+          ADAPTER_REVISION: ${{ inputs.adapter_rollback_revision }}
+          ENV_SLUG: ${{ vars.ENV }}
+        run: |
+          set -euo pipefail
+          if [[ "$SCOPE" == all ]]; then
+            [[ "$MODE" == preflight && -z "$REVIEWED_SHA" && -z "$BASELINE" ]] || exit 1
+            exit 0
+          fi
+          [[ "$SCOPE" == sync-exporter && "$ENV_SLUG" == prod ]] || exit 1
+          [[ "$PAGER_ONLY" == false && "$ADAPTER_ONLY" == false && -z "$ADAPTER_REVISION" ]] || exit 1
+          [[ "$REVIEWED_SHA" == "$GITHUB_SHA" && "$REVIEWED_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || exit 1
+          case "$MODE" in
+            preflight) [[ -z "$BASELINE" ]] ;;
+            apply|rollback) [[ "$BASELINE" =~ ^[1-9][0-9]*$ ]] ;;
+            *) exit 1 ;;
+          esac
+
       # Required repo or prod Environment variable; fail before credentials/Helm.
       - name: Validate prod dead-man notification channels
-        if: github.event.inputs.environment == 'prod'
+        if: github.event.inputs.environment == 'prod' && inputs.scope == 'all'
         env:
           ALERT_CHANNELS: ${{ vars.MONITORING_DEADMAN_NOTIFICATION_CHANNELS }}
         run: |
@@ -76,6 +119,7 @@ jobs:
           fi
 
       - name: Resolve environment-specific release contract
+        if: inputs.scope == 'all'
         env:
           ENV_SLUG: ${{ vars.ENV }}
         run: |
@@ -144,13 +188,32 @@ jobs:
           location: us-central1
           project_id: ${{ vars.GCP_PROJECT_ID }}
 
+      - name: Compare and reconcile only the sync exporter census prefix
+        if: inputs.scope == 'sync-exporter'
+        env:
+          MODE: ${{ inputs.sync_mode }}
+          BASELINE: ${{ inputs.sync_revision }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -m venv "$RUNNER_TEMP/sync-tools"
+          "$RUNNER_TEMP/sync-tools/bin/pip" install --timeout 15 --retries 2 PyYAML==6.0.2
+          if [[ "$MODE" != rollback ]]; then
+            helm pull --repo https://prometheus-community.github.io/helm-charts prometheus-stackdriver-exporter \
+              --version 4.8.3 --destination "$RUNNER_TEMP"
+            echo "146ff7aa20e5ad6b1159e04240038419d1b7f16ccf223019a48e8592507b285b  $RUNNER_TEMP/prometheus-stackdriver-exporter-4.8.3.tgz" | sha256sum --check
+          fi
+          "$RUNNER_TEMP/sync-tools/bin/python" backend/scripts/sync_exporter_census.py "$MODE" "$BASELINE"
+
       - name: Add pinned chart repository
+        if: inputs.scope == 'all'
         run: |
           set -euo pipefail
           helm repo add prometheus-community https://prometheus-community.github.io/helm-charts --force-update
           helm repo update prometheus-community
 
       - name: Render Cloud Run metrics egress releases
+        if: inputs.scope == 'all'
         run: |
           set -euo pipefail
           helm template "$EXPORTER_RELEASE" prometheus-community/prometheus-stackdriver-exporter \
@@ -188,6 +251,7 @@ jobs:
       # The sync exporter goes first so the families it takes over from the main
       # exporter are being collected before the main exporter stops reading them.
       - name: Deploy isolated Cloud Run sync metrics exporter
+        if: inputs.scope == 'all'
         run: |
           set -euo pipefail
           helm upgrade --install "$SYNC_EXPORTER_RELEASE" prometheus-community/prometheus-stackdriver-exporter \
@@ -199,6 +263,7 @@ jobs:
             --timeout 10m
 
       - name: Deploy isolated Cloud Run metrics exporter
+        if: inputs.scope == 'all'
         run: |
           set -euo pipefail
           helm upgrade --install "$EXPORTER_RELEASE" prometheus-community/prometheus-stackdriver-exporter \
@@ -210,6 +275,7 @@ jobs:
             --timeout 10m
 
       - name: Deploy Prometheus scrape configuration
+        if: inputs.scope == 'all'
         run: |
           set -euo pipefail
           stack_values=(--values "$STACK_VALUES")
@@ -237,7 +303,7 @@ jobs:
             --timeout 15m
 
       - name: Verify operator-created production Prometheus replicas
-        if: github.event.inputs.environment == 'prod'
+        if: github.event.inputs.environment == 'prod' && inputs.scope == 'all'
         run: |
           set -euo pipefail
           PROD_CONTEXT=gke_based-hardware_us-central1_prod-omi-gke
@@ -262,6 +328,7 @@ jobs:
             --pvcs-json "$RUNNER_TEMP/prometheus-pvcs.json"
 
       - name: Verify deployed egress resources
+        if: inputs.scope == 'all'
         run: |
           set -euo pipefail
           helm status "$EXPORTER_RELEASE" --namespace "$MONITORING_NAMESPACE"
@@ -276,7 +343,7 @@ jobs:
           done
 
       - name: Verify production GMP query path
-        if: github.event.inputs.environment == 'prod'
+        if: github.event.inputs.environment == 'prod' && inputs.scope == 'all'
         env:
           MONITOR_GRAFANA_TOKEN: ${{ secrets.MONITOR_GRAFANA_TOKEN }}
         run: |
@@ -295,7 +362,7 @@ jobs:
       # Runs after Helm so a Monitoring permission gap cannot block the Grafana/Prometheus
       # rollout; it still fails the job (fail closed) when the dead-man cannot be reconciled.
       - name: Ensure external prod Grafana dead-man
-        if: github.event.inputs.environment == 'prod'
+        if: github.event.inputs.environment == 'prod' && inputs.scope == 'all'
         env:
           ALERT_CHANNELS: ${{ vars.MONITORING_DEADMAN_NOTIFICATION_CHANNELS }}
         run: |
@@ -308,7 +375,7 @@ jobs:
     # Grafana alert provisioning is independent of Helm deploy health: a
     # Helm failure must not suppress live-STT alert updates.
     # Skip imports for pager-only dispatches or explicit import_grafana=false.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only != true && inputs.environment == 'prod' && inputs.adapter_only != true && inputs.adapter_rollback_revision == '' && github.event.inputs.import_grafana != 'false'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only != true && inputs.environment == 'prod' && inputs.adapter_only != true && inputs.adapter_rollback_revision == '' && github.event.inputs.import_grafana != 'false' && inputs.scope == 'all' && inputs.sync_mode == 'preflight' && inputs.sync_sha == '' && inputs.sync_revision == ''
     environment: prod
     concurrency:
       group: grafana-alert-provisioning-prod
@@ -366,7 +433,7 @@ jobs:
             --fail-on gated
 
   batch-pager-receipt:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only && inputs.environment == 'prod' && inputs.adapter_only != true && inputs.adapter_rollback_revision == ''
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pager_only && inputs.environment == 'prod' && inputs.adapter_only != true && inputs.adapter_rollback_revision == '' && inputs.scope == 'all' && inputs.sync_mode == 'preflight' && inputs.sync_sha == '' && inputs.sync_revision == ''
     environment: prod
     permissions:
       contents: read
@@ -401,7 +468,7 @@ jobs:
   # when an adapter input is set; every other job skips. The rollback and render
   # gates run before any cluster write, and the prior revision goes to the summary.
   prometheus-adapter:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.environment == 'prod' && (inputs.adapter_only || inputs.adapter_rollback_revision != '')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.environment == 'prod' && (inputs.adapter_only || inputs.adapter_rollback_revision != '') && inputs.scope == 'all' && inputs.sync_mode == 'preflight' && inputs.sync_sha == '' && inputs.sync_revision == ''
     environment: prod
     permissions:
       contents: read

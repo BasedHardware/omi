@@ -8,7 +8,11 @@ read-only desktop unit's readiness check (`redisHost`, default placeholder
 enabled canary admits `canary.allowlist` (below). The tag is only for zero-replica renders.
 
 The API and ops listeners bind to loopback ports 8080 and 9090. Kubelet runs
-the binary's own `--probe` command inside the container. The 35-second grace
+the binary's own `--probe` command inside the container. With
+`podMonitoring.enabled` (prod), ops binds `0.0.0.0:9090` instead (read-only mode only; it serves
+`/healthz`, `/readyz` and `/metrics`, and the Service never publishes it), and a Managed Prometheus
+`PodMonitoring` scrapes `/metrics` every 15 s, labelled `service_name` and `revision` like
+workerd and pushd: two pods, one target each. The 35-second grace
 covers HTTP shutdown and the final ops shutdown. `trafficEnabled` stays false:
 the only traffic admission is the canary below. To return to dark idle, set
 `replicaCount=0`.
@@ -31,7 +35,7 @@ notice in the parity cohort. It also requires a real Redis: the chart refuses th
 unless `redisHostConfigMap` (or another `redisHost`) is set. It then:
 
 - serves `--mode=read-only --allowlist=<canary.allowlist>` on `0.0.0.0:8080`
-  (default `desktop,updates`; only read-only mode may leave loopback; ops stays on loopback);
+  (default `desktop,updates`; only read-only mode may leave loopback, for the API or ops listener);
 - gives the Service a selector and a standalone NEG annotation;
 - renders `<release>-canary-route`, the declared stage and revision.
 
@@ -489,6 +493,20 @@ wave's measured 24 h traffic (`dailyRequests` in `waves.json`). It is at least 1
 expecting fewer requests than the floor (2D) cannot be planned forward without
 `--accept-low-traffic "<who accepted>"`, which `plan` echoes on stderr for the stage receipt.
 
+**Latency cap per wave** (lead decision on SCA-9164, 2026-12-15). The p99 limit is
+`min(maxP99Ms, max(1.25 x incumbent, incumbent + 50 ms))` in the same window, so the ratio binds
+and the cap only backstops. Load-balancer latency includes the client's transfer, so a wave whose
+incumbent is slow needs a cap above it: 1.25 x its slowest route's p99, rounded up to 5 s. Measured
+at `ro-prod` from load-balancer logs, 2026-12-14T05:41Z to 2026-12-15T05:41Z (rows read = the
+24 h request counts above):
+
+| Wave | Incumbent p99, all routes | Slowest three routes (p99, requests) | Cap |
+| --- | ---: | --- | ---: |
+| 2A | 9,255 ms | `update-feed/windows` 11,622 ms (17); `download/latest` 10,930 ms (21); `download/windows` 10,467 ms (6) | 15,000 ms |
+| 2B | 885 ms | `jit/knowledge-ledger/prompt-snapshot` 15,965 ms (58); `scores` 2,699 ms (43); `static-map` 2,215 ms (24) | 20,000 ms |
+| 2C | 1,711 ms | `conversations/count` 7,290 ms (288); `review/changes` 1,574 ms (58); `desktop/messages/reconcile` 1,267 ms (245) | 10,000 ms |
+| 2D | 159 ms | `restore-legacy-conversation-items` 159 ms (3); no other traffic | default 1,000 ms |
+
 The limits are `canary.json`'s, except that the content type is left out (a wave mixes XML,
 redirects and JSON), plus each wave's own `stages` and `slo` in `waves.json`. receipts-wait
 holds an empty wait about 20 s by design (incumbent day of 2026-12-14: 2,023,561 requests, 5
@@ -531,15 +549,21 @@ write_map() {
 1. `ro-prod`: confirm the running pods load the wave's units:
    `kubectl --context=gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend get pods -l app.kubernetes.io/name=apid -o json`.
    Every pod's `--allowlist=` must include them (`python3 wave_plan.py values --wave W`).
-   For a wave with a `boostedRateLimit` route (2B, 2C, 2D), also read `RATE_LIMIT_BOOST`,
-   `RATE_LIMIT_BOOST_EXEMPT` and `RATE_LIMIT_SHADOW_MODE` on the serving Cloud Run `backend`
-   revision named in `status.traffic`. Print only those three variables, never the whole env:
-   `gcloud run revisions describe REV --region us-central1 --format=json | jq '[.spec.containers[0].env[] | select(.name | startswith("RATE_LIMIT_"))]'`.
-   Refuse the stage unless the boost equals `rateLimitBoost`
-   in `values-prod.yaml` and the other two are unset. apid applies the boost and Python's
-   default exempt list. Without the boost, apid answers 429 at 1/100 of Python's limit.
-   `wave_plan.py plan` refuses a forward stage of such a wave until `values-prod.yaml` and the
-   chart carry `rateLimitBoost` (`incumbentRateLimitBoost` in `waves.json`).
+   For a wave with a `boostedRateLimit` route (2B, 2C, 2D), two more reads; refuse the stage
+   unless both pass. `wave_plan.py plan` checks only the checkout's `values-prod.yaml` and chart
+   (`incumbentRateLimitBoost` in `waves.json`), never the running pods or the incumbent.
+   - apid: every running pod passes the boost. This must print `true`:
+     `kubectl --context=gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend get pods -l app.kubernetes.io/name=apid -o json | jq '[.items[] | select(.metadata.deletionTimestamp == null) | .spec.containers[0].args | index("--rate-limit-boost=100") != null] | length > 0 and all'`
+   - The incumbent: on each Cloud Run `backend` revision with positive traffic, `RATE_LIMIT_BOOST`
+     equals `rateLimitBoost` in `values-prod.yaml` (100) and `RATE_LIMIT_BOOST_EXEMPT` and
+     `RATE_LIMIT_SHADOW_MODE` are unset. Print only those three variables, never the whole env:
+     `gcloud run services describe backend --region us-central1 --format=json | jq -r '.status.traffic[] | select(.percent > 0) | .revisionName'`,
+     then for each revision
+     `gcloud run revisions describe REV --region us-central1 --format=json | jq -c '[.spec.containers[0].env[] | select(.name | startswith("RATE_LIMIT_"))]'`
+     must print exactly `[{"name":"RATE_LIMIT_BOOST","value":"100"}]` (read 2026-12-15T09:24Z on
+     both serving revisions; the apid check printed `false` then, before the boost install).
+   apid applies the boost and Python's default exempt list; without the boost it answers 429 at
+   1/100 of Python's limit.
 2. `ro-prod`: `gcloud compute url-maps describe custom-domains-49a4 --global --format=json > MAP.json`,
    then `python3 wave_plan.py current MAP.json --wave W` must print the stage you expect.
 3. `python3 wave_plan.py plan MAP.json --wave W --from-weight F --to-weight T > patch.json`. The

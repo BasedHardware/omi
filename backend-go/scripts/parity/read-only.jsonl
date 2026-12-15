@@ -99,4 +99,15 @@
 {"method":"GET","path":"/v1/users/store-recording-permission"}
 {"method":"GET","path":"/v1/users/training-data-opt-in"}
 {"method":"GET","path":"/v1/users/transcription-preferences"}
+{"method":"GET","path":"/.well-known/oauth-authorization-server"}
+{"method":"GET","path":"/.well-known/oauth-protected-resource"}
+{"method":"GET","path":"/.well-known/oauth-protected-resource/v1/mcp"}
+{"method":"GET","path":"/.well-known/oauth-protected-resource/v1/mcp/sse"}
+{"method":"HEAD","path":"/.well-known/oauth-authorization-server"}
+{"method":"HEAD","path":"/.well-known/oauth-protected-resource"}
+{"method":"HEAD","path":"/.well-known/oauth-protected-resource/v1/mcp"}
+{"method":"HEAD","path":"/.well-known/oauth-protected-resource/v1/mcp/sse"}
+{"method":"GET","path":"/v1/account/cutover/control"}
+{"method":"GET","path":"/v1/users/deletion-status"}
+{"method":"GET","path":"/v2/desktop/prompts"}
 {"method":"GET","path":"/v2/sync-local-files/bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}

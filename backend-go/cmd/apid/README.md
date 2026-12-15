@@ -33,8 +33,9 @@ env TEST_FIRESTORE_REQUIRED=1 ./scripts/with-firestore.sh go test -race -count=1
 
 Only exact GET paths are served. Both addresses require literal loopback IPs
 and numeric ports. The one exception: `--mode=read-only` may bind the API
-listener to `0.0.0.0:<port>` for the dark canary NEG
-([deploy/apid](../../deploy/apid/README.md)); ops stays on loopback.
+listener to `0.0.0.0:<port>` for the dark canary NEG, and the ops listener to
+`0.0.0.0:<port>` for the Managed Prometheus scrape
+([deploy/apid](../../deploy/apid/README.md)); `--mode=routes` may do the same.
 
 `--mode=routes --routes=<file> --allowlist=<units>` serves the allowlist as
 read-only does, plus the exact `METHOD pattern` lines in the file, writable. A
@@ -56,10 +57,9 @@ and a request answered below 500 after a write error is counted once in
 `omi_apid_write_failed_requests_total{route}`. A request answered 4xx before
 any write counts its primary effect `fenced` (403) or `refused`. A fenced
 commit that rotates an owner's `batch_pipeline_privacy` token also writes
-Python's `batch-privacy-write-window:v1` Redis marker. `--metrics-listen=<addr>`
-(loopback or `0.0.0.0:<port>`) serves `GET /metrics` alone, for the
-`podMonitoring.enabled` scrape in `deploy/apid` on port 9091.
-Port zero is allowed only for the loopback listener. Each flag may
+Python's `batch-privacy-write-window:v1` Redis marker. These counters are on the
+ops listener's `/metrics`, which the `podMonitoring.enabled` scrape reads.
+Port zero is allowed only for a loopback listener. Each flag may
 appear once. Startup validates and snapshots the public JWKS (64 KiB maximum,
 unique key IDs, RSA keys of at least 2048 bits). Restart to pick up key changes.
 The bound address is printed on stdout and JSON logs go to stderr. An unavailable
@@ -97,18 +97,21 @@ allowlist before any client opens.
 
 | Unit | Routes | Read handlers | Read GETs | Mountable reads | Mountable GETs |
 | --- | ---: | ---: | ---: | ---: | ---: |
+| account-reads | 2 | 2 | 2 | 2 | 2 |
 | action-items | 18 | 8 | 8 | 1 | 1 |
 | appscatalog | 15 | 15 | 15 | 15 | 15 |
 | authsession | 5 | 0 | 0 | 0 | 0 |
 | chat-sessions | 9 | 5 | 5 | 5 | 5 |
 | conversations | 8 | 3 | 3 | 3 | 3 |
 | desktop | 7 | 7 | 5 | 7 | 5 |
+| desktop-prompts | 1 | 1 | 1 | 1 | 1 |
 | edge | 16 | 16 | 11 | 16 | 11 |
 | entitlements | 6 | 6 | 6 | 6 | 6 |
 | folders | 9 | 2 | 2 | 2 | 2 |
 | goals | 18 | 9 | 9 | 9 | 9 |
 | insights | 9 | 4 | 4 | 4 | 4 |
 | integrations | 9 | 9 | 9 | 0 | 0 |
+| mcp-metadata | 8 | 8 | 4 | 8 | 4 |
 | memories | 1 | 1 | 1 | 1 | 1 |
 | phone-calls | 6 | 0 | 0 | 0 | 0 |
 | pilot | 2 | 0 | 0 | 0 | 0 |
@@ -183,7 +186,7 @@ go run ./cmd/apid --mode=read-only --allowlist=edge,updates,appscatalog,desktop
 
 The API defaults to `127.0.0.1:8080`. Operations probes (`/healthz`, `/readyz`)
 and metrics use `127.0.0.1:9090`. Both `--listen` and `--ops-listen` require
-loopback addresses, including inside the container. No production traffic
+loopback addresses, except `0.0.0.0:<port>` in `--mode=read-only`. No production traffic
 is routed here.
 
 For the local parity cohort, use `scripts/parity/run.sh` as described in

@@ -2,20 +2,21 @@ package main
 
 import (
 	"context"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
 )
 
 // The custody session drives four ports: the contract the SCA-8610 lanes build against
 // (KB projects/backend-target-architecture/pushd-custody-session-2026-12-15.md, section 2).
-// This build wires none of them, so live custody stays in the serve refusal (adapters.go
-// unported) until the integrated change does:
+// openCustody (custody.go) wires all four:
 //
 //   - writer (custodian, custody.go): pushdcustody behind the pushdowner fence. Lane L1
 //     makes it take a pushd.SealedWindow.
 //   - windows (windowBuffer): pushd.WindowBuffer. Lane L1 makes it return sealed windows.
-//   - tokens (tokenTransitions): pushdrecord.Store through record_binding.go's wrapper,
-//     which converts pushdrecord.SealOutcome to sealOutcome; lane L2 (PR #28155).
+//   - tokens (recordTokens): pushdrecord.Store through record_binding.go's wrapper,
+//     which converts pushdrecord.SealOutcome and the lease to the session's types; lane L2
+//     (PR #28155).
 //   - debt (projectionDebt): the record_projection_rebuild_jobs marker, lane L3.
 //
 // Each method names the Python function whose transaction or boundary it must reproduce.
@@ -46,6 +47,29 @@ type newWindowBuffer func(sampleRate int, root string, timelineV2 bool) windowBu
 // Python's: producer_pending, upload_failed, deleted, not_batch_owner and the others it
 // returns are all terminal for this socket except producer_pending.
 type sealOutcome string
+
+const (
+	sealDone            sealOutcome = ""
+	sealProducerPending sealOutcome = "producer_pending"
+)
+
+// tokenLease is the record token lease as Python's record_seal_rules reads it for one uid.
+type tokenLease struct {
+	// Active is RECORD_TOKEN_LEASE_MODE != "off". With the lease off (production as read
+	// 2026-12-11T00:31:42Z) no renewal is attempted and no wall-clock path releases a token.
+	Active bool
+	// Serving is token_lease_serving(uid): a failed renewal holds the window only then.
+	Serving bool
+	// Duration is token_lease_seconds(); renewal is attempted at most every Duration/2.
+	Duration time.Duration
+}
+
+// recordTokens is tokenTransitions plus the token lease for uid: pushdrecord.Store through
+// record_binding.go's recordStore.
+type recordTokens interface {
+	tokenTransitions
+	Lease(uid string) tokenLease
+}
 
 // tokenTransitions are the producer-token transactions on users/{uid}/conversations/{cid}:
 // Python's record_audio transactions, with pushd's producer identity {pod,
@@ -88,7 +112,7 @@ type projectionDebt interface {
 type custodyPorts struct {
 	writer  custodian
 	windows newWindowBuffer
-	tokens  tokenTransitions
+	tokens  recordTokens
 	debt    projectionDebt
 }
 

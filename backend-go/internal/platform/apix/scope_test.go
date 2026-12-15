@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 
@@ -52,17 +51,5 @@ func TestRequestScopeWrapsAdmissionAndHandler(t *testing.T) {
 	}
 	if hooks.Load() != 2 {
 		t.Fatalf("hook ran %d times", hooks.Load())
-	}
-}
-
-func TestMetricsHandlerServesOnlyMetrics(t *testing.T) {
-	t.Parallel()
-	h := newServer(t).server.MetricsHandler()
-	for path, want := range map[string]int{"/metrics": http.StatusOK, "/readyz": http.StatusNotFound, "/healthz": http.StatusNotFound} {
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, http.NoBody))
-		if w.Code != want {
-			t.Errorf("%s: %d, want %d", path, w.Code, want)
-		}
 	}
 }
