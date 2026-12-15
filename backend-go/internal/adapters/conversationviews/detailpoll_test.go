@@ -319,7 +319,16 @@ func TestDetailStaysOnPython(t *testing.T) {
 	}
 	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
 	f.capture("deferred", listNow.Add(-time.Hour), map[string]any{"source": "omi", "deferred": true})
-	f.capture("held", listNow.Add(-time.Hour), map[string]any{"status": "completed", "record_lane_owner": "batch_live_v1"})
+	f.capture("held", listNow.Add(-time.Hour), map[string]any{"status": "completed", "record_lane_owner": "batch_live_v1", "record_audio_closed": true})
+	// _pending_admission is false for a failed capture and for one with no wait signal, so
+	// Python reads no jobs for them and Go serves them.
+	f.capture("failed-upload", listNow.Add(-time.Hour), map[string]any{
+		"status": "completed", "record_lane_owner": "batch_live_v1", "record_audio_closed": true, "record_upload_failed": true,
+	})
+	f.capture("dead-letter", listNow.Add(-time.Hour), map[string]any{
+		"status": "completed", "record_lane_owner": "batch_sync_v1", "record_audio_closed": true, "finalization_status": "dead_letter",
+	})
+	f.capture("no-wait", listNow.Add(-time.Hour), map[string]any{"status": "completed", "record_lane_owner": "batch_live_v1"})
 	for _, c := range []struct{ id, query, reason string }{
 		{"deferred", "source=omi", reasonEnrichmentOwed},
 		{pendingAudioCardID(ownerID), poll, reasonPendingAudioCard},
@@ -328,6 +337,14 @@ func TestDetailStaysOnPython(t *testing.T) {
 		if res := f.detail(c.id, c.query); res.Code != http.StatusServiceUnavailable || f.refusedDetail(c.reason) != 1 {
 			t.Errorf("%s: %d %s", c.reason, res.Code, res.Body)
 		}
+	}
+	for _, id := range []string{"failed-upload", "dead-letter", "no-wait"} {
+		if res := f.detail(id, poll); res.Code != http.StatusOK {
+			t.Errorf("%s: %d %s", id, res.Code, res.Body)
+		}
+	}
+	if got := f.refusedDetail(reasonAdmissionUnread); got != 1 {
+		t.Errorf("admission refusals %v, want 1", got)
 	}
 	// A status poll never enriches, so the deferred row is served.
 	if res := f.detail("deferred", poll); res.Code != http.StatusOK {
@@ -344,5 +361,31 @@ func TestDetailVisibleRaises(t *testing.T) {
 	res := f.detail("settling", poll+"&include_discarded=false")
 	if res.Code != http.StatusInternalServerError || res.Body.String() != "Internal Server Error" || f.refusedDetail(reasonVisibleRaises) != 1 {
 		t.Fatalf("%d %s", res.Code, res.Body)
+	}
+}
+
+// apid's chart does not carry CONVERSATIONS_V3_LIVE_RECAP_COHORT. Without it, a row whose live
+// summary block answers differently for a cohort member is refused and counted; a row it cannot
+// change is served. With the variable set, Go answers as Python does.
+func TestDetailLiveRecapCohortUnset(t *testing.T) {
+	t.Parallel()
+	live := map[string]any{
+		"v3_derived": true, "summary_covers_through": listNow.Add(-time.Hour),
+		"structured": map[string]any{"title": "Discussion notes", "sections": []any{map[string]any{"heading": "Agenda", "body_markdown": "Live body"}}},
+	}
+	for _, set := range []bool{false, true} {
+		f := newListFixture(t, clock.Fixed{T: listNow}, func(c *ListConfig) { c.LiveRecapSet = set })
+		f.capture("live", listNow.Add(-time.Hour), live)
+		f.capture("plain", listNow.Add(-time.Hour), nil)
+		want := http.StatusServiceUnavailable
+		if set {
+			want = http.StatusOK
+		}
+		if res := f.detail("live", poll); res.Code != want || !set && f.refusedDetail(reasonLiveRecapUnset) != 1 {
+			t.Errorf("cohort set %v, live row: %d %s", set, res.Code, res.Body)
+		}
+		if res := f.detail("plain", poll); res.Code != http.StatusOK {
+			t.Errorf("cohort set %v, plain row: %d %s", set, res.Code, res.Body)
+		}
 	}
 }

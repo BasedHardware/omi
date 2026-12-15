@@ -51,6 +51,7 @@ const conversationZoneOwners = 10_000
 // Python's backend reads it: the cursor lever and TTL, the list read budget and HomeConfig.
 func conversationListConfig(secret string) conversationviews.ListConfig {
 	cursorOn, partial := cursorLever(os.Getenv("FIRESTORE_READ_LEVERS"))
+	cohort, cohortSet := os.LookupEnv("CONVERSATIONS_V3_LIVE_RECAP_COHORT")
 	if partial {
 		slog.Warn("FIRESTORE_READ_LEVERS conversation_list_cursor is a partial rollout: the conversation list stays on Python")
 	}
@@ -69,7 +70,7 @@ func conversationListConfig(secret string) conversationviews.ListConfig {
 		Home:          home,
 		Zones:         rowfacts.NewZoneCache(conversationZoneOwners),
 		// config/conversations_v3.py live_recap_enabled; the detail route's live summary.
-		LiveRecapCohort: os.Getenv("CONVERSATIONS_V3_LIVE_RECAP_COHORT"),
+		LiveRecapCohort: cohort, LiveRecapSet: cohortSet,
 	}
 }
 

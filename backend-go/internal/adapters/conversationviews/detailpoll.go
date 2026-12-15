@@ -36,6 +36,7 @@ const (
 	reasonSubscription       = "subscription_unparsed"
 	reasonSubscriptionUnread = "subscription_unread"
 	reasonIDUnaddressable    = "id_unaddressable"
+	reasonLiveRecapUnset     = "live_recap_cohort_unset"
 	routeDetail              = "detail"
 )
 
@@ -124,6 +125,9 @@ func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner s
 		return nil, refusal{reasonEnrichmentOwed, conversations.ErrUnsupported}
 	}
 	recap := row["id"] == any(q.ID) && detailread.LiveRecap(owner, l.cfg.LiveRecapCohort)
+	if !l.cfg.LiveRecapSet && row["id"] == any(q.ID) && cohortDecides(row, s.codec, owner) {
+		return nil, refuse(reasonLiveRecapUnset)
+	}
 	return detailTail(row, s.codec, owner, recap, func(r readmodel.Row) (readmodel.Row, error) {
 		return homeproject.DetailHold(r, nil, now, l.cfg.Home)
 	})
@@ -205,13 +209,32 @@ func (w *subscriptionWatch) lockAnswer(err error) error {
 	return err
 }
 
-// admissionRead is the part of transcribing_hold._pending_admission that needs no config or
-// clock: false only where Python cannot read this row's admission jobs. A record_lane_owner
-// that is not a string is counted as a read: Python's frozenset membership may raise on it.
+// cohortDecides reports whether the live-summary block answers differently for a cohort member:
+// without the cohort, Go cannot tell which answer Python gives.
+func cohortDecides(r readmodel.Row, c crypt.Codec, owner string) bool {
+	member, err := json.Marshal(detailread.LiveSummary(r, c, owner, true))
+	if err != nil {
+		return true
+	}
+	other, err := json.Marshal(detailread.LiveSummary(r, c, owner, false))
+	return err != nil || string(member) != string(other)
+}
+
+// admissionRead is transcribing_hold._pending_admission without its config and notes checks:
+// false only where Python cannot read this row's admission jobs. A record_lane_owner that is
+// not a string is counted as a read: Python's frozenset membership may raise on it.
 func admissionRead(r readmodel.Row) bool {
 	if truthy(r["deleted"]) || truthy(r["discarded"]) || truthy(r["is_locked"]) ||
-		r["status"] != "completed" || truthy(r["record_projection_revision"]) ||
-		truthy(r["transcript_segments"]) || truthy(r["summary_output_present"]) || truthy(r["summary_completed_at"]) {
+		r["status"] != "completed" || truthy(r["record_upload_failed"]) || r["finalization_status"] == "dead_letter" ||
+		truthy(r["record_projection_revision"]) || truthy(r["transcript_segments"]) ||
+		truthy(r["summary_output_present"]) || truthy(r["summary_completed_at"]) {
+		return false
+	}
+	// _has_wait_clock (either deadline, whatever the seal-wait config), audio closed or admitted.
+	_, home := r["home_transcription_deadline_at"].(time.Time)
+	_, episode := r["episode_transcription_deadline_at"].(time.Time)
+	if !home && !episode && r["record_audio_closed"] != true && r["server_batch_audio_closed"] != true &&
+		!truthy(r["record_admitted_at"]) && !truthy(r["home_transcription_queue_observed_at"]) {
 		return false
 	}
 	owner, isString := r["record_lane_owner"].(string)

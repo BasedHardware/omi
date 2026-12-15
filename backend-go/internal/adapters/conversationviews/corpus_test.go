@@ -116,6 +116,11 @@ func meteredStore(t *testing.T, b docstoretest.Bench) (*docstore.Store, *int) {
 	return store, reads
 }
 
+func hasKey(env map[string]string, key string) bool {
+	_, set := env[key]
+	return set
+}
+
 // markerGate is apid's deletion gate (cmd/apid batch.Status) over the emulator.
 type markerGate struct{ docs *docstore.Store }
 
@@ -175,6 +180,7 @@ func serveCase(t *testing.T, c corpusCase) corpusReply {
 		Cursor: pagecursor.New([]byte(corpusSecret), time.Hour), CursorEnabled: corpusCursorLever(c.Given.Env),
 		MaxDocuments: 25_000, ReadBudget: 24 * time.Second, Home: home, Zones: rowfacts.NewZoneCache(16),
 		LiveRecapCohort: c.Given.Env["CONVERSATIONS_V3_LIVE_RECAP_COHORT"],
+		LiveRecapSet:    hasKey(c.Given.Env, "CONVERSATIONS_V3_LIVE_RECAP_COHORT"),
 	}, clk, metrics)
 	kit, err := apitest.Mount(conversations.Unit(store, clk), apitest.Deps{
 		Gate: markerGate{docs}, Limiter: apitest.Unlimited{}, Clock: clk,

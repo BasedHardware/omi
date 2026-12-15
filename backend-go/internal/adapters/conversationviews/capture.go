@@ -37,7 +37,10 @@ type ListConfig struct {
 	Home         readmodel.HomeConfig
 	Zones        *rowfacts.ZoneCache
 	// LiveRecapCohort is CONVERSATIONS_V3_LIVE_RECAP_COHORT, read by the detail route only.
+	// LiveRecapSet is false when apid's environment does not carry it: the detail route then
+	// serves a row only where the cohort cannot change the answer.
 	LiveRecapCohort string
+	LiveRecapSet    bool
 }
 
 // listRead is the list composition's process state.
