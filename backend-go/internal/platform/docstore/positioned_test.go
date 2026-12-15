@@ -17,7 +17,7 @@ func TestScanAtStartsAtAValueInclusivelyAndResumesAfterARow(t *testing.T) {
 		"reader/notes/newer":  {"at": at.Add(time.Hour)},
 		"reader/notes/tie-a":  {"at": at},
 		"reader/notes/tie-b":  {"at": at},
-		"reader/notes/older":  {"at": at.Add(-time.Nanosecond)},
+		"reader/notes/older":  {"at": at.Add(-time.Microsecond)},
 		"reader/notes/null":   {"at": nil},
 		"reader/notes/text":   {"at": "a string sorts above every timestamp"},
 		"other/notes/foreign": {"at": at},
@@ -54,8 +54,14 @@ func TestScanAtStartsAtAValueInclusivelyAndResumesAfterARow(t *testing.T) {
 		}
 		for name, refused := range map[string]func() error{
 			"no value":        func() error { _, err := tx.ScanAt(nil, scan); return err },
-			"too many values": func() error { _, err := tx.ScanAt(nil, scan, at, "x", "y"); return err },
+			"too many values": func() error { _, err := tx.ScanAt(nil, scan, at, "x"); return err },
 			"with a cursor":   func() error { _, err := tx.ScanAt(nil, next, at); return err },
+			"ascending ids": func() error {
+				asc := scan
+				asc.DocumentIDDescending = false
+				_, err := tx.ScanAt(nil, asc, at)
+				return err
+			},
 			"no order": func() error {
 				_, err := tx.ScanAt(nil, docstore.GroupScan{Collection: "notes", FullDocument: true, Limit: 1}, at)
 				return err

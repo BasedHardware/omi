@@ -135,8 +135,8 @@ func project(fields map[string]any, paths []string) map[string]any {
 			if !ok {
 				break
 			}
-			sub, _ := dst[part].(map[string]any)
-			if sub == nil {
+			sub, ok := dst[part].(map[string]any)
+			if !ok {
 				sub = map[string]any{}
 				dst[part] = sub
 			}

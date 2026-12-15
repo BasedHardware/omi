@@ -31,6 +31,7 @@ func hour(h int) time.Time { return base.Add(time.Duration(h) * time.Hour) }
 
 // seed is the reader's collection, newest first in Firestore's created_at DESC, id DESC
 // order: n (a string sorts above every timestamp), a, b, c, d, e, i, h, g, j, k, l, m (null).
+// Firestore keeps timestamps to the microsecond, so k and l are the closest distinct keys.
 func seed() map[string]map[string]any {
 	row := func(created any, discarded bool, status, source string, extra map[string]any) map[string]any {
 		r := map[string]any{"created_at": created, "discarded": discarded, "status": status, "source": source,
@@ -49,7 +50,7 @@ func seed() map[string]map[string]any {
 		"h": row(hour(4), false, "completed", "omi", nil),
 		"i": row(hour(4), false, "processing", "omi", nil),
 		"j": row(hour(3), false, "completed", "phone", nil),
-		"k": row(hour(2).Add(time.Nanosecond), false, "completed", "omi", nil),
+		"k": row(hour(2).Add(time.Microsecond), false, "completed", "omi", nil),
 		"l": row(hour(2), false, "completed", "omi", nil),
 		"m": row(nil, false, "completed", "omi", nil),
 		"n": row("2026-01-01", true, "completed", "omi", nil),
@@ -112,8 +113,8 @@ func TestWindowReturnsPythonsIDsInPythonsOrder(t *testing.T) {
 		{"plain-page-one", readmodel.Query{Filters: []readmodel.Filter{visible, statuses}, Limit: 4}, []string{"a", "b", "d", "i"}},
 		{"plain-cursor-ties", readmodel.Query{Filters: []readmodel.Filter{visible, statuses}, Limit: 3,
 			After: &readmodel.Position{CreatedAt: at4, ID: "i"}}, []string{"h", "g", "j"}},
-		{"plain-cursor-nanosecond-to-end", readmodel.Query{Filters: []readmodel.Filter{visible, statuses}, Limit: 5,
-			After: &readmodel.Position{CreatedAt: hour(2).Add(time.Nanosecond), ID: "k"}}, []string{"l", "m"}},
+		{"plain-cursor-microsecond-to-end", readmodel.Query{Filters: []readmodel.Filter{visible, statuses}, Limit: 5,
+			After: &readmodel.Position{CreatedAt: hour(2).Add(time.Microsecond), ID: "k"}}, []string{"l", "m"}},
 		{"default-status-single", readmodel.Query{Filters: []readmodel.Filter{visible, eq("status", "completed")}, Limit: 10},
 			[]string{"a", "d", "h", "g", "j", "k", "l", "m"}},
 		{"sources-single", readmodel.Query{Filters: []readmodel.Filter{visible, eq("source", "phone"), statuses}, Limit: 10},
@@ -237,7 +238,7 @@ func TestHydrateGetAndPhotos(t *testing.T) {
 		if err != nil || !found || row.ID != "b" || row.Fields["status"] != "processing" || row.UpdateTime.IsZero() {
 			t.Errorf("get: %+v %v %v", row, found, err)
 		}
-		if _, found, err := src.Get("missing"); err != nil || found {
+		if _, found, err = src.Get("missing"); err != nil || found {
 			t.Errorf("get missing: %v %v", found, err)
 		}
 		list, err := src.Photos("a")
@@ -248,7 +249,7 @@ func TestHydrateGetAndPhotos(t *testing.T) {
 			t.Errorf("no photos: %#v %v", list, err)
 		}
 		list, err = src.Photos("d")
-		if err != nil || len(list) != 501 || list[500].(map[string]any)["n"] != int64(500) {
+		if last, ok := list[len(list)-1].(map[string]any); err != nil || len(list) != 501 || !ok || last["n"] != int64(500) {
 			t.Errorf("501 photos: %d %v", len(list), err)
 		}
 	})
