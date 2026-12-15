@@ -156,9 +156,9 @@ func detailTail(r readmodel.Row, c crypt.Codec, owner string, recap bool,
 	}
 	var a *readmodel.Admission
 	if depends && admit != nil {
-		state, err := admit(r)
-		if err != nil {
-			return nil, err
+		state, readErr := admit(r)
+		if readErr != nil {
+			return nil, readErr
 		}
 		if state != "" {
 			a = &state
