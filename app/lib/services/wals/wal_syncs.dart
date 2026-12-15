@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/models/sync_state.dart';
@@ -46,6 +47,7 @@ class WalSyncs implements IWalSync {
   int _ringGeneration = 0;
   int? _ringPassGeneration;
   bool Function()? _shouldDrainRing;
+  ValueListenable<bool>? _ringForegroundState;
   bool _independentDrainAllowed = true;
   bool _retryRingAfterSettlement = false;
   int _uploadCancellation = 0;
@@ -152,9 +154,11 @@ class WalSyncs implements IWalSync {
   void configureRingDrain(
     bool Function() shouldDrain, {
     bool independentDrainAllowed = true,
+    ValueListenable<bool>? foregroundState,
     void Function()? onDurableChunk,
   }) {
     _shouldDrainRing = shouldDrain;
+    _ringForegroundState = foregroundState;
     _independentDrainAllowed = independentDrainAllowed;
     _ringPausedByUser = false;
     ring.independentDiscovery = ringDrainRecoveryEnabled && independentDrainAllowed;
@@ -165,6 +169,7 @@ class WalSyncs implements IWalSync {
   void disableRingDrain() {
     _dropClearHolds();
     _shouldDrainRing = null;
+    _ringForegroundState = null;
     ring.independentDiscovery = false;
     ring.onDurableChunk = null;
     _cancelRingDrain();
@@ -232,7 +237,15 @@ class WalSyncs implements IWalSync {
       await ring.refreshWalsFromDevice();
       if (!current() || discoveryOnly || !(manual || _shouldDrainRing?.call() == true)) return false;
       if ((await ring.getMissingWals()).isEmpty || !current()) return false;
-      final release = await _keepAlive.acquireScoped();
+      final foreground = _ringForegroundState;
+      final release = foreground == null
+          ? await _keepAlive.acquireScoped()
+          : await _keepAlive.acquireForTransfer(
+              foreground: foreground,
+              onBackgroundLeaseLost: () {
+                if (current()) _cancelRingDrain();
+              },
+            );
       try {
         if (!current()) return false;
         DebugLogManager.logInfo('Sync Phase 0: Ring-buffer sync', {'fw': _resolvedFirmware ?? ''});
@@ -496,8 +509,16 @@ class WalSyncs implements IWalSync {
     return wal.codec.estimatedRecordingBytes(seconds: wal.seconds, sampleRate: wal.sampleRate, channels: wal.channel);
   }
 
-  Future<void> deleteAllSyncedWals({WalDeleteProgress? onProgress}) async {
-    await _phoneSync.deleteAllSyncedWals(onProgress: onProgress);
+  Future<void> deleteAllSyncedWals({
+    WalDeleteProgress? onProgress,
+    bool includeUnconfirmed = false,
+    int? nowSeconds,
+  }) async {
+    await _phoneSync.deleteAllSyncedWals(
+      onProgress: onProgress,
+      includeUnconfirmed: includeUnconfirmed,
+      nowSeconds: nowSeconds,
+    );
     await _sdcardSync.deleteAllSyncedWals();
     await _flashPageSync.deleteAllSyncedWals();
     await _storageSync.deleteAllSyncedWals();

@@ -409,25 +409,24 @@ capture-stream context belong to the exact lease attempt; a replacement attempt
 cannot consume an older context. Stop and lost renewal cancel queued preparation
 and drain bounded running IO before renewal ends. The waiting-lane watcher is
 joined before GPU dispatch; a dispatched bounded chain drains normally.
-Cancelled waiting attempts are
-refunded through the existing lease fence, including after renewal recovers.
+The lease fence refunds cancelled waiting attempts even after renewal recovers.
 
-All model calls and CUDA quiescence remain exclusive on the calling thread.
-The final encrypted persist tail settles after releasing GPU ownership, with
-renewal active through fenced publication. No result publishes before its write
-settles; per-unit persistence errors retain the existing retry/recovery path.
-Fatal CUDA and SIGTERM still drain outstanding IO. The shared artifact pool is
-`BATCH_PIPELINE_WORKER_IO_CONCURRENCY=5` (Helm `worker.ioConcurrency`); `1`
-restores serial IO and disables preparation at worker restart. For the exact
-previous overlap/default, restore the prior image with IO concurrency `3`.
+The calling thread keeps exclusive ownership of model calls and CUDA quiescence.
+After GPU release, the worker renews through encrypted persistence and fenced publication.
+Each result must finish writing before publication. Per-unit errors retain retry and recovery.
+Fatal CUDA and SIGTERM drain outstanding IO. The shared pool uses
+`BATCH_PIPELINE_WORKER_IO_CONCURRENCY=5` (Helm `worker.ioConcurrency`). Set `1` and restart
+for serial IO without preparation. Restore the prior image with `3` for the previous overlap.
 
-Retry-to-ready wakeups now emit `requeued`; `retry` counts real worker failures.
-Unique fenced completion exports capture seconds by success/silence, including
-silence. CPU-only strict-VAD shadow records strict-silent/pyannote-nonempty
-comparisons and CPU cost without changing any disposition or GPU model call.
-There is no early-silence enablement, new wire contract or job-schema migration.
-Details and rollback custody: [worker runtime](../../diarizer/batch_pipeline_runtime.md)
-and [worker contract](../batch-pipeline-worker.md).
+Retry-to-ready wakeups emit `requeued`. Only worker failures count as `retry`. Fenced completion reports capture seconds for success and silence.
+CPU-only strict-VAD shadow measures CPU cost and strict-silent/Pyannote-nonempty disagreements without changing GPU calls, dispositions, wire format or schema.
+See the [worker runtime](../../diarizer/batch_pipeline_runtime.md) and [worker contract](../batch-pipeline-worker.md) for rollback.
+
+### Batch upload intake silence
+
+`BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED` defaults on. Python sync intake skips language probes and STT only when strict local Silero VAD finds zero speech spans across a complete unit of up to five seconds.
+Longer units, errors, timeouts and `false` follow ordinary admission. Intake stores the worker silence result and retains encrypted audio for 24 hours.
+Ordered projection completes all-silent uploads as `expected_silence` with empty memory lists and zero failures. See [replay](changes/2026-12-04-batch-intake-silence.md).
 
 ### Batch worker MPS clients
 
@@ -800,6 +799,21 @@ single-part row whose planned output is a deleted conversation (`deleted_target`
 keeps the result and audio. `BATCH_PIPELINE_PROJECTION_GONE_TARGET_HEAD_ENABLED=false` restores the wait for new
 heads; rows already held stay held. [Change note](changes/2026-12-13-projection-gone-target-head.md).
 
+### Held backlog units whose live target never persisted
+
+Under `require_live_target`, a unit whose named target does not exist raises `live_target_not_persisted`; on the
+backfill lane it is held at once and ordinary release needs the target, so the hold can only expire. Only
+`scripts/missing_target_release.py` releases such units, one admitted account in time order (it needs
+`BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_ENABLED=true`, the owner tag `sha256(uid)[:12]` in `..._OWNERS`, no wildcard,
+and one `..._RUN_ID` for the whole pilot, as on the projection service). A released non-record unit 6 h or more old
+retries assignment once without the fence (a tombstone or privacy fence still supersedes).
+`missing_target_placement_guard` judges the unit and each neighbour it counts alike: it stays held (`placement_*`) near
+a deletion (12 h, or of unknown time) or another conversation (120 s), when unclear, on a full read page, or when its
+chain holds under `MIN_HOME_WORDS` (150); an unreadable landed neighbour stops the account. Plans only create rows or
+extend this run's unedited ones. Rows carry `recovery_run_id` and the historical tier, skip v3 intake, get one title and
+summary, and stay `home_hidden` under 150 words. Held receipts store `hold_reason` and `hold_conflict_subtype`. Counter
+`omi_batch_pipeline_missing_target_placement_total{outcome}`. Report, titles, undo, pilot: [change
+note](changes/2026-12-13-missing-live-target-placement.md).
 
 ## Batch empty-ASR custody
 

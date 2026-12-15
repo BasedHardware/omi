@@ -7586,6 +7586,9 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'يحتاج هذا الاتصال إلى تسجيل دخول جديد.';
+
+  @override
   String get mcpConnectionFailed => 'فشل الاتصال بخادم MCP';
 
   @override
@@ -16311,6 +16314,12 @@ class AppLocalizationsAr extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'إنهاء المحادثة والتعليم';
 
   @override
+  String get voiceProfileOmiPaused => 'جهاز Omi متوقف مؤقتاً. استأنف التسجيل لتعليم Omi صوتك.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'تعذّر استئناف التسجيل. حاول مرة أخرى.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'تعذّر إنهاء المحادثة. حاول مرة أخرى.';
 
   @override
@@ -17377,4 +17386,10 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'المشروع';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'في انتظار الرفع';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'على الجهاز فقط';
 }

@@ -20,7 +20,6 @@ EXPECTED = [
     'Checkout trusted overlay evidence controls',
     'Verify staged evidence scripts before Python',
     'Reconstruct evidence runtime before credentials',
-    'Reconstruct image-only runtime before credentials',
     'Install Helm',
     'Google Auth (prod WIF)',
     'Google Auth',
@@ -221,10 +220,12 @@ def test_evidence_uses_control_sha_and_exact_candidate_not_deploy_for_evidence()
     pin = subprocess.check_output(['git', 'hash-object', '--stdin'], input=tree, text=True).strip()
     guard_step = steps['Verify staged evidence scripts before Python']
     # Every evidence request, not only image-only ones, runs the pin before any staged Python.
-    assert guard_step['if'] == "${{ inputs.mode == 'evidence' }}"
+    assert guard_step['if'] == "${{ inputs.mode == 'evidence' || inputs.mode == 'image-only' }}"
     guard = guard_step['run']
     assert f'reviewed_listen_scripts={pin}' in guard.splitlines()
-    assert f"listen_scripts='{' '.join(listen_scripts)}'" in guard.splitlines()
+    assert 'test "${staged[*]}" = "${listen_scripts[*]}"' in guard.splitlines()
+    for step_name in ('Replace only the admitted Listen image', 'Verify admitted Listen digest on every serving pod'):
+        assert '.github/listen-evidence-control/.github/scripts/listen_overlay_evidence.py' in steps[step_name]['run']
     assert "inputs.expected_sha" in steps['Checkout']['with']['ref']
     assert 'LISTEN_PRIVATE_VALUES_YAML' not in steps['Reconstruct evidence runtime before credentials'].get('env', {})
     receipt = steps['Produce private-overlay effect receipt without mutation']

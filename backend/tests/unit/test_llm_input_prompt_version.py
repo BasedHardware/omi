@@ -25,6 +25,8 @@ PROMPT_SOURCES: dict[str, tuple[str, ...]] = {
     'notes': (
         'utils/summary_quality.py',
         'utils/llm/notes_agent_prompt.py',
+        'utils/llm/notes_agent_serving.py',
+        'utils/conversations/notes_agent_tools.py',
         'config/notes_detail.py',
         'utils/llm/conversation_notes_prompts.py',
         'utils/llm/notes_packet.py',
@@ -105,7 +107,11 @@ PINNED: dict[str, dict[str, str]] = {
         # raised, so successful inputs keep identical prompt text and output and notes-16 checkpoints stay reusable.
         'notes-16': '9ec480ff8ceea21d0aaba1b369e41ff4e97073b682d05e78bb4e7a62b1eac528',
         # notes-17 applies normalized output-language instructions to every notes writer.
-        'notes-17': '08e244304c77edd20aaf10b89e67af5e0bb7e4a0564e8539097c3365bb96336f',
+        # SCA-9051 re-pins notes-17 for agent packet source coverage and aligned
+        # post-generation language filtering. Existing checkpoints stay reusable.
+        # #28583 re-pins notes-17 in place: held-summary mode binds max_tokens/max_retries=0
+        # without changing ordinary notes prompt text or output, so existing checkpoints stay reusable.
+        'notes-17': '23993f35b9382b3a9fa5cacc857cd05437fc63de51ea710f48ad391d52d56971',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.

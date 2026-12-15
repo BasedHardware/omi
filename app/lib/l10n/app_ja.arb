@@ -2438,6 +2438,7 @@
     "connectExternalAiTools": "外部AIツールを接続",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count}個のツールが正常に接続されました",
+    "mcpSignInNeeded": "この接続には再度サインインが必要です。",
     "mcpConnectionFailed": "MCPサーバーへの接続に失敗しました",
     "authorizingMcpServer": "認証中…",
     "whereDidYouHearAboutOmi": "どこで知りましたか？",
@@ -4932,6 +4933,8 @@
     "peopleDeletePartial": "全員を削除できませんでした: {deleted}/{total} 人を削除しました。残りはもう一度お試しください。",
     "voiceProfileEndToTeach": "Omiは現在会話を録音中です。会話を終了すると、Omiはいつもどおり保存してからあなたの声を聞き取ります。",
     "voiceProfileEndAndTeach": "会話を終了して教える",
+    "voiceProfileOmiPaused": "Omiは一時停止中です。録音を再開してOmiにあなたの声を教えましょう。",
+    "voiceProfileCouldNotResume": "録音を再開できませんでした。もう一度お試しください。",
     "voiceProfileCouldNotEnd": "会話を終了できませんでした。もう一度お試しください。",
     "voiceSetupReadyEmpty": "会話の中で誰かの名前を言うと、Omiがその人の声を学習します",
     "storageOnThisPhone": "このスマホ上",
@@ -5218,5 +5221,7 @@
     "projectUseTask": "このタスクを使用",
     "projectChooseTitle": "タスクを選択",
     "projectCreatedFeedback": "プロジェクトを作成しました",
-    "taskProjectPickerTitle": "プロジェクト"
+    "taskProjectPickerTitle": "プロジェクト",
+    "syncDetailsWaitingToUpload": "アップロード待ち",
+    "syncDetailsOnDeviceOnly": "デバイス内のみ"
 }

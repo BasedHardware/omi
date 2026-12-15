@@ -7666,6 +7666,9 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'ಈ ಸಂಪರ್ಕಕ್ಕೆ ಮತ್ತೆ ಸೈನ್ ಇನ್ ಮಾಡಬೇಕಾಗಿದೆ.';
+
+  @override
   String get mcpConnectionFailed => 'MCP ಸರ್ವರ್‌ಗೆ ಸಂಪರ್ಕಿಸಲು ವಿಫಲ';
 
   @override
@@ -16457,6 +16460,13 @@ class AppLocalizationsKn extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'ಸಂವಾದ ಅಂತ್ಯಗೊಳಿಸಿ ಮತ್ತು ಕಲಿಸಿ';
 
   @override
+  String get voiceProfileOmiPaused =>
+      'ನಿಮ್ಮ Omi ವಿರಾಮಗೊಳಿಸಲಾಗಿದೆ. Omi ಗೆ ನಿಮ್ಮ ಧ್ವನಿಯನ್ನು ಕಲಿಸಲು ರೆಕಾರ್ಡಿಂಗ್ ಮರುಪ್ರಾರಂಭಿಸಿ.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'ರೆಕಾರ್ಡಿಂಗ್ ಮರುಪ್ರಾರಂಭಿಸಲು ಆಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'ಸಂವಾದವನ್ನು ಅಂತ್ಯಗೊಳಿಸಲು ಆಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
 
   @override
@@ -17538,4 +17548,10 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'ಪ್ರಾಜೆಕ್ಟ್';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'ಅಪ್‌ಲೋಡ್ ಆಗಲು ಕಾಯುತ್ತಿದೆ';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'ಸಾಧನದಲ್ಲಿ ಮಾತ್ರ';
 }

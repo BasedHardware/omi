@@ -2404,6 +2404,7 @@
     "connectExternalAiTools": "ربط أدوات الذكاء الاصطناعي الخارجية",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "تم توصيل {count} أدوات بنجاح",
+    "mcpSignInNeeded": "يحتاج هذا الاتصال إلى تسجيل دخول جديد.",
     "mcpConnectionFailed": "فشل الاتصال بخادم MCP",
     "authorizingMcpServer": "جارٍ التصريح…",
     "whereDidYouHearAboutOmi": "كيف وجدتنا؟",
@@ -4932,6 +4933,8 @@
     "peopleDeletePartial": "تعذّر حذف الجميع: تم حذف {deleted}/{total}. حاول مجددًا للبقية.",
     "voiceProfileEndToTeach": "يسجّل Omi محادثة الآن. أنهِها وسيحفظها Omi كالمعتاد، ثم يستمع إلى صوتك.",
     "voiceProfileEndAndTeach": "إنهاء المحادثة والتعليم",
+    "voiceProfileOmiPaused": "جهاز Omi متوقف مؤقتاً. استأنف التسجيل لتعليم Omi صوتك.",
+    "voiceProfileCouldNotResume": "تعذّر استئناف التسجيل. حاول مرة أخرى.",
     "voiceProfileCouldNotEnd": "تعذّر إنهاء المحادثة. حاول مرة أخرى.",
     "voiceSetupReadyEmpty": "اذكر اسم شخص في محادثة ليتعلم Omi الصوت",
     "storageOnThisPhone": "على هذا الهاتف",
@@ -5218,5 +5221,7 @@
     "projectUseTask": "استخدام هذه المهمة",
     "projectChooseTitle": "اختيار مهمة",
     "projectCreatedFeedback": "تم إنشاء المشروع",
-    "taskProjectPickerTitle": "المشروع"
+    "taskProjectPickerTitle": "المشروع",
+    "syncDetailsWaitingToUpload": "في انتظار الرفع",
+    "syncDetailsOnDeviceOnly": "على الجهاز فقط"
 }

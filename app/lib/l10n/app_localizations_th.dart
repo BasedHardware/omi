@@ -7603,6 +7603,9 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'การเชื่อมต่อนี้ต้องลงชื่อเข้าใช้ใหม่';
+
+  @override
   String get mcpConnectionFailed => 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ MCP ได้';
 
   @override
@@ -16329,6 +16332,12 @@ class AppLocalizationsTh extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'จบบทสนทนาและสอน';
 
   @override
+  String get voiceProfileOmiPaused => 'Omi ของคุณหยุดชั่วคราวอยู่ กดบันทึกต่อเพื่อสอนเสียงของคุณให้ Omi';
+
+  @override
+  String get voiceProfileCouldNotResume => 'บันทึกต่อไม่ได้ โปรดลองอีกครั้ง';
+
+  @override
   String get voiceProfileCouldNotEnd => 'จบบทสนทนาไม่ได้ โปรดลองอีกครั้ง';
 
   @override
@@ -17397,4 +17406,10 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'โปรเจกต์';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'กำลังรออัปโหลด';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'อยู่ในอุปกรณ์เท่านั้น';
 }

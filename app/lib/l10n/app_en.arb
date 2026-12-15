@@ -9443,6 +9443,10 @@
             }
         }
     },
+    "mcpSignInNeeded": "This connection needs a new sign-in.",
+    "@mcpSignInNeeded": {
+        "description": "On an MCP app's page, above a Reconnect button, when its stored sign-in stopped working"
+    },
     "mcpConnectionFailed": "Failed to connect to MCP server",
     "authorizingMcpServer": "Authorizing…",
     "whereDidYouHearAboutOmi": "How did you find us?",
@@ -20290,6 +20294,14 @@
     "@voiceProfileEndAndTeach": {
         "description": "Teach Omi your voice page: primary button that ends and saves the conversation being recorded, then starts teaching Omi the user's voice"
     },
+    "voiceProfileOmiPaused": "Your Omi is paused. Resume recording to teach Omi your voice.",
+    "@voiceProfileOmiPaused": {
+        "description": "Notice on the Teach Omi your voice page when the reader's Omi pendant is connected and paused with no open conversation. Tapping Resume Recording unpauses it so voice setup can start."
+    },
+    "voiceProfileCouldNotResume": "Couldn't resume recording. Try again.",
+    "@voiceProfileCouldNotResume": {
+        "description": "Teach Omi your voice page: error toast when resuming a paused Omi failed."
+    },
     "voiceProfileCouldNotEnd": "Couldn't end the conversation. Try again.",
     "@voiceProfileCouldNotEnd": {
         "description": "Teach Omi your voice page: error toast when ending the running conversation failed"
@@ -21774,5 +21786,13 @@
     "taskProjectPickerTitle": "Project",
     "@taskProjectPickerTitle": {
         "description": "Title of project picker used from task editor."
+    },
+    "syncDetailsWaitingToUpload": "Waiting to upload",
+    "@syncDetailsWaitingToUpload": {
+        "description": "Row label in the Sync details sheet ('Right now' list): audio already on this phone that has not uploaded to the cloud yet. Its value is a duration like '20m'."
+    },
+    "syncDetailsOnDeviceOnly": "On-device only",
+    "@syncDetailsOnDeviceOnly": {
+        "description": "Row label in the Sync details sheet ('Right now' list), shown only when some audio exists only on this phone and has no confirmed transcription yet. Its value is a duration like '20m'."
     }
 }

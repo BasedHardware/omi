@@ -605,7 +605,7 @@ def test_conversation_fetch_is_text_only_and_reports_truncation():
         result = sse.execute_tool(
             UID,
             'get_conversation_by_id',
-            {'conversation_id': 'conv-1', 'max_segments': 1, 'max_chars': 24},
+            {'conversation_id': 'conv-1', 'max_segments': 1, 'max_chars': 24, 'format': 'segments'},
         )
 
     conversation = result['conversation']
@@ -1372,6 +1372,22 @@ def test_invalid_batch_conversation_id_rejected_before_firestore():
         with pytest.raises(sse.ToolExecutionError) as raised:
             sse.execute_tool(UID, 'get_conversations_by_ids', {'conversation_ids': ['ok-1', '../escape']})
     assert raised.value.code == -32602
+
+
+def test_rest_detail_keeps_segment_json_while_the_hosted_tool_defaults_to_lines(monkeypatch):
+    # The hosted tool's format default is lines; REST callers keep the per-segment JSON contract.
+    row = _fat_conversation() | {'apps_results': []}
+    row['transcript_segments'][1].update(start=3.0, end=4.0)
+    monkeypatch.setattr(rest.mcp_conversation_handlers, 'fetch_conversation_for_detail', lambda *a, **k: row)
+    monkeypatch.setattr(rest, 'populate_speaker_names', lambda *a: None)
+    detail = rest.get_conversation_by_id('conv-1', uid=UID)
+    assert [segment.id for segment in detail.transcript_segments] == ['seg-1', 'seg-2']
+    assert detail.truncated is False
+
+    with patch.object(sse.conversations_db, 'get_mcp_conversations_by_id', return_value=[_fat_conversation()]):
+        hosted = sse.execute_tool(UID, 'get_conversation_by_id', {'conversation_id': 'conv-1'})
+    assert hosted['conversation']['transcript'].endswith(': second segment')
+    assert 'transcript_segments' not in hosted['conversation']
 
 
 @pytest.mark.parametrize("bad_id", ["..", "__stats__", "has/slash"])

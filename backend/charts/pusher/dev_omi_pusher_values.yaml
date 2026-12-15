@@ -87,10 +87,12 @@ service:
     cloud.google.com/backend-config: '{"default": "dev-pusher-backend-config"}'  # Link to BackendConfig
 
 # BackendConfig connectionDraining: bounds how long the LB waits before cutting
-# in-flight WS on endpoint removal (must be <= terminationGracePeriodSeconds 120).
+# in-flight WS on endpoint removal. It must outlast the jittered drain (20 s +
+# PUSHER_DRAIN_JITTER_SECONDS 180 s + one 20 s listen heartbeat) and stay
+# <= terminationGracePeriodSeconds (360).
 backendConfig:
   connectionDraining:
-    drainingTimeoutSec: 60
+    drainingTimeoutSec: 240
 
 # This block is for setting up the ingress for more information can be found here: https://kubernetes.io/docs/concepts/services-networking/ingress/
 ingress:
@@ -206,6 +208,8 @@ env:
     value: "false"
   - name: STT_CAP_DISPATCH_COHORT
     value: ""
+  - name: CLOUD_ADMISSION_GATE_ENABLED
+    value: "false"
   - name: STT_CAP_DISPATCH_LANES
     value: "live"
   - name: BATCH_PIPELINE_READ_ONLY_METRICS_ENABLED
@@ -423,6 +427,15 @@ env:
         name: dev-omi-backend-secrets
         key: SONIOX_API_KEY
         optional: true
+  # Trigger-stream shared secret (SCA-8182), mounted identically on backend-listen
+  # (sends X-Pusher-Secret) and pusher (verifies it). Optional until the Secret
+  # Manager key exists and is synced; PUSHER_SHARED_SECRET_REQUIRED gates refusal.
+  - name: PUSHER_SHARED_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: dev-omi-backend-secrets
+        key: PUSHER_SHARED_SECRET
+        optional: true
   - name: GOOGLE_MAPS_API_KEY
     valueFrom:
       secretKeyRef:
@@ -623,19 +636,26 @@ podDisruptionBudget:
   minAvailable: "80%"
   # maxUnavailable: "20%"
 
+# Zero-drop rolls: keep every serving pod until its replacement is Ready. Dev
+# runs one replica on its dedicated pool, so one surge pod is enough here.
 strategy:
   type: RollingUpdate
   rollingUpdate:
     maxUnavailable: 0
     maxSurge: 1
 
-terminationGracePeriodSeconds: 120
+# preStop: /__internal/drain flips /ready at T+0, waits 20 s for NEG
+# deregistration, then asks each Listen->Pusher socket to close with 1012 at a
+# uniform offset in T+20..T+200 (PUSHER_DRAIN_JITTER_SECONDS, default 180;
+# 0 = legacy 20 s pause). A socket closes at its next frame (listen heartbeats
+# every 20 s). SIGTERM follows; uvicorn's 90 s graceful shutdown and the
+# lifespan drains (~45 s) end by ~T+335, inside the 360 s grace. An image
+# without the wait falls back to the old 15 s sleep.
+terminationGracePeriodSeconds: 360
 lifecycle:
   preStop:
     exec:
-      # preStop flips readiness (via Lane A /__internal/drain) so the kubelet removes the endpoint
-      # early; sleep covers NEG->backend-service->ALB reprogram convergence before SIGTERM.
-      command: ["sh", "-c", "curl -sf -m 5 -X POST http://localhost:8080/__internal/drain || true; sleep 15"]
+      command: ["sh", "-c", "curl -sf -m 240 -X POST 'http://127.0.0.1:8080/__internal/drain?wait=true' || sleep 15"]
 
 # Additional volumes on the output Deployment definition.
 volumes: []

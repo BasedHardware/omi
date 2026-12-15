@@ -12,3 +12,5 @@
 | A refusal fence keeps a revoked BYOK grant's paid mark but meters only platform grants in `owner_usage` | `TestRefusalFenceMetersOnlyPlatformGrants` |
 | Retired empty sessions leave the batch while drained zero-revision placeholders remain eligible for cleanup | `TestPublicationTargetsSkipRetiredAndRecoverFailedPlaceholder` |
 | Privacy fences and GPU entitlement checks apply before the batch limit, with BYOK still eligible | `TestPublicationTargetsFilterBeforeLimit` |
+| Bounded worker discovery matches replay eligibility and walks beyond refused rows | `TestPublicationPageMatchesReplayEligibility` |
+| Each discovery window uses its existing Postgres index | `TestPublicationPageBoundsDiscovery` |

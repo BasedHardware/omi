@@ -99,7 +99,7 @@ metadata:
   {{- end }}
 spec:
   # L4 scale-from-zero, image pull and joint model startup exceeded 600s in dev.
-  # A replaced pod may drain for up to terminationGracePeriodSeconds (1500) before
+  # A replaced pod may drain for up to terminationGracePeriodSeconds (480) before
   # its successor starts on the freed GPU, and the startupProbe allows 1200 s more,
   # so the deadline covers a worst-case drain plus startup with margin.
   progressDeadlineSeconds: 3000
@@ -162,6 +162,7 @@ spec:
         {{- with .instance.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
+        omi_image_revision: {{ $imageDigest | trimPrefix "sha256:" | trunc 40 | quote }}
     spec:
       serviceAccountName: {{ required "dedicated Workload Identity serviceAccountName required" .Values.serviceAccountName }}
       {{- if .instance.borrowedPools }}
@@ -178,7 +179,9 @@ spec:
                     operator: In
                     values: {{ .instance.borrowedPools | toJson }}
       {{- else }}
-      terminationGracePeriodSeconds: 1500
+      # SIGTERM stops pulls at once; a chain still running at the runtime's
+      # 360 s DRAIN_DEADLINE_SECONDS is refunded and the process exits.
+      terminationGracePeriodSeconds: 480
       {{- end }}
       {{- with .instance.nodeSelector }}
       nodeSelector:
@@ -230,6 +233,7 @@ spec:
             {{- if ne .Values.worker.stageProfilingEnabled nil }}
             - {name: BATCH_PIPELINE_STAGE_PROFILING_ENABLED, value: {{ .Values.worker.stageProfilingEnabled | quote }}}
             {{- end }}
+            - {name: CLOUD_ADMISSION_GATE_ENABLED, value: {{ .Values.worker.cloudAdmissionGateEnabled | quote }}}
             - {name: STT_CAP_DISPATCH_ENFORCEMENT, value: {{ .Values.worker.capDispatchEnforcement | quote }}}
             - {name: STT_CAP_DISPATCH_COHORT, value: {{ .Values.worker.capDispatchCohort | quote }}}
             - {name: STT_CAP_DISPATCH_LANES, value: {{ .Values.worker.capDispatchLanes | quote }}}

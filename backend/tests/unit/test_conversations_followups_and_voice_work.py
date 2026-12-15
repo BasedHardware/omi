@@ -91,6 +91,42 @@ def test_short_tasks_adds_the_voice_work_rule_only_on_voice_work_and_keeps_self_
     assert VOICE_WORK_ACTION_ITEM_RULE not in seen['system']
 
 
+def test_short_tasks_anchors_relative_times_and_stores_due_at_in_utc(monkeypatch):
+    from utils.conversations.v3 import models as v3_models
+    from models.conversation import Conversation
+
+    seen = {}
+
+    class Model:
+        def bind(self, **kwargs):
+            return self
+
+        def invoke(self, messages):
+            seen['human'] = messages[1][1]
+            # The model answers in the supplied local wall time, as the prompt asks.
+            reply = [{'description': 'Call the exterminator', 'due_at': '2030-01-06T09:00:00'}]
+            return SimpleNamespace(content=json.dumps({'action_items': reply}))
+
+    monkeypatch.setattr(v3_models, 'require_current_generated_compute', lambda *a, **kw: None)
+    monkeypatch.setattr(v3_models, 'get_or_create_omi_gateway_llm', lambda *a, **kw: Model())
+    monkeypatch.setattr(v3_models, 'blocks_personal_extraction', lambda *a, **kw: False)
+    start = datetime(2030, 1, 5, 9, 0, tzinfo=timezone.utc)  # in the future, so the due time is not cleared as past
+    short = Conversation(
+        id='c',
+        created_at=start,
+        started_at=start,
+        finished_at=start,
+        transcript_segments=[
+            {'text': 'remind me to call the exterminator tomorrow at nine', 'start': 0, 'end': 3, 'is_user': False}
+        ],
+        v3_derived=True,
+        structured={},
+    )
+    structured = v3_models.short_tasks('u', short, tz='America/Los_Angeles')
+    assert seen['human'].startswith('Conversation started at 2030-01-05T01:00 local time (America/Los_Angeles).\n')
+    assert structured.action_items[0].due_at == datetime(2030, 1, 6, 17, 0, tzinfo=timezone.utc)
+
+
 # --- H19 Arm A: follow-ups section --------------------------------------------------------------------------------
 
 
@@ -224,8 +260,11 @@ def _notes(monkeypatch, reply, *, language_code='en', output_language_code='en',
     return model.messages, structured
 
 
-@pytest.mark.parametrize('packet_mode', ['off', 'serve'])
-def test_notes_carry_the_rule_and_produce_no_task_rows(monkeypatch, packet_mode):
+@pytest.mark.parametrize(
+    ('packet_mode', 'output_language_code'),
+    [('off', 'en'), ('serve', 'en'), pytest.param('off', 'multi', id='invalid-output-language-falls-back-to-english')],
+)
+def test_notes_carry_the_rule_and_produce_no_task_rows(monkeypatch, packet_mode, output_language_code):
     monkeypatch.setenv('NOTES_PACKET_V2_MODE', packet_mode)
     bullets = '\n'.join(f'- Check item {n}' for n in range(7)) + '\n- You owe a reply'
     reply = {
@@ -240,7 +279,12 @@ def test_notes_carry_the_rule_and_produce_no_task_rows(monkeypatch, packet_mode)
         'action_items': [],
         'events': [],
     }
-    messages, structured = _notes(monkeypatch, reply, **quality_levers.notes_inputs(card(kind='conversation')))
+    messages, structured = _notes(
+        monkeypatch,
+        reply,
+        output_language_code=output_language_code,
+        **quality_levers.notes_inputs(card(kind='conversation')),
+    )
     assert messages is not None
     evidence = json.loads(next(m['content'] for m in messages if '"capture_evidence"' in str(m.get('content'))))
     assert followups_section.FOLLOWUPS_RULE in evidence['writer_rules']

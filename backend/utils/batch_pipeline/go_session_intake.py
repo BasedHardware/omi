@@ -22,6 +22,7 @@ from database.batch_account_authority_schema import account_recording_policy_den
 from database.batch_engine_pin import (
     EnginePin,
     GoCohortRefused,
+    GoCustodyConflict,
     begin_go_handoff,
     finish_external_go_handback,
     park_external_go_owner,
@@ -39,6 +40,7 @@ from utils.batch_pipeline.intake_support import (
 )
 from utils.capture.batch_coverage import covered_response
 from utils.executors import db_executor, run_blocking, sync_executor
+from utils.observability import batch_rollout
 from utils.sync.admission_responses import sync_content_in_progress_response
 from utils.sync.legacy_dark import LegacySyncMode
 
@@ -157,7 +159,19 @@ async def enroll_external_owner(uid, store, content_id, pin, previous, mode, pol
 
 
 async def _continue_handback(uid, store, pin):
-    current = await run_blocking(sync_executor, finish_external_go_handback, store, uid, pin.epoch)
+    try:
+        current = await run_blocking(sync_executor, finish_external_go_handback, store, uid, pin.epoch)
+    except go_session.GoEpochDraining:
+        GO_HANDBACK.labels('pending').inc()
+        raise
+    except GoCustodyConflict:
+        batch_rollout.custody_conflict.inc()
+        raise
+    except BatchPrivacyBlocked:
+        raise
+    except Exception:
+        batch_rollout.handback_error.inc()
+        raise
     GO_HANDBACK.labels('complete' if current.engine == 'python' else 'pending').inc()
     return current
 
@@ -167,7 +181,16 @@ async def resume_external_handback(uid, store, pin):
         if pin.engine != 'to_python':
             if step0_session_cohort_contains(uid) or not external_batch_rollback_active():
                 return
-            pin = await run_blocking(db_executor, park_external_go_owner, store, uid)
+            try:
+                pin = await run_blocking(db_executor, park_external_go_owner, store, uid)
+            except GoCustodyConflict:
+                batch_rollout.custody_conflict.inc()
+                raise
+            except GoCohortRefused:
+                raise
+            except Exception:
+                batch_rollout.handback_error.inc()
+                raise
         await _continue_handback(uid, store, pin)
     except (GoCohortRefused, GoAdmissionUnavailable):
         return  # The owner still has custody; the client can retry.
@@ -277,7 +300,12 @@ async def admit_session_upload(
         journal = {'content_id': content_id} if not step0_session_cohort_contains(uid) else {}
         if journal and not content_id:
             return sync_unavailable_response()
-        receipt = await run_blocking(sync_executor, upload.submit, len(paths), lane, **journal)
+        try:
+            receipt = await run_blocking(sync_executor, upload.submit, len(paths), lane, **journal)
+        except Exception:
+            batch_rollout.go_intake_error.inc()
+            raise
+        batch_rollout.go_intake_ok.inc()
     finally:
         await run_blocking(sync_executor, upload.close)
     if evidence is not None and receipt['disposition'] == 'accepted':

@@ -3,7 +3,8 @@
 The Python finalization task acknowledges an open server-batch archive with
 HTTP 200 `deferred` and releases its durable lease without using a processing
 attempt. Reconciliation can redispatch after 10 seconds during the first
-10 minutes of waiting, and after one minute thereafter. A late receipt or
+10 minutes of waiting, and after one minute thereafter (hourly after the first
+hour since `2026-12-13-finalization-open-archive-hourly-recheck.md`). A late receipt or
 archive close can take the normal finalization path on the next delivery.
 An open archive alone cannot start a new processing budget or dead-letter the
 conversation.

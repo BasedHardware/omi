@@ -269,7 +269,8 @@ func policyProblems(unit apix.Unit, manifest map[string]manifestPolicy, limits m
 			note("%s: policy first stated in Go (no entry in %s)", key, manifestPath)
 		}
 		// Python describes the HTTP entry point. Go verifies the unsubscribe
-		// token before admission and charges telemetry by UID inside the unit.
+		// token before admission and charges telemetry and the sync receipt
+		// wait (after its flag check, as Python does) by UID inside the unit.
 		// Require both representations on these routes, including the stricter
 		// Go auth class and the unit-owned limiter (no second shell charge).
 		switch key {
@@ -278,7 +279,7 @@ func policyProblems(unit apix.Unit, manifest map[string]manifestPolicy, limits m
 				problems = append(problems, key+": expected a public link with signed-token admission")
 			}
 			entry.mechanisms = []string{"lifecycle_email_token"}
-		case "POST /v1/telemetry/client/batches", "POST /v1/telemetry/fleet":
+		case "POST /v1/telemetry/client/batches", "POST /v1/telemetry/fleet", "POST /v2/sync-local-files/receipts/wait":
 			if entry.rateSubject != "uid" {
 				problems = append(problems, key+": expected UID accounting")
 			}

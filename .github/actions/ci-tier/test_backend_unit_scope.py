@@ -61,6 +61,17 @@ class Scope(unittest.TestCase):
             self.assertTrue(applies, name)
             self.assertIn(name, reason)
 
+    def test_flutter_backend_client_scope_on_prs_and_merge_groups(self):
+        for path, expected in (
+            ("app/lib/backend/http/api/x.dart", True),
+            ("app/lib/backend/schema/x.dart", True),
+            ("app/lib/pages/home/page.dart", False),
+            ("app/lib/backendish/x.dart", False),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.decide([path])[0], expected)
+                self.assertEqual(self.decide([], event="merge_group", group_files=[path])[0], expected)
+
     def test_a_rename_out_of_the_suite_still_applies(self):
         # The files query prints previous_filename too, so the old path arrives as its own line.
         self.assertTrue(self.decide(["archive/old.py", "backend/utils/old.py"])[0])

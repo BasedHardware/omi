@@ -7656,6 +7656,9 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Za to povezavo je potrebna nova prijava.';
+
+  @override
   String get mcpConnectionFailed => 'Napaka pri povezavi na MCP strežnik';
 
   @override
@@ -16432,6 +16435,13 @@ class AppLocalizationsSl extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Končajte pogovor in naučite Omi';
 
   @override
+  String get voiceProfileOmiPaused =>
+      'Vaš Omi je začasno ustavljen. Nadaljujte snemanje, da Omi naučite svojega glasu.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Snemanja ni bilo mogoče nadaljevati. Poskusite znova.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Pogovora ni bilo mogoče končati. Poskusite znova.';
 
   @override
@@ -17507,4 +17517,10 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekt';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Čaka na nalaganje';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Le na napravi';
 }

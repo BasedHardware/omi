@@ -2413,6 +2413,7 @@
     "connectExternalAiTools": "Kết nối công cụ AI bên ngoài",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "Đã kết nối thành công {count} công cụ",
+    "mcpSignInNeeded": "Kết nối này cần đăng nhập lại.",
     "mcpConnectionFailed": "Không thể kết nối đến máy chủ MCP",
     "authorizingMcpServer": "Đang xác thực…",
     "whereDidYouHearAboutOmi": "Bạn biết đến chúng tôi qua đâu?",
@@ -4932,6 +4933,8 @@
     "peopleDeletePartial": "Không thể xóa tất cả: đã xóa {deleted}/{total}. Hãy thử lại với những người còn lại.",
     "voiceProfileEndToTeach": "Omi đang ghi âm một cuộc trò chuyện. Hãy kết thúc cuộc trò chuyện; Omi sẽ lưu như thường lệ rồi lắng nghe giọng nói của bạn.",
     "voiceProfileEndAndTeach": "Kết thúc cuộc trò chuyện và dạy",
+    "voiceProfileOmiPaused": "Omi của bạn đang tạm dừng. Hãy tiếp tục ghi âm để dạy Omi giọng nói của bạn.",
+    "voiceProfileCouldNotResume": "Không thể tiếp tục ghi âm. Hãy thử lại.",
     "voiceProfileCouldNotEnd": "Không thể kết thúc cuộc trò chuyện. Hãy thử lại.",
     "voiceSetupReadyEmpty": "Hãy nêu tên ai đó trong cuộc trò chuyện để Omi học giọng nói của họ",
     "storageOnThisPhone": "Trên điện thoại này",
@@ -5218,5 +5221,7 @@
     "projectUseTask": "Dùng nhiệm vụ này",
     "projectChooseTitle": "Chọn nhiệm vụ",
     "projectCreatedFeedback": "Đã tạo dự án",
-    "taskProjectPickerTitle": "Dự án"
+    "taskProjectPickerTitle": "Dự án",
+    "syncDetailsWaitingToUpload": "Đang chờ tải lên",
+    "syncDetailsOnDeviceOnly": "Chỉ trên thiết bị"
 }

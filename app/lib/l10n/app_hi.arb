@@ -2413,6 +2413,7 @@
     "connectExternalAiTools": "बाहरी AI टूल कनेक्ट करें",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count} टूल सफलतापूर्वक कनेक्ट हुए",
+    "mcpSignInNeeded": "इस कनेक्शन के लिए फिर से साइन इन करना होगा।",
     "mcpConnectionFailed": "MCP सर्वर से कनेक्ट करने में विफल",
     "authorizingMcpServer": "अधिकृत किया जा रहा है…",
     "whereDidYouHearAboutOmi": "आपने हमें कैसे खोजा?",
@@ -4932,6 +4933,8 @@
     "peopleDeletePartial": "सभी को हटाया नहीं जा सका: {deleted}/{total} हटाए गए। बाकी के लिए फिर से कोशिश करें।",
     "voiceProfileEndToTeach": "Omi अभी बातचीत रिकॉर्ड कर रहा है। इसे समाप्त करें; Omi इसे हमेशा की तरह सेव करेगा, फिर आपकी आवाज़ सुनेगा।",
     "voiceProfileEndAndTeach": "बातचीत समाप्त करें और सिखाएं",
+    "voiceProfileOmiPaused": "आपका Omi रुका हुआ है। Omi को अपनी आवाज़ सिखाने के लिए रिकॉर्डिंग फिर से शुरू करें।",
+    "voiceProfileCouldNotResume": "रिकॉर्डिंग फिर से शुरू नहीं हो सकी। फिर से कोशिश करें।",
     "voiceProfileCouldNotEnd": "बातचीत समाप्त नहीं हो सकी। फिर से कोशिश करें।",
     "voiceSetupReadyEmpty": "बातचीत में किसी व्यक्ति का नाम बताएं और Omi उस आवाज़ को पहचानना सीख जाएगा",
     "storageOnThisPhone": "इस फ़ोन पर",
@@ -5218,5 +5221,7 @@
     "projectUseTask": "इस कार्य का उपयोग करें",
     "projectChooseTitle": "कार्य चुनें",
     "projectCreatedFeedback": "प्रोजेक्ट बनाया गया",
-    "taskProjectPickerTitle": "प्रोजेक्ट"
+    "taskProjectPickerTitle": "प्रोजेक्ट",
+    "syncDetailsWaitingToUpload": "अपलोड होने की प्रतीक्षा में",
+    "syncDetailsOnDeviceOnly": "केवल डिवाइस पर"
 }

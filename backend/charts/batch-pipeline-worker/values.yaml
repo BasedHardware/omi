@@ -76,7 +76,7 @@ tolerations:
 # HPA (min 1, max maxReplicas, same queue metric) runs only on `pools`, at a
 # negative PriorityClass so the owning workload (default priority 0) preempts
 # it, with a short grace so the owner gets the GPU back in minutes, not the OD
-# worker's 1500s drain. A freed node then passes straight to a borrower instead
+# worker's 480s drain. A freed node then passes straight to a borrower instead
 # of returning to GCE. The OD deployment, its HPA and its drain are unchanged.
 # Each pool must be on-demand g2-standard-8 + L4 whose only taint the worker
 # tolerates. Outside a stockout the min-1 borrower can make the autoscaler buy
@@ -103,8 +103,8 @@ worker:
   # Control-loop defaults; rollback independently with 64 / false / 2 / {}.
   controlCandidateFanout: 16
   admissionParallelCalls: true
-  # Opt in a worker canary to overlap fresh dispatch checks.
-  dispatchOverlapEnabled: false
+  # Overlap fresh dispatch checks for independent owners and run one prepared GPU VAD while waiting; false restores serial checks.
+  dispatchOverlapEnabled: true
   idlePollMaxSeconds: 10
   firestoreReadLevers: '{}'
   uidAllowlist:
@@ -126,6 +126,7 @@ worker:
   stageProfilingEnabled: null
   # Same original-lane/owner policy as CPU admission. Non-live widening is
   # blocked by #22352 and needs separate approval; these defaults are inert.
+  cloudAdmissionGateEnabled: false
   capDispatchEnforcement: false
   capDispatchCohort: ""
   capDispatchLanes: live
@@ -172,9 +173,8 @@ worker:
   # unconfigured: every rule reads off and the worker sends no commit wake.
   flagStoreProject: ""
   flagStoreDatabase: ""
-  # CPU strict-VAD shadow sampling percent; 0 disables the shadow, 100
-  # restores full sampling (the silence qualification reads this evidence).
-  strictVadShadowPercent: 10
+  # CPU strict-VAD shadow sampling percent; 0 disables the shadow (retired after workerSilenceDispositionEnabled shipped at 100%), 10/100 restore sampling.
+  strictVadShadowPercent: 0
   unitSeconds: 3600
   paddedSeconds: 272
   # Pack pyannote segmentation/embedding forwards across one flight's units.

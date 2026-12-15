@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "החיבור הזה דורש התחברות מחדש.",
     "mcpConnectionFailed": "חיבור לשרת MCP נכשל",
     "authorizingMcpServer": "מאשר…",
     "whereDidYouHearAboutOmi": "איך גילית את Omi?",
@@ -12406,6 +12407,8 @@
     "peopleDeletePartial": "לא ניתן למחוק את כולם: {deleted}/{total} נמחקו. נסו שוב עבור השאר.",
     "voiceProfileEndToTeach": "Omi מקליט שיחה כרגע. סיימו אותה ו-Omi ישמור אותה כרגיל, ואז יקשיב לקול שלכם.",
     "voiceProfileEndAndTeach": "סיום השיחה ולימוד",
+    "voiceProfileOmiPaused": "ה-Omi שלך מושהה. המשך בהקלטה כדי ללמד את Omi את קולך.",
+    "voiceProfileCouldNotResume": "לא ניתן להמשיך בהקלטה. נסו שוב.",
     "voiceProfileCouldNotEnd": "לא ניתן לסיים את השיחה. נסו שוב.",
     "voiceSetupReadyEmpty": "ציינו שם של אדם בשיחה, ו-Omi ילמד לזהות את הקול",
     "storageOnThisPhone": "בטלפון הזה",
@@ -12692,5 +12695,7 @@
     "projectUseTask": "השתמש במשימה הזו",
     "projectChooseTitle": "בחירת משימה",
     "projectCreatedFeedback": "הפרויקט נוצר",
-    "taskProjectPickerTitle": "פרויקט"
+    "taskProjectPickerTitle": "פרויקט",
+    "syncDetailsWaitingToUpload": "ממתין להעלאה",
+    "syncDetailsOnDeviceOnly": "במכשיר בלבד"
 }

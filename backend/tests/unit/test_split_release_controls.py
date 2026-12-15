@@ -32,9 +32,9 @@ def test_sync_guard_counts_unmatched_503s():
     assert guard_eval.evaluate(policy, candidate, donor)['verdict'] == 'PASS'
 
 
-def rollback_fixture():
+def rollback_fixture(wire=None):
     service = 'backend'
-    wire = 'holdback-v1;backend-donor;backend-donor=90,backend-shadow=10;5;7200'
+    wire = wire or holdback_wire()
     promoted = {'backend-candidate': 90, 'backend-shadow': 10}
     state = canary.TrafficState('uid', 'etag', promoted, promoted, (('shadow', 'backend-shadow'),))
     transport = Mock(name='cloud')
@@ -54,6 +54,15 @@ def rollback_fixture():
 
 def test_post_promotion_restore_uses_the_admitted_inverse():
     service, wire, transport, receipt = rollback_fixture()
+    canary.restore_completed(service, wire, transport, receipt, floor_check=lambda _: True)
+    transport.replace.assert_called_once_with(transport.read.return_value, {'backend-donor': 90, 'backend-shadow': 10})
+
+
+def test_post_promotion_restore_still_accepts_a_legacy_hold_back_receipt():
+    # A receipt written before the evidence ramp names the retired 95/5 plan.
+    service, wire, transport, receipt = rollback_fixture(
+        'holdback-v1;backend-donor;backend-donor=90,backend-shadow=10;5;7200'
+    )
     canary.restore_completed(service, wire, transport, receipt, floor_check=lambda _: True)
     transport.replace.assert_called_once_with(transport.read.return_value, {'backend-donor': 90, 'backend-shadow': 10})
 
@@ -460,8 +469,9 @@ def split_transport():
 
 @pytest.fixture
 def interrupted_promotion(tmp_path, monkeypatch, request):
-    staged_backend = getattr(request, "param", False)
-    wire = 'holdback-v1;backend-donor;backend-donor=100;5;7200'
+    staged_backend, legacy = getattr(request, "param", (False, False))
+    # A legacy plan is an operation the retired 95/5 executor left in flight.
+    wire = f'holdback-v1;backend-donor;backend-donor=100;{"5;7200" if legacy else "0;900"}'
     inverse = {'backend-donor': 100}
     run_id, source, control = 456, 'a' * 40, 'b' * 40
     binding = hashlib.sha256(wire.encode()).hexdigest()
@@ -511,10 +521,9 @@ def interrupted_promotion(tmp_path, monkeypatch, request):
         binding=binding,
         candidate='backend-candidate',
     )
-    first_share = 95
+    first_share = 95 if legacy and not staged_backend else 10
     if staged_backend:
         transport.promotion['staged_backend'] = True
-        first_share = 10
     with pytest.raises(ConnectionError):
         transport.replace(transport.read(), {'backend-candidate': first_share, 'backend-donor': 100 - first_share})
     assert doc['trafficStatuses'] == [donor, tag]
@@ -590,9 +599,9 @@ def test_traffic_move_waits_for_cloud_run_to_place_the_receiving_revision(monkey
 
 @pytest.mark.parametrize(
     'interrupted_promotion',
-    [False, True],
+    [(False, False), (True, False), (False, True), (True, True)],
     indirect=True,
-    ids=['original-holdback', 'scored-backend'],
+    ids=['ramp', 'scored-ramp', 'legacy-holdback', 'legacy-scored-backend'],
 )
 def test_recover_run_restores_interrupted_move_without_completed_receipt(interrupted_promotion, monkeypatch):
     doc, writes, args, _ = interrupted_promotion
@@ -643,7 +652,7 @@ def test_failed_hold_marker_cleanup_does_not_unwind_an_intentional_hold(interrup
             transport.promotion['plan'],
             transport.promotion['candidate'],
             transport,
-            lambda *_: 'NO_COMPARATOR',
+            lambda *_: ('NO_COMPARATOR', False),
             floor_check=lambda _: True,
             recovery_identity=transport.promotion,
             now=now,
@@ -651,11 +660,11 @@ def test_failed_hold_marker_cleanup_does_not_unwind_an_intentional_hold(interrup
         )
 
     assert len(writes) == 1
-    assert transport.read().requested == {'backend-candidate': 95, 'backend-donor': 5}
+    assert transport.read().requested == {'backend-candidate': 10, 'backend-donor': 90}
 
 
 def trip_guard(service, candidate, donor, start, end):
-    return 'TRIP'
+    return 'TRIP', False
 
 
 def advancing_clock():
@@ -778,7 +787,7 @@ def test_promote_requires_the_release_floor_on_the_cli(tmp_path):
 
 
 def holdback_wire():
-    return 'holdback-v1;backend-donor;backend-donor=90,backend-shadow=10;5;7200'
+    return 'holdback-v1;backend-donor;backend-donor=90,backend-shadow=10;0;900'
 
 
 def published_floor(*, eligible, refresh_ok, calls):

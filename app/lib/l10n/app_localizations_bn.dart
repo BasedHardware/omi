@@ -7645,6 +7645,9 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'এই সংযোগের জন্য নতুন করে সাইন ইন করতে হবে।';
+
+  @override
   String get mcpConnectionFailed => 'MCP সার্ভারে সংযোগ ব্যর্থ হয়েছে';
 
   @override
@@ -16396,6 +16399,12 @@ class AppLocalizationsBn extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'কথোপকথন শেষ করে শেখান';
 
   @override
+  String get voiceProfileOmiPaused => 'আপনার Omi বিরতিতে আছে। Omi-কে আপনার কণ্ঠস্বর শেখাতে রেকর্ডিং চালু করুন।';
+
+  @override
+  String get voiceProfileCouldNotResume => 'রেকর্ডিং আবার শুরু করা যায়নি। আবার চেষ্টা করুন।';
+
+  @override
   String get voiceProfileCouldNotEnd => 'কথোপকথন শেষ করা যায়নি। আবার চেষ্টা করুন।';
 
   @override
@@ -17468,4 +17477,10 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'প্রজেক্ট';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'আপলোডের অপেক্ষায়';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'শুধু ডিভাইসে';
 }

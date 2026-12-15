@@ -60,13 +60,14 @@ from utils.batch_pipeline.diarization_gate import (
 )
 from utils.batch_pipeline.gpu_skip_metrics import record_compacted_unassigned, record_decision, record_unit_diarization
 from utils.batch_pipeline.errors import FatalGpuError
+from utils.batch_pipeline.source_audio import fetch_decode_failure_reason
 from utils.batch_pipeline.word_validation import BatchValidationError, ValidationReason, validate_words
 from utils.batch_pipeline.language_metrics import record_route
 from utils.batch_pipeline.stage_timings import StageTimings
 from utils.batch_pipeline.worker_io import DecodeBudget, FirstDecode, PendingResults, PreparedFlight
 from utils.batch_pipeline import worker_metrics
 from utils.observability.fallback import record_fallback
-from utils.observability.reasons import WorkerValidationReason, WorkerValidationStage
+from utils.observability.reasons import FetchDecodeFailureReason, WorkerValidationStage
 
 SAMPLE_RATE = 16000
 _GPU_CHAIN_LOCK = threading.Lock()
@@ -753,19 +754,15 @@ class PipelineWorker:
             if item.segment_id not in failed:
                 failed.add(item.segment_id)
                 self.counts['failed'] += 1
-                reason = exc.reason if isinstance(exc, BatchValidationError) else 'unclassified'
-                staged_audio_invalid = (
-                    stage == WorkerValidationStage.FETCH_DECODE.value
-                    and isinstance(exc, ValueError)
-                    and str(exc)
-                    in {
-                        'staging requires 16kHz mono PCM16 WAV',
-                        'invalid staged audio length',
-                        'truncated staged WAV',
-                    }
-                )
-                if staged_audio_invalid:
-                    reason = WorkerValidationReason.STAGED_AUDIO_INVALID.value
+                if isinstance(exc, BatchValidationError):
+                    reason = exc.reason
+                    staged_audio_invalid = False
+                elif stage == WorkerValidationStage.FETCH_DECODE.value:
+                    reason = fetch_decode_failure_reason(exc)
+                    staged_audio_invalid = reason == FetchDecodeFailureReason.STAGED_AUDIO_INVALID.value
+                else:
+                    reason = 'unclassified'
+                    staged_audio_invalid = False
                 state = states.get(item.segment_id, {})
                 measured_vad = state.get('speech_seconds', strict_measurements.get(item.segment_id))
                 receipt = (

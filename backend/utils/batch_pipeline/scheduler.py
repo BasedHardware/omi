@@ -50,6 +50,7 @@ from utils.batch_pipeline.packing_counterfactual import job_observation, sampled
 from utils.batch_pipeline.control import activate, consume_frontier_hint, field, migrate_legacy, read_control
 from utils.batch_pipeline.errors import error_site_field, validate_worker_failure
 from utils.batch_pipeline.held_terminal import retained_digest_changed_held
+from utils.batch_pipeline.input_retention import sync_input_age_deleted
 from utils.batch_pipeline.retry_policy import quarantine_job, expire_lease, observe_recovery
 from config.backlog_state_machine import MAX_HELD_REDRIVES, held_redrive_budget_enabled, held_redrive_counter_enabled
 from database import batch_pipeline_allowance_hold as allowance_hold
@@ -343,9 +344,16 @@ class Scheduler:
         park_allowance: bool = False,
         service_priority=None,
         reserved_recording: bool = False,
+        silence_result: WorkResult | None = None,
     ) -> bool:
         if item.priority == Priority.BACKLOG or service_priority == Priority.BACKLOG:
             raise ValueError('only held audio may enter the idle backlog')
+        if silence_result is not None and (
+            item.requires_compute_admission
+            or silence_result.segment_id != item.segment_id
+            or silence_result.outcome != 'silence'
+        ):
+            raise ValueError('intake result must be a fenced zero-compute silence result')
         if getattr(item, 'source_alias_of', None):
             raise ValueError('source aliases cannot enter paid queues')
         if item.shadow:
@@ -398,15 +406,20 @@ class Scheduler:
             # Merge class only: fresh rows commit ahead of the owner's catch-up backlog.
             'fresh_capture': now - item.capture_at - item.duration_seconds <= FRESH_CAPTURE_LAG_SECONDS,
         }
-        parked = (
+        sync_input_age_deleted(job)
+        if silence_result is not None:
+            job.update(state='result_ready', result=silence_result.to_dict(), ready_at=now)
+            job.pop('compute_decision')
+            job['intake_vad_speech_seconds'] = 0.0
+            tx.put('jobs', item.segment_id, job)
+        elif not (
             park_allowance
             and not previous
             and item.requires_compute_admission
             and policy.stt_route == 'parakeet'
             and policy.provider_reason != 'byok'
             and allowance_hold.park(tx, job, now, at_intake=True)
-        )
-        if not parked:
+        ):
             if service_priority is not None and int(service_priority) < int(item.priority):
                 # Served ahead of its class; identity, spending and enrichment keep the admitted one.
                 job.update(admitted_priority=int(item.priority), priority=int(service_priority))
@@ -1351,6 +1364,7 @@ class Scheduler:
             raise ValueError('verified missing-input repair required')
         control = read_control(tx, scheduler_control_key(job['owner_key']))
         job.update(state='ready', available_at=now, merge_pending=True, token='', lease_until=0.0)
+        sync_input_age_deleted(job)
         _append(tx, control, job)
         tx.put('jobs', job['segment_id'], job)
 
@@ -1408,10 +1422,10 @@ class Scheduler:
         owner = tx.get('owners', job['owner_key'])
         owner['revision'] = owner.get('revision', 0) + 1
         if job.get('state') == 'quarantine_parked':
-            from utils.batch_pipeline.input_retention import staged_enqueue, TERMINAL_SECONDS
+            from utils.batch_pipeline.input_retention import age_deleted, staged_enqueue, TERMINAL_SECONDS
 
             staged = staged_enqueue(job)
-            if staged is None or now - staged >= TERMINAL_SECONDS:
+            if staged is None or (age_deleted(job) and now - staged >= TERMINAL_SECONDS):
                 return None
             job.pop('quarantine_parked_at', None)
             job.pop('recovery_state', None)

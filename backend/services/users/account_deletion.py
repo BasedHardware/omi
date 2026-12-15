@@ -70,6 +70,7 @@ from utils.retrieval.frame_request_storage import (
 )
 from utils.twilio_service import delete_user_caller_ids_strict as delete_user_caller_ids
 from utils.integration_telemetry import emit_posthog_event
+from services.users import account_deletion_recheck
 from services.users.agent_vm_account_cleanup import delete_agent_vm_for_account
 from services.users.go_queue_erase import go_queue_erase_required, require_committed_erase
 from config.account_deletion_grace import (
@@ -685,6 +686,7 @@ def background_wipe_user_data(
                 'failed_operations': [failure['operation'] for failure in required_failures + best_effort_failures],
             },
         )
+        account_deletion_recheck.run_t0_check(uid)
         return True
     finally:
         wipe_gate_scope.close()
@@ -742,17 +744,23 @@ def _retry_firestore_write(
 
 
 def _cancel_stripe_for_account_deletion(uid: str) -> None:
-    subscription_id = None
     try:
         sub = users_db.get_existing_user_subscription(uid)
-        app_subscription_ids = stripe_utils.find_billable_app_subscription_ids(uid)
-        for subscription_id in app_subscription_ids:
-            stripe_utils.cancel_subscription_for_account_deletion(subscription_id)
-        subscription_id = getattr(sub, 'stripe_subscription_id', None) if sub else None
-        if subscription_id and subscription_id not in app_subscription_ids:
-            stripe_utils.cancel_subscription_for_account_deletion(subscription_id)
+        billable_ids = list(stripe_utils.find_billable_subscription_ids(uid))
+        stored_id = getattr(sub, 'stripe_subscription_id', None) if sub else None
+        if stored_id and stored_id not in billable_ids:
+            billable_ids.append(stored_id)
     except Exception as error:
-        raise DeletionBillingError(subscription_id, error) from error
+        raise DeletionBillingError(None, error) from error
+    first_failure: tuple[str, Exception] | None = None
+    for candidate_id in billable_ids:
+        try:
+            stripe_utils.cancel_subscription_for_account_deletion(candidate_id)
+        except Exception as error:
+            if first_failure is None:
+                first_failure = (candidate_id, error)
+    if first_failure is not None:
+        raise DeletionBillingError(first_failure[0], first_failure[1]) from first_failure[1]
 
 
 def _cancel_subscription_for_account_deletion(uid: str) -> None:
@@ -1103,21 +1111,24 @@ def reconcile_pending_deletion_wipes(limit: int = 100) -> dict[str, int]:
     metrics and one ``event=scan_loop_pass`` line.
     """
     try:
-        pending = users_db.get_pending_deletion_wipes(limit=limit)
-    except Exception as e:
-        logger.error(f'delete_account reconciliation query failed: {sanitize(str(e))}')
-        return {'requeued': 0, 'skipped': 0, 'error': 1}
+        try:
+            pending = users_db.get_pending_deletion_wipes(limit=limit)
+        except Exception as e:
+            logger.error(f'delete_account reconciliation query failed: {sanitize(str(e))}')
+            return {'requeued': 0, 'skipped': 0, 'error': 1}
 
-    tally: Tally = Tally()
-    # One record that raises is counted and logged by type; the pass goes on (SCA-7909).
-    scan = DELETION_RECONCILE_SCAN.run_rows(
-        pending, lambda record: _reconcile_deletion_record(record, tally), extra=tally
-    )
-    requeued = tally['requeued']
-    skipped = tally['skipped'] + scan.error
-    if requeued:
-        logger.info(f'delete_account reconciliation: re-enqueued {requeued}, skipped {skipped}')
-    summary = {'requeued': requeued, 'skipped': skipped}
-    if scan.error:
-        summary['row_errors'] = scan.error
-    return summary
+        tally: Tally = Tally()
+        # One record that raises is counted and logged by type; the pass goes on (SCA-7909).
+        scan = DELETION_RECONCILE_SCAN.run_rows(
+            pending, lambda record: _reconcile_deletion_record(record, tally), extra=tally
+        )
+        requeued = tally['requeued']
+        skipped = tally['skipped'] + scan.error
+        if requeued:
+            logger.info(f'delete_account reconciliation: re-enqueued {requeued}, skipped {skipped}')
+        summary = {'requeued': requeued, 'skipped': skipped}
+        if scan.error:
+            summary['row_errors'] = scan.error
+        return summary
+    finally:
+        account_deletion_recheck.run_monitoring_pass()

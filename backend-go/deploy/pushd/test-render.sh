@@ -53,6 +53,11 @@ if grep -q PUSHD_SHADOW_ <<<"$live"; then
   exit 1
 fi
 
+# The serve memory budget reads the container's memory limit through the downward API.
+grep -A2 -Fx '            - name: PUSHD_POD_MEMORY_LIMIT_BYTES' <<<"$shadow" \
+  | grep -Fxq '                resourceFieldRef: {containerName: pushd, resource: limits.memory}'
+grep -A1 -Fx '            limits:' <<<"$shadow" | grep -Fxq '              memory: 512Mi'
+
 # Termination grace follows the drain settings.
 grep -qE 'terminationGracePeriodSeconds: 35$' <<<"$(render --set enabled=true --set-string "image.digest=$digest" \
   --set shutdownGraceSeconds=0 --set drainTimeoutSeconds=15)"

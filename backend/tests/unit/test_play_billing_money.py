@@ -135,7 +135,7 @@ def test_play_cancel_failure_is_retried_by_the_wipe_not_parked_as_billing_failed
     from services.users import account_deletion
 
     monkeypatch.setattr(account_deletion.users_db, 'get_existing_user_subscription', lambda uid: None)
-    monkeypatch.setattr(account_deletion.stripe_utils, 'find_billable_app_subscription_ids', lambda uid: [])
+    monkeypatch.setattr(account_deletion.stripe_utils, 'find_billable_subscription_ids', lambda uid: [])
 
     def pending(uid):
         raise play_publisher.PlayCancelPending(503, 'a' * 64)
@@ -583,7 +583,7 @@ def test_grace_admission_does_not_complete_over_a_failed_play_cancel_and_the_rec
     publisher = CancelPublisher(subscribed.publisher, fail=play_publisher.PublisherHTTPError(503, 'cancel'))
     monkeypatch.setattr(play_publisher, '_default', publisher)
     monkeypatch.setattr(account_deletion.users_db, 'get_existing_user_subscription', lambda uid: None)
-    monkeypatch.setattr(account_deletion.stripe_utils, 'find_billable_app_subscription_ids', lambda uid: [])
+    monkeypatch.setattr(account_deletion.stripe_utils, 'find_billable_subscription_ids', lambda uid: [])
     monkeypatch.setattr(account_deletion.firebase_auth, 'revoke_refresh_tokens', lambda uid: None)
     monkeypatch.setattr(account_deletion, 'go_queue_erase_required', lambda: True)
     monkeypatch.setattr(account_deletion, 'assert_account_deletion_permitted', lambda uid: None)
@@ -778,7 +778,7 @@ def test_a_stuck_grace_play_cancel_is_loud_and_never_lets_the_wipe_run(
     publisher = CancelPublisher(subscribed.publisher, fail=play_publisher.PublisherHTTPError(403, 'cancel'))
     monkeypatch.setattr(play_publisher, '_default', publisher)
     monkeypatch.setattr(account_deletion.users_db, 'get_existing_user_subscription', lambda uid: None)
-    monkeypatch.setattr(account_deletion.stripe_utils, 'find_billable_app_subscription_ids', lambda uid: [])
+    monkeypatch.setattr(account_deletion.stripe_utils, 'find_billable_subscription_ids', lambda uid: [])
     monkeypatch.setattr(account_deletion.firebase_auth, 'revoke_refresh_tokens', lambda uid: None)
     complete = MagicMock(return_value=True)
     monkeypatch.setattr(account_deletion.deletion_grace_db, 'mark_user_deletion_grace_actions_complete', complete)

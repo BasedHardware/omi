@@ -7,6 +7,8 @@ import 'package:omi/utils/l10n_extensions.dart';
 
 /// Presents unfinished phone recordings separately from cloud progress.
 /// An empty cloud queue can still leave unfinished recordings here or at the server.
+/// Backup copies of saved conversations are internal custody, never user work (ruling David
+/// 2026-12-14), so they never hold back the synced claim.
 String idleSyncTitle(SyncProvider sync, AppLocalizations l) =>
     sync.hasPhoneOnlyPending || sync.derivedWals.hasPhoneKeptWaiting || sync.uploadedWals.any((w) => w.serverHeld)
         ? l.syncCardNoNewRecordings
@@ -23,6 +25,7 @@ class PhoneRecordings extends StatelessWidget {
     // The allowance card requires a measured duration. Keep an unmeasured tail visible too.
     final views = sync.derivedWals;
     final unmeasuredHold = views.hasPhoneKeptWaiting && views.phoneKeptSeconds == 0;
+    // Copies of saved conversations wait for transcript coverage, never for the user: not listed.
     if (!sync.hasPhoneOnlyPending && !unmeasuredHold) return const SizedBox.shrink();
     final l = context.l10n;
     final seconds = sync.phoneOnlyPendingSeconds;

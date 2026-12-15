@@ -2413,6 +2413,7 @@
     "connectExternalAiTools": "Anslut externa AI-verktyg",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count} verktyg anslutna",
+    "mcpSignInNeeded": "Den här anslutningen kräver en ny inloggning.",
     "mcpConnectionFailed": "Kunde inte ansluta till MCP-server",
     "authorizingMcpServer": "Auktoriserar…",
     "whereDidYouHearAboutOmi": "Hur hittade du oss?",
@@ -4932,6 +4933,8 @@
     "peopleDeletePartial": "Det gick inte att ta bort alla: {deleted}/{total} borttagna. Försök igen med resten.",
     "voiceProfileEndToTeach": "Omi spelar in ett samtal just nu. Avsluta det så sparar Omi det som vanligt och lyssnar sedan efter din röst.",
     "voiceProfileEndAndTeach": "Avsluta samtalet och lär Omi",
+    "voiceProfileOmiPaused": "Din Omi är pausad. Återuppta inspelningen för att lära Omi din röst.",
+    "voiceProfileCouldNotResume": "Det gick inte att återuppta inspelningen. Försök igen.",
     "voiceProfileCouldNotEnd": "Det gick inte att avsluta samtalet. Försök igen.",
     "voiceSetupReadyEmpty": "Nämn någon i ett samtal så lär sig Omi känna igen rösten",
     "storageOnThisPhone": "På den här telefonen",
@@ -5218,5 +5221,7 @@
     "projectUseTask": "Använd den här uppgiften",
     "projectChooseTitle": "Välj en uppgift",
     "projectCreatedFeedback": "Projektet har skapats",
-    "taskProjectPickerTitle": "Projekt"
+    "taskProjectPickerTitle": "Projekt",
+    "syncDetailsWaitingToUpload": "Väntar på uppladdning",
+    "syncDetailsOnDeviceOnly": "Endast på enheten"
 }

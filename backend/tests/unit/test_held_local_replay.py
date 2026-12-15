@@ -146,7 +146,7 @@ def _make_client(
 ) -> TestClient:
     monkeypatch.setattr(replay_router, '_namespace', lambda: 'batch_pipeline_prod')
     monkeypatch.setattr(replay_router, '_store', lambda _ns: store)
-    monkeypatch.setattr(replay_router, '_artifacts', lambda _ns: artifacts)
+    monkeypatch.setattr(replay_router, 'artifacts_for', lambda _store: artifacts)
     monkeypatch.setattr(conversations_db, 'get_conversation', conv_store.get)
     monkeypatch.setattr(replay.conversation_lifecycle, 'create_completed_conversation', conv_store.upsert)
     monkeypatch.setattr(replay, '_invalidate_held_summary_cache', invalidated.append)
@@ -155,6 +155,26 @@ def _make_client(
     app.include_router(replay_router.router)
     app.dependency_overrides[replay_router.held_replay_uid] = lambda: uid_box[0]
     return TestClient(app)
+
+
+def test_download_uses_the_same_store_for_artifacts_and_held_audio(monkeypatch):
+    namespace = 'batch_pipeline_prod'
+    store = _FakeBatchStore()
+    store.seed_job('seg-1', _sync_job('owner-a', capture_at=1797100000.0))
+    artifacts = _FakeArtifacts({'seg-1': b'RIFF-wav-1'})
+
+    def store_for(requested_namespace):
+        assert requested_namespace == namespace
+        return store
+
+    def artifacts_for(requested_store):
+        assert requested_store is store
+        return artifacts
+
+    monkeypatch.setattr(replay_router, '_store', store_for)
+    monkeypatch.setattr(replay_router, 'artifacts_for', artifacts_for)
+
+    assert replay_router._run_download('owner-a', namespace, 'seg-1') == b'RIFF-wav-1'
 
 
 def test_cross_account_denial_on_list_audio_and_commit(monkeypatch):

@@ -78,6 +78,22 @@ def test_processed_delivery_retires_the_row(rows):
     assert KEY not in rows[0]
 
 
+@pytest.mark.parametrize('engine', ['go', 'python'])
+@pytest.mark.parametrize('outcome', ['ok', 'error'])
+def test_batch_session_counts_the_same_claimed_callback_outcome(rows, engine, outcome, monkeypatch):
+    from utils.observability import batch_rollout
+
+    rows[0][KEY].update(batch_rollout_engine=engine, batch_rollout_accepted_at=1)
+    tracked = Mock()
+    monkeypatch.setattr(batch_rollout, 'observe_session', tracked)
+    callback = Mock(return_value=SUMMARY, side_effect=Aborted('retry') if outcome == 'error' else None)
+    result = _deliver(rows, callback)
+    assert result.outcome == ('done' if outcome == 'ok' else 'retry')
+    callback.assert_called_once()
+    tracked.assert_called_once_with(engine, outcome)
+    assert batch_rollout.SUMMARY_SOURCE.get() is None
+
+
 def test_first_summary_keeps_a_dormant_receipt(rows, monkeypatch):
     result = _deliver(rows, lambda *_: SUMMARY)
     assert result.outcome == 'done'
@@ -1580,9 +1596,11 @@ def _provider_sweep(monkeypatch, sweep, sweep_running=lambda *, now: (3, 0), swe
 
 @pytest.mark.parametrize('near_expiry', [2, None], ids=['current', 'legacy'])
 def test_maintenance_sweeps_the_outbox_and_admits_summary_debt(rows, monkeypatch, near_expiry):
+    from utils.conversations import final_pass_retry
     from services import summary_debt_repair
     from database.outbox import SweepCounts
 
+    monkeypatch.setattr(final_pass_retry, 'sweep', lambda **kw: 0)
     monkeypatch.setattr(ENRICHMENT_OUTBOX, 'sweep', lambda *, now, limit=100: SweepCounts(2, 0, 1, 0))
     _provider_sweep(monkeypatch, lambda *, now, limit=100: SweepCounts(4, 1, 2, 1))
     tick_counts = {'scanned': 5, 'admitted': 3, 'errors': 0, 'expired_seen': 2}
@@ -1621,7 +1639,7 @@ def test_maintenance_sweeps_the_outbox_and_admits_summary_debt(rows, monkeypatch
     }
 
 
-def test_maintenance_counts_a_summary_debt_failure_without_5xx(rows, client, monkeypatch):
+def test_maintenance_acknowledges_provider_progress_despite_summary_debt_failure(rows, client, monkeypatch):
     from services import summary_debt_repair
     from database.outbox import SweepCounts
 
@@ -1911,3 +1929,31 @@ def test_claim_contention_is_409_and_leaves_custody_untouched(rows, client, monk
     assert response.status_code == 409
     assert response.json() == {'status': 'retry', 'reason': 'dependency_warming'}
     assert rows[0][KEY] == state
+
+
+@pytest.mark.parametrize('progress', [0, 1])
+def test_sweep_reports_summary_outage_only_when_nothing_progressed(client, monkeypatch, progress):
+    from database import owner_identity_availability
+    from database.outbox import SweepCounts
+    from services import summary_debt_repair
+    from utils.conversations import final_pass_retry
+    from prometheus_client import REGISTRY
+
+    monkeypatch.setattr(owner_identity_availability, 'refresh', lambda now: None)
+    monkeypatch.setattr(final_pass_retry, 'sweep', lambda **kw: 0)
+    monkeypatch.setattr(ENRICHMENT_OUTBOX, 'sweep', lambda **kw: SweepCounts(progress, 0, 0, 0))
+    _provider_sweep(monkeypatch, lambda **kw: SweepCounts(0, 0, 0, 0), lambda **kw: (0, 0), lambda **kw: (0, 0, 0))
+    monkeypatch.setattr(summary_debt_repair, 'tick', Mock(side_effect=RuntimeError('synthetic')))
+
+    def value(name):
+        return REGISTRY.get_sample_value('omi_recovery_' + name, {'component': 'summary_debt'}) or 0
+
+    failed = value('failed_total')
+    attempted = value('attempted_total')
+    success = value('last_success_timestamp_seconds')
+    result = client.post('/v2/enrichment/sweep')
+    assert result.status_code == (200 if progress else 503)
+    assert result.json()['counts']['summary_debt_errors'] == 1
+    assert value('failed_total') == failed + 1
+    assert value('attempted_total') == attempted + 1
+    assert value('last_success_timestamp_seconds') == success

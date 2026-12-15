@@ -7697,6 +7697,9 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'இந்த இணைப்புக்கு மீண்டும் உள்நுழைய வேண்டும்.';
+
+  @override
   String get mcpConnectionFailed => 'MCP சேவையகத்துடன் இணைக்க முடியவில்லை';
 
   @override
@@ -16529,6 +16532,13 @@ class AppLocalizationsTa extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'உரையாடலை முடித்து Omi-க்குப் பயிற்சி அளி';
 
   @override
+  String get voiceProfileOmiPaused =>
+      'உங்கள் Omi இடைநிறுத்தப்பட்டுள்ளது. Omi-க்கு உங்கள் குரலைக் கற்பிக்க பதிவைத் தொடரவும்.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'பதிவைத் தொடர முடியவில்லை. மீண்டும் முயலவும்.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'உரையாடலை முடிக்க முடியவில்லை. மீண்டும் முயலவும்.';
 
   @override
@@ -17627,4 +17637,10 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'ப்ராஜெக்ட்';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'பதிவேற்றுவதற்காக காத்திருக்கிறது';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'சாதனத்தில் மட்டுமே';
 }

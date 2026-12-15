@@ -1,5 +1,6 @@
 """Authenticated internal builder/sweep routes; no public or client control plane."""
 
+import logging
 import os
 from typing import Literal
 
@@ -19,8 +20,11 @@ from utils.conversations.v3 import (
     metrics,
     pass_budget,
     service,
+    triggers,
     wake_attribution,
 )
+from utils.executors import db_executor, run_blocking
+from utils.observability.fallback import record_fallback
 from utils.observability.reasons import RetryReason
 from utils.workers.retry import exhausted_transaction_retry_class, retry_response
 from utils.llm.gateway_error_contract import (
@@ -29,6 +33,7 @@ from utils.llm.gateway_error_contract import (
 )
 from config.conversations_v3 import backfill_enabled, settle_older_enabled
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 # Accepted only for owners #26771 is on for (ReconcileRequest keeps main's trigger type for everyone else).
 SETTLEMENT_DEADLINE: str = 'settlement_deadline'
@@ -109,20 +114,50 @@ async def reconcile(body: ReconcileRequest, request: Request, _retry: int = Depe
             )
 
 
+async def _continue_now(body: ReconcileRequest, request: Request, retry: int) -> bool:
+    """Re-create this task, due now, on the queue that delivered it. False keeps the queue's retry."""
+    try:
+        return await run_blocking(
+            db_executor,
+            triggers.enqueue_continuation,
+            body.uid,
+            body.model_dump(mode='json', exclude_none=True),
+            queue_name=request.headers.get('x-cloudtasks-queuename'),
+            task_name=request.headers.get('x-cloudtasks-taskname'),
+            retry=retry,
+        )
+    except Exception as error:
+        logger.warning('event=v3_budget_continuation outcome=queue_retry exception_type=%s', type(error).__name__)
+        record_fallback(
+            component='conversations_v3',
+            from_mode='budget_continuation',
+            to_mode='queue_retry',
+            reason='input_missing' if isinstance(error, ValueError) else 'enqueue_failed',
+            outcome='degraded',
+        )
+        return False
+
+
 async def _reconcile(body: ReconcileRequest, request: Request, _retry: int, seen: dict):
+    budget = None
     try:
         with bind_request_log_trace(dict(request.headers.raw)), card_trace.delivery(
             body.uid, request.headers, _retry, body.card_wake_ms
         ):
             if os.getenv('CONVERSATIONS_V3_PASS_BUDGET', 'on').strip().lower() == 'off':
                 return await _builder_task(body, seen)
-            with pass_budget.limit():
+            with pass_budget.limit() as budget:
                 return await _builder_task(body, seen)
     except pass_budget.PassBudgetSpent:
         # Retry the same delivery, preserving an End's lane or a summary's conversation ID.
         # No work is detached: the next delivery starts after this pass unwound its leases.
         seen['outcome'] = 'budget_yield'
         metrics.safe_metric(lambda: metrics.RECONCILES.labels('budget_yield').inc())
+        # A pass that settled a summary made progress: the same task runs again at once instead of
+        # after the queue's backoff. A refused name or a failed create keeps the 409 retry.
+        if budget is not None and budget.progressed and await _continue_now(body, request, _retry):
+            seen['outcome'] = 'continued'
+            return {'outcome': 'continued'}
         return retry_response(RetryReason.POLICY_DEFER)
     except Exception as error:
         # Keep the shared boundary's metric, but adapt its mobile 503 contract
@@ -172,17 +207,21 @@ async def extract_memory(body: MemoryRequest, request: Request, _retry: int = De
     except pass_budget.PassBudgetSpent:
         return retry_response(RetryReason.POLICY_DEFER)
     except Exception as error:
-        # A typed answer from the composition boundary is re-raised as is; a provider 5xx from the
-        # extraction's model call answers the retryable contract instead of an unhandled 500.
+        # Contract (d): a task target answers an expected retry with 409, never 503. Cloud Tasks
+        # slows the whole queue's dispatch rate on 503, so a provider fault or a busy owner must
+        # not throttle every other owner's memory work. An already-typed provider 503 was counted
+        # at the composition boundary; translate it without recording the failure twice.
         if isinstance(error, HTTPException):
+            if is_retryable_processing_http_exception(error):
+                return retry_response(RetryReason.DEPENDENCY_WARMING)
             raise
         retryable = retryable_provider_failure_http_exception(error, route='conversations_v3_memory')
         if retryable is None:
             raise
-        raise retryable from error
+        return retry_response(RetryReason.DEPENDENCY_WARMING)
     if outcome in ('lock', 'claim'):
         metrics.safe_metric(lambda: metrics.MEMORY_BUSY.labels(outcome).inc())
-        raise HTTPException(503, 'Owner busy; retry')
+        return retry_response(RetryReason.LOCKED)
     return {'outcome': outcome}
 
 

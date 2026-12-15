@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "या कनेक्शनसाठी पुन्हा साइन इन करणे आवश्यक आहे.",
     "mcpConnectionFailed": "MCP सर्व्हरशी जोडणे अयशस्वी झाले",
     "authorizingMcpServer": "अधिकृत केत आहे…",
     "whereDidYouHearAboutOmi": "तू आमच्याकडे कसे आला?",
@@ -12406,6 +12407,8 @@
     "peopleDeletePartial": "सर्वांना हटवता आले नाही: {deleted}/{total} हटवले. उरलेल्यांसाठी पुन्हा प्रयत्न करा.",
     "voiceProfileEndToTeach": "Omi सध्या संभाषण रेकॉर्ड करत आहे. ते संपवा; Omi नेहमीप्रमाणे ते सेव्ह करेल आणि मग तुमचा आवाज ऐकेल.",
     "voiceProfileEndAndTeach": "संभाषण संपवा आणि शिकवा",
+    "voiceProfileOmiPaused": "तुमचा Omi थांबलेला आहे. Omi ला तुमचा आवाज शिकवण्यासाठी रेकॉर्डिंग पुन्हा सुरू करा.",
+    "voiceProfileCouldNotResume": "रेकॉर्डिंग पुन्हा सुरू करता आले नाही. पुन्हा प्रयत्न करा.",
     "voiceProfileCouldNotEnd": "संभाषण संपवता आले नाही. पुन्हा प्रयत्न करा.",
     "voiceSetupReadyEmpty": "संभाषणात कोणाचे तरी नाव घ्या आणि Omi त्यांचा आवाज शिकेल",
     "storageOnThisPhone": "या फोनवर",
@@ -12692,5 +12695,7 @@
     "projectUseTask": "हे कार्य वापरा",
     "projectChooseTitle": "कार्य निवडा",
     "projectCreatedFeedback": "प्रोजेक्ट तयार झाला",
-    "taskProjectPickerTitle": "प्रोजेक्ट"
+    "taskProjectPickerTitle": "प्रोजेक्ट",
+    "syncDetailsWaitingToUpload": "अपलोडसाठी प्रतीक्षेत",
+    "syncDetailsOnDeviceOnly": "फक्त डिव्हाइसवर"
 }

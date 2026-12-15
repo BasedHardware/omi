@@ -64,6 +64,12 @@ func TestServeIsRefusedUntilEveryPortHasAProductionAdapter(t *testing.T) {
 		"SPEAKER_LEARNING_TASKS_HANDLER_URL": "https://backend-sync.example/v1/speaker-learning-jobs/run",
 		"PUSHD_SPEAKER_LEARNING_READBACK":    "approved",
 	})
+	// Every adapter live is 28 MiB a socket: the default 1000 sockets overrun a 512 MiB pod.
+	_, err = readConfig(liveEnv(base))
+	if err == nil || !strings.Contains(err.Error(), "pod memory limit") {
+		t.Fatalf("serve at 1000 sockets: %v", err)
+	}
+	base["PUSHD_MAX_SESSIONS"] = "13"
 	_, err = readConfig(liveEnv(base))
 	if err == nil {
 		t.Fatal("serve started with unported adapters")
@@ -72,6 +78,70 @@ func TestServeIsRefusedUntilEveryPortHasAProductionAdapter(t *testing.T) {
 		if !strings.Contains(err.Error(), port) {
 			t.Errorf("refusal does not name %q: %v", port, err)
 		}
+	}
+}
+
+func TestServeMemoryBudgetRefusesSessionsThePodCannotHold(t *testing.T) {
+	t.Parallel()
+	const limit = 512 << 20
+	custody := adapterConfig{custody: adapterLive}
+	if err := checkServeMemory(custody, 1000, limit); err == nil || !strings.Contains(err.Error(), "pod memory limit") {
+		t.Fatalf("1000 custody sockets in 512 MiB: %v", err)
+	}
+	if err := checkServeMemory(custody, 16, limit); err != nil {
+		t.Fatalf("16 custody sockets (320 MiB of 384 MiB): %v", err)
+	}
+	everything := adapterConfig{custody: adapterLive, appIntegrations: adapterLive, devWebhooks: adapterLive}
+	for sessions, ok := range map[int]bool{13: true, 14: false} {
+		if err := checkServeMemory(everything, sessions, limit); (err == nil) != ok {
+			t.Errorf("%d sockets at 28 MiB: %v", sessions, err)
+		}
+	}
+	for _, audio := range []adapterConfig{{appIntegrations: adapterLive}, {devWebhooks: adapterLive}} {
+		if checkServeMemory(audio, 48, limit) != nil || checkServeMemory(audio, 49, limit) == nil {
+			t.Errorf("audio-only %+v must hold 48 sockets at 8 MiB and refuse 49", audio)
+		}
+	}
+	if err := checkServeMemory(adapterConfig{}, 100000, limit); err != nil {
+		t.Fatalf("sockets with no live buffer: %v", err)
+	}
+	if err := checkServeMemory(custody, 16, 256<<20); err == nil {
+		t.Fatal("a 256 MiB pod limit must lower the budget")
+	}
+}
+
+func TestServeMemoryBudgetReadsThePodLimitAndNeverRefusesShadow(t *testing.T) {
+	t.Parallel()
+	// Shadow never applies the budget, whatever the limit and session count say.
+	if _, err := readConfig(env(map[string]string{
+		"PUSHD_MAX_SESSIONS": "100000", "PUSHD_POD_MEMORY_LIMIT_BYTES": "1",
+	})); err != nil {
+		t.Fatalf("shadow refused: %v", err)
+	}
+	if _, err := readConfig(liveEnv(map[string]string{
+		"PUSHD_MAX_SESSIONS": "100000", "PUSHD_POD_MEMORY_LIMIT_BYTES": "garbage",
+	})); err != nil {
+		t.Fatalf("shadow with live settings refused: %v", err)
+	}
+	base := custodyEnv(liveAppIntegrations())
+	maps.Copy(base, map[string]string{
+		"PUSHD_MODE": "serve", "PUSHD_DEV_WEBHOOKS": "live", "PUSHD_FCM": "live",
+		"PUSHD_SPEAKER_LEARNING":             "live",
+		"SPEAKER_LEARNING_TASKS_INVOKER_SA":  "learning@example.iam.gserviceaccount.com",
+		"SPEAKER_LEARNING_TASKS_HANDLER_URL": "https://backend-sync.example/v1/speaker-learning-jobs/run",
+		"PUSHD_SPEAKER_LEARNING_READBACK":    "approved",
+		"PUSHD_MAX_SESSIONS":                 "13",
+	})
+	for limit, memory := range map[string]bool{"": false, "536870912": false, "268435456": true} {
+		base["PUSHD_POD_MEMORY_LIMIT_BYTES"] = limit
+		_, err := readConfig(liveEnv(base))
+		if err == nil || strings.Contains(err.Error(), "pod memory limit") != memory {
+			t.Errorf("serve with pod limit %q: %v", limit, err)
+		}
+	}
+	base["PUSHD_POD_MEMORY_LIMIT_BYTES"] = "512Mi"
+	if _, err := readConfig(liveEnv(base)); err == nil || !strings.Contains(err.Error(), "PUSHD_POD_MEMORY_LIMIT_BYTES") {
+		t.Fatalf("unparsable pod limit in serve: %v", err)
 	}
 }
 

@@ -136,6 +136,52 @@ def test_enabled_canary_requires_a_pinned_digest():
     assert refuses("--set", "replicaCount=2,canary.enabled=true,canary.negName=n,canary.serviceAccountName=a,canary.firestoreProject=p")
 
 
+
+# --- Prod values (gcp_backend.yml mode=apid-install) -----------------------------------------
+
+PROD = ["-f", str(HERE / "values-prod.yaml")]
+# The install pins these after values-prod.yaml; the release can never admit traffic.
+INSTALL = [*PROD, "--set-string", f"image.digest={DIGEST}", "--set", "canary.weight=0", "--set", "trafficEnabled=false"]
+
+
+def test_prod_values_render_the_weight_zero_release():
+    subprocess.run(["helm", "lint", HERE, *INSTALL], check=True)
+    objects = render(*INSTALL)
+    assert set(objects) == {"Deployment", "Service", "PodDisruptionBudget", "ConfigMap"}
+    deployment = objects["Deployment"]
+    pod = deployment["spec"]["template"]["spec"]
+    (container,) = pod["containers"]
+    assert deployment["spec"]["replicas"] == 2
+    assert container["image"] == f"gcr.io/based-hardware/apid@{DIGEST}"
+    assert pod["serviceAccountName"] == "prod-omi-apid"
+    assert container["resources"] == {"requests": {"cpu": "250m", "memory": "256Mi"}, "limits": {"cpu": "1", "memory": "1Gi"}}
+    assert env_of(objects) == {
+        "OMI_ENV_STAGE": "prod", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151", "REDIS_DB_PASSWORD": REDIS_PASSWORD,
+        "FIRESTORE_PROJECT": "based-hardware", "FIRESTORE_DATABASE_ID": "omi-uc1",
+        "OMI_FLAGS_FIRESTORE_PROJECT": "based-hardware", "OMI_FLAGS_FIRESTORE_DATABASE": "omi-flags",
+    }
+    assert json.loads(objects["Service"]["metadata"]["annotations"]["cloud.google.com/neg"]) == {
+        "exposed_ports": {"8080": {"name": "prod-apid-neg"}}
+    }
+    route = json.loads(objects["ConfigMap"]["data"]["route.json"])
+    assert route["weight"] == 0 and route["neg"] == "prod-apid-neg" and route["revision"] == REVISION
+
+
+def test_prod_values_refuse_a_missing_digest_or_traffic():
+    assert refuses(*PROD)  # positive replicas without a pinned digest
+    assert refuses(*INSTALL, "--set", "trafficEnabled=true")
+    assert refuses(*INSTALL, "--set-string", "image.digest=sha256:short")
+
+
+def test_apid_install_pins_weight_zero_after_prod_values():
+    workflow = (HERE.parents[2] / ".github/workflows/gcp_backend.yml").read_text()
+    job = workflow.split("\n  apid-helm:\n", 1)[1].split("\n  # Plan B B2", 1)[0]
+    install = job.split("- name: Install chart at weight 0", 1)[1].split("- name:", 1)[0]
+    assert '-f "$CHART/values-prod.yaml"' in install
+    assert install.index("values-prod.yaml") < install.index("--set canary.weight=0 --set trafficEnabled=false")
+    assert "--rollback-on-failure --wait --timeout 5m" in install
+    assert "RELEASE: prod-omi-apid" in job and "NAMESPACE: prod-omi-backend" in job
+
 # --- URL-map plan ----------------------------------------------------------------------------
 
 def snapshot(*rules, default=canary.INCUMBENT):

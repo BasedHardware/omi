@@ -2413,6 +2413,7 @@
     "connectExternalAiTools": "Savienot ārējos AI rīkus",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "Veiksmīgi savienoti {count} rīki",
+    "mcpSignInNeeded": "Šim savienojumam ir jāpierakstās vēlreiz.",
     "mcpConnectionFailed": "Neizdevās savienoties ar MCP serveri",
     "authorizingMcpServer": "Autorizēšana…",
     "whereDidYouHearAboutOmi": "Kā jūs mūs atradāt?",
@@ -4932,6 +4933,8 @@
     "peopleDeletePartial": "Neizdevās izdzēst visus: izdzēsti {deleted}/{total}. Mēģiniet vēlreiz, lai izdzēstu pārējos.",
     "voiceProfileEndToTeach": "Omi pašlaik ieraksta sarunu. Beidziet to, un Omi to saglabās kā parasti, pēc tam klausīsies jūsu balsi.",
     "voiceProfileEndAndTeach": "Beigt sarunu un mācīt",
+    "voiceProfileOmiPaused": "Jūsu Omi ir pauzēts. Atsāciet ierakstu, lai iemācītu Omi savu balsi.",
+    "voiceProfileCouldNotResume": "Neizdevās atsākt ierakstu. Mēģiniet vēlreiz.",
     "voiceProfileCouldNotEnd": "Neizdevās beigt sarunu. Mēģiniet vēlreiz.",
     "voiceSetupReadyEmpty": "Sarunā norādiet personas vārdu, un Omi iemācīsies atpazīt šīs personas balsi",
     "storageOnThisPhone": "Šajā tālrunī",
@@ -5218,5 +5221,7 @@
     "projectUseTask": "Izmantot šo uzdevumu",
     "projectChooseTitle": "Izvēlēties uzdevumu",
     "projectCreatedFeedback": "Projekts izveidots",
-    "taskProjectPickerTitle": "Projekts"
+    "taskProjectPickerTitle": "Projekts",
+    "syncDetailsWaitingToUpload": "Gaida augšupielādi",
+    "syncDetailsOnDeviceOnly": "Tikai ierīcē"
 }

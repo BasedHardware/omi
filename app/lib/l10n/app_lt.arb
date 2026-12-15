@@ -2413,6 +2413,7 @@
     "connectExternalAiTools": "Prijungti išorinius AI įrankius",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "Sėkmingai prijungta {count} įrankių",
+    "mcpSignInNeeded": "Šiam ryšiui reikia prisijungti iš naujo.",
     "mcpConnectionFailed": "Nepavyko prisijungti prie MCP serverio",
     "authorizingMcpServer": "Autorizuojama…",
     "whereDidYouHearAboutOmi": "Kaip mus radote?",
@@ -4932,6 +4933,8 @@
     "peopleDeletePartial": "Nepavyko ištrinti visų: {deleted}/{total} ištrinta. Bandykite dar kartą, kad ištrintumėte likusius.",
     "voiceProfileEndToTeach": "Omi šiuo metu įrašo pokalbį. Užbaikite jį: Omi išsaugos kaip įprastai, tada klausysis jūsų balso.",
     "voiceProfileEndAndTeach": "Baigti pokalbį ir mokyti",
+    "voiceProfileOmiPaused": "Jūsų Omi pristabdytas. Tęskite įrašymą, kad išmokytumėte Omi savo balso.",
+    "voiceProfileCouldNotResume": "Nepavyko tęsti įrašymo. Bandykite dar kartą.",
     "voiceProfileCouldNotEnd": "Nepavyko užbaigti pokalbio. Bandykite dar kartą.",
     "voiceSetupReadyEmpty": "Pokalbyje nurodykite žmogaus vardą, ir Omi išmoks atpažinti to žmogaus balsą",
     "storageOnThisPhone": "Šiame telefone",
@@ -5218,5 +5221,7 @@
     "projectUseTask": "Naudoti šią užduotį",
     "projectChooseTitle": "Pasirinkti užduotį",
     "projectCreatedFeedback": "Projektas sukurtas",
-    "taskProjectPickerTitle": "Projektas"
+    "taskProjectPickerTitle": "Projektas",
+    "syncDetailsWaitingToUpload": "Laukia įkėlimo",
+    "syncDetailsOnDeviceOnly": "Tik įrenginyje"
 }

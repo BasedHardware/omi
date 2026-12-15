@@ -1865,6 +1865,7 @@ FIELD_SITES = {
         ),
         ('scan_in_progress_conversations', 'status', "'in_progress'", ('finished_before', 'status')),
     ],
+    'database/finalization_queue_age.py': [('_walk', 'status', 'status', ('status',))],
     'database/conversation_merge_jobs.py': [
         ('admit.commit', 'status', "'merging'", ('merge_job_id', 'status')),
         (
@@ -3557,6 +3558,7 @@ FIELD_SITES = {
                 'token',
             ),
         ),
+        ('Scheduler.enqueue_in_transaction', 'state', "'result_ready'", ('ready_at', 'result', 'state')),
         (
             'Scheduler.redrive_in_transaction',
             'state',
@@ -4011,6 +4013,7 @@ FIELD_SITES = {
     'utils/mcp_server/handlers/memories.py': [
         ('create_memories', 'status', "'created'", ('index', 'memory_id', 'status')),
         ('create_memories', 'status', "'duplicate'", ('index', 'memory_id', 'status')),
+        ('create_memories', 'status', "'error'", ('error', 'index', 'status')),
         ('create_memories', 'status', "'error'", ('error', 'index', 'status')),
         ('create_memories', 'status', "'error'", ('error', 'index', 'status')),
         ('create_memories', 'status', "'error'", ('error', 'index', 'status')),
@@ -4826,10 +4829,6 @@ FIELD_SITES = {
     'utils/conversations/empty_capture.py': [
         # Expired-placeholder wire copy, not a stored terminal transition.
         ('project', 'status', "'completed'", ('status', 'structured', 'summary_retryable')),
-    ],
-    'utils/conversations/home_step.py': [
-        # A failure past Home's age cutoff: list wire copy only, never stored (HOME_FAILURE_AGE_CUTOFF_ENABLED).
-        ('_aged_wire', 'status', "'completed'", ('status',)),
     ],
 }
 

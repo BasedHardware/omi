@@ -165,6 +165,13 @@ def redacted_cause(error):
     return ' '.join(filter(None, (f'{type(cause).__name__} limit={kind} bytes={sizes}', detail)))
 
 
+def _record_account_deletion_blocked(report):
+    metrics.safe_metric(lambda: metrics.RECONCILES.labels('blocked').inc())
+    metrics.safe_metric(lambda: metrics.BLOCKED.labels('account_deletion').inc())
+    report['blocked_reason'] = 'account_deletion'
+    return 'blocked'
+
+
 async def _drain_blocked(uid, reason, lane=handoff.BACKGROUND):
     if reason in NO_DRAIN:
         return
@@ -1570,7 +1577,7 @@ async def _plan_projection(
         if not (derive or on_open):
             rows.extend(silent_finish.rows_for_sources(uid, recordings, existing, rows))
         rows.extend(planner.unavailable_preview(row, recordings) for row in unavailable.values())
-        return visibility.with_short_beside_hidden(rows, existing)
+        return visibility.keep_settled(visibility.with_short_beside_hidden(rows, existing), existing, now)
 
     if not size_cap and not multipart:
         return await build(*await plan())  # the rollback: main's plan and writer, behind the commit's hard guard
@@ -1706,12 +1713,17 @@ async def reconcile(
             until = store.backoff_of(row)[0]
             return 'backoff' if _seed_ceiling is None and until and until > datetime.now(timezone.utc) else None
 
-        token, lease_row, refused = await end_priority.first_claim(
-            uid,
-            ends_first,
-            lambda: run_blocking(db_executor, leases.acquire_observed, uid, key, gate=backoff_gate),
-            ended=end_priority.observed_claim_ended,
-        )
+        try:
+            token, lease_row, refused = await end_priority.first_claim(
+                uid,
+                ends_first,
+                lambda: run_blocking(db_executor, leases.acquire_observed, uid, key, gate=backoff_gate),
+                ended=end_priority.observed_claim_ended,
+            )
+        except Conflict as error:
+            if str(error) != 'account_deletion':
+                raise
+            return _record_account_deletion_blocked(report)
         parked = lease_row.get('v3_blocked_reason')
         if refused:
             metrics.RECONCILES.labels('backoff').inc()
@@ -1742,12 +1754,17 @@ async def reconcile(
     promote_outline = on_open and promote_llm and flex_enabled and not derive
     promote = {'promote_llm': True} if promote_outline and not outline_retry else {}
     if not lean:
-        token = await end_priority.first_claim(
-            uid,
-            ends_first,
-            lambda: run_blocking(db_executor, leases.acquire, uid, key, **promote),
-            ended=end_priority.claim_ended,
-        )
+        try:
+            token = await end_priority.first_claim(
+                uid,
+                ends_first,
+                lambda: run_blocking(db_executor, leases.acquire, uid, key, **promote),
+                ended=end_priority.claim_ended,
+            )
+        except Conflict as error:
+            if str(error) != 'account_deletion':
+                raise
+            return _record_account_deletion_blocked(report)
     pass_timing.mark('lease')
     if token is None:
         metrics.RECONCILES.labels('busy').inc()
@@ -2375,7 +2392,12 @@ async def summarise(uid, cid, lane=handoff.BACKGROUND):
     """
     pass_budget.checkpoint()
     key = 'summary-' + cid
-    token = await run_blocking(db_executor, leases.acquire, uid, key)
+    try:
+        token = await run_blocking(db_executor, leases.acquire, uid, key)
+    except Conflict as error:
+        if str(error) != 'account_deletion':
+            raise
+        return 'blocked'
     if token is None:
         return 'busy'
     primary_failed = False
@@ -2389,9 +2411,13 @@ async def summarise(uid, cid, lane=handoff.BACKGROUND):
             pass_budget.admit_expensive_work(models.SUMMARY_REQUEST_TIMEOUT_SECONDS)
             lane_args = {'lane': lane} if lane != handoff.BACKGROUND else {}
             result = await _process_leased(uid, current, token, **lane_args)
+            if result != NOT_BEGUN:
+                pass_budget.settled()
     except FinalizationOwnedElsewhere:
         return 'done'
     except Conflict as error:
+        if str(error) == 'account_deletion':
+            return 'blocked'
         if str(error) != 'lease_lost':
             primary_failed = True
             raise
@@ -2421,9 +2447,10 @@ async def drain_processing(uid, lane=handoff.BACKGROUND):
     """
     pass_budget.checkpoint()
     rows = await run_blocking(db_executor, pending_processing, uid)
-    if lane == handoff.USER:
-        # The user is waiting for these; nothing else of the owner's runs in this task before them.
-        rows = sorted(rows, key=lambda row: not (row is not None and policy.manual_intent(row)))
+    # The user is waiting for the conversations they ended: on every lane they run first. A pass that spends its
+    # budget re-queues at once (routers/conversations_v3_tasks.py), so an End that lands during a backlog is
+    # written by the next pass instead of behind the backlog.
+    rows = sorted(rows, key=lambda row: not (row is not None and policy.manual_intent(row)))
     memory_owed = False
     for row in rows:
         if row is None or not python_owns_finalization(row):
@@ -2444,6 +2471,8 @@ async def drain_processing(uid, lane=handoff.BACKGROUND):
             ),
             run=partial(summarise, uid, row['id'], **({'lane': row_lane} if row_lane != handoff.BACKGROUND else {})),
         )
+        if outcome == 'blocked':
+            return
         if outcome == 'busy':
             await run_blocking(
                 db_executor,
@@ -2476,7 +2505,7 @@ async def run_summary_task(uid, cid):
     # The hand-offs below are decided on this event loop: learn the account's switch first.
     await reliability_experiments.warm(uid)
     outcome = await summarise(uid, cid)
-    if outcome not in ('busy', 'deferred'):
+    if outcome not in ('busy', 'deferred', 'blocked'):
         await _after_summaries(uid, memory_owed=outcome == 'memory_owed')
     # busy and deferred leave the summary owed: the route answers them as a retry, so the queue delivers
     # the task again instead of its finished name holding the work back.
@@ -2747,6 +2776,8 @@ async def sweep():
                     log=logger,
                 )
                 held = frozenset()
+            if skipped := len(ids & held):
+                metrics.safe_metric(lambda: metrics.QUARANTINED_PENDING.inc(skipped))
             if ids <= held:
                 continue
         users.add(uid)
@@ -2873,7 +2904,13 @@ async def drain_backfill(uid, *, deadline, after=None, keep_going=None, concurre
     rows, cursor, foreign, paused = await scan(after)
 
     async def one(row):
-        token = await run_blocking(db_executor, leases.acquire, uid, 'summary-' + row['id'])
+        try:
+            token = await run_blocking(db_executor, leases.acquire, uid, 'summary-' + row['id'])
+        except Conflict as error:
+            if str(error) != 'account_deletion':
+                raise
+            counts['account_deletion'] = 1
+            return
         if token is None:
             counts['busy'] += 1
             return

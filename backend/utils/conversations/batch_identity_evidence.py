@@ -9,7 +9,6 @@ retention extension, whole-pass diarization or transcription is performed.
 import hashlib
 import math
 import time
-from concurrent.futures import wait
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Callable
@@ -23,13 +22,11 @@ from utils.batch_pipeline import voice_centroids
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
 from utils.conversations.speaker_embed_order import longest_first
 from utils.conversations.speaker_resolution_inputs import batch_provider_keys
+from utils.conversations.final_pass_dependencies import transient_cause
+from utils.conversations.unit_fanout import fan_out
 from utils.speaker_tag_prompts.clips import pcm_to_wav
-from utils.observability.owner_recognition_diagnostics import batch_embedding, resolver_counts
-from utils.executors import (
-    BATCH_IDENTITY_REVALIDATION_WORKERS,
-    batch_identity_revalidation_executor,
-    submit_with_context_retry,
-)
+from utils.observability.owner_recognition_diagnostics import batch_embedding, read_stop, resolver_counts
+from utils.executors import BATCH_IDENTITY_REVALIDATION_WORKERS, batch_identity_revalidation_executor
 
 # Every decoded unit is revalidated (one reference transaction plus source
 # fences) before anything leaves this invocation: before the cache upload and
@@ -42,44 +39,58 @@ from utils.executors import (
 # budget on the 208 exits that then failed in ``revalidation_s``; SCA-8833).
 REVALIDATION_WORKERS = worker_budget(BATCH_IDENTITY_REVALIDATION_WORKERS)
 REVALIDATION_PASSES = 2
-# Grouping is bounded at 2 s; keep one more second for the cache upload.
-POST_DECODE_SECONDS = 3.0
+# Voiceprint load, grouping (bounded at 2 s) and cache upload: p95 2.6 s, p99 5.7 s (ro-prod 2026-12-13).
+POST_DECODE_SECONDS = 4.0
+# A pass shares its pool with other conversations, so it can run this much longer than measured.
+PASS_MARGIN = 1.5
+UPLOAD_SECONDS = 1.0
 # Never let the reserve take more than this share of the whole budget.
 MAX_RESERVE_SHARE = 0.4
 DEFAULT_CHECK_SECONDS = 0.5
 
 
+def waves(checks):
+    """Rounds of parallel checks in one pass; the calling thread's own reads are left out as slack."""
+    return math.ceil(checks / REVALIDATION_WORKERS)
+
+
 def revalidation_reserve(checks, check_seconds, budget_seconds):
-    """Seconds to keep free after decoding ``checks + 1`` units."""
-    per_check = sum(check_seconds) / len(check_seconds) if check_seconds else DEFAULT_CHECK_SECONDS
-    waves = math.ceil((checks + 1) / REVALIDATION_WORKERS)
-    wanted = REVALIDATION_PASSES * waves * per_check * 1.5 + POST_DECODE_SECONDS
+    """Seconds to keep free after decoding ``checks + 1`` units.
+
+    ``check_seconds`` starts with the reference lookups' time per wave: the same reads on as many threads, so it
+    already carries this process's load. Inline checks, made later and one at a time, can only raise it.
+    """
+    per_wave = (
+        max(check_seconds[0], sum(check_seconds) / len(check_seconds)) if check_seconds else DEFAULT_CHECK_SECONDS
+    )
+    wanted = REVALIDATION_PASSES * waves(checks + 1) * per_wave * PASS_MARGIN + POST_DECODE_SECONDS
     return min(wanted, MAX_RESERVE_SHARE * max(0.0, budget_seconds))
 
 
 def check_all(checks, waited=None):
-    """True when every check passes; the first raised error propagates.
+    """True when every check ran and passed; the first raised error propagates.
 
-    ``waited`` receives the longest executor queue wait of this pass, so a slow
-    pass can be told apart from a saturated shared executor.
+    ``waited`` receives how long the last check of this pass waited to start, so
+    a slow pass can be told apart from a saturated shared executor.
     """
     if len(checks) <= 1:
         return all(check() for check in checks)
     submitted = time.monotonic()
     started = []
 
-    def timed(check):
-        def run():
-            started.append(time.monotonic())
-            return check()
+    def run(check):
+        started.append(time.monotonic())
+        return check()
 
-        return run
-
-    futures = [submit_with_context_retry(batch_identity_revalidation_executor, timed(check)) for check in checks]
-    wait(futures)
+    results = fan_out(
+        batch_identity_revalidation_executor,
+        run,
+        checks,
+        stop=lambda result: result.exception() is not None or not result.result(),
+    )
     if waited is not None and started:
         waited(max(started) - submitted)
-    return all(future.result() for future in futures)
+    return all(result.result() for result in results)
 
 
 @dataclass
@@ -91,6 +102,9 @@ class BatchEvidence:
     successful: int = 0
     cache_hits: int = 0
     word_seconds: dict = field(default_factory=dict)
+    # Whether the cache upload and the second pass it requires still fit. If not, skip both: the pass that
+    # just succeeded is then the last step before publication, as when nothing was embedded.
+    upload_fits: Callable[[], bool] = lambda: True
 
 
 def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attempts, reason):
@@ -146,6 +160,7 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
         except (ArtifactReadLimit, TimeoutError, DeadlineExceeded):
             reason('read_budget')
             resolver_counts(stop_stage='reference_read_s', stop_reason='read_budget')
+            read_stop(budget.deadline, time.monotonic())
             return None  # No references passed the complete privacy and ownership check.
     if any(not reference[2].private_cloud_sync_enabled for reference in references.values()):
         reason('private_cloud_disabled')
@@ -154,14 +169,13 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
     # Whole-unit sharing, erasure, expiry and receipt ownership refusals are
     # intentionally identical to the established reconstruction contract.
     checks = []
-    # A check is one reference transaction, the same read as a reference read:
-    # seed its cost from those until an inline check is measured.
-    check_seconds = [timings['reference_read_s'] / len(references)] if references else []
+    check_seconds = [timings['reference_read_s'] / waves(len(units))] if references else []
     result = BatchEvidence({}, {}, lambda: None)
     active_cache_keys = set()
     original_turns = {}
     used_windows = []
     segments = {s.id: s for s in conversation.transcript_segments}
+    work_deadline = deadline
     try:
         decoded = iter(
             batch.decode_unit_evidence(
@@ -338,19 +352,29 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
                     seconds -= assigned
             for refusal in set(diagnostics.values()):
                 reason(refusal)
-    except (ArtifactReadLimit, TimeoutError, DeadlineExceeded):
+    except Exception as error:
+        # A request cut off by the work deadline raises its own client's timeout type. A refusal still discards
+        # everything, and whatever is kept here must pass both ``revalidate`` calls below.
+        cut_off = time.monotonic() >= work_deadline and transient_cause(error) is not None
+        if not cut_off and not isinstance(error, (ArtifactReadLimit, TimeoutError, DeadlineExceeded)):
+            raise
         # A bounded partial result can still qualify earlier proven units.
         # No retry or playback extraction is added within this invocation.
         reason('read_budget')
         resolver_counts(stop_reason='read_budget')
+        read_stop(budget.deadline, time.monotonic())  # the work deadline once set; object/byte/attempt caps: 'cap'
 
     def waited(seconds):
         timings['revalidation_wait_s'] += seconds
 
+    pass_seconds = [0.0]
+
     def revalidate():
         with measured('revalidation_s'):
+            began = time.monotonic()
             if not check_all(checks, waited):
                 raise PermissionError('batch evidence changed')
+            pass_seconds.append(time.monotonic() - began)
 
     # The caller revalidates before the cache upload and before publication;
     # until then the evidence only feeds in-process grouping.
@@ -358,4 +382,5 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
         if key not in active_cache_keys:
             cache.pop(key)
     result.validate = revalidate
+    result.upload_fits = lambda: deadline - time.monotonic() >= UPLOAD_SECONDS + PASS_MARGIN * pass_seconds[-1]
     return result

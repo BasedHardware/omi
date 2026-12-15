@@ -38,10 +38,6 @@ func testCatalogShape() {
     precondition(named.map(\.deviceType) == ["limitless"], "only the Limitless Pendant is found by name")
     // Migration needs one descriptor per saved device type: the service one for Limitless.
     precondition(OmiAccessoryCatalog.entry(forDeviceType: "limitless")?.kind == "service")
-    // Below iOS 26.1 the sheet lists its finds itself, so the name entry is not offered there.
-    precondition(OmiAccessoryCatalog.offered(filtering: false).allSatisfy { $0.bluetoothName == nil })
-    precondition(OmiAccessoryCatalog.offered(filtering: false).count == entries.count - named.count)
-    precondition(OmiAccessoryCatalog.offered(filtering: true).count == entries.count)
     // The sheet's "Pendant" label and its numbered form read back as the advertised name.
     precondition(OmiAccessoryCatalog.appName("Limitless Pendant #2") == "Limitless Pendant")
     precondition(OmiAccessoryCatalog.appName("Pendant") == "Pendant")

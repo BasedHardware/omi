@@ -588,6 +588,11 @@ overlay:
         STT_PRERECORDED_MODEL:
           source: literal
           value: parakeet,modulate-velma-2
+        # SCA-4790 PR1 producer activation (David 2026-12-12, confirmed 2026-12-14) is
+        # scoped to the listen deployment, not this shared map: pusher mounts the same
+        # configmap via envFrom and was not approved, so listen carries the true value
+        # in backend/charts/backend-listen/prod_omi_backend_listen_values.yaml, whose
+        # explicit env overrides envFrom. Rollback: set that chart value to 'false'.
         FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
           source: literal
           value: 'false'
@@ -786,11 +791,14 @@ overlay:
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
-          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
+          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
           CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
           CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
+          # SCA-9094 (#27657): set aside a v3 head that keeps tripping a closure budget or planning a deleted id.
+          # Needs SIZE_QUARANTINE and BOUNDED_PENDING (default on). Rollback: 'off'.
+          CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
           CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
           CONVERSATIONS_V3_FAST_FINISH_CHUNKED: {value: 'on', category: ops_kill}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
@@ -866,7 +874,10 @@ overlay:
           # subscription. Unset queue keeps the fresh binding; 0 hours disables.
           ENRICHMENT_FIRST_WEEK_TASKS_QUEUE: {value: enrichment-first-week, category: reliability}
           FIRST_WEEK_SUMMARY_DEADLINE_HOURS: {value: '168', category: config}
-          FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
+          # PR1 producer activation (David 2026-12-12, confirmed 2026-12-14): the main
+          # app server writes paid_since and creates conversations, so it serves the
+          # guarantee as well. Rollback: set false.
+          FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'true', category: ops_kill}
           FIRST_WEEK_FORCED_CLOSE_ENABLED: {value: 'false', category: ops_kill}
           FIRST_WEEK_CLOSE_RESERVE_HOURS: {value: '24', category: config}
           FIRST_WEEK_REPAIR_ADMISSION_LIMIT: {value: '4', category: config}
@@ -1175,6 +1186,9 @@ overlay:
           BATCH_PIPELINE_UNIT_SECONDS:
             value: '3600'
             category: reliability
+          BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED:
+            value: 'true'
+            category: ops_kill
           BATCH_PIPELINE_WORKER_ENABLED:
             value: 'false'
             category: ops_kill
@@ -1302,6 +1316,9 @@ overlay:
           CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
           CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
+          # SCA-9094 (#27657): set aside a v3 head that keeps tripping a closure budget or planning a deleted id.
+          # Needs SIZE_QUARANTINE and BOUNDED_PENDING (default on). Rollback: 'off'.
+          CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED: {value: 'true', category: config}
           BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}
@@ -1310,7 +1327,7 @@ overlay:
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
-          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
+          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
           CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
             value: 'off'
@@ -1353,9 +1370,9 @@ overlay:
           HOME_TRANSCRIPTION_DEADLINE_SECONDS: {value: '7200', category: config}
           HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED: {value: 'true', category: ops_kill}
           SYNC_FUTURE_CAPTURE_CLAMP_ENABLED: {value: 'true', category: rollout}
-          # SCA-3376: coverage-ticket metadata precheck, registry ramp 5% (48 h) -> 25% (48 h) -> 100% on
+          # SCA-3376: coverage-ticket metadata precheck, registry ramp 5% (48 h, clean) -> 25% (48 h) -> 100% on
           # guard readback; expander Release. Needs ENCRYPTION_SECRET (present). Rollback: '0'.
-          SYNC_RECORD_COVERAGE_PRECHECK_PERCENT: {value: '5', category: rollout}
+          SYNC_RECORD_COVERAGE_PRECHECK_PERCENT: {value: '25', category: rollout}
           RECORD_SEAL_REPAIR_FRESH_ENABLED: {value: 'true', category: ops_kill}
           RECORD_INTAKE_AGE_PRIORITY_ENABLED: {value: 'true', category: ops_kill}
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
@@ -1432,6 +1449,10 @@ overlay:
           # since batch serves at 100 and no non-serving owner remains. Rollback: '25'.
           BATCH_PIPELINE_SHADOW_PERCENT: {value: '0', category: rollout}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'true', category: rollout}
+          # Companion cap for #28512: pace held-audio recovery below the 60 h/h and 12000/h code defaults.
+          # Rollback: remove both lines (restores 60 audio hours/h and 12000 holds/h).
+          CAP_HOLD_RECOVERY_AUDIO_HOURS_PER_HOUR: {value: '20', category: config}
+          CAP_HOLD_RECOVERY_HOLDS_PER_HOUR: {value: '3000', category: config}
           SUMMARY_DEBT_REPAIR_ENABLED: {value: 'false', category: rollout}
           # Explicit shared-speech rollback; GKE hosts remain off.
           BATCH_PIPELINE_ENABLED:
@@ -1565,6 +1586,14 @@ overlay:
             value: ''
           BUCKET_SCREEN_FRAMES:
             value: based-hardware-prod-screen-frames
+          BUCKET_CHAT_FILES:
+            value: 39o4cj6tj7rcgcoy_chat_files
+          # Keep empty until backend-runtime@based-hardware.iam.gserviceaccount.com has
+          # roles/storage.objectAdmin on gs://memories-recordings.
+          BUCKET_MEMORIES_RECORDINGS:
+            value: ''
+          BUCKET_OMIGLASS:
+            value: omi_glass_images
           LISTEN_FINALIZATION_DISPATCH_MODE:
             value: cloud_tasks
             category: reliability
@@ -1662,6 +1691,9 @@ overlay:
           BATCH_PIPELINE_UNIT_SECONDS:
             value: '3600'
             category: reliability
+          BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED:
+            value: 'true'
+            category: ops_kill
           BATCH_PIPELINE_WORKER_ENABLED:
             value: 'false'
             category: ops_kill
@@ -1853,11 +1885,14 @@ overlay:
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
-          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
+          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
           CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
           CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
+          # SCA-9094 (#27657): set aside a v3 head that keeps tripping a closure budget or planning a deleted id.
+          # Needs SIZE_QUARANTINE and BOUNDED_PENDING (default on). Rollback: 'off'.
+          CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
             value: 'off'
             category: rollout
@@ -2140,6 +2175,9 @@ overlay:
           BATCH_PIPELINE_UNIT_SECONDS:
             value: '3600'
             category: reliability
+          BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED:
+            value: 'true'
+            category: ops_kill
           BATCH_PIPELINE_WORKER_ENABLED:
             value: 'false'
             category: ops_kill
@@ -2301,11 +2339,14 @@ overlay:
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
-          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
+          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
           CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'off', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
           CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
+          # SCA-9094 (#27657): set aside a v3 head that keeps tripping a closure budget or planning a deleted id.
+          # Needs SIZE_QUARANTINE and BOUNDED_PENDING (default on). Rollback: 'off'.
+          CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
           CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
           CONVERSATIONS_V3_FAST_FINISH_CHUNKED: {value: 'on', category: ops_kill}
           # SCA-5555: widen long Finish on the record-admission carrier. The Redis reservation
@@ -2381,9 +2422,11 @@ overlay:
           # Phase 2 (David Zhang 2026-12-10, anx event:ev-34ef2c376673b9773375; SCA-8765): MODE all
           # for every owner (OWNER_KEYS stays empty), RATE 5000/h, then 15000 at +12h and 25000 at +24h.
           # Close: STATE closed (or WRITER disabled; the gate expires in 180s), or MODE allowlist_only.
+          # 15000 step 2026-12-14 (SCA-8765; David Zhang anx event:ev-39ecac7bb9d130935ba5): guard
+          # RAMP_STEP_15K, weekday-matched Firestore stop +$50/day. Rollback: RATE back to '5000'.
           BATCH_PIPELINE_BACKLOG_RELEASE_WRITER: {value: enabled, category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_STATE: {value: open, category: config}
-          BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '5000', category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '15000', category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS: {value: '0', category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_MODE: {value: all, category: config}
           # Off on backend-integration: this host has no HOSTED_DIARIZATION_API_URL (listed in forbidden_env),
@@ -2402,9 +2445,15 @@ overlay:
           # Allowance-exhausted provider-STT units park 24 h between admission re-checks on this service
           # (David 2026-11-13; interim until a plan change or renewal wakes held units). At 2 h, 83% of
           # provider-stt queue wakes were re-checks of units still refused. 86400 is the code's maximum;
-          # a higher value falls back to the 1800 s default. GPU-lane admission runs on backend-sync and
-          # keeps 7200. Kill switch: '7200' restores the previous cycle.
+          # a higher value falls back to the 1800 s default. Kill switch: '7200' restores the previous cycle.
           BATCH_ALLOWANCE_HOLD_RETRY_SECONDS: {value: '86400', category: ops_kill}
+          # GPU-lane spend admission (authorize-compute) is also served here (SCA-5987 Track 1A, David
+          # 2026-12-14 A1) and keeps backend-sync's 2 h hold; the provider-STT lane above keeps 24 h. Same
+          # spend policy as backend-sync: the backfill day cap below is pinned to sync's value.
+          # Rollback: remove this line, the admission audience and the backfill pin (the worker falls back first).
+          BATCH_ALLOWANCE_GPU_HOLD_RETRY_SECONDS: {value: '7200', category: ops_kill}
+          # Binds only when SYNC_BACKFILL_ADMISSION_LIMITS=true; mirrors backend-sync for GPU admission parity.
+          SYNC_BACKFILL_GLOBAL_DAILY_HOURS: {value: '1665', category: rollout}
           # The outbox sweep repairs a lost wake only for rows younger than this. At the 14-day default a
           # held row whose 24 h due time crossed day 14 could lose its last wake with no repair. 30 days is
           # the staging bucket's lifecycle: repair stays available for as long as the audio can still be
@@ -2460,6 +2509,11 @@ overlay:
           # Lead hold: keep disabled until newly admitted words have independent acoustic evidence.
           BATCH_PIPELINE_GUARDED_LONG_RECOVERY_MAX_SECONDS: {value: '0', category: ops_kill}
           BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE:
+            value: https://backend-integration-hhibjajaja-uc.a.run.app
+            category: service_auth
+          # The GPU worker's OIDC audience for authorize-compute only (SCA-5987 Track 1A). Every other worker
+          # route keeps BATCH_PIPELINE_WORKER_AUDIENCE, which stays empty here (403).
+          BATCH_PIPELINE_ADMISSION_AUDIENCE:
             value: https://backend-integration-hhibjajaja-uc.a.run.app
             category: service_auth
           # Recovery must not wait behind legacy transcription retries.
@@ -2629,6 +2683,9 @@ overlay:
           BATCH_PIPELINE_UNIT_SECONDS:
             value: '3600'
             category: reliability
+          BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED:
+            value: 'true'
+            category: ops_kill
           BATCH_PIPELINE_WORKER_ENABLED:
             value: 'false'
             category: ops_kill
@@ -2700,11 +2757,11 @@ overlay:
           # UTC day. On since 2026-12-08 (Nik) after three dry-run ticks: 37 to 43 s a pass, no
           # deferred_budget, 3 distinct pairs in 45 minutes. Rollback: 'off' stops the pass before any read.
           SUMMARY_READY_PUSH_MODE: {value: 'on', category: rollout}
-          # Experiment first-week-daily-silence-push (Nik, 2026-12-12): dry_run logs which new owners
-          # would be due each day and writes nothing but its own de-dup key. 'on' is a one-line change
-          # after the dry run is read; it also needs the flag store rule (product/experiments/first-week-daily-silence-push.md).
-          # Rollback: 'off' stops the pass before any read.
-          FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'dry_run', category: rollout}
+          # Experiment first-week-daily-silence-push (Nik, 2026-12-12): on sends only to accounts the
+          # flag store rule first-week-daily-silence-push enrolls; with the rule absent or inactive
+          # nobody is enrolled and nothing is sent (product/experiments/first-week-daily-silence-push.md).
+          # Rollback: set the rule inactive (next pass), or 'dry_run' / 'off' here and redeploy the job.
+          FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'on', category: rollout}
           # Experiment skip-day-silence-push (Nik, 2026-12-13): dry_run logs which owners past day 14
           # would be due on silent days 1 to 3. Its only writes are Redis skip_day_silence_push:* keys:
           # the wearer index and cursor, each account's time zone (tz:, 24 h), the pass heartbeat, the

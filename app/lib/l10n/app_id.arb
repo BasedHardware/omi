@@ -2448,6 +2448,7 @@
     "connectExternalAiTools": "Hubungkan alat AI eksternal",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count} alat berhasil terhubung",
+    "mcpSignInNeeded": "Koneksi ini memerlukan login baru.",
     "mcpConnectionFailed": "Gagal terhubung ke server MCP",
     "authorizingMcpServer": "Mengotorisasi…",
     "whereDidYouHearAboutOmi": "Bagaimana kamu menemukan kami?",
@@ -4967,6 +4968,8 @@
     "peopleDeletePartial": "Tidak dapat menghapus semua: {deleted}/{total} dihapus. Coba lagi untuk sisanya.",
     "voiceProfileEndToTeach": "Omi sedang merekam percakapan. Akhiri percakapan dan Omi akan menyimpannya seperti biasa, lalu mendengarkan suara Anda.",
     "voiceProfileEndAndTeach": "Akhiri Percakapan dan Ajari",
+    "voiceProfileOmiPaused": "Omi Anda dijeda. Lanjutkan perekaman untuk mengajarkan suara Anda kepada Omi.",
+    "voiceProfileCouldNotResume": "Perekaman tidak dapat dilanjutkan. Coba lagi.",
     "voiceProfileCouldNotEnd": "Percakapan tidak dapat diakhiri. Coba lagi.",
     "voiceSetupReadyEmpty": "Sebutkan nama seseorang dalam percakapan, dan Omi akan belajar mengenali suaranya",
     "storageOnThisPhone": "Di ponsel ini",
@@ -5253,5 +5256,7 @@
     "projectUseTask": "Gunakan tugas ini",
     "projectChooseTitle": "Pilih Tugas",
     "projectCreatedFeedback": "Proyek dibuat",
-    "taskProjectPickerTitle": "Proyek"
+    "taskProjectPickerTitle": "Proyek",
+    "syncDetailsWaitingToUpload": "Menunggu untuk diunggah",
+    "syncDetailsOnDeviceOnly": "Hanya di perangkat"
 }

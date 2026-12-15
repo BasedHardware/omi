@@ -7640,6 +7640,9 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Kết nối này cần đăng nhập lại.';
+
+  @override
   String get mcpConnectionFailed => 'Không thể kết nối đến máy chủ MCP';
 
   @override
@@ -16406,6 +16409,12 @@ class AppLocalizationsVi extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Kết thúc cuộc trò chuyện và dạy';
 
   @override
+  String get voiceProfileOmiPaused => 'Omi của bạn đang tạm dừng. Hãy tiếp tục ghi âm để dạy Omi giọng nói của bạn.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Không thể tiếp tục ghi âm. Hãy thử lại.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Không thể kết thúc cuộc trò chuyện. Hãy thử lại.';
 
   @override
@@ -17482,4 +17491,10 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Dự án';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Đang chờ tải lên';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Chỉ trên thiết bị';
 }

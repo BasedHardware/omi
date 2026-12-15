@@ -174,21 +174,21 @@
       "collection": "batch_pipeline_prod_backlog_release",
       "owner": "SCA-2015",
       "unit": "held-backlog owner attempt",
-      "reads_per_unit_budget": 1,
-      "reads_per_day_budget": 172800,
+      "reads_per_unit_budget": 2,
+      "reads_per_day_budget": 345600,
       "basis": "planning-bound",
-      "source": "One transactional gate read per backlog attempt; planning envelope is the default discovery rate, 20 owner visits per 10 s tick = 2 attempts/s/environment, every visit finding a held head. Raising owners-per-tick (max 100) raises this in proportion. No cache; writes only on a release. Revisit before increasing attempts. Namespaced pattern: {ns}_backlog_release via generic tx.get/put; not a measured saving.",
-      "reviewed": "2026-11-14"
+      "source": "One gate read and at most one prepaid credit read per backlog attempt. Planning envelope at 20 visits per 10 seconds is 172,800 attempts/day/environment, or at most 345,600 reads before retries. Higher discovery rates or retries increase reads proportionally. No scan or heartbeat fan-out. Namespaced {ns}_backlog_release via tx.get and tx.put.",
+      "reviewed": "2026-12-14"
     },
     {
       "collection": "batch_pipeline_dev_backlog_release",
       "owner": "SCA-2015",
       "unit": "held-backlog owner attempt",
-      "reads_per_unit_budget": 1,
-      "reads_per_day_budget": 172800,
+      "reads_per_unit_budget": 2,
+      "reads_per_day_budget": 345600,
       "basis": "planning-bound",
-      "source": "One transactional gate read per backlog attempt; planning envelope is the default discovery rate, 20 owner visits per 10 s tick = 2 attempts/s/environment, every visit finding a held head. Raising owners-per-tick (max 100) raises this in proportion. No cache; writes only on a release. Revisit before increasing attempts. Namespaced pattern: {ns}_backlog_release via generic tx.get/put; not a measured saving.",
-      "reviewed": "2026-11-14"
+      "source": "One gate read and at most one prepaid credit read per backlog attempt. Planning envelope at 20 visits per 10 seconds is 172,800 attempts/day/environment, or at most 345,600 reads before retries. Higher discovery rates or retries increase reads proportionally. No scan or heartbeat fan-out. Namespaced {ns}_backlog_release via tx.get and tx.put.",
+      "reviewed": "2026-12-14"
     },
     {
       "collection": "conversation_v3_leases",
@@ -906,6 +906,54 @@
       "basis": "planning-bound",
       "source": "backend/utils/batch_pipeline/claimable_ready.py: leader-only read-only shadow census shares a hard MAX_POINTS=8192 projected point-read cap per 300s pass (288 passes/day, <= 2,359,296 reads/day) across queue, control, pendant journal and privacy authority snapshots.",
       "reviewed": "2026-12-11"
+    },
+    {
+      "site": "backend/utils/batch_pipeline/claimable_ready.py",
+      "expression": "f'{view.namespace}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Goal: Margin",
+      "unit": "one bounded IdleGate claimable-queue probe (cached 30s per backend-sync instance)",
+      "reads_per_unit_budget": 1024,
+      "reads_per_day_budget": 1474560,
+      "basis": "planning-bound",
+      "source": "backend/utils/batch_pipeline/claimable_ready.py: within_limits runs only when IdleGate raw ready_for_capacity counts exceed the idle threshold and shares a hard IDLE_PROBE_MAX_POINTS=1024 projected point-read cap per probe across control, queue, job and privacy authority snapshots. Triggered by the 2-minute cap-hold-durable-redrive sweep with a 30s per-instance cache (<= 1,440 probes/day, <= 1,474,560 reads/day planning bound; measured 317 reads/probe on live prod).",
+      "reviewed": "2026-12-14"
+    },
+    {
+      "site": "backend/database/missing_target_placement_reads.py",
+      "expression": "f'{namespace}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Goal: Pipeline",
+      "unit": "one missing-target placement decision (a released unit of an admitted owner, or one judged by the release command)",
+      "basis": "planning-bound",
+      "reviewed": "2026-12-13",
+      "reads_per_unit_budget": 256,
+      "reads_per_day_budget": 20480000,
+      "source": "committed_between: one indexed page of at most UNIT_PAGE=256 committed units in the 18 minutes either side of the unit (every unit its chain may count, with that unit's own surroundings). Only admitted owners' units reach it. Only the operator command reaches it, one account at a time: at most 80,000 decisions a day (the pilot's 17,812 units, each judged up to 4 times: dry run, release, projection, report) x 256 = 20,480,000/day. Chain members' words are read from their own job and result documents through the projection store, not here."
+    },
+    {
+      "site": "backend/scripts/missing_target_release.py",
+      "expression": "f'{store.store.namespace}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Goal: Pipeline",
+      "unit": "one operator command pass over one allowlisted account (held_pieces)",
+      "basis": "planning-bound",
+      "reviewed": "2026-12-13",
+      "reads_per_unit_budget": 20000,
+      "reads_per_day_budget": 200000,
+      "source": "held_pieces in backend/scripts/missing_target_release.py: operator-invoked CLI, never called from serving, one allowlisted account per invocation. Scans one owner's recovery_state=='held' jobs with projected fields (capture_at, result.outcome) at start and in report(). The entire 25-account pilot holds 17,812 units combined (<= 20,000 reads per pass); up to 10 full-pilot-equivalent passes/day (dry run, apply, resume, report) <= 200,000 reads/day."
+    },
+    {
+      "site": "backend/scripts/missing_target_release.py",
+      "expression": "f'{store.store.namespace}_results'",
+      "collection_pattern": "batch_pipeline_*_results",
+      "owner": "Goal: Pipeline",
+      "unit": "one operator command pass over one allowlisted account (waiting_pieces)",
+      "basis": "planning-bound",
+      "reviewed": "2026-12-13",
+      "reads_per_unit_budget": 1000,
+      "reads_per_day_budget": 100000,
+      "source": "waiting_pieces in backend/scripts/missing_target_release.py: operator-invoked CLI, never called from serving, one allowlisted account per invocation. Scans one owner's projection_state=='pending' results with projected fields (capture_at, projection_redriven_at) at start and in report(). At most --window (default 4) pieces are in flight from this command plus ordinary pending backlog for that owner (<= 1,000 reads per pass, <= 100 passes/day = 100,000 reads/day)."
     }
   ],
   "exempt": [
