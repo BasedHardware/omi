@@ -24,6 +24,9 @@ const owner = "uid-account-reads"
 type recorded struct {
 	Name    string            `json:"name"`
 	Doc     map[string]any    `json:"doc"`
+	Marker  map[string]any    `json:"marker"`
+	Held    map[string]any    `json:"held"`
+	Backlog map[string]any    `json:"backlog"`
 	Headers map[string]string `json:"headers"`
 	Status  int               `json:"status"`
 	Body    any               `json:"body"`
@@ -45,7 +48,7 @@ func setup(t *testing.T) fixture {
 	t.Helper()
 	b := docstoretest.Open(t)
 	s := New(b.Store)
-	u, err := userstail.AccountReadsUnit(userstail.AccountReadsPorts{Control: s})
+	u, err := userstail.AccountReadsUnit(userstail.AccountReadsPorts{Control: s, Deletion: s, GraceDays: 14})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +65,7 @@ func (f fixture) get(t *testing.T, path string, headers map[string]string) (int,
 	w := httptest.NewRecorder()
 	f.handler.ServeHTTP(w, req)
 	var body any
-	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil && w.Code != 500 {
 		t.Fatalf("%s: %d %q", path, w.Code, w.Body)
 	}
 	return w.Code, body
@@ -81,7 +84,7 @@ func load(t *testing.T, name string) []recorded {
 	}
 	for i := range rows {
 		r := &rows[i]
-		for _, doc := range []*map[string]any{&r.Doc} {
+		for _, doc := range []*map[string]any{&r.Doc, &r.Marker, &r.Held, &r.Backlog} {
 			d := json.NewDecoder(bytes.NewReader(mustJSON(t, *doc)))
 			d.UseNumber()
 			if err = d.Decode(doc); err != nil {
@@ -182,6 +185,24 @@ func TestControlGates(t *testing.T) {
 	}
 	// The unit mounts only its own routes; usage-quota stays on Python.
 	if status, _ := f.get(t, "/v1/users/me/usage-quota", nil); status != 404 {
+		t.Fatal(status)
+	}
+}
+
+// TestDeletionParity replays Python's recorded status for each stored marker and summary,
+// including markers that close every other route: the route declares GateOpen.
+func TestDeletionParity(t *testing.T) {
+	f := setup(t)
+	for _, c := range load(t, "deletion.json") {
+		f.put(t, "account_deletions/"+owner, c.Marker)
+		f.put(t, "users/"+owner+"/stt_cap_hold_summary/current", c.Held)
+		f.put(t, "users/"+owner+"/processing_backlog/current", c.Backlog)
+		status, body := f.get(t, "/v1/users/deletion-status", nil)
+		if status != c.Status || c.Status != 500 && !same(t, body, c.Body) {
+			t.Errorf("%s: got %d %s, Python %d %s", c.Name, status, mustJSON(t, body), c.Status, mustJSON(t, c.Body))
+		}
+	}
+	if status, _ := f.get(t, "/v1/users/deletion-status", map[string]string{"Authorization": ""}); status != 401 {
 		t.Fatal(status)
 	}
 }

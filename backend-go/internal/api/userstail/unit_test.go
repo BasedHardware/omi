@@ -2,6 +2,8 @@ package userstail
 
 import (
 	"context"
+	"errors"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -38,9 +40,13 @@ func (accountStub) Control(context.Context, apix.Call) (map[string]any, error) {
 	return map[string]any{}, nil
 }
 
+func (accountStub) Deletion(context.Context, apix.Call) (Deletion, error) {
+	return Deletion{}, errors.New("unavailable")
+}
+
 func TestAccountReads(t *testing.T) {
 	declared := AccountReadsDeclaration()
-	live, err := AccountReadsUnit(AccountReadsPorts{Control: accountStub{}})
+	live, err := AccountReadsUnit(AccountReadsPorts{Control: accountStub{}, Deletion: accountStub{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,12 +61,20 @@ func TestAccountReads(t *testing.T) {
 		}
 		got = append(got, r.Method+" "+r.Pattern)
 	}
-	if want := "GET /v1/account/cutover/control"; strings.Join(got, ",") != want || len(declared.Routes) != len(live.Routes) || live.Name != "account-reads" {
+	if want := "GET /v1/account/cutover/control,GET /v1/users/deletion-status"; strings.Join(got, ",") != want || len(declared.Routes) != len(live.Routes) || live.Name != "account-reads" {
 		t.Fatal(got)
 	}
 	if _, err = AccountReadsUnit(AccountReadsPorts{}); err == nil {
 		t.Fatal("missing port accepted")
 	}
 	apitest.CheckPolicies(t, live)
-	apitest.Open(t, live, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
+	kit := apitest.Open(t, live, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
+	// Any failed read is Python's retryable 503.
+	req := httptest.NewRequestWithContext(t.Context(), "GET", "/v1/users/deletion-status", nil)
+	req.Header.Set("Authorization", apitest.Bearer("owner"))
+	w := httptest.NewRecorder()
+	kit.Handler().ServeHTTP(w, req)
+	if w.Code != 503 || w.Body.String() != `{"detail":"Could not read account deletion status. Please retry."}` {
+		t.Fatal(w.Code, w.Body)
+	}
 }

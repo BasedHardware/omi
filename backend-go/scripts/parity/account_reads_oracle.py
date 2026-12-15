@@ -5,10 +5,12 @@ replaced by the document under test, and writes the replies the Go adapter tests
 Usage, from backend-go:
   ENCRYPTION_SECRET=<any 32+ chars> ADMIN_KEY=<any> FIRESTORE_EMULATOR_HOST=127.0.0.1:1 \
   GOOGLE_CLOUD_PROJECT=demo-oracle ../backend/.venv/bin/python scripts/parity/account_reads_oracle.py
+Stored timestamps are written {"$time": "<RFC 3339>"} in testdata, as Firestore returns datetimes.
 """
 
 import json
 import sys
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -43,6 +45,47 @@ def control(doc, headers):
     return 200, jsonable_encoder(body)
 
 
+def stored(doc):
+    """Turn {"$time": ...} placeholders into the datetimes Firestore returns."""
+    if isinstance(doc, dict):
+        if set(doc) == {'$time'}:
+            return datetime.fromisoformat(doc['$time'].replace('Z', '+00:00'))
+        return {k: stored(v) for k, v in doc.items()}
+    return doc
+
+
+def deletion(marker, held, backlog):
+    from fastapi import HTTPException
+    from pydantic import ValidationError
+    import routers.account_deletion as router
+    from services.users import account_deletion as service
+
+    service.deletion_marker_db.read_account_deletion_marker = lambda uid: stored(marker)
+    service.read_held_audio_summary = lambda uid: stored(held) or {}
+    service.processing_backlog_db.read_processing_backlog_summary = lambda uid: stored(backlog) or {}
+    try:
+        result = router.get_account_deletion_status_endpoint(uid=OWNER)
+        return 200, jsonable_encoder(router.AccountDeletionStatusResponse.model_validate(result))
+    except HTTPException as error:
+        return error.status_code, {'detail': error.detail}
+    except ValidationError:
+        return 500, None
+
+
+PENDING = {'wipe_status': 'pending_deletion', 'wipe_due_at': {'$time': '2026-12-29T04:00:00Z'}, 'wipe_job_id': 'j'}
+DELETION = [
+    ('none', None, None, None),
+    ('pending', PENDING, {'count': 3, 'seconds': 120.5, 'version': 2}, {'count': '2', 'seconds': -5}),
+    ('pending micros', {**PENDING, 'wipe_due_at': {'$time': '2026-12-29T04:00:00.123456Z'}}, None, None),
+    ('pending no due', {'wipe_status': 'pending_deletion'}, None, None),
+    ('immediate', {'wipe_status': 'pending', 'wipe_due_at': {'$time': '2026-12-29T04:00:00Z'}}, None, None),
+    ('cancelled', {'wipe_status': 'cancelled'}, {'count': 0}, {'count': 7, 'seconds': 99.9}),
+    ('empty status', {'wipe_status': ''}, None, None),
+    ('odd counts', {'wipe_status': 'failed'}, {'count': True, 'seconds': 'abc'}, {'count': 1e3, 'seconds': ' 1e3 '}),
+    ('marker without status', {'wipe_job_id': 'j'}, None, None),
+    ('numeric status', {'wipe_status': 3}, None, None),
+]
+
 CONTROL = [
     ('absent', None, {}),
     ('legacy', {'uid': OWNER, 'state': 'legacy', 'ui_generation': 3, 'api_generation': 4}, {}),
@@ -73,6 +116,11 @@ def main():
         rows.append(dict(name=name, doc=doc, headers=headers, status=status, body=body))
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / 'control.json').write_text(json.dumps(rows, indent=1, sort_keys=True) + '\n')
+    rows = []
+    for name, marker, held, backlog in DELETION:
+        status, body = deletion(marker, held, backlog)
+        rows.append(dict(name=name, marker=marker, held=held, backlog=backlog, status=status, body=body))
+    (OUT / 'deletion.json').write_text(json.dumps(rows, indent=1, sort_keys=True) + '\n')
 
 
 if __name__ == '__main__':
