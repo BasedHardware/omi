@@ -95,19 +95,7 @@ func (p Ports) revoke(ctx context.Context, c apix.Call, in apix.Input) (output, 
 const version = "2026-07-28"
 
 func (r *routes) discovery(p Ports) {
-	const root = "/.well-known/oauth-protected-resource"
-	for _, path := range []string{root, root + "/v1/mcp", root + "/v1/mcp/sse", "/.well-known/oauth-authorization-server"} {
-		resource := p.Resource + "/sse"
-		if path == root+"/v1/mcp" {
-			resource = p.Resource
-		}
-		doc := object{"resource": resource, "authorization_servers": []string{p.Issuer}, "scopes_supported": supported(), "bearer_methods_supported": []string{"header"}, "resource_documentation": "https://docs.omi.me/doc/developer/mcp/setup"}
-		if path == "/.well-known/oauth-authorization-server" {
-			doc = object{"issuer": p.Issuer, "authorization_endpoint": p.Issuer + "/authorize", "token_endpoint": p.Issuer + "/token", "response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token"}, "code_challenge_methods_supported": []string{"S256"}, "token_endpoint_auth_methods_supported": []string{"client_secret_post", "none"}, "scopes_supported": supported(), "authorization_response_iss_parameter_supported": true, "client_id_metadata_document_supported": true}
-		}
-		r.add("GET", path, public(), apix.SurfaceWellKnown, apix.DomainAuth, read, constant(output{Body: doc}))
-		r.add("HEAD", path, public(), apix.SurfaceWellKnown, apix.DomainAuth, read, constant(output{Status: 200}))
-	}
+	r.wellKnown(p.Issuer, p.Resource)
 	r.add("GET", "/.well-known/openai-apps-challenge", public(), apix.SurfaceWellKnown, apix.DomainAuth, read, constant(output{Raw: []byte("ZsVB_wpc4R35_tHloCZCokY6H2fBkKyBJrz-4MtXjYE"), Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}))
 	base := strings.TrimRight(p.BaseURL, "/")
 	if base == "" {
