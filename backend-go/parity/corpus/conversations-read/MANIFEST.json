@@ -141,6 +141,14 @@
       "sha256": "40c77edef2f215503853f14f3b1cf1144306e7cbd22cd4d4862f631809f0dbf3"
     },
     {
+      "id": "conversations-read-detail-poll-hold-fresh",
+      "sha256": "4d45cf19cb0fdbdcdf81ae9e9e4433f93a7055f80e4f75097ee6e07552d88f11"
+    },
+    {
+      "id": "conversations-read-detail-poll-hold-overdue",
+      "sha256": "cd3d56440800de1c1c1298ed62c66e14683bd748077b03141fb4e826bacaacc7"
+    },
+    {
       "id": "conversations-read-detail-poll-live-recap",
       "sha256": "0d37d1e22a3203fd92288e75fd9012656e756c4ba8036cd53564243beb6e5916"
     },
@@ -197,6 +205,14 @@
       "sha256": "76404b2891bab597869d9793918ba6e007ea575457fa2a0eebc089a17e022fee"
     },
     {
+      "id": "conversations-read-home-hold-legacy",
+      "sha256": "eedd6d806609711249da5bde8c7ab1b0762eecfdaa3b93d9547de4c172a1f83e"
+    },
+    {
+      "id": "conversations-read-home-hold-v3-auto",
+      "sha256": "39b61651f14700d1ca0eafdbe59ef0848d8bae61e31082199b85380f6d9da07e"
+    },
+    {
       "id": "conversations-read-home-index-killed",
       "sha256": "5dba8a540dd1b605bb5f063cb90c4e4c3bc9d61263fca6b650a3de4b4215eb66"
     },
@@ -251,6 +267,10 @@
     {
       "id": "conversations-read-scripts-forms",
       "sha256": "120648657003f2a80fbfa465b4e689c2c0fb02a7a5bfde1c860f413cdf043f10"
+    },
+    {
+      "id": "conversations-read-scripts-hold",
+      "sha256": "4eaee892d5727dcd910fbe3f18c3ae440a5f6eca1e3333ce00fc5b7020f8e37f"
     },
     {
       "id": "conversations-read-scripts-part-absent",
