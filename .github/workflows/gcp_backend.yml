@@ -15,7 +15,7 @@
 #   workerd-install     Preflight and roll an existing release with unchanged claim inputs.
 #                       A separate first-attempt migration-only dispatch requires the same exact
 #                       workerd_identity plus release_version=migrate-only:<rendered_sha256>.
-#                       It never installs. Both paths retain protected prod admission and prod-train.
+#                       It never installs. Both paths retain protected prod admission and deploy-backend-cloud-run-prod.
 #                       Enabling Batch intake also requires enable-intake:<rendered_sha256>.
 #   workerd-rollback    helm rollback prod workerd to workerd_helm_revision.
 #   workerd-install-batchshadow / workerd-rollback-batchshadow
@@ -39,7 +39,7 @@ name: Deploy Backend to Cloud RUN
 # The immutable Select title records the dispatch input before jobs run. Deploy
 # and rollback use only the validated boundary outputs.
 run-name: >-
-  ${{ inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'migrate-only:') && format('Migrate workerd schema only (source={0} lock=prod-train) by {1}', inputs.release_sha, inputs.requested_by) ||
+  ${{ inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'migrate-only:') && format('Migrate workerd schema only (source={0} lock=deploy-backend-cloud-run-prod) by {1}', inputs.release_sha, inputs.requested_by) ||
     inputs.mode == 'recover-split' && format('Recover split from run {0}/1 by {1}', inputs.split_recovery_run_id, inputs.requested_by) ||
     inputs.mode == 'probe-app-icon' && format('Probe Backend app icon revision={0} sha={1} by {2}',
     inputs.app_icon_candidate_revision, inputs.release_sha, inputs.requested_by) ||
@@ -47,7 +47,7 @@ run-name: >-
     inputs.environment, inputs.cloud_run_service, inputs.release_sha, inputs.requested_by, inputs.selected_split_binding) ||
     inputs.selected_rollback_revision && format('Select {0}/{1}/{2} sha={3} lock={4} img={5} elig={6} by {7} inverse={8}',
     inputs.environment, inputs.mode, inputs.cloud_run_service, inputs.release_sha,
-    github.event.inputs.break_glass_lock == 'true' && 'break-glass' || 'prod-train',
+    github.event.inputs.break_glass_lock == 'true' && 'break-glass' || 'deploy-backend-cloud-run-prod',
     inputs.service_images == '' && 'default' || 'override',
     github.event.inputs.skip_eligibility_proof == 'true' && 'bypass' || 'proof',
     inputs.requested_by, inputs.selected_rollback_revision) ||
@@ -57,7 +57,7 @@ run-name: >-
       inputs.cloud_run_service || 'all',
       inputs.release_sha || '',
       inputs.environment == 'prod' && (inputs.mode == 'build-only' || inputs.mode == 'listend-image-only' || inputs.mode == 'workerd-image-only' || inputs.mode == 'apid-image-only') && 'build' ||
-        github.event.inputs.break_glass_lock == 'true' && 'break-glass' || 'prod-train',
+        github.event.inputs.break_glass_lock == 'true' && 'break-glass' || 'deploy-backend-cloud-run-prod',
       inputs.service_images == '' && 'default' || 'override',
       github.event.inputs.skip_eligibility_proof == 'true' && 'bypass' || 'proof',
       inputs.requested_by || github.actor) }}
@@ -206,28 +206,15 @@ on:
         required: false
         default: ''
       break_glass_lock:
-        description: 'Break-glass: skip the shared prod-train lock (still serialized per target; the actor is recorded)'
+        description: 'Break-glass: skip the production deployment lock (still serialized per target; the actor is recorded)'
         required: false
         default: false
         type: boolean
 
-# Cloud Run revision promotion/traffic repair and the shared backend GKE resources
-# are one environment-scoped mutation domain across the backend deploy workflows.
-# B5 (named by David, 2026-10-19 fourth round #9): every prod deploy writer shares the
-# prod-train lock, so trains, config-trains and GPU/listen deploys never overlap and the
-# ramp controller can refuse while one runs (backend/scripts/prod_train_lock.py).
-# Break-glass keeps the pre-B5 per-target lock. Development groups are unchanged.
-# Build-only writes no prod surface (it only pushes an immutable <sha7> image), so it takes
-# no deploy lock: one group per source commit, which serializes only duplicate builds of
-# that commit (David, 2026-12-01 release delay audit: build-only runs held prod-train and
-# closed Listen slots). break_glass_lock therefore does not apply to prod build-only.
-# listend-image-only, workerd-image-only and apid-image-only likewise only push immutable Go
-# images (<sha7>, plus workerd's and apid's content-addressed tree tags), so they dedupe per
-# (artifact, source commit) instead of queueing behind prod-train (David, 2026-12-12, ANX
-# ev-54fa5edae12191f2857b). workerd-install/rollback and apid-install/rollback, which mutate
-# GKE, keep prod-train.
+# Production rejects deploy_targets=all. Share the Cloud Run lock with config and cutover.
+# Immutable builds deduplicate per source SHA and, for Go images, per artifact.
 concurrency:
-  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'apid-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
+  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'apid-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-backend-cloud-run-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
   cancel-in-progress: false
 
 env:
