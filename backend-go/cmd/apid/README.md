@@ -123,7 +123,9 @@ an absent marker cached and Python's marker writers fencing it
 (`internal/adapters/deletionmarkercache`). `omi_apid_deletion_gate_total{result}` counts
 hits, misses, writer fences, Redis errors and `off`; `omi_apid_deletion_gate_publish_errors_total`
 counts absent answers Redis failed to store. `APID_DELETION_MARKER_CACHE=off` is the
-rollback: one Firestore read per gated request and no Redis call.
+rollback: one Firestore read per gated request and no Redis call. `FSR_DELETION_NEGATIVE_TTL_SECONDS`
+is Python's TTL pin (default 30, 1–30): set it to the value `backend` runs, so an entry apid stores
+never outlives Python's. The chart accepts both names in `canary.env`.
 
 `SHUTDOWN_SECONDS` (5–300, default 8) bounds API and ops shutdown together.
 The default leaves two seconds for closing clients within a ten-second stop window.

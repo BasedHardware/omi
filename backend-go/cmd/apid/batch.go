@@ -127,7 +127,9 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 		if os.Getenv("APID_DELETION_MARKER_CACHE") == "off" {
 			markerRedis = nil
 		}
-		if b.markers, err = deletionmarkercache.New(b.docs, markerRedis, b.primary.Project, b.primary.Database, clock.System{}, b.metrics); err != nil {
+		// The same TTL pin as Python's: an apid entry never outlives Python's own.
+		ttl := deletionmarkercache.TTLSeconds(os.LookupEnv("FSR_DELETION_NEGATIVE_TTL_SECONDS"))
+		if b.markers, err = deletionmarkercache.New(b.docs, markerRedis, b.primary.Project, b.primary.Database, ttl, clock.System{}, b.metrics); err != nil {
 			return nil, err
 		}
 	}

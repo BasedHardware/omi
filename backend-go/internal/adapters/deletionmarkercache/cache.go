@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -25,10 +26,8 @@ import (
 
 const (
 	family = "deletion_marker_cache"
-	// ttl is Python's cap for the family (_CACHE_TTLS): the longest an entry lives.
-	ttl = 30 * time.Second
-	// generationTTL is Python's _generation_ttl: twice the cap, in seconds.
-	generationTTL = "60"
+	// MaxTTL is Python's cap for the family (_CACHE_TTLS): the longest an entry may live.
+	MaxTTL = 30 * time.Second
 	// redisTimeout matches the 0.1 s socket timeout of Python's cache client.
 	redisTimeout = 100 * time.Millisecond
 )
@@ -70,6 +69,7 @@ type Cache struct {
 	reader  Reader
 	redis   *redisx.Client
 	variant string
+	ttl     time.Duration
 	clock   clock.Clock
 	results *prometheus.CounterVec
 	// lostPublishes counts absent answers read but not stored (Python's publish _failure).
@@ -78,10 +78,14 @@ type Cache struct {
 
 // New returns a cache over reader. A nil redis turns the cache off: every call reads
 // Firestore. project and database name the Firestore plane, as Python's plane_id does; an
-// empty database is the default one.
-func New(reader Reader, redis *redisx.Client, project, database string, c clock.Clock, reg prometheus.Registerer) (*Cache, error) {
+// empty database is the default one. ttl is Python's FSR_DELETION_NEGATIVE_TTL_SECONDS
+// (TTLSeconds parses it), 1 s to MaxTTL.
+func New(reader Reader, redis *redisx.Client, project, database string, ttl time.Duration, c clock.Clock, reg prometheus.Registerer) (*Cache, error) {
 	if reader == nil || c == nil || reg == nil {
 		return nil, errors.New("deletionmarkercache: reader, clock and registerer are required")
+	}
+	if ttl < time.Second || ttl > MaxTTL {
+		return nil, errors.New("deletionmarkercache: ttl must be 1 to 30 seconds")
 	}
 	if database == "" {
 		database = "(default)"
@@ -103,7 +107,7 @@ func New(reader Reader, redis *redisx.Client, project, database string, c clock.
 			return nil, err
 		}
 	}
-	return &Cache{reader: reader, redis: redis, variant: "absent:" + string(plane), clock: c, results: results, lostPublishes: lost}, nil
+	return &Cache{reader: reader, redis: redis, variant: "absent:" + string(plane), ttl: ttl, clock: c, results: results, lostPublishes: lost}, nil
 }
 
 // ReadDeletionMarker returns the marker's fields, nil when absent, as Reader does.
@@ -114,6 +118,8 @@ func (c *Cache) ReadDeletionMarker(ctx context.Context, uid string) (map[string]
 		return c.reader.ReadDeletionMarker(ctx, uid)
 	}
 	keys := []string{root + ":generation", root + ":writers", root + ":data:" + c.variant}
+	// Python's _generation_ttl: twice the entry TTL, in seconds.
+	generationTTL := strconv.FormatInt(int64(2*c.ttl/time.Second), 10)
 	state, err := c.eval(ctx, readScript, keys, newGeneration(), generationTTL)
 	if err == nil && len(state.Items) != 0 && len(state.Items) != 3 {
 		err = errors.New("deletionmarkercache: unexpected read reply")
@@ -155,7 +161,7 @@ func (c *Cache) ReadDeletionMarker(ctx context.Context, uid string) (map[string]
 		return fields, err
 	}
 	// A slow Firestore read must not extend the accepted age.
-	if observed > 0 && c.clock.Now().Sub(started) < ttl {
+	if observed > 0 && c.clock.Now().Sub(started) < c.ttl {
 		c.publish(ctx, keys, generation, observed)
 	}
 	return fields, nil
@@ -165,7 +171,7 @@ func (c *Cache) ReadDeletionMarker(ctx context.Context, uid string) (map[string]
 // publish costs a later read, nothing else; Python counts and drops it the same way.
 func (c *Cache) publish(ctx context.Context, keys []string, generation string, observed int64) {
 	envelope := `{"generation": ` + strconv.Quote(generation) + `, "payload": null}`
-	deadline := strconv.FormatInt(observed+ttl.Milliseconds(), 10)
+	deadline := strconv.FormatInt(observed+c.ttl.Milliseconds(), 10)
 	if _, err := c.eval(ctx, publishScript, keys, generation, envelope, deadline); err != nil {
 		c.lostPublishes.Inc()
 	}
@@ -216,4 +222,16 @@ func newGeneration() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:]) // crypto/rand.Read never fails on supported platforms.
 	return hex.EncodeToString(b[:])
+}
+
+// TTLSeconds is Python's ttl('FSR_DELETION_NEGATIVE_TTL_SECONDS', 30): unset or not an
+// integer is 30, below 1 is 1, above the 30 s cap is 30.
+func TTLSeconds(raw string, set bool) time.Duration {
+	seconds := int64(MaxTTL / time.Second)
+	if set {
+		if v, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil {
+			seconds = max(1, v)
+		}
+	}
+	return time.Duration(min(seconds, int64(MaxTTL/time.Second))) * time.Second
 }

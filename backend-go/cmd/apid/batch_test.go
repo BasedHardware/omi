@@ -454,7 +454,7 @@ func TestGateFailsClosedWhenRedisAndFirestoreFail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	markers, err := deletionmarkercache.New(unreadableMarkers{}, down, "based-hardware", "omi-uc1", clock.System{}, prometheus.NewRegistry())
+	markers, err := deletionmarkercache.New(unreadableMarkers{}, down, "based-hardware", "omi-uc1", deletionmarkercache.MaxTTL, clock.System{}, prometheus.NewRegistry())
 	if err != nil {
 		t.Fatal(err)
 	}

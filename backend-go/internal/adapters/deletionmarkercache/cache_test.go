@@ -61,7 +61,12 @@ func (c *steppingClock) After(time.Duration) <-chan time.Time { return nil }
 
 func newCache(t *testing.T, r *marker, client *redisx.Client, step time.Duration) *Cache {
 	t.Helper()
-	c, err := New(r, client, "based-hardware", "omi-uc1", &steppingClock{now: time.Unix(0, 0), step: step}, prometheus.NewRegistry())
+	return newCacheTTL(t, r, client, step, MaxTTL)
+}
+
+func newCacheTTL(t *testing.T, r *marker, client *redisx.Client, step, ttl time.Duration) *Cache {
+	t.Helper()
+	c, err := New(r, client, "based-hardware", "omi-uc1", ttl, &steppingClock{now: time.Unix(0, 0), step: step}, prometheus.NewRegistry())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,8 +170,54 @@ func TestRequestsInsideTheTTLBillOneRead(t *testing.T) {
 	}
 	_, _, data := keysFor(u)
 	pttl, err := client.Do(t.Context(), "PTTL", data)
-	if err != nil || pttl.Int <= 0 || pttl.Int > ttl.Milliseconds() {
+	if err != nil || pttl.Int <= 0 || pttl.Int > MaxTTL.Milliseconds() {
 		t.Fatalf("entry expiry %d ms, %v; want within Python's 30 s", pttl.Int, err)
+	}
+}
+
+func TestTTLSecondsMatchesPython(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		set  bool
+		want time.Duration
+	}{
+		{"", false, 30 * time.Second}, {"5", true, 5 * time.Second}, {" 7 ", true, 7 * time.Second},
+		{"0", true, time.Second}, {"-3", true, time.Second}, {"45", true, 30 * time.Second}, {"abc", true, 30 * time.Second},
+	} {
+		if got := TTLSeconds(tc.raw, tc.set); got != tc.want {
+			t.Fatalf("TTLSeconds(%q, %v) = %v; Python's ttl() gives %v", tc.raw, tc.set, got, tc.want)
+		}
+	}
+}
+
+// A lowered FSR_DELETION_NEGATIVE_TTL_SECONDS bounds Go's entry, its generation and the
+// accepted read age exactly as it bounds Python's.
+func TestLoweredTTLLimitsTheEntry(t *testing.T) {
+	client := redistest.Open(t, os.Getenv)
+	r := &marker{}
+	ttl := 5 * time.Second
+	c := newCacheTTL(t, r, client, time.Millisecond, ttl)
+	u := uid(t)
+	if _, err := c.ReadDeletionMarker(t.Context(), u); err != nil {
+		t.Fatal(err)
+	}
+	gen, _, data := keysFor(u)
+	if v, err := client.Do(t.Context(), "PTTL", data); err != nil || v.Int <= 0 || v.Int > ttl.Milliseconds() {
+		t.Fatalf("entry expiry %d ms, %v; want within %v", v.Int, err, ttl)
+	}
+	if v, err := client.Do(t.Context(), "TTL", gen); err != nil || v.Int <= 0 || v.Int > 2*int64(ttl/time.Second) {
+		t.Fatalf("generation expiry %d s, %v; want within %v", v.Int, err, 2*ttl)
+	}
+	slow, su := newCacheTTL(t, &marker{}, client, ttl, ttl), uid(t) // the read took the whole lowered window
+	if _, err := slow.ReadDeletionMarker(t.Context(), su); err != nil {
+		t.Fatal(err)
+	}
+	_, _, slowData := keysFor(su)
+	if v, err := client.Do(t.Context(), "EXISTS", slowData); err != nil || v.Int != 0 {
+		t.Fatalf("a read slower than the lowered TTL was published (exists %d, %v)", v.Int, err)
+	}
+	if _, err := New(r, client, "p", "", 31*time.Second, c.clock, prometheus.NewRegistry()); err == nil {
+		t.Fatal("a TTL above Python's 30 s cap was accepted")
 	}
 }
 
@@ -277,7 +328,7 @@ func TestStaleGenerationIsAMiss(t *testing.T) {
 func TestSlowReadIsNotPublished(t *testing.T) {
 	client := redistest.Open(t, os.Getenv)
 	r := &marker{}
-	c := newCache(t, r, client, ttl) // every Now moves 30 s: the read took the whole window.
+	c := newCache(t, r, client, MaxTTL) // every Now moves 30 s: the read took the whole window.
 	u := uid(t)
 	for range 2 {
 		if _, err := c.ReadDeletionMarker(t.Context(), u); err != nil {
