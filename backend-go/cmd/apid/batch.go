@@ -19,6 +19,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
@@ -36,24 +37,27 @@ const registrySeriesBudget = 10_000
 
 // batch owns the shared clients for one server lifetime, including partial boot.
 type batch struct {
-	jobs           *queue.Store
-	audioPool      *pgxpool.Pool
-	mode           SelectionMode
-	secret         string
-	cursorKey      string
-	unsubscribe    []byte
-	docs, flagDocs *docstore.Store
-	redis          *redisx.Client
-	redisRequired  bool
-	metrics        *prometheus.Registry
-	flags          *edgestore.Flags
-	github         *githubreleases.Client
-	githubConfig   githubreleases.Config
-	jwks           http.RoundTripper // Firebase key transport (see localAuth)
-	namespace      string
-	drain          <-chan struct{}
-	loops          []func(context.Context)
-	probes         map[string]func(context.Context) error // readiness of mounted units
+	jobs      *queue.Store
+	audioPool *pgxpool.Pool
+	mode      SelectionMode
+	secret    string
+	cursorKey string
+	// conversationList and conversationReads are the conversation list's config and counters.
+	conversationList  conversationviews.ListConfig
+	conversationReads *conversationviews.ReadMetrics
+	unsubscribe       []byte
+	docs, flagDocs    *docstore.Store
+	redis             *redisx.Client
+	redisRequired     bool
+	metrics           *prometheus.Registry
+	flags             *edgestore.Flags
+	github            *githubreleases.Client
+	githubConfig      githubreleases.Config
+	jwks              http.RoundTripper // Firebase key transport (see localAuth)
+	namespace         string
+	drain             <-chan struct{}
+	loops             []func(context.Context)
+	probes            map[string]func(context.Context) error // readiness of mounted units
 }
 
 func (b *batch) close() error {
@@ -155,6 +159,9 @@ func (b *batch) configure(opts options) error {
 			b.secret = os.Getenv("ENCRYPTION_SECRET")
 			if err := crypt.Check(b.secret); err != nil {
 				return err
+			}
+			if name == "conversations" {
+				b.conversationList = conversationListConfig(b.secret)
 			}
 		case "insights":
 			b.cursorKey = rand.Text()

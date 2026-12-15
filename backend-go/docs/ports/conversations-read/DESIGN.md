@@ -3,7 +3,7 @@
 This unit is the Go read model behind `GET /v1/conversations` and `GET /v1/conversations/{id}`. It is built from components under `internal/adapters/conversationviews/readmodel/`, each over the shared types in `readmodel.go`. The routes, the D4 admission, the folder embedding and the committed-view renderer are in [the conversations note](../conversations/DESIGN.md). This note does not repeat them. Python reference: the corpus `MANIFEST.json` (`python.commit`, currently `79afbb481ffd`).
 
 ## Component chain
-What serves today: nothing; integration step I1 (#28675, open) serves the capture poll (`statuses=in_progress&limit=1&offset=0`) through the list chain below, on the legacy Home arm without `homemode`. Home (I3), the detail poll (I2) and the rest are open.
+What serves today: nothing in production. Integration step I1 (#28675, merged into this branch) serves the capture poll (`statuses=in_progress&limit=1&offset=0`) through the list chain below, on the legacy Home arm without `homemode`. Home (I3), the detail poll (I2) and the rest are open.
 
 - **List:** `ListRequest` (with `SourcesSent`) → `homemode` (legacy or indexed Home, cutoff) → `convstore.New(tx, owner, &budget)` → `pagefill.Fill`, with:
   - visibility: `rowvisible.Visible`;
@@ -28,9 +28,14 @@ What serves today: nothing; integration step I1 (#28675, open) serves the captur
 | Go-refuses (`convwire.ErrUnproven`, `readmodel.ErrUnprovable` including storedcodec's `unprovable` transcript outcome, non-timestamp refill, odd subscription period end, locked list `structured`) | 503 `{"detail":"Conversation projection unavailable"}` with `Retry-After: 2`. Python never answers these rows this way; the body is the unit's existing 503 text, and clients act on the status. Open: the stage gate stops on any count |
 
 ## Counters
-Specified, and added by integration step I1 (open until it merges): `apid_conversation_read_refused_total{route,reason}` (reason: a fixed component string), `apid_conversation_read_truncated_total{route,cause}` (cause: `documents`, `deadline` or `loader`) and `apid_conversation_read_cutoff_missing_total`.
+In code since I1 (`internal/adapters/conversationviews/metrics.go`):
+- `omi_apid_conversation_read_refused_total{route,reason}` (reason: a fixed component string);
+- `omi_apid_conversation_read_truncated_total{route,cause}` (cause: `documents`, `deadline` or `loader`);
+- `omi_apid_conversation_read_cutoff_missing_total`.
 
 ## Cut or deferred
+- **Not ported:** `retry_wire`, which is unreachable on GET: its only caller on `origin/main` is `backend/routers/conversations.py:1197`, inside `POST /v1/conversations/{conversation_id}/reprocess`.
+- **Stays on Python:** a `source=` detail read without `status_poll`, because Python may enrich a deferred row on it (`routers/conversations.py:1887-1891`).
 - **Cut:** C8 `listbookmark` and offset pages. `readmodel.Anchor` stays nil, so `Plan` and `Fill` keep their signatures for C8's return.
 - **Deferred:** the Home list stays capped pending the paid-lock decision, and detail stays at partial weight until the paid-lock heal leaves the read path (`int-detail-heal-hard-stop`).
 

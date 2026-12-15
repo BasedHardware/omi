@@ -19,6 +19,11 @@ var (
 	ErrUnsupported = errors.New("conversation projection unavailable")
 	// ErrSource reports an unsupported provenance constraint.
 	ErrSource = errors.New("unsupported conversation source")
+	// ErrRefused reports a row Python serves whose bytes Go cannot prove: the request answers
+	// Python's retryable 503 instead of a guess. The adapter counts the reason.
+	ErrRefused = errors.New("conversation read refused")
+	// ErrPythonRaises reports a request Python answers 500 for: Go serves no row of it.
+	ErrPythonRaises = errors.New("conversation read raises in Python")
 )
 
 // DetailQuery is a request for one owner conversation.
@@ -108,6 +113,8 @@ const (
 	locked      apix.Reason = "conversation_locked"
 	unavailable apix.Reason = "conversation_projection_unavailable"
 	private     apix.Reason = "conversation_private"
+	refused     apix.Reason = "conversation_read_refused"
+	raises      apix.Reason = "conversation_read_python_raises"
 )
 
 // Unit binds the conversation routes to the shared HTTP shell.
@@ -148,7 +155,7 @@ func decodeDetail(in apix.Input) (DetailQuery, *apix.Error) {
 
 // Reasons declares the unit-specific request outcomes.
 func Reasons() []apix.Reason {
-	return []apix.Reason{missing, locked, unavailable, invalidFilter, private}
+	return []apix.Reason{missing, locked, unavailable, invalidFilter, private, refused, raises}
 }
 
 func responseError(err error) error {
@@ -163,6 +170,12 @@ func responseError(err error) error {
 		return &apix.Error{Status: 402, Reason: locked, Detail: "A paid plan is required to access this conversation."}
 	case errors.Is(err, ErrUnsupported):
 		return &apix.Error{Status: 503, Reason: unavailable, Detail: "Conversation projection unavailable"}
+	case errors.Is(err, ErrRefused):
+		return &apix.Error{Status: 503, Reason: refused, Detail: "Conversation projection unavailable", Header: map[string]string{"Retry-After": "2"}}
+	case errors.Is(err, ErrPythonRaises):
+		// Starlette's ServerErrorMiddleware answer to an unhandled exception.
+		return &apix.Error{Status: 500, Reason: raises, Raw: []byte("Internal Server Error"),
+			Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
 	default:
 		return err
 	}

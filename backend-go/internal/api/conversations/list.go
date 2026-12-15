@@ -2,6 +2,7 @@ package conversations
 
 import (
 	"context"
+	"encoding/json"
 	"strconv"
 	"strings"
 	"time"
@@ -23,11 +24,19 @@ type Filter struct {
 
 // Page is the result and storage progress of one scan.
 type Page struct {
-	Rows []Detail
-	// NextCursor is Python's signed X-Omi-Next-Cursor for the page's last scanned row.
+	Rows    []Detail
+	Scanned int
+	More    bool
+}
+
+// ListPage is one served list page: the rows already encoded as Python's response body, and
+// the inputs of its page headers. The unit never sees the rows' read model.
+type ListPage struct {
+	Body       json.RawMessage
+	PageSize   int
+	HasMore    bool
 	NextCursor string
-	Scanned    int
-	More       bool
+	Truncated  bool
 }
 
 // DayCount is a hidden-row count for one local day.
@@ -50,7 +59,8 @@ type NoiseQuery struct {
 }
 
 type collectionReader interface {
-	List(context.Context, apix.Call, Filter) (Page, error)
+	// CapturePage serves the capture poll through the conversation read components.
+	CapturePage(context.Context, apix.Call, Filter) (ListPage, error)
 	Count(context.Context, apix.Call, Filter) (int, error)
 	NoiseCounts(context.Context, apix.Call, NoiseQuery) (NoiseCounts, error)
 }
@@ -292,25 +302,11 @@ func collectionRoutes(reader collectionReader, policy apix.Policy, clk clock.Clo
 	list.Headers = []string{homeModeHeader, listTranscriptHeader}
 	return []apix.Route{
 		{Method: "GET", Pattern: "/v1/conversations", Policy: list, Handle: apix.Typed(decodeCapturePoll,
-			func(ctx context.Context, call apix.Call, f Filter) (Page, error) {
+			func(ctx context.Context, call apix.Call, f Filter) (ListPage, error) {
 				f.Now = clk.Now()
-				page, err := reader.List(ctx, call, f)
+				page, err := reader.CapturePage(ctx, call, f)
 				return page, responseError(err)
-			}, func(page Page) apix.Output {
-				now := clk.Now()
-				rows := make([]map[string]any, 0, len(page.Rows))
-				for _, row := range page.Rows {
-					rows = append(rows, RenderPage(row, now))
-				}
-				header := map[string]string{
-					"X-Omi-Conversation-Page-Size": strconv.Itoa(page.Scanned),
-					"X-Omi-Has-More":               strconv.FormatBool(page.More),
-				}
-				if page.More && page.NextCursor != "" {
-					header["X-Omi-Next-Cursor"] = page.NextCursor
-				}
-				return apix.Output{Body: rows, Header: header}
-			})},
+			}, listOutput)},
 		{Method: "GET", Pattern: "/v1/conversations/count", Policy: counts, Handle: apix.Typed(decodeFilter(false),
 			func(ctx context.Context, call apix.Call, f Filter) (map[string]any, error) {
 				f.Now = clk.Now()
@@ -327,3 +323,20 @@ func collectionRoutes(reader collectionReader, policy apix.Policy, clk clock.Clo
 }
 
 func jsonOutput[T any](body T) apix.Output { return apix.Output{Body: body} }
+
+// listOutput is routers/conversations.py's list response: the encoded rows and
+// list_page_headers.apply, plus the truncation header of a page cut by its read budget.
+func listOutput(page ListPage) apix.Output {
+	header := map[string]string{
+		"Content-Type":                 "application/json",
+		"X-Omi-Conversation-Page-Size": strconv.Itoa(page.PageSize),
+		"X-Omi-Has-More":               strconv.FormatBool(page.HasMore),
+	}
+	if page.HasMore && page.NextCursor != "" {
+		header["X-Omi-Next-Cursor"] = page.NextCursor
+	}
+	if page.Truncated {
+		header["X-Omi-List-Truncated"] = "true"
+	}
+	return apix.Output{Raw: page.Body, Header: header}
+}

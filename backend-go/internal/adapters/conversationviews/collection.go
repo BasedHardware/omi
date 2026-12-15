@@ -49,22 +49,6 @@ func filterScan(f conversations.Filter, limit, offset int) docstore.GroupScan {
 	return scan
 }
 
-// List returns one bounded archive window.
-func (s *Store) List(ctx context.Context, call apix.Call, f conversations.Filter) (conversations.Page, error) {
-	// The draft has a bounded scan window. The Python route remains the serving path.
-	if f.Limit < 1 || f.Limit > 1000 || f.Offset < 0 {
-		return conversations.Page{}, ErrUnsupported
-	}
-	last := new(docstore.ScanRow)
-	page, err := s.readPage(ctx, call, filterScan(f, f.Limit, f.Offset), pageOptions{
-		now: f.Now, archive: f.IncludeDiscarded, hideHome: f.HideHome, captures: slices.Equal(f.Statuses, []string{"in_progress"}), last: last,
-	})
-	if err == nil && page.More {
-		page.NextCursor = s.nextCursor(call.Tenant(), f, *last)
-	}
-	return page, err
-}
-
 // Count counts candidates that pass the owner visibility filters.
 func (s *Store) Count(ctx context.Context, call apix.Call, f conversations.Filter) (int, error) {
 	scan := filterScan(f, 500, 0)
