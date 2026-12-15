@@ -142,7 +142,7 @@ func TestSyncAudioMatchesPython(t *testing.T) {
 	doc := db.Raw.Doc("users/owner/conversations/conv")
 	gate := &audioGate{}
 	player, media := audioPlayer(t, db)
-	h := audioHandlerForTest(t, player, gate)
+	h := audioHandlerForTest(t, db, player, gate)
 	for _, tc := range golden.Cases {
 		t.Run(tc.Name, func(t *testing.T) {
 			row := sampleAudio(golden.Fingerprint)
@@ -187,9 +187,9 @@ func TestSyncAudioMatchesPython(t *testing.T) {
 	}
 }
 
-func audioHandlerForTest(t *testing.T, p *syncaudio.Player, g apix.Gate) http.Handler {
+func audioHandlerForTest(t *testing.T, db docstoretest.Bench, p *syncaudio.Player, g apix.Gate) http.Handler {
 	t.Helper()
-	u, err := synchttp.AudioUnit(p.Store, p)
+	u, err := synchttp.AudioUnit(syncaudio.Reader{Docs: db.Store}, p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func TestSyncAudioFencesAndUnsupportedRequests(t *testing.T) {
 	doc := db.Raw.Doc("users/owner/conversations/conv")
 	gate := &audioGate{}
 	p, media := audioPlayer(t, db)
-	h := audioHandlerForTest(t, p, gate)
+	h := audioHandlerForTest(t, db, p, gate)
 	set := func(row map[string]any) {
 		t.Helper()
 		if _, err := doc.Set(t.Context(), row); err != nil {
@@ -249,21 +249,21 @@ func TestSyncAudioFencesAndUnsupportedRequests(t *testing.T) {
 		t.Fatal("stale open gate bypassed deletion snapshot")
 	}
 	db.Mark(t, "owner", map[string]any{"wipe_status": "cancelled"})
-	p.Artifacts = true
+	// A destructive operation starting during merge must prevent the insert,
+	// even if admission allowed the request.
+	p.Artifacts = false
 	onRead := func() {
-		if _, err := doc.Set(t.Context(), map[string]any{"deleted": true}); err != nil {
+		if _, err := db.Raw.Doc("account_deletions/owner").Set(t.Context(), map[string]any{"wipe_status": "pending_deletion"}); err != nil {
 			t.Error(err)
 		}
 	}
 	media.onRead.Store(&onRead)
-	reads := media.reads.Load()
 	check("owner", "part", 503)
-	if media.reads.Load() != reads+1 {
-		t.Fatal("request did not reach object read")
-	}
 	media.onRead.Store(nil)
-	set(base)
-	p.Artifacts = false
+	if media.writes.Load() != 0 {
+		t.Fatal("published while account deletion was active")
+	}
+	db.Mark(t, "owner", map[string]any{"wipe_status": "cancelled"})
 	if _, err := db.Raw.Doc("users/owner/deleted_conversations/conv").Set(t.Context(), map[string]any{"deleted": true}); err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +307,7 @@ func audioPlayer(t *testing.T, db docstoretest.Bench) (*syncaudio.Player, *audio
 	}
 	fence := pushdowner.Store{Docs: db.Store, Clock: clock.System{}}
 	return &syncaudio.Player{Objects: client.Objects, Cache: "demo", Sources: []string{"demo"}, Clock: clock.System{},
-		Codec: codec, Store: syncaudio.Reader{Docs: db.Store}, LoadForWrite: fence.LoadForWrite, Sign: func(_ context.Context, key string, ttl time.Duration) (string, error) {
+		Codec: codec, CheckWrite: fence.CheckWrite, LoadForWrite: fence.LoadForWrite, Sign: func(_ context.Context, key string, ttl time.Duration) (string, error) {
 			if ttl != time.Hour {
 				t.Errorf("expiry %s", ttl)
 			}
@@ -440,7 +440,7 @@ func TestSyncAudioPublicationFence(t *testing.T) {
 				}
 			}
 			media.onWrite.Store(&onWrite)
-			h := audioHandlerForTest(t, p, &audioGate{})
+			h := audioHandlerForTest(t, db, p, &audioGate{})
 			w := audioRequest(t, h, "owner", audioCase{Method: http.MethodGet, Path: "part"})
 			if w.Code != http.StatusServiceUnavailable || media.writes.Load() != 1 || media.rollbacks.Load() != 1 || bytes.Contains(w.Body.Bytes(), []byte("RIFF")) {
 				t.Fatalf("status=%d writes=%d rollbacks=%d", w.Code, media.writes.Load(), media.rollbacks.Load())
@@ -475,14 +475,22 @@ func TestSyncAudioReadBudget(t *testing.T) {
 	})
 	db.Store = store
 	p, media := audioPlayer(t, db)
-	h := audioHandlerForTest(t, p, &audioGate{})
+	h := audioHandlerForTest(t, db, p, &audioGate{})
 	for _, tc := range []struct {
 		method, path string
 		want         int64
-	}{{http.MethodPost, "precache", 11}, {http.MethodGet, "part", 6}} {
+	}{
+		{http.MethodPost, "precache", 9},
+		{http.MethodGet, "part", 3},
+		{http.MethodGet, "urls", 3},
+	} {
 		reads.Store(0)
-		p.Artifacts = tc.method == http.MethodGet
+		p.Artifacts = tc.path == "part"
+		if tc.path == "urls" {
+			media.data["merged/owner/conv/part.wav"] = []byte("cached")
+		}
 		w := audioRequest(t, h, "owner", audioCase{Method: tc.method, Path: tc.path})
+		t.Logf("%s reads=%d", tc.path, reads.Load())
 		if w.Code != http.StatusOK || reads.Load() != tc.want || media.rollbacks.Load() != 0 {
 			t.Fatalf("%s status=%d reads=%d want=%d rollback=%d", tc.path, w.Code, reads.Load(), tc.want, media.rollbacks.Load())
 		}

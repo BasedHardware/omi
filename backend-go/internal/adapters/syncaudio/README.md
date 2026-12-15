@@ -10,8 +10,8 @@ cannot use cloud credentials. The HTTP replay test supplies its own GCS server.
 Each path is relative to `/v1/sync/audio/{conversation_id}/`. The API shell
 checks the Firebase or admin UID, activity and account deletion policy.
 A fenced read loads that owner's conversation. Missing or deleted conversations
-give 404 and locked conversations give 402. Before returning media or signed
-URLs, the adapter repeats the fenced read and compares the playback projection.
+give 404 and locked conversations give 402. Cache hits and PCM reads use that admission
+snapshot through disclosure. A later deletion does not revoke an in-flight read.
 
 | Method and suffix | Supported behavior |
 | --- | --- |
@@ -29,9 +29,10 @@ listing at ten pages per bucket and decoded media or a requested range at
 128 MiB. It refuses incomplete selections.
 
 The only media write is a generation-conditional inline cache publication at
-`merged/{uid}/{conversation_id}/{id}.wav` with a 72-hour expiry. Each publication
-rechecks the conversation and the owner write gate, including the deletion
-tombstone and legal-hold gate. The final check covers the whole request.
+`merged/{uid}/{conversation_id}/{id}.wav` with a 72-hour expiry. Each upload uses the admitted manifest and checks
+the account deletion marker and destructive-operation gate immediately before
+writing. After the last upload the adapter checks both authorities again,
+the conversation tombstone and the playback projection in one snapshot.
 If the final snapshot refuses access, the adapter rolls back only the GCS
 generations that request created. It pins both the version and generation
 condition. A failed rollback returns an error. Source objects and conversation
@@ -43,15 +44,16 @@ Signing uses `APID_AUDIO_SIGNER_EMAIL` and ADC. No key material is stored here.
 
 `TestSyncAudioReadBudget` counts document reads at the Firestore RPC boundary,
 excluding the shared shell's account gate and activity hooks. A cached download
-uses six reads, three at admission and three before disclosure. A cold one-file
-precache uses eleven. Each additional publication adds four. The pre-publication
-and final checks each read the account marker, destructive-operation gate,
-conversation tombstone and playback projection together.
+or cached `urls` request reads three documents once at admission (account
+marker, conversation tombstone and conversation). A cold one-file precache
+uses nine reads: three at admission, two before upload and four at completion.
+Each additional upload adds two reads.
 
-This exceeds the incumbent's single conversation lookup plus its two
-external-write authority reads per upload. Keep these paths out of the traffic
-allowlist until the rollout owner resolves read parity. A cached shell decision
-alone cannot detect a deletion that begins during a merge.
+Python uses a conversation lookup and two authority reads before each upload.
+The Go adapter still exceeds that budget. Keep these routes out of the traffic
+allowlist. Checking only after upload would allow publication while a destructive
+operation already holds the gate. The four final documents can change
+independently during upload, as exercised by `TestSyncAudioPublicationFence`.
 
 ## Remaining Python paths
 

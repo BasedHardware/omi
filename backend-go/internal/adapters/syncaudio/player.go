@@ -51,24 +51,17 @@ type Player struct {
 	NewDecoder   func(int) (Decoder, error)
 	Sign         func(context.Context, string, time.Duration) (string, error)
 	LoadForWrite func(context.Context, string, string, any) (bool, error)
-	Store        synchttp.AudioReader
+	CheckWrite   func(context.Context, string, string) error
 }
 
 func segment(s string) bool {
 	return s != "" && s != "." && s != ".." && !strings.ContainsAny(s, "/\\\r\n\x00")
 }
 
-// Re-read the same projection under the deletion fence. A change of permissions,
-// pieces or source identity during a merge discards its result.
-func (s *Player) current(ctx context.Context, c apix.Call, r synchttp.PlaybackRequest, writing bool) bool {
+// Check every created generation against one final authority and playback snapshot.
+func (s *Player) current(ctx context.Context, c apix.Call, r synchttp.PlaybackRequest) bool {
 	var now synchttp.AudioConversation
-	var found bool
-	var err error
-	if writing {
-		found, err = s.LoadForWrite(ctx, c.Tenant(), r.Conversation, &now)
-	} else {
-		found, err = s.Store.Load(ctx, c, "conversations", r.Conversation, &now)
-	}
+	found, err := s.LoadForWrite(ctx, c.Tenant(), r.Conversation, &now)
 	if err != nil || !found || now.Deleted || now.Locked || c.Err() != nil {
 		return false
 	}
@@ -104,8 +97,7 @@ func (s *Player) Play(ctx context.Context, c apix.Call, r synchttp.PlaybackReque
 	} else {
 		out, err = run.warm(ctx, c, r, prefix)
 	}
-	writing := len(run.created) != 0
-	if (err == nil || writing) && !s.current(ctx, c, r, writing) {
+	if c.Err() != nil || (len(run.created) != 0 && !s.current(ctx, c, r)) {
 		return synchttp.Playback{}, errors.Join(synchttp.ErrUnavailable, run.rollback(ctx))
 	}
 	if err != nil {
@@ -148,7 +140,7 @@ func (s *playbackRun) download(ctx context.Context, c apix.Call, r synchttp.Play
 			}
 			return out, synchttp.ErrUnavailable
 		}
-		data, err := s.build(ctx, c, r, prefix, f, generation)
+		data, err := s.build(ctx, c, prefix, f, generation)
 		if errors.Is(err, errMissing) {
 			return synchttp.Playback{Missing: true}, nil
 		}
@@ -157,14 +149,17 @@ func (s *playbackRun) download(ctx context.Context, c apix.Call, r synchttp.Play
 	return out, synchttp.ErrUnavailable
 }
 
-func (s *playbackRun) build(ctx context.Context, c apix.Call, r synchttp.PlaybackRequest, prefix string, f map[string]any, generation int64) ([]byte, error) {
+func (s *playbackRun) build(ctx context.Context, c apix.Call, prefix string, f map[string]any, generation int64) ([]byte, error) {
 	pcm, err := s.merge(ctx, c.Tenant(), prefix, f)
 	if err != nil {
 		return nil, err
 	}
 	data := wav(pcm)
 	id, ok := f["id"].(string)
-	if !ok || !s.current(ctx, c, r, true) {
+	// Reuse the admitted manifest. Like Python external_write_fence, check
+	// the account and destructive-operation gate immediately before upload.
+	// The final snapshot also checks the conversation and its tombstone.
+	if !ok || c.Err() != nil || s.CheckWrite(ctx, c.Tenant(), "") != nil {
 		return nil, synchttp.ErrUnavailable
 	}
 	pub, err := s.publish(ctx, "merged/"+prefix+id+".wav", id, generation, data)
@@ -210,7 +205,7 @@ func (s *playbackRun) fileURL(ctx context.Context, c apix.Call, r synchttp.Playb
 		return synchttp.AudioURL{}, err
 	}
 	if obj == nil && !s.Artifacts {
-		if _, err = s.build(ctx, c, r, prefix, f, generation); err != nil {
+		if _, err = s.build(ctx, c, prefix, f, generation); err != nil {
 			return synchttp.AudioURL{}, err
 		}
 		if r.Action == "precache" {
