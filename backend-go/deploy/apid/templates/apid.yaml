@@ -19,7 +19,7 @@
 {{- fail "the canary route admits only /v2/desktop/update-policy" }}
 {{- end }}
 {{- /* Units apid can load in --mode=read-only (cmd/apid --dump-routes --mode=read-only). */}}
-{{- $readOnlyUnits := list "action-items" "appscatalog" "chat-sessions" "conversations" "desktop" "edge" "entitlements" "folders" "goals" "insights" "memories" "review" "screen-frames" "staged-tasks" "telemetry" "updates" "user-content" "users" "synchttp-receipts-wait" "mcp-metadata" }}
+{{- $readOnlyUnits := list "action-items" "appscatalog" "chat-sessions" "conversations" "desktop" "edge" "entitlements" "folders" "goals" "insights" "memories" "review" "screen-frames" "staged-tasks" "telemetry" "updates" "user-content" "users" "synchttp-receipts-wait" "synchttp-status-poll" "mcp-metadata" }}
 {{- $allowlist := $canary.allowlist }}
 {{- if not (kindIs "slice" $allowlist) }}
 {{- fail "canary.allowlist must be a list of read-only units" }}
@@ -72,9 +72,9 @@
 {{- end }}
 {{- end }}
 {{- end }}
-{{- if has "synchttp-receipts-wait" $allowlist }}
+{{- if or (has "synchttp-receipts-wait" $allowlist) (has "synchttp-status-poll" $allowlist) }}
 {{- if not (and (has "APID_DATABASE_URL" $extraNames) (has "APID_DATABASE_IAM_AUTH" $extraNames)) }}
-{{- fail "canary.allowlist unit synchttp-receipts-wait requires APID_DATABASE_URL and APID_DATABASE_IAM_AUTH in canary.env" }}
+{{- fail "canary.allowlist units synchttp-receipts-wait and synchttp-status-poll require APID_DATABASE_URL and APID_DATABASE_IAM_AUTH in canary.env" }}
 {{- end }}
 {{- end }}
 {{- if ne (len (uniq $extraNames)) (len $extraNames) }}

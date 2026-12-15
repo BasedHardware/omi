@@ -932,7 +932,12 @@ that would drop a unit a live route still needs.
 
 SCA-9171 uses one anchored path regex and an exact GET method match. Before sending traffic,
 verify the serving digest and allowlist, confirm Go Batch admission is producing handles,
-and use a nonce-gated probe to check the matcher. Only GET on a full lowercase 64-hex
+and validate the candidate with `gcloud compute url-maps validate --global
+--load-balancing-scheme=EXTERNAL_MANAGED --source=PLAN.yaml` before the nonce-gated probe.
+The [URL map guide](https://cloud.google.com/load-balancing/docs/url-map-concepts) includes
+global external load balancers, while the [REST reference](https://cloud.google.com/compute/docs/reference/rest/v1/urlMaps)
+lists a narrower scope for path regexes. If validation fails, keep the weight at zero.
+A prefix would also move malformed handles. Only GET on a full lowercase 64-hex
 `bp_go_` handle, with or without a query, should reach apid. HEAD, DELETE, release-hold,
 malformed handles, Python jobs and receipt waits must retain their existing targets.
 

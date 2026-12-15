@@ -174,6 +174,7 @@ def test_disabled_chart_ignores_the_wave_values(tmp_path):
     {"secretEnv": [{"name": "ADMIN_KEY", "secret": "s", "key": "k"}, {"name": "ADMIN_KEY", "secret": "s", "key": "k"}]},
     {"env": [{"name": "FIRESTORE_PROJECT", "value": "other"}]},
     {"env": [{"name": "REVIEW_SURFACE_MODE", "value": True}]},
+    {"allowlist": ["desktop", "updates", "synchttp-status-poll"], "env": []},
     # The receipts unit logs in to Cloud SQL as apid's service account: no password, TLS required.
     {"allowlist": [*wave_plan.wave("receipts-wait")["allowlist"]], "env": []},
     {"env": [{"name": "APID_DATABASE_URL", "value": "postgres://apid-runtime%40based-hardware.iam:pw@10.0.0.1:5432/workerd?sslmode=require"},
