@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -165,13 +166,13 @@ func TestDetailHoldFinishOrder(t *testing.T) {
 	}
 	for _, c := range o.Order {
 		in, out := oracleMap(t, c.HoldIn), oracleMap(t, c.HoldOut)
-		hold := func(r readmodel.Row) (readmodel.Row, error) {
+		hold := func(r readmodel.Row, _ *readmodel.Admission) (readmodel.Row, error) {
 			if have, want := canonicalRow(t, r), canonicalRow(t, in); have != want {
 				t.Errorf("%s: hold input %s\nwant %s", c.Name, have, want)
 			}
 			return readmodel.Row(maps.Clone(out)), nil
 		}
-		got, err := detailTail(readmodel.Row(oracleMap(t, c.Row)), crypt.New(o.Secret), o.Owner, false, false, hold)
+		got, err := detailTail(readmodel.Row(oracleMap(t, c.Row)), crypt.New(o.Secret), o.Owner, false, nil, hold)
 		if have, want := canonicalRow(t, got), canonicalRow(t, oracleMap(t, c.Then)); err != nil || have != want {
 			t.Errorf("%s: %s %v\nwant %s", c.Name, have, err, want)
 		}
@@ -322,7 +323,18 @@ func TestDetailStaysOnPython(t *testing.T) {
 	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
 	f.store.batchStage = "prod" // read_admissions reads jobs on prod and dev only
 	f.capture("deferred", listNow.Add(-time.Hour), map[string]any{"source": "omi", "deferred": true})
-	f.capture("held", listNow.Add(-time.Hour), map[string]any{"status": "completed", "record_lane_owner": "batch_live_v1", "record_audio_closed": true})
+	// A noteless closed batch capture: its answer turns on the admission, so Python reads jobs.
+	held := map[string]any{
+		"status": "completed", "record_lane_owner": "batch_live_v1", "record_audio_closed": true, "structured": map[string]any{"title": ""},
+	}
+	f.capture("held", listNow.Add(-time.Hour), held)
+	f.capture("held-no-job", listNow.Add(-time.Hour), held)
+	// A job Go cannot decode (available_at not a number) leaves the admission unproven: refused.
+	if _, err := f.bench.Raw.Doc("batch_pipeline_prod_jobs/undecodable").Set(t.Context(), map[string]any{
+		"owner_id": ownerID, "conversation_id": "held", "state": "queued", "available_at": "soon",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	// _pending_admission is false for a failed capture and for one with no wait signal, so
 	// Python reads no jobs for them and Go serves them.
 	f.capture("failed-upload", listNow.Add(-time.Hour), map[string]any{
@@ -346,7 +358,8 @@ func TestDetailStaysOnPython(t *testing.T) {
 			t.Errorf("%s: %d %s", c.reason, res.Code, res.Body)
 		}
 	}
-	for _, id := range []string{"failed-upload", "dead-letter", "no-wait"} {
+	// held-no-job: the job read finds nothing, so Python projects no admission and Go serves it.
+	for _, id := range []string{"failed-upload", "dead-letter", "no-wait", "held-no-job"} {
 		if res := f.detail(id, poll); res.Code != http.StatusOK {
 			t.Errorf("%s: %d %s", id, res.Code, res.Body)
 		}
@@ -400,5 +413,35 @@ func TestDetailLiveRecapCohortUnset(t *testing.T) {
 		if res := f.detail("plain", poll); res.Code != http.StatusOK {
 			t.Errorf("cohort set %v, plain row: %d %s", set, res.Code, res.Body)
 		}
+	}
+}
+
+// home_transcription_max_age_seconds is int(env) above 0, else 86400; Python's int is unbounded.
+func TestDetailMaxAge(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		raw  string
+		want float64
+	}{
+		{"", 86400}, {"abc", 86400}, {"0", 86400}, {"-5", 86400}, {"1.5", 86400}, {"\t3_600 ", 3600}, {"+7200", 7200},
+		{"99999999999999999999", 1e20}, {strings.Repeat("9", 400), math.Inf(1)},
+	} {
+		if got := maxAgeSeconds(readmodel.HomeConfig{"HOME_TRANSCRIPTION_MAX_AGE_SECONDS": c.raw}); got != c.want {
+			t.Errorf("%q: %v, want %v", c.raw, got, c.want)
+		}
+	}
+	if got := maxAgeSeconds(readmodel.HomeConfig{}); got != 86400 {
+		t.Errorf("unset: %v", got)
+	}
+	// A window back to the epoch: Go cannot tell a missing job clock from 0, so it refuses.
+	f := newListFixture(t, clock.Fixed{T: listNow}, func(c *ListConfig) {
+		c.Home = readmodel.HomeConfig{"HOME_TRANSCRIPTION_MAX_AGE_SECONDS": "99999999999"}
+	})
+	f.store.batchStage = "dev"
+	f.capture("held", listNow.Add(-time.Hour), map[string]any{
+		"status": "completed", "record_lane_owner": "batch_live_v1", "record_audio_closed": true, "structured": map[string]any{"title": ""},
+	})
+	if res := f.detail("held", poll); res.Code != http.StatusServiceUnavailable || f.refusedDetail(reasonAdmissionUnread) != 1 {
+		t.Errorf("epoch window: %d %s", res.Code, res.Body)
 	}
 }

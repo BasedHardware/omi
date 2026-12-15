@@ -382,21 +382,8 @@ func replayCorpus(t *testing.T, cases []corpusCase, adapter bool) {
 
 // adapterMismatch compares an adapter answer with Python's: the status, and the canonical body
 // of a served row.
-// acceptedRefusals are recorded rows Python serves that Go refuses by design, each for one
-// named, counted reason: read_admissions reads batch jobs Go does not port (admission_unread).
-var acceptedRefusals = map[string]string{
-	"conversations-read-detail-admission-held":       reasonAdmissionUnread,
-	"conversations-read-detail-admission-processing": reasonAdmissionUnread,
-}
-
 func adapterMismatch(t *testing.T, c corpusCase, got corpusReply, window [2]time.Time) string {
 	t.Helper()
-	if reason, ok := acceptedRefusals[c.ID]; ok && c.Then.Status == http.StatusOK {
-		if got.refused != reason {
-			return "want the counted refusal " + reason + ", got status " + strconv.Itoa(got.status) + " " + got.refused
-		}
-		return ""
-	}
 	if got.status != c.Then.Status {
 		return "status " + strconv.Itoa(got.status)
 	}
