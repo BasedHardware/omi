@@ -3,13 +3,16 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).with_name("mobile_store_version.py")
 SPEC = importlib.util.spec_from_file_location("mobile_store_version", SCRIPT)
@@ -30,11 +33,42 @@ def snapshots(
         "testflight": tf,
         "app_store": app,
         "play": play,
+        "play_production": store.StoreSnapshot.empty("play_production"),
         "play_bundles": play_bundles if play_bundles is not None else store.StoreSnapshot.empty("play_bundles"),
     }
 
 
 class MobileStoreVersionTests(unittest.TestCase):
+    def test_automatic_shorebird_builds_cannot_share_a_release_across_platforms(self) -> None:
+        # Both stores shipped 1.0.611+1776 from different commits.
+        def allocate(platform: str, floor: int, switches: dict[str, str]) -> tuple[str, int]:
+            payload = {
+                "testflight": {"stdout": json.dumps({"version": "1.0.611", "buildNumber": floor})},
+                "app_store": {"stdout": '{"version":"1.0.610","buildNumber":1772}'},
+                "play": {"stdout": str(floor)},
+                "play_bundles": {"stdout": "[]"},
+                "play_production": {"stdout": '{"track":"production","releases":[]}'},
+            }
+            with patch.dict(os.environ, switches, clear=True), patch("sys.stdin", io.StringIO(json.dumps(payload))):
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    store.main(["--platform", platform, "--pubspec-version", "1.0.0+1", "--input", "-"])
+            plan = json.loads(out.getvalue())
+            return plan["version"], plan["build_number"]
+
+        both = {"OMI_SHOREBIRD_IOS": "true", "OMI_SHOREBIRD_ANDROID": "true"}
+        self.assertEqual(allocate("ios", 1775, both), ("1.0.611", 1776))
+        self.assertEqual(allocate("android", 1775, both), ("1.0.611", 1777))
+        self.assertEqual(allocate("ios", 1776, both), ("1.0.611", 1778))
+        self.assertEqual(allocate("android", 1776, both), ("1.0.611", 1777))
+        self.assertEqual(allocate("android", 1775, {"OMI_SHOREBIRD_IOS": "true"}), ("1.0.611", 1776))
+        self.assertEqual(allocate("ios", 1776, {"OMI_SHOREBIRD_IOS": "false"}), ("1.0.611", 1777))
+
+    def test_shorebird_build_number_never_wraps(self) -> None:
+        maximum = store.MAX_BUILD_NUMBER
+        self.assertEqual(store.shorebird_plan(store.ReleasePlan("ios", "1.0.611", maximum)).build_number, maximum)
+        with self.assertRaises(store.StoreLookupError):
+            store.shorebird_plan(store.ReleasePlan("android", "1.0.611", maximum))
+
     def test_blank_successful_reads_are_empty_history(self) -> None:
         self.assertEqual(store.parse_app_store_output("", provider="testflight").status, "empty")
         self.assertEqual(store.parse_play_output("\n").status, "empty")
@@ -140,6 +174,47 @@ class MobileStoreVersionTests(unittest.TestCase):
         )
         plan = store.resolve_next_release("android", "1.0.0+1", values)
         self.assertEqual((plan.version, plan.build_number), ("1.2.3", 1528))
+
+    def test_play_hotfix_does_not_wait_for_apple_to_catch_up(self) -> None:
+        values = snapshots(
+            tf=store.StoreSnapshot.available("testflight", "1.0.611", 1779),
+            app=store.StoreSnapshot.available("app_store", "1.0.610", 1772),
+            play=store.StoreSnapshot.available("play", None, 1782),
+        )
+        for live, expected in (("1.0.609", "1.0.611"), ("1.0.611", "1.0.612"), ("1.0.612", "1.0.613")):
+            with self.subTest(live=live):
+                values["play_production"] = store.parse_play_production_output(json.dumps({
+                    "track": "production",
+                    "releases": [{"name": f"1776 ({live})", "versionCodes": ["1776"], "status": "completed"}],
+                }))
+                plan = store.resolve_next_release("android", "1.0.543+992", values)
+                self.assertEqual((plan.version, plan.build_number), (expected, 1783))
+
+    def test_play_floor_follows_active_releases_in_numeric_order(self) -> None:
+        production = store.parse_play_production_output(json.dumps({
+            "track": "production",
+            "releases": [
+                {"name": "1.0.10 (gate 2026-12-01-0900)", "versionCodes": ["90"], "status": "inProgress"},
+                {"name": "1.0.9", "versionCodes": ["89"], "status": "completed"},
+                {"name": "1.0.12", "versionCodes": ["92"], "status": "draft"},
+                {"name": "1.0.11", "versionCodes": ["91"], "status": "halted"},
+            ],
+        }))
+        self.assertEqual((production.version, production.build_number), ("1.0.10", 90))
+
+    def test_play_production_lookup_fails_closed_except_empty_track(self) -> None:
+        track = '{"track":"production"}'
+        self.assertEqual(store.parse_play_production_output(track).status, "empty")
+        with self.assertRaises(store.StoreLookupError):
+            store.parse_play_production_output(track, returncode=1)
+        for raw in ("", "null", "[]", '{"track":"internal"}', '{"track":"production","releases":null}'):
+            with self.subTest(raw=raw), self.assertRaises(store.StoreLookupError):
+                store.parse_play_production_output(raw)
+        for bad in (None, {}, {"status": "unknown"}, {"status": "completed"},
+                    {"name": "hotfix", "status": "inProgress", "versionCodes": ["123"]},
+                    {"name": "1.0.1", "status": "completed", "versionCodes": ["0"]}):
+            with self.subTest(release=bad), self.assertRaises(store.StoreLookupError):
+                store.parse_play_production_output(json.dumps({"track": "production", "releases": [bad]}))
 
     def test_failed_play_bundles_read_exits_nonzero(self) -> None:
         payload = json.dumps(

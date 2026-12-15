@@ -173,7 +173,10 @@ type Ports struct {
 	// Fallback, when set, counts a degraded answer: FallbackTransport when the receipt waiter
 	// lost Redis and every job goes to the status poll, FallbackLimiter when the poll counter
 	// failed and the request was let through.
-	Fallback                            func(reason string)
+	Fallback func(reason string)
+	// Polled, when set, counts a status poll past validation and whether it was throttled
+	// (Python omi_sync_job_poll_requests_total and omi_sync_job_poll_throttled_total).
+	Polled                              func(throttled bool)
 	Aux                                 Auxiliary
 	Clock                               clock.Clock
 	Secret                              []byte
