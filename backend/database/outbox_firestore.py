@@ -39,7 +39,6 @@ from database import record_notes_hold
 from database import users as users_db
 from models.finalization_owner import CUSTODY_FIELD, ENGINE_FIELD
 from config import held_backlog
-from utils.observability import batch_rollout
 from utils.observability.fallback import record_fallback
 from utils.observability.queue_flow import record_queue_rows
 from utils.observability.queue_flow_transaction import stage_queue_rows

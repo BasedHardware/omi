@@ -190,15 +190,21 @@ def record_empty_failure(
             # Only this invocation can report its receipt. An uncommitted
             # write or another worker's settlement cannot confirm it.
             reference, receipt, engine = confirmation[0]
-            try:
-                committed = reference.get(retry=None, timeout=3).to_dict() or {}
-            except Exception as read_error:
-                if not is_retryable_firestore_transaction_error(read_error):
-                    raise
-            else:
+            # The parked row will reject the next delivery as stale. Retry
+            # confirmation here, keeping the total RPC timeout budget at 3s.
+            for _ in range(2):
+                try:
+                    committed = reference.get(retry=None, timeout=1.5).to_dict() or {}
+                except Exception as read_error:
+                    if not is_retryable_firestore_transaction_error(read_error):
+                        raise
+                    continue
                 if committed.get(batch_rollout.SESSION_ERROR_RECEIPT) == receipt:
                     batch_rollout.observe_session(engine, 'error')
                     return EmptyFailureOutcome.BLOCKED
+                break
+            else:
+                logger.warning('event=batch_rollout_session outcome=unconfirmed engine=%s', engine)
         logger.warning('event=summary_empty_failure outcome=unavailable reason=%s', firestore_failure_reason(error))
         return EmptyFailureOutcome.UNAVAILABLE
     if failed_source is not None:

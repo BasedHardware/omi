@@ -636,7 +636,9 @@ def mark_update(
         row['dormant'] = False
         row['summary_repair'] = False
         row['effects_only'] = effects_only
-        if 'batch_rollout_engine' in row:
+        # A sync append coalesces into the same pending Batch obligation.
+        # Clear its source only when a dormant row starts a new obligation.
+        if old and old.get('dormant') and 'batch_rollout_engine' in row:
             row['batch_rollout_engine'] = None
             row['batch_rollout_accepted_at'] = None
 

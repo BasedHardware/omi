@@ -80,6 +80,10 @@ before using either as an eligible-unit denominator. Bind the session selector
 to `omi_batch_rollout_session_settlements_total` on revisions that emit it.
 Historical `omi_batch_rollout_session_total` series include attempt and park
 semantics and must be excluded from the settlement window.
+If a terminal commit times out, the handler checks its unique receipt up to
+twice within a three-second RPC budget. Exclude windows with the handler log
+`event=batch_rollout_session outcome=unconfirmed` from qualification. Both
+reads failed and the error counter may undercount committed settlements.
 The Go external-upload publisher records the session capture end on its
 placeholder and later publications. A session with an untrusted chunk clock
 is excluded from latency observations.

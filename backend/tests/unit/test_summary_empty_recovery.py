@@ -336,6 +336,10 @@ def test_repeated_empty_cycles_stop_after_nine_calls_even_with_more_transcripts(
             assert row['summary_empty_rearms'] == cycle + 1
             assert repair.redrive(store, 'u', 'c', now=row['summary_due_at'] + 1)
             assert batch_rollout.summary_source(store.rows[OUTBOX]) == (engine, 100)
+            store.rows[OUTBOX], _ = outbox.mark_update(
+                'u', 'c', 'en', current=1200, settle_at=1210, coalesce='max', effects_only=False, batch=False
+            )(store.rows[OUTBOX])
+            assert batch_rollout.summary_source(store.rows[OUTBOX]) == (engine, 100)
             tracked.assert_not_called()
             store.rows[OUTBOX]['owner'] = 'worker'
         else:
@@ -355,10 +359,12 @@ def test_repeated_empty_cycles_stop_after_nine_calls_even_with_more_transcripts(
 
 
 @pytest.mark.parametrize(
-    'engine,committed',
-    [('go', True), ('python', True), ('python', False), (None, True)],
+    'engine,committed,read_failures',
+    [('go', True, 0), ('python', True, 1), ('go', True, 1), ('go', True, 2), ('python', False, 1), (None, True, 0)],
 )
-def test_terminal_strike_commit_timeout_confirms_only_its_own_stamped_receipt(store, monkeypatch, engine, committed):
+def test_terminal_strike_commit_timeout_confirms_only_its_own_stamped_receipt(
+    store, monkeypatch, caplog, engine, committed, read_failures
+):
     store.rows[OUTBOX].update(
         dormant=False, summary_empty_failures=2, batch_rollout_engine=engine, batch_rollout_accepted_at=100
     )
@@ -372,6 +378,8 @@ def test_terminal_strike_commit_timeout_confirms_only_its_own_stamped_receipt(st
     def get(ref, *args, **kwargs):
         if kwargs.get('transaction') is None:
             reads.append(ref.path)
+            if len(reads) <= read_failures:
+                raise DeadlineExceeded('synthetic receipt read timeout')
         return original_get(ref, *args, **kwargs)
 
     def transaction(max_attempts=None):
@@ -393,7 +401,9 @@ def test_terminal_strike_commit_timeout_confirms_only_its_own_stamped_receipt(st
     monkeypatch.setattr(batch_rollout, 'observe_session', observed)
     result = summary_processing.record_empty_failure(store, outbox.COLLECTION, KEY, 'worker', 'old-token')
     monkeypatch.setattr(store, 'transaction', original_transaction)
-    if committed and engine:
+    if read_failures == 2:
+        assert 'event=batch_rollout_session outcome=unconfirmed engine=go' in caplog.text
+    if committed and engine and read_failures < 2:
         assert result is summary_processing.EmptyFailureOutcome.BLOCKED
         assert (
             summary_processing.record_empty_failure(store, outbox.COLLECTION, KEY, 'worker', 'old-token')
@@ -403,7 +413,7 @@ def test_terminal_strike_commit_timeout_confirms_only_its_own_stamped_receipt(st
     else:
         assert result is summary_processing.EmptyFailureOutcome.UNAVAILABLE
         observed.assert_not_called()
-    assert reads == ([CONVERSATION] if engine else [])
+    assert reads == ([CONVERSATION] * min(2, 1 + read_failures) if engine else [])
 
 
 @pytest.mark.parametrize('rearms', [0, 2])
