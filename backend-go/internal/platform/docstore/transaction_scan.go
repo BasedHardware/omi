@@ -1,9 +1,11 @@
 package docstore
 
 import (
+	"errors"
 	"strings"
 
 	"cloud.google.com/go/firestore"
+	"google.golang.org/api/iterator"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -39,6 +41,28 @@ func (t *Tx) ScanChildren(parent Ref, scan GroupScan) ([]ScanRow, error) {
 		result = append(result, ScanRow{Path: path, Fields: row.Data(), UpdateTime: row.UpdateTime})
 	}
 	return result, nil
+}
+
+// each streams query's rows to fn until fn stops, fails, or the rows end.
+func (t *Tx) each(query firestore.Query, fn func(ScanRow) (bool, error)) error {
+	it := t.tx.Documents(query)
+	defer it.Stop()
+	for {
+		row, err := it.Next()
+		if errors.Is(err, iterator.Done) {
+			return nil
+		}
+		if err != nil {
+			if status.Code(err) == codes.Aborted {
+				return scanContentionError{classify(err)}
+			}
+			return classify(err)
+		}
+		_, path, _ := strings.Cut(row.Ref.Path, "/documents/")
+		if stop, err := fn(ScanRow{Path: path, Fields: row.Data(), UpdateTime: row.UpdateTime}); stop || err != nil {
+			return err
+		}
+	}
 }
 
 func childScanQuery(client *firestore.Client, parent Ref, scan GroupScan) (firestore.Query, error) {
