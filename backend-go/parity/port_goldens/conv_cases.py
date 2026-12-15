@@ -8,8 +8,8 @@ and `transcript_multipart.prepare_write` for parts), never typed by hand, except
 writer no longer produces (marked `legacy` below). Values are invented (`uid-test-conv-*`).
 
 A case whose request needs another case's answer (a cursor page) is written only once that case
-has been recorded: run this, record, run this again, record again. Existing `then` fields are
-kept, so a second run does not erase recordings; `record` rewrites them.
+has been recorded: run this, record, run this again, record again (`conv_record.sh` does). A
+recorded `then` is kept only while the case's `given` and `when` are unchanged.
 """
 
 from __future__ import annotations
@@ -579,9 +579,12 @@ def main(argv: list[str]) -> int:
         if item['id'] in DERIVED:
             item['derived'] = DERIVED[item['id']]
         previous = recorded.get(item['id']) or {}
-        for field in ('then', 'python', 'expect_go'):
-            if field in previous:
-                item[field] = previous[field]
+        # A recording is kept only for the request it answered: a changed given or when (a seed,
+        # or a cursor page whose previous page now mints another cursor) must be recorded again.
+        if previous.get('given') == item['given'] and previous.get('when') == item['when']:
+            for field in ('then', 'python', 'expect_go'):
+                if field in previous:
+                    item[field] = previous[field]
         (out / f'{item["id"]}.json').write_text(canonical(item), encoding='utf-8')
         written += 1
     for path in out.glob(f'{UNIT}-*.json'):
