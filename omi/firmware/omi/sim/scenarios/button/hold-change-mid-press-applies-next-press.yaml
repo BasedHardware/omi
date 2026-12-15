@@ -1,0 +1,14 @@
+id: button/hold-change-mid-press-applies-next-press
+summary: Issue 25872 review. With the hold disabled, writing 3000 four seconds into a press does not power off; the press keeps its latched hold.
+tags: [guard]
+timeline:
+  - {t: 3000, app_power_off_hold_ms: 0}
+  - {t: 5000, hold: 6000}
+  - {t: 9000, app_power_off_hold_ms: 3000}
+end: 16000
+expect:
+  boot_count: 1
+  boots:
+    - {exit: stop, is_off: false,
+       log: ["SIM: app writes power_off_hold_ms=3000 (rc=2)", "button event 5"],
+       not_log: ["long press detected"]}

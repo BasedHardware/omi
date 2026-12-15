@@ -22,12 +22,13 @@
 #include <zephyr/init.h>
 #include <zephyr/kernel.h>
 #include <zephyr/settings/settings.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/poweroff.h>
 #include <zephyr/sys/reboot.h>
 
 #include "dock_wake.h"
-#include "lib/core/button.h"
 #include "lib/core/capture_mute.h"
+#include "lib/core/power_off_hold_gatt.h"
 #include "lib/core/settings.h"
 #include "posix_board_if.h"
 #include "posix_native_task.h"
@@ -400,9 +401,12 @@ static void apply(const struct omi_sim_event *ev)
         if (safe_mode_active() || !omi_sim_transport_up()) {
             printk("SIM: app power-off hold write not delivered (no application GATT)\n");
         } else {
+            /* The same write logic the 19B10018 GATT handler runs, on the raw bytes. */
+            uint8_t value[2];
+            sys_put_le16((uint16_t) ev->value, value);
             printk("SIM: app writes power_off_hold_ms=%d (rc=%d)\n",
                    ev->value,
-                   button_set_power_off_hold_ms((uint16_t) ev->value));
+                   (int) power_off_hold_gatt_write(value, sizeof(value), 0));
         }
         break;
     case OMI_SIM_EV_DFU:

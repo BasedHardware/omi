@@ -1,0 +1,13 @@
+id: button/hold-config-2000ms-powers-off-at-2s
+summary: Issue 25872. The shortest allowed hold (2000 ms) powers off a 2.5 s hold.
+tags: [guard]
+timeline:
+  - {t: 3000, app_power_off_hold_ms: 2000}
+  - {t: 5000, hold: 2500}
+end: 30000
+expect:
+  boot_count: 1
+  final: "off"
+  boots:
+    - {exit: poweroff, is_off: true, log: ["SIM: app writes power_off_hold_ms=2000 (rc=2)", "long press detected"]}
+  invariants: [poweroff-waits-release]

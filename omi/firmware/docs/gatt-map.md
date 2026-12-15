@@ -6,8 +6,8 @@ Each characteristic has one owner and one wire layout in every mode.
 ## Normal-mode order
 
 Zephyr owns the static services, including DIS, SMP and configured BAS. Dynamic
-application services register in this order for `omi.conf`: button, haptic,
-audio, settings, features, time sync, storage, diagnostics. Optional accelerometer
+application services register in this order for `omi.conf`: button, button
+events, haptic, audio, settings, features, time sync, storage, diagnostics. Optional accelerometer
 and speaker services retain their existing conditional registration sites.
 Every characteristic expands to a declaration followed by its value; CCC entries
 below follow their owning value. Relative to fielded 3.0.21, which has no
@@ -20,9 +20,10 @@ change; discover by UUID.
 | Service | Characteristic / descriptor order |
 | --- | --- |
 | Button `23BA7924-0000-1000-7450-346EAC492E92` | `23BA7925` with same suffix, CCC |
+| Button events `23BA7927-0000-1000-7450-346EAC492E92` | `23BA7928` with same suffix, CCC |
 | Haptic `CAB1AB95-2EA5-4F4D-BB56-874B72CFC984` | `CAB1AB96` with same suffix |
 | Audio `19B10000` | Data `01`, CCC; codec `02`; optional speaker `03`, CCC |
-| Settings `19B10010` | Dim ratio `11`; mic gain `12`; charging `13`, CCC; capture mute `15`; power control `16`; device name `14` |
+| Settings `19B10010` | Dim ratio `11`; mic gain `12`; charging `13`, CCC; capture mute `15`; power control `16`; device name `14`; power-off hold `18` |
 | Features `19B10020` | Bitmask `21` |
 | Time sync `19B10030` | Write `31`; read `32` |
 | Storage `30295780-4301-EABD-2904-2849ADFEAE43` | `30295781`, CCC; `30295782`, CCC (same suffix) |
@@ -188,7 +189,10 @@ payload size. See [safe mode](safe-mode.md) for lifecycle, test plan and limits.
 Device name `14` uses feature bit 9; capture mute `15` uses bit 10; power control
 `16` uses bit 11. Device-name duplicates #14289, #23938 and #13704 must converge;
 #10604 cannot reuse these slots. #20483 contributes battery behavior, with no
-additional diagnostics characteristic.
+additional diagnostics characteristic. Button events `23BA7927`/`23BA7928` and
+power-off hold `18` use bit 13 (`OMI_FEATURE_BUTTON_EVENTS`). They avoid values
+claimed by open PRs: bit 12 (#19307, #26757, #27120), `23BA7926` (#19307,
+#13185) and settings `17` (#27120).
 
 Power control byte 0 resumes capture, 1 queues orderly power-off, and 2 pauses
 through the persistent mute owner used by `15`. Disconnect and hardware AAD wake
@@ -251,3 +255,55 @@ The sender resolves the index after successful submission, including across
 16-bit wrap. A stalled frame falls back to zero after two seconds. A transient
 notification failure retries the same payload on the original connection up
 to three times at 100-ms intervals.
+
+## Button events (`23BA7928`) and power-off hold (`19B10018`)
+
+Both leave `23BA7925` and the button service exactly as before, so released apps
+and SDKs see no change. Button events is its own service so that no attribute
+index in the button service moves. Bit 13 in the features bitmask reports both.
+
+`23BA7928` is notify-only, with its own CCC. Each notification is 8 bytes, little
+endian:
+
+| Offset | Size | Meaning |
+| --- | --- | --- |
+| 0 | 1 | Event: 4 press, 5 release, 6 power-off pending |
+| 1 | 1 | Reserved, 0 |
+| 2 | 2 | Sequence: counts every event generated since boot, delivered or not |
+| 4 | 4 | `k_uptime_get_32()` at the event, ms |
+
+4 and 5 are the button's press and release edges, taken from the same 40 ms
+samples as the tap and hold gestures. A bounce shorter than one sample period
+can delay an edge by one sample but cannot add an edge pair. A press held since
+boot gets no events. 6 means a button hold has requested power-off: it is sent
+once, before the shutdown request, cannot be cancelled and is never followed by
+5. Nothing is sent without a connection or a subscribed CCC. Transient notify
+errors (-ENOMEM, -EAGAIN, -ENOBUFS, -EBUSY) are retried for up to 4 ms for 4/5
+and up to 20 ms for 6; the power-off thread reaches `transport_off()` about
+1.3 s later. A sequence gap means events were lost. These events stay on BLE;
+button webhooks still carry only single, double and long tap.
+
+What a subscribed app sees on each characteristic (`23BA7925` is the same as on
+`main`):
+
+| Gesture | `23BA7928` | `23BA7925` |
+| --- | --- | --- |
+| Single tap | 4, 5 | 1, after the double-tap window |
+| Double tap | 4, 5, 4, 5 | 2 |
+| Hold of 300 ms or more, released before the power-off hold | 4, 5 | 5 |
+| Hold to power-off | 4, 6 | nothing |
+
+The attributes use the same link policy as the rest of the firmware: plain
+permissions on `main`, and with `ble_perm.h` and `transport_link_secure()`
+present, encrypted permissions and notifications only on an admitted link
+(`omi_gatt_perm.h`).
+
+`19B10018` is read/write: a little-endian uint16, the hold in milliseconds that
+powers the pendant off. Default 3000. `0` disables it; otherwise 2000–9000.
+Writes must be exactly 2 bytes at offset 0. Other values return Value Not
+Allowed; a failed save returns Unlikely Error and keeps the old value. The value
+persists in settings (`omi/power_off_hold_ms`) across reboots, unpairing and app
+removal; an unreadable or out-of-range record reads as 3000. A press keeps the
+hold that was set when it started. A 10 s hold always powers off, whatever the
+setting. When the hold is longer than 3 s or disabled, a press that reaches 3 s
+gives one short haptic tick.

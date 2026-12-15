@@ -8,5 +8,4 @@ end: 20000
 expect:
   boot_count: 1
   boots:
-    - {exit: stop, is_off: false, log: ["SIM: app writes power_off_hold_ms=0 (rc=0)"],
-       not_log: ["long press detected"]}
+    - {exit: stop, is_off: false, log: ["SIM: app writes power_off_hold_ms=0 (rc=2)"], not_log: ["long press detected"]}

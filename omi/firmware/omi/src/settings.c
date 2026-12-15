@@ -65,7 +65,11 @@ static int settings_set(const char *name, size_t len, settings_read_cb read_cb, 
     }
 
     if (settings_name_steq(name, "power_off_hold_ms", &next) && !next) {
+        /* Any unreadable or out-of-range record means the default 3 s hold, so
+         * the button never loses its power-off. Zephyr logs a handler error and
+         * keeps loading the other settings (settings_call_set_handler()). */
         uint16_t stored;
+        power_off_hold_ms = DEFAULT_POWER_OFF_HOLD_MS;
         if (len != sizeof(stored)) {
             return -EINVAL;
         }
@@ -73,7 +77,6 @@ static int settings_set(const char *name, size_t len, settings_read_cb read_cb, 
         if (rc != sizeof(stored)) {
             return rc < 0 ? rc : -EIO;
         }
-        /* A corrupt value must never leave the button without its default power-off. */
         power_off_hold_ms = app_settings_power_off_hold_valid(stored) ? stored : DEFAULT_POWER_OFF_HOLD_MS;
         LOG_INF("Loaded power_off_hold_ms: %u", power_off_hold_ms);
         return 0;
@@ -390,8 +393,7 @@ int app_settings_save_device_name(const char *name)
 
 bool app_settings_power_off_hold_valid(uint16_t hold_ms)
 {
-    return hold_ms == POWER_OFF_HOLD_DISABLED ||
-           (hold_ms >= POWER_OFF_HOLD_MIN_MS && hold_ms <= POWER_OFF_HOLD_MAX_MS);
+    return hold_ms == POWER_OFF_HOLD_DISABLED || (hold_ms >= POWER_OFF_HOLD_MIN_MS && hold_ms <= POWER_OFF_HOLD_MAX_MS);
 }
 
 int app_settings_save_power_off_hold_ms(uint16_t hold_ms)

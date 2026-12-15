@@ -112,7 +112,7 @@ int app_settings_save_muted(uint8_t muted);
 uint8_t app_settings_get_muted(void);
 
 /* Button hold that powers the pendant off (issue #25872). 0 turns the
- * configurable power-off off; the fixed 10 s forced power-off in button.c
+ * configurable power-off off; the fixed 10 s forced power-off (button_hold.h)
  * still applies, so the user can always turn the pendant off by hand. */
 #define POWER_OFF_HOLD_DISABLED 0
 #define POWER_OFF_HOLD_MIN_MS 2000

@@ -1,5 +1,5 @@
 id: button/press-release-events
-summary: Issue 25872. A tap notifies press (4) on the press edge and release (5) on the release edge, then the single tap.
+summary: Issue 25872. A tap raises press (4) and release (5) on the button events service; 23BA7925 still gets only the single tap.
 tags: [guard]
 initial: {connected: true}
 timeline:
@@ -8,5 +8,5 @@ end: 9000
 expect:
   boots:
     - {exit: stop, is_off: false,
-       log: ["button event: press", "button event: release", "single tap detected", "SIM: GATT notify"],
-       not_log: ["power-off pending", "long press detected"]}
+       log: ["button event 4", "button event 5", "single tap detected"],
+       not_log: ["button event 6", "long press detected"]}
