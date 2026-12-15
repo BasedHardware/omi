@@ -67,6 +67,9 @@ func Prepare(s readmodel.Stored, t readmodel.Transcript, owner string, c crypt.C
 		return nil, false, err
 	}
 	revealMatchScores(data, reveal)
+	if err := hydrate(data); err != nil {
+		return nil, false, err
+	}
 	return readmodel.Row(data), true, nil
 }
 

@@ -61,9 +61,8 @@ def encode(value):
         if value.tzinfo is None:
             raise TypeError('naive datetime in a row')
         value = value.astimezone(timezone.utc)
-        nanos = getattr(value, 'nanosecond', None)
-        fraction = f'{nanos:09d}' if nanos is not None else f'{value.microsecond:06d}'
-        return {'timestampValue': value.strftime('%Y-%m-%dT%H:%M:%S.') + fraction + 'Z'}
+        nanos = getattr(value, '_nanosecond', 0) or value.microsecond * 1000  # as timestamp_pb() writes it
+        return {'timestampValue': value.strftime('%Y-%m-%dT%H:%M:%S.') + f'{nanos:09d}' + 'Z'}
     if isinstance(value, str):
         return {'stringValue': value}
     if isinstance(value, (bytes, bytearray)):
@@ -579,6 +578,84 @@ case('rowprep-match-scores-empty', base_row(speaker_match_scores=[]))
 case(
     'rowprep-match-scores-enhanced',
     base_row(data_protection_level='enhanced', speaker_match_scores=sealed_json(SCORES[:3])),
+)
+
+# ---- cases: recorded time -------------------------------------------------------------------
+
+from datetime import timedelta  # noqa: E402
+
+from google.api_core.datetime_helpers import DatetimeWithNanoseconds  # noqa: E402
+
+START = datetime(2026, 12, 14, 15, 0, 0, tzinfo=timezone.utc)
+PLACED = [segment(0, 'One.', start=1.2345675, end=4.5), segment(1, 'Two.', start=6.0, end=9.0000005)]
+case('rowprep-recorded-placed', base_row(started_at=START, transcript_segments=PLACED))
+case(
+    'rowprep-recorded-finished-no-segments',
+    base_row(started_at=START, finished_at=START + timedelta(minutes=3), arrival_at=START + timedelta(minutes=4)),
+)
+case(
+    'rowprep-recorded-live-stub',
+    base_row(started_at=START, finished_at=START + timedelta(minutes=3), status='in_progress',
+             processing_admitted_at=START + timedelta(seconds=5)),
+)
+case(
+    'rowprep-recorded-typed-span',
+    base_row(recorded_start=START, recorded_end=START + timedelta(seconds=30), clock='device'),
+)
+case('rowprep-recorded-typed-span-bad-clock', base_row(recorded_start=START, recorded_end=START, clock='sundial'))
+case('rowprep-recorded-half-span', base_row(recorded_start=START, recorded_end=None, started_at=START))
+case(
+    'rowprep-recorded-reversed-span',
+    base_row(recorded_start=START, recorded_end=START - timedelta(seconds=1), started_at=START),
+)
+case(
+    'rowprep-recorded-sync-receipt',
+    base_row(
+        started_at=START,
+        transcript_segments=PLACED,
+        sync_recorded_end_at=START + timedelta(seconds=40),
+        last_speech_at=START + timedelta(seconds=20),
+    ),
+)
+case(
+    'rowprep-recorded-sync-revision',
+    base_row(started_at=START, sync_content_revision=2, finished_at=START + timedelta(seconds=50)),
+)
+case(
+    'rowprep-recorded-unplaced',
+    base_row(
+        started_at=START,
+        transcript_segments=[
+            segment(0, 'Unplaced.', audio_alignment='unplaced', start=1.0, end=2.0),
+            segment(1, 'Bool start.', start=True, end=3.0),
+            segment(2, 'Infinite.', start=0.0, end=float('inf')),
+            segment(3, 'Empty interval.', start=5.0, end=5.0),
+            'bare',
+        ],
+        finished_at=START + timedelta(seconds=70),
+    ),
+)
+case(
+    'rowprep-recorded-evidence-not-a-map',
+    base_row(started_at=START, capture_evidence='live'),
+)
+case('rowprep-recorded-live-evidence', base_row(started_at=START, capture_evidence={'origin': 'live'},
+                                                finished_at=START + timedelta(seconds=9)))
+case('rowprep-recorded-epoch-start', base_row(started_at=START.timestamp() + 0.0000015, transcript_segments=PLACED))
+case('rowprep-recorded-iso-start', base_row(started_at='2026-12-14T15:00:00.5Z', transcript_segments=PLACED))
+case(
+    'rowprep-recorded-nanoseconds',
+    base_row(
+        started_at=DatetimeWithNanoseconds(2026, 12, 14, 15, 0, 0, nanosecond=123456789, tzinfo=timezone.utc),
+        created_at=DatetimeWithNanoseconds(2026, 12, 14, 15, 0, 1, nanosecond=987654321, tzinfo=timezone.utc),
+    ),
+)
+case(
+    'rowprep-recorded-nanoseconds-placed',
+    base_row(
+        started_at=DatetimeWithNanoseconds(2026, 12, 14, 15, 0, 0, nanosecond=123456789, tzinfo=timezone.utc),
+        transcript_segments=PLACED,
+    ),
 )
 
 

@@ -150,9 +150,12 @@ func hashable(v any) bool {
 // micros drops what a Python datetime cannot hold: comparison and arithmetic run on microseconds.
 func micros(t time.Time) time.Time { return t.Truncate(time.Microsecond) }
 
-// deepCopy is copy.deepcopy over decoded values.
+// deepCopy is copy.deepcopy over decoded values. A copied Firestore DatetimeWithNanoseconds
+// keeps only its microseconds, so a copied time is cut to microseconds too.
 func deepCopy(v any) any {
 	switch x := v.(type) {
+	case time.Time:
+		return micros(x)
 	case map[string]any:
 		return copyMap(x)
 	case []any:
