@@ -19,6 +19,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/writeacct"
 )
 
 // Store connects the content routes to Firestore and Redis.
@@ -145,7 +146,9 @@ func (s *Store) Usage(ctx context.Context, c apix.Call, u usercontent.Usage) err
 	if err != nil {
 		return err
 	}
+	seeding := false
 	err = s.docs.Fenced(ctx, c, owner, func(tx *docstore.Tx) error {
+		seeding = false
 		row, readErr := usageCounters(tx, ref, u, now)
 		if readErr != nil {
 			return readErr
@@ -164,13 +167,25 @@ func (s *Store) Usage(ctx context.Context, c apix.Call, u usercontent.Usage) err
 		if len(schedule) == 0 {
 			return nil
 		}
+		seeding = true
 		if parentExists {
 			return tx.Update(parent, schedule)
 		}
 		return createScheduledOwner(tx, parent, owner, schedule)
 	})
+	writeacct.Record(ctx, writeacct.UsageRow, writeacct.Result(err))
+	switch {
+	case scheduleKnown || err == nil && !seeding:
+		writeacct.Record(ctx, writeacct.TZSeed, writeacct.SkippedKnown)
+	case seeding:
+		writeacct.Record(ctx, writeacct.TZSeed, writeacct.Result(err))
+	}
+	if scheduleKnown {
+		writeacct.Record(ctx, writeacct.TZHint, writeacct.SkippedKnown)
+	}
 	if err == nil && !scheduleKnown && s.cache != nil && c.Err() == nil {
 		cacheErr := s.cache.SetEX(ctx, hint, "{\"time_zone\":"+strconv.Quote(u.Zone)+"}", 6*time.Hour)
+		writeacct.Record(ctx, writeacct.TZHint, writeacct.Result(cacheErr))
 		if cacheErr != nil {
 			return c.Err()
 		}

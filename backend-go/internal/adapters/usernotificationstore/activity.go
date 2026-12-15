@@ -11,6 +11,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/writeacct"
 )
 
 // Activity records the two independently throttled authentication effects.
@@ -35,15 +36,28 @@ func (a *Activity) RecordClientActivity(ctx context.Context, call apix.Call, cli
 // apix.Call: apid's admission ActivityHook.
 func (a *Activity) Record(ctx context.Context, live docstore.Live, client usernotifications.ClientActivity) {
 	prefix := "users:" + live.Tenant() + ":"
-	if client.Platform != "" && a.acquire(ctx, prefix+"platform_write:"+client.Platform) {
-		if err := a.writePlatform(ctx, live, client); err != nil {
-			a.log.WarnContext(ctx, "notification client platform write failed")
-		}
+	if client.Platform != "" {
+		a.once(ctx, prefix+"platform_write:"+client.Platform, writeacct.ActivityUser, func() error {
+			return a.writePlatform(ctx, live, client)
+		})
 	}
-	if client.DeviceID != "" && a.acquire(ctx, prefix+"client_device_write:"+client.DeviceID) {
-		if err := a.writeDevice(ctx, live, client); err != nil {
-			a.log.WarnContext(ctx, "notification client device write failed")
-		}
+	if client.DeviceID != "" {
+		a.once(ctx, prefix+"client_device_write:"+client.DeviceID, writeacct.ActivityDevice, func() error {
+			return a.writeDevice(ctx, live, client)
+		})
+	}
+}
+
+// once writes if this request takes the throttle key, and counts the outcome either way.
+func (a *Activity) once(ctx context.Context, key string, effect writeacct.Effect, write func() error) {
+	if !a.acquire(ctx, key) {
+		writeacct.Record(ctx, effect, writeacct.SkippedThrottle)
+		return
+	}
+	err := write()
+	writeacct.Record(ctx, effect, writeacct.Result(err))
+	if err != nil {
+		a.log.WarnContext(ctx, "notification client activity write failed", "effect", string(effect))
 	}
 }
 

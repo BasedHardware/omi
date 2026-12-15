@@ -1,16 +1,18 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"os"
 	"testing"
 
-	"cloud.google.com/go/firestore"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/privacywindow"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/writeacct"
 )
 
 // The route-scoped hook records Python's platform and device activity once per throttle
@@ -22,10 +24,18 @@ func TestRouteScopedActivityHook(t *testing.T) {
 		t.Fatal("hook without Redis or outside route-scoped serving")
 	}
 	hook := (&batch{docs: bench.Store, redis: redis, metrics: prometheus.NewRegistry()}).activityHook(ModeRoutes)
+	reg := prometheus.NewRegistry()
+	meter, err := writeacct.New(reg, writeEffects(w1Routes(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := w1Bench{t: t, reg: reg, meter: meter, window: privacywindow.New(redis, "demo-apid", "")}
+	bench.Store.OnPrivacyCommits(b.window.Invalidate)
+	const route = "PATCH /v1/users/onboarding"
 	user := "apid-hook-" + rand.Text()
 	activity := apix.Activity{Tenant: user, Method: "PATCH", Pattern: "/v1/users/onboarding",
 		AppPlatform: "macOS", DeviceIDHash: "0123ABCD", AppVersion: " 1.2.3 "}
-	hook(t.Context(), activity)
+	b.request(route, 200, func(ctx context.Context) { hook(ctx, activity) })
 
 	userDoc, err := bench.Raw.Collection("users").Doc(user).Get(t.Context())
 	if err != nil {
@@ -43,20 +53,23 @@ func TestRouteScopedActivityHook(t *testing.T) {
 	}
 
 	// Inside the throttle window a second request writes nothing.
-	if _, err = bench.Raw.Collection("users").Doc(user).Update(t.Context(), []firestore.Update{{Path: "last_active_os", Value: "held"}}); err != nil {
-		t.Fatal(err)
-	}
-	hook(t.Context(), activity)
-	if again, getErr := bench.Raw.Collection("users").Doc(user).Get(t.Context()); getErr != nil || again.Data()["last_active_os"] != "held" {
-		t.Fatalf("throttled request wrote: %v %v", getErr, again.Data())
+	b.request(route, 200, func(ctx context.Context) { hook(ctx, activity) })
+	if again, getErr := bench.Raw.Collection("users").Doc(user).Get(t.Context()); getErr != nil || !again.UpdateTime.Equal(userDoc.UpdateTime) {
+		t.Fatalf("throttled request wrote: %v", getErr)
 	}
 
 	// A deleting account is fenced: nothing is created.
 	deleting := "apid-hook-" + rand.Text()
 	bench.Mark(t, deleting, map[string]any{"wipe_status": "pending_deletion"})
 	activity.Tenant = deleting
-	hook(t.Context(), activity)
+	b.request(route, 200, func(ctx context.Context) { hook(ctx, activity) })
 	if _, err = bench.Raw.Collection("users").Doc(deleting).Get(t.Context()); err == nil {
 		t.Fatal("fenced account gained a user document")
 	}
+	// Creating users/{uid} rotated its batch privacy token; the device document did not.
+	b.want(route, map[writeacct.Effect]map[writeacct.Outcome]float64{
+		writeacct.ActivityUser:   {writeacct.Committed: 1, writeacct.SkippedThrottle: 1, writeacct.Fenced: 1},
+		writeacct.ActivityDevice: {writeacct.Committed: 1, writeacct.SkippedThrottle: 1, writeacct.Fenced: 1},
+		writeacct.PrivacyToken:   {writeacct.Committed: 1}, writeacct.PrivacyWindow: {writeacct.Committed: 1},
+	})
 }

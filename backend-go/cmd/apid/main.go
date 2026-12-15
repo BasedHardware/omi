@@ -52,6 +52,7 @@ func loopback(addr string, allowZero bool) bool {
 
 type options struct {
 	addr, ops string
+	metrics   string // --metrics-listen: GET /metrics only, for the pod scrape
 	mode      SelectionMode
 	names     []string
 	writes    map[RouteKey]bool // --routes, for --mode=routes only
@@ -151,6 +152,7 @@ func parseArgs(args []string) (options, error) {
 	})
 	flags.Func("listen", "loopback host:port, or 0.0.0.0:port in read-only or routes mode", listenerFlag(&opt.addr, true))
 	flags.Func("ops-listen", "loopback host:port for probes and metrics", listenerFlag(&opt.ops, false))
+	flags.Func("metrics-listen", "loopback host:port or 0.0.0.0:port serving only /metrics", listenerFlag(&opt.metrics, true))
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return options{}, errors.New("invalid apid flags")
 	}
@@ -165,7 +167,7 @@ func validateOptions(opt options) (options, error) {
 		return options{}, errors.New("--mode=routes requires --allowlist")
 	}
 	if opt.dump {
-		if opt.addr != "" || opt.ops != "" {
+		if opt.addr != "" || opt.ops != "" || opt.metrics != "" {
 			return options{}, errors.New("dump cannot listen")
 		}
 		if opt.mode == 0 {
@@ -179,7 +181,7 @@ func validateOptions(opt options) (options, error) {
 	if podListener(opt.addr) && opt.mode != ModeReadOnly && opt.mode != ModeRoutes {
 		return options{}, errors.New("only read-only or route-scoped serving may listen beyond loopback")
 	}
-	if opt.mode == 0 && opt.ops != "" {
+	if opt.mode == 0 && (opt.ops != "" || opt.metrics != "") {
 		return options{}, errors.New("candidate proof has no separate ops listener")
 	}
 	if opt.ops == "" {

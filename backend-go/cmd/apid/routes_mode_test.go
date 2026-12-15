@@ -98,6 +98,8 @@ func TestRouteScopedOptions(t *testing.T) {
 		{"--mode=routes", "--allowlist=m", routes},
 		{"--mode=routes", "--allowlist=m", routes, "--listen=0.0.0.0:8080"},
 		{"--dump-routes", "--mode=routes", "--allowlist=m", routes},
+		{"--mode=routes", "--allowlist=m", routes, "--metrics-listen=0.0.0.0:9091"},
+		{"--mode=read-only", "--allowlist=m", "--metrics-listen=127.0.0.1:9091"},
 	} {
 		if _, err := parseArgs(args); err != nil {
 			t.Errorf("%v: %v", args, err)
@@ -111,6 +113,9 @@ func TestRouteScopedOptions(t *testing.T) {
 		{"--mode=routes", "--allowlist=m", routes, routes},
 		{"--mode=routes", "--allowlist=m", "--routes=" + file + ".missing"},
 		{"--mode=all", "--allowlist=m", "--listen=0.0.0.0:8080"},
+		{"--dump-routes", "--metrics-listen=127.0.0.1:9091"},
+		{"--allowlist=candidatescontrol", "--metrics-listen=127.0.0.1:9091"},
+		{"--mode=routes", "--allowlist=m", routes, "--metrics-listen=10.0.0.1:9091"},
 	} {
 		if _, err := parseArgs(args); err == nil {
 			t.Errorf("accepted %v", args)

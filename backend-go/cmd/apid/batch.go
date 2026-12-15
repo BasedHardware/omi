@@ -22,6 +22,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/privacywindow"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/telemetrystore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/usernotificationstore"
@@ -31,6 +32,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/writeacct"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -120,11 +122,15 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 		return nil, err
 	}
 	b.metrics = prometheus.NewRegistry()
+	scope, err := b.writeScope(opt)
+	if err != nil {
+		return nil, err
+	}
 	salt := make([]byte, 32)
 	if _, err = rand.Read(salt); err != nil {
 		return nil, err
 	}
-	server, err := apix.New(apix.Config{ActivityHook: b.activityHook(opt.mode), Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
+	server, err := apix.New(apix.Config{ActivityHook: b.activityHook(opt.mode), RequestScope: scope, Addr: opt.addr, OpsAddr: opt.ops, MetricsAddr: opt.metrics, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
 		LogSalt: salt, ShutdownTimeout: shutdown}, auth, b, b, b.metrics, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err
@@ -163,6 +169,36 @@ func (b *batch) activityHook(mode SelectionMode) apix.ActivityHook {
 		return func(context.Context, apix.Activity) { counter.Inc() }
 	}
 	return nil
+}
+
+// writeScope counts the listed routes' writes in omi_apid_write_total (route-scoped
+// serving only), every series created at 0.
+func (b *batch) writeScope(opt options) (func(context.Context, string, string) (context.Context, func(int)), error) {
+	if opt.mode != ModeRoutes {
+		return nil, nil
+	}
+	meter, err := writeacct.New(b.metrics, writeEffects(opt.writes))
+	if err != nil {
+		return nil, err
+	}
+	return meter.Scope, nil
+}
+
+// writeEffects lists what each listed route writes, primary effect first. Every route
+// records activity, which may create users/{uid} and so rotate its batch privacy token.
+func writeEffects(routes map[RouteKey]bool) map[string][]writeacct.Effect {
+	own := map[string][]writeacct.Effect{
+		"POST /v1/users/desktop-usage/daily": {writeacct.UsageRow, writeacct.TZSeed, writeacct.TZHint},
+		"PATCH /v1/users/geolocation":        {writeacct.Geolocation},
+		"PATCH /v1/users/onboarding":         {writeacct.Onboarding},
+	}
+	effects := make(map[string][]writeacct.Effect, len(routes))
+	for key := range routes {
+		route := key.Method + " " + key.Pattern
+		effects[route] = append(slices.Clone(own[route]),
+			writeacct.ActivityUser, writeacct.ActivityDevice, writeacct.PrivacyToken, writeacct.PrivacyWindow)
+	}
+	return effects
 }
 
 // admitted is an admitted request's liveness for the activity hook, which runs before
@@ -298,6 +334,11 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 	docs, err := docstore.Open(ctx, primary)
 	if err != nil {
 		return errors.New("cannot open Firestore")
+	}
+	if b.redis != nil {
+		// Python's writers invalidate the batch privacy decision cache after every commit
+		// that rotates an owner's token; apid's writes do the same on the same Redis.
+		docs.OnPrivacyCommits(privacywindow.New(b.redis, project, primary.Database).Invalidate)
 	}
 	b.docs = docs
 	receipts := slices.Contains(names, synchttp.ReceiptsWaitName)

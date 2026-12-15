@@ -40,6 +40,19 @@ wiring) and an activity route without the production hook. Unlike
 `--mode=all`, it uses real Firestore and may bind `0.0.0.0:<port>`. Wave W1 is
 [`deploy/apid/routes/w1.txt`](../../deploy/apid/routes/w1.txt);
 `--dump-routes --mode=routes` marks its rows `"writable": true`.
+
+In `--mode=routes` the activity routes (`AuthWithActivityHooks`) record Python's
+platform and device activity through the writer the telemetry routes use, with
+the same Redis throttle keys; without Redis they do not mount. Each listed
+route's writes are counted in
+`omi_apid_write_total{route,store,effect,outcome}` (every series starts at 0),
+and a request answered below 500 after a write error is counted once in
+`omi_apid_write_failed_requests_total{route}`. A request answered 4xx before
+any write counts its primary effect `fenced` (403) or `refused`. A fenced
+commit that rotates an owner's `batch_pipeline_privacy` token also writes
+Python's `batch-privacy-write-window:v1` Redis marker. `--metrics-listen=<addr>`
+(loopback or `0.0.0.0:<port>`) serves `GET /metrics` alone, for the
+`podMonitoring.enabled` scrape in `deploy/apid` on port 9091.
 Port zero is allowed only for the loopback listener. Each flag may
 appear once. Startup validates and snapshots the public JWKS (64 KiB maximum,
 unique key IDs, RSA keys of at least 2048 bits). Restart to pick up key changes.
