@@ -187,12 +187,18 @@ def run(spec):
         want['error'] = 'budget'
     except Exception as error:  # noqa: BLE001 - the oracle records what Python raised
         want['error'] = type(error).__name__
-    form, outcome, segments = spec['transcript']
+    form, outcome, segments = spec['transcript'][:3]
+    part_ends = list(spec['transcript'][3]) if len(spec['transcript']) > 3 else None
     return {
         'case': spec['name'],
         'owner': OWNER,
         'fields': encode(spec['doc']),
-        'transcript': {'form': form, 'outcome': outcome, 'segments': None if segments is None else encode(segments)},
+        'transcript': {
+            'form': form,
+            'outcome': outcome,
+            'segments': None if segments is None else encode(segments),
+            'part_ends': part_ends,
+        },
         'time_zone': fact(spec['time_zone']),
         'suggestable': fact(spec['suggestable']),
         'overlay': fact(spec['overlay']),
@@ -249,7 +255,7 @@ case(
 case(
     'rowprep-multipart-ok',
     base_row(transcript_segments={'marker': 'parts', 'parts': [[segment(0, 'Part one.')], [segment(1, 'Part two.')]]}),
-    transcript=('multipart', 'ok', [segment(0, 'Part one.'), segment(1, 'Part two.')]),
+    transcript=('multipart', 'ok', [segment(0, 'Part one.'), segment(1, 'Part two.')], (1, 2)),
 )
 case(
     'rowprep-multipart-blob-absent',
@@ -868,6 +874,19 @@ case(
     ),
     transcript=('encrypted', 'ok', SPOKEN),
     overlay=[fix(0, 'Omi', 'OMI')],
+)
+
+# ---- cases: multipart sidecar limits apply per part -----------------------------------------
+
+FIRST_PART = [{'id': f'seg-{i}', 'text': '.'} for i in range(200)]
+SECOND_PART = [{'id': f'seg-{200 + i}', 'text': '.'} for i in range(100)] + [
+    grouped(300, {'provider_speaker': {'id': 4}}),
+    segment(301, 'Plain extras in a part.', provider_speaker={'id': 9}),
+]
+case(
+    'rowprep-sidecar-multipart-per-part',
+    base_row(transcript_segments={'marker': 'parts', 'parts': [FIRST_PART, SECOND_PART]}),
+    transcript=('multipart', 'ok', FIRST_PART + SECOND_PART, (200, 302)),
 )
 
 

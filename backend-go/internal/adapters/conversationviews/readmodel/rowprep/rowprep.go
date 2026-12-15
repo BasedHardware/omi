@@ -20,15 +20,10 @@ import (
 
 const fieldSegments = "transcript_segments"
 
-// budgetExhausted is how an owner read says the request's read budget ran out. Python lets
+// isBudget is an owner read stopped by the request's read budget. Python lets
 // ListReadBudgetExhausted through every fallback (the page is cut there) and degrades on any
-// other owner-read failure, so an OwnerFacts error is passed on only when it says so.
-type budgetExhausted interface{ BudgetExhausted() bool }
-
-func isBudget(err error) bool {
-	var b budgetExhausted
-	return errors.As(err, &b) && b.BudgetExhausted()
-}
+// other owner-read failure, so only this OwnerFacts error is passed on.
+func isBudget(err error) bool { return errors.Is(err, readmodel.ErrBudgetExhausted) }
 
 // Prepare is prepare_conversation_for_read(s.Fields, owner) with the transcript already
 // decoded into t. reveal is _reveal_json_value bound to the owner: it returns a dict or list
@@ -58,7 +53,7 @@ func Prepare(s readmodel.Stored, t readmodel.Transcript, owner string, c crypt.C
 	}
 	applyUserTitle(data, effectiveUserTitle(data["user_title"]))
 	if segments, ok := data[fieldSegments].([]any); ok {
-		revealSegments(segments, owner, c, now)
+		revealSegments(segments, partEnds(t), owner, c, now)
 		if err := filterSegments(segments, facts.SuggestableVoices); err != nil {
 			return nil, false, err
 		}
@@ -78,6 +73,15 @@ func Prepare(s readmodel.Stored, t readmodel.Transcript, owner string, c crypt.C
 		return nil, false, err
 	}
 	return readmodel.Row(titled), true, nil
+}
+
+// partEnds are the transcript's part boundaries while transcript_segments is still the
+// multipart list storedcodec decoded; an empty or dropped transcript has no parts.
+func partEnds(t readmodel.Transcript) []int {
+	if t.Outcome != "ok" || t.Segments == nil {
+		return nil
+	}
+	return t.PartEnds
 }
 
 // popReadOnly drops what only another reader may supply: the current admission and the

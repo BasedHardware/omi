@@ -35,6 +35,7 @@ type oracleCase struct {
 		Form     string          `json:"form"`
 		Outcome  string          `json:"outcome"`
 		Segments json.RawMessage `json:"segments"`
+		PartEnds []int           `json:"part_ends"`
 	} `json:"transcript"`
 	TimeZone    oracleFact `json:"time_zone"`
 	Suggestable oracleFact `json:"suggestable"`
@@ -52,18 +53,13 @@ type oracleFact struct {
 	Error string          `json:"error"`
 }
 
-type budgetError struct{}
-
-func (budgetError) Error() string         { return "list read budget exhausted" }
-func (budgetError) BudgetExhausted() bool { return true }
-
 func (f oracleFact) answer(t *testing.T) (any, error) {
 	t.Helper()
 	switch f.Error {
 	case "":
 		return decodeValue(t, f.Value), nil
 	case "budget":
-		return nil, budgetError{}
+		return nil, fmt.Errorf("owner read: %w", readmodel.ErrBudgetExhausted)
 	default:
 		return nil, errors.New("owner read failed")
 	}
@@ -129,8 +125,9 @@ func caseInput(t *testing.T, tc oracleCase) (readmodel.Stored, readmodel.Transcr
 	fields := asMap(decodeValue(t, tc.Fields))
 	id := asString(fields["id"])
 	transcript := readmodel.Transcript{
-		Form:    readmodel.TranscriptForm(tc.Transcript.Form),
-		Outcome: readmodel.TranscriptOutcome(tc.Transcript.Outcome),
+		Form:     readmodel.TranscriptForm(tc.Transcript.Form),
+		Outcome:  readmodel.TranscriptOutcome(tc.Transcript.Outcome),
+		PartEnds: tc.Transcript.PartEnds,
 	}
 	if len(tc.Transcript.Segments) > 0 && string(tc.Transcript.Segments) != "null" {
 		transcript.Segments = asList(decodeValue(t, tc.Transcript.Segments))

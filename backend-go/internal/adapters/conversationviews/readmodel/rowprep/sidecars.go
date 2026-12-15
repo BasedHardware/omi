@@ -41,10 +41,24 @@ type sidecarReveal struct {
 	timingBytes, timingEncoded int
 }
 
-// revealSegments is reveal_segments(segments, uid). Python reveals a multipart transcript one
-// part at a time; readmodel.Transcript carries no part boundaries, so a multipart transcript
-// is revealed here as one part: its per-part caps apply to the whole list (a known gap).
-func revealSegments(segments []any, owner string, c crypt.Codec, now time.Time) {
+// revealSegments is reveal_segments(segments, uid). A multipart transcript (partEnds set) is
+// revealed one part at a time, each with its own limits, as Python reveals MultipartSegments;
+// a segment past the last part end is left as stored.
+func revealSegments(segments []any, partEnds []int, owner string, c crypt.Codec, now time.Time) {
+	if len(partEnds) == 0 {
+		revealPart(segments, owner, c, now)
+		return
+	}
+	start := 0
+	for _, end := range partEnds {
+		end = min(max(end, start), len(segments))
+		revealPart(segments[start:end], owner, c, now)
+		start = end
+	}
+}
+
+// revealPart is reveal_segments over one plain list of segments.
+func revealPart(segments []any, owner string, c crypt.Codec, now time.Time) {
 	r := sidecarReveal{owner: owner, codec: c, now: float64(now.UnixNano()) / 1e9, scopes: map[string]bool{}}
 	for index, item := range segments {
 		segment, ok := item.(map[string]any)
