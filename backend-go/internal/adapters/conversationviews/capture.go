@@ -192,19 +192,20 @@ func (s *Store) listPage(ctx context.Context, call apix.Call, f conversations.Fi
 		// and answers an empty page that may have more, truncated, on the legacy arm.
 		return listPage(readmodel.PageResult{HasMore: true, Truncated: true}, nil, mode), "deadline", nil
 	}
-	if defaultHome(f) {
-		var err error
-		if mode, err = s.homeMode(ctx, call, f, req); err != nil {
-			return conversations.ListPage{}, "", err
-		}
-	}
+	asked := mode
 	var b readmodel.Budget
 	var result readmodel.PageResult
 	var admissions map[string]readmodel.Admission
 	var loader, filled bool
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
-		b, loader = fresh, false
+		b, loader, mode = fresh, false, asked
 		var err error
+		if defaultHome(f) {
+			// read_page's negotiation, in the page's own fenced read.
+			if mode, err = s.homeMode(ctx, tx, f, req); err != nil {
+				return err
+			}
+		}
 		if result, mode, err = s.fill(ctx, tx, req, mode, &b, &loader); err != nil {
 			return err
 		}
@@ -212,7 +213,8 @@ func (s *Store) listPage(ctx context.Context, call apix.Call, f conversations.Fi
 		admissions, err = s.listAdmissions(tx, result.Rows, &b, &result.Truncated, now)
 		return err
 	})
-	if err != nil && pastDeadline(ctx, err, l.clk, &b) {
+	var refused refusal
+	if err != nil && !errors.As(err, &refused) && pastDeadline(ctx, err, l.clk, &b) {
 		// A read the deadline stops serves Python's prefix: the filled page, or none.
 		if !filled {
 			result = readmodel.PageResult{HasMore: true}
@@ -236,21 +238,15 @@ func (s *Store) listPage(ctx context.Context, call apix.Call, f conversations.Fi
 	return listPage(result, body, mode), cause, nil
 }
 
-// homeMode is read_page's negotiation for the default Home: homemode's facts, read in a fenced
-// transaction of their own, then the arm. It refuses what Python answers with a write or an
+// homeMode is read_page's negotiation for the default Home: homemode's facts, read in the
+// page's fenced transaction, then the arm. It refuses what Python answers with a write or an
 // experiment Go does not read.
-func (s *Store) homeMode(ctx context.Context, call apix.Call, f conversations.Filter, req readmodel.ListRequest) (readmodel.HomeMode, error) {
+func (s *Store) homeMode(ctx context.Context, tx docstore.TenantReadTx, f conversations.Filter, req readmodel.ListRequest) (readmodel.HomeMode, error) {
 	l := s.list
 	if l.cfg.Redis == nil {
 		return readmodel.HomeMode{}, refuse(reasonRedisUnset)
 	}
-	var facts homemode.Facts
-	if err := s.docs.FencedRead(ctx, call, req.Owner, func(tx *docstore.Tx) error {
-		facts = homemode.ReadFacts(ctx, tx, l.cfg.Redis, l.cfg.Caches, req, l.cfg.Env)
-		return nil
-	}); err != nil {
-		return readmodel.HomeMode{}, err
-	}
+	facts := homemode.ReadFacts(ctx, tx, l.cfg.Redis, l.cfg.Caches, req, l.cfg.Env)
 	if facts.CutoffRead == homemode.CutoffMissing {
 		// home_visibility_index.cutoff certifies and creates the cutoff (a write Go does not
 		// make) and answers the indexed arm.
