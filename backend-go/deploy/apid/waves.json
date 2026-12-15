@@ -2,6 +2,13 @@
   "stages": [0, 10, 100],
   "inverseWeight": 0,
   "incumbentRateLimitBoost": 100,
+  "unitPreconditions": {
+    "mcp-metadata": {
+      "env": {"MCP_AUTHORIZATION_SERVER_URL": "https://api.omi.me", "MCP_RESOURCE_URL": "https://api.omi.me/v1/mcp/sse"},
+      "pythonDocuments": ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/v1/mcp",
+                          "/.well-known/oauth-protected-resource/v1/mcp/sse", "/.well-known/oauth-authorization-server"]
+    }
+  },
   "sloOverrides": {"requiredHeaders": {}},
   "waves": [
     {

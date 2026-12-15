@@ -138,7 +138,42 @@ def boost_installed() -> bool:
             and '--rate-limit-boost=' in (here / 'templates' / 'apid.yaml').read_text())
 
 
-def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffic_accepted_by: str = '') -> dict:
+def mcp_documents(issuer: str, resource: str) -> dict:
+    """The config-derived fields of the mcp-metadata unit's documents, as Go serves them
+    (internal/api/mcpoauth/metadata.go wellKnown; Python backend/routers/mcp_sse.py)."""
+    if len(resource) > 1 and resource.endswith('/'):
+        resource = resource[:-1]
+    resource = resource.removesuffix('/sse')
+    root = '/.well-known/oauth-protected-resource'
+    docs = {path: {'resource': resource + ('' if path == root + '/v1/mcp' else '/sse'), 'authorization_servers': [issuer]}
+            for path in (root, root + '/v1/mcp', root + '/v1/mcp/sse')}
+    docs['/.well-known/oauth-authorization-server'] = {
+        'issuer': issuer, 'authorization_endpoint': issuer + '/authorize', 'token_endpoint': issuer + '/token'}
+    return docs
+
+
+def unit_preconditions(w: dict, python_documents: dict | None) -> None:
+    """Refuse a wave that loads a unit whose answers come from configuration the incumbent keeps
+    in secrets, unless the wave pins those values and Python's public documents (read by the
+    operator: unauthenticated GET on api.omi.me) equal what Go serves from them."""
+    for unit, pre in CONTRACT.get('unitPreconditions', {}).items():
+        if unit not in {r['unit'] for r in w['routes']}:
+            continue
+        env = {e['name']: e['value'] for e in w['env']}
+        if any(env.get(k) != v for k, v in pre['env'].items()):
+            raise ValueError(f'wave {w["name"]} serves {unit}: its env must pin {pre["env"]}')
+        expected = mcp_documents(env['MCP_AUTHORIZATION_SERVER_URL'], env['MCP_RESOURCE_URL'])
+        if not python_documents or set(python_documents) != set(pre['pythonDocuments']):
+            raise ValueError(f'wave {w["name"]} serves {unit}: pass --python-documents with Python\'s '
+                             f'{pre["pythonDocuments"]} (unauthenticated GET on api.omi.me)')
+        for path, fields in expected.items():
+            served = {k: python_documents[path].get(k) for k in fields}
+            if served != fields:
+                raise ValueError(f'{unit}: Python serves {served} at {path}, Go would serve {fields}')
+
+
+def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffic_accepted_by: str = '',
+         python_documents: dict | None = None) -> dict:
     """A fingerprint-fenced patch: forward one stage at a time, or straight back to weight 0."""
     w = wave(name)
     st = stages(w)
@@ -153,6 +188,8 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffi
     if to_weight > from_weight and low_traffic(w) and not low_traffic_accepted_by.strip():
         raise ValueError(f'wave {name} expects {expected_requests(w):.1f} requests in its 10% hour, under the '
                          f'floor of {MIN_REQUESTS_FLOOR}: plan it forward only with --accept-low-traffic "<who accepted>"')
+    if to_weight > from_weight:
+        unit_preconditions(w, python_documents)
     boosted = sorted({r['boostedRateLimit'] for r in w['routes'] if 'boostedRateLimit' in r})
     if to_weight > from_weight and boosted and not boost_installed():
         # Without the boost apid answers 429 at 1/100 of Python's limit.
@@ -351,6 +388,8 @@ def main(argv: list[str]) -> int:
     p.add_argument('--wave', required=True)
     p.add_argument('--from-weight', type=int, required=True)
     p.add_argument('--to-weight', type=int, required=True)
+    p.add_argument('--python-documents', type=Path, metavar='DOCS.json',
+                   help='{path: document} of Python\'s public discovery documents, for a wave with unitPreconditions')
     p.add_argument('--accept-low-traffic', default='', metavar='WHO',
                    help='who accepted planning a wave below the request floor (echoed on stderr)')
     r = sub.add_parser('guard')
@@ -377,7 +416,8 @@ def main(argv: list[str]) -> int:
             result = guard(json.loads(args.snapshot.read_text()), manifest_allowlist(args.manifest.read_text()))
         elif args.command == 'plan':
             result = plan(json.loads(args.snapshot.read_text()), args.wave, args.from_weight, args.to_weight,
-                          args.accept_low_traffic)
+                          args.accept_low_traffic,
+                          json.loads(args.python_documents.read_text()) if args.python_documents else None)
             if args.accept_low_traffic and low_traffic(wave(args.wave)):
                 print(f'low traffic accepted by: {args.accept_low_traffic}', file=sys.stderr)
         else:
