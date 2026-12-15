@@ -52,11 +52,12 @@ on:
         type: string
         default: ""
 
-# Keep routine polls out of the train/watch pending slot. Every store
+# Keep routine polls separate from the train/watch queue. Every store
 # mutation also takes the same writer lock across both workflows.
 concurrency:
   group: ${{ github.event.schedule == '17,47 * * * *' && 'mobile-ios-cycle' || 'mobile-release-control-plane' }}
   cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: read
@@ -72,8 +73,7 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: "60"
 
 jobs:
-  # A concurrency group retains only one pending job. Yield routine polls
-  # before entering the group so they cannot evict a waiting watch or train.
+  # Skip redundant polls when a train or watch already needs the store writer.
   cycle-check:
     permissions:
       actions: read
