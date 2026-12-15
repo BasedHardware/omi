@@ -1,7 +1,7 @@
 // Package homemode negotiates which Home read serves GET /v1/conversations: Python's
 // routers/conversations.py get_conversations read_page, before its page read. Resolve is
-// pure; ReadFacts makes the per-owner reads Resolve needs, and only on the branches where
-// Python makes them.
+// pure; ReadFacts makes the per-owner reads Resolve needs, only on the branches where Python
+// makes them, behind the same per-process caches Python keeps (caches.go).
 //
 // One ruled difference (SCA-9191, 2026-12-15): Go never certifies and creates a Home cutoff
 // on first use. A missing stored cutoff answers legacy and reports CutoffMissing.
@@ -22,13 +22,14 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
-// The environment switches the negotiation reads, by their Python names.
+// The environment switches the negotiation reads, by their Python names. Only the two stages
+// have a default that differs between unset and empty, so env reports presence.
 const (
 	EnvV3             = "CONVERSATIONS_V3"                             // "off" closes v3 for everyone
-	EnvV3Stage        = "CONVERSATIONS_V3_STAGE"                       // "beta" (default) | "all" | other
+	EnvV3Stage        = "CONVERSATIONS_V3_STAGE"                       // "beta" when unset | "all" | other
 	EnvV3Holdout      = "CONVERSATIONS_V3_HOLDOUT"                     // default on; a false word skips the holdout
 	EnvV3Allowlist    = "CONVERSATIONS_V3_UID_ALLOWLIST"               // legacy members of conversations-v3
-	EnvRolloutStage   = "OMI_ENV_STAGE"                                // prod | dev | local (default) | offline
+	EnvRolloutStage   = "OMI_ENV_STAGE"                                // prod | dev | local when unset | offline
 	EnvIndexEnabled   = "OMI_HOME_VISIBILITY_INDEX_ENABLED"            // default on; kill switch
 	EnvIndexOwners    = "OMI_HOME_VISIBILITY_INDEX_OWNERS"             // comma-separated owner ids
 	EnvIndexPercent   = "OMI_HOME_VISIBILITY_INDEX_PERCENT"            // 0..100, default 0
@@ -47,13 +48,25 @@ const (
 // mirrors Python's omi_home_index_cutoff_total. Empty means the lookup did not run.
 type CutoffOutcome string
 
-// The cutoff lookup outcomes. Python's "cached" is "stored" here (Go reads each request), and
-// "missing" replaces Python's certify outcomes.
+// The cutoff lookup outcomes. "missing" replaces Python's certify outcomes.
 const (
 	CutoffUnfenced CutoffOutcome = "unfenced" // no fence, a malformed one, or now before it: no read
+	CutoffCached   CutoffOutcome = "cached"   // this process already read it
 	CutoffStored   CutoffOutcome = "stored"   // read and raised to the fence
 	CutoffMissing  CutoffOutcome = "missing"  // no usable stored cutoff: Python would certify and create one
 	CutoffError    CutoffOutcome = "error"    // the read failed: legacy, as in Python
+)
+
+// Fault is a degraded read, for the integration to count by reason. Python logs or records
+// each of these and carries on with the fallback; so does Go.
+type Fault string
+
+// The faults, in Python's terms.
+const (
+	FaultMarkerRead      Fault = "marker_read"      // a client-marker EXISTS failed: no marker
+	FaultCohortRead      Fault = "cohort_read"      // reading rollout_cohorts/{uid} failed: membership unknown
+	FaultCohortMalformed Fault = "cohort_malformed" // the document is not a cohorts map of boolean maps: unknown
+	FaultHoldoutUnknown  Fault = "holdout_unknown"  // record_fallback v3_holdout -> admitted
 )
 
 // Facts are the per-owner answers read_page asks for. A fact Python would not have asked for
@@ -64,6 +77,7 @@ type Facts struct {
 	Indexed    bool          // database.home_visibility_index.enabled
 	Cutoff     *time.Time    // home_visibility_index.cutoff: the stored cutoff raised to the fence
 	CutoffRead CutoffOutcome // empty when the cutoff was not looked up
+	Faults     []Fault       // degraded reads this request made, in order
 }
 
 // Resolve is read_page's negotiation branch: which arm serves, and whether the offset and
@@ -94,16 +108,17 @@ func Resolve(r readmodel.ListRequest, f Facts) readmodel.HomeMode {
 
 // ReadFacts reads what Resolve needs for r, in Python's order and with its short circuits:
 // nothing unless r is the default Home; the holdout only for a v3 owner; the index admission
-// and cutoff only for a negotiated request that is not restarted. tx is a fenced read of
-// r.Owner (it reads rollout_cohorts/{owner} and users/{owner}/home_list_index/cutoff); rc is
-// the Redis that holds Python's client markers. Every failure reads as Python's fallback, so
-// there is no error: membership and marker faults admit nothing, a cutoff fault is legacy.
-func ReadFacts(ctx context.Context, tx *docstore.Tx, rc *redisx.Client, r readmodel.ListRequest, env func(string) string) Facts {
+// and cutoff only for a negotiated request that is not restarted. c is the process's caches
+// (NewCaches); r.Now is their clock. tx is a fenced read of r.Owner (rollout_cohorts/{owner}
+// and users/{owner}/home_list_index/cutoff); rc is the Redis that holds Python's client
+// markers. env is a lookup with presence, like os.LookupEnv. Every failure reads as Python's
+// fallback and is listed in Facts.Faults, so there is no error.
+func ReadFacts(ctx context.Context, tx *docstore.Tx, rc *redisx.Client, c *Caches, r readmodel.ListRequest, env func(string) (string, bool)) Facts {
 	owner := r.Owner
-	return readFacts(r, env, reads{
-		exists: func(key string) bool {
+	return readFacts(r, env, c, reads{
+		exists: func(key string) (bool, error) {
 			v, err := rc.Do(ctx, "EXISTS", key)
-			return err == nil && v.Int > 0
+			return err == nil && v.Int > 0, err
 		},
 		cohorts: func() (map[string]any, bool, error) {
 			return getDoc(tx, "rollout_cohorts", owner)
@@ -126,17 +141,17 @@ func getDoc(tx *docstore.Tx, collection, id string, more ...string) (map[string]
 
 // reads are ReadFacts' three stores, so the branch logic tests without servers.
 type reads struct {
-	exists  func(key string) bool                // Redis EXISTS; a fault reads as absent
+	exists  func(key string) (bool, error)       // Redis EXISTS
 	cohorts func() (map[string]any, bool, error) // rollout_cohorts/{owner}
 	cutoff  func() (map[string]any, bool, error) // users/{owner}/home_list_index/cutoff
 }
 
-func readFacts(r readmodel.ListRequest, env func(string) string, rd reads) Facts {
+func readFacts(r readmodel.ListRequest, env func(string) (string, bool), c *Caches, rd reads) Facts {
 	var f Facts
 	if !defaultHome(r) {
 		return f
 	}
-	o := owner{id: r.Owner, env: env, rd: rd}
+	o := owner{id: r.Owner, now: r.Now, env: env, rd: rd, c: c, f: &f}
 	f.V3 = o.v3Enabled()
 	if !f.V3 {
 		return f
@@ -148,7 +163,7 @@ func readFacts(r readmodel.ListRequest, env func(string) string, rd reads) Facts
 	}
 	f.Indexed = o.indexEnabled()
 	if f.Indexed {
-		f.Cutoff, f.CutoffRead = o.cutoff(r.Now)
+		f.Cutoff, f.CutoffRead = o.cutoff()
 	}
 	return f
 }
@@ -174,175 +189,215 @@ func probes(r readmodel.ListRequest, mode string) bool {
 	return !continuation || (mode != modeAuto && r.Cursor != nil)
 }
 
-// owner answers one owner's admission questions, reading each store at most once.
+// owner answers one owner's admission questions for one request.
 type owner struct {
 	id  string
-	env func(string) string
+	now time.Time
+	env func(string) (string, bool)
 	rd  reads
+	c   *Caches
+	f   *Facts
 
-	seen, seenRead       bool
-	cohorts, cohortsRead bool
-	members              map[string]map[string]bool
+	seen, seenAsked bool
 }
+
+func (o *owner) get(key string) string {
+	v, _ := o.env(key)
+	return v
+}
+
+// getOr is os.getenv(key, fallback): the fallback only when the variable is unset.
+func (o *owner) getOr(key, fallback string) string {
+	if v, set := o.env(key); set {
+		return v
+	}
+	return fallback
+}
+
+func (o *owner) fault(f Fault) { o.f.Faults = append(o.f.Faults, f) }
 
 // v3Enabled is conversations_v3_enabled.
 func (o *owner) v3Enabled() bool {
-	if o.id == "" || lower(o.env(EnvV3)) == "off" {
+	if o.id == "" || lower(o.get(EnvV3)) == "off" {
 		return false
 	}
-	stage := lower(o.env(EnvV3Stage))
-	if stage == "" {
-		stage = "beta" // the env func cannot tell unset from empty; Python defaults only unset
-	}
+	stage := lower(o.getOr(EnvV3Stage, "beta"))
 	if stage == "beta" && o.clientSeen() && o.capable() {
 		return true
 	}
 	if stage == "all" && o.capable() {
 		return true
 	}
-	return o.inCohort("conversations-v3", splitList(o.env(EnvV3Allowlist)))
+	member, _ := o.inCohort("conversations-v3", splitList(o.get(EnvV3Allowlist)))
+	return member
 }
 
-// heldOut is v3_intake_held_out. Unknown membership admits (fails open), so it reads false.
+// heldOut is v3_intake_held_out. Unknown membership admits (fails open) and is recorded.
 func (o *owner) heldOut() bool {
-	if !defaultOn(o.env(EnvV3Holdout)) {
+	if !defaultOn(o.get(EnvV3Holdout)) {
 		return false
 	}
-	return o.inCohort("conversations-v3-holdout", nil)
+	member, known := o.inCohort("conversations-v3-holdout", nil)
+	if !known {
+		o.fault(FaultHoldoutUnknown)
+	}
+	return member
 }
 
 // indexEnabled is home_visibility_index.enabled.
 func (o *owner) indexEnabled() bool {
-	if o.id == "" || !killSwitchOn(o.env(EnvIndexEnabled)) {
+	if o.id == "" || !killSwitchOn(o.get(EnvIndexEnabled)) {
 		return false
 	}
-	if slices.Contains(splitList(o.env(EnvIndexOwners)), o.id) || bucket(o.id, "home-index-serve") < percent(o.env(EnvIndexPercent)) {
+	if slices.Contains(splitList(o.get(EnvIndexOwners)), o.id) || bucket(o.id, "home-index-serve") < percent(o.get(EnvIndexPercent)) {
 		return true
 	}
-	return lower(o.env(EnvIndexStage)) == "beta" && o.clientSeen()
+	return lower(o.get(EnvIndexStage)) == "beta" && o.clientSeen()
 }
 
 // cutoff is home_visibility_index.cutoff without the first-use certify and create.
-func (o *owner) cutoff(now time.Time) (*time.Time, CutoffOutcome) {
-	fence, ok := writerFence(o.env(EnvIndexWriterSet))
-	if !ok || now.Before(fence) {
+func (o *owner) cutoff() (*time.Time, CutoffOutcome) {
+	fence, ok := writerFence(o.get(EnvIndexWriterSet))
+	if !ok || o.now.Before(fence) {
 		return nil, CutoffUnfenced
+	}
+	if stored, missing, hit := o.c.cutoff(o.id, o.now); hit {
+		if missing {
+			return nil, CutoffMissing
+		}
+		return raise(stored, fence), CutoffCached
 	}
 	fields, found, err := o.rd.cutoff()
 	if err != nil {
-		return nil, CutoffError
+		return nil, CutoffError // not cached, as in Python
 	}
 	stored, isTime := fields["cutoff"].(time.Time)
 	if !found || !isTime {
+		o.c.putCutoffMissing(o.id, o.now)
 		return nil, CutoffMissing
 	}
-	value := stored
-	if fence.After(value) {
-		value = fence
+	o.c.putCutoff(o.id, stored)
+	return raise(stored, fence), CutoffStored
+}
+
+// raise is max(stored, fence): a cutoff stored before the fence existed is raised to it.
+func raise(stored, fence time.Time) *time.Time {
+	if fence.After(stored) {
+		stored = fence
 	}
-	return &value, CutoffStored
+	return &stored
 }
 
 // clientSeen is beta_client_marker.client_seen_cached: the episodes client-seen marker.
 func (o *owner) clientSeen() bool {
-	if !o.seenRead {
-		o.seenRead, o.seen = true, o.id != "" && o.rd.exists("episodes:client_seen:"+o.id)
+	if !o.seenAsked {
+		o.seenAsked = true
+		o.seen = o.marker(o.c.seen, "episodes:client_seen:")
 	}
 	return o.seen
 }
 
-// capable is client_capability.capable_cached. Read at most once per request, as Python's
-// v3 admission asks it at most once.
+// capable is client_capability.capable_cached. v3 admission asks it at most once.
 func (o *owner) capable() bool {
-	return o.id != "" && o.rd.exists("conversations_v3:client_capable:"+o.id)
+	return o.marker(o.c.capable, "conversations_v3:client_capable:")
 }
 
-// inCohort is in_rollout_cohort through utils/rollout_cohorts._in_rollout_cohort. Unknown
-// membership (a read fault, a malformed document, an invalid OMI_ENV_STAGE) is a miss for
-// conversations-v3 and an admitting fallback for the holdout: false either way.
-func (o *owner) inCohort(name string, legacy []string) bool {
-	if !validUID(o.id) {
+// marker reads one Redis marker through its cache. Both Python readers fail closed and cache
+// the miss, so a fault is cached as absent too.
+func (o *owner) marker(cache *ttlCache[bool], prefix string) bool {
+	if o.id == "" {
 		return false
+	}
+	if v, hit := cache.get(o.id, o.now); hit {
+		return v
+	}
+	v, err := o.rd.exists(prefix + o.id)
+	if err != nil {
+		o.fault(FaultMarkerRead)
+	}
+	cache.put(o.id, v, o.now.Add(markerTTL))
+	return v
+}
+
+// inCohort is in_rollout_cohort through utils/rollout_cohorts._in_rollout_cohort. known is
+// false where Python raises RolloutCohortUnavailable for the holdout: membership unknown or
+// OMI_ENV_STAGE invalid. Either way the answer is false.
+func (o *owner) inCohort(name string, legacy []string) (member, known bool) {
+	if !validUID(o.id) {
+		return false, true
 	}
 	members, ok := o.membership()
 	if !ok {
-		return false
+		return false, false
 	}
-	stage := o.env(EnvRolloutStage)
-	if stage == "" {
-		stage = "local"
-	}
-	switch lower(stage) {
+	stage := lower(o.getOr(EnvRolloutStage, "local"))
+	switch stage {
 	case "prod", "dev", "local", "offline":
 	default:
-		return false
+		return false, false
 	}
-	if value, listed := members[lower(stage)][name]; listed {
-		return value
+	if value, listed := members[stage][name]; listed {
+		return value, true
 	}
-	return slices.Contains(legacy, o.id)
+	return slices.Contains(legacy, o.id), true
 }
 
-// membership is database/rollout_cohorts._read_memberships: an absent document has no
-// memberships; a document without a cohorts map of boolean maps is unknown membership.
+// membership is the cached database/rollout_cohorts.read_memberships: an absent document has
+// no memberships; a failed read or a document that is not a cohorts map of boolean maps is
+// unknown, and Python caches that for the TTL too.
 func (o *owner) membership() (map[string]map[string]bool, bool) {
-	if o.cohortsRead {
-		return o.members, o.cohorts
+	if m, hit := o.c.members.get(o.id, o.now); hit {
+		return m.flags, m.known
 	}
-	o.cohortsRead = true
+	m := o.readMembership()
+	o.c.members.put(o.id, m, o.now.Add(membershipTTL))
+	return m.flags, m.known
+}
+
+func (o *owner) readMembership() membership {
 	fields, found, err := o.rd.cohorts()
 	if err != nil {
-		return nil, false
+		o.fault(FaultCohortRead)
+		return membership{}
 	}
-	o.cohorts, o.members = true, map[string]map[string]bool{}
 	if !found {
-		return o.members, true
+		return membership{flags: map[string]map[string]bool{}, known: true}
 	}
-	raw, isMap := fields["cohorts"].(map[string]any)
-	if !isMap {
-		o.cohorts = false
+	flags, ok := parseCohorts(fields["cohorts"])
+	if !ok {
+		o.fault(FaultCohortMalformed)
+		return membership{}
+	}
+	return membership{flags: flags, known: true}
+}
+
+func parseCohorts(raw any) (map[string]map[string]bool, bool) {
+	envs, ok := raw.(map[string]any)
+	if !ok {
 		return nil, false
 	}
-	for env, flags := range raw {
-		inner, isFlags := flags.(map[string]any)
-		if !isFlags {
-			o.cohorts = false
+	out := make(map[string]map[string]bool, len(envs))
+	for env, flags := range envs {
+		inner, ok := flags.(map[string]any)
+		if !ok {
 			return nil, false
 		}
-		o.members[env] = map[string]bool{}
+		out[env] = make(map[string]bool, len(inner))
 		for key, value := range inner {
-			b, isBool := value.(bool)
-			if !isBool {
-				o.cohorts = false
+			b, ok := value.(bool)
+			if !ok {
 				return nil, false
 			}
-			o.members[env][key] = b
+			out[env][key] = b
 		}
 	}
-	return o.members, true
+	return out, true
 }
 
 // validUID is config.rollout_cohorts.valid_uid.
 func validUID(uid string) bool {
 	return uid != "" && strings.TrimSpace(uid) == uid && !strings.Contains(uid, "/") &&
 		!strings.HasPrefix(uid, "_ramp") && len(uid) <= 256
-}
-
-// writerFence is home_visibility_index.writer_fence: an aware ISO-8601 time, else none.
-func writerFence(raw string) (time.Time, bool) {
-	raw = strings.ReplaceAll(strings.TrimSpace(raw), "Z", "+00:00")
-	if raw == "" {
-		return time.Time{}, false
-	}
-	for _, layout := range []string{
-		"2006-01-02T15:04:05.999999999-07:00", "2006-01-02 15:04:05.999999999-07:00",
-		"2006-01-02T15:04-07:00", "2006-01-02 15:04-07:00",
-	} {
-		if t, err := time.Parse(layout, raw); err == nil {
-			return t, true
-		}
-	}
-	return time.Time{}, false
 }
 
 // bucket is home_visibility_index._bucket: a stable 0-100 position of an owner per salt.

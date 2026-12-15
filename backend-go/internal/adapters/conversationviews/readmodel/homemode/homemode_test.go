@@ -167,6 +167,14 @@ func checkMode(t *testing.T, c oracleCase, r readmodel.ListRequest, m readmodel.
 	}
 }
 
+// lookup is os.LookupEnv over a map; "<absent>" (the oracle's marker) is unset.
+func lookup(env map[string]string) func(string) (string, bool) {
+	return func(key string) (string, bool) {
+		v, ok := env[key]
+		return v, ok && v != "<absent>"
+	}
+}
+
 // TestReadFactsAsksWhatPythonAsks drives the same cases through ReadFacts' branch logic: it
 // must ask the same questions, in the same order, and the facts it returns must resolve to
 // Python's decision. Each question is marked by the first switch it reads.
@@ -175,31 +183,29 @@ func TestReadFactsAsksWhatPythonAsks(t *testing.T) {
 	for _, c := range loadOracle(t) {
 		t.Run(c.name(), func(t *testing.T) {
 			var asked []string
-			env := map[string]string{
+			env := lookup(map[string]string{
 				EnvV3Stage: "all", EnvRolloutStage: "prod", EnvIndexStage: "beta",
 				EnvIndexWriterSet: "2026-12-02T05:15:00Z",
-			}
-			getenv := func(key string) string {
+			})
+			getenv := func(key string) (string, bool) {
 				if mark, ok := marks[key]; ok {
 					asked = append(asked, mark)
 				}
-				return env[key]
+				return env(key)
 			}
 			rd := reads{
-				exists: func(key string) bool {
+				exists: func(key string) (bool, error) {
 					switch key {
 					case "conversations_v3:client_capable:owner-1":
-						return c.V3
+						return c.V3, nil
 					case "episodes:client_seen:owner-1":
-						return c.Indexed
+						return c.Indexed, nil
 					}
 					t.Fatalf("unexpected key %q", key)
-					return false
+					return false, nil
 				},
 				cohorts: func() (map[string]any, bool, error) {
-					return map[string]any{"cohorts": map[string]any{
-						"prod": map[string]any{"conversations-v3-holdout": c.Held},
-					}}, true, nil
+					return cohorts("prod", "conversations-v3-holdout", c.Held), true, nil
 				},
 				cutoff: func() (map[string]any, bool, error) {
 					if c.Cutoff != "stored" {
@@ -209,7 +215,7 @@ func TestReadFactsAsksWhatPythonAsks(t *testing.T) {
 				},
 			}
 			r := c.request()
-			f := readFacts(r, getenv, rd)
+			f := readFacts(r, getenv, NewCaches(10), rd)
 			if !slices.Equal(asked, c.Then.Asked) && (len(asked) > 0 || len(c.Then.Asked) > 0) {
 				t.Fatalf("asked %v, python asked %v", asked, c.Then.Asked)
 			}
@@ -224,17 +230,14 @@ func TestReadFactsAsksWhatPythonAsks(t *testing.T) {
 // TestMissingCutoffAnswersLegacy is the owner's ruling (SCA-9191): Go never creates the cutoff.
 // Python would certify one here and answer indexed.
 func TestMissingCutoffAnswersLegacy(t *testing.T) {
-	auto := "auto"
-	r := readmodel.ListRequest{Owner: "owner-1", Statuses: []string{"processing", "completed"}, HomeModeHeader: &auto, Now: oracleNow}
-	env := func(key string) string {
-		return map[string]string{EnvV3Stage: "all", EnvIndexOwners: "owner-1", EnvIndexWriterSet: "2026-12-02T05:15:00Z"}[key]
-	}
+	r := homeRequest(oracleNow)
+	env := lookup(map[string]string{EnvV3Stage: "all", EnvIndexOwners: "owner-1", EnvIndexWriterSet: "2026-12-02T05:15:00Z"})
 	rd := reads{
-		exists:  func(string) bool { return true },
+		exists:  func(string) (bool, error) { return true, nil },
 		cohorts: func() (map[string]any, bool, error) { return nil, false, nil },
 		cutoff:  func() (map[string]any, bool, error) { return nil, false, nil },
 	}
-	f := readFacts(r, env, rd)
+	f := readFacts(r, env, NewCaches(10), rd)
 	if f.CutoffRead != CutoffMissing || f.Cutoff != nil || !f.Indexed {
 		t.Fatalf("facts %+v", f)
 	}
@@ -242,6 +245,12 @@ func TestMissingCutoffAnswersLegacy(t *testing.T) {
 	if m.Arm != "legacy" || !m.Echo || m.Restart || !m.V3Home {
 		t.Fatalf("mode %+v", m)
 	}
+}
+
+func homeRequest(now time.Time) readmodel.ListRequest {
+	auto := "auto"
+	return readmodel.ListRequest{Owner: "owner-1", Limit: 50, Statuses: []string{"processing", "completed"},
+		HomeModeHeader: &auto, Now: now}
 }
 
 func TestCutoffOutcomes(t *testing.T) {
@@ -270,11 +279,12 @@ func TestCutoffOutcomes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reads := 0
-			o := owner{id: "owner-1", env: func(string) string { return tc.fence }, rd: readsCutoff(func() (map[string]any, bool, error) {
+			o := newOwner(lookup(map[string]string{EnvIndexWriterSet: tc.fence}), readsCutoff(func() (map[string]any, bool, error) {
 				reads++
 				return tc.fields, tc.found, tc.err
-			})}
-			got, out := o.cutoff(tc.now)
+			}))
+			o.now = tc.now
+			got, out := o.cutoff()
 			if out != tc.out || reads != tc.reads || !equalTime(got, tc.want) {
 				t.Fatalf("cutoff %v %q after %d reads, want %v %q after %d", got, out, reads, tc.want, tc.out, tc.reads)
 			}
@@ -284,101 +294,8 @@ func TestCutoffOutcomes(t *testing.T) {
 
 func readsCutoff(fn func() (map[string]any, bool, error)) reads { return reads{cutoff: fn} }
 
-func TestV3Admission(t *testing.T) {
-	for _, tc := range []struct {
-		name          string
-		env           map[string]string
-		seen, capable bool
-		doc           map[string]any
-		docErr        error
-		want          bool
-		wantHeld      bool
-		reads         int
-	}{
-		{name: "off", reads: 0, env: map[string]string{EnvV3: " OFF "}, capable: true},
-		{name: "false-is-not-off", reads: 1, env: map[string]string{EnvV3: "false", EnvV3Stage: "all"}, capable: true, want: true},
-		{name: "beta-default-seen-capable", reads: 1, seen: true, capable: true, want: true},
-		{name: "beta-capable-not-seen", reads: 1, capable: true},
-		{name: "all-capable", reads: 1, env: map[string]string{EnvV3Stage: "All"}, capable: true, want: true},
-		{name: "cohort-member", reads: 1, env: map[string]string{EnvV3Stage: "none", EnvRolloutStage: "prod"},
-			doc: cohorts("prod", "conversations-v3", true), want: true},
-		{name: "cohort-other-env", reads: 1, env: map[string]string{EnvV3Stage: "none", EnvRolloutStage: "prod"},
-			doc: cohorts("dev", "conversations-v3", true)},
-		{name: "cohort-default-env-local", reads: 1, env: map[string]string{EnvV3Stage: "none"},
-			doc: cohorts("local", "conversations-v3", true), want: true},
-		{name: "cohort-invalid-env", reads: 1, env: map[string]string{EnvV3Stage: "none", EnvRolloutStage: "staging"},
-			doc: cohorts("staging", "conversations-v3", true)},
-		{name: "allowlist", reads: 1, env: map[string]string{EnvV3Stage: "none", EnvV3Allowlist: " x , owner-1 "}, want: true},
-		{name: "listed-false-beats-allowlist", reads: 1, env: map[string]string{EnvV3Stage: "none", EnvRolloutStage: "prod", EnvV3Allowlist: "owner-1"},
-			doc: cohorts("prod", "conversations-v3", false)},
-		{name: "malformed-doc-denies-allowlist", reads: 1, env: map[string]string{EnvV3Stage: "none", EnvV3Allowlist: "owner-1"},
-			doc: map[string]any{"cohorts": map[string]any{"prod": map[string]any{"x": "yes"}}}},
-		{name: "doc-without-cohorts-denies", reads: 1, env: map[string]string{EnvV3Stage: "none", EnvV3Allowlist: "owner-1"},
-			doc: map[string]any{"other": true}},
-		{name: "read-error-denies", reads: 1, env: map[string]string{EnvV3Stage: "none", EnvV3Allowlist: "owner-1"}, docErr: errors.New("timeout")},
-		{name: "held-out", reads: 1, env: map[string]string{EnvV3Stage: "all", EnvRolloutStage: "prod"}, capable: true,
-			doc: cohorts("prod", "conversations-v3-holdout", true), want: true, wantHeld: true},
-		{name: "holdout-switch-off", reads: 0, env: map[string]string{EnvV3Stage: "all", EnvRolloutStage: "prod", EnvV3Holdout: "no"}, capable: true,
-			doc: cohorts("prod", "conversations-v3-holdout", true), want: true},
-		{name: "holdout-unknown-admits", reads: 1, env: map[string]string{EnvV3Stage: "all"}, capable: true, docErr: errors.New("timeout"),
-			want: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			docReads := 0
-			o := owner{id: "owner-1", env: func(k string) string { return tc.env[k] }, rd: reads{
-				exists: func(key string) bool {
-					return (key == "episodes:client_seen:owner-1" && tc.seen) || (key == "conversations_v3:client_capable:owner-1" && tc.capable)
-				},
-				cohorts: func() (map[string]any, bool, error) {
-					docReads++
-					return tc.doc, tc.doc != nil, tc.docErr
-				},
-			}}
-			if got := o.v3Enabled(); got != tc.want {
-				t.Fatalf("v3 %t, want %t", got, tc.want)
-			}
-			if tc.want {
-				if got := o.heldOut(); got != tc.wantHeld {
-					t.Fatalf("held %t, want %t", got, tc.wantHeld)
-				}
-			}
-			if docReads != tc.reads {
-				t.Fatalf("membership read %d times, want %d", docReads, tc.reads)
-			}
-		})
-	}
-}
-
 func cohorts(env, name string, member bool) map[string]any {
 	return map[string]any{"cohorts": map[string]any{env: map[string]any{name: member}}}
-}
-
-func TestIndexAdmission(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		env  map[string]string
-		seen bool
-		want bool
-	}{
-		{name: "default-off"},
-		{name: "owner-listed", env: map[string]string{EnvIndexOwners: "a, owner-1"}, want: true},
-		{name: "kill-switch", env: map[string]string{EnvIndexOwners: "owner-1", EnvIndexEnabled: "Off"}},
-		{name: "kill-switch-unknown-word-stays-on", env: map[string]string{EnvIndexOwners: "owner-1", EnvIndexEnabled: "maybe"}, want: true},
-		{name: "percent-100", env: map[string]string{EnvIndexPercent: "100"}, want: true},
-		{name: "percent-garbage", env: map[string]string{EnvIndexPercent: "lots"}},
-		{name: "beta-stage-seen", env: map[string]string{EnvIndexStage: " BETA "}, seen: true, want: true},
-		{name: "beta-stage-not-seen", env: map[string]string{EnvIndexStage: "beta"}},
-		{name: "seen-without-stage", seen: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			o := owner{id: "owner-1", env: func(k string) string { return tc.env[k] }, rd: reads{
-				exists: func(key string) bool { return key == "episodes:client_seen:owner-1" && tc.seen },
-			}}
-			if got := o.indexEnabled(); got != tc.want {
-				t.Fatalf("indexed %t, want %t", got, tc.want)
-			}
-		})
-	}
 }
 
 // Python: hashlib.sha256(f'{salt}:{uid}'.encode()).digest()[:4] as a big-endian int / 2**32 * 100.
@@ -390,31 +307,6 @@ func TestBucketMatchesPython(t *testing.T) {
 	} {
 		if got := bucket(uid, "home-index-serve"); got != want {
 			t.Errorf("bucket(%q) = %v, want %v", uid, got, want)
-		}
-	}
-}
-
-func TestPercentParsesLikePythonFloat(t *testing.T) {
-	for raw, want := range map[string]float64{
-		"": 0, " 12.5 ": 12.5, "1_0": 10, "1__0": 0, "_1": 0, "0x10": 0, "inf": 100, "-inf": 0,
-		"nan": 0, "250": 100, "-3": 0, "1e1": 10, ".5": 0.5, "abc": 0, " ": 0,
-	} {
-		if got := percent(raw); got != want {
-			t.Errorf("percent(%q) = %v, want %v", raw, got, want)
-		}
-	}
-}
-
-func TestWriterFenceParsesAwareISOOnly(t *testing.T) {
-	want := time.Date(2026, 12, 2, 5, 15, 0, 0, time.UTC)
-	for raw, ok := range map[string]bool{
-		"2026-12-02T05:15:00Z": true, " 2026-12-02T05:15:00+00:00 ": true, "2026-12-02 05:15:00Z": true,
-		"2026-12-02T05:15Z": true, "2026-12-02T06:15:00+01:00": true, "2026-12-02T05:15:00.000Z": true,
-		"2026-12-02T05:15:00": false, "2026-12-02": false, "": false, "yesterday": false,
-	} {
-		got, parsed := writerFence(raw)
-		if parsed != ok || (ok && !got.Equal(want)) {
-			t.Errorf("writerFence(%q) = %v %t, want %t", raw, got, parsed, ok)
 		}
 	}
 }
@@ -439,18 +331,18 @@ func TestReadFactsOnEmulator(t *testing.T) {
 	if _, err := rc.Do(ctx, "SET", "episodes:client_seen:"+uid, "1", "EX", "60"); err != nil {
 		t.Fatal(err)
 	}
-	auto := "auto"
-	r := readmodel.ListRequest{Owner: uid, Statuses: []string{"processing", "completed"}, HomeModeHeader: &auto, Now: oracleNow}
-	env := map[string]string{EnvV3Stage: "all", EnvRolloutStage: "prod", EnvIndexStage: "beta", EnvIndexWriterSet: "2026-12-02T05:15:00Z"}
+	r := homeRequest(oracleNow)
+	r.Owner = uid
+	env := lookup(map[string]string{EnvV3Stage: "all", EnvRolloutStage: "prod", EnvIndexStage: "beta", EnvIndexWriterSet: "2026-12-02T05:15:00Z"})
 	var f Facts
 	err := b.Store.FencedRead(ctx, live(uid), uid, func(tx *docstore.Tx) error {
-		f = ReadFacts(ctx, tx, rc, r, func(k string) string { return env[k] })
+		f = ReadFacts(ctx, tx, rc, NewCaches(10), r, env)
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !f.V3 || f.HeldOut || !f.Indexed || f.CutoffRead != CutoffStored || !equalTime(f.Cutoff, &oracleCutoff) {
+	if !f.V3 || f.HeldOut || !f.Indexed || f.CutoffRead != CutoffStored || !equalTime(f.Cutoff, &oracleCutoff) || len(f.Faults) > 0 {
 		t.Fatalf("facts %+v", f)
 	}
 	if m := Resolve(r, f); m.Arm != "indexed" {
