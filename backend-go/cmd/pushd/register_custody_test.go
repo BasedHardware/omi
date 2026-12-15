@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
@@ -47,5 +48,13 @@ func TestCustodyPortsAreCompleteOnlyWithEveryPort(t *testing.T) {
 		if p.complete() {
 			t.Fatalf("custody without %s must be incomplete", name)
 		}
+	}
+	// A binary without PUSHD_CUSTODY=live has no custody ports (wiring.go), and serve refuses it.
+	if (custodyPorts{}).complete() {
+		t.Fatal("no custody ports must be incomplete")
+	}
+	_, err := readConfig(liveEnv(map[string]string{"PUSHD_MODE": "serve", "PUSHD_DEV_WEBHOOKS": "live", "PUSHD_FCM": "live"}))
+	if err == nil || !strings.Contains(err.Error(), "PUSHD_CUSTODY=live") {
+		t.Fatalf("serve without custody ports: %v", err)
 	}
 }

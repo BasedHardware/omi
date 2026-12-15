@@ -441,9 +441,18 @@ func TestAudioCustodyOptInReceivesEachReceipt(t *testing.T) {
 func TestDrainRegistryAbandonsWhatItCannotRetain(t *testing.T) {
 	t.Parallel()
 	f := newCustodyFixture()
-	f.tokens.setBlock("seal", make(chan struct{})) // retained drains never finish
+	gate := make(chan struct{})
+	f.tokens.setBlock("seal", gate) // retained drains do not finish until cleanup
 	m := newMetrics()
 	r := newDrainRegistry(m, f.session(m).log)
+	t.Cleanup(func() {
+		close(gate)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 10*time.Second)
+		defer cancel()
+		if err := r.shutdown(ctx, time.Second); err != nil {
+			t.Errorf("blocked drains not released: %v", err)
+		}
+	})
 	sessions := make([]*custodySession, 0, maxRetainedDrains+1)
 	for i := range maxRetainedDrains + 1 {
 		c := f.session(m)
