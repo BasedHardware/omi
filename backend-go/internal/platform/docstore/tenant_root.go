@@ -75,3 +75,39 @@ func (s *Store) ScanTenantChildrenUnfenced(ctx context.Context, live Live, scan 
 	}
 	return result, nil
 }
+
+// ScanTenantRangeUnfenced reads full documents of users/{live.Tenant()}/{collection}
+// whose ids lie in [from, until), ascending, one page of at most limit rows after the
+// optional id after. Like ScanTenantChildrenUnfenced it has no deletion fence of its own:
+// every route whose unit reaches this read must declare Policy.Deletion ==
+// apix.GateEnforced (cmd/apid TestUnfencedReadsSitBehindTheDeletionGate). It must never
+// authorize a write or an external effect.
+func (s *Store) ScanTenantRangeUnfenced(ctx context.Context, live Live, collection, from, until, after string, limit int) ([]ScanRow, error) {
+	parent, err := Doc("users", live.Tenant())
+	if err != nil || limit <= 0 || limit > 500 || !validSegment(collection) || !validSegment(from) || !validSegment(until) ||
+		from >= until || after != "" && (!validSegment(after) || after < from || after >= until) {
+		return nil, ErrPath
+	}
+	if err = live.Err(); err != nil {
+		return nil, err
+	}
+	children := s.client.Doc(parent.path).Collection(collection)
+	query := children.Where(firestore.DocumentID, ">=", children.Doc(from)).Where(firestore.DocumentID, "<", children.Doc(until)).
+		OrderBy(firestore.DocumentID, firestore.Asc)
+	if after != "" {
+		query = query.StartAfter(children.Doc(after))
+	}
+	rows, err := query.Limit(limit).Documents(ctx).GetAll()
+	if err != nil {
+		return nil, classify(err)
+	}
+	if err = live.Err(); err != nil {
+		return nil, err
+	}
+	result := make([]ScanRow, 0, len(rows))
+	for _, row := range rows {
+		_, path, _ := strings.Cut(row.Ref.Path, "/documents/")
+		result = append(result, ScanRow{Path: path, Fields: row.Data(), UpdateTime: row.UpdateTime})
+	}
+	return result, nil
+}

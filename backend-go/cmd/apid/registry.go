@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"os"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/accountreadsstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/adminopstailstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/appsstore"
@@ -14,6 +16,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/taskintegrationsstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/updatesstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/usagequotastore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/adminopstail"
 	"github.com/BasedHardware/omi/backend-go/internal/api/appscatalog"
 	"github.com/BasedHardware/omi/backend-go/internal/api/desktop"
@@ -48,6 +51,7 @@ func requiresRedis(name string) bool {
 		"speech-stt-availability",
 		"task-integrations-reads",
 		"task-presence",
+		"usage-quota",
 		"userstail",
 		"workstreams":
 		return false
@@ -124,6 +128,21 @@ func (b *batch) sttAvailability() (apix.Unit, error) { return transcribehttp.Ava
 
 func (b *batch) taskIntegrationReads() (apix.Unit, error) {
 	return taskintegrations.ReadsUnit(taskintegrationsstore.New(b.docs, nil, nil, nil))
+}
+
+// usageQuota refuses a request carrying a BYOK key header (503): the URL map's header
+// guard keeps those on Python. The refusal counter is registered at startup, so it reads 0
+// until one reaches apid.
+func (b *batch) usageQuota() (apix.Unit, error) {
+	if b.metrics == nil {
+		return apix.Unit{}, errors.New("usage-quota requires the metrics registry")
+	}
+	refused := prometheus.NewCounter(prometheus.CounterOpts{Name: "omi_apid_usage_quota_byok_refusals_total",
+		Help: "Usage-quota requests apid refused (503) because they carried an X-BYOK key header the URL map should have kept on Python."})
+	if err := b.metrics.Register(refused); err != nil {
+		return apix.Unit{}, err
+	}
+	return userstail.UsageQuotaUnit(usagequotastore.New(b.docs, clock.System{}), refused.Inc)
 }
 
 func (b *batch) catalog() (apix.Unit, error) {

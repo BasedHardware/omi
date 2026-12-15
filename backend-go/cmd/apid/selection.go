@@ -91,6 +91,7 @@ func registeredUnits() registry {
 			"/v2/firmware/latest", "/v2/firmware/stable", "/v2/firmware/version",
 			"/v2/desktop/appcast.xml", "/v2/desktop/download/latest", "/v2/desktop/download/beta",
 			"/v2/desktop/update-feed/windows", "/v2/desktop/download/windows"),
+		readUnit(userstail.UsageQuotaDeclaration(), (*batch).usageQuota),
 		mixed((*batch).content),
 		full((*batch).notifications),
 		mixed((*batch).users, "/v1/users/language", "/v1/users/transcription-preferences"),
