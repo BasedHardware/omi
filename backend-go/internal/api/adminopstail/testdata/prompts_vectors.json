@@ -100,6 +100,17 @@
       "trigger_count": 0,
       "trigger_kind": "app_launch",
       "type": "nps"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "m-frac-build",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Fractional",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
      }
     ]
    }
@@ -319,6 +330,17 @@
       "trigger_count": 0,
       "trigger_kind": "app_launch",
       "type": "nps"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "m-frac-build",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Fractional",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
      }
     ]
    }
@@ -412,6 +434,17 @@
       "trigger_count": 0,
       "trigger_kind": "app_launch",
       "type": "nps"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "m-frac-build",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Fractional",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
      }
     ]
    }
@@ -609,6 +642,17 @@
       "trigger_count": 0,
       "trigger_kind": "app_launch",
       "type": "nps"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "m-frac-build",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Fractional",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
      }
     ]
    }
@@ -702,6 +746,17 @@
       "trigger_count": 0,
       "trigger_kind": "app_launch",
       "type": "nps"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "m-frac-build",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Fractional",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
      }
     ]
    }
@@ -899,6 +954,17 @@
       "trigger_count": 0,
       "trigger_kind": "app_launch",
       "type": "nps"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "m-frac-build",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Fractional",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
      }
     ]
    }
@@ -981,6 +1047,17 @@
       "trigger_count": 0,
       "trigger_kind": "app_launch",
       "type": "nps"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "m-frac-build",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Fractional",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
      }
     ]
    }
@@ -1156,6 +1233,17 @@
       "trigger_count": 0,
       "trigger_kind": "app_launch",
       "type": "nps"
+     },
+     {
+      "cta_label": null,
+      "cta_url": null,
+      "id": "m-frac-build",
+      "max_per_day": 1,
+      "options": [],
+      "question": "Fractional",
+      "trigger_count": 0,
+      "trigger_kind": "app_launch",
+      "type": "banner"
      }
     ]
    }
@@ -1251,6 +1339,14 @@
    "id": "k-explicit",
    "question": "Explicit id",
    "type": "stars"
+  },
+  {
+   "audience": {
+    "min_build": 499.5
+   },
+   "id": "m-frac-build",
+   "question": "Fractional",
+   "type": "banner"
   },
   {
    "audience": {

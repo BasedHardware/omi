@@ -25,7 +25,12 @@ func matches(doc Object, uid, channel string, build int) bool {
 	if len(channels) > 0 && !slices.Contains(channels, any(channel)) {
 		return false
 	}
-	if minBuild := number(a["min_build"], 0); build != 0 && minBuild != 0 && int64(build) < minBuild {
+	// Python compares min_build without int(), so a double keeps its fraction.
+	minBuild, ok := a["min_build"].(float64)
+	if !ok {
+		minBuild = float64(number(a["min_build"], 0))
+	}
+	if build != 0 && minBuild != 0 && float64(build) < minBuild {
 		return false
 	}
 	digest := sha256.Sum256([]byte(fmt.Sprint(doc["id"]) + ":" + uid))

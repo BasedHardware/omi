@@ -40,6 +40,7 @@ DOCS = [
     {'_id': 'i-badtype', 'type': 'slider', 'question': 'No'},
     {'_id': 'j-noquestion', 'type': 'stars'},
     {'_id': 'k-renamed', 'id': 'k-explicit', 'type': 'stars', 'question': 'Explicit id'},
+    {'_id': 'm-frac-build', 'type': 'banner', 'question': 'Fractional', 'audience': {'min_build': 499.5}},
     {'_id': 'l-empty-channels', 'type': 'nps', 'question': 'All', 'audience': {'channels': []}},
 ]
 QUERIES = [

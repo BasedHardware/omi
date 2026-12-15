@@ -175,7 +175,6 @@ func (e endpoint) policy() apix.Policy {
 	case "prompts":
 		// Python's get_current_user_uid also admits the admin-key UID form.
 		p.Auth = append(p.Auth, apix.AuthAdminKeyUID)
-		p.DataDomain = apix.DomainUserProfile
 	}
 	return p
 }
