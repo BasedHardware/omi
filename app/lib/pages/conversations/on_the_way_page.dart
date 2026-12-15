@@ -15,12 +15,14 @@ import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/pages/conversations/recording_display_date.dart';
 import 'package:omi/pages/conversations/widgets/phone_recordings.dart';
+import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
+import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -128,9 +130,14 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
                   child: Text(
                     pipeline.transferring
                         ? l.onTheWayMovingFromOmi
-                        : online
-                            ? l.onTheWayUploadsByItself
-                            : l.onTheWayUploadsWhenOnline,
+                        : !online
+                            ? l.onTheWayUploadsWhenOnline
+                            // A server pause is not an upload: Offline Sync's cooldown title.
+                            : pipeline.state == AudioPipelineState.uploading &&
+                                    p.isRateLimited &&
+                                    p.rateLimitReason != RateLimitReason.edgeThrottle
+                                ? syncCooldownTitle(p.rateLimitReason, l)
+                                : l.onTheWayUploadsByItself,
                     style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
                   ),
                 ),

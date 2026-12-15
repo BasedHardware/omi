@@ -20,6 +20,7 @@ class DeviceStatsRow extends StatelessWidget {
     required this.onDeviceSeconds,
     this.pipeline = AudioPipelineStatus.calm,
     this.onOpenCatchUp,
+    this.uploadsPausedTitle,
     this.showUnknownBattery = false,
     this.batteryStuck = false,
   });
@@ -42,6 +43,10 @@ class DeviceStatsRow extends StatelessWidget {
 
   /// Opens On the Way. Set only when there is something there to see.
   final VoidCallback? onOpenCatchUp;
+
+  /// The server cooldown's title, as Offline Sync shows it, while uploads are paused. Phone
+  /// audio then reads as paused, not uploading; transfers, failures and offline keep their tiles.
+  final String? uploadsPausedTitle;
 
   @override
   Widget build(BuildContext context) {
@@ -98,7 +103,7 @@ class DeviceStatsRow extends StatelessWidget {
         // Nothing on the pendant: the phone's normal uploads are the figure, not "On Device 0s".
         AudioPipelineState.uploading when onDeviceSeconds <= 0 => _StatTile(
             key: const Key('device_stat_uploading'),
-            label: l10n.onTheWayDayUploading,
+            label: uploadsPausedTitle ?? l10n.onTheWayDayUploading,
             value: OmiDuration.compact(_minutes(pipeline.phoneSeconds), l10n),
             onTap: onOpenCatchUp,
           ),
@@ -107,9 +112,11 @@ class DeviceStatsRow extends StatelessWidget {
             label: l10n.onDevice,
             value: OmiDuration.compact(_minutes(onDeviceSeconds), l10n),
             caption: onDeviceSeconds > 0 ? l10n.deviceToSync : null,
-            secondCaption: pipeline.state == AudioPipelineState.uploading
-                ? l10n.deviceUploadingQueue(OmiDuration.compact(_minutes(pipeline.phoneSeconds), l10n))
-                : null,
+            secondCaption: pipeline.state != AudioPipelineState.uploading
+                ? null
+                : uploadsPausedTitle != null
+                    ? '$uploadsPausedTitle · ${OmiDuration.compact(_minutes(pipeline.phoneSeconds), l10n)}'
+                    : l10n.deviceUploadingQueue(OmiDuration.compact(_minutes(pipeline.phoneSeconds), l10n)),
             onTap: onOpenCatchUp,
           ),
       },

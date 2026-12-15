@@ -22,6 +22,7 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
+import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/sync/audio_pipeline_status.dart';
@@ -86,10 +87,15 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
 }
 
 class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
-  _Sync({this.wals = const [], this.state = const SyncState(), this.failing = false});
+  _Sync({this.wals = const [], this.state = const SyncState(), this.failing = false, this.pausedFor});
   List<Wal> wals;
   SyncState state;
   bool failing;
+
+  /// A server cooldown in force, as [SyncRateLimiter] reports it.
+  RateLimitReason? pausedFor;
+  @override
+  RateLimitReason? get rateLimitReason => pausedFor;
   @override
   bool get uploadsFailing => failing;
   @override
@@ -103,9 +109,14 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   @override
   List<Wal> get displaySortedWals => wals;
   @override
-  bool get isRateLimited => false;
+  bool get isRateLimited => pausedFor != null;
   @override
   int get missingWalsInSeconds => wals.fold(0, (v, w) => v + w.seconds);
+  void pause(RateLimitReason? reason) {
+    pausedFor = reason;
+    notifyListeners();
+  }
+
   void update(List<Wal> next, {SyncState? state}) {
     wals = next;
     if (state != null) this.state = state;
@@ -368,6 +379,64 @@ void main() {
       await pump(tester, _Sync(wals: [_phone(minutes: 20, conversationId: 'conv-1')]), prefs: customStt);
       expect(off, findsNothing);
       expect(find.text('Automatic upload off'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  });
+
+  // A server cooldown is a pause, not an upload: the tile and On the Way say what Offline Sync says.
+  group('server pause', () {
+    final uploading = find.byKey(const Key('device_stat_uploading'));
+    const paused = 'Uploads paused for now';
+
+    testWidgets('phone audio reads paused with its amount, On the Way agrees, and expiry restores Uploading',
+        (tester) async {
+      final sync = _Sync(wals: [_phone(minutes: 2)], pausedFor: RateLimitReason.backendBusy);
+      await pump(tester, sync);
+      expect(find.descendant(of: uploading, matching: find.text(paused)), findsOneWidget);
+      expect(valueOf(tester, uploading), '2m');
+      expect(find.text('Uploading'), findsNothing);
+      await tester.tap(uploading);
+      await tester.pumpAndSettle();
+      expect(find.byType(OnTheWayPage), findsOneWidget);
+      expect(find.text(paused), findsOneWidget);
+      expect(find.textContaining('Uploads by itself'), findsNothing);
+      // The cooldown ends: the limiter's expiry notify flips both screens back.
+      sync.pause(null);
+      await tester.pump();
+      expect(find.text('Uploads by itself. Conversations fill in as it lands.'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: uploading, matching: find.text('Uploading')), findsOneWidget);
+      expect(valueOf(tester, uploading), '2m');
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('with pendant audio too, the phone amount reads paused', (tester) async {
+      await pump(
+          tester,
+          _Sync(
+              wals: [_wal(minutes: 180), _phone(minutes: 20)..timerStart += 4 * 3600],
+              pausedFor: RateLimitReason.backendBusy));
+      expect(valueOf(tester, onDevice), '3h');
+      expect(find.descendant(of: onDevice, matching: find.text('$paused · 20m')), findsOneWidget);
+      expect(find.text('20m uploading'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('a transfer or failing uploads keep their own tiles', (tester) async {
+      await pump(tester, _Sync(wals: [_wal()], state: _transferring, pausedFor: RateLimitReason.backendBusy));
+      expect(tile, findsOneWidget);
+      expect(find.text(paused), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await pump(tester, _Sync(wals: [_phone(minutes: 20)], failing: true, pausedFor: RateLimitReason.backendBusy));
+      expect(notUploading, findsOneWidget);
+      expect(find.text(paused), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('an edge throttle clears by itself and stays Uploading', (tester) async {
+      await pump(tester, _Sync(wals: [_phone(minutes: 2)], pausedFor: RateLimitReason.edgeThrottle));
+      expect(find.descendant(of: uploading, matching: find.text('Uploading')), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   });
