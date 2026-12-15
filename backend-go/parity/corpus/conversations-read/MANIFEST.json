@@ -5,6 +5,26 @@
       "sha256": "15353fefe71634eb341545c175482b1959a576ec529aa38c7499dc339fadce27"
     },
     {
+      "id": "conversations-read-budget-deadline-zero",
+      "sha256": "190515a04bb5070966a7e5f62664b568dfe18dc6ec436e76563d1b8615a60eb9"
+    },
+    {
+      "id": "conversations-read-budget-docs-home-page1",
+      "sha256": "faf5f05233d513146dd7119337e4d5d15f5ad50a88a8e4a69b052a4c50078a28"
+    },
+    {
+      "id": "conversations-read-budget-docs-home-page2",
+      "sha256": "70ff6df9210cea970a917c63c4b8fcad8960de8e32822e7e0ecc799bb6124d3c"
+    },
+    {
+      "id": "conversations-read-budget-docs-scripts-parts-last",
+      "sha256": "c7c946dc40a75801054b9b8ff8e45df7ca4ee6df48723fe0ae0a94068a550380"
+    },
+    {
+      "id": "conversations-read-budget-docs-scripts-parts-loader",
+      "sha256": "7b11094744b2a46dfb39740a8364f337a637d717ca951e4f6710f0118454abde"
+    },
+    {
       "id": "conversations-read-capture-batch-live",
       "sha256": "dddae77906021aad25b3d54571f6e50ea65db2f292eb6d3cba1f02e5136d5dcb"
     },
@@ -185,6 +205,14 @@
       "sha256": "e553f2b63d02e88d143a7cf6413976830f225b83e31cfe6cebf860bdb67623b1"
     },
     {
+      "id": "conversations-read-detail-sidecar-sealed",
+      "sha256": "22def81cf8bb98bec264c78a6bc220ce79b4414f32d98567b6d47b95aca88164"
+    },
+    {
+      "id": "conversations-read-detail-sidecar-swapped",
+      "sha256": "014134b99aae0eeb726a68b190afe3f146d9e2be37f03e8c1bb3f173572423b4"
+    },
+    {
       "id": "conversations-read-detail-source-omi-mismatch",
       "sha256": "2541c3e3214f2da85c352a01d910a058b75d2c66d831ad5554024efbabde315f"
     },
@@ -283,6 +311,10 @@
     {
       "id": "conversations-read-scripts-part-absent",
       "sha256": "7d7127a13d4c325e9b877caf1adec522faf89e8b74ddc19308e2bbed5aa5e631"
+    },
+    {
+      "id": "conversations-read-scripts-sidecar",
+      "sha256": "3c1916f79cdd08582df20fc306b26c7851048d1f6dd543494212abf6a72c1ebc"
     },
     {
       "id": "conversations-read-tie-home-page1",
