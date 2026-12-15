@@ -725,6 +725,232 @@ def sidecar_cases() -> list[dict]:
     ]
 
 
+def _segments(ids: list[str]) -> list[dict]:
+    return [
+        dict(
+            id=ident,
+            text=f'Synthetic line {n}.',
+            speaker=f'SPEAKER_0{n % 2}',
+            speaker_id=n % 2,
+            is_user=n % 2 == 0,
+            start=n * 2.5,
+            end=n * 2.5 + 2.0,
+        )
+        for n, ident in enumerate(ids)
+    ]
+
+
+SEGMENT_UUIDS = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-9222-222222222222']
+UNKNOWN_UUID = '33333333-3333-4333-a333-333333333333'
+
+
+def detail_paths_owner() -> Owner:
+    """Rows whose detail (and list) presentation changes them: citation repair, legacy recap
+    redaction, the live preview, the historical projection and photos."""
+    from utils.conversations.render import render_sections_markdown
+
+    owner = Owner('uid-test-conv-detail-paths')
+    at = lambda n: BASE - timedelta(minutes=n)  # noqa: E731
+    # 1. v3 notes whose stored body still carries UUID citation units: one known segment id
+    # (recovered into source_segment_ids) and one unknown (removed).
+    sections = [
+        {
+            'heading': 'Decisions',
+            'body_markdown': f'We agreed to ship on Friday ({SEGMENT_UUIDS[0]}). '
+            f'Review moves to Monday ({SEGMENT_UUIDS[1]}, {UNKNOWN_UUID}).',
+            'source_segment_ids': [],
+        }
+    ]
+    owner.row(
+        'dp-citations',
+        at(1),
+        v3_derived=True,
+        v3_notes_written=True,
+        transcript_segments=_segments(SEGMENT_UUIDS),
+        structured={
+            'title': 'Planning',
+            'overview': render_sections_markdown(sections),
+            'emoji': '🗓️',
+            'category': 'work',
+            'sections': sections,
+        },
+    )
+    # 2. A legacy live recap written on open while the window was still open.
+    recap = [{'heading': 'So far', 'body_markdown': 'Talking through the plan.', 'source_segment_ids': []}]
+    owner.row(
+        'dp-legacy-recap',
+        at(2),
+        v3_derived=True,
+        status='in_progress',
+        private_cloud_sync_enabled=True,
+        summary_covers_through=at(2) + timedelta(seconds=5),
+        structured={
+            'title': 'Live',
+            'overview': 'Owner overview.',
+            'emoji': '🧠',
+            'category': 'other',
+            'sections': recap,
+            'note_claims': [{'id': 'c1', 'text': 'Talking through the plan.'}],
+        },
+    )
+    # 4. A historical-tier row with no summary yet: summary_on_open.
+    owner.row(
+        'dp-historical',
+        at(4),
+        processing_tier='historical',
+        structured={'title': '', 'overview': '', 'emoji': '🧠', 'category': 'other'},
+    )
+    # 5. Two photos on one row, through Python's photo write codec.
+    owner.row('dp-photos', at(5), has_photos=True)
+    photo_owner_rows(owner, 'dp-photos', at(5), 2)
+    return owner
+
+
+def photo_owner_rows(owner: Owner, ident: str, at: datetime, count: int) -> None:
+    from database.conversations import prepare_photo_for_write
+    from models.conversation import ConversationPhoto
+
+    for n in range(count):
+        pid = f'{ident}-p{n}'
+        photo = ConversationPhoto(id=pid, base64='aGVsbG8=', description=f'Synthetic photo {n}', created_at=at)
+        stored = prepare_photo_for_write({**photo.model_dump(), 'id': pid}, owner.uid, 'standard')
+        owner.put(f'users/{owner.uid}/conversations/{ident}/photos/{pid}', stored)
+
+
+def live_preview_owner() -> Owner:
+    """3. A v3 row in progress with a live summary receipt as the v3 summary writer stores it."""
+    from database import conversations_v3_processing as v3p
+    from utils import encryption
+
+    owner = Owner('uid-test-conv-live-preview')
+    payload, stored = owner.row(
+        'lp-live',
+        BASE,
+        v3_derived=True,
+        status='in_progress',
+        private_cloud_sync_enabled=True,
+        transcript_segments=_segments(['lp-s0', 'lp-s1', 'lp-s2']),
+    )
+    covers = payload['finished_at']
+    preview = {'title': 'Live preview', 'overview': 'What has been said so far.', 'emoji': '🧠', 'category': 'other'}
+    receipt = {
+        'input': v3p._live_summary_fingerprint(payload),
+        'coverage': covers,
+        'segments': len(payload['transcript_segments']),
+        'ciphertext': encryption.encrypt(json.dumps(preview, default=str), owner.uid),
+    }
+    owner.put(f'users/{owner.uid}/conversations/lp-live', dict(stored, v3_live_summary=receipt))
+    return owner
+
+
+def raise_owner(uid: str, at: datetime, **over) -> Owner:
+    """6. A completed row with a dict where Python tests set membership: the request raises."""
+    owner = Owner(uid)
+    owner.row('rv-ok', at + timedelta(minutes=1))
+    owner.row('rv-dict', at, **over)
+    return owner
+
+
+def admission_owner() -> Owner:
+    """7. Batch captures waiting for a transcript, with current jobs in the dev stage's batch store
+    (the loopback emulator): one ready (processing), one allowance-held."""
+    owner = Owner('uid-test-conv-admission')
+    pending = CLOCK - timedelta(minutes=12)
+    waiting = dict(
+        status='completed',
+        record_lane_owner='batch_live_v1',
+        transcript_segments=[],
+        structured={'title': '', 'overview': '', 'emoji': '🧠', 'category': 'other'},
+        home_transcription_pending_at=pending,
+        home_transcription_deadline_at=pending + timedelta(hours=2),
+    )
+    owner.row('ad-processing', BASE, **waiting)
+    owner.row('ad-held', BASE - timedelta(minutes=1), **waiting)
+    jobs = 'batch_pipeline_dev_jobs'
+    owner.put(
+        f'{jobs}/job-processing',
+        {
+            'owner_id': owner.uid,
+            'conversation_id': 'ad-processing',
+            'state': 'ready',
+            'available_at': (CLOCK - timedelta(minutes=5)).timestamp(),
+        },
+    )
+    owner.put(
+        f'{jobs}/job-held',
+        {
+            'owner_id': owner.uid,
+            'conversation_id': 'ad-held',
+            'state': 'allowance_held',
+            'compute_decision': {'outcome': 'held', 'reason': 'allowance_exhausted'},
+        },
+    )
+    return owner
+
+
+def detail_path_cases() -> list[dict]:
+    paths = detail_paths_owner()
+    preview = live_preview_owner()
+    lane = {'record_lane_owner': {'lane': 'batch_live_v1'}}
+    provenance = {
+        'structured': {
+            'title': 'Held',
+            'overview': 'x',
+            'emoji': '🧠',
+            'category': 'other',
+            'title_provenance': {'k': 'v'},
+        }
+    }
+    # Finished within the 2 h settling hold, the hold's own membership tests raise (rowvisible);
+    # finished before it, the batch-admission match raises later (homeproject read_admissions).
+    settling = CLOCK - timedelta(minutes=30)
+    raise_settling_lane = raise_owner('uid-test-conv-raise-settling', settling, **lane)
+    raise_settling_provenance = raise_owner('uid-test-conv-raise-provenance', settling, **provenance)
+    raise_admission = raise_owner('uid-test-conv-raise', BASE - timedelta(minutes=1), **lane)
+    admitted = admission_owner()
+    recap = {'CONVERSATIONS_V3_LIVE_RECAP_COHORT': f'uid:{preview.uid}'}
+    dev = {'OMI_ENV_STAGE': 'dev'}
+    legacy = [['X-Omi-Home-Page-Mode', 'legacy']]
+    return [
+        detail('detail-citation-repair', paths, 'dp-citations', note='1: UUID citation units in stored v3 notes'),
+        detail('detail-legacy-recap', paths, 'dp-legacy-recap', note='2: a legacy live recap, redacted'),
+        case(
+            'inprogress-legacy-recap',
+            paths,
+            [['limit', '10'], ['statuses', 'in_progress,processing']],
+            note='2: the same row on a list; statuses=in_progress alone is capture_only and hides v3 rows',
+        ),
+        detail('detail-live-preview', preview, 'lp-live', env=recap, note='3: read_live_summary returns a preview'),
+        detail('detail-historical', paths, 'dp-historical', note='4: summary_on_open'),
+        detail('detail-photos-two', paths, 'dp-photos', note='5: two photos'),
+        case(
+            'home-detail-paths',
+            paths,
+            HOME,
+            headers=legacy,
+            note='1, 4, 5: the same rows on the Home list (photos row, historical row)',
+        ),
+        case('scripts-raise-settling-lane', raise_settling_lane, SCRIPTS, note='6: dict record_lane_owner in the hold'),
+        case(
+            'scripts-raise-settling-provenance',
+            raise_settling_provenance,
+            SCRIPTS,
+            note='6: dict title_provenance in the hold',
+        ),
+        case('scripts-raise-admission-lane', raise_admission, SCRIPTS, note='6: dict record_lane_owner, past the hold'),
+        case(
+            'home-admissions-dev',
+            admitted,
+            HOME,
+            headers=legacy,
+            env=dev,
+            note='7: processing and allowance_held admissions',
+        ),
+        detail('detail-admission-processing', admitted, 'ad-processing', env=dev),
+        detail('detail-admission-held', admitted, 'ad-held', env=dev),
+    ]
+
+
 def detail_cases() -> list[dict]:
     owner = Owner('uid-test-conv-detail')
     live = dict(status='in_progress', private_cloud_sync_enabled=True)
@@ -806,6 +1032,7 @@ def main(argv: list[str]) -> int:
         + hidden_run_cases(recorded)
         + budget_cases(recorded)
         + sidecar_cases()
+        + detail_path_cases()
     )
     seen = set()
     written = 0
