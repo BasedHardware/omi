@@ -50,9 +50,15 @@ def stages(w: dict) -> tuple:
     return tuple(w.get('stages', CONTRACT['stages']))
 
 
-# The first stage's window: 10% for one hour. A wave needs half the requests that window
-# should see, between these bounds (lead decision on SCA-9164, 2026-12-15).
+# The first stage's window: 10% for canary.json's `minWindowMinutes` (15; ruling: R-20261215-01).
+# A wave needs half the requests that window should see, between these bounds (lead decision on
+# SCA-9164, 2026-12-15). A stage that has not reached its minimum holds until it does: the
+# request count is the clock, not the hour.
+FIRST_STAGE_WEIGHT = 0.10
 MIN_REQUESTS_FLOOR, MIN_REQUESTS_CEILING = 10, 300
+# A wave that cannot show the floor within an hour at 10% (the longest Tier-2 hold the ruling
+# allows) plans forward only with a named acceptance.
+LOW_TRAFFIC_HORIZON_MINUTES = 60
 
 
 # Logging keeps only this share of 2xx/3xx and 429 request entries (the `_Default` sink exclusions
@@ -69,14 +75,16 @@ def logged_daily(w: dict) -> float:
     return daily['count'] - (daily['successes'] + daily['throttled']) * (1 - LOGGED_SUCCESS_SHARE)
 
 
-def expected_requests(w: dict) -> float:
-    """Logged rows the 10% stage should show in one hour: what wave_observe.py can count."""
-    return logged_daily(w) / 24 * 0.10
+def expected_requests(w: dict, minutes: float | None = None) -> float:
+    """Logged rows the 10% stage should show in `minutes` (default: the gate's minimum window):
+    what wave_observe.py can count."""
+    minutes = SLO['minWindowMinutes'] if minutes is None else minutes
+    return logged_daily(w) / 24 * (minutes / 60) * FIRST_STAGE_WEIGHT
 
 
 def low_traffic(w: dict) -> bool:
-    """Below the floor no window can show a clean sample: plans need a named acceptance."""
-    return expected_requests(w) < MIN_REQUESTS_FLOOR
+    """Below the floor within an hour no window can show a clean sample: plans need a named acceptance."""
+    return expected_requests(w, LOW_TRAFFIC_HORIZON_MINUTES) < MIN_REQUESTS_FLOOR
 
 
 def slo(w: dict) -> dict:
@@ -417,7 +425,7 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffi
     if current_weight(snapshot, name) != from_weight:
         raise ValueError('the live wave differs from the expected stage')
     if to_weight > from_weight and low_traffic(w) and not low_traffic_accepted_by.strip():
-        raise ValueError(f'wave {name} expects {expected_requests(w):.1f} requests in its 10% hour, under the '
+        raise ValueError(f'wave {name} expects {expected_requests(w, LOW_TRAFFIC_HORIZON_MINUTES):.1f} requests in its 10% hour, under the '
                          f'floor of {MIN_REQUESTS_FLOOR}: plan it forward only with --accept-low-traffic "<who accepted>"')
     blocked = [f'{n}: {pre["blocked"]}' for n, pre in route_preconditions(w) if pre.get('blocked')]
     if to_weight > from_weight and blocked:

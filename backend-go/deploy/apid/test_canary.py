@@ -383,7 +383,7 @@ def test_gate_rolls_back_even_on_thin_data():
 
 
 @pytest.mark.parametrize(("changes", "reason"), [
-    ({"window_minutes": 30}, "window"), ({"canary__requests": 100}, "requests"), ({"parity__samples": 0}, "parity"),
+    ({"window_minutes": 14}, "window"), ({"canary__requests": 100}, "requests"), ({"parity__samples": 0}, "parity"),
 ])
 def test_gate_holds_on_thin_data(changes, reason):
     assert canary.gate(observation(**changes), REVISION, 1) == {"decision": "HOLD", "to_weight": 1, "reasons": [reason]}

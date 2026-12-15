@@ -97,9 +97,9 @@ delivery adapters below.
    user-visible writes. A disconnected Go caller does not cancel accepted Python work.
    The route is disabled by default and contributes no traffic until both the backend-sync
    route gate and `PUSHD_APP_INTEGRATIONS=live` are enabled. Production identity and
-   backend-sync headroom readbacks remain activation gates: the rolling 7-day p99.9 peak
-   concurrency must stay at or below 50% of measured free backend-sync capacity before
-   approval. **Audio-bytes apps** (`audio_app`): done under the same gates. pushd posts
+   backend-sync headroom readbacks remain activation gates: the 24-hour peak concurrency
+   must stay at or below 50% of measured free backend-sync capacity before approval
+   (`ruling: R-20261215-01`). **Audio-bytes apps** (`audio_app`): done under the same gates. pushd posts
    each batched item's raw PCM to backend-sync's `/internal/pushd/realtime-audio-bytes`
    (owner and sample rate in headers) once, without retry; the route answers 202 and runs
    `trigger_realtime_audio_bytes` in a bounded background slot, so app lookup, delivery,

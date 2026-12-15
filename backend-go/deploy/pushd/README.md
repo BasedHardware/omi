@@ -13,8 +13,8 @@ when its explicit mode is `live`; serve mode also requires backend-sync's separa
 `PUSHD_APP_INTEGRATIONS_ENABLED=true` gate and dedicated OIDC identity. `serve` is refused
 by the binary while any port has no production adapter.
 
-App integrations remain dark until authorization is approved and backend-sync's rolling
-7-day p99.9 peak concurrency is at most 50% of measured free capacity. Set the chart's
+App integrations remain dark until authorization is approved and backend-sync's
+24-hour peak concurrency is at most 50% of measured free capacity (`ruling: R-20261215-01`). Set the chart's
 `appIntegrations.authorizationApproved` and `appIntegrations.headroomApproved` values only
 after those readbacks are recorded.
 
