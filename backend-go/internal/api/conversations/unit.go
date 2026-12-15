@@ -19,6 +19,8 @@ var (
 	ErrUnsupported = errors.New("conversation projection unavailable")
 	// ErrSource reports an unsupported provenance constraint.
 	ErrSource = errors.New("unsupported conversation source")
+	// ErrScanBudget is Python's own 503 for a filtered count past 10,000 hidden-layer rows.
+	ErrScanBudget = errors.New("filtered conversation count exceeds scan budget")
 )
 
 // DetailQuery is a request for one owner conversation.
@@ -108,6 +110,8 @@ const (
 	locked      apix.Reason = "conversation_locked"
 	unavailable apix.Reason = "conversation_projection_unavailable"
 	private     apix.Reason = "conversation_private"
+	// scanBudget is Python's answer, not a Go refusal, so it has a reason of its own.
+	scanBudget apix.Reason = "conversation_count_scan_budget"
 )
 
 // Unit binds the conversation routes to the shared HTTP shell.
@@ -148,7 +152,7 @@ func decodeDetail(in apix.Input) (DetailQuery, *apix.Error) {
 
 // Reasons declares the unit-specific request outcomes.
 func Reasons() []apix.Reason {
-	return []apix.Reason{missing, locked, unavailable, invalidFilter, private}
+	return []apix.Reason{missing, locked, unavailable, invalidFilter, private, scanBudget}
 }
 
 func responseError(err error) error {
@@ -161,6 +165,8 @@ func responseError(err error) error {
 		return &apix.Error{Status: 404, Reason: missing, Detail: "Conversation not found"}
 	case errors.Is(err, ErrLocked):
 		return &apix.Error{Status: 402, Reason: locked, Detail: "A paid plan is required to access this conversation."}
+	case errors.Is(err, ErrScanBudget):
+		return &apix.Error{Status: 503, Reason: scanBudget, Detail: "Filtered conversation count exceeds scan budget"}
 	case errors.Is(err, ErrUnsupported):
 		return &apix.Error{Status: 503, Reason: unavailable, Detail: "Conversation projection unavailable"}
 	default:
