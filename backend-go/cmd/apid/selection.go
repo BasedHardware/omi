@@ -64,6 +64,7 @@ func registeredUnits() registry {
 		reads((*batch).entitlements),
 		reads((*batch).memories),
 		reads((*batch).review),
+		reads((*batch).taskPresence),
 		mixed((*batch).actionItems),
 		mixed((*batch).chats, "/v2/desktop/messages", "/v2/desktop/messages/reconcile"),
 		mixed((*batch).conversations),

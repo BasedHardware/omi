@@ -20,6 +20,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/memorystore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/phonecallstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pilotstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/pipelinehttpstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/reviewstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/screenframestore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
@@ -42,6 +43,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/memories"
 	"github.com/BasedHardware/omi/backend-go/internal/api/phonecalls"
 	"github.com/BasedHardware/omi/backend-go/internal/api/pilot"
+	"github.com/BasedHardware/omi/backend-go/internal/api/pipelinehttp"
 	"github.com/BasedHardware/omi/backend-go/internal/api/review"
 	"github.com/BasedHardware/omi/backend-go/internal/api/screenframes"
 	"github.com/BasedHardware/omi/backend-go/internal/api/stagedtasks"
@@ -141,6 +143,15 @@ func (b *batch) chats() (apix.Unit, error) {
 func (b *batch) conversations() (apix.Unit, error) {
 	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithBatchStage(strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE"))), slog.Default())
 	return conversations.Unit(views, clock.System{}), nil
+}
+
+// taskPresence serves the one pure-read route of pipelinehttp. Presence reads only the
+// document store, so the store needs no clock, cursor key or Redis.
+func (b *batch) taskPresence() (apix.Unit, error) {
+	u := pipelinehttp.Unit(pipelinehttp.Ports{Store: pipelinehttpstore.Store{DB: b.docs}})
+	u.Name = "task-presence"
+	u.Routes = slices.DeleteFunc(u.Routes, func(r apix.Route) bool { return r.Pattern != "/v1/conversations/task-presence" })
+	return u, nil
 }
 
 func (b *batch) folders() (apix.Unit, error) {

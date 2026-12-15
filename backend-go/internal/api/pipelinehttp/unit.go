@@ -252,6 +252,7 @@ func policy(path string) apix.Policy {
 			p.RateLimit.Name = "conversations:task-presence"
 			p.RateLimit.Max = 120
 			p.Effect = apix.EffectPureRead
+			p.JSONBody = true
 		}
 	}
 	return p

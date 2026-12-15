@@ -49,9 +49,9 @@ go run ./cmd/apid --dump-routes --mode=read-only
 ```
 
 The registry includes the 23 D4 units and the nine first-party GETs from
-integrations plus two full-mode userstail routes, and the receipt long poll
-([synchttp-receipts-wait](#synchttp-receipts-wait)). Its 270 routes include 144 read handlers (116 pure and 28 with
-cache access). By HTTP method these are **132 GETs**, 11 POSTs and one HEAD.
+integrations plus two full-mode userstail routes, the receipt long poll
+([synchttp-receipts-wait](#synchttp-receipts-wait)) and the task-presence POST. Its 271 routes include 145 read handlers (117 pure and 28 with
+cache access). By HTTP method these are **132 GETs**, 12 POSTs and one HEAD.
 The other 126 handlers declare mutations, including 22 GETs.
 
 Of the 132 read GETs, 33 declare `auth_activity=with_activity_hooks`.
@@ -59,7 +59,7 @@ They require full mode because admission can write. The emulator hook counts
 admissions without storing device hints or recovering content. The four
 developer-key integrations routes remain outside this proof.
 
-Read-only serving admits 111 routes, including 99 GETs. It permits 87 pure
+Read-only serving admits 112 routes, including 99 GETs. It permits 88 pure
 reads and 24 cache reads approved by exact unit, method and path. The dump
 marks excluded routes with `mountable_in_mode=false`. Mixed units bind only
 the eligible subset. Selecting a full-only unit rejects the entire read-only
@@ -86,6 +86,7 @@ allowlist before any client opens.
 | screen-frames | 17 | 6 | 6 | 1 | 1 |
 | staged-tasks | 10 | 8 | 4 | 8 | 4 |
 | synchttp-receipts-wait | 1 | 1 | 0 | 1 | 0 |
+| task-presence | 1 | 1 | 0 | 1 | 0 |
 | telemetry | 22 | 7 | 7 | 7 | 7 |
 | updates | 12 | 12 | 12 | 12 | 12 |
 | user-content | 23 | 8 | 8 | 1 | 1 |
@@ -93,7 +94,7 @@ allowlist before any client opens.
 | users | 18 | 9 | 9 | 9 | 9 |
 | userstail | 2 | 0 | 0 | 0 | 0 |
 | workstreams | 15 | 5 | 5 | 0 | 0 |
-| **Total** | 270 | 144 | 132 | 111 | 99 |
+| **Total** | 271 | 145 | 132 | 112 | 99 |
 
 The smoke script builds Dockerfile.apid and compares the host and container
 JSON byte for byte for both inventories and the 19-unit read allowlist.
