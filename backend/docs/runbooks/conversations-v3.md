@@ -684,28 +684,30 @@ is **about 1.6M Firestore reads (20 x 78k) and about 0.12M lake GETs (20 x 6k)**
 closure's rows are inline, which is every row in prod today: prod admits no lake writes (`OBJECT_LAKE_WRITE_ENABLED`
 false, and the prod stage is not a lake write stage). If lake writes are ever admitted, each offloaded row's upload
 also runs the upload-candidate protocol (owner-fence reads and candidate transactions, reuse included); restate
-this ceiling before that rollout. Measured attempts read 6.5k to 22k, so a typical day is well under it. A listed owner can spend its 20
-attempts early in the UTC day and then runs at the origin bound, parking as before, until 00:00Z resets the
-day: in the readback, a `v3_locked_passes` of 20 with pending still owed is that case, not a regression. The
+this ceiling before that rollout. Measured attempts read 6.5k to 22k, so a typical day is well under it. A listed owner can spend its daily
+budget (40 attempts in production, code default 20) early in the UTC day and then runs at the origin bound, parking as before, until 00:00Z resets the
+day: in the readback, a `v3_locked_passes` at the configured cap (40 in prod; 20 default) with pending still owed is that case, not a regression. The
 readback reports both terms: Firestore reads per attempt, and lake object GETs on the lake bucket (Cloud Monitoring
 `storage.googleapis.com/api/request_count`, method `ReadObject`, an aggregate read with `ro-prod`). Parked retries after the
 budget is spent run at the origin bound, as for any parked owner today. Admit owners one at a time first. A
 step expected to exceed 10M reads a day (more than about six listed owners) needs the Firestore cost owner
 (SCA-2173).
 
-**Production is set to 16 batches** (since 2026-12-13, all four loaders), so that a closure whose stored speech splits into more
-than six batches can be saved. The figures above are the code default's, 6. At 16:
+**Production is set to 16 batches and 40 daily passes** (16 batches since 2026-12-13; 40 passes since 2026-12-15, all four loaders), so that a closure whose stored speech splits into more
+than six batches can be saved. The figures above are the code default's, 6 batches / 20 passes. At 16 batches:
 - rows: the allowance is the bound (1,024 + 2,048 = 3,072), not 16 x 449;
 - load: at most 2 x 3,072 + 1 derived documents and 400 sources, about 6.5k reads;
 - commit: each batch reads the closure again, 16 x (3,072 + 2), and looks its own rows up among the deleted
   conversations, 3,072 in all. That is about 52k, three times at most, plus one read back of the stored rows (3,072):
   about 160k;
-- an attempt: about 166k. Twenty attempts: **about 3.3M Firestore reads per listed owner per day**. If all
-  16 x 449 = 7,184 slots held new conversations, which are also looked up among the stored ones, it would be about 204k
-  and **4.1M**. `tests/unit/test_conversations_v3_locked_save.py` keeps the production values under 10M;
-- lake GETs: about 7k per attempt and 0.14M per day, still zero while rows are inline.
+- an attempt: about 166k (204k if all 16 x 449 = 7,184 slots held new conversations looked up among the stored ones).
+  At production's **40 attempts** (code default 20 would be 3.3M / 4.1M): worst-case **about 6.6M Firestore reads per listed
+  owner per day** (8.2M if every slot were new, 9.2M worst-day bound in `tests/unit/test_conversations_v3_locked_save.py`,
+  which keeps one owner's production values under 10M). By comparison, `#28497` 24h readback observed ~66k reads/day
+  on the first owner (now drained to 0 pending);
+- lake GETs: about 7k per attempt and 0.28M per day at 40 attempts (0.14M at 20), still zero while rows are inline.
 
-So at most **two** listed owners fit under 10M reads a day, not six: a third needs the Firestore cost owner (SCA-2173).
+Version 4 lists 3 owners (first already drained, SCA-9095, and Support's parked account), approved by Chief of Staff 2026-12-15 under the existing stop gates; further expansion needs the Firestore cost owner (SCA-2173).
 
 A 16-batch save is 16 transactions. It can stop between two of them (instance gone, lease lost). What is stored by then
 is whole conversations with their claims, and every recording stays owed until the last batch, so the next pass finishes
