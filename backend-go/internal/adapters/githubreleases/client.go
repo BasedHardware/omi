@@ -95,6 +95,12 @@ func (c *Client) List(ctx context.Context, live interface{ Err() error }, keep f
 			return rules.Refresh{Outcome: rules.FetchFailed, Cause: rules.CauseCancelled}
 		}
 		page, cause := c.page(ctx, pages+1)
+		if cause != rules.CauseNone && (live.Err() != nil || ctx.Err() != nil) {
+			// The request ended while the page was in flight: its own end, not GitHub's fault,
+			// and nothing it read is served (panel F1/F3, #28742).
+			c.breakers.Release(c.target)
+			return rules.Refresh{Outcome: rules.FetchFailed, Cause: rules.CauseCancelled}
+		}
 		if cause != rules.CauseNone {
 			c.breakers.Failure(c.target)
 			return rules.Refresh{Outcome: rules.FetchFailed, Raw: kept, Cause: cause}

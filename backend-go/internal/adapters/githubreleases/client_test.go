@@ -1,6 +1,7 @@
 package githubreleases_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -271,5 +272,23 @@ func TestARefreshForARequestThatEndedAsksNothingAndDoesNotCountAgainstGitHub(t *
 	}
 	if listing := client.List(t.Context(), live{}, func(string) bool { return true }); listing.Cause == rules.CauseBreakerOpen {
 		t.Error("cancelled refreshes must not open the breaker")
+	}
+}
+
+func TestARequestThatEndsWhileAPageIsInFlightIsCancelledNotAGitHubFailure(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	g := newGitHub(t, func(page int) (int, string) {
+		if page == 1 {
+			return 200, pageOf(t, 1, 100)
+		}
+		cancel() // the caller goes away while page 2 is being answered
+		time.Sleep(50 * time.Millisecond)
+		return 200, pageOf(t, 2, 10)
+	})
+	client := g.client(t, "", newClock())
+	listing := client.List(ctx, live{}, rules.FirmwareTag)
+	if listing.Outcome != rules.FetchFailed || listing.Cause != rules.CauseCancelled || listing.Raw != nil {
+		t.Fatalf("outcome=%d cause=%q kept=%d, want cancelled with nothing", listing.Outcome, listing.Cause, len(listing.Raw))
 	}
 }

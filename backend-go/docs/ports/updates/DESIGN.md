@@ -40,7 +40,7 @@ The process remembers the highest generation read from Firestore per channel.
 
 | Event | Result |
 | --- | --- |
-| A GitHub page fails mid-refresh | Discard the partial list and serve the last good list if available. Otherwise return 503 with Retry-After 60. |
+| A GitHub page fails mid-refresh | Serve the last good list if available. Otherwise serve what the earlier pages read (possibly nothing), cached for 60 s and never recorded as last good, as Python does (U1). A request that ended mid-page serves and writes nothing. |
 | The process exits during a list cache fill | Missing entries refresh on demand. A missing timestamp means age unknown. |
 | Two pointer readers refresh out of order | Redis compares both cache generations atomically. The process rejects cached generations below its local floor. |
 | Redis cannot accept a refresh | Serve the source result. No authoritative state changes. |
