@@ -1472,3 +1472,102 @@ def test_stage_serving_initializes_once_and_keeps_independent_metrics_lease(monk
         assert service.legacy_metrics_leader.ttl_seconds == 60
     finally:
         serving._serving_for_stage.cache_clear()
+
+
+@pytest.mark.parametrize(
+    'path,admission,expected',
+    [
+        # backend-integration (SCA-5987 Track 1A): only authorize-compute takes the admission audience.
+        ('/v2/batch-pipeline/authorize-compute', 'https://integration.run.app', 'https://integration.run.app'),
+        ('/v2/batch-pipeline/pull', 'https://integration.run.app', ''),
+        ('/v2/batch-pipeline/heartbeat', 'https://integration.run.app', ''),
+        # backend-sync: no admission audience, so authorize-compute keeps the worker audience.
+        ('/v2/batch-pipeline/authorize-compute', None, ''),
+    ],
+)
+def test_admission_audience_scopes_to_authorize_compute(monkeypatch, path, admission, expected):
+    from starlette.requests import Request
+    from utils import cloud_tasks
+
+    monkeypatch.setenv('BATCH_PIPELINE_WORKER_AUDIENCE', '')
+    if admission is None:
+        monkeypatch.delenv('BATCH_PIPELINE_ADMISSION_AUDIENCE', raising=False)
+    else:
+        monkeypatch.setenv('BATCH_PIPELINE_ADMISSION_AUDIENCE', admission)
+    monkeypatch.setenv('BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT', 'worker-sa')
+    verify = Mock(return_value=0)
+    monkeypatch.setattr(cloud_tasks, 'verify_configured_cloud_tasks_oidc', verify)
+    module.verify_worker(Request({'type': 'http', 'path': path, 'headers': []}))
+    assert verify.call_args.kwargs['audience'] == expected
+    assert verify.call_args.kwargs['invoker_sa'] == 'worker-sa'
+
+
+INTEGRATION = 'https://integration.run.app'
+SYNC = 'https://sync.run.app'
+
+
+@pytest.mark.parametrize(
+    'path,body,token,expected',
+    [
+        # Worker identity + integration audience passes auth; the empty lease list then fails validation
+        # (422), so this is also the pre-switch production probe that cannot seal a job.
+        ('/v2/batch-pipeline/authorize-compute', {'stage': 'dev', 'leases': []}, ('worker-sa', INTEGRATION), 422),
+        ('/v2/batch-pipeline/authorize-compute', {'stage': 'dev', 'leases': []}, None, 403),
+        ('/v2/batch-pipeline/authorize-compute', {'stage': 'dev', 'leases': []}, ('other-sa', INTEGRATION), 403),
+        ('/v2/batch-pipeline/authorize-compute', {'stage': 'dev', 'leases': []}, ('worker-sa', SYNC), 403),
+        # Ordinary worker RPCs stay closed on integration (empty worker audience).
+        ('/v2/batch-pipeline/pull', {'stage': 'dev'}, ('worker-sa', INTEGRATION), 403),
+        ('/v2/batch-pipeline/heartbeat', {'stage': 'dev', 'leases': []}, ('worker-sa', INTEGRATION), 403),
+        ('/v2/batch-pipeline/complete', {'stage': 'dev'}, ('worker-sa', INTEGRATION), 403),
+        ('/v2/batch-pipeline/fail', {'stage': 'dev'}, ('worker-sa', INTEGRATION), 403),
+        # Existing recovery branches are unchanged: worker principal on the recovery audience ...
+        ('/v2/batch-pipeline/shadow-recover', {'stage': 'dev'}, ('worker-sa', INTEGRATION), 422),
+        # ... and the Cloud Tasks principal, not the worker, for paid quarantine recovery.
+        ('/v2/batch-pipeline/recover-quarantine', {'stage': 'dev'}, ('worker-sa', INTEGRATION), 403),
+        ('/v2/batch-pipeline/recover-quarantine', {'stage': 'dev'}, ('tasks-sa', INTEGRATION), 422),
+    ],
+)
+def test_integration_auth_matrix_admits_only_worker_authorize(monkeypatch, path, body, token, expected):
+    """backend-integration's prod shape (SCA-5987 Track 1A), through the real OIDC dependency."""
+    from utils import cloud_tasks
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    monkeypatch.setenv('BATCH_PIPELINE_WORKER_AUDIENCE', '')
+    monkeypatch.setenv('BATCH_PIPELINE_ADMISSION_AUDIENCE', INTEGRATION)
+    monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE', INTEGRATION)
+    monkeypatch.setenv('BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT', 'worker-sa')
+    monkeypatch.setenv('SYNC_TASKS_INVOKER_SA', 'tasks-sa')
+
+    def verify(raw, _request, audience):
+        email, minted_for = raw.split('|')
+        if minted_for != audience:
+            raise ValueError('audience mismatch')
+        return {'email': email, 'email_verified': True}
+
+    monkeypatch.setattr(cloud_tasks.id_token, 'verify_oauth2_token', verify)
+    monkeypatch.setattr(cloud_tasks, '_get_auth_request', lambda: None)
+    app = FastAPI()
+    app.include_router(module.router)
+    headers = {'Authorization': f'Bearer {token[0]}|{token[1]}'} if token else {}
+    assert TestClient(app).post(path, json=body, headers=headers).status_code == expected
+
+
+def test_prod_runtime_env_serves_gpu_admission_on_integration_with_sync_policy():
+    """The composed prod env matches the auth matrix above and sync's GPU spend policy (SCA-5987 Track 1A)."""
+    from pathlib import Path
+
+    import yaml
+
+    composed = yaml.safe_load((Path(__file__).resolve().parents[2] / 'deploy' / 'runtime_env.yaml').read_text())
+    services = composed['environments']['prod']['cloud_run']['services']
+
+    def env(name):
+        return {k: v.get('value') if isinstance(v, dict) else v for k, v in services[name]['env'].items()}
+
+    sync, integration = env('backend-sync'), env('backend-integration')
+    assert integration['BATCH_PIPELINE_ADMISSION_AUDIENCE'] == 'https://backend-integration-hhibjajaja-uc.a.run.app'
+    assert integration['BATCH_PIPELINE_WORKER_AUDIENCE'] == ''
+    assert integration['BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT'] == sync['BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT']
+    assert 'BATCH_PIPELINE_ADMISSION_AUDIENCE' not in sync
+    assert integration['BATCH_ALLOWANCE_GPU_HOLD_RETRY_SECONDS'] == sync['BATCH_ALLOWANCE_HOLD_RETRY_SECONDS']
+    assert integration['SYNC_BACKFILL_GLOBAL_DAILY_HOURS'] == sync['SYNC_BACKFILL_GLOBAL_DAILY_HOURS']

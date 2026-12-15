@@ -999,9 +999,11 @@ livenessProbe:
   periodSeconds: 10
   timeoutSeconds: 5
 
+# /v1/ready answers 503 once the pod drains; liveness and the LB health check
+# stay on /v1/health so a drain never looks like a crash.
 readinessProbe:
   httpGet:
-    path: /v1/health
+    path: /v1/ready
     port: 8080
   failureThreshold: 3
   periodSeconds: 10
@@ -1061,17 +1063,27 @@ podDisruptionBudget:
   minAvailable: "80%"
   # maxUnavailable: "20%"
 
+# Zero-drop rolls: never take a serving pod away before its replacement is
+# Ready, and surge four at a time because each old pod now drains for ~4.5 min.
 strategy:
   type: RollingUpdate
   rollingUpdate:
-    maxUnavailable: 1
-    maxSurge: 2
+    maxUnavailable: 0
+    maxSurge: 4
 
-terminationGracePeriodSeconds: 120
+# preStop budget: readiness flips at T+0, sockets close with 1012 at uniform
+# offsets in T+20..T+260 (LISTEN_DRAIN_JITTER_SECONDS, default 240; 0 = legacy:
+# 20 s pause, then uvicorn closes every socket at SIGTERM), then SIGTERM.
+# Uvicorn's 60 s graceful shutdown (backend_server.py) plus the lifespan drains
+# fit inside the 360 s grace. The Listen backend service must keep
+# connectionDraining.drainingTimeoutSec >= 300 or the LB cuts the sockets when
+# the endpoint leaves the NEG. An image without the endpoint falls back to
+# the old 15 s sleep.
+terminationGracePeriodSeconds: 360
 lifecycle:
   preStop:
     exec:
-      command: ["sh", "-c", "sleep 15"]
+      command: ["sh", "-c", "curl -sf -m 300 -X POST 'http://127.0.0.1:8080/__internal/drain?wait=true' || sleep 15"]
 
 # Additional volumes on the output Deployment definition.
 volumes: []

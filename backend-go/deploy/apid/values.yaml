@@ -49,3 +49,11 @@ canary:
   # (prod: based-hardware / omi-flags). Without it the Go body drops the banner.
   flagsFirestoreProject: ""
   flagsFirestoreDatabase: ""
+  # Units served with --mode=read-only when enabled. desktop (the load balancer health check)
+  # and updates (the update-policy route) always stay. A domain-unit wave (waves.json,
+  # wave_plan.py values --wave NAME) widens this list; loading a unit routes nothing to it.
+  allowlist: [desktop, updates]
+  # Extra env for the loaded units when enabled, only from fixed name sets:
+  # secretEnv references an existing Secret key ({name, secret, key}); env is literal ({name, value}).
+  secretEnv: []
+  env: []

@@ -309,7 +309,7 @@ func departures(key string, route apix.Route, entry *manifestPolicy) []string {
 			problems = append(problems, key+": expected user_profile in Python and GateOpen in Go")
 		}
 		entry.dataDomain = string(apix.DomainAuth)
-	case "POST /v1/telemetry/client/batches", "POST /v1/telemetry/fleet":
+	case "POST /v1/telemetry/client/batches", "POST /v1/telemetry/fleet", "POST /v2/sync-local-files/receipts/wait":
 		if entry.rateSubject != "uid" {
 			problems = append(problems, key+": expected UID accounting")
 		}
