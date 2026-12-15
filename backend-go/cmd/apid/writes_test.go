@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"log/slog"
 	"os"
 	"regexp"
@@ -64,13 +65,17 @@ func (b w1Bench) count(route string, e writeacct.Effect, o writeacct.Outcome) fl
 	return -1
 }
 
-func (b w1Bench) want(route string, want map[writeacct.Effect]map[writeacct.Outcome]float64) {
+type wantCount struct {
+	e writeacct.Effect
+	o writeacct.Outcome
+	n float64
+}
+
+func (b w1Bench) want(route string, want ...wantCount) {
 	b.t.Helper()
-	for e, outcomes := range want {
-		for o, n := range outcomes {
-			if got := b.count(route, e, o); got != n {
-				b.t.Errorf("%s %s %s = %v, want %v", route, e, o, got, n)
-			}
+	for _, w := range want {
+		if got := b.count(route, w.e, w.o); got != w.n {
+			b.t.Errorf("%s %s %s = %v, want %v", route, w.e, w.o, got, w.n)
 		}
 	}
 }
@@ -87,7 +92,7 @@ func TestW1WriteAccounting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := w1Bench{t: t, reg: reg, meter: meter, window: privacywindow.New(redis, "demo-apid", "")}
+	b := w1Bench{t: t, reg: reg, meter: meter, window: privacywindow.New(redis, clock.System{}, "demo-apid", "")}
 	bench.Store.OnPrivacyCommits(b.window.Invalidate)
 	profiles := userstore.New(bench.Store, redis, "1", slog.New(slog.DiscardHandler))
 	uid := "apid-w1-" + rand.Text()
@@ -97,30 +102,35 @@ func TestW1WriteAccounting(t *testing.T) {
 	const onboarding = "PATCH /v1/users/onboarding"
 	done := true
 	b.request(onboarding, 200, func(ctx context.Context) {
-		if err := profiles.Write(ctx, call, users.Patch{Onboarding: &users.Onboarding{Completed: &done}}); err != nil {
-			t.Fatal(err)
+		if werr := profiles.Write(ctx, call, users.Patch{Onboarding: &users.Onboarding{Completed: &done}}); werr != nil {
+			t.Fatal(werr)
 		}
 	})
-	b.want(onboarding, map[writeacct.Effect]map[writeacct.Outcome]float64{
-		writeacct.Onboarding: {writeacct.Committed: 1}, writeacct.PrivacyToken: {writeacct.Committed: 1},
-		writeacct.PrivacyWindow: {writeacct.Committed: 1},
-	})
+	b.want(onboarding,
+		wantCount{writeacct.Onboarding, writeacct.Committed, 1},
+		wantCount{writeacct.PrivacyToken, writeacct.Committed, 1},
+		wantCount{writeacct.PrivacyWindow, writeacct.Committed, 1},
+	)
 	token := privacyToken(t, bench, uid)
 	raw, ok, err := redis.Get(t.Context(), b.window.Key(token))
 	if err != nil || !ok || !marker.MatchString(raw) {
 		t.Fatalf("window marker %q %v %v", raw, ok, err)
 	}
-	if ttl, err := redis.Do(t.Context(), "TTL", b.window.Key(token)); err != nil || ttl.Int <= 300 || ttl.Int > 330 {
-		t.Fatalf("window TTL %v %v", ttl.Int, err)
+	if ttl, terr := redis.Do(t.Context(), "TTL", b.window.Key(token)); terr != nil || ttl.Int <= 300 || ttl.Int > 330 {
+		t.Fatalf("window TTL %v %v", ttl.Int, terr)
 	}
 
 	// Onboarding for a deleting account is fenced.
 	deleting := "apid-w1-" + rand.Text()
 	bench.Mark(t, deleting, map[string]any{"wipe_status": "pending_deletion"})
 	b.request(onboarding, 403, func(ctx context.Context) {
-		_ = profiles.Write(ctx, apitest.CallForTest(t, deleting), users.Patch{Onboarding: &users.Onboarding{Completed: &done}})
+		if werr := profiles.Write(ctx, apitest.CallForTest(t, deleting), users.Patch{Onboarding: &users.Onboarding{Completed: &done}}); !errors.Is(werr, docstore.ErrOwnerDeleting) {
+			t.Errorf("fenced write: %v", werr)
+		}
 	})
-	b.want(onboarding, map[writeacct.Effect]map[writeacct.Outcome]float64{writeacct.Onboarding: {writeacct.Fenced: 1}})
+	b.want(onboarding,
+		wantCount{writeacct.Onboarding, writeacct.Fenced, 1},
+	)
 
 	geolocation(t, b, profiles, call)
 	desktopUsage(t, b, bench.Store, redis)
@@ -134,7 +144,7 @@ func privacyToken(t *testing.T, bench docstoretest.Bench, uid string) string {
 	}
 	for _, d := range docs {
 		if d.Ref.ID == ownerHash(uid) {
-			if token, _ := d.Data()["memo_token"].(string); len(token) == 32 {
+			if token, ok := d.Data()["memo_token"].(string); ok && len(token) == 32 {
 				return d.Ref.ID
 			}
 		}
@@ -150,18 +160,22 @@ func geolocation(t *testing.T, b w1Bench, profiles *userstore.Store, call apix.C
 	where := users.Geolocation{Latitude: &lat, Longitude: &lng}
 	for range 2 {
 		b.request(route, 200, func(ctx context.Context) {
-			if _, err := profiles.CacheGeolocation(ctx, call, where); err != nil {
-				t.Fatal(err)
+			if _, gerr := profiles.CacheGeolocation(ctx, call, where); gerr != nil {
+				t.Fatal(gerr)
 			}
 		})
 	}
 	// Without Redis the write fails, and the request that answers 200 counts once as failed.
 	b.request(route, 200, func(ctx context.Context) {
-		_, _ = userstore.New(nil, nil, "1", nil).CacheGeolocation(ctx, call, where)
+		if _, gerr := userstore.New(nil, nil, "1", nil).CacheGeolocation(ctx, call, where); gerr == nil {
+			t.Error("cached without Redis")
+		}
 	})
-	b.want(route, map[writeacct.Effect]map[writeacct.Outcome]float64{writeacct.Geolocation: {
-		writeacct.Committed: 1, writeacct.SkippedUnchanged: 1, writeacct.Error: 1,
-	}})
+	b.want(route,
+		wantCount{writeacct.Geolocation, writeacct.Committed, 1},
+		wantCount{writeacct.Geolocation, writeacct.SkippedUnchanged, 1},
+		wantCount{writeacct.Geolocation, writeacct.Error, 1},
+	)
 }
 
 func desktopUsage(t *testing.T, b w1Bench, docs *docstore.Store, redis *redisx.Client) {
@@ -172,18 +186,22 @@ func desktopUsage(t *testing.T, b w1Bench, docs *docstore.Store, redis *redisx.C
 	usage := usercontent.Usage{Date: "2026-12-15", Zone: "America/Los_Angeles", Device: "macos_0123abcd", Counters: map[string]int64{"active_seconds": 60}}
 	for range 2 {
 		b.request(route, 200, func(ctx context.Context) {
-			if err := store.Usage(ctx, apitest.CallForTest(t, fresh), usage); err != nil {
-				t.Fatal(err)
+			if uerr := store.Usage(ctx, apitest.CallForTest(t, fresh), usage); uerr != nil {
+				t.Fatal(uerr)
 			}
 		})
 	}
 	// The first seeds the time zone on a missing users/{uid} (rotating its token); the
 	// second finds the hint and skips the seed.
-	b.want(route, map[writeacct.Effect]map[writeacct.Outcome]float64{
-		writeacct.UsageRow: {writeacct.Committed: 2}, writeacct.TZSeed: {writeacct.Committed: 1, writeacct.SkippedKnown: 1},
-		writeacct.TZHint: {writeacct.Committed: 1, writeacct.SkippedKnown: 1}, writeacct.PrivacyToken: {writeacct.Committed: 1},
-		writeacct.PrivacyWindow: {writeacct.Committed: 1},
-	})
+	b.want(route,
+		wantCount{writeacct.UsageRow, writeacct.Committed, 2},
+		wantCount{writeacct.TZSeed, writeacct.Committed, 1},
+		wantCount{writeacct.TZSeed, writeacct.SkippedKnown, 1},
+		wantCount{writeacct.TZHint, writeacct.Committed, 1},
+		wantCount{writeacct.TZHint, writeacct.SkippedKnown, 1},
+		wantCount{writeacct.PrivacyToken, writeacct.Committed, 1},
+		wantCount{writeacct.PrivacyWindow, writeacct.Committed, 1},
+	)
 }
 
 func ownerHash(uid string) string {
