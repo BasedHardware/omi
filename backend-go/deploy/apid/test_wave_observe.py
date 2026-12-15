@@ -195,3 +195,29 @@ def test_a_template_wave_path_matches_one_segment():
     rx = re.compile("^" + wave_observe._path_re("/v1/conversations/{conversation_id}") + "$")
     assert rx.match("/v1/conversations/abc") and not rx.match("/v1/conversations/a/b") and not rx.match("/v1/conversations/")
     assert "/v1/conversations/[^/]+" in wave_observe.log_filter(wave_plan.wave("P2"), "a", "b")
+
+
+def test_the_backend_read_keeps_only_drift_names_and_secret_references(monkeypatch):
+    service = {'status': {'traffic': [{'revisionName': 'backend-1', 'percent': 100},
+                                      {'revisionName': 'backend-0', 'percent': 0}, {'percent': 0, 'tag': 'x'}]}}
+    revision = {'spec': {'containers': [{'env': [
+        {'name': 'REVIEW_SURFACE_MODE', 'value': 'on'},
+        {'name': 'OPENAI_API_KEY', 'valueFrom': {'secretKeyRef': {'name': 's', 'key': 'k'}}},
+        {'name': 'CONVERSATIONS_V3_LIVE_RECAP_COHORT', 'valueFrom': {'secretKeyRef': {'name': 'c', 'key': '1'}}},
+        {'name': 'BUCKET_OBJECT_LAKE'}]}]}}
+    calls = []
+
+    def run(argv):
+        calls.append(argv)
+        return json.dumps(service if 'services' in argv else revision)
+    monkeypatch.setattr(wave_observe, '_run', run)
+    names = ['BUCKET_OBJECT_LAKE', 'CONVERSATIONS_V3_LIVE_RECAP_COHORT', 'REVIEW_SURFACE_MODE']
+    got = wave_observe.backend_env(names)
+    assert list(got) == ['backend-1']  # only revisions with positive traffic
+    assert got['backend-1'] == [{'name': 'REVIEW_SURFACE_MODE', 'value': 'on'},
+                                {'name': 'CONVERSATIONS_V3_LIVE_RECAP_COHORT',
+                                 'valueFrom': {'secretKeyRef': {'name': 'c', 'key': '1'}}},
+                                {'name': 'BUCKET_OBJECT_LAKE'}]
+    assert all('--project' in a and 'us-central1' in a for a in calls)
+    with pytest.raises(ValueError, match='positive traffic'):
+        wave_observe.serving_revisions({'status': {'traffic': [{'revisionName': 'r', 'percent': 0}]}})

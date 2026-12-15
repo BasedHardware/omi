@@ -611,6 +611,8 @@ def observation(name="2A", weight=10, **changes):
         "parity": {"level": "status", "routes": {wave_plan.route_key(r): judged() for r in w["routes"]}},
         "pods": {"pods": 2, "restarts": 0, "max_memory_bytes": 100 * 2**20, "memory_limit_bytes": 2**30},
     }
+    if wave_plan.backend_env_names(w):
+        obs["backend_env"] = matching_backend(w)  # wave_observe.py reads it for a wave with backend preconditions
     for key, value in changes.items():
         section, _, field = key.partition("__")
         if field:
@@ -1057,3 +1059,57 @@ def test_planning_a_compared_wave_reads_the_installed_apid():
     with pytest.raises(ValueError, match="pass --apid-manifest"):
         REAL_INSTALL(w, None)
     assert REAL_INSTALL(wave_plan.wave("2A"), None) == []  # nothing compared, nothing to read
+
+
+# Option A (SCA-9167): a backend roll can break a routed wave between stage decisions, because
+# Python reads its drift-list variables per request. The gate and a standalone check catch it.
+
+def review_off():
+    return {"backend-prod-00002": [{"name": "REVIEW_SURFACE_MODE", "value": "off"}]}
+
+
+def test_the_gate_rolls_back_when_the_serving_backend_drifts():
+    clean = wave_plan.gate(observation("2C"), "2C", REVISION, 10, ("GET /v1/entities",))
+    assert clean["decision"] != "ROLLBACK"
+    result = wave_plan.gate(observation("2C", backend_env=review_off()), "2C", REVISION, 10)
+    assert result["decision"] == "ROLLBACK"
+    assert any(r.startswith("drift:backend-prod-00002 (review-surface): REVIEW_SURFACE_MODE is 'off'")
+               for r in result["reasons"]), result["reasons"]
+
+
+def test_the_gate_refuses_an_observation_without_the_backend_read():
+    obs = observation("2C")
+    del obs["backend_env"]
+    with pytest.raises(ValueError, match="must carry `backend_env`"):
+        wave_plan.gate(obs, "2C", REVISION, 10)
+    assert "backend_env" not in observation("2A")  # a wave without backend preconditions reads none
+    assert wave_plan.gate(observation("2A"), "2A", REVISION, 10)["decision"] == "ADVANCE"
+
+
+def test_drift_checks_every_routed_wave_and_names_the_wave_and_variable(tmp_path):
+    routed = snapshot(wave_plan.rule(wave_plan.wave("2C"), 10))
+    env = {**matching_backend(wave_plan.wave("2C"))}
+    assert wave_plan.routed_drift(routed, env) == {}
+    drift = wave_plan.routed_drift(routed, review_off())
+    assert list(drift) == ["2C"] and "REVIEW_SURFACE_MODE is 'off' on backend, 'on'" in drift["2C"][0]
+    # A wave at weight 0 is not checked, and names outside a wave's drift list are cut, not refused.
+    assert wave_plan.routed_drift(snapshot(), review_off()) == {}
+    noisy = {"backend-prod-00002": [*review_off()["backend-prod-00002"], {"name": "OMI_LIST_READ_MAX_DOCUMENTS", "value": "5"}]}
+    assert list(wave_plan.routed_drift(routed, noisy)) == ["2C"]
+    # The CLI exits non-zero with the wave and variable named.
+    (tmp_path / "MAP.json").write_text(json.dumps(routed))
+    (tmp_path / "ENV.json").write_text(json.dumps(review_off()))
+    out = subprocess.run([sys.executable, HERE / "wave_plan.py", "drift", tmp_path / "MAP.json",
+                          "--backend-env", tmp_path / "ENV.json"], capture_output=True, text=True)
+    assert out.returncode == 1 and json.loads(out.stdout)["drift"]["2C"] and not json.loads(out.stdout)["clean"]
+    (tmp_path / "ENV.json").write_text(json.dumps(env))
+    out = subprocess.run([sys.executable, HERE / "wave_plan.py", "drift", tmp_path / "MAP.json",
+                          "--backend-env", tmp_path / "ENV.json"], capture_output=True, text=True)
+    assert out.returncode == 0 and json.loads(out.stdout) == {"clean": True, "drift": {}}
+
+
+def test_backend_env_names_without_a_wave_is_every_waves_drift_list():
+    out = subprocess.run([sys.executable, HERE / "wave_plan.py", "backend-env-names"], capture_output=True, text=True)
+    names = json.loads(out.stdout)
+    assert out.returncode == 0 and "REVIEW_SURFACE_MODE" in names
+    assert set(wave_plan.backend_env_names(wave_plan.wave("P1"))) <= set(names)
