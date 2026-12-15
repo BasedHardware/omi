@@ -126,14 +126,14 @@ func runCase(t *testing.T, codec crypt.Codec, tc oracleCase) {
 
 func caseInput(t *testing.T, tc oracleCase) (readmodel.Stored, readmodel.Transcript, time.Time) {
 	t.Helper()
-	fields, _ := decodeValue(t, tc.Fields).(map[string]any)
-	id, _ := fields["id"].(string)
+	fields := asMap(decodeValue(t, tc.Fields))
+	id := asString(fields["id"])
 	transcript := readmodel.Transcript{
 		Form:    readmodel.TranscriptForm(tc.Transcript.Form),
 		Outcome: readmodel.TranscriptOutcome(tc.Transcript.Outcome),
 	}
 	if len(tc.Transcript.Segments) > 0 && string(tc.Transcript.Segments) != "null" {
-		transcript.Segments, _ = decodeValue(t, tc.Transcript.Segments).([]any)
+		transcript.Segments = asList(decodeValue(t, tc.Transcript.Segments))
 	}
 	now, err := time.Parse(time.RFC3339Nano, tc.Now)
 	if err != nil {
@@ -151,7 +151,7 @@ func caseFacts(t *testing.T, tc oracleCase, calls map[string]int) readmodel.Owne
 			if err != nil || v == nil {
 				return nil, err
 			}
-			s, _ := v.(string)
+			s := asString(v)
 			return &s, nil
 		},
 		SuggestableVoices: func() (map[string]bool, error) {
@@ -161,9 +161,9 @@ func caseFacts(t *testing.T, tc oracleCase, calls map[string]int) readmodel.Owne
 				return nil, err
 			}
 			allowed := map[string]bool{}
-			list, _ := v.([]any)
+			list := asList(v)
 			for _, id := range list {
-				s, _ := id.(string)
+				s := asString(id)
 				allowed[s] = true
 			}
 			return allowed, nil
@@ -174,7 +174,7 @@ func caseFacts(t *testing.T, tc oracleCase, calls map[string]int) readmodel.Owne
 			if err != nil {
 				return nil, err
 			}
-			rows, _ := v.([]any)
+			rows := asList(v)
 			return rows, nil
 		},
 	}

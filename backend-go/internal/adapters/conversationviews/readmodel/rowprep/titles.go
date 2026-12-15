@@ -208,10 +208,10 @@ func zoneName(timeZone func() (*string, error)) (string, error) {
 	if isBudget(err) {
 		return "", fmt.Errorf("rowprep: time zone: %w", err)
 	}
-	if err != nil || zone == nil {
-		return "", nil
+	if err == nil && zone != nil {
+		return *zone, nil
 	}
-	return *zone, nil
+	return "", nil // any other zone read failure renders in UTC
 }
 
 // fallbackTitle is deterministic_minimum.fallback_title: "Recording · 3:14 PM" in the zone, or

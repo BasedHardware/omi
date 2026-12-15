@@ -61,9 +61,9 @@ func revealSegments(segments []any, owner string, c crypt.Codec, now time.Time) 
 	}
 	members := map[string]map[string]any{}
 	for _, marker := range r.units {
-		parts, _ := marker["segments"].(map[string]any)
+		parts := asMap(marker["segments"])
 		for sid, label := range parts {
-			fields, _ := label.(map[string]any) // timingUnit admitted only maps
+			fields := asMap(label) // timingUnit admitted only maps
 			member := copyMap(fields)
 			member["scope"] = marker["scope"]
 			member["timing_store"] = marker["timing_store"]
@@ -135,7 +135,7 @@ func (r *sidecarReveal) acceptTiming(record map[string]any, size, encoded int) {
 	if marker == nil {
 		return
 	}
-	scope, _ := marker["scope"].(string)
+	scope := asString(marker["scope"])
 	if r.scopes[scope] || len(r.units) >= maxTimingUnits ||
 		r.timingBytes+size > maxTimingTotalBytes || r.timingEncoded+encoded > maxTimingTotalEncodedBytes {
 		return
@@ -157,8 +157,8 @@ func timingUnit(record map[string]any) map[string]any {
 		return nil
 	}
 	for sid, label := range members {
-		fields, ok := label.(map[string]any)
-		if !ok || len(fields) != 2 {
+		fields, isMap := label.(map[string]any)
+		if !isMap || len(fields) != 2 {
 			return nil
 		}
 		_, hasID := fields["id"]
@@ -182,7 +182,7 @@ func timingUnit(record map[string]any) map[string]any {
 
 // timingRecord is _timing_record(...) is not None for one member's provider stamp.
 func timingRecord(id string, provider map[string]any) bool {
-	store, _ := provider["timing_store"].(string)
+	store := asString(provider["timing_store"])
 	scope, isScope := provider["scope"].(string)
 	stamp, isInt := integer(provider["id"])
 	name, isName := provider["provider"].(string)

@@ -105,31 +105,39 @@ func equal(a, b any) bool {
 		y, ok := b.(time.Time)
 		return ok && micros(x).Equal(micros(y))
 	case []any:
-		y, ok := b.([]any)
-		if !ok || len(x) != len(y) {
-			return false
-		}
-		for i := range x {
-			if !equal(x[i], y[i]) {
-				return false
-			}
-		}
-		return true
+		return equalLists(x, b)
 	case map[string]any:
-		y, ok := b.(map[string]any)
-		if !ok || len(x) != len(y) {
-			return false
-		}
-		for k, v := range x {
-			w, present := y[k]
-			if !present || !equal(v, w) {
-				return false
-			}
-		}
-		return true
+		return equalMaps(x, b)
 	default:
 		return false
 	}
+}
+
+func equalLists(x []any, b any) bool {
+	y, ok := b.([]any)
+	if !ok || len(x) != len(y) {
+		return false
+	}
+	for i := range x {
+		if !equal(x[i], y[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func equalMaps(x map[string]any, b any) bool {
+	y, ok := b.(map[string]any)
+	if !ok || len(x) != len(y) {
+		return false
+	}
+	for k, v := range x {
+		w, present := y[k]
+		if !present || !equal(v, w) {
+			return false
+		}
+	}
+	return true
 }
 
 // hashable is false where Python raises TypeError on a set or dict lookup.
@@ -325,4 +333,27 @@ func mapping(v any) (map[string]any, error) {
 		return nil, errPython
 	}
 	return m, nil
+}
+
+// asString, asMap and asList are a checked type assertion that reads a value of another type
+// as the zero value.
+func asString(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return ""
+}
+
+func asMap(v any) map[string]any {
+	if m, ok := v.(map[string]any); ok {
+		return m
+	}
+	return nil
+}
+
+func asList(v any) []any {
+	if l, ok := v.([]any); ok {
+		return l
+	}
+	return nil
 }

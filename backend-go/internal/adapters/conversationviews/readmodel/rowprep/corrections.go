@@ -43,7 +43,7 @@ func applyOverlay(row map[string]any, overlay func(string, any) ([]any, error),
 	if overlay == nil {
 		return fmt.Errorf("rowprep: no overlay reader: %w", errPython)
 	}
-	id, _ := row["id"].(string)
+	id := asString(row["id"])
 	entries, err := overlay(id, row["transcript_correction_overlay"])
 	if err != nil {
 		return err
@@ -53,7 +53,7 @@ func applyOverlay(row map[string]any, overlay func(string, any) ([]any, error),
 		return err
 	}
 	row[fieldSegments] = projected
-	segments, _ := projected.([]any) // a non-list here is empty: applyEntries refused the rest
+	segments := asList(projected) // a non-list here is empty: applyEntries refused the rest
 	return filterTranslations(row, segments, reveal)
 }
 
@@ -181,9 +181,9 @@ func anchoredSegment(segments []map[string]any, correction map[string]any, index
 		return nil, fmt.Errorf("rowprep: unhashable segment anchor: %w", errPython)
 	}
 	if truthy(correction["legacy_anchor"]) && !truthy(segment["id"]) && !truthy(segment["segment_id"]) {
-		conversation, err := required(correction, "conversation_id")
-		if err != nil {
-			return nil, err
+		conversation, missing := required(correction, "conversation_id")
+		if missing != nil {
+			return nil, missing
 		}
 		anchors = append(anchors, legacySegmentID(conversation, index))
 	}
@@ -288,7 +288,7 @@ func filterTranslations(row map[string]any, segments []any, reveal func(any, boo
 		}
 	}
 	for index, item := range segments {
-		segment, _ := item.(map[string]any) // applyEntries made every item a map
+		segment := asMap(item) // applyEntries made every item a map
 		if _, present := segment["translations"]; !present {
 			continue
 		}
@@ -317,7 +317,7 @@ func segmentTargets(row, segment map[string]any, index int, metadata map[string]
 	if !hashable(key) {
 		return nil, fmt.Errorf("rowprep: unhashable segment id: %w", errPython)
 	}
-	s, _ := key.(string)
+	s := asString(key)
 	targets, ok := metadata[s].(map[string]any)
 	if _, isString := key.(string); !isString || !ok {
 		targets = map[string]any{}

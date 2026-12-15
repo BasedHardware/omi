@@ -86,7 +86,7 @@ func recordedClock(v any) (string, error) {
 	if !truthy(v) {
 		return "legacy", nil
 	}
-	s, _ := v.(string)
+	s := asString(v)
 	switch s {
 	case "device", "estimated_device", "frame", "live_capture", "imported", "legacy":
 		return s, nil
@@ -125,7 +125,7 @@ func syncRecordedEnd(row map[string]any, placed *[2]time.Time) *time.Time {
 // normalizedSegments is _normalized_segments: the list's items, a non-map item reading as a
 // segment with no position.
 func normalizedSegments(row map[string]any) []map[string]any {
-	list, _ := row[fieldSegments].([]any)
+	list := asList(row[fieldSegments])
 	out := make([]map[string]any, len(list))
 	for i, item := range list {
 		if m, ok := item.(map[string]any); ok {

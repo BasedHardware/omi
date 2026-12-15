@@ -149,7 +149,7 @@ func decimalDigits(s string) (string, bool) {
 		if !ok {
 			return "", false
 		}
-		b.WriteString(strconv.Itoa(d))
+		b.WriteString(strconv.FormatInt(d, 10))
 	}
 	out := strings.TrimLeft(b.String(), "0")
 	if out == "" {
@@ -159,15 +159,16 @@ func decimalDigits(s string) (string, bool) {
 }
 
 // digitValue is unicodedata.decimal(r): Unicode lays every decimal digit run out from 0 to 9.
-func digitValue(r rune) (int, bool) {
+func digitValue(r rune) (int64, bool) {
+	c := int64(r)
 	for _, rng := range unicode.Nd.R16 {
-		if lo, hi := rune(rng.Lo), rune(rng.Hi); r >= lo && r <= hi {
-			return int(r-lo) % 10, true
+		if lo, hi := int64(rng.Lo), int64(rng.Hi); c >= lo && c <= hi {
+			return (c - lo) % 10, true
 		}
 	}
 	for _, rng := range unicode.Nd.R32 {
-		if lo, hi := rune(rng.Lo), rune(rng.Hi); r >= lo && r <= hi {
-			return int(r-lo) % 10, true
+		if lo, hi := int64(rng.Lo), int64(rng.Hi); c >= lo && c <= hi {
+			return (c - lo) % 10, true
 		}
 	}
 	return 0, false

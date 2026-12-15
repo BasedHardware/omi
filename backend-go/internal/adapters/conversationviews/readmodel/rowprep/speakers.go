@@ -170,9 +170,9 @@ func assignmentDecision(segment, receipt map[string]any, rejected map[int64]map[
 	}
 	var bySegment, bySpeaker, negative map[string]any
 	if s, ok := id.(string); ok {
-		bySegment, _ = section(receipt, "segments")[s].(map[string]any)
+		bySegment = asMap(section(receipt, "segments")[s])
 	}
-	bySpeaker, _ = section(receipt, "speakers")[pyStr(speakerID)].(map[string]any)
+	bySpeaker = asMap(section(receipt, "speakers")[pyStr(speakerID)])
 	if n, ok := integral(speakerID); ok {
 		negative = rejected[n]
 	}
@@ -230,7 +230,7 @@ func recordingVoiceDecision(segment, receipt map[string]any) (map[string]any, er
 		return nil, err
 	}
 	key := "[" + scopeJSON + "," + jsonString(canonicalSpeakerLabel(pyStr(label))) + "]"
-	entry, _ := section(receipt, "voices")[key].(map[string]any)
+	entry := asMap(section(receipt, "voices")[key])
 	return entry, nil
 }
 
@@ -359,7 +359,7 @@ func normalizeScores(v any) ([]any, error) {
 	rows := make([]map[string]any, 0, len(list))
 	for _, item := range list {
 		row, ok := item.(map[string]any)
-		stage, _ := row["stage"].(string)
+		stage := asString(row["stage"])
 		if !ok || !slices.Contains(scoreStages(), stage) {
 			return nil, fmt.Errorf("rowprep: invalid speaker score row: %w", errPython)
 		}
@@ -388,8 +388,8 @@ func mergeScores(rows []map[string]any) []any {
 	var order []key
 	latest := map[key]map[string]any{}
 	for _, row := range rows {
-		stage, _ := row["stage"].(string)
-		scope, _ := row["speaker_id_scope"].(string)
+		stage := asString(row["stage"])
+		scope := asString(row["speaker_id_scope"])
 		speaker, _ := integer(row["speaker_id"])
 		k := key{stage, scope, speaker}
 		if _, seen := latest[k]; !seen {
