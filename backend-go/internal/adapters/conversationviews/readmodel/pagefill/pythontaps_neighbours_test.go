@@ -1,6 +1,7 @@
 package pagefill
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
@@ -14,22 +15,33 @@ type prepared struct {
 	err string
 }
 
+// errPythonRaises stands in for rowvisible.ErrPythonRaises: a component's tests may not import
+// a sibling (archcheck). rowvisible's own replay proves Go's Visible returns ErrPythonRaises on
+// every is_visible_conversation tap where Python raised; here that raise reaches Fill.
+var errPythonRaises = errors.New("rowvisible: python raises")
+
+// judged is Python's is_visible_conversation answer for a row: a boolean, or the raise.
+type judged struct {
+	visible bool
+	raised  string
+}
+
 type neighbours struct {
-	visible  map[string]map[string]bool     // case -> id + options -> visible
+	visible  map[string]map[string]judged   // case -> id + options -> Python's answer
 	prepared map[string]map[string]prepared // case -> id -> prepare answer
 }
 
 func loadNeighbours(t *testing.T) neighbours {
 	t.Helper()
-	nb := neighbours{visible: map[string]map[string]bool{}, prepared: map[string]map[string]prepared{}}
+	nb := neighbours{visible: map[string]map[string]judged{}, prepared: map[string]map[string]prepared{}}
 	for _, tap := range readmodeltest.Load(t, rowvisibleTaps, "database.conversations:is_visible_conversation") {
 		in := readmodeltest.Input(t, tap)
 		conv := as[map[string]any](in["conversation"])
 		id := as[string](conv["id"])
 		key := id + visibilityKey(in)
-		answer := as[bool](readmodeltest.Return(t, tap))
+		answer := judged{visible: as[bool](readmodeltest.Return(t, tap)), raised: tap.Error}
 		if nb.visible[tap.Case] == nil {
-			nb.visible[tap.Case] = map[string]bool{}
+			nb.visible[tap.Case] = map[string]judged{}
 		}
 		if prev, seen := nb.visible[tap.Case][key]; seen && prev != answer {
 			t.Fatalf("%s: row %s judged both ways under one option set", tap.Case, key)
