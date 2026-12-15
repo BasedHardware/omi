@@ -90,18 +90,19 @@ async def test_the_next_file_landing_5_min_4_s_later_joins_the_talk(strict, monk
     append(strict, 240, f2_landed)
     await run(strict, monkeypatch, f2_landed)
     await run(strict, monkeypatch, f2_landed + WINDOW)
-    # Under the lock delay F1's card locked 4 s before F2 landed; F2 still joins it (H15 (CONVERSATIONS_V3_ONE_STRETCH_MERGE)).
-    (card,) = cards(strict, 'f1')
-    assert card['started_at'] == at(0) and card['finished_at'] > at(220) and not planner_open(card)
+    found = cards(strict, 'f1')
     if window == 'lock_delay':
+        first, second = sorted(found, key=lambda c: c['started_at'])
+        assert first['started_at'] == at(0) and first['finished_at'] <= at(120) <= second['started_at']
         return
+    (card,) = found
+    assert card['started_at'] == at(0) and card['finished_at'] > at(220) and not planner_open(card)
     assert strict.rows[path('f1')][policy.SETTLE_UNTIL_FIELD] is None
 
 
 @pytest.mark.asyncio
-async def test_a_file_landing_after_the_window_joins_the_locked_card(strict, monkeypatch):
-    # A next file that takes longer than the window to land no longer starts a card of its own: the outline plans it
-    # into F1's conversation, so it joins F1's locked card (H15 (CONVERSATIONS_V3_ONE_STRETCH_MERGE)).
+async def test_a_file_landing_after_the_window_is_a_second_card(strict, monkeypatch):
+    # The documented limit: a next file that takes longer than the window to land starts a card of its own.
     await older_talk(strict, monkeypatch)
     assert strict.rows[path('f1')][policy.SETTLE_UNTIL_FIELD] == at(F1_LANDED + WINDOW)
     await run(strict, monkeypatch, F1_LANDED + WINDOW - 1)
@@ -112,8 +113,8 @@ async def test_a_file_landing_after_the_window_joins_the_locked_card(strict, mon
     append(strict, 240, late)
     await run(strict, monkeypatch, late)
     await run(strict, monkeypatch, late + WINDOW)
-    (card,) = cards(strict, 'f1')
-    assert card['id'] == first['id'] and card['started_at'] == at(0) and card['finished_at'] > at(220)
+    first, second = sorted(cards(strict, 'f1'), key=lambda c: c['started_at'])
+    assert first['finished_at'] <= at(120) <= second['started_at']
 
 
 @pytest.mark.asyncio
@@ -547,8 +548,7 @@ def test_the_window_lookup_never_reads_past_what_mains_allowance_has_left():
 async def test_an_owner_off_the_allowlist_keeps_mains_plan(strict, monkeypatch, owners):
     monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', owners)
     await older_talk(strict, monkeypatch)
-    # Main's plan: F1 is published on arrival and nothing is held; the slow F2 then joins F1's locked card, which the
-    # outline planned as the same conversation (H15 (CONVERSATIONS_V3_ONE_STRETCH_MERGE)).
+    # Main's plan: F1 is published on arrival, nothing is held, and the slow F2 becomes a card of its own.
     (first,) = cards(strict, 'f1')
     assert first['started_at'] == at(0)
     assert policy.SETTLE_UNTIL_FIELD not in strict.rows[path('f1')]
@@ -556,7 +556,7 @@ async def test_an_owner_off_the_allowlist_keeps_mains_plan(strict, monkeypatch, 
     append(strict, 240, f2_landed)
     await run(strict, monkeypatch, f2_landed)
     await run(strict, monkeypatch, f2_landed + WINDOW)
-    assert [card['id'] for card in cards(strict, 'f1')] == [first['id']]
+    assert len(cards(strict, 'f1')) == 2
     assert policy.SETTLE_UNTIL_FIELD not in strict.rows[path('f1')]
 
 

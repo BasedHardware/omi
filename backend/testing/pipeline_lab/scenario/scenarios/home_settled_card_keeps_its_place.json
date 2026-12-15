@@ -1,6 +1,6 @@
 {
   "name": "home_settled_card_keeps_its_place",
-  "description": "A short talk has been on Home for more than a day when late audio from the same device lands beside it and its window is rebuilt. It keeps its place and its title (a card more than a day old takes no late speech). A short talk of the same shape that ended minutes before its full continuation landed takes that continuation into its card (CONVERSATIONS_V3_ONE_STRETCH_MERGE, 2026-12-14); before, it left Home beside a separate full card.",
+  "description": "A short talk has been on Home for more than a day when late audio from the same device lands beside it and its window is rebuilt. It keeps its place and its title. A short talk of the same shape that ended minutes before its full neighbour landed leaves Home, as before.",
   "origins": [
     {
       "id": "Device",
@@ -155,12 +155,8 @@
     },
     {
       "conversation_of": "Fresh",
-      "recordings": [
-        "Fresh",
-        "FreshFull"
-      ],
-      "on_home": true,
-      "holders": 1
+      "on_home": false,
+      "hidden_reason": "below_word_minimum"
     }
   ]
 }

@@ -81,12 +81,6 @@ def clock_partition(owner, recordings):
     return None
 
 
-def device_clocked(owner, recordings):
-    """Whether every source of the card is a device-sync file on one device clock: then ``extend_tail`` alone
-    decides which later file continues it (a touching edge or a same-device burst)."""
-    return any(key[0] == 'device' for key in _common_keys(owner, recordings))
-
-
 def can_prepend(keys, recording):
     if keys is None:
         return recording.get('capture_time_trust') != 'untrusted'

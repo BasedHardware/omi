@@ -314,6 +314,9 @@ def test_background_named_as_a_recording_is_media(title, line):
         # A title alone is not playback evidence, even one that names a recorded genre.
         {'kind': 'background', 'title': 'Foldable iPhone Review Video', 'line': ''},
         {'kind': 'background', 'title': 'Podcast audio editing', 'line': 'They fix the podcast audio levels.'},
+        # Pipeline Lab 2026-12-14 (12-08 replay): a real talk the outline titled this way became media at 7c915b73.
+        {'kind': 'background', 'title': 'iPhone Duo audio', 'line': ''},
+        {'kind': 'background', 'title': 'iPhone Duo audio', 'line': 'They compare device storage and Duo audio.'},
         {'kind': 'voice_work', 'title': 'Video script dictation', 'line': ''},
     ],
 )

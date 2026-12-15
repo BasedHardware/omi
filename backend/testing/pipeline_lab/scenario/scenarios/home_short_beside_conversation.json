@@ -1,9 +1,6 @@
 {
   "name": "home_short_beside_conversation",
-  "description": "Owner-account shape 2026-12-03, synthetic. A (0-600 s) is a full conversation, published. A 30 s device-sync piece F (610-640 s) lands at 1500 s, after A locked, and becomes a short card of its own right beside A. S2 (4000-4030 s) is a short capture on its own. With short conversations listed (CONVERSATIONS_V3_HOME_LIST_SHORT, production), F is a fragment of the talk Home already shows and stays hidden; S2 has nothing beside it and stays listed. Pinned with CONVERSATIONS_V3_ONE_STRETCH_MERGE=false: with it on (the default), F joins A's card instead (continuation_after_locked_card_one_card), so this scenario keeps the hide_short_beside contract for every fragment the join cannot take (an ended or day-old card, a window the outline failed to plan, the switch off).",
-  "env": {
-    "CONVERSATIONS_V3_ONE_STRETCH_MERGE": "false"
-  },
+  "description": "Owner-account shape 2026-12-03, synthetic. A (0-600 s) is a full conversation, published. A 30 s device-sync piece F (610-640 s) lands at 1500 s, after A locked, and becomes a short card of its own right beside A. S2 (4000-4030 s) is a short capture on its own. With short conversations listed (CONVERSATIONS_V3_HOME_LIST_SHORT, production), F is a fragment of the talk Home already shows and stays hidden; S2 has nothing beside it and stays listed.",
   "origins": [
     {
       "id": "O",

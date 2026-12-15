@@ -536,8 +536,7 @@ async def test_a_second_file_appended_to_the_same_recording_joins_its_card(stric
 
 @pytest.mark.asyncio
 async def test_with_settle_on_landing_off_each_file_is_planned_on_arrival(strict, monkeypatch):
-    # The rollback: counted from the last speech, the older talk is long settled and each file is planned at once;
-    # f2 then joins f1's locked card, which the outline planned as the same conversation (H15 (CONVERSATIONS_V3_ONE_STRETCH_MERGE)).
+    # The rollback: counted from the last speech, the older talk is long settled and each file is planned at once.
     monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'off')
     for index, (rid, start) in enumerate([('f1', T0), ('f2', T0 + timedelta(seconds=121))]):
         now = ARRIVAL + timedelta(seconds=60 * index)
@@ -545,7 +544,8 @@ async def test_with_settle_on_landing_off_each_file_is_planned_on_arrival(strict
         put(strict, synced(rid, start, 120, now))
         assert await reconcile_at(strict, monkeypatch, now + timedelta(seconds=2)) == 'committed'
     assert [row['v3_recording_ids'] for row in derived(strict) if 'live' not in row['v3_recording_ids']] == [
-        ['f1', 'f2'],
+        ['f1'],
+        ['f2'],
     ]
 
 
@@ -562,10 +562,9 @@ async def test_a_file_after_a_placed_card_is_planned_as_on_main(strict, monkeypa
     live_until(strict, later)
     put(strict, synced('f2', T0 + timedelta(seconds=121), 120, later))
     assert await reconcile_at(strict, monkeypatch, later + timedelta(seconds=2)) == 'committed'
-    # The placed stretch is not held; the next file, 3 s after it in the same planned conversation, joins its locked
-    # card at once (H15 (CONVERSATIONS_V3_ONE_STRETCH_MERGE)) instead of becoming a second card.
+    # The placed stretch keeps main's plan: the next file becomes its own finished card at once.
     (second,) = cards(strict, 'f2')
-    assert second['id'] == first['id'] and second['v3_recording_ids'] == ['f1', 'f2'] and not planner_open(second)
+    assert second['v3_recording_ids'] == ['f2'] and not planner_open(second)
     assert strict.rows[path('f2')]['v3_pending'] is False
 
 
@@ -1620,10 +1619,10 @@ async def test_with_the_owner_off_the_allowlist_each_file_is_planned_on_arrival(
         put(strict, synced(rid, start, 120, now))
         assert await reconcile_at(strict, monkeypatch, now + timedelta(seconds=2)) == 'committed'
         assert policy.SETTLE_UNTIL_FIELD not in strict.rows[path(rid)]
-    # Main's plan: the first file finished on arrival. The second, 3 s later in the same planned conversation, joins
-    # its locked card (H15 (CONVERSATIONS_V3_ONE_STRETCH_MERGE)) instead of becoming a card of its own.
+    # Main's plan: the first file finished on arrival, and the second became a card of its own.
     assert [row['v3_recording_ids'] for row in derived(strict) if 'live' not in row['v3_recording_ids']] == [
-        ['f1', 'f2'],
+        ['f1'],
+        ['f2'],
     ]
 
 

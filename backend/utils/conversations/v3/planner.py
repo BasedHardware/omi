@@ -5,7 +5,6 @@ from config.conversations_v3 import (
     absorb_late_speech_enabled,
     home_lists_short,
     media_from_outline_words_enabled,
-    one_stretch_merge_enabled,
     quality_guards_enabled,
     stale_overview_reset_enabled,
     surgical_cohesion_enabled,
@@ -44,8 +43,6 @@ from utils.conversations.final_pass_split import unsplit_lines
 from utils.conversations import speaker_grouping_storage as grouping_storage
 
 CAP = timedelta(hours=2)
-# A conversation's continuation joins its locked card (``_join_trailing``) only while the card stays this short.
-ONE_STRETCH_CAP = timedelta(minutes=90)
 # The estimate below over-counts stored speech several times. Twice main's original 900 KiB keeps ordinary long
 # conversations whole; every row is still sized with the commit codec before it is written, and a stretch with a
 # row that would not store is planned with MAIN_TRANSCRIPT_BUDGET instead (v3/size_check).
@@ -1379,71 +1376,6 @@ def _absorb_unowned(owners, now=None, lines=None, recordings=None):
     return absorb_unowned(owners, now, lines, recordings, absorbing=_absorbing)
 
 
-def _join_trailing(window, owners, lines, existing, ownership, now, recordings):
-    """Speech after a locked conversation card that the outline planned into the same conversation joins that card
-    (``CONVERSATIONS_V3_ONE_STRETCH_MERGE``): one wear stretch is one card even when the card locked before the rest
-    of the stretch landed. The tail joins line to line across pauses shorter than the silence boundary, never past
-    another card, an End, or ``ONE_STRETCH_CAP`` from the card's start, and never onto a card already past the main
-    size budget (``SIZE_EXTENDED_FIELD``); dictation, media and background never join, and neither does a window
-    the outline failed to plan (``outline.fallback``: one window for the whole stretch, which a later outline splits),
-    nor speech off the card's clock anchor (``late_sync.can_prepend``, as late speech before a card). A
-    device-sync card (``late_sync.device_clocked``) is left to ``late_sync.extend_tail``. Before the window finishes,
-    only speech that ended a silence boundary ago joins: a late batch or sync landing after the card locked (it
-    would otherwise open its own card and lock beside it). Recent speech of a stretch still being spoken keeps its
-    live tail open, as before.
-    """
-    last = next((i for i in reversed(range(len(owners))) if owners[i] is not None), None)
-    if (
-        last is None
-        or last == len(owners) - 1
-        or window.get('_keep_unmatched_together')
-        or window.get('_outline_failed')
-        or window.get('kind') != 'conversation'
-    ):
-        return
-    owner = owners[last]
-    if (
-        not _absorbing(owner, now, burst=True)
-        or owner.get('manual_end')
-        or owner.get(SIZE_EXTENDED_FIELD)
-        or owner.get('kind') != 'conversation'
-        or owner.get('outline_kind', 'conversation') != 'conversation'
-        # A device-sync card takes a later file only by ``late_sync.extend_tail``'s rules: a touching edge or a
-        # same-device burst. Another device, a live landing or a paused file stays its own card there (the
-        # settle-older hold, #26771, owns the paused file). A live or batch-live card still takes a late sync tail.
-        or late_sync.device_clocked(owner, recordings)
-    ):
-        return
-    later = [
-        row['started_at']
-        for row in existing.values()
-        if row['id'] != owner['id'] and row.get('started_at') and row['started_at'] >= owner['finished_at']
-    ]
-    stop = min(later) if later else None
-    # A card on an estimated clock takes only speech that shares its clock anchor (``late_sync.can_prepend``).
-    keys = late_sync.clock_partition(owner, recordings)
-    end = max(line['end'] for line, held in zip(lines, owners) if held is owner)
-    joined = []
-    for index in range(last + 1, len(lines)):
-        line = lines[index]
-        if (
-            ownership.owner_of(line) is not None
-            or line['start'] - end >= SILENCE
-            or line['end'] - owner['started_at'] > ONE_STRETCH_CAP
-            or (stop is not None and line['end'] > stop)
-            or not late_sync.can_prepend(keys, recordings.get(line['conversation_id']) or {})
-        ):
-            break
-        if not (window.get('finished') or (now is not None and now - line['end'] >= SILENCE)):
-            # The run reaches speech still being spoken: none of it joins yet, so the open tail keeps the whole run
-            # (joining its older half would leave the rest to open a second card mid-recording).
-            return
-        joined.append(index)
-        end = max(end, line['end'])
-    for index in joined:
-        owners[index] = owner
-
-
 def preserve_finished_windows(
     planned,
     existing,
@@ -1552,8 +1484,6 @@ def preserve_finished_windows(
                     reach=ABSORB_REACH,
                     cap=CAP,
                 )
-                if one_stretch_merge_enabled():
-                    _join_trailing(window, filled, window['lines'], existing, ownership, now, recordings)
             absorbed = {owner['id'] for before, owner in zip(owners, filled) if before is None and owner is not None}
             owners = filled
         for line, owner in zip(window['lines'], owners):

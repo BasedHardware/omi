@@ -279,16 +279,10 @@ def daily_synthesis_enabled() -> bool:
 
 
 # Card cohesion and junk cleanup (2026-12-14). Each is a kill switch: on unless set to a false word, read per call.
-ONE_STRETCH_MERGE_ENV = 'CONVERSATIONS_V3_ONE_STRETCH_MERGE'
 JUNK_LOOP_GUARDS_ENV = 'CONVERSATIONS_V3_JUNK_LOOP_GUARDS'
 STALE_OVERVIEW_RESET_ENV = 'CONVERSATIONS_V3_STALE_OVERVIEW_RESET'
 MEDIA_FROM_OUTLINE_WORDS_ENV = 'CONVERSATIONS_V3_MEDIA_FROM_OUTLINE_WORDS'
 FOLLOWUPS_SKIP_DICTATION_ENV = 'CONVERSATIONS_V3_FOLLOWUPS_SKIP_DICTATION'
-
-
-def one_stretch_merge_enabled() -> bool:
-    """Conversation chapters of one wear stretch stay one card (``planner._join_stretch``)."""
-    return default_on(ONE_STRETCH_MERGE_ENV)
 
 
 def junk_loop_guards_enabled() -> bool:

@@ -36,8 +36,6 @@ def published(**extra):
         'id': 'p',
         'status': 'completed',
         'v3_derived': True,
-        'kind': 'conversation',
-        'outline_kind': 'conversation',
         'v3_recording_ids': ['r'],
         'started_at': NOW + timedelta(seconds=300),
         'finished_at': NOW + timedelta(seconds=600),
@@ -59,20 +57,14 @@ def split(kept):
     return retained, fresh
 
 
-@pytest.mark.parametrize('one_stretch', [True, False])
-def test_late_speech_before_a_published_card_joins_it(monkeypatch, one_stretch):
-    monkeypatch.setenv('CONVERSATIONS_V3_ONE_STRETCH_MERGE', 'on' if one_stretch else 'off')
+def test_late_speech_before_a_published_card_joins_it_and_the_live_tail_stays_open():
     existing, recordings = published()
     kept = planner.preserve_finished_windows(plan(), existing, recordings, absorb_late=True)
     [card], fresh = split(kept)
+    assert starts(card) == [i * 30 for i in range(20) if i * 30 + 20 <= 600]
     assert card.get('_absorbed_late') and card['existing_id'] == 'p'
-    if one_stretch:
-        # The finished stretch's continuation after the card joins it too (``planner._join_trailing``).
-        assert starts(card) == [i * 30 for i in range(30)] and not fresh
-    else:
-        # Off: speech after the card's last published turn stays its own card.
-        assert starts(card) == [i * 30 for i in range(20) if i * 30 + 20 <= 600]
-        assert [s for w in fresh for s in starts(w)] == [i * 30 for i in range(30) if i * 30 + 20 > 600]
+    # Speech after the card's last published turn is the live continuation, never pulled into it.
+    assert [s for w in fresh for s in starts(w)] == [i * 30 for i in range(30) if i * 30 + 20 > 600]
 
 
 @pytest.mark.parametrize('absorb', [False, True])
