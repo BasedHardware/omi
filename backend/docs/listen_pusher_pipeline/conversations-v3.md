@@ -106,7 +106,7 @@ to restore the previous cut and silence rules; rows already written keep their b
 Server-only reliability flag `manual_end_landing_wake` defaults off. An admitted owner's earliest
 held cut can get one immediate wake when its last awaited batch transcript projects. The
 authenticated reconcile task carries optional `finish_landed_at` (UTC timestamp of the triggering
-speech commit); it uses the existing builder queue or the user queue when stage queues are enabled.
+speech commit); it uses `conversations-v3-user` (falling back to `conversations-v3` on enqueue failure).
 Timed wakes and the sweep still cover missing signals. Deactivate the flag to stop new landing-wake dispatches. See [the change note](./changes/2026-11-30-v3-manual-end-landing-wake.md).
 
 `CONVERSATIONS_V3_FINISH_NO_POINTER` defaults to `on`. When the existing in-progress
