@@ -23,11 +23,6 @@ from config.batch_pipeline import (
     idle_poll_max_seconds,
 )
 from utils.batch_pipeline.dispatch_receipts import DispatchReceipts
-from concurrent.futures import ThreadPoolExecutor
-
-# SCA-5987 PR B: speculative receipt HTTP runs off the admission pool, so it never
-# queues ahead of a synchronous recheck the model thread is blocked on.
-_RECEIPT_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix='dispatch-receipts')
 from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_enabled
 from utils.batch_pipeline.contracts import (
     BatchWorker,
@@ -52,7 +47,14 @@ from utils.batch_pipeline.metrics import QueueMetrics
 from utils.batch_pipeline.scheduler import Scheduler
 from database.batch_pipeline_recovery_discovery import RecoveryCaller
 from utils.batch_pipeline.stage_timings import StageTimings
-from utils.executors import admission_executor, create_task_with_read_origin, db_executor, run_blocking, sync_executor
+from utils.executors import (
+    admission_executor,
+    create_task_with_read_origin,
+    db_executor,
+    dispatch_receipt_executor,
+    run_blocking,
+    sync_executor,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -461,7 +463,8 @@ class Pump:
         return DispatchReceipts(
             {v.item.segment_id: v for v in required},
             counted,
-            _RECEIPT_EXECUTOR.submit,
+            # Off the admission pool: never queued ahead of a synchronous recheck.
+            dispatch_receipt_executor.submit,
             lost=lambda segment: segment in lost,
         )
 

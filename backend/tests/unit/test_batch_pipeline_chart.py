@@ -577,6 +577,11 @@ def test_dispatch_receipts_render_from_one_top_level_value():
     unset = render_prod('--set-string', 'dispatchReceiptsEnabled=')
     assert unset.returncode == 0, unset.stderr
     assert all(not env['BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED'] for env in worker_envs(unset).values())
+    # Panel F1: a Helm deploy over a live Deployment keeps its value; only worker-env-primary moves it.
+    prod = yaml.safe_load((CHART / 'prod_omi_batch-pipeline-worker_values.yaml').read_text())
+    assert 'BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED' in prod['worker']['preserveLiveEnv']
+    template = (CHART / 'templates/deployment.yaml').read_text()
+    assert '{{- if not (has "BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED" $preserveLiveEnv) }}' in template
 
 
 def test_production_workers_read_the_flag_store_the_serving_roles_read():
@@ -1362,6 +1367,7 @@ LIVE_PRIMARY_ENV = {
     'BATCH_PIPELINE_PROTECTED_SHARE_ENABLED': {'value': 'true'},
     'BATCH_PIPELINE_PROTECTED_SHARE_PERCENT': {'value': '50'},
     'ROLLOUT_POD_TEMPLATE_HASH': {'valueFrom': {'fieldRef': {'fieldPath': "metadata.labels['pod-template-hash']"}}},
+    'BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED': {'value': 'true'},
 }
 
 

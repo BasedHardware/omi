@@ -160,8 +160,8 @@ def test_past_the_bound_refuses_launch_converts_every_receipt_row_and_launches_o
     results = flow.worker().process_batch(work, authorize_dispatch=flow.authorize, dispatch_receipts=receipts)
     assert {r.outcome for r in results} == {'success'}
     syncs = [event[1] for event in flow.events('sync')]
-    # b synchronously, then one call covering both refused receipt rows, then no post-ASR pass.
-    assert syncs == [('b',), ('a', 'c')]
+    # b synchronously, then one call covering every row that retries, then no post-ASR pass.
+    assert syncs == [('b',), ('a', 'b', 'c')]
     assert len(flow.events('asr')) == 1
     assert sorted(outcomes['receipts']) == ['expired', 'expired', 'sync_required']
     assert not receipts.enabled and not outcomes['ages']
@@ -178,8 +178,28 @@ def test_staggered_expiry_converts_the_fresh_row_too(outcomes):
     flow.sync_delay = 1.2  # b's synchronous call: at the gate a is 2.1 s old, c 1.2 s
     results = flow.worker().process_batch(work, authorize_dispatch=flow.authorize, dispatch_receipts=receipts)
     assert {r.outcome for r in results} == {'success'}
-    assert [event[1] for event in flow.events('sync')] == [('b',), ('a', 'c')]
+    assert [event[1] for event in flow.events('sync')] == [('b',), ('a', 'b', 'c')]
     assert sorted(outcomes['receipts']) == ['converted', 'expired', 'missing']
+
+
+def test_refusal_rechecks_the_synchronous_rows_that_retry_too(outcomes):
+    # Panel F3: b was admitted synchronously before the refused gate; the conversion call
+    # ages that admission, so b is rechecked with a before the retry launches.
+    flow = Flow(allowed={'a'})
+    flow.sync_delay = 2.5
+    work = [item('a'), item('b')]
+
+    def authorize(segments):
+        decisions = flow.authorize(segments)
+        if len(flow.events('sync')) == 2:
+            decisions['b'] = 'privacy_blocked'  # erased during the conversion call
+        return decisions
+
+    results = flow.worker().process_batch(work, authorize_dispatch=authorize, dispatch_receipts=flow.receipts(work))
+    by_id = {r.segment_id: r for r in results}
+    assert by_id['b'] == HeldWork('b', reason='privacy_blocked')
+    assert [event[1] for event in flow.events('sync')] == [('b',), ('a', 'b')]
+    assert [event[1] for event in flow.events('asr')] == [(2.0,)]
 
 
 def test_handoff_age_is_measured_at_the_call_not_after_a_stall_inside_the_model(outcomes):
@@ -431,6 +451,27 @@ def test_no_receipts_without_a_speculative_client_or_a_receipt_aware_worker(
     monkeypatch.setenv('BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED', 'true')
     assert pump_factory(worker, client)._dispatch_receipts(leases_for('a', 'b'), set()) is None
     assert outcomes['receipts'] == ['fallback', 'fallback']
+
+
+def test_production_wrapper_receives_and_forwards_receipts(monkeypatch, outcomes, pump_factory):
+    # Panel F2: production wraps PipelineWorker in SynchronizedWorker.
+    from diarizer.batch_pipeline_runtime import SynchronizedWorker
+
+    monkeypatch.setenv('BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED', 'true')
+    seen = []
+
+    class Inner(ReceiptWorker):
+        def process_batch_deferred(self, items, *, authorize_dispatch=None, prepared=None, dispatch_receipts=None):
+            seen.append(dispatch_receipts)
+            return []
+
+    wrapper = SynchronizedWorker(Inner(), synchronize=lambda: None)
+    receipts = pump_factory(wrapper, Client())._dispatch_receipts(leases_for('a'), set())
+    assert receipts is not None
+    wrapper.process_batch_deferred([], dispatch_receipts=receipts)
+    wrapper.process_batch_deferred([])
+    assert seen == [receipts, None]
+    receipts.close()
 
 
 def test_go_flights_never_take_receipts(monkeypatch, outcomes):

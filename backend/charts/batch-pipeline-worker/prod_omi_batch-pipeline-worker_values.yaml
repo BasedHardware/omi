@@ -134,6 +134,8 @@ worker:
     - BATCH_PIPELINE_PROTECTED_SHARE_ENABLED
     - BATCH_PIPELINE_PROTECTED_SHARE_PERCENT
     - ROLLOUT_POD_TEMPLATE_HASH
+    # SCA-5987 PR B: activation and rollback belong to worker-env-primary; a Helm deploy keeps the live value.
+    - BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED
   # Without live state, require a private binding before the pod can start.
   uidAllowlist:
     value: null

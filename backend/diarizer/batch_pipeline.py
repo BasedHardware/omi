@@ -1214,7 +1214,9 @@ class PipelineWorker:
                             receipts.disable()
                             worker_metrics.dispatch_receipt('expired', len(refused.segments & backed.keys()))
                             worker_metrics.dispatch_receipt('converted', len(backed.keys() - refused.segments))
-                            hold(admission(set(backed)))
+                            # Every row about to retry is rechecked, the synchronously
+                            # admitted ones too: the conversion call aged their admission.
+                            hold(admission(required_of(batch)))
                             batch = [w for w in batch if w.segment_id not in held]
                             backed = {}
                     if hypotheses is None:
