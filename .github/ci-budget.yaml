@@ -3999,13 +3999,13 @@
       "budget_p50_minutes": 9,
       "display_name": "dispatch",
       "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 7,
+      "expected_runs_per_day": 13,
       "if": "${{ vars.MOBILE_CONTROL_PLANE_DIRECT_GHA != 'true' }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "SCA-6956: six scheduled advances and occasional manual runs continue on this fallback when direct execution is disabled. Nine minutes cover checkout and Codemagic queue and store checks. The direct job is mutually exclusive.",
+      "rationale": "SCA-6956: twelve scheduled checks and occasional manual runs continue on this fallback when direct execution is disabled. Nine minutes cover checkout and Codemagic queue and store checks. The direct job is mutually exclusive.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4017,13 +4017,13 @@
       "budget_p50_minutes": 2,
       "display_name": "run-direct",
       "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 7,
+      "expected_runs_per_day": 13,
       "if": "${{ vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'true' && github.ref == 'refs/heads/main' }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "SCA-6956: six four-hourly advances and occasional manual runs when direct execution is enabled. Two minutes allow checkout, Play client setup and REST health and store checks. The Codemagic job is mutually exclusive.",
+      "rationale": "SCA-6956: twelve two-hourly checks and occasional manual runs when direct execution is enabled. Two minutes allow checkout, Play client setup and REST health and store checks. The Codemagic job is mutually exclusive.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -7770,11 +7770,11 @@
     "mobile_rollout_watch.yml": {
       "name": "Mobile rollout watch",
       "owner": "CI maintainers",
-      "rationale": "2026-12-05 (SCA-6956): 4-hourly intraday rollout advance + auto-brake. Evaluates Play Vitals + capture health directly on active iOS/Android rollouts (auto-halting/auto-pausing on confirmed regression; holding on API error; advancing clean rollouts). Removes the 26h ladder freeze and gate_freeze_override; adds platform and dry_run manual inputs.",
+      "rationale": "Check every two hours to catch publication and recover from transient data gaps sooner. Keep the four-hour Android and six-hour iOS minimums. Six additional scheduled checks per day.",
       "triggers": {
         "schedule": [
           {
-            "cron": "0 1,5,9,13,17,21 * * *"
+            "cron": "0 1-23/2 * * *"
           }
         ],
         "workflow_dispatch": {
