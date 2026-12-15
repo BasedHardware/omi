@@ -23,7 +23,8 @@ unknown, or malformed evidence is never eligible for a release baseline.
 from __future__ import annotations
 
 import re
-from typing import Any, Optional
+from datetime import datetime
+from typing import Any, Callable, Optional
 
 SCHEMA = "omi-mobile-distribution/v1"
 # android-internal-auto publishes through a script step that follows Play's
@@ -191,11 +192,61 @@ def _play_review_mode(build: dict[str, Any]) -> Optional[str]:
     return modes[0] if len(modes) == 1 else None
 
 
-def normalize_codemagic_build(build: Any, *, platform: str, workflow_id: str | None = None) -> Any:
+def _verified_pin(build: dict, platform: str, actions: list[dict]) -> str | None:
+    checks = [a for a in actions if a.get("name") == "Verify dispatcher source pin"]
+    config = build.get("dynamicConfig") or {}
+    try:
+        variables = config.get("environment", {}).get("variables", {})
+        pin = variables.get("OMI_RELEASE_SOURCE_SHA")
+    except AttributeError:
+        return None
+    if "OMI_RELEASE_SOURCE_SHA" not in variables:
+        return None if checks or "OMI_RELEASE_PLATFORM" in variables else _source_sha(build)
+    if (
+        not isinstance(pin, str)
+        or not SHA_RE.fullmatch(pin)
+        or variables.get("OMI_RELEASE_PLATFORM") != platform
+        or len(checks) != 1
+        or not _child_record_is_successful(checks[0])
+        or _source_sha(build) is None
+    ):
+        return None
+    return pin
+
+
+def _completed(record: dict) -> bool:
+    try:
+        return datetime.fromisoformat(record["finishedAt"].replace("Z", "+00:00")).tzinfo is not None
+    except (KeyError, AttributeError, TypeError, ValueError):
+        return False
+
+
+def _asc_distributed(build: dict, task: dict) -> bool:
+    if task.get("name") != "App Store Connect distribution" or task.get("errorMessage") is not None:
+        return False
+    if "buildId" in task and task["buildId"] != build.get("_id"):
+        return False
+    if task.get("status") == "success":
+        return _child_record_is_successful(task)
+    # Current ASC tasks finish separately from Publishing. Verify the task
+    # belongs to this build and completed without a reported error.
+    return (
+        task.get("status") == "finished"
+        and bool(build.get("_id"))
+        and task.get("buildId") == build["_id"]
+        and _completed(task)
+        and "errorMessage" in task
+        and _child_record_is_successful({**task, "status": "success"})
+    )
+
+
+def normalize_codemagic_build(
+    build: Any, *, platform: str, workflow_id: str | None = None,
+    read_bundle_mode: Callable[[dict], str | None] | None = None,
+) -> Any:
     """Attach verified evidence from a Codemagic build-detail response.
 
-    The list-build response only says that the build finished. The detail
-    response has a settled ``Publishing`` action; iOS additionally exposes the
+    Require a settled ``Publishing`` action. iOS also exposes the
     App Store Connect task list whose failure was the original false-green
     incident. Android has no Play task list: android-internal-auto's
     self-healing publish step and its single mode artifact are the evidence
@@ -213,7 +264,20 @@ def normalize_codemagic_build(build: Any, *, platform: str, workflow_id: str | N
         for action in actions
         if action.get("type") == "publishing" or action.get("name") == "Publishing"
     ]
-    if len(publishing_actions) != 1 or not _publishing_action_is_successful(publishing_actions[0]):
+    if len(publishing_actions) != 1 or build.get("fileWorkflowId", workflow_id) != workflow_id:
+        return build
+    publishing = publishing_actions[0]
+    # Codemagic reports an empty subactions array for the completed artifact
+    # step when the store receipt lives separately. Never accept it alone.
+    separate = (
+        publishing.get("subactions") == []
+        and publishing.get("type") == "publishing"
+        and publishing.get("name") == "Publishing"
+        and _completed(publishing)
+    )
+    if separate:
+        publishing = {k: v for k, v in publishing.items() if k != "subactions"}
+    if not _publishing_action_is_successful(publishing):
         return build
     if platform == "ios":
         tasks = build.get("appStoreConnectTasks")
@@ -221,8 +285,7 @@ def normalize_codemagic_build(build: Any, *, platform: str, workflow_id: str | N
             not isinstance(tasks, list)
             or len(tasks) != 1
             or not isinstance(tasks[0], dict)
-            or tasks[0].get("name") != "App Store Connect distribution"
-            or tasks[0].get("status") != "success"
+            or not _asc_distributed(build, tasks[0])
         ):
             return build
     elif workflow_id != "android-internal-auto":
@@ -235,18 +298,35 @@ def normalize_codemagic_build(build: Any, *, platform: str, workflow_id: str | N
     review_mode = None
     if platform == "android":
         publish_steps = [action for action in actions if action.get("name") == PLAY_INTERNAL_PUBLISH_STEP]
+        if separate and not publish_steps:
+            return build
         if publish_steps:
-            # The Publishing action no longer talks to Play, so the script step
-            # and its mode artifact are the Play evidence.
-            review_mode = _play_review_mode(build)
-            if len(publish_steps) != 1 or publish_steps[0].get("status") != "success" or review_mode is None:
+            if len(publish_steps) != 1 or not _child_record_is_successful(publish_steps[0]):
+                return build
+            artefacts = build.get("artefacts")
+            if not isinstance(artefacts, list) or not all(isinstance(a, dict) for a in artefacts):
+                return build
+            bundles = [a for a in artefacts if a.get("type") == "bundle"]
+            if bundles:
+                if len(bundles) != 1 or read_bundle_mode is None or any(
+                    str(a.get("name", "")).startswith("play-internal-publish-") for a in artefacts
+                ):
+                    return build
+                review_mode = read_bundle_mode(bundles[0])
+            else:
+                review_mode = _play_review_mode(build)
+            if review_mode not in ("normal", "held"):
                 return build
     result = dict(build)
     if review_mode is not None:
         result[PLAY_REVIEW_MODE_KEY] = review_mode
-    source_sha = _source_sha(build)
+    source_sha = _verified_pin(build, platform, actions)
     if source_sha is None:
         return build
+    # The provider commit is the cloned tip. The checkout step builds the
+    # dispatcher's pin when main moved before the runner started.
+    if source_sha != _source_sha(build):
+        result["commit"] = source_sha
     result["distribution_evidence"] = {
         "schema": SCHEMA,
         "platform": platform,
