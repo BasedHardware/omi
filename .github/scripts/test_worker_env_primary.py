@@ -4,6 +4,7 @@ import copy
 import importlib.util
 import json
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import unittest
@@ -576,7 +577,8 @@ class WorkflowTest(unittest.TestCase):
             "Notify deployment status on Telegram",
         ):
             self.assertIn("inputs.mode != 'worker-env-primary'", self.step(name)["if"], name)
-        self.assertIn("inputs.mode != 'worker-env-primary'", self.steps[11]["if"])  # gcloud auth configure-docker
+        configure = next(s for s in self.steps if s.get("run", "").strip() == "gcloud auth configure-docker")
+        self.assertIn("inputs.mode != 'worker-env-primary'", configure["if"])
         for name in ("Deploy worker image preserving live runtime", "Dry-run worker image preserving live runtime"):
             self.assertIn("inputs.preserve_live_worker == true", self.step(name)["if"])
         # Same workflow-level lock as image rolls and the depth CAS.
@@ -595,7 +597,8 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("inputs.worker_env_change", step["env"]["DEPTH_INPUTS"])
 
     def test_dispatch_gate(self):
-        first = self.steps[0]
+        first = next(step for step in self.steps if step.get("name") == "Validate Environment Input")
+        self.assertIn("bash .github/deploy-inputs/.github/scripts/validate_deploy_inputs.sh", first["run"])
         fields = {
             "DEPTH_OPERATION": "plan",
             "ENV_CHANGE": json.dumps(FORWARD),
@@ -608,10 +611,14 @@ class WorkflowTest(unittest.TestCase):
             "SOURCE_REF": "a" * 40,
         }
 
+        script = "bash " + shlex.quote(str(TOOLS / "validate_deploy_inputs.sh"))
+
         def invoke(environment="prod", **changes):
-            script = first["run"].replace("${{ github.event.inputs.environment }}", environment)
-            script = script.replace("${{ inputs.environment }}", environment)
-            return subprocess.run(["bash", "-e", "-c", script], env={**fields, **changes}, capture_output=True)
+            return subprocess.run(
+                ["bash", "-e", "-c", script],
+                env={**fields, "DEPLOY_ENVIRONMENT": environment, **changes},
+                capture_output=True,
+            )
 
         self.assertEqual(invoke().returncode, 0)
         self.assertEqual(invoke(DEPTH_OPERATION="apply").returncode, 0)
@@ -632,14 +639,14 @@ class WorkflowTest(unittest.TestCase):
             {"ENV_CHANGE": ""},
             {"EXPECTED_WORKER_RESOURCE_VERSION": ""},
             {"DEPTH_OPERATION": "invalid"},
+            {"T4_OPERATION": "apply"},
             {"ENV_BASELINE": "{}"},
         ):
             with self.subTest(changes=changes):
                 self.assertNotEqual(invoke(**changes).returncode, 0)
         # Every other deploy-job mode keeps admitting its own inputs and refuses the change input.
-        script = first["run"].replace("${{ github.event.inputs.environment }}", "prod")
-        script = script.replace("${{ inputs.environment }}", "prod")
         base = {
+            "DEPLOY_ENVIRONMENT": "prod",
             "GITHUB_REF": "refs/heads/main",
             "SERVICE": "batch-pipeline-worker",
             "SOURCE_REF": "a" * 40,
@@ -652,6 +659,7 @@ class WorkflowTest(unittest.TestCase):
         for mode, extra in (
             ("standard", {}),
             ("publish-only", {}),
+            ("worker-t4-repin", {"CANDIDATE_DIGEST": DIGEST, "LIVE_BASELINE": "{}"}),
             ("worker-depth-only", {"TARGET_DEPTH": "4", "EXPECTED_CURRENT_DEPTH": "3", **depth}),
         ):
             with self.subTest(mode=mode):

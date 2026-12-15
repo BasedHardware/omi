@@ -67,6 +67,9 @@ class TrafficState:
 
 REVISION_TARGET = 'TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION'
 RECOVERY_ANNOTATION = 'omi.me/holdback-recovery'
+# Cloud Run reports a move only once the receiving revision has its instances: the prod
+# `backend` 10 -> 50 step took 161 s (run 48925673026), so 90 s failed a healthy release.
+TRAFFIC_SETTLE_SECONDS = 600
 
 
 class CloudRunTraffic:
@@ -177,7 +180,7 @@ class CloudRunTraffic:
         self._wait_for(state, target, annotations.get(RECOVERY_ANNOTATION))
 
     def _wait_for(self, state, target, marker):
-        deadline = time.monotonic() + 90
+        deadline = time.monotonic() + TRAFFIC_SETTLE_SECONDS
         while (remaining_seconds := deadline - time.monotonic()) > 0:
             live = self.read(timeout=min(15, remaining_seconds))
             current_marker = live.annotations.get(RECOVERY_ANNOTATION)
@@ -687,6 +690,80 @@ class WorkflowGuardReader:
         return result.stdout
 
 
+# Never log arbitrary exception text, even a single token. Readers can raise
+# with credentials, request bodies, URLs or provider-controlled response keys.
+PUBLIC_REASONS = frozenset(
+    {
+        'backend_stage_baseline_unproved',
+        'backend_stage_candidate_unproved',
+        'backend_stage_gate_failed',
+        'backend_stage_page_budget',
+        'backend_stage_pagination_loop',
+        'backend_stage_window_not_settled',
+        'cloud_credentials_unavailable',
+        'cloud_run_traffic_unknown',
+        'guard_binding_mismatch',
+        'guard_credentials_unavailable',
+        'guard_evaluation_unproved',
+        'guard_read_deadline',
+        'guard_window_not_settled',
+        'holdback_binding_mismatch',
+        'holdback_guard_insufficient_data',
+        'holdback_guard_no_comparator',
+        'holdback_guard_tripped',
+        'image_source_unproven',
+        'incomplete_backend_stage_metrics',
+        'invalid_backend_edge_count',
+        'invalid_backend_instance_count',
+        'invalid_backend_latency_histogram',
+        'invalid_candidate',
+        'invalid_cloud_run_target',
+        'invalid_guard_verdict',
+        'invalid_holdback_plan',
+        'invalid_inverse_split',
+        'invalid_promotion_run_identity',
+        'named_inverse_mismatch',
+        'release_floor_refresh_failed',
+        'release_floor_rejected',
+        'revision_identity_mismatch',
+        'rollback_receipt_inverse_mismatch',
+        'rollback_receipt_map_mismatch',
+        'rollback_receipt_mismatch',
+        'rollback_run_binding_mismatch',
+        'rollback_traffic_ownership_lost',
+        'traffic_changed_during_guard',
+        'traffic_generation_unknown',
+        'traffic_identity_changed',
+        'traffic_move_not_observed',
+        'traffic_readback_mismatch',
+        'unexpected_backend_stage_interval',
+        'unexpected_backend_stage_point',
+        'unexpected_backend_stage_series',
+        'unexpected_guard_command',
+        'workflow_guard_requires_wif',
+    }
+)
+
+
+def report_failure(error):
+    kind = next(
+        cls.__name__
+        for cls in (TimeoutError, OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError)
+        if isinstance(error, cls)
+    )
+    token = error.args[0] if len(error.args) == 1 else None
+    allowed = {'count', 'interval', 'points', 'value', 'timeSeries'} if isinstance(error, KeyError) else PUBLIC_REASONS
+    reason = token if type(token) is str and token in allowed else 'unclassified'
+    message = f'HOLDBACK_FAILED {kind}: {reason} — inspect workflow traffic and guard evidence'
+    print(message, file=sys.stderr)
+    if path := os.getenv('GITHUB_STEP_SUMMARY'):
+        try:
+            with open(path, 'a', encoding='utf-8') as summary:
+                print(f'\n    {message}', file=summary)
+        except OSError:
+            print('Could not append holdback failure to the step summary.', file=sys.stderr)
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ['workflow-guard']:
@@ -822,8 +899,8 @@ def main(argv=None):
     except Hold as error:
         print(f'HOLDBACK_HELD {error}', file=sys.stderr)
         return 75
-    except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError):
-        print('HOLDBACK_FAILED inspect workflow traffic and guard evidence', file=sys.stderr)
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        report_failure(error)
         return 1
 
 

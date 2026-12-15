@@ -14,6 +14,7 @@ from fastapi import WebSocketException
 
 from config import listen_lifecycle_epoch as epoch_config
 from config import listen_reconnect
+from config.listen_finalization import external_close_notice_enabled, local_byok_enabled
 from database import conversation_epoch, listen_batch_reconnect
 from config.pusher_record import close_notify_enabled
 from config.batch_live_preview import capture_snapshot
@@ -38,6 +39,7 @@ from routers.listen.contracts import ConversationCaptureOrigin, persisted_starte
 from utils.byok import get_byok_keys
 from utils.executors import start_background_task
 from utils.cloud_tasks import is_listen_finalization_dispatch_enabled
+from utils.listen_finalization_local import start_local_byok_finalization
 from utils.observability.fallback import record_fallback
 from utils.observability.transcription import record_listen_audio_outcome
 from utils.conversations import lifecycle as lifecycle_service
@@ -124,6 +126,7 @@ class LiveConversationController:
 
     def __init__(self, host: Any, *, clock: Callable[[], datetime] | None = None) -> None:
         self.host = host
+        self.listen_local_byok = local_byok_enabled()
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self._last_recording_session_lease_renewal: datetime | None = None
         self._rotation_retry_at: datetime | None = None
@@ -328,7 +331,7 @@ class LiveConversationController:
             self.host.batch_record_capture or {}
         ):
             return False
-        # A provider-free socket needs durable capture ownership. Reconnect re-reads admission.
+        # A batch-only socket needs durable custody. Reconnecting allows live STT admission.
         self.host.state.close_code = 1013
         self.host.state.active = False
         await self.host.request.websocket.close(code=1013, reason='Capture policy changed; reconnect')
@@ -530,24 +533,55 @@ class LiveConversationController:
                         log=logger,
                     )
 
+    async def _notify_finalization_close(self, conversation_id: str, finalization: dict[str, Any]) -> None:
+        route = finalization['route']
+        # Keep the negotiated close protocol authoritative for its cohort.
+        if route == 'pusher' or not external_close_notice_enabled() or close_notify_enabled(self.host.request.uid):
+            await self._notify_recording_close(conversation_id)
+            return
+        send_notice = getattr(self.host, 'send_external_finalization_notice', None)
+        # Supply durable coordinates only for platform keys, for a pre-P0 peer.
+        job_id = finalization['job_id'] if route in {'cloud_tasks', 'queued'} else None
+        generation = finalization['dispatch_generation'] if job_id else None
+        try:
+            if send_notice is not None and await send_notice(conversation_id, job_id, generation):
+                return
+        except Exception:
+            logger.warning('event=external_finalization_notice outcome=deferred')
+        record_fallback(
+            component='pusher',
+            from_mode='external_finalization_notice',
+            to_mode='deferred_record_close',
+            reason='unavailable',
+            outcome='degraded',
+            log=logger,
+        )
+
     async def schedule_finalization(self, conversation_id: str) -> bool:
         observation = getattr(getattr(self.host, 'speakers', None), 'diagnostics', None)
         if observation:
             observation.checkpoint(conversation_id, self.host.speakers.queue, self.host.speakers.tasks)
             await self._persist_speaker_diagnostics(conversation_id)
-        if not self.host.request_conversation_processing and not is_listen_finalization_dispatch_enabled():
+        byok_keys = dict(get_byok_keys() or {})
+        if (
+            not self.host.request_conversation_processing
+            and not is_listen_finalization_dispatch_enabled()
+            and not (self.listen_local_byok and byok_keys)
+        ):
             logger.warning('Pusher unavailable; finalization remains queued conversation=%s', conversation_id)
             return False
         finalization = await self.host.persistence.call(
             lifecycle_service.request_finalization,
             self.host.request.uid,
             conversation_id,
-            has_byok_keys=bool(get_byok_keys()),
+            has_byok_keys=bool(byok_keys),
             client_kind=self.host.client_kind,
+            listen_local_byok=self.listen_local_byok,
         )
         route = finalization['route']
-        if route in {'pusher', 'cloud_tasks', 'queued', 'blocked_byok'}:
-            await self._notify_recording_close(conversation_id)
+        external_routes = {'cloud_tasks', 'queued', 'blocked_byok', 'listen_local'}
+        if route == 'pusher' or route in external_routes:
+            await self._notify_finalization_close(conversation_id, finalization)
         if route == 'pusher':
             if not self.host.request_conversation_processing:
                 return False
@@ -556,7 +590,19 @@ class LiveConversationController:
             )
             self.on_conversation_processing_started(conversation_id)
             return True
-        if route in {'cloud_tasks', 'queued', 'blocked_byok'}:
+        if route == 'listen_local':
+            start_local_byok_finalization(
+                self.host.request.uid,
+                conversation_id,
+                self.host.language,
+                byok_keys,
+                finalization['job_id'],
+                finalization['dispatch_generation'],
+                self.host.client_kind,
+                self.host.state.shutdown_event,
+                self.on_conversation_processed,
+            )
+        if route in external_routes:
             self.on_conversation_processing_started(conversation_id)
             return True
         status = finalization.get('status')
@@ -826,13 +872,18 @@ class LiveConversationController:
             await self.create_new_in_progress_conversation(rollover=True, supersede=supersede)
             return
 
+        server_batch_continuation = bool(
+            getattr(self.host, 'server_batch_only', False)
+            and server_batch_owned(getattr(self.host, 'batch_record_capture', None) or {})
+        )
+        server_batch_requested = server_batch_request_eligible(self.host, existing_capture=server_batch_continuation)
         context = self.host.client_device_context
         external_data: dict[str, Any] = {
             'conversation_role': request.conversation_role,
             'recording_session_id': self.host.recording_session_id,
         }
         if self.host.client_conversation_id and (
-            sync_lineage_resolve_enabled() or (listen_reconnect.enabled() and server_batch_request_eligible(self.host))
+            sync_lineage_resolve_enabled() or (listen_reconnect.enabled() and server_batch_requested)
         ):
             # Every rollover generation names the client's recording, which the
             # phone also stamps on its WALs, so sync can find them all.
@@ -855,7 +906,6 @@ class LiveConversationController:
             # Finalization parses the stamp as CalendarMeetingContext even when
             # its window means continuity hydration has nothing left to fetch.
             external_data['calendar_meeting_context']['title'] = meeting.get('title') or ''
-        server_batch_requested = server_batch_request_eligible(self.host)
         conversation = Conversation(
             id=conversation_id,
             created_at=self.clock(),
@@ -918,10 +968,7 @@ class LiveConversationController:
             **(
                 {
                     'server_batch_requested': True,
-                    'server_batch_continuation': bool(
-                        getattr(self.host, 'server_batch_only', False)
-                        and server_batch_owned(getattr(self.host, 'batch_record_capture', None) or {})
-                    ),
+                    'server_batch_continuation': server_batch_continuation,
                 }
                 if server_batch_requested
                 else {}
@@ -1177,9 +1224,8 @@ class LiveConversationController:
         if not server_batch_capture_compatible(self.host, existing):
             await self.create_new_in_progress_conversation(rollover=True)
             return None
+        # STT initializes after prepare and selects a provider from the capture we adopt here.
         self.host.batch_record_capture = capture_snapshot(existing)
-        if await self._close_if_unowned_batch_capture():
-            return None
         if not await self._claim_batch_producer(existing['id'], existing):
             await self.create_new_in_progress_conversation(rollover=True)
             return None

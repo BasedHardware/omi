@@ -513,6 +513,9 @@ class AppState: ObservableObject {
   let preferredMicrophoneReconnectMonitor = PreferredMicrophoneReconnectMonitor()
   /// Session-owned recovery budget survives microphone driver replacement.
   var silentMicRecoveryAttempts = 0
+  /// Restarts of a microphone driver that died / a system tap that stalled (SCA-8953).
+  var microphoneCaptureDeathBudget = CaptureRestartBudget()
+  var systemAudioTapStallBudget = CaptureRestartBudget()
   /// No microphone signal after bounded recovery; system audio can still be live.
   @Published var isMicrophoneSignalMissing = false
   var armedMicrophoneTransitionInFlight = false
@@ -1135,8 +1138,6 @@ extension Notification.Name {
   static let goalCompleted = Notification.Name("goalCompleted")
   /// Posted to navigate to AI Chat page
   static let navigateToChat = Notification.Name("navigateToChat")
-  /// Posted to open the refer-a-friend sheet (top bar owns its presentation)
-  static let openReferralSheet = Notification.Name("openReferralSheet")
   static let navigateToTasks = Notification.Name("navigateToTasks")
   /// Posted by keyboard shortcuts to navigate sidebar. userInfo: ["rawValue": Int]
   static let navigateToSidebarItem = Notification.Name("navigateToSidebarItem")

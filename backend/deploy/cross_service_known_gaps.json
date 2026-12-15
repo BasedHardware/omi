@@ -34,10 +34,6 @@
       "why": "Dispatch mode is set only on the running service (gcloud keeps undeclared env across deploys); declare it in the manifest to make this hop verifiable."
     },
     {
-      "key": "no-uid-literals|prod|cloud_run/backend/OMI_REFERRAL_CAMPAIGN_PREVIEW_UIDS|uids=3",
-      "why": "Reviewed exception, Nik's order 2026-11-05: his own three accounts preview the read-only referral campaign on TestFlight against prod. Delete with the key once the TestFlight-channel preview gate ships."
-    },
-    {
       "key": "no-uid-literals|prod|gke/backend-listen/DREAM_AGENT_UID_ALLOWLIST|uids=1",
       "why": "Cohort UIDs predate this suite; moving cohorts to Firestore is in flight (#22075). Ratchet: no new keys."
     },
@@ -172,6 +168,10 @@
     {
       "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_BACKLOG_RELEASE_WRITER",
       "why": "Reviewed 2026-12-09 (#27639; David Zhang): the fenced backlog heartbeat writer runs only in the serving supervisor (main.py start_serving_from_env -> serving._supervise_backlog_heartbeat), enabled on the one designated role backend-integration. The worker entrypoint runs Pump/Scheduler and never constructs HeartbeatAuthority; the import-closure inventory over-approximates execution. Keep the worker on the writer-disabled default."
+    },
+    {
+      "key": "reader-split|prod|helm/batch-pipeline-worker/BATCH_PIPELINE_BACKLOG_RELEASE_MODE",
+      "why": "Reviewed 2026-12-13 (SCA-8765, #27639 phase 2): only WriterConfig.from_env reads this key, and only the fenced backlog heartbeat writer uses it, which runs in the serving supervisor (serving._supervise_backlog_heartbeat) on the one writer-enabled role backend-integration. Gate readers take the mode from the stored gate row, not the env. The worker entrypoint runs Pump/Scheduler, never constructs HeartbeatAuthority, and keeps the writer-disabled default, as recorded for RATE_PER_HOUR, STATE and WRITER above."
     }
   ]
 }

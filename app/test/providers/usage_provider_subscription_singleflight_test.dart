@@ -12,9 +12,7 @@ UserSubscriptionResponse _subscription(PlanType plan) => UserSubscriptionRespons
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
     );
 
 void main() {
@@ -23,6 +21,37 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
+  });
+
+  test('a confirmed interval switch replaces the old active price even if a monthly catalog read finishes last',
+      () async {
+    final monthly = {
+      'plans': [
+        {'id': 'monthly', 'is_active': true},
+        {'id': 'yearly', 'is_active': false},
+      ],
+    };
+    final yearly = {
+      'plans': [
+        {'id': 'monthly', 'is_active': false},
+        {'id': 'yearly', 'is_active': true},
+      ],
+    };
+    final beforeSwitch = Completer<Map<String, dynamic>?>();
+    var reads = 0;
+    final provider = UsageProvider(
+      subscriptionRequest: () async => _subscription(PlanType.unlimited),
+      availablePlansRequest: () => reads++ == 0 ? beforeSwitch.future : Future.value(yearly),
+    )..debugSetAvailablePlans(monthly);
+    addTearDown(provider.dispose);
+
+    final oldRead = provider.loadAvailablePlans();
+    await provider.refreshAfterCancelOffer(priceChanged: true);
+    expect(provider.availablePlans, yearly);
+    beforeSwitch.complete(monthly);
+    await oldRead;
+    expect(provider.availablePlans, yearly);
+    expect(provider.isLoadingPlans, isFalse);
   });
 
   test('fetchSubscription single-flights: a second caller awaits the real in-flight request', () async {

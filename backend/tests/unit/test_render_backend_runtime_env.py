@@ -574,10 +574,10 @@ def test_backend_integration_deploy_pins_mcp_serving_capacity():
     integration_min = "--min-instances=${{ inputs.runtime_env == 'prod' && '3' || '0' }}"
     # 2026-11-01 packing: enrichment (/v2/enrichment/run) holds LLM-bound requests at ~27% CPU,
     # so concurrency 40 scaled integration 3 -> 8.3 instances. 80 per instance with 64 postprocess
-    # threads (prod overlay) and 4Gi packs them; 80 x 35 also widens MCP's slot ceiling. Dev keeps
+    # threads (prod overlay) and ops-owned memory packs them; 80 x 35 also widens MCP's slot ceiling. Dev keeps
     # 40/2Gi with the default 24 threads.
     for flag in (
-        "--memory=${{ inputs.runtime_env == 'prod' && '4Gi' || '2Gi' }}",
+        "--memory=${{ inputs.runtime_env == 'prod' && steps.ops-memory.outputs.backend_integration || '2Gi' }}",
         "--concurrency=${{ inputs.runtime_env == 'prod' && '80' || '40' }}",
         integration_min,
         # 2026-11-20: the cap is live-resolved (prod fresh-service default 35) so a capacity
@@ -984,7 +984,8 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
         | plugin_transport
         | {'GOOGLE_MAPS_API_KEY', 'DREAM_AGENT_FEEDBACK_SALT', 'TYPESENSE_HOST', 'TYPESENSE_API_KEY'},
         'backend-sync-backfill': common | plugin_transport,
-        'backend-integration': common | plugin_transport | {'POSTHOG_EVENTS_API_KEY'},
+        # Hosted MCP runs here; get_memories pages through MemoryService.read_page, which signs its cursor.
+        'backend-integration': common | plugin_transport | {'POSTHOG_EVENTS_API_KEY', 'MEMORY_V3_CURSOR_SECRET'},
     }
     job_baseline = {
         'notifications-job': {

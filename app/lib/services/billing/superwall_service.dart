@@ -127,6 +127,15 @@ abstract final class SuperwallService {
     } catch (_) {}
   }
 
+  /// Paywalls drawn from now on use the app's appearance instead of the phone's (the app can be
+  /// pinned Light on a dark phone). Nothing happens before [start].
+  static Future<void> setAppearance({required bool dark}) async {
+    if (!_ready) return;
+    try {
+      await Superwall.shared.setInterfaceStyle(dark ? InterfaceStyle.dark : InterfaceStyle.light);
+    } catch (_) {}
+  }
+
   /// The account signed out: Superwall forgets it. Nothing happens before [start].
   static Future<void> signedOut() async {
     if (!_ready || _identified == null) return;

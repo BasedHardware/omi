@@ -229,6 +229,7 @@ def with_memory_env(payload: str) -> str:
         {"name": "HOME_PROCESSING_MAX_AGE_SECONDS", "value": "21600"},
         {"name": "STT_CAP_DISPATCH_ENFORCEMENT", "value": "false"},
         {"name": "STT_CAP_DISPATCH_COHORT", "value": ""},
+        {"name": "CLOUD_ADMISSION_GATE_ENABLED", "value": "false"},
         {"name": "STT_CAP_DISPATCH_LANES", "value": "live"},
         {"name": "UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED", "value": "false"},
         {"name": "UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS", "value": "24"},
@@ -356,6 +357,9 @@ def with_conversation_notes_v2_env(payload: str) -> str:
         # backend-sync finalizes conversations, so it reads this environment's frame docs.
         flags + r'\n        {"name": "OMI_VERTEX_RESERVATION_PROJECT", "value": "based-hardware-dev"},'
         r'\n        {"name": "BUCKET_SCREEN_FRAMES", "value": "based-hardware-prod-screen-frames"},'
+        r'\n        {"name": "BUCKET_CHAT_FILES", "value": ""},'
+        r'\n        {"name": "BUCKET_MEMORIES_RECORDINGS", "value": ""},'
+        r'\n        {"name": "BUCKET_OMIGLASS", "value": ""},'
         r'\n        {"name": "TYPESENSE_HOST_PORT", "value": "443"},'
         r'\n        {"name": "TYPESENSE_HOST", "valueFrom": {"secretKeyRef": {"name": "TYPESENSE_HOST", "key": "latest"}}},'
         r'\n        {"name": "TYPESENSE_API_KEY", "valueFrom": {"secretKeyRef": {"name": "TYPESENSE_API_KEY", "key": "latest"}}},',
@@ -3749,6 +3753,31 @@ def test_prod_capture_mark_token_is_only_on_cloud_run_backend():
             assert 'POSTHOG_CAPTURE_MARK_TOKEN' not in env, scope
 
 
+def test_prod_experiment_capture_token_is_only_on_the_notifications_job():
+    """The first-week silence push experiment records its events there; the job's product family stays off."""
+    validator = load_validator()
+    manifest = validator._load_yaml(validator.DEFAULT_MANIFEST)
+    prod = manifest['environments']['prod']
+    job_env = prod['cloud_run']['jobs']['notifications-job']['env']
+    job_secrets = prod['cloud_run']['jobs']['notifications-job'].get('secrets') or {}
+    token = prod['gke']['backend-listen']['env']['POSTHOG_PRODUCT_CAPTURE_TOKEN']['value']
+    assert job_env['POSTHOG_EXPERIMENT_CAPTURE_TOKEN'] == {'value': token, 'category': 'telemetry'}
+    for name in ('POSTHOG_PRODUCT_CAPTURE_TOKEN', 'POSTHOG_PROJECT_API_KEY', 'POSTHOG_API_KEY'):
+        assert name not in job_env and name not in job_secrets, name
+    assert job_env['OMI_FLAGS_FIRESTORE_PROJECT']['value'] == 'based-hardware'
+    assert job_env['OMI_FLAGS_FIRESTORE_DATABASE']['value'] == 'omi-flags'
+    assert job_env['FIRST_WEEK_SILENCE_PUSH_MODE']['value'] == 'on'
+    assert job_env['SKIP_DAY_SILENCE_PUSH_MODE']['value'] == 'dry_run'
+
+    classification = json.loads((ROOT.parent / 'config/deployment-setting-classification.json').read_text())
+    assert 'POSTHOG_EXPERIMENT_CAPTURE_TOKEN' in classification['kinds']['config']
+    assert 'POSTHOG_EXPERIMENT_CAPTURE_TOKEN' not in classification['kinds']['secret']
+
+    for scope, env in _manifest_env_blocks(prod):
+        if scope != 'cloud_run/jobs/notifications-job':
+            assert 'POSTHOG_EXPERIMENT_CAPTURE_TOKEN' not in env, scope
+
+
 def test_prod_product_capture_token_is_scoped_to_gke_listen_and_pusher():
     validator = load_validator()
     manifest = validator._load_yaml(validator.DEFAULT_MANIFEST)
@@ -3857,7 +3886,7 @@ def test_gateway_chart_drift_fails_for_each_missing_manifest_key(stage, tmp_path
 @pytest.mark.parametrize(
     'name,entry,message',
     [
-        ('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', {'value': 'on'}, 'value mismatch'),
+        ('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', {'value': 'off'}, 'value mismatch'),
         (
             'PROACTIVITY_REDIS_PASSWORD',
             {'valueFrom': {'secretKeyRef': {'name': 'other', 'key': 'X'}}},

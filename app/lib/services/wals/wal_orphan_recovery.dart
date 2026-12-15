@@ -4,6 +4,7 @@ part of 'local_wal_sync.dart';
 
 const orphanRecoveryPassCap = 200;
 const orphanRecoveryDailyCap = 400;
+const _orphanPressureStatuses = {WalStatus.inProgress, WalStatus.miss, WalStatus.uploadRejected};
 
 // Validate the current serialized CustomSttConfig shape, without coercing or
 // repairing any value. Future keys/types cannot silently become cloud consent.
@@ -453,8 +454,11 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
     return LocalSttCustody.keepsPhoneAudio || OnDeviceTranscriptionController.instance.shouldKeepAudioLocal;
   }
 
+  /// Rows this phone may still upload. An `uploaded` row's bytes are already on the
+  /// server, which owes only a verdict; corrupted and terminal rows never upload again.
+  /// Counting them let a server-side processing backlog stop adoption for weeks.
   int _orphanPendingCount() =>
-      [..._wals, ..._foreignWals, ..._retiredWals].where((w) => w.status != WalStatus.synced).length;
+      [..._wals, ..._foreignWals, ..._retiredWals].where((w) => _orphanPressureStatuses.contains(w.status)).length;
 
   void _emitOrphanRecovery(RecordingOrphanCensus? census, Map<String, int> skips, String result) {
     final summary = census?.summary['orphan_classification'] as Map?;

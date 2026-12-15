@@ -82,6 +82,35 @@ def projection_hold_recovery_enabled() -> bool:
     )
 
 
+MISSING_TARGET_PLACEMENT_ENABLED_ENV = 'BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_ENABLED'
+MISSING_TARGET_PLACEMENT_OWNERS_ENV = 'BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_OWNERS'
+
+
+def missing_target_placement_admits(owner_id: object) -> bool:
+    """Default off: whether backlog units of this owner whose named live target never persisted are placed by time.
+
+    Needs the switch and the owner's tag (sha256(uid)[:12]) in the comma-separated owner list. There is no
+    wildcard and an empty list admits nobody. Read per call.
+    """
+    if os.getenv(MISSING_TARGET_PLACEMENT_ENABLED_ENV, 'false').strip().lower() != 'true':
+        return False
+    owners = {value.strip().lower() for value in os.getenv(MISSING_TARGET_PLACEMENT_OWNERS_ENV, '').split(',')}
+    if not isinstance(owner_id, str) or not owner_id:
+        return False
+    return hashlib.sha256(owner_id.encode()).hexdigest()[:12] in owners
+
+
+MISSING_TARGET_PLACEMENT_RUN_ID_ENV = 'BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID'
+# Stamped on every conversation a placement creates; placement appends only to rows of its own run.
+PLACEMENT_RUN_FIELD = 'recovery_run_id'
+
+
+def missing_target_placement_run_id() -> str | None:
+    """The pilot's run id, or None (no placement runs): 1-64 of [A-Za-z0-9._-], starting alphanumeric."""
+    value = os.getenv(MISSING_TARGET_PLACEMENT_RUN_ID_ENV, '').strip()
+    return value if re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', value) else None
+
+
 T = TypeVar('T')
 
 
@@ -236,7 +265,7 @@ def admission_parallel_calls_enabled() -> bool:
 
 
 def dispatch_overlap_enabled() -> bool:
-    return os.getenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'false').strip().lower() == 'true'
+    return os.getenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'true').strip().lower() != 'false'
 
 
 def idle_poll_max_seconds() -> float:
@@ -432,13 +461,13 @@ def worker_validation_disposition_enabled() -> bool:
     )
 
 
-STRICT_VAD_SHADOW_PERCENT_DEFAULT = 10.0
+STRICT_VAD_SHADOW_PERCENT_DEFAULT = 0.0
 
 
 def strict_vad_shadow_percent() -> float:
     """Sampled share of the CPU strict-VAD shadow; 0 disables, 100 restores full."""
     try:
-        value = float(os.getenv('BATCH_PIPELINE_STRICT_VAD_SHADOW_PERCENT', '10').strip())
+        value = float(os.getenv('BATCH_PIPELINE_STRICT_VAD_SHADOW_PERCENT', '0').strip())
     except ValueError:
         return STRICT_VAD_SHADOW_PERCENT_DEFAULT
     if not math.isfinite(value):
@@ -916,6 +945,11 @@ def projection_drain_live_target_backoff_enabled() -> bool:
 def projection_privacy_refusal_resume_enabled() -> bool:
     """Default on; only off disables recovery from a stale privacy refusal."""
     return kill_switch('PROJECTION_PRIVACY_REFUSAL_RESUME')
+
+
+def projection_gone_target_head_enabled() -> bool:
+    """Default on; false keeps a chain head whose output target is gone waiting, as before #28140."""
+    return kill_switch('BATCH_PIPELINE_PROJECTION_GONE_TARGET_HEAD_ENABLED', log=False)
 
 
 def projection_drain_privacy_backoff_seconds() -> int:

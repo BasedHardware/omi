@@ -77,7 +77,7 @@ from utils.batch_pipeline.recovery_disposition import (
 )
 from utils.batch_pipeline.scheduler import owner_key
 from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, legacy_period, stamped_period
-from utils.batch_pipeline.input_retention import TERMINAL_SECONDS, staged_enqueue
+from utils.batch_pipeline.input_retention import TERMINAL_SECONDS, age_deleted, staged_enqueue
 from utils.batch_pipeline.provider_stt_admission import (
     ELIGIBILITY_SOURCE_FIELD,
     ELIGIBILITY_SOURCE_OBSERVED,
@@ -287,6 +287,7 @@ class ProviderSttStore:
         *,
         table_version: str = 'builtin',
         measured_vad_speech_seconds: float | None = None,
+        attempt_vad: dict | None = None,
         vendor_skipped: bool = False,
         legacy_usage_period: str | None = None,
     ):
@@ -360,6 +361,10 @@ class ProviderSttStore:
                 job['provider_intent']['eligibility_source'] = eligibility_source
             if measurements:
                 job['provider_intent']['measured_vad_speech_seconds'] = max(measurements)
+            if attempt_vad is not None:
+                # Unlike custody evidence (max across attempts), these three values
+                # describe only the current inspection and must stay paired.
+                job['provider_intent']['attempt_vad'] = attempt_vad
             if vendor_skipped:
                 # Strict VAD found no speech spans: the stage answers silence locally and never
                 # calls the vendor. Reconciliation settles an abandoned intent as that silence.
@@ -612,6 +617,31 @@ def _speech_seconds(inspected: tuple | None) -> float | None:
         return None
 
 
+def _attempt_vad(inspected: tuple | None) -> dict | None:
+    """Estimate an offline trim without changing the PCM, VAD proof or vendor clock.
+
+    Strict VAD returns ordered, disjoint spans on the 16 kHz capture clock.
+    Union 250 ms of context on both sides, counting each sample at most once.
+    """
+    if not inspected:
+        return None
+    try:
+        _, duration, spans = inspected
+        samples = round(duration * 16000)
+        speech = retained = right = 0
+        for span in spans:
+            # Valid strict VAD may extend slightly past EOF (see projection_speech_spans).
+            start = round(span['start'] * 16000)
+            end = min(samples, round(span['end'] * 16000))
+            speech += end - start
+            left = max(right, start - 4000)
+            right = min(samples, end + 4000)
+            retained += right - left
+        return {'audio': samples / 16000, 'speech': speech / 16000, 'retained': retained / 16000}
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+
+
 def _skips_vendor(inspected: tuple | None) -> bool:
     """True when this inspected unit is answered as local silence without a vendor call.
 
@@ -788,6 +818,7 @@ class _Call:
     token: str
     service: str
     inspected: tuple | None
+    intent: dict
     failure: dict | None  # inspection failed: no vendor call, settle terminal
     failover_to: tuple[str, ...]
     slot_lease: float | None
@@ -820,9 +851,9 @@ def _default_allowed(owner_id: str, seconds: float, service: str) -> tuple[bool,
 _DURABLE_DENIALS = frozenset({DispatchReason.ALLOWANCE_EXHAUSTED.value, DispatchReason.BUDGET_EXHAUSTED.value})
 
 
-# The retention contract defines the staged-audio lifecycle; the pipeline treats one day
-# before deletion as the end (input_retention.TERMINAL_SECONDS). Inside the unit's last day before that,
-# the hold re-checks at this interval whatever the configured window, and a longer window is cut
+# Kept audio has no last day, so its hold keeps the configured window (#27930). For session-staging/ audio the
+# pipeline treats one day before deletion as the end (input_retention.TERMINAL_SECONDS). Inside the last day
+# before that, the hold re-checks at this interval whatever the configured window, and a longer window is cut
 # so the next re-check lands no later than the start of that day. A renewal in the last day is
 # then seen as soon as it was when the window was 2 h.
 NEAR_EXPIRY_WINDOW_SECONDS = 86400.0
@@ -830,7 +861,7 @@ NEAR_EXPIRY_RECHECK_SECONDS = 7200.0
 
 
 def _hold_before_expiry(wait: float, job: dict | None, now: float | None) -> float:
-    if job is None or now is None or wait <= NEAR_EXPIRY_RECHECK_SECONDS:
+    if job is None or now is None or wait <= NEAR_EXPIRY_RECHECK_SECONDS or not age_deleted(job):
         return wait
     staged = staged_enqueue(job)
     if staged is None:
@@ -1183,6 +1214,7 @@ class ProviderSttStage:
                 service,
                 measured_vad_speech_seconds=_speech_seconds(inspected) if failure is None else None,
                 # Same condition _call_sync uses to answer silence without a vendor call.
+                attempt_vad=_attempt_vad(inspected) if failure is None and not skip_vendor else None,
                 vendor_skipped=skip_vendor,
                 legacy_usage_period=legacy,
             )
@@ -1209,6 +1241,7 @@ class ProviderSttStage:
             token,
             service,
             inspected,
+            started['provider_intent'],
             failure,
             tuple(candidates),
             slots.get(service),
@@ -1245,6 +1278,8 @@ class ProviderSttStage:
                 return UnitOutcome('done', 'superseded')
             billed = 0.0 if outcome in contracts.UNBILLED_OUTCOMES else audio
             vendor_metrics.attempt(plan.service, outcome, billed, route=route)
+            if billed > 0 and outcome != VendorAttemptOutcome.LOCAL_FAILURE:
+                vendor_metrics.paid_vad(plan.service, plan.intent, route.language)
             vendor_metrics.overflow_attempt(route, plan.service, billed)
             if plan.failure is None:
                 self._record_attempt(plan.service, outcome, latency, duration)
@@ -1282,6 +1317,7 @@ class ProviderSttStage:
             if silence and plan.skip_vendor and plan.inspected and plan.inspected[2]:
                 vendor_metrics.short_speech_skip(plan.service, duration)
             if not silence:
+                vendor_metrics.paid_vad(plan.service, plan.intent, route.language)
                 self._record_attempt(plan.service, outcome, latency, duration)
         else:
             log_result_held('provider', 'settle', reason='refused')
@@ -1451,6 +1487,8 @@ class ProviderSttStage:
             else:
                 if settled:
                     vendor_metrics.late_result(intent['service'], 'reconciled')
+                    if not silence:
+                        vendor_metrics.paid_vad(intent['service'], intent, route.language)
                     # A billed result saved before a failed settle is still overflow spend.
                     vendor_metrics.overflow_attempt(route, intent['service'], 0.0 if silence else item.duration_seconds)
                     if intent.get('vendor_skipped') and (intent.get('measured_vad_speech_seconds') or 0) > 0:
@@ -1466,11 +1504,11 @@ class ProviderSttStage:
             # No strict-VAD speech means _call_sync answered silence locally: no vendor call, so
             # nothing was sent or billed (attempt audio, vendor audio metrics and overflow spend).
             sent = 0.0 if intent.get('measured_vad_speech_seconds') == 0 else item.duration_seconds
-            now = self.clock()
-            staged_at = staged_enqueue(job) or job.get('enqueued_at', now)
-            # Job-side repair can reach attempts after the audio lifecycle. Settle them
-            # without scheduling a paid failover that would need the original input.
-            can_fail_over = now - staged_at < LIFECYCLE_SECONDS and failover_enabled() and self._armed()
+            now, staged_at = self.clock(), staged_enqueue(job)
+            # A paid failover needs the original input: kept (#27930), or inside its lifecycle after job-side repair.
+            kept = staged_at is not None and not age_deleted(job)
+            has_input = kept or now - (staged_at or job.get('enqueued_at', now)) < LIFECYCLE_SECONDS
+            can_fail_over = has_input and failover_enabled() and self._armed()
             settled = self.protocol.settle(
                 segment_id,
                 intent['token'],
@@ -1483,6 +1521,8 @@ class ProviderSttStage:
             if not settled:
                 return UnitOutcome('done', 'superseded')
             vendor_metrics.attempt(intent['service'], VendorAttemptOutcome.ABANDONED, sent, route=route)
+            if sent > 0:
+                vendor_metrics.paid_vad(intent['service'], intent, route.language)
             vendor_metrics.overflow_attempt(route, intent['service'], sent)
             self._record_attempt(intent['service'], VendorAttemptOutcome.ABANDONED, None)
             if settled == 'failover':

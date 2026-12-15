@@ -1,6 +1,7 @@
 """Synthetic promises through the production policy, task transaction and list projection."""
 
 import json
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -13,7 +14,7 @@ from models.action_item import ActionItemResponse, ActionItemUpdateRequest
 from models.conversation import Conversation
 from models.structured import ActionItem, Structured
 from tests.unit.test_action_item_identity_reprocess import _REAL_CANONICAL_FIELDS, TaskFirestore
-from tests.unit.test_action_item_refresh import NOW, UID, conv_path, item, task_path, world  # noqa: F401
+from tests.unit.test_action_item_refresh import UID, conv_path, item, task_path, world  # noqa: F401
 from tests.unit import test_conversations_followups_and_voice_work as notes_fixture
 from tests.unit.test_conversations_v3_quality_levers import seg
 from utils.conversations import (
@@ -29,6 +30,7 @@ from utils.llm import conversation_processing
 from utils.llm.conversation_notes_prompts import PROMISED_TO_OWNER_RULE
 
 FLAG = 'ACTION_ITEM_WAITING_ON_ENABLED'
+NOW = datetime.now(timezone.utc)  # Keep the conversation inside the automatic task creation and export window.
 PERSON = SimpleNamespace(id='contact', name='Supplier Team')
 TITLE = 'Get the quote from Supplier Team'
 PROMISE = dict(

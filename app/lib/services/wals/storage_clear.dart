@@ -1,7 +1,38 @@
 // Manage Storage clear model: which recordings each clear removes, the hours
 // of audio per storage row, and the verified outcome of a clear. Pure and
 // synchronous; SyncProvider.clearStorage owns running a clear.
+import 'dart:math' show max;
+
+import 'package:omi/services/wals/recording_inventory.dart' show serverSyncLookbackSeconds;
 import 'package:omi/services/wals/wal.dart';
+
+/// Whether [wal] has a valid capture timestamp past the 60-day server cutoff.
+/// Unknown clocks (`timerStart <= 0`) and implausible clocks (`now <= cutoff`)
+/// fail closed; negative durations cannot pull the cutoff backward.
+bool walPastServerSyncLookback(Wal wal, int nowSeconds) =>
+    wal.timerStart > 0 &&
+    nowSeconds > serverSyncLookbackSeconds &&
+    wal.timerStart + max(0, wal.seconds) <= nowSeconds - serverSyncLookbackSeconds;
+
+/// Whether [wal] may be deleted by "Free up space" without risking unconfirmed
+/// local-only speech. Only playback copies, server-confirmed audio
+/// (`serverAudio`, or legacy rows with a completed upload), and non-local-result
+/// recordings past the 60-day server cutoff (`serverSyncLookbackSeconds`) are
+/// safe; `onDeviceConversation` audio is protected at any age, and `<60d`
+/// `onDeviceOnly`, `transcript_only`, transport-only (`syncedAt == 0`), and
+/// `uploadedAt == 0` rows stay on the phone until removed via "Delete everything".
+bool walSafeForFreeUpSpace(Wal wal, {int? nowSeconds}) {
+  if (wal.storage != WalStorage.disk || wal.status != WalStatus.synced) return false;
+  if (wal.playbackCopy) return true;
+  if (wal.onDeviceConversation != null) return false;
+  if (wal.audioEvidence == WalAudioEvidence.serverAudio) return true;
+  final now = nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
+  if (walPastServerSyncLookback(wal, now)) return true;
+  if (wal.onDeviceOnly) return false;
+  if (wal.audioEvidence == WalAudioEvidence.transcriptOnly) return false;
+  if (wal.releasedByTranscriptOnly) return false;
+  return wal.syncedAt > 0 && wal.uploadedAt > 0;
+}
 
 /// What a Manage Storage clear removes.
 enum StorageClearScope {
@@ -75,12 +106,12 @@ class StorageAmounts {
     this.otherUnuploadedCount = 0,
   });
 
-  factory StorageAmounts.of(Iterable<Wal> wals, {int? freshDeviceSeconds}) {
+  factory StorageAmounts.of(Iterable<Wal> wals, {int? freshDeviceSeconds, int? nowSeconds}) {
     var uploadedSeconds = 0, uploadedCount = 0;
     var phonePending = 0, devicePending = 0, phonePendingCount = 0, devicePendingCount = 0;
     var allCount = 0, allSeconds = 0, otherUnuploadedSeconds = 0, otherUnuploadedCount = 0;
     for (final wal in wals) {
-      final scope = storageClearScopeOf(wal);
+      final scope = storageClearScopeOf(wal, nowSeconds: nowSeconds);
       if (scope == null) continue;
       final seconds = wal.seconds > 0 ? wal.seconds : 0;
       allCount++;
@@ -153,13 +184,14 @@ bool isDeviceStoredWal(Wal wal) => wal.storage == WalStorage.sdcard || wal.stora
 /// The narrowest clear that removes [wal], or null when no clear touches it:
 /// the live in-memory buffer, and audio the server accepted but has not
 /// settled (it is neither safe to drop nor still waiting on the user).
-StorageClearScope? storageClearScopeOf(Wal wal) {
+StorageClearScope? storageClearScopeOf(Wal wal, {int? nowSeconds}) {
   if (wal.storage == WalStorage.mem) return null;
   switch (wal.status) {
     case WalStatus.synced:
-      // "Free up space" removes phone copies only; a synced row still listed
-      // on a device store goes with Delete everything.
-      return isDeviceStoredWal(wal) ? StorageClearScope.all : StorageClearScope.uploaded;
+      // "Free up space" removes confirmed phone copies only; synced rows on a
+      // device store or unconfirmed phone copies (<60d) go with Delete everything.
+      if (isDeviceStoredWal(wal)) return StorageClearScope.all;
+      return walSafeForFreeUpSpace(wal, nowSeconds: nowSeconds) ? StorageClearScope.uploaded : StorageClearScope.all;
     case WalStatus.miss:
       return isDeviceStoredWal(wal) ? StorageClearScope.notUploadedOmi : StorageClearScope.notUploadedPhone;
     case WalStatus.corrupted:
@@ -173,8 +205,8 @@ StorageClearScope? storageClearScopeOf(Wal wal) {
 }
 
 /// Rows [scope] removes.
-List<Wal> storageClearTargets(Iterable<Wal> wals, StorageClearScope scope) => wals.where((wal) {
-      final own = storageClearScopeOf(wal);
+List<Wal> storageClearTargets(Iterable<Wal> wals, StorageClearScope scope, {int? nowSeconds}) => wals.where((wal) {
+      final own = storageClearScopeOf(wal, nowSeconds: nowSeconds);
       if (own == null) return false;
       return scope == StorageClearScope.all || own == scope;
     }).toList();
@@ -197,10 +229,11 @@ StorageClearOutcome verifyStorageClear({
   required Iterable<Wal> current,
   required Duration elapsed,
   required bool failed,
+  int? nowSeconds,
 }) {
   final byIdentity = <(WalStorage, String), Wal>{};
   for (final wal in current) {
-    if (storageClearScopeOf(wal) == null) continue;
+    if (storageClearScopeOf(wal, nowSeconds: nowSeconds) == null) continue;
     byIdentity[storageClearIdentity(wal)] = wal;
   }
   final refillAllowance = elapsed.inSeconds + 30;

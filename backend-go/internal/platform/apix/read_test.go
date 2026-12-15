@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 )
 
 func TestFirstPartyReadPolicy(t *testing.T) {
@@ -25,7 +26,7 @@ func TestFirstPartyReadPolicy(t *testing.T) {
 func TestNoInputJSON(t *testing.T) {
 	t.Parallel()
 	failure := errors.New("failed")
-	call := apix.CallForTest(t, apix.TestCall{})
+	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{})
 	for _, want := range []error{nil, failure} {
 		h := apix.NoInputJSON(func(ctx context.Context, c apix.Call) (string, error) {
 			if ctx != t.Context() || c != call {

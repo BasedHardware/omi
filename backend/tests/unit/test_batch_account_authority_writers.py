@@ -36,6 +36,11 @@ KNOWN_RAW = {
         'Operator-only support credit revoke: deletes one grant key of support_transcription_credit in a '
         'transaction guarded by the stored digest; audited in support_actions (SCA-5263).',
     ),
+    ('database/allowance_grace.py', 'write_grant.write', 'users', 'update'): (
+        1,
+        'Automatic grace after a declined charge: one grant key of support_transcription_credit, in a transaction '
+        'that rereads the account and refuses a deleting account or any credit already on record.',
+    ),
     ('database/dream_canary.py', 'ensure_synthetic_owner.ensure', 'users', 'set'): (
         1,
         'Provisioning only for the synthetic Dream canary.',
@@ -63,10 +68,6 @@ KNOWN_RAW = {
     ('database/notifications.py', 'set_mentor_notification_frequency', 'users', 'set'): (
         1,
         'Notification token and schedule provisioning may create a profile. Keep its existing transactions and observe root creation.',
-    ),
-    ('database/referrals.py', 'claim_referral_trial.apply', 'users', 'set'): (
-        1,
-        'Referral transaction may provision a profile. Preserve credit and entitlement preconditions.',
     ),
     ('database/speaker_auto_enroll.py', 'publish.commit', 'users', 'update'): (
         1,
@@ -139,9 +140,9 @@ KNOWN_RAW = {
         1,
         'Onboarding can provision a profile. Keep its current profile bootstrap contract.',
     ),
-    ('database/users.py', '_s4_get_user_subscription_uncached', 'users', 'set'): (
+    ('database/users.py', '_s4_get_user_subscription_uncached._provision_default', 'users', 'set'): (
         1,
-        'Subscription fallback can provision a profile. Keep entitlement bootstrap behavior.',
+        'Subscription fallback can provision a profile, fenced transactionally against account_deletions/{uid}.',
     ),
     ('database/users.py', 'set_user_location_context_consent', 'users', 'set'): (
         1,
@@ -159,9 +160,9 @@ KNOWN_RAW = {
         1,
         'Voice confirmation can provision a root in its existing voice-pool transaction.',
     ),
-    ('routers/dream_cohort.py', 'record_channel', 'users', 'set'): (
+    ('routers/dream_cohort.py', 'record_channel._write', 'users', 'set'): (
         1,
-        'Existing Dream channel enrollment may provision a root. Commit observer covers it.',
+        'Dream channel enrollment may provision a root, fenced transactionally against account_deletions/{uid}.',
     ),
     ('utils/email/lifecycle.py', 'set_lifecycle_opted_out', 'users', 'set'): (
         1,

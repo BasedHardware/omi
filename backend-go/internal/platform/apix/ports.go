@@ -45,7 +45,7 @@ type Fence interface {
 }
 
 // Admit receives every request header and no body. It may change only Principal.Keys.
-// Return the principal even when refusing the request.
+// On refusal the returned principal is ignored and may be empty.
 type Admit func(ctx context.Context, p Principal, in Input) (Principal, *Error)
 
 // Count is what the limiter observed after counting one request.

@@ -58,6 +58,7 @@ from database.batch_pipeline_store import (
     is_policy_hold,
     is_queue_dispositioned,
 )
+from utils.batch_pipeline.input_retention import sync_input_age_deleted
 
 # Mirrors the recovery protocol's state names without binding to its enum.
 # The shared queue predicate import creates no Firestore client.
@@ -171,7 +172,10 @@ class SimTransaction:
         # Same refusals as FirestoreTransaction.put/patch (conformance: tests/integration/test_store_conformance.py).
         if table == 'conversations':
             raise ValueError('conversation admission requires a field patch, never a document set')
-        self.writes[(table, key)] = deepcopy(value)
+        copied = deepcopy(value)
+        if table == 'jobs':
+            sync_input_age_deleted(copied)
+        self.writes[(table, key)] = copied
 
     def patch(self, table: str, key: str, fields: dict) -> None:
         outbox.validate_batch_patch(table, fields)
@@ -342,7 +346,9 @@ class SimStore:
                 return enqueued_at
         return float('nan') if len(rows) > OLDEST_POLICY_HOLD_SCAN_LIMIT else None
 
-    def ready_for_capacity(self, priority: int, now: float, *, cap: int | None = None) -> int:
+    def ready_for_capacity(
+        self, priority: int, now: float, *, cap: int | None = None, since: float | None = None
+    ) -> int:
         """Mirrors database.batch_pipeline_store.ready_for_capacity."""
         limit = ready_count_cap(cap)
         count = sum(
@@ -352,6 +358,7 @@ class SimStore:
             and row.get('merge_pending') is True
             and (row.get('compute_decision') or {}).get('outcome') in {'unattempted', 'allowed'}
             and row.get('available_at', float('inf')) <= now
+            and (since is None or row['available_at'] > since)
         )
         return count if limit is None else min(count, limit)
 

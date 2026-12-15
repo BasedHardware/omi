@@ -339,3 +339,12 @@ func TestOperationFollowsTheIdempotencyKey(t *testing.T) {
 		t.Fatal("two requests without a key share an operation")
 	}
 }
+
+func TestExplicitOKUsesShellSuccessMetric(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, unitOf(route("GET", "/v1/things/{id}", publicPolicy(), answering(apix.Output{Reason: apix.ReasonOK, Body: "ok"}))))
+	got := b.do(t, request{method: "GET", path: "/v1/things/7"})
+	if n := b.requests(t, "things", "/v1/things/{id}", "GET", "2xx", apix.ReasonOK); n != 1 {
+		t.Fatalf("ok counted %v times, status %d logs %v", n, got.Code, b.logs.lines(t))
+	}
+}

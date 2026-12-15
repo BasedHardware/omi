@@ -166,7 +166,7 @@ def test_a_snippet_segment_index_is_where_an_offset_read_starts(indexes, monkeyp
     assert snippet['segment_index'] == 640
     monkeypatch.setattr(conversations, 'fetch_conversation_for_detail', lambda *a, **k: dict(long_row))
     page = conversations.get_conversation_by_id(
-        OWNER, {'conversation_id': 'long', 'offset': snippet['segment_index'], 'max_segments': 1}
+        OWNER, {'conversation_id': 'long', 'offset': snippet['segment_index'], 'max_segments': 1, 'format': 'segments'}
     )
     assert page['conversation']['transcript_segments'][0]['text'] == 'we agreed the budget at last'
 

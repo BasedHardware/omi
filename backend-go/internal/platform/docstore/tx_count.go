@@ -12,7 +12,7 @@ import (
 // CountChildren counts the documents of a direct child collection of users/{uid}, or of one
 // of its descendant documents, that match every filter. It runs one aggregation query inside
 // this transaction and transfers no document: Firestore bills one read per batch of up to
-// 1000 matched index entries, where paging the same collection bills one per document.
+// 1000 scanned index entries, where paging the same collection bills one per document.
 //
 // The parent must belong to the fenced owner. Call before writing. ctx is the caller's: a Tx
 // keeps none.

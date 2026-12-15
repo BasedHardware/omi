@@ -5,10 +5,13 @@ import 'package:flutter/foundation.dart';
 
 import 'package:omi/backend/schema/conversation.dart';
 
-/// A short-lived memory of the one server answer the conversation copy itself cannot carry: a
-/// reprocess answered 409 `transcription_pending` (audio past its transcription deadline and never
-/// transcribed). Surfaces that would offer a summary "Retry" for such a row show a plain status
-/// instead, because a summary retry cannot transcribe audio.
+/// Whether a conversation's audio is still waiting for transcription past its deadline, so a
+/// summary "Retry" cannot help and surfaces show a plain status instead ([shows]).
+///
+/// The server says so on the copy itself: list, Home and detail reads carry
+/// `transcription_wait: overdue` exactly when a summary retry would be answered 409
+/// `transcription_pending` (backend/utils/conversations/transcribing_hold.py `project`). Older
+/// servers omit the field, so this also keeps a short-lived memory of that 409 answer.
 ///
 /// Everything else comes from the server copy: a reprocess that answers 200 with Home step
 /// `transcribing` is applied as that copy, and a row whose copy shows the transcript exists (or a
@@ -22,12 +25,24 @@ class TranscriptionPendingConversations {
   /// Conversation id -> when the server last said its audio is not transcribed.
   static final ValueNotifier<Map<String, DateTime>> ids = ValueNotifier<Map<String, DateTime>>(const {});
 
+  /// The session memory of a 409 answer only; surfaces holding a copy use [shows].
   static bool contains(String id) {
     final at = ids.value[id];
     return at != null && clock.now().difference(at) < ttl;
   }
 
-  /// The English title the server synthesizes on reads for an overdue hold:
+  /// Whether [conversation] shows "Not transcribed yet" instead of a summary retry: the server
+  /// copy says its wait expired or has a failure receipt, or a retry was just answered 409.
+  static bool shows(ServerConversation conversation) =>
+      conversation.transcriptionWait == overdueWait ||
+      conversation.transcriptionWait == failedWait ||
+      contains(conversation.id);
+
+  /// `transcription_wait` on a server copy whose audio is kept and still awaiting transcription.
+  static const overdueWait = 'overdue';
+  static const failedWait = 'failed';
+
+  /// The English title the server synthesizes on reads for an expired or failed hold:
   /// backend/utils/conversations/transcribing_hold.py `transcription_presentation` (~49), pinned by
   /// backend/tests/unit/test_transcription_pending_retry.py. The hold projection applies only to
   /// rows with no stored or user title, so on such a row this text is never a title someone gave it.
@@ -39,9 +54,7 @@ class TranscriptionPendingConversations {
     final value = (title ?? conversation.structured.title).trim();
     if (conversation.isTranscriptionAllowanceHeld && value == serverTranscribingTitle) return true;
     return value == serverHoldTitle &&
-        (conversation.isTranscriptionAllowanceHeld ||
-            conversation.isAdmittedForTranscription ||
-            contains(conversation.id));
+        (conversation.isTranscriptionAllowanceHeld || conversation.isAdmittedForTranscription || shows(conversation));
   }
 
   static Timer? _expiry;

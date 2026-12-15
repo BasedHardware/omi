@@ -105,13 +105,30 @@ env:
   # retries instead of hanging 7-10 min until the TCP reset (#22890).
   GIT_HTTP_LOW_SPEED_LIMIT: "1000"
   GIT_HTTP_LOW_SPEED_TIME: "60"
+  # Keep the promisor blob fetch rewindable, so a transient send error is
+  # retried instead of fatal. The sparse checkouts below fetch history with
+  # --filter=blob:none, and `git checkout` then requests every blob of the
+  # selected tree in ONE request: 25,861 want lines (~1.3 MB) on 2026-12-12.
+  # Above git's 1 MiB http.postBuffer default the request is sent chunked,
+  # which cannot be rewound, so a lapsed connection made git report "unable to
+  # rewind rpc post data - try increasing http.postBuffer" and fail the
+  # checkout (run 49008786513 attempt 1, green on attempt 2 of the same
+  # commit). 500 MB is git's documented ceiling and buffers up to ~10M objects.
+  # GIT_CONFIG_* reaches every git process, including actions/checkout's.
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: http.postBuffer
+  GIT_CONFIG_VALUE_0: "524288000"
+  # `uv venv` provisions backend/.python-version (3.11.15) as a uv-managed
+  # interpreter. Never fall back to the runner image's preinstalled Python, so
+  # the interpreter restored from the cache-python cache is what runs the tests.
+  UV_PYTHON_PREFERENCE: only-managed
 
 jobs:
   ci-tier:
     if: >-
       ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: Resolve CI Tier
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}
     outputs:
       full_ci: ${{ inputs.nightly_main_sha != '' && 'true' || (github.event_name == 'merge_group' && steps.unit-plan.outputs.group_full_ci) || steps.resolve.outputs.full_ci }}
       applies: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.scope.outputs.applies || 'true') }}
@@ -125,17 +142,78 @@ jobs:
       unit_history_required: ${{ steps.unit-shards.outputs.history_required }}
       unit_artifact_attempt: ${{ github.run_attempt }}
     steps:
-      - uses: actions/checkout@v7
+      - name: Checkout code
+        id: checkout
+        uses: actions/checkout@v7
+        # Retried by the recovery step below: the lazy blob hydration inside
+        # this action has no retry of its own.
+        continue-on-error: true
+        timeout-minutes: 10
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           # Resolve a PR merge base or the last green main SHA once here. The
           # eight (or fewer) test jobs use shallow checkouts below.
           fetch-depth: 0
           filter: blob:none
-      - name: Set up Python for test selection planning
-        uses: actions/setup-python@v6
-        with:
-          python-version-file: backend/.python-version
+
+      - name: Recover checkout after a truncated blob fetch
+        # A blobless checkout hydrates its working tree with one on-demand blob
+        # pack inside actions/checkout, and the action retries only its ref
+        # fetch, never that hydration: a truncated pack aborts this job before
+        # the tier, scope or shard plan runs. Run 49289423924 attempt 1 (this
+        # job) died there with "fatal: protocol error: bad pack header" /
+        # "could not fetch dbe2462... from promisor remote", and the same commit
+        # passed on attempt 2. Keep the job alive and retry the hydration,
+        # verified against HEAD, instead of failing a clean commit at the merge
+        # gate (FC-blobless-checkout-truncated-hydration).
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 10
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+          # Space-separated cone this checkout materializes; empty for a full tree.
+          SPARSE_PATTERNS: ''
+        run: |
+          hydrate() {
+            if [ -n "${SPARSE_PATTERNS:-}" ]; then
+              read -r -a sparse_paths <<< "$SPARSE_PATTERNS"
+              git sparse-checkout init --no-cone \
+                && git sparse-checkout set --no-cone "${sparse_paths[@]}" \
+                || return 1
+            fi
+            git checkout --progress --force "$TARGET_SHA" || return 1
+            # --quiet exits 0 only for a clean tree; 1 (differences) and >1
+            # (errors) both retry rather than reading as complete.
+            git diff --quiet HEAD --
+          }
+          for attempt in 1 2 3; do
+            echo "::notice::checkout hydration attempt ${attempt}/3"
+            # A failed checkout can leave its index lock behind; no git process
+            # holds it once the checkout step has ended.
+            rm -f .git/index.lock
+            # The SHA is its own refspec: a pull_request checkout targets the
+            # synthetic merge commit, which no branch or tag carries, while a
+            # failed ref fetch leaves even an ordinary SHA absent. The all-refs
+            # refspec keeps the full history this job's merge-base lookups read.
+            if git -c protocol.version=2 fetch --no-tags --prune \
+                 --no-recurse-submodules --filter=blob:none origin \
+                 '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' "$TARGET_SHA" \
+               && hydrate; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep 20
+            fi
+          done
+          echo "::error::checkout still fails after three attempts; see the git error above"
+          exit 1
+      # No setup-python: this job runs only the runner image's python3, which is
+      # enough for its stdlib-only planning scripts (ci_preflight_fast.py, the
+      # ci-tier composite, backend_unit_scope.py, and the manifest's fast-tier
+      # analyzers, which run_checks.py pins to sys.executable). Provisioning a
+      # pinned 3.11.15 here would reintroduce setup-python's untimed PyPI pip
+      # upgrade, and a failure in this job fails the required Backend unit suite
+      # before any shard starts (SCA-8641).
       # Stage 1 of the PR funnel: a diff that fails the manifest's fast tier
       # stops here, before any shard or guardrail runner starts. The Backend
       # unit suite gate fails closed on a failed tier job. Hygiene still runs
@@ -304,11 +382,15 @@ jobs:
           name: backend-unit-changed-files-${{ github.run_id }}-${{ needs.ci-tier.outputs.unit_artifact_attempt }}
           path: ${{ runner.temp }}/backend-unit-selection
 
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version-file: backend/.python-version
-
+      # The interpreter comes from `uv venv` below, which reads
+      # backend/.python-version; actions/setup-python is deliberately absent.
+      # When its pinned interpreter is missing from the runner's toolcache, its
+      # installer runs `pip install --upgrade --force-reinstall pip` against
+      # PyPI with no retry, and a stalled wheel download (2 MB at 9.7 kB/s, a
+      # 20 s socket read timeout) failed a job's setup on 2026-12-11 (run
+      # 48891222615 attempt 1, green on attempt 2 of the same commit). uv
+      # installs the same 3.11.15 from GitHub releases, retries, and cache-python
+      # keeps it off the network entirely on a cache hit.
       - name: Set up uv
         uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         with:
@@ -318,6 +400,7 @@ jobs:
           version: "0.11.13"
           enable-cache: true
           cache-dependency-glob: backend/pylock*.toml
+          cache-python: true
 
       - name: Set up Helm
         uses: azure/setup-helm@v5
@@ -511,11 +594,8 @@ jobs:
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
 
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version-file: backend/.python-version
-
+      # Same uv-managed interpreter as the shard jobs: no actions/setup-python,
+      # whose PyPI pip upgrade stalled this job's setup on 2026-12-11.
       - name: Set up uv
         uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         with:
@@ -525,6 +605,7 @@ jobs:
           version: "0.11.13"
           enable-cache: true
           cache-dependency-glob: backend/pylock*.toml
+          cache-python: true
 
       - name: Install backend dependencies
         working-directory: backend
@@ -548,7 +629,7 @@ jobs:
       ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
           (always() && !cancelled())
       }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}
     steps:
       - name: Checkout required-check trigger inputs
         uses: actions/checkout@v7

@@ -2,6 +2,7 @@ package redisx
 
 import (
 	"context"
+	"math"
 	"time"
 )
 
@@ -97,6 +98,9 @@ func (c *Client) TTL(ctx context.Context, key string) (ttl time.Duration, exists
 		return 0, false, false, nil
 	case n == -1:
 		return 0, true, false, nil
+	case n > math.MaxInt64/int64(time.Second):
+		// Redis stores whole seconds beyond the range of a Duration.
+		return time.Duration(math.MaxInt64), true, true, nil
 	case n < 0:
 		return 0, false, false, unexpected()
 	}

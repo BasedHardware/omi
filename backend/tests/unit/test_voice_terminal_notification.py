@@ -126,6 +126,13 @@ def test_terminal_notification_follows_send_and_uses_saved_identity(environment,
     with caplog.at_level(logging.INFO):
         payload = asyncio.run(_receive_answer(chat, close_at_done, spec=spec))
 
+    human_writes = [call for call in chat_db.add_message.call_args_list if call.args[1]['sender'] == 'human']
+    assert len(human_writes) == 1 and human_writes[0].kwargs == {'voice_upload': True}
+    assert all(
+        not call.kwargs.get('voice_upload')
+        for call in chat_db.add_message.call_args_list
+        if call.args[1]['sender'] == 'ai'
+    )
     writes = [call.args[1] for call in chat_db.add_message.call_args_list if call.args[1]['sender'] == 'ai']
     assert len(writes) == len(sent) == 1
     assert sent[0].data['id'] == payload['id'] == writes[0]['id']

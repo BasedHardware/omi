@@ -3491,7 +3491,7 @@
     "orgID": 1,
     "folderUID": "betdycdziadc0e",
     "ruleGroup": "Durable queue flow",
-    "title": "Actionable paid hold older than seven days",
+    "title": "Actionable paid hold older than 24 hours",
     "condition": "C",
     "data": [
       {
@@ -3507,7 +3507,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "(max(max_over_time(omi_held_content_paid_oldest_age_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\"}[2h])) > 604800) and (time() - max(max_over_time(omi_held_content_paid_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\"}[2h])) < 1800)",
+          "expr": "max(max_over_time(omi_held_content_paid_oldest_age_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\"}[2h]) and (time() - max_over_time(omi_held_content_paid_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\"}[2h]) < 1800)) > 86400",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -3584,11 +3584,11 @@
     "for": "10m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "A paid owner has held audio the redrive can act on that is more than seven days old.",
-      "user_impact": "A queue or release decision needs its owner before more work accumulates.",
-      "scope": "Production durable queue transitions, aggregated by logical queue.",
-      "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",
-      "safe_next_action": "Inspect the named queue and its consumer. Review holds with the owner before releasing work.",
+      "summary": "A paid owner has actionable held audio more than 24 hours old.",
+      "user_impact": "A paid owner has waited over a day for processing.",
+      "scope": "Fresh paid redrive samples only. Free and parked stock are excluded.",
+      "verification": "Compare the paid sample age and observation clock with cap hold redrive outcomes.",
+      "safe_next_action": "Check the paid redrive and release eligibility. Preserve consent and allowance gates.",
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
       "runbook": "backend/docs/runbooks/batch-stuck-census.md"
     },
@@ -3596,21 +3596,23 @@
       "alert_identity": "omi-flow-cap-paid-hold-age",
       "component": "queue-flow",
       "impact": "product",
-      "severity": "warning",
-      "tier": "agent",
-      "audience": "agent",
+      "severity": "critical",
+      "tier": "page",
+      "audience": "human",
       "instatus_component": "speech-processing",
-      "owner": "goal-pipeline"
+      "owner": "goal-pipeline",
+      "paging_target": "prod-queue-flow",
+      "queue": "cap_hold"
     },
     "isPaused": false,
     "notification_settings": {
-      "receiver": "Omi - Goal Pipeline (Telegram)",
+      "receiver": "Omi - Queue flow phone wake",
       "group_by": [
         "alertname"
       ],
-      "group_wait": "5m",
-      "group_interval": "1h",
-      "repeat_interval": "24h",
+      "group_wait": "30s",
+      "group_interval": "5m",
+      "repeat_interval": "4h",
       "mute_time_intervals": []
     },
     "record": null

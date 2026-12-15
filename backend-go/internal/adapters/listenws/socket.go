@@ -7,6 +7,7 @@ import (
 	"net"
 	"strconv"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -29,14 +30,18 @@ type Socket struct {
 	stop       chan struct{}
 	done       chan struct{}
 	pending    atomic.Uint64
+	peerClosed atomic.Bool
 	closeError func()
 }
 
 // New sets up a WebSocket whose close frames are relayed by the listen pump.
 func New(conn *websocket.Conn, wall clock.Clock, closeError func()) *Socket {
 	conn.SetReadLimit(MessageLimit)
-	conn.SetCloseHandler(func(int, string) error { return nil })
 	s := &Socket{conn: conn, wall: wall, closeError: closeError, stop: make(chan struct{}), done: make(chan struct{})}
+	conn.SetCloseHandler(func(int, string) error {
+		s.peerClosed.Store(true)
+		return nil
+	})
 	conn.SetPongHandler(func(data string) error {
 		if id := s.pending.Load(); id != 0 && data == strconv.FormatUint(id, 10) {
 			s.pending.CompareAndSwap(id, 0)
@@ -57,8 +62,12 @@ func (s *Socket) heartbeat() {
 			return
 		case <-s.wall.After(20 * time.Second):
 		}
-		if !s.pending.CompareAndSwap(0, id) {
-			s.drop()
+		// After a close the reader exits. Leave the socket open for the relay's
+		// acknowledgment, even if a pong was outstanding during the final flush.
+		if s.peerClosed.Load() {
+			return
+		}
+		if !s.beginPing(id) {
 			return
 		}
 		err := s.conn.WriteControl(websocket.PingMessage, []byte(strconv.FormatUint(id, 10)), s.wall.Now().Add(writeTimeout))
@@ -69,6 +78,18 @@ func (s *Socket) heartbeat() {
 			return
 		}
 	}
+}
+
+// beginPing runs after the heartbeat's initial close check.
+func (s *Socket) beginPing(id uint64) bool {
+	if s.pending.CompareAndSwap(0, id) {
+		return true
+	}
+	// The reader may have received a close while we checked for a missed pong.
+	if !s.peerClosed.Load() {
+		s.drop()
+	}
+	return false
 }
 
 // Receive returns one message or the peer's close details.
@@ -113,7 +134,16 @@ func (s *Socket) End(_ listen.Session, side rules.Side) {
 	case rules.ActNone, rules.ActDrop, rules.ActRefuse:
 		return
 	}
-	if err := s.conn.WriteControl(websocket.CloseMessage, payload, s.wall.Now().Add(writeTimeout)); err != nil &&
+	err := s.conn.WriteControl(websocket.CloseMessage, payload, s.wall.Now().Add(writeTimeout))
+	s.recordCloseWrite(err)
+}
+
+func (s *Socket) recordCloseWrite(err error) {
+	// The initiating peer may disconnect before reading the framing acknowledgment.
+	if s.peerClosed.Load() && (errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET)) {
+		return
+	}
+	if err != nil &&
 		!errors.Is(err, websocket.ErrCloseSent) && !errors.Is(err, net.ErrClosed) {
 		s.closeError()
 	}

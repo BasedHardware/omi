@@ -193,7 +193,7 @@ func TestF35ManualRedriveResumesFanoutWithoutAnotherAutomaticGrant(t *testing.T)
 	causes := append(finalizationdocs.Causes(), conversations.Causes()...)
 	h := queuetest.Open(t, policy, finalization.Declaration(causes...))
 	effects := syntheticEffects{}
-	s := &finalization.Service{Queue: h.Store, Meeting: effects, Effects: effects, Targets: effects, Gateway: unavailableNotes{}}
+	s := &finalization.Service{Queue: h.Store, Meeting: effects, Effects: effects, Targets: effects, Integrations: effects, Gateway: unavailableNotes{}}
 	wireFinalizationDocuments(s, finalizationdocs.Store{Docs: bench.Store, Clock: clock.System{}}, nil, true)
 	intent, err := s.Admit(t.Context(), finalization.AdmissionRequest{Ref: ref, Trigger: rules.CaptureEnd})
 	if err != nil {

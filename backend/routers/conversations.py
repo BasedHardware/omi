@@ -46,6 +46,7 @@ from database.legal_holds import (
 from utils.other.account_gate_http import account_gate_busy_http_exception
 from database.firestore_read_metrics import FirestoreReadSite
 from utils.conversations import end_checkpoint
+from utils.conversations import speaker_budget
 from config import historical_tier
 from config import reliability_experiments
 from config import play_billing as play_billing_config
@@ -130,6 +131,7 @@ from utils.conversations.process_conversation import (
     retrieve_in_progress_conversation,
 )
 from utils.conversations import lifecycle as lifecycle_service
+from utils.conversations.v3 import Conflict as V3Conflict
 from utils.conversations import share_email
 from utils.conversations.meeting_receipt import record_finalized_meeting_receipt
 from utils.integration_telemetry import emit_posthog_event
@@ -161,6 +163,7 @@ from utils.conversations.search import (
 from utils.llm.conversation_processing import SummaryProviderError, generate_summary_with_prompt
 from utils.llm.gateway_error_contract import (
     BYOK_INVALID_KEY_ERROR_DETAIL,
+    BYOK_QUOTA_ERROR_DETAIL,
     reprocess_not_completed_http_exception,
     reprocess_request_budget_http_exception,
 )
@@ -927,7 +930,8 @@ def process_in_progress_conversation(
     # a processing failure must return the admission to in_progress — otherwise
     # the conversation is stranded on "processing" forever and the client shows
     # a stuck Processing card it can never resolve.
-    with lifecycle_service.processing_admission_guard(uid, conversation.id):
+    # An End the owner asked for, like the finalizer's CLIENT_FINALIZE job: 45 s, and a labels run if it times out.
+    with lifecycle_service.processing_admission_guard(uid, conversation.id), speaker_budget.path('end'):
         conversation = process_conversation(
             uid,
             conversation.language,
@@ -1262,6 +1266,8 @@ def reprocess_conversation(
         retry_response = error
         if isinstance(error, (ProcessingNotCompleted, ProcessingPersistenceFenced)):
             retry_response = reprocess_not_completed_http_exception(error)
+        elif isinstance(error, V3Conflict) and str(error) == 'account_deletion':
+            retry_response = HTTPException(status_code=403, detail='account_deletion_in_progress')
         elif isinstance(error, RequestDeadlineExceeded):
             retry_response = reprocess_request_budget_http_exception(elapsed_seconds=time.monotonic() - started)
         if isinstance(rate_limit_expiry, int):
@@ -3101,7 +3107,7 @@ def set_conversation_starred(conversation_id: str, starred: bool, uid: str = Dep
 @router.get(
     "/v1/conversations/{conversation_id}/shared", tags=['conversations'], response_model=SharedConversationResponse
 )
-def get_shared_conversation_by_id(conversation_id: str):
+def get_shared_conversation_by_id(conversation_id: str, response: Response):
     uid = redis_db.get_conversation_uid(conversation_id)
     if not uid:
         raise HTTPException(status_code=404, detail="Conversation is private")
@@ -3132,9 +3138,9 @@ def get_shared_conversation_by_id(conversation_id: str):
         people_data = users_db.get_people_by_ids(uid, person_ids)
         people = Person.deserialize_many_safe(people_data)
 
-    # Public unauthenticated surface: return only the explicit allowlist.
-    # SharedConversationResponse does not inherit Conversation and ignores extras,
-    # so new Conversation fields and stored-document keys stay off this response.
+    # The public projection allowlists fields so new stored keys stay private.
+    response.headers['Cache-Control'] = 'no-store, private'
+    response.headers['Vary'] = 'Authorization'
     return project_shared_conversation(conversation, people)
 
 
@@ -3177,6 +3183,8 @@ async def generate_conversation_topic_endpoint(
         )
     except conversation_topic_llm.ConversationTopicByokInvalidKeyError:
         raise HTTPException(status_code=429, detail=BYOK_INVALID_KEY_ERROR_DETAIL) from None
+    except conversation_topic_llm.ConversationTopicByokQuotaError:
+        raise HTTPException(status_code=429, detail=BYOK_QUOTA_ERROR_DETAIL) from None
     if topic is None:
         raise HTTPException(status_code=502, detail="conversation_topic_failed")
     return ConversationTopicResponse(emoji=topic.emoji or "", title=topic.title or "")

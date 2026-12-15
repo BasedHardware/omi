@@ -2,13 +2,14 @@ package apix
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"slices"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
 )
 
-// admit authenticates, checks the account-deletion gate and fences, then spends a rate slot.
+// admit authenticates, checks the account-deletion gate and fences, then spends a rate slot before optional activity.
 func (x *exchange) admit(ctx context.Context, body []byte) *reply {
 	if refusal := x.authenticate(ctx, body); refusal != nil {
 		return refusal
@@ -19,7 +20,22 @@ func (x *exchange) admit(ctx context.Context, body []byte) *reply {
 	if refusal := x.checkFences(ctx); refusal != nil {
 		return refusal
 	}
-	return x.limit(ctx)
+	if refusal := x.limit(ctx); refusal != nil {
+		return refusal
+	}
+	if x.m.route.Policy.AuthActivity == AuthWithActivityHooks {
+		if stopped := x.interrupted(ctx); stopped != nil {
+			return stopped
+		}
+		x.s.cfg.ActivityHook(ctx, Activity{
+			Tenant: x.principal.Tenant, Method: x.r.Method, Pattern: x.m.route.Pattern,
+			AppPlatform:  x.r.Header.Get("X-App-Platform"),
+			DeviceIDHash: x.r.Header.Get("X-Device-Id-Hash"),
+			AppVersion:   x.r.Header.Get("X-App-Version"),
+		})
+		return x.interrupted(ctx)
+	}
+	return nil
 }
 
 // authenticate tries the route's mechanisms in order. The first that accepts wins; when
@@ -72,6 +88,7 @@ func (x *exchange) authInput() Input {
 		Path:         x.r.PathValue,
 		Query:        func(name string) []string { return x.r.URL.Query()[name] },
 		Header:       x.r.Header.Get,
+		HeaderNames:  func() []string { return slices.Collect(maps.Keys(x.r.Header)) },
 		HeaderValues: func(name string) []string { return slices.Clone(x.r.Header.Values(name)) },
 	}
 }
@@ -106,13 +123,13 @@ func (x *exchange) checkFences(ctx context.Context) *reply {
 		p.Scopes = slices.Clone(p.Scopes)
 		p.Keys = slices.Clone(p.Keys)
 		next, refused := admit(ctx, p, in)
-		if !x.principal.sameIdentity(next) {
-			broken := fromRules(rules.Internal(string(ReasonUnknown)))
-			return &broken
-		}
 		if refused != nil {
 			r := fromError(refused, x.m.reasons)
 			return &r
+		}
+		if !x.principal.sameIdentity(next) {
+			broken := fromRules(rules.Internal(string(ReasonUnknown)))
+			return &broken
 		}
 		x.principal.Keys = next.Keys
 	}
@@ -164,6 +181,17 @@ func (x *exchange) limitKey(subject RateSubject) string {
 	return ""
 }
 
+type streamContextKey struct{}
+
+// StreamContext is the lifetime of an upstream opened before committing headers.
+// The opener must still honor the handler context until the first event arrives.
+func StreamContext(ctx context.Context) context.Context {
+	if stream, ok := ctx.Value(streamContextKey{}).(context.Context); ok {
+		return stream
+	}
+	return ctx
+}
+
 // stream writes a streamed response. Its headers go out first; from then on the status
 // cannot change, so a failure is recorded in the reason alone.
 func (x *exchange) stream(request context.Context, out Output, status int, reason Reason) {
@@ -176,6 +204,10 @@ func (x *exchange) stream(request context.Context, out Output, status int, reaso
 
 	ctx, cancel := context.WithTimeout(request, x.s.cfg.StreamMax)
 	defer cancel()
+	if x.cancelStream != nil {
+		stop := context.AfterFunc(ctx, x.cancelStream)
+		defer stop()
+	}
 	x.connectionDeadline(ctx, 0)
 	controller := http.NewResponseController(x.w)
 	writer := streamWriter{w: x.w, flush: controller.Flush}
