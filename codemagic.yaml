@@ -1,4 +1,22 @@
 workflows:
+  mobile-shorebird-check:
+    name: Verify Omi Shorebird release access
+    instance_type: linux_x2
+    max_build_duration: 15
+    working_directory: app
+    environment:
+      groups:
+        - shorebird
+    scripts:
+      - name: Check access to both Omi flavors without publishing
+        script: |
+          set -euo pipefail
+          bash scripts/install_shorebird.sh
+          for flavor in dev prod; do
+            "$HOME/.shorebird/bin/shorebird" releases list --flavor "$flavor" --json >/dev/null
+            echo "Shorebird release list readable for $flavor"
+          done
+
   # ============================================
   # AUTO-DEPLOY WORKFLOWS (Triggered on push to main)
   # ============================================
