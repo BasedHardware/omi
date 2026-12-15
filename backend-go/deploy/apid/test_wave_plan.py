@@ -793,7 +793,7 @@ def test_guard_cli_reads_the_rendered_manifest(tmp_path):
 
 LIST = "GET /v1/conversations"
 LEVERS = '{"conversation_list_cursor": 100, "conversation_list_bookmark": 100, "conversation_list_bookmark_shadow": 0, "deletion_marker_cache": 100, "subscription_cache": 100}'
-# Production backend-pd14c61a-36066 and backend-p3d793cb-37702 at ro-prod 2026-12-15T12:32-12:35Z, drift-list
+# Production backend-pd14c61a-36066 and backend-p3d793cb-37702 at ro-prod 2026-12-15T12:32-12:43Z, drift-list
 # names only. BUCKET_OBJECT_LAKE is plain and empty (Cloud Run omits the empty `value`); only
 # CONVERSATIONS_V3_LIVE_RECAP_COHORT is a secret reference.
 PROD_BACKEND = {"BUCKET_OBJECT_LAKE": "", "DELETION_MARKER_FOUND_CACHE": "false", "FIRESTORE_READ_LEVERS": LEVERS,
@@ -801,7 +801,11 @@ PROD_BACKEND = {"BUCKET_OBJECT_LAKE": "", "DELETION_MARKER_FOUND_CACHE": "false"
                 "HOME_SETTLED_EMPTY_WIRE_ENABLED": "true", "HOME_TRANSCRIPTION_PRESENTATION_GATE": "true",
                 "HOME_TRANSCRIPTION_DEADLINE_SECONDS": "7200", "HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED": "true",
                 "HOME_TRANSCRIPTION_MAX_AGE_SECONDS": "86400", "HOME_PROCESSING_MAX_AGE_SECONDS": "21600",
-                "ENRICHMENT_MAX_AGE_HOURS": "72", "FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED": "true"}
+                "ENRICHMENT_MAX_AGE_HOURS": "72", "FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED": "true",
+                # backend-p3d793cb-37702 at 12:43Z; OMI_HOME_VISIBILITY_INDEX_ENABLED/OWNERS/PERCENT are unset.
+                # Go defaults differ (CONVERSATIONS_V3_STAGE beta), so the promotion PR must pin these.
+                "CONVERSATIONS_V3": "on", "CONVERSATIONS_V3_STAGE": "all", "OMI_HOME_VISIBILITY_INDEX_STAGE": "beta",
+                "OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT": "2026-12-02T05:15:00Z"}
 SECRET_REFS = [{"name": "CONVERSATIONS_V3_LIVE_RECAP_COHORT",
                 "valueFrom": {"secretKeyRef": {"name": "CONVERSATIONS_V3_LIVE_RECAP_COHORT", "key": "1"}}}]
 
@@ -917,3 +921,11 @@ def test_backend_env_names_cli():
     out = subprocess.run([sys.executable, HERE / "wave_plan.py", "backend-env-names", "--wave", "2C"],
                          capture_output=True, text=True, check=True)
     assert json.loads(out.stdout) == []
+
+
+def test_go_defaults_do_not_stand_in_for_the_backends_conversation_stage(monkeypatch):
+    # Unset in apid, Go reads CONVERSATIONS_V3_STAGE as beta; the backend serves all.
+    w = conv_wave(monkeypatch)
+    w["env"] = [e for e in w["env"] if e["name"] != "CONVERSATIONS_V3_STAGE"]
+    problems, _ = wave_plan.backend_drift(w, backend())
+    assert problems == ["backend-prod-00001 (conversation-reads): CONVERSATIONS_V3_STAGE is 'all' on backend, None in apid's chart values"]
