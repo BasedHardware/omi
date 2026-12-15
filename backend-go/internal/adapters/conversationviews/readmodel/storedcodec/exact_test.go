@@ -29,7 +29,7 @@ func TestUnprovableValues(t *testing.T) {
 		}
 		t.Run("storedcodec-unprovable-"+tc.name, func(t *testing.T) {
 			got := Transcript(codec, owner, map[string]any{"data_protection_level": "enhanced", "transcript_segments": raw}, nil)
-			if got.Outcome != outcomeUnavailable || got.Segments != nil {
+			if got.Outcome != outcomeUnprovable || got.Segments != nil {
 				t.Fatalf("transcript: got %s with %v", got.Outcome, got.Segments)
 			}
 			if v, err := RevealJSON(codec, owner, raw, false); !errors.Is(err, ErrUnprovable) || v != nil {
@@ -42,9 +42,9 @@ func TestUnprovableValues(t *testing.T) {
 	if wrapped.Outcome != outcomeOK || !same(wrapped.Segments, segments()) {
 		t.Fatalf("wrapped envelope: got %s", wrapped.Outcome)
 	}
-	// A standard compressed blob Python would parse is unavailable, not dropped.
+	// A standard compressed blob Python would parse is unprovable: not dropped, and not a Python raise.
 	got := Transcript(codec, owner, map[string]any{"transcript_segments": deflate(t, `[{"start":NaN}]`), "transcript_segments_compressed": true}, nil)
-	if got.Outcome != outcomeUnavailable {
+	if got.Outcome != outcomeUnprovable {
 		t.Fatalf("standard NaN: got %s", got.Outcome)
 	}
 }
