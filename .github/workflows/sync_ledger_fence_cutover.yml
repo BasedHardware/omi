@@ -24,7 +24,7 @@ on:
         required: true
         type: string
       break_glass_lock:
-        description: 'Break-glass: skip the production deployment lock (still serialized on the backend stack lock)'
+        description: 'Break-glass: skip the shared prod-train lock (still serialized on the backend stack lock)'
         required: false
         default: false
         type: boolean

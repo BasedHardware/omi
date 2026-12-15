@@ -34,7 +34,7 @@ on:
         required: false
         type: string
       break_glass_lock:
-        description: 'Break-glass: skip the production deployment lock (still serialized per target; the actor is recorded)'
+        description: 'Break-glass: skip the shared prod-train lock (still serialized per target; the actor is recorded)'
         required: false
         default: false
         type: boolean

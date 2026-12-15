@@ -5072,7 +5072,7 @@
           "inputs": {
             "break_glass_lock": {
               "default": "false",
-              "description": "Break-glass: skip the production deployment lock (still serialized per target; the actor is recorded)",
+              "description": "Break-glass: skip the shared prod-train lock (still serialized per target; the actor is recorded)",
               "required": "false",
               "type": "boolean"
             },
@@ -6027,7 +6027,7 @@
             },
             "break_glass_lock": {
               "default": "false",
-              "description": "Break-glass: skip the production deployment lock (still serialized per target; the actor is recorded)",
+              "description": "Break-glass: skip the shared prod-train lock (still serialized per target; the actor is recorded)",
               "required": "false",
               "type": "boolean"
             },
@@ -6227,7 +6227,7 @@
             },
             "break_glass_lock": {
               "default": "false",
-              "description": "Break-glass: skip the production deployment lock (still serialized per target; the actor is recorded)",
+              "description": "Break-glass: skip the shared prod-train lock (still serialized per target; the actor is recorded)",
               "required": "false",
               "type": "boolean"
             },
@@ -6379,7 +6379,7 @@
             },
             "break_glass_lock": {
               "default": "false",
-              "description": "Break-glass: skip the production deployment lock (still serialized per target; the actor is recorded)",
+              "description": "Break-glass: skip the shared prod-train lock (still serialized per target; the actor is recorded)",
               "required": "false",
               "type": "boolean"
             },
@@ -7042,7 +7042,7 @@
             },
             "break_glass_lock": {
               "default": "false",
-              "description": "Break-glass: skip the production deployment lock (still serialized per target; the actor is recorded)",
+              "description": "Break-glass: skip the shared prod-train lock (still serialized per target; the actor is recorded)",
               "required": "false",
               "type": "boolean"
             },
@@ -8343,7 +8343,7 @@
           "inputs": {
             "break_glass_lock": {
               "default": "false",
-              "description": "Break-glass: skip the production deployment lock (still serialized on the backend stack lock)",
+              "description": "Break-glass: skip the shared prod-train lock (still serialized on the backend stack lock)",
               "required": "false",
               "type": "boolean"
             },
