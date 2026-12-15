@@ -616,9 +616,10 @@ def test_the_upload_route_hands_the_decision_to_the_admission_thread():
         'await run_blocking( db_executor, fresh_class.admit_served, '
         'partial(go_engine.attempt_python_admission, admit), store, items, binding,' in source
     )
-    # Vendor route, automatic release, repair re-drive, and an upload held to be combined (its age is stale).
-    rework = 'provider, release, repair_job_id, _coalescing_group'
-    assert f'served=(lane, recording_age_seconds, seed.priority, {rework}),' in source
+    # Vendor route (or an all-silent upload settled at intake), automatic release, repair re-drive,
+    # and an upload held to be combined (its age is stale).
+    rework = 'provider or len(silent_results) == len(items), release, repair_job_id, _coalescing_group,'
+    assert f'served=( lane, recording_age_seconds, seed.priority, {rework} ),' in source
 
 
 def admitted_as(store, served, uid='owner', **kwargs):

@@ -30,6 +30,7 @@ from prometheus_client.registry import Collector
 from config.stt_cap_dispatch import execution_admission_configured as cap_dispatch_enabled, offline_enforcement_enabled
 from utils.other.private_sync_get_metrics import CALLS, OBJECT_GETS
 from utils.observability.stt_cap_dispatch import AUDIO_SECONDS
+from utils.observability.fallback import OMI_FALLBACK_TOTAL
 from utils.observability.firestore_probe_export import register_probe_collectors
 from utils.stt.allowance_metrics import COLLECTORS as ALLOWANCE_WATCH_COLLECTORS
 from database.batch_pipeline_upload_metrics import COLLECTORS as UPLOAD_COLLECTORS
@@ -60,6 +61,7 @@ from database.privacy_check_metrics import (
 from database.batch_pipeline_shadow_hook import shadow_from_env, shadow_parity_collectors
 from diarizer.asr_spend import AsrSpend
 from diarizer.batch_pipeline import is_fatal_cuda_error
+from diarizer.batch_pipeline_phrase_boost import COLLECTORS as PHRASE_BOOST_COLLECTORS
 from diarizer.batch_pipeline_startup import ChainMemoryProbe, load_worker, synchronize_gpu
 from utils.batch_pipeline.artifact_policy import create_artifact_store
 from utils.batch_pipeline.capacity import PoolCapacity
@@ -188,6 +190,7 @@ def health_server(
     registry.register(CALLS)
     registry.register(LANGUAGE_ROUTES)
     registry.register(RESULT_PROTOCOL_REFUSED)
+    registry.register(OMI_FALLBACK_TOTAL)
     for collector in WORKER_IO_COLLECTORS:
         registry.register(collector)
     for collector in SHADOW_COLLECTORS:
@@ -223,6 +226,8 @@ def health_server(
     ):
         registry.register(collector)
     register_gpu_skip_counters(registry)  # diarization decisions + per-unit FP32-parity counters
+    for collector in PHRASE_BOOST_COLLECTORS:  # Parakeet per-owner phrase boosting LRU and recaptures.
+        registry.register(collector)
     for collector in SCAN_LOOP_COLLECTORS:  # Lease/retry recovery under the PUMP_RECOVERY lease (SCA-7909).
         registry.register(collector)
     for collector in shadow_parity_collectors():  # Caller denominator/freshness also export in primary-only mode.

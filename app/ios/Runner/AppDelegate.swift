@@ -596,6 +596,18 @@ final class QuickActionsIconPatcher: NSObject {
         result(snapshot)
     }
 
+    // Dart asks again when Firebase has no APNs token: under UIScene the launch-time
+    // delivery can precede Firebase setup or this engine's plugin, and is not repeated.
+    FlutterMethodChannel(name: "com.omi/push_registration", binaryMessenger: messenger)
+      .setMethodCallHandler { call, result in
+        guard call.method == "registerForRemoteNotifications" else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        DispatchQueue.main.async { UIApplication.shared.registerForRemoteNotifications() }
+        result(nil)
+      }
+
     // TestFlight environment detection
     let envChannel = FlutterMethodChannel(name: "com.omi/environment", binaryMessenger: messenger)
     envChannel.setMethodCallHandler { (call, result) in

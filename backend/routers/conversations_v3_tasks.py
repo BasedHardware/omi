@@ -207,17 +207,21 @@ async def extract_memory(body: MemoryRequest, request: Request, _retry: int = De
     except pass_budget.PassBudgetSpent:
         return retry_response(RetryReason.POLICY_DEFER)
     except Exception as error:
-        # A typed answer from the composition boundary is re-raised as is; a provider 5xx from the
-        # extraction's model call answers the retryable contract instead of an unhandled 500.
+        # Contract (d): a task target answers an expected retry with 409, never 503. Cloud Tasks
+        # slows the whole queue's dispatch rate on 503, so a provider fault or a busy owner must
+        # not throttle every other owner's memory work. An already-typed provider 503 was counted
+        # at the composition boundary; translate it without recording the failure twice.
         if isinstance(error, HTTPException):
+            if is_retryable_processing_http_exception(error):
+                return retry_response(RetryReason.DEPENDENCY_WARMING)
             raise
         retryable = retryable_provider_failure_http_exception(error, route='conversations_v3_memory')
         if retryable is None:
             raise
-        raise retryable from error
+        return retry_response(RetryReason.DEPENDENCY_WARMING)
     if outcome in ('lock', 'claim'):
         metrics.safe_metric(lambda: metrics.MEMORY_BUSY.labels(outcome).inc())
-        raise HTTPException(503, 'Owner busy; retry')
+        return retry_response(RetryReason.LOCKED)
     return {'outcome': outcome}
 
 

@@ -4933,6 +4933,8 @@
     "peopleDeletePartial": "Niet iedereen kon worden verwijderd: {deleted}/{total} verwijderd. Probeer het opnieuw voor de rest.",
     "voiceProfileEndToTeach": "Omi neemt nu een gesprek op. Beëindig het; Omi slaat het zoals gewoonlijk op en luistert daarna naar je stem.",
     "voiceProfileEndAndTeach": "Gesprek beëindigen en leren",
+    "voiceProfileOmiPaused": "Je Omi staat op pauze. Hervat de opname om Omi je stem te leren.",
+    "voiceProfileCouldNotResume": "De opname kon niet worden hervat. Probeer het opnieuw.",
     "voiceProfileCouldNotEnd": "Het gesprek kon niet worden beëindigd. Probeer het opnieuw.",
     "voiceSetupReadyEmpty": "Noem iemand in een gesprek, dan leert Omi de stem van die persoon herkennen",
     "storageOnThisPhone": "Op deze telefoon",

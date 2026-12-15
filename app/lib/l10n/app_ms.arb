@@ -4933,6 +4933,8 @@
     "peopleDeletePartial": "Tidak dapat memadam semua orang: {deleted}/{total} dipadam. Cuba lagi untuk yang selebihnya.",
     "voiceProfileEndToTeach": "Omi sedang merakam perbualan sekarang. Tamatkannya dan Omi akan menyimpannya seperti biasa, kemudian mendengar suara anda.",
     "voiceProfileEndAndTeach": "Tamatkan Perbualan dan Ajar",
+    "voiceProfileOmiPaused": "Omi anda dijeda. Sambung rakaman untuk mengajar Omi suara anda.",
+    "voiceProfileCouldNotResume": "Tidak dapat menyambung rakaman. Cuba lagi.",
     "voiceProfileCouldNotEnd": "Tidak dapat menamatkan perbualan. Cuba lagi.",
     "voiceSetupReadyEmpty": "Namakan seseorang dalam perbualan dan Omi akan mempelajari suaranya",
     "storageOnThisPhone": "Pada telefon ini",

@@ -23,6 +23,7 @@ def legacy_admission_for_audio_lid_tests(monkeypatch):
     # Keep testing per-unit LID for rollback and already admitted work. New
     # custody exclusions are exercised in test_batch_admission_language.
     monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'false')
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
 
 
 def wav(seconds=6):

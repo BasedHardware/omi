@@ -509,8 +509,16 @@ class WalSyncs implements IWalSync {
     return wal.codec.estimatedRecordingBytes(seconds: wal.seconds, sampleRate: wal.sampleRate, channels: wal.channel);
   }
 
-  Future<void> deleteAllSyncedWals({WalDeleteProgress? onProgress}) async {
-    await _phoneSync.deleteAllSyncedWals(onProgress: onProgress);
+  Future<void> deleteAllSyncedWals({
+    WalDeleteProgress? onProgress,
+    bool includeUnconfirmed = false,
+    int? nowSeconds,
+  }) async {
+    await _phoneSync.deleteAllSyncedWals(
+      onProgress: onProgress,
+      includeUnconfirmed: includeUnconfirmed,
+      nowSeconds: nowSeconds,
+    );
     await _sdcardSync.deleteAllSyncedWals();
     await _flashPageSync.deleteAllSyncedWals();
     await _storageSync.deleteAllSyncedWals();

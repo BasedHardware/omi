@@ -16409,6 +16409,12 @@ class AppLocalizationsVi extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Kết thúc cuộc trò chuyện và dạy';
 
   @override
+  String get voiceProfileOmiPaused => 'Omi của bạn đang tạm dừng. Hãy tiếp tục ghi âm để dạy Omi giọng nói của bạn.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Không thể tiếp tục ghi âm. Hãy thử lại.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Không thể kết thúc cuộc trò chuyện. Hãy thử lại.';
 
   @override
