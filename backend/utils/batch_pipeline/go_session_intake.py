@@ -196,6 +196,24 @@ async def resume_external_handback(uid, store, pin):
         return  # The owner still has custody; the client can retry.
 
 
+def _submit_admitted(uid, upload, total_files, lane, journal):
+    """Recheck the cohort when the queued task runs, then send within the admission deadline (SCA-9064)."""
+    # Taken before the check: a stall between the two can only shorten the deadline.
+    admit_by = time.time() + go_session.ADMISSION_DEADLINE_SECONDS
+    if not session_cohort_contains(uid):
+        return None
+    external = bool(journal)  # Step 0 owners send no content journal
+    if external:
+        batch_rollout.go_external_submit_attempted.inc()
+    try:
+        return upload.submit(total_files, lane, send_by=admit_by, **journal)
+    except go_session.AdmissionNotSent:
+        batch_rollout.go_intake_deadline.inc()
+        if external:
+            batch_rollout.go_external_submit_deadline.inc()
+        return None
+
+
 def _refuse_denied_recording_policy(user):
     if account_recording_policy_denies(user):
         raise BatchPrivacyBlocked('recording_policy_changed')
@@ -301,10 +319,12 @@ async def admit_session_upload(
         if journal and not content_id:
             return sync_unavailable_response()
         try:
-            receipt = await run_blocking(sync_executor, upload.submit, len(paths), lane, **journal)
+            receipt = await run_blocking(sync_executor, _submit_admitted, uid, upload, len(paths), lane, journal)
         except Exception:
             batch_rollout.go_intake_error.inc()
             raise
+        if receipt is None:
+            return sync_unavailable_response()
         batch_rollout.go_intake_ok.inc()
     finally:
         await run_blocking(sync_executor, upload.close)

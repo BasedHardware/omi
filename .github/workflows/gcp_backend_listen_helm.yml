@@ -142,14 +142,9 @@ on:
         default: false
         type: boolean
 
-# This path mutates backend-listen, the production NEG coverage exporter, and
-# shared backend-secrets, which are also applied by the full backend deploy.
-# B5 (named by David, 2026-10-19 fourth round #9): every prod deploy writer shares the
-# prod-train lock, so trains, config-trains and GPU/listen deploys never overlap and the
-# ramp controller can refuse while one runs (backend/scripts/prod_train_lock.py).
-# Break-glass keeps the pre-B5 per-target lock. Development groups are unchanged.
+# Listen shares backend-config with full Pusher and backend-secrets with gateway deploys.
 concurrency:
-  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment || 'development') }}
+  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-gke-backend-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment || 'development') }}
   cancel-in-progress: false
 
 env:
@@ -435,7 +430,7 @@ jobs:
         run: |
           set -euo pipefail
           # Pin: git ls-tree HEAD -- $listen_scripts | git hash-object --stdin. Re-pin only when one of these changes.
-          reviewed_listen_scripts=06a203d682cc96bc101a278eb347da2fef624bae
+          reviewed_listen_scripts=f3d3cbd6e55d616d8b9432262e1802ee489f225e
           listen_scripts=(.github/scripts/{listen_helm_env_overrides.py,listen_overlay_evidence.py,listen_runtime.py,listen_runtime_manifest.json})
           test "$(git rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
           test "$(git ls-tree HEAD -- "${listen_scripts[@]}" | git hash-object --stdin)" = "$reviewed_listen_scripts"

@@ -102,6 +102,7 @@ class PendingAudio {
       } else if (w.status == WalStatus.miss && !walIsConversationCopy(w)) {
         hasWaiting = true;
         waitingSeconds += max<int>(0, w.seconds);
+        waiting.add(w);
       }
     }
   }
@@ -111,4 +112,14 @@ class PendingAudio {
   bool hasWaiting = false;
   int processingSeconds = 0;
   int waitingSeconds = 0;
+
+  /// The recordings [waitingSeconds] counts, for a count when their length is unknown.
+  final waiting = <Wal>[];
+
+  /// [waiting] as the classic page lists recordings ([groupOfflineRecordings]), once per snapshot.
+  int waitingRecordings({required int nowSeconds}) => _waitingRecordings ??= groupOfflineRecordings(
+        List.of(waiting)..sort((a, b) => b.timerStart.compareTo(a.timerStart)),
+        nowSeconds: nowSeconds,
+      ).length;
+  int? _waitingRecordings;
 }

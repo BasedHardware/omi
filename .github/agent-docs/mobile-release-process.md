@@ -23,7 +23,9 @@ rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
    Apple review overlaps soak. The approved binary must pass admission before
    the train attaches a phase and requests release. An unfinished phase blocks
    normal submissions. A paused phase needs an operator.
-3. **Android** retains the Tue/Thu 13:30 UTC train and 10% initial exposure.
+3. **The regular train** checks both stores at 01:30 and 13:30 UTC daily.
+   Android begins at 10% exposure. Active rollouts retain their observation
+   windows. The iOS cycle and TestFlight soak still apply.
 4. **Rollout watch** checks every four hours. Both Codemagic dispatchers wait
    up to 120 minutes including queue time and propagate terminal failures.
 
@@ -82,7 +84,7 @@ Set these secrets in the GitHub `release` environment before enabling the route.
 | `APP_STORE_CONNECT_ISSUER_ID` | ASC integration issuer ID |
 | `APP_STORE_CONNECT_KEY_ID` | ASC integration key ID |
 | `APP_STORE_CONNECT_PRIVATE_KEY` | ASC integration private key, as multiline `.p8` PEM |
-| `GCLOUD_SERVICE_ACCOUNT_CREDENTIALS` | Service account JSON for Android Publisher and Play Vitals. Grant BigQuery query and dataset read permissions if Crashlytics export is enabled. |
+| `GCLOUD_SERVICE_ACCOUNT_CREDENTIALS` | Service account JSON for Android Publisher and Play Vitals. Android also requires BigQuery job creation and read access to the Android Firebase export tables. |
 | `POSTHOG_PERSONAL_API_KEY` | Release-health queries and updates to the three release sampling functions |
 | `APP_REVIEW_CONFIG_SUBMISSION_TOKEN` (optional) | Authenticates store-submission receipts sent by the daily production train |
 
@@ -441,9 +443,27 @@ observation stamps a second-precision receipt into the Play release name so a
 retry inside an observation window cannot hop twice. The legacy Android path
 continues to use minute-precision receipts.
 
+### Android native crashes
+
+On admission, replacement and each staged hop, query Play Developer Reporting
+`errorIssues:search` for the exact version code over seven UTC dates through today.
+This runs even when the hourly rate series is empty. A native signal, Sherpa
+decode crash, or issue `94919e2bb34fa4c41345e3a2f0120cd3` halts the build.
+A failed or incomplete issue search holds it. Build 1771 remains blocked.
+
+Android also reads the last 24 hours of the `com_friend_ios_ANDROID_REALTIME`
+tables in `firebase_sessions` and `firebase_crashlytics` (project
+`CRASHLYTICS_BQ_PROJECT`, default `based-hardware`). A native fatal halts even
+before a session arrives. Compare distinct affected installs against the higher
+of twice baseline and 1.5% for ANRs or 2.5% for fatal crashes. Use 1727 as
+the reference for 1776 and 1783. Below 20 installs a rate breach holds.
+Initial admission may have zero non-test sessions. A hop requires non-test
+sessions. Stale or unreadable exports hold both stages. These checks cannot
+expire or be bypassed with a train override.
+
 ### Ladder liveness and automatic brakes (SCA-6956)
 
-`mobile_rollout_watch.yml` runs every 4 hours independently of the Tue/Thu
+`mobile_rollout_watch.yml` runs every 4 hours independently of the twice-daily
 production train (the legacy 26-hour cross-platform `LADDER FROZEN` coupling
 and `gate_freeze_override` input were retired under SCA-6956). On every tick,
 each active rollout is evaluated directly through `app/scripts/mobile_release_health.py`:
@@ -634,3 +654,42 @@ time spent waiting in Publishing overview therefore uses part of the 14-day
 protection window. A held production draft also blocks the rollout brake's
 stage path by design; use Play Console to resolve that state during an
 incident.
+
+## Signed Shorebird fixes
+
+Run the Codemagic `mobile-shorebird-check` before enabling a platform. The
+`omi_mobile_ota` group holds the encrypted service-account key. Only set
+`OMI_SHOREBIRD_IOS=true` or `OMI_SHOREBIRD_ANDROID=true` after testing a
+signed dev release, patch activation and rollback. Unset means ordinary
+Flutter. A failed enabled release stops the build. The first compatible
+binary for each platform still goes through its usual store process.
+
+Use OTA for reviewed Dart fixes to existing behavior. Route features,
+permissions, native code, plugins, assets and migrations through the stores.
+Check the entire delta since the store source, including generated inputs.
+Keep the normal release-admission checks. Never override Shorebird diff checks.
+
+1. Copy the exact `Omi OTA base …` line from the store build log. On the
+   eligible fix commit create an annotated tag with that subject, for example
+   `git tag -a v1.2.3+1234-r1-ios-patch-cm -m "$base_line" "$fix_sha"`.
+   Push that individual tag. Use `android` for Play and increment the retry
+   suffix for each new attempt. The source tag identifies the fix. The base
+   compiler flags preserve binary provenance.
+2. Codemagic targets only the specified release on staging. From `app/`,
+   use `shorebird preview --flavor prod --release-version 1.2.3+1234 --track staging -d DEVICE`.
+   Verify startup, recording, sync, offline behavior and a natural restart
+   on the target device. Check the actual patch number in Shorebird.
+3. For a verified fix start a limited rollout using
+   `shorebird patches promote --flavor prod --platforms ios --release-version 1.2.3+1234 --patch-number 1 --rollout 10`.
+   Check crash, startup, recording and sync health before using
+   `shorebird patches rollout` with the same release, patch and platform and
+   `--percentage 50`, then 100. Hold on missing evidence. For a regression use
+   `shorebird patches rollback --flavor prod --platforms ios --release-version 1.2.3+1234 --patch-number 1`.
+   Verify on a device after the rollback check and next cold launch.
+   Clearing the CI switch affects future builds only.
+
+Join platform, store build and running `shorebird_patch` in analytics to the
+Shorebird patch source revision. Zero means the base binary. Measure merge
+to first observed production use separately from 24-hour reach among
+previously active installations. Keep unobserved installs in the denominator.
+A download alone does not count. Recording sessions are never restarted.

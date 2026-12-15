@@ -131,10 +131,10 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 	operations = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_firestore_operations_total",
 		Help: "Firestore document operation attempts made by the Go session log."}, []string{"path", "operation"})
 	intakes = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_intake_total",
-		Help: "Go Batch workerd admission RPCs with a success or service error."}, []string{"outcome"})
+		Help: "Go Batch workerd admission RPCs with a success, a service error, or expired: refused because the owner proof expired before the admission could commit."}, []string{"outcome"})
 	units := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_completed_units_total",
 		Help: "Go Batch units newly settled successfully or admitted as silent."}, []string{"outcome"})
-	for _, outcome := range []string{"ok", "error"} {
+	for _, outcome := range []string{"ok", "error", "expired"} {
 		intakes.WithLabelValues(outcome)
 	}
 	for _, outcome := range []string{"complete", "silent"} {
@@ -167,6 +167,15 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session Postgres pool")
 	}
 	store := sessionstore.New(pool, q)
+	if stall := cfg.postFenceStall; stall > 0 {
+		store.AfterFence = func(ctx context.Context, handle string) {
+			slog.Warn("go_batch_fault_post_fence_stall", "handle", handle, "stall", stall)
+			select {
+			case <-time.After(stall):
+			case <-ctx.Done():
+			}
+		}
+	}
 	// Admission holds a per-owner privacy transaction while intake uses the
 	// session pool, so the two cannot exhaust each other's connections.
 	privacyPool, err := pgxpool.New(startup, cfg.databaseURL)

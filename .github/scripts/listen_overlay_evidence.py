@@ -234,11 +234,26 @@ def active_target(reader):
     hosts = [row for row in snapshot['hostRules'] if 'api.omi.me' in row['hosts']]
     require(len(hosts) == 1 and hosts[0]['hosts'] == ['api.omi.me'], 'listen_route')
     matchers = [row for row in snapshot['pathMatchers'] if row['name'] == hosts[0]['pathMatcher']]
-    require(len(matchers) == 1 and not matchers[0].get('routeRules'), 'listen_route')
+    require(len(matchers) == 1 and not (matchers[0].get('routeRules') and matchers[0].get('pathRules')),
+            'listen_route')
     paths = {'/v3/listen', '/v4/listen', '/v4/web/listen'}
-    rules = [row for row in matchers[0]['pathRules'] if paths.intersection(row['paths'])]
     # Keep these in sync with PATHS and RULE_PATHS in backend/scripts/listen_canary_routes.py.
     reviewed_paths = paths | {'/v4/live-words'}
+    if matchers[0].get('routeRules'):
+        # Route rules (SCA-9172): every rule a Listen path reaches is one exact Listen path, all routed alike.
+        def reaches(m):
+            return m.get('fullPathMatch') in reviewed_paths or any(
+                'prefixMatch' in m and path.startswith(m['prefixMatch']) for path in reviewed_paths)
+        reach = [row for row in matchers[0]['routeRules'] if any(reaches(m) for m in row['matchRules'])]
+        require(all(len(row['matchRules']) == 1 and set(row['matchRules'][0]) == {'fullPathMatch'}
+                    for row in reach), 'listen_route')
+        found = [row['matchRules'][0]['fullPathMatch'] for row in reach]
+        routing = {json.dumps({k: v for k, v in row.items() if k not in ('matchRules', 'priority', 'description')},
+                              sort_keys=True) for row in reach}
+        require(paths <= set(found) and len(found) == len(set(found)) and len(routing) == 1, 'listen_route')
+        rules = [{**reach[0], 'paths': found}]
+    else:
+        rules = [row for row in matchers[0]['pathRules'] if paths.intersection(row['paths'])]
     require(len(rules) == 1 and paths <= set(rules[0]['paths']) <= reviewed_paths
             and len(rules[0]['paths']) == len(set(rules[0]['paths']))
             and not rules[0].get('urlRedirect')

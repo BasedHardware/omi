@@ -1,6 +1,7 @@
 """Compare settled Managed Prometheus windows for production Pusher promotion."""
 
 from dataclasses import asdict, dataclass
+from datetime import datetime
 import re
 import subprocess
 import time
@@ -26,6 +27,37 @@ P95_ABSOLUTE_INCREASE_MS = 50
 # for scrape jitter while requiring the rest of the window to be represented.
 MIN_WINDOW_SAMPLES = WINDOW_SECONDS // 15 - 2
 MAX_SAMPLE_AGE_SECONDS = 45
+
+
+class PodCohortError(ValueError):
+    """Kubernetes evidence cannot establish the Pusher template or window cohort."""
+
+
+def rollout_template(identity):
+    """Identify the Deployment's template and its serving ReplicaSet across HPA changes."""
+    uid = identity.get("deployment_uid")
+    template = identity.get("deployment_template_sha256")
+    pod_hash = identity.get("pod_template_hash")
+    if not all(isinstance(value, str) and value for value in (uid, template, pod_hash)):
+        raise PodCohortError("Pusher serving pod template is missing or mixed")
+    return uid, template, pod_hash
+
+
+def window_pods(identity, start):
+    """Require metrics from each serving pod that already existed at window start."""
+    pods = set()
+    for pod in identity["pods"]:
+        try:
+            created_at = datetime.fromisoformat(identity["pod_created_at"][pod["name"]])
+            if created_at.tzinfo is None:
+                raise ValueError("Missing time zone")
+        except (KeyError, TypeError, ValueError) as error:
+            raise PodCohortError("Pusher serving pod creation time is unavailable") from error
+        if created_at.timestamp() <= start:
+            pods.add(pod["name"])
+    if not pods:
+        raise PodCohortError("No serving Pusher pods span the HTTP evidence window")
+    return pods
 
 
 def pod_matcher(pods, label="pod"):
@@ -168,10 +200,11 @@ class Observation:
 
 
 def observe(start, pods):
-    """Read a settled production window from every serving Pusher pod."""
+    """Read a settled production window from each full-window serving Pusher pod."""
     end = start + WINDOW_SECONDS
     prometheus = Prometheus()
-    rows = vector(prometheus.query(http_query(SELECTOR), end))
+    selector = selector_for(pods)
+    rows = vector(prometheus.query(http_query(selector), end))
     if not rows:
         raise NoRequestRows("No production Pusher request series in Managed Prometheus")
     by_class = status_counts(rows, pods)
@@ -180,11 +213,11 @@ def observe(start, pods):
     if requests < minimum:
         raise ValueError("Insufficient production Pusher request telemetry")
 
-    scrape_age(lambda expression: prometheus.query(expression, end), SELECTOR, pods)
-    latency_samples = sum(pod_values(vector(prometheus.query(success_count_query(SELECTOR), end)), pods).values())
+    scrape_age(lambda expression: prometheus.query(expression, end), selector, pods)
+    latency_samples = sum(pod_values(vector(prometheus.query(success_count_query(selector), end)), pods).values())
     if latency_samples < minimum:
         raise ValueError("Insufficient production Pusher latency telemetry")
-    p95_ms = 1000 * scalar(vector(prometheus.query(p95_query(selector_for(pods)), end)))
+    p95_ms = 1000 * scalar(vector(prometheus.query(p95_query(selector), end)))
     return Observation(start, end, requests, by_class["5xx"], by_class["4xx"], latency_samples, p95_ms)
 
 
