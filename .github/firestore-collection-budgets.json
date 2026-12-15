@@ -998,6 +998,11 @@
       "site": "backend/testing/batch_push_chain/worker.py",
       "expression": "f'{NAMESPACE}_jobs'",
       "reason": "Emulator-only test harness (tests/integration/test_batch_push_wakes_whole_chain_firestore.py). It refuses any Firestore host that is not loopback and blocks outbound network, so it never reads a production collection. It reads back the batch job and result rows its own worlds wrote and adds no collection."
+    },
+    {
+      "site": "backend/testing/batch_push_chain/worker.py",
+      "expression": "f'{NAMESPACE}_results'",
+      "reason": "The loopback-only push-chain harness reads the existing synthetic result row to learn when the held head's follower has committed. This read cannot reach production Firestore."
     }
   ]
 }
