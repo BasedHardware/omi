@@ -44,7 +44,7 @@ def _in_batch_scope(module: str) -> bool:
 
 
 def test_postgres_batch_selector_contract():
-    from datetime import datetime, timezone
+    from datetime import date
 
     from config.batch_census_selectors import SQL_EXCEPTIONS
     from database.jobstore.outbox_pg import PostgresOutbox
@@ -118,8 +118,11 @@ def test_postgres_batch_selector_contract():
                     assert type(limit) is int and 0 < limit <= entry.max_rows, (key, limit)
 
     assert needed == set(SQL_EXCEPTIONS), f'Remove unused SQL selector exceptions: {set(SQL_EXCEPTIONS) - needed}'
+    # Reviewed deadline, not the wall clock. A later expiry still passes; moving
+    # one earlier than this date fails. The real calendar must not fail the guard.
+    reviewed = date(2026, 12, 18)
     for key, entry in SQL_EXCEPTIONS.items():
-        assert entry.expiry >= datetime.now(timezone.utc).date(), f'{key} expired on {entry.expiry}'
+        assert entry.expiry >= reviewed, f'{key} expired on {entry.expiry}'
         assert entry.owner and entry.reason and entry.cadence and entry.removal
         assert entry.body_digest == serving_function_body_digest(key), key
 

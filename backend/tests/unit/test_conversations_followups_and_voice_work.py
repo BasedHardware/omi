@@ -104,13 +104,14 @@ def test_short_tasks_anchors_relative_times_and_stores_due_at_in_utc(monkeypatch
         def invoke(self, messages):
             seen['human'] = messages[1][1]
             # The model answers in the supplied local wall time, as the prompt asks.
-            reply = [{'description': 'Call the exterminator', 'due_at': '2030-01-06T09:00:00'}]
+            # 2099 stays in the future as the wall clock moves; 2030 was cleared once now passed it.
+            reply = [{'description': 'Call the exterminator', 'due_at': '2099-01-06T09:00:00'}]
             return SimpleNamespace(content=json.dumps({'action_items': reply}))
 
     monkeypatch.setattr(v3_models, 'require_current_generated_compute', lambda *a, **kw: None)
     monkeypatch.setattr(v3_models, 'get_or_create_omi_gateway_llm', lambda *a, **kw: Model())
     monkeypatch.setattr(v3_models, 'blocks_personal_extraction', lambda *a, **kw: False)
-    start = datetime(2030, 1, 5, 9, 0, tzinfo=timezone.utc)  # in the future, so the due time is not cleared as past
+    start = datetime(2099, 1, 5, 9, 0, tzinfo=timezone.utc)  # in the future, so the due time is not cleared as past
     short = Conversation(
         id='c',
         created_at=start,
@@ -123,8 +124,8 @@ def test_short_tasks_anchors_relative_times_and_stores_due_at_in_utc(monkeypatch
         structured={},
     )
     structured = v3_models.short_tasks('u', short, tz='America/Los_Angeles')
-    assert seen['human'].startswith('Conversation started at 2030-01-05T01:00 local time (America/Los_Angeles).\n')
-    assert structured.action_items[0].due_at == datetime(2030, 1, 6, 17, 0, tzinfo=timezone.utc)
+    assert seen['human'].startswith('Conversation started at 2099-01-05T01:00 local time (America/Los_Angeles).\n')
+    assert structured.action_items[0].due_at == datetime(2099, 1, 6, 17, 0, tzinfo=timezone.utc)
 
 
 # --- H19 Arm A: follow-ups section --------------------------------------------------------------------------------
