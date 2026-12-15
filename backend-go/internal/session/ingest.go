@@ -101,7 +101,7 @@ func (s Intake) AdmitUpload(ctx context.Context, uid string, input []Audio, deta
 			}
 		}
 	}
-	handle := uploadHandle(keys)
+	handle := UploadHandle(keys)
 	receipt := UploadReceipt{Handle: handle}
 	err = s.Queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 		return sc.Subject(ctx, "session.upload", handle, func() error {
@@ -171,7 +171,8 @@ func (s Intake) stage(ctx context.Context, a queue.Admitting, chunk *Chunk, audi
 	return err
 }
 
-func uploadHandle(keys []IdempotencyKey) string {
+// UploadHandle binds a session receipt to the complete set of decoded chunk keys.
+func UploadHandle(keys []IdempotencyKey) string {
 	keys = slices.Compact(slices.Sorted(slices.Values(keys)))
 	if len(keys) == 1 {
 		return keys[0].UploadID()

@@ -579,6 +579,8 @@ class WorkflowContractTests(unittest.TestCase):
           case "$*" in
             'create --dry-run=client'*) cat ;;
             *'get deployment/'*) cat "$RUNNER_TEMP/live" ;;
+            *'wait --for=condition=Ready externalsecret/prod-omi-backend-external-secret'*) return "$WAIT" ;;
+            *'get secret prod-omi-backend-secrets -o json'*) cat "$RUNNER_TEMP/keys" ;;
             *'create -f -'*) cat > "$RUNNER_TEMP/job" ;;
             *'wait --for=condition=complete'*) return "$WAIT" ;;
             *) return 1 ;;
@@ -610,7 +612,7 @@ class WorkflowContractTests(unittest.TestCase):
             (root / "manifest").write_text("kind: Deployment\n")
 
             def run(step, **extra):
-                return subprocess.run(["bash", "-c", stubs + step["run"]], capture_output=True, text=True, env={**env, **extra})
+                return subprocess.run(["bash", "-c", stubs + step["run"]], cwd=ROOT, capture_output=True, text=True, env={**env, **extra})
 
             for extra in ({"REVISION": "6"}, {"VALUES": env["VALUES"].replace(digest, target)}):
                 self.assertNotEqual(run(preflight, **extra).returncode, 0)
@@ -641,6 +643,45 @@ class WorkflowContractTests(unittest.TestCase):
                     self.assertEqual(run(preflight, LISTENER_ADMISSION="enable-intake:" + "c" * 64).returncode, 0)
                 else:
                     self.assertEqual(run(preflight).returncode, 0)
+            # A running intake can gain the exact receipt bindings, without changing queue inputs.
+            current = json.loads(json.dumps(changed).replace(target, digest))
+            (root / "live").write_text(json.dumps(current))
+            bindings = [
+                {"name": "REDIS_DB_HOST", "valueFrom": {"configMapKeyRef": {"name": "prod-omi-backend-config", "key": "REDIS_DB_HOST"}}},
+                {"name": "REDIS_DB_PORT", "value": "13151"},
+                {"name": "REDIS_DB_PASSWORD", "valueFrom": {"secretKeyRef": {"name": "prod-omi-backend-secrets", "key": "REDIS_DB_PASSWORD"}}},
+                {"name": "OMI_FLAGS_FIRESTORE_PROJECT", "value": "based-hardware"},
+                {"name": "OMI_FLAGS_FIRESTORE_DATABASE", "value": "omi-flags"},
+            ]
+            values = yaml.safe_load((ROOT / "backend/charts/backend-secrets/prod_omi_backend_secrets_values.yaml").read_text())
+            keys = {entry["secretKey"]: "" for entry in values["externalSecret"]["secretKeys"]}
+            (root / "keys").write_text(json.dumps({"data": keys}))
+            inputs = changed["spec"]["template"]["spec"]["containers"][0]["env"]
+            inputs.extend(bindings)
+            candidate = json.dumps(changed)
+            (root / "target").write_text(candidate)
+            result = run(preflight)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for invalid in (candidate.replace("prod-omi-backend-secrets", "other"), candidate.replace("13151", "6379"),
+                            candidate.replace("omi-flags", "other"), candidate.replace("prod-omi-backend-config", "other")):
+                (root / "target").write_text(invalid)
+                self.assertNotEqual(run(preflight).returncode, 0)
+            inputs.append(bindings[0])
+            (root / "target").write_text(json.dumps(changed))
+            self.assertNotEqual(run(preflight).returncode, 0)
+            inputs.pop()
+            inputs.pop()
+            (root / "target").write_text(json.dumps(changed))
+            self.assertNotEqual(run(preflight).returncode, 0)
+            (root / "target").write_text(candidate)
+            (root / "live").write_text(json.dumps(live))
+            self.assertNotEqual(run(preflight).returncode, 0)
+            self.assertEqual(run(preflight, LISTENER_ADMISSION="enable-intake:" + "c" * 64).returncode, 0)
+            (root / "live").write_text(candidate.replace(target, digest))
+            self.assertEqual(run(preflight).returncode, 0)
+            del keys["REDIS_DB_PASSWORD"]
+            (root / "keys").write_text(json.dumps({"data": keys}))
+            self.assertNotEqual(run(preflight).returncode, 0)
             # The stored rollback manifest is re-hashed right before install (WORKERD_PREWRITE manifest_sha256).
             (root / "live").write_text(json.dumps(live))
             self.assertEqual(run(recheck, RECEIPT=receipt).returncode, 0)

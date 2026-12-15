@@ -8,6 +8,7 @@ import (
 )
 
 type sessionConfig struct {
+	receipts                          receiptConfig
 	edgeKey, bucket, namespace        string
 	audience, subject, privacySubject string
 	modulateKey, sonioxKey            string
@@ -24,6 +25,9 @@ func (s *sessionConfig) read(lookup lookupEnv) error {
 	s.edgeKey, _ = lookup("GO_BATCH_SESSION_EDGE_KEY")
 	if s.edgeKey == "" {
 		return nil
+	}
+	if err = s.receipts.read(lookup); err != nil {
+		return err
 	}
 	s.bucket, _ = lookup("GO_BATCH_SESSION_BUCKET")
 	s.namespace, _ = lookup("GO_BATCH_SESSION_NAMESPACE")
