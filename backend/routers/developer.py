@@ -2732,27 +2732,96 @@ def delete_conversation_endpoint(
     - **conversation_id**: The ID of the conversation to delete
     """
     conversation = conversations_db.get_conversation(uid, conversation_id)
-    if not conversation or conversation.get('deleted', False):
+    if conversation is None and conversation_tombstones.is_deleted(uid, conversation_id):
+        # A prior attempt may have purged the lake transcript blob before failing
+        # with 503; fall back to the raw parent row so retries can finish cleanup.
+        try:
+            conversation = conversations_db.get_conversation_raw_snapshot(uid, conversation_id)
+        except Exception as error:
+            raise HTTPException(
+                status_code=503, detail='Conversation storage deletion is busy, please retry'
+            ) from error
+    if not conversation or conversation.get('deleted', False) or conversation.get('sync_merged_into'):
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
 
     # Lazy: keep developer routes off the merge/memory import graph so stubbed
     # ``utils.memory.*`` tests can load this module without a complete retraction_scope.
+    import os
+
+    from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, StoragePrefixPurgeError
+    from database.legal_holds import (
+        DestructiveGateTakeover,
+        DestructiveOperationInProgress,
+        LegalHoldActive,
+        LegalHoldAuthorityUnavailable,
+        destructive_operation_gate,
+    )
     from services.conversation_frame_evidence import delete_conversation_and_frame_evidence
-    from utils.other.storage import delete_owner_prompt_embedding_cache
+    from utils.conversations.deletion_batch_purge import deferred_batch_purges
+    from utils.log_sanitizer import sanitize
+    from utils.other import object_lake
+    from utils.other.account_gate_http import account_gate_busy_http_exception
+    from utils.other.storage import delete_owner_prompt_embedding_cache, delete_privacy_conversation_audio
     from utils.screen_frames.store import delete_conversation_screen_frames
 
-    conversation_tombstones.record_deletion(uid, conversation_id)
-    # Prompt vectors are derived evidence even when primary audio is retained.
-    delete_owner_prompt_embedding_cache(uid, conversation_id)
-    # Must run before delete_conversation_and_frame_evidence purges the parent doc
-    # below: Firestore does not cascade subcollection deletes, and the GCS objects
-    # have no other cleanup path once the parent doc is gone.
-    delete_conversation_screen_frames(uid, conversation_id)
-    # Deletes the conversation doc itself (and any sync-merge sources) as its
-    # default deleter, alongside photo/frame-request GCS evidence.
-    delete_conversation_and_frame_evidence(uid, conversation_id)
+    try:
+        with deferred_batch_purges(uid):
+            with destructive_operation_gate(
+                uid,
+                kind='audio_conversation_deletion',
+                wait_seconds=20.0,
+                peer_kinds=frozenset({'explicit_memory_deletion'}),
+            ):
+                conversation_tombstones.record_deletion(uid, conversation_id)
+                delete_owner_prompt_embedding_cache(uid, conversation_id)
+                source_ids = list(conversation.get('sync_merged_from') or [])
+                if os.getenv('BUCKET_CANONICAL_AUDIO'):
+                    try:
+                        raw = conversations_db.get_conversation_raw_snapshot(
+                            uid, conversation_id, field_paths=['sync_merged_from']
+                        )
+                    except Exception as error:
+                        raise HTTPException(
+                            status_code=503, detail='Conversation storage deletion is busy, please retry'
+                        ) from error
+                    source_ids = list((raw or {}).get('sync_merged_from') or [])
+                try:
+                    delete_privacy_conversation_audio(uid, conversation_id, source_ids=source_ids)
+                except StoragePrefixPurgeError as error:
+                    logger.error(
+                        'event=conversation_audio_purge uid=%s conversation_id=%s outcome=%s reason=%s',
+                        uid,
+                        conversation_id,
+                        'blocked' if isinstance(error, StoragePrefixPurgeBlocked) else 'failed',
+                        sanitize(error),
+                    )
+                    raise HTTPException(
+                        status_code=503, detail='Conversation storage deletion is busy, please retry'
+                    ) from error
+                # Must run before delete_conversation_and_frame_evidence purges the parent doc
+                # below: Firestore does not cascade subcollection deletes, and the GCS objects
+                # have no other cleanup path once the parent doc is gone.
+                delete_conversation_screen_frames(uid, conversation_id)
+
+            # Deletes the conversation doc itself (and any sync-merge sources) as its
+            # default deleter, alongside photo/frame-request GCS evidence. Kept inside
+            # the gate-exception handler so retained sync-donor retraction conflicts map
+            # to retryable 409 rather than 500.
+            try:
+                delete_conversation_and_frame_evidence(uid, conversation_id)
+            except object_lake.LakeFetchError as error:
+                raise HTTPException(
+                    status_code=503, detail='Conversation storage deletion is busy, please retry'
+                ) from error
+    except (
+        DestructiveGateTakeover,
+        DestructiveOperationInProgress,
+        LegalHoldActive,
+        LegalHoldAuthorityUnavailable,
+    ) as error:
+        raise account_gate_busy_http_exception() from error
     vector_db.delete_vector(uid, conversation_id)
     vector_db.delete_transcript_chunk_vectors(uid, conversation_id)
     return {"success": True}

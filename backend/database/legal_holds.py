@@ -590,10 +590,21 @@ def _is_transaction_contention(error: BaseException) -> bool:
     return isinstance(error, ValueError) and str(error).startswith('Failed to commit transaction')
 
 
-def same_kind_gate_running(uid: str, *, kind: str, firestore_client: Any | None = None) -> bool:
-    """Lock-free read: a fresh running gate of ``kind`` holds the account (False if free, other, unreadable)."""
+def same_kind_gate_running(
+    uid: str,
+    *,
+    kind: str,
+    firestore_client: Any | None = None,
+    peer_kinds: AbstractSet[str] = frozenset(),
+) -> bool:
+    """Lock-free read: a fresh running gate of ``kind`` (or transient ``peer_kinds``) holds the account."""
 
-    return _blocking_gate_kind(account_deletion_firestore_client(firestore_client=firestore_client), uid) == kind
+    if peer_kinds & {"account_deletion", ""}:
+        raise ValueError("an account wipe or unreadable gate is never a transient peer")
+    return _blocking_gate_kind(account_deletion_firestore_client(firestore_client=firestore_client), uid) in {
+        kind,
+        *peer_kinds,
+    }
 
 
 def gate_busy_with_peer(
@@ -628,15 +639,20 @@ def _acquire_with_same_kind_wait(
     wait_seconds: float,
     expires_in: float | None = None,
     max_attempts: int | None = None,
+    peer_kinds: AbstractSet[str] = frozenset(),
 ) -> float:
-    """Acquire, waiting out a running gate of the same kind for at most ``wait_seconds``.
+    """Acquire, waiting out a running gate of the same kind (or transient ``peer_kinds``) for at most ``wait_seconds``.
 
     Same-account deletes arrive in bursts (multi-select, client retries) and each
-    holds the gate for seconds, so a peer of the same kind is waited for instead
-    of answered with an immediate 409. Any other kind (account wipe, retention,
-    audio deletion), a legal hold, or an unreadable gate still fails at once.
+    holds the gate for seconds, so a peer of the same kind (or an explicitly named
+    transient peer such as ``explicit_memory_deletion`` / ``audio_conversation_deletion``)
+    is waited for instead of answered with an immediate 409. An account wipe, any
+    unnamed kind, a legal hold, or an unreadable gate still fails at once.
     """
 
+    if peer_kinds & {"account_deletion", ""}:
+        raise ValueError("an account wipe or unreadable gate is never a transient peer")
+    waitable_kinds = {None, kind, *peer_kinds}
     deadline = _gate_wait_clock() + max(0.0, wait_seconds)
     waits = 0
     while True:
@@ -677,7 +693,7 @@ def _acquire_with_same_kind_wait(
             while True:
                 remaining = deadline - _gate_wait_clock()
                 blocking_kind = _blocking_gate_kind(client, uid) if remaining > 0 else ""
-                if blocking_kind not in {None, kind}:
+                if blocking_kind not in waitable_kinds:
                     if waits:
                         logger.warning("destructive operation gate wait exhausted kind=%s waits=%d", kind, waits)
                     raise
@@ -704,14 +720,18 @@ def destructive_operation_gate(
     firestore_client: Any | None = None,
     wait_seconds: float = 0.0,
     max_attempts: int | None = None,
+    peer_kinds: AbstractSet[str] = frozenset(),
 ) -> Iterator[str]:
     """Acquire one account-wide gate, reusing it for nested deletion layers.
 
     ``wait_seconds`` bounds how long acquisition waits behind a running gate of
-    the same kind; zero keeps the fail-fast contract for every other caller.
-    ``max_attempts`` caps the acquisition transaction's own contention retries.
+    the same kind (or transient ``peer_kinds``); zero keeps the fail-fast contract
+    for every other caller. ``max_attempts`` caps the acquisition transaction's
+    own contention retries.
     """
 
+    if peer_kinds & {"account_deletion", ""}:
+        raise ValueError("an account wipe or unreadable gate is never a transient peer")
     active = _ACTIVE_GATE.get()
     if active is not None:
         active_uid, active_kind, active_token = active
@@ -722,7 +742,13 @@ def destructive_operation_gate(
     token = uuid4().hex
     client = account_deletion_firestore_client(firestore_client=firestore_client)
     _acquire_with_same_kind_wait(
-        uid, kind=kind, token=token, client=client, wait_seconds=wait_seconds, max_attempts=max_attempts
+        uid,
+        kind=kind,
+        token=token,
+        client=client,
+        wait_seconds=wait_seconds,
+        max_attempts=max_attempts,
+        peer_kinds=peer_kinds,
     )
     reset = _ACTIVE_GATE.set((uid, kind, token))
     try:
