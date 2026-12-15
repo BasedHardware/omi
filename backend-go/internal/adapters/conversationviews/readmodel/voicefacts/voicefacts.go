@@ -9,6 +9,7 @@
 package voicefacts
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -125,7 +126,10 @@ func suggestable(get getter, uid string, c crypt.Codec, clk clock.Clock, b *read
 	return allowed, nil
 }
 
-// reader is budgeted_document_get on a non-strict ListReadBudget.
+// reader is budgeted_document_get on a non-strict ListReadBudget. Python bounds each get by
+// the budget's remaining time; here the read transaction's context carries that bound (the
+// integration opens ReadTenant with a context that ends at Budget.ReadDeadline), and a read
+// that hits it is budget exhaustion, as Python maps DeadlineExceeded.
 type reader struct {
 	get getter
 	clk clock.Clock
@@ -139,6 +143,9 @@ func (r reader) doc(path []string) (map[string]any, error) {
 	var fields map[string]any
 	found, err := r.get(path, &fields)
 	if err != nil {
+		if r.b != nil && errors.Is(err, context.DeadlineExceeded) {
+			return nil, ErrBudgetExhausted
+		}
 		return nil, fmt.Errorf("voicefacts: read: %w", err)
 	}
 	if found && r.b != nil { // charge(1), then check()

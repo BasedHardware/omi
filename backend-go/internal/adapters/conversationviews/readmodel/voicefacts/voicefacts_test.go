@@ -1,9 +1,11 @@
 package voicefacts
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"math"
 	"os"
@@ -221,6 +223,40 @@ func TestNilBudgetChargesNothing(t *testing.T) {
 	got, err := suggestable(fakeGet(t, c.Docs), v.UID, crypt.New(v.Secret), clock.Fixed{T: now}, nil)
 	if err != nil || !got["v1"] || len(got) != 1 {
 		t.Fatalf("got %v, %v", got, err)
+	}
+}
+
+// TestReadDeadlineIsExhaustion: a read cut off by the request's deadline is Python's
+// ListReadBudgetExhausted('deadline') and charges nothing; any other read error is not.
+func TestReadDeadlineIsExhaustion(t *testing.T) {
+	v := load(t)
+	c := findCase(t, v, "allowed_recurring")
+	now := time.UnixMicro(c.NowUS)
+	for _, tc := range []struct {
+		name string
+		err  error
+		want error
+	}{
+		{"deadline", fmt.Errorf("get: %w", context.DeadlineExceeded), ErrBudgetExhausted},
+		{"other", errors.New("unavailable"), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			get := fakeGet(t, c.Docs)
+			failing := func(path []string, dst any) (bool, error) {
+				if len(path) > 0 {
+					return false, tc.err
+				}
+				return get(path, dst)
+			}
+			b := c.budget(now)
+			_, err := suggestable(failing, v.UID, crypt.New(v.Secret), clock.Fixed{T: now}, b)
+			if tc.want != nil && !errors.Is(err, tc.want) || tc.want == nil && (err == nil || errors.Is(err, ErrBudgetExhausted)) {
+				t.Fatalf("error %v", err)
+			}
+			if b.Charged != 1 {
+				t.Fatalf("charged %d, want the owner read only", b.Charged)
+			}
+		})
 	}
 }
 
