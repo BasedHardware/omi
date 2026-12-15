@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
@@ -185,8 +186,8 @@ func consentScopes(client Client, id, scope string) []string {
 			return nil
 		}
 	}
-	if id == "omi-chatgpt-prod" || id == "omi-chatgpt-dev" {
-		for _, s := range []string{"memories.read", "conversations.read", "action_items.read", "goals.read"} {
+	if chatgpt := rules.Connectors()["chatgpt"]; slices.Contains(chatgpt.ClientIDs, id) {
+		for _, s := range chatgpt.RequiredScopes {
 			if slices.Contains(allowed, s) {
 				scopes = append(scopes, s)
 			}

@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "FC-mobile-queue-emulator-proof-drift",
+  "family": "ci-merge-integrity",
+  "violated_contract": "Release admission must recognize Android emulator execution on the exact queued source. A dedicated job name can hide valid evidence, while a successful scope check can mask a skipped emulator.",
+  "canonical_prevention": "Match the queue job to the canonical merge group and validate the completed lifecycle step. Test the collector with both job names and pin the accepted labels to the mobile workflow.",
+  "canonical_prevention_artifact": [
+    ".github/scripts/test_collect_mobile_release_admission.py",
+    ".github/scripts/test_verify_mobile_release_admission.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    ".github/scripts/collect_mobile_release_admission.py",
+    ".github/scripts/verify_mobile_release_admission.py",
+    ".github/workflows/mobile-app-checks.yml"
+  ],
+  "status": "open"
+}

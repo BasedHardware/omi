@@ -141,6 +141,65 @@ class CollectorTests(unittest.TestCase):
         }
         return data
 
+    def queue_android_data(self, event="merge_group"):
+        data = self.android_data(event)
+        check = data[f"/repos/{REPOSITORY}/commits/{SHA}/check-runs?per_page=100"]["check_runs"][-1]
+        job = data[f"/repos/{REPOSITORY}/actions/runs/54321/jobs?per_page=100"]["jobs"][0]
+        check["name"] = job["name"] = "Android Emulator Acceptance (merge group)"
+        job["steps"] = [
+            {"name": "Resolve merge-group mobile scope", "status": "completed", "conclusion": "success"},
+            {
+                "name": "Exercise actual native lifecycle and packaged startup",
+                "status": "completed",
+                "conclusion": "success",
+            },
+        ]
+        return data, job
+
+    def test_android_queue_job_requires_real_emulator_execution(self):
+        data, job = self.queue_android_data()
+        checks = data[f"/repos/{REPOSITORY}/commits/{SHA}/check-runs?per_page=100"]["check_runs"]
+        checks.append({**checks[-1], "name": "Android Emulator Acceptance", "conclusion": "skipped"})
+        proof = collector.collect_from_github(
+            data.__getitem__, repository=REPOSITORY, source_sha=SHA, platform="android"
+        )
+        self.assertEqual(proof["android_acceptance"]["check_name"], job["name"])
+        self.assertEqual(proof["android_acceptance"]["emulator_step"], job["steps"][1])
+        for change in (
+            {"emulator_step": None},
+            {"emulator_step": {**job["steps"][1], "conclusion": "skipped"}},
+            {"event": "workflow_dispatch", "head_branch": "main"},
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                collector.validate_admission(
+                    {**proof, "android_acceptance": {**proof["android_acceptance"], **change}},
+                    sha=SHA,
+                    repository=REPOSITORY,
+                    platform="android",
+                )
+
+    def test_android_queue_rejects_wrong_event_job_and_unexecuted_step(self):
+        _, job = self.queue_android_data()
+        step = job["steps"][1]
+        for event, change in (
+            ("push", {}),
+            ("workflow_dispatch", {}),
+            ("merge_group", {"name": "Android Emulator Acceptance"}),
+            ("merge_group", {"steps": None}),
+            ("merge_group", {"steps": job["steps"][:1]}),
+            ("merge_group", {"steps": [{**step, "conclusion": "skipped"}]}),
+            ("merge_group", {"steps": [{**step, "conclusion": "failure"}]}),
+            ("merge_group", {"steps": [{**step, "status": "in_progress"}]}),
+            ("merge_group", {"steps": [step, step]}),
+        ):
+            with self.subTest(event=event, change=change):
+                data, target = self.queue_android_data(event)
+                target.update(change)
+                with self.assertRaises(collector.AdmissionCollectionError):
+                    collector.collect_from_github(
+                        data.__getitem__, repository=REPOSITORY, source_sha=SHA, platform="android"
+                    )
+
     def test_android_requires_successful_actual_job_on_exact_main_source(self):
         for event in ("push", "workflow_dispatch", "merge_group"):
             with self.subTest(event=event):
