@@ -26,7 +26,8 @@ type TranscriptForm string // "absent" | "inline" ([]any) | "compressed" ([]byte
 // TranscriptOutcome is what Python's read path does with that form.
 type TranscriptOutcome string // "ok" | "empty" (Python writes []) | "dropped" (Python pops the key)
 //                              | "row_absent" (TranscriptBlobAbsent: the row reads as None)
-//                              | "unavailable" (Python raises; Go answers 503)
+//                              | "unavailable" (Python raises; Go answers 500)
+//                              | "unprovable" (Go cannot reproduce Python's decode; ErrUnprovable, a counted 503)
 
 // Transcript is a decoded transcript_segments value and what the read path does with it.
 type Transcript struct {

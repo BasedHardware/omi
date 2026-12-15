@@ -57,10 +57,12 @@ func revealManualAssignments(data map[string]any, reveal func(any, bool) (any, e
 	}
 	receipt := map[string]any{}
 	if raw != nil {
-		if v, err := reveal(raw, truthy(data["manual_speaker_assignments_compressed"])); err == nil {
-			if m, ok := v.(map[string]any); ok {
-				receipt = m
-			}
+		v, err := reveal(raw, truthy(data["manual_speaker_assignments_compressed"]))
+		if unprovable(err) {
+			return fmt.Errorf("rowprep: manual speaker assignments: %w", err)
+		}
+		if m, ok := v.(map[string]any); ok && err == nil {
+			receipt = m
 		}
 	}
 	data["manual_speaker_assignments"] = receipt
@@ -332,19 +334,24 @@ const (
 )
 
 // revealMatchScores is _reveal_match_scores_for_read: any failure to read or validate the
-// scores drops the field.
-func revealMatchScores(data map[string]any, reveal func(any, bool) (any, error)) {
+// scores drops the field, except a value Go cannot prove, which fails the row.
+func revealMatchScores(data map[string]any, reveal func(any, bool) (any, error)) error {
 	raw, present := data[fieldMatchScores]
 	if !present {
-		return
+		return nil
 	}
-	if v, err := reveal(raw, true); err == nil {
+	v, err := reveal(raw, true)
+	if unprovable(err) {
+		return fmt.Errorf("rowprep: speaker match scores: %w", err)
+	}
+	if err == nil {
 		if rows, err := normalizeScores(v); err == nil {
 			data[fieldMatchScores] = rows
-			return
+			return nil
 		}
 	}
 	delete(data, fieldMatchScores)
+	return nil
 }
 
 func scoreStages() []string { return []string{"capture", "sync", "resolution"} }

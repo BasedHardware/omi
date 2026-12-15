@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -34,7 +35,10 @@ var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func pointerTranscript(c crypt.Codec, owner string, m map[string]any, pointer func(map[string]any) ([]any, error)) readmodel.Transcript {
 	if m["format"] == multipartFormat {
-		segments, ends, ok := multipart(c, owner, m, pointer)
+		segments, ends, ok, unprovable := multipart(c, owner, m, pointer)
+		if unprovable {
+			return readmodel.Transcript{Form: formMultipart, Outcome: outcomeUnprovable}
+		}
 		if !ok {
 			return readmodel.Transcript{Form: formMultipart, Outcome: outcomeUnavailable}
 		}
@@ -197,18 +201,19 @@ func blobID(v any) string {
 // multipart is transcript_pointer.preload_pointer on a manifest: parse, load the parts, verify
 // each against its id, and decode every part and then the tail into one segment list.
 // The second result is MultipartSegments.part_ends: each part's cumulative end, tail last.
-func multipart(c crypt.Codec, owner string, m map[string]any, pointer func(map[string]any) ([]any, error)) ([]any, []int, bool) {
-	man, ok := parseManifest(m)
-	if !ok || pointer == nil {
-		return nil, nil, false
+// unprovable reports a part whose JSON Python may load where Go cannot reproduce it exactly.
+func multipart(c crypt.Codec, owner string, m map[string]any, pointer func(map[string]any) ([]any, error)) (segments []any, ends []int, ok, unprovable bool) {
+	man, parsed := parseManifest(m)
+	if !parsed || pointer == nil {
+		return nil, nil, false, false
 	}
 	blobs, err := pointer(m)
 	if err != nil || len(blobs) != len(man.parts) {
-		return nil, nil, false
+		return nil, nil, false, false
 	}
 	for i, b := range blobs {
 		if !validBlob(b) || blobID(b) != man.parts[i] || (man.coded && !sealedBody(b)) {
-			return nil, nil, false
+			return nil, nil, false, false
 		}
 	}
 	var aad []byte
@@ -216,18 +221,16 @@ func multipart(c crypt.Codec, owner string, m map[string]any, pointer func(map[s
 		aad = bodyAAD(owner, man.cid)
 	}
 	remaining := int64(maxDecodedBytes)
-	var segments []any
-	var ends []int
 	for i, b := range append(blobs, man.tail) {
-		part, used, ok := decodePart(c, owner, aad, b, min(remaining, man.sizes[i]))
-		if !ok {
-			return nil, nil, false
+		part, used, decoded, partUnprovable := decodePart(c, owner, aad, b, min(remaining, man.sizes[i]))
+		if !decoded {
+			return nil, nil, false, partUnprovable
 		}
 		remaining -= used
 		segments = append(segments, part...)
 		ends = append(ends, len(segments))
 	}
-	return segments, ends, true
+	return segments, ends, true, false
 }
 
 // sealedBody is the owner_encrypted_binary_v2 shape check: bytes of at least nonce, tag and
@@ -284,7 +287,7 @@ func pyJSONString(b *strings.Builder, s string) {
 }
 
 // decodePart is transcript_multipart._decode_part. aad is nil without a body codec.
-func decodePart(c crypt.Codec, owner string, aad []byte, blob any, limit int64) ([]any, int64, bool) {
+func decodePart(c crypt.Codec, owner string, aad []byte, blob any, limit int64) (list []any, used int64, ok, unprovable bool) {
 	var data []byte
 	switch b := blob.(type) {
 	case []byte:
@@ -292,38 +295,41 @@ func decodePart(c crypt.Codec, owner string, aad []byte, blob any, limit int64) 
 		if aad != nil {
 			var err error
 			if data, err = c.OpenAAD(owner, base64.StdEncoding.EncodeToString(b), aad); err != nil {
-				return nil, 0, false
+				return nil, 0, false, false
 			}
 		}
 	case string:
 		if aad != nil {
-			return nil, 0, false
+			return nil, 0, false, false
 		}
 		plain, err := decrypt(c, owner, b)
 		if err != nil || plain == b {
-			return nil, 0, false
+			return nil, 0, false, false
 		}
 		if data, err = fromHex(plain); err != nil {
-			return nil, 0, false
+			return nil, 0, false, false
 		}
 	}
 	src := bytes.NewReader(data)
 	z, err := zlib.NewReader(src)
 	if err != nil {
-		return nil, 0, false
+		return nil, 0, false, false
 	}
 	decoded, err := io.ReadAll(io.LimitReader(z, limit+1))
 	if err != nil || int64(len(decoded)) > limit {
-		return nil, 0, false
+		return nil, 0, false, false
 	}
 	// ReadAll ended at the stream's end inside the limit; Python also refuses bytes after it.
 	if src.Len() != 0 {
-		return nil, 0, false
+		return nil, 0, false, false
 	}
 	parsed, err := loadJSON(decoded)
-	list, ok := parsed.([]any)
-	if err != nil || !ok || !allMaps(list) {
-		return nil, 0, false
+	if errors.Is(err, ErrUnprovable) {
+		return nil, 0, false, true
 	}
-	return list, int64(len(decoded)), true
+	list, isList := parsed.([]any)
+	if err != nil || !isList || !allMaps(list) {
+		return nil, 0, false, false
+	}
+	return list, int64(len(decoded)), true, false
 }
