@@ -18,7 +18,7 @@ _NUDGE_TTL_SECONDS = 172800
 
 # Returns {admitted, used}. Denied requests do not increment. EXPIREAT is the
 # next 00:00 UTC and is reapplied when a key has lost its TTL.
-_RESERVE_LUA = r.register_script("""
+_RESERVE_LUA_SOURCE = """
 local key = KEYS[1]
 local cap = tonumber(ARGV[1])
 local expire_at = tonumber(ARGV[2])
@@ -34,7 +34,17 @@ if current == 1 or redis.call('TTL', key) < 0 then
     redis.call('EXPIREAT', key, expire_at)
 end
 return {1, current}
-""")
+"""
+# Registered on first use, not at import: importing this module (via the MCP
+# transport) must not require a Redis client that supports register_script.
+_RESERVE_LUA: Any = None
+
+
+def _reserve_lua() -> Any:
+    global _RESERVE_LUA
+    if _RESERVE_LUA is None:
+        _RESERVE_LUA = r.register_script(_RESERVE_LUA_SOURCE)
+    return _RESERVE_LUA
 
 
 def _as_int(raw: Any) -> int:
@@ -65,7 +75,7 @@ def _state(used: int, cap: int, *, allowed: bool) -> str:
 
 def reserve_daily_request(uid: str, cap: int, *, now: datetime | None = None, redis_client: Any = None) -> dict:
     current, reset_at = _window(now)
-    admitted, used = _RESERVE_LUA(keys=[_key(uid, current)], args=[cap, reset_at], client=redis_client)
+    admitted, used = _reserve_lua()(keys=[_key(uid, current)], args=[cap, reset_at], client=redis_client)
     allowed = bool(_as_int(admitted))
     used = _as_int(used)
     return {
