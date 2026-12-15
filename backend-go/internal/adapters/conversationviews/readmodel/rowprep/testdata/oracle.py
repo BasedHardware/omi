@@ -1,0 +1,294 @@
+"""Record rowprep's oracle: Python's prepare_conversation_for_read on synthetic rows (SCA-9191).
+
+Every case is synthetic. The script runs the real function, with only its owner reads, the
+transcript-pointer decode and the sidecar clock replaced by the case's values, and writes each
+case's input and Python's answer in the Firestore REST Value encoding the parity taps use.
+
+Run from backend/ in a worktree with its .venv (the secret is the backend test suite's own):
+  ENCRYPTION_SECRET=omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv \
+    .venv/bin/python ../backend-go/internal/adapters/conversationviews/readmodel/rowprep/testdata/oracle.py \
+    > ../backend-go/internal/adapters/conversationviews/readmodel/rowprep/testdata/cases.json
+"""
+
+import base64
+import json
+import math
+import sys
+import zlib
+from datetime import datetime, timezone
+from enum import Enum
+from types import SimpleNamespace
+
+sys.path.insert(0, '.')
+
+import database.conversations as conversations  # noqa: E402
+import database.notifications as notifications  # noqa: E402
+import database.recurring_voices as recurring_voices  # noqa: E402
+import database.review_store as review_store  # noqa: E402
+import utils.agent_capabilities.transcripts as transcripts  # noqa: E402
+import utils.conversations.speaker_grouping_storage as grouping  # noqa: E402
+from database import transcript_pointer  # noqa: E402
+from utils import encryption  # noqa: E402
+from utils.other.list_budget import ListReadBudgetExhausted  # noqa: E402
+
+OWNER = 'owner-synthetic-1'
+NOW = datetime(2026, 12, 15, 6, 0, 0, tzinfo=timezone.utc)
+T0 = datetime(2026, 12, 14, 15, 14, 5, 123456, tzinfo=timezone.utc)
+BUDGET = 'budget'  # an owner read that ran out of the request's read budget
+FAIL = 'fail'  # any other owner read failure
+CASES = []
+
+
+# ---- value encoding (Firestore REST Value) -------------------------------------------------
+
+
+def encode(value):
+    if value is None:
+        return {'nullValue': None}
+    if isinstance(value, Enum):
+        return encode(value.value)
+    if isinstance(value, bool):
+        return {'booleanValue': value}
+    if isinstance(value, int):
+        return {'integerValue': str(value)}
+    if isinstance(value, float):
+        if math.isnan(value):
+            return {'doubleValue': 'NaN'}
+        if math.isinf(value):
+            return {'doubleValue': 'Infinity' if value > 0 else '-Infinity'}
+        return {'doubleValue': value}
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            raise TypeError('naive datetime in a row')
+        value = value.astimezone(timezone.utc)
+        nanos = getattr(value, 'nanosecond', None)
+        fraction = f'{nanos:09d}' if nanos is not None else f'{value.microsecond:06d}'
+        return {'timestampValue': value.strftime('%Y-%m-%dT%H:%M:%S.') + fraction + 'Z'}
+    if isinstance(value, str):
+        return {'stringValue': value}
+    if isinstance(value, (bytes, bytearray)):
+        return {'bytesValue': base64.b64encode(bytes(value)).decode()}
+    if isinstance(value, (list, tuple)):
+        return {'arrayValue': {'values': [encode(item) for item in value]}}
+    if isinstance(value, dict):
+        if any(not isinstance(key, str) for key in value):
+            raise TypeError('non-string map key')
+        return {'mapValue': {'fields': {key: encode(item) for key, item in value.items()}}}
+    raise TypeError(f'unencodable {type(value).__name__}')
+
+
+def fact(value):
+    if value in (BUDGET, FAIL):
+        return {'error': value}
+    return {'value': encode(value)}
+
+
+# ---- stored forms ---------------------------------------------------------------------------
+
+
+def sealed_json(value, compressed=True):
+    payload = json.dumps(value)
+    if compressed:
+        payload = zlib.compress(payload.encode()).hex()
+    return encryption.encrypt(payload, OWNER)
+
+
+def zipped_json(value):
+    return zlib.compress(json.dumps(value).encode())
+
+
+def sidecar(record):
+    return encryption.encrypt(json.dumps(record), OWNER)
+
+
+def segment(index, text, **extra):
+    row = {'id': f'seg-{index}', 'text': text, 'speaker': f'SPEAKER_0{index % 3}', 'speaker_id': index % 3}
+    row.update({'is_user': False, 'person_id': None, 'start': float(index * 5), 'end': float(index * 5 + 4)})
+    row.update(extra)
+    return row
+
+
+def base_row(row_id='conv-1', **extra):
+    row = {
+        'id': row_id,
+        'created_at': T0,
+        'status': 'completed',
+        'discarded': False,
+        'deleted': False,
+        'source': 'omi',
+        'structured': {'title': 'Planning the garden', 'overview': 'Notes.', 'category': 'other'},
+    }
+    row.update(extra)
+    return row
+
+
+def case(name, doc, *, transcript=None, time_zone=None, suggestable=(), overlay=(), now=NOW):
+    """transcript: (form, outcome, segments) as storedcodec reports it; derived for inline or absent."""
+    if transcript is None:
+        stored = doc.get('transcript_segments')
+        if 'transcript_segments' not in doc:
+            transcript = ('absent', 'ok', None)
+        elif isinstance(stored, list):
+            transcript = ('inline', 'ok', stored)
+        else:
+            raise ValueError(f'{name}: give the transcript outcome for a {type(stored).__name__} form')
+    CASES.append(
+        dict(
+            name=name,
+            doc=doc,
+            transcript=transcript,
+            time_zone=time_zone,
+            suggestable=suggestable if suggestable in (BUDGET, FAIL) else list(suggestable),
+            overlay=overlay if overlay in (BUDGET, FAIL) else list(overlay),
+            now=now,
+        )
+    )
+
+
+# ---- run ------------------------------------------------------------------------------------
+
+
+class _Pointer(Exception):
+    pass
+
+
+def _decode_pointer(uid, raw, *args, **kwargs):
+    marker = raw.get('marker')
+    if marker == 'absent':
+        raise transcript_pointer.TranscriptBlobAbsent()
+    if marker == 'corrupt':
+        raise conversations.TranscriptSegmentsDecodeError('corrupt')
+    if marker == 'parts':
+        return grouping.MultipartSegments(raw['parts'])
+    raise _Pointer('lake pointer unreadable')
+
+
+def run(spec):
+    calls = {'time_zone': 0, 'suggestable': 0, 'overlay': 0}
+
+    def answer(kind, value):
+        calls[kind] += 1
+        if value == BUDGET:
+            raise ListReadBudgetExhausted('documents')
+        if value == FAIL:
+            raise RuntimeError('owner read failed')
+        return value
+
+    notifications.get_cached_user_time_zone = lambda uid, **kw: answer('time_zone', spec['time_zone'])
+    recurring_voices.suggestable_ids = lambda uid, **kw: set(answer('suggestable', spec['suggestable']))
+    transcripts.load_entries = lambda uid, key, **kw: answer('overlay', spec['overlay'])
+    review_store.require_doc = lambda uid, doc: {'source': answer('overlay', spec['overlay'])}
+    conversations.decode_transcript_segments_blob = _decode_pointer
+    grouping.time = SimpleNamespace(time=lambda: spec['now'].timestamp())
+    want = {}
+    try:
+        row = conversations.prepare_conversation_for_read(spec['doc'], OWNER)
+        want['row'] = None if row is None else encode(row)
+    except ListReadBudgetExhausted:
+        want['error'] = 'budget'
+    except Exception as error:  # noqa: BLE001 - the oracle records what Python raised
+        want['error'] = type(error).__name__
+    form, outcome, segments = spec['transcript']
+    return {
+        'case': spec['name'],
+        'owner': OWNER,
+        'fields': encode(spec['doc']),
+        'transcript': {'form': form, 'outcome': outcome, 'segments': None if segments is None else encode(segments)},
+        'time_zone': fact(spec['time_zone']),
+        'suggestable': fact(spec['suggestable']),
+        'overlay': fact(spec['overlay']),
+        'now': encode(spec['now'])['timestampValue'],
+        'want': want,
+        'calls': calls,
+    }
+
+
+# ---- cases: field pops, transcript outcomes, corrections, rule discard, user title ------------
+
+case('rowprep-empty-document', {})
+case(
+    'rowprep-display-fields-popped',
+    base_row(
+        transcription_admission={'state': 'processing'},
+        home_display='sealed-card',
+        home_display_version=3,
+        home_sort_at=T0,
+        home_started_at=T0,
+        home_projection_schema=2,
+        home_has_tasks=True,
+        home_list_transcript='sealed-preview',
+        home_list_transcript_source_version='v1',
+        live_transcript_replay_receipt={'commits': [['a']]},
+        home_list_transcript_evidence={'kept': True},
+    ),
+)
+case('rowprep-standard-inline', base_row(transcript_segments=[segment(0, 'Hello there.'), segment(1, 'Hi.')]))
+case(
+    'rowprep-standard-compressed',
+    base_row(transcript_segments=zipped_json([segment(0, 'Compressed hello.')]), transcript_segments_compressed=True),
+    transcript=('compressed', 'ok', [segment(0, 'Compressed hello.')]),
+)
+case(
+    'rowprep-standard-compressed-corrupt',
+    base_row(transcript_segments=b'not zlib', transcript_segments_compressed=True),
+    transcript=('compressed', 'dropped', None),
+)
+case(
+    'rowprep-enhanced-encrypted',
+    base_row(
+        data_protection_level='enhanced',
+        transcript_segments=sealed_json([segment(0, 'Sealed hello.')]),
+        transcript_segments_compressed=True,
+    ),
+    transcript=('encrypted', 'ok', [segment(0, 'Sealed hello.')]),
+)
+case(
+    'rowprep-enhanced-malformed',
+    base_row(data_protection_level='enhanced', transcript_segments='not-a-cipher', transcript_segments_compressed=True),
+    transcript=('encrypted', 'empty', None),
+)
+case(
+    'rowprep-multipart-ok',
+    base_row(transcript_segments={'marker': 'parts', 'parts': [[segment(0, 'Part one.')], [segment(1, 'Part two.')]]}),
+    transcript=('multipart', 'ok', [segment(0, 'Part one.'), segment(1, 'Part two.')]),
+)
+case(
+    'rowprep-multipart-blob-absent',
+    base_row(transcript_segments={'marker': 'absent'}),
+    transcript=('multipart', 'row_absent', None),
+)
+case(
+    'rowprep-multipart-corrupt',
+    base_row(transcript_segments={'marker': 'corrupt'}),
+    transcript=('multipart', 'empty', None),
+)
+case(
+    'rowprep-lake-unavailable', base_row(transcript_segments={'marker': 'lake'}), transcript=('lake', 'unavailable', None)
+)
+case(
+    'rowprep-user-corrections-compressed',
+    base_row(user_corrections=zipped_json([{'term': 'Omi'}]), user_corrections_compressed=True),
+)
+case(
+    'rowprep-user-corrections-encrypted',
+    base_row(user_corrections=sealed_json([{'term': 'Omi'}]), user_corrections_compressed=True),
+)
+case(
+    'rowprep-user-corrections-inline',
+    base_row(user_corrections=[{'term': 'Omi'}], user_corrections_compressed=False),
+)
+case('rowprep-user-corrections-corrupt', base_row(user_corrections=b'not zlib', user_corrections_compressed=True))
+case('rowprep-user-corrections-missing', base_row(user_corrections_compressed=True))
+RULE = {'verdict': 'discard', 'decided_by': 'rule', 'reason': 'filler_only'}
+case('rowprep-rule-discard', base_row(relevance_decision=RULE))
+case('rowprep-rule-discard-curated', base_row(relevance_decision=RULE, starred=True))
+case('rowprep-rule-discard-in-progress', base_row(relevance_decision=RULE, status='in_progress'))
+case('rowprep-model-discard-kept', base_row(relevance_decision={**RULE, 'decided_by': 'model'}))
+case('rowprep-user-title', base_row(user_title='My own title'))
+case('rowprep-user-title-blank', base_row(user_title='   '))
+case('rowprep-user-title-no-structured', base_row(user_title='Mine', structured='not a map'))
+
+
+if __name__ == '__main__':
+    json.dump([run(spec) for spec in CASES], sys.stdout, indent=1, sort_keys=True)
+    sys.stdout.write('\n')

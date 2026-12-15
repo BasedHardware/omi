@@ -1,0 +1,3330 @@
+[
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-empty-document",
+  "fields": {
+   "mapValue": {
+    "fields": {}
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "absent",
+   "outcome": "ok",
+   "segments": null
+  },
+  "want": {
+   "row": null
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-display-fields-popped",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "home_display": {
+      "stringValue": "sealed-card"
+     },
+     "home_display_version": {
+      "integerValue": "3"
+     },
+     "home_has_tasks": {
+      "booleanValue": true
+     },
+     "home_list_transcript": {
+      "stringValue": "sealed-preview"
+     },
+     "home_list_transcript_evidence": {
+      "mapValue": {
+       "fields": {
+        "kept": {
+         "booleanValue": true
+        }
+       }
+      }
+     },
+     "home_list_transcript_source_version": {
+      "stringValue": "v1"
+     },
+     "home_projection_schema": {
+      "integerValue": "2"
+     },
+     "home_sort_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "home_started_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "live_transcript_replay_receipt": {
+      "mapValue": {
+       "fields": {
+        "commits": {
+         "arrayValue": {
+          "values": [
+           {
+            "arrayValue": {
+             "values": [
+              {
+               "stringValue": "a"
+              }
+             ]
+            }
+           }
+          ]
+         }
+        }
+       }
+      }
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     },
+     "transcription_admission": {
+      "mapValue": {
+       "fields": {
+        "state": {
+         "stringValue": "processing"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "absent",
+   "outcome": "ok",
+   "segments": null
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": false
+      },
+      "home_list_transcript_evidence": {
+       "mapValue": {
+        "fields": {
+         "kept": {
+          "booleanValue": true
+         }
+        }
+       }
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "status": {
+       "stringValue": "completed"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "category": {
+          "stringValue": "other"
+         },
+         "overview": {
+          "stringValue": "Notes."
+         },
+         "title": {
+          "stringValue": "Planning the garden"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-standard-inline",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     },
+     "transcript_segments": {
+      "arrayValue": {
+       "values": [
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 4.0
+           },
+           "id": {
+            "stringValue": "seg-0"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "nullValue": null
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_00"
+           },
+           "speaker_id": {
+            "integerValue": "0"
+           },
+           "start": {
+            "doubleValue": 0.0
+           },
+           "text": {
+            "stringValue": "Hello there."
+           }
+          }
+         }
+        },
+        {
+         "mapValue": {
+          "fields": {
+           "end": {
+            "doubleValue": 9.0
+           },
+           "id": {
+            "stringValue": "seg-1"
+           },
+           "is_user": {
+            "booleanValue": false
+           },
+           "person_id": {
+            "nullValue": null
+           },
+           "speaker": {
+            "stringValue": "SPEAKER_01"
+           },
+           "speaker_id": {
+            "integerValue": "1"
+           },
+           "start": {
+            "doubleValue": 5.0
+           },
+           "text": {
+            "stringValue": "Hi."
+           }
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "inline",
+   "outcome": "ok",
+   "segments": {
+    "arrayValue": {
+     "values": [
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 4.0
+         },
+         "id": {
+          "stringValue": "seg-0"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "nullValue": null
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_00"
+         },
+         "speaker_id": {
+          "integerValue": "0"
+         },
+         "start": {
+          "doubleValue": 0.0
+         },
+         "text": {
+          "stringValue": "Hello there."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 9.0
+         },
+         "id": {
+          "stringValue": "seg-1"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "nullValue": null
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_01"
+         },
+         "speaker_id": {
+          "integerValue": "1"
+         },
+         "start": {
+          "doubleValue": 5.0
+         },
+         "text": {
+          "stringValue": "Hi."
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": false
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "status": {
+       "stringValue": "completed"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "category": {
+          "stringValue": "other"
+         },
+         "overview": {
+          "stringValue": "Notes."
+         },
+         "title": {
+          "stringValue": "Planning the garden"
+         }
+        }
+       }
+      },
+      "transcript_segments": {
+       "arrayValue": {
+        "values": [
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 4.0
+            },
+            "id": {
+             "stringValue": "seg-0"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "nullValue": null
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_00"
+            },
+            "speaker_id": {
+             "integerValue": "0"
+            },
+            "start": {
+             "doubleValue": 0.0
+            },
+            "text": {
+             "stringValue": "Hello there."
+            }
+           }
+          }
+         },
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 9.0
+            },
+            "id": {
+             "stringValue": "seg-1"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "nullValue": null
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_01"
+            },
+            "speaker_id": {
+             "integerValue": "1"
+            },
+            "start": {
+             "doubleValue": 5.0
+            },
+            "text": {
+             "stringValue": "Hi."
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-standard-compressed",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     },
+     "transcript_segments": {
+      "bytesValue": "eJyLrlbKTFGyUlAqTk3XNVDSUVAqSa0oAQk45+cWFKUWF6emKGSk5uTk64EkiwtSE7NTi0DywQGujt6uQfEGBkgS8WDDDIACmcXxpcVglWmJOcWpQJGC1KLi/DyIirzSnByQrpLEIpBlBnogLal5ICkTPYPaWACDTC0q"
+     },
+     "transcript_segments_compressed": {
+      "booleanValue": true
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "compressed",
+   "outcome": "ok",
+   "segments": {
+    "arrayValue": {
+     "values": [
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 4.0
+         },
+         "id": {
+          "stringValue": "seg-0"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "nullValue": null
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_00"
+         },
+         "speaker_id": {
+          "integerValue": "0"
+         },
+         "start": {
+          "doubleValue": 0.0
+         },
+         "text": {
+          "stringValue": "Compressed hello."
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": false
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "status": {
+       "stringValue": "completed"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "category": {
+          "stringValue": "other"
+         },
+         "overview": {
+          "stringValue": "Notes."
+         },
+         "title": {
+          "stringValue": "Planning the garden"
+         }
+        }
+       }
+      },
+      "transcript_segments": {
+       "arrayValue": {
+        "values": [
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 4.0
+            },
+            "id": {
+             "stringValue": "seg-0"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "nullValue": null
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_00"
+            },
+            "speaker_id": {
+             "integerValue": "0"
+            },
+            "start": {
+             "doubleValue": 0.0
+            },
+            "text": {
+             "stringValue": "Compressed hello."
+            }
+           }
+          }
+         }
+        ]
+       }
+      },
+      "transcript_segments_compressed": {
+       "booleanValue": true
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-standard-compressed-corrupt",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     },
+     "transcript_segments": {
+      "bytesValue": "bm90IHpsaWI="
+     },
+     "transcript_segments_compressed": {
+      "booleanValue": true
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "compressed",
+   "outcome": "dropped",
+   "segments": null
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": false
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "status": {
+       "stringValue": "completed"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "category": {
+          "stringValue": "other"
+         },
+         "overview": {
+          "stringValue": "Notes."
+         },
+         "title": {
+          "stringValue": "Planning the garden"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-enhanced-encrypted",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "data_protection_level": {
+      "stringValue": "enhanced"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     },
+     "transcript_segments": {
+      "stringValue": "hQuLGuLSATnCvYMzERvn1tiq6XW3/s/6jgjtMC14yMEOIcWKyFnt+UCMsEy+JIg+FElCr0jRdeow7qAjBgaGAPBlBmBf6Gp+Ao912Qaj+hluVU3xCF1gru50kMi7MTcImP7i1VNDZiET1D4l1RTUdaepcJxQjmQHoZ7rjxxJ+Lu1KTAq0MxtelIJTO5piTq9ZixsZVM0RhE9uDwc+BRtALOOhdTE2im5n8ic1sfAX3G5Y239161QSIrxWZfs+RQGY4fRgxwEoZ+Xysh2792xv+Wa9E2iWrfJQPArbVYMv1raGHYvqmEVH1fbCF/pkiC+DfuDQtcdaVU9AacEYqYWBg+EH5xv/bwH"
+     },
+     "transcript_segments_compressed": {
+      "booleanValue": true
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "encrypted",
+   "outcome": "ok",
+   "segments": {
+    "arrayValue": {
+     "values": [
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 4.0
+         },
+         "id": {
+          "stringValue": "seg-0"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "nullValue": null
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_00"
+         },
+         "speaker_id": {
+          "integerValue": "0"
+         },
+         "start": {
+          "doubleValue": 0.0
+         },
+         "text": {
+          "stringValue": "Sealed hello."
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "data_protection_level": {
+       "stringValue": "enhanced"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": false
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "status": {
+       "stringValue": "completed"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "category": {
+          "stringValue": "other"
+         },
+         "overview": {
+          "stringValue": "Notes."
+         },
+         "title": {
+          "stringValue": "Planning the garden"
+         }
+        }
+       }
+      },
+      "transcript_segments": {
+       "arrayValue": {
+        "values": [
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 4.0
+            },
+            "id": {
+             "stringValue": "seg-0"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "nullValue": null
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_00"
+            },
+            "speaker_id": {
+             "integerValue": "0"
+            },
+            "start": {
+             "doubleValue": 0.0
+            },
+            "text": {
+             "stringValue": "Sealed hello."
+            }
+           }
+          }
+         }
+        ]
+       }
+      },
+      "transcript_segments_compressed": {
+       "booleanValue": true
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-enhanced-malformed",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "data_protection_level": {
+      "stringValue": "enhanced"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     },
+     "transcript_segments": {
+      "stringValue": "not-a-cipher"
+     },
+     "transcript_segments_compressed": {
+      "booleanValue": true
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "encrypted",
+   "outcome": "empty",
+   "segments": null
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "data_protection_level": {
+       "stringValue": "enhanced"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": false
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "status": {
+       "stringValue": "completed"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "category": {
+          "stringValue": "other"
+         },
+         "overview": {
+          "stringValue": "Notes."
+         },
+         "title": {
+          "stringValue": "Planning the garden"
+         }
+        }
+       }
+      },
+      "transcript_segments": {
+       "arrayValue": {
+        "values": []
+       }
+      },
+      "transcript_segments_compressed": {
+       "booleanValue": true
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-multipart-ok",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     },
+     "transcript_segments": {
+      "mapValue": {
+       "fields": {
+        "marker": {
+         "stringValue": "parts"
+        },
+        "parts": {
+         "arrayValue": {
+          "values": [
+           {
+            "arrayValue": {
+             "values": [
+              {
+               "mapValue": {
+                "fields": {
+                 "end": {
+                  "doubleValue": 4.0
+                 },
+                 "id": {
+                  "stringValue": "seg-0"
+                 },
+                 "is_user": {
+                  "booleanValue": false
+                 },
+                 "person_id": {
+                  "nullValue": null
+                 },
+                 "speaker": {
+                  "stringValue": "SPEAKER_00"
+                 },
+                 "speaker_id": {
+                  "integerValue": "0"
+                 },
+                 "start": {
+                  "doubleValue": 0.0
+                 },
+                 "text": {
+                  "stringValue": "Part one."
+                 }
+                }
+               }
+              }
+             ]
+            }
+           },
+           {
+            "arrayValue": {
+             "values": [
+              {
+               "mapValue": {
+                "fields": {
+                 "end": {
+                  "doubleValue": 9.0
+                 },
+                 "id": {
+                  "stringValue": "seg-1"
+                 },
+                 "is_user": {
+                  "booleanValue": false
+                 },
+                 "person_id": {
+                  "nullValue": null
+                 },
+                 "speaker": {
+                  "stringValue": "SPEAKER_01"
+                 },
+                 "speaker_id": {
+                  "integerValue": "1"
+                 },
+                 "start": {
+                  "doubleValue": 5.0
+                 },
+                 "text": {
+                  "stringValue": "Part two."
+                 }
+                }
+               }
+              }
+             ]
+            }
+           }
+          ]
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "multipart",
+   "outcome": "ok",
+   "segments": {
+    "arrayValue": {
+     "values": [
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 4.0
+         },
+         "id": {
+          "stringValue": "seg-0"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "nullValue": null
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_00"
+         },
+         "speaker_id": {
+          "integerValue": "0"
+         },
+         "start": {
+          "doubleValue": 0.0
+         },
+         "text": {
+          "stringValue": "Part one."
+         }
+        }
+       }
+      },
+      {
+       "mapValue": {
+        "fields": {
+         "end": {
+          "doubleValue": 9.0
+         },
+         "id": {
+          "stringValue": "seg-1"
+         },
+         "is_user": {
+          "booleanValue": false
+         },
+         "person_id": {
+          "nullValue": null
+         },
+         "speaker": {
+          "stringValue": "SPEAKER_01"
+         },
+         "speaker_id": {
+          "integerValue": "1"
+         },
+         "start": {
+          "doubleValue": 5.0
+         },
+         "text": {
+          "stringValue": "Part two."
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": false
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "status": {
+       "stringValue": "completed"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "category": {
+          "stringValue": "other"
+         },
+         "overview": {
+          "stringValue": "Notes."
+         },
+         "title": {
+          "stringValue": "Planning the garden"
+         }
+        }
+       }
+      },
+      "transcript_segments": {
+       "arrayValue": {
+        "values": [
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 4.0
+            },
+            "id": {
+             "stringValue": "seg-0"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "nullValue": null
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_00"
+            },
+            "speaker_id": {
+             "integerValue": "0"
+            },
+            "start": {
+             "doubleValue": 0.0
+            },
+            "text": {
+             "stringValue": "Part one."
+            }
+           }
+          }
+         },
+         {
+          "mapValue": {
+           "fields": {
+            "end": {
+             "doubleValue": 9.0
+            },
+            "id": {
+             "stringValue": "seg-1"
+            },
+            "is_user": {
+             "booleanValue": false
+            },
+            "person_id": {
+             "nullValue": null
+            },
+            "speaker": {
+             "stringValue": "SPEAKER_01"
+            },
+            "speaker_id": {
+             "integerValue": "1"
+            },
+            "start": {
+             "doubleValue": 5.0
+            },
+            "text": {
+             "stringValue": "Part two."
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-multipart-blob-absent",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     },
+     "transcript_segments": {
+      "mapValue": {
+       "fields": {
+        "marker": {
+         "stringValue": "absent"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "multipart",
+   "outcome": "row_absent",
+   "segments": null
+  },
+  "want": {
+   "row": null
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-multipart-corrupt",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     },
+     "transcript_segments": {
+      "mapValue": {
+       "fields": {
+        "marker": {
+         "stringValue": "corrupt"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "multipart",
+   "outcome": "empty",
+   "segments": null
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": false
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "status": {
+       "stringValue": "completed"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "category": {
+          "stringValue": "other"
+         },
+         "overview": {
+          "stringValue": "Notes."
+         },
+         "title": {
+          "stringValue": "Planning the garden"
+         }
+        }
+       }
+      },
+      "transcript_segments": {
+       "arrayValue": {
+        "values": []
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-lake-unavailable",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     },
+     "transcript_segments": {
+      "mapValue": {
+       "fields": {
+        "marker": {
+         "stringValue": "lake"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "lake",
+   "outcome": "unavailable",
+   "segments": null
+  },
+  "want": {
+   "error": "_Pointer"
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-user-corrections-compressed",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     },
+     "user_corrections": {
+      "bytesValue": "eJyLrlYqSS3KVbJSUPLPzVSqjQUAMfIFcA=="
+     },
+     "user_corrections_compressed": {
+      "booleanValue": true
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "absent",
+   "outcome": "ok",
+   "segments": null
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": false
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "status": {
+       "stringValue": "completed"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "category": {
+          "stringValue": "other"
+         },
+         "overview": {
+          "stringValue": "Notes."
+         },
+         "title": {
+          "stringValue": "Planning the garden"
+         }
+        }
+       }
+      },
+      "user_corrections": {
+       "arrayValue": {
+        "values": [
+         {
+          "mapValue": {
+           "fields": {
+            "term": {
+             "stringValue": "Omi"
+            }
+           }
+          }
+         }
+        ]
+       }
+      },
+      "user_corrections_compressed": {
+       "booleanValue": true
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-user-corrections-encrypted",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     },
+     "user_corrections": {
+      "stringValue": "fBukB3zAx/2feYH9dNlPMQ2le6izMXNlwxXGGObwIjqxRQtPbHbUfTRjqQmtFYjjsmz4ug0CI+seRyjQmrMCiXgSez4RALYbk7yoC8aa"
+     },
+     "user_corrections_compressed": {
+      "booleanValue": true
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "absent",
+   "outcome": "ok",
+   "segments": null
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": false
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "status": {
+       "stringValue": "completed"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "category": {
+          "stringValue": "other"
+         },
+         "overview": {
+          "stringValue": "Notes."
+         },
+         "title": {
+          "stringValue": "Planning the garden"
+         }
+        }
+       }
+      },
+      "user_corrections": {
+       "arrayValue": {
+        "values": [
+         {
+          "mapValue": {
+           "fields": {
+            "term": {
+             "stringValue": "Omi"
+            }
+           }
+          }
+         }
+        ]
+       }
+      },
+      "user_corrections_compressed": {
+       "booleanValue": true
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-user-corrections-inline",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     },
+     "user_corrections": {
+      "arrayValue": {
+       "values": [
+        {
+         "mapValue": {
+          "fields": {
+           "term": {
+            "stringValue": "Omi"
+           }
+          }
+         }
+        }
+       ]
+      }
+     },
+     "user_corrections_compressed": {
+      "booleanValue": false
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "absent",
+   "outcome": "ok",
+   "segments": null
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": false
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "status": {
+       "stringValue": "completed"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "category": {
+          "stringValue": "other"
+         },
+         "overview": {
+          "stringValue": "Notes."
+         },
+         "title": {
+          "stringValue": "Planning the garden"
+         }
+        }
+       }
+      },
+      "user_corrections": {
+       "arrayValue": {
+        "values": [
+         {
+          "mapValue": {
+           "fields": {
+            "term": {
+             "stringValue": "Omi"
+            }
+           }
+          }
+         }
+        ]
+       }
+      },
+      "user_corrections_compressed": {
+       "booleanValue": false
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-user-corrections-corrupt",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     },
+     "user_corrections": {
+      "bytesValue": "bm90IHpsaWI="
+     },
+     "user_corrections_compressed": {
+      "booleanValue": true
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "absent",
+   "outcome": "ok",
+   "segments": null
+  },
+  "want": {
+   "error": "error"
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-user-corrections-missing",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     },
+     "user_corrections_compressed": {
+      "booleanValue": true
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "absent",
+   "outcome": "ok",
+   "segments": null
+  },
+  "want": {
+   "error": "ValueError"
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-rule-discard",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "relevance_decision": {
+      "mapValue": {
+       "fields": {
+        "decided_by": {
+         "stringValue": "rule"
+        },
+        "reason": {
+         "stringValue": "filler_only"
+        },
+        "verdict": {
+         "stringValue": "discard"
+        }
+       }
+      }
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "absent",
+   "outcome": "ok",
+   "segments": null
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": true
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "relevance_decision": {
+       "mapValue": {
+        "fields": {
+         "decided_by": {
+          "stringValue": "rule"
+         },
+         "reason": {
+          "stringValue": "filler_only"
+         },
+         "verdict": {
+          "stringValue": "discard"
+         }
+        }
+       }
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "status": {
+       "stringValue": "completed"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "category": {
+          "stringValue": "other"
+         },
+         "overview": {
+          "stringValue": "Notes."
+         },
+         "title": {
+          "stringValue": "Planning the garden"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-rule-discard-curated",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "relevance_decision": {
+      "mapValue": {
+       "fields": {
+        "decided_by": {
+         "stringValue": "rule"
+        },
+        "reason": {
+         "stringValue": "filler_only"
+        },
+        "verdict": {
+         "stringValue": "discard"
+        }
+       }
+      }
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "starred": {
+      "booleanValue": true
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "absent",
+   "outcome": "ok",
+   "segments": null
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": false
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "relevance_decision": {
+       "mapValue": {
+        "fields": {
+         "decided_by": {
+          "stringValue": "rule"
+         },
+         "reason": {
+          "stringValue": "filler_only"
+         },
+         "verdict": {
+          "stringValue": "discard"
+         }
+        }
+       }
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "starred": {
+       "booleanValue": true
+      },
+      "status": {
+       "stringValue": "completed"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "category": {
+          "stringValue": "other"
+         },
+         "overview": {
+          "stringValue": "Notes."
+         },
+         "title": {
+          "stringValue": "Planning the garden"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-rule-discard-in-progress",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "relevance_decision": {
+      "mapValue": {
+       "fields": {
+        "decided_by": {
+         "stringValue": "rule"
+        },
+        "reason": {
+         "stringValue": "filler_only"
+        },
+        "verdict": {
+         "stringValue": "discard"
+        }
+       }
+      }
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "in_progress"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "absent",
+   "outcome": "ok",
+   "segments": null
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": false
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "relevance_decision": {
+       "mapValue": {
+        "fields": {
+         "decided_by": {
+          "stringValue": "rule"
+         },
+         "reason": {
+          "stringValue": "filler_only"
+         },
+         "verdict": {
+          "stringValue": "discard"
+         }
+        }
+       }
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "status": {
+       "stringValue": "in_progress"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "category": {
+          "stringValue": "other"
+         },
+         "overview": {
+          "stringValue": "Notes."
+         },
+         "title": {
+          "stringValue": "Planning the garden"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-model-discard-kept",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "relevance_decision": {
+      "mapValue": {
+       "fields": {
+        "decided_by": {
+         "stringValue": "model"
+        },
+        "reason": {
+         "stringValue": "filler_only"
+        },
+        "verdict": {
+         "stringValue": "discard"
+        }
+       }
+      }
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "absent",
+   "outcome": "ok",
+   "segments": null
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": false
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "relevance_decision": {
+       "mapValue": {
+        "fields": {
+         "decided_by": {
+          "stringValue": "model"
+         },
+         "reason": {
+          "stringValue": "filler_only"
+         },
+         "verdict": {
+          "stringValue": "discard"
+         }
+        }
+       }
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "status": {
+       "stringValue": "completed"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "category": {
+          "stringValue": "other"
+         },
+         "overview": {
+          "stringValue": "Notes."
+         },
+         "title": {
+          "stringValue": "Planning the garden"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-user-title",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     },
+     "user_title": {
+      "stringValue": "My own title"
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "absent",
+   "outcome": "ok",
+   "segments": null
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": false
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "status": {
+       "stringValue": "completed"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "category": {
+          "stringValue": "other"
+         },
+         "overview": {
+          "stringValue": "Notes."
+         },
+         "title": {
+          "stringValue": "My own title"
+         }
+        }
+       }
+      },
+      "user_title": {
+       "stringValue": "My own title"
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-user-title-blank",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "mapValue": {
+       "fields": {
+        "category": {
+         "stringValue": "other"
+        },
+        "overview": {
+         "stringValue": "Notes."
+        },
+        "title": {
+         "stringValue": "Planning the garden"
+        }
+       }
+      }
+     },
+     "user_title": {
+      "stringValue": "   "
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "absent",
+   "outcome": "ok",
+   "segments": null
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": false
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "status": {
+       "stringValue": "completed"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "category": {
+          "stringValue": "other"
+         },
+         "overview": {
+          "stringValue": "Notes."
+         },
+         "title": {
+          "stringValue": "Planning the garden"
+         }
+        }
+       }
+      },
+      "user_title": {
+       "stringValue": "   "
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "calls": {
+   "overlay": 0,
+   "suggestable": 0,
+   "time_zone": 0
+  },
+  "case": "rowprep-user-title-no-structured",
+  "fields": {
+   "mapValue": {
+    "fields": {
+     "created_at": {
+      "timestampValue": "2026-12-14T15:14:05.123456Z"
+     },
+     "deleted": {
+      "booleanValue": false
+     },
+     "discarded": {
+      "booleanValue": false
+     },
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "source": {
+      "stringValue": "omi"
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "structured": {
+      "stringValue": "not a map"
+     },
+     "user_title": {
+      "stringValue": "Mine"
+     }
+    }
+   }
+  },
+  "now": "2026-12-15T06:00:00.000000Z",
+  "overlay": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "owner": "owner-synthetic-1",
+  "suggestable": {
+   "value": {
+    "arrayValue": {
+     "values": []
+    }
+   }
+  },
+  "time_zone": {
+   "value": {
+    "nullValue": null
+   }
+  },
+  "transcript": {
+   "form": "absent",
+   "outcome": "ok",
+   "segments": null
+  },
+  "want": {
+   "row": {
+    "mapValue": {
+     "fields": {
+      "created_at": {
+       "timestampValue": "2026-12-14T15:14:05.123456Z"
+      },
+      "deleted": {
+       "booleanValue": false
+      },
+      "discarded": {
+       "booleanValue": false
+      },
+      "id": {
+       "stringValue": "conv-1"
+      },
+      "source": {
+       "stringValue": "omi"
+      },
+      "status": {
+       "stringValue": "completed"
+      },
+      "structured": {
+       "mapValue": {
+        "fields": {
+         "title": {
+          "stringValue": "Mine"
+         }
+        }
+       }
+      },
+      "user_title": {
+       "stringValue": "Mine"
+      }
+     }
+    }
+   }
+  }
+ }
+]
