@@ -390,10 +390,41 @@ Each wave lists its whole cumulative `canary.allowlist`, and each is one path ru
 | Wave | Units added to the allowlist | Routes | URL-map paths |
 | --- | --- | ---: | --- |
 | 2A | none (`desktop`, `updates` already load) | 10 | `/v2/firmware/{latest,stable,version}`, `/v2/desktop/appcast.xml`, `/v2/desktop/download/{latest,beta,windows}`, `/v2/desktop/update-feed/windows`, `/.well-known/apple-developer-domain-association.txt`, `/v2/agent/status` |
-| 2B | `edge`, `entitlements`, `goals`, `insights`, `staged-tasks`, `users`, `action-items`, `user-content`, `telemetry` | 32 | edge: `/v1/health` (GET, HEAD), `/v1/static-map`, `/v1/jit/knowledge-ledger/{prompt,mirror}-snapshot`, `/v1/jit/rollout-decision`, `/v1/jit/trigger-snapshot`, `/v1/proactivity/feed`, `/v1/flags`, `/v1/trends`, `/v1/frame-requests/temporary/*`; updates: `/v2/desktop/releases/*`; entitlements: `/v1/users/me/{paywall,trial,usage}`, `/v1/users/me/llm-usage/{top-features,total}`; goals: `/v1/goals/all`, `/v1/goals/canonical/list`, `/v1/daily-score`, `/v1/scores`; insights: `/v1/knowledge-graph/canonical`; staged-tasks: `/v1/candidates/control`; users: `/v1/users/profile`, `/v1/users/available-languages`; action-items: `/v1/action-items/shared/*`; user-content: `/v1/daily-summaries/*`; telemetry: `/v1/announcements/{changelogs,features,general,all}`, `/v1/telemetry/client/aggregates` |
-| 2C | `review`, `chat-sessions`, `conversations` | 7 | `/v1/entities`, `/v1/review/open-loops`, `/v1/review/changes`, `/v2/desktop/messages/reconcile`, `/v1/users/stats/chat-messages`, `/v1/conversations/count`, `/v1/conversations/hidden-noise-counts` |
+| 2B | `edge`, `entitlements`, `goals`, `insights` (loaded; none of its routes is in 2B), `staged-tasks`, `users`, `action-items`, `user-content`, `telemetry` | 31 | edge: `/v1/health` (GET, HEAD), `/v1/static-map`, `/v1/jit/knowledge-ledger/{prompt,mirror}-snapshot`, `/v1/jit/rollout-decision`, `/v1/jit/trigger-snapshot`, `/v1/proactivity/feed`, `/v1/flags`, `/v1/trends`, `/v1/frame-requests/temporary/*`; updates: `/v2/desktop/releases/*`; entitlements: `/v1/users/me/{paywall,trial,usage}`, `/v1/users/me/llm-usage/{top-features,total}`; goals: `/v1/goals/all`, `/v1/goals/canonical/list`, `/v1/daily-score`, `/v1/scores`; staged-tasks: `/v1/candidates/control`; users: `/v1/users/profile`, `/v1/users/available-languages`; action-items: `/v1/action-items/shared/*`; user-content: `/v1/daily-summaries/*`; telemetry: `/v1/announcements/{changelogs,features,general,all}`, `/v1/telemetry/client/aggregates` | (`/v1/knowledge-graph/canonical` is out: see below)
+| 2C | `review`, `chat-sessions`, `conversations` (loaded; none of its routes is in 2C) | 5 | `/v1/entities`, `/v1/review/open-loops`, `/v1/review/changes`, `/v2/desktop/messages/reconcile`, `/v1/users/stats/chat-messages` (`/v1/conversations/count` and `/v1/conversations/hidden-noise-counts` are out: see below) |
 | 2D | none | 9 (POST) | desktop: `/v2/agent/provision`, `/v2/agent/vm/stop-self`; edge: `/v1/jit/trigger-feedback`, `/v1/jit/proactivity/reservations`, `/v1/proactivity/items/*` (`{item_id}/outcomes`); staged-tasks: `/v1/staged-tasks/migrate`, `/v1/staged-tasks/migrate-conversation-items`, `/v1/action-items/restore-legacy-conversation-items`, `/v1/candidates/migrate-staged` |
 | receipts-wait | `synchttp-receipts-wait` | 1 (POST) | `/v2/sync-local-files/receipts/wait`, stages 0, 10, 50, 100 |
+
+`GET /v1/conversations/count` left 2C on 2026-12-15 (SCA-9191). Go walks up to 2,000 candidate
+documents (`internal/adapters/conversationviews/collection.go` `Count`) and answers 503 past them
+(`walkCandidates` returns `ErrUnsupported`). Python (`backend/database/conversations.py`
+`get_conversations_count`, `database/conversation_visibility_counts.py`) takes a base `count()`,
+subtracts the hidden layers (more `count()`s when unfiltered; streams of up to 10,001 rows when
+filtered, answering 503 "Filtered conversation count exceeds scan budget" past 10,000), and
+streams deleted rows, Dream duplicates and live bridge holds. So Go 503s where Python still
+serves, and Go's walk also counts two row kinds differently (a tombstone marker without
+`deleted: true`; `sync_merged_into` without `deleted: true`). A 10% stage on a route this quiet
+(288 requests a day) would rarely see either. The route returns to a wave once Go ports Python's
+arithmetic and replays clean. 2C's latency cap stays as measured with it: the gate's
+incumbent-relative limit is the lower one.
+
+`GET /v1/conversations/hidden-noise-counts` left 2C on the same day, for the same class of fault.
+Go (`conversationviews/collection.go` `NoiseCounts`) scans up to 1,000 discarded rows, and when the
+user has any `deleted_conversations` document it also reads one tombstone per candidate
+(`hasTombstone`): up to about 1,000 extra reads, about twice Python's. It then drops tombstoned
+rows from the counts. Python (`backend/database/hidden_noise_counts.py` `count_hidden_noise_by_day`)
+streams up to 1,001 rows and filters on row fields only, with no tombstone lookup. So the body
+can differ from Python's and Go bills up to about twice the reads, at the same status: the gate
+sees neither. It returns with the `/count` port.
+
+`GET /v1/knowledge-graph/canonical` left 2B on the same day. Python
+(`backend/utils/memory/canonical_graph.py` `get_canonical_knowledge_graph`, lines 419-499) keeps
+scanning until the page holds `limit` visible items or the items run out, so it never answers a
+short page with `has_more: true`. Go (`insightstore/canonical.go` `loadAtlas`) stops after 5,000
+scanned rows and answers the visible items so far with `has_more` and a cursor. A client that
+follows the cursors gets the same set (both cursors resume after the last consumed row), but the
+page itself differs from Python's, which no Python contract allows, at the same status. It returns
+once Go fills the page as Python does.
 
 2D's POSTs write nothing on either side: Python answers them with 410 tombstones, inert stubs,
 or (`migrate-staged`) a dry-run inventory, and apid serves the same answers read-only.
@@ -443,6 +474,11 @@ incumbent Cloud Run `backend` also reads. The chart accepts only these names (`c
 | 2C | as 2B | 2B, plus `ENCRYPTION_SECRET` (secret ref), `REVIEW_SURFACE_MODE=on` | These units decrypt user content; the chart refuses them without the key. |
 | 2D | as 2B | as 2C | Every 2D unit already loads for 2B and 2C; `migrate-staged`'s dry-run inventory reads tenant data. |
 | receipts-wait | 2B, plus `roles/cloudsql.instanceUser` on `prod-jobs` (held, condition `prod-jobs-only`), the IAM database user `apid-runtime@based-hardware.iam` (exists), and `apid-reader-grants.sql` applied for it (not observable at `ro-prod`) | 2C, plus `APID_DATABASE_URL=postgres://apid-runtime%40based-hardware.iam@172.25.29.2:5432/workerd?sslmode=require` and `APID_DATABASE_IAM_AUTH=true` | Postgres for Go Batch session status (`prod-jobs` private IP, IAM login, #28610), Redis (the existing refs: the `rl:sync_job_poll` counter, notes and wakes), the flag store (`receipt_long_poll`; off answers 404), and Firestore `sync_http_jobs` and `account_deletions` gets. There is no database password: the chart refuses one in the URL, and it requires `sslmode=require` or stricter. |
+
+**2B is not cleared for staging: read comparison not done.** A green gate is not enough. Before
+the first 2B stage, each 2B route's Firestore reads must be compared with Python's, with Python's
+code path read to the leaf; the lane records the result in
+`/Volumes/Ephemeral/scratch/go-flip/conv/ROUTE-SHAPES.md` (hazard scan). Until then, do not stage 2B.
 
 receipts-wait needs an apid image containing #28598 (the unit) and #28610 (the IAM login), and
 the grants applied. `values-prod.yaml` loads the unit, so an install from an image without
@@ -533,8 +569,8 @@ wave's measured 24 h traffic (`dailyRequests` in `waves.json`). It is at least 1
 | Wave | 24 h requests | Expected in the 10% hour | Minimum |
 | --- | ---: | ---: | ---: |
 | 2A | 61,644 | 257 | 128 |
-| 2B | 170,516 | 711 | 300 |
-| 2C | 3,171 | 13 | 10 (floor) |
+| 2B | 170,490 | 711 | 300 |
+| 2C | 2,883 | 12 | 10 (floor) |
 | 2D | 3 | 0.01 | refused, see below |
 | receipts-wait | 2,023,561 | 8,432 | 300 |
 
@@ -554,7 +590,7 @@ at `ro-prod` from load-balancer logs, 2026-12-14T05:41Z to 2026-12-15T05:41Z (ro
 | --- | ---: | --- | ---: |
 | 2A | 9,255 ms | `update-feed/windows` 11,622 ms (17); `download/latest` 10,930 ms (21); `download/windows` 10,467 ms (6) | 15,000 ms |
 | 2B | 885 ms | `jit/knowledge-ledger/prompt-snapshot` 15,965 ms (58); `scores` 2,699 ms (43); `static-map` 2,215 ms (24) | 20,000 ms |
-| 2C | 1,711 ms | `conversations/count` 7,290 ms (288); `review/changes` 1,574 ms (58); `desktop/messages/reconcile` 1,267 ms (245) | 10,000 ms |
+| 2C | 1,711 ms | `conversations/count` 7,290 ms (288, no longer in 2C); `review/changes` 1,574 ms (58); `desktop/messages/reconcile` 1,267 ms (245) | 10,000 ms |
 | 2D | 159 ms | `restore-legacy-conversation-items` 159 ms (3); no other traffic | default 1,000 ms |
 
 The limits are `canary.json`'s, except that the content type is left out (a wave mixes XML,
@@ -614,6 +650,43 @@ write_map() {
      both serving revisions; the apid check printed `false` then, before the boost install).
    apid applies the boost and Python's default exempt list; without the boost it answers 429 at
    1/100 of Python's limit.
+   For a wave that serves conversation reads (`GET /v1/conversations` or
+   `GET /v1/conversations/{conversation_id}`; `routePreconditions` in `waves.json`), read the drift
+   list on every serving `backend` revision and pass it to `plan --backend-env ENV.json`. Print only
+   the listed names, never the whole env:
+   `names="$(python3 wave_plan.py backend-env-names --wave W)"`, then for each revision REV
+   `gcloud run revisions describe REV --region us-central1 --format=json | jq --argjson n "$names" '[.spec.containers[0].env[] | select(.name as $x | $n | index($x))]'`,
+   collected as `{"REV": [...], ...}`. The plan refuses on any of these, against apid's side (the
+   wave's chart env):
+   - set on `backend` while Go assumes it unset: `OMI_INDEXED_LIST_READS_ENABLED`,
+     `OMI_LIST_READ_MAX_DOCUMENTS`, `OMI_LIST_READ_BUDGET_SECONDS` (the capture poll's equivalence
+     needs both unset), `CONVERSATIONS_V3_HOLDOUT`, `CONVERSATIONS_V3_UID_ALLOWLIST`,
+     `LADDER_V1_RETIRE_PRO_ALIAS_ENABLED`;
+   - `BUCKET_OBJECT_LAKE` non-empty or a reference (Go's `BlobAbsent` is false for every row only while
+     it is empty; Cloud Run omits the `value` of an empty plain variable, so only `valueFrom` marks a
+     reference);
+   - a default-on switch Go holds on, turned off with a false word (`0`, `false`, `off`, `no`):
+     `OMI_LIST_LEAN_SKIP_ENABLED`, `HOME_NEUTRAL_MINIMUM_TITLES` and C4's four Home switches;
+   - `DELETION_MARKER_FOUND_CACHE` not set to a false word (its unset default is on);
+   - a `HomeConfig` key, `FSR_CONVERSATION_CURSOR_TTL_SECONDS`, `FSR_DELETION_NEGATIVE_TTL_SECONDS` or
+     `HTTP_GET_TIMEOUT` whose value differs verbatim from apid's (absent on both is equal);
+   - a mirrored `FIRESTORE_READ_LEVERS` entry (`conversation_list_cursor`,
+     `conversation_list_bookmark`, `conversation_list_bookmark_shadow`, `deletion_marker_cache`)
+     that is partial (1-99: Go has no per-uid cohort hash) or differs from apid's. apid without the
+     levers reads them as 0 and mints no list cursors while Python does.
+   `CONVERSATIONS_V3_LIVE_RECAP_COHORT` is reported on stderr, not refused: mounting it is David's
+   decision, and until then the detail read refuses rows (`live_recap_cohort_unset`). It reaches
+   `backend` from a secret reference (read 2026-12-15T12:35Z), so the read carries its `valueFrom`
+   only and the plan reports it. By hand before the first stage: apid's Redis (`prod-omi-backend-config` `REDIS_DB_HOST`, port 13151) is
+   the instance Python writes; read one key Python wrote.
+   The gate for such a wave needs the window's `omi_apid_conversation_read_refused_total{route,reason}`
+   for the gated revision. `wave_observe.py` reads it from Managed Prometheus (the chart's
+   `prod-omi-apid` PodMonitoring, #28714) along with scrape coverage and exported series. Any
+   non-zero count holds the stage, and so does a window where the revision was not scraped
+   throughout (`refusals-unscraped`), exports no series of the counter (`refusals-unexported`;
+   apid must pre-initialize its route/reason series), or has a series with fewer than two samples
+   in the window, which `increase()` cannot count (`refusals-unsampled`). No flag accepts any of these: an unknown
+   count is never read as zero.
 2. `ro-prod`: `gcloud compute url-maps describe custom-domains-49a4 --global --format=json > MAP.json`,
    then `python3 wave_plan.py current MAP.json --wave W` must print the stage you expect.
 3. `python3 wave_plan.py plan MAP.json --wave W --from-weight F --to-weight T > patch.json`. The

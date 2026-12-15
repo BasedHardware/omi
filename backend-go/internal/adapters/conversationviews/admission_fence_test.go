@@ -66,6 +66,13 @@ func newMeteredFixture(t *testing.T, now time.Time) *meteredFixture {
 			f.reads[collection] += count
 			f.mu.Unlock()
 		},
+		// The emulator returns no execution stats, so a count() is metered at its lower
+		// bound, one read per 1,000 matches: what Firestore bills for an index-only count.
+		ReadEstimate: func(_ string, count int) {
+			f.mu.Lock()
+			f.reads["count"] += count
+			f.mu.Unlock()
+		},
 		Write: func(collection, operation, _ string) {
 			t.Errorf("guard: the capture poll wrote %s (%s)", collection, operation)
 		},
