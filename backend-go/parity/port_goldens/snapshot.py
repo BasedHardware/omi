@@ -41,13 +41,14 @@ def sha256_hex(data: bytes) -> str:
 
 
 def load_registry() -> dict:
-    return json.loads((PARITY_DIR / 'units.json').read_text(encoding='utf-8'))
+    # The recorder's own registry: archcheck reads parity/units.json as the design-note map.
+    return json.loads((Path(__file__).parent / 'units.json').read_text(encoding='utf-8'))
 
 
 def unit_entry(unit: str) -> dict:
     units = load_registry()['units']
     if unit not in units:
-        raise SystemExit(f'port_goldens: unit {unit!r} is not in backend-go/parity/units.json')
+        raise SystemExit(f'port_goldens: unit {unit!r} is not in backend-go/parity/port_goldens/units.json')
     return units[unit]
 
 
