@@ -1,23 +1,33 @@
-"""Compare settled production Pusher load-balancer windows for image promotion."""
+"""Compare settled Managed Prometheus windows for production Pusher promotion."""
 
-from collections import Counter
 from dataclasses import asdict, dataclass
-import math
 import subprocess
 import time
 
-from guard_eval import Population, Telemetry, backend_points, compare, policy_for
+from guard_eval import Population, Telemetry, compare, count, policy_for
 
 PROJECT = "based-hardware"
 REGION = "us-central1"
-RESOURCE = "internal_http_lb_rule"
-METRIC = "loadbalancing.googleapis.com/https/internal/backend_latencies"
-WINDOW_SECONDS = 300
-# The metric is sampled every 60s and can arrive 90s after sampling.
+CLUSTER = "prod-omi-gke"
+NAMESPACE = "prod-omi-backend"
+WORKLOAD = "prod-omi-pusher"
+METRIC = "omi_pusher_http_requests_total"
+LATENCY = "omi_pusher_http_response_seconds"
+SELECTOR = f'project_id="{PROJECT}",cluster="{CLUSTER}",namespace="{NAMESPACE}",job="{WORKLOAD}"'
+STATUS_CLASSES = frozenset({"1xx", "2xx", "3xx", "4xx", "5xx"})
+WINDOW_MINUTES = 15
+WINDOW_SECONDS = WINDOW_MINUTES * 60
 SETTLE_SECONDS = 120
 MAX_5XX_PER_SECOND = 1  # Existing production Pusher 5xx alert limit.
 P95_RELATIVE_INCREASE = 0.25
 P95_ABSOLUTE_INCREASE_MS = 50
+HTTP_QUERY = f"sum by (status_class) (increase({METRIC}{{{SELECTOR}}}[{WINDOW_MINUTES}m]))"
+P95_QUERY = f"histogram_quantile(0.95, sum by (le) (increase({LATENCY}_bucket{{{SELECTOR}}}[{WINDOW_MINUTES}m])))"
+SUCCESS_COUNT_QUERY = f"sum(increase({LATENCY}_count{{{SELECTOR}}}[{WINDOW_MINUTES}m]))"
+
+
+class NoRequestRows(ValueError):
+    """The query succeeded and returned no rows for the measured surface."""
 
 
 class MonitoringReader:
@@ -42,102 +52,71 @@ class MonitoringReader:
         ).stdout
 
 
+class Prometheus:
+    def __init__(self, project=PROJECT):
+        self.telemetry = Telemetry(MonitoringReader(), project, REGION)
+        self.url = f"https://monitoring.googleapis.com/v1/projects/{project}/location/global/prometheus/api/v1/query"
+
+    def query(self, expression, end):
+        return self.telemetry.request(self.url, {"query": expression, "time": end})
+
+
+def vector(payload):
+    data = payload["data"]
+    if (
+        payload["status"] != "success"
+        or payload.get("warnings")
+        or data["resultType"] != "vector"
+        or not isinstance(data["result"], list)
+    ):
+        raise ValueError("Incomplete Pusher Managed Prometheus response")
+    return data["result"]
+
+
+def status_counts(rows):
+    by_class = {}
+    for row in rows:
+        status_class = row["metric"]["status_class"]
+        if status_class not in STATUS_CLASSES or status_class in by_class:
+            raise ValueError("Unexpected Pusher response status class")
+        by_class[status_class] = count(row["value"][1])
+    return by_class
+
+
+def scalar(rows):
+    if len(rows) != 1:
+        raise ValueError("Missing Pusher Managed Prometheus sample")
+    return count(rows[0]["value"][1])
+
+
 @dataclass(frozen=True)
 class Observation:
     start: int
     end: int
-    requests: int
-    errors: int
-    client_errors: int
-    latency_samples: int
+    requests: float
+    errors: float
+    client_errors: float
+    latency_samples: float
     p95_ms: float
 
 
-def histogram(distribution):
-    """Decode Cloud Monitoring buckets, keeping the overflow bucket explicit."""
-    options = distribution["bucketOptions"]
-    if "explicitBuckets" in options:
-        bounds = options["explicitBuckets"]["bounds"]
-    elif "exponentialBuckets" in options:
-        shape = options["exponentialBuckets"]
-        bounds = [shape["scale"] * shape["growthFactor"] ** i for i in range(shape["numFiniteBuckets"] + 1)]
-    elif "linearBuckets" in options:
-        shape = options["linearBuckets"]
-        bounds = [shape["offset"] + shape["width"] * i for i in range(shape["numFiniteBuckets"] + 1)]
-    else:
-        raise ValueError("Unknown Pusher latency histogram buckets")
-    counts = tuple(int(value) for value in distribution["bucketCounts"])
-    total = int(distribution["count"])
-    if (
-        not bounds
-        or len(counts) > len(bounds) + 1
-        or sum(counts) != total
-        or any(count < 0 for count in counts)
-        or any(not math.isfinite(bound) or bound < 0 for bound in bounds)
-        or any(right <= left for left, right in zip(bounds, bounds[1:]))
-    ):
-        raise ValueError("Invalid Pusher latency histogram")
-    return tuple(bounds), counts, total
-
-
-def percentile_95(bounds, counts, total):
-    rank = total * 0.95
-    seen, lower = 0, 0
-    for index, upper in enumerate(bounds):
-        count = counts[index]
-        if count and seen + count >= rank:
-            return round(lower + (upper - lower) * (rank - seen) / count, 3)
-        seen += count
-        lower = upper
-    raise ValueError("Pusher p95 latency falls outside the finite buckets")
-
-
-def observe(backend_target, start):
-    """Read five full metric intervals for one production Pusher backend."""
+def observe(start):
+    """Read a settled production window from the primary Pusher scrape job."""
     end = start + WINDOW_SECONDS
-    labels = {
-        "resource.labels.project_id": PROJECT,
-        "resource.labels.region": REGION,
-        "resource.labels.backend_target_name": backend_target,
-        "resource.labels.backend_target_type": "BACKEND_SERVICE",
-    }
-    telemetry = Telemetry(MonitoringReader(), PROJECT, REGION)
-    by_code = Counter()
-    latency_counts = Counter()
-    covered_minutes = set()
-    latency_bounds = None
-    for minute, _, metric, point in backend_points(telemetry, METRIC, RESOURCE, labels, start, end):
-        code = metric["response_code_class"]
-        if code not in {"0", "100", "200", "300", "400", "500"}:
-            raise ValueError("Unknown Pusher response-code class")
-        bounds, counts, total = histogram(point["distributionValue"])
-        by_code[code] += total
-        if total:
-            covered_minutes.add(minute)
-        if code in {"100", "200", "300"}:
-            if latency_bounds is not None and latency_bounds != bounds:
-                raise ValueError("Inconsistent Pusher latency histogram buckets")
-            latency_bounds = bounds
-            latency_counts.update(dict(enumerate(counts)))
-
-    requests, latency_samples = sum(by_code.values()), sum(latency_counts.values())
+    prometheus = Prometheus()
+    rows = vector(prometheus.query(HTTP_QUERY, end))
+    if not rows:
+        raise NoRequestRows("No production Pusher request series in Managed Prometheus")
+    by_class = status_counts(rows)
+    requests = sum(by_class.values())
     minimum = policy_for("backend")["minimum_requests"]
-    if (
-        covered_minutes != set(range(start + 60, end + 1, 60))
-        or requests < minimum
-        or latency_samples < minimum
-        or latency_bounds is None
-    ):
+    if requests < minimum or "5xx" not in by_class:
         raise ValueError("Insufficient production Pusher request telemetry")
-    return Observation(
-        start,
-        end,
-        requests,
-        by_code["500"],
-        by_code["400"],
-        latency_samples,
-        percentile_95(latency_bounds, latency_counts, latency_samples),
-    )
+    latency_samples = scalar(vector(prometheus.query(SUCCESS_COUNT_QUERY, end)))
+    if latency_samples < minimum:
+        raise ValueError("Insufficient production Pusher latency telemetry")
+    p95_ms = 1000 * scalar(vector(prometheus.query(P95_QUERY, end)))
+    return Observation(start, end, requests, by_class["5xx"], by_class.get("4xx", 0), latency_samples, p95_ms)
 
 
 def score(incumbent, candidate):

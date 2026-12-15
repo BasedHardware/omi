@@ -1038,24 +1038,16 @@ def verify_serving(live, before, changed, image, result):
     return identity
 
 
-def monitoring_target(live):
-    ingress = live.get("ingress", TARGET, namespace=NAMESPACE)
-    backends = json.loads(ingress["metadata"]["annotations"]["ingress.kubernetes.io/backends"])
-    pattern = rf"k8s1-[a-z0-9]+-{NAMESPACE}-{TARGET}-8080-[a-z0-9]+"
-    targets = [name for name in backends if re.fullmatch(pattern, name)]
-    require(len(targets) == 1, "production_request_guard_backend_unresolved")
-    return targets[0]
-
-
-def observe_requests(target, start):
+def observe_requests(start):
     try:
-        return request_guard.observe(target, start)
+        return request_guard.observe(start)
+    except request_guard.NoRequestRows as error:
+        raise Refused("production_request_guard_no_rows") from error
     except (KeyError, TypeError, ValueError, OSError, OverflowError, subprocess.SubprocessError) as error:
         raise Refused("production_request_guard_telemetry_unavailable") from error
 
 
-def incumbent_requests(live, receipt):
-    target = monitoring_target(live)
+def incumbent_requests(receipt):
     end = int(time.time() - request_guard.SETTLE_SECONDS) // 60 * 60
     start = end - request_guard.WINDOW_SECONDS
     first_proven = datetime.fromisoformat(receipt["artifact_created_at"].replace("Z", "+00:00")).timestamp()
@@ -1065,12 +1057,12 @@ def incumbent_requests(live, receipt):
         # served this digest. The artifact is uploaded after that window ends.
         first_proven = previous_guard["candidate"]["start"]
     require(start >= first_proven, "production_request_guard_incumbent_window_not_ready")
-    observed = observe_requests(target, start)
+    observed = observe_requests(start)
     require(
         observed.errors <= request_guard.WINDOW_SECONDS * request_guard.MAX_5XX_PER_SECOND,
         "production_request_guard_incumbent_unhealthy",
     )
-    return target, observed
+    return observed
 
 
 def wait_for_request_drain(live, changed, candidate):
@@ -1091,14 +1083,13 @@ def wait_for_request_drain(live, changed, candidate):
             time.sleep(5)
 
 
-def verify_candidate_requests(live, before, changed, candidate, target, incumbent, result):
+def verify_candidate_requests(live, before, changed, candidate, incumbent, result):
     wait_for_request_drain(live, changed, candidate)
     # Start on the next minute so no terminating incumbent connection can
     # complete inside the candidate's measured intervals.
     start = math.floor(time.time() / 60) * 60 + 60
     time.sleep(max(0, start + request_guard.WINDOW_SECONDS + request_guard.SETTLE_SECONDS - time.time()))
-    observation = observe_requests(target, start)
-    require(monitoring_target(live) == target, "production_request_guard_backend_changed")
+    observation = observe_requests(start)
     current = live.deployment()
     after = state(live)
     require(
@@ -1178,8 +1169,8 @@ def execute(mode, packet, live, result, *, writer=None):
     check_capacity(live, baseline, admitted)
     if automatic:
         result["stage"] = "verify_incumbent_request_metrics"
-        monitor_target, incumbent = incumbent_requests(live, receipt)
-        result["request_guard_backend"] = monitor_target
+        incumbent = incumbent_requests(receipt)
+        result["request_guard_metric"] = request_guard.METRIC
     require_unchanged(live, before, prior)
 
     # From here on the forward write has been attempted. Every exception, not only an
@@ -1219,7 +1210,7 @@ def execute(mode, packet, live, result, *, writer=None):
     if automatic:
         result["stage"] = "verify_candidate_request_metrics"
         try:
-            verify_candidate_requests(live, before, changed, candidate, monitor_target, incumbent, result)
+            verify_candidate_requests(live, before, changed, candidate, incumbent, result)
         except Exception as error:
             failure = categorical(error)
             result["post_write_failure"] = failure

@@ -1121,6 +1121,13 @@ jobs:
             --phase postrollout \
             --attempts 12
 
+      - name: Verify production Pusher HTTP rollout guard
+        if: ${{ success() && steps.deploy-gke.outputs.pusher_helm_attempted == 'true' && github.event.inputs.environment == 'prod' }}
+        run: |
+          python3 backend/scripts/verify_pusher_http_guard.py \
+            --project "${{ vars.GCP_PROJECT_ID }}" \
+            --max-5xx-rate 0.01
+
       - name: Verify final production Pusher matches the canary-qualified candidate
         if: ${{ !cancelled() && steps.deploy-gke.outputs.pusher_helm_attempted == 'true' && github.event.inputs.environment == 'prod' }}
         env:
