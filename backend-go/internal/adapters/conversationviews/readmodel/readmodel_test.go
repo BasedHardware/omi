@@ -49,7 +49,7 @@ func TestShapes(t *testing.T) {
 		Query{Filters: []Filter{{Field: "status", Op: "in", Value: []any{"completed"}}}, Fields: []string{"id"},
 			Limit: 1, Offset: 0, After: &pos, At: &at},
 		src,
-		Budget{MaxDocuments: 25000, ReadDeadline: at, FinishDeadline: at},
+		Budget{MaxDocuments: 25000, ReadDeadline: at, FinishDeadline: at, Charged: 1},
 		PageResult{Rows: []Row{{}}, Checkpoints: []Checkpoint{checkpoint}, Checkpoint: checkpoint, Truncated: true},
 		ListRowInputs{ShowHeld: true, Admission: &admission, Now: at, Config: HomeConfig{"K": "v"}},
 		DetailQuery{ID: "c1", Source: &owner, IncludeDiscarded: &discarded, StatusPoll: true},

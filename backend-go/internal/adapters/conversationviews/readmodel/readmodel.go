@@ -119,10 +119,12 @@ type Source interface {
 	Subscription() (active, paid bool, err error)
 }
 
-// Budget is a request's read budget.
+// Budget is a request's read budget. One *Budget is shared by every read of a request,
+// as Python shares one ListReadBudget.
 type Budget struct {
 	MaxDocuments                 int       // 25,000 or OMI_LIST_READ_MAX_DOCUMENTS
 	ReadDeadline, FinishDeadline time.Time // request start + 24 s, + 2 s
+	Charged                      int       // documents charged so far (docs_scanned); remaining = MaxDocuments - Charged
 }
 
 // Checkpoint is the page state after a row, or the page totals.
