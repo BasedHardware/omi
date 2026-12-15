@@ -75,8 +75,9 @@ func parkExternal(tx *docstore.Tx, uid, hash string, epoch int64) (externalPage,
 	switch owner["batch_engine"] {
 	case "to_python":
 		if raw, set := owner[cursorField]; set {
-			page.after, _ = raw.(string)
-			if !ValidKey(session.IdempotencyKey(page.after)) {
+			var ok bool
+			page.after, ok = raw.(string)
+			if !ok || !ValidKey(session.IdempotencyKey(page.after)) {
 				return page, ErrReceiptConflict
 			}
 		}

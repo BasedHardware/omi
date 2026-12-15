@@ -89,9 +89,12 @@ func externalRamp(tx *docstore.Tx, uid string, rollback bool) error {
 	if !ok || revision < 0 || ramp["schema_version"] != int64(1) {
 		return queue.ErrState
 	}
-	envs, _ := ramp["envs"].(externalRow)
-	prod, _ := envs["prod"].(externalRow)
-	percent, _ := prod["percents"].(externalRow)
+	envs, hasEnvs := ramp["envs"].(externalRow)
+	prod, hasProd := envs["prod"].(externalRow)
+	percent, hasPercent := prod["percents"].(externalRow)
+	if !hasEnvs || !hasProd || !hasPercent {
+		return queue.ErrState
+	}
 	goPercent := externalPercent(percent[rampKey])
 	if rollback {
 		if goPercent != 0 {

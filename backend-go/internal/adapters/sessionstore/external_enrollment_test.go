@@ -38,7 +38,7 @@ func newExternalFixture(t *testing.T) externalFixture {
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(externalUID)))
 	user := "users/" + string(externalUID)
 	f := externalFixture{
-		ExternalOwners: ExternalOwners{Docs: db.Store, Sessions: store, Clock: clock.Fixed{T: time.Now().UTC().Truncate(time.Second)},
+		ExternalOwners: {Docs: db.Store, Sessions: store, Clock: clock.Fixed{T: time.Now().UTC().Truncate(time.Second)},
 			Stage: "prod", ProtectedUID: "protected", AccountWriterEnabled: true},
 		db: db, owner: "batch_pipeline_prod_owners/" + hash, privacy: "batch_pipeline_privacy/" + hash,
 		user: user, ledger: user + "/sync_content_ledger/",
