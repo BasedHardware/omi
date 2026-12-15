@@ -80,17 +80,31 @@ func TestLifecycleOwnerViews(t *testing.T) {
 		seedDetail(t, b, id, row)
 	}
 	for _, path := range []string{"", "/local", "/dead", "/retry", "/active", "/overdue"} {
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/conversations"+path, nil)
-		req.Header.Set("Authorization", apitest.Bearer(ownerID))
-		res := httptest.NewRecorder()
-		kit.Handler().ServeHTTP(res, req)
-		body := res.Body.String()
-		if res.Code != 200 || strings.Contains(body, "capture_evidence") || strings.Contains(body, "private-marker") {
-			t.Fatalf("unsafe or failed response %d", res.Code)
+		var body string
+		if path == "" {
+			// The default Home list stays on Python; render it as the route would.
+			page, marshalErr := json.Marshal(listWire(t, s, ownerID, conversations.Filter{
+				Now: now, Limit: 100, Statuses: []string{"processing", "completed"}, HideHome: true,
+			}))
+			if marshalErr != nil {
+				t.Fatal(marshalErr)
+			}
+			body = string(page)
+		} else {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/conversations"+path, nil)
+			req.Header.Set("Authorization", apitest.Bearer(ownerID))
+			res := httptest.NewRecorder()
+			kit.Handler().ServeHTTP(res, req)
+			if res.Code != 200 {
+				t.Fatalf("failed response %d", res.Code)
+			}
+			body = "[" + res.Body.String() + "]"
+		}
+		if strings.Contains(body, "capture_evidence") || strings.Contains(body, "private-marker") {
+			t.Fatalf("%s unsafe response", path)
 		}
 		want := 10
 		if path != "" {
-			body = "[" + body + "]"
 			want = 1
 		}
 		var rows []map[string]any

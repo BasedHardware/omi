@@ -55,9 +55,14 @@ func (s *Store) List(ctx context.Context, call apix.Call, f conversations.Filter
 	if f.Limit < 1 || f.Limit > 1000 || f.Offset < 0 {
 		return conversations.Page{}, ErrUnsupported
 	}
-	return s.readPage(ctx, call, filterScan(f, f.Limit, f.Offset), pageOptions{
-		now: f.Now, archive: f.IncludeDiscarded, hideHome: f.HideHome, captures: slices.Equal(f.Statuses, []string{"in_progress"}),
+	last := new(docstore.ScanRow)
+	page, err := s.readPage(ctx, call, filterScan(f, f.Limit, f.Offset), pageOptions{
+		now: f.Now, archive: f.IncludeDiscarded, hideHome: f.HideHome, captures: slices.Equal(f.Statuses, []string{"in_progress"}), last: last,
 	})
+	if err == nil && page.More {
+		page.NextCursor = s.nextCursor(call.Tenant(), f, *last)
+	}
+	return page, err
 }
 
 // Count counts candidates that pass the owner visibility filters.
