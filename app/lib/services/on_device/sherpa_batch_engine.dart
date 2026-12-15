@@ -174,6 +174,14 @@ class SherpaBatchEngine {
   final StreamIterator<dynamic> _replies;
   bool _closed = false;
 
+  static Future<void> checkModel(AsrModelSpec spec, SherpaDecodeGuard guard) async {
+    try {
+      await guard.checkModel();
+    } on SherpaDecodeQuarantined catch (error) {
+      _throwWorkerFailure(error, spec);
+    }
+  }
+
   /// Loads [spec] from [dir]. Throws (audio stays queued) when the native library or model fails.
   static Future<SherpaBatchEngine> open(AsrModelSpec spec, String dir,
       {required String language, SherpaDecodeGuard? guard}) async {

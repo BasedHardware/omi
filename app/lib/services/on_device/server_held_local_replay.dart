@@ -113,6 +113,7 @@ class ServerHeldLocalReplay {
     required void Function(ServerConversation) publish,
     required bool Function() shouldContinue,
     required String defaultLanguage,
+    Future<bool> Function()? prepareTranscription,
     Set<String> activeLocalJobIds = const {},
     bool transcribeNow = false,
   }) async {
@@ -147,11 +148,17 @@ class ServerHeldLocalReplay {
     var stoppedForHeat = false;
     String? lastError;
 
+    var prepared = false;
     for (final group in groups) {
       if (!shouldContinue()) break;
       if (!transcribeNow && await controller.phoneIsHot()) {
         stoppedForHeat = true;
         break;
+      }
+      if (!prepared) {
+        if (prepareTranscription != null && !await prepareTranscription()) break;
+        if (!shouldContinue()) break;
+        prepared = true;
       }
       final batchOutcome = await _processGroup(
         group: group,

@@ -266,6 +266,33 @@ void main() {
     expect(commits[3]['client_session_id'], commits[1]['client_session_id']);
   });
 
+  test('an empty held listing does not open a recognizer', () async {
+    final controller = OnDeviceTranscriptionController(
+      model: FakeOnDeviceModel(),
+      power: FakePhonePowerSource(const PhonePowerState(isCharging: true, batteryPercent: 90)),
+    )..debugActivate(settings: const OnDeviceSettings(enabled: true));
+    addTearDown(controller.dispose);
+    final replay = ServerHeldLocalReplay(
+      api: HeldLocalReplayApi(
+        baseUrl: 'http://127.0.0.1:1/',
+        send: (_) async => http.Response('{"units":[]}', 200),
+      ),
+      conversations: ConversationApi(baseUrl: 'http://127.0.0.1:1/'),
+    );
+
+    final outcome = await replay.drain(
+      controller: controller,
+      prepareTranscription: () async => fail('Opened a recognizer without replay work'),
+      transcribeWav: (_, __) async => fail('Decoded without replay work'),
+      publish: (_) => fail('Published without replay work'),
+      shouldContinue: () => true,
+      defaultLanguage: 'en',
+      transcribeNow: true,
+    );
+    expect(outcome.committedUnits, 0);
+    expect(outcome.error, isNull);
+  });
+
   test('quarantined and malformed held audio stays uncommitted while healthy audio is replayed', () async {
     final controller = OnDeviceTranscriptionController(
       model: FakeOnDeviceModel(),
