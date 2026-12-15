@@ -4069,6 +4069,7 @@ FIELD_SITES = {
                 'participants',
                 'participants_included',
                 'person_ids',
+                'revision',
                 'shown_on_home',
                 'source',
                 'status',

@@ -89,6 +89,7 @@ func registeredUnits() registry {
 		full((*batch).notifications),
 		full((*batch).workstreams),
 		receiptsWait(),
+		statusPoll(),
 	}
 }
 
@@ -101,6 +102,15 @@ func registeredUnits() registry {
 func receiptsWait() UnitDescriptor {
 	d := reads((*batch).receiptsWait)
 	d.CacheReads[RouteKey{"POST", "/v2/sync-local-files/receipts/wait"}] = true
+	return d
+}
+
+// statusPoll admits GET /v2/sync-local-files/{job_id} to read-only serving for Go Batch
+// session handles. Its only write is the same per-account poll counter, and its admission
+// is AuthReadOnly for the same reason as receiptsWait's.
+func statusPoll() UnitDescriptor {
+	d := reads((*batch).statusPoll)
+	d.CacheReads[RouteKey{"GET", "/v2/sync-local-files/{job_id}"}] = true
 	return d
 }
 

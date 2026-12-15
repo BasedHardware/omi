@@ -137,11 +137,28 @@ class MobileCIInfraGuardTests(unittest.TestCase):
             "android-emulator-checks-merge-group": "android-emulator-checks",
             "ios-compile-check-merge-group": "ios-compile-check",
         }
+        # Each lane's own detect-changes selector names the run_* output that
+        # merge-group-scope publishes for it.
+        lane_of_variant = {}
+        for variant in variant_to_pr:
+            scope_step = next(step for step in self.jobs[variant]["steps"] if step.get("id") == "merge_group_scope")
+            lane_of_variant[variant] = "run_" + scope_step["with"]["selector"]
+        self.assertEqual(
+            set(lane_of_variant.values()),
+            {"run_generated", "run_dart", "run_journeys", "run_android", "run_ios"},
+        )
         for variant, pr_job in variant_to_pr.items():
             with self.subTest(job=variant):
                 job = self.jobs[variant]
-                self.assertEqual(job["if"], "github.event_name == 'merge_group'")
-                self.assertNotIn("needs", job)
+                lane = lane_of_variant[variant]
+                # Skipped only on an explicit `false` from merge-group-scope; an
+                # empty output (the probe failed) still runs the lane.
+                self.assertEqual(
+                    job["if"],
+                    "${{ github.event_name == 'merge_group' && !cancelled() && "
+                    f"needs.merge-group-scope.outputs.{lane} != 'false' }}}}",
+                )
+                self.assertEqual(job["needs"], "merge-group-scope")
                 checkout = next(i for i, step in enumerate(job["steps"]) if step.get("uses") == "actions/checkout@v7")
                 scope = next(i for i, step in enumerate(job["steps"]) if step.get("id") == "merge_group_scope")
                 self.assertEqual(job["steps"][scope]["uses"], "./.github/actions/detect-changes")
@@ -152,11 +169,31 @@ class MobileCIInfraGuardTests(unittest.TestCase):
                 self.assertEqual(self.jobs[pr_job]["needs"], "changes")
                 self.assertIn("github.event_name != 'merge_group'", self.jobs[pr_job]["if"])
 
+        probe = self.jobs["merge-group-scope"]
+        self.assertEqual(probe["if"], "github.event_name == 'merge_group'")
+        self.assertNotIn("needs", probe)
+        probe_scope = next(step for step in probe["steps"] if step.get("id") == "scope")
+        self.assertEqual(probe_scope["uses"], "./.github/actions/detect-changes")
+        self.assertIs(probe_scope.get("continue-on-error"), True)
+        for lane in set(lane_of_variant.values()):
+            # Published only when detection succeeded; otherwise empty, so the
+            # lane runs and self-scopes.
+            self.assertEqual(
+                probe["outputs"][lane],
+                "${{ steps.scope.outcome == 'success' && steps.scope.outputs.diff_base != '' && "
+                f"steps.scope.outputs.{lane} || '' }}}}",
+            )
+        base_fetch = next(step for step in probe["steps"] if step.get("name") == "Fetch merge-group base commit")
+        self.assertIn("--depth=1", base_fetch["run"])
+        self.assertLess(probe["steps"].index(base_fetch), probe["steps"].index(probe_scope))
+
         gate = self.jobs["mobile-release-eligibility"]
-        self.assertTrue(set(variant_to_pr) <= set(gate["needs"]))
+        self.assertTrue(set(variant_to_pr) | {"merge-group-scope"} <= set(gate["needs"]))
         source = (REPO_ROOT / ".github/workflows/mobile-app-checks.yml").read_text(encoding="utf-8")
         gate_source = source.split("  mobile-release-eligibility:\n", 1)[1].split("  post-merge-failure-issues:\n", 1)[0]
         self.assertIn('if [[ "$CHANGES_RESULT" != skipped ]]', gate_source)
+        self.assertIn('if [[ "$lane_selected" == false ]]', gate_source)
+        self.assertIn('if [[ "$result" != skipped ]]', gate_source)
         self.assertIn('if [[ "$scope_ready" != true ]]', gate_source)
         self.assertIn('if [[ "$selected" != true && "$selected" != false ]]', gate_source)
         self.assertIn('if [[ "$result" != success ]]', gate_source)

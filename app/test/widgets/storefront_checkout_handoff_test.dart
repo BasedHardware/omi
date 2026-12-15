@@ -517,8 +517,11 @@ void main() {
     final data = PlanStorefront.fromJson(json);
     final price = _plan(data, 'plus').priceFor('month')!;
     usage.debugSetSubscription(UserSubscriptionResponse(
-      subscription:
-          Subscription(plan: PlanType.plus, status: SubscriptionStatus.active, currentPriceId: data.current!.priceId),
+      subscription: Subscription(
+          plan: PlanType.plus,
+          status: SubscriptionStatus.active,
+          stripeSubscriptionId: 'sub_fixture',
+          currentPriceId: data.current!.priceId),
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
@@ -573,8 +576,11 @@ void main() {
     expect(price.ctaLabel, r'Switch to yearly · save US$39.98');
     expect(price.id, 'price_plus_year');
     usage.debugSetSubscription(UserSubscriptionResponse(
-      subscription:
-          Subscription(plan: PlanType.plus, status: SubscriptionStatus.active, currentPriceId: data.current!.priceId),
+      subscription: Subscription(
+          plan: PlanType.plus,
+          status: SubscriptionStatus.active,
+          stripeSubscriptionId: 'sub_fixture',
+          currentPriceId: data.current!.priceId),
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
@@ -733,7 +739,11 @@ void main() {
     expect(data.current!.cancelAtPeriodEnd, isTrue);
     usage.debugSetSubscription(UserSubscriptionResponse(
       subscription: Subscription(
-          plan: PlanType.plus, status: SubscriptionStatus.active, cancelAtPeriodEnd: false, currentPriceId: price.id),
+          plan: PlanType.plus,
+          status: SubscriptionStatus.active,
+          cancelAtPeriodEnd: false,
+          stripeSubscriptionId: 'sub_fixture',
+          currentPriceId: price.id),
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,

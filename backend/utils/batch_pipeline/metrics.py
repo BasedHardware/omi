@@ -212,6 +212,11 @@ def age_seconds(started: float | None, now: float) -> float:
 
 
 QUEUE_SAMPLE_FRESH_SECONDS = 60.0
+# The age and HPA capacity gauges refresh at most every 45 s (3 x METRICS_SAMPLE_SECONDS) and are
+# stamped when their Firestore reads start, so reads that end more than 15 s late blanked the
+# capacity series between refreshes (FailedGetExternalMetric). 90 s tolerates one slow refresh
+# and stays inside the adapter's 120 s capacity cutoff (#28590).
+CAPACITY_SAMPLE_FRESH_SECONDS = 90.0
 # The queue sampler's admissible ready count is capped at the HPA saturation point (SCA-6363); one
 # uncapped count per priority this often keeps the backlog series true for dashboards.
 READY_UNCAPPED_SAMPLE_SECONDS = 300.0
@@ -859,7 +864,7 @@ class QueueMetrics:
         return not lever_enabled('batch_metrics_oldest_leader') or (
             self._worker_sample_visible()
             and observed is not None
-            and time.monotonic() - observed < QUEUE_SAMPLE_FRESH_SECONDS
+            and time.monotonic() - observed < CAPACITY_SAMPLE_FRESH_SECONDS
         )
 
     def _uncapped_elected(self) -> bool:
