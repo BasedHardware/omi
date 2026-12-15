@@ -156,12 +156,10 @@ func (a *Authenticator) lookupDocument(ctx context.Context, hash string, useCach
 		return credential{}, unknownKey()
 	}
 	if useCache {
-		// The Lua fill never writes over a marker, and as in Python its outcome does not
-		// decide the answer: the marker read after the stamp does. A Redis error is raised,
-		// as fill_if_active raises.
-		if _, err := a.cache.fill(ctx, hash, key); err != nil {
-			return credential{}, internalError()
-		}
+		// The Lua fill never writes over a marker, and as in Python its outcome, a Redis
+		// error included, does not decide the answer: cache_dev_api_key fails open
+		// (redis_db.py:145-160, :918) and the marker read after the stamp decides.
+		a.cache.fill(ctx, hash, key)
 	}
 	// Python fills, then stamps (dev_api_key.py:302-324).
 	switch err := a.touch(ctx, key.UserID, key.KeyID, a.now.Now()); {
@@ -227,7 +225,7 @@ func unknownKey() *apix.Error {
 }
 
 // internalError is FastAPI's answer to an exception nothing handles, which is what Python's
-// key check raises on a Firestore or Redis failure in the lookup, the fill or the stamp:
+// key check raises on a Firestore failure in the lookup or the stamp:
 // 500, text/plain "Internal Server Error" (Starlette's ServerErrorMiddleware).
 func internalError() *apix.Error {
 	return &apix.Error{

@@ -74,26 +74,23 @@ func (c Cache) read(ctx context.Context, hash string) (credential, markerState, 
 	return key, active, valid
 }
 
-// fill writes the positive entry unless the marker exists. It returns the Redis error, and
-// otherwise active for a written entry, revoked for a refused one, unknown for any other reply.
-func (c Cache) fill(ctx context.Context, hash string, key credential) (markerState, error) {
+// fill writes the positive entry unless the marker exists: active for a written entry,
+// revoked for a refused one, unknown for a Redis error or any other reply.
+func (c Cache) fill(ctx context.Context, hash string, key credential) markerState {
 	payload, err := json.Marshal(key)
 	if err != nil {
-		return unknown, err
+		return unknown
 	}
 	reply, err := c.client.Do(ctx, "EVAL", fillScript, "2", markerKey(hash), contextKey(hash), "3600", string(payload))
-	if err != nil {
-		return unknown, err
-	}
-	if reply.Nil || reply.Str != "" || reply.Items != nil {
-		return unknown, nil
+	if err != nil || reply.Nil || reply.Str != "" || reply.Items != nil {
+		return unknown
 	}
 	switch reply.Int {
 	case 0:
-		return revoked, nil
+		return revoked
 	case 1:
-		return active, nil
+		return active
 	default:
-		return unknown, nil
+		return unknown
 	}
 }

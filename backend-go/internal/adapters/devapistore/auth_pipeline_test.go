@@ -91,9 +91,10 @@ func TestDeletingOwnerOnACacheMissGetsPythonsForbidden(t *testing.T) {
 		`{"detail":{"code":"account_deletion_in_progress","status":"pending","retryable":false}}`)
 }
 
-// D4. Python's key check handles no Firestore or Redis exception in the lookup, the fill or
-// the stamp, so FastAPI answers 500 text/plain "Internal Server Error". The stamp's NotFound
-// is the one handled case (401).
+// D4. Python's key check handles no Firestore exception in the lookup or the stamp, so
+// FastAPI answers 500 text/plain "Internal Server Error". The stamp's NotFound is the one
+// handled case (401). A Redis error in the fill fails open, as in Python (replay case
+// redis-fill-error).
 func TestStoreFailureInTheKeyCheckAnswersPythonsUnhandled500(t *testing.T) {
 	t.Parallel()
 	failure := errors.New("rpc error: code = Unavailable")
@@ -106,9 +107,6 @@ func TestStoreFailureInTheKeyCheckAnswersPythonsUnhandled500(t *testing.T) {
 		}},
 		{"stamp", func(b *authBench) {
 			b.auth.touch = func(context.Context, string, string, time.Time) error { return failure }
-		}},
-		{"redis fill", func(b *authBench) {
-			b.probe.fault = func(args []string) bool { return args[0] == "EVAL" }
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
