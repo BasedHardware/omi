@@ -113,6 +113,8 @@ func applyTranscript(data map[string]any, t readmodel.Transcript) (bool, error) 
 		return false, nil
 	case "unavailable":
 		return false, fmt.Errorf("rowprep: transcript %s unavailable: %w", t.Form, errPython)
+	case "unprovable":
+		return false, fmt.Errorf("rowprep: transcript %s: %w", t.Form, readmodel.ErrUnprovable)
 	case "dropped":
 		delete(data, fieldSegments)
 		delete(data, "transcript_segments_compressed")

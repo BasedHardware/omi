@@ -1,7 +1,6 @@
 package pagefill
 
 import (
-	"fmt"
 	"maps"
 	"time"
 
@@ -95,7 +94,7 @@ func (f *filler) consume(s readmodel.Stored, storageRows, hidden int, branch str
 func after(s *readmodel.Stored) (*readmodel.Position, error) {
 	p, ok := position(*s)
 	if !ok {
-		return nil, fmt.Errorf("pagefill: resume after a row whose created_at is not a timestamp")
+		return nil, ErrRefillNotTimestamp
 	}
 	return &p, nil
 }

@@ -24,6 +24,10 @@ import (
 // ErrUnsupported is a request pagefill does not serve. offset > 0 stays on Python by route rule.
 var ErrUnsupported = errors.New("pagefill: offset pages are served by Python")
 
+// ErrRefillNotTimestamp is a refill after a row whose created_at is not a timestamp: Python
+// resumes after any ordering value, Go's Position cannot express it, so Go refuses the page.
+var ErrRefillNotTimestamp = errors.New("pagefill: resume after a row whose created_at is not a timestamp")
+
 const (
 	// hiddenCap is _HIDDEN_ROW_PAGE_SKIP_CAP: a page under a request budget skips at most this
 	// many hidden rows. The list route always has a budget, so the 64-row unbudgeted cap of

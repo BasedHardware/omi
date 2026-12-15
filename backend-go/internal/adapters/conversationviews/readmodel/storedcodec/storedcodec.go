@@ -46,6 +46,7 @@ const (
 	outcomeEmpty       readmodel.TranscriptOutcome = "empty"
 	outcomeDropped     readmodel.TranscriptOutcome = "dropped"
 	outcomeUnavailable readmodel.TranscriptOutcome = "unavailable"
+	outcomeUnprovable  readmodel.TranscriptOutcome = "unprovable"
 )
 
 // Transcript decodes f["transcript_segments"] for owner as prepare_conversation_for_read does.
@@ -61,6 +62,8 @@ const (
 //     foreign object-lake pointers).
 //   - "dropped": a standard compressed blob failed; Python pops transcript_segments and
 //     transcript_segments_compressed.
+//   - "unprovable": Python may decode the stored value where Go cannot reproduce it exactly
+//     (ErrUnprovable); the caller refuses the row with a counted reason, never a 500.
 //   - "unavailable": Python raises (multipart failure, a well-formed lake pointer with the
 //     prod lake bucket unset), or keeps a value that is not a list, which its response model
 //     then rejects.
@@ -100,7 +103,7 @@ func enhanced(c crypt.Codec, owner string, raw any, compressed bool) readmodel.T
 		return readmodel.Transcript{Form: formInline, Outcome: outcomeUnavailable}
 	}
 	if errors.Is(err, ErrUnprovable) {
-		return readmodel.Transcript{Form: form, Outcome: outcomeUnavailable}
+		return readmodel.Transcript{Form: form, Outcome: outcomeUnprovable}
 	}
 	if err != nil {
 		return readmodel.Transcript{Form: form, Outcome: outcomeEmpty, Segments: []any{}}
@@ -123,7 +126,7 @@ func standard(raw any, compressed bool) readmodel.Transcript {
 		}
 		parsed, err := zlibJSON(v)
 		if errors.Is(err, ErrUnprovable) {
-			return readmodel.Transcript{Form: formCompressed, Outcome: outcomeUnavailable}
+			return readmodel.Transcript{Form: formCompressed, Outcome: outcomeUnprovable}
 		}
 		list, ok := parsed.([]any)
 		if err != nil || !ok || !allMaps(list) {

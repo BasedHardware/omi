@@ -338,3 +338,12 @@ func TestVisibleErrors(t *testing.T) {
 		})
 	}
 }
+
+// TestRefillAfterNonTimestampIsTheSentinel: the integration counts this refusal by matching
+// ErrRefillNotTimestamp, so it must be the exported sentinel, not text.
+func TestRefillAfterNonTimestampIsTheSentinel(t *testing.T) {
+	_, err := after(&readmodel.Stored{ID: "c1", Fields: map[string]any{"created_at": "2026-12-15"}})
+	if !errors.Is(err, ErrRefillNotTimestamp) {
+		t.Fatalf("after(non-timestamp) = %v; want ErrRefillNotTimestamp", err)
+	}
+}
