@@ -9812,6 +9812,2912 @@
   },
   {
    "admission": null,
+   "case": "raise-locked-structured-none/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "$raises": "TypeError"
+   },
+   "row": {
+    "apps_results": [
+     {
+      "app_id": "app-1",
+      "content": "result"
+     }
+    ],
+    "capture_coverage": {
+     "state": "complete"
+    },
+    "created_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "deleted": false,
+    "discarded": false,
+    "excluded_speakers": [],
+    "external_data": {
+     "k": "v"
+    },
+    "finished_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "folder_id": "folder-1",
+    "geolocation": {
+     "latitude": 1.5,
+     "longitude": 2.5
+    },
+    "has_photos": false,
+    "home_list_transcript_evidence": {
+     "owner_speech": true
+    },
+    "id": "conv-full",
+    "idle_backlog": false,
+    "is_locked": true,
+    "language": "en",
+    "live_summary": {
+     "text": "live preview"
+    },
+    "match_snippets": [
+     "planned the week"
+    ],
+    "owner_identity_observation_sha256": "feedface",
+    "owner_recognition_diagnostics": {
+     "score": 0.5
+    },
+    "photos": [],
+    "plugins_results": [
+     {
+      "content": "result",
+      "plugin_id": "p-1"
+     }
+    ],
+    "processing_tier": "standard",
+    "source": "omi",
+    "speaker_match_scores": {
+     "SPEAKER_00": 0.91
+    },
+    "speaker_resolution": {
+     "input_membership_sha256": "abc",
+     "owner_profile_compared": true,
+     "version": 2
+    },
+    "starred": true,
+    "started_at": {
+     "$dt": "2026-12-12T11:55:00+00:00"
+    },
+    "status": "completed",
+    "structured": null,
+    "suggested_summarization_apps": [
+     "app-2"
+    ],
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "person_id": "person-1",
+      "provider_speaker": "A",
+      "speaker": "SPEAKER_00",
+      "speaker_grouping_internal": {
+       "y": 2
+      },
+      "speaker_grouping_shadow": {
+       "x": 1
+      },
+      "speaker_grouping_shadow_expires_at": {
+       "$dt": "2026-12-15T12:00:00+00:00"
+      },
+      "speaker_match_scores": {
+       "person-1": 0.8
+      },
+      "speaker_word_seconds": 2.0,
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ],
+    "updated_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "user_title": "",
+    "v3_live_summary": {
+     "sealed": "cache receipt"
+    },
+    "visibility": "private"
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "raise-locked-structured-none/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "$raises": "TypeError"
+   },
+   "row": {
+    "apps_results": [
+     {
+      "app_id": "app-1",
+      "content": "result"
+     }
+    ],
+    "capture_coverage": {
+     "state": "complete"
+    },
+    "created_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "deleted": false,
+    "discarded": false,
+    "excluded_speakers": [],
+    "external_data": {
+     "k": "v"
+    },
+    "finished_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "folder_id": "folder-1",
+    "geolocation": {
+     "latitude": 1.5,
+     "longitude": 2.5
+    },
+    "has_photos": false,
+    "home_list_transcript_evidence": {
+     "owner_speech": true
+    },
+    "id": "conv-full",
+    "idle_backlog": false,
+    "is_locked": true,
+    "language": "en",
+    "live_summary": {
+     "text": "live preview"
+    },
+    "match_snippets": [
+     "planned the week"
+    ],
+    "owner_identity_observation_sha256": "feedface",
+    "owner_recognition_diagnostics": {
+     "score": 0.5
+    },
+    "photos": [],
+    "plugins_results": [
+     {
+      "content": "result",
+      "plugin_id": "p-1"
+     }
+    ],
+    "processing_tier": "standard",
+    "source": "omi",
+    "speaker_match_scores": {
+     "SPEAKER_00": 0.91
+    },
+    "speaker_resolution": {
+     "input_membership_sha256": "abc",
+     "owner_profile_compared": true,
+     "version": 2
+    },
+    "starred": true,
+    "started_at": {
+     "$dt": "2026-12-12T11:55:00+00:00"
+    },
+    "status": "completed",
+    "structured": null,
+    "suggested_summarization_apps": [
+     "app-2"
+    ],
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "person_id": "person-1",
+      "provider_speaker": "A",
+      "speaker": "SPEAKER_00",
+      "speaker_grouping_internal": {
+       "y": 2
+      },
+      "speaker_grouping_shadow": {
+       "x": 1
+      },
+      "speaker_grouping_shadow_expires_at": {
+       "$dt": "2026-12-15T12:00:00+00:00"
+      },
+      "speaker_match_scores": {
+       "person-1": 0.8
+      },
+      "speaker_word_seconds": 2.0,
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ],
+    "updated_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "user_title": "",
+    "v3_live_summary": {
+     "sealed": "cache receipt"
+    },
+    "visibility": "private"
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "raise-locked-structured-zero/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "$raises": "TypeError"
+   },
+   "row": {
+    "apps_results": [
+     {
+      "app_id": "app-1",
+      "content": "result"
+     }
+    ],
+    "capture_coverage": {
+     "state": "complete"
+    },
+    "created_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "deleted": false,
+    "discarded": false,
+    "excluded_speakers": [],
+    "external_data": {
+     "k": "v"
+    },
+    "finished_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "folder_id": "folder-1",
+    "geolocation": {
+     "latitude": 1.5,
+     "longitude": 2.5
+    },
+    "has_photos": false,
+    "home_list_transcript_evidence": {
+     "owner_speech": true
+    },
+    "id": "conv-full",
+    "idle_backlog": false,
+    "is_locked": true,
+    "language": "en",
+    "live_summary": {
+     "text": "live preview"
+    },
+    "match_snippets": [
+     "planned the week"
+    ],
+    "owner_identity_observation_sha256": "feedface",
+    "owner_recognition_diagnostics": {
+     "score": 0.5
+    },
+    "photos": [],
+    "plugins_results": [
+     {
+      "content": "result",
+      "plugin_id": "p-1"
+     }
+    ],
+    "processing_tier": "standard",
+    "source": "omi",
+    "speaker_match_scores": {
+     "SPEAKER_00": 0.91
+    },
+    "speaker_resolution": {
+     "input_membership_sha256": "abc",
+     "owner_profile_compared": true,
+     "version": 2
+    },
+    "starred": true,
+    "started_at": {
+     "$dt": "2026-12-12T11:55:00+00:00"
+    },
+    "status": "completed",
+    "structured": 0,
+    "suggested_summarization_apps": [
+     "app-2"
+    ],
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "person_id": "person-1",
+      "provider_speaker": "A",
+      "speaker": "SPEAKER_00",
+      "speaker_grouping_internal": {
+       "y": 2
+      },
+      "speaker_grouping_shadow": {
+       "x": 1
+      },
+      "speaker_grouping_shadow_expires_at": {
+       "$dt": "2026-12-15T12:00:00+00:00"
+      },
+      "speaker_match_scores": {
+       "person-1": 0.8
+      },
+      "speaker_word_seconds": 2.0,
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ],
+    "updated_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "user_title": "",
+    "v3_live_summary": {
+     "sealed": "cache receipt"
+    },
+    "visibility": "private"
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "raise-locked-structured-zero/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "$raises": "TypeError"
+   },
+   "row": {
+    "apps_results": [
+     {
+      "app_id": "app-1",
+      "content": "result"
+     }
+    ],
+    "capture_coverage": {
+     "state": "complete"
+    },
+    "created_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "deleted": false,
+    "discarded": false,
+    "excluded_speakers": [],
+    "external_data": {
+     "k": "v"
+    },
+    "finished_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "folder_id": "folder-1",
+    "geolocation": {
+     "latitude": 1.5,
+     "longitude": 2.5
+    },
+    "has_photos": false,
+    "home_list_transcript_evidence": {
+     "owner_speech": true
+    },
+    "id": "conv-full",
+    "idle_backlog": false,
+    "is_locked": true,
+    "language": "en",
+    "live_summary": {
+     "text": "live preview"
+    },
+    "match_snippets": [
+     "planned the week"
+    ],
+    "owner_identity_observation_sha256": "feedface",
+    "owner_recognition_diagnostics": {
+     "score": 0.5
+    },
+    "photos": [],
+    "plugins_results": [
+     {
+      "content": "result",
+      "plugin_id": "p-1"
+     }
+    ],
+    "processing_tier": "standard",
+    "source": "omi",
+    "speaker_match_scores": {
+     "SPEAKER_00": 0.91
+    },
+    "speaker_resolution": {
+     "input_membership_sha256": "abc",
+     "owner_profile_compared": true,
+     "version": 2
+    },
+    "starred": true,
+    "started_at": {
+     "$dt": "2026-12-12T11:55:00+00:00"
+    },
+    "status": "completed",
+    "structured": 0,
+    "suggested_summarization_apps": [
+     "app-2"
+    ],
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "person_id": "person-1",
+      "provider_speaker": "A",
+      "speaker": "SPEAKER_00",
+      "speaker_grouping_internal": {
+       "y": 2
+      },
+      "speaker_grouping_shadow": {
+       "x": 1
+      },
+      "speaker_grouping_shadow_expires_at": {
+       "$dt": "2026-12-15T12:00:00+00:00"
+      },
+      "speaker_match_scores": {
+       "person-1": 0.8
+      },
+      "speaker_word_seconds": 2.0,
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ],
+    "updated_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "user_title": "",
+    "v3_live_summary": {
+     "sealed": "cache receipt"
+    },
+    "visibility": "private"
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "raise-locked-structured-text-step-off/show_held=false",
+   "env": {
+    "HOME_STEP_PROJECTION": "off"
+   },
+   "kind": "list",
+   "out": {
+    "$raises": "ValueError"
+   },
+   "row": {
+    "apps_results": [
+     {
+      "app_id": "app-1",
+      "content": "result"
+     }
+    ],
+    "capture_coverage": {
+     "state": "complete"
+    },
+    "created_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "deleted": false,
+    "discarded": false,
+    "excluded_speakers": [],
+    "external_data": {
+     "k": "v"
+    },
+    "finished_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "folder_id": "folder-1",
+    "geolocation": {
+     "latitude": 1.5,
+     "longitude": 2.5
+    },
+    "has_photos": false,
+    "home_list_transcript_evidence": {
+     "owner_speech": true
+    },
+    "id": "conv-full",
+    "idle_backlog": false,
+    "is_locked": true,
+    "language": "en",
+    "live_summary": {
+     "text": "live preview"
+    },
+    "match_snippets": [
+     "planned the week"
+    ],
+    "owner_identity_observation_sha256": "feedface",
+    "owner_recognition_diagnostics": {
+     "score": 0.5
+    },
+    "photos": [],
+    "plugins_results": [
+     {
+      "content": "result",
+      "plugin_id": "p-1"
+     }
+    ],
+    "processing_tier": "standard",
+    "source": "omi",
+    "speaker_match_scores": {
+     "SPEAKER_00": 0.91
+    },
+    "speaker_resolution": {
+     "input_membership_sha256": "abc",
+     "owner_profile_compared": true,
+     "version": 2
+    },
+    "starred": true,
+    "started_at": {
+     "$dt": "2026-12-12T11:55:00+00:00"
+    },
+    "status": "completed",
+    "structured": "notes",
+    "suggested_summarization_apps": [
+     "app-2"
+    ],
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "person_id": "person-1",
+      "provider_speaker": "A",
+      "speaker": "SPEAKER_00",
+      "speaker_grouping_internal": {
+       "y": 2
+      },
+      "speaker_grouping_shadow": {
+       "x": 1
+      },
+      "speaker_grouping_shadow_expires_at": {
+       "$dt": "2026-12-15T12:00:00+00:00"
+      },
+      "speaker_match_scores": {
+       "person-1": 0.8
+      },
+      "speaker_word_seconds": 2.0,
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ],
+    "updated_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "user_title": "",
+    "v3_live_summary": {
+     "sealed": "cache receipt"
+    },
+    "visibility": "private"
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "raise-locked-structured-text-step-off/show_held=true",
+   "env": {
+    "HOME_STEP_PROJECTION": "off"
+   },
+   "kind": "list",
+   "out": {
+    "$raises": "ValueError"
+   },
+   "row": {
+    "apps_results": [
+     {
+      "app_id": "app-1",
+      "content": "result"
+     }
+    ],
+    "capture_coverage": {
+     "state": "complete"
+    },
+    "created_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "deleted": false,
+    "discarded": false,
+    "excluded_speakers": [],
+    "external_data": {
+     "k": "v"
+    },
+    "finished_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "folder_id": "folder-1",
+    "geolocation": {
+     "latitude": 1.5,
+     "longitude": 2.5
+    },
+    "has_photos": false,
+    "home_list_transcript_evidence": {
+     "owner_speech": true
+    },
+    "id": "conv-full",
+    "idle_backlog": false,
+    "is_locked": true,
+    "language": "en",
+    "live_summary": {
+     "text": "live preview"
+    },
+    "match_snippets": [
+     "planned the week"
+    ],
+    "owner_identity_observation_sha256": "feedface",
+    "owner_recognition_diagnostics": {
+     "score": 0.5
+    },
+    "photos": [],
+    "plugins_results": [
+     {
+      "content": "result",
+      "plugin_id": "p-1"
+     }
+    ],
+    "processing_tier": "standard",
+    "source": "omi",
+    "speaker_match_scores": {
+     "SPEAKER_00": 0.91
+    },
+    "speaker_resolution": {
+     "input_membership_sha256": "abc",
+     "owner_profile_compared": true,
+     "version": 2
+    },
+    "starred": true,
+    "started_at": {
+     "$dt": "2026-12-12T11:55:00+00:00"
+    },
+    "status": "completed",
+    "structured": "notes",
+    "suggested_summarization_apps": [
+     "app-2"
+    ],
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "person_id": "person-1",
+      "provider_speaker": "A",
+      "speaker": "SPEAKER_00",
+      "speaker_grouping_internal": {
+       "y": 2
+      },
+      "speaker_grouping_shadow": {
+       "x": 1
+      },
+      "speaker_grouping_shadow_expires_at": {
+       "$dt": "2026-12-15T12:00:00+00:00"
+      },
+      "speaker_match_scores": {
+       "person-1": 0.8
+      },
+      "speaker_word_seconds": 2.0,
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ],
+    "updated_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "user_title": "",
+    "v3_live_summary": {
+     "sealed": "cache receipt"
+    },
+    "visibility": "private"
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "serves-locked-structured-empty-text/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "apps_results": [],
+    "capture_coverage": {
+     "state": "complete"
+    },
+    "created_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "deleted": false,
+    "discarded": false,
+    "excluded_speakers": [],
+    "external_data": {
+     "k": "v"
+    },
+    "finished_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "folder_id": "folder-1",
+    "geolocation": {
+     "latitude": 1.5,
+     "longitude": 2.5
+    },
+    "has_photos": false,
+    "home_step": "ready",
+    "id": "conv-full",
+    "idle_backlog": false,
+    "is_locked": true,
+    "language": "en",
+    "match_snippets": [],
+    "photos": [],
+    "plugins_results": [],
+    "processing_tier": "standard",
+    "source": "omi",
+    "speaker_resolution": {
+     "version": 2
+    },
+    "starred": true,
+    "started_at": {
+     "$dt": "2026-12-12T11:55:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "action_items": [],
+     "events": []
+    },
+    "suggested_summarization_apps": [],
+    "transcript_segments": [],
+    "updated_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "user_title": "",
+    "visibility": "private"
+   },
+   "row": {
+    "apps_results": [
+     {
+      "app_id": "app-1",
+      "content": "result"
+     }
+    ],
+    "capture_coverage": {
+     "state": "complete"
+    },
+    "created_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "deleted": false,
+    "discarded": false,
+    "excluded_speakers": [],
+    "external_data": {
+     "k": "v"
+    },
+    "finished_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "folder_id": "folder-1",
+    "geolocation": {
+     "latitude": 1.5,
+     "longitude": 2.5
+    },
+    "has_photos": false,
+    "home_list_transcript_evidence": {
+     "owner_speech": true
+    },
+    "id": "conv-full",
+    "idle_backlog": false,
+    "is_locked": true,
+    "language": "en",
+    "live_summary": {
+     "text": "live preview"
+    },
+    "match_snippets": [
+     "planned the week"
+    ],
+    "owner_identity_observation_sha256": "feedface",
+    "owner_recognition_diagnostics": {
+     "score": 0.5
+    },
+    "photos": [],
+    "plugins_results": [
+     {
+      "content": "result",
+      "plugin_id": "p-1"
+     }
+    ],
+    "processing_tier": "standard",
+    "source": "omi",
+    "speaker_match_scores": {
+     "SPEAKER_00": 0.91
+    },
+    "speaker_resolution": {
+     "input_membership_sha256": "abc",
+     "owner_profile_compared": true,
+     "version": 2
+    },
+    "starred": true,
+    "started_at": {
+     "$dt": "2026-12-12T11:55:00+00:00"
+    },
+    "status": "completed",
+    "structured": "",
+    "suggested_summarization_apps": [
+     "app-2"
+    ],
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "person_id": "person-1",
+      "provider_speaker": "A",
+      "speaker": "SPEAKER_00",
+      "speaker_grouping_internal": {
+       "y": 2
+      },
+      "speaker_grouping_shadow": {
+       "x": 1
+      },
+      "speaker_grouping_shadow_expires_at": {
+       "$dt": "2026-12-15T12:00:00+00:00"
+      },
+      "speaker_match_scores": {
+       "person-1": 0.8
+      },
+      "speaker_word_seconds": 2.0,
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ],
+    "updated_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "user_title": "",
+    "v3_live_summary": {
+     "sealed": "cache receipt"
+    },
+    "visibility": "private"
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "serves-locked-structured-empty-text/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "apps_results": [],
+    "capture_coverage": {
+     "state": "complete"
+    },
+    "created_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "deleted": false,
+    "discarded": false,
+    "excluded_speakers": [],
+    "external_data": {
+     "k": "v"
+    },
+    "finished_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "folder_id": "folder-1",
+    "geolocation": {
+     "latitude": 1.5,
+     "longitude": 2.5
+    },
+    "has_photos": false,
+    "home_step": "ready",
+    "id": "conv-full",
+    "idle_backlog": false,
+    "is_locked": true,
+    "language": "en",
+    "match_snippets": [],
+    "photos": [],
+    "plugins_results": [],
+    "processing_tier": "standard",
+    "source": "omi",
+    "speaker_resolution": {
+     "version": 2
+    },
+    "starred": true,
+    "started_at": {
+     "$dt": "2026-12-12T11:55:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "action_items": [],
+     "events": []
+    },
+    "suggested_summarization_apps": [],
+    "transcript_segments": [],
+    "updated_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "user_title": "",
+    "visibility": "private"
+   },
+   "row": {
+    "apps_results": [
+     {
+      "app_id": "app-1",
+      "content": "result"
+     }
+    ],
+    "capture_coverage": {
+     "state": "complete"
+    },
+    "created_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "deleted": false,
+    "discarded": false,
+    "excluded_speakers": [],
+    "external_data": {
+     "k": "v"
+    },
+    "finished_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "folder_id": "folder-1",
+    "geolocation": {
+     "latitude": 1.5,
+     "longitude": 2.5
+    },
+    "has_photos": false,
+    "home_list_transcript_evidence": {
+     "owner_speech": true
+    },
+    "id": "conv-full",
+    "idle_backlog": false,
+    "is_locked": true,
+    "language": "en",
+    "live_summary": {
+     "text": "live preview"
+    },
+    "match_snippets": [
+     "planned the week"
+    ],
+    "owner_identity_observation_sha256": "feedface",
+    "owner_recognition_diagnostics": {
+     "score": 0.5
+    },
+    "photos": [],
+    "plugins_results": [
+     {
+      "content": "result",
+      "plugin_id": "p-1"
+     }
+    ],
+    "processing_tier": "standard",
+    "source": "omi",
+    "speaker_match_scores": {
+     "SPEAKER_00": 0.91
+    },
+    "speaker_resolution": {
+     "input_membership_sha256": "abc",
+     "owner_profile_compared": true,
+     "version": 2
+    },
+    "starred": true,
+    "started_at": {
+     "$dt": "2026-12-12T11:55:00+00:00"
+    },
+    "status": "completed",
+    "structured": "",
+    "suggested_summarization_apps": [
+     "app-2"
+    ],
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "person_id": "person-1",
+      "provider_speaker": "A",
+      "speaker": "SPEAKER_00",
+      "speaker_grouping_internal": {
+       "y": 2
+      },
+      "speaker_grouping_shadow": {
+       "x": 1
+      },
+      "speaker_grouping_shadow_expires_at": {
+       "$dt": "2026-12-15T12:00:00+00:00"
+      },
+      "speaker_match_scores": {
+       "person-1": 0.8
+      },
+      "speaker_word_seconds": 2.0,
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ],
+    "updated_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "user_title": "",
+    "v3_live_summary": {
+     "sealed": "cache receipt"
+    },
+    "visibility": "private"
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "serves-locked-structured-empty-list/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "apps_results": [],
+    "capture_coverage": {
+     "state": "complete"
+    },
+    "created_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "deleted": false,
+    "discarded": false,
+    "excluded_speakers": [],
+    "external_data": {
+     "k": "v"
+    },
+    "finished_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "folder_id": "folder-1",
+    "geolocation": {
+     "latitude": 1.5,
+     "longitude": 2.5
+    },
+    "has_photos": false,
+    "home_step": "ready",
+    "id": "conv-full",
+    "idle_backlog": false,
+    "is_locked": true,
+    "language": "en",
+    "match_snippets": [],
+    "photos": [],
+    "plugins_results": [],
+    "processing_tier": "standard",
+    "source": "omi",
+    "speaker_resolution": {
+     "version": 2
+    },
+    "starred": true,
+    "started_at": {
+     "$dt": "2026-12-12T11:55:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "action_items": [],
+     "events": []
+    },
+    "suggested_summarization_apps": [],
+    "transcript_segments": [],
+    "updated_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "user_title": "",
+    "visibility": "private"
+   },
+   "row": {
+    "apps_results": [
+     {
+      "app_id": "app-1",
+      "content": "result"
+     }
+    ],
+    "capture_coverage": {
+     "state": "complete"
+    },
+    "created_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "deleted": false,
+    "discarded": false,
+    "excluded_speakers": [],
+    "external_data": {
+     "k": "v"
+    },
+    "finished_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "folder_id": "folder-1",
+    "geolocation": {
+     "latitude": 1.5,
+     "longitude": 2.5
+    },
+    "has_photos": false,
+    "home_list_transcript_evidence": {
+     "owner_speech": true
+    },
+    "id": "conv-full",
+    "idle_backlog": false,
+    "is_locked": true,
+    "language": "en",
+    "live_summary": {
+     "text": "live preview"
+    },
+    "match_snippets": [
+     "planned the week"
+    ],
+    "owner_identity_observation_sha256": "feedface",
+    "owner_recognition_diagnostics": {
+     "score": 0.5
+    },
+    "photos": [],
+    "plugins_results": [
+     {
+      "content": "result",
+      "plugin_id": "p-1"
+     }
+    ],
+    "processing_tier": "standard",
+    "source": "omi",
+    "speaker_match_scores": {
+     "SPEAKER_00": 0.91
+    },
+    "speaker_resolution": {
+     "input_membership_sha256": "abc",
+     "owner_profile_compared": true,
+     "version": 2
+    },
+    "starred": true,
+    "started_at": {
+     "$dt": "2026-12-12T11:55:00+00:00"
+    },
+    "status": "completed",
+    "structured": [],
+    "suggested_summarization_apps": [
+     "app-2"
+    ],
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "person_id": "person-1",
+      "provider_speaker": "A",
+      "speaker": "SPEAKER_00",
+      "speaker_grouping_internal": {
+       "y": 2
+      },
+      "speaker_grouping_shadow": {
+       "x": 1
+      },
+      "speaker_grouping_shadow_expires_at": {
+       "$dt": "2026-12-15T12:00:00+00:00"
+      },
+      "speaker_match_scores": {
+       "person-1": 0.8
+      },
+      "speaker_word_seconds": 2.0,
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ],
+    "updated_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "user_title": "",
+    "v3_live_summary": {
+     "sealed": "cache receipt"
+    },
+    "visibility": "private"
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "serves-locked-structured-empty-list/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "apps_results": [],
+    "capture_coverage": {
+     "state": "complete"
+    },
+    "created_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "deleted": false,
+    "discarded": false,
+    "excluded_speakers": [],
+    "external_data": {
+     "k": "v"
+    },
+    "finished_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "folder_id": "folder-1",
+    "geolocation": {
+     "latitude": 1.5,
+     "longitude": 2.5
+    },
+    "has_photos": false,
+    "home_step": "ready",
+    "id": "conv-full",
+    "idle_backlog": false,
+    "is_locked": true,
+    "language": "en",
+    "match_snippets": [],
+    "photos": [],
+    "plugins_results": [],
+    "processing_tier": "standard",
+    "source": "omi",
+    "speaker_resolution": {
+     "version": 2
+    },
+    "starred": true,
+    "started_at": {
+     "$dt": "2026-12-12T11:55:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "action_items": [],
+     "events": []
+    },
+    "suggested_summarization_apps": [],
+    "transcript_segments": [],
+    "updated_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "user_title": "",
+    "visibility": "private"
+   },
+   "row": {
+    "apps_results": [
+     {
+      "app_id": "app-1",
+      "content": "result"
+     }
+    ],
+    "capture_coverage": {
+     "state": "complete"
+    },
+    "created_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "deleted": false,
+    "discarded": false,
+    "excluded_speakers": [],
+    "external_data": {
+     "k": "v"
+    },
+    "finished_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "folder_id": "folder-1",
+    "geolocation": {
+     "latitude": 1.5,
+     "longitude": 2.5
+    },
+    "has_photos": false,
+    "home_list_transcript_evidence": {
+     "owner_speech": true
+    },
+    "id": "conv-full",
+    "idle_backlog": false,
+    "is_locked": true,
+    "language": "en",
+    "live_summary": {
+     "text": "live preview"
+    },
+    "match_snippets": [
+     "planned the week"
+    ],
+    "owner_identity_observation_sha256": "feedface",
+    "owner_recognition_diagnostics": {
+     "score": 0.5
+    },
+    "photos": [],
+    "plugins_results": [
+     {
+      "content": "result",
+      "plugin_id": "p-1"
+     }
+    ],
+    "processing_tier": "standard",
+    "source": "omi",
+    "speaker_match_scores": {
+     "SPEAKER_00": 0.91
+    },
+    "speaker_resolution": {
+     "input_membership_sha256": "abc",
+     "owner_profile_compared": true,
+     "version": 2
+    },
+    "starred": true,
+    "started_at": {
+     "$dt": "2026-12-12T11:55:00+00:00"
+    },
+    "status": "completed",
+    "structured": [],
+    "suggested_summarization_apps": [
+     "app-2"
+    ],
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "person_id": "person-1",
+      "provider_speaker": "A",
+      "speaker": "SPEAKER_00",
+      "speaker_grouping_internal": {
+       "y": 2
+      },
+      "speaker_grouping_shadow": {
+       "x": 1
+      },
+      "speaker_grouping_shadow_expires_at": {
+       "$dt": "2026-12-15T12:00:00+00:00"
+      },
+      "speaker_match_scores": {
+       "person-1": 0.8
+      },
+      "speaker_word_seconds": 2.0,
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ],
+    "updated_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "user_title": "",
+    "v3_live_summary": {
+     "sealed": "cache receipt"
+    },
+    "visibility": "private"
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "raise-structured-text/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "$raises": "AttributeError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "discarded": false,
+    "finished_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "id": "conv-ready",
+    "started_at": {
+     "$dt": "2026-12-13T11:50:00+00:00"
+    },
+    "status": "completed",
+    "structured": "notes",
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "speaker": "SPEAKER_00",
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ]
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "raise-structured-text/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "$raises": "AttributeError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "discarded": false,
+    "finished_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "id": "conv-ready",
+    "started_at": {
+     "$dt": "2026-12-13T11:50:00+00:00"
+    },
+    "status": "completed",
+    "structured": "notes",
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "speaker": "SPEAKER_00",
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ]
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "serves-structured-text-step-off/show_held=false",
+   "env": {
+    "HOME_STEP_PROJECTION": "off"
+   },
+   "kind": "list",
+   "out": {
+    "created_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "discarded": false,
+    "finished_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "id": "conv-ready",
+    "started_at": {
+     "$dt": "2026-12-13T11:50:00+00:00"
+    },
+    "status": "completed",
+    "structured": "notes",
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "speaker": "SPEAKER_00",
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ]
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "discarded": false,
+    "finished_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "id": "conv-ready",
+    "started_at": {
+     "$dt": "2026-12-13T11:50:00+00:00"
+    },
+    "status": "completed",
+    "structured": "notes",
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "speaker": "SPEAKER_00",
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ]
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "serves-structured-text-step-off/show_held=true",
+   "env": {
+    "HOME_STEP_PROJECTION": "off"
+   },
+   "kind": "list",
+   "out": {
+    "created_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "discarded": false,
+    "finished_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "id": "conv-ready",
+    "started_at": {
+     "$dt": "2026-12-13T11:50:00+00:00"
+    },
+    "status": "completed",
+    "structured": "notes",
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "speaker": "SPEAKER_00",
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ]
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "discarded": false,
+    "finished_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "id": "conv-ready",
+    "started_at": {
+     "$dt": "2026-12-13T11:50:00+00:00"
+    },
+    "status": "completed",
+    "structured": "notes",
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "speaker": "SPEAKER_00",
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ]
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "raise-hold-structured-list-step-off/show_held=false",
+   "env": {
+    "HOME_STEP_PROJECTION": "off"
+   },
+   "kind": "list",
+   "out": {
+    "$raises": "TypeError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": [
+     "x"
+    ],
+    "transcript_segments": []
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "raise-hold-structured-list-step-off/show_held=true",
+   "env": {
+    "HOME_STEP_PROJECTION": "off"
+   },
+   "kind": "list",
+   "out": {
+    "$raises": "TypeError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": [
+     "x"
+    ],
+    "transcript_segments": []
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "raise-owner-dict-completed/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "$raises": "TypeError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "discarded": false,
+    "finished_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "id": "conv-ready",
+    "record_lane_owner": {
+     "lane": "x"
+    },
+    "started_at": {
+     "$dt": "2026-12-13T11:50:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "emoji": "📅",
+     "overview": "We planned the week.",
+     "title": "Weekly planning sync"
+    },
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "speaker": "SPEAKER_00",
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ]
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "raise-owner-dict-completed/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "$raises": "TypeError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "discarded": false,
+    "finished_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "id": "conv-ready",
+    "record_lane_owner": {
+     "lane": "x"
+    },
+    "started_at": {
+     "$dt": "2026-12-13T11:50:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "emoji": "📅",
+     "overview": "We planned the week.",
+     "title": "Weekly planning sync"
+    },
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "speaker": "SPEAKER_00",
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ]
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "serves-owner-list-processing/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "finished_at": {
+     "$dt": "2026-12-14T11:55:00+00:00"
+    },
+    "home_step": "writing_notes",
+    "id": "c",
+    "record_lane_owner": [
+     "x"
+    ],
+    "status": "processing",
+    "structured": {
+     "title": "Budget review"
+    }
+   },
+   "row": {
+    "finished_at": {
+     "$dt": "2026-12-14T11:55:00+00:00"
+    },
+    "id": "c",
+    "record_lane_owner": [
+     "x"
+    ],
+    "status": "processing",
+    "structured": {
+     "title": "Budget review"
+    }
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "serves-owner-list-processing/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "finished_at": {
+     "$dt": "2026-12-14T11:55:00+00:00"
+    },
+    "home_step": "writing_notes",
+    "id": "c",
+    "record_lane_owner": [
+     "x"
+    ],
+    "status": "processing",
+    "structured": {
+     "title": "Budget review"
+    }
+   },
+   "row": {
+    "finished_at": {
+     "$dt": "2026-12-14T11:55:00+00:00"
+    },
+    "id": "c",
+    "record_lane_owner": [
+     "x"
+    ],
+    "status": "processing",
+    "structured": {
+     "title": "Budget review"
+    }
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "raise-latency-owner-list-ready/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "$raises": "TypeError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T11:55:00+00:00"
+    },
+    "id": "c",
+    "record_lane_owner": [
+     "x"
+    ],
+    "status": "processing",
+    "structured": {
+     "title": "Live recap"
+    },
+    "tile_state": "live",
+    "v3_derived": true
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "raise-latency-owner-list-ready/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "$raises": "TypeError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T11:55:00+00:00"
+    },
+    "id": "c",
+    "record_lane_owner": [
+     "x"
+    ],
+    "status": "processing",
+    "structured": {
+     "title": "Live recap"
+    },
+    "tile_state": "live",
+    "v3_derived": true
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "raise-blocked-reason-dict/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "$raises": "TypeError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "discarded": false,
+    "finished_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "id": "conv-ready",
+    "started_at": {
+     "$dt": "2026-12-13T11:50:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "emoji": "📅",
+     "overview": "We planned the week.",
+     "title": "Weekly planning sync"
+    },
+    "summary_blocked_reason": {
+     "r": 1
+    },
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "speaker": "SPEAKER_00",
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ]
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "raise-blocked-reason-dict/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "$raises": "TypeError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "discarded": false,
+    "finished_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "id": "conv-ready",
+    "started_at": {
+     "$dt": "2026-12-13T11:50:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "emoji": "📅",
+     "overview": "We planned the week.",
+     "title": "Weekly planning sync"
+    },
+    "summary_blocked_reason": {
+     "r": 1
+    },
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "speaker": "SPEAKER_00",
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ]
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "raise-retry-status-dict/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "$raises": "TypeError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "record_upload_failed": true,
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": {
+     "s": 1
+    },
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "raise-retry-status-dict/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "$raises": "TypeError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "record_upload_failed": true,
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": {
+     "s": 1
+    },
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "raise-receipt-spans-number/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "$raises": "TypeError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-empty-stt",
+    "record_lane_owner": "batch_live_v1",
+    "record_projection_revision": 4,
+    "record_transcription_empty": {
+     "pending_generation": [
+      {
+       "$dt": "2026-12-14T09:00:00+00:00"
+      },
+      null
+     ],
+     "projection_revision": 4,
+     "spans": 5,
+     "version": 1
+    },
+    "server_batch_audio_closed": true,
+    "server_batch_audio_end": 1765700060.5,
+    "server_batch_audio_start": 1765700000.0,
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "raise-receipt-spans-number/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "$raises": "TypeError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T09:00:00+00:00"
+    },
+    "id": "conv-empty-stt",
+    "record_lane_owner": "batch_live_v1",
+    "record_projection_revision": 4,
+    "record_transcription_empty": {
+     "pending_generation": [
+      {
+       "$dt": "2026-12-14T09:00:00+00:00"
+      },
+      null
+     ],
+     "projection_revision": 4,
+     "spans": 5,
+     "version": 1
+    },
+    "server_batch_audio_closed": true,
+    "server_batch_audio_end": 1765700060.5,
+    "server_batch_audio_start": 1765700000.0,
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "raise-segments-number/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "$raises": "TypeError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "discarded": false,
+    "finished_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "id": "conv-ready",
+    "started_at": {
+     "$dt": "2026-12-13T11:50:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "emoji": "📅",
+     "overview": "We planned the week.",
+     "title": "Weekly planning sync"
+    },
+    "transcript_segments": 5
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "raise-segments-number/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "$raises": "TypeError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "discarded": false,
+    "finished_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "id": "conv-ready",
+    "started_at": {
+     "$dt": "2026-12-13T11:50:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "emoji": "📅",
+     "overview": "We planned the week.",
+     "title": "Weekly planning sync"
+    },
+    "transcript_segments": 5
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "raise-max-age-overflow/show_held=false",
+   "env": {
+    "HOME_TRANSCRIPTION_MAX_AGE_SECONDS": "99999999999999999999"
+   },
+   "kind": "list",
+   "out": {
+    "$raises": "OverflowError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "raise-max-age-overflow/show_held=true",
+   "env": {
+    "HOME_TRANSCRIPTION_MAX_AGE_SECONDS": "99999999999999999999"
+   },
+   "kind": "list",
+   "out": {
+    "$raises": "OverflowError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "raise-failed-hold-deadline-overflow/show_held=false",
+   "env": {
+    "HOME_TRANSCRIPTION_MAX_AGE_SECONDS": "99999999999999999999"
+   },
+   "kind": "list",
+   "out": {
+    "$raises": "OverflowError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "record_upload_failed": true,
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "raise-failed-hold-deadline-overflow/show_held=true",
+   "env": {
+    "HOME_TRANSCRIPTION_MAX_AGE_SECONDS": "99999999999999999999"
+   },
+   "kind": "list",
+   "out": {
+    "$raises": "OverflowError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "record_upload_failed": true,
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "raise-deadline-seconds-overflow/show_held=false",
+   "env": {
+    "HOME_TRANSCRIPTION_DEADLINE_SECONDS": "99999999999999"
+   },
+   "kind": "list",
+   "out": {
+    "$raises": "OverflowError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": null,
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "raise-deadline-seconds-overflow/show_held=true",
+   "env": {
+    "HOME_TRANSCRIPTION_DEADLINE_SECONDS": "99999999999999"
+   },
+   "kind": "list",
+   "out": {
+    "$raises": "OverflowError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": null,
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "raise-anchor-year-9999/show_held=false",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "$raises": "OverflowError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "9999-12-31T12:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "raise-anchor-year-9999/show_held=true",
+   "env": {},
+   "kind": "list",
+   "out": {
+    "$raises": "OverflowError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "9999-12-31T12:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "serves-processing-age-huge/show_held=false",
+   "env": {
+    "HOME_PROCESSING_MAX_AGE_SECONDS": "99999999999999999999"
+   },
+   "kind": "list",
+   "out": {
+    "finished_at": {
+     "$dt": "2025-11-09T12:00:00+00:00"
+    },
+    "home_step": "transcribing",
+    "id": "c",
+    "status": "processing",
+    "structured": {}
+   },
+   "row": {
+    "finished_at": {
+     "$dt": "2025-11-09T12:00:00+00:00"
+    },
+    "id": "c",
+    "status": "processing",
+    "structured": {}
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "serves-processing-age-huge/show_held=true",
+   "env": {
+    "HOME_PROCESSING_MAX_AGE_SECONDS": "99999999999999999999"
+   },
+   "kind": "list",
+   "out": {
+    "finished_at": {
+     "$dt": "2025-11-09T12:00:00+00:00"
+    },
+    "home_step": "transcribing",
+    "id": "c",
+    "status": "processing",
+    "structured": {}
+   },
+   "row": {
+    "finished_at": {
+     "$dt": "2025-11-09T12:00:00+00:00"
+    },
+    "id": "c",
+    "status": "processing",
+    "structured": {}
+   },
+   "show_held": true
+  },
+  {
+   "admission": null,
+   "case": "detail-raise-hold-structured-list",
+   "env": {},
+   "kind": "detail",
+   "out": {
+    "$raises": "TypeError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": [
+     "x"
+    ],
+    "transcript_segments": []
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "detail-raise-retry-status-dict",
+   "env": {},
+   "kind": "detail",
+   "out": {
+    "$raises": "TypeError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "record_upload_failed": true,
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": {
+     "s": 1
+    },
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "detail-raise-max-age-overflow",
+   "env": {
+    "HOME_TRANSCRIPTION_MAX_AGE_SECONDS": "99999999999999999999"
+   },
+   "kind": "detail",
+   "out": {
+    "$raises": "OverflowError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "detail-raise-anchor-year-9999",
+   "env": {},
+   "kind": "detail",
+   "out": {
+    "$raises": "OverflowError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "9999-12-31T12:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "detail-raise-failed-hold-deadline-overflow",
+   "env": {
+    "HOME_TRANSCRIPTION_MAX_AGE_SECONDS": "99999999999999999999"
+   },
+   "kind": "detail",
+   "out": {
+    "$raises": "OverflowError"
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "finished_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "home_transcription_deadline_at": {
+     "$dt": "2026-12-14T13:00:00+00:00"
+    },
+    "home_transcription_pending_at": {
+     "$dt": "2026-12-14T11:00:00+00:00"
+    },
+    "id": "conv-batch",
+    "record_lane_owner": "batch_sync_v1",
+    "record_upload_failed": true,
+    "started_at": {
+     "$dt": "2026-12-14T10:40:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "",
+     "title": ""
+    },
+    "transcript_segments": []
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "detail-serves-segments-number",
+   "env": {},
+   "kind": "detail",
+   "out": {
+    "created_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "discarded": false,
+    "finished_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "id": "conv-ready",
+    "started_at": {
+     "$dt": "2026-12-13T11:50:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "emoji": "📅",
+     "overview": "We planned the week.",
+     "title": "Weekly planning sync"
+    },
+    "transcript_segments": 5
+   },
+   "row": {
+    "created_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "discarded": false,
+    "finished_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "id": "conv-ready",
+    "started_at": {
+     "$dt": "2026-12-13T11:50:00+00:00"
+    },
+    "status": "completed",
+    "structured": {
+     "emoji": "📅",
+     "overview": "We planned the week.",
+     "title": "Weekly planning sync"
+    },
+    "transcript_segments": 5
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
+   "case": "detail-serves-locked-structured-none",
+   "env": {},
+   "kind": "detail",
+   "out": {
+    "apps_results": [
+     {
+      "app_id": "app-1",
+      "content": "result"
+     }
+    ],
+    "capture_coverage": {
+     "state": "complete"
+    },
+    "created_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "deleted": false,
+    "discarded": false,
+    "excluded_speakers": [],
+    "external_data": {
+     "k": "v"
+    },
+    "finished_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "folder_id": "folder-1",
+    "geolocation": {
+     "latitude": 1.5,
+     "longitude": 2.5
+    },
+    "has_photos": false,
+    "home_list_transcript_evidence": {
+     "owner_speech": true
+    },
+    "id": "conv-full",
+    "idle_backlog": false,
+    "is_locked": true,
+    "language": "en",
+    "live_summary": {
+     "text": "live preview"
+    },
+    "match_snippets": [
+     "planned the week"
+    ],
+    "owner_identity_observation_sha256": "feedface",
+    "owner_recognition_diagnostics": {
+     "score": 0.5
+    },
+    "photos": [],
+    "plugins_results": [
+     {
+      "content": "result",
+      "plugin_id": "p-1"
+     }
+    ],
+    "processing_tier": "standard",
+    "source": "omi",
+    "speaker_match_scores": {
+     "SPEAKER_00": 0.91
+    },
+    "speaker_resolution": {
+     "input_membership_sha256": "abc",
+     "owner_profile_compared": true,
+     "version": 2
+    },
+    "starred": true,
+    "started_at": {
+     "$dt": "2026-12-12T11:55:00+00:00"
+    },
+    "status": "completed",
+    "structured": null,
+    "suggested_summarization_apps": [
+     "app-2"
+    ],
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "person_id": "person-1",
+      "provider_speaker": "A",
+      "speaker": "SPEAKER_00",
+      "speaker_grouping_internal": {
+       "y": 2
+      },
+      "speaker_grouping_shadow": {
+       "x": 1
+      },
+      "speaker_grouping_shadow_expires_at": {
+       "$dt": "2026-12-15T12:00:00+00:00"
+      },
+      "speaker_match_scores": {
+       "person-1": 0.8
+      },
+      "speaker_word_seconds": 2.0,
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ],
+    "updated_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "user_title": "",
+    "v3_live_summary": {
+     "sealed": "cache receipt"
+    },
+    "visibility": "private"
+   },
+   "row": {
+    "apps_results": [
+     {
+      "app_id": "app-1",
+      "content": "result"
+     }
+    ],
+    "capture_coverage": {
+     "state": "complete"
+    },
+    "created_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "deleted": false,
+    "discarded": false,
+    "excluded_speakers": [],
+    "external_data": {
+     "k": "v"
+    },
+    "finished_at": {
+     "$dt": "2026-12-12T12:00:00+00:00"
+    },
+    "folder_id": "folder-1",
+    "geolocation": {
+     "latitude": 1.5,
+     "longitude": 2.5
+    },
+    "has_photos": false,
+    "home_list_transcript_evidence": {
+     "owner_speech": true
+    },
+    "id": "conv-full",
+    "idle_backlog": false,
+    "is_locked": true,
+    "language": "en",
+    "live_summary": {
+     "text": "live preview"
+    },
+    "match_snippets": [
+     "planned the week"
+    ],
+    "owner_identity_observation_sha256": "feedface",
+    "owner_recognition_diagnostics": {
+     "score": 0.5
+    },
+    "photos": [],
+    "plugins_results": [
+     {
+      "content": "result",
+      "plugin_id": "p-1"
+     }
+    ],
+    "processing_tier": "standard",
+    "source": "omi",
+    "speaker_match_scores": {
+     "SPEAKER_00": 0.91
+    },
+    "speaker_resolution": {
+     "input_membership_sha256": "abc",
+     "owner_profile_compared": true,
+     "version": 2
+    },
+    "starred": true,
+    "started_at": {
+     "$dt": "2026-12-12T11:55:00+00:00"
+    },
+    "status": "completed",
+    "structured": null,
+    "suggested_summarization_apps": [
+     "app-2"
+    ],
+    "transcript_segments": [
+     {
+      "end": 2.5,
+      "id": "seg-1",
+      "is_user": false,
+      "person_id": "person-1",
+      "provider_speaker": "A",
+      "speaker": "SPEAKER_00",
+      "speaker_grouping_internal": {
+       "y": 2
+      },
+      "speaker_grouping_shadow": {
+       "x": 1
+      },
+      "speaker_grouping_shadow_expires_at": {
+       "$dt": "2026-12-15T12:00:00+00:00"
+      },
+      "speaker_match_scores": {
+       "person-1": 0.8
+      },
+      "speaker_word_seconds": 2.0,
+      "start": 0.0,
+      "text": "We planned the week."
+     }
+    ],
+    "updated_at": {
+     "$dt": "2026-12-13T12:00:00+00:00"
+    },
+    "user_title": "",
+    "v3_live_summary": {
+     "sealed": "cache receipt"
+    },
+    "visibility": "private"
+   },
+   "show_held": false
+  },
+  {
+   "admission": null,
    "case": "detail-ready",
    "env": {},
    "kind": "detail",

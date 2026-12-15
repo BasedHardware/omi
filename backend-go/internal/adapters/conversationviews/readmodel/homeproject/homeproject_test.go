@@ -3,6 +3,7 @@ package homeproject
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -30,6 +31,9 @@ type oracleFile struct {
 	Now   string       `json:"now"`
 	Cases []oracleCase `json:"cases"`
 }
+
+// minRaiseCases is how many recorded calls Python raises on: each raising input, list and detail.
+const minRaiseCases = 35
 
 // minListTaps is the lane's done-check floor for homeproject list rows.
 const minListTaps = 35
@@ -154,9 +158,10 @@ func diff(path string, want, got any) string {
 	return ""
 }
 
-func run(t *testing.T, now time.Time, c oracleCase) map[string]any {
+// run calls the projection on a case's row; the caller's row is returned for the purity check.
+func run(t *testing.T, now time.Time, c oracleCase) (out map[string]any, row readmodel.Row, err error) {
 	t.Helper()
-	row := readmodel.Row(decode(t, c.Row))
+	row = readmodel.Row(decode(t, c.Row))
 	var adm *readmodel.Admission
 	if c.Admission != nil {
 		a := readmodel.Admission(*c.Admission)
@@ -164,9 +169,28 @@ func run(t *testing.T, now time.Time, c oracleCase) map[string]any {
 	}
 	cfg := readmodel.HomeConfig(c.Env)
 	if c.Kind == "detail" {
-		return DetailHold(row, adm, now, cfg)
+		out, err = DetailHold(row, adm, now, cfg)
+	} else {
+		out, err = ListRow(row, readmodel.ListRowInputs{ShowHeld: c.ShowHeld, Admission: adm, Now: now, Config: cfg})
 	}
-	return ListRow(row, readmodel.ListRowInputs{ShowHeld: c.ShowHeld, Admission: adm, Now: now, Config: cfg})
+	return out, row, err
+}
+
+// checkRaise holds the raise rule: Go refuses with a *RaiseError exactly where Python raised.
+// It reports whether the case is a raise.
+func checkRaise(t *testing.T, want map[string]any, out map[string]any, err error) bool {
+	t.Helper()
+	pyErr, raised := want["$raises"]
+	var raise *RaiseError
+	switch {
+	case raised && !errors.As(err, &raise):
+		t.Fatalf("python raises %v; go returned err %v and served %v", pyErr, err, out != nil)
+	case raised && out != nil:
+		t.Fatalf("python raises %v; go served a row with %v", pyErr, err)
+	case !raised && err != nil:
+		t.Fatalf("python serves the row; go refused: %v", err)
+	}
+	return raised
 }
 
 // TestMatchesPythonOracle replays every recorded oracle call and compares the whole served dict.
@@ -178,10 +202,24 @@ func TestMatchesPythonOracle(t *testing.T) {
 			list++
 		}
 		t.Run(c.Case, func(t *testing.T) {
-			if d := diff("row", decode(t, c.Out), run(t, now, c)); d != "" {
+			want := decode(t, c.Out)
+			got, _, err := run(t, now, c)
+			if checkRaise(t, want, got, err) {
+				return
+			}
+			if d := diff("row", want, got); d != "" {
 				t.Fatal(d)
 			}
 		})
+	}
+	raises := 0
+	for _, c := range cases {
+		if strings.Contains(string(c.Out), `"$raises"`) {
+			raises++
+		}
+	}
+	if raises < minRaiseCases {
+		t.Fatalf("%d raising cases, want at least %d", raises, minRaiseCases)
 	}
 	if list < minListTaps {
 		t.Fatalf("%d list cases, want at least %d", list, minListTaps)
@@ -201,7 +239,11 @@ func TestListRowSurvivingKeysMatchPython(t *testing.T) {
 		}
 		walked++
 		t.Run(c.Case, func(t *testing.T) {
-			in, want, got := decode(t, c.Row), decode(t, c.Out), run(t, now, c)
+			in, want := decode(t, c.Row), decode(t, c.Out)
+			got, _, err := run(t, now, c)
+			if checkRaise(t, want, got, err) {
+				t.Fatal("the full rows must serve")
+			}
 			walkKeys(t, "row", in, want, got)
 		})
 	}
@@ -249,17 +291,8 @@ func TestInputRowUnchanged(t *testing.T) {
 	now, cases := loadOracle(t)
 	for _, c := range cases {
 		t.Run(c.Case, func(t *testing.T) {
-			row := readmodel.Row(decode(t, c.Row))
-			var adm *readmodel.Admission
-			if c.Admission != nil {
-				a := readmodel.Admission(*c.Admission)
-				adm = &a
-			}
-			if c.Kind == "detail" {
-				DetailHold(row, adm, now, readmodel.HomeConfig(c.Env))
-			} else {
-				ListRow(row, readmodel.ListRowInputs{ShowHeld: c.ShowHeld, Admission: adm, Now: now, Config: c.Env})
-			}
+			got, row, err := run(t, now, c)
+			checkRaise(t, decode(t, c.Out), got, err)
 			if d := diff("row", decode(t, c.Row), map[string]any(row)); d != "" {
 				t.Fatal(d)
 			}

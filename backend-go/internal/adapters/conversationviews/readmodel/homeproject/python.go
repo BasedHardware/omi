@@ -3,6 +3,7 @@ package homeproject
 // Python semantics the projection relies on: text safety, splitting, parsing, truthiness.
 
 import (
+	"errors"
 	"math"
 	"regexp"
 	"strconv"
@@ -217,6 +218,10 @@ func pyInt(s string) (int64, bool) {
 		return 0, false
 	}
 	n, err := strconv.ParseInt(strings.ReplaceAll(t, "_", ""), 10, 64)
+	if errors.Is(err, strconv.ErrRange) {
+		// Python's int has no bound: keep the sign, as a value past every comparison.
+		return n, true
+	}
 	return n, err == nil
 }
 
@@ -349,22 +354,13 @@ func asMap(v any) (map[string]any, bool) {
 	return nil, false
 }
 
-// structuredOf is row.get('structured') or {}.
+// structuredOf is row.get('structured') or {} where Python only tests it (present,
+// untitled_pending): a value that is not a dict reads as empty.
 func structuredOf(row map[string]any) map[string]any {
 	if m, ok := asMap(row[keyStructured]); ok {
 		return m
 	}
 	return map[string]any{}
-}
-
-// setTitle is {**(row.get('structured') or {}), 'title': title} on the row's own copy.
-func setTitle(row map[string]any, title any) {
-	m, ok := asMap(row[keyStructured])
-	if !ok {
-		m = map[string]any{}
-		row[keyStructured] = m
-	}
-	m[keyTitle] = title
 }
 
 // truthy is Python's bool(v) for the values a decoded row holds.

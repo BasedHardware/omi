@@ -12,12 +12,12 @@ import (
 )
 
 // emptyCaptureApplies is empty_capture.applies.
-func (p projector) emptyCaptureApplies(row map[string]any) bool {
+func (p *projector) emptyCaptureApplies(row map[string]any) bool {
 	if !p.cfg.staleEmptyNoise || row[keyStatus] != "in_progress" || row["record_lane_owner"] != "batch_live_v1" ||
 		!isFalse(row["has_content"]) || userCurated(row) {
 		return false
 	}
-	structured := structuredOf(row)
+	structured := p.structuredGet(row)
 	if present(structured) || validTitle(structured[keyTitle]) != "" || summaryOwed(row) {
 		return false
 	}
@@ -38,7 +38,7 @@ func (p projector) emptyCaptureApplies(row map[string]any) bool {
 	return p.emptyCaptureExpired(row)
 }
 
-func (p projector) emptyCaptureExpired(row map[string]any) bool {
+func (p *projector) emptyCaptureExpired(row map[string]any) bool {
 	for _, key := range []string{"home_transcription_deadline_at", "episode_transcription_deadline_at"} {
 		if deadline, ok := asTime(row[key]); ok && deadline.After(p.now) {
 			return false
@@ -62,7 +62,7 @@ func (p projector) emptyCaptureExpired(row map[string]any) bool {
 }
 
 // emptyCaptureProject is empty_capture.project; it reports whether it rewrote the row.
-func (p projector) emptyCaptureProject(row map[string]any) bool {
+func (p *projector) emptyCaptureProject(row map[string]any) bool {
 	if !p.emptyCaptureApplies(row) {
 		return false
 	}
@@ -71,38 +71,36 @@ func (p projector) emptyCaptureProject(row map[string]any) bool {
 		row[keyHomeStep] = stepNoise
 	}
 	row[keySummaryRetryable] = false
-	setTitle(row, noSummaryTitle)
+	p.setTitle(row, noSummaryTitle)
 	return true
 }
 
 // legacyEmptyWire is legacy_empty_wire.project.
-func (p projector) legacyEmptyWire(row map[string]any, noise bool) {
-	if !noise || !p.cfg.settledEmptyWire || !emptyTerminalResult(row) {
+func (p *projector) legacyEmptyWire(row map[string]any, noise bool) {
+	if !noise || !p.cfg.settledEmptyWire || !p.emptyTerminalResult(row) {
 		return
 	}
-	if validTitle(structuredOf(row)[keyTitle]) != "" {
+	if validTitle(p.structuredGet(row)[keyTitle]) != "" {
 		return
 	}
-	setTitle(row, noSummaryTitle)
+	p.setTitle(row, noSummaryTitle)
 }
 
 // emptyTerminalResult is legacy_empty_wire.empty_terminal_result.
-func emptyTerminalResult(row map[string]any) bool {
-	if row[keyStatus] != statusCompleted || !sttTerminal(row) {
+func (p *projector) emptyTerminalResult(row map[string]any) bool {
+	if row[keyStatus] != statusCompleted || !p.sttTerminal(row) {
 		return false
 	}
-	if segments, ok := row[keyTranscripts].([]any); ok {
-		for _, s := range segments {
-			if m, ok := asMap(s); ok && strNonBlank(m["text"]) {
-				return false
-			}
+	for _, s := range p.iterate(row[keyTranscripts], keyTranscripts) {
+		if m, ok := asMap(s); ok && strNonBlank(m["text"]) {
+			return false
 		}
 	}
 	return !present(structuredOf(row)) && !summaryLanded(row) && !summaryOwed(row)
 }
 
 // sttTerminal is batch_pipeline.empty_transcription.terminal.
-func sttTerminal(row map[string]any) bool {
+func (p *projector) sttTerminal(row map[string]any) bool {
 	receipt, ok := asMap(row["record_transcription_empty"])
 	if !ok || !pyEq(receipt["version"], int64(1)) || !truthy(row["record_projection_revision"]) ||
 		!pyEq(receipt["projection_revision"], row["record_projection_revision"]) ||
@@ -115,8 +113,7 @@ func sttTerminal(row map[string]any) bool {
 	if !ok || end <= start {
 		return false
 	}
-	spans := asList(receipt["spans"])
-	for _, s := range spans {
+	for _, s := range p.iterate(receipt["spans"], "receipt_spans") {
 		span, ok := asMap(s)
 		if !ok {
 			continue
@@ -160,7 +157,7 @@ func exactNumber(v any) (float64, bool) {
 }
 
 // holdProject is transcribing_hold.project.
-func (p projector) holdProject(row map[string]any, homeList bool, adm *readmodel.Admission) {
+func (p *projector) holdProject(row map[string]any, homeList bool, adm *readmodel.Admission) {
 	if p.emptyCaptureProject(row) {
 		return
 	}
@@ -188,13 +185,13 @@ func (p projector) holdProject(row map[string]any, homeList bool, adm *readmodel
 }
 
 // holdAdmitted is the admission == 'processing' answer.
-func (p projector) holdAdmitted(row map[string]any, admission string, homeList bool) {
+func (p *projector) holdAdmitted(row map[string]any, admission string, homeList bool) {
 	title := row["user_title"]
 	if !truthy(title) {
 		title = transcribingTitle
 	}
 	row[keyStatus] = statusProcessing
-	setTitle(row, title)
+	p.setTitle(row, title)
 	row[keySummaryRetryable] = false
 	row["transcription_admission"] = admission
 	if homeList && p.cfg.stepEnabled {
@@ -203,13 +200,14 @@ func (p projector) holdAdmitted(row map[string]any, admission string, homeList b
 }
 
 // holdPresent is the bounded wait's Transcribing… or Couldn't transcribe answer.
-func (p projector) holdPresent(row map[string]any, receiptFailed bool, admission *string) {
-	failed := receiptFailed || !p.now.Before(p.deadline(row))
+func (p *projector) holdPresent(row map[string]any, receiptFailed bool, admission *string) {
+	deadline := p.deadline(row)
+	failed := receiptFailed || !p.now.Before(deadline)
 	row[keyStatus] = statusProcessing
-	setTitle(row, transcribingTitle)
+	p.setTitle(row, transcribingTitle)
 	if failed {
 		row[keyStatus] = statusCompleted
-		setTitle(row, failedTitle)
+		p.setTitle(row, failedTitle)
 	}
 	if p.cfg.queueHold && !receiptFailed {
 		row[keySummaryRetryable] = false
@@ -223,17 +221,17 @@ func (p projector) holdPresent(row map[string]any, receiptFailed bool, admission
 }
 
 // holdApplies is transcribing_hold.applies (stored=False).
-func (p projector) holdApplies(row map[string]any) bool {
+func (p *projector) holdApplies(row map[string]any) bool {
 	return p.unprojectedBatchCapture(row) && p.hasWaitClock(row) && !strNonBlank(row["user_title"]) &&
 		untitledPending(structuredOf(row))
 }
 
-func (p projector) unprojectedBatchCapture(row map[string]any) bool {
-	return p.cfg.presentationGate && row[keyStatus] == statusCompleted && batchOwned(row) &&
+func (p *projector) unprojectedBatchCapture(row map[string]any) bool {
+	return p.cfg.presentationGate && row[keyStatus] == statusCompleted && p.batchOwned(row) &&
 		!truthy(row["record_projection_revision"]) && !truthy(row[keyTranscripts])
 }
 
-func (p projector) hasWaitClock(row map[string]any) bool {
+func (p *projector) hasWaitClock(row map[string]any) bool {
 	if _, ok := asTime(row["home_transcription_deadline_at"]); ok {
 		return true
 	}
@@ -241,9 +239,8 @@ func (p projector) hasWaitClock(row map[string]any) bool {
 	return ok && p.cfg.sealWait && p.cfg.queueHold
 }
 
-func batchOwned(row map[string]any) bool {
-	owner := row["record_lane_owner"]
-	return owner == "batch_live_v1" || owner == "batch_sync_v1"
+func (p *projector) batchOwned(row map[string]any) bool {
+	return p.inSet(row["record_lane_owner"], "record_lane_owner", "batch_live_v1", "batch_sync_v1")
 }
 
 // holdFailed is transcribing_hold.failed.
@@ -253,14 +250,14 @@ func holdFailed(row map[string]any) bool {
 }
 
 // waitStartedAt is transcribing_hold.wait_started_at.
-func (p projector) waitStartedAt(row map[string]any, prefix string) (time.Time, bool) {
+func (p *projector) waitStartedAt(row map[string]any, prefix string) (time.Time, bool) {
 	for _, key := range []string{prefix + "_pending_at", prefix + "_deadline_at", "created_at"} {
 		anchor, ok := clockValue(row[key])
 		if !ok {
 			continue
 		}
 		if strings.HasSuffix(key, "_deadline_at") {
-			anchor = anchor.Add(-time.Duration(p.cfg.deadlineSeconds) * time.Second)
+			anchor = p.addSeconds(anchor, -p.cfg.deadlineSeconds)
 		}
 		return anchor, true
 	}
@@ -269,7 +266,7 @@ func (p projector) waitStartedAt(row map[string]any, prefix string) (time.Time, 
 
 // deadline is transcribing_hold.deadline. Its callers run it only when holdApplies, where
 // Python's ValueError (no server timestamp) cannot happen: a wait clock is a datetime.
-func (p projector) deadline(row map[string]any) time.Time {
+func (p *projector) deadline(row map[string]any) time.Time {
 	prefix := homePrefix
 	if _, episode := asTime(row["episode_transcription_deadline_at"]); episode && p.cfg.sealWait &&
 		!truthy(row["home_transcription_pending_at"]) && !truthy(row["home_transcription_deadline_at"]) {
@@ -287,7 +284,7 @@ func (p projector) deadline(row map[string]any) time.Time {
 			}
 		}
 	}
-	return anchor.Add(time.Duration(p.cfg.transcriptionMaxAge) * time.Second)
+	return p.addSeconds(anchor, p.cfg.transcriptionMaxAge)
 }
 
 // fromTimestamp is datetime.fromtimestamp(v, timezone.utc) for a positive finite number,
@@ -317,21 +314,20 @@ func fromTimestamp(v any) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// retryPending is transcribing_hold.retry_pending.
-func (p projector) retryPending(row map[string]any) bool {
-	switch row[keyStatus] {
-	case statusCompleted, "in_progress", statusProcessing, stepFailed:
-	default:
+// retryPending is transcribing_hold.retry_pending, in Python's order: the owner and status
+// set lookups raise on a dict or list value.
+func (p *projector) retryPending(row map[string]any) bool {
+	if !p.cfg.pendingRetry || !p.batchOwned(row) ||
+		!p.inSet(row[keyStatus], keyStatus, statusCompleted, "in_progress", statusProcessing, stepFailed) {
 		return false
 	}
 	_, home := asTime(row["home_transcription_deadline_at"])
 	_, episode := asTime(row["episode_transcription_deadline_at"])
-	return p.cfg.pendingRetry && batchOwned(row) && (home || episode) &&
-		!truthy(row["record_projection_revision"]) && !truthy(row[keyTranscripts])
+	return (home || episode) && !truthy(row["record_projection_revision"]) && !truthy(row[keyTranscripts])
 }
 
 // pendingAdmission is transcribing_hold._pending_admission.
-func (p projector) pendingAdmission(row map[string]any) bool {
+func (p *projector) pendingAdmission(row map[string]any) bool {
 	if truthy(row["deleted"]) || truthy(row["discarded"]) || truthy(row["is_locked"]) || holdFailed(row) ||
 		!p.unprojectedBatchCapture(row) || summaryLanded(row) {
 		return false

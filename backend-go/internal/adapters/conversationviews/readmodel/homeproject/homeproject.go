@@ -75,11 +75,26 @@ func ConfigKeys() []string {
 	}
 }
 
+// RaiseError means Python raises on this row, so its request answers 500. Go does not serve
+// the row: the integration answers Python's status and counts Reason.
+type RaiseError struct {
+	// Reason names the raise: structured_not_dict, locked_structured_not_dict,
+	// unhashable_<field>, <field>_not_iterable or datetime_overflow.
+	Reason string
+}
+
+func (e *RaiseError) Error() string { return "homeproject: python raises on this row: " + e.Reason }
+
 // ListRow is one served list row: routers/conversations.py finish_page, without the heal.
-func ListRow(r readmodel.Row, in readmodel.ListRowInputs) readmodel.Served {
+// It returns a *RaiseError where Python raises.
+func ListRow(r readmodel.Row, in readmodel.ListRowInputs) (readmodel.Served, error) {
 	p := newProjector(in.Config, in.Now)
 	row := cloneMap(r)
 	step := p.classify(row, in.ShowHeld)
+	if step == stepReady {
+		// home_latency.observe tests record_lane_owner against a set.
+		p.inSet(row["record_lane_owner"], "record_lane_owner", "batch_live_v1", "batch_sync_v1")
+	}
 	if step != "" {
 		row[keyHomeStep] = step
 	}
@@ -87,20 +102,29 @@ func ListRow(r readmodel.Row, in readmodel.ListRowInputs) readmodel.Served {
 	p.legacyEmptyWire(row, step == stepNoise)
 	p.holdProject(row, true, in.Admission)
 	p.historical(row)
-	redactForList(row)
+	p.redactForList(row)
+	if p.err != nil {
+		return nil, p.err
+	}
 	if truthy(row["is_locked"]) {
 		delete(row, "home_list_transcript_evidence")
 	}
-	return readmodel.Served(row)
+	return readmodel.Served(row), nil
 }
 
-// DetailHold is the detail route's transcribing hold and historical projection.
-func DetailHold(r readmodel.Row, a *readmodel.Admission, now time.Time, cfg readmodel.HomeConfig) readmodel.Row {
+// DetailHold is the detail route's transcribing hold and historical projection. It returns
+// a *RaiseError where Python raises.
+func DetailHold(
+	r readmodel.Row, a *readmodel.Admission, now time.Time, cfg readmodel.HomeConfig,
+) (readmodel.Row, error) {
 	p := newProjector(cfg, now)
 	row := cloneMap(r)
 	p.holdProject(row, false, a)
 	p.historical(row)
-	return readmodel.Row(row)
+	if p.err != nil {
+		return nil, p.err
+	}
+	return readmodel.Row(row), nil
 }
 
 // config is HomeConfig parsed the way config/home.py, config/transcription_pending.py,
@@ -112,13 +136,23 @@ type config struct {
 	ageGateSeconds                                                               float64
 }
 
+// projector holds one call's config and clock, and the first place Python would raise.
 type projector struct {
 	cfg config
 	now time.Time
+	err *RaiseError
 }
 
-func newProjector(env readmodel.HomeConfig, now time.Time) projector {
-	return projector{cfg: parseConfig(env), now: micro(now)}
+func newProjector(env readmodel.HomeConfig, now time.Time) *projector {
+	return &projector{cfg: parseConfig(env), now: micro(now)}
+}
+
+// raise records where Python raises. The first raise is the one reported; the projection
+// goes on only so its code stays a straight copy of Python's, and its result is dropped.
+func (p *projector) raise(reason string) {
+	if p.err == nil {
+		p.err = &RaiseError{Reason: reason}
+	}
 }
 
 func parseConfig(env readmodel.HomeConfig) config {
@@ -195,7 +229,7 @@ func firstWeekEnabled(env readmodel.HomeConfig) bool {
 }
 
 // classify is home_step.classify.
-func (p projector) classify(row map[string]any, showHeld bool) string {
+func (p *projector) classify(row map[string]any, showHeld bool) string {
 	if !p.cfg.stepEnabled {
 		return ""
 	}
@@ -203,7 +237,7 @@ func (p projector) classify(row map[string]any, showHeld bool) string {
 		return stepNoise
 	}
 	status := row[keyStatus]
-	structured := structuredOf(row)
+	structured := p.structuredGet(row)
 	titled := strNonBlank(structured[keyTitle])
 	if status == statusProcessing || status == "merging" {
 		return p.classifyProcessing(row, structured, status == statusProcessing, titled)
@@ -218,7 +252,8 @@ func (p projector) classify(row map[string]any, showHeld bool) string {
 		return stepReady
 	}
 	if p.holdApplies(row) {
-		if holdFailed(row) || !p.now.Before(p.deadline(row)) {
+		// Python evaluates deadline(row) before it looks at failed(row).
+		if deadline := p.deadline(row); holdFailed(row) || !p.now.Before(deadline) {
 			return stepFailed
 		}
 		return stepTranscribing
@@ -226,7 +261,7 @@ func (p projector) classify(row map[string]any, showHeld bool) string {
 	return p.classifyCompleted(row, structured, titled, showHeld)
 }
 
-func (p projector) classifyProcessing(row, structured map[string]any, processing, titled bool) string {
+func (p *projector) classifyProcessing(row, structured map[string]any, processing, titled bool) string {
 	if anchor, ok := captureAnchor(row); ok && p.olderThan(anchor, float64(p.cfg.processingMaxAge)) {
 		return stepFailed
 	}
@@ -239,17 +274,17 @@ func (p projector) classifyProcessing(row, structured map[string]any, processing
 	return stepWritingNotes
 }
 
-func (p projector) classifyCompleted(row, structured map[string]any, titled, showHeld bool) string {
+func (p *projector) classifyCompleted(row, structured map[string]any, titled, showHeld bool) string {
 	if row["finalization_status"] == "dead_letter" || truthy(row[keySummaryRetryable]) ||
 		truthy(row["record_upload_failed"]) {
 		return stepFailed
 	}
 	provisional := structured["title_provenance"] == serverMinimum || row["summary_title_provenance"] == serverMinimum
 	emptyOutput := p.cfg.emptyOutputNoise &&
-		(row["summary_blocked_reason"] == "empty_output_exhausted" ||
-			row["summary_blocked_reason"] == "empty_output_lifetime_exhausted") &&
+		p.inSet(row["summary_blocked_reason"], "summary_blocked_reason",
+			"empty_output_exhausted", "empty_output_lifetime_exhausted") &&
 		!present(structured) && !summaryLanded(row) && !summaryOwed(row)
-	if completedBelowFloor(row) || emptyOutput || (p.cfg.settledEmptyWire && emptyTerminalResult(row)) {
+	if completedBelowFloor(row) || emptyOutput || (p.cfg.settledEmptyWire && p.emptyTerminalResult(row)) {
 		return stepNoise
 	}
 	if provisional {
@@ -270,7 +305,7 @@ func (p projector) classifyCompleted(row, structured map[string]any, titled, sho
 	return stepReady
 }
 
-func (p projector) classifyProvisional(row, structured map[string]any, showHeld bool) string {
+func (p *projector) classifyProvisional(row, structured map[string]any, showHeld bool) string {
 	if (summaryOwed(row) && !p.repairWindowClosed(row)) || (showHeld && p.heldForNotes(row)) {
 		return stepWritingNotes
 	}
@@ -290,11 +325,11 @@ func captureAnchor(row map[string]any) (time.Time, bool) {
 	return asTime(row["created_at"])
 }
 
-func (p projector) olderThan(moment time.Time, seconds float64) bool {
+func (p *projector) olderThan(moment time.Time, seconds float64) bool {
 	return p.secondsSince(moment) >= seconds
 }
 
 // secondsSince is timedelta.total_seconds() of now - moment, exact to the microsecond.
-func (p projector) secondsSince(moment time.Time) float64 {
+func (p *projector) secondsSince(moment time.Time) float64 {
 	return float64(microsOf(p.now)-microsOf(moment)) / 1e6
 }

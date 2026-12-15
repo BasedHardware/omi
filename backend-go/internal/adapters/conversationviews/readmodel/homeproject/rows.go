@@ -5,7 +5,7 @@ package homeproject
 import "time"
 
 // historical is historical_projection.project.
-func (p projector) historical(row map[string]any) {
+func (p *projector) historical(row map[string]any) {
 	if row["processing_tier"] == "historical" && !present(row[keyStructured]) && !truthy(row["is_locked"]) &&
 		!truthy(row["discarded"]) && p.cfg.historicalOpen {
 		row["summary_on_open"] = true
@@ -13,18 +13,24 @@ func (p projector) historical(row map[string]any) {
 }
 
 // redactForList is render.redact_conversation_for_list.
-func redactForList(row map[string]any) {
+func (p *projector) redactForList(row map[string]any) {
 	delete(row, "live_summary")
 	delete(row, "v3_live_summary")
 	redactLegacyLiveRecap(row)
-	stripMatchScores(row)
+	p.stripMatchScores(row)
 	omitNoteClaims(row)
 	if !truthy(row["is_locked"]) {
 		return
 	}
-	if structured, ok := asMap(row[keyStructured]); ok {
+	if value, ok := row[keyStructured]; ok {
+		structured, ok := pyDict(value)
+		if !ok {
+			p.raise("locked_structured_not_dict")
+			return
+		}
 		structured["action_items"] = []any{}
 		structured["events"] = []any{}
+		row[keyStructured] = structured
 	}
 	for _, key := range []string{
 		"apps_results", "plugins_results", "suggested_summarization_apps", keyTranscripts, "match_snippets",
@@ -54,7 +60,7 @@ func redactLegacyLiveRecap(row map[string]any) {
 }
 
 // stripMatchScores is render._strip_match_scores, with strip_grouping_internal_fields.
-func stripMatchScores(row map[string]any) {
+func (p *projector) stripMatchScores(row map[string]any) {
 	delete(row, "speaker_match_scores")
 	delete(row, "owner_recognition_diagnostics")
 	delete(row, "owner_identity_observation_sha256")
@@ -62,8 +68,7 @@ func stripMatchScores(row map[string]any) {
 		delete(resolution, "input_membership_sha256")
 		delete(resolution, "owner_profile_compared")
 	}
-	segments := asList(row[keyTranscripts])
-	for _, s := range segments {
+	for _, s := range p.iterate(row[keyTranscripts], keyTranscripts) {
 		segment, ok := asMap(s)
 		if !ok {
 			continue
@@ -123,7 +128,7 @@ func relevanceDiscarded(row map[string]any) bool {
 }
 
 // heldForNotes is fragment_visibility.held_for_notes.
-func (p projector) heldForNotes(row map[string]any) bool {
+func (p *projector) heldForNotes(row map[string]any) bool {
 	hold, _ := asMap(row["sync_processing_hold"])
 	bridge, bridged := asMap(row["sync_bridge_pending"])
 	if !isTrue(hold["held"]) && (!bridged || !truthy(bridge["target_id"])) {
@@ -168,14 +173,14 @@ func summaryLanded(row map[string]any) bool {
 }
 
 // repairWindowClosed is summary_delivery.repair_window_closed.
-func (p projector) repairWindowClosed(row map[string]any) bool {
+func (p *projector) repairWindowClosed(row map[string]any) bool {
 	if p.firstWeekOpen(row) {
 		return false
 	}
 	return p.pastAgeGate(row["summary_first_pending_at"]) || p.pastAgeGate(row["created_at"])
 }
 
-func (p projector) firstWeekOpen(row map[string]any) bool {
+func (p *projector) firstWeekOpen(row map[string]any) bool {
 	if !p.cfg.firstWeek {
 		return false
 	}
@@ -191,7 +196,7 @@ func (p projector) firstWeekOpen(row map[string]any) bool {
 }
 
 // pastAgeGate is summary_delivery._past_age_gate.
-func (p projector) pastAgeGate(v any) bool {
+func (p *projector) pastAgeGate(v any) bool {
 	if p.cfg.ageGateSeconds == 0 {
 		return false
 	}

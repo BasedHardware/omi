@@ -615,7 +615,111 @@ LIST_CASES = [
     ),
 ]
 
+HUGE = '99999999999999999999'
+
+
+def huge_anchor_capture():
+    return capture(
+        home_transcription_pending_at=_real_datetime(9999, 12, 31, 12, tzinfo=timezone.utc),
+        home_transcription_deadline_at=ahead(hours=1),
+    )
+
+
+# Where Python raises (the list or detail request answers 500), and the nearby inputs it serves.
+RAISE_LIST_CASES = [
+    ('raise-locked-structured-none', {**full_row(True), 'structured': None}, None, {}),
+    ('raise-locked-structured-zero', {**full_row(True), 'structured': 0}, None, {}),
+    (
+        'raise-locked-structured-text-step-off',
+        {**full_row(True), 'structured': 'notes'},
+        None,
+        {'HOME_STEP_PROJECTION': 'off'},
+    ),
+    ('serves-locked-structured-empty-text', {**full_row(True), 'structured': ''}, None, {}),
+    ('serves-locked-structured-empty-list', {**full_row(True), 'structured': []}, None, {}),
+    ('raise-structured-text', done(structured='notes'), None, {}),
+    ('serves-structured-text-step-off', done(structured='notes'), None, {'HOME_STEP_PROJECTION': 'off'}),
+    ('raise-hold-structured-list-step-off', capture(structured=['x']), None, {'HOME_STEP_PROJECTION': 'off'}),
+    ('raise-owner-dict-completed', done(record_lane_owner={'lane': 'x'}), None, {}),
+    (
+        'serves-owner-list-processing',
+        {
+            'id': 'c',
+            'status': 'processing',
+            'record_lane_owner': ['x'],
+            'finished_at': ago(minutes=5),
+            'structured': {'title': 'Budget review'},
+        },
+        None,
+        {},
+    ),
+    (
+        'raise-latency-owner-list-ready',
+        {
+            'id': 'c',
+            'status': 'processing',
+            'v3_derived': True,
+            'tile_state': 'live',
+            'record_lane_owner': ['x'],
+            'created_at': ago(minutes=5),
+            'structured': {'title': 'Live recap'},
+        },
+        None,
+        {},
+    ),
+    ('raise-blocked-reason-dict', done(summary_blocked_reason={'r': 1}), None, {}),
+    (
+        'raise-retry-status-dict',
+        capture(status={'s': 1}, record_upload_failed=True),
+        None,
+        {},
+    ),
+    (
+        'raise-receipt-spans-number',
+        {
+            **receipt_row(''),
+            'record_transcription_empty': {**receipt_row('')['record_transcription_empty'], 'spans': 5},
+        },
+        None,
+        {},
+    ),
+    ('raise-segments-number', done(transcript_segments=5), None, {}),
+    ('raise-max-age-overflow', capture(), None, {'HOME_TRANSCRIPTION_MAX_AGE_SECONDS': HUGE}),
+    (
+        'raise-failed-hold-deadline-overflow',
+        capture(record_upload_failed=True),
+        None,
+        {'HOME_TRANSCRIPTION_MAX_AGE_SECONDS': HUGE},
+    ),
+    (
+        'raise-deadline-seconds-overflow',
+        capture(home_transcription_pending_at=None),
+        None,
+        {'HOME_TRANSCRIPTION_DEADLINE_SECONDS': '99999999999999'},
+    ),
+    ('raise-anchor-year-9999', huge_anchor_capture(), None, {}),
+    (
+        'serves-processing-age-huge',
+        {'id': 'c', 'status': 'processing', 'finished_at': ago(days=400), 'structured': {}},
+        None,
+        {'HOME_PROCESSING_MAX_AGE_SECONDS': HUGE},
+    ),
+]
+LIST_CASES += RAISE_LIST_CASES
+
 DETAIL_CASES = [
+    ('detail-raise-hold-structured-list', capture(structured=['x']), None, {}),
+    ('detail-raise-retry-status-dict', capture(status={'s': 1}, record_upload_failed=True), None, {}),
+    ('detail-raise-max-age-overflow', capture(), None, {'HOME_TRANSCRIPTION_MAX_AGE_SECONDS': HUGE}),
+    ('detail-raise-anchor-year-9999', huge_anchor_capture(), None, {}),
+    (
+        'detail-raise-failed-hold-deadline-overflow',
+        capture(record_upload_failed=True),
+        None,
+        {'HOME_TRANSCRIPTION_MAX_AGE_SECONDS': HUGE},
+    ),
+    ('detail-serves-segments-number', done(transcript_segments=5), None, {}),
+    ('detail-serves-locked-structured-none', {**full_row(True), 'structured': None}, None, {}),
     ('detail-ready', done(), None, {}),
     ('detail-hold-fresh', capture(), None, {}),
     ('detail-hold-overdue', capture(home_transcription_pending_at=ago(hours=30)), None, {}),
@@ -662,6 +766,8 @@ def with_env(env, fn):
     os.environ.update(env)
     try:
         return fn()
+    except Exception as error:  # the request answers 500: Go must refuse the row
+        return {'$raises': type(error).__name__}
     finally:
         for key in env:
             os.environ.pop(key, None)
