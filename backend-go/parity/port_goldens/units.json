@@ -1,5 +1,5 @@
 {
-  "note": "Trimmed on lane/apid-conv-read (SCA-9191) to the one unit recorded here, conversations-read, whose DESIGN note is docs/ports/conversations-read/DESIGN.md. The W1-corpus entries return with W1's own PR and their notes. The port_goldens recorder reads python_sources and routes from this file.",
+  "note": "Trimmed on lane/apid-conv-read (SCA-9191) to the one unit recorded here, conversations-read, whose DESIGN note is docs/ports/conversations-read/DESIGN.md. The W1-corpus entries return with W1's own PR and their notes. The port_goldens recorder reads python_sources and routes from this file. conversations-count (SCA-9191) is the count and hidden-noise-counts routes of the same port, recorded apart so their cases carry no component taps.",
   "units": {
     "conversations-read": {
       "case_floor": 50,
@@ -25,6 +25,26 @@
         "backend/database/conversation_scan.py",
         "backend/database/transcript_pointer.py",
         "backend/database/transcript_multipart.py"
+      ],
+      "recoverable": false,
+      "routes": [],
+      "rules": []
+    },
+    "conversations-count": {
+      "case_floor": 14,
+      "go_paths": [
+        "internal/adapters/conversationviews/count.go",
+        "parity/corpus/conversations-count/**"
+      ],
+      "kind": "http",
+      "lane": "gp-21-conversations-read",
+      "python_sources": [
+        "backend/routers/conversations.py",
+        "backend/database/conversations.py",
+        "backend/database/conversation_visibility_counts.py",
+        "backend/database/hidden_noise_counts.py",
+        "backend/utils/sync/bridge_pending.py",
+        "backend/utils/conversations/fragment_visibility.py"
       ],
       "recoverable": false,
       "routes": [],
