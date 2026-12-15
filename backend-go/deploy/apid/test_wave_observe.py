@@ -163,3 +163,22 @@ def test_cli_refuses_a_window_inside_the_log_lag():
     out = subprocess.run([sys.executable, HERE / 'wave_observe.py', '--wave', '2A', '--weight', '10',
                           '--start', '2026-12-15T00:00:00Z', '--end', end], capture_output=True, text=True)
     assert out.returncode == 2 and 'log ingestion lag' in out.stderr and out.stdout == ''
+
+
+def test_refusals_come_from_managed_prometheus_with_coverage():
+    coverage, series, sampled, counts = wave_observe.refusal_queries('omi_apid_conversation_read_refused_total', 60)
+    assert coverage == 'min_over_time((count by (revision) (up{job="prod-omi-apid",namespace="prod-omi-backend"} == 1))[60m:1m])'
+    assert series == ('count by (revision) (last_over_time(omi_apid_conversation_read_refused_total'
+                      '{job="prod-omi-apid",namespace="prod-omi-backend"}[60m]))')
+    assert sampled == ('count by (revision) (count_over_time(omi_apid_conversation_read_refused_total'
+                       '{job="prod-omi-apid",namespace="prod-omi-backend"}[60m]) >= 2)')
+    assert counts.startswith('sum by (revision, route, reason) (increase(omi_apid_conversation_read_refused_total{')
+    vec = lambda value, **metric: {'metric': metric, 'value': [0, value]}
+    seen = wave_observe.refusals('c', [vec('2', revision='r1')], [vec('4', revision='r1')], [vec('3', revision='r1')],
+                                 [vec('0', revision='r1', route='GET /v1/conversations', reason='a'),
+                                  vec('0.4', revision='r1', route='GET /v1/conversations', reason='b')])
+    # increase() extrapolates: a fraction of a refusal is still a refusal.
+    assert seen == {'counter': 'c', 'scraped_targets': {'r1': 2}, 'series': {'r1': 4}, 'sampled': {'r1': 3},
+                    'counts': {'r1': {'GET /v1/conversations a': 0, 'GET /v1/conversations b': 1}}}
+    assert wave_observe.refusals('c', [], [], [], []) == {'counter': 'c', 'scraped_targets': {}, 'series': {}, 'sampled': {},
+                                                          'counts': {}}
