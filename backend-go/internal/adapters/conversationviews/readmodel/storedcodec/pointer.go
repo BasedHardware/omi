@@ -12,6 +12,7 @@ import (
 	"math"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
@@ -223,12 +224,21 @@ func multipart(c crypt.Codec, owner string, m map[string]any, pointer func(map[s
 	remaining := int64(maxDecodedBytes)
 	for i, b := range append(blobs, man.tail) {
 		part, used, decoded, partUnprovable := decodePart(c, owner, aad, b, min(remaining, man.sizes[i]))
-		if !decoded {
-			return nil, nil, false, partUnprovable
+		switch {
+		case partUnprovable:
+			// Python may load this part, but it still raises if a later part fails, so read
+			// on: only a transcript every other part of which decodes is unprovable. used is
+			// at most what Python counted, so a later part that fails here fails there too.
+			unprovable = true
+		case !decoded:
+			return nil, nil, false, false
 		}
 		remaining -= used
 		segments = append(segments, part...)
 		ends = append(ends, len(segments))
+	}
+	if unprovable {
+		return nil, nil, false, true
 	}
 	return segments, ends, true, false
 }
@@ -288,27 +298,9 @@ func pyJSONString(b *strings.Builder, s string) {
 
 // decodePart is transcript_multipart._decode_part. aad is nil without a body codec.
 func decodePart(c crypt.Codec, owner string, aad []byte, blob any, limit int64) (list []any, used int64, ok, unprovable bool) {
-	var data []byte
-	switch b := blob.(type) {
-	case []byte:
-		data = b
-		if aad != nil {
-			var err error
-			if data, err = c.OpenAAD(owner, base64.StdEncoding.EncodeToString(b), aad); err != nil {
-				return nil, 0, false, false
-			}
-		}
-	case string:
-		if aad != nil {
-			return nil, 0, false, false
-		}
-		plain, err := decrypt(c, owner, b)
-		if err != nil || plain == b {
-			return nil, 0, false, false
-		}
-		if data, err = fromHex(plain); err != nil {
-			return nil, 0, false, false
-		}
+	data, opened, unprovable := openPart(c, owner, aad, blob)
+	if !opened {
+		return nil, 0, false, unprovable // a lenient-base64 part's size is unknown: 0
 	}
 	src := bytes.NewReader(data)
 	z, err := zlib.NewReader(src)
@@ -323,13 +315,75 @@ func decodePart(c crypt.Codec, owner string, aad []byte, blob any, limit int64) 
 	if src.Len() != 0 {
 		return nil, 0, false, false
 	}
-	parsed, err := loadJSON(decoded)
+	parsed, err := partJSON(decoded)
 	if errors.Is(err, ErrUnprovable) {
-		return nil, 0, false, true
+		return nil, int64(len(decoded)), false, true
 	}
 	list, isList := parsed.([]any)
 	if err != nil || !isList || !allMaps(list) {
 		return nil, 0, false, false
 	}
 	return list, int64(len(decoded)), true, false
+}
+
+// openPart is the first half of _decode_part: the compressed bytes of a part. unprovable
+// reports a ciphertext Python's lenient base64 may open where Go's does not.
+func openPart(c crypt.Codec, owner string, aad []byte, blob any) (data []byte, ok, unprovable bool) {
+	switch b := blob.(type) {
+	case []byte:
+		if aad == nil {
+			return b, true, false
+		}
+		data, err := c.OpenAAD(owner, base64.StdEncoding.EncodeToString(b), aad)
+		return data, err == nil, false
+	case string:
+		if aad != nil {
+			return nil, false, false
+		}
+		plain, err := decrypt(c, owner, b)
+		if errors.Is(err, ErrUnprovable) {
+			return nil, false, true
+		}
+		if err != nil || plain == b {
+			return nil, false, false
+		}
+		data, err := fromHex(plain)
+		return data, err == nil, false
+	}
+	return nil, true, false
+}
+
+// partJSON is json.loads on a part's decoded bytes. Every other stored value is decoded as
+// strict UTF-8 before json.loads; a part is not. json.detect_encoding reads a UTF-8 BOM, UTF-16
+// or UTF-32, and the bytes are decoded with surrogatepass, which also accepts UTF-8-encoded
+// surrogates (measured on Python 3.11.15: each of those loads, 0xFF and a second BOM raise).
+func partJSON(data []byte) (any, error) {
+	switch {
+	case bytes.HasPrefix(data, []byte{0xef, 0xbb, 0xbf}):
+		data = data[3:] // utf-8-sig drops exactly one BOM
+	case bytes.HasPrefix(data, []byte{0xff, 0xfe}), bytes.HasPrefix(data, []byte{0xfe, 0xff}),
+		len(data) >= 4 && (data[0] == 0 || data[1] == 0),
+		len(data) == 2 && (data[0] == 0 || data[1] == 0):
+		return nil, ErrUnprovable // UTF-16 or UTF-32, which Go does not transcode
+	}
+	if !utf8.Valid(data) && utf8.Valid(withoutEncodedSurrogates(data)) {
+		return nil, ErrUnprovable
+	}
+	return loadJSON(data)
+}
+
+// withoutEncodedSurrogates replaces each UTF-16 surrogate encoded as UTF-8 (ED A0-BF 80-BF),
+// which only surrogatepass accepts, with one ASCII byte.
+func withoutEncodedSurrogates(data []byte) []byte {
+	out := make([]byte, 0, len(data))
+	for i := 0; i < len(data); i++ {
+		if data[i] == 0xed && i+2 < len(data) && data[i+1] >= 0xa0 && data[i+1] <= 0xbf &&
+			data[i+2] >= 0x80 && data[i+2] <= 0xbf {
+			out = append(out, '?')
+			i += 2
+			continue
+		}
+		out = append(out, data[i])
+	}
+	return out
 }
