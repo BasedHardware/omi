@@ -228,12 +228,15 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
   Stream<List<int>> getCharacteristicStream(String serviceUuid, String characteristicUuid) {
     final key = '${serviceUuid.toLowerCase()}:${characteristicUuid.toLowerCase()}';
 
-    if (!_streamControllers.containsKey(key)) {
+    final newStream = !_streamControllers.containsKey(key);
+    if (newStream) {
       _streamControllers[key] = StreamController<List<int>>.broadcast();
       _activeSubscriptionKeys.add(key);
-      if (_state == DeviceTransportState.connected) {
-        unawaited(_subscribeCharacteristic(serviceUuid, characteristicUuid));
-      }
+    }
+    final retryButton =
+        characteristicUuid.toLowerCase() == buttonTriggerCharacteristicUuid && subscriptionFailures.containsKey(key);
+    if (_state == DeviceTransportState.connected && (newStream || retryButton)) {
+      unawaited(_subscribeCharacteristic(serviceUuid, characteristicUuid));
     }
 
     return _streamControllers[key]!.stream;
@@ -242,7 +245,8 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
   // Bound missing native callbacks without changing the platform's GATT lifetime.
   static const subscriptionTimeout = Duration(seconds: 20);
 
-  Future<void> _subscribeCharacteristic(String serviceUuid, String characteristicUuid, {bool force = false}) async {
+  Future<void> _subscribeCharacteristic(String serviceUuid, String characteristicUuid,
+      {bool force = false, bool retryButton = true}) async {
     final key = '${serviceUuid.toLowerCase()}:${characteristicUuid.toLowerCase()}';
     if (!force && _subscribedSubscriptionKeys.contains(key)) return;
     final generation = _subscriptionGeneration;
@@ -273,6 +277,20 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
       _subscribedSubscriptionKeys.remove(key);
       failure = e;
       subscriptionFailures[key] = e;
+      // A failed button subscribe can otherwise leave audio working but all taps silent until reconnect.
+      if (retryButton &&
+          characteristicUuid.toLowerCase() == buttonTriggerCharacteristicUuid &&
+          _hasCharacteristic(serviceUuid, characteristicUuid)) {
+        unawaited(Future<void>.delayed(const Duration(milliseconds: 250), () async {
+          if (generation != _subscriptionGeneration ||
+              _state != DeviceTransportState.connected ||
+              !identical(subscriptionFailures[key], e) ||
+              _streamControllers[key]?.hasListener != true) {
+            return;
+          }
+          await _subscribeCharacteristic(serviceUuid, characteristicUuid, retryButton: false);
+        }));
+      }
       if (isBleAudioCharacteristicUuid(characteristicUuid)) {
         _audioSubscriptionErrors.add(e);
         if (!_nativeOwnsAudioHealth(characteristicUuid)) _armAudioLivenessWatch();

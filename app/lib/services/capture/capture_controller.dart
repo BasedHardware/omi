@@ -1244,6 +1244,7 @@ class CaptureController extends ChangeNotifier
   get bleBytesStream => _bleBytesStream;
 
   StreamSubscription? _bleButtonStream;
+  int _buttonBinding = 0;
   DateTime? _voiceCommandSession;
   _VoiceCommandTrigger? _voiceCommandTrigger;
   DateTime? _lastVoiceCommandAutoSubmitAt;
@@ -2223,17 +2224,6 @@ class CaptureController extends ChangeNotifier
     return _processVoiceCommandBytes(deviceId, data);
   }
 
-  // Start a 15s timeout timer for voice commands - auto-ends if user forgets to tap again
-  void _startVoiceCommandTimeout(String deviceId) {
-    _voiceCommandTimeoutTimer?.cancel();
-    _voiceCommandTimeoutTimer = _scheduling.once(const Duration(seconds: 15), () {
-      debugPrint("Voice command timeout - auto-ending session after 15s");
-      if (_voiceCommandSession != null) {
-        _endVoiceCommandSession(deviceId, autoSubmitted: true);
-      }
-    });
-  }
-
   void _endVoiceCommandSession(String deviceId, {bool autoSubmitted = false}) {
     final tapStop = !autoSubmitted && _voiceCommandTrigger == _VoiceCommandTrigger.toggle;
     _voiceCommandTimeoutTimer?.cancel();
@@ -2297,12 +2287,20 @@ class CaptureController extends ChangeNotifier
     _endVoiceCommandSession(deviceId, autoSubmitted: autoSubmitted);
   }
 
-  Future streamButton(String deviceId) async {
+  Future<void> streamButton(String deviceId, {DeviceConnection? connection}) async {
     Logger.debug('streamButton in capture_provider');
+    final binding = ++_buttonBinding;
     final previous = _bleButtonStream;
-    final listener = await _getBleButtonListener(
-      deviceId,
+    final link = connection ?? await _ensureDeviceConnection(deviceId);
+    StreamSubscription? listener;
+    listener = await link?.getBleButtonListener(
       onButtonReceived: (List<int> value) {
+        if (_captureControllerDisposed ||
+            _recordingDevice?.id != deviceId ||
+            listener == null ||
+            !identical(listener, _bleButtonStream)) {
+          return;
+        }
         final snapshot = List<int>.from(value);
         if (snapshot.length < 4) {
           _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.invalidButtonPayload);
@@ -2313,12 +2311,19 @@ class CaptureController extends ChangeNotifier
         ).getUint32(0);
         Logger.debug("device button $buttonState");
         _handleButtonEvent(deviceId, buttonState,
-            pendantEndPacket: buttonState == 2 ? EndCheckpoint.markerFromButtonPayload(snapshot) : null);
+            link: link, pendantEndPacket: buttonState == 2 ? EndCheckpoint.markerFromButtonPayload(snapshot) : null);
       },
     );
-    // Without this a shared log cannot tell "pendant button never subscribed" from "never pressed".
-    unawaited(DebugLogManager.logEvent('pendant_button_listener', {'subscribed': listener != null}));
-    _bleButtonStream = lifetime.takeSubscription(previous, listener);
+    if (_captureControllerDisposed || binding != _buttonBinding || _recordingDevice?.id != deviceId) {
+      await listener?.cancel();
+      return;
+    }
+    // A brief connection check failure during resume must not retire a working listener.
+    if (listener != null) _bleButtonStream = lifetime.takeSubscription(previous, listener);
+    unawaited(DebugLogManager.logEvent('pendant_button_listener', {
+      'subscribed': _bleButtonStream != null,
+      'retained': listener == null && previous != null,
+    }));
   }
 
   @visibleForTesting
@@ -2328,7 +2333,7 @@ class CaptureController extends ChangeNotifier
 
   /// [pendantEndPacket]: on a double tap from newer firmware, the last audio packet captured before
   /// the tap (end checkpoint).
-  void _handleButtonEvent(String deviceId, int buttonState, {int? pendantEndPacket}) {
+  void _handleButtonEvent(String deviceId, int buttonState, {DeviceConnection? link, int? pendantEndPacket}) {
     unawaited(DebugLogManager.logEvent('pendant_button_event', {'state': buttonState}));
     _lockedPark.unpark('button');
     // Only an admitted capture transition may move the question UI. Raw
@@ -2361,7 +2366,9 @@ class CaptureController extends ChangeNotifier
         return;
       }
 
-      int doubleTapAction = SharedPreferencesUtil().doubleTapAction;
+      final doubleTapAction = SharedPreferencesUtil().doubleTapAction;
+      if (doubleTapAction != 1 && doubleTapAction != 2 && !_finalizeGate.allowsDoubleTap) return;
+      unawaited(_acknowledgeButton(deviceId, link));
 
       if (doubleTapAction == 1) {
         // Pause/resume recording
@@ -2399,7 +2406,6 @@ class CaptureController extends ChangeNotifier
         }
       } else {
         // End conversation and process (default)
-        if (!_finalizeGate.allowsDoubleTap) return;
         Logger.debug("Double tap: processing conversation");
         PlatformManager.instance.analytics.omiDoubleTap(feature: 'process_conversation');
         HapticFeedback.lightImpact(); // The tap's only feedback on the phone until the processing row.
@@ -2441,10 +2447,14 @@ class CaptureController extends ChangeNotifier
         if (_voiceCommandStartedDuringOnboarding) deviceOnboardingProvider!.onVoiceQuestionStarted();
 
         _startVoiceCommandTimeout(deviceId);
-        _playSpeakerHaptic(deviceId, 1);
+        unawaited(_acknowledgeButton(deviceId, link));
         unawaited(DebugLogManager.logEvent('pendant_voice_question', {'phase': 'started'}));
       } else {
         debugPrint("Ending voice question session (toggle mode)");
+        // A stop is a gesture even when the first audio packet has not arrived.
+        if (_voiceCommandTrigger == _VoiceCommandTrigger.toggle && _recordingDevice?.id == deviceId) {
+          unawaited(_acknowledgeButton(deviceId, link));
+        }
         _endVoiceCommandSession(deviceId);
       }
       return;
@@ -2459,7 +2469,7 @@ class CaptureController extends ChangeNotifier
       _voiceCommandStartedDuringOnboarding = deviceOnboardingProvider?.isOnboardingActive == true;
 
       _startVoiceCommandTimeout(deviceId);
-      _playSpeakerHaptic(deviceId, 1);
+      unawaited(_acknowledgeButton(deviceId, link));
     }
 
     // Legacy support: release (end voice command) - older firmware
@@ -2764,15 +2774,6 @@ class CaptureController extends ChangeNotifier
     return _rememberingCodec(deviceId, connection.getAudioCodec);
   }
 
-  Future<bool> _playSpeakerHaptic(String deviceId, int level) async {
-    if (_speakerHaptic != null) return _speakerHaptic!(deviceId, level);
-    var connection = await _ensureDeviceConnection(deviceId);
-    if (connection == null) {
-      return false;
-    }
-    return connection.performPlayToSpeakerHaptic(level);
-  }
-
   Future<StreamSubscription?> _getBleAudioBytesListener(
     String deviceId,
     String? stepsOf, {
@@ -2786,17 +2787,6 @@ class CaptureController extends ChangeNotifier
     final subscription = await connection.getBleAudioBytesListener(onAudioBytesReceived: onAudioBytesReceived);
     if (subscription == null) _noteStartStep(RecordingStartStep.audioSubscribeFailed, stepsOf);
     return subscription;
-  }
-
-  Future<StreamSubscription?> _getBleButtonListener(
-    String deviceId, {
-    required void Function(List<int>) onButtonReceived,
-  }) async {
-    var connection = await _ensureDeviceConnection(deviceId);
-    if (connection == null) {
-      return Future.value(null);
-    }
-    return connection.getBleButtonListener(onButtonReceived: onButtonReceived);
   }
 
   Future<void> _ensureDeviceSocketConnection() async {
@@ -2869,7 +2859,7 @@ class CaptureController extends ChangeNotifier
     }
     _wal.getSyncs().phone.setDeviceInfo(deviceId, deviceModel);
 
-    await streamButton(deviceId);
+    await streamButton(deviceId, connection: connection);
     if (_deviceIdentityStale(deviceRevision)) return note(changed);
     final priorBytesStream = _bleBytesStream;
     final foregroundAudioReady = await streamAudioToWs(deviceId, codec, stepsOf, deviceRevision: deviceRevision);
@@ -3272,7 +3262,10 @@ class CaptureController extends ChangeNotifier
     await _setIngressAuthorized(false);
     await _cancelUplinkAudio();
     await _blePhotoStream?.cancel();
-    await _bleButtonStream?.cancel();
+    _buttonBinding++;
+    final buttonStream = _bleButtonStream;
+    _bleButtonStream = null;
+    await buttonStream?.cancel();
     _stopMetricsTracking();
     if (disableNativeBackground) {
       await _preferences.saveBool('nativeBleForegroundReady', false);
