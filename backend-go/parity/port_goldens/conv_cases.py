@@ -670,6 +670,7 @@ def main(argv: list[str]) -> int:
         + home_cases()
         + detail_cases()
         + hold_cases()
+        + hidden_run_cases(recorded)
     )
     seen = set()
     written = 0
