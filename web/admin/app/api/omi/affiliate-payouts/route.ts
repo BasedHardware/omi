@@ -1,56 +1,36 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getStripe, getStripeRead } from "@/lib/stripe";
 import { requireScope } from "@/lib/auth";
-import {
-  goaffproGet,
-  pendingRows,
-  usdCents,
-  goaffproPost,
-  GoAffProRateLimit,
-  rateLimitResponse,
-} from "@/lib/goaffpro";
-import {
-  openClaims,
-  reservePayout,
-  PayoutConflict,
-  type PayoutHold,
-} from "@/lib/affiliate-payout-claims";
 export const dynamic = "force-dynamic";
 
-// Never select a destination by field order or infer ownership from an
-// account ID alone. The affiliate application sets affiliate_id on Connect.
-function destination(details: unknown) {
-  try {
-    const data = typeof details === "string" ? JSON.parse(details) : details;
-    if (!data || typeof data !== "object" || Array.isArray(data)) return null;
-    const ids = Object.values(data).filter(
-      (value): value is string =>
-        typeof value === "string" && /^acct_[a-zA-Z0-9]+$/.test(value)
-    );
-    return ids.length === 1 ? ids[0] : null;
-  } catch {
-    return null;
+const GOAFFPRO_BASE = "https://api.goaffpro.com/v1";
+const GOAFFPRO_TOKEN = process.env.GOAFFPRO_ACCESS_TOKEN || "";
+
+async function goaffproGet(path: string) {
+  const res = await fetch(`${GOAFFPRO_BASE}${path}`, {
+    headers: {
+      "x-goaffpro-access-token": GOAFFPRO_TOKEN,
+      "Content-Type": "application/json",
+    },
+  });
+  if (!res.ok) {
+    throw new Error(`GoAffPro error ${res.status}: ${await res.text()}`);
   }
+  return res.json();
 }
 
-async function verifiedDestination(id: string, affiliate: number) {
-  const account = await getStripeRead().accounts.retrieve(id);
-  return (
-    account.id === id &&
-    account.metadata?.affiliate_id === String(affiliate) &&
-    account.charges_enabled === true &&
-    account.details_submitted === true &&
-    account.payouts_enabled === true &&
-    account.capabilities?.transfers === "active"
-  );
-}
-
-// The cutoff must describe the same calendar date on every server.
-function payoutCutoff() {
-  const today = new Date();
-  return new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 1, 0))
-    .toISOString()
-    .slice(0, 10);
+async function goaffproPost(path: string, body: unknown) {
+  const res = await fetch(`${GOAFFPRO_BASE}${path}`, {
+    method: "POST",
+    headers: {
+      "x-goaffpro-access-token": GOAFFPRO_TOKEN,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    throw new Error(`GoAffPro error ${res.status}: ${await res.text()}`);
+  }
+  return res.json();
 }
 
 function parseTrafficSource(landingPage: string): {
@@ -88,82 +68,118 @@ export async function GET(request: NextRequest) {
   const authResult = await requireScope(request, "finance:read");
   if (authResult instanceof NextResponse) return authResult;
 
-  let holds: PayoutHold[] = [];
   try {
     const { searchParams } = new URL(request.url);
     const action = searchParams.get("action") || "pending";
 
-    // Load attribution only when an operator inspects an affiliate. Loading
-    // every order feed at once exhausted the quota needed to confirm payouts.
-    if (action === "orders") {
-      const id = searchParams.get("affiliate_id");
-      if (!id || !/^\d+$/.test(id)) {
-        return authResult.json({ error: "Invalid affiliate" }, { status: 400 });
-      }
-      const result = await goaffproGet(
-        `/admin/orders?affiliate_id=${id}&status=approved&fields=id,conversion_details&limit=50`
-      );
-      if (!Array.isArray(result.orders)) throw new Error("Missing orders");
-      let adOrders = 0;
-      for (const order of result.orders) {
-        if (
-          parseTrafficSource(order.conversion_details?.landing_page || "").isAd
-        )
-          adOrders++;
-      }
-      return authResult.json({
-        total_orders: result.total_results ?? result.orders.length,
-        ad_orders: adOrders,
-        organic_orders: result.orders.length - adOrders,
-      });
-    }
-
     if (action === "pending") {
-      // Check the shared ledger even for users who opened a fresh browser.
-      holds = await openClaims();
-      const blocked = new Set(holds.map((h) => h.affiliate_id));
       // Get pending payouts with affiliate details
       // upto = last day of 2 months ago (30-day cooldown + payout at start of month)
       // e.g. In May → March 31, In April → Feb 28, In July → May 31
-      const upto = payoutCutoff();
+      const now = new Date();
+      const lastDayTwoMonthsAgo = new Date(
+        now.getFullYear(),
+        now.getMonth() - 1,
+        0
+      );
+      const upto = lastDayTwoMonthsAgo.toISOString().split("T")[0];
 
       const pendingRes = await goaffproGet(
         `/admin/payments/pending?upto=${upto}`
       );
-      const pending = pendingRows(pendingRes.pending);
+      const pending = pendingRes.pending || [];
 
-      // Keep the pending list to a single GoAffPro request.
+      // Get order details for affiliates with pending amounts
       const enriched = await Promise.all(
         pending
-          .filter((p) => p.pending >= 10 && !blocked.has(p.affiliate_id))
-          .map(async (p) => {
-            let stripeAccountId = destination(p.payment_details_data);
-            if (stripeAccountId) {
+          .filter((p: { pending: number }) => p.pending >= 10) // minimum payout
+          .map(
+            async (p: {
+              affiliate_id: number;
+              name: string;
+              email: string;
+              pending: number;
+              total_earned: number;
+              total_paid: number;
+              payment_method: string;
+              payment_details_data: string;
+              ref_code: string;
+              amounts: { sales_commission: number; mlm_reward: number };
+            }) => {
+              // Get orders for this affiliate to analyze traffic sources
+              let totalOrderCount = 0;
+              let adOrders = 0;
+              let organicOrders = 0;
               try {
-                if (
-                  !(await verifiedDestination(stripeAccountId, p.affiliate_id))
-                )
-                  stripeAccountId = null;
+                const ordersRes = await goaffproGet(
+                  `/admin/orders?affiliate_id=${p.affiliate_id}&status=approved&fields=id,conversion_details&limit=50`
+                );
+                const orders = ordersRes.orders || [];
+                totalOrderCount = ordersRes.total_results || orders.length;
+                for (const o of orders) {
+                  const { isAd } = parseTrafficSource(
+                    o.conversion_details?.landing_page || ""
+                  );
+                  if (isAd) adOrders++;
+                  else organicOrders++;
+                }
               } catch {
-                stripeAccountId = null;
+                // Orders fetch failed — non-fatal
               }
+
+              // Check if affiliate has a valid Stripe account on our platform
+              let stripeAccountId: string | null = null;
+              let stripeVerified = false;
+              try {
+                const details =
+                  typeof p.payment_details_data === "string"
+                    ? JSON.parse(p.payment_details_data)
+                    : p.payment_details_data || {};
+                for (const val of Object.values(details)) {
+                  if (typeof val === "string" && val.startsWith("acct_")) {
+                    stripeAccountId = val;
+                    break;
+                  }
+                }
+              } catch {
+                // Parse failed
+              }
+
+              // Verify the account actually exists on our Stripe platform
+              if (stripeAccountId) {
+                try {
+                  const stripe = (await import("@/lib/stripe")).getStripeRead();
+                  const account = await stripe.accounts.retrieve(
+                    stripeAccountId
+                  );
+                  stripeVerified = !!(
+                    account.charges_enabled && account.details_submitted
+                  );
+                  if (!stripeVerified) {
+                    stripeAccountId = null; // Account exists but onboarding incomplete
+                  }
+                } catch {
+                  stripeAccountId = null; // Account doesn't exist on our platform
+                }
+              }
+
+              return {
+                affiliate_id: p.affiliate_id,
+                name: p.name,
+                email: p.email,
+                ref_code: p.ref_code,
+                pending_amount: p.pending,
+                total_earned: p.total_earned,
+                total_paid: p.total_paid,
+                payment_method: p.payment_method,
+                stripe_account_id: stripeAccountId,
+                total_orders: totalOrderCount,
+                ad_orders: adOrders,
+                organic_orders: organicOrders,
+                sales_commission: p.amounts?.sales_commission || 0,
+              };
             }
-            return {
-              affiliate_id: p.affiliate_id,
-              name: p.name,
-              email: p.email,
-              ref_code: p.ref_code,
-              pending_amount: p.pending,
-              total_earned: p.total_earned,
-              total_paid: p.total_paid,
-              payment_method: p.payment_method,
-              stripe_account_id: stripeAccountId,
-              total_orders: null,
-              ad_orders: null,
-              organic_orders: null,
-              sales_commission: p.amounts?.sales_commission || 0,
-            };
-          })
+          )
       );
 
       // Sort by pending amount descending
@@ -172,19 +188,17 @@ export async function GET(request: NextRequest) {
           b.pending_amount - a.pending_amount
       );
 
-      return authResult.json({ affiliates: enriched, payout_holds: holds });
+      return authResult.json({ affiliates: enriched });
     }
 
     return authResult.json({ error: "Invalid action" }, { status: 400 });
   } catch (error) {
-    if (error instanceof GoAffProRateLimit)
-      return rateLimitResponse(authResult, error, holds);
+    console.error("Affiliate payouts error:", error);
     return authResult.json(
       {
-        error: "Unable to load payout information. Try refreshing.",
-        payout_holds: holds,
+        error: error instanceof Error ? error.message : "Failed to fetch data",
       },
-      { status: 502 }
+      { status: 500 }
     );
   }
 }
@@ -193,7 +207,6 @@ export async function POST(request: NextRequest) {
   const authResult = await requireScope(request, "finance:write");
   if (authResult instanceof NextResponse) return authResult;
 
-  let transferStarted = false;
   try {
     const body = await request.json();
     const { action } = body;
@@ -201,7 +214,7 @@ export async function POST(request: NextRequest) {
     if (action === "transfer") {
       const { affiliate_id } = body;
 
-      if (!Number.isSafeInteger(affiliate_id) || affiliate_id < 1) {
+      if (!affiliate_id) {
         return authResult.json(
           { error: "affiliate_id is required" },
           { status: 400 }
@@ -209,15 +222,19 @@ export async function POST(request: NextRequest) {
       }
 
       // Same 2-month-ago cutoff as the GET handler
-      const upto = payoutCutoff();
+      const now = new Date();
+      const lastDayTwoMonthsAgo = new Date(
+        now.getFullYear(),
+        now.getMonth() - 1,
+        0
+      );
+      const upto = lastDayTwoMonthsAgo.toISOString().split("T")[0];
 
       // Re-fetch pending amount and Stripe account server-side (never trust client)
       const pendingRes = await goaffproGet(
         `/admin/payments/pending?affiliate_id=${affiliate_id}&upto=${upto}`
       );
-      const pendingEntry = pendingRows(pendingRes.pending).find(
-        (entry) => entry.affiliate_id === affiliate_id
-      );
+      const pendingEntry = (pendingRes.pending || [])[0];
       if (!pendingEntry || pendingEntry.pending < 10) {
         return authResult.json(
           { error: "No pending amount above minimum threshold" },
@@ -226,7 +243,24 @@ export async function POST(request: NextRequest) {
       }
 
       const amount = pendingEntry.pending;
-      const stripeAccountId = destination(pendingEntry.payment_details_data);
+
+      // Extract Stripe account ID from affiliate's payment details
+      let stripeAccountId: string | null = null;
+      try {
+        const details =
+          typeof pendingEntry.payment_details_data === "string"
+            ? JSON.parse(pendingEntry.payment_details_data)
+            : pendingEntry.payment_details_data || {};
+        for (const val of Object.values(details)) {
+          if (typeof val === "string" && (val as string).startsWith("acct_")) {
+            stripeAccountId = val as string;
+            break;
+          }
+        }
+      } catch {
+        // Parse failed
+      }
+
       if (!stripeAccountId) {
         return authResult.json(
           { error: "Affiliate has no Stripe account connected" },
@@ -234,142 +268,84 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      // The server determines the payment. A changed confirmation must be
-      // reviewed again rather than silently paying a different destination or amount.
-      if (
-        body.expected_amount !== amount ||
-        body.expected_destination !== stripeAccountId
-      ) {
-        return authResult.json(
-          {
-            error: "Payout details changed. Refresh and review again.",
-            transfer_started: false,
-          },
-          { status: 409 }
-        );
-      }
-
       // Verify the account exists and is onboarded on our Stripe platform
-
+      const stripeLib = await import("@/lib/stripe");
       try {
-        if (!(await verifiedDestination(stripeAccountId, affiliate_id))) {
+        const account = await stripeLib
+          .getStripeRead()
+          .accounts.retrieve(stripeAccountId);
+        if (!account.charges_enabled || !account.details_submitted) {
           return authResult.json(
-            { error: "Cannot verify this affiliate’s Stripe destination" },
+            { error: "Stripe account exists but onboarding is incomplete" },
             { status: 400 }
           );
         }
       } catch {
         return authResult.json(
-          {
-            error: "Unable to verify the Stripe account.",
-            transfer_started: false,
-          },
-          { status: 502 }
+          { error: "Stripe account does not exist on this platform" },
+          { status: 400 }
         );
       }
 
-      // Check the exact transactions BEFORE Stripe. A throttled lookup must
-      // never leave us with money sent and no IDs available for reconciliation.
-      const unpaid = await goaffproGet(
-        `/admin/payments/transactions/unpaid?affiliate_id=${affiliate_id}&upto=${upto}`
-      );
-      if (!Array.isArray(unpaid.transactions))
-        throw new Error("Missing unpaid transactions");
-      const txIds = new Set<number>();
-      let unpaidCents = 0;
-      const cents = usdCents(amount);
-      for (const tx of unpaid.transactions) {
-        const txId = Number(tx.tx_id);
-        const txCents = usdCents(tx.amount);
-        if (
-          !["number", "string"].includes(typeof tx.tx_id) ||
-          !/^\d+$/.test(String(tx.tx_id)) ||
-          !Number.isSafeInteger(txId) ||
-          txId <= 0 ||
-          txIds.has(txId) ||
-          !["number", "string"].includes(typeof tx.affiliate_id) ||
-          !/^\d+$/.test(String(tx.affiliate_id)) ||
-          Number(tx.affiliate_id) !== affiliate_id ||
-          tx.currency !== "USD" ||
-          txCents === null ||
-          !Number.isSafeInteger(unpaidCents + txCents)
-        ) {
-          return authResult.json(
-            {
-              error: "Unable to verify unpaid transactions.",
-              transfer_started: false,
-            },
-            { status: 409 }
-          );
-        }
-        txIds.add(txId);
-        unpaidCents += txCents;
-      }
-      if (!txIds.size || cents === null || unpaidCents !== cents) {
-        return authResult.json(
-          {
-            error: "Payout transactions changed. Refresh and review again.",
-            transfer_started: false,
-          },
-          { status: 409 }
-        );
-      }
-
-      // Reserve the whole batch before crossing the Stripe boundary. There
-      // is no fall-through to an unprotected transfer on a storage failure.
-      const stripe = getStripe();
-      const reservation = await reservePayout({
-        affiliate_id,
-        amount_cents: cents,
-        transaction_ids: Array.from(txIds),
-        operator_uid: authResult.uid,
-        destination: stripeAccountId,
-      });
-      transferStarted = true;
-      const transfer = await stripe.transfers.create(
+      // 1. Send Stripe Transfer with idempotency key to prevent duplicate payments.
+      //    The route's only Stripe write: the full key, never the read-only client.
+      const todayUtc = new Date().toISOString().slice(0, 10);
+      const idempotencyKey = `affiliate_payout_${affiliate_id}_${Math.round(
+        amount * 100
+      )}_${todayUtc}`;
+      const transfer = await stripeLib.getStripe().transfers.create(
         {
-          amount: cents,
+          amount: Math.round(amount * 100), // cents
           currency: "usd",
           destination: stripeAccountId,
-          metadata: {
-            affiliate_id: String(affiliate_id),
-            payout_key: reservation.key,
-          },
+          metadata: { affiliate_id: String(affiliate_id) },
         },
-        { idempotencyKey: reservation.key }
+        { idempotencyKey }
       );
 
-      // 2. Record the confirmed transfer against the preflighted transactions.
-      // A missing acknowledgement requires reconciliation, never another transfer.
+      // 2. Fetch unpaid transaction IDs, then mark as paid in GoAffPro
+      // If this fails, return partial success with transfer_id so admin can reconcile
       try {
-        await reservation.recordTransfer(transfer.id);
-        const receipt = await goaffproPost("/admin/payments/transactions/pay", {
+        const unpaidRes = await goaffproGet(
+          `/admin/payments/transactions/unpaid?affiliate_id=${affiliate_id}&upto=${upto}`
+        );
+        const txIds = (unpaidRes.transactions || [])
+          .map((t: { tx_id: number }) => t.tx_id)
+          .filter(Boolean);
+
+        if (txIds.length === 0) {
+          return authResult.json({
+            success: true,
+            partial: true,
+            transfer_id: transfer.id,
+            warning:
+              "Transfer sent but no unpaid transactions found to mark as paid in GoAffPro. Transfer ID: " +
+              transfer.id,
+          });
+        }
+
+        await goaffproPost("/admin/payments/transactions/pay", {
           items: [
             {
               affiliate_id: Number(affiliate_id),
               amount,
-              tx_ids: Array.from(txIds),
+              tx_ids: txIds,
               payment_method: "stripe",
               payment_note: `Stripe transfer ${transfer.id}`,
             },
           ],
         });
-        // goaffproPost validates success when present. Completing a payout
-        // also requires an explicit acknowledgement.
-        if (receipt?.success === undefined) {
-          throw new Error("GoAffPro did not confirm payment");
-        }
-        await reservation.complete(transfer.id);
       } catch (markError) {
+        console.error(
+          "Stripe transfer succeeded but GoAffPro mark-as-paid failed:",
+          markError
+        );
         return authResult.json({
-          ...(markError instanceof GoAffProRateLimit
-            ? { retry_after: markError.seconds }
-            : {}),
           success: true,
           partial: true,
           transfer_id: transfer.id,
           warning:
-            "Stripe sent the transfer. Verify both records before taking action. Transfer ID: " +
+            "Transfer sent but failed to mark as paid in GoAffPro. Transfer ID: " +
             transfer.id,
         });
       }
@@ -382,26 +358,9 @@ export async function POST(request: NextRequest) {
 
     return authResult.json({ error: "Invalid action" }, { status: 400 });
   } catch (error) {
-    if (!transferStarted) {
-      if (error instanceof PayoutConflict)
-        return authResult.json(
-          {
-            error:
-              "This payout has already been submitted or is awaiting review.",
-            review_required: true,
-            transfer_started: false,
-          },
-          { status: 409 }
-        );
-      if (error instanceof GoAffProRateLimit)
-        return rateLimitResponse(authResult, error);
-      return authResult.json(
-        { error: "Could not verify payout details.", transfer_started: false },
-        { status: 502 }
-      );
-    }
+    console.error("Affiliate payout transfer error:", error);
     return authResult.json(
-      { error: "Transfer status unknown. Check Stripe before paying again." },
+      { error: error instanceof Error ? error.message : "Transfer failed" },
       { status: 500 }
     );
   }
