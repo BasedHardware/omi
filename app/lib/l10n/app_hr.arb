@@ -12407,6 +12407,8 @@
     "peopleDeletePartial": "Nije moguće obrisati sve: {deleted}/{total} obrisano. Pokušajte ponovno za ostale.",
     "voiceProfileEndToTeach": "Omi upravo snima razgovor. Završi ga i Omi će ga spremiti kao i obično, a zatim poslušati tvoj glas.",
     "voiceProfileEndAndTeach": "Završi razgovor i poduči Omi",
+    "voiceProfileOmiPaused": "Vaš Omi je pauziran. Nastavite snimanje kako biste Omi naučili svoj glas.",
+    "voiceProfileCouldNotResume": "Snimanje nije moguće nastaviti. Pokušaj ponovno.",
     "voiceProfileCouldNotEnd": "Razgovor nije moguće završiti. Pokušaj ponovno.",
     "voiceSetupReadyEmpty": "Navedite ime osobe u razgovoru i Omi će naučiti prepoznavati glas",
     "storageOnThisPhone": "Na ovom telefonu",

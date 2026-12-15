@@ -4696,6 +4696,7 @@ environments:
             CONVERSATIONS_V3_HOME_LIST_SHORT:
               value: 'on'
               category: config
+            CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
             CONVERSATIONS_V3_FAST_FINISH:
               value: 'on'
               category: ops_kill
@@ -4956,6 +4957,9 @@ environments:
               env_var: MCP_OAUTH_CLAUDE_REDIRECT_URIS
               category: oauth_metadata
             NOTES_TIER_ESCALATION_ENABLED: {value: 'true', category: rollout}
+            BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED:
+              value: 'true'
+              category: ops_kill
             SYNC_TASKS_OIDC_AUDIENCE:
               env_var: SYNC_TASKS_HANDLER_URL
               default: https://backend-sync-hhibjajaja-uc.a.run.app/v2/sync-jobs/run
@@ -5397,6 +5401,7 @@ environments:
             CONVERSATIONS_V3_HOME_LIST_SHORT:
               value: 'on'
               category: config
+            CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
             BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
             BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED:
               value: 'true'
@@ -5647,6 +5652,9 @@ environments:
               value: '120'
               category: config
             NOTES_TIER_ESCALATION_ENABLED: {value: 'true', category: rollout}
+            BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED:
+              value: 'true'
+              category: ops_kill
             SYNC_BACKFILL_ROUTING_ENABLED: {value: 'true', category: rollout}
             SYNC_BACKFILL_TASKS_HANDLER_URL:
               env_var: SYNC_BACKFILL_TASKS_HANDLER_URL
@@ -6121,6 +6129,7 @@ environments:
             CONVERSATIONS_V3_HOME_LIST_SHORT:
               value: 'on'
               category: config
+            CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
             CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
             BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED:
               value: 'false'
@@ -6318,6 +6327,9 @@ environments:
               value: '100'
               category: ops_kill
             NOTES_TIER_ESCALATION_ENABLED: {value: 'true', category: rollout}
+            BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED:
+              value: 'true'
+              category: ops_kill
             SYNC_BACKFILL_ROUTING_ENABLED: {value: 'true', category: rollout}
             SYNC_BACKFILL_TASKS_HANDLER_URL:
               env_var: SYNC_BACKFILL_TASKS_HANDLER_URL
@@ -6754,6 +6766,7 @@ environments:
             CONVERSATIONS_V3_HOME_LIST_SHORT:
               value: 'on'
               category: config
+            CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
             CONVERSATIONS_V3_FAST_FINISH:
               value: 'on'
               category: ops_kill
@@ -6849,7 +6862,7 @@ environments:
               value: open
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR:
-              value: '5000'
+              value: '15000'
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS:
               value: '0'
@@ -7007,6 +7020,9 @@ environments:
             GOOGLE_CLOUD_PROJECT:
               value: based-hardware
             OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE: {value: 'true', category: rollout}
+            BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED:
+              value: 'true'
+              category: ops_kill
             SYNC_ASSIGNMENT_CONTENTION_RETRY_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}

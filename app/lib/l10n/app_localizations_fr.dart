@@ -16547,6 +16547,13 @@ class AppLocalizationsFr extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Terminer la conversation et apprendre';
 
   @override
+  String get voiceProfileOmiPaused =>
+      'Votre Omi est en pause. Reprenez l\'enregistrement pour apprendre votre voix à Omi.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Impossible de reprendre l\'enregistrement. Réessayez.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Impossible de terminer la conversation. Réessayez.';
 
   @override

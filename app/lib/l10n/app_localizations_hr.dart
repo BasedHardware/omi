@@ -16445,6 +16445,12 @@ class AppLocalizationsHr extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Završi razgovor i poduči Omi';
 
   @override
+  String get voiceProfileOmiPaused => 'Vaš Omi je pauziran. Nastavite snimanje kako biste Omi naučili svoj glas.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Snimanje nije moguće nastaviti. Pokušaj ponovno.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Razgovor nije moguće završiti. Pokušaj ponovno.';
 
   @override

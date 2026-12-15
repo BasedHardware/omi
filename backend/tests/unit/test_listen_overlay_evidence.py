@@ -1212,7 +1212,10 @@ def test_evidence_bootstrap_refuses_added_script_before_python(tmp_path):
     git('init', '-q')
     scripts = tmp_path / '.github/scripts'
     scripts.mkdir(parents=True)
-    listen_scripts = re.search(r"^listen_scripts='([^']+)'$", guard['run'], re.M).group(1).split()
+    control = next(step for step in steps if step.get('name') == 'Checkout trusted overlay evidence controls')
+    listen_scripts = [
+        path.lstrip('/') for path in control['with']['sparse-checkout'].split() if path.startswith('/.github/scripts/')
+    ]
     for name in listen_scripts:
         (tmp_path / name).write_text(f'# reviewed fixture {name}\n')
     git('add', '.')
@@ -1235,8 +1238,6 @@ def test_evidence_bootstrap_refuses_added_script_before_python(tmp_path):
             check=False,
             env={**os.environ, 'GITHUB_WORKFLOW_SHA': git('rev-parse', 'HEAD')},
         ).returncode
-
-    control = next(step for step in steps if step.get('name') == 'Checkout trusted overlay evidence controls')
 
     def control_checkout():
         # What actions/checkout materialises: a no-cone sparse checkout of the listed files only.

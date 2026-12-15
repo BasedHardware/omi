@@ -97,6 +97,11 @@ def overlap(
 
 
 def tick(timestamp: object) -> int:
-    if not isinstance(timestamp, (int, float)) or not math.isfinite(timestamp) or not 0 < timestamp < 10**10:
+    if (
+        isinstance(timestamp, bool)
+        or not isinstance(timestamp, (int, float))
+        or not math.isfinite(timestamp)
+        or not 0 < timestamp < 10**10
+    ):
         raise ValueError('invalid capture position')
     return round(timestamp * CLOCK_RATE)

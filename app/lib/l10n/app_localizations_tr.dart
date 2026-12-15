@@ -16420,6 +16420,12 @@ class AppLocalizationsTr extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Konuşmayı Bitir ve Öğret';
 
   @override
+  String get voiceProfileOmiPaused => 'Omi cihazınız duraklatıldı. Omi\'ye sesinizi öğretmek için kaydı sürdürün.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Kayıt sürdürülemedi. Tekrar deneyin.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Konuşma bitirilemedi. Tekrar deneyin.';
 
   @override
