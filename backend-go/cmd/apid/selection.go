@@ -64,6 +64,7 @@ func registeredUnits() registry {
 		reads((*batch).entitlements),
 		reads((*batch).memories),
 		reads((*batch).review),
+		taskPresence(),
 		mixed((*batch).actionItems),
 		mixed((*batch).chats, "/v2/desktop/messages", "/v2/desktop/messages/reconcile"),
 		mixed((*batch).conversations),
@@ -93,6 +94,15 @@ func registeredUnits() registry {
 // writes Firestore or Postgres. Its admission is AuthReadOnly: Python's get_current_user_uid
 // also records device hints, which the same phone's upload and status calls to Python keep
 // recording.
+// taskPresence admits POST /v1/conversations/task-presence to read-only serving. Its only
+// write is Python's 15-second result cache entry ail:{uid}:{version}:{fingerprint}, shared
+// byte for byte with backend/database/conversation_task_links.py; it never writes Firestore.
+func taskPresence() UnitDescriptor {
+	d := reads((*batch).taskPresence)
+	d.CacheReads[RouteKey{"POST", "/v1/conversations/task-presence"}] = true
+	return d
+}
+
 func receiptsWait() UnitDescriptor {
 	d := reads((*batch).receiptsWait)
 	d.CacheReads[RouteKey{"POST", "/v2/sync-local-files/receipts/wait"}] = true
