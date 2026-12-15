@@ -26,7 +26,7 @@ func projectCorrections(row map[string]any, overlay func(string, any) ([]any, er
 	if err == nil {
 		return nil
 	}
-	if isBudget(err) {
+	if isBudget(err) || unprovable(err) {
 		return err
 	}
 	original, err := originals(row[fieldSegments])
@@ -281,10 +281,12 @@ func originals(v any) (any, error) {
 func filterTranslations(row map[string]any, segments []any, reveal func(any, bool) (any, error)) error {
 	metadata := map[string]any{}
 	if raw := row["translation_materializations"]; raw != nil {
-		if v, err := reveal(raw, true); err == nil {
-			if m, ok := v.(map[string]any); ok {
-				metadata = m
-			}
+		v, err := reveal(raw, true)
+		if unprovable(err) {
+			return fmt.Errorf("rowprep: translation materializations: %w", err)
+		}
+		if m, ok := v.(map[string]any); ok && err == nil {
+			metadata = m
 		}
 	}
 	for index, item := range segments {
