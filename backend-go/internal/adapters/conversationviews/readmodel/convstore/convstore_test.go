@@ -305,8 +305,8 @@ func TestSubscriptionParsesStatusAndPlanAsPython(t *testing.T) {
 	}
 }
 
-// Page fill alone charges Window and Hydrate rows; convstore charges each document Get,
-// Photos and Subscription find, as budgeted_document_get does (+1 when it exists).
+// Page fill alone charges Window and Hydrate rows; convstore charges each document Get and
+// Photos find, as budgeted_document_get does (+1 when it exists). Subscription charges none.
 func TestChargesOnlyTheDocumentReadsItOwns(t *testing.T) {
 	t.Parallel()
 	b := docstoretest.Open(t)
@@ -331,7 +331,7 @@ func TestChargesOnlyTheDocumentReadsItOwns(t *testing.T) {
 			{"no photos", func(s readmodel.Source) error { _, err := s.Photos("b"); return err }, 0},
 			{"no user document", func(s readmodel.Source) error { _, _, err := s.Subscription(base); return err }, 0},
 		},
-		"paid": {{"user document", func(s readmodel.Source) error { _, _, err := s.Subscription(base); return err }, 1}},
+		"paid": {{"user document", func(s readmodel.Source) error { _, _, err := s.Subscription(base); return err }, 0}},
 	} {
 		budget := &readmodel.Budget{MaxDocuments: 25000}
 		err := b.Store.ReadTenant(t.Context(), live{owner}, func(tx docstore.TenantReadTx) error {

@@ -44,6 +44,40 @@ const (
 // scoutFields is _Scout.fields for sort_field created_at: sorted({created_at, recording, home_hidden, deleted}).
 func scoutFields() []string { return []string{"created_at", "deleted", "home_hidden", "recording"} }
 
+// Scout is _Scout.hidden (database/conversations.py:1475): the stored flags alone hide a raw
+// recording (unless the route includes recordings), a home_hidden row (when the route hides
+// Home rows) or a tombstone. Python builds it only for a budgeted read that excludes discarded
+// rows, while OMI_LIST_LEAN_SKIP_ENABLED is not 0/false/off/no (unset is on, :1483-1485 and
+// :1591-1600); the caller passes nil to Fill otherwise.
+func Scout(includeRecordings, hideHome bool) func(map[string]any) bool {
+	return func(f map[string]any) bool {
+		return truthy(f["recording"]) && !includeRecordings || hideHome && truthy(f["home_hidden"]) || truthy(f["deleted"])
+	}
+}
+
+// truthy is Python's bool() on a decoded Firestore value.
+func truthy(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return x
+	case int64:
+		return x != 0
+	case float64:
+		return x != 0
+	case string:
+		return x != ""
+	case []byte:
+		return len(x) > 0
+	case []any:
+		return len(x) > 0
+	case map[string]any:
+		return len(x) > 0
+	}
+	return true
+}
+
 // Plan returns the first window of each branch the page reads, in Python's filter order and in
 // the order Fill reads them. A page one or a recent cursor on a v3 Home reads the recent slice,
 // then the tail; a tail cursor reads only the tail. Each Limit is the page size, an upper bound:
