@@ -76,6 +76,7 @@ type custodySession struct {
 	closeFailures   map[string]int
 	retryAt         map[string]time.Time
 	producerPending map[string]int
+	markFailures    map[string]int
 }
 
 type tokenRef struct{ cid, token string }
@@ -89,6 +90,9 @@ const (
 	shadowRenewalRetry      = 300 * time.Second
 	heldWindowRetryPause    = 50 * time.Millisecond
 	maxCloseBackoffExponent = 6
+	// closeMarkAttempts is _persist_markers' two close RPCs (pusher_audio_projection.py:427),
+	// after the window's one inline Mark in flush.
+	closeMarkAttempts = 2
 )
 
 var (
@@ -108,7 +112,8 @@ func newCustodySession(uid string, encrypted bool, p custodyPorts, buffer window
 		registered: map[string]bool{}, failed: map[string]bool{}, lateAppends: map[string]bool{},
 		renewFailed: map[string]bool{}, renewedAt: map[string]time.Time{}, deleted: map[string]bool{},
 		closeFailures: map[string]int{}, retryAt: map[string]time.Time{}, producerPending: map[string]int{},
-		owed: map[string]bool{},
+		markFailures: map[string]int{},
+		owed:         map[string]bool{},
 	}
 }
 
@@ -190,8 +195,9 @@ func (c *custodySession) tail(ctx context.Context) {
 		if err := c.flush(ctx, true); err != nil {
 			c.log.Warn("pushd custody tail not committed", "error_type", errorType(err))
 		}
+	} else {
+		c.markDebt(ctx) // flush marks when it runs; a skipped flush still owes the inline Mark
 	}
-	c.markDebt(ctx)
 	for _, w := range c.retained {
 		if cid := w.Window().ConversationID; cid != "" {
 			c.hold(cid)
@@ -319,7 +325,8 @@ func (c *custodySession) discard() {
 
 // markDebt writes the projection debt every committed conversation owes, in one Mark:
 // defer_close_refresh's durable marker without the in-process playback coordinator. A
-// failed write keeps the debt owed; the next flush, the tail or the drain writes it again.
+// failed write keeps the debt owed; the next flush, a tail that skips its flush, or the
+// drain (closeMarkAttempts, then it gives up) writes it again.
 // A fenced socket writes nothing: the deletion executor owns its rows. One Mark per flush
 // and the drain's retries are sequential, so one socket never marks one conversation twice
 // at the same instant (the marker's version is its write time).

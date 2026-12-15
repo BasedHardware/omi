@@ -55,9 +55,21 @@ func (c *custodySession) finish(ctx context.Context, cid string) bool {
 		return false
 	}
 	if c.owed[cid] {
-		// The conversation's projection debt is durable before its producer is released.
-		if c.markDebt(ctx); c.owed[cid] {
-			return c.retry(cid)
+		// The conversation's projection debt is durable before its producer is released, for
+		// as many attempts as Python's close makes; then, as Python's close does, the producer
+		// is released and the conversation is left to the rebuild path.
+		c.markDebt(ctx)
+		if c.fenced {
+			c.retire(cid)
+			return true // A deleting owner: the deletion executor owns the tokens.
+		}
+		if c.owed[cid] {
+			if c.markFailures[cid]++; c.markFailures[cid] < closeMarkAttempts {
+				return c.retry(cid)
+			}
+			delete(c.owed, cid)
+			c.m.custodyDebt.WithLabelValues("abandoned").Inc()
+			c.log.Warn("pushd custody projection debt abandoned after Python's close attempts")
 		}
 	}
 	if token, ok := c.minted[cid]; ok {
@@ -126,6 +138,7 @@ func (c *custodySession) retire(cid string) {
 	delete(c.closeFailures, cid)
 	delete(c.retryAt, cid)
 	delete(c.producerPending, cid)
+	delete(c.markFailures, cid)
 	delete(c.checked, cid)
 }
 

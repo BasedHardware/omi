@@ -2,6 +2,7 @@ package main
 
 import (
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
@@ -35,6 +36,63 @@ func TestCommittedWindowsOweProjectionDebtUntilMarked(t *testing.T) {
 	requireOrder(t, f.j, "commit:a", "mark_error", "mark:a", "clear:a:"+token, "seal:a")
 	if f.j.count("mark:") != 1 || len(c.owed) != 0 || value(m.custodyDebt.WithLabelValues("marked")) != 1 {
 		t.Fatalf("one marker for a, none for unlinked audio: %q", f.j.all())
+	}
+}
+
+// Marker attempts never exceed Python's: one inline Mark per flush (a tail whose flush ran
+// marks nothing more), then the drain's two close attempts (pusher_audio_projection.py:427).
+// After them the debt is abandoned and counted, and the producer is still released.
+func TestDrainAbandonsProjectionDebtAfterPythonsCloseAttempts(t *testing.T) {
+	t.Parallel()
+	f := newCustodyFixture()
+	f.debt.fail = 100
+	m := newMetrics()
+	c := f.session(m)
+	clock := &fakeClock{now: time.Unix(1_765_400_000, 0)}
+	c.now = clock.Now
+	ctx := t.Context()
+	if err := c.switchConversation(ctx, pushd.ConversationSwitch{To: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.audio(ctx, pushd.CustodyRun{ConversationID: "a", PCM: seconds(60)}); err != nil {
+		t.Fatal(err)
+	}
+	inline := f.j.count("mark_error")
+	c.tail(ctx)
+	if f.j.count("mark_error") != inline+1 {
+		t.Fatalf("the tail marks once, in its flush: %q", f.j.all())
+	}
+	if c.finish(ctx, "a") || f.j.count("mark_error") != inline+2 {
+		t.Fatalf("a failed close marker is retried: %q", f.j.all())
+	}
+	clock.advance(closeRetryMax)
+	if !c.finish(ctx, "a") || f.j.count("mark_error") != inline+1+closeMarkAttempts {
+		t.Fatalf("the drain stops after Python's close attempts: %q", f.j.all())
+	}
+	requireOrder(t, f.j, "mark_error", "clear:a:"+tokenOf(t, f.j, "a"), "seal:a")
+	if c.owed["a"] || value(m.custodyDebt.WithLabelValues("abandoned")) != 1 {
+		t.Fatalf("abandoned debt is counted once: owed=%v", c.owed)
+	}
+}
+
+// A deleting owner that first refuses the drain's marker fences the socket there too: the
+// drain releases and seals nothing.
+func TestDrainMarkerRefusedForADeletingOwnerReleasesNothing(t *testing.T) {
+	t.Parallel()
+	f := newCustodyFixture()
+	f.debt.fail = 100
+	c := f.session(newMetrics())
+	ctx := t.Context()
+	if err := c.switchConversation(ctx, pushd.ConversationSwitch{To: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.audio(ctx, pushd.CustodyRun{ConversationID: "a", PCM: seconds(60)}); err != nil {
+		t.Fatal(err)
+	}
+	c.tail(ctx)
+	f.debt.err = docstore.ErrOwnerDeleting
+	if !c.finish(ctx, "a") || !c.fenced || f.j.count("clear:") != 0 || f.j.count("seal:") != 0 {
+		t.Fatalf("a fenced drain releases nothing: %q", f.j.all())
 	}
 }
 
