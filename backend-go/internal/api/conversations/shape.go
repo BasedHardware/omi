@@ -65,7 +65,8 @@ func ListRefusal(f Filter, levers ShapeLevers) string {
 // except where Python restarts a negotiated Home continuation at page one. cutoff_missing and
 // pending_audio_card answer 503 only for an owner whose stored state calls for them. Not
 // decidable here: the detail read of the owner's pending-audio card id (a UUIDv5 of the uid)
-// and every refusal of a stored row. Query values are read as apix reads them (url.Values,
+// every refusal of a stored row, and a process without Redis, which refuses every default
+// Home read (redis_unset) as a deploy fault, not a shape. Query values are read as apix reads them (url.Values,
 // last value wins): a url.Values passes as query, and http.Header.Get as header.
 func ShapeReason(path string, query map[string][]string, header func(name string) string, levers ShapeLevers) string {
 	in := apix.Input{
@@ -76,7 +77,7 @@ func ShapeReason(path string, query map[string][]string, header func(name string
 		return listShape(in, levers)
 	}
 	id, ok := strings.CutPrefix(path, "/v1/conversations/")
-	if !ok || id == "" || strings.Contains(id, "/") || id == "count" || id == "hidden-noise-counts" {
+	if !ok || id == "" || strings.Contains(id, "/") || id == "count" || id == "hidden-noise-counts" || id == "live" {
 		return ReasonNotRead
 	}
 	in.Path = func(string) string { return id }

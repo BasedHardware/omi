@@ -52,6 +52,7 @@ func TestShapeReason(t *testing.T) {
 		{"/v1/conversations/c1", "status_poll=1&include_translations=false", nil, ShapeLevers{}, ReasonUnsupportedShape},
 		// Paths these routes do not serve.
 		{"/v1/conversations/count", "", nil, ShapeLevers{}, ReasonNotRead},
+		{"/v1/conversations/live", "", nil, ShapeLevers{}, ReasonNotRead},
 		{"/v1/conversations/c1/photos", "", nil, ShapeLevers{}, ReasonNotRead},
 		{"/v2/conversations", "", nil, ShapeLevers{}, ReasonNotRead},
 	} {

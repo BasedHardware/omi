@@ -11,7 +11,7 @@ What serves today: nothing in production. Merged into this branch, not yet route
 
 Refusals on the served shapes. Nothing in apid forwards a request to Python: `ErrUnsupported` answers 503 `{"detail":"Conversation projection unavailable"}` without `Retry-After` (`internal/api/conversations/unit.go` `responseError`), and a refusal answers the same body with `Retry-After: 2`. A shape stays on Python only if a URL-map rule keeps it off Go. Every reason goes to exactly one counter, each series exported at 0 from startup (`metrics.go` `routeReasons`, `deferredReason`; `TestReadMetricsExportEverySeries`, `TestReadMetricsOneCounterPerReason`, `TestRefusalSitesListed`): `omi_apid_conversation_read_deferred_total{route,reason}` only for a shape a route rule excludes, `omi_apid_conversation_read_refused_total{route,reason}` for everything else, which holds a stage:
 
-`conversations.ShapeReason(path, query, header, levers)` (`internal/api/conversations/shape.go`) answers, from the request alone, which of these a request can meet before any row is read. It runs the routes' own `decodeList`, `decodeDetail` and `ListRefusal`, and every corpus replay checks it against what the route did (`checkShape`). The URL map's replay calls it.
+`conversations.ShapeReason(path, query, header, levers)` (`internal/api/conversations/shape.go`) answers, from the request alone, which of these a request can meet before any row is read. It assumes the process has Redis: a conversations unit started without `REDIS_DB_HOST` refuses every default-Home read (`redis_unset`), a deploy fault rather than a shape. It runs the routes' own `decodeList`, `decodeDetail` and `ListRefusal`, and every corpus replay checks it against what the route did (`checkShape`). The URL map's replay calls it.
 
 | Reason | Route | Answer | Counter | Route rule that keeps it off Go | When | What clears it |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -60,7 +60,7 @@ In code since I1 (`internal/adapters/conversationviews/metrics.go`):
 - `omi_apid_conversation_read_refused_total{route,reason}`: every refusal and raise no route rule excludes; holds a stage;
 - `omi_apid_conversation_read_deferred_total{route,reason}`: list `unsupported_shape`, `pending_audio_card`, `compact_rows` only;
 - `omi_apid_conversation_read_truncated_total{route,cause}` (cause: `documents`, `deadline` or `loader`);
-- `omi_apid_conversation_home_fault_total{fault}`: each degraded Home negotiation read (`homemode.Facts.Faults`: `marker_read`, `cohort_read`, `cohort_malformed`, `holdout_unknown`), as Python's `record_fallback` counts it; counted once per request, after the transaction.
+- `omi_apid_conversation_home_fault_total{fault}`: each degraded Home negotiation read (`homemode.Facts.Faults`: `marker_read`, `cohort_read`, `cohort_malformed`, `holdout_unknown`), Go's own counter (Python's `record_fallback` counts only the holdout read, as `feature_flags` `v3_holdout`); counted once per request, after the transaction.
 
 Every route/reason series of the first two is exported at 0 from startup.
 
@@ -72,7 +72,9 @@ Every route/reason series of the first two is exported at 0 from startup.
   - The cutoff is the later of the owner's newest `created_at` (one probe read, `:215-237`) and the writer fence.
   - A malformed or future `created_at` stores nothing and answers legacy.
   - Once stored, it never moves.
+  - The legacy audit creates it too. A default-Home read that does not negotiate, from a v3 owner in the audit bucket (`home_visibility_index.audit_enabled`; `OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT` is 100 in prod), calls `cutoff(uid)` and creates the document if it is absent (`routers/conversations.py:1585-1587`). The audit only counts rows in metrics (`audit`, `:304`), so that read's bytes do not depend on it.
 - **What breaks without it.** apid writes nothing, so it refuses these requests (503, `cutoff_missing`).
+  - On the audit path apid serves the legacy page and skips the write (and Python's miss read). For an owner whose default-Home reads go to Go, the cutoff is created later, by their next negotiated or audited read on Python, with a later value. No response changes, and once created it never moves; the audit metric loses Go-served pages. The question below covers this write too.
   - It could answer the one request with the same bytes. But with nothing stored, the next request recomputes the cutoff, and after a new conversation lands the cutoff moves: an indexed paging session, whose cursor is bound to the cutoff, restarts at page one.
   - Only the Flutter app sends the header, and a route rule keeps those requests on Python. So the phone app's whole Home list stays on Python while this write is Python's, and with it the `pending_audio_card` first page.
 - **Cost in reads.** Python's first read costs:
@@ -86,7 +88,7 @@ Every route/reason series of the first two is exported at 0 from startup.
 **The offset bookmark write.**
 - **What Python writes, and when.** It SETs the Redis key `clbm:{uid}:{scope}`, TTL 900 s, holding zlib-compressed JSON `{"v":1,"pages":[[start,[[created_at,doc_id],...]],...]}` for the last four pages (`database/conversation_list_bookmarks.py:239-258`).
   - It does this after every offset page that scanned rows, except a one-page list at offset 0 (`database/conversations.py:1772`).
-  - The per-uid lever `conversation_list_bookmark` gates it (`plan_for`, `:272`).
+  - Either per-uid lever, `conversation_list_bookmark` or `conversation_list_bookmark_shadow`, turns it on (`plan_for`, `:272-287`).
   - The next offset page in the same query scope GETs the key (`:203`). If a stored row sits at position `offset - 1`, that page proves it with one `count()` aggregate in a read-only snapshot and starts after it, instead of skipping `offset` rows (`:371-416`).
 - **What breaks without it.** No response bytes change: the proof guarantees the same rows. What changes is cost.
   - Without a bookmark, an offset page bills every skipped row: offset N costs N reads plus the page.
