@@ -37,12 +37,23 @@ CLOSE_CLOCK = Counter(
     'Close clock evidence at the first usable durable Batch summary',
     ('engine', 'outcome', 'serving_revision'),
 )
+# External (non-Step 0) Go admission sends after the cohort recheck, and those refused as
+# sync-unavailable because the admission deadline passed first: deadline / attempted (SCA-9064).
+EXTERNAL_SUBMIT = Counter(
+    'omi_go_batch_external_submit_total',
+    'External Go Batch admission submits attempted after the cohort recheck, and those not sent by the admission deadline',
+    ('outcome', 'serving_revision'),
+)
 SUMMARY_SOURCE: ContextVar[tuple[str, float] | None] = ContextVar('batch_rollout_summary_source', default=None)
 
 python_intake_ok = INTAKE.labels('python', 'ok', _REVISION)
 python_intake_error = INTAKE.labels('python', 'error', _REVISION)
 go_intake_ok = INTAKE.labels('go', 'ok', _REVISION)
 go_intake_error = INTAKE.labels('go', 'error', _REVISION)
+# Sends that could not leave within the admission deadline after the cohort check (SCA-9064).
+go_intake_deadline = INTAKE.labels('go', 'deadline', _REVISION)
+go_external_submit_attempted = EXTERNAL_SUBMIT.labels('attempted', _REVISION)
+go_external_submit_deadline = EXTERNAL_SUBMIT.labels('deadline', _REVISION)
 go_admission_required = FAILURES.labels('python', 'go_admission_required', _REVISION)
 invalid_engine_pin = FAILURES.labels('python', 'invalid_engine_pin', _REVISION)
 custody_conflict = FAILURES.labels('python', 'custody_conflict', _REVISION)
