@@ -15,6 +15,7 @@ import 'package:omi/pages/capture/connect.dart';
 import 'package:omi/pages/conversations/on_the_way_page.dart';
 import 'package:omi/pages/settings/device/device_catching_up_card.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
+import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart';
 import 'package:omi/pages/home/firmware_update.dart';
 import 'package:omi/pages/home/omiglass_ota_update.dart';
@@ -34,6 +35,7 @@ import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/sync/audio_pipeline_status.dart';
 import 'package:omi/services/capture/capture_mute_source.dart';
@@ -782,6 +784,11 @@ extension _DeviceLiveSections on _DeviceSettingsState {
         );
       });
       final serverProcessing = context.select<SyncProvider?, bool>((s) => s?.syncState.isProcessing ?? false);
+      // A server cooldown reads as Offline Sync reads it; the limiter's expiry notify clears it.
+      final uploadsPausedTitle = context.select<SyncProvider?, String?>((s) =>
+          s != null && s.isRateLimited && s.rateLimitReason != RateLimitReason.edgeThrottle
+              ? syncCooldownTitle(s.rateLimitReason, l10n)
+              : null);
       // The status line reads sync state only; whether server jobs exist comes
       // from the memoized snapshot, so a progress tick never rescans the inventory.
       final syncStatus = context.select<SyncProvider?, String>((s) => s == null
@@ -819,6 +826,7 @@ extension _DeviceLiveSections on _DeviceSettingsState {
                           heardTodaySeconds: _heardTodaySeconds(context),
                           onDeviceSeconds: local.onDeviceSeconds,
                           pipeline: pipeline,
+                          uploadsPausedTitle: uploadsPausedTitle,
                           onOpenCatchUp:
                               hasWork ? () => routeToPage(context, OnTheWayPage(pendingWork: _pendingWork)) : null,
                         )),
