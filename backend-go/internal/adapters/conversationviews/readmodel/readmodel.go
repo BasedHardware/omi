@@ -32,6 +32,10 @@ type Transcript struct {
 	Form     TranscriptForm
 	Outcome  TranscriptOutcome
 	Segments []any
+	// PartEnds is Python's MultipartSegments.part_ends: the cumulative, exclusive end index
+	// in Segments of each stored part, in manifest order. Only the multipart form sets it;
+	// speaker_grouping_storage.reveal_segments applies its sidecar limits per part.
+	PartEnds []int
 }
 
 // Row is the dict prepare_conversation_for_read returns.

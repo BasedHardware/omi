@@ -30,7 +30,7 @@ func TestShapes(t *testing.T) {
 
 	shapes := []any{
 		Stored{ID: "c1", Fields: map[string]any{"created_at": at}, UpdateTime: at},
-		Transcript{Form: TranscriptForm("inline"), Outcome: TranscriptOutcome("ok"), Segments: []any{}},
+		Transcript{Form: TranscriptForm("inline"), Outcome: TranscriptOutcome("ok"), Segments: []any{}, PartEnds: []int{0}},
 		Row{"id": "c1"},
 		Served{"id": "c1"},
 		OwnerFacts{
