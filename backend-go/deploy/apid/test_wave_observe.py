@@ -67,6 +67,9 @@ def test_unobserved_reports_the_incumbent_count_and_unpaired_has_no_incumbent_an
     assert routes['POST /v2/agent/vm/stop-self']['level'] == 'unobserved'
     assert routes['POST /v2/agent/vm/stop-self']['incumbent_requests'] == 3
     assert routes['POST /v1/staged-tasks/migrate']['level'] == 'unpaired'
+    # The incumbent count the lead reads includes requests the client left before any status.
+    gone = ('POST', '', '30.000s', 'https://api.omi.me/v2/agent/vm/stop-self', BACKEND)
+    assert observe('2D', [gone, gone])['parity']['routes']['POST /v2/agent/vm/stop-self']['incumbent_requests'] == 2
 
 
 def test_at_100_the_incumbent_classes_and_arm_come_from_the_baseline():

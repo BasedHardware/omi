@@ -110,7 +110,7 @@ def aggregate(w: dict, weight: int, window_minutes: int, entries, baseline: dict
     arms = {a: {'requests': 0, 'status_5xx': 0, 'no_status': 0, 'latencies': []} for a in ('canary', 'incumbent')}
     foreign = {'requests': 0, 'status_405': 0, 'status_404': 0, PREFLIGHT['countField']: 0}
     other_backends: dict = defaultdict(int)
-    per = {k: {'canary': 0, 'incumbent': 0, 'ms': {'canary': [], 'incumbent': []}, 'classes': {'canary': set(), 'incumbent': set()},
+    per = {k: {'canary': 0, 'incumbent': 0, 'seen': {'canary': 0, 'incumbent': 0}, 'ms': {'canary': [], 'incumbent': []}, 'classes': {'canary': set(), 'incumbent': set()},
                'urls': defaultdict(lambda: {'canary': set(), 'incumbent': set()})} for k, _, _ in routes}
     for method, status, latency, url, backend in entries:
         parts = urlsplit(url)
@@ -132,6 +132,7 @@ def aggregate(w: dict, weight: int, window_minutes: int, entries, baseline: dict
             continue
         a = arms[arm]
         a['requests'] += 1
+        per[key]['seen'][arm] += 1  # every request, answered or not: the counts the lead reads
         ms = _latency_ms(latency)
         if ms is not None:
             a['latencies'].append(ms)
@@ -161,7 +162,7 @@ def aggregate(w: dict, weight: int, window_minutes: int, entries, baseline: dict
         else:
             level, samples, mismatches = 'unpaired', 0, 0
         judged[key] = {'level': level, 'samples': samples, 'mismatches': mismatches,
-                       'canary_requests': r['canary'], 'incumbent_requests': r['incumbent'],
+                       'canary_requests': r['seen']['canary'], 'incumbent_requests': r['seen']['incumbent'],
                        'canary_classes': sorted(r['classes']['canary']), 'incumbent_classes': sorted(incumbent_classes),
                        'canary_p99_ms': _p99(r['ms']['canary']), 'incumbent_p99_ms': _p99(r['ms']['incumbent'])}
     out = {'wave': w['name'], 'weight': weight, 'window_minutes': window_minutes,

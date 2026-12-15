@@ -471,6 +471,16 @@ def test_gate_holds_on_unobserved_routes_and_lists_the_incumbent_counts():
     assert result["accepted_unobserved"] == ["GET /v2/firmware/stable", "GET /v2/agent/status"]
 
 
+def test_accepting_every_route_of_an_all_unobserved_wave_covers_its_missing_parity_sample():
+    obs = observation("receipts-wait")
+    obs["parity"]["routes"] = {"POST /v2/sync-local-files/receipts/wait": judged("unobserved", samples=0, canary=0, incumbent=9)}
+    assert decision(wave_plan.gate(obs, "receipts-wait", REVISION, 10))["reasons"] == [
+        "parity", "unobserved:POST /v2/sync-local-files/receipts/wait (incumbent 9)"]
+    result = wave_plan.gate(obs, "receipts-wait", REVISION, 10, ("POST /v2/sync-local-files/receipts/wait",))
+    assert decision(result) == {"decision": "ADVANCE", "to_weight": 50, "reasons": []}
+    assert result["accepted_unobserved"] == ["POST /v2/sync-local-files/receipts/wait"]
+
+
 def test_accepting_unobserved_routes_never_overrides_other_holds_or_any_breach():
     obs = observation(window_minutes=30)
     obs["parity"]["routes"]["GET /v2/agent/status"] = judged("unobserved", samples=0, canary=0, incumbent=0)

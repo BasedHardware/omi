@@ -242,10 +242,13 @@ def gate(observation: dict, name: str, revision: str, weight: int, accept_unobse
                              served_nothing=('status_405', 'status_404'), extra_breaches=tuple(breaches))
     result['routes'] = {k: routes[k]['level'] for k in keys}
     result['accepted_unobserved'] = []
-    if result['decision'] == 'HOLD' and accepted and set(result['reasons']) <= set(accepted):
+    covered = set(accepted)
+    if samples == 0 and len(accepted) == len(keys):
+        covered.add('parity')  # every route unobserved and accepted: no sample can exist
+    if result['decision'] == 'HOLD' and accepted and set(result['reasons']) <= covered:
         nxt = 'SERVING' if weight == st[-1] else 'ADVANCE'
         result.update(decision=nxt, to_weight=weight if nxt == 'SERVING' else st[st.index(weight) + 1],
-                      accepted_unobserved=[accepted[r] for r in result['reasons']], reasons=[])
+                      accepted_unobserved=[accepted[r] for r in result['reasons'] if r in accepted], reasons=[])
     return result
 
 
