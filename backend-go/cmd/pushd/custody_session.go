@@ -372,6 +372,8 @@ func (c *custodySession) begin(ctx context.Context, cid string) {
 		return
 	}
 	if !registered {
+		// As Python: a refused registration forgets the token but still commits the audio
+		// (pusher_record_barrier.py:348-349, then pusher.py:2073,2080 append the run anyway).
 		delete(c.minted, cid)
 		c.m.custodyTokens.WithLabelValues("begin", "refused").Inc()
 		return
