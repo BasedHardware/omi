@@ -61,6 +61,7 @@ def summary_source(payload: Mapping[str, Any]) -> tuple[str, float] | None:
     accepted = payload.get('batch_rollout_accepted_at')
     if (
         engine not in ('python', 'go')
+        or accepted is None
         or type(accepted) not in (float, int)
         or not math.isfinite(accepted)
         or accepted <= 0
