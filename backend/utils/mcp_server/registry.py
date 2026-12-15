@@ -15,6 +15,7 @@ from models.memories import MemoryCategory
 from utils.memory.product_authorization import ProductAuthorizationContext
 from utils.mcp_server.constants import (
     MCP_CONVERSATION_BATCH_MAX_IDS,
+    MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS,
     conversation_fetch_default_max_segments,
     MCP_CONVERSATION_LIST_MAX_LIMIT,
     MCP_MEMORY_BATCH_MAX_ITEMS,
@@ -281,6 +282,12 @@ _NEXT_CURSOR_OUTPUT: Dict[str, Any] = {
     "description": "Pass back as cursor to fetch the next page; absent when no more results",
 }
 
+_TRUNCATED_BY_OUTPUT: Dict[str, Any] = {
+    "type": "string",
+    "enum": ["response_size"],
+    "description": "Why this page holds fewer rows than requested; next_cursor resumes after the last row",
+}
+
 _READ = "none"
 _MEMORY_CREATE = "memory_create"
 _MEMORY_UPDATE = "memory_update"
@@ -420,6 +427,12 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
                     "type": "integer",
                     "description": "Size of the bounded source window read for a non-keyset sort",
                 },
+                source_window_start={
+                    "type": "integer",
+                    "description": "Newest-updated rows skipped before this source window; 0 for the first window",
+                },
+                truncated_by=_TRUNCATED_BY_OUTPUT,
+                note={"type": "string"},
             )
         ),
         scope="memories.read",
@@ -1409,6 +1422,8 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
                         ["screen_activity"],
                         screen_activity=_ARRAY_OF_OBJECTS,
                         next_cursor=_NEXT_CURSOR_OUTPUT,
+                        has_more={"type": "boolean"},
+                        truncated_by=_TRUNCATED_BY_OUTPUT,
                     ),
                     _object_schema(
                         ["buckets"],
@@ -1470,6 +1485,8 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
                 ["daily_summaries"],
                 daily_summaries=_ARRAY_OF_OBJECTS,
                 next_cursor=_NEXT_CURSOR_OUTPUT,
+                has_more={"type": "boolean"},
+                truncated_by=_TRUNCATED_BY_OUTPUT,
             )
         ),
         scope="conversations.read",
@@ -1537,4 +1554,10 @@ def execute_tool(
     spec = spec_for_tool(tool_name)
     if spec is None:
         raise ToolExecutionError(f"Unknown tool: {tool_name}", code=-32601)
+    if spec.name == "get_daily_summaries":
+        # REST pages this shared handler by offset and must keep whole pages;
+        # only the hosted tool response is capped (its cursor resumes exactly).
+        return other.get_daily_summaries(
+            user_id, arguments, auth_context, max_response_chars=MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS
+        )
     return spec.handler(user_id, arguments, auth_context)
