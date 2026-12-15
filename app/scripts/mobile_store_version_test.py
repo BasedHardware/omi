@@ -30,6 +30,7 @@ def snapshots(
         "testflight": tf,
         "app_store": app,
         "play": play,
+        "play_production": store.StoreSnapshot.empty("play_production"),
         "play_bundles": play_bundles if play_bundles is not None else store.StoreSnapshot.empty("play_bundles"),
     }
 
@@ -140,6 +141,47 @@ class MobileStoreVersionTests(unittest.TestCase):
         )
         plan = store.resolve_next_release("android", "1.0.0+1", values)
         self.assertEqual((plan.version, plan.build_number), ("1.2.3", 1528))
+
+    def test_play_hotfix_does_not_wait_for_apple_to_catch_up(self) -> None:
+        values = snapshots(
+            tf=store.StoreSnapshot.available("testflight", "1.0.611", 1779),
+            app=store.StoreSnapshot.available("app_store", "1.0.610", 1772),
+            play=store.StoreSnapshot.available("play", None, 1782),
+        )
+        for live, expected in (("1.0.609", "1.0.611"), ("1.0.611", "1.0.612"), ("1.0.612", "1.0.613")):
+            with self.subTest(live=live):
+                values["play_production"] = store.parse_play_production_output(json.dumps({
+                    "track": "production",
+                    "releases": [{"name": f"1776 ({live})", "versionCodes": ["1776"], "status": "completed"}],
+                }))
+                plan = store.resolve_next_release("android", "1.0.543+992", values)
+                self.assertEqual((plan.version, plan.build_number), (expected, 1783))
+
+    def test_play_floor_follows_active_releases_in_numeric_order(self) -> None:
+        production = store.parse_play_production_output(json.dumps({
+            "track": "production",
+            "releases": [
+                {"name": "1.0.10 (gate 2026-12-01-0900)", "versionCodes": ["90"], "status": "inProgress"},
+                {"name": "1.0.9", "versionCodes": ["89"], "status": "completed"},
+                {"name": "1.0.12", "versionCodes": ["92"], "status": "draft"},
+                {"name": "1.0.11", "versionCodes": ["91"], "status": "halted"},
+            ],
+        }))
+        self.assertEqual((production.version, production.build_number), ("1.0.10", 90))
+
+    def test_play_production_lookup_fails_closed_except_empty_track(self) -> None:
+        track = '{"track":"production"}'
+        self.assertEqual(store.parse_play_production_output(track).status, "empty")
+        with self.assertRaises(store.StoreLookupError):
+            store.parse_play_production_output(track, returncode=1)
+        for raw in ("", "null", "[]", '{"track":"internal"}', '{"track":"production","releases":null}'):
+            with self.subTest(raw=raw), self.assertRaises(store.StoreLookupError):
+                store.parse_play_production_output(raw)
+        for bad in (None, {}, {"status": "unknown"}, {"status": "completed"},
+                    {"name": "hotfix", "status": "inProgress", "versionCodes": ["123"]},
+                    {"name": "1.0.1", "status": "completed", "versionCodes": ["0"]}):
+            with self.subTest(release=bad), self.assertRaises(store.StoreLookupError):
+                store.parse_play_production_output(json.dumps({"track": "production", "releases": [bad]}))
 
     def test_failed_play_bundles_read_exits_nonzero(self) -> None:
         payload = json.dumps(
