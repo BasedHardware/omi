@@ -124,6 +124,7 @@ class GuidedSaveWatcher extends ChangeNotifier {
     this.checkEvery = const Duration(seconds: 3),
     this.quietEvery = const Duration(seconds: 10),
     this.giveUpAfter = const Duration(minutes: 2),
+    this.keepLookingAfterFound = const Duration(seconds: 20),
   });
 
   final GuidedMemorySource source;
@@ -137,6 +138,12 @@ class GuidedSaveWatcher extends ChangeNotifier {
 
   /// After this, no more asks: the memories land in Memories on their own.
   final Duration giveUpAfter;
+
+  /// How long it keeps asking every [checkEvery] once the first memories show; after that every
+  /// [quietEvery] until [giveUpAfter]. One talk can end up in more than one conversation (a long quiet
+  /// makes the server close one mid-way), and an earlier one's memories can be ready first: later ones
+  /// join the list as they arrive.
+  final Duration keepLookingAfterFound;
 
   GuidedSaveState _state = GuidedSaveState.saving;
   GuidedSaveState get state => _state;
@@ -154,10 +161,12 @@ class GuidedSaveWatcher extends ChangeNotifier {
   bool _asking = false;
   bool _quiet = false;
   bool _stopped = false;
+  bool _paused = false;
   bool _disposed = false;
   Timer? _windowTimer;
   Timer? _giveUpTimer;
   Timer? _nextAsk;
+  Timer? _keepLookingTimer;
 
   /// Starts the wait; [finishing] is the capture's one finish(), [since] when it started listening.
   void start(Future<ActivationResult> finishing, {required DateTime since}) {
@@ -186,6 +195,7 @@ class GuidedSaveWatcher extends ChangeNotifier {
   /// whatever the next ask brings.
   void recordEdit(Memory before, {Memory? replacement}) {
     if (_disposed) return;
+    stopLooking();
     if (replacement != null && replacement.id != before.id) {
       _replacedByEdit.add(before.id);
       _edited.remove(before.id);
@@ -195,6 +205,23 @@ class GuidedSaveWatcher extends ChangeNotifier {
       _edited[before.id] = before;
     }
     notifyListeners();
+  }
+
+  /// The reader opened a memory to edit: no new ask starts while the sheet is open. One already on
+  /// its way may still add rows not shown yet, but never changes a row (saved words win). [refresh]
+  /// still asks once after it.
+  void stopLooking() {
+    if (_state != GuidedSaveState.found || _stopped) return;
+    _paused = true;
+    _nextAsk?.cancel();
+  }
+
+  /// The reader closed the sheet without saving: the asks go on, until the same time limit.
+  void resumeLooking() {
+    if (_disposed || _stopped || !_paused) return;
+    _paused = false;
+    _nextAsk?.cancel();
+    _nextAsk = Timer(_quiet ? quietEvery : checkEvery, _askNow);
   }
 
   /// Asks once more (after an edit). An edit can give a memory a new id: when the answer brings a
@@ -244,7 +271,7 @@ class GuidedSaveWatcher extends ChangeNotifier {
   }
 
   Future<void> _askNow() async {
-    if (_since == null || _asking || _stopped || _disposed) return;
+    if (_since == null || _asking || _stopped || _paused || _disposed) return;
     _nextAsk?.cancel();
     _asking = true;
     final lookup = await _lookup();
@@ -252,13 +279,31 @@ class GuidedSaveWatcher extends ChangeNotifier {
     if (_disposed) return;
     _lastAskOk = lookup.ok;
     if (lookup.ok && lookup.memories.isNotEmpty) {
-      _stop();
-      _memories = lookup.memories;
-      _setState(GuidedSaveState.found);
+      if (_state != GuidedSaveState.found) {
+        _windowTimer?.cancel();
+        _keepLookingTimer = Timer(keepLookingAfterFound, () => _quiet = true);
+        _memories = lookup.memories;
+        _setState(GuidedSaveState.found);
+      } else if (_addNew(lookup.memories)) {
+        notifyListeners();
+      }
+      if (!_stopped && !_paused) _nextAsk = Timer(_quiet ? quietEvery : checkEvery, _askNow);
       return;
     }
-    if (_stopped || _state == GuidedSaveState.failed) return;
+    if (_stopped || _paused || _state == GuidedSaveState.failed) return;
     _nextAsk = Timer(_quiet ? quietEvery : checkEvery, _askNow);
+  }
+
+  /// Adds the memories not shown yet; a row already shown, or one an edit replaced, is left as it is.
+  bool _addNew(List<Memory> answer) {
+    final shown = {for (final m in _memories) m.id};
+    final added = [
+      for (final m in answer)
+        if (!shown.contains(m.id) && !_replacedByEdit.contains(m.id)) _edited[m.id] ?? m,
+    ];
+    if (added.isEmpty) return false;
+    _memories = [..._memories, ...added]..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    return true;
   }
 
   Future<GuidedMemoryLookup> _lookup() async {
@@ -285,6 +330,7 @@ class GuidedSaveWatcher extends ChangeNotifier {
     _windowTimer?.cancel();
     _giveUpTimer?.cancel();
     _nextAsk?.cancel();
+    _keepLookingTimer?.cancel();
   }
 
   void _setState(GuidedSaveState state) {

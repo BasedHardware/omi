@@ -203,13 +203,17 @@ class _MemoryRow extends StatelessWidget {
 
   Future<void> _edit(BuildContext context) async {
     onOpened?.call();
+    watcher.stopLooking();
     final provider = context.read<MemoriesProvider>();
     final before = memory.content;
     await showMemoryQuickEditSheet(context, memory, provider);
     // What the reader saved shows at once: Omi's edit changes this row, or saves a new row for it.
     final replacement = provider.editReplacementFor(memory.id);
-    if (replacement != null || memory.content != before) watcher.recordEdit(memory, replacement: replacement);
+    final saved = replacement != null || memory.content != before;
+    if (saved) watcher.recordEdit(memory, replacement: replacement);
     await watcher.refresh();
+    // Closed without saving: memories still being written keep joining the list.
+    if (!saved) watcher.resumeLooking();
   }
 
   @override

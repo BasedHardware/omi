@@ -1067,7 +1067,11 @@ void main() {
       expect(find.text(l10n.guidedFirstMemoryHelpWith(l10n.tasks)), findsOneWidget);
       expect(find.bySemanticsLabel(l10n.guidedFirstMemoryEditMemory('You like to be called Sam')), findsOneWidget);
       await tester.pump(const Duration(minutes: 3));
-      expect(source.asks, 2); // found: no more asks
+      // Found: it keeps asking for memories still being written (each 3 s for 20 s, then each 10 s), and
+      // stops at the 2-minute limit.
+      final settled = source.asks;
+      await tester.pump(const Duration(minutes: 3));
+      expect(source.asks, settled, reason: 'the asks end: nothing asks forever');
       expect(outcome, isNull, reason: 'the saved screen waits for the reader: it never leaves on its own');
       expect(find.text('You like to be called Sam'), findsOneWidget);
       await tester.tap(find.byKey(const Key('guided_first_memory_primary')));

@@ -60,6 +60,17 @@ class _Source implements GuidedMemorySource {
   }
 }
 
+/// Answers from a function on each ask, so a test can change what the server holds over time.
+class _Script implements GuidedMemorySource {
+  _Script(this.next);
+
+  final List<Memory> Function() next;
+
+  @override
+  Future<GuidedMemoryLookup> memoriesFor({required DateTime since, String? conversationId}) async =>
+      GuidedMemoryLookup(ok: true, memories: next());
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() => Env.init(_Env()));
@@ -196,6 +207,160 @@ void main() {
           watcher.recordEdit(watcher.memories.first, replacement: saved);
           expect(told, 1);
           expect(watcher.memories.map((m) => m.id), unorderedEquals(['m1-new', 'm2']));
+          watcher.dispose();
+        });
+      });
+    });
+
+    group('memories that arrive after the first ones', () {
+      final m3 = _memory('m3', 'conv-2', second: 2);
+
+      test('join the list: memories of a closed conversation never hide the ones still being written', () {
+        fakeAsync((clock) {
+          // A long quiet closed the first conversation: its memory is ready first, the to-do after.
+          final source = _Source([
+            [m1],
+            [m1, m3],
+          ]);
+          final watcher = GuidedSaveWatcher(source: source);
+          watcher.start(Future.value(const ActivationResult(transcript: 'hi')), since: _since);
+          clock.flushMicrotasks();
+          expect(watcher.memories.map((m) => m.id), ['m1']);
+          clock.elapse(watcher.checkEvery);
+          expect(watcher.memories.map((m) => m.id), ['m1', 'm3']);
+          expect(watcher.state, GuidedSaveState.found);
+          watcher.dispose();
+        });
+      });
+
+      test('a memory the server writes a minute later still joins the list', () {
+        fakeAsync((clock) {
+          var ready = false;
+          final source = _Script(() => ready ? [m1, m3] : [m1]);
+          final watcher = GuidedSaveWatcher(source: source);
+          watcher.start(Future.value(const ActivationResult(transcript: 'hi')), since: _since);
+          clock.flushMicrotasks();
+          clock.elapse(const Duration(seconds: 60));
+          ready = true; // the second conversation took a minute on the server
+          clock.elapse(watcher.quietEvery);
+          expect(watcher.memories.map((m) => m.id), ['m1', 'm3']);
+          watcher.dispose();
+        });
+      });
+
+      test('after the first 20 s it asks less often, and stops for good at the time limit', () {
+        fakeAsync((clock) {
+          final source = _Source([
+            [m1],
+          ]);
+          final watcher = GuidedSaveWatcher(source: source);
+          watcher.start(Future.value(const ActivationResult(transcript: 'hi')), since: _since);
+          clock.flushMicrotasks();
+          clock.elapse(watcher.keepLookingAfterFound);
+          final fast = source.asks;
+          expect(fast, lessThanOrEqualTo(1 + 7), reason: 'every 3 s for 20 s');
+          clock.elapse(const Duration(seconds: 30));
+          expect(source.asks - fast, lessThanOrEqualTo(3), reason: 'then every 10 s');
+          clock.elapse(watcher.giveUpAfter);
+          final asked = source.asks;
+          clock.elapse(const Duration(minutes: 5));
+          expect(source.asks, asked, reason: 'nothing asks forever');
+          expect(watcher.stillChecking, isFalse);
+          expect(watcher.memories.map((m) => m.id), ['m1'], reason: 'what was found stays on screen');
+          watcher.dispose();
+        });
+      });
+
+      test('a failed ask after the first memories keeps them on screen and tries again', () {
+        fakeAsync((clock) {
+          var calls = 0;
+          final source = _Script(() {
+            calls++;
+            if (calls == 2) throw Exception('offline');
+            return calls == 1 ? [m1] : [m1, m3];
+          });
+          final watcher = GuidedSaveWatcher(source: source);
+          watcher.start(Future.value(const ActivationResult(transcript: 'hi')), since: _since);
+          clock.flushMicrotasks();
+          clock.elapse(watcher.checkEvery);
+          expect(watcher.memories.map((m) => m.id), ['m1'], reason: 'a failed ask never empties the list');
+          expect(watcher.state, GuidedSaveState.found);
+          clock.elapse(watcher.checkEvery);
+          expect(watcher.memories.map((m) => m.id), ['m1', 'm3']);
+          watcher.dispose();
+        });
+      });
+
+      test('opening a memory to edit stops the asks, so none races the edit', () {
+        fakeAsync((clock) {
+          final source = _Source([
+            [m1],
+            [m1, m3],
+          ]);
+          final watcher = GuidedSaveWatcher(source: source);
+          watcher.start(Future.value(const ActivationResult(transcript: 'hi')), since: _since);
+          clock.flushMicrotasks();
+          watcher.stopLooking();
+          clock.elapse(const Duration(minutes: 1));
+          expect(source.asks, 1);
+          expect(watcher.memories.map((m) => m.id), ['m1']);
+          watcher.dispose();
+        });
+      });
+
+      test('Edit opened and closed without saving: the asks go on and a later memory still joins', () {
+        fakeAsync((clock) {
+          var ready = false;
+          final source = _Script(() => ready ? [m1, m3] : [m1]);
+          final watcher = GuidedSaveWatcher(source: source);
+          watcher.start(Future.value(const ActivationResult(transcript: 'hi')), since: _since);
+          clock.flushMicrotasks();
+          watcher.stopLooking(); // the sheet opens
+          ready = true;
+          clock.elapse(const Duration(seconds: 30));
+          expect(watcher.memories.map((m) => m.id), ['m1'], reason: 'no ask while the sheet is open');
+          watcher.resumeLooking(); // closed without saving
+          clock.elapse(watcher.quietEvery);
+          expect(watcher.memories.map((m) => m.id), ['m1', 'm3']);
+          watcher.dispose();
+        });
+      });
+
+      test('resuming never asks past the time limit', () {
+        fakeAsync((clock) {
+          final source = _Source([
+            [m1],
+          ]);
+          final watcher = GuidedSaveWatcher(source: source);
+          watcher.start(Future.value(const ActivationResult(transcript: 'hi')), since: _since);
+          clock.flushMicrotasks();
+          watcher.stopLooking();
+          clock.elapse(watcher.giveUpAfter);
+          watcher.resumeLooking();
+          final asked = source.asks;
+          clock.elapse(const Duration(minutes: 5));
+          expect(source.asks, asked);
+          watcher.dispose();
+        });
+      });
+
+      test('a later ask never brings back old words for a row the reader edited', () {
+        fakeAsync((clock) {
+          final first = _memory('m1', 'conv-1');
+          final stale = _memory('m1', 'conv-1');
+          final source = _Source([
+            [first],
+            [stale, m3],
+          ]);
+          final watcher = GuidedSaveWatcher(source: source);
+          watcher.start(Future.value(const ActivationResult(transcript: 'hi')), since: _since);
+          clock.flushMicrotasks();
+          final shown = watcher.memories.first..content = 'saved words';
+          watcher.recordEdit(shown);
+          watcher.refresh();
+          clock.flushMicrotasks();
+          expect(watcher.memories.firstWhere((m) => m.id == 'm1').content, 'saved words');
+          expect(watcher.memories.map((m) => m.id), ['m1', 'm3']);
           watcher.dispose();
         });
       });
