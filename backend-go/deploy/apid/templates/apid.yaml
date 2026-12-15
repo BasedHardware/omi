@@ -54,8 +54,8 @@
 {{- /* The incumbent's RATE_LIMIT_BOOST: apid's limits must equal Python's effective limits. At 1
      (apid's default) the flag is omitted, so an image from before --rate-limit-boost installs. */}}
 {{- $boost := .Values.rateLimitBoost }}
-{{- if not (and (or (kindIs "float64" $boost) (kindIs "int64" $boost) (kindIs "int" $boost)) (gt (float64 $boost) 0.0)) }}
-{{- fail "rateLimitBoost must be a positive number: the incumbent backend's RATE_LIMIT_BOOST" }}
+{{- if not (and (or (kindIs "float64" $boost) (kindIs "int64" $boost) (kindIs "int" $boost)) (gt (float64 $boost) 0.0) (le (float64 $boost) 1000000.0)) }}
+{{- fail "rateLimitBoost must be a number above 0 and at most apid's ceiling of 1000000: the incumbent backend's RATE_LIMIT_BOOST" }}
 {{- end }}
 {{- $labels := dict "app.kubernetes.io/name" "apid" "app.kubernetes.io/instance" .Release.Name }}
 {{- $repo := required "image.repository is required" .Values.image.repository }}

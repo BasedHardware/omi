@@ -175,6 +175,14 @@ def test_chart_refuses_a_missing_or_non_positive_rate_limit_boost(boost):
     assert refuses(*INSTALL, "--set-string", "rateLimitBoost=100")  # a string is not the typed boost
 
 
+def test_chart_refuses_a_boost_above_apids_ceiling(tmp_path):
+    # Python has no ceiling; apid refuses above 1e6 so no limit overflows int64. Fail at render.
+    for boost, refused in (("1.0e17", True), ("1000001", True), ("1000000", False)):
+        values = tmp_path / "boost.yaml"
+        values.write_text(f"rateLimitBoost: {boost}\n")
+        assert refuses(*INSTALL, "-f", str(values)) is refused, boost
+
+
 def test_prod_values_refuse_a_missing_digest_or_traffic():
     assert refuses(*PROD)  # positive replicas without a pinned digest
     assert refuses(*INSTALL, "--set", "trafficEnabled=true")

@@ -114,7 +114,10 @@ func parseArgs(args []string) (options, error) {
 	flags.Func("listen", "loopback host:port, or 0.0.0.0:port in read-only mode", listenerFlag(&opt.addr, true))
 	flags.Func("ops-listen", "loopback host:port for probes and metrics", listenerFlag(&opt.ops, false))
 	flags.Func("rate-limit-boost", "the incumbent's RATE_LIMIT_BOOST (default 1)", boostFlag(&opt.boost))
-	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
+	if err := flags.Parse(args); err != nil {
+		return options{}, fmt.Errorf("invalid apid flags: %w", err)
+	}
+	if flags.NArg() != 0 {
 		return options{}, errors.New("invalid apid flags")
 	}
 	return validateOptions(opt)

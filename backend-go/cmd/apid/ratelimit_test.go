@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"maps"
+	"math"
 	"os"
 	"regexp"
 	"slices"
@@ -44,7 +45,13 @@ func TestRateLimitBoostFlag(t *testing.T) {
 	if opt, err := parseArgs([]string{"--mode=read-only", units}); err != nil || opt.boost != 0 {
 		t.Fatalf("unset boost %+v, %v", opt, err)
 	}
-	for _, value := range []string{"0", "-1", "NaN", "+Inf", "abc", ""} {
+	if _, err := parseArgs([]string{"--mode=read-only", units, "--rate-limit-boost=1000001"}); err == nil || !strings.Contains(err.Error(), "ceiling of 1e+06") {
+		t.Errorf("a boost above the ceiling: %v", err)
+	}
+	if opt, err := parseArgs([]string{"--mode=read-only", units, "--rate-limit-boost=1e6"}); err != nil || opt.boost != maxBoost {
+		t.Errorf("the ceiling itself: %+v, %v", opt, err)
+	}
+	for _, value := range []string{"0", "-1", "NaN", "+Inf", "abc", "", "1e17"} {
 		if _, err := parseArgs([]string{"--mode=read-only", units, "--rate-limit-boost=" + value}); err == nil {
 			t.Errorf("accepted --rate-limit-boost=%q", value)
 		}
@@ -119,5 +126,34 @@ func TestBatchTakeReportsTheBoostedMax(t *testing.T) {
 		if err != nil || got.Max != tc.want || got.Current != 1 {
 			t.Fatalf("%s: %+v, %v", tc.name, got, err)
 		}
+	}
+}
+
+// Every base limit apid declares, at the largest boost the flag accepts, stays far inside int64:
+// a future policy with a huge base fails here instead of overflowing.
+func TestNoDeclaredLimitOverflowsAtTheBoostCeiling(t *testing.T) {
+	reg := registeredUnits()
+	var names []string
+	for _, d := range reg {
+		names = append(names, d.Declaration.Name)
+	}
+	selected, err := reg.resolve(ModeFull, names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	largest := 0
+	for _, d := range selected {
+		for _, r := range d.Declaration.Routes {
+			largest = max(largest, r.Policy.RateLimit.Max)
+		}
+	}
+	if largest == 0 {
+		t.Fatal("no declared rate limits")
+	}
+	if product := float64(largest) * maxBoost; product >= math.MaxInt64/1024 {
+		t.Fatalf("base %d x ceiling %v = %v leaves no room in int64", largest, maxBoost, product)
+	}
+	if got := (&batch{boost: maxBoost}).effectiveMax(apix.RateLimit{Name: "review:read", Max: largest}); got != int64(largest)*int64(maxBoost) {
+		t.Fatalf("largest base at the ceiling: %d", got)
 	}
 }

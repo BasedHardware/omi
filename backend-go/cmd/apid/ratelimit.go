@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"strconv"
 
@@ -22,6 +23,11 @@ var boostExempt = map[string]bool{
 	"conversations:historical_summary_open": true, "conversations:historical_summary_open_daily": true,
 }
 
+// maxBoost is the largest boost apid accepts (production runs 100). Python has no ceiling; apid
+// refuses a larger one at startup, so no declared base limit can overflow
+// (TestNoDeclaredLimitOverflowsAtTheBoostCeiling).
+const maxBoost = 1e6
+
 // boostFlag parses --rate-limit-boost: the incumbent's RATE_LIMIT_BOOST, as a typed value the
 // deployment states (the chart's rateLimitBoost), never read from the environment. Python
 // accepts any float; apid takes only a finite positive one.
@@ -30,6 +36,9 @@ func boostFlag(boost *float64) func(string) error {
 		v, err := strconv.ParseFloat(value, 64)
 		if *boost != 0 || err != nil || math.IsInf(v, 0) || math.IsNaN(v) || v <= 0 {
 			return errors.New("invalid rate-limit boost")
+		}
+		if v > maxBoost {
+			return fmt.Errorf("rate-limit boost %v is above apid's ceiling of %v", v, maxBoost)
 		}
 		*boost = v
 		return nil
