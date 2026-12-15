@@ -997,6 +997,12 @@ checks:
     lanes: ["local", "ci"]
     platforms: ["linux", "macos"]
     reason: "Ray-Ban DAT launch collision requires the Meta and mcumgr SwiftProtobuf copies to remain in mutually exclusive iOS pod graphs"
+  - id: ios-apple-reminders-due-alarm
+    command: ["ruby", "app/ios/test/apple_reminders_due_alarm_test.rb"]
+    triggers: ["app/ios/Runner/AppleRemindersService.swift", "app/ios/test/apple_reminders_due_alarm_test.*", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    platforms: ["macos"]
+    reason: "2026-12-15 incident: an exported task appeared in Apple Reminders at 12:02 AM without an alarm at the due time"
   - id: ios-push-registration-channel
     command: ["ruby", "app/ios/test/push_registration_channel_test.rb"]
     triggers: ["app/ios/Runner/AppDelegate.swift", "app/lib/services/notifications/notification_service_fcm.dart", "app/ios/test/push_registration_channel_test.rb", ".github/checks-manifest.yaml"]

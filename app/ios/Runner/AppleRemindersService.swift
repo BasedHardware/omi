@@ -52,6 +52,40 @@ class AppleRemindersService {
         }
     }
 
+    // Dart omits the date on title and completion updates. Keep the existing schedule
+    // in that case, but restore a missing alarm on a timed reminder (including reopen).
+    static func applyDueDate(_ dueDate: Date?, to reminder: EKReminder) {
+        if let dueDate {
+            let components = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: dueDate)
+            // iOS requires a start date for a due date. Preserve a distinct user-set start.
+            let start = reminder.startDateComponents
+            if start == nil || start?.date == reminder.dueDateComponents?.date {
+                reminder.startDateComponents = components
+            }
+            reminder.dueDateComponents = components
+        }
+
+        if reminder.isCompleted {
+            reminder.alarms = nil
+        } else if let dueDate {
+            // Keep relative and location alerts when moving the absolute due-time alarm.
+            let otherAlarms = (reminder.alarms ?? []).filter { $0.absoluteDate == nil }
+            reminder.alarms = [EKAlarm(absoluteDate: dueDate)] + otherAlarms
+        } else if let components = reminder.dueDateComponents, components.hour != nil,
+                  let date = Calendar.current.date(from: components) {
+            let alerts = (reminder.alarms ?? []).compactMap(\.absoluteDate)
+            if !alerts.contains(where: { Calendar.current.isDate($0, equalTo: date, toGranularity: .minute) }) {
+                reminder.addAlarm(EKAlarm(absoluteDate: date))
+            }
+        }
+    }
+
+    // Python's isoformat() includes fractional seconds only when they are nonzero.
+    static func batchDueDate(_ value: String) -> Date? {
+        iso8601DateFormatter.date(from: value)
+            ?? (try? Date(value, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+    }
+
     // MARK: - Batch Sync (FCM path)
 
     /// Core batch sync logic shared by both the foreground MethodChannel path
@@ -75,23 +109,14 @@ class AppleRemindersService {
                 continue
             }
 
-            let dueDate: Date? = {
-                if let dueDateStr = item["due_at"] as? String, !dueDateStr.isEmpty {
-                    return AppleRemindersService.iso8601DateFormatter.date(from: dueDateStr)
-                }
-                return nil
-            }()
+            let dueDate = (item["due_at"] as? String).flatMap(Self.batchDueDate)
 
             let reminder = EKReminder(eventStore: eventStore)
             reminder.title = reminderTitle
             reminder.notes = "From Omi"
             reminder.calendar = calendar
 
-            if let due = dueDate {
-                reminder.dueDateComponents = Calendar.current.dateComponents(
-                    [.year, .month, .day, .hour, .minute], from: due
-                )
-            }
+            Self.applyDueDate(dueDate, to: reminder)
 
             do {
                 try eventStore.save(reminder, commit: false)
@@ -209,12 +234,8 @@ class AppleRemindersService {
             }
         }
 
-        if let dueDateMs = args["dueDate"] as? Int64 {
-            let dueDate = Date(timeIntervalSince1970: TimeInterval(dueDateMs) / 1000.0)
-            reminder.dueDateComponents = Calendar.current.dateComponents(
-                [.year, .month, .day, .hour, .minute], from: dueDate
-            )
-        }
+        let dueDate = (args["dueDate"] as? Int64).map { Date(timeIntervalSince1970: TimeInterval($0) / 1000.0) }
+        Self.applyDueDate(dueDate, to: reminder)
 
         do {
             try eventStore.save(reminder, commit: true)
@@ -362,12 +383,7 @@ class AppleRemindersService {
         let notes = args["notes"] as? String
         let listName = args["listName"] as? String
         let completed = args["completed"] as? Bool ?? false
-        let dueDate: Date? = {
-            if let dueDateMs = args["dueDate"] as? Int64 {
-                return Date(timeIntervalSince1970: TimeInterval(dueDateMs) / 1000.0)
-            }
-            return nil
-        }()
+        let dueDate = (args["dueDate"] as? Int64).map { Date(timeIntervalSince1970: TimeInterval($0) / 1000.0) }
 
         guard hasRemindersAccess() else {
             result(FlutterError(code: "PERMISSION_DENIED", message: "Reminders permission not granted", details: nil))
@@ -399,11 +415,7 @@ class AppleRemindersService {
             reminder.completionDate = Date()
         }
 
-        if let dueDate = dueDate {
-            reminder.dueDateComponents = Calendar.current.dateComponents(
-                [.year, .month, .day, .hour, .minute], from: dueDate
-            )
-        }
+        Self.applyDueDate(dueDate, to: reminder)
 
         do {
             try eventStore.save(reminder, commit: true)
@@ -489,6 +501,7 @@ class AppleRemindersService {
                 }
 
                 targetReminder.isCompleted = true
+                Self.applyDueDate(nil, to: targetReminder)
 
                 do {
                     try self.eventStore.save(targetReminder, commit: true)
