@@ -237,12 +237,14 @@ func query(in apix.Input, name string) (string, bool) {
 }
 
 func bound(where, name string, raw any, lower, upper int, below bool) apix.Issue {
-	kind, message, limit := "less_than_equal", "Input should be less than or equal to ", upper
+	kind, message, limit, key := "less_than_equal", "Input should be less than or equal to ", upper, "le"
 	if below {
-		kind, message, limit = "greater_than_equal", "Input should be greater than or equal to ", lower
+		kind, message, limit, key = "greater_than_equal", "Input should be greater than or equal to ", lower, "ge"
 	}
 	i := issue(kind, where, name, raw)
 	i.Msg = message + strconv.Itoa(limit)
+	// Pydantic reports the bound it checked: {"ctx": {"ge": 1}}.
+	i.Context = map[string]any{key: limit}
 	return i
 }
 

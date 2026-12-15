@@ -36,12 +36,12 @@
 {{- fail "canary.allowlist must keep desktop (the health check) and updates (the update-policy canary)" }}
 {{- end }}
 {{- /* Existing keys only: references to the backend's Secret, never new secrets. */}}
-{{- $secretNames := list "GITHUB_TOKEN" "ADMIN_KEY" "GOOGLE_MAPS_API_KEY" "ENCRYPTION_SECRET" }}
+{{- $secretNames := list "GITHUB_TOKEN" "ADMIN_KEY" "GOOGLE_MAPS_API_KEY" "ENCRYPTION_SECRET" "MEMORY_V3_CURSOR_SECRET" }}
 {{- $envNames := list "ADMIN_KEY_AUTH_ENABLED" "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD" "REVIEW_SURFACE_MODE" "DESKTOP_UPDATE_POINTERS_MODE" "APID_DELETION_MARKER_CACHE" "FSR_DELETION_NEGATIVE_TTL_SECONDS" "APID_DATABASE_URL" "APID_DATABASE_IAM_AUTH" "MCP_AUTHORIZATION_SERVER_URL" "MCP_RESOURCE_URL" }}
 {{- $extraNames := list }}
 {{- range $canary.secretEnv }}
 {{- if not (and (has .name $secretNames) .secret .key) }}
-{{- fail "canary.secretEnv entries are {name, secret, key} with name in GITHUB_TOKEN, ADMIN_KEY, GOOGLE_MAPS_API_KEY, ENCRYPTION_SECRET" }}
+{{- fail "canary.secretEnv entries are {name, secret, key} with name in GITHUB_TOKEN, ADMIN_KEY, GOOGLE_MAPS_API_KEY, ENCRYPTION_SECRET, MEMORY_V3_CURSOR_SECRET" }}
 {{- end }}
 {{- $extraNames = append $extraNames .name }}
 {{- end }}
