@@ -226,7 +226,7 @@ sync routes are registered. It answers as Python's `wait_for_sync_receipts` (`ba
 | `receipt_long_poll` for the account (off: 404) | Omi flag store, `edgestore.Flags`, `rules.Evaluate` with the PostHog SHA-1 bucket and no platform | read |
 | Poll counter `rl:sync_job_poll:{uid}`, 40 per 20 s, fails open | Redis | `EVAL` (the only write) |
 | Completion notes `sync_receipt_done:{uid}:{job}`, and wake channel `sync_receipt_ready:{uid}` through one shared `PSUBSCRIBE` per instance (`syncreceipts.Hub`) | Redis | `MGET`, `PSUBSCRIBE` |
-| `bp_go_<64 hex>` wake: workerd leaves no Redis note, so one poller per instance reads every waited session handle in a single `sessionstore.Finished` query every 2 s, and not at all while no wait names one | Postgres `session_chunks`, `sessions`, `queue_tenants` | read |
+| `bp_go_<64 hex>` wake fallback: for missed hints and older workers, one poller per instance reads every waited session handle in a single `sessionstore.Finished` query every 2 s, and not at all while no wait names one | Postgres `session_chunks`, `sessions`, `queue_tenants` | read |
 | `bp_go_<64 hex>` Go Batch session status (workerd's session-status read) | Postgres `session_chunks`, `sessions`, `queue_tenants` under the shared tenant lock | read |
 | Other `bp_` handles: `users/{uid}/sync_http_jobs/{job}` | Firestore, deletion-fenced read transaction | read |
 | Deletion recheck before naming any job | Firestore `account_deletions/{uid}` | read |

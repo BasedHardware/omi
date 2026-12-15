@@ -206,6 +206,7 @@ from utils.conversations.location import resolve_geolocation
 from utils.conversations.transcript_hash import transcript_sha256_for_binding
 from utils.observability.fallback import record_fallback
 from utils.conversations import paid_lock_recovery
+from utils.conversations import enrichment_owed_log
 import logging
 
 logger = logging.getLogger(__name__)
@@ -1888,6 +1889,7 @@ def get_conversation_by_id(
     if explicit_open and not polling:
         v3_first_open.note(uid, conversation)
     if may_enrich and conversation.get('deferred') and not conversation.get('processing_deferred'):
+        enrichment_owed_log.note(explicit_open)
         conversation = _enrich_deferred_conversation(uid, conversation, include_discarded=include_discarded)
         if source is not None and conversation.get('source') != source:
             raise HTTPException(status_code=404, detail="Conversation not found")

@@ -1520,12 +1520,23 @@ jobs:
             def has_env($name): any(.spec.template.spec.containers[0].env[]; .name == $name);
             ((has_env("ERASE_PORT") | not) and ($target[0] | has_env("ERASE_PORT"))) as $enable_erase |
             ((has_env("INTAKE_PORT") | not) and ($target[0] | has_env("INTAKE_PORT"))) as $enable_intake |
+            # Only this complete, fixed set of intake bindings can be added to a running worker.
+            # Missing or substituted entries still fail the original queue input allowlist.
+            def receipt_env: [
+              {name:"REDIS_DB_HOST",valueFrom:{configMapKeyRef:{name:"prod-omi-backend-config",key:"REDIS_DB_HOST"}}},
+              {name:"REDIS_DB_PORT",value:"13151"},
+              {name:"REDIS_DB_PASSWORD",valueFrom:{secretKeyRef:{name:"prod-omi-backend-secrets",key:"REDIS_DB_PASSWORD"}}},
+              {name:"OMI_FLAGS_FIRESTORE_PROJECT",value:"based-hardware"},
+              {name:"OMI_FLAGS_FIRESTORE_DATABASE",value:"omi-flags"}];
             def claims:
+              .spec.template.spec.containers[0].env as $inputs |
+              if has_env("INTAKE_PORT") and ((receipt_env - $inputs) == [])
+              then .spec.template.spec.containers[0].env -= receipt_env else . end |
               .spec.template.spec as $pod | $pod.containers[0] as $worker |
               if ($pod.containers | length) != 1 or $worker.name != "workerd" or
                  ($pod.initContainers // []) != [] or ($worker.envFrom // []) != [] or
                  ($worker.args // []) != [] or ($worker.command // []) != [] or
-                 ($worker.env | map(.name) | unique | length) != ($worker.env | length) or
+                 ($inputs | map(.name) | unique | length) != ($inputs | length) or
                  $pod.serviceAccountName != "prod-omi-workerd" or
                  ([$worker.env[] | select(.name == "DATABASE_URL") | .valueFrom.secretKeyRef |
                     [.name, .key]] != [["prod-omi-workerd-runtime", "DATABASE_URL"]]) or
@@ -1546,6 +1557,7 @@ jobs:
                    | not)]}
               end;
             (($enable_intake | not) or ($admission == ("enable-intake:" + $identity.rendered_sha256))) and
+            ((has_env("REDIS_DB_HOST") | not) or ($target[0] | has_env("REDIS_DB_HOST"))) and
             ($target[0].spec.template.spec.containers[0].image == $image) and
             (claims == ($target[0] | claims))
           ' "$RUNNER_TEMP/live.json" >/dev/null || { echo "::error::Queue claim configuration changed." >&2; exit 1; }
@@ -1571,6 +1583,11 @@ jobs:
                workers:4, intake:([.spec.template.spec.containers[0].env[].name] | index("INTAKE_PORT") != null)}}' "$RUNNER_TEMP/live.json")"
           echo "rollback=$receipt" >> "$GITHUB_OUTPUT"
           echo "WORKERD_PREWRITE=$receipt" | tee -a "$GITHUB_STEP_SUMMARY"
+          if jq -e 'any(.spec.template.spec.containers[0].env[]; .name == "REDIS_DB_HOST")' "$RUNNER_TEMP/candidate.json" >/dev/null; then
+            kubectl -n "$NAMESPACE" wait --for=condition=Ready externalsecret/prod-omi-backend-external-secret --timeout=120s
+            kubectl -n "$NAMESPACE" get secret prod-omi-backend-secrets -o json |
+              python3 backend/scripts/verify_k8s_secret_keys.py backend/charts/backend-secrets/prod_omi_backend_secrets_values.yaml
+          fi
           # This command exits before queue.Start. Use only the runtime account and never the migrator.
           probe="workerd-preflight-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           jq --arg job "$probe" '

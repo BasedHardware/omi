@@ -504,6 +504,76 @@ class TestGithubAndroidDistribution(unittest.TestCase):
         request.assert_not_called()
 
 
+class TestBetaWait(unittest.TestCase):
+    def setUp(self):
+        self.latest = {
+            "_id": "cm", "appId": "app", "fileWorkflowId": "ios-internal-auto", "branch": "main",
+            "status": "finished", "commit": ANDROID_SHA,
+            "dynamicConfig": {"environment": {"variables": {"OMI_RELEASE_SOURCE_SHA": IOS_SHA, "OMI_RELEASE_PLATFORM": "ios"}}},
+            "buildActions": [{"name": "Verify dispatcher source pin", "status": "success"}],
+            "appStoreConnectTasks": [{"buildId": "cm", "name": "App Store Connect distribution", "status": "failed"}],
+            "artefacts": [{"type": "ipa", "version": "1.0.612", "versionCode": "1786"}],
+        }
+        self.builds = [
+            {"id": n, "attributes": {"version": n, "expired": False, "processingState": "VALID"},
+             "relationships": {"preReleaseVersion": {"data": {"id": "release"}}, "buildBetaDetail": {"data": {"id": n}}}}
+            for n in ("1786", "1780")
+        ]
+        self.current = {"internalBuildState": "IN_BETA_TESTING", "externalBuildState": "READY_FOR_BETA_SUBMISSION"}
+        self.other = {"externalBuildState": "WAITING_FOR_BETA_REVIEW"}
+        data = {"data": self.builds, "included": [
+            {"type": "preReleaseVersions", "id": "release", "attributes": {"version": "1.0.612"}},
+            {"type": "buildBetaDetails", "id": "1786", "attributes": self.current},
+            {"type": "buildBetaDetails", "id": "1780", "attributes": self.other},
+        ]}
+        self.asc = unittest.mock.Mock(return_value=(200, data))
+        for mock in (
+            patch.dict(mod.os.environ, {"APP_STORE_CONNECT_ISSUER_ID": "issuer"}),
+            patch.dict(sys.modules, {"mobile_daily_train": SimpleNamespace(APP_ID="id", _asc_rest_json=self.asc)}),
+            patch.object(mod, "_api_get", return_value={"builds": [self.latest]}),
+            patch.object(mod, "is_ancestor", return_value=True),
+            patch.object(mod.subprocess, "run", return_value=SimpleNamespace(returncode=0)),
+        ):
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def test_same_source_beta_wait_is_read_only(self):
+        self.assertEqual(mod.ios_beta_wait("app", "token"), "1.0.612/1786")
+        self.assertEqual(self.asc.call_args.args[0], "GET")
+        self.assertEqual(mod.subprocess.run.call_args.args[0][3:], [IOS_SHA, "HEAD", "--", "app", "codemagic.yaml"])
+
+    def test_different_inputs_or_unverified_pin_never_defer(self):
+        mod.subprocess.run.return_value.returncode = 1
+        self.assertIsNone(mod.ios_beta_wait("app", "token"))
+        mod.subprocess.run.return_value.returncode = 0
+        self.latest["buildActions"][0]["status"] = "failed"
+        self.assertIsNone(mod.ios_beta_wait("app", "token"))
+        self.asc.assert_not_called()
+
+    def test_only_retry_a_failed_task_bound_to_the_exact_pinned_archive(self):
+        for obj, change in (
+            (self.latest, {"branch": "other"}),
+            (self.latest["appStoreConnectTasks"][0], {"buildId": "other"}),
+            (self.latest["appStoreConnectTasks"][0], {"status": "finished"}),
+            (self.latest["dynamicConfig"]["environment"]["variables"], {"OMI_RELEASE_SOURCE_SHA": ""}),
+        ):
+            with self.subTest(change=change), patch.dict(obj, change):
+                self.assertIsNone(mod.ios_beta_wait("app", "token"))
+        self.asc.assert_not_called()
+
+    def test_require_current_internal_installability_and_another_review(self):
+        for obj, change in (
+            (self.current, {"internalBuildState": "PROCESSING"}),
+            (self.current, {"externalBuildState": "IN_BETA_TESTING"}),
+            (self.other, {"externalBuildState": "IN_BETA_TESTING"}),
+            (self.builds[0]["attributes"], {"version": "1788"}),
+            (self.builds[0]["attributes"], {"expired": True}),
+            (self.builds[1]["relationships"]["preReleaseVersion"]["data"], {"id": "other"}),
+        ):
+            with self.subTest(change=change), patch.dict(obj, change):
+                self.assertIsNone(mod.ios_beta_wait("app", "token"))
+
+
 class TestProviderRouting(unittest.TestCase):
     def setUp(self):
         self.env = patch.dict(
@@ -520,6 +590,22 @@ class TestProviderRouting(unittest.TestCase):
         with redirect_stdout(io.StringIO()) as output:
             self.assertEqual(mod.main(["--event", event, "--app-id", "app", "--source-sha", ANDROID_SHA]), 0)
         return output.getvalue()
+
+    def test_wait_keeps_ios_pending_without_blocking_android(self):
+        for android in ([], ["HEAD"]):
+            with patch.object(mod, "last_built", return_value=None), patch.object(
+                mod, "app_commits_since", side_effect=[["HEAD"], android]
+            ), patch.object(mod, "ios_beta_wait", return_value="1.0.612/1786"), patch.object(mod, "dispatch") as cm:
+                output = self._main("schedule")
+                self.assertIn("ios-internal-auto_pending=1", output)
+                self.assertEqual([call.args[1] for call in cm.call_args_list], ["android-internal-auto"] if android else [])
+
+    def test_unavailable_wait_check_preserves_retry(self):
+        with patch.object(mod, "last_built", return_value=None), patch.object(
+            mod, "app_commits_since", side_effect=[["HEAD"], []]
+        ), patch.object(mod, "ios_beta_wait", side_effect=TimeoutError), patch.object(mod, "dispatch") as cm:
+            self.assertIn("unconfirmed", self._main("schedule"))
+            cm.assert_called_once_with("app", "ios-internal-auto", "cm-token", "main", ANDROID_SHA)
 
     def test_default_manual_routes_both_platforms_to_codemagic(self):
         for toggle in (None, "false", "TRUE"):

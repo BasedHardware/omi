@@ -27,7 +27,16 @@ func (g Gate) Enabled(ctx context.Context, c apix.Call, key string) bool {
 	if g.Snapshot == nil || uid == "" || !rolloutHash.Available() {
 		return false
 	}
-	for _, rule := range g.Snapshot(ctx, c).Rules {
+	return enabled(g.Snapshot(ctx, c), uid, key)
+}
+
+// LongPollEnabled checks the worker's owner against the same rule as apid.
+func LongPollEnabled(snapshot rules.FlagSnapshot, uid string) bool {
+	return uid != "" && rolloutHash.Available() && enabled(snapshot, uid, api.ReceiptLongPoll)
+}
+
+func enabled(snapshot rules.FlagSnapshot, uid, key string) bool {
+	for _, rule := range snapshot.Rules {
 		if rule.Key == key {
 			return rules.Evaluate(rule, uid, "", rolloutBucket(key, uid)).Enabled
 		}

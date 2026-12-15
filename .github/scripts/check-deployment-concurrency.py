@@ -1053,6 +1053,17 @@ def check_repository() -> list[str]:
     errors.extend(validate_firestore_schema_writers(workflow_text))
     errors.extend(validate_automatic_backend_stack_lifecycle(workflow_text))
 
+    # Store releases use a separate writer lock for the frequent iOS polls.
+    # A beta promotion or watch must not evict a pending production train.
+    for name, group in {
+        "mobile_daily_train.yml": "${{ github.event.schedule == '17,47 * * * *' && 'mobile-ios-cycle' || 'mobile-release-control-plane' }}",
+        "mobile_rollout_watch.yml": "mobile-release-control-plane",
+    }.items():
+        text = workflow_text.get(name, "")
+        errors.extend(validate_lock(name, text, LockContract(group)))
+        if (parse_top_level_concurrency(text) or {}).get("queue") != "max":
+            errors.append(f"{name}: mobile store workflows require queue: max")
+
     detected = {name for name, text in workflow_text.items() if is_persistent_writer(text)}
     expected = set(LOCK_CONTRACTS) | set(RUN_SCOPED_EXEMPTIONS) | set(READ_ONLY_WORKFLOW_EXEMPTIONS)
     for name in sorted(detected - expected):

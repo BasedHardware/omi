@@ -3,12 +3,13 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 import pytest
 import yaml
 
 from scripts.listen_canary_routes import BACKEND_ROOT, HOST, INCUMBENT, RULE_PATHS, URL_MAP
-from scripts.listend_routes import check_drain, drained, install, inverse
+from scripts.listend_routes import check_drain, drained, install, inverse, main
 
 CHART = Path(__file__).resolve().parents[3] / 'backend-go/deploy/listend'
 CIDRS = ['10.4.0.0/24', 'fd00::/64']
@@ -62,6 +63,23 @@ def test_invalid_share(share):
         install(BEFORE, {**ROUTE, 'canaryPercent': share}, RECEIVER)
 
 
+def test_cli_requires_live_map_to_promote(tmp_path, monkeypatch, capsys):
+    target = {**ROUTE, 'canaryPercent': 25}
+    admission = tmp_path / 'admission.json'
+    admission.write_text(json.dumps({'before': BEFORE, 'route': target, 'receiver': RECEIVER}))
+    argv = ['listend_routes', str(admission)]
+    monkeypatch.setattr(sys, 'argv', argv)
+    with pytest.raises(SystemExit) as error:
+        main()
+    assert error.value.code == 2
+    assert '--advance' in capsys.readouterr().err
+    live = tmp_path / 'live.json'
+    live.write_text(json.dumps({**BEFORE, **install(BEFORE, ROUTE, RECEIVER), 'fingerprint': 'one'}))
+    monkeypatch.setattr(sys, 'argv', [*argv, '--advance', str(live)])
+    main()
+    assert json.loads(capsys.readouterr().out) == {**install(BEFORE, target, RECEIVER), 'fingerprint': 'one'}
+
+
 @pytest.mark.parametrize('cidrs', [[], ['0.0.0.0/0'], ['10.0.0.1/24'], ['10.4.0.0/33'], ['invalid'], CIDRS[:1]])
 def test_receiver_refuses_malformed_or_different_networks(cidrs):
     with pytest.raises(ValueError):
@@ -104,7 +122,12 @@ def test_render_dark_and_canary():
         'upstream': 'ws://prod-omi-backend-listen:8080',
         'image': 'gcr.io/based-hardware/listend@sha256:' + 'a' * 64,
     }
-    assert json.loads(resources(canary)['Service']['metadata']['annotations']['omi.me/listend-route']) == ROUTE
+    for share in (1, 25, 100):
+        route = {**ROUTE, 'canaryPercent': share}
+        rendered = resources({**canary, 'route': route})
+        assert json.loads(rendered['Service']['metadata']['annotations']['omi.me/listend-route']) == route
+        env = rendered['Deployment']['spec']['template']['spec']['containers'][0]['env']
+        assert {item['name']: item['value'] for item in env}['LISTEND_EDGE_PERCENT'] == '0'
     for change in ({'canaryPercent': 101}, {'receiverTrustedCIDRs': []}, {'podCIDRs': ['10.0.0.0/8']}):
         assert render({**canary, 'route': {**ROUTE, **change}}).returncode != 0
     assert render({'edgePercent': 1}).returncode != 0

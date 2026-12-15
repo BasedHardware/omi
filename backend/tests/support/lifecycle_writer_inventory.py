@@ -1039,6 +1039,12 @@ FIELD_SITES = {
             "'result_ready'",
             ('merge_pending', 'ready_at', 'recovery_state', 'result', 'state'),
         ),
+        (
+            'RecoveryStore.unpark_empty_asr.commit',
+            'state',
+            "'quarantined'",
+            ('empty_asr_unparked_at', 'held_deadline_at', 'recovery_state', 'state'),
+        ),
         ('SilenceDispositionStore.complete_silence.commit', 'state', "'completed'", ('completed_at', 'state')),
         (
             'SilenceDispositionStore.complete_silence.commit',

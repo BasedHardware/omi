@@ -57,6 +57,18 @@ the worker Deployment.
 
 ## Session BYOK funding
 
+With intake enabled, the production chart references apid's existing Redis host, port
+and password and its Omi flag database. The worker must be able to read the flag
+snapshot. Without Redis configuration the existing apid poller still covers completion.
+After a successful commit the worker checks `receipt_long_poll` for the owner and
+`Store.Finished` for the affected uploads. A transcript becomes visible on flush.
+The worker writes `sync_receipt_done:{uid}:{job}` with value `1` for 3600 seconds
+before publishing the handle on `sync_receipt_ready:{uid}`. Non-prod keys have the
+stage prefix. The 500 ms budget covers the entire best-effort check and publish.
+A failure increments `omi_go_batch_receipt_wakes_total{outcome="error"}` and cannot
+change admission, accounting or settlement. Roll back the worker image and chart
+together. The apid poller needs no change.
+
 The session edge's owner proof is `base64(uid):expiry[:funding]`, signed with
 `GO_BATCH_SESSION_EDGE_KEY`. Only an admission carries funding, and only
 `platform` or `byok` is accepted. Funding is read from the signed proof and

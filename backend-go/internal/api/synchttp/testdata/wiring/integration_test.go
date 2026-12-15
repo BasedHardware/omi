@@ -36,6 +36,8 @@ type worker struct {
 	stages, admissions atomic.Int32
 	last               atomic.Pointer[api.Batch]
 	staged, proceed    chan struct{}
+	admitSession       func(context.Context, apix.Call, api.Batch) (api.AdmissionReceipt, error)
+	lookupSession      func(context.Context, apix.Call, string) (api.Status, bool, error)
 }
 
 func (w *worker) Stage(ctx context.Context, c apix.Call, id string, f api.File, data []byte) (api.Object, error) {
@@ -55,13 +57,19 @@ func (w *worker) Stage(ctx context.Context, c apix.Call, id string, f api.File, 
 func (*worker) Recover(_ context.Context, _ apix.Call, _ api.Sparse, b []byte) ([]byte, error) {
 	return b, nil
 }
-func (w *worker) Admit(_ context.Context, _ apix.Call, b api.Batch) (api.Status, error) {
+func (w *worker) Admit(ctx context.Context, c apix.Call, b api.Batch) (api.AdmissionReceipt, error) {
 	w.admissions.Add(1)
 	w.last.Store(&b)
 	n := 3000
-	return api.Status{JobID: b.JobID, State: "queued", Segments: 1, Poll: &n}, nil
+	if w.admitSession != nil {
+		return w.admitSession(ctx, c, b)
+	}
+	return api.AdmissionReceipt{ContentID: b.ContentID, Status: api.Status{JobID: b.JobID, State: "queued", Segments: 1, Poll: &n}}, nil
 }
-func (*worker) Lookup(context.Context, apix.Call, string, bool) (api.Status, bool, error) {
+func (w *worker) Lookup(ctx context.Context, c apix.Call, id string, _ bool) (api.Status, bool, error) {
+	if w.lookupSession != nil && api.SessionHandle(id) {
+		return w.lookupSession(ctx, c, id)
+	}
 	return api.Status{}, false, nil
 }
 func (*worker) Release(context.Context, apix.Call, string) error { return nil }
@@ -203,6 +211,12 @@ func TestCustody(t *testing.T) {
 
 func TestConcurrentAdmission(t *testing.T) {
 	f := open(t)
+	handle := "bp_go_" + strings.Repeat("a", 64)
+	f.worker.admitSession = func(_ context.Context, _ apix.Call, b api.Batch) (api.AdmissionReceipt, error) {
+		return api.AdmissionReceipt{ContentID: b.ContentID, Status: api.Status{
+			JobID: handle, State: "queued", Segments: 1, Poll: new(3000),
+		}}, nil
+	}
 	f.worker.staged = make(chan struct{})
 	f.worker.proceed = make(chan struct{})
 	body, h := upload(t, "first")
@@ -218,7 +232,10 @@ func TestConcurrentAdmission(t *testing.T) {
 	w := f.request(t, f.owner, "POST", path, body, h)
 	close(f.worker.proceed)
 	check(t, w, 409, "sync_content_in_progress")
-	check(t, <-result, 202, "queued")
+	if strings.Contains(w.Body.String(), "job_id") || w.Header().Get("Retry-After") != "10" {
+		t.Fatalf("staging conflict must be retryable without adopting a lease: %s", w.Body)
+	}
+	check(t, <-result, 202, handle)
 	if f.worker.stages.Load() != 1 || f.worker.admissions.Load() != 1 {
 		t.Fatal("double admit")
 	}
