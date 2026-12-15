@@ -70,6 +70,7 @@ class _NoSocketCaptureProvider extends CaptureProvider {
 
 class _RecordingCaptureExternalActions extends NoopCaptureExternalActions {
   int sendCount = 0;
+  void Function()? firstChunk;
 
   @override
   Future<VoiceQuestionResult> sendVoiceMessageStreamToServer(
@@ -80,6 +81,7 @@ class _RecordingCaptureExternalActions extends NoopCaptureExternalActions {
     required bool playResponseAudio,
   }) async {
     sendCount++;
+    firstChunk = onFirstChunkRecived;
     return const VoiceQuestionResult.answered("Test answer");
   }
 }
@@ -287,12 +289,48 @@ void main() {
     provider.dispose();
   });
 
+  test('second tap pulses before codec lookup completes and a late reply stays silent', () async {
+    final actions = _RecordingCaptureExternalActions();
+    final codec = Completer<BleAudioCodec>();
+    final stopWrite = Completer<bool>();
+    final pulses = <int>[];
+    final provider = _NoSocketCaptureProvider(
+      externalActions: actions,
+      audioCodecLoader: (_) => codec.future,
+      speakerHaptic: (_, level) async {
+        pulses.add(level);
+        if (pulses.length == 1) return true;
+        return stopWrite.future;
+      },
+    );
+    addTearDown(provider.dispose);
+    provider.updateRecordingDevice(_device(DeviceType.omi));
+
+    provider.handleButtonEventForTesting('test-id', 1);
+    expect(pulses, [1]);
+    provider.addVoiceCommandBytesForTesting(<int>[1, 2, 3]);
+    provider.handleButtonEventForTesting('test-id', 1);
+    expect(pulses, [1, 1]);
+    expect(actions.sendCount, 0);
+
+    codec.complete(BleAudioCodec.opus);
+    await Future<void>.delayed(Duration.zero);
+    expect(actions.sendCount, 1);
+    stopWrite.complete(true);
+    actions.firstChunk!();
+    expect(pulses, [1, 1]);
+  });
+
   test('legacy long-press release still submits the voice question', () async {
     final actions = _RecordingCaptureExternalActions();
+    final pulses = <int>[];
     final provider = _NoSocketCaptureProvider(
       externalActions: actions,
       audioCodecLoader: (_) async => BleAudioCodec.opus,
-      speakerHaptic: (_, __) async => true,
+      speakerHaptic: (_, level) async {
+        pulses.add(level);
+        return true;
+      },
     );
     provider.updateRecordingDevice(_device(DeviceType.omi));
 
@@ -303,16 +341,23 @@ void main() {
 
     expect(provider.hasVoiceCommandSessionForTesting, isFalse);
     expect(actions.sendCount, 1);
+    expect(pulses, [1]);
+    actions.firstChunk!();
+    expect(pulses, [1, 2]);
     provider.dispose();
   });
 
   test('tap just after auto-submit is ignored, then a later tap starts a new question', () async {
     var now = DateTime.utc(2026, 9, 27, 12);
     final actions = _RecordingCaptureExternalActions();
+    final pulses = <int>[];
     final provider = CaptureProvider(
       externalActions: actions,
       audioCodecLoader: (_) async => BleAudioCodec.opus,
-      speakerHaptic: (_, __) async => true,
+      speakerHaptic: (_, level) async {
+        pulses.add(level);
+        return true;
+      },
       now: () => now,
     );
     provider.updateRecordingDevice(_device(DeviceType.omi));
@@ -322,6 +367,9 @@ void main() {
     provider.endVoiceCommandSessionForTesting('test-id', autoSubmitted: true);
     await Future<void>.delayed(Duration.zero);
     expect(actions.sendCount, 1);
+    expect(pulses, [1]);
+    actions.firstChunk!();
+    expect(pulses, [1, 2]);
 
     now = now.add(const Duration(milliseconds: 500));
     provider.handleButtonEventForTesting('test-id', 1);
