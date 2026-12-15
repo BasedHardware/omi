@@ -6,6 +6,7 @@ package readmodel
 
 import (
 	"encoding/json"
+	"errors"
 	"time"
 )
 
@@ -125,6 +126,12 @@ type Source interface {
 	// current_period_end is missing or before now reads as free, as Python's does.
 	Subscription(now time.Time) (active, paid bool, err error)
 }
+
+// ErrBudgetExhausted means a read stopped because the request's Budget ran out: its
+// documents or its ReadDeadline. Python truncates the page on it, unlike any other read
+// error. rowfacts, pagefill, convstore and voicefacts return it, wrapped or bare, so callers
+// test it with errors.Is without importing each other.
+var ErrBudgetExhausted = errors.New("list read budget exhausted")
 
 // Budget is a request's read budget. One *Budget is shared by every read of a request,
 // as Python shares one ListReadBudget.

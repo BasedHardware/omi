@@ -2,6 +2,8 @@ package readmodel
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -55,6 +57,9 @@ func TestShapes(t *testing.T) {
 		DetailQuery{ID: "c1", Source: &owner, IncludeDiscarded: &discarded, StatusPoll: true},
 		Tap{Case: "capture-empty", Component: "rowvisible", Oracle: "is_visible_conversation",
 			Input: json.RawMessage(`{}`), Output: json.RawMessage(`true`), Error: ""},
+	}
+	if !errors.Is(fmt.Errorf("window: %w", ErrBudgetExhausted), ErrBudgetExhausted) {
+		t.Fatal("a wrapped ErrBudgetExhausted must match errors.Is")
 	}
 	if len(shapes) != 17 {
 		t.Fatalf("constructed %d shapes, want 17", len(shapes))
