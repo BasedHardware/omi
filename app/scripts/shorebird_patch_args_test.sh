@@ -72,7 +72,14 @@ expect() {
   done
   revision=$((revision + 1))
 }
-expect both app/scripts/tool.sh
+expect both app/scripts/shorebird_patch_args.sh
+expect both app/scripts/admit_android_source.sh
+expect both app/scripts/build_provenance_dart_defines.sh
+expect both app/scripts/mobile_release_identity.py
+expect none app/scripts/install_shorebird.sh
+expect none app/scripts/install_release_firebase_config.sh
+expect none app/scripts/generate_ios_custom_config.sh
+expect none app/scripts/tool.sh
 expect both app/AGENTS.md
 expect both app/README.md
 expect both app/docs/notes.md

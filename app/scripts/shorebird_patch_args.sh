@@ -38,14 +38,17 @@ fi
 if [[ "$platform" == ios ]]; then other=android; else other=ios; fi
 # Check the entire range, including other merges since the store build.
 # Only inputs that cannot reach this platform's binary are exempt: Dart code,
-# tests, docs, tooling, desktop/web targets and the other platform's native
-# project. Pubspec, assets, packages, ARB files, setup/ (committed Firebase
-# config and prebuilt binaries) and this platform's native project stay
+# tests, docs, release tooling the patch build only validates with or never
+# runs, desktop/web targets and the other platform's native project. Other
+# app/scripts (toolchain, Firebase and iOS config, env checks), pubspec,
+# assets, packages, ARB files, setup/ and this platform's native project stay
 # guarded. Shorebird also compares the binary after compilation.
 if ! git diff --quiet --no-renames "$base" HEAD -- ':(top)app' \
     ':(top,exclude,glob)app/lib/**/*.dart' ':(top,exclude)app/test' \
     ':(top,exclude)app/integration_test' ':(top,exclude)app/changelog' ':(top,exclude)app/docs' \
-    ':(top,exclude)app/scripts' ':(top,exclude)app/AGENTS.md' \
+    ':(top,exclude,glob)app/scripts/shorebird_patch_args*.sh' ':(top,exclude)app/scripts/admit_android_source.sh' \
+    ':(top,exclude,glob)app/scripts/build_provenance_dart_defines*.sh' ':(top,exclude,glob)app/scripts/mobile_*.py' \
+    ':(top,exclude)app/AGENTS.md' \
     ':(top,exclude,glob)app/README*' ':(top,exclude)app/macos' ':(top,exclude)app/linux' \
     ':(top,exclude)app/windows' ':(top,exclude)app/web' ":(top,exclude)app/$other"; then
   echo "Non-Dart $platform inputs changed since the base. Use a store build." >&2

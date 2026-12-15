@@ -173,6 +173,9 @@ The command never uploads or publishes anything. Admission evidence for a
 different commit cannot authorize this candidate. The store and production
 store workflows still require the exact `main` source proofs above.
 
+The candidate also carries current `main`'s copy of the patch workflow and
+admission tooling (`RELEASE_TOOLING` in that script), because Codemagic runs the
+candidate's own `codemagic.yaml`. None of those files reaches the app binary.
 To ship that candidate as a production patch, push the `release/ota-*` branch
 to `BasedHardware/omi` and run **Mobile App Checks** on it with
 `workflow_dispatch` (once; reruns do not count). The patch workflows read the
@@ -684,8 +687,9 @@ Use OTA for reviewed Dart fixes to existing behavior. Route features,
 permissions, native code, plugins, assets and migrations through the stores.
 Check the entire delta since the store source, including generated inputs.
 `shorebird_patch_args.sh` refuses any change under `app/` since the base other
-than Dart code, tests, docs, `app/scripts`, desktop and web targets, and the
-other platform's native project. Keep the normal release-admission checks.
+than Dart code, tests, docs, the patch and admission tooling scripts, desktop and
+web targets, and the other platform's native project. Build-time scripts such
+as `install_shorebird.sh` stay guarded. Keep the normal release-admission checks.
 Never override Shorebird diff checks. Failed patch builds email the release
 recipients.
 
