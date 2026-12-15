@@ -640,11 +640,12 @@ def test_external_ramp_uses_one_point_read_for_members_and_no_step0_budget(monke
 
 
 @pytest.mark.parametrize('engine', ['to_go', 'go', 'to_python'])
-def test_ordinary_python_ring_stays_fenced(engine):
+@pytest.mark.parametrize('marker', [{}, {'go_batch_external': True}])
+def test_ordinary_python_ring_stays_fenced(engine, marker):
     from database.batch_engine_pin import GoAdmissionRequired
 
     store = MemoryStore()
-    pin = {'batch_engine': engine, 'batch_engine_epoch': 4}
+    pin = {'batch_engine': engine, 'batch_engine_epoch': 4, **marker}
     store.rows['owners', KEY] = pin
     item = staged_work()[0]
     binding = ProjectionBinding(OWNER, 'bp_first', 'content', ('first',), privacy_generation=0)
@@ -653,7 +654,8 @@ def test_ordinary_python_ring_stays_fenced(engine):
     assert store.rows == {('owners', KEY): pin}
 
 
-def test_full_go_pin_cannot_append_ordinary_python_result():
+@pytest.mark.parametrize('marker', [{}, {'go_batch_external': True}])
+def test_full_go_pin_cannot_append_ordinary_python_result(marker):
     from utils.batch_pipeline.contracts import WorkResult
     from utils.batch_pipeline.merge import OrderedMerge
 
@@ -663,7 +665,7 @@ def test_full_go_pin_cannot_append_ordinary_python_result():
     queue.enqueue(item, 0)
     lease = queue.pull(0)[0]
     assert queue.complete(WorkResult(item.segment_id, 'gs://results/first'), lease.token, 1)
-    store.rows['owners', KEY].update(batch_engine='go', batch_engine_epoch=4)
+    store.rows['owners', KEY].update(batch_engine='go', batch_engine_epoch=4, **marker)
     assert OrderedMerge(cast(Any, store)).commit_next(OWNER, 2) is None
     assert store.rows['jobs', item.segment_id]['state'] == 'result_ready'
     assert ('results', item.segment_id) not in store.rows

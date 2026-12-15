@@ -115,7 +115,10 @@ func purgeRefusedStaging(ctx context.Context, tx pgx.Tx, remove func(context.Con
 		return true, lockErr
 	}
 	if locked {
-		*cleanupErr = remove(ctx, uid, key)
+		*cleanupErr = purgeOriginals(ctx, tx, uid, key, remove)
+		if *cleanupErr == nil {
+			*cleanupErr = remove(ctx, uid, key)
+		}
 	}
 	if !locked || *cleanupErr != nil {
 		_, err = tx.Exec(ctx, `UPDATE session_chunks SET staging_purge_at=clock_timestamp()+interval '30 seconds'
@@ -191,8 +194,9 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remo
 		return err == nil, err
 	}
 	const pageSize = 16
-	rows, err := tx.Query(ctx, `SELECT c.chunk_key FROM session_chunks c JOIN sessions s USING (uid,session_id)
-		WHERE s.`+matchesPurge+" ORDER BY c.chunk_key LIMIT $3", uid, conversation, pageSize)
+	rows, err := tx.Query(ctx, `SELECT c.chunk_key FROM session_chunks c LEFT JOIN sessions s USING (uid,session_id)
+        WHERE (s.`+matchesPurge+`) OR (c.uid=$1 AND c.session_id IS NULL AND c.state='silent'
+            AND c.metadata->>'conversation_id'=$2) ORDER BY c.chunk_key LIMIT $3`, uid, conversation, pageSize)
 	if err != nil {
 		return false, err
 	}
@@ -201,6 +205,9 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remo
 		return false, err
 	}
 	for _, key := range keys {
+		if err := purgeOriginals(ctx, tx, uid, key, remove); err != nil {
+			return false, err
+		}
 		if err := remove(ctx, uid, key); err != nil {
 			return false, err
 		}

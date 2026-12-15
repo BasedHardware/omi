@@ -23,3 +23,9 @@ reader, signing and merge scheduling. Neither surface is selected in apid.
 Run from backend-go. Include the composition fixture explicitly because Go wildcards omit testdata.
 
     TEST_FIRESTORE_REQUIRED=1 TEST_REDIS_REQUIRED=1 ./scripts/with-postgres.sh ./scripts/with-firestore.sh ./scripts/with-redis.sh go test -race -count=1 ./internal/api/synchttp ./internal/adapters/syncstore ./internal/adapters/syncreceipts ./internal/api/synchttp/testdata/wiring
+
+UploadUnit binds just the multipart POST in apid as
+[`synchttp-upload`](../../../cmd/apid/README.md#synchttp-upload).
+It shares parsing and validation with Unit, then submits the original bytes
+directly to the session intake. TestSyncUploadRecorded in cmd/apid checks
+the response against the Python decoder and upload handle.
