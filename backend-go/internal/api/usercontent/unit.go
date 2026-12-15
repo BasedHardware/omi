@@ -108,6 +108,9 @@ func Unit(s Ports, now clock.Clock) apix.Unit {
 	body.JSONBody = true
 	usage := body
 	usage.RateLimit = apix.RateLimit{Name: "users:desktop_usage_daily", Subject: apix.SubjectUID, Max: 600, Window: time.Hour, Outage: apix.OutageAllow}
+	// Background desktop clients have no other activity path (SCA-9189). The hook runs
+	// after the limiter, so a 429 records none; Python records it before the limit.
+	usage.AuthActivity = apix.AuthWithActivityHooks
 	chat := query
 	chat.Headers = []string{"X-App-Version", "X-App-Build"}
 	// Only public recap retrieval avoids Python device registration.

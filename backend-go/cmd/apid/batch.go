@@ -23,6 +23,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/telemetrystore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/usernotificationstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -122,14 +124,7 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	if _, err = rand.Read(salt); err != nil {
 		return nil, err
 	}
-	// In the local full-mode proof, count admissions without persisting user hints.
-	var hook apix.ActivityHook
-	if opt.mode == ModeFull && os.Getenv("FIRESTORE_EMULATOR_HOST") != "" {
-		counter := prometheus.NewCounter(prometheus.CounterOpts{Name: "omi_apid_emulator_activity_total", Help: "Activity admissions in the local full-mode proof."})
-		b.metrics.MustRegister(counter)
-		hook = func(context.Context, apix.Activity) { counter.Inc() }
-	}
-	server, err := apix.New(apix.Config{ActivityHook: hook, Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
+	server, err := apix.New(apix.Config{ActivityHook: b.activityHook(opt.mode), Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
 		LogSalt: salt, ShutdownTimeout: shutdown}, auth, b, b, b.metrics, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err
@@ -147,6 +142,38 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	}
 	return server, nil
 }
+
+// activityHook is the admission hook for AuthWithActivityHooks routes. Route-scoped
+// serving records Python's platform and device activity with the same writer and Redis
+// throttle keys the telemetry routes use. Without Redis the throttle would admit every
+// request, so there is no hook and such a route does not mount. The local full-mode
+// proof only counts admissions, persisting no user hints.
+func (b *batch) activityHook(mode SelectionMode) apix.ActivityHook {
+	switch {
+	case mode == ModeRoutes && b.docs != nil && b.redis != nil:
+		activity := usernotificationstore.NewActivity(usernotificationstore.New(b.docs), b.redis, clock.System{}, slog.Default())
+		return func(ctx context.Context, a apix.Activity) {
+			if client, ok := telemetrystore.ClientActivity(a.AppPlatform, a.DeviceIDHash, a.AppVersion); ok {
+				activity.Record(ctx, admitted{ctx, a.Tenant}, client)
+			}
+		}
+	case mode == ModeFull && os.Getenv("FIRESTORE_EMULATOR_HOST") != "":
+		counter := prometheus.NewCounter(prometheus.CounterOpts{Name: "omi_apid_emulator_activity_total", Help: "Activity admissions in the local full-mode proof."})
+		b.metrics.MustRegister(counter)
+		return func(context.Context, apix.Activity) { counter.Inc() }
+	}
+	return nil
+}
+
+// admitted is an admitted request's liveness for the activity hook, which runs before
+// the handler and so has no apix.Call.
+type admitted struct {
+	ctx    context.Context
+	tenant string
+}
+
+func (a admitted) Err() error     { return a.ctx.Err() }
+func (a admitted) Tenant() string { return a.tenant }
 
 func (b *batch) configure(opts options) error {
 	for _, name := range opts.names {
