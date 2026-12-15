@@ -1035,7 +1035,7 @@ class OmiDeviceConnection extends DeviceConnection {
       ]);
       return true;
     } catch (e) {
-      Logger.debug('OmiDeviceConnection: Error playing haptic: $e');
+      Logger.warning('OmiDeviceConnection: Error playing haptic (level $level): $e');
       return false;
     }
   }

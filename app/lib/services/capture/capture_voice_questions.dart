@@ -32,6 +32,7 @@ extension _CaptureVoiceQuestions on CaptureController {
     }
     if (data.isEmpty) {
       _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.emptyFrames);
+      _confirmButtonFailureHaptic(deviceId);
       finish(const VoiceQuestionResult.failed(VoiceQuestionFailure.noSpeech));
       return;
     }
@@ -45,6 +46,7 @@ extension _CaptureVoiceQuestions on CaptureController {
       codec = await _getAudioCodec(_recordingDevice!.id).timeout(const Duration(seconds: 10));
     } catch (_) {
       _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.codecLookupFailed);
+      _confirmButtonFailureHaptic(deviceId);
       finish(const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable));
       return;
     }
@@ -61,7 +63,7 @@ extension _CaptureVoiceQuestions on CaptureController {
       final result = await externalActions.sendVoiceMessageStreamToServer(
         data,
         onFirstChunkRecived: () {
-          if (isCurrent()) _playSpeakerHaptic(deviceId, 2);
+          if (isCurrent()) _confirmButtonHaptic(deviceId, pendantHapticMediumLevel);
         },
         codec: codec,
         playResponseAudio: true,
@@ -69,21 +71,14 @@ extension _CaptureVoiceQuestions on CaptureController {
           if (!isCurrent()) return;
           // A best-effort vibration is not request-completion authority. A
           // stalled BLE lookup/write must not strand the tutorial or its retry.
-          unawaited(_playVoiceQuestionFailureHaptic(deviceId).catchError((Object error) {
-            Logger.warning('Pendant failure haptic failed: ${error.runtimeType}');
-          }));
+          _confirmButtonFailureHaptic(deviceId);
         },
       );
       finish(result);
     } catch (error) {
       Logger.warning('Pendant voice question failed: ${error.runtimeType}');
+      if (isCurrent()) _confirmButtonFailureHaptic(deviceId);
       finish(const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable));
     }
-  }
-
-  Future<void> _playVoiceQuestionFailureHaptic(String deviceId) async {
-    if (!await _playSpeakerHaptic(deviceId, 1)) return;
-    await Future<void>.delayed(const Duration(milliseconds: 80));
-    await _playSpeakerHaptic(deviceId, 1);
   }
 }

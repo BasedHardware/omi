@@ -1,0 +1,3 @@
+{
+  "change": "Omi pendant button clicks now confirm every action with reliable vibrations: double-tap pause/resume, star/unstar, end-and-process, and stopping a voice question all vibrate the pendant, failure double-buzzes stay cleanly separated, and transient BLE write drops retry automatically."
+}
