@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import contextvars
+import inspect
 import logging
 import time
 import threading
@@ -18,8 +19,15 @@ from config.batch_pipeline import (
     publish_concurrency as configured_publish_concurrency,
     admission_parallel_calls_enabled,
     dispatch_overlap_enabled,
+    dispatch_receipts_enabled,
     idle_poll_max_seconds,
 )
+from utils.batch_pipeline.dispatch_receipts import DispatchReceipts
+from concurrent.futures import ThreadPoolExecutor
+
+# SCA-5987 PR B: speculative receipt HTTP runs off the admission pool, so it never
+# queues ahead of a synchronous recheck the model thread is blocked on.
+_RECEIPT_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix='dispatch-receipts')
 from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_enabled
 from utils.batch_pipeline.contracts import (
     BatchWorker,
@@ -424,6 +432,39 @@ class Pump:
     def recheck_compute(self):
         return self.authorize_compute
 
+    def _receipts_ineligible(self, leases: list[LeasedWork]) -> str | None:
+        """Why this flight takes no speculative receipts; None when it may (SCA-5987 PR B)."""
+        return None
+
+    def _dispatch_receipts(self, leases: list[LeasedWork], lost: set[str]) -> DispatchReceipts | None:
+        """Per-flight speculative receipts for Python-fenced flights only; None keeps the serial path."""
+        if not dispatch_receipts_enabled():
+            return None
+        required = [v for v in leases if cap_dispatch_enabled(v.item.owner_id, 'batch') and not v.item.shadow]
+        if not required:
+            return None
+        reason = self._receipts_ineligible(leases)
+        send = getattr(self.authorize_compute, 'speculative', None)
+        process = getattr(self.worker, 'process_batch_deferred', self.worker.process_batch)
+        try:
+            accepts = 'dispatch_receipts' in inspect.signature(process).parameters
+        except (TypeError, ValueError):
+            accepts = False
+        if reason is not None or send is None or not accepts:
+            worker_metrics.dispatch_receipt('go_flight' if reason == 'go_flight' else 'fallback', len(required))
+            return None
+
+        def counted(call):
+            worker_metrics.dispatch_receipt_request()
+            return send(call)
+
+        return DispatchReceipts(
+            {v.item.segment_id: v for v in required},
+            counted,
+            _RECEIPT_EXECUTOR.submit,
+            lost=lambda segment: segment in lost,
+        )
+
     def _authorize_call(
         self,
         leases: list[LeasedWork],
@@ -776,6 +817,7 @@ class Pump:
                 if not leases:
                     return 0
             dispatch_kwargs = {}
+            receipts = None
             dispatch_retries = {}
             if any(cap_dispatch_enabled(v.item.owner_id, 'batch') for v in leases):
 
@@ -805,6 +847,9 @@ class Pump:
                     return {segment: (None if segment in permitted else held.get(segment, '')) for segment in segments}
 
                 dispatch_kwargs['authorize_dispatch'] = authorize_dispatch
+                receipts = self._dispatch_receipts(leases, lost)
+                if receipts is not None:
+                    dispatch_kwargs['dispatch_receipts'] = receipts
             prepare = getattr(self.worker, 'prepare_first', None)
             if prepare is not None and not (stop_event is not None and stop_event.is_set()):
                 prepared = prepare([v.item for v in leases if v.item.segment_id not in lost])
@@ -935,6 +980,10 @@ class Pump:
             except Exception as error:
                 logger.error('event=batch_chain outcome=retry exception_type=%s', type(error).__name__)
                 results = []
+            finally:
+                if receipts is not None:
+                    # Late speculative answers never repopulate a closed flight.
+                    receipts.close()
             result_map = {v.segment_id: v for v in results}
             for segment, result in result_map.items():
                 if isinstance(result, HeldWork) and segment in dispatch_retries:

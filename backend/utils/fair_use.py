@@ -639,10 +639,16 @@ def _retry_after_seconds_from_restrict_until(restrict_until: Any) -> int | None:
     return max(seconds, 1) if seconds > 0 else None
 
 
+class RestrictionWriteRequired(Exception):
+    """A write-free read found a restriction transition that must be persisted (SCA-5987 PR B)."""
+
+
 def normalize_expired_restriction_state(
-    uid: str, state: Dict[str, Any], *, now: datetime | None = None
+    uid: str, state: Dict[str, Any], *, now: datetime | None = None, write_free: bool = False
 ) -> Dict[str, Any]:
     """Return effective state, persisting at most one expiry transition per read.
+
+    write_free raises RestrictionWriteRequired instead of persisting a transition.
 
     The kill switch preserves the original restrict-only behavior. New decay
     writes compare the complete row transactionally so concurrent escalation or
@@ -670,6 +676,8 @@ def normalize_expired_restriction_state(
             last_violation = _coerce_restrict_until(normalized_state.get('last_violation_at'))
             deadline = (last_violation or effective_now) + FAIR_USE_STAGE_QUIET_PERIOD
             if effective_now <= deadline:
+                if write_free:
+                    raise RestrictionWriteRequired(stage)
                 result, _ = fair_use_db.update_fair_use_state_if_unchanged(
                     uid, normalized_state, {'warning_until': deadline}
                 )
@@ -681,6 +689,8 @@ def normalize_expired_restriction_state(
             deadline_field: None,
             'warning_until': effective_now + FAIR_USE_STAGE_QUIET_PERIOD if new_stage == 'warning' else None,
         }
+        if write_free:
+            raise RestrictionWriteRequired(stage)
         result, changed = fair_use_db.update_fair_use_state_if_unchanged(uid, normalized_state, updates)
         # Even a lost compare may have discovered an escalation behind a cached stage.
         invalidate_enforcement_cache(uid)
@@ -719,6 +729,8 @@ def normalize_expired_restriction_state(
             log=logger,
         )
 
+    if write_free:
+        raise RestrictionWriteRequired(stage)
     updates: Dict[str, Any] = {'stage': 'throttle', 'restrict_until': None}
     if FAIR_USE_THROTTLE_DECAY_ENABLED:
         updates.update(
@@ -736,8 +748,11 @@ def normalize_expired_restriction_state(
     return normalized_state
 
 
-def get_hard_restriction_status(uid: str) -> tuple[bool, int | None]:
-    """Return whether the user is hard-restricted and, when known, the retry window in seconds."""
+def get_hard_restriction_status(uid: str, *, write_free: bool = False) -> tuple[bool, int | None]:
+    """Return whether the user is hard-restricted and, when known, the retry window in seconds.
+
+    write_free raises RestrictionWriteRequired where a read would persist a transition.
+    """
     if not FAIR_USE_ENABLED or FAIR_USE_KILL_SWITCH:
         return False, None
     if uid in FAIR_USE_EXEMPT_UIDS:
@@ -745,7 +760,7 @@ def get_hard_restriction_status(uid: str) -> tuple[bool, int | None]:
 
     # Single Firestore read — get_enforcement_stage uses cache, but we need
     # restrict_until too, so read the full state once and check stage from it.
-    state = normalize_expired_restriction_state(uid, fair_use_db.get_fair_use_state(uid))
+    state = normalize_expired_restriction_state(uid, fair_use_db.get_fair_use_state(uid), write_free=write_free)
     stage = state.get('stage', 'none')
     if stage != 'restrict':
         return False, None

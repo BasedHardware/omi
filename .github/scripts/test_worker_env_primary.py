@@ -340,6 +340,19 @@ class WorkerEnvPrimaryTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 env.reviewed_change(bad, reviewed)
 
+    def test_dispatch_receipts_switch_moves_only_between_unset_and_true(self):
+        # SCA-5987 PR B: activation and kill switch without an image roll.
+        key = "BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED"
+        for change in ({"key": key, "from": None, "to": "true"}, {"key": key, "from": "true", "to": None}):
+            self.assertEqual(env.reviewed_change(change, reviewed), (key, change["from"], change["to"]))
+        for bad in (
+            {"key": key, "from": "", "to": "false"},
+            {"key": key, "from": "", "to": "TRUE"},
+            {"key": key, "from": "true", "to": "1"},
+        ):
+            with self.assertRaises(ValueError):
+                env.reviewed_change(bad, reviewed)
+
     def test_value_comes_only_from_the_reviewed_chart(self):
         def chart(**files):
             return lambda path: files[path] if path in files else reviewed(path)

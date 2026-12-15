@@ -569,6 +569,16 @@ def test_production_workers_send_only_admission_to_the_integration_audience_it_s
     assert plain.returncode != 0 and 'admissionApiUrl must be an HTTPS service base' in plain.stderr
 
 
+def test_dispatch_receipts_render_from_one_top_level_value():
+    # SCA-5987 PR B: the reviewed production value is 'true'; unset keeps the serial recheck.
+    result = render_prod()
+    assert result.returncode == 0, result.stderr
+    assert {env['BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED'] for env in worker_envs(result).values()} == {'true'}
+    unset = render_prod('--set-string', 'dispatchReceiptsEnabled=')
+    assert unset.returncode == 0, unset.stderr
+    assert all(not env['BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED'] for env in worker_envs(unset).values())
+
+
 def test_production_workers_read_the_flag_store_the_serving_roles_read():
     # commit_wake is decided per owner on the worker and on the serving backend: both must read one store.
     result = render_prod()
