@@ -11911,6 +11911,858 @@
    "want": true
   },
   {
+   "case": "visible-raise-provenance-dict-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title_provenance": {
+      "kind": "dict"
+     }
+    }
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": "raises"
+  },
+  {
+   "case": "visible-raise-provenance-dict-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title_provenance": {
+      "kind": "dict"
+     }
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": "raises"
+  },
+  {
+   "case": "visible-raise-provenance-dict-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title_provenance": {
+      "kind": "dict"
+     }
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-raise-provenance-dict-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title_provenance": {
+      "kind": "dict"
+     }
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": "raises"
+  },
+  {
+   "case": "visible-raise-provenance-list-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title_provenance": [
+      "server_minimum"
+     ]
+    }
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": "raises"
+  },
+  {
+   "case": "visible-raise-provenance-list-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title_provenance": [
+      "server_minimum"
+     ]
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": "raises"
+  },
+  {
+   "case": "visible-raise-provenance-list-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title_provenance": [
+      "server_minimum"
+     ]
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-raise-provenance-list-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title_provenance": [
+      "server_minimum"
+     ]
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": "raises"
+  },
+  {
+   "case": "visible-raise-owner-batch-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": "raises"
+  },
+  {
+   "case": "visible-raise-owner-batch-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": "raises"
+  },
+  {
+   "case": "visible-raise-owner-batch-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-raise-owner-batch-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": "raises"
+  },
+  {
+   "case": "visible-raise-owner-beside-minimum-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    }
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": "raises"
+  },
+  {
+   "case": "visible-raise-owner-beside-minimum-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": "raises"
+  },
+  {
+   "case": "visible-raise-owner-beside-minimum-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-raise-owner-beside-minimum-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": "raises"
+  },
+  {
+   "case": "visible-raise-owner-in-hold-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": null,
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    }
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-raise-owner-in-hold-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": null,
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": "raises"
+  },
+  {
+   "case": "visible-raise-owner-in-hold-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": null,
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-raise-owner-in-hold-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": null,
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-raise-none-owner-unstarted-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": null,
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-raise-none-owner-unstarted-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": null,
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-raise-none-owner-unstarted-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": null,
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-raise-none-owner-unstarted-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": null,
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-raise-none-owner-processing-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "processing",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-raise-none-owner-processing-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "processing",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-raise-none-owner-processing-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "processing",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-raise-none-owner-processing-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "processing",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-raise-none-provenance-old-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T01:00:00.123456Z"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title_provenance": {
+      "kind": "dict"
+     }
+    }
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-raise-none-provenance-old-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T01:00:00.123456Z"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title_provenance": {
+      "kind": "dict"
+     }
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-raise-none-provenance-old-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T01:00:00.123456Z"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title_provenance": {
+      "kind": "dict"
+     }
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-raise-none-provenance-old-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T01:00:00.123456Z"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title_provenance": {
+      "kind": "dict"
+     }
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
    "case": "detail-control-omitted",
    "fields": {
     "created_at": {
@@ -19095,6 +19947,609 @@
      "title": "Budget review"
     },
     "v3_derived": false
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-raise-provenance-dict-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title_provenance": {
+      "kind": "dict"
+     }
+    }
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-raise-provenance-dict-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title_provenance": {
+      "kind": "dict"
+     }
+    }
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-raise-provenance-dict-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title_provenance": {
+      "kind": "dict"
+     }
+    }
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": "raises"
+  },
+  {
+   "case": "detail-raise-provenance-list-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title_provenance": [
+      "server_minimum"
+     ]
+    }
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-raise-provenance-list-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title_provenance": [
+      "server_minimum"
+     ]
+    }
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-raise-provenance-list-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title_provenance": [
+      "server_minimum"
+     ]
+    }
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": "raises"
+  },
+  {
+   "case": "detail-raise-owner-batch-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-raise-owner-batch-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-raise-owner-batch-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": "raises"
+  },
+  {
+   "case": "detail-raise-owner-beside-minimum-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-raise-owner-beside-minimum-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-raise-owner-beside-minimum-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": "raises"
+  },
+  {
+   "case": "detail-raise-owner-in-hold-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": null,
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-raise-owner-in-hold-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": null,
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-raise-owner-in-hold-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "home_transcription_deadline_at": {
+     "$t": "2026-12-15T05:00:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": null,
+    "status": "completed",
+    "structured": {
+     "title": "Short note",
+     "title_provenance": "server_minimum"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": "raises"
+  },
+  {
+   "case": "detail-raise-none-owner-unstarted-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": null,
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-raise-none-owner-unstarted-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": null,
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-raise-none-owner-unstarted-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": null,
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-raise-none-owner-processing-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "processing",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-raise-none-owner-processing-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "processing",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-raise-none-owner-processing-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T03:50:00.123456Z"
+    },
+    "record_lane_owner": {
+     "kind": "dict"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:49:30.123456Z"
+    },
+    "status": "processing",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-raise-none-provenance-old-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T01:00:00.123456Z"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title_provenance": {
+      "kind": "dict"
+     }
+    }
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-raise-none-provenance-old-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T01:00:00.123456Z"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title_provenance": {
+      "kind": "dict"
+     }
+    }
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-raise-none-provenance-old-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "finished_at": {
+     "$t": "2026-12-15T01:00:00.123456Z"
+    },
+    "started_at": {
+     "$t": "2026-12-15T03:40:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "title_provenance": {
+      "kind": "dict"
+     }
+    }
    },
    "fn": "detail",
    "include_discarded": false,

@@ -14,10 +14,9 @@
 package rowvisible
 
 import (
-	"regexp"
-	"strings"
+	"errors"
+	"fmt"
 	"time"
-	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 )
@@ -28,31 +27,46 @@ const (
 	settlingRowMaxMicros   = 60 * 1_000_000
 )
 
+// ErrPythonRaises means Python's predicate raises on this row, so its request answers 500.
+// Go must not serve the row. Test with errors.Is; the message names the field.
+var ErrPythonRaises = errors.New("rowvisible: python raises")
+
 // Visible is is_visible_conversation(fields, **options) over a stored document.
-func Visible(fields map[string]any, o readmodel.Visibility) bool {
+func Visible(fields map[string]any, o readmodel.Visibility) (bool, error) {
 	if len(fields) == 0 {
-		return false
+		return false, nil
 	}
 	if o.CaptureOnly && truthy(fields["v3_derived"]) {
-		return false
+		return false, nil
 	}
 	if (truthy(fields["recording"]) && !o.IncludeRecordings) || (o.HideHome && truthy(fields["home_hidden"])) {
-		return false
+		return false, nil
 	}
 	if truthy(fields["deleted"]) || fields["status"] == "failed" {
-		return false
+		return false, nil
 	}
-	if !o.IncludeDiscarded {
-		now := pyTimestamp(o.Now)
-		if truthy(fields["dream_duplicate_of"]) ||
-			bridgeHidden(fields, now) ||
-			(settlingFragment(fields, now, o.ShowHeld) && (!o.Presentation || !transcribingHold(fields))) ||
-			truthy(fields["discarded"]) ||
-			completedRuleDiscard(fields) {
-			return false
-		}
+	if o.IncludeDiscarded {
+		return true, nil
 	}
-	return true
+	now := pyTimestamp(o.Now)
+	if truthy(fields["dream_duplicate_of"]) || bridgeHidden(fields, now) {
+		return false, nil
+	}
+	hidden, err := settlingHidden(fields, now, o)
+	if err != nil || hidden {
+		return false, err
+	}
+	return !truthy(fields["discarded"]) && !completedRuleDiscard(fields), nil
+}
+
+// settlingHidden is `is_settling_fragment(...) and not (presentation and transcribing_hold.applies(...))`.
+func settlingHidden(fields map[string]any, now float64, o readmodel.Visibility) (bool, error) {
+	settling, err := settlingFragment(fields, now, o.ShowHeld)
+	if err != nil || !settling || !o.Presentation {
+		return settling, err
+	}
+	held, err := transcribingHold(fields)
+	return !held, err
 }
 
 // ScoutHidden is _Scout.hidden: the stored-flag clauses a lean refill reads before a full row.
@@ -64,10 +78,10 @@ func ScoutHidden(fields map[string]any, includeRecordings, hideHome bool) bool {
 
 // DetailVisible is _assert_detail_visible: false where Python answers 404.
 // includeDiscarded nil is an omitted query parameter.
-func DetailVisible(r readmodel.Row, includeDiscarded *bool, now time.Time) bool {
+func DetailVisible(r readmodel.Row, includeDiscarded *bool, now time.Time) (bool, error) {
 	explicit := includeDiscarded != nil && *includeDiscarded
 	if (bridgeHidden(r, pyTimestamp(now)) || completedRuleDiscard(r)) && !explicit {
-		return false
+		return false, nil
 	}
 	return Visible(r, readmodel.Visibility{
 		IncludeDiscarded: includeDiscarded == nil || *includeDiscarded,
@@ -90,10 +104,29 @@ func bridgeHidden(row map[string]any, now float64) bool {
 // --- fragment_visibility ---
 
 // batchRecordOwner is `v in BATCH_RECORD_OWNERS`.
-func batchRecordOwner(v any) bool { return v == "batch_live_v1" || v == "batch_sync_v1" }
+func batchRecordOwner(v any) (bool, error) {
+	if err := hashable("record_lane_owner", v); err != nil {
+		return false, err
+	}
+	return v == "batch_live_v1" || v == "batch_sync_v1", nil
+}
 
 // standInTitleProvenance is `v in STAND_IN_TITLE_PROVENANCES`.
-func standInTitleProvenance(v any) bool { return v == "server_minimum" || v == "historical_minimum" }
+func standInTitleProvenance(v any) (bool, error) {
+	if err := hashable("structured.title_provenance", v); err != nil {
+		return false, err
+	}
+	return v == "server_minimum" || v == "historical_minimum", nil
+}
+
+// hashable mirrors the TypeError `x in frozenset` raises for a dict or list value.
+func hashable(field string, v any) error {
+	switch v.(type) {
+	case map[string]any, []any:
+		return fmt.Errorf("%w: unhashable %s", ErrPythonRaises, field)
+	}
+	return nil
+}
 
 func ruleDiscardReason(v any) bool {
 	return v == "no_content_words" || v == "filler_only" || v == "mic_check" || v == "empty_transcript"
@@ -158,258 +191,73 @@ func heldForNotes(d map[string]any, now float64) bool {
 	return ok && now-anchor < settlingMaxHoldSeconds
 }
 
-func settlingFragment(d map[string]any, now float64, showHeld bool) bool {
+func settlingFragment(d map[string]any, now float64, showHeld bool) (bool, error) {
 	// home_hide_below_floor_rows_enabled(): held on (package comment).
 	if completedBelowFloor(d) {
-		return true
+		return true, nil
 	}
 	if userCurated(d) || (showHeld && heldForNotes(d, now)) {
-		return false
+		return false, nil
 	}
 	if truthy(d["record_projection_revision"]) || truthy(d["record_upload_failed"]) || truthy(d["record_audio_partial"]) {
-		return false
+		return false, nil
 	}
 	if d["status"] != "completed" {
-		return false
+		return false, nil
 	}
 	finished, ok := d["finished_at"].(time.Time)
 	if !ok || now-pyTimestamp(finished) >= settlingMaxHoldSeconds {
-		return false
+		return false, nil
 	}
-	if structured, isMap := d["structured"].(map[string]any); isMap && standInTitleProvenance(structured["title_provenance"]) {
-		return true
+	// Python computes both server_minimum and batch_short before it returns, so either may raise.
+	serverMinimum := false
+	if structured, isMap := d["structured"].(map[string]any); isMap {
+		var err error
+		if serverMinimum, err = standInTitleProvenance(structured["title_provenance"]); err != nil {
+			return false, err
+		}
 	}
-	started, ok := d["started_at"].(time.Time)
-	return ok && batchRecordOwner(d["record_lane_owner"]) && finished.UnixMicro()-started.UnixMicro() < settlingRowMaxMicros
+	batchShort := false
+	if started, isTime := d["started_at"].(time.Time); isTime {
+		owner, err := batchRecordOwner(d["record_lane_owner"])
+		if err != nil {
+			return false, err
+		}
+		batchShort = owner && finished.UnixMicro()-started.UnixMicro() < settlingRowMaxMicros
+	}
+	return serverMinimum || batchShort, nil
 }
 
 // --- transcribing_hold.applies(stored=True) ---
 
-func transcribingHold(row map[string]any) bool {
+func transcribingHold(row map[string]any) (bool, error) {
 	segments, isList := row["transcript_segments"].([]any)
 	hasTranscript := isList && len(segments) > 0
 	// home_transcription_presentation_gate_enabled(): held on.
-	if row["status"] != "completed" || !batchRecordOwner(row["record_lane_owner"]) || truthy(row["record_projection_revision"]) || hasTranscript {
-		return false
+	if row["status"] != "completed" {
+		return false, nil
+	}
+	owner, err := batchRecordOwner(row["record_lane_owner"])
+	if err != nil || !owner || truthy(row["record_projection_revision"]) || hasTranscript {
+		return false, err
 	}
 	_, home := row["home_transcription_deadline_at"].(time.Time)
 	// seal_wait_enabled() and home_transcription_queue_hold_enabled(): held on.
 	_, episode := row["episode_transcription_deadline_at"].(time.Time)
 	if !home && !episode {
-		return false
+		return false, nil
 	}
 	if strNonBlank(row["user_title"]) {
-		return false
+		return false, nil
 	}
 	structured := row["structured"]
 	if !truthy(structured) {
 		structured = map[string]any{}
 	}
-	return untitledPending(structured)
-}
-
-// --- home_titles and summary_quality ---
-
-func untitledPending(structured any) bool {
-	var title any
-	if m, ok := structured.(map[string]any); ok {
-		title = m["title"]
-	}
-	return !strNonBlank(title) || notesPending(structured)
-}
-
-func notesPending(structured any) bool {
-	m, ok := structured.(map[string]any)
-	if !ok {
-		return true
-	}
-	if validTitle(m["title"]) != "" {
-		return false
-	}
-	if safeBodyNonBlank(m["overview"]) || safeBodyNonBlank(m["gist"]) {
-		return false
-	}
-	if sections, ok := m["sections"].([]any); ok {
-		for _, s := range sections {
-			if section, ok := s.(map[string]any); ok && safeBodyNonBlank(section["body_markdown"]) {
-				return false
-			}
-		}
-	}
-	return !truthy(m["action_items"]) && !truthy(m["events"])
-}
-
-// pySpace is Python's str.isspace() set, which re's \s and str.strip() use (Python 3.11).
-const pySpace = `\t\n\v\f\r\x{1c}-\x{1f} \x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}`
-
-// Python's \b is Unicode-aware; Go's is ASCII. Each \b in the oracle's patterns sits beside a
-// letter, so it becomes a consumed non-word character or a text edge. That is exact for a
-// yes-or-no search. Python's \w is letters, numbers and _ (checked over every code point).
-const (
-	wordEdgeBefore = `(?:^|[^\p{L}\p{N}_])`
-	wordEdgeAfter  = `(?:$|[^\p{L}\p{N}_])`
-)
-
-var (
-	mechanics = regexp.MustCompile(`(?i)` + wordEdgeBefore + `(?:` +
-		`missing from (?:the )?transcript(?:[.!?]|$)|` +
-		`(?:not|never) (?:in|captured in|present in) (?:the )?transcript(?:[.!?]|$)|` +
-		`^(?:(?:the |this |our )?transcript (?:is |was |remains )?` +
-		`(?:missing|unavailable|incomplete|empty)|missing transcript)[.!]?$|` +
-		`^(?:this |the |our )?(?:audio|capture|recording|transcription) ` +
-		`(?:is |was |remains )?(?:missing|unavailable|pending|incomplete)[.!]?$|` +
-		`(?:audio gaps?|pipeline failures?) (?:prevent|preclude) (?:a |the )?(?:recap|summary|notes)` + wordEdgeAfter + `|` +
-		`^(?:still|awaiting|pending|finishing) (?:processing|transcription) (?:the |this |our )?` +
-		`(?:recording|capture|audio|transcript)[.!]?$|` +
-		`(?:no|insufficient|without) (?:usable )?(?:transcript|audio|recording) (?:evidence |content )?` +
-		`(?:is available|to (?:summarize|recap)|for (?:a |the )?(?:summary|recap)))`)
-	metaNarration = regexp.MustCompile(`(?i)` + wordEdgeBefore +
-		`(?:(?:a |the )?(?:speaker discusses|conversation covers)|episode notes.*continue)` + wordEdgeAfter)
-	japaneseMechanics = regexp.MustCompile(
-		`(?:文字起こし|書き起こし|録音|音声)(?:が|は)(?:ない|無い|ありません|不足|利用でき|存在しない)` +
-			`[^。！？\n]{0,45}(?:要約でき|まとめられ|内容を確認でき)|` +
-			`^(?:文字起こし|書き起こし|録音|音声)(?:が|は)(?:ありません|利用できません|欠落しています)[。！]?$`)
-	placeholder = regexp.MustCompile(`(?i)^(?:[\-—–….*` + pySpace + `]+|(?:new|unknown) moment.*|untitled|none|null|` +
-		`in progress|processing[.…]*|transcribing[.…]*|writing notes[.…]*|conversation|talking|` +
-		`discussion notes|discussion \p{Nd}+)$`)
-	spaceRun = regexp.MustCompile(`[` + pySpace + `]+`)
-)
-
-func captureAvailability(value string) bool {
-	for _, part := range sentences(value, true) {
-		part = strings.TrimLeft(pyStrip(part), "-*• ")
-		if mechanics.MatchString(part) || japaneseMechanics.MatchString(part) {
-			return true
-		}
-	}
-	return false
-}
-
-func safeText(value any) string {
-	s, ok := value.(string)
-	if !ok {
-		return ""
-	}
-	text := pyStrip(s)
-	if captureAvailability(text) || metaNarration.MatchString(text) {
-		return ""
-	}
-	return text
-}
-
-func validTitle(value any) string {
-	text := pyStrip(spaceRun.ReplaceAllString(safeText(value), " "))
-	if text == "" || placeholder.MatchString(text) {
-		return ""
-	}
-	return text
-}
-
-// safeBodyNonBlank is bool(safe_body(value).strip()).
-func safeBodyNonBlank(value any) bool {
-	s, ok := value.(string)
-	if !ok {
-		return false
-	}
-	if !captureAvailability(s) && !metaNarration.MatchString(s) {
-		return pyStrip(s) != ""
-	}
-	for _, line := range splitlines(s) {
-		for _, part := range sentences(line, false) {
-			if safeText(part) == "" {
-				continue
-			}
-			if p := pyStrip(part); p != "-" && p != "*" && p != "•" {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// sentences is re.split(r'\n|(?<=[.!?])\s+(?=[A-Z])|(?<=[。！？])', s), without the "\n"
-// alternative when newline is false. Empty parts may differ from Python's; every caller skips them.
-func sentences(s string, newline bool) []string {
-	var parts []string
-	start := 0
-	var prev rune
-	for i := 0; i < len(s); {
-		r, size := utf8.DecodeRuneInString(s[i:])
-		switch {
-		case newline && r == '\n':
-			parts = append(parts, s[start:i])
-			start = i + size
-		case (prev == '.' || prev == '!' || prev == '?') && isPySpace(r):
-			j := i
-			for j < len(s) {
-				rj, sj := utf8.DecodeRuneInString(s[j:])
-				if !isPySpace(rj) {
-					break
-				}
-				j += sj
-			}
-			if j < len(s) && s[j] >= 'A' && s[j] <= 'Z' {
-				parts = append(parts, s[start:i])
-				start = j
-				prev = ' '
-				i = j
-				continue
-			}
-		case prev == '。' || prev == '！' || prev == '？':
-			parts = append(parts, s[start:i])
-			start = i
-		}
-		prev = r
-		i += size
-	}
-	return append(parts, s[start:])
-}
-
-// splitlines is Python's str.splitlines() without line ends.
-func splitlines(s string) []string {
-	var lines []string
-	start := 0
-	for i := 0; i < len(s); {
-		r, size := utf8.DecodeRuneInString(s[i:])
-		switch r {
-		case '\n', '\v', '\f', '\x1c', '\x1d', '\x1e', '\x85', ' ', ' ':
-			lines = append(lines, s[start:i])
-			start = i + size
-		case '\r':
-			lines = append(lines, s[start:i])
-			if i+1 < len(s) && s[i+1] == '\n' {
-				size++
-			}
-			start = i + size
-		}
-		i += size
-	}
-	if start < len(s) {
-		lines = append(lines, s[start:])
-	}
-	return lines
+	return untitledPending(structured), nil
 }
 
 // --- Python value semantics ---
-
-func isPySpace(r rune) bool {
-	switch {
-	case r >= '\t' && r <= '\r', r >= 0x1c && r <= 0x20, r == 0x85, r == 0xa0, r == 0x1680,
-		r >= 0x2000 && r <= 0x200a, r == 0x2028, r == 0x2029, r == 0x202f, r == 0x205f, r == 0x3000:
-		return true
-	}
-	return false
-}
-
-func pyStrip(s string) string { return strings.TrimFunc(s, isPySpace) }
-
-// strNonBlank is bool(str(value or ”).strip()).
-func strNonBlank(value any) bool {
-	if s, ok := value.(string); ok {
-		return pyStrip(s) != ""
-	}
-	return truthy(value)
-}
 
 // truthy is Python's bool() over the values docstore decodes.
 func truthy(v any) bool {

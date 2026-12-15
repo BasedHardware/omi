@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -19,7 +20,7 @@ type oracleCase struct {
 	Fields           json.RawMessage `json:"fields"`
 	Options          map[string]bool `json:"options"`
 	IncludeDiscarded *bool           `json:"include_discarded"`
-	Want             bool            `json:"want"`
+	Want             json.RawMessage `json:"want"` // true, false, or "raises" (Python raises: a 500)
 }
 
 // Minimum reason × option counts: 16 rows (15 hidden reasons and a control) × 8 option sets,
@@ -36,9 +37,10 @@ func TestOracleCases(t *testing.T) {
 	for _, c := range cases {
 		fields := decodeFields(t, c.Fields)
 		var got bool
+		var err error
 		switch c.Fn {
 		case "visible":
-			got = Visible(fields, readmodel.Visibility{
+			got, err = Visible(fields, readmodel.Visibility{
 				IncludeDiscarded:  c.Options["include_discarded"],
 				Presentation:      c.Options["presentation"],
 				IncludeRecordings: c.Options["include_recordings"],
@@ -48,14 +50,23 @@ func TestOracleCases(t *testing.T) {
 				Now:               now,
 			})
 		case "detail":
-			got = DetailVisible(readmodel.Row(fields), c.IncludeDiscarded, now)
+			got, err = DetailVisible(readmodel.Row(fields), c.IncludeDiscarded, now)
 		case "scout":
 			got = ScoutHidden(fields, c.Options["include_recordings"], c.Options["hide_home"])
 		default:
 			t.Fatalf("%s: unknown fn %q", c.Case, c.Fn)
 		}
-		if got != c.Want {
-			t.Errorf("%s: got %v, Python %v", c.Case, got, c.Want)
+		want := string(c.Want)
+		switch {
+		case want == `"raises"`:
+			if !errors.Is(err, ErrPythonRaises) {
+				t.Errorf("%s: got (%v, %v), Python raises", c.Case, got, err)
+			}
+			counts["raises"]++
+		case err != nil:
+			t.Errorf("%s: unexpected error %v, Python %s", c.Case, err, want)
+		case (want == "true") != got:
+			t.Errorf("%s: got %v, Python %s", c.Case, got, want)
 		}
 		counts[c.Fn+"/"+c.Origin]++
 	}
@@ -76,7 +87,7 @@ func TestOracleCases(t *testing.T) {
 func TestScoutNeverHidesAVisibleRow(t *testing.T) {
 	now, cases := loadCases(t)
 	for _, c := range cases {
-		if c.Fn != "visible" || !c.Want {
+		if c.Fn != "visible" || string(c.Want) != "true" {
 			continue
 		}
 		fields := decodeFields(t, c.Fields)

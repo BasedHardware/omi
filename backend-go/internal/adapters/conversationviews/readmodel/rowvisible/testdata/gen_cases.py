@@ -229,6 +229,25 @@ EXTRAS['truthy-discarded-empty-map'] = {'discarded': {}}
 EXTRAS['truthy-photos-list'] = {**SETTLING_MINIMUM, 'photos': [{'id': 'p'}]}
 EXTRAS['truthy-starred-false'] = {**SETTLING_MINIMUM, 'starred': False}
 EXTRAS['capture-only-not-derived'] = {'v3_derived': False}
+# Python raises TypeError on `unhashable in frozenset`: the request answers 500.
+UNHASHABLE = {'kind': 'dict'}
+EXTRAS['raise-provenance-dict'] = {**SETTLING_MINIMUM, 'structured': {'title_provenance': UNHASHABLE}}
+EXTRAS['raise-provenance-list'] = {**SETTLING_MINIMUM, 'structured': {'title_provenance': ['server_minimum']}}
+EXTRAS['raise-owner-batch'] = {**SETTLING_BATCH, 'record_lane_owner': UNHASHABLE}
+EXTRAS['raise-owner-beside-minimum'] = {**SETTLING_MINIMUM, 'record_lane_owner': UNHASHABLE}
+EXTRAS['raise-owner-in-hold'] = {
+    **SETTLING_MINIMUM,
+    'started_at': None,
+    'record_lane_owner': UNHASHABLE,
+    'home_transcription_deadline_at': later(hours=1),
+}
+EXTRAS['raise-none-owner-unstarted'] = {**SETTLING_BATCH, 'started_at': None, 'record_lane_owner': UNHASHABLE}
+EXTRAS['raise-none-owner-processing'] = {**SETTLING_BATCH, 'status': 'processing', 'record_lane_owner': UNHASHABLE}
+EXTRAS['raise-none-provenance-old'] = {
+    **SETTLING_MINIMUM,
+    'finished_at': ago(hours=3),
+    'structured': {'title_provenance': UNHASHABLE},
+}
 
 EXTRA_OPTIONS = {k: OPTIONS[k] for k in ('none', 'presentation', 'include-discarded', 'show-held')}
 DETAIL_INCLUDE = {'omitted': None, 'true': True, 'false': False}
@@ -250,6 +269,14 @@ def encode(value):
     raise TypeError(type(value))
 
 
+def raises(call):
+    """The oracle's verdict, or 'raises' where Python raises TypeError (a 500)."""
+    try:
+        return call()
+    except TypeError:
+        return 'raises'
+
+
 def detail_visible(conversation, include):
     try:
         router._assert_detail_visible(conversation, include)
@@ -263,7 +290,7 @@ def main(out):
     cases = []
 
     def visible(name, fields, options, origin):
-        want = conversations_db.is_visible_conversation(fields, **options)
+        want = raises(lambda: conversations_db.is_visible_conversation(fields, **options))
         cases.append(
             {'case': name, 'fn': 'visible', 'origin': origin, 'fields': encode(fields), 'options': options, 'want': want}
         )
@@ -287,7 +314,7 @@ def main(out):
                     'origin': origin,
                     'fields': encode(fields),
                     'include_discarded': value,
-                    'want': detail_visible(fields, value),
+                    'want': raises(lambda: detail_visible(fields, value)),
                 }
             )
     scout_rows = {
@@ -325,7 +352,7 @@ def main(out):
     for c in cases:
         key = (c['fn'], c['origin'], c['want'])
         by[key] = by.get(key, 0) + 1
-    print(len(cases), sorted(by.items()))
+    print(len(cases), sorted(by.items(), key=str))
 
 
 if __name__ == '__main__':
