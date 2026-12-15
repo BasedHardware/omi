@@ -1,7 +1,9 @@
 """Parsing and projection helpers shared by hosted MCP tool handlers."""
 
+import hashlib
+import json
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from models.recorded_span import RecordedClock
@@ -91,7 +93,7 @@ def conversation_card(
     structured = project_structured_defaults({"structured": structured}, fold_invalid_category=False)["structured"]
     clock = conversation.get("clock")
     stamped = clock in MCP_RECORDED_CLOCKS
-    return {
+    card = {
         **(
             conversation_participants(conversation, include_display=include_display)
             if include_participants
@@ -112,12 +114,37 @@ def conversation_card(
             key: structured.get(key) for key in ("title", "overview", "category", "emoji") if key in structured
         },
     }
+    card["revision"] = card_revision(card)
+    return card
 
 
 _conversation_card = conversation_card
 
-# Optional card fields: present only on documents that store them (conversations v3),
-# so older cards stay the same size; ``fields`` may still name them.
+# What a sync client keeps from a card. updated_at moves on any document write, including ones that
+# change nothing visible, and participants/duration depend on whether a transcript was loaded.
+_REVISION_FIELDS = ('created_at', 'started_at', 'finished_at', 'status', 'discarded', 'language', 'kind', 'structured')
+
+
+def _revision_value(value: Any) -> Any:
+    if isinstance(value, datetime):
+        return (value if value.tzinfo is None else value.astimezone(timezone.utc)).isoformat()
+    return getattr(value, 'value', value)  # an Enum and its stored string digest alike
+
+
+def card_revision(card: Dict[str, Any]) -> str:
+    """Deterministic digest of a card's visible content (title, overview, span, status).
+
+    Equal on every read of the same content, so a held copy whose revision differs was rewritten
+    (reprocessed, retitled, merged into) even when the card did not move in the list.
+    """
+    material = {key: _revision_value(card.get(key)) for key in _REVISION_FIELDS}
+    material['structured'] = {key: _revision_value(value) for key, value in (card.get('structured') or {}).items()}
+    encoded = json.dumps(material, sort_keys=True, ensure_ascii=False, default=str).encode('utf-8')
+    return hashlib.sha256(encoded).hexdigest()[:16]
+
+
+# Optional card fields: present only on documents that store them (conversations v3);
+# ``fields`` may still name them. kind and shown_on_home are on every card (kind unless unknown).
 OPTIONAL_CARD_FIELDS = ('kind', 'shown_on_home', 'summary_covers_through')
 CONVERSATION_KINDS = ('conversation', 'voice_work', 'media', 'background')
 
@@ -142,12 +169,13 @@ def conversation_state_fields(conversation: Dict[str, Any]) -> Dict[str, Any]:
         'status': status if isinstance(status, str) else None,
         'duration_seconds': round(duration) if isinstance(duration, (int, float)) else None,
     }
-    kind = conversation.get('kind')
+    # Present on every card, so a list reader can tell Home's view from everything stored: a card with
+    # no stored kind was written before conversations v3 and is a conversation; no hide flag is shown.
+    # A stored kind this server does not know is left out rather than relabeled.
+    kind = conversation.get('kind') or 'conversation'
     if kind in CONVERSATION_KINDS:
         fields['kind'] = kind
-    hidden = conversation.get('home_hidden')
-    if isinstance(hidden, bool):
-        fields['shown_on_home'] = not hidden
+    fields['shown_on_home'] = conversation.get('home_hidden') is not True
     covers = conversation.get('summary_covers_through')
     if covers is not None:
         fields['summary_covers_through'] = covers
