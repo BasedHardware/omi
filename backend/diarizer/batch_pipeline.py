@@ -799,8 +799,10 @@ class PipelineWorker:
                     elif sent_at is not None and receipts.age(sent_at) <= RECEIPT_USE_SECONDS:
                         backed[segment_id] = sent_at
                         continue
+                    elif sent_at is None or receipts.age(sent_at) > RECEIPT_MAX_AGE_SECONDS:
+                        outcome = 'expired'  # already past the hard bound when assembled
                     else:
-                        outcome = 'stale'
+                        outcome = 'stale'  # within the bound, but too old to offer the gate
                 worker_metrics.dispatch_receipt(outcome)
                 sync.add(segment_id)
             return sync, backed
@@ -1181,17 +1183,21 @@ class PipelineWorker:
                     )
                 if not batch:
                     continue
-                launch_ages: dict[str, float] = {}
 
-                def gate(backed=backed, launch_ages=launch_ages):
-                    # The worker's handoff to the model: every receipt-backed row at most
-                    # RECEIPT_MAX_AGE_SECONDS old, inclusive, on this process's monotonic clock.
+                def gate(backed=backed):
+                    # The worker's handoff to the model, read from one monotonic sample: every
+                    # receipt-backed row still leased and at most RECEIPT_MAX_AGE_SECONDS old, inclusive.
                     assert receipts is not None
-                    ages = {segment_id: receipts.age(at) for segment_id, at in backed.items()}
-                    late = [segment_id for segment_id, age in ages.items() if age > RECEIPT_MAX_AGE_SECONDS]
-                    if late:
-                        raise ReceiptRefused(late)
-                    launch_ages.update(ages)
+                    now = receipts.clock()
+                    lost = [segment_id for segment_id in backed if receipts.is_lost(segment_id)]
+                    late = [segment_id for segment_id, at in backed.items() if now - at > RECEIPT_MAX_AGE_SECONDS]
+                    if lost or late:
+                        raise ReceiptRefused(late, lost=lost)
+                    # The handoff happens now: account for it even if the model then raises.
+                    for segment_id, at in backed.items():
+                        worker_metrics.dispatch_receipt('used')
+                        worker_metrics.dispatch_receipt_age(now - at)
+                        receipts.used.add(segment_id)
 
                 try:
                     hypotheses = None
@@ -1212,20 +1218,25 @@ class PipelineWorker:
                             # synchronous, so the retry cannot be refused again.
                             assert receipts is not None
                             receipts.disable()
-                            worker_metrics.dispatch_receipt('expired', len(refused.segments & backed.keys()))
-                            worker_metrics.dispatch_receipt('converted', len(backed.keys() - refused.segments))
+                            lost = set(refused.lost)
+                            expired = (set(refused.segments) & backed.keys()) - lost
+                            worker_metrics.dispatch_receipt('lost', len(lost))
+                            worker_metrics.dispatch_receipt('expired', len(expired))
+                            worker_metrics.dispatch_receipt('converted', len(backed.keys() - expired - lost))
+                            # A lost lease never retries, receipt-backed or not.
+                            for window in batch:
+                                if receipts.is_lost(window.segment_id):
+                                    held.add(window.segment_id)
+                                    held_reasons.setdefault(window.segment_id, '')
+                            batch = [w for w in batch if w.segment_id not in held]
                             # Every row about to retry is rechecked, the synchronously
                             # admitted ones too: the conversion call aged their admission.
-                            hold(admission(required_of(batch)))
+                            if batch:
+                                hold(admission(required_of(batch)))
                             batch = [w for w in batch if w.segment_id not in held]
                             backed = {}
                     if hypotheses is None:
                         continue
-                    for segment_id in backed:
-                        assert receipts is not None
-                        worker_metrics.dispatch_receipt('used')
-                        worker_metrics.dispatch_receipt_age(launch_ages.get(segment_id, 0.0))
-                        receipts.used.add(segment_id)
                     for window in batch:
                         if not states[window.segment_id]['item'].shadow and cap_dispatch_enabled(
                             states[window.segment_id]['item'].owner_id, 'batch'

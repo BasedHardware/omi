@@ -36,8 +36,9 @@ ERROR = 'error'
 class ReceiptRefused(Exception):
     """The handoff gate found a receipt-backed row past the bound. Nothing was launched."""
 
-    def __init__(self, segments: Iterable[str]):
+    def __init__(self, segments: Iterable[str], *, lost: Iterable[str] = ()):
         self.segments = frozenset(segments)
+        self.lost = frozenset(lost)
         super().__init__(f'{len(self.segments)} receipt-backed rows past the bound')
 
 
@@ -156,6 +157,10 @@ class DispatchReceipts:
             if seq is None or entry is None or entry[0] != seq:
                 return 'missing', None
             return entry[2], entry[1]
+
+    def is_lost(self, segment: str) -> bool:
+        """The live lease-loss state, read at the handoff."""
+        return self._lost(segment)
 
     def age(self, sent_at: float) -> float:
         return self.clock() - sent_at

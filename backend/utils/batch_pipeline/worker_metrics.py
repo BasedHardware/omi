@@ -39,6 +39,7 @@ DISPATCH_RECEIPT_OUTCOMES = (
     'expired',
     'converted',
     'stale',
+    'lost',
     'missing',
     'error',
     'unacknowledged',

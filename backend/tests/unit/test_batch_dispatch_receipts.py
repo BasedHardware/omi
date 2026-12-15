@@ -97,9 +97,10 @@ class Flow:
         self.log.append(('diarize', len(samples) / RATE, self.clock.now))
         return {'turns': []}
 
-    def receipts(self, items, send=None):
+    def receipts(self, items, send=None, lost=None):
         leases = {work.segment_id: SimpleNamespace(item=work, token='lease') for work in items}
-        return DispatchReceipts(leases, send or self.send, immediate, clock=self.clock)
+        lost = set() if lost is None else lost
+        return DispatchReceipts(leases, send or self.send, immediate, lost=lambda s: s in lost, clock=self.clock)
 
     def worker(self, *, config=None, saved=None, **kwargs):
         saved = {} if saved is None else saved
@@ -200,6 +201,61 @@ def test_refusal_rechecks_the_synchronous_rows_that_retry_too(outcomes):
     assert by_id['b'] == HeldWork('b', reason='privacy_blocked')
     assert [event[1] for event in flow.events('sync')] == [('b',), ('a', 'b')]
     assert [event[1] for event in flow.events('asr')] == [(2.0,)]
+
+
+def test_lease_lost_during_a_mixed_fallback_never_reaches_the_model(outcomes):
+    # Margin r4 B 1: b's synchronous check blocks; a's heartbeat reports loss meanwhile while a's
+    # receipt is still under 2 s. The gate reads live loss and a never launches.
+    flow = Flow(allowed={'a'})
+    lost = set()
+    work = [item('a'), item('b')]
+
+    def authorize(segments):
+        decisions = flow.authorize(segments)
+        if segments == {'b'}:
+            lost.add('a')
+            flow.clock.now += 0.5
+        return decisions
+
+    results = flow.worker().process_batch(
+        work, authorize_dispatch=authorize, dispatch_receipts=flow.receipts(work, lost=lost)
+    )
+    by_id = {r.segment_id: r for r in results}
+    assert by_id['a'] == HeldWork('a', reason='')
+    assert by_id['b'].outcome == 'success'
+    assert [event[1] for event in flow.events('asr')] == [(2.0,)]  # only b
+    assert [event[1] for event in flow.events('sync')] == [('b',), ('b',)]
+    assert sorted(outcomes['receipts']) == ['lost', 'sync_required']
+    assert not outcomes['ages']
+
+
+@pytest.mark.parametrize('age,outcome', [(1.5, 'stale'), (2.1, 'expired')])
+def test_an_answer_past_the_bound_at_assembly_counts_as_expired(outcomes, age, outcome):
+    # Margin r4 B 2: the 1% expiry gate stays measurable when receipts arrive late.
+    flow = Flow()
+    work = [item('a')]
+    receipts = flow.receipts(work)
+    receipts.request(['a'])
+    flow.clock.now = age
+    receipts.request = lambda segments: None
+    flow.worker().process_batch(work, authorize_dispatch=flow.authorize, dispatch_receipts=receipts)
+    assert outcomes['receipts'] == [outcome] and receipts.enabled
+    assert [event[1] for event in flow.events('sync')] == [('a',)]
+
+
+def test_a_handoff_is_counted_even_when_the_model_then_raises(outcomes):
+    flow = Flow()
+    work = [item('a')]
+
+    def transcribe_batch(samples, before_launch=None):
+        if before_launch is not None:
+            before_launch()
+        raise RuntimeError('model failure after the handoff')
+
+    worker = flow.worker(words_providers={'parakeet': SimpleNamespace(transcribe_batch=transcribe_batch)})
+    worker.process_batch(work, authorize_dispatch=flow.authorize, dispatch_receipts=flow.receipts(work))
+    assert outcomes['receipts'] == ['used'] and outcomes['ages'] == [0.0]
+    assert not flow.events('sync')  # the failed unit takes no post-ASR pass and never publishes
 
 
 def test_handoff_age_is_measured_at_the_call_not_after_a_stall_inside_the_model(outcomes):
@@ -551,3 +607,53 @@ def test_erase_after_a_receipt_backed_launch_publishes_nothing(outcomes, moment)
     assert client.objects == {}
     if moment == 'after_registration':
         assert client.uploads == 0
+
+
+@pytest.mark.parametrize('revocation', ['none', 'erase', 'cancel', 'account'])
+def test_revocation_after_persist_never_completes_commits_or_projects(monkeypatch, revocation):
+    """Margin r4 3: a receipt-backed unit persisted its result, then its owner erased (privacy
+    generation) or its conversation was deleted before the real scheduler completion. The real
+    FirestoreStore transaction fence refuses complete; nothing becomes result_ready, commits or projects."""
+    from database.batch_pipeline_privacy import PRIVACY_COLLECTION, BatchPrivacyBlocked, privacy_owner_key
+    from database.batch_pipeline_store import FirestoreStore
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+    from tests.unit.test_batch_pipeline_scheduler import MemoryStore, item as queued
+    from utils.batch_pipeline.contracts import WorkResult
+    from utils.batch_pipeline.scheduler import Scheduler
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    owner = 'synthetic-owner'
+    memory = MemoryStore()
+    seed = Scheduler(memory)
+    seed.enqueue(replace(queued('unit', owner=owner), privacy_generation=0, conversation_id='conv'), 0)
+    lease = seed.pull(0)[0]
+    rows = {(f'batch_pipeline_dev_{table}', key): value for (table, key), value in memory.rows.items()}
+    rows[('users', owner)] = {'data_protection_level': 'standard'}
+    client = StrictFirestore(rows)
+    store = FirestoreStore('batch_pipeline_dev', firestore_client=client)
+    queue = Scheduler(store)
+    if revocation == 'erase':
+        client.rows[(PRIVACY_COLLECTION, privacy_owner_key(owner))] = {'generation': 1}
+    elif revocation == 'none':
+        pass  # control: the same completion succeeds without a revocation
+    elif revocation == 'account':
+        client.rows[('account_deletions', owner)] = {'status': 'pending'}
+    else:
+        client.collection('users').document(owner).collection('deleted_conversations').document('conv').create(
+            {'deleted': True}
+        )
+    try:
+        completed = queue.complete(WorkResult('unit', 'encrypted-result://unit'), lease.token, 1)
+    except BatchPrivacyBlocked:
+        completed = False
+    if revocation == 'none':
+        assert completed and client.rows[('batch_pipeline_dev_jobs', 'unit')]['state'] == 'result_ready'
+        return
+    assert not completed
+    job = client.rows[('batch_pipeline_dev_jobs', 'unit')]
+    assert job['state'] != 'result_ready' and 'result' not in job
+    assert not [key for key in client.rows if key[0] == 'batch_pipeline_dev_results']
+    # Projection reads only committed result-log rows: none exists for the unit, and the job never
+    # became result_ready, so the ordered merge has nothing to commit (its own fence on a blocked
+    # transition is pinned by test_batch_pipeline_publication.py::test_privacy_fence_on_one_transition_*).
+    assert job['state'] == 'leased' and job['token'] == lease.token
