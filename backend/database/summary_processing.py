@@ -117,6 +117,7 @@ def record_empty_failure(
         }
         first_week = old.get('first_week_summary')
         conversation_updates: dict[str, Any] = {}
+        failed_source = None
         if isinstance(first_week, dict):
             attempts = old.get('first_week_attempts')
             attempts = attempts if type(attempts) is int and attempts > 0 else 0
@@ -142,6 +143,14 @@ def record_empty_failure(
                         'summary_due_at': None,
                     },
                 )
+                # A per-revision park can reopen. Only the lifetime cap settles
+                # the obligation, using the existing conversation write as its receipt.
+                if blocked_reason == EMPTY_LIFETIME_BLOCKED_REASON and not conversation.get(
+                    batch_rollout.SESSION_ERROR_RECEIPT
+                ):
+                    failed_source = batch_rollout.summary_source(old)
+                    if failed_source is not None:
+                        conversation_updates[batch_rollout.SESSION_ERROR_RECEIPT] = True
             updates.update(
                 dormant=True,
                 due_at=None,
@@ -159,8 +168,7 @@ def record_empty_failure(
         if conversation_updates:
             transaction.update(reference, conversation_updates)
         transaction.update(outbox, updates)
-        source = batch_rollout.summary_source(old) if blocked and not enriched else None
-        return (EmptyFailureOutcome.BLOCKED if blocked else EmptyFailureOutcome.RETRY), source
+        return (EmptyFailureOutcome.BLOCKED if blocked else EmptyFailureOutcome.RETRY), failed_source
 
     try:
         # ``_Transactional`` replays the same transaction id on contention, which cannot

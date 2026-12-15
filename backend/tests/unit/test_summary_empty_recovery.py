@@ -247,11 +247,18 @@ def test_first_week_nonempty_attempt_failure_persists_receipt(store, monkeypatch
 
 
 @pytest.mark.parametrize('engine', ['go', 'python'])
-def test_three_owned_empty_outputs_exhaust_once_and_preserve_structured_content(store, engine, monkeypatch):
+@pytest.mark.parametrize('lifetime_exhausted', [False, True])
+def test_three_owned_empty_outputs_exhaust_once_and_preserve_structured_content(
+    store, engine, lifetime_exhausted, monkeypatch
+):
     store.rows[OUTBOX].update(
         dormant=False, summary_empty_failures=0, batch_rollout_engine=engine, batch_rollout_accepted_at=1
     )
-    store.rows[CONVERSATION].update(summary_blocked_reason=None, summary_due_at=220)
+    store.rows[CONVERSATION].update(
+        summary_blocked_reason=None,
+        summary_due_at=220,
+        summary_empty_rearms=delivery.MAX_EMPTY_REARMS if lifetime_exhausted else 0,
+    )
     tracked = Mock()
     monkeypatch.setattr(batch_rollout, 'observe_session', tracked)
     before = deepcopy(store.rows[CONVERSATION]['structured'])
@@ -271,7 +278,11 @@ def test_three_owned_empty_outputs_exhaust_once_and_preserve_structured_content(
         summary_processing.record_empty_failure(store, outbox.COLLECTION, KEY, 'worker', 'old-token')
         is summary_processing.EmptyFailureOutcome.STALE
     )
-    tracked.assert_called_once_with(engine, 'error')
+    if lifetime_exhausted:
+        tracked.assert_called_once_with(engine, 'error')
+        assert store.rows[CONVERSATION][batch_rollout.SESSION_ERROR_RECEIPT]
+    else:
+        tracked.assert_not_called()
 
 
 def test_lost_ack_preserves_a_banked_summary_despite_owner_change(store, monkeypatch):
@@ -360,7 +371,14 @@ def test_final_record_replacement_rearms_in_its_assignment_transaction(store, re
 def test_redirect_accounts_for_surviving_custody_and_preserves_empty_budgets(store, monkeypatch, target, expected):
     donor_key = outbox.key('u', 'donor')
     source = (outbox.COLLECTION, donor_key)
-    store.rows[source] = {**store.rows[OUTBOX], 'conversation_id': 'donor', 'dormant': False, 'due_at': 220}
+    store.rows[source] = {
+        **store.rows[OUTBOX],
+        'conversation_id': 'donor',
+        'dormant': False,
+        'due_at': 220,
+        'batch_rollout_engine': 'go',
+        'batch_rollout_accepted_at': 100,
+    }
     if target == 'absent':
         del store.rows[OUTBOX]
     elif target == 'receipt':
@@ -395,6 +413,7 @@ def test_redirect_accounts_for_surviving_custody_and_preserves_empty_budgets(sto
     assert source not in store.rows
     assert events == [('enrichment_outbox', event, 1) for event in expected]
     pending = store.rows[OUTBOX]
+    assert pending['batch_rollout_engine'] == 'go' and pending['batch_rollout_accepted_at'] == 100
     if target in delivery.EMPTY_BLOCKED_REASONS:
         assert result is None and pending['dormant'] and pending['due_at'] is None
         assert pending['summary_blocked_reason'] == target and pending['summary_empty_failures'] == 3
