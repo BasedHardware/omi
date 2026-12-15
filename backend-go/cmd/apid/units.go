@@ -6,7 +6,6 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/authsessionstore"
@@ -197,7 +196,7 @@ func (b *batch) goals() (apix.Unit, error) {
 }
 
 func (b *batch) insights() (apix.Unit, error) {
-	return insights.Unit(insightstore.New(b.docs, clock.System{}, rand.Text, b.cursorKey, time.Hour)), nil
+	return insights.Unit(insightstore.New(b.docs, clock.System{}, rand.Text, b.cursorKey, b.cursorTTL)), nil
 }
 
 func (b *batch) tasks() (apix.Unit, error) {
