@@ -72,7 +72,7 @@ def test_summary_reuses_composer_gather_and_bounds_rendered_tokens(monkeypatch):
 
 def test_short_and_covered_rows_do_not_retrieve_context(context_notes_seam, monkeypatch):
     monkeypatch.setattr(context, 'summary', lambda *a: pytest.fail('no summary, no context'))
-    monkeypatch.setattr(service.models, 'short_tasks', lambda *a: Structured())
+    monkeypatch.setattr(service.models, 'short_tasks', lambda *a, **kw: Structured())
     short = conversation().model_copy(update={'transcript_segments': conversation().transcript_segments[:1]})
     short.transcript_segments[0].text = 'useful speech ' * 40
     process._get_structured('u', 'en', short)

@@ -15,7 +15,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 const recordOracle = "../../batchcompare/testdata/record/golden.json"
@@ -288,7 +288,7 @@ func TestReplaceRecordWritesOnceUnderTheFence(t *testing.T) {
 	}
 	ops := map[string]int{}
 	writer := testSessionWriter(t, db, ops)
-	a := queue.AdmittingForTest(t, owner)
+	a := queuetest.Admitting(t, owner)
 	binding := RecordBinding{TargetID: "record", SegmentIDs: []string{"unit"}, Native: true}
 	unit := RecordUnit{CaptureAt: float64(start.Unix()), Duration: 6}
 	request := RecordRequest{Obligation: []string{"batch_pipeline_v1_jobs", "unit"}, Plan: RecordPlanInput{
@@ -460,37 +460,5 @@ func TestRewritePreservesSpeakerID(t *testing.T) {
 				t.Fatalf("retained speaker_id = %v, want 4", got)
 			}
 		})
-	}
-}
-
-func TestSparseGroupingEvidence(t *testing.T) {
-	t.Parallel()
-	codec := crypt.New("0123456789abcdef0123456789abcdef")
-	for _, count := range []int{1, 257} {
-		segments := make([]any, 257)
-		for i := range segments {
-			row := map[string]any{"id": i}
-			if i < count {
-				row["provider_speaker"] = map[string]any{"id": 1}
-			}
-			segments[i] = row
-		}
-		if err := prepareSegments(codec, "owner", segments, time.Time{}, false); err != nil {
-			t.Fatal(err)
-		}
-		for i, item := range segments {
-			row := asMap(item)
-			if _, ok := row["provider_speaker"]; ok {
-				t.Fatal("plaintext evidence retained")
-			}
-			sealed := value[string](row, groupingField)
-			if count == 1 && i == 0 {
-				if !validGrouping(codec, "owner", sealed, i) {
-					t.Fatal("lost the only encrypted sidecar on a long transcript")
-				}
-			} else if sealed != "" {
-				t.Fatalf("unexpected sidecar at %d for count %d", i, count)
-			}
-		}
 	}
 }

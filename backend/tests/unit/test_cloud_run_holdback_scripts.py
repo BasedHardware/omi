@@ -5,6 +5,7 @@ checks are in-memory fakes, and git fixtures are throwaway repositories.
 """
 
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -298,6 +299,37 @@ def test_promote_cli_requires_release_floor_check():
             ]
         )
     assert exit_info.value.code == 2
+
+
+@pytest.mark.parametrize(
+    ('error', 'expected'),
+    [
+        (ValueError('unexpected_backend_stage_interval'), 'ValueError: unexpected_backend_stage_interval'),
+        (KeyError('count'), 'KeyError: count'),
+        (RuntimeError('backend_stage_gate_failed'), 'RuntimeError: backend_stage_gate_failed'),
+        (RuntimeError('secret_token_abc123'), 'RuntimeError: unclassified'),
+        (KeyError('secret_token_abc123'), 'KeyError: unclassified'),
+        (ValueError('unexpected_backend_stage_interval\nAuthorization: Bearer secret'), 'ValueError: unclassified'),
+        (OSError('https://example.invalid/?token=private' + 'x' * 8000), 'OSError: unclassified'),
+        (TypeError({'secret': 'private'}), 'TypeError: unclassified'),
+        (subprocess.CalledProcessError(1, ['curl', 'private']), 'SubprocessError: unclassified'),
+    ],
+)
+def test_holdback_failure_exposes_only_public_codes(error, expected, tmp_path, monkeypatch, capsys):
+    def fail(*args):
+        raise error
+
+    summary = tmp_path / 'summary'
+    summary.write_text('Earlier evidence\n')
+    monkeypatch.setenv('GITHUB_STEP_SUMMARY', str(summary))
+    monkeypatch.setattr(canary, 'decode_plan', fail)
+    binding = hashlib.sha256(PLAN.encode()).hexdigest()
+    assert canary.main(['validate-plan', '--service', 'backend', '--plan', PLAN, '--binding', binding]) == 1
+    message = f'HOLDBACK_FAILED {expected} — inspect workflow traffic and guard evidence'
+    captured = capsys.readouterr()
+    assert captured.out == ''
+    assert captured.err == message + '\n'
+    assert summary.read_text() == f'Earlier evidence\n\n    {message}\n'
 
 
 # guard_eval sampling and refusals

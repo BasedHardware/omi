@@ -84,7 +84,7 @@ func checkOracleTick(t *testing.T, tick oracleTick, now time.Time) {
 	}
 	got := getReceipt(t, h.Settled(job.Key))
 	if got.Outcome != tick.Summary.Outcome || got.LogEntries != tick.Summary.Entries || got.Classes != tick.Summary.Classes ||
-		len(got.Fired) != tick.Summary.Fired || got.FirestoreReads != 0 || next.Load() != 2 {
+		len(got.Fired) != tick.Summary.Fired || next.Load() != 2 {
 		t.Fatalf("Go receipt = %s; Python summary = %s, requests=%d", asJSON(t, got), asJSON(t, tick.Summary), next.Load())
 	}
 	if got.Outcome != SweepOK && (store.loads.Load() != 0 || store.saves.Load() != 0 || got.RedisOps != 0) {

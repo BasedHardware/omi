@@ -18,6 +18,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestRequestNotSentIsDialDNSOrHandshake(t *testing.T) {
@@ -133,7 +134,7 @@ func TestModulateDialFailureIsRetryableAndPostsAgain(t *testing.T) {
 		EncryptionSecret: "synthetic test secret to encrypt replies",
 	})
 	t.Cleanup(client.Close)
-	g := queue.GuardedForTest(t, "owner", "dial-job")
+	g := queuetest.Guarded(t, "owner", "dial-job")
 	in := Request{Audio: []byte("RIFF synthetic audio")}
 	_, err := client.Transcribe(t.Context(), g, "speech", in)
 	if queue.FromError(err, "fallback") != queue.Retry(CauseNotSent, 0) {
@@ -175,7 +176,7 @@ func TestModulateCancelDuringDoDoesNotFailOrRepost(t *testing.T) {
 	t.Cleanup(stop)
 	client := newClient(t, cfg)
 	t.Cleanup(client.Close)
-	g := queue.GuardedForTest(t, "owner", "cancel-job")
+	g := queuetest.Guarded(t, "owner", "cancel-job")
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
@@ -242,7 +243,7 @@ func TestSpeechContextFailure(t *testing.T) {
 		t.Errorf("store deadline = %v", err)
 	}
 	for _, call := range []context.Context{ctx, expiredContext(t)} {
-		a := queue.AdmittingForTest(t, "owner")
+		a := queuetest.Admitting(t, "owner")
 		in := Request{Audio: []byte("audio")}
 		_, modErr := NewReservedModulate("key").SendReserved(call, a, in)
 		_, sonErr := NewReservedSoniox("key", clock.System{}, nil).SendReserved(call, a, in)
@@ -278,7 +279,7 @@ func TestReservedCancellationAfterDispatchMayBePaid(t *testing.T) {
 	}))
 	defer server.Close()
 	m := &Modulate{endpoint: server.URL, key: "key", http: server.Client()}
-	_, err := m.SendReserved(ctx, queue.AdmittingForTest(t, "owner"), Request{Audio: []byte("audio")})
+	_, err := m.SendReserved(ctx, queuetest.Admitting(t, "owner"), Request{Audio: []byte("audio")})
 	if !errors.Is(err, context.Canceled) || !ReservedSendMayBePaid(err) {
 		t.Fatalf("canceled upload = %v", err)
 	}

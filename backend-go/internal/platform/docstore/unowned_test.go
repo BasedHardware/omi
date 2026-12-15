@@ -29,6 +29,12 @@ func TestInTreePagesPastMissingParentsAndConfinesWrites(t *testing.T) {
 		if found, err := tree.HasChildMatching("inbox", docstore.Filter{Field: "state", Operator: "==", Value: "running"}); err != nil || !found {
 			return errors.Join(err, errors.New("matching inbox row missing"))
 		}
+		if _, err := tree.GetDescendant(other, &fields); !errors.Is(err, docstore.ErrPath) {
+			return errors.New("sibling read was not refused")
+		}
+		if found, err := tree.GetDescendant(inbox, &fields); err != nil || !found || fields["state"] != "running" {
+			return errors.Join(err, errors.New("inbox row missing"))
+		}
 		if err := tree.Delete(other); !errors.Is(err, docstore.ErrPath) {
 			return errors.New("sibling deletion was not refused")
 		}

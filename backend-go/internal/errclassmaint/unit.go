@@ -44,7 +44,7 @@ func Declaration() queue.Kind {
 }
 
 // Config bounds the logging work. Limit bounds page size, Examine bounds entries per
-// pass, and Deadline bounds the full attempt. The page count is derived from the limits.
+// pass, and Deadline bounds the full attempt. The page budget allows for partial pages.
 type Config struct {
 	Limit, Examine int
 	Deadline       time.Duration
@@ -132,16 +132,15 @@ type PassReceipt struct {
 
 // Receipt is the bounded run summary. It contains sanitized firings and counts only.
 type Receipt struct {
-	Tick           time.Time            `json:"tick"`
-	Now            time.Time            `json:"now"`
-	FinishedAt     time.Time            `json:"finished_at"`
-	Outcome        SweepOutcome         `json:"outcome"`
-	Passes         map[Pass]PassReceipt `json:"passes"`
-	FirestoreReads int                  `json:"firestore_reads"`
-	LogEntries     int                  `json:"log_entries"`
-	RedisOps       int                  `json:"redis_ops"`
-	Classes        int                  `json:"classes"`
-	Fired          []rules.Alert        `json:"fired"`
+	Tick       time.Time            `json:"tick"`
+	Now        time.Time            `json:"now"`
+	FinishedAt time.Time            `json:"finished_at"`
+	Outcome    SweepOutcome         `json:"outcome"`
+	Passes     map[Pass]PassReceipt `json:"passes"`
+	LogEntries int                  `json:"log_entries"`
+	RedisOps   int                  `json:"redis_ops"`
+	Classes    int                  `json:"classes"`
+	Fired      []rules.Alert        `json:"fired"`
 }
 
 // Stored decodes a receipt for the host to report.

@@ -34,6 +34,8 @@ from scripts.redis_pager_route import (  # noqa: E402
     REDIS_PAGER_UID,
     REDIS_CONTACT_UID,
     PUBLISHER_PATH,
+    QUEUE_CONTACT_UID,
+    QUEUE_PAGE_RECEIVER,
     QUEUE_PUBLISH_PATH,
     QUEUE_PAGE_INSTANCES,
     QUEUE_OWNER_UIDS,
@@ -603,7 +605,22 @@ def reconcile(
         if isinstance(point, dict)
     ):
         raise ValueError('Telegram receiver is missing or resolve notifications disabled')
-    if bulk_desired.keys() & (QUEUE_OWNER_UIDS | QUEUE_PAGE_INSTANCES.keys()):
+    queue_uids = bulk_desired.keys() & (QUEUE_OWNER_UIDS | QUEUE_PAGE_INSTANCES.keys())
+    deferred = set()
+    if (
+        queue_uids
+        and not scoped
+        and not any(
+            isinstance(point, dict)
+            and (point.get('uid') == QUEUE_CONTACT_UID or point.get('name') == QUEUE_PAGE_RECEIVER)
+            for point in contacts
+        )
+    ):
+        deferred = queue_uids
+        for uid in sorted(deferred):
+            del bulk_desired[uid]
+            print(f'DEFERRED {uid}: queue contact not installed')
+    elif queue_uids:
         # Same reviewed Cloud Run origin as the live Redis pilot; the queue
         # publisher has its own contact, endpoint, and signing secret.
         publisher_url = os.environ.get('PAGER_QUEUE_PUBLISHER_URL')
@@ -732,9 +749,12 @@ def reconcile(
     bulk_live = (
         {uid: current[uid] for uid in bulk_desired if uid in current}
         if soniox_alert_only
-        else {uid: rule for uid, rule in current.items() if uid != REDIS_PAGER_UID}
+        else {uid: rule for uid, rule in current.items() if uid != REDIS_PAGER_UID and uid not in deferred}
     )
-    return drift(bulk_desired, bulk_live, report_out_of_scope=not scoped) + retirement_drift
+    differences = drift(bulk_desired, bulk_live, report_out_of_scope=not scoped) + retirement_drift
+    if not scoped and not differences:
+        print(f'Verified {len(bulk_desired)} bulk-managed alert definitions; no drift')
+    return differences
 
 
 def check_redis_pilot(
@@ -920,7 +940,7 @@ def main() -> int:
             print('Canary query probes passed')
         elif args.scope:
             print(f'Verified {len(desired)} {args.scope}-scoped production alert definitions; no drift')
-        else:
+        elif not args.apply:
             print(f'Verified {len(rules) - int(REDIS_PAGER_UID in rules)} bulk-managed alert definitions; no drift')
         return 0
     except (ValueError, OSError):

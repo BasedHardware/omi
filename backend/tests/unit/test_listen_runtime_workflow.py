@@ -14,10 +14,16 @@ def test_no_public_ci_route_and_original_writer_dependencies():
         'branches': ['main'],
         'paths': ['backend/charts/backend-listen/**', 'backend/charts/backend-secrets/**'],
     }
-    assert set(data['jobs']) == {'helm-upgrade', 'deploy-neg-coverage-exporter', 'canary-permission-readback'}
+    assert set(data['jobs']) == {
+        'helm-upgrade',
+        'deploy-neg-coverage-exporter',
+        'canary-permission-readback',
+        'admit-listend-dark',
+        'apply-listend-dark',
+    }
     upgrade = data['jobs']['helm-upgrade']
     assert 'needs' not in upgrade
-    assert upgrade['if'] == "${{ inputs.mode != 'canary-permissions' }}"
+    assert upgrade['if'] == "${{ inputs.mode != 'canary-permissions' && !startsWith(inputs.mode, 'listend-dark-') }}"
     readback = data['jobs']['canary-permission-readback']
     assert readback['if'] == "${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'canary-permissions' }}"
     assert 'needs' not in readback
@@ -33,8 +39,10 @@ def test_verified_runtime_precedes_credentials_and_private_overlay():
     steps = {s['name']: s for s in job['steps']}
     order = list(steps)
     assert order.index('Reconstruct evidence runtime before credentials') < order.index('Google Auth (prod WIF)')
-    assert order.index('Reconstruct image-only runtime before credentials') < order.index('Google Auth (prod WIF)')
-    assert steps['Reconstruct evidence runtime before credentials']['if'] == "${{ inputs.mode == 'evidence' }}"
+    assert (
+        steps['Reconstruct evidence runtime before credentials']['if']
+        == "${{ inputs.mode == 'evidence' || inputs.mode == 'image-only' }}"
+    )
     assert steps['Install Helm']['if'] == "${{ inputs.mode != 'evidence' && inputs.mode != 'image-only' }}"
     assert '-I -B' in steps['Produce private-overlay effect receipt without mutation']['run']
     assert job['runs-on'] == (

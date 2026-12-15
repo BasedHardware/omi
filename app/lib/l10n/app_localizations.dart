@@ -735,10 +735,10 @@ abstract class AppLocalizations {
   /// **'Merge Conversations'**
   String get mergeConversations;
 
-  /// Merge confirmation message
+  /// Merge confirmation message; warns that the original conversations are permanently deleted
   ///
   /// In en, this message translates to:
-  /// **'This will combine {count} conversations into one. All content will be merged and regenerated.'**
+  /// **'This will combine {count} conversations into one. The original conversations will be deleted and can\'t be restored.'**
   String mergeConversationsMessage(int count);
 
   /// Snackbar message during merge
@@ -1095,11 +1095,11 @@ abstract class AppLocalizations {
   /// **'Integrations'**
   String get integrations;
 
-  /// Feedback menu item
+  /// Settings row that opens the public feature-ideas board
   ///
   /// In en, this message translates to:
-  /// **'Feedback / Bug'**
-  String get feedbackBug;
+  /// **'Suggest a feature'**
+  String get suggestFeature;
 
   /// Help center menu item
   ///
@@ -2012,18 +2012,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{used} of {limit} min used this month'**
   String minsUsedThisMonth(String used, int limit);
-
-  /// No description provided for @wordsUsedThisMonth.
-  ///
-  /// In en, this message translates to:
-  /// **'{used} of {limit} words used this month'**
-  String wordsUsedThisMonth(String used, String limit);
-
-  /// No description provided for @insightsUsedThisMonth.
-  ///
-  /// In en, this message translates to:
-  /// **'{used} of {limit} insights gained this month'**
-  String insightsUsedThisMonth(String used, String limit);
 
   /// Label for memory visibility selection section
   ///
@@ -8727,12 +8715,6 @@ abstract class AppLocalizations {
   /// **'No specific data access configured.'**
   String get noSpecificDataAccessConfigured;
 
-  /// Description of basic plan features in usage page
-  ///
-  /// In en, this message translates to:
-  /// **'300 premium mins + unlimited on-device'**
-  String get basicPlanDescription;
-
   /// Unit label for minutes
   ///
   /// In en, this message translates to:
@@ -11115,12 +11097,6 @@ abstract class AppLocalizations {
   /// **'Cloud Provider'**
   String get cloudProvider;
 
-  /// Info about premium minutes
-  ///
-  /// In en, this message translates to:
-  /// **'300 premium minutes a month. Choose On Device for unlimited free transcription.'**
-  String get premiumMinutesInfo;
-
   /// Link to view usage
   ///
   /// In en, this message translates to:
@@ -11258,12 +11234,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Battery drain will increase significantly.'**
   String get batteryDrainSignificantly;
-
-  /// Description of premium minutes quota
-  ///
-  /// In en, this message translates to:
-  /// **'300 premium minutes a month. Choose On Device for unlimited free transcription. '**
-  String get premiumMinutesMonth;
 
   /// Description of on-device processing
   ///
@@ -14336,6 +14306,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{count} tools connected successfully'**
   String mcpServerConnected(int count);
+
+  /// On an MCP app's page, above a Reconnect button, when its stored sign-in stopped working
+  ///
+  /// In en, this message translates to:
+  /// **'This connection needs a new sign-in.'**
+  String get mcpSignInNeeded;
 
   /// No description provided for @mcpConnectionFailed.
   ///
@@ -18764,6 +18740,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{count, plural, =1{1 task} other{{count} tasks}}'**
   String tasksCountLabel(int count);
+
+  /// Home prompt showing the total count of open tasks
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{You have 1 unresolved task} other{You have {count} unresolved tasks}}'**
+  String homeUnresolvedTasks(int count);
 
   /// Toast after accepting shared tasks
   ///
@@ -26877,6 +26859,24 @@ abstract class AppLocalizations {
   /// **'Update it, or get {plan} back for {price} a month'**
   String paymentDeclinedMonthlyMessage(String plan, String price);
 
+  /// Home row line under 'Your card was declined' when the server will move a declined yearly plan to monthly by itself. yearly = the yearly amount that failed, e.g. US$269.91; date = a short date such as Dec 12; monthly = the monthly price, e.g. US$29.99; settings = the path 'Settings > Plan & Usage'
+  ///
+  /// In en, this message translates to:
+  /// **'Your yearly payment of {yearly} did not go through. On or after {date} we will move you to the monthly plan at {monthly} a month. Update your card to stay yearly, or cancel in {settings}.'**
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings);
+
+  /// Home row title after the server moved a declined yearly plan to the monthly price by itself
+  ///
+  /// In en, this message translates to:
+  /// **'You are now on the monthly plan'**
+  String get monthlyMoveTitle;
+
+  /// Home row line under 'You are now on the monthly plan'. date = a short date such as Dec 12; price = the monthly amount charged, e.g. US$29.99; settings = the path 'Settings > Plan & Usage'; email = a support address
+  ///
+  /// In en, this message translates to:
+  /// **'On {date}, {price} was charged and it renews monthly. Cancel in {settings}. For a refund, write to {email}.'**
+  String monthlyMoveMessage(String date, String price, String settings, String email);
+
   /// Home row line under 'Your card was declined' when the first charge after the free trial failed, so the paid plan never began. No price.
   ///
   /// In en, this message translates to:
@@ -26997,16 +26997,10 @@ abstract class AppLocalizations {
   /// **'Resets {date}'**
   String freeMinutesResets(String date);
 
-  /// Title of the sheet shown when a free plan has used all of its monthly cloud transcription minutes
-  ///
-  /// In en, this message translates to:
-  /// **'You\'ve used this month\'s {minutes} minutes'**
-  String freeCapTitle(int minutes);
-
   /// Body of the free-plan cap sheet
   ///
   /// In en, this message translates to:
-  /// **'Omi is still recording. Choose how to keep transcribing.'**
+  /// **'Omi is still recording.'**
   String get freeCapBody;
 
   /// Product name of the paid plan; keep the brand name
@@ -27032,6 +27026,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Transcribes your waiting recordings'**
   String get freeCapProWaiting;
+
+  /// Title of the Home row and sheet shown when cloud transcription is not available on the account and the owner has not chosen Omi Pro or this phone. No full stop.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi is still recording'**
+  String get planChoiceRowTitle;
+
+  /// Second line of Home's row for a free account that used up its monthly cloud minutes and has not chosen Omi Pro or transcribing on this phone. No full stop.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose how to keep transcribing'**
+  String get planChoiceRowSubtitle;
 
   /// Subtitle of the 'Transcribe on this phone' option at the cap; the choice is permanent until switched back
   ///
@@ -28077,10 +28083,10 @@ abstract class AppLocalizations {
   /// **'Your notes are on their way to Home'**
   String get voiceProfileNotesOnTheWay;
 
-  /// Notice on the Teach Omi your voice page (opened from Home or Settings) when the user already has a recording running, for example a meeting. The page does not start so that recording is not interrupted.
+  /// Notice on the Teach Omi your voice page (opened from Home or Settings) when the user already has a recording running, for example a meeting, and the page cannot end it for them. The page does not start so that recording is not interrupted. It tells the user where to end it: the conversation in progress is the first row on Home, and its page has the End Conversation button (same words as endConversation). Home is the name of the Home tab (same words as home).
   ///
   /// In en, this message translates to:
-  /// **'Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice.'**
+  /// **'Omi is recording a conversation right now. Open it at the top of Home and tap End Conversation, then come back to teach Omi your voice.'**
   String get voiceProfileRecordingInProgress;
 
   /// Screen-reader name and tooltip of the audio player's button that jumps back in the recording. {seconds} is a number such as 15.
@@ -28838,6 +28844,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'End Conversation and Teach'**
   String get voiceProfileEndAndTeach;
+
+  /// Notice on the Teach Omi your voice page when the reader's Omi pendant is connected and paused with no open conversation. Tapping Resume Recording unpauses it so voice setup can start.
+  ///
+  /// In en, this message translates to:
+  /// **'Your Omi is paused. Resume recording to teach Omi your voice.'**
+  String get voiceProfileOmiPaused;
+
+  /// Teach Omi your voice page: error toast when resuming a paused Omi failed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t resume recording. Try again.'**
+  String get voiceProfileCouldNotResume;
 
   /// Teach Omi your voice page: error toast when ending the running conversation failed
   ///
@@ -30069,6 +30087,36 @@ abstract class AppLocalizations {
   /// **'Sure. Friday at 10 is open. Call us by Wednesday and we\'ll hold it.'**
   String get homeSampleConversationLine3;
 
+  /// Label of the Download all button in Activity > On this phone while it builds the audio files: {done} files ready so far of {total}. Must stay short (one line in a button).
+  ///
+  /// In en, this message translates to:
+  /// **'Preparing {done} of {total}'**
+  String phoneOnlySavePreparing(int done, int total);
+
+  /// Toast after Download all's share sheet closes when some files could not be read: files saved, the total, and how many could not be read.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved {saved} of {total} files. {failed} couldn\'t be read.'**
+  String phoneOnlySavePartial(int saved, int total, int failed);
+
+  /// Error toast when Download all stops before copying anything because the phone does not have enough free storage. {gigabytes} is about how many gigabytes must be free, rounded up.
+  ///
+  /// In en, this message translates to:
+  /// **'Not enough free space. Saving this audio needs about {gigabytes} GB free.'**
+  String phoneOnlySaveNoSpace(int gigabytes);
+
+  /// Title of the confirm shown before Download all saves audio files that no record on this phone matches to the signed-in account. {count} is how many such files. Buttons: Cancel / Continue.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 recording can\'t be matched to your account} other{{count} recordings can\'t be matched to your account}}'**
+  String phoneOnlySaveUnmatchedTitle(int count);
+
+  /// Body of the same confirm, under phoneOnlySaveUnmatchedTitle: the unmatched recordings may belong to another account that was signed in on this phone. {count} is how many (singular or plural pronoun).
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{It may come from another account used on this phone.} other{They may come from another account used on this phone.}}'**
+  String phoneOnlySaveUnmatchedMessage(int count);
+
   /// Button in Activity > On this phone that downloads every audio recording on the phone as audio files in one share sheet
   ///
   /// In en, this message translates to:
@@ -30242,6 +30290,234 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This deletes all {count} audio files in this recording.'**
   String syncDeleteWholeRecording(int count);
+
+  /// Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud.
+  ///
+  /// In en, this message translates to:
+  /// **'{duration} on this phone without confirmed transcription'**
+  String syncPhonePending(String duration);
+
+  /// Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud.
+  ///
+  /// In en, this message translates to:
+  /// **'Review recordings'**
+  String get syncReviewRecordings;
+
+  /// Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud.
+  ///
+  /// In en, this message translates to:
+  /// **'Send {duration} of recordings from this phone to Omi for transcription? This uses cloud minutes.'**
+  String syncPhoneReviewBody(String duration);
+
+  /// Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud.
+  ///
+  /// In en, this message translates to:
+  /// **'Send to cloud'**
+  String get syncSendToCloud;
+
+  /// Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep on phone'**
+  String get syncKeepOnPhone;
+
+  /// Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud.
+  ///
+  /// In en, this message translates to:
+  /// **'These recordings aren’t available for cloud transcription right now. Try again later.'**
+  String get syncPhoneReviewFailed;
+
+  /// Home status when an Omi is connected but audio capture has not been verified.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking recording…'**
+  String get checkingRecording;
+
+  /// Empty state in the Failed tab of Offline Sync.
+  ///
+  /// In en, this message translates to:
+  /// **'No failed recordings'**
+  String get noFailedRecordings;
+
+  /// Short menu command to regenerate the current conversation.
+  ///
+  /// In en, this message translates to:
+  /// **'Reprocess'**
+  String get reprocessShort;
+
+  /// Button showing how many source conversations support a chat reply. Tap to expand.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 source} other{{count} sources}}'**
+  String chatSourcesCount(int count);
+
+  /// Mobile Tasks project management. taskProjects
+  ///
+  /// In en, this message translates to:
+  /// **'Projects'**
+  String get taskProjects;
+
+  /// Mobile Tasks project management. taskProjectUnknown
+  ///
+  /// In en, this message translates to:
+  /// **'Project unavailable'**
+  String get taskProjectUnknown;
+
+  /// Mobile Tasks project management. taskProjectNew
+  ///
+  /// In en, this message translates to:
+  /// **'New Project'**
+  String get taskProjectNew;
+
+  /// Mobile Tasks project management. taskProjectRename
+  ///
+  /// In en, this message translates to:
+  /// **'Rename Project'**
+  String get taskProjectRename;
+
+  /// Mobile Tasks project management. taskProjectArchive
+  ///
+  /// In en, this message translates to:
+  /// **'Archive Project'**
+  String get taskProjectArchive;
+
+  /// Mobile Tasks project management. taskProjectRestore
+  ///
+  /// In en, this message translates to:
+  /// **'Restore Project'**
+  String get taskProjectRestore;
+
+  /// Mobile Tasks project management. taskProjectAnchor
+  ///
+  /// In en, this message translates to:
+  /// **'Choose an unassigned task to start this project.'**
+  String get taskProjectAnchor;
+
+  /// Mobile Tasks project management. taskProjectName
+  ///
+  /// In en, this message translates to:
+  /// **'Project name'**
+  String get taskProjectName;
+
+  /// Mobile Tasks project management. taskProjectMove
+  ///
+  /// In en, this message translates to:
+  /// **'Move to Project'**
+  String get taskProjectMove;
+
+  /// Mobile Tasks project management. taskProjectError
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t update the project. Try again.'**
+  String get taskProjectError;
+
+  /// Mobile Tasks project management. taskProjectLoadError
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t load projects.'**
+  String get taskProjectLoadError;
+
+  /// Mobile Tasks project management. taskProjectPartial
+  ///
+  /// In en, this message translates to:
+  /// **'Some tasks couldn’t be moved. Check that the project and tasks share the same goal.'**
+  String get taskProjectPartial;
+
+  /// Mobile Tasks project management. taskProjectArchived
+  ///
+  /// In en, this message translates to:
+  /// **'Archived'**
+  String get taskProjectArchived;
+
+  /// Mobile Tasks project management. taskProjectMismatch
+  ///
+  /// In en, this message translates to:
+  /// **'Choose an open project with the same goal.'**
+  String get taskProjectMismatch;
+
+  /// Mobile Tasks project management. taskProjectAuto
+  ///
+  /// In en, this message translates to:
+  /// **'Added to {name}'**
+  String taskProjectAuto(String name);
+
+  /// Mobile Tasks project management. taskProjectCreateFailed
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t create a new project. This task may already have a project.'**
+  String get taskProjectCreateFailed;
+
+  /// Primary button in New Project.
+  ///
+  /// In en, this message translates to:
+  /// **'Create Project'**
+  String get projectCreateAction;
+
+  /// Field label. One task is needed to start a project.
+  ///
+  /// In en, this message translates to:
+  /// **'First task'**
+  String get projectFirstTask;
+
+  /// Option to start a new project with a task the user already has.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose an existing task'**
+  String get projectChooseTask;
+
+  /// Empty state in Projects.
+  ///
+  /// In en, this message translates to:
+  /// **'No projects yet'**
+  String get projectNoProjects;
+
+  /// Short explanation for empty Projects.
+  ///
+  /// In en, this message translates to:
+  /// **'Group related tasks in a project to keep them together.'**
+  String get projectEmptyHint;
+
+  /// Validation in project editor.
+  ///
+  /// In en, this message translates to:
+  /// **'A project with this name already exists.'**
+  String get projectAlreadyExists;
+
+  /// Message when user selects an archived project.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore this project before adding tasks.'**
+  String get projectArchivedHint;
+
+  /// Project failed after task saved. Retry links saved task without duplicating it.
+  ///
+  /// In en, this message translates to:
+  /// **'Task saved. Try again to finish creating the project.'**
+  String get projectSavedTaskRetry;
+
+  /// Confirm the selected first task when creating a project.
+  ///
+  /// In en, this message translates to:
+  /// **'Use this task'**
+  String get projectUseTask;
+
+  /// Title of the searchable list for choosing a project’s first task.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a Task'**
+  String get projectChooseTitle;
+
+  /// Confirmation shown after a project was saved.
+  ///
+  /// In en, this message translates to:
+  /// **'Project created'**
+  String get projectCreatedFeedback;
+
+  /// Title of project picker used from task editor.
+  ///
+  /// In en, this message translates to:
+  /// **'Project'**
+  String get taskProjectPickerTitle;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

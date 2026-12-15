@@ -339,7 +339,7 @@ void main() {
 
   testWidgets('legacy Offline Sync never claims completion while a recording needs attention', (tester) async {
     await _pump(tester, const SyncPage(), WalStatus.corrupted);
-    expect(find.text('1 recording need attention'), findsOneWidget);
+    expect(find.text('Needs attention · 1 recording'), findsOneWidget);
     expect(find.text('All recordings synced'), findsNothing);
     expect(find.text('All caught up'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -347,6 +347,29 @@ void main() {
   });
 
   for (final legacy in [false, true]) {
+    testWidgets('phone-only and allowance-held work stay out of cloud totals (legacy=$legacy)', (tester) async {
+      final start = DateTime.now().subtract(const Duration(hours: 2)).millisecondsSinceEpoch ~/ 1000;
+      Wal phone(int offset, int seconds) => Wal(
+            timerStart: start + offset,
+            codec: BleAudioCodec.opus,
+            seconds: seconds,
+            status: WalStatus.miss,
+            storage: WalStorage.disk,
+            onDeviceOnly: true,
+          );
+      final kept = phone(0, 300)..keptForAllowance = true;
+      final sync =
+          await _pump(tester, legacy ? const SyncPage() : const AutoSyncPage(), WalStatus.miss, recordings: [kept]);
+      expect(find.text('All recordings synced'), findsNothing);
+      expect(find.text('Review recordings'), findsNothing);
+      sync.wals.addAll([phone(600, 120), phone(1200, 60)..onDeviceOnly = false]);
+      sync.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text('1m ready to sync'), findsOneWidget);
+      expect(find.textContaining('2m on this phone'), findsOneWidget);
+      expect(find.text('Review recordings'), findsNothing);
+    });
+
     testWidgets('expired upload cannot hide ready Sync action (legacy=$legacy)', (tester) async {
       final stale = Wal(
           timerStart: 1700000000,

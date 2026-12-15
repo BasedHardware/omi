@@ -70,7 +70,7 @@ func TestParamsAndAdmissionFollowFastAPIAndPythonOrder(t *testing.T) {
 func TestTranscriptsRouteByOwnMemoryIDWithoutRebindingAndDropOldest(t *testing.T) {
 	t.Parallel()
 	obs := newDrops()
-	s := NewSession(Params{SampleRate: 16000}, false, Settings{}, obs)
+	s := NewSession(Params{SampleRate: 16000}, "session-test", false, Settings{}, obs)
 	handle(t, s, opFrame(OpConversationID, "conv-1"))
 	handle(t, s, opFrame(OpTranscript, `{"segments":[{"t":1}],"memory_id":"old"}`))
 	handle(t, s, opFrame(OpTranscript, `{"segments":[{"t":2}]}`))
@@ -78,7 +78,8 @@ func TestTranscriptsRouteByOwnMemoryIDWithoutRebindingAndDropOldest(t *testing.T
 		t.Fatalf("a transcript memory_id rebound the session to %q", s.ConversationID())
 	}
 	items := s.Transcripts.Drain()
-	if len(items) != 2 || items[0].MemoryID != "old" || items[1].MemoryID != "conv-1" {
+	if len(items) != 2 || items[0].MemoryID != "old" || items[1].MemoryID != "conv-1" ||
+		items[0].RequestID != "session-test:1" || items[1].RequestID != "session-test:2" {
 		t.Fatalf("items = %+v", items)
 	}
 	for range TranscriptQueueMax + 3 {
@@ -92,7 +93,7 @@ func TestTranscriptsRouteByOwnMemoryIDWithoutRebindingAndDropOldest(t *testing.T
 func TestOptionalAudioBatchesAtPythonThresholdsAndNeverBlocksCapture(t *testing.T) {
 	t.Parallel()
 	obs := newDrops()
-	s := NewSession(Params{SampleRate: 16000}, false, Settings{AudioApps: true, WebhookSeconds: new(1)}, obs)
+	s := NewSession(Params{SampleRate: 16000}, "session-test", false, Settings{AudioApps: true, WebhookSeconds: new(1)}, obs)
 	second := make([]byte, 32000)
 	handle(t, s, audioFrame(0, second))
 	items := s.Audio.Take()
@@ -127,7 +128,7 @@ func TestOptionalAudioBatchesAtPythonThresholdsAndNeverBlocksCapture(t *testing.
 func TestOptionalAudioDropsNewBytesOnlyWhenNothingIsQueued(t *testing.T) {
 	t.Parallel()
 	obs := newDrops()
-	s := NewSession(Params{SampleRate: 48000}, false, Settings{WebhookSeconds: new(120)}, obs)
+	s := NewSession(Params{SampleRate: 48000}, "session-test", false, Settings{WebhookSeconds: new(120)}, obs)
 	huge := make([]byte, OptionalAudioMaxBytes+2)
 	handle(t, s, audioFrame(0, huge))
 	if obs.bytes[QueueWebhookBuffer] != len(huge) || s.Audio.Used() != 0 {
@@ -140,7 +141,7 @@ func TestOptionalAudioDropsNewBytesOnlyWhenNothingIsQueued(t *testing.T) {
 
 func TestUsersWithoutAudioConsumersBufferNothing(t *testing.T) {
 	t.Parallel()
-	s := NewSession(Params{SampleRate: 16000}, false, Settings{}, newDrops())
+	s := NewSession(Params{SampleRate: 16000}, "session-test", false, Settings{}, newDrops())
 	for range 100 {
 		if a := handle(t, s, audioFrame(0, make([]byte, 32000))); a.Kind != ActNone {
 			t.Fatalf("action = %v", a.Kind)
@@ -149,7 +150,7 @@ func TestUsersWithoutAudioConsumersBufferNothing(t *testing.T) {
 	if s.Audio.Used() != 0 || s.Audio.Len() != 0 {
 		t.Fatal("audio was retained for a user with no consumer")
 	}
-	custody := NewSession(Params{SampleRate: 16000}, false, Settings{PrivateCloudSync: true}, newDrops())
+	custody := NewSession(Params{SampleRate: 16000}, "session-test", false, Settings{PrivateCloudSync: true}, newDrops())
 	if a := handle(t, custody, audioFrame(0, []byte{0, 0})); a.Kind != ActCustody {
 		t.Fatal("private cloud sync audio must surface the unported custody capability")
 	}
@@ -157,7 +158,7 @@ func TestUsersWithoutAudioConsumersBufferNothing(t *testing.T) {
 
 func TestTimelineV2IgnoresReplaysAndTrimsOverlapToTheNewTail(t *testing.T) {
 	t.Parallel()
-	s := NewSession(Params{SampleRate: 8000}, true, Settings{WebhookSeconds: new(100)}, newDrops())
+	s := NewSession(Params{SampleRate: 8000}, "session-test", true, Settings{WebhookSeconds: new(100)}, newDrops())
 	pcm := func(n int, b byte) []byte {
 		out := make([]byte, n)
 		for i := range out {
@@ -183,7 +184,7 @@ func TestTimelineV2IgnoresReplaysAndTrimsOverlapToTheNewTail(t *testing.T) {
 
 func TestProcessSignalsCloseOrAnswersCloseControlUnsupported(t *testing.T) {
 	t.Parallel()
-	s := NewSession(Params{SampleRate: 16000}, false, Settings{}, newDrops())
+	s := NewSession(Params{SampleRate: 16000}, "session-test", false, Settings{}, newDrops())
 	if a := handle(t, s, opFrame(OpProcess, `{"conversation_id":""}`)); a.Kind != ActNone {
 		t.Fatal("an empty conversation id must be ignored")
 	}
@@ -203,20 +204,16 @@ func TestProcessSignalsCloseOrAnswersCloseControlUnsupported(t *testing.T) {
 	}
 }
 
-func TestSpeakerSamplesWaitTheMinimumAgeUnlessShuttingDown(t *testing.T) {
+func TestSpeakerSampleWakesConsumerImmediately(t *testing.T) {
 	t.Parallel()
-	s := NewSession(Params{SampleRate: 16000}, false, Settings{}, newDrops())
-	body := `{"person_id":"p","conversation_id":"c","segment_ids":["s"]}`
-	handle(t, s, opFrame(OpSpeakerSample, body))
-	start := time.Unix(1000, 0)
-	if got := TakeReadySpeakers(s.Speakers, start.Add(SpeakerSampleMinAge-time.Second), false); len(got) != 0 {
-		t.Fatal("a young request was released")
+	s := NewSession(Params{SampleRate: 16000}, "session-test", false, Settings{}, newDrops())
+	handle(t, s, opFrame(OpSpeakerSample, `{"person_id":"p","conversation_id":"c","segment_ids":["s"]}`))
+	select {
+	case <-s.SpeakerReady:
+	default:
+		t.Fatal("speaker consumer was not woken")
 	}
-	if got := TakeReadySpeakers(s.Speakers, start.Add(SpeakerSampleMinAge), false); len(got) != 1 {
-		t.Fatal("an aged request was held")
-	}
-	handle(t, s, opFrame(OpSpeakerSample, body))
-	if got := TakeReadySpeakers(s.Speakers, start, true); len(got) != 1 || s.Speakers.Len() != 0 {
-		t.Fatal("shutdown must release every request")
+	if got := s.Speakers.Drain(); len(got) != 1 || got[0].PersonID != "p" {
+		t.Fatalf("queued speaker requests: %+v", got)
 	}
 }

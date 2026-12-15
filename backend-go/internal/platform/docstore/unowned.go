@@ -37,6 +37,14 @@ func (t *Tree) Root(dst any) (bool, error) {
 	return t.tx.Get(t.root, dst)
 }
 
+// GetDescendant reads a document below this identity in the same transaction.
+func (t *Tree) GetDescendant(ref Ref, dst any) (bool, error) {
+	if !strings.HasPrefix(ref.path, t.root.path+"/") {
+		return false, ErrPath
+	}
+	return t.tx.Get(ref, dst)
+}
+
 // HasChildMatching tests for a matching direct child and reads at most one row.
 func (t *Tree) HasChildMatching(collection string, filters ...Filter) (bool, error) {
 	return t.tx.HasChildMatching(t.root, collection, filters...)

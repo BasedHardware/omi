@@ -7,12 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'wal.dart';
 
 bool _onDevice(Wal w) => w.storage == WalStorage.sdcard || w.storage == WalStorage.flashPage;
-bool _moving(Wal w) =>
-    w.status == WalStatus.miss &&
-    !w.onDeviceOnly &&
-    (w.syncDisplayState == WalSyncDisplayState.waiting ||
-        w.syncDisplayState == WalSyncDisplayState.retrying ||
-        w.syncDisplayState == WalSyncDisplayState.syncing);
+bool _moving(Wal w) => w.movingToCloud;
 
 /// Shared pure selection used by provider views and standalone fixtures. Synced
 /// phone twins suppress device rows even though they are absent from pending.
@@ -193,6 +188,7 @@ class WalDerivedViews {
     _seen.remove(w);
     final old = _entries.remove(w);
     if (old == null) return;
+    _countPhone(old, -1);
     _unindexId(old.id, w);
     displayCounts[old.display] = displayCounts[old.display]! - 1;
     statusCounts[old.status] = statusCounts[old.status]! - 1;
@@ -259,6 +255,29 @@ class WalDerivedViews {
     }
   }
 
+  // Incremental even for a large local backlog. Zero-duration tails still
+  // prevent a claim that everything was synced.
+  int _phoneCount = 0, _keptCount = 0, _reviewCount = 0;
+  int _phoneSeconds = 0, _keptSeconds = 0;
+  bool get hasPhoneOnlyPending => _phoneCount > 0;
+  bool get hasPhoneKeptWaiting => _keptCount > 0;
+  bool get hasReviewCandidates => _reviewCount > 0;
+  int get phoneOnlyPendingSeconds => _phoneSeconds;
+  int get phoneKeptSeconds => _keptSeconds;
+
+  void _countPhone(_ViewEntry entry, int delta) {
+    if (!entry.processing.isPhonePending) return;
+    final seconds = max(0, entry.seconds) * delta;
+    if (entry.processing == WalProcessing.phoneAllowance) {
+      _keptCount += delta;
+      _keptSeconds += seconds;
+    } else {
+      _phoneCount += delta;
+      _phoneSeconds += seconds;
+      if (entry.reviewable) _reviewCount += delta;
+    }
+  }
+
   final displayCounts = <WalSyncDisplayState, int>{};
   final statusCounts = <WalStatus, int>{};
   final _buckets = List.generate(10, (_) => _ViewBucket());
@@ -282,6 +301,8 @@ class WalDerivedViews {
   void _apply(Wal w) {
     final old = _entries[w];
     final next = _ViewEntry(w);
+    if (old != null) _countPhone(old, -1);
+    _countPhone(next, 1);
     if (old != null && old.start != next.start) sortRevision++;
     if (old?.id != next.id) {
       if (old != null) {
@@ -481,7 +502,9 @@ class _ViewBucket {
 class _ViewEntry {
   factory _ViewEntry(Wal w) => _ViewEntry._(w, w.syncDisplayState);
   _ViewEntry._(Wal w, this.display)
-      : id = w.id,
+      : processing = w.processing,
+        reviewable = w.canReviewPhoneAudio,
+        id = w.id,
         status = w.status,
         start = w.timerStart,
         seconds = w.seconds,
@@ -508,6 +531,8 @@ class _ViewEntry {
           w.status == WalStatus.uploadRejected,
           _moving(w),
         ];
+  final WalProcessing processing;
+  final bool reviewable;
   final String id;
   final WalStatus status;
   final WalSyncDisplayState display;

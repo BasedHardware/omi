@@ -1025,3 +1025,40 @@ Rollback: set `LISTEN_STT_ESCAPE_BEST_RATE_PRIMARY_ENABLED`,
 `LISTEN_STT_SOLE_PRIMARY_HOLD_ENABLED`, or
 `LISTEN_STT_FAILOVER_SURGE_CENSOR_ENABLED` to `false` to restore that guard's
 previous behavior. No routing-state reset is required.
+
+## Pushd realtime app integrations
+
+Go pushd delegates realtime transcript dispatch to the private backend-sync route
+`POST /internal/pushd/realtime-integrations`. Its JSON body has `request_id` and
+`uid` (1–128 characters), `client_kind` (at most 32 characters, default
+`unknown`), optional `conversation_id` (at most 256 characters), and `segments`
+(at most 256 objects); the complete body is capped at 64 KiB. The endpoint
+requires an OIDC token with the configured audience and a dedicated caller
+service account that does not match any existing task or speaker-task caller.
+
+Python checks the fresh account-deletion marker and enabled app catalogue before
+claiming a request. A per-user/request Redis lease and effect ledger suppress
+duplicate work, refresh ownership while accepted work runs, and preserve
+started external effects across lease takeover. Processor calls, FCM sends,
+durable app messages and Redis listen publication use the request token; a late
+old token cannot publish or write a message. Deletion authority errors fail
+closed. Go forwards a stable per-session request ID and accepts only an accepted
+or duplicate receipt; timeout/unknown outcomes have no Go fallback or retry.
+Python remains the owner of app lookup, signed webhook delivery, health, usage,
+proactive processing and user-visible sinks.
+
+The adapter defaults off in both pushd and backend-sync. Enabling either side
+does not route traffic: the chart remains at zero replicas until separately
+approved. Authorization approval and backend-sync capacity readbacks are both
+required; the rolling 7-day p99.9 peak concurrency must be no more than 50% of
+measured free backend-sync capacity before headroom approval. See the
+[implementation note](changes/2026-12-11-pushd-app-integration-adapter.md).
+
+Audio-bytes apps use the sibling route `POST /internal/pushd/realtime-audio-bytes`
+behind the same gate, flag and caller identity. The body is the batched raw PCM
+(`application/octet-stream`, at most 4 MiB + 4 KiB); `X-Pushd-Uid` and
+`X-Pushd-Sample-Rate` (8000–48000) carry the owner and rate. The route returns
+`202 {"outcome": "accepted"}` and runs `trigger_realtime_audio_bytes` in one of
+24 per-process background slots (503 when full); that function keeps its own
+account-deletion check, app lookup, delivery, breaker and health. Pushd makes one
+attempt per batch and never retries, as the Python pusher drops optional audio.

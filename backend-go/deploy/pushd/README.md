@@ -6,10 +6,17 @@ published workerd image's `/pushd` binary at `replicas: 0`, its KSA and a PodMon
 `<env>-omi-backend`.
 
 Defaults are the shadow load step of [the rollout](../../cmd/pushd/README.md#rollout):
-`PUSHD_MODE=shadow` (every port counts and drops; no egress) and `PUSHD_SETTINGS=fixed`
-(no Redis or Firestore reads). `PUSHD_DEV_WEBHOOKS` is never rendered, so live delivery
-cannot be switched on from values. `serve` is refused by the binary while any port has no
-production adapter.
+`PUSHD_MODE=shadow` (every port counts and drops; no egress),
+`PUSHD_SETTINGS=fixed` (no Redis or Firestore reads), and
+`PUSHD_APP_INTEGRATIONS=off`. The app integration URL and audience are rendered only
+when its explicit mode is `live`; serve mode also requires backend-sync's separate
+`PUSHD_APP_INTEGRATIONS_ENABLED=true` gate and dedicated OIDC identity. `serve` is refused
+by the binary while any port has no production adapter.
+
+App integrations remain dark until authorization is approved and backend-sync's rolling
+7-day p99.9 peak concurrency is at most 50% of measured free capacity. Set the chart's
+`appIntegrations.authorizationApproved` and `appIntegrations.headroomApproved` values only
+after those readbacks are recorded.
 
 - **Probes**: readiness `/ready` (503 once draining), liveness `/health`, both on the one
   HTTP port that also serves `/metrics` and the WebSocket.
@@ -21,7 +28,9 @@ production adapter.
 - **Resources**: requests 250m / 128 Mi, limit 512 Mi, from the measured 34 KiB heap per
   live socket (1000 sockets ≈ 34 MiB) plus the runtime; the limit covers audio-app users,
   whose optional audio may buffer up to 8 MiB per socket. The shadow load test confirms or
-  replaces these numbers before a canary.
+  replaces these numbers before a canary. The container limit reaches the binary as
+  `PUSHD_POD_MEMORY_LIMIT_BYTES` (downward API), and `serve` refuses a `maxSessions` whose
+  worst case does not fit it.
 - **Live settings** (`settings: live`) need `redisSecret` (a Secret holding
   `REDIS_DB_HOST`, `REDIS_DB_PORT`, `REDIS_DB_PASSWORD`, the Python pusher's values) and
   `firestoreServiceAccount` (a read-only Firestore identity). Each socket then costs the

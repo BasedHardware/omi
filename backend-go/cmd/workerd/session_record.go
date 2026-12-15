@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"time"
@@ -82,25 +83,27 @@ func (w sessionRecordWire) recordDetails(enabled bool, chunks []sessionAudioWire
 // recordings. A replacement that needs a rollover is parked rather than
 // retried every pass; the next phase hands it to the Python lane.
 type recordPublisher struct {
+	publicationSchedule
 	writer batchconv.RecordWriter
 	logger *slog.Logger
 	parked map[sessionprivacy.PublicationTarget]time.Time
 }
 
-func (p *recordPublisher) skip(target sessionprivacy.PublicationTarget, now time.Time) bool {
-	until, ok := p.parked[target]
-	if ok && now.After(until) {
-		delete(p.parked, target)
-		return false
-	}
-	return ok
+func (p *recordPublisher) sweep(now time.Time) {
+	maps.DeleteFunc(p.parked, func(_ sessionprivacy.PublicationTarget, until time.Time) bool {
+		return !now.Before(until)
+	})
 }
 
 func (p *recordPublisher) park(target sessionprivacy.PublicationTarget, now time.Time) {
+	p.deferUntil(target, now.Add(recordHandoffPark))
+}
+
+func (p *recordPublisher) deferUntil(target sessionprivacy.PublicationTarget, until time.Time) {
 	if p.parked == nil {
 		p.parked = map[sessionprivacy.PublicationTarget]time.Time{}
 	}
-	p.parked[target] = now.Add(recordHandoffPark)
+	p.parked[target] = until
 }
 
 // promote records the promotion of every finished recording whose latest

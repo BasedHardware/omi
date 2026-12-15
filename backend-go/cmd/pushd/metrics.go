@@ -36,14 +36,15 @@ type metrics struct {
 	unported             *prometheus.CounterVec
 	finalizationRequests *prometheus.CounterVec
 
-	settingsReads     *prometheus.CounterVec
-	firestoreReads    *prometheus.CounterVec
-	firestoreWrites   *prometheus.CounterVec
-	portSeconds       *prometheus.HistogramVec
-	webhookDeliveries *prometheus.CounterVec
-	webhookAttempts   *prometheus.CounterVec
-	fcmNotifications  *prometheus.CounterVec
-	fcmDevices        *prometheus.CounterVec
+	settingsReads        *prometheus.CounterVec
+	firestoreReads       *prometheus.CounterVec
+	firestoreWrites      *prometheus.CounterVec
+	portSeconds          *prometheus.HistogramVec
+	webhookDeliveries    *prometheus.CounterVec
+	webhookAttempts      *prometheus.CounterVec
+	fcmNotifications     *prometheus.CounterVec
+	fcmDevices           *prometheus.CounterVec
+	speakerLearningTasks *prometheus.CounterVec
 }
 
 func newMetrics() *metrics {
@@ -97,12 +98,15 @@ func newMetrics() *metrics {
 		fcmNotifications: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "omi_pushd_fcm_notifications_total", Help: "send_notification calls by outcome (pushdfcm.Outcome).",
 		}, []string{"outcome"}),
+		speakerLearningTasks: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "omi_pushd_speaker_learning_tasks_total", Help: "Speaker learning task scheduling outcomes.",
+		}, []string{"kind", "outcome"}),
 		fcmDevices: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "omi_pushd_fcm_device_sends_total", Help: "FCM device sends by final firebase_admin platform code, or OK.",
 		}, []string{"code"}),
 	}
 	m.registry.MustRegister(m.active, m.sessions, m.frames, m.drops, m.dropBytes, m.dispatch, m.unported, m.finalizationRequests,
-		m.settingsReads, m.firestoreReads, m.firestoreWrites, m.portSeconds, m.webhookDeliveries, m.webhookAttempts, m.fcmNotifications, m.fcmDevices,
+		m.settingsReads, m.firestoreReads, m.firestoreWrites, m.portSeconds, m.webhookDeliveries, m.webhookAttempts, m.fcmNotifications, m.fcmDevices, m.speakerLearningTasks,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	for _, q := range []string{pushd.QueueTranscript, pushd.QueueSpeaker, pushd.QueueAudioBytes,
 		pushd.QueueAppBuffer, pushd.QueueWebhookBuffer} {

@@ -70,6 +70,9 @@ func run(ctx context.Context, cfg config, s sinks, m *metrics, log *slog.Logger)
 	lifetime, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	srv := newServer(cfg, s, m, log)
+	if len(cfg.sharedSecret) == 0 {
+		log.Warn("PUSHER_SHARED_SECRET is unset or empty; trigger stream verification is disabled")
+	}
 	httpServer := &http.Server{
 		Handler:           srv.routes(lifetime),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -86,13 +89,17 @@ func run(ctx context.Context, cfg config, s sinks, m *metrics, log *slog.Logger)
 	return serveUntil(ctx, srv, httpServer, served, cfg)
 }
 
+// serveUntil drains on a signal and on a listener failure alike: hijacked sockets outlive
+// Serve, so a failed listener still closes them 1012 and lets their queues flush before the
+// adapters close. The listener error is returned with any drain error.
 func serveUntil(ctx context.Context, srv *server, httpServer *http.Server, served <-chan error, cfg config) error {
+	var serveErr error
 	select {
 	case err := <-served:
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}
-		return fmt.Errorf("pushd serve: %w", err)
+		serveErr = fmt.Errorf("pushd serve: %w", err)
 	case <-ctx.Done():
 	}
 	deadline := cfg.shutdownGrace + cfg.drainTimeout + 15*time.Second
@@ -101,7 +108,7 @@ func serveUntil(ctx context.Context, srv *server, httpServer *http.Server, serve
 	drainErr := srv.shutdown(drain)
 	// Hijacked WebSockets are not tracked by http.Server; they are closed above.
 	if err := httpServer.Shutdown(drain); err != nil {
-		return errors.Join(drainErr, fmt.Errorf("pushd http shutdown: %w", err))
+		return errors.Join(serveErr, drainErr, fmt.Errorf("pushd http shutdown: %w", err))
 	}
-	return drainErr
+	return errors.Join(serveErr, drainErr)
 }

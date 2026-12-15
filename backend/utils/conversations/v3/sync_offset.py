@@ -23,6 +23,8 @@ import statistics
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 
+import regex
+
 ANCHOR_WORDS = 8
 ANCHOR_REACH = 180.0
 AGREE = 5.0
@@ -30,7 +32,31 @@ NEIGHBOURS = 2
 LOCAL_REACH = 600.0
 MIN_ANCHORS = 2
 
+_SPACED_WEIGHT = 3
+_UNSPACED_WEIGHT = 2
+_UNSPACED_CHAR = regex.compile(
+    r'(?V1)^[\p{L}&&[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}'
+    r'\p{scx=Thai}\p{scx=Lao}\p{scx=Khmer}\p{scx=Myanmar}]]'
+)
+
 Phrase = tuple[str, ...]
+
+
+def _token_weight(token: str) -> int:
+    return _UNSPACED_WEIGHT if not token.isascii() and _UNSPACED_CHAR.match(token) else _SPACED_WEIGHT
+
+
+def _anchor_end(weights: list[int], position: int) -> int | None:
+    target = ANCHOR_WORDS * _SPACED_WEIGHT
+    n = len(weights)
+    if position + ANCHOR_WORDS > n:
+        return None
+    end = position + ANCHOR_WORDS
+    total = sum(weights[position:end])
+    while total < target and end < n:
+        total += weights[end]
+        end += 1
+    return end if total >= target else None
 
 
 def covering_index(covers: Iterable[tuple[float, list[str], float]]) -> dict[Phrase, list[float]]:
@@ -39,8 +65,12 @@ def covering_index(covers: Iterable[tuple[float, list[str], float]]) -> dict[Phr
     ``covers`` are ``(origin, tokens, step)``: a line's start (epoch seconds), its words and the seconds per word."""
     found: dict[Phrase, list[float]] = {}
     for origin, tokens, step in covers:
-        for i in range(len(tokens) - ANCHOR_WORDS + 1):
-            found.setdefault(tuple(tokens[i : i + ANCHOR_WORDS]), []).append(origin + step * (i + 0.5))
+        weights = [_token_weight(token) for token in tokens]
+        for i in range(len(tokens)):
+            stop = _anchor_end(weights, i)
+            if stop is None:
+                break
+            found.setdefault(tuple(tokens[i:stop]), []).append(origin + step * (i + 0.5))
     for instants in found.values():
         instants.sort()
     return found
@@ -52,14 +82,22 @@ def anchors(
     """``(sync instant, offset)`` of one sync recording's anchors, in recorded order, none overlapping another.
 
     ``streams`` are the recording's runs of consecutive lines as ``(tokens, instants)``: an anchor never spans two."""
-    counts: Counter[Phrase] = Counter(
-        tuple(tokens[i : i + ANCHOR_WORDS]) for tokens, _ in streams for i in range(len(tokens) - ANCHOR_WORDS + 1)
-    )
+    stream_weights = [[_token_weight(token) for token in tokens] for tokens, _ in streams]
+    counts: Counter[Phrase] = Counter()
+    for (tokens, _), weights in zip(streams, stream_weights):
+        for i in range(len(tokens)):
+            stop = _anchor_end(weights, i)
+            if stop is None:
+                break
+            counts[tuple(tokens[i:stop])] += 1
     found: list[tuple[float, float]] = []
-    for tokens, instants in streams:
+    for (tokens, instants), weights in zip(streams, stream_weights):
         i = 0
-        while i <= len(tokens) - ANCHOR_WORDS:
-            phrase = tuple(tokens[i : i + ANCHOR_WORDS])
+        while i < len(tokens):
+            stop = _anchor_end(weights, i)
+            if stop is None:
+                break
+            phrase = tuple(tokens[i:stop])
             at = instants[i]
             covered = index.get(phrase) or []
             near = covered[
@@ -67,7 +105,7 @@ def anchors(
             ]
             if counts[phrase] == 1 and len(near) == 1:
                 found.append((at, near[0] - at))
-                i += ANCHOR_WORDS
+                i = stop
             else:
                 i += 1
     found.sort()

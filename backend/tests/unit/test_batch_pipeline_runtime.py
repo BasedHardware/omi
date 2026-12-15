@@ -223,6 +223,35 @@ def test_firestore_probe_is_served_by_every_child_before_parent_merge():
         assert all(s.value >= 7 for s in observed)
 
 
+def test_worker_exports_logged_exception_events_for_the_error_loop_alarm():
+    """The batch worker serves its own registry, so omi-error-loop-repeating needs the counter there (SCA-8084)."""
+    import logging
+
+    from prometheus_client.parser import text_string_to_metric_families
+
+    from utils.observability import exception_events
+
+    registry = CollectorRegistry()
+    server = runtime.health_server(runtime.RuntimeState(), registry, 0, '127.0.0.1')
+    try:
+        assert exception_events.EXCEPTION_EVENTS in registry._collector_to_names
+        logging.getLogger('tests.worker').warning(
+            'event=sca8084_worker_probe outcome=retry exception_type=%s', 'KeyError'
+        )
+        with urllib.request.urlopen(f'http://127.0.0.1:{server.server_port}/metrics', timeout=5) as response:
+            page = response.read().decode()
+    finally:
+        server.shutdown()
+        server.server_close()
+    samples = [
+        sample
+        for family in text_string_to_metric_families(page)
+        for sample in family.samples
+        if sample.name == 'omi_log_exception_events_total' and sample.labels.get('event') == 'sca8084_worker_probe'
+    ]
+    assert [(s.labels['exception_type'], s.value) for s in samples] == [('KeyError', 1.0)]
+
+
 def test_enforced_write_audit_metrics_are_scraped_through_the_worker_pod():
     from prometheus_client.parser import text_string_to_metric_families
 
@@ -330,6 +359,104 @@ def test_queue_sampler_stays_fresh_while_pump_is_inside_a_long_batch(monkeypatch
         sampled = pump.samples
         await asyncio.sleep(0.05)
         assert pump.samples == sampled  # Sampler stops with supervision.
+
+    asyncio.run(check())
+
+
+def test_worker_sampler_renews_lease_during_a_slow_refresh(monkeypatch):
+    from tests.unit.test_batch_pipeline_scheduler import MemoryStore
+
+    monkeypatch.delenv('BATCH_PIPELINE_LEADER_LEASE_ENABLED', raising=False)
+    monkeypatch.delenv('FIRESTORE_READ_LEVERS', raising=False)
+
+    async def check():
+        clock = [100.0]
+        renewed = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        stop = asyncio.Event()
+        follower_results = []
+        store = MemoryStore()
+        holder, follower = (
+            runtime.LeaderLease(store, runtime.WORKER_QUEUE_METRICS, ttl_seconds=0.3, clock=lambda: clock[0])
+            for _ in range(2)
+        )
+        acquire = holder.acquire
+
+        def signal_renewal():
+            result = acquire()
+            loop.call_soon_threadsafe(renewed.set)
+            return result
+
+        class Pump:
+            async def sample_metrics(self):
+                assert acquire()
+                clock[0] = 100.2
+                await renewed.wait()  # The fleet query is still in flight when renewal completes.
+                clock[0] = 100.31
+                follower_results.append(follower.acquire())
+                stop.set()
+
+            async def run(self, signal):
+                await signal.wait()
+
+        monkeypatch.setattr(holder, 'acquire', signal_renewal)
+        await asyncio.wait_for(
+            runtime.supervise(Pump(), runtime.RuntimeState(), stop, worker_sampler_lease=holder), timeout=5
+        )
+        assert follower_results == [False]
+        clock[0] = 100.51
+        assert follower.acquire()
+
+    asyncio.run(check())
+
+
+def test_supervise_renews_sampler_lease_between_samples_and_releases_on_shutdown(monkeypatch):
+    from tests.unit.test_batch_pipeline_scheduler import MemoryStore
+
+    monkeypatch.delenv('BATCH_PIPELINE_LEADER_LEASE_ENABLED', raising=False)
+    monkeypatch.delenv('FIRESTORE_READ_LEVERS', raising=False)
+    monkeypatch.setattr(runtime, 'METRICS_SAMPLE_SECONDS', 10.0)
+
+    async def check():
+        clock = [100.0]
+        renewed = asyncio.Event()
+        released_claimable = []
+        loop = asyncio.get_running_loop()
+        stop = asyncio.Event()
+        store = MemoryStore()
+        holder, follower = (
+            runtime.LeaderLease(store, runtime.WORKER_QUEUE_METRICS, ttl_seconds=0.3, clock=lambda: clock[0])
+            for _ in range(2)
+        )
+        acquire = holder.acquire
+
+        def signal_renewal():
+            result = acquire()
+            loop.call_soon_threadsafe(renewed.set)
+            return result
+
+        class Pump:
+            metrics = SimpleNamespace(claimable=SimpleNamespace(release=lambda: released_claimable.append(True)))
+
+            async def sample_metrics(self):
+                assert acquire()
+                # Sample finishes immediately; lease must still renew while sample() sleeps.
+                clock[0] = 100.2
+
+            async def run(self, signal):
+                await renewed.wait()
+                clock[0] = 100.31
+                assert not follower.acquire()
+                stop.set()
+                await signal.wait()
+
+        monkeypatch.setattr(holder, 'acquire', signal_renewal)
+        await asyncio.wait_for(
+            runtime.supervise(Pump(), runtime.RuntimeState(), stop, worker_sampler_lease=holder), timeout=5
+        )
+        assert released_claimable == [True]
+        # Graceful shutdown released the lease immediately without waiting for TTL expiry.
+        assert follower.acquire()
 
     asyncio.run(check())
 
@@ -459,10 +586,13 @@ def test_process_composes_a_pump_with_fresh_dedicated_capacity(monkeypatch, capl
     asyncio.run(runtime.run_process(object(), object(), registry, state))
     assert not state.ready and captured['batch_size'] == 4
     assert captured['flights'] == 2
+    assert captured['metrics'].worker_sampler_leader.role == runtime.WORKER_QUEUE_METRICS
+    assert captured['metrics'].worker_sampler_leader.ttl_seconds == 30
+    assert captured['metrics'].live_ready_leader is captured['leader']
     shadow = captured['metrics'].claimable
     assert shadow.leader.role == runtime.CLAIMABLE_CENSUS
     assert shadow.leader is not captured['leader']
-    assert shadow.leader.ttl_seconds == runtime.claimable_ready.INTERVAL
+    assert shadow.leader.ttl_seconds == runtime.claimable_ready.CENSUS_TTL
     assert ('Go batch compute disabled' in caplog.text) == bool(missing_go_setting)
     # Profiling defaults off outside the dev stage: no histogram is registered.
     assert 'omi_batch_pipeline_stage_seconds' not in [metric.name for metric in registry.collect()]

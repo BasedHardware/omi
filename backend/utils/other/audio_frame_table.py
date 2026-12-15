@@ -5,6 +5,7 @@ PCM concatenation, never elapsed wall time. A media upload alone is not proof.
 """
 
 import hashlib
+from importlib import import_module
 import json
 import math
 import os
@@ -18,7 +19,6 @@ from google.api_core.exceptions import NotFound, PreconditionFailed
 from prometheus_client import Counter
 
 from config.record_wal_storage import canonical_regional_bucket, private_archive_bucket
-from utils import encryption
 from config.refactor_modes import default_off, default_on
 from utils.other.audio_raw_read_metrics import CoverageMismatch
 from utils.other.gcs_read_reuse import REPLACEMENT_CALLS, avoided
@@ -271,7 +271,7 @@ def _manifest(
     if len(raw) > MAX_MANIFEST_BYTES:
         raise ValueError('frame manifest exceeds read bound')
     if manifest_metadata.get('encrypted') == 'true':
-        raw = encryption.decrypt_audio_file(raw, uid)
+        raw = import_module('utils.encryption').decrypt_audio_file(raw, uid)
     if hashlib.sha256(raw).hexdigest() != (digest or manifest_metadata.get('sha256')):
         raise ValueError('frame manifest checksum mismatch')
     manifest = json.loads(raw)

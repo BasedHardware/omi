@@ -55,6 +55,7 @@ type Conversation struct {
 	Batch              rules.BatchFacts
 	AppPlatform        string
 	Discarded          bool
+	Historical         bool
 	RecordingLayer     bool
 	UntrustedCapture   bool
 	NoDerivedEffects   bool
@@ -310,10 +311,10 @@ type Target struct {
 
 // IntegrationEvent identifies the claimed conversation revision, in lane 5's shape.
 type IntegrationEvent struct {
-	ConversationID    string
-	Revision          int64
-	FanoutKey         string
-	Locked, Discarded bool
+	ConversationID                string
+	Revision                      int64
+	FanoutKey                     string
+	Locked, Discarded, Historical bool
 }
 
 // IntegrationTargets resolves the current owner settings and delivery projections.
@@ -329,7 +330,8 @@ type DeliveryBudget struct {
 }
 
 // Integrations sends each eligible target under the current guard using the
-// revision key. On the final attempt a transient delivery is reported as dropped.
+// revision key. Empty targets recover pending bookkeeping without sending.
+// On the final attempt a transient delivery is reported as dropped.
 type Integrations interface {
 	Deliver(ctx context.Context, g queue.Guarded, event IntegrationEvent, targets []Target, budget DeliveryBudget) (bool, error)
 }

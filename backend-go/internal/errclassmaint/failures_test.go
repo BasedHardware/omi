@@ -11,6 +11,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/errclassmaint/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestInvalidInputs(t *testing.T) {
@@ -58,7 +59,7 @@ func TestLoggingFailure(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := reader.Read(t.Context(), queue.GuardedForTest(t, Tenant, Kind), Query{Pass: MainPass, Pages: 2, Examine: 2, Limit: 1})
+			got, err := reader.Read(t.Context(), queuetest.Guarded(t, Tenant, Kind), Query{Pass: MainPass, Pages: 2, Examine: 2, Limit: 1})
 			if !errors.Is(err, tc.interrupt) || got.Stop != tc.stop || len(got.Entries) != 1 || calls != 2 {
 				t.Fatalf("read=%+v err=%v calls=%d", got, err, calls)
 			}
@@ -75,7 +76,7 @@ func TestRedisCommandIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g := queue.GuardedForTest(t, Tenant, Kind)
+	g := queuetest.Guarded(t, Tenant, Kind)
 	fields := []string{"fp"}
 	_, loads, loadErr := store.Load(t.Context(), g, fields)
 	saves, saveErr := store.Commit(t.Context(), g, Snapshot{fields: fields, version: []string{"", "0"}}, rules.Result{}, 0)
@@ -99,7 +100,7 @@ func TestRedisInvalidReply(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, _, err = store.Load(t.Context(), queue.GuardedForTest(t, Tenant, Kind), []string{"fp"})
+		_, _, err = store.Load(t.Context(), queuetest.Guarded(t, Tenant, Kind), []string{"fp"})
 		if !errors.Is(err, errBaseline) {
 			t.Errorf("reply=%v err=%v", reply, err)
 		}
@@ -286,7 +287,7 @@ func TestAdaptersCheckGuardBeforeIO(t *testing.T) {
 		t.Fatalf("load: %v ops=%d", loadErr, ops)
 	}
 	q.Pass = "unknown"
-	if read, readErr := logs.Read(t.Context(), queue.GuardedForTest(t, Tenant, Kind), q); readErr != nil || read.Stop != StopRead {
+	if read, readErr := logs.Read(t.Context(), queuetest.Guarded(t, Tenant, Kind), q); readErr != nil || read.Stop != StopRead {
 		t.Fatalf("unknown pass: %+v err=%v", read, readErr)
 	}
 }

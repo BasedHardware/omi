@@ -17,6 +17,7 @@
 //     crypt; not the queue, not a job or stream family, not another unit. Its ports that
 //     take a context take the shell's apix.Call, which nothing outside the shell may keep in
 //     a struct, hand to a goroutine or mint. Everything else a family obeys, it obeys.
+//   - testing.go: keep testing out of command builds and open skippable fixtures before cleanup.
 //   - docs.go: tests exist beside code, READMEs name tests that exist, files and AGENTS.md
 //     stay small, migrations are numbered, and no comment silences a check. An API unit has
 //     its DESIGN note, docs/ports/<unit>/DESIGN.md, with an implicit-state section and a
@@ -93,6 +94,7 @@ func check(root string) ([]string, error) {
 	problems = append(problems, checkRoles(t)...)
 	problems = append(problems, checkPorts(t)...)
 	problems = append(problems, checkDocs(t)...)
+	problems = append(problems, checkFixtureOrder(t)...)
 	if len(problems) == 0 {
 		problems, err = checkTypes(context.Background(), root, t.module)
 	}

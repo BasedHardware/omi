@@ -58,7 +58,7 @@ extension AppState {
       return
     }
     sttSession.prepareForStart()
-    silentMicRecoveryAttempts = 0
+    resetCaptureRecoveryBudgets()
     isMicrophoneSignalMissing = false
     currentConversationRole = conversationRole
     meetingBoundaryInProgress = false
@@ -604,6 +604,7 @@ extension AppState {
   func startSystemAudioCaptureIfNeeded() async {
     guard let systemService = systemAudioCaptureService as? SystemAudioCaptureService else { return }
     guard !systemService.capturing else { return }
+    wireSystemAudioTapStall(systemService)
     do {
       let useLocalSTT = sttSession.useLocalSTT
       let localSystem = localSystemService
@@ -731,7 +732,7 @@ extension AppState {
     if let mic = audioCaptureService {
       if shouldCapture, !mic.capturing {
         let started = await startMicCaptureIfNeeded()
-        if !started, isTranscribing {
+        if !started, isTranscribing, !continueOnLiveSystemAudioAfterMicrophoneLoss() {
           // Hard mic failure on a required start — stop the session rather than leave it silently
           // "recording" with no audio (the silent-mic watchdog handles zero-sample mics separately).
           log("Transcription: stopping — microphone could not start")
@@ -1403,7 +1404,7 @@ extension AppState {
     pendingCoreAudioCaptureRecovery = nil
     pendingPreferredMicReapplyDeviceID = nil
     pendingPreferredMicReapplyDeviceName = nil
-    silentMicRecoveryAttempts = 0
+    resetCaptureRecoveryBudgets()
     isMicrophoneSignalMissing = false
     silentMicHealedDeviceID = nil
     isAwaitingMeeting = false

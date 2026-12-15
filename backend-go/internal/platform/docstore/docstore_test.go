@@ -387,10 +387,20 @@ func TestAccountingObservesScopedFirestoreRPCs(t *testing.T) {
 		t.Fatalf("duplicate create: %v", err)
 	}
 	var saved note
-	if found, err := store.ReadGuarded(ctx, live, owner, "conversations", "note", &saved); err != nil || !found {
-		t.Fatalf("lookup: found=%v err=%v", found, err)
+	if found, readErr := store.ReadGuarded(ctx, live, owner, "conversations", "note", &saved); readErr != nil || !found {
+		t.Fatalf("lookup: found=%v readErr=%v", found, readErr)
 	}
-	wantReads := map[string]int{"account_deletions:not_found": 2, "users/conversations:lookup": 1, "users/conversations:query": 2}
+	if err = store.ReadTenant(ctx, live, func(tx docstore.TenantReadTx) error {
+		if _, countErr := tx.CountChildren("conversations"); countErr != nil {
+			return countErr
+		}
+		_, countErr := tx.CountChildren("action_items")
+		return countErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wantReads := map[string]int{
+		"account_deletions:not_found": 3, "users/conversations:lookup": 1, "users/conversations:query": 2}
 	wantWrites := map[string]int{"users/conversations:create": 1, "batch_pipeline_privacy:set": 1}
 	if !maps.Equal(reads, wantReads) || !maps.Equal(writes, wantWrites) {
 		t.Fatalf("reads=%v writes=%v", reads, writes)

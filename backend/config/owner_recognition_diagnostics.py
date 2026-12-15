@@ -24,6 +24,9 @@ PROOF_REASONS = frozenset('''no_job no_result job_owner_mismatch job_unit_mismat
 
 GATES = frozenset(('global_disabled', 'skip_automatic_non_claimed', 'final_record_bypass', 'batch_authoritative'))
 STAGES = frozenset(('reference_read_s', 'artifact_decode_s', 'embedding_s', 'revalidation_s'))
+# The processing path that ran the resolver (utils/conversations/speaker_budget.py).
+RESOLVER_PATHS = frozenset(('end', 'summary', 'backfill', 'finalization', 'backlog', 'auto_retry', 'labels', 'other'))
+READ_STOPS = frozenset(('deadline', 'cap'))
 
 REASONS = frozenset('''other enqueued no_prints unplaced queue_full already_labeled already_mapped missing_speaker
     no_pcm window_outside_buffer segment_shorter_than_minimum no_fresh_audio window_shorter_than_minimum
@@ -45,7 +48,20 @@ COUNTS = frozenset(
     profile_failures owner_profile_available scores_present budget_voice budget_socket budget_both
     expected_count actual_count effective_attempt_cap qualified_owner_matches scopes_count recording_id_mismatch'''.split()
 )
-DURATIONS = frozenset(('pcm_seconds', 'evidence_seconds', 'speech_seconds', 'elapsed_seconds', 'coverage')) | STAGES
+DURATIONS = (
+    frozenset(
+        (
+            'pcm_seconds',
+            'evidence_seconds',
+            'speech_seconds',
+            'elapsed_seconds',
+            'coverage',
+            'revalidation_wait_s',
+            'limit_s',
+        )
+    )
+    | STAGES
+)
 IDS = ('uid', 'conversation', 'socket', 'recording', 'scope')
 ENUMS = frozenset(('reason', 'stop', 'status', 'pass', 'scores'))
 ENUM_VALUES = REASONS | frozenset(
@@ -64,6 +80,10 @@ CATEGORIES = {
         'unreconciled_extent',
     },
     'stop_stage': STAGES,
+    'path': RESOLVER_PATHS,
+    # Why an audio read stopped with read_budget: the resolver's own deadline, or a fixed cap (the 30 s
+    # read cap, object/byte caps, attempt cap, a failed listing) that more time would not lift.
+    'read_stop': READ_STOPS,
     'stop_reason': ENUM_VALUES,
 }
 

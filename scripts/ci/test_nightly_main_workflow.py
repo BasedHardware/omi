@@ -67,12 +67,28 @@ MOBILE_PR_RUNNER = "${{ needs.admit.outputs.priority == 'true' && 'omi-pr-priori
 SLIM_RUNNER = "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
 
 INTENTIONAL_BUDGET_CHANGES = {
+    ("backend-checks.yml", "changes", "runs-on"): SLIM_RUNNER,
+    ("backend-hermetic-e2e.yml", "scope", "runs-on"): SLIM_RUNNER,
+    ("backend-unit-tests.yml", "ci-tier", "runs-on"): SLIM_RUNNER,
+    ("backend-unit-tests.yml", "backend-unit-suite", "runs-on"): SLIM_RUNNER,
+    ("desktop-checks.yml", "changes", "runs-on"): SLIM_RUNNER,
+    ("desktop-swift-ci.yml", "changes", "runs-on"): SLIM_RUNNER,
+    ("repo-checks.yml", "changes", "runs-on"): SLIM_RUNNER,
+    ("web-checks.yml", "changes", "runs-on"): SLIM_RUNNER,
     ("backend-hermetic-e2e.yml", "merge-gate", "runs-on"): SLIM_RUNNER,
     ("desktop-swift-ci.yml", "desktop-swift", "runs-on"): SLIM_RUNNER,
     ("desktop-swift-ci.yml", "desktop-swift", "timeout-minutes"): "5",
     ("mobile-app-checks.yml", "admit", "runs-on"): "ubuntu-slim",
     ("mobile-app-checks.yml", "admit", "timeout-minutes"): "3",
     ("mobile-app-checks.yml", "changes", "runs-on"): MOBILE_PR_RUNNER,
+    # SCA-9085 (FC-blobless-checkout-truncated-hydration): each detect/scope job
+    # now carries a 10-minute checkout ceiling and a 10-minute hydration
+    # recovery that runs only when that checkout fails. The job ceiling must
+    # admit both plus the existing detection budget, or a recovering checkout
+    # is killed by its own timeout and reports as cancelled (the PR gate reads
+    # that as superseded work, not a failure).
+    ("mobile-app-checks.yml", "changes", "timeout-minutes"): "30",
+    ("web-checks.yml", "changes", "timeout-minutes"): "30",
     ("mobile-app-checks.yml", "mobile-release-eligibility", "runs-on"): MOBILE_PR_RUNNER,
     # #26303 adds the advisory Pipeline Lab Scenarios job to the hermetic workflow: the committed lab
     # scenarios twice each on a local emulator and a Redis service. Budgeted in ci-budget.yaml (p50 7).
@@ -83,9 +99,16 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("backend-go-checks.yml", "port-tasks", "runs-on"): "ubuntu-latest",
     ("backend-go-checks.yml", "port-tasks", "timeout-minutes"): "90",
     ("backend-go-checks.yml", "port-task-tests", "runs-on"): "ubuntu-latest",
-    ("backend-go-checks.yml", "port-task-tests", "timeout-minutes"): "15",
+    # SCA-9085: the scope job's 15-minute ceiling no longer covers its 10-minute
+    # checkout, the 10-minute hydration recovery that follows it, and the scope
+    # work; 30 keeps a recovering checkout inside the line.
+    ("backend-go-checks.yml", "port-task-tests", "timeout-minutes"): "30",
     # #25814 adds locked Python setup and an emulator replay to the Go check.
     ("backend-go-checks.yml", "check", "timeout-minutes"): "30",
+    # SCA-8664 adds the always-reporting "Backend Go gate" job: a few seconds
+    # of shell on pull requests and merge groups, skipped on the pinned nightly.
+    ("backend-go-checks.yml", "gate", "runs-on"): SLIM_RUNNER,
+    ("backend-go-checks.yml", "gate", "timeout-minutes"): "2",
     # iOS Compile Check: the 40-min ceiling sat below the measured cold path
     # (39:25 real steps + ~1 min post-job Post Setup Flutter cache save, run
     # 39634604539 attempt 1), cancelling a healthy cold job after every real

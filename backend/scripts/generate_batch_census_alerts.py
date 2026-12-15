@@ -283,12 +283,18 @@ def rules() -> list[dict]:
     paid_clock = 'omi_held_content_paid_observed_at_seconds{project_id="based-hardware",cluster="__run__",namespace="backend-sync"}'
     paid_hold_age = _flow_rule(
         'omi-flow-cap-paid-hold-age',
-        'Actionable paid hold older than seven days',
-        f'(max(max_over_time({paid_age}[2h])) > 604800) and ' f'(time() - max(max_over_time({paid_clock}[2h])) < 1800)',
-        'A paid owner has held audio the redrive can act on that is more than seven days old.',
+        'Actionable paid hold older than 24 hours',
+        f'max(max_over_time({paid_age}[2h]) and (time() - max_over_time({paid_clock}[2h]) < 1800)) > 86400',
+        'A paid owner has actionable held audio more than 24 hours old.',
+        critical=True,
     )
-    # A seven-day condition is sustained, so the page waits like every other age
-    # rule in this folder instead of reacting to one scrape.
+    paid_hold_age['labels']['queue'] = 'cap_hold'
+    paid_hold_age['annotations'].update(
+        user_impact='A paid owner has waited over a day for processing.',
+        scope='Fresh paid redrive samples only. Free and parked stock are excluded.',
+        verification='Compare the paid sample age and observation clock with cap hold redrive outcomes.',
+        safe_next_action='Check the paid redrive and release eligibility. Preserve consent and allowance gates.',
+    )
     paid_hold_age['for'] = '10m'
     rendered.append(paid_hold_age)
     rendered.append(

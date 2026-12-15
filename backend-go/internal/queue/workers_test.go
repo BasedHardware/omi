@@ -350,11 +350,11 @@ func TestGuardedStopsBeingValidWhenTheGuardReturns(t *testing.T) {
 	}
 	// The operation identity depends on the job and the name only: a takeover sends the same
 	// value the first holder sent, and a different step sends a different one.
-	want := GuardedForTest(t, "tenant", "job")
+	want := kept.Operation("speech")
 	due(t, ctx, s, "job")
 	next := claim(t, ctx, s)
 	err = next.Guard(ctx, func(_ context.Context, g Guarded) error {
-		if g.Operation("speech") != want.Operation("speech") {
+		if g.Operation("speech") != want {
 			t.Errorf("a takeover changed the operation id: %q", g.Operation("speech"))
 		}
 		if g.Operation("speech") == g.Operation("store") {

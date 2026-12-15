@@ -127,6 +127,12 @@ func TestCloseWriteErrors(t *testing.T) {
 
 func TestMissedPongAfterPeerClosePreservesAck(t *testing.T) {
 	t.Parallel()
+	t.Run("before-tick", func(t *testing.T) { t.Parallel(); checkCloseAck(t, false) })
+	t.Run("during-tick", func(t *testing.T) { t.Parallel(); checkCloseAck(t, true) })
+}
+
+func checkCloseAck(t *testing.T, duringTick bool) {
+	t.Helper()
 	ack := make(chan error, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		u := websocket.Upgrader{}
@@ -161,8 +167,31 @@ func TestMissedPongAfterPeerClosePreservesAck(t *testing.T) {
 		t.Fatal(err)
 	}
 	socket.pending.Store(1)
+	// Pause a heartbeat after the first close check until Receive reads the frame.
+	var ping chan bool
+	proceed := make(chan struct{})
+	if duringTick {
+		resume := make(chan struct{})
+		ping = make(chan bool, 1)
+		go func() {
+			closed := socket.peerClosed.Load()
+			close(resume)
+			select {
+			case <-proceed:
+				ping <- !closed && socket.beginPing(2)
+			case <-socket.stop:
+			}
+		}()
+		<-resume
+	}
 	if _, peer := socket.Receive(session); peer == nil || peer.Ending != rules.EndedEmpty {
 		t.Fatalf("expected empty close, got %v", peer)
+	}
+	if duringTick {
+		close(proceed)
+		if <-ping {
+			t.Fatal("unexpected ping after close")
+		}
 	}
 	// The pong deadline expires while the relay flushes before acknowledging.
 	wall.ticks <- wall.Now()

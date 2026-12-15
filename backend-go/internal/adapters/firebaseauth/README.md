@@ -45,5 +45,6 @@ The label takes five values: `agree_allow`, `agree_deny`, `edge_allow_python_den
 Expected disagreement, to read before the Phase 2 gate (agreement ≥ 99.99% over 7 days):
 - Python accepts `ADMIN_KEY<uid>` tokens (first-party smoke tests); the edge refuses them.
   These count as `edge_deny_python_allow`.
-- If Python reports a certificate fetch failure as a token rejection, a valid token
-  shows as `edge_allow_python_deny`.
+- Python does not mark a `CertificateFetchError` as a token rejection. A failed dial
+  without the rejection marker produces no comparison. If Python accepts the socket
+  and then closes it with code 4001, an edge allow counts as `agree_allow`.

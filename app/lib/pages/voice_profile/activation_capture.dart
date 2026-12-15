@@ -19,6 +19,7 @@ import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/pages/episodes/finish_capture.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/services/capture/finish_outcome.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/home_provider.dart';
@@ -68,6 +69,10 @@ enum ActivationStart {
   /// The reader already has a recording running (only checked outside first run): the voice page
   /// does not start, so that recording is never stopped, paused or folded into the dictation.
   busy,
+
+  /// The reader's Omi is connected and paused with no open conversation: ask them to resume
+  /// recording before listening.
+  paused,
 }
 
 /// The recording behind first run's "Omi is already listening" step and the voice profile page
@@ -120,7 +125,16 @@ abstract class EndsRecordingInProgress {
   Future<bool> endRecordingInProgress();
 }
 
-class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgress, EndsRecordingInProgress {
+/// A capture that can resume the paused pendant that made [ActivationCapture.start] return
+/// [ActivationStart.paused], so the voice page can listen after it ("Resume Recording").
+abstract class ResumesPausedCapture {
+  /// Resumes the paused pendant through Device Settings' resume path. True once capture is no
+  /// longer paused so [ActivationCapture.start] can listen.
+  Future<bool> resumePausedCapture();
+}
+
+class PipelineActivationCapture
+    implements ActivationCapture, VoiceSampleProgress, EndsRecordingInProgress, ResumesPausedCapture {
   factory PipelineActivationCapture(BuildContext context, {bool expectDevice = false, bool standalone = false}) {
     final capture = context.read<CaptureProvider>();
     final live = context.read<ConversationsV3Provider?>();
@@ -151,6 +165,24 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
   /// feeds can make the page busy while an Omi streams through this phone.
   final String? Function() _ownedLiveId;
 
+  static bool _hasOpenConversation(CaptureProvider capture) =>
+      capture.segments.isNotEmpty || capture.photos.isNotEmpty || capture.liveTranscriptStartedAt != null;
+
+  /// Whether the reader's Omi is paused with no open conversation (nothing to end or keep paused for
+  /// a meeting; resuming lets the page listen).
+  static bool pausedPendant(CaptureProvider capture) =>
+      capture.recordingState == RecordingState.pause &&
+      capture.liveCaptureSource != 'phone' &&
+      !capture.isCallActive &&
+      !capture.pendantPausedForCall &&
+      !_hasOpenConversation(capture);
+
+  /// Whether capture moved out of the paused-pendant state into streaming or an active recording,
+  /// so a paused voice page can restart listening without another Resume tap.
+  static bool movedOutOfPausedPendant(CaptureProvider capture) =>
+      !pausedPendant(capture) &&
+      (capture.recordingState == RecordingState.deviceRecord || recordingInProgress(capture));
+
   /// Whether the reader already has a recording running that the voice page must leave alone. An
   /// Omi conversation counts once it has words or photos: starting would close it early. The voice page cannot pause either and resume it
   /// afterwards, because the dictation runs through the same capture session and would land in that
@@ -170,7 +202,7 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
         break;
     }
     // A conversation the server already has open counts even before its words reach the phone.
-    return capture.segments.isNotEmpty || capture.photos.isNotEmpty || capture.liveTranscriptStartedAt != null;
+    return _hasOpenConversation(capture);
   }
 
   /// The reader connected an Omi: wait for it to stream rather than taking over with the phone.
@@ -368,6 +400,7 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
   @override
   Future<ActivationStart> start() async {
     try {
+      if (pausedPendant(_capture)) return ActivationStart.paused;
       if (_busy) return ActivationStart.busy;
       _engaged = true;
       // Live words need the streaming transport, not "transcribe later".
@@ -375,16 +408,19 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
       _handedBack = false;
       await _capture.suspendBatchModeForOnboarding();
       // Every await below can let a recording start (an Omi connecting mid-conversation, a phone
-      // recording from a quick action): the standalone page checks again after each one.
+      // recording from a quick action) or pause: check again after each one.
+      if (pausedPendant(_capture)) return _yield(ActivationStart.paused);
       if (_busy) return _yield();
       // A just-connected Omi can take a moment to start streaming.
       for (var waited = 0; expectDevice && !_isDeviceRecording && waited < 5000; waited += 250) {
         await Future<void>.delayed(const Duration(milliseconds: 250));
         if (_cancelled) return ActivationStart.failed;
+        if (pausedPendant(_capture)) return _yield(ActivationStart.paused);
         if (_busy) return _yield();
       }
       if (_cancelled) return ActivationStart.failed;
       // Last check, with no await between it and taking the Omi or the microphone.
+      if (pausedPendant(_capture)) return _yield(ActivationStart.paused);
       if (_busy) return _yield();
       _device = _isDeviceRecording;
       if (_device) {
@@ -474,6 +510,22 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
     return !_cancelled;
   }
 
+  @override
+  Future<bool> resumePausedCapture() async {
+    if (_cancelled) return false;
+    if (!pausedPendant(_capture)) {
+      return _capture.recordingState != RecordingState.pause && !_capture.isPaused;
+    }
+    try {
+      await _capture.resumeCapture(source: CaptureMuteSource.deviceSettings);
+    } catch (e) {
+      Logger.debug('Activation capture could not resume the paused pendant: $e');
+      return false;
+    }
+    if (_cancelled) return false;
+    return !pausedPendant(_capture) && !_capture.isPaused && _capture.recordingState != RecordingState.pause;
+  }
+
   /// A standalone page found a recording the reader is running.
   bool get _busy => standalone && recordingInProgress(_capture);
 
@@ -492,10 +544,10 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
 
   /// Steps back from a recording that started while [start] was waiting: nothing was attached or
   /// closed yet, so only Transcribe Later is restored, and [cancel] then touches nothing.
-  ActivationStart _yield() {
+  ActivationStart _yield([ActivationStart result = ActivationStart.busy]) {
     _handBack();
     _engaged = false;
-    return ActivationStart.busy;
+    return result;
   }
 
   static final _word = RegExp(r"[\p{L}\p{N}']+", unicode: true);

@@ -266,6 +266,49 @@ def test_manual_owner_label_beats_a_resolved_owner_comparison():
     assert not admission.blocks_personal_extraction(row, 'action_items')
 
 
+def test_manual_end_short_note_keeps_personal_extraction_despite_a_voiceprint_miss():
+    # A 3 s manually finished voice note: one segment, owner compared, no_match (a short-clip false reject).
+    fields = {
+        'transcript_segments': [segment('remind me to call the exterminator tomorrow', status='no_match')],
+        'speaker_resolution': {'status': 'resolved', 'owner_profile_compared': True},
+    }
+    note = card(manual_end=True, **fields)
+    assert not any(admission.blocks_personal_extraction(note, c) for c in admission.PERSONAL_CONSUMERS)
+    assert not relevance_content.exclude_from_derived('synthetic-uid', note, consumer='action_items')
+    written = _processed(manual_end=True, **fields)
+    admission.apply_at_write(written, ProcessingTrigger.CAPTURE_END, user_kept=False)
+    assert [item.description for item in written.structured.action_items] == ['Send the draft']
+    # The same card captured automatically is still a conclusive zero-owner card.
+    automatic = card(manual_end=False, **fields)
+    for consumer in admission.PERSONAL_CONSUMERS:
+        assert admission.blocks_personal_extraction(automatic, consumer)
+
+
+def test_manual_end_keeps_the_zero_owner_guard_on_a_long_or_labelled_capture():
+    # A manual Finish over a meeting the owner never spoke in is still a conclusive zero-owner card.
+    resolved = {'status': 'resolved', 'owner_profile_compared': True}
+    meeting = [segment(' '.join(['word'] * 200), status='no_match')]
+    other = [segment('remind me to call the exterminator', status='not_user')]
+    two_voices = [segment('remind me to call', status='no_match'), segment('sure', status='no_match', sid='s2')]
+    two_voices[1]['speaker'] = 'SPEAKER_01'
+    for segments in (meeting, other, two_voices):
+        row = card(manual_end=True, transcript_segments=segments, speaker_resolution=resolved)
+        assert not admission.short_manual_self_note(row)
+        for consumer in admission.PERSONAL_CONSUMERS:
+            assert admission.blocks_personal_extraction(row, consumer)
+
+
+@pytest.mark.parametrize(
+    'passive', [{'kind': 'media'}, {'kind': 'background'}, {'content_kind': 'media'}, {'home_hidden': True}]
+)
+def test_manual_end_never_admits_a_passive_card(passive):
+    # R-20261026-02 still holds for a manual Finish over media, background or a hidden card.
+    row = card(manual_end=True, transcript_segments=[segment('broadcast words', status='not_user')], **passive)
+    assert admission.excluded_by_r20261026_02(row)
+    for consumer in (*admission.PERSONAL_CONSUMERS, 'daily_summary'):
+        assert admission.blocks_personal_extraction(row, consumer)
+
+
 @pytest.mark.parametrize('level', ['standard', 'enhanced'])
 def test_owner_comparison_receipt_round_trips_through_firestore_codec(level):
     conversation = _processed(

@@ -292,7 +292,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Это объединит $count разговоров в один. Всё содержимое будет объединено и перегенерировано.';
+    return 'Это объединит $count разговоров в один. Исходные разговоры будут удалены без возможности восстановления.';
   }
 
   @override
@@ -478,7 +478,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get integrations => 'Интеграции';
 
   @override
-  String get feedbackBug => 'Отзыв / Ошибка';
+  String get suggestFeature => 'Предложить функцию';
 
   @override
   String get helpCenter => 'Центр помощи';
@@ -957,16 +957,6 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return 'Использовано $used из $limit минут в этом месяце';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return 'Использовано $used из $limit слов в этом месяце';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return 'Получено $used из $limit инсайтов в этом месяце';
   }
 
   @override
@@ -4595,9 +4585,6 @@ class AppLocalizationsRu extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Конкретный доступ к данным не настроен.';
 
   @override
-  String get basicPlanDescription => '300 премиум минут + неограниченно на устройстве';
-
-  @override
   String get minutes => 'минут';
 
   @override
@@ -5869,10 +5856,6 @@ class AppLocalizationsRu extends AppLocalizations {
   String get cloudProvider => 'Облачный провайдер';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 премиум-минут в месяц. Выберите «На устройстве» для неограниченной бесплатной транскрипции.';
-
-  @override
   String get viewUsage => 'Посмотреть использование';
 
   @override
@@ -5950,10 +5933,6 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Расход батареи значительно увеличится.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 премиум-минут в месяц. Выберите «На устройстве» для неограниченной бесплатной транскрипции. ';
 
   @override
   String get audioProcessedLocally =>
@@ -7681,6 +7660,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String mcpServerConnected(int count) {
     return 'Успешно подключено инструментов: $count';
   }
+
+  @override
+  String get mcpSignInNeeded => 'Для этого подключения нужно войти заново.';
 
   @override
   String get mcpConnectionFailed => 'Не удалось подключиться к серверу MCP';
@@ -10219,6 +10201,17 @@ class AppLocalizationsRu extends AppLocalizations {
       locale: localeName,
       other: 'Задач: $count',
       one: '1 задача',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Незавершённые задачи: $count',
+      one: 'У вас 1 незавершённая задача',
     );
     return '$_temp0';
   }
@@ -15281,6 +15274,19 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Ваш годовой платёж $yearly не прошёл. $date или позже мы переведём вас на месячный тариф за $monthly в месяц. Обновите карту, чтобы остаться на годовом, или отмените подписку в разделе $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Теперь у вас месячный тариф';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date списано $price, подписка продлевается ежемесячно. Отменить можно в разделе $settings. Чтобы вернуть деньги, напишите на $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Ваш план Omi не начался. Обновите карту, чтобы включить его.';
 
   @override
@@ -15370,12 +15376,7 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Вы использовали $minutes минут этого месяца';
-  }
-
-  @override
-  String get freeCapBody => 'Omi продолжает запись. Выберите, как продолжить расшифровку.';
+  String get freeCapBody => 'Omi продолжает запись.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15388,6 +15389,12 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Расшифровывает ожидающие записи';
+
+  @override
+  String get planChoiceRowTitle => 'Omi продолжает запись';
+
+  @override
+  String get planChoiceRowSubtitle => 'Выберите, как продолжить расшифровку';
 
   @override
   String get freeCapPhoneSubtitle => 'Бесплатно. Остаётся включённым, пока вы не переключитесь обратно.';
@@ -15987,7 +15994,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Сейчас Omi записывает разговор. Сначала завершите его, а затем вернитесь, чтобы обучить Omi своему голосу.';
+      'Сейчас Omi записывает разговор. Откройте его вверху экрана «Главная» и нажмите «Завершить разговор», а затем вернитесь, чтобы обучить Omi своему голосу.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16450,6 +16457,12 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Завершить разговор и обучить Omi';
+
+  @override
+  String get voiceProfileOmiPaused => 'Ваш Omi на паузе. Возобновите запись, чтобы обучить Omi своему голосу.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Не удалось возобновить запись. Попробуйте ещё раз.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Не удалось завершить разговор. Попробуйте ещё раз.';
@@ -17233,6 +17246,58 @@ class AppLocalizationsRu extends AppLocalizations {
       'Хорошо. В пятницу в 10 свободно. Перезвоните до среды, и мы оставим это время за вами.';
 
   @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Подготовка $doneString из $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'Сохранено: $savedString из $totalString файлов. Не удалось прочитать: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Недостаточно свободного места. Для сохранения этого аудио нужно около $gigabytesString ГБ.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Записи, которые не удаётся связать с вашим аккаунтом: $count',
+      one: '1 запись не удаётся связать с вашим аккаунтом',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Они могут быть из другого аккаунта, который использовался на этом телефоне.',
+      one: 'Она может быть из другого аккаунта, который использовался на этом телефоне.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Скачать всё';
 
   @override
@@ -17347,4 +17412,134 @@ class AppLocalizationsRu extends AppLocalizations {
   String syncDeleteWholeRecording(int count) {
     return 'Это удалит все аудиофайлы этой записи ($count).';
   }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration на этом телефоне без подтверждённой транскрипции';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Просмотреть записи';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Отправить $duration записей с этого телефона в Omi для транскрипции? Это израсходует облачные минуты.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Отправить в облако';
+
+  @override
+  String get syncKeepOnPhone => 'Оставить на телефоне';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Эти записи сейчас недоступны для облачной транскрипции. Пожалуйста, попробуйте позже.';
+
+  @override
+  String get checkingRecording => 'Проверка записи…';
+
+  @override
+  String get noFailedRecordings => 'Нет неудачных записей';
+
+  @override
+  String get reprocessShort => 'Переобработать';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count источников',
+      one: '1 источник',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Проекты';
+
+  @override
+  String get taskProjectUnknown => 'Проект недоступен';
+
+  @override
+  String get taskProjectNew => 'Новый проект';
+
+  @override
+  String get taskProjectRename => 'Переименовать проект';
+
+  @override
+  String get taskProjectArchive => 'Архивировать проект';
+
+  @override
+  String get taskProjectRestore => 'Восстановить проект';
+
+  @override
+  String get taskProjectAnchor => 'Выберите неназначенную задачу, чтобы начать этот проект.';
+
+  @override
+  String get taskProjectName => 'Название проекта';
+
+  @override
+  String get taskProjectMove => 'Переместить в проект';
+
+  @override
+  String get taskProjectError => 'Не удалось обновить проект. Попробуйте снова.';
+
+  @override
+  String get taskProjectLoadError => 'Не удалось загрузить проекты.';
+
+  @override
+  String get taskProjectPartial =>
+      'Некоторые задачи не удалось переместить. Убедитесь, что проект и задачи относятся к одной цели.';
+
+  @override
+  String get taskProjectArchived => 'Архивирован';
+
+  @override
+  String get taskProjectMismatch => 'Выберите открытый проект с той же целью.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Добавлена в $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Не удалось создать новый проект. Возможно, у этой задачи уже есть проект.';
+
+  @override
+  String get projectCreateAction => 'Создать проект';
+
+  @override
+  String get projectFirstTask => 'Первая задача';
+
+  @override
+  String get projectChooseTask => 'Выбрать существующую задачу';
+
+  @override
+  String get projectNoProjects => 'Пока нет проектов';
+
+  @override
+  String get projectEmptyHint => 'Группируйте связанные задачи в проекте, чтобы они были вместе.';
+
+  @override
+  String get projectAlreadyExists => 'Проект с таким названием уже существует.';
+
+  @override
+  String get projectArchivedHint => 'Восстановите этот проект, прежде чем добавлять задачи.';
+
+  @override
+  String get projectSavedTaskRetry => 'Задача сохранена. Попробуйте снова, чтобы завершить создание проекта.';
+
+  @override
+  String get projectUseTask => 'Использовать эту задачу';
+
+  @override
+  String get projectChooseTitle => 'Выбрать задачу';
+
+  @override
+  String get projectCreatedFeedback => 'Проект создан';
+
+  @override
+  String get taskProjectPickerTitle => 'Проект';
 }

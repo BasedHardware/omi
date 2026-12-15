@@ -4,7 +4,13 @@ upstream: ws://backend-listen:8080
 edgePercent: 0
 firebaseProject: ""
 podMonitoring: true
-negName: listend-neg
+negName: ""
+# Intent only. A separate, protected URL map writer owns external traffic.
+route:
+  canaryPercent: 0
+  backendService: ""
+  podCIDRs: []
+  receiverTrustedCIDRs: []
 autoscaling:
   enabled: false
   minReplicas: 2

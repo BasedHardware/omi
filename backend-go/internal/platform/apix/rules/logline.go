@@ -32,7 +32,7 @@ func LogFields(f LogFacts) []Field {
 		{"request_id", f.RequestID},
 		{"unit", f.Unit},
 		{"route", f.Route},
-		{"method", f.Method},
+		{"method", MethodLabel(f.Method)},
 		{"status", f.Status},
 		{"reason", f.Reason},
 		{"duration_ms", f.DurationMillis},

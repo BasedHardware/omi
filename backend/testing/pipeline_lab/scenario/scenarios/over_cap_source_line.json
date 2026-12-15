@@ -1,0 +1,26 @@
+{
+  "name": "over_cap_source_line",
+  "description": "SCA-9098. A stored line spans over two hours. Reconcile preserves it and builds a separate card for the following speech.",
+  "origins": [{"id": "Device", "source": "omi"}],
+  "recordings": [
+    {
+      "id": "Capture",
+      "origin": "Device",
+      "audio": [0, 7260],
+      "transcript_at": 7280,
+      "speech": [
+        {
+          "at": 1,
+          "end": 7203,
+          "text": "Lantern harbor maple pebble orchard canvas meadow copper willow saffron beacon thistle juniper quarry marble hazel tundra velvet cobalt fennel lantern harbor maple pebble orchard canvas."
+        },
+        {"fill": [7204, 7259], "every": 4, "words": 12}
+      ]
+    }
+  ],
+  "expect": [
+    {"conversation_of": "Capture", "holders": 2, "lines": 1},
+    {"conversation_of": "Capture", "lines": 14},
+    {"queue": "conversations-v3", "retries": 0, "dropped": 0}
+  ]
+}

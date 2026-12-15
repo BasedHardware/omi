@@ -12,6 +12,8 @@ from prometheus_client import Counter
 class ReasonFamily(StrEnum):
     AUDIO_RAW = 'audio_raw'
     MEMORY_L1 = 'memory_l1'
+    MEMORY_GATE = 'memory_gate'
+    CALENDAR_LINK = 'calendar_link'
     OWNER_RECOGNITION = 'owner_recognition'
     PUSHER_PCM = 'pusher_pcm'
     LIVE_STT = 'live_stt'
@@ -21,6 +23,7 @@ class ReasonFamily(StrEnum):
     RECORDING_ROTATION = 'recording_rotation'
     WORK_OUTCOME = 'work_outcome'
     QUARANTINE = 'quarantine'
+    PROJECTION_TIMING_HOLD = 'projection_timing_hold'
     FALLBACK = 'fallback'
     GATEWAY_FLEX_FALLBACK = 'gateway_flex_fallback'
     RETRY = 'retry'
@@ -44,6 +47,7 @@ class ReasonFamily(StrEnum):
     SYNC_PROCESSING_HOLD = 'sync_processing_hold'
     APP_REVIEW_CONFIG = 'app_review_config'
     ADMISSION_HOLD = 'admission_hold'
+    CLOUD_ADMISSION = 'cloud_admission'
     LISTEN_SESSION_TRANSCRIPT = 'listen_session_transcript'
     RECORD_PARTIAL_RERUN = 'record_partial_rerun'
     VENDOR_ROUTE = 'vendor_route'
@@ -66,6 +70,8 @@ class ReasonFamily(StrEnum):
     SUMMARY_AUTO_RETRY = 'summary_auto_retry'
     BATCH_REALTIME_WEBHOOK = 'batch_realtime_webhook'
     BATCH_CLEANUP = 'batch_cleanup'
+    PUSHER_TRIGGER_AUTH = 'pusher_trigger_auth'
+    SPEAKER_LABEL_RERUN = 'speaker_label_rerun'
 
 
 REASON_UNKNOWN_TOTAL = Counter(

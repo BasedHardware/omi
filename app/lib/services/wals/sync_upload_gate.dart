@@ -125,16 +125,8 @@ class SyncUploadGate {
         );
         return;
       case RecordingUploadTelemetry.failedEvent:
-        analytics.recordingUploadFailed(
-          attemptId: properties['upload_attempt_id'] as String,
-          recordingId: properties['recording_id'] as String?,
-          fileCount: properties['file_count'] as int,
-          totalBytes: properties['total_bytes'] as int,
-          claimsLiveCapture: properties['claims_live_capture'] as bool,
-          heldForUser: properties['held_for_user'] as bool? ?? false,
-          durationSeconds: properties['duration_seconds'] as double,
-          failureClass: properties['failure_class'] as String,
-        );
+        // [RecordingUploadTelemetry.failedPayload] is the closed schema, optional `server_code` included.
+        analytics.track(eventName, properties: properties);
         return;
     }
   }
@@ -428,6 +420,7 @@ class SyncUploadGate {
         heldForUser: heldForUser,
         durationSeconds: _durationSeconds(startedAt),
         failureClass: RecordingUploadTelemetry.failureClass(error),
+        serverCode: error is SyncUploadHttpException ? error.serverCode : null,
       ),
     );
     _mirrorUpload(
@@ -549,6 +542,7 @@ class RecordingUploadTelemetry {
     bool heldForUser = false,
     required double durationSeconds,
     required String failureClass,
+    String? serverCode,
   }) =>
       {
         ..._basePayload(
@@ -561,6 +555,8 @@ class RecordingUploadTelemetry {
         ),
         'duration_seconds': durationSeconds < 0 ? 0.0 : durationSeconds,
         'failure_class': _failureClasses.contains(failureClass) ? failureClass : 'unknown',
+        // The server's body code on a 4xx refusal, and only a code from the closed list.
+        if (syncUploadServerCodes.contains(serverCode)) 'server_code': serverCode,
       };
 
   static const Set<String> _failureClasses = {
@@ -569,6 +565,7 @@ class RecordingUploadTelemetry {
     'network',
     'authentication',
     'server',
+    'refused',
     'unknown',
   };
 
@@ -581,7 +578,10 @@ class RecordingUploadTelemetry {
     if (isTransientNetworkError(error)) return 'network';
     if (error is SyncUploadHttpException) {
       if (error.statusCode == 401 || error.statusCode == 403) return 'authentication';
+      if (error.statusCode == 429) return 'rate_limited';
       if (error.statusCode >= 500) return 'server';
+      // The server answered and said no (400 `audio_decode_failed`, 409 `sync_batch_privacy_blocked`).
+      if (error.statusCode >= 400 && error.statusCode != 408) return 'refused';
     }
     final normalized = error.toString().toLowerCase();
     if (normalized.contains('401') || normalized.contains('403') || normalized.contains('unauthorized')) {

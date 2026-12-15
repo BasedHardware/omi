@@ -67,8 +67,7 @@ func (s *Socket) heartbeat() {
 		if s.peerClosed.Load() {
 			return
 		}
-		if !s.pending.CompareAndSwap(0, id) {
-			s.drop()
+		if !s.beginPing(id) {
 			return
 		}
 		err := s.conn.WriteControl(websocket.PingMessage, []byte(strconv.FormatUint(id, 10)), s.wall.Now().Add(writeTimeout))
@@ -79,6 +78,18 @@ func (s *Socket) heartbeat() {
 			return
 		}
 	}
+}
+
+// beginPing runs after the heartbeat's initial close check.
+func (s *Socket) beginPing(id uint64) bool {
+	if s.pending.CompareAndSwap(0, id) {
+		return true
+	}
+	// The reader may have received a close while we checked for a missed pong.
+	if !s.peerClosed.Load() {
+		s.drop()
+	}
+	return false
 }
 
 // Receive returns one message or the peer's close details.

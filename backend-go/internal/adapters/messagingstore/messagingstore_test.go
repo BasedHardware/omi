@@ -11,6 +11,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/messagingmaint"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 var (
@@ -21,7 +22,7 @@ var (
 
 func guard(t *testing.T) queue.Guarded {
 	t.Helper()
-	return queue.GuardedForTest(t, messagingmaint.Tenant, "messaging_cleanup:test")
+	return queuetest.Guarded(t, messagingmaint.Tenant, "messaging_cleanup:test")
 }
 
 func outcomeOf(t *testing.T, err error) queue.Outcome {

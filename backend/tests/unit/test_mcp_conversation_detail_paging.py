@@ -41,7 +41,10 @@ def stored(monkeypatch):
 
 
 def read(**options):
-    return mcp_sse.execute_tool(OWNER, 'get_conversation_by_id', {'conversation_id': CID, **options})
+    # These tests page the per-segment JSON; the hosted default is format=lines.
+    return mcp_sse.execute_tool(
+        OWNER, 'get_conversation_by_id', {'conversation_id': CID, 'format': 'segments', **options}
+    )
 
 
 @pytest.fixture(scope='module')
@@ -257,7 +260,9 @@ def test_request_time_default_and_advertised_schema_follow_env(stored, monkeypat
 
 
 def test_batch_item_cursor_resumes_with_detail_tool_without_extra_reads(stored, output_validators):
-    batch = mcp_sse.execute_tool(OWNER, 'get_conversations_by_ids', {'conversation_ids': [CID], 'max_segments': 100})
+    batch = mcp_sse.execute_tool(
+        OWNER, 'get_conversations_by_ids', {'conversation_ids': [CID], 'max_segments': 100, 'format': 'segments'}
+    )
     output_validators['get_conversations_by_ids'].validate(batch)
     item = batch['conversations'][0]
     assert item['total_segments'] == 1200 and item['truncated']
@@ -340,7 +345,10 @@ def test_http_pages_and_bad_cursor_tool_error(stored, monkeypatch, path):
         'jsonrpc': '2.0',
         'id': 1,
         'method': 'tools/call',
-        'params': {'name': 'get_conversation_by_id', 'arguments': {'conversation_id': CID, 'max_segments': 1}},
+        'params': {
+            'name': 'get_conversation_by_id',
+            'arguments': {'conversation_id': CID, 'max_segments': 1, 'format': 'segments'},
+        },
     }
     with TestClient(app) as client:
         first = client.post(path, json=body)
@@ -377,7 +385,7 @@ def test_http_pages_and_bad_cursor_tool_error(stored, monkeypatch, path):
 
 def test_batch_shrinks_only_an_oversized_first_item_and_its_detail_cursor_resumes(stored):
     stored[0]['transcript_segments'] = [{'id': 's0', 'text': '漢' * 20_000}]
-    batch = mcp_sse.execute_tool(OWNER, 'get_conversations_by_ids', {'conversation_ids': [CID]})
+    batch = mcp_sse.execute_tool(OWNER, 'get_conversations_by_ids', {'conversation_ids': [CID], 'format': 'segments'})
     item = batch['conversations'][0]
     text = item['conversation']['transcript_segments'][0]['text']
     assert item['truncated'] and 0 < len(text) < 10_000
@@ -455,7 +463,7 @@ def test_batch_timezone_preserves_detail_wire_budget_and_cursor(stored):
     batch = mcp_sse.execute_tool(
         OWNER,
         'get_conversations_by_ids',
-        {'conversation_ids': [CID], 'max_segments': 1, 'timezone': 'America/New_York'},
+        {'conversation_ids': [CID], 'max_segments': 1, 'timezone': 'America/New_York', 'format': 'segments'},
     )
     item = batch['conversations'][0]
     assert item['conversation']['started_at'] == '2026-12-04T07:00:00-05:00'

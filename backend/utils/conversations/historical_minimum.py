@@ -74,6 +74,8 @@ class IdlePolicy(NamedTuple):
     opened: bool = False
     claim_title: bool = False
     exempt: bool = False
+    # The marker keeps the overview the title call returns (missing-target placement's recovered rows).
+    overview: bool = False
 
 
 def idle_policy(uid, conversation, trigger, first_open_at):
@@ -103,7 +105,9 @@ def idle_policy(uid, conversation, trigger, first_open_at):
 
     exempt = first_exempt or (mode == 'full' and trigger in _FULL_IDLE_TRIGGERS)
     authorize_idle_dispatch(uid, conversation.id, full=exempt, title=claim)
-    return IdlePolicy(mode, automatic and mode != 'full', opened_at is not None, claim, exempt)
+    return IdlePolicy(
+        mode, automatic and mode != 'full', opened_at is not None, claim, exempt, marker.get('overview') is True
+    )
 
 
 def apply_idle_minimum(uid, conversation, write, policy):
@@ -112,8 +116,10 @@ def apply_idle_minimum(uid, conversation, write, policy):
         from models.conversation_emoji import fallback_emoji
 
         try:
-            title, _ = generate_title(uid, conversation.get_transcript(False))
+            title, overview = generate_title(uid, conversation.get_transcript(False))
             conversation.structured.title = title
+            if policy.overview:
+                conversation.structured.overview = overview
             conversation.structured.title_provenance = None
             conversation.structured.emoji = fallback_emoji('', conversation.structured.category)
             write['structured'] = conversation.structured.model_dump()

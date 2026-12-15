@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"io"
 	"net"
+	"strings"
 	"testing"
 	"time"
 )
@@ -77,5 +79,79 @@ func TestCancelDuringReadReleasesSlot(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("blocked until call timeout")
+	}
+}
+
+// cancelOnReply holds a complete reply until the cancellation callback has
+// installed its past deadline, mirroring a reply already buffered by the OS.
+type cancelOnReply struct {
+	net.Conn
+	cancel      context.CancelFunc
+	interrupted chan struct{}
+	failReset   bool
+	deadline    time.Time
+}
+
+func (c *cancelOnReply) SetDeadline(d time.Time) error {
+	if d.IsZero() && c.failReset {
+		return net.ErrClosed
+	}
+	c.deadline = d
+	if d.Equal(time.Unix(1, 0)) {
+		close(c.interrupted)
+	}
+	return nil
+}
+
+func (c *cancelOnReply) Read(p []byte) (int, error) {
+	c.cancel()
+	select {
+	case <-c.interrupted:
+		return copy(p, "+PONG\r\n"), nil
+	case <-time.After(time.Second):
+		return 0, context.DeadlineExceeded
+	}
+}
+
+func TestCancelAfterReply(t *testing.T) {
+	t.Parallel()
+	for _, fail := range []bool{false, true} {
+		c, err := New(Config{Addr: "127.0.0.1:0"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		nc, peer := net.Pipe()
+		t.Cleanup(func() {
+			if closeErr := errors.Join(c.Close(), peer.Close(), nc.Close()); closeErr != nil {
+				t.Error(closeErr)
+			}
+		})
+		socket := &cancelOnReply{Conn: nc, cancel: cancel, interrupted: make(chan struct{}), failReset: fail}
+		c.put(&conn{nc: socket, r: bufio.NewReader(socket), w: bufio.NewWriter(io.Discard)})
+		v, err := c.Do(ctx, "PING")
+		if err != nil || v.Str != "PONG" {
+			t.Fatalf("reply=%v err=%v", v, err)
+		}
+		if fail {
+			if len(c.idle) != 0 {
+				t.Fatal("pooled connection after failed reset")
+			}
+		} else if len(c.idle) != 1 || !socket.deadline.IsZero() {
+			t.Fatalf("idle=%d deadline=%v", len(c.idle), socket.deadline)
+		}
+	}
+}
+
+func TestTransientArrayAlignment(t *testing.T) {
+	t.Parallel()
+	r := bufio.NewReader(strings.NewReader("*2\r\n*2\r\n-LOADING busy\r\n:1\r\n-ERR rejected\r\n+NEXT\r\n"))
+	_, err := decode(r, 0)
+	if e, ok := errors.AsType[*CallError](err); !ok || e.Kind != KindTransient || e.Code != "LOADING" {
+		t.Fatalf("first error: %v", err)
+	}
+	if v, err := decode(r, 0); err != nil || v.Str != "NEXT" {
+		t.Fatalf("misaligned reply: %v %v", v, err)
 	}
 }

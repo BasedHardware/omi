@@ -74,6 +74,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	codec := crypt.New(cfg.encryptionSecret)
 	objects := batchobjects.SessionObjects{Objects: storage.Objects, Bucket: s.bucket, Namespace: s.namespace, Codec: codec}
+	store.Plans = &sessionstore.PlanReader{Docs: docs, Clock: clock.System{}}
 	ops, intakes, steps := registerSessionMetrics(registry, store)
 	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts}
 	writer := batchconv.SessionWriter{Docs: docs, Codec: codec, Clock: clock.System{},
@@ -112,7 +113,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		closeRuntime()
 		return nil, err
 	}
-	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger}
+	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
 	return &sessionRuntime{handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, writer: writer, records: records,
 		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, outbox: outbox, close: closeRuntime}, nil
 }
@@ -139,7 +140,7 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 		}
 	}
 	steps.WithLabelValues("publish", "handoff")
-	registry.MustRegister(operations, intakes, units, steps)
+	registry.MustRegister(operations, intakes, units, steps, newCustodyCollector(store, clock.System{}))
 	return operations, intakes, steps
 }
 
@@ -236,41 +237,6 @@ func (s *sessionRuntime) tick(ctx context.Context, logger *slog.Logger, operatio
 			}
 		}
 	}
-}
-
-func (s *sessionRuntime) publish(ctx context.Context) error {
-	now := time.Now()
-	targets, err := s.privacy.PublicationTargets(ctx, now, 32)
-	if err != nil {
-		return err
-	}
-	var passErr error
-	for _, target := range targets {
-		if s.records.skip(target, now) {
-			continue
-		}
-		work, cancel := context.WithTimeout(ctx, 4*time.Second)
-		err := s.gpu.queue.Tenant(work, target.UID, func(scope *queue.Scope) error {
-			return scope.Subject(work, "session.publish", target.ID, func() error {
-				refused, err := s.privacy.PublicationRefused(work, target.UID, target.ID)
-				if err != nil || refused {
-					return err
-				}
-				return s.store.Publish(work, scope.Admitting(), target.ID, now, s.records.writer)
-			})
-		})
-		cancel()
-		if errors.Is(err, batchconv.ErrRecordRollover) {
-			s.records.park(target, now)
-			s.observeHandoff()
-			continue
-		}
-		if !errors.Is(err, queue.ErrErased) && !errors.Is(err, session.ErrAbsent) {
-			s.observeStep("publish", err)
-			passErr = errors.Join(passErr, err)
-		}
-	}
-	return passErr
 }
 
 func (s *sessionRuntime) summarize(ctx context.Context) error {

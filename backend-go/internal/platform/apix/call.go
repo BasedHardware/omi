@@ -79,4 +79,16 @@ func (c *call) Operation(name string) string {
 	return hex.EncodeToString(sum[:])[:rules.OperationIDLength]
 }
 
+// AccountingCall binds a synchronous ledger write for an already incurred cost
+// to its own bounded context. Preserve identity and the server shutdown fence.
+func AccountingCall(ctx context.Context, original Call) Call {
+	c, ok := original.(*call)
+	if !ok {
+		return original
+	}
+	ledger := *c
+	ledger.done = ctx.Err
+	return &ledger
+}
+
 func (c *call) sealed() {}

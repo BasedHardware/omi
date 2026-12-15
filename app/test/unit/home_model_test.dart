@@ -214,6 +214,19 @@ void main() {
     expect(prompt(), isNull);
   });
 
+  test('the confirmation of an automatic move to monthly waits for a declined charge and outranks the rest', () {
+    HomePrompt? prompt({bool p = false, bool v = false}) => homePrompt(
+        paymentIssue: p,
+        monthlyMove: true,
+        phoneOnlyAlert: true,
+        voiceProfileMissing: v,
+        freeMinutesWarning: true,
+        reviewWaiting: true);
+    expect(prompt(p: true), HomePrompt.payment);
+    expect(prompt(v: true), HomePrompt.monthlyMove);
+    expect(prompt(), HomePrompt.monthlyMove);
+  });
+
   test('a locked row in Today outranks Review and the empty-slot rows, not money or setup prompts', () {
     HomePrompt? prompt({bool p = false, bool m = false, bool o = false, bool r = false}) => homePrompt(
         paymentIssue: p,

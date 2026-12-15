@@ -38,7 +38,7 @@ type Config struct {
 	// DrainDelay is how long the server keeps accepting after shutdown starts and /readyz
 	// has turned 503, so the load balancer stops sending first.
 	DrainDelay time.Duration
-	// ShutdownTimeout is how long in-flight requests may finish after the drain delay.
+	// ShutdownTimeout is the shared API and ops grace after the drain delay.
 	// Serve requires it.
 	ShutdownTimeout time.Duration
 	// MaxHeaderBytes bounds the request header. Zero means 64 KiB.
@@ -55,6 +55,8 @@ type Config struct {
 	TrustedProxyHops int
 	// Fences are checked in this order after authentication and the deletion gate.
 	Fences []Fence
+	// ActivityHook is required only by routes declaring AuthWithActivityHooks.
+	ActivityHook ActivityHook
 }
 
 // DefaultTimeouts returns the duration Python gives each class when no environment
@@ -216,6 +218,11 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, p.name+" unavailable", http.StatusServiceUnavailable)
 			return
 		}
+	}
+	// A dependency check may have outlasted the start of shutdown.
+	if s.draining.Load() {
+		http.Error(w, "draining", http.StatusServiceUnavailable)
+		return
 	}
 	w.WriteHeader(http.StatusOK)
 }
