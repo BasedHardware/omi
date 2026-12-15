@@ -3,8 +3,8 @@
     python3 backend-go/parity/port_goldens/conv_split.py [--check]
 
 Reads `backend-go/parity/corpus/conversations-read/*.json` (`then.taps`, packed by `record`) and
-writes `backend-go/internal/adapters/conversationviews/readmodel/<component>/testdata/goldens/<case>.json.gz`:
-a gzipped JSON array of taps (`gunzip -c` to read one), each
+writes `backend-go/internal/adapters/conversationviews/readmodel/<component>/testdata/goldens/taps.json.gz`:
+one gzipped JSON array of that component's taps across all cases, in case order (`gunzip -c` to read one), each
 `{case, component, oracle, input, output | error}` (readmodel.Tap; replay with readmodel/readmodeltest).
 A derived case (`derived` set: its Python answer is not the Go target) is left out. `--check`
 writes nothing and fails when a file would change. Pure file work: no backend import.
@@ -51,18 +51,16 @@ def unpack(packed: dict) -> list:
 
 
 def planned() -> dict[Path, bytes]:
-    files: dict[Path, bytes] = {}
+    grouped = defaultdict(list)
     for path in sorted(CORPUS.glob('conversations-read-*.json')):
         case = json.loads(path.read_text(encoding='utf-8'))
         if case.get('derived') or not (case.get('then') or {}).get('taps'):
             continue
-        grouped = defaultdict(list)
         for tap in unpack(case['then']['taps']):
             if tap['component'] in COMPONENTS:
                 grouped[tap['component']].append({'case': case['id'], **tap})
-        for component, taps in grouped.items():
-            files[VIEWS / component / 'testdata' / 'goldens' / f'{case["id"]}.json.gz'] = canonical(taps)
-    return files
+    # One file per component: a file per case made the PR too many files for GitHub's compare.
+    return {VIEWS / c / 'testdata' / 'goldens' / 'taps.json.gz': canonical(taps) for c, taps in grouped.items()}
 
 
 def main(argv: list[str]) -> int:
@@ -79,10 +77,8 @@ def main(argv: list[str]) -> int:
     for p, data in files.items():
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data)
-    counts = defaultdict(int)
-    for p in files:
-        counts[p.parent.parent.parent.name] += 1
-    print('conv_split: ' + ' '.join(f'{c}={counts[c]}' for c in COMPONENTS))
+    counts = {p.parent.parent.parent.name: len(json.loads(gzip.decompress(data))) for p, data in files.items()}
+    print('conv_split: taps ' + ' '.join(f'{c}={counts.get(c, 0)}' for c in COMPONENTS))
     return 0
 
 
