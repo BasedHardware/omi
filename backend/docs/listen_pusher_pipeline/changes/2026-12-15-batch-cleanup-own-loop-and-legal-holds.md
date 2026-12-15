@@ -21,14 +21,19 @@ What changes:
   time, and each pass's budget counts only the time since the previous one, so two callers never exceed the
   pace. The delivered rate becomes the `batch_cleanup_pace` rule's pace (default 40 rows/s) as far as one pass's
   throughput allows.
-- `utils/batch_pipeline/retention.py`: the pass reads `legal_holds` (all documents, a handful; at most every
-  60 s) and, for an owner under an active hold, re-dates the row a day on with `cleanup_hold=legal_hold` and
+- `utils/batch_pipeline/retention.py`: after each page of due rows is read, and before any of its deletes
+  start, the pass reads `legal_holds` (all documents: 15, all active, on 2026-12-15). For an owner under an active
+  hold it re-dates the row a day on with `cleanup_hold=legal_hold` and
   no `expires_at`, sends no object delete and counts the row `held`. A pass that cannot read the holds, or finds
   more than 2,000, reads and deletes nothing (`mode=legal_holds_unknown`).
 
-Reads: `omi_batch_pipeline_cleanup_reads_total{source="legal_holds"}`, the number of hold documents once a minute
-(under 2,000 a day at today's handful). A held account's rows cost one read and one write a day once the scan
-reaches them.
+Reads: `omi_batch_pipeline_cleanup_reads_total{source="legal_holds"}`, the hold documents once per page with rows
+(500 rows): 15/500 = 3% of row reads, about 104k a day at 40 rows/s and 765k at 295. Under Margin's 26.4M/day
+the largest pace that fits becomes about 288 rows/s instead of 295; the release rule already sets the largest pace
+that fits. A held account's rows cost one read and one write a day once the scan reaches them.
+
+A hold placed while a page's deletes are running reaches the next page (seconds); `hold place` also puts a GCS
+temporary hold on the account's existing staging objects.
 
 Kill switches are unchanged: the rule at `{"rows_per_second": 0}` stops deletion within one pass;
 `OMI_GUARDED_SCAN_LEGACY=artifact_cleanup` returns to one 100-row page a pass. Reverting this change returns

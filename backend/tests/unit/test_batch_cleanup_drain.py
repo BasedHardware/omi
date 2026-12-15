@@ -729,7 +729,7 @@ def test_a_legally_held_owner_keeps_its_rows_and_objects_and_counts_held(table):
 
 
 @pytest.mark.parametrize('holds', ['unreadable', 'over_cap'])
-def test_a_pass_that_cannot_read_the_legal_holds_reads_and_deletes_nothing(table, monkeypatch, holds):
+def test_a_pass_that_cannot_read_the_legal_holds_deletes_nothing(table, monkeypatch, holds):
     table.add('due', NOW - timedelta(hours=2))
     if holds == 'unreadable':
 
@@ -743,14 +743,40 @@ def test_a_pass_that_cannot_read_the_legal_holds_reads_and_deletes_nothing(table
 
     monkeypatch.setattr(retention, '_read_legal_holds', read)
     assert retention.cleanup_completed_artifacts(Store(table), NOW, delete_uri=deleter(table)) == 0
-    assert table.calls == [] and 'due' in table.live and table.events == []
+    assert 'due' in table.live and table.events == []  # the page was read, nothing of it handed
+    assert retention.CLEANUP.after is None  # the bound stays before it
 
 
-def test_the_legal_holds_are_read_at_most_every_minute(table, monkeypatch):
+def test_a_hold_placed_between_pages_stops_its_owners_deletes_from_the_next_page(table, monkeypatch):
+    """Panel F1: the holds are read after each page is read and before any of its deletes start, not cached."""
+    for n in range(1200):
+        table.add(f'row-{n:05}', NOW - timedelta(days=30) + n * timedelta(seconds=1))
     reads = []
-    monkeypatch.setattr(retention, '_read_legal_holds', lambda _limit: reads.append(1) or [])
-    now = [1000.0]
-    for at in (1000.0, 1030.0, 1061.0):
-        now[0] = at
-        retention.cleanup_completed_artifacts(Store(table), NOW, delete_uri=deleter(table), clock=lambda: now[0])
-    assert len(reads) == 2  # the first pass, and the one a minute after it
+
+    def read(_limit):
+        reads.append(1)
+        return [] if len(reads) == 1 else [{'uid': OWNER, 'active': True}]  # placed after the first page
+
+    monkeypatch.setattr(retention, '_read_legal_holds', read)
+    # 100 rows a second over the first 20 s window: a budget of 2,000 rows, pages of 500.
+    assert retention.cleanup_completed_artifacts(Store(table), NOW, delete_uri=deleter(table), pace=100) == 500
+    assert len(reads) == 3  # one read per page with rows
+    assert len(table.legal_held) == 700 and not table.live
+    assert sum(1 for kind, _key in table.events if kind == 'object') == 500
+
+
+def test_a_failed_hold_read_mid_pass_hands_no_row_of_that_page(table, monkeypatch):
+    for n in range(700):
+        table.add(f'row-{n:05}', NOW - timedelta(days=30) + n * timedelta(seconds=1))
+    reads = []
+
+    def read(_limit):
+        reads.append(1)
+        if len(reads) > 1:
+            raise RuntimeError('holds unavailable')
+        return []
+
+    monkeypatch.setattr(retention, '_read_legal_holds', read)
+    assert retention.cleanup_completed_artifacts(Store(table), NOW, delete_uri=deleter(table), pace=100) == 500
+    assert len(table.live) == 200  # the second page waits; the next pass reads it again
+    assert retention.CLEANUP.after[1] == 'row-00499'
