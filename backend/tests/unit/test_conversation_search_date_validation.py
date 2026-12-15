@@ -282,6 +282,7 @@ conv.conversation_scan_db.CONVERSATION_SCAN_MAX_DOCUMENTS = 2000
 
 from utils.conversations.search import parse_search_date_range as _real_parse_search_date_range  # noqa: E402
 from utils.other.list_budget import (  # noqa: E402
+    LIST_READ_SERIALIZATION_HEADROOM_SECONDS as _real_list_read_serialization_headroom_seconds,
     REQUEST_STARTED_MONOTONIC_STATE_KEY as _real_request_started_state_key,
     ListReadBudgetExhausted as _real_list_read_budget_exhausted,
     list_read_budget_for_request as _real_list_read_budget_for_request,
@@ -292,6 +293,7 @@ conv.parse_search_date_range = _real_parse_search_date_range
 # The route's timeout wrapper uses these typed budget symbols even though the
 # rest of this suite stubs the module to keep router imports lightweight.
 conv.list_read_budget_for_request = _real_list_read_budget_for_request
+conv.LIST_READ_SERIALIZATION_HEADROOM_SECONDS = _real_list_read_serialization_headroom_seconds
 conv.resolve_list_read_max_documents = _real_resolve_list_read_max_documents
 conv.REQUEST_STARTED_MONOTONIC_STATE_KEY = _real_request_started_state_key
 conv.ListReadBudgetExhausted = _real_list_read_budget_exhausted
@@ -381,7 +383,7 @@ def test_named_speaker_is_validated_and_forwarded():
         resp = client.post('/v1/conversations/search', json={'query': 'hello', 'speaker_id': 'person-1'})
 
     assert resp.status_code == 200
-    mock_get_person.assert_called_once_with('test-uid', 'person-1')
+    mock_get_person.assert_called_once_with('test-uid', 'person-1', budget=mock_search.call_args.kwargs['read_budget'])
     assert mock_search.call_args.kwargs['speaker_id'] == 'person-1'
 
 
@@ -1066,14 +1068,11 @@ def test_speaker_browse_without_a_query_walks_firestore_past_the_latest_page():
     from utils.conversations.search import browse_conversations_by_speaker as real_browse
     from utils.conversations.search import conversation_matches_speaker as real_matcher
 
-    budget = MagicMock()
-    budget.truncated = False
     with (
         patch.object(conv, 'browse_conversations_by_speaker', real_browse),
         patch('utils.conversations.search.conversation_matches_speaker', real_matcher),
         patch.object(conv.users_db, 'get_person', return_value={'id': 'person-1'}),
         patch.object(conv, 'search_conversations') as mock_search,
-        patch.object(conv.conversation_scan_db, 'conversation_scan_budget', return_value=budget),
         patch.object(conv.conversation_scan_db, 'speaker_browse_scan', side_effect=lambda uid, **kwargs: iter(stream)),
     ):
         client = _client()
