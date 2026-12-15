@@ -114,12 +114,9 @@ func Resolve(r readmodel.ListRequest, f Facts) readmodel.HomeMode {
 // so the deletion marker is read once per request); rc is the Redis that holds Python's client
 // markers. env is a lookup with presence, like os.LookupEnv. Every failure reads as Python's
 // fallback and is listed in Facts.Faults, so there is no error.
-func ReadFacts(ctx context.Context, tx docstore.TenantReadTx, rc *redisx.Client, c *Caches, r readmodel.ListRequest, env func(string) (string, bool)) Facts {
+func ReadFacts(ctx context.Context, tx docstore.TenantReadTx, exists Exists, c *Caches, r readmodel.ListRequest, env func(string) (string, bool)) Facts {
 	return readFacts(r, env, c, reads{
-		exists: func(key string) (bool, error) {
-			v, err := rc.Do(ctx, "EXISTS", key)
-			return err == nil && v.Int > 0, err
-		},
+		exists: func(key string) (bool, error) { return exists(ctx, key) },
 		cohorts: func() (map[string]any, bool, error) {
 			var fields map[string]any
 			found, err := tx.RolloutCohorts(&fields)
@@ -131,6 +128,21 @@ func ReadFacts(ctx context.Context, tx docstore.TenantReadTx, rc *redisx.Client,
 			return fields, found, err
 		},
 	})
+}
+
+// Exists is Redis EXISTS on one key: the only Redis call the Home negotiation makes, so a
+// reader holding it cannot write Redis.
+type Exists func(ctx context.Context, key string) (bool, error)
+
+// RedisExists is Exists on rc, nil when rc is nil.
+func RedisExists(rc *redisx.Client) Exists {
+	if rc == nil {
+		return nil
+	}
+	return func(ctx context.Context, key string) (bool, error) {
+		v, err := rc.Do(ctx, "EXISTS", key)
+		return err == nil && v.Int > 0, err
+	}
 }
 
 // reads are ReadFacts' three stores, so the branch logic tests without servers.

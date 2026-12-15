@@ -341,7 +341,7 @@ func TestReadFactsOnEmulator(t *testing.T) {
 	var f Facts
 	*reads = nil
 	err := store.ReadTenant(ctx, live(uid), func(tx docstore.TenantReadTx) error {
-		f = ReadFacts(ctx, tx, rc, NewCaches(10), r, env)
+		f = ReadFacts(ctx, tx, RedisExists(rc), NewCaches(10), r, env)
 		var row map[string]any
 		_, err := tx.Get([]string{"conversations", "c1"}, &row) // the page's reads, same snapshot
 		return err

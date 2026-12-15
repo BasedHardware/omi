@@ -309,6 +309,16 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 12
+      # Without it, every Redis test (the apid deletion-marker cache among them) skips.
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 15
     steps:
       - name: Require a successful merge-group scope
         if: github.event_name == 'merge_group' && needs.port-task-tests.result != 'success'
@@ -337,10 +347,20 @@ jobs:
         env:
           BASE_SHA: ${{ needs.port-task-tests.outputs.group_base || github.event.pull_request.base.sha }}
         run: ./scripts/migrations-frozen.sh "$BASE_SHA"
+      # A service container takes no command line, so the password is set once it is up, as
+      # scripts/with-redis.sh starts its server (tests that check AUTH need one).
+      - name: Require a password on the test Redis
+        env:
+          REDIS_CONTAINER: ${{ job.services.redis.id }}
+        run: docker exec "$REDIS_CONTAINER" redis-cli CONFIG SET requirepass backend-go-test
       - name: make check
         env:
           TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres?sslmode=disable
           TEST_FIRESTORE_REQUIRED: "1"
+          # scripts/with-redis.sh then makes the Redis tests required instead of skipping.
+          REDIS_TEST_ADDR: 127.0.0.1:6379
+          # Not a secret: the public test password scripts/with-redis.sh also uses.
+          REDIS_TEST_PASSWORD: backend-go-test
         run: make check
 
   # The one context a ruleset requires (see the triggers above). It reports on

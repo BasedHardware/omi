@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
@@ -25,6 +26,7 @@ func (nopPort) Seal(context.Context, string, string) (sealOutcome, error)     { 
 func (nopPort) MarkFailed(context.Context, string, string) error              { return nil }
 func (nopPort) Abandon(context.Context, string, string, string) (bool, error) { return false, nil }
 func (nopPort) Mark(context.Context, string, []string) error                  { return nil }
+func (nopPort) Lease(string) tokenLease                                       { return tokenLease{} }
 
 // A binary builds a custody session only when every lane's port is present: any one missing
 // leaves custody incomplete, and serve refused.
@@ -46,5 +48,13 @@ func TestCustodyPortsAreCompleteOnlyWithEveryPort(t *testing.T) {
 		if p.complete() {
 			t.Fatalf("custody without %s must be incomplete", name)
 		}
+	}
+	// A binary without PUSHD_CUSTODY=live has no custody ports (wiring.go), and serve refuses it.
+	if (custodyPorts{}).complete() {
+		t.Fatal("no custody ports must be incomplete")
+	}
+	_, err := readConfig(liveEnv(map[string]string{"PUSHD_MODE": "serve", "PUSHD_DEV_WEBHOOKS": "live", "PUSHD_FCM": "live"}))
+	if err == nil || !strings.Contains(err.Error(), "PUSHD_CUSTODY=live") {
+		t.Fatalf("serve without custody ports: %v", err)
 	}
 }

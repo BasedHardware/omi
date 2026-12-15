@@ -131,10 +131,10 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 	operations = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_firestore_operations_total",
 		Help: "Firestore document operation attempts made by the Go session log."}, []string{"path", "operation"})
 	intakes = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_intake_total",
-		Help: "Go Batch workerd admission RPCs with a success or service error."}, []string{"outcome"})
+		Help: "Go Batch workerd admission RPCs with a success, a service error, or expired: refused because the owner proof expired before the admission could commit."}, []string{"outcome"})
 	units := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_completed_units_total",
 		Help: "Go Batch units newly settled successfully or admitted as silent."}, []string{"outcome"})
-	for _, outcome := range []string{"ok", "error"} {
+	for _, outcome := range []string{"ok", "error", "expired"} {
 		intakes.WithLabelValues(outcome)
 	}
 	for _, outcome := range []string{"complete", "silent"} {

@@ -485,11 +485,13 @@ def with_sync_ledger_fence_mode(payload: str) -> str:
 
 
 def with_account_cutover_enforcement(payload: str) -> str:
-    """Keep offline Cloud Run state fixtures aligned with the cutover fence default."""
+    """Keep offline Cloud Run state fixtures aligned with the defaults apid's W1 interlock pins (SCA-9189)."""
     return payload.replace(
         '        {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},',
         '        {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},\n'
-        '        {"name": "ACCOUNT_CUTOVER_ENFORCEMENT", "value": "off"},',
+        '        {"name": "ACCOUNT_CUTOVER_ENFORCEMENT", "value": "off"},\n'
+        '        {"name": "LOCKED_CONTENT_RESET_RECOVERY_ENABLED", "value": "false"},\n'
+        '        {"name": "DIRECTORY_ROUTING_MODE", "value": "off"},',
     )
 
 

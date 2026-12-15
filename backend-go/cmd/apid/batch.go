@@ -25,13 +25,17 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/privacywindow"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/telemetrystore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/usernotificationstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/writeacct"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -113,7 +117,7 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	if b.jwks, _, err = localAuth(os.Getenv("FIRESTORE_PROJECT"), os.Getenv("FIRESTORE_EMULATOR_HOST"), &b.githubConfig); err != nil {
 		return nil, err
 	}
-	selected, err := reg.resolve(opt.mode, opt.names)
+	selected, err := reg.resolveRoutes(opt.mode, opt.names, opt.writes)
 	if err != nil {
 		return nil, err
 	}
@@ -130,6 +134,11 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 		return nil, err
 	}
 	b.metrics = prometheus.NewRegistry()
+	// Only listed routes are counted; every other request passes through unscoped.
+	meter, err := writeacct.New(b.metrics, writeEffects(opt.writes))
+	if err != nil {
+		return nil, err
+	}
 	if b.docs != nil {
 		// APID_DELETION_MARKER_CACHE=off is the rollback: one Firestore read per gated request.
 		markerRedis := b.redis
@@ -146,14 +155,7 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	if _, err = rand.Read(salt); err != nil {
 		return nil, err
 	}
-	// In the local full-mode proof, count admissions without persisting user hints.
-	var hook apix.ActivityHook
-	if opt.mode == ModeFull && os.Getenv("FIRESTORE_EMULATOR_HOST") != "" {
-		counter := prometheus.NewCounter(prometheus.CounterOpts{Name: "omi_apid_emulator_activity_total", Help: "Activity admissions in the local full-mode proof."})
-		b.metrics.MustRegister(counter)
-		hook = func(context.Context, apix.Activity) { counter.Inc() }
-	}
-	server, err := apix.New(apix.Config{ActivityHook: hook, Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
+	server, err := apix.New(apix.Config{ActivityHook: b.activityHook(opt.mode), RequestScope: meter.Scope, Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
 		LogSalt: salt, ShutdownTimeout: shutdown}, auth, b, b, b.metrics, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err
@@ -161,7 +163,7 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	if err = b.readiness(server); err != nil {
 		return nil, err
 	}
-	if err = reg.mount(b, server, opt.mode, opt.names); err != nil {
+	if err = reg.mount(b, server, opt.mode, opt.names, opt.writes); err != nil {
 		return nil, err
 	}
 	for name, ask := range b.probes {
@@ -171,6 +173,55 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	}
 	return server, nil
 }
+
+// activityHook is the admission hook for AuthWithActivityHooks routes. Route-scoped
+// serving records Python's platform and device activity with the same writer and Redis
+// throttle keys the telemetry routes use. Without Redis the throttle would admit every
+// request, so there is no hook and such a route does not mount. The local full-mode
+// proof only counts admissions, persisting no user hints.
+func (b *batch) activityHook(mode SelectionMode) apix.ActivityHook {
+	switch {
+	case mode == ModeRoutes && b.docs != nil && b.redis != nil:
+		activity := usernotificationstore.NewActivity(usernotificationstore.New(b.docs), b.redis, clock.System{}, slog.Default())
+		return func(ctx context.Context, a apix.Activity) {
+			if client, ok := telemetrystore.ClientActivity(a.AppPlatform, a.DeviceIDHash, a.AppVersion); ok {
+				activity.Record(ctx, admitted{ctx.Err, a.Tenant}, client)
+			}
+		}
+	case mode == ModeFull && os.Getenv("FIRESTORE_EMULATOR_HOST") != "":
+		counter := prometheus.NewCounter(prometheus.CounterOpts{Name: "omi_apid_emulator_activity_total", Help: "Activity admissions in the local full-mode proof."})
+		b.metrics.MustRegister(counter)
+		return func(context.Context, apix.Activity) { counter.Inc() }
+	}
+	return nil
+}
+
+// writeEffects lists what each listed route writes, primary effect first. Every route
+// records activity, which may create users/{uid} and so rotate its batch privacy token.
+func writeEffects(routes map[RouteKey]bool) map[string][]writeacct.Effect {
+	own := map[string][]writeacct.Effect{
+		"POST /v1/users/desktop-usage/daily": {writeacct.UsageRow, writeacct.TZSeed, writeacct.TZHint},
+		"PATCH /v1/users/geolocation":        {writeacct.Geolocation},
+		"PATCH /v1/users/onboarding":         {writeacct.Onboarding},
+	}
+	effects := make(map[string][]writeacct.Effect, len(routes))
+	for key := range routes {
+		route := key.Method + " " + key.Pattern
+		effects[route] = append(slices.Clone(own[route]),
+			writeacct.ActivityUser, writeacct.ActivityDevice, writeacct.PrivacyToken, writeacct.PrivacyWindow)
+	}
+	return effects
+}
+
+// admitted is an admitted request's liveness for the activity hook, which runs before
+// the handler and so has no apix.Call. err is the request context's Err.
+type admitted struct {
+	err    func() error
+	tenant string
+}
+
+func (a admitted) Err() error     { return a.err() }
+func (a admitted) Tenant() string { return a.tenant }
 
 func (b *batch) configure(opts options) error {
 	for _, name := range opts.names {
@@ -226,11 +277,15 @@ func (b *batch) openSelected(startup context.Context, opt options, selected regi
 			return err
 		}
 	}
+	// A unit selected with full wiring (--mode=all, or owning a listed route) gets its queue.
 	// receipts/wait and the status poll read Go Batch session status from the same tables as
-	// userstail, in either mode.
-	audio := opt.mode == ModeFull && slices.Contains(opt.names, "userstail") ||
-		slices.Contains(opt.names, synchttp.ReceiptsWaitName) || slices.Contains(opt.names, synchttp.StatusPollName)
-	if audio || opt.mode == ModeFull && slices.Contains(opt.names, "action-items") {
+	// userstail, in any mode.
+	fullUnit := func(name string) bool {
+		return slices.ContainsFunc(selected, func(d UnitDescriptor) bool { return d.Declaration.Name == name && d.Mode == ModeFull })
+	}
+	audio := fullUnit("userstail") || slices.Contains(opt.names, synchttp.ReceiptsWaitName) ||
+		slices.Contains(opt.names, synchttp.StatusPollName)
+	if audio || fullUnit("action-items") {
 		return b.openQueue(startup, audio)
 	}
 	return nil
@@ -310,6 +365,7 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 	if err != nil {
 		return errors.New("cannot open Firestore")
 	}
+	docs.OnPrivacyCommits(privacyCommits(b.redis, project, primary.Database))
 	b.docs, b.primary = docs, primary
 	receipts := slices.Contains(names, synchttp.ReceiptsWaitName)
 	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || receipts {
@@ -333,6 +389,15 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 		b.flags = edgestore.NewFlags(cfg, clock.System{}, slog.Default())
 	}
 	return b.configureAuth(auth, project)
+}
+
+// privacyCommits invalidates Python's batch privacy decision cache after every commit that
+// rotates an owner's token, as Python's writers do, on the same Redis. None without Redis.
+func privacyCommits(redis *redisx.Client, project, database string) docstore.PrivacyCommits {
+	if redis == nil {
+		return nil
+	}
+	return privacywindow.New(redis, clock.System{}, project, database).Invalidate
 }
 
 func (b *batch) configureAuth(auth apix.Authenticators, project string) error {

@@ -205,7 +205,7 @@ def write_openapi(unit: str) -> int:
     freeze_clock(parse_instant('2026-01-02T03:04:05Z'))
     seed_ids(1)
     stub = ProviderStub([])
-    app, _ = _hermetic_app('demo-parity-openapi', stub, _Blocked())
+    app, _ = _hermetic_app('demo-parity-openapi', stub, _Blocked(), unit)
     stub.close()
     sliced = openapi_slice(app.openapi(), routes)
     if not sliced['paths']:
