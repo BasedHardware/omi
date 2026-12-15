@@ -3,13 +3,16 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).with_name("mobile_store_version.py")
 SPEC = importlib.util.spec_from_file_location("mobile_store_version", SCRIPT)
@@ -36,6 +39,36 @@ def snapshots(
 
 
 class MobileStoreVersionTests(unittest.TestCase):
+    def test_automatic_shorebird_builds_cannot_share_a_release_across_platforms(self) -> None:
+        # Both stores shipped 1.0.611+1776 from different commits.
+        def allocate(platform: str, floor: int, switches: dict[str, str]) -> tuple[str, int]:
+            payload = {
+                "testflight": {"stdout": json.dumps({"version": "1.0.611", "buildNumber": floor})},
+                "app_store": {"stdout": '{"version":"1.0.610","buildNumber":1772}'},
+                "play": {"stdout": str(floor)},
+                "play_bundles": {"stdout": "[]"},
+                "play_production": {"stdout": '{"track":"production","releases":[]}'},
+            }
+            with patch.dict(os.environ, switches, clear=True), patch("sys.stdin", io.StringIO(json.dumps(payload))):
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    store.main(["--platform", platform, "--pubspec-version", "1.0.0+1", "--input", "-"])
+            plan = json.loads(out.getvalue())
+            return plan["version"], plan["build_number"]
+
+        both = {"OMI_SHOREBIRD_IOS": "true", "OMI_SHOREBIRD_ANDROID": "true"}
+        self.assertEqual(allocate("ios", 1775, both), ("1.0.611", 1776))
+        self.assertEqual(allocate("android", 1775, both), ("1.0.611", 1777))
+        self.assertEqual(allocate("ios", 1776, both), ("1.0.611", 1778))
+        self.assertEqual(allocate("android", 1776, both), ("1.0.611", 1777))
+        self.assertEqual(allocate("android", 1775, {"OMI_SHOREBIRD_IOS": "true"}), ("1.0.611", 1776))
+        self.assertEqual(allocate("ios", 1776, {"OMI_SHOREBIRD_IOS": "false"}), ("1.0.611", 1777))
+
+    def test_shorebird_build_number_never_wraps(self) -> None:
+        maximum = store.MAX_BUILD_NUMBER
+        self.assertEqual(store.shorebird_plan(store.ReleasePlan("ios", "1.0.611", maximum)).build_number, maximum)
+        with self.assertRaises(store.StoreLookupError):
+            store.shorebird_plan(store.ReleasePlan("android", "1.0.611", maximum))
+
     def test_blank_successful_reads_are_empty_history(self) -> None:
         self.assertEqual(store.parse_app_store_output("", provider="testflight").status, "empty")
         self.assertEqual(store.parse_play_output("\n").status, "empty")
