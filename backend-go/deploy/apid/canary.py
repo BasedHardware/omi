@@ -63,21 +63,7 @@ def _to_apid(r: dict) -> bool:
 
 
 def current_weight(snapshot: dict) -> int:
-    """The update-policy stage, refusing while any other rule sends traffic to apid.
-
-    gcp_backend.yml's apid-install and apid-rollback guard calls this, so a live domain-unit
-    wave (wave_plan.py) blocks a pod roll just as the update-policy route does.
-    """
-    weight = stage(snapshot)
-    matcher = _matcher(snapshot)
-    others = [r for r in matcher.get('pathRules', []) if PATH not in r['paths'] and _to_apid(r)]
-    if matcher.get('defaultService') == TARGET or others:
-        raise ValueError('other URL-map rules route traffic to apid; plan every wave_plan.py wave to 0 first')
-    return weight
-
-
-def stage(snapshot: dict) -> int:
-    """The update-policy stage alone: other apid rules do not block stepping this route."""
+    """The update-policy stage. Other apid rules (wave_plan.py waves) do not affect it."""
     matcher = _matcher(snapshot)
     if _fallthrough(matcher) != INCUMBENT:
         raise ValueError('the canary path does not fall through to the backend incumbent')
@@ -98,7 +84,7 @@ def plan(snapshot: dict, from_weight: int, to_weight: int) -> dict:
         raise ValueError('a forward change must advance one stage')
     if to_weight < from_weight and to_weight != CONTRACT['inverseWeight']:
         raise ValueError('a backward change must return to weight 0')
-    if stage(snapshot) != from_weight:
+    if current_weight(snapshot) != from_weight:
         raise ValueError('the live route differs from the expected stage')
     matchers = deepcopy(snapshot['pathMatchers'])
     matcher = _matcher({**snapshot, 'pathMatchers': matchers})

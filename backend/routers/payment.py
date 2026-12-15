@@ -16,6 +16,7 @@ from utils.billing_reads import billing_read_budget, read_billing_db, read_billi
 from config import prepaid_code_redeem as prepaid_code_config
 from config import play_billing as play_billing_config
 from config import prepaid_year
+from config.subscription_promo import promo_subscription_payload
 from utils import late_subscription_event
 import functools
 import os
@@ -1986,14 +1987,29 @@ async def _end_refunded_cancel_grace(event: dict) -> dict:
     return await _write_cancel_grace_end(event, uid, subscription_obj, current, rebuilt)
 
 
+def _promo_fallback_subscription(uid: str, now: int) -> Optional[Subscription]:
+    """Restore an unexpired ``subscription_promo`` floor when a paid Stripe subscription ends."""
+    promo = users_db.get_user_subscription_promo(uid)
+    payload = promo_subscription_payload(promo, now=datetime.fromtimestamp(now, tz=timezone.utc))
+    if payload is None:
+        return None
+    plan = PlanType(payload['plan'])
+    return Subscription(**payload, limits=get_plan_limits(plan))
+
+
 async def _write_cancel_grace_end(
     event: dict, uid: str, subscription_obj: dict, current: Subscription, basic: Subscription
 ) -> dict:
-    """Store ``basic`` (or the same plan to an earlier date) over the grace ``current``; the transaction rechecks
-    the row and deletion authority."""
+    """Store ``basic`` (or an unexpired promo fallback / shortened paid grace) over ``current``;
+    the transaction rechecks the row and deletion authority."""
+    target = basic
+    if not is_paid_plan(target.plan):
+        promo_fallback = await run_blocking(db_executor, _promo_fallback_subscription, uid, int(time.time()))
+        if promo_fallback is not None:
+            target = promo_fallback
     try:
         outcome = await run_blocking(
-            db_executor, users_db.update_user_subscription, uid, basic.model_dump(), expected_stripe_grace=current
+            db_executor, users_db.update_user_subscription, uid, target.model_dump(), expected_stripe_grace=current
         )
     except FirestoreNotFound:
         logger.warning(f"Stripe webhook: user {uid} not found in Firestore, skipping {event['type']} grace end")
@@ -2004,7 +2020,11 @@ async def _write_cancel_grace_end(
         raise HTTPException(status_code=503, detail='Subscription term changed while ending invoice grace')
     if outcome == 'applied':
         await run_blocking(db_executor, set_credits_invalidation_signal, uid)
-        change = f'Shortened (to {basic.current_period_end})' if is_paid_plan(basic.plan) else 'Ended'
+        change = (
+            f'Shortened (to {basic.current_period_end})'
+            if is_paid_plan(basic.plan)
+            else ('Restored promo after ending' if is_paid_plan(target.plan) else 'Ended')
+        )
         logger.info(
             f"{change} paid-through grace for user {uid}: {event['type']} {event['data']['object'].get('id')} "
             f"for canceled sub {subscription_obj.get('id')}."
@@ -2357,6 +2377,20 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                 if decision.next_state is None:
                     raise ValueError('Subscription transition requires a projected state')
                 new_subscription = decision.next_state
+                projected_stripe_subscription = new_subscription
+                if (
+                    not is_paid_plan(new_subscription.plan)
+                    and subscription_obj.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES
+                    and not _cancel_grace_window_open(graced, now)
+                ):
+                    promo_fallback = await run_blocking(db_executor, _promo_fallback_subscription, uid, now)
+                    if promo_fallback is not None:
+                        logger.info(
+                            f"Restoring unexpired promo plan {promo_fallback.plan.value} for user {uid} "
+                            f"until {promo_fallback.current_period_end} after terminal Stripe sub "
+                            f"{subscription_obj.get('id')}."
+                        )
+                        new_subscription = promo_fallback
                 adopted_active_paid = decision.adopted_active_paid
                 if adopted_active_paid and new_subscription.stripe_subscription_id == subscription_obj.get('id'):
                     logger.info(
@@ -2418,7 +2452,7 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             uid,
                             subscription_obj,
                             event.get('data', {}).get('previous_attributes'),
-                            new_subscription,
+                            projected_stripe_subscription,
                             billing_owner_confirmed,
                             event.get('created'),
                         )

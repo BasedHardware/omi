@@ -98,3 +98,4 @@
 {"method":"GET","path":"/v1/users/store-recording-permission"}
 {"method":"GET","path":"/v1/users/training-data-opt-in"}
 {"method":"GET","path":"/v1/users/transcription-preferences"}
+{"method":"GET","path":"/v2/sync-local-files/bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
