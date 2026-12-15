@@ -1,7 +1,9 @@
 // Derived by python3 tool/perf_shell.py from main.dart. Do not hand edit.
-// Extracted shell SHA256 (imports, telemetry field, builder chain): c8d85735273aa1dfa5a8d849fd4a195ae1c11fe9cbda2e7ba032e22acb58fcc6
+// Extracted shell SHA256 (imports, telemetry field, builder chain): 4d19ec331b1200162cb5d0909ab918e5b66e903ab60d51d834f845e53748fab9
 // ignore_for_file: unused_import, unnecessary_import
 import 'package:omi/services/live_preview/live_preview_setup.dart';
+import 'package:omi/services/app_update/patch_updates.dart';
+import 'package:shorebird_code_push/shorebird_code_push.dart';
 import 'package:omi/services/on_device/on_device_background.dart';
 import 'package:omi/services/onboarding_sync_runtime.dart';
 import 'package:omi/env/physical_qualification.dart';
