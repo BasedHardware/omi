@@ -23,6 +23,13 @@ SYNC, LISTEN, INTEGRATION = ROOT + "backend-sync-be", ROOT + "backend-listen-be"
 NAMES = list(wave_plan.WAVES)
 
 
+@pytest.fixture(autouse=True)
+def walk_every_wave(monkeypatch):
+    # These tests walk every wave's stages on the map; the low-traffic floor (2D) is a planning
+    # acceptance, tested in test_wave_plan.py, not a property of the route rules.
+    monkeypatch.setattr(wave_plan, "low_traffic", lambda w: False)
+
+
 def live(*apid_rules):
     """The shape of the live api.omi.me matcher on 2026-12-14 (fingerprint IMW9xmyB20M=)."""
     return {
@@ -272,7 +279,8 @@ def test_a_carried_rule_steps_back_to_zero_and_forward_in_the_method_scoped_form
 def test_each_wave_walks_on_route_rules_with_one_match_rule_per_method(name):
     start = converted(live(canary.rule(100)))
     snap = start
-    for before, after in zip(wave_plan.STAGES, wave_plan.STAGES[1:]):
+    st = wave_plan.stages(wave_plan.wave(name))  # receipts-wait has its own stages
+    for before, after in zip(st, st[1:]):
         snap = apply(snap, wave_plan.plan(snap, name, before, after))
         assert wave_plan.current_weight(snap, name) == after
         assert apply(snap, wave_plan.plan(snap, name, after, 0))["pathMatchers"] == start["pathMatchers"]
@@ -283,7 +291,8 @@ def test_each_wave_walks_on_route_rules_with_one_match_rule_per_method(name):
     for r in w["routes"]:
         probe = urlmap.sample(wave_plan.url_path(r))
         assert urlmap.resolve(m, r["method"], probe) == {"service": canary.TARGET}
-        for method in ("POST", "PATCH", "DELETE", "OPTIONS"):
+        own = {x["method"] for x in w["routes"] if wave_plan.url_path(x) == wave_plan.url_path(r)}
+        for method in {"POST", "PATCH", "DELETE", "OPTIONS"} - own:  # 2D and receipts-wait move POSTs
             assert urlmap.resolve(m, method, probe) == {"service": canary.INCUMBENT}
     assert canary.current_weight(snap) == 100
 
@@ -413,12 +422,13 @@ def test_every_stage_and_inverse_keeps_every_test_true():
         assert_tests_hold(apply(snap, canary.plan(snap, after, 0)))
         seen += 2
     for name in NAMES:
-        for before, after in zip(wave_plan.STAGES, wave_plan.STAGES[1:]):
+        st = wave_plan.stages(wave_plan.wave(name))
+        for before, after in zip(st, st[1:]):
             snap = apply(snap, wave_plan.plan(snap, name, before, after))
             assert_tests_hold(snap)
             assert_tests_hold(apply(snap, wave_plan.plan(snap, name, after, 0)))
             seen += 2
-    assert seen == 2 * (len(canary.STAGES) - 1) + 2 * len(NAMES) * (len(wave_plan.STAGES) - 1)
+    assert seen == 2 * (len(canary.STAGES) - 1) + 2 * sum(len(wave_plan.stages(wave_plan.wave(n))) - 1 for n in NAMES)
     assert snap["tests"][0] == {"host": "apps.omi.me", "path": "/", "service": ROOT + "apps-be"}
 
 
