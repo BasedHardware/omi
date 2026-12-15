@@ -253,10 +253,8 @@ def test_audit_refuses_a_unit_with_no_read_only_route():
 
 
 # Production backend-p7011d70-43692 and backend-p7233630-41874 at ro-prod 2026-12-15T14:12Z:
-# CALLS_RECAP_MODE=off, REVIEW_SURFACE_MODE=on, OPEN_LOOPS_ENABLED unset. Walks and stage tests
-# plan 2C (review preconditions) against it.
-OPEN_LOOPS_BACKEND = {"backend-prod-00001": [{"name": "CALLS_RECAP_MODE", "value": "off"},
-                                             {"name": "REVIEW_SURFACE_MODE", "value": "on"}]}
+# REVIEW_SURFACE_MODE=on. Walks and stage tests plan 2C (review-surface precondition) against it.
+OPEN_LOOPS_BACKEND = {"backend-prod-00001": [{"name": "REVIEW_SURFACE_MODE", "value": "on"}]}
 
 
 CONTRACT_WAVES = {w["name"]: w for w in deepcopy(wave_plan.CONTRACT["waves"])}
@@ -502,8 +500,8 @@ def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ce
     assert sized == {"2A": 128, "2B": 300, "2C": 10, "2D": 10, "receipts-wait": 300, "P1": 300, "P2": 12}
     assert int(6034 / 24 * 0.10 / 2) == 12  # P2, sized
     assert int(61644 / 24 * 0.10 / 2) == 128  # 2A, sized
-    assert 2638 / 24 * 0.10 / 2 < 10 <= 2638 / 24 * 0.10  # 2C: the floor, and still plannable
-    assert [w["name"] for w in wave_plan.CONTRACT["waves"] if wave_plan.low_traffic(w)] == ["2D"]
+    assert 61 / 24 * 0.10 < 10  # 2C (open-loops out): under the floor, so it plans with an acceptance like 2D
+    assert [w["name"] for w in wave_plan.CONTRACT["waves"] if wave_plan.low_traffic(w)] == ["2C", "2D"]
     # Every other gate condition is canary.json's, apart from the measured latency cap.
     own = ("minCanaryRequests", "maxP99Ms")
     assert {k: v for k, v in wave_plan.slo(wave_plan.wave("2C")).items() if k not in own} == {
@@ -899,34 +897,29 @@ def backend(**changes):
 def test_2c_keeps_only_the_routes_cleared_to_the_leaf():
     keys = {wave_plan.route_key(r) for r in wave_plan.wave("2C")["routes"]}
     # /count and /hidden-noise-counts are out until Go ports Python's reads and arithmetic;
-    # reconcile 503s a page holding a message with files, memories, evidence or charts.
-    out = {"GET /v1/conversations/count", "GET /v1/conversations/hidden-noise-counts", "GET /v2/desktop/messages/reconcile"}
-    assert keys == {"GET /v1/entities", "GET /v1/review/open-loops", "GET /v1/review/changes",
-                    "GET /v1/users/stats/chat-messages"}
+    # reconcile 503s a page holding a message with files, memories, evidence or charts;
+    # open-loops is out until Go reads OPEN_LOOPS_ENABLED (and the recap mode) per request as
+    # Python does: a precondition read only at planning cannot follow a flag flipped later.
+    out = {"GET /v1/conversations/count", "GET /v1/conversations/hidden-noise-counts",
+           "GET /v2/desktop/messages/reconcile", "GET /v1/review/open-loops"}
+    assert keys == {"GET /v1/entities", "GET /v1/review/changes", "GET /v1/users/stats/chat-messages"}
     assert not any(k.split(" ", 1)[1] in wave_plan.paths(w) for w in wave_plan.CONTRACT["waves"] for k in out)
-    # The conversation drift list does not apply; only the open-loops one does.
-    assert [n for n, _ in wave_plan.route_preconditions(wave_plan.wave("2C"))] == ["review-open-loops", "review-surface"]
+    assert [n for n, _ in wave_plan.route_preconditions(wave_plan.wave("2C"))] == ["review-surface"]
 
 
-def test_open_loops_equals_python_only_while_recap_mode_is_off_and_the_route_is_on():
+def test_the_review_routes_equal_python_only_while_the_review_surface_is_on():
     w = wave_plan.wave("2C")
     assert wave_plan.backend_drift(w, OPEN_LOOPS_BACKEND) == ([], [])
-    on = ("REVIEW_SURFACE_MODE", "on")
     env = lambda *entries: {"backend-prod-00001": [{"name": n, "value": v} for n, v in entries]}
-    for entries, problem in (((("CALLS_RECAP_MODE", "serve"), on), "CALLS_RECAP_MODE must be the mode word 'off'"),
-                             # refactor_modes reads `false` as the mode's default (shadow), not off.
-                             ((("CALLS_RECAP_MODE", "false"), on), "Python reads 'false' as its default mode"),
-                             ((on,), "CALLS_RECAP_MODE must be the mode word 'off'"),
-                             ((("CALLS_RECAP_MODE", "off"), ("OPEN_LOOPS_ENABLED", "false"), on), "OPEN_LOOPS_ENABLED='false' is off"),
-                             # routers/review.py:44-49 404s every review route unless the surface is on.
-                             ((("CALLS_RECAP_MODE", "off"),), "REVIEW_SURFACE_MODE is None on backend, 'on'"),
-                             ((("CALLS_RECAP_MODE", "off"), ("REVIEW_SURFACE_MODE", "off")), "REVIEW_SURFACE_MODE is 'off' on backend")):
+    # routers/review.py:44-49 404s every review route unless the surface is on.
+    for entries, problem in (((), "REVIEW_SURFACE_MODE is None on backend, 'on'"),
+                             ((("REVIEW_SURFACE_MODE", "off"),), "REVIEW_SURFACE_MODE is 'off' on backend")):
         problems, _ = wave_plan.backend_drift(w, env(*entries))
         assert len(problems) == 1 and problem in problems[0], problems
     with pytest.raises(ValueError, match="names outside the drift list"):
-        wave_plan.backend_drift(w, env(("CALLS_RECAP_MODE", "off"), ("OMI_LIST_READ_MAX_DOCUMENTS", "5")))
-    with pytest.raises(ValueError, match="CALLS_RECAP_MODE"):
-        wave_plan.plan(snapshot(), "2C", 0, 10, backend_env=env(("CALLS_RECAP_MODE", "serve")))
+        wave_plan.backend_drift(w, env(("REVIEW_SURFACE_MODE", "on"), ("CALLS_RECAP_MODE", "off")))
+    with pytest.raises(ValueError, match="REVIEW_SURFACE_MODE"):
+        wave_plan.plan(snapshot(), "2C", 0, 10, low_traffic_accepted_by="test", backend_env=env(("REVIEW_SURFACE_MODE", "off")))
 
 
 def test_conversation_reads_plan_only_when_backend_matches_what_go_assumes(monkeypatch):
@@ -1036,7 +1029,7 @@ def test_unscraped_or_unexported_refusals_hold_and_no_flag_accepts_them(monkeypa
 def test_backend_env_names_cli():
     out = subprocess.run([sys.executable, HERE / "wave_plan.py", "backend-env-names", "--wave", "2C"],
                          capture_output=True, text=True, check=True)
-    assert json.loads(out.stdout) == ["CALLS_RECAP_MODE", "OPEN_LOOPS_ENABLED", "REVIEW_SURFACE_MODE"]
+    assert json.loads(out.stdout) == ["REVIEW_SURFACE_MODE"]
     out = subprocess.run([sys.executable, HERE / "wave_plan.py", "backend-env-names", "--wave", "2A"],
                          capture_output=True, text=True, check=True)
     assert json.loads(out.stdout) == []

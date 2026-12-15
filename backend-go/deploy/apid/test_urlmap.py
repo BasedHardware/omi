@@ -25,12 +25,7 @@ NAMES = list(wave_plan.WAVES)
 
 
 # Production backend-p7011d70-43692 and backend-p7233630-41874 at ro-prod 2026-12-15T14:12Z:
-# CALLS_RECAP_MODE=off, REVIEW_SURFACE_MODE=on, OPEN_LOOPS_ENABLED unset. Walks and stage tests
-# plan 2C (review preconditions) against it.
-OPEN_LOOPS_BACKEND = {"backend-prod-00001": [{"name": "CALLS_RECAP_MODE", "value": "off"},
-                                             {"name": "REVIEW_SURFACE_MODE", "value": "on"}]}
-
-
+# REVIEW_SURFACE_MODE=on. Walks and stage tests plan 2C (review-surface precondition) against it.
 CONTRACT_WAVES = {w["name"]: w for w in deepcopy(wave_plan.CONTRACT["waves"])}
 
 
