@@ -460,7 +460,9 @@ class _AppShellState extends State<AppShell> {
       // Not awaited: the picker must not open on the bundled list while the
       // served one is in flight, but the rest of startup should not wait.
       homeProvider.loadLanguagesThenSetupPrimary();
-      context.read<UserProvider>().initialize();
+      final userProvider = context.read<UserProvider>();
+      userProvider.initialize();
+      unawaited(homeProvider.syncPendingPrimaryLanguage(userProvider));
       context.read<PeopleProvider>().initialize();
       try {
         await PlatformManager.instance.intercom.syncCurrentUser();

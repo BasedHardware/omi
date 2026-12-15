@@ -1043,7 +1043,10 @@ class AuthService {
       final session = captureSessionSnapshot();
       if (session == null) return;
       final pendingSourceAtStart = OnboardingSyncRuntime.hasPendingAcquisitionSource;
-      final localSourceAtStart = SharedPreferencesUtil().foundOmiSource;
+      final prefs = SharedPreferencesUtil();
+      final localSourceAtStart = prefs.foundOmiSource;
+      final pendingLanguageAtStart = prefs.pendingPrimaryLanguage.isNotEmpty;
+      final languageRevisionAtStart = prefs.primaryLanguageWriteRevision;
       final state = await getUserOnboardingState();
       if (state != null && isSessionSnapshotCurrent(session)) {
         if (state['completed'] == true) {
@@ -1058,11 +1061,19 @@ class AuthService {
             SharedPreferencesUtil().foundOmiSource == localSourceAtStart) {
           SharedPreferencesUtil().foundOmiSource = acquisitionSource;
         }
-        // Restore language from server if not already set locally
+        // A stale GET can return after the pending choice has already synced.
+        bool canRestoreLanguage() =>
+            !pendingLanguageAtStart &&
+            prefs.pendingPrimaryLanguage.isEmpty &&
+            prefs.primaryLanguageWriteRevision == languageRevisionAtStart;
+        if (!canRestoreLanguage()) return;
         final serverLanguage = await getUserPrimaryLanguage();
-        if (serverLanguage != null && serverLanguage.isNotEmpty && isSessionSnapshotCurrent(session)) {
-          SharedPreferencesUtil().userPrimaryLanguage = serverLanguage;
-          SharedPreferencesUtil().hasSetPrimaryLanguage = true;
+        if (serverLanguage != null &&
+            serverLanguage.isNotEmpty &&
+            isSessionSnapshotCurrent(session) &&
+            canRestoreLanguage()) {
+          prefs.userPrimaryLanguage = serverLanguage;
+          prefs.hasSetPrimaryLanguage = true;
         }
       }
     } catch (e) {
