@@ -36,7 +36,7 @@ REVISION = "a" * 40
 NAMES = [w["name"] for w in wave_plan.CONTRACT["waves"]]
 REAL_INSTALL = wave_plan.apid_install_drift
 # Waves path rules can hold. The poll waves select requests by query, which needs route rules.
-PATH_NAMES = [w["name"] for w in wave_plan.CONTRACT["waves"] if not any(wave_plan.predicates(r) for r in w["routes"])]
+PATH_NAMES = [w["name"] for w in wave_plan.CONTRACT["waves"] if not any(wave_plan.predicates(r) or r.get("urlPath", "").startswith("^") for r in w["routes"])]
 LISTEN = canary.ROOT + "custom-domains-api-omi-me-backend-listen-49a4-be"
 SYNC = canary.ROOT + "sync-be"
 
@@ -69,7 +69,9 @@ def test_waves_are_disjoint_cumulative_and_leave_the_canary_path_alone():
         assert {r["unit"] for r in w["routes"]} <= set(allow)
         for r in w["routes"]:
             assert r["method"] in ("GET", "HEAD", "POST")
-            if "{" in r["pattern"] and wave_plan.predicates(r):
+            if w["name"] == "status-poll":
+                assert r["urlPath"] == "^/v2/sync-local-files/bp_go_[a-f0-9]{64}$"
+            elif "{" in r["pattern"] and wave_plan.predicates(r):
                 assert "urlPath" not in r  # route rules hold the template itself
             elif "{" in r["pattern"]:
                 assert r["urlPath"].endswith("*") and r["pattern"].startswith(r["urlPath"][:-1])
@@ -501,7 +503,7 @@ def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ce
     # (lead decision, SCA-9164), floor 10, ceiling 300.
     assert wave_plan.SLO["minWindowMinutes"] == 15
     sized = {w["name"]: wave_plan.slo(w)["minCanaryRequests"] for w in wave_plan.CONTRACT["waves"]}
-    assert sized == {"2A": 32, "2B": 90, "2C": 10, "2D": 10, "receipts-wait": 116, "P1": 140, "P2": 10}
+    assert sized == {"2A": 32, "2B": 90, "2C": 10, "2D": 10, "receipts-wait": 116, "P1": 140, "P2": 10, "status-poll": 10}
     # Sized in the rows Logging keeps: every error and a tenth of the successes.
     assert int(((125699 - 70882) + 70882 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 32  # 2A, sized
     assert int(((28552 - 25416) + 25416 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 2  # P2: the floor binds
@@ -511,7 +513,7 @@ def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ce
     assert wave_plan.logged_daily(wave_plan.wave("P1")) == pytest.approx(21 + 2691464 * 0.10)
     # 429s are sampled like successes (panel F1, #28728): receipts-wait's 5 count as half a row.
     assert wave_plan.logged_daily(wave_plan.wave("receipts-wait")) == pytest.approx(325 + (2237942 + 5) * 0.10)
-    assert [w["name"] for w in wave_plan.CONTRACT["waves"] if wave_plan.low_traffic(w)] == ["2C", "2D"]
+    assert [w["name"] for w in wave_plan.CONTRACT["waves"] if wave_plan.low_traffic(w)] == ["2C", "2D", "status-poll"]
     # Every other gate condition is canary.json's, apart from the measured latency cap.
     own = ("minCanaryRequests", "maxP99Ms")
     assert {k: v for k, v in wave_plan.slo(wave_plan.wave("2C")).items() if k not in own} == {
@@ -1166,3 +1168,12 @@ def test_a_pod_replaced_inside_the_window_holds_as_its_own_reason():
                     {"pods__created": {"apid-a": "2026-12-15T14:56:51Z"}}):
         with pytest.raises(ValueError, match="window.start` and `pods.created"):
             wave_plan.gate(observation("2A", **missing), "2A", REVISION, 10)
+
+
+@pytest.mark.parametrize("minutes,requests,expected", [(14, 10, "HOLD"), (15, 9, "HOLD"), (15, 10, "ADVANCE")])
+def test_status_poll_sample_gate(minutes, requests, expected):
+    w = wave_plan.wave("status-poll")
+    assert wave_plan.stages(w) == (0, 10, 100)
+    assert w["allowlist"] == [*wave_plan.wave("P2")["allowlist"], "synchttp-status-poll"]
+    obs = observation("status-poll", window_minutes=minutes, canary__requests=requests)
+    assert wave_plan.gate(obs, "status-poll", REVISION, 10)["decision"] == expected

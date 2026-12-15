@@ -228,3 +228,15 @@ def test_the_backend_read_keeps_only_drift_names_and_secret_references(monkeypat
         {'name': 'CONVERSATIONS_V3_LIVE_RECAP_COHORT'}]
     with pytest.raises(ValueError, match='positive traffic'):
         wave_observe.serving_revisions({'status': {'traffic': [{'revisionName': 'r', 'percent': 0}]}})
+
+
+def test_status_poll_sample_excludes_legacy_malformed_and_head():
+    path = '/v2/sync-local-files/bp_go_' + 'ab' * 32
+    obs = observe('status-poll', [
+        entry('GET', 200, path + '?surface_open=true'), entry('GET', 200, path, BACKEND),
+        entry('GET', 404, path[:-1], BACKEND), entry('GET', 200, path.replace('bp_go_', 'bp_'), BACKEND),
+        entry('HEAD', 200, path, BACKEND), entry('HEAD', 200, path),
+    ])
+    assert obs['canary']['requests'] == obs['incumbent']['requests'] == 1
+    assert obs['canary']['non_get']['requests'] == 1
+    assert '/v2/sync-local-files/bp_go_[a-f0-9]{64}' in wave_observe.log_filter(wave_plan.wave('status-poll'), 'a', 'b')
