@@ -9,6 +9,7 @@ printed patch itself behind the map fingerprint.
   python3 wave_plan.py audit APID_ROUTES.json PYTHON_ROUTES.json
   python3 wave_plan.py values --wave 2A
   python3 wave_plan.py backend-env-names --wave W   # names to read on backend for a conversation-read wave
+  python3 wave_plan.py drift MAP.json --backend-env ENV.json   # routed waves vs the serving backend; exit 1 on drift
   python3 wave_plan.py current URLMAP.json --wave 2A
   python3 wave_plan.py plan URLMAP.json --wave 2A --from-weight 0 --to-weight 10
   python3 wave_plan.py gate OBSERVATION.json --wave 2A --revision <40 hex> --weight 10 [--accept-unobserved "GET /x" ...]
@@ -299,13 +300,17 @@ def backend_drift(w: dict, backend_env: dict | None) -> tuple[list[str], list[st
     for revision, entries in sorted(backend_env.items()):
         allowed = {n for _, pre in pres for n in pre['backendEnv'].get('secretRefs', [])}
         # Cloud Run omits `value` for an empty plain variable: only `valueFrom` marks a reference.
+        # A name that flips between plain value and secret reference is drift, not a bad read: the
+        # gate rolls back and `drift` names it (panel F3, #28730). Neither side's value is read.
         secret = {e['name'] for e in entries if 'valueFrom' in e}
-        if secret - allowed or any('valueFrom' not in e and e['name'] in allowed for e in entries):
-            raise ValueError(f'{revision}: {sorted(secret - allowed) or sorted(allowed)}: a drift-list value is a '
-                             'plain {name, value}; a secretRefs name is its {name, valueFrom} reference; read no secret')
-        env = {e['name']: e.get('value', '') for e in entries if 'valueFrom' not in e}
-        if (set(env) | secret) - set(names):
-            raise ValueError(f'{revision}: names outside the drift list: {sorted((set(env) | secret) - set(names))}')
+        problems += [f'{revision}: {n} is a secret reference where Go reads a plain value; read no secret'
+                     for n in sorted(secret - allowed)]
+        problems += [f'{revision}: {n} is a plain value where a secret reference belongs; read no secret'
+                     for n in sorted({e['name'] for e in entries if 'valueFrom' not in e} & allowed)]
+        secret &= allowed
+        env = {e['name']: e.get('value', '') for e in entries if 'valueFrom' not in e and e['name'] not in allowed}
+        if {e['name'] for e in entries} - set(names):
+            raise ValueError(f'{revision}: names outside the drift list: {sorted({e["name"] for e in entries} - set(names))}')
         notes += [f'{revision}: {n} comes from a secret reference; not read' for n in sorted(secret)]
         for pname, pre in pres:
             rules, at = pre['backendEnv'], f'{revision} ({pname})'
@@ -330,6 +335,26 @@ def backend_drift(w: dict, backend_env: dict | None) -> tuple[list[str], list[st
     for pname, pre in pres:
         notes += [f'by hand ({pname}): {item}' for item in pre.get('byHand', [])]
     return problems, notes
+
+
+def wave_backend_env(w: dict, backend_env: dict) -> dict:
+    """`backend_env` cut to wave `w`'s drift names, so one dump read for several waves checks each."""
+    names = set(backend_env_names(w))
+    return {revision: [e for e in entries if e['name'] in names] for revision, entries in backend_env.items()}
+
+
+def routed_drift(snapshot: dict, backend_env: dict) -> dict:
+    """{wave: refusals} for every wave the live map routes above weight 0 whose backend
+    preconditions the serving backend no longer meets. Python reads these variables per request,
+    so a backend roll can break a routed wave between stage decisions (SCA-9167)."""
+    out = {}
+    for w in CONTRACT['waves']:
+        if not backend_env_names(w) or current_weight(snapshot, w['name']) == 0:
+            continue
+        problems, _ = backend_drift(w, wave_backend_env(w, backend_env))
+        if problems:
+            out[w['name']] = problems
+    return out
 
 
 def apid_compared_names(w: dict) -> list[str]:
@@ -582,6 +607,13 @@ def gate(observation: dict, name: str, revision: str, weight: int, accept_unobse
             thin.append(f'unpaired:{k}')
         elif level not in ('url', 'pattern'):
             raise ValueError(f'unknown parity level {level!r} for {k}')
+    if backend_env_names(w):
+        # The backend can roll inside the window: a drift-list variable that no longer holds what
+        # Go assumes rolls the stage back, like a 5xx. An unread backend is never read as clean.
+        if 'backend_env' not in observation:
+            raise ValueError(f'wave {name} has backend preconditions: the observation must carry `backend_env`, '
+                             'the drift names on every serving backend revision (wave_observe.py reads them)')
+        breaches += [f'drift:{p}' for p in backend_drift(w, wave_backend_env(w, observation['backend_env']))[0]]
     for pname, pre in route_preconditions(w):
         # Each counted refusal is a request Go declined where Python serves: any at all stops the
         # ramp (LANES.md); no flag accepts it.
@@ -726,7 +758,7 @@ def main(argv: list[str]) -> int:
     v = sub.add_parser('values')
     v.add_argument('--wave', required=True)
     n = sub.add_parser('backend-env-names')
-    n.add_argument('--wave', required=True)
+    n.add_argument('--wave', help='one wave; without it, every wave\'s drift names (for `drift`)')
     c = sub.add_parser('current')
     c.add_argument('snapshot', type=Path)
     c.add_argument('--wave', required=True)
@@ -756,6 +788,10 @@ def main(argv: list[str]) -> int:
     o = sub.add_parser('restore')
     o.add_argument('saved', type=Path)
     o.add_argument('live', type=Path)
+    x = sub.add_parser('drift', help='check every wave routed above 0 against the serving backend; exit 1 on drift')
+    x.add_argument('snapshot', type=Path)
+    x.add_argument('--backend-env', type=Path, required=True, metavar='ENV.json',
+                   help='{revision: [{name, value}]} of the drift names of every routed wave, on every serving revision')
     g = sub.add_parser('gate')
     g.add_argument('observation', type=Path)
     g.add_argument('--wave', required=True)
@@ -778,7 +814,12 @@ def main(argv: list[str]) -> int:
         if args.command == 'values':
             result = values(args.wave)
         elif args.command == 'backend-env-names':
-            result = backend_env_names(wave(args.wave))
+            result = (backend_env_names(wave(args.wave)) if args.wave else
+                      sorted({n for w in CONTRACT['waves'] for n in backend_env_names(w)}))
+        elif args.command == 'drift':
+            drift = routed_drift(json.loads(args.snapshot.read_text()), json.loads(args.backend_env.read_text()))
+            print(json.dumps({'clean': not drift, 'drift': drift}, indent=2))
+            return 1 if drift else 0
         elif args.command == 'current':
             result = {'wave': args.wave, 'weight': current_weight(json.loads(args.snapshot.read_text()), args.wave)}
         elif args.command == 'restore':

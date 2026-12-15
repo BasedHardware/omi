@@ -835,6 +835,34 @@ write_map() {
    apid must pre-initialize its route/reason series), or has a series with fewer than two samples
    in the window, which `increase()` cannot count (`refusals-unsampled`). No flag accepts any of these: an unknown
    count is never read as zero.
+
+   **Drift while routed** (SCA-9167). Python reads the drift-list variables per request, so a
+   `backend` roll can break a wave that `plan` cleared. For a wave with backend preconditions
+   (2C, P1, P2, and the conversation waves), `wave_observe.py` reads the drift names on every
+   serving `backend` revision when it collects (only those names; a secret reference stays a
+   reference), and `gate` returns `ROLLBACK` on any refusal `plan` would make, reported as
+   `drift:<revision> (<precondition>): <variable> ...`. An observation without that read is refused.
+   The read is taken at collection, not throughout the window: a roll and roll-back inside one
+   window is not seen.
+
+   Nothing runs the gate after a wave reaches 100%. `wave_plan.py drift MAP.json --backend-env ENV.json`
+   checks every wave the live map routes above 0 against the serving backend and exits 1, naming
+   the wave, revision and variable, when one has drifted. Until a caller exists (Release's decision),
+   **re-check by hand at every `backend` promotion while any such wave is routed**, after the new
+   revision takes traffic, at `ro-prod`:
+
+   ```sh
+   gcloud compute url-maps describe custom-domains-49a4 --global --format=json > MAP.json
+   names="$(python3 wave_plan.py backend-env-names)"   # every wave's drift names
+   for REV in $(gcloud run services describe backend --region us-central1 --format=json \
+       | jq -r '.status.traffic[] | select(.percent > 0) | .revisionName'); do
+     gcloud run revisions describe "$REV" --region us-central1 --format=json \
+       | jq --arg r "$REV" --argjson n "$names" '{($r): [.spec.containers[0].env[] | select(.name as $x | $n | index($x))]}'
+   done | jq -s add > ENV.json
+   python3 wave_plan.py drift MAP.json --backend-env ENV.json
+   ```
+
+   Exit 1 means `plan --from-weight <stage> --to-weight 0` for each named wave, from a fresh describe.
 2. `ro-prod`: `gcloud compute url-maps describe custom-domains-49a4 --global --format=json > MAP.json`,
    then `python3 wave_plan.py current MAP.json --wave W` must print the stage you expect.
 3. `python3 wave_plan.py plan MAP.json --wave W --from-weight F --to-weight T > patch.json`. The

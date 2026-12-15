@@ -1,7 +1,9 @@
 """Build one wave stage's gate observation (OBS.json) from production reads.
 
 Reads only, at the `ro-prod` agent tier: the api.omi.me load-balancer request logs for the
-wave's paths over one window, the apid pods (`kubectl get` and `kubectl top`), and, for a wave
+wave's paths over one window, the apid pods (`kubectl get` and `kubectl top`), for a wave with
+backend preconditions the drift names on every serving Cloud Run `backend` revision (only those
+names; a secret reference is kept as its reference), and, for a wave
 with a refusal counter (conversation reads), that counter and apid's scrape coverage from
 Managed Prometheus (the chart's `prod-omi-apid` PodMonitoring). Prints the
 observation `wave_plan.py gate` takes. Request URLs stay in memory; only counts are printed.
@@ -51,6 +53,7 @@ FIELDS = ('httpRequest.requestMethod', 'httpRequest.status', 'httpRequest.latenc
           'httpRequest.requestUrl', 'resource.labels.backend_service_name')
 LOG_LAG = timedelta(minutes=5)
 PREFLIGHT = canary.CONTRACT['slo']['corsPreflight']
+BACKEND_SERVICE, BACKEND_REGION = 'backend', 'us-central1'
 
 
 def _pattern_re(pattern: str) -> re.Pattern:
@@ -290,6 +293,37 @@ def _prom(query: str, at: str) -> list:
     return data['data']['result']
 
 
+def serving_revisions(service: dict) -> list[str]:
+    """The Cloud Run revisions with positive traffic, from `gcloud run services describe -o json`."""
+    revisions = sorted({t['revisionName'] for t in service.get('status', {}).get('traffic', [])
+                        if t.get('percent', 0) > 0 and t.get('revisionName')})
+    if not revisions:
+        raise ValueError('backend has no revision with positive traffic')
+    return revisions
+
+
+def drift_entries(revision: dict, names: list[str], secret_names: tuple = ()) -> list[dict]:
+    """Only the drift names of one revision's env, as wave_plan.backend_drift takes them: a plain
+    {name, value} (Cloud Run omits an empty value) or the {name, valueFrom} reference. No other
+    variable is kept, and no secret is read: a secret_names entry set as a plain value keeps its
+    name only (panel F2, #28730), which backend_drift reports as drift."""
+    out = []
+    for e in revision['spec']['containers'][0].get('env', []):
+        if e['name'] in names:
+            keys = ('name', 'valueFrom') if e['name'] in secret_names else ('name', 'value', 'valueFrom')
+            out.append({k: e[k] for k in keys if k in e})
+    return out
+
+
+def backend_env(names: list[str], secret_names: tuple = ()) -> dict:
+    """{revision: drift entries} for every serving `backend` revision, read now."""
+    gcloud = ['gcloud', 'run', '--project', PROJECT, '--region', BACKEND_REGION, '--format=json']
+    service = json.loads(_run([*gcloud[:2], 'services', 'describe', BACKEND_SERVICE, *gcloud[2:]]))
+    return {rev: drift_entries(json.loads(_run([*gcloud[:2], 'revisions', 'describe', rev, *gcloud[2:]])), names,
+                                 secret_names)
+            for rev in serving_revisions(service)}
+
+
 def _utc(value: str) -> datetime:
     t = datetime.fromisoformat(value.replace('Z', '+00:00'))
     if t.tzinfo is None:
@@ -319,6 +353,11 @@ def main(argv: list[str]) -> int:
         pod_list = json.loads(_run([*kube, 'get', 'pods', '-l', SELECTOR, '-o', 'json']))
         revisions, pod_health = pods(pod_list, _run([*kube, 'top', 'pods', '-l', SELECTOR, '--no-headers']))
         obs.update(revisions=revisions, pods=pod_health, window={'start': iso(start), 'end': iso(end)})
+        names = wave_plan.backend_env_names(w)
+        if names:
+            # Read at collection time: a backend roll during the window shows as its new revision.
+            secret_names = {n for _, pre in wave_plan.route_preconditions(w) for n in pre['backendEnv'].get('secretRefs', [])}
+            obs['backend_env'] = backend_env(names, tuple(secret_names))
         counters = {pre['refusalCounter'] for _, pre in wave_plan.route_preconditions(w) if pre.get('refusalCounter')}
         if len(counters) > 1:
             raise ValueError(f'wave {args.wave} names more than one refusal counter: {sorted(counters)}')
