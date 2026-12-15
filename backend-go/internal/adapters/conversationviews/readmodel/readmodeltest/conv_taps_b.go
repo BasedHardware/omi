@@ -3,6 +3,7 @@ package readmodeltest
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -27,11 +28,10 @@ type Given struct {
 func LoadGiven(tb testing.TB, caseID string) Given {
 	tb.Helper()
 	_, self, _, _ := runtime.Caller(0)
-	path := filepath.Join(filepath.Dir(self), "..", "..", "..", "..", "..", "parity", "corpus",
-		"conversations-read", caseID+".json")
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		tb.Fatalf("given: %v", err)
+	corpus := filepath.Join(filepath.Dir(self), "..", "..", "..", "..", "..", "parity", "corpus", "conversations-read")
+	raw, readErr := fs.ReadFile(os.DirFS(corpus), caseID+".json")
+	if readErr != nil {
+		tb.Fatalf("given: %v", readErr)
 	}
 	var file struct {
 		Given struct {
@@ -49,10 +49,11 @@ func LoadGiven(tb testing.TB, caseID string) Given {
 	g := Given{Clock: clock.UTC(), Docs: map[string]map[string]any{}}
 	for docPath, doc := range file.Given.Firestore {
 		decoded, err := DecodeValue(json.RawMessage(`{"mapValue":` + string(doc) + `}`))
-		if err != nil {
+		fields, isMap := decoded.(map[string]any)
+		if err != nil || !isMap {
 			tb.Fatalf("given: %s %s: %v", caseID, docPath, err)
 		}
-		g.Docs[docPath] = decoded.(map[string]any)
+		g.Docs[docPath] = fields
 	}
 	return g
 }
@@ -76,19 +77,23 @@ func (s *TenantStore) Get(path []string, dst any) (bool, error) {
 	full := strings.Join(append([]string{"users", s.Owner}, path...), "/")
 	doc, found := s.Docs[full]
 	if found {
-		*target = deepCopy(doc).(map[string]any)
+		*target = copyMap(doc)
 	}
 	return found, nil
+}
+
+func copyMap(m map[string]any) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, item := range m {
+		out[k] = deepCopy(item)
+	}
+	return out
 }
 
 func deepCopy(v any) any {
 	switch x := v.(type) {
 	case map[string]any:
-		out := make(map[string]any, len(x))
-		for k, item := range x {
-			out[k] = deepCopy(item)
-		}
-		return out
+		return copyMap(x)
 	case []any:
 		out := make([]any, len(x))
 		for i, item := range x {
@@ -97,4 +102,14 @@ func deepCopy(v any) any {
 		return out
 	}
 	return v
+}
+
+// Output is the tap's recorded output by key: return, and mutated and firestore_reads where the
+// recorder kept them. It is empty for a tap that raised.
+func Output(tb testing.TB, tap Tap) map[string]any {
+	tb.Helper()
+	if tap.Error != "" {
+		return map[string]any{}
+	}
+	return mapOf(tb, tap, tap.Output)
 }

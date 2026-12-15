@@ -30,7 +30,7 @@ func TestRecordedTaps(t *testing.T) {
 	c := crypt.New(readmodeltest.RecorderSecret)
 	multipart := map[string]readmodeltest.Tap{}
 	for _, tap := range readmodeltest.Load(t, "../storedcodec/testdata/goldens", oracleMultipart) {
-		raw, _ := readmodeltest.Input(t, tap)["raw_segments"].(map[string]any)
+		raw := asMap(readmodeltest.Input(t, tap)["raw_segments"])
 		multipart[tap.Case+"/"+asString(raw["conversation_id"])] = tap
 	}
 	facts := map[string][]readmodeltest.Tap{}
@@ -46,9 +46,10 @@ func TestRecordedTaps(t *testing.T) {
 			givens[tap.Case] = g
 		}
 		t.Run(fmt.Sprintf("%03d-%s", i, strings.TrimPrefix(tap.Case, "conversations-read-")), func(t *testing.T) {
+			t.Parallel()
 			in := readmodeltest.Input(t, tap)
 			uid := asString(in["uid"])
-			fields, _ := in["conversation_data"].(map[string]any)
+			fields := asMap(in["conversation_data"]) // nil for Python's None
 			stored := readmodel.Stored{ID: asString(fields["id"]), Fields: fields}
 			transcript := recordedTranscript(t, c, uid, fields, multipart[tap.Case+"/"+asString(fields["id"])])
 			row, present, err := Prepare(stored, transcript, uid, c, pythonReveal(c, uid),

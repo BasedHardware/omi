@@ -2,11 +2,12 @@ package storedcodec
 
 import (
 	"errors"
-	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/readmodeltest"
 )
 
 // Where Python's decoders accept more than Go's, Go refuses with ErrUnprovable and the
@@ -112,7 +113,7 @@ func TestMultipartPartJSON(t *testing.T) {
 			}
 			if tc.outcome == outcomeOK {
 				want := []any{map[string]any{"id": "p1", "text": "a"}, map[string]any{"id": "t"}}
-				if !reflect.DeepEqual(got.Segments, want) || !reflect.DeepEqual(got.PartEnds, []int{1, 2}) {
+				if !readmodeltest.Same(got.Segments, want) || !slices.Equal(got.PartEnds, []int{1, 2}) {
 					t.Fatalf("segments %#v ends %v", got.Segments, got.PartEnds)
 				}
 			}

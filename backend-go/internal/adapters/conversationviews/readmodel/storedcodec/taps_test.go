@@ -28,8 +28,12 @@ func TestRecordedTaps(t *testing.T) {
 		}
 		oracle := tap.Oracle[strings.LastIndex(tap.Oracle, ":")+1:]
 		t.Run(fmt.Sprintf("%03d-%s-%s", i, strings.TrimPrefix(tap.Case, "conversations-read-"), oracle), func(t *testing.T) {
+			t.Parallel()
 			in := readmodeltest.Input(t, tap)
-			uid, _ := in["uid"].(string)
+			uid, isUID := in["uid"].(string)
+			if !isUID {
+				t.Fatalf("uid %#v", in["uid"])
+			}
 			switch oracle {
 			case "_reveal_json_value":
 				replayReveal(t, c, tap, in, uid)
@@ -37,7 +41,10 @@ func TestRecordedTaps(t *testing.T) {
 				got := Transcript(c, uid, map[string]any{"transcript_segments": in["raw_segments"]}, partsOf(g, uid))
 				replayTranscript(t, tap, got, in["raw_segments"] != nil, readmodeltest.Return(t, tap))
 			case "_decrypt_conversation_data":
-				data, _ := in["conversation_data"].(map[string]any)
+				data, isMap := in["conversation_data"].(map[string]any)
+				if !isMap {
+					t.Fatalf("conversation_data %T", in["conversation_data"])
+				}
 				got := Transcript(c, uid, data, partsOf(g, uid))
 				_, present := data["transcript_segments"]
 				var want any
@@ -55,7 +62,10 @@ func TestRecordedTaps(t *testing.T) {
 
 func replayReveal(t *testing.T, c crypt.Codec, tap readmodeltest.Tap, in map[string]any, uid string) {
 	t.Helper()
-	compressed, _ := in["compressed"].(bool)
+	compressed, isBool := in["compressed"].(bool)
+	if !isBool {
+		t.Fatalf("compressed %#v", in["compressed"])
+	}
 	got, err := RevealJSON(c, uid, in["raw"], compressed)
 	if tap.Error != "" {
 		if err == nil {
@@ -98,11 +108,17 @@ func replayTranscript(t *testing.T, tap readmodeltest.Tap, got readmodel.Transcr
 // stored blob in manifest order, nil where the part document does not exist.
 func partsOf(g readmodeltest.Given, uid string) func(map[string]any) ([]any, error) {
 	return func(m map[string]any) ([]any, error) {
-		cid, _ := m["conversation_id"].(string)
-		keys, _ := m["parts"].([]any)
+		cid, isCID := m["conversation_id"].(string)
+		keys, isList := m["parts"].([]any)
+		if !isCID || !isList {
+			return nil, fmt.Errorf("manifest conversation_id %T parts %T", m["conversation_id"], m["parts"])
+		}
 		blobs := make([]any, len(keys))
 		for i, key := range keys {
-			name, _ := key.(string)
+			name, isName := key.(string)
+			if !isName {
+				return nil, fmt.Errorf("part key %T", key)
+			}
 			if doc, ok := g.Docs["users/"+uid+"/conversations/"+cid+"/transcript_parts/"+name]; ok {
 				blobs[i] = doc["blob"]
 			}

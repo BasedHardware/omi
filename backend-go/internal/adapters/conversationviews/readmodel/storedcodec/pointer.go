@@ -298,30 +298,9 @@ func pyJSONString(b *strings.Builder, s string) {
 
 // decodePart is transcript_multipart._decode_part. aad is nil without a body codec.
 func decodePart(c crypt.Codec, owner string, aad []byte, blob any, limit int64) (list []any, used int64, ok, unprovable bool) {
-	var data []byte
-	switch b := blob.(type) {
-	case []byte:
-		data = b
-		if aad != nil {
-			var err error
-			if data, err = c.OpenAAD(owner, base64.StdEncoding.EncodeToString(b), aad); err != nil {
-				return nil, 0, false, false
-			}
-		}
-	case string:
-		if aad != nil {
-			return nil, 0, false, false
-		}
-		plain, err := decrypt(c, owner, b)
-		if errors.Is(err, ErrUnprovable) {
-			return nil, 0, false, true // Python's lenient base64 may open it; its size is unknown
-		}
-		if err != nil || plain == b {
-			return nil, 0, false, false
-		}
-		if data, err = fromHex(plain); err != nil {
-			return nil, 0, false, false
-		}
+	data, opened, unprovable := openPart(c, owner, aad, blob)
+	if !opened {
+		return nil, 0, false, unprovable // a lenient-base64 part's size is unknown: 0
 	}
 	src := bytes.NewReader(data)
 	z, err := zlib.NewReader(src)
@@ -345,6 +324,33 @@ func decodePart(c crypt.Codec, owner string, aad []byte, blob any, limit int64) 
 		return nil, 0, false, false
 	}
 	return list, int64(len(decoded)), true, false
+}
+
+// openPart is the first half of _decode_part: the compressed bytes of a part. unprovable
+// reports a ciphertext Python's lenient base64 may open where Go's does not.
+func openPart(c crypt.Codec, owner string, aad []byte, blob any) (data []byte, ok, unprovable bool) {
+	switch b := blob.(type) {
+	case []byte:
+		if aad == nil {
+			return b, true, false
+		}
+		data, err := c.OpenAAD(owner, base64.StdEncoding.EncodeToString(b), aad)
+		return data, err == nil, false
+	case string:
+		if aad != nil {
+			return nil, false, false
+		}
+		plain, err := decrypt(c, owner, b)
+		if errors.Is(err, ErrUnprovable) {
+			return nil, false, true
+		}
+		if err != nil || plain == b {
+			return nil, false, false
+		}
+		data, err := fromHex(plain)
+		return data, err == nil, false
+	}
+	return nil, true, false
 }
 
 // partJSON is json.loads on a part's decoded bytes. Every other stored value is decoded as
