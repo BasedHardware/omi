@@ -34,9 +34,10 @@ type store struct {
 }
 
 // New returns the Source for owner's reads in tx. Window and Hydrate charge nothing: page
-// fill charges their rows one at a time, as Python's budgeted_stream_iter does. Get, Photos
-// and Subscription charge b one document for each document that exists, as
-// budgeted_document_get does. The deadline reaches Firestore through the context the caller
+// fill charges their rows one at a time, as Python's budgeted_stream_iter does. Get and
+// Photos charge b one document for each document that exists, as budgeted_document_get does.
+// Subscription charges nothing: Python reads it through no list budget on either path
+// (paid_lock_recovery.eligible from routers/conversations.py:302). The deadline reaches Firestore through the context the caller
 // gave ReadTenant.
 func New(tx docstore.TenantReadTx, owner string, b *readmodel.Budget) readmodel.Source {
 	return store{tx: tx, owner: owner, budget: b}
@@ -207,18 +208,15 @@ func (s store) Photos(id string) ([]any, error) {
 // Subscription model parses them, then a paid plan whose current_period_end is missing, 0
 // or before now reads as the default active basic plan. An absent document or field is the
 // default active basic plan, 'free' is basic, 'pro' is architect
-// (LADDER_V1_RETIRE_PRO_ALIAS_ENABLED unset), and any other value fails the parse. The
-// owner's document charges one when it exists.
+// (LADDER_V1_RETIRE_PRO_ALIAS_ENABLED unset), and any other value fails the parse. It
+// charges the page budget nothing: on the list path Python reads it in finish_page's lock heal
+// (routers/conversations.py:1651, :302), outside ListReadBudget, and the detail path has no
+// list budget.
 func (s store) Subscription(now time.Time) (active, isPaid bool, err error) {
 	var user map[string]any
 	found, err := s.tx.Get(nil, &user)
 	if err != nil {
 		return false, false, err
-	}
-	if found {
-		if err := s.charge(1); err != nil {
-			return false, false, err
-		}
 	}
 	raw, ok := user["subscription"]
 	if !found || !ok {

@@ -221,7 +221,7 @@ func replayPage(t *testing.T, tap readmodeltest.Tap, in map[string]any, nb neigh
 	var scout func(map[string]any) bool
 	hideHome := as[bool](in["hide_home"])
 	includeRecordings := as[bool](in["include_recordings"])
-	scout = scoutHidden(includeRecordings, hideHome) // OMI_LIST_LEAN_SKIP_ENABLED is unset: on
+	scout = Scout(includeRecordings, hideHome) // OMI_LIST_LEAN_SKIP_ENABLED is unset in every case: on
 	clk := &ticks{base: recordedNow}
 	var cur *readmodel.Position
 	if token, ok := in["cursor"].(string); ok {
