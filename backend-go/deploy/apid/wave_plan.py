@@ -1,16 +1,17 @@
 """Stage whole domain-unit waves of apid's read-only routes on api.omi.me.
 
 The update-policy canary (canary.py) moves one path through 0, 1, 10, 50 and 100. A wave moves
-every path in one waves.json entry at once through 0, 10 and 100, with the same instant inverse
+every path in one waves.json entry at once through 0, 10 and 100 (or the wave's own `stages`), with the same instant inverse
 to 0 (ruling event:ev-73f94d3ea8b259915710). Pure functions; no cloud reads or writes. The
-deployer supplies the URL-map snapshot, the route dumps and the observations, and applies the
+deployer supplies the URL-map snapshot, the route dumps and the observations (wave_observe.py), and applies the
 printed patch itself behind the map fingerprint.
 
   python3 wave_plan.py audit APID_ROUTES.json PYTHON_ROUTES.json
   python3 wave_plan.py values --wave 2A
+  python3 wave_plan.py backend-env-names --wave W   # names to read on backend for a conversation-read wave
   python3 wave_plan.py current URLMAP.json --wave 2A
   python3 wave_plan.py plan URLMAP.json --wave 2A --from-weight 0 --to-weight 10
-  python3 wave_plan.py gate OBSERVATION.json --wave 2A --revision <40 hex> --weight 10
+  python3 wave_plan.py gate OBSERVATION.json --wave 2A --revision <40 hex> --weight 10 [--accept-unobserved "GET /x" ...]
   python3 wave_plan.py guard URLMAP.json MANIFEST.yaml   # gcp_backend.yml apid-install/rollback
   python3 wave_plan.py convert URLMAP.json > CONVERTED.json
   python3 wave_plan.py diff URLMAP.json CONVERTED.json [--apid APID_ROUTES.json --python PYTHON_ROUTES.json]
@@ -40,6 +41,37 @@ CONTRACT = json.loads((Path(__file__).parent / 'waves.json').read_text())
 STAGES = tuple(CONTRACT['stages'])
 WAVES = {w['name']: w for w in CONTRACT['waves']}
 SLO = {**canary.CONTRACT['slo'], **CONTRACT['sloOverrides']}
+
+
+def stages(w: dict) -> tuple:
+    """A wave's stages: the contract default (0, 10, 100) unless the wave names its own."""
+    return tuple(w.get('stages', CONTRACT['stages']))
+
+
+# The first stage's window: 10% for one hour. A wave needs half the requests that window
+# should see, between these bounds (lead decision on SCA-9164, 2026-12-15).
+MIN_REQUESTS_FLOOR, MIN_REQUESTS_CEILING = 10, 300
+
+
+def expected_requests(w: dict) -> float:
+    """Requests the 10% stage should see in one hour, from the wave's measured 24 h traffic."""
+    return w['dailyRequests']['count'] / 24 * 0.10
+
+
+def low_traffic(w: dict) -> bool:
+    """Below the floor no window can show a clean sample: plans need a named acceptance."""
+    return expected_requests(w) < MIN_REQUESTS_FLOOR
+
+
+def slo(w: dict) -> dict:
+    """canary.json's limits, the wave-wide overrides, the wave's sized request minimum, then the
+    wave's own (a long poll's p99)."""
+    sized = min(MIN_REQUESTS_CEILING, max(MIN_REQUESTS_FLOOR, int(expected_requests(w) / 2)))
+    return {**SLO, 'minCanaryRequests': sized, **w.get('slo', {})}
+
+
+def route_key(route: dict) -> str:
+    return f"{route['method']} {route['pattern']}"
 
 
 def url_path(route: dict) -> str:
@@ -105,7 +137,7 @@ def current_weight(snapshot: dict, name: str) -> int:
     own = set(paths(w))
     matcher = canary._matcher(snapshot)
     if urlmap.mode(matcher) == 'route':
-        return urlmap.managed_weight(matcher, routes(w), priority(name), description(name), STAGES,
+        return urlmap.managed_weight(matcher, routes(w), priority(name), description(name), stages(w),
                                      canary.INCUMBENT, canary.TARGET)
     _path_mode(w)
     rules = matcher.get('pathRules', [])
@@ -121,24 +153,172 @@ def current_weight(snapshot: dict, name: str) -> int:
             raise ValueError(f'{p} does not fall through to the backend incumbent')
     if not touching:
         return 0
-    for weight in STAGES[1:]:
+    for weight in stages(w)[1:]:
         if touching == [rule(w, weight)]:
             return weight
     raise ValueError(f'the live rules for wave {name} differ from every reviewed stage')
 
 
-def plan(snapshot: dict, name: str, from_weight: int, to_weight: int) -> dict:
+BOOST_CHECK = (
+    'Before the stage, read RATE_LIMIT_BOOST, RATE_LIMIT_BOOST_EXEMPT and RATE_LIMIT_SHADOW_MODE on the serving '
+    'Cloud Run backend revision at ro-prod: refuse the stage unless the boost equals the chart\'s rateLimitBoost '
+    'and the other two are unset.'
+)
+
+
+def boost_installed() -> bool:
+    """values-prod.yaml carries the incumbent's RATE_LIMIT_BOOST and the chart passes it to apid."""
+    import yaml
+
+    here = Path(__file__).parent
+    values = yaml.safe_load((here / 'values-prod.yaml').read_text())
+    return (values.get('rateLimitBoost') == CONTRACT['incumbentRateLimitBoost']
+            and '--rate-limit-boost=' in (here / 'templates' / 'apid.yaml').read_text())
+
+
+def mcp_documents(issuer: str, resource: str) -> dict:
+    """The config-derived fields of the mcp-metadata unit's documents, as Go serves them
+    (internal/api/mcpoauth/metadata.go wellKnown; Python backend/routers/mcp_sse.py)."""
+    if len(resource) > 1 and resource.endswith('/'):
+        resource = resource[:-1]
+    resource = resource.removesuffix('/sse')
+    root = '/.well-known/oauth-protected-resource'
+    docs = {path: {'resource': resource + ('' if path == root + '/v1/mcp' else '/sse'), 'authorization_servers': [issuer]}
+            for path in (root, root + '/v1/mcp', root + '/v1/mcp/sse')}
+    docs['/.well-known/oauth-authorization-server'] = {
+        'issuer': issuer, 'authorization_endpoint': issuer + '/authorize', 'token_endpoint': issuer + '/token'}
+    return docs
+
+
+def unit_preconditions(w: dict, python_documents: dict | None) -> None:
+    """Refuse a wave that loads a unit whose answers come from configuration the incumbent keeps
+    in secrets, unless the wave pins those values and Python's public documents (read by the
+    operator: unauthenticated GET on api.omi.me) equal what Go serves from them."""
+    for unit, pre in CONTRACT.get('unitPreconditions', {}).items():
+        if unit not in {r['unit'] for r in w['routes']}:
+            continue
+        env = {e['name']: e['value'] for e in w['env']}
+        if any(env.get(k) != v for k, v in pre['env'].items()):
+            raise ValueError(f'wave {w["name"]} serves {unit}: its env must pin {pre["env"]}')
+        expected = mcp_documents(env['MCP_AUTHORIZATION_SERVER_URL'], env['MCP_RESOURCE_URL'])
+        if not python_documents or set(python_documents) != set(pre['pythonDocuments']):
+            raise ValueError(f'wave {w["name"]} serves {unit}: pass --python-documents with Python\'s '
+                             f'{pre["pythonDocuments"]} (unauthenticated GET on api.omi.me)')
+        for path, fields in expected.items():
+            served = {k: python_documents[path].get(k) for k in fields}
+            if served != fields:
+                raise ValueError(f'{unit}: Python serves {served} at {path}, Go would serve {fields}')
+
+
+FALSE_WORDS = frozenset(('0', 'false', 'off', 'no'))  # backend/config/refactor_modes.py _FALSE
+
+
+def route_preconditions(w: dict) -> list[tuple[str, dict]]:
+    """The route preconditions that apply to wave `w`: each names routes, and applies when the
+    wave serves any of them."""
+    keys = {route_key(r) for r in w['routes']}
+    return [(n, pre) for n, pre in CONTRACT.get('routePreconditions', {}).items() if keys & set(pre['routes'])]
+
+
+def backend_env_names(w: dict) -> list[str]:
+    """Every name the operator reads on the serving backend revisions for wave `w`'s drift check."""
+    names = set()
+    for _, pre in route_preconditions(w):
+        rules = pre['backendEnv']
+        for kind in ('unset', 'emptyOrUnset', 'defaultOn', 'off', 'sameAsApid', 'reported', 'secretRefs'):
+            names.update(rules.get(kind, []))
+        if 'levers' in rules:
+            names.add(rules['levers']['name'])
+    return sorted(names)
+
+
+def lever(raw: str | None, key: str) -> int:
+    """One FIRESTORE_READ_LEVERS percentage as cmd/apid reads it: a JSON object; absent, invalid
+    or out of range is 0."""
+    try:
+        levers = json.loads(raw) if raw and raw.strip() else {}
+    except ValueError:
+        return 0
+    value = levers.get(key) if isinstance(levers, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 100 else 0
+
+
+def backend_drift(w: dict, backend_env: dict | None) -> tuple[list[str], list[str]]:
+    """(refusals, notes) for wave `w` against `backend_env`: {revision: [{name, value}]} for every
+    Cloud Run backend revision with positive traffic, read at ro-prod for backend_env_names(w).
+    apid's side is the wave's chart env; a name in neither is equal."""
+    pres = route_preconditions(w)
+    if not pres:
+        return [], []
+    names = backend_env_names(w)
+    if not backend_env:
+        raise ValueError(f'wave {w["name"]} serves conversation reads: pass --backend-env with {names} read on '
+                         'every serving backend revision (README, One stage, step 1)')
+    apid = {e['name']: e['value'] for e in w['env']}
+    problems, notes = [], []
+    for revision, entries in sorted(backend_env.items()):
+        allowed = {n for _, pre in pres for n in pre['backendEnv'].get('secretRefs', [])}
+        # Cloud Run omits `value` for an empty plain variable: only `valueFrom` marks a reference.
+        secret = {e['name'] for e in entries if 'valueFrom' in e}
+        if secret - allowed or any('valueFrom' not in e and e['name'] in allowed for e in entries):
+            raise ValueError(f'{revision}: {sorted(secret - allowed) or sorted(allowed)}: a drift-list value is a '
+                             'plain {name, value}; a secretRefs name is its {name, valueFrom} reference; read no secret')
+        env = {e['name']: e.get('value', '') for e in entries if 'valueFrom' not in e}
+        if (set(env) | secret) - set(names):
+            raise ValueError(f'{revision}: names outside the drift list: {sorted((set(env) | secret) - set(names))}')
+        notes += [f'{revision}: {n} comes from a secret reference; not read' for n in sorted(secret)]
+        for pname, pre in pres:
+            rules, at = pre['backendEnv'], f'{revision} ({pname})'
+            problems += [f'{at}: {n} is set; Go assumes it unset' for n in rules.get('unset', []) if n in env]
+            problems += [f'{at}: {n} is non-empty' for n in rules.get('emptyOrUnset', []) if env.get(n, '').strip()]
+            problems += [f'{at}: {n}={env[n]!r} is off; Go holds it on' for n in rules.get('defaultOn', [])
+                         if n in env and env[n].strip().lower() in FALSE_WORDS]
+            problems += [f'{at}: {n} must be set to a false word (unset is on); Go never caches found statuses'
+                         for n in rules.get('off', []) if env.get(n, '').strip().lower() not in FALSE_WORDS]
+            problems += [f'{at}: {n} is {env.get(n)!r} on backend, {apid.get(n)!r} in apid\'s chart values'
+                         for n in rules.get('sameAsApid', []) if env.get(n) != apid.get(n)]
+            if 'levers' in rules:
+                ln = rules['levers']['name']
+                for key in rules['levers']['keys']:
+                    py, go = lever(env.get(ln), key), lever(apid.get(ln), key)
+                    if 0 < py < 100:
+                        problems.append(f'{at}: {ln} {key}={py} is a partial rollout: Go has no per-uid cohort hash')
+                    elif py != go:
+                        problems.append(f'{at}: {ln} {key} is {py} on backend, {go} in apid\'s chart values')
+            notes += [f'{at}: {n} is {env.get(n)!r} on backend, {apid.get(n)!r} in apid (reported, not refused)'
+                      for n in rules.get('reported', []) if n not in secret]
+    for pname, pre in pres:
+        notes += [f'by hand ({pname}): {item}' for item in pre.get('byHand', [])]
+    return problems, notes
+
+
+def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffic_accepted_by: str = '',
+         python_documents: dict | None = None, backend_env: dict | None = None) -> dict:
     """A fingerprint-fenced patch: forward one stage at a time, or straight back to weight 0.
     On route rules it also carries the map's `tests`, regenerated for the planned matcher."""
     w = wave(name)
-    if from_weight not in STAGES or to_weight not in STAGES:
+    st = stages(w)
+    if from_weight not in st or to_weight not in st:
         raise ValueError('weight is outside the reviewed wave stages')
-    if to_weight > from_weight and STAGES.index(to_weight) != STAGES.index(from_weight) + 1:
+    if to_weight > from_weight and st.index(to_weight) != st.index(from_weight) + 1:
         raise ValueError('a forward change must advance one stage')
     if to_weight < from_weight and to_weight != CONTRACT['inverseWeight']:
         raise ValueError('a backward change must return to weight 0')
     if current_weight(snapshot, name) != from_weight:
         raise ValueError('the live wave differs from the expected stage')
+    if to_weight > from_weight and low_traffic(w) and not low_traffic_accepted_by.strip():
+        raise ValueError(f'wave {name} expects {expected_requests(w):.1f} requests in its 10% hour, under the '
+                         f'floor of {MIN_REQUESTS_FLOOR}: plan it forward only with --accept-low-traffic "<who accepted>"')
+    if to_weight > from_weight:
+        unit_preconditions(w, python_documents)
+        problems, _ = backend_drift(w, backend_env)
+        if problems:
+            raise ValueError(f'wave {name}: the serving backend differs from what Go assumes:\n  ' + '\n  '.join(problems))
+    boosted = sorted({r['boostedRateLimit'] for r in w['routes'] if 'boostedRateLimit' in r})
+    if to_weight > from_weight and boosted and not boost_installed():
+        # Without the boost apid answers 429 at 1/100 of Python's limit.
+        raise ValueError(f'wave {name} spends boosted rate limits {boosted}: values-prod.yaml must carry '
+                         f'rateLimitBoost={CONTRACT["incumbentRateLimitBoost"]} and the chart must pass it. ' + BOOST_CHECK)
     own = set(paths(w))
     matchers = deepcopy(snapshot['pathMatchers'])
     matcher = canary._matcher({**snapshot, 'pathMatchers': matchers})
@@ -273,20 +453,88 @@ def dry_diff(before: dict, after: dict, apid_routes: list[dict] = (), python_rou
             'tests': len(after.get('tests', []))}
 
 
-def gate(observation: dict, name: str, revision: str, weight: int) -> dict:
-    """canary.py's SLO gate over the whole wave, plus a parity sample for every GET route.
+def gate(observation: dict, name: str, revision: str, weight: int, accept_unobserved: tuple = ()) -> dict:
+    """canary.py's SLO gate over a whole wave (wave_observe.py builds the observation).
 
-    `non_get` counts requests on the wave's paths whose method is neither GET nor HEAD. Each
-    must be a 405, a 404 (a path under a wave `/*` that neither service mounts) or a counted
-    preflight.
+    `canary.non_get` counts canary-arm requests on the wave's paths that no wave route serves: a
+    method the wave does not list there (GET on a POST route too), or a path under a wave `/*`
+    that no route matches. Each must be a 405, a 404 or a counted OPTIONS preflight.
+
+    Parity is status-level, from load-balancer logs: per route, `url` when some request URL was
+    answered on both arms, else `pattern` (status classes per route pattern), else `unpaired`
+    (apid answered, the incumbent never did) or `unobserved` (no apid request in the window). Any
+    mismatch rolls back. An unobserved route holds the stage; `accept_unobserved` names routes
+    the lead accepts from the incumbent counts, and turns HOLD into the next stage only when
+    those are the only reasons left. Breaches are never overridden.
     """
     w = wave(name)
-    sampled = set(observation.get('parity', {}).get('routes_sampled', []))
-    missing = tuple(f"parity:{r['method']} {r['pattern']}" for r in w['routes']
-                    if r['method'] == 'GET' and f"{r['method']} {r['pattern']}" not in sampled)
-    return canary.evaluate(observation, revision, weight, in_scope=observation.get('wave') == name,
-                           stages=STAGES, slo=SLO, inverse=CONTRACT['inverseWeight'], thin_extra=missing,
-                           served_nothing=('status_405', 'status_404'))
+    keys = [route_key(r) for r in w['routes']]
+    unknown = set(accept_unobserved) - set(keys)
+    if unknown:
+        raise ValueError(f'--accept-unobserved names routes outside wave {name}: {sorted(unknown)}')
+    routes = observation.get('parity', {}).get('routes', {})
+    if set(routes) != set(keys):
+        raise ValueError('the observation must judge every wave route exactly once')
+    limits, st = slo(w), stages(w)
+    thin, accepted, breaches, samples = [], {}, [], 0
+    for k in keys:
+        level = routes[k]['level']
+        if canary._count(routes[k]['mismatches']):
+            breaches.append(f'parity:{k}')
+        samples += canary._count(routes[k]['samples'])
+        if level == 'unobserved':
+            thin.append(f'unobserved:{k} (incumbent {canary._count(routes[k]["incumbent_requests"])})')
+            if k in accept_unobserved:
+                accepted[thin[-1]] = k
+        elif level == 'unpaired':
+            thin.append(f'unpaired:{k}')
+        elif level not in ('url', 'pattern'):
+            raise ValueError(f'unknown parity level {level!r} for {k}')
+    for pname, pre in route_preconditions(w):
+        # Each counted refusal is a request Go declined where Python serves: any at all stops the
+        # ramp (LANES.md); no flag accepts it.
+        # A zero counts only when apid's /metrics was scraped for the gated revision over the whole
+        # window: an absent series or scrape is unknown, never zero.
+        counter, seen = pre.get('refusalCounter'), observation.get('refusals')
+        if not counter:
+            continue
+        if not (isinstance(seen, dict) and seen.get('counter') == counter
+                and all(isinstance(seen.get(k), dict) for k in ('scraped_targets', 'series', 'sampled', 'counts'))):
+            raise ValueError(f'wave {name} serves {pname}: the observation must carry `refusals` for {counter} '
+                             f'(wave_observe.py reads it from Managed Prometheus)')
+        if canary._count(seen['scraped_targets'].get(revision, 0)) < 1:
+            thin.append(f'refusals-unscraped:{pname} ({counter}: no apid /metrics target for {revision} '
+                        f'throughout the window)')
+        elif canary._count(seen['series'].get(revision, 0)) < 1:
+            thin.append(f'refusals-unexported:{pname} ({counter}: {revision} exports no series)')
+        elif canary._count(seen['sampled'].get(revision, 0)) < canary._count(seen['series'][revision]):
+            # increase() reports nothing for a series with one sample: its count is unknown, not 0.
+            thin.append(f'refusals-unsampled:{pname} ({counter}: {revision} has series with fewer than '
+                        f'two samples in the window)')
+        counts = seen['counts'].get(revision, {})
+        thin += [f'refused:{k} ({counter} {canary._count(v)})' for k, v in sorted(counts.items()) if canary._count(v)]
+    if 'maxPodRestarts' in limits:
+        pods = observation['pods']
+        if canary._count(pods['restarts']) > limits['maxPodRestarts'] or (
+                canary._count(pods['max_memory_bytes']) > limits['maxMemoryRatio'] * canary._count(pods['memory_limit_bytes'])):
+            breaches.append('pods')
+    # Load-balancer logs carry status codes, not bodies or headers: the per-route status
+    # mismatches above are the whole live parity check (the pre-merge parity suite owns bodies).
+    observation = {**observation, 'parity': {'samples': samples, 'body_mismatches': 0, 'header_mismatches': 0,
+                                             'canary_headers': {}}}
+    result = canary.evaluate(observation, revision, weight, in_scope=observation.get('wave') == name,
+                             stages=st, slo=limits, inverse=CONTRACT['inverseWeight'], thin_extra=tuple(thin),
+                             served_nothing=('status_405', 'status_404'), extra_breaches=tuple(breaches))
+    result['routes'] = {k: routes[k]['level'] for k in keys}
+    result['accepted_unobserved'] = []
+    covered = set(accepted)
+    if samples == 0 and len(accepted) == len(keys):
+        covered.add('parity')  # every route unobserved and accepted: no sample can exist
+    if result['decision'] == 'HOLD' and accepted and set(result['reasons']) <= covered:
+        nxt = 'SERVING' if weight == st[-1] else 'ADVANCE'
+        result.update(decision=nxt, to_weight=weight if nxt == 'SERVING' else st[st.index(weight) + 1],
+                      accepted_unobserved=[accepted[r] for r in result['reasons'] if r in accepted], reasons=[])
+    return result
 
 
 def values(name: str) -> dict:
@@ -382,6 +630,8 @@ def main(argv: list[str]) -> int:
     a.add_argument('python_routes', type=Path)
     v = sub.add_parser('values')
     v.add_argument('--wave', required=True)
+    n = sub.add_parser('backend-env-names')
+    n.add_argument('--wave', required=True)
     c = sub.add_parser('current')
     c.add_argument('snapshot', type=Path)
     c.add_argument('--wave', required=True)
@@ -390,6 +640,12 @@ def main(argv: list[str]) -> int:
     p.add_argument('--wave', required=True)
     p.add_argument('--from-weight', type=int, required=True)
     p.add_argument('--to-weight', type=int, required=True)
+    p.add_argument('--python-documents', type=Path, metavar='DOCS.json',
+                   help='{path: document} of Python\'s public discovery documents, for a wave with unitPreconditions')
+    p.add_argument('--backend-env', type=Path, metavar='ENV.json',
+                   help='{revision: [{name, value}]} of backend-env-names on every serving backend revision')
+    p.add_argument('--accept-low-traffic', default='', metavar='WHO',
+                   help='who accepted planning a wave below the request floor (echoed on stderr)')
     r = sub.add_parser('guard')
     r.add_argument('snapshot', type=Path)
     r.add_argument('manifest', type=Path)
@@ -408,6 +664,8 @@ def main(argv: list[str]) -> int:
     g.add_argument('--wave', required=True)
     g.add_argument('--revision', required=True)
     g.add_argument('--weight', type=int, required=True)
+    g.add_argument('--accept-unobserved', action='append', default=[], metavar='"METHOD pattern"',
+                   help='accept one unobserved route (repeatable); echoed in the result')
     args = parser.parse_args(argv)
     try:
         if args.command == 'audit':
@@ -422,6 +680,8 @@ def main(argv: list[str]) -> int:
             return 0 if result['equivalent'] else 1
         if args.command == 'values':
             result = values(args.wave)
+        elif args.command == 'backend-env-names':
+            result = backend_env_names(wave(args.wave))
         elif args.command == 'current':
             result = {'wave': args.wave, 'weight': current_weight(json.loads(args.snapshot.read_text()), args.wave)}
         elif args.command == 'restore':
@@ -431,9 +691,18 @@ def main(argv: list[str]) -> int:
         elif args.command == 'guard':
             result = guard(json.loads(args.snapshot.read_text()), manifest_allowlist(args.manifest.read_text()))
         elif args.command == 'plan':
-            result = plan(json.loads(args.snapshot.read_text()), args.wave, args.from_weight, args.to_weight)
+            backend_env = json.loads(args.backend_env.read_text()) if args.backend_env else None
+            result = plan(json.loads(args.snapshot.read_text()), args.wave, args.from_weight, args.to_weight,
+                          args.accept_low_traffic,
+                          json.loads(args.python_documents.read_text()) if args.python_documents else None, backend_env)
+            if args.to_weight > args.from_weight:
+                for note in backend_drift(wave(args.wave), backend_env)[1]:
+                    print(note, file=sys.stderr)
+            if args.accept_low_traffic and low_traffic(wave(args.wave)):
+                print(f'low traffic accepted by: {args.accept_low_traffic}', file=sys.stderr)
         else:
-            result = gate(json.loads(args.observation.read_text()), args.wave, args.revision, args.weight)
+            result = gate(json.loads(args.observation.read_text()), args.wave, args.revision, args.weight,
+                          tuple(args.accept_unobserved))
     except (AttributeError, KeyError, OSError, TypeError, ValueError) as error:
         parser.error(str(error))
     print(json.dumps(result, indent=2))

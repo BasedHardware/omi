@@ -15,12 +15,14 @@ import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/pages/conversations/recording_display_date.dart';
 import 'package:omi/pages/conversations/widgets/phone_recordings.dart';
+import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
+import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -109,6 +111,14 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
         // have no recording here), but its cards must show even when nothing else is on its way.
         // Backup copies of saved conversations are not on their way (ruling David 2026-12-14).
         final phonePending = p.hasPhoneOnlyPending || p.derivedWals.hasPhoneKeptWaiting;
+        // A server pause is not an upload: Offline Sync's cooldown title. It is a fact about the
+        // cloud queue, not a promise, so phone-only recordings never hide it.
+        final pausedTitle = online &&
+                pipeline.state == AudioPipelineState.uploading &&
+                p.isRateLimited &&
+                p.rateLimitReason != RateLimitReason.edgeThrottle
+            ? syncCooldownTitle(p.rateLimitReason, l)
+            : null;
 
         final Widget body;
         if (work.isEmpty && !quiet && stalled.isEmpty && !cloudHeldDescribed && !phonePending) {
@@ -122,16 +132,22 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
             padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, OmiSpacing.xxl),
             children: [
               // A general promise to upload would also read as applying to phone-only recordings.
-              if (pipeline.transferring || (!phonePending && (uploadOff == null || !work.waitsForManualSync)))
+              if (pipeline.transferring ||
+                  pausedTitle != null ||
+                  (!phonePending && (uploadOff == null || !work.waitsForManualSync)))
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xxs),
                   child: Text(
                     pipeline.transferring
                         ? l.onTheWayMovingFromOmi
-                        : online
-                            ? l.onTheWayUploadsByItself
-                            : l.onTheWayUploadsWhenOnline,
-                    style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
+                        : pausedTitle ?? (online ? l.onTheWayUploadsByItself : l.onTheWayUploadsWhenOnline),
+                    style: OmiType.subhead.copyWith(
+                      color: pausedTitle != null &&
+                              !pipeline.transferring &&
+                              Theme.of(context).brightness == Brightness.light
+                          ? OmiColors.textTertiary
+                          : OmiColors.textSecondary,
+                    ),
                   ),
                 ),
               PhoneRecordings(p),

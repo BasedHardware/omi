@@ -24,7 +24,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
 // ListConfig is the list read's process configuration, read once by cmd/apid.
@@ -51,9 +50,10 @@ type ListConfig struct {
 	// IndexedListReads is OMI_INDEXED_LIST_READS_ENABLED (1/true/on/yes). With it on, Python
 	// answers compact Home rows for X-Omi-Home-List-Transcript: 1, which Go does not port.
 	IndexedListReads bool
-	// Redis holds Python's client markers that homemode reads; Caches are homemode's
+	// Redis is EXISTS on the Redis that holds Python's client markers, the one Redis call
+	// homemode makes (nil without Redis); Caches are homemode's
 	// per-process caches; Env is homemode's environment, read once by cmd/apid.
-	Redis  *redisx.Client
+	Redis  homemode.Exists
 	Caches *homemode.Caches
 	Env    func(string) (string, bool)
 }

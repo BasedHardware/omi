@@ -133,6 +133,11 @@ func TestSessionLiveReplaceKeepsTextAndSpeakerEdits(t *testing.T) {
 	if setupErr != nil {
 		t.Fatal(setupErr)
 	}
+	if fields := snap.Data(); fields["sync_recorded_end_at"] != time.Unix(101, 0).UTC() ||
+		fields["finished_at"] != time.Unix(103, 0).UTC() {
+		t.Fatalf("live finish must stay separate from the capture receipt: finish=%v close=%v",
+			fields["finished_at"], fields["sync_recorded_end_at"])
+	}
 	logical, setupErr := decode(writer.Codec, row.UID, snap.Data())
 	if setupErr != nil {
 		t.Fatal(setupErr)

@@ -33,6 +33,7 @@ below. A successful dependency check alone cannot establish liveness during drai
 | --- | --- | --- | --- |
 | apid | /healthz | /readyz | Batch ops :9090. The candidatescontrol demo serves both on the API listener and checks the deletion marker for readiness. |
 | apiddiff | — | — | Local comparison CLI |
+| apidreplay | — | — | Test-only package: replays the recorded-Python W1 corpus against apid units |
 | batchcompare | — | — | Offline comparison CLI |
 | batchreplayd | — | — | Replay protocol only |
 | batchshadowd | /health | /ready | Serve mode checks startup, dependencies and shutdown |

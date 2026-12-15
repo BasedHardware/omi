@@ -1,10 +1,52 @@
 {
   "stages": [0, 10, 100],
   "inverseWeight": 0,
+  "incumbentRateLimitBoost": 100,
+  "unitPreconditions": {
+    "mcp-metadata": {
+      "env": {"MCP_AUTHORIZATION_SERVER_URL": "https://api.omi.me", "MCP_RESOURCE_URL": "https://api.omi.me/v1/mcp/sse"},
+      "pythonDocuments": ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/v1/mcp",
+                          "/.well-known/oauth-protected-resource/v1/mcp/sse", "/.well-known/oauth-authorization-server"]
+    }
+  },
+  "routePreconditions": {
+    "conversation-reads": {
+      "why": "The Go conversation read model (lane/apid-conv-read, LANES.md) equals Python only under this backend configuration.",
+      "routes": ["GET /v1/conversations", "GET /v1/conversations/{conversation_id}"],
+      "backendEnv": {
+        "unset": ["OMI_INDEXED_LIST_READS_ENABLED", "OMI_LIST_READ_MAX_DOCUMENTS", "OMI_LIST_READ_BUDGET_SECONDS",
+                  "CONVERSATIONS_V3_HOLDOUT", "CONVERSATIONS_V3_UID_ALLOWLIST", "LADDER_V1_RETIRE_PRO_ALIAS_ENABLED"],
+        "defaultOn": ["OMI_LIST_LEAN_SKIP_ENABLED", "HOME_NEUTRAL_MINIMUM_TITLES", "HOME_HIDE_BELOW_FLOOR_ROWS",
+                      "HOME_TRANSCRIPTION_PRESENTATION_GATE", "HOME_TRANSCRIPTION_SEAL_WAIT_ENABLED",
+                      "HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED"],
+        "emptyOrUnset": ["BUCKET_OBJECT_LAKE"],
+        "off": ["DELETION_MARKER_FOUND_CACHE"],
+        "sameAsApid": ["CAPTURE_COVERAGE_MODE", "CONVERSATION_PENDING_TRANSCRIPTION_RETRY_ENABLED", "ENRICHMENT_MAX_AGE_HOURS",
+                       "FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED", "HISTORICAL_SUMMARY_ON_OPEN_ENABLED", "HOME_EMPTY_OUTPUT_NOISE",
+                       "HOME_PROCESSING_MAX_AGE_SECONDS", "HOME_SETTLED_EMPTY_WIRE_ENABLED",
+                       "HOME_STALE_EMPTY_CAPTURE_NOISE_ENABLED", "HOME_STEP_PROJECTION", "HOME_TRANSCRIPTION_DEADLINE_SECONDS",
+                       "HOME_TRANSCRIPTION_MAX_AGE_SECONDS", "HOME_TRANSCRIPTION_PRESENTATION_GATE",
+                       "HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED", "HOME_TRANSCRIPTION_SEAL_WAIT_ENABLED",
+                       "FSR_CONVERSATION_CURSOR_TTL_SECONDS", "FSR_DELETION_NEGATIVE_TTL_SECONDS", "HTTP_GET_TIMEOUT",
+                       "CONVERSATIONS_V3", "CONVERSATIONS_V3_STAGE", "OMI_HOME_VISIBILITY_INDEX_ENABLED",
+                       "OMI_HOME_VISIBILITY_INDEX_OWNERS", "OMI_HOME_VISIBILITY_INDEX_PERCENT",
+                       "OMI_HOME_VISIBILITY_INDEX_STAGE", "OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT"],
+        "levers": {"name": "FIRESTORE_READ_LEVERS",
+                   "keys": ["conversation_list_cursor", "conversation_list_bookmark", "conversation_list_bookmark_shadow",
+                            "deletion_marker_cache"]},
+        "reported": ["CONVERSATIONS_V3_LIVE_RECAP_COHORT"],
+        "secretRefs": ["CONVERSATIONS_V3_LIVE_RECAP_COHORT"]
+      },
+      "refusalCounter": "omi_apid_conversation_read_refused_total",
+      "byHand": ["Redis: apid's chart host (prod-omi-backend-config REDIS_DB_HOST, port 13151) is the instance Python's backend writes; read one key Python wrote from apid before the first stage."]
+    }
+  },
   "sloOverrides": {"requiredHeaders": {}},
   "waves": [
     {
       "name": "2A",
+      "dailyRequests": {"count": 61644, "source": "load-balancer logs at ro-prod (wave_observe.py), 2026-12-14T05:41Z to 2026-12-15T05:41Z"},
+      "slo": {"maxP99Ms": 15000},
       "allowlist": ["desktop", "updates"],
       "secretEnv": [
         {"name": "GITHUB_TOKEN", "secret": "prod-omi-backend-secrets", "key": "GITHUB_TOKEN"}
@@ -26,6 +68,8 @@
     },
     {
       "name": "2B",
+      "dailyRequests": {"count": 170490, "source": "load-balancer logs at ro-prod (wave_observe.py), 2026-12-14T05:41Z to 2026-12-15T05:41Z: 170516, less GET /v1/knowledge-graph/canonical (26), taken out of 2B on 2026-12-15"},
+      "slo": {"maxP99Ms": 20000},
       "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users",
                     "action-items", "user-content", "telemetry"],
       "secretEnv": [
@@ -37,7 +81,10 @@
         {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
         {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"}
       ],
-      "iam": ["datastore.entities.list on projects/based-hardware/databases/omi-uc1"],
+      "iam": [
+        "datastore.entities.list on projects/based-hardware/databases/omi-uc1",
+        "datastore.databases.get on projects/based-hardware/databases/omi-uc1 (apidFirestoreGet, added 2026-12-15T03:25Z: tenant reads run in a Firestore transaction)"
+      ],
       "routes": [
         {"unit": "edge", "method": "GET", "pattern": "/v1/health"},
         {"unit": "edge", "method": "HEAD", "pattern": "/v1/health"},
@@ -46,7 +93,7 @@
         {"unit": "edge", "method": "GET", "pattern": "/v1/jit/knowledge-ledger/mirror-snapshot"},
         {"unit": "edge", "method": "GET", "pattern": "/v1/jit/rollout-decision"},
         {"unit": "edge", "method": "GET", "pattern": "/v1/jit/trigger-snapshot"},
-        {"unit": "edge", "method": "GET", "pattern": "/v1/proactivity/feed"},
+        {"unit": "edge", "method": "GET", "pattern": "/v1/proactivity/feed", "boostedRateLimit": "proactivity:api"},
         {"unit": "edge", "method": "GET", "pattern": "/v1/flags"},
         {"unit": "edge", "method": "GET", "pattern": "/v1/trends"},
         {"unit": "edge", "method": "GET", "pattern": "/v1/frame-requests/temporary/{request_id}/image", "urlPath": "/v1/frame-requests/temporary/*"},
@@ -60,7 +107,6 @@
         {"unit": "goals", "method": "GET", "pattern": "/v1/goals/canonical/list"},
         {"unit": "goals", "method": "GET", "pattern": "/v1/daily-score"},
         {"unit": "goals", "method": "GET", "pattern": "/v1/scores"},
-        {"unit": "insights", "method": "GET", "pattern": "/v1/knowledge-graph/canonical"},
         {"unit": "staged-tasks", "method": "GET", "pattern": "/v1/candidates/control"},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/profile"},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/available-languages"},
@@ -75,6 +121,8 @@
     },
     {
       "name": "2C",
+      "dailyRequests": {"count": 2883, "source": "load-balancer logs at ro-prod (wave_observe.py), 2026-12-14T05:41Z to 2026-12-15T05:41Z: 3171, less GET /v1/conversations/count (288) and GET /v1/conversations/hidden-noise-counts (0), both taken out of 2C on 2026-12-15"},
+      "slo": {"maxP99Ms": 10000},
       "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users",
                     "action-items", "user-content", "telemetry", "review", "chat-sessions", "conversations"],
       "secretEnv": [
@@ -88,15 +136,80 @@
         {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"},
         {"name": "REVIEW_SURFACE_MODE", "value": "on"}
       ],
-      "iam": ["datastore.entities.list on projects/based-hardware/databases/omi-uc1"],
+      "iam": [
+        "datastore.entities.list on projects/based-hardware/databases/omi-uc1",
+        "datastore.databases.get on projects/based-hardware/databases/omi-uc1 (apidFirestoreGet, added 2026-12-15T03:25Z: tenant reads run in a Firestore transaction)"
+      ],
       "routes": [
-        {"unit": "review", "method": "GET", "pattern": "/v1/entities"},
-        {"unit": "review", "method": "GET", "pattern": "/v1/review/open-loops"},
-        {"unit": "review", "method": "GET", "pattern": "/v1/review/changes"},
+        {"unit": "review", "method": "GET", "pattern": "/v1/entities", "boostedRateLimit": "review:read"},
+        {"unit": "review", "method": "GET", "pattern": "/v1/review/open-loops", "boostedRateLimit": "review:read"},
+        {"unit": "review", "method": "GET", "pattern": "/v1/review/changes", "boostedRateLimit": "review:read"},
         {"unit": "chat-sessions", "method": "GET", "pattern": "/v2/desktop/messages/reconcile"},
-        {"unit": "chat-sessions", "method": "GET", "pattern": "/v1/users/stats/chat-messages"},
-        {"unit": "conversations", "method": "GET", "pattern": "/v1/conversations/count"},
-        {"unit": "conversations", "method": "GET", "pattern": "/v1/conversations/hidden-noise-counts"}
+        {"unit": "chat-sessions", "method": "GET", "pattern": "/v1/users/stats/chat-messages"}
+      ]
+    },
+    {
+      "name": "2D",
+      "dailyRequests": {"count": 3, "source": "load-balancer logs at ro-prod (wave_observe.py), 2026-12-14T05:41Z to 2026-12-15T05:41Z"},
+      "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users",
+                    "action-items", "user-content", "telemetry", "review", "chat-sessions", "conversations"],
+      "secretEnv": [
+        {"name": "GITHUB_TOKEN", "secret": "prod-omi-backend-secrets", "key": "GITHUB_TOKEN"},
+        {"name": "ADMIN_KEY", "secret": "prod-omi-backend-secrets", "key": "ADMIN_KEY"},
+        {"name": "GOOGLE_MAPS_API_KEY", "secret": "prod-omi-backend-secrets", "key": "GOOGLE_MAPS_API_KEY"},
+        {"name": "ENCRYPTION_SECRET", "secret": "prod-omi-backend-secrets", "key": "ENCRYPTION_SECRET"}
+      ],
+      "env": [
+        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
+        {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"},
+        {"name": "REVIEW_SURFACE_MODE", "value": "on"}
+      ],
+      "iam": [
+        "datastore.entities.list on projects/based-hardware/databases/omi-uc1",
+        "datastore.databases.get on projects/based-hardware/databases/omi-uc1 (apidFirestoreGet, added 2026-12-15T03:25Z: tenant reads run in a Firestore transaction)"
+      ],
+      "routes": [
+        {"unit": "desktop", "method": "POST", "pattern": "/v2/agent/provision"},
+        {"unit": "desktop", "method": "POST", "pattern": "/v2/agent/vm/stop-self"},
+        {"unit": "edge", "method": "POST", "pattern": "/v1/jit/trigger-feedback"},
+        {"unit": "edge", "method": "POST", "pattern": "/v1/jit/proactivity/reservations"},
+        {"unit": "edge", "method": "POST", "pattern": "/v1/proactivity/items/{item_id}/outcomes", "urlPath": "/v1/proactivity/items/*", "boostedRateLimit": "proactivity:api"},
+        {"unit": "staged-tasks", "method": "POST", "pattern": "/v1/staged-tasks/migrate"},
+        {"unit": "staged-tasks", "method": "POST", "pattern": "/v1/staged-tasks/migrate-conversation-items"},
+        {"unit": "staged-tasks", "method": "POST", "pattern": "/v1/action-items/restore-legacy-conversation-items"},
+        {"unit": "staged-tasks", "method": "POST", "pattern": "/v1/candidates/migrate-staged"}
+      ]
+    },
+    {
+      "name": "receipts-wait",
+      "dailyRequests": {"count": 2023561, "source": "Cloud Run backend request log sink, 2026-12-13T23:00Z to 2026-12-14T23:00Z (KB 2026-12-14-backend-request-seconds-by-route.md)"},
+      "stages": [0, 10, 50, 100],
+      "slo": {"maxP99Ms": 25000, "maxPodRestarts": 0, "maxMemoryRatio": 0.8},
+      "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users",
+                    "action-items", "user-content", "telemetry", "review", "chat-sessions", "conversations",
+                    "synchttp-receipts-wait"],
+      "secretEnv": [
+        {"name": "GITHUB_TOKEN", "secret": "prod-omi-backend-secrets", "key": "GITHUB_TOKEN"},
+        {"name": "ADMIN_KEY", "secret": "prod-omi-backend-secrets", "key": "ADMIN_KEY"},
+        {"name": "GOOGLE_MAPS_API_KEY", "secret": "prod-omi-backend-secrets", "key": "GOOGLE_MAPS_API_KEY"},
+        {"name": "ENCRYPTION_SECRET", "secret": "prod-omi-backend-secrets", "key": "ENCRYPTION_SECRET"}
+      ],
+      "env": [
+        {"name": "ADMIN_KEY_AUTH_ENABLED", "value": "true"},
+        {"name": "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD", "value": "1683"},
+        {"name": "REVIEW_SURFACE_MODE", "value": "on"},
+        {"name": "APID_DATABASE_URL", "value": "postgres://apid-runtime%40based-hardware.iam@172.25.29.2:5432/workerd?sslmode=require"},
+        {"name": "APID_DATABASE_IAM_AUTH", "value": "true"}
+      ],
+      "iam": [
+        "datastore.entities.list on projects/based-hardware/databases/omi-uc1",
+        "datastore.databases.get on projects/based-hardware/databases/omi-uc1 (apidFirestoreGet, added 2026-12-15T03:25Z: tenant reads run in a Firestore transaction)",
+        "roles/cloudsql.instanceUser on prod-jobs, condition prod-jobs-only (applied 2026-12-15T01:18Z, same record)",
+        "IAM database user apid-runtime@based-hardware.iam on prod-jobs (created 2026-12-15T01:18Z, same record)",
+        "apid-reader-grants.sql applied to that user as workerd_migrator, 2026-12-15T01:18Z (approved by David, anx event:ev-f651242d0ac191f997d3; omi-workspace data/run-2026-12-15-apid-reader-role)"
+      ],
+      "routes": [
+        {"unit": "synchttp-receipts-wait", "method": "POST", "pattern": "/v2/sync-local-files/receipts/wait"}
       ]
     }
   ]

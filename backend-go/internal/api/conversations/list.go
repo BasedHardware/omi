@@ -30,6 +30,9 @@ type Filter struct {
 	SourcesSent, StartNaive, EndNaive, Compact bool
 	Cursor                                     *string
 	HomeMode, Platform, Unsupported            string
+	// FolderSet reports folder_id present, even empty: Python's hidden-row count filters on
+	// it then, while its base count ignores an empty one.
+	FolderSet bool
 }
 
 // Page is the result and storage progress of one scan.
@@ -237,6 +240,16 @@ func queryDate(in apix.Input, name string, required bool) (*time.Time, *apix.Iss
 	return nil, &apix.Issue{Loc: []any{"query", name}, Type: "datetime_from_date_parsing", Msg: "Input should be a valid datetime or date", Input: raw}
 }
 
+// naiveDate reports a date given without an offset, which Python parses as a naive datetime.
+func naiveDate(in apix.Input, name string) bool {
+	raw, exists := queryValue(in, name)
+	if !exists {
+		return false
+	}
+	_, err := time.Parse(time.RFC3339Nano, raw)
+	return err != nil
+}
+
 func queryDates(in apix.Input, required bool) (*time.Time, *time.Time, *apix.Error) {
 	start, first := queryDate(in, "start_date", required)
 	end, last := queryDate(in, "end_date", required)
@@ -299,7 +312,8 @@ func decodeFilter(list bool) func(apix.Input) (Filter, *apix.Error) {
 		if f.Start, f.End, issue = queryDates(in, false); issue != nil {
 			return f, issue
 		}
-		f.Folder, _ = queryValue(in, "folder_id")
+		f.Folder, f.FolderSet = queryValue(in, "folder_id")
+		f.StartNaive, f.EndNaive = naiveDate(in, "start_date"), naiveDate(in, "end_date")
 		f.HideHome = hideHome(in, f, list)
 		if list && len(f.Statuses) == 0 {
 			f.Statuses = []string{"processing", "completed"}
@@ -393,7 +407,7 @@ func collectionRoutes(reader collectionReader, policy apix.Policy, clk clock.Clo
 			func(ctx context.Context, call apix.Call, q NoiseQuery) (map[string]any, error) {
 				counts, err := reader.NoiseCounts(ctx, call, q)
 				return map[string]any{"days": counts.Days, "total": counts.Total, "truncated": counts.Truncated,
-					"start_date": q.Start, "end_date": q.End, "tz": q.Zone.String()}, responseError(err)
+					"start_date": wireTime(q.Start), "end_date": wireTime(q.End), "tz": q.Zone.String()}, responseError(err)
 			}, jsonOutput)},
 	}
 }

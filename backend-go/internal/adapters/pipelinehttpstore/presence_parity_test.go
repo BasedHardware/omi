@@ -236,11 +236,10 @@ func TestTaskPresenceRawBodies(t *testing.T) {
 		"":                           {422, `{"detail":[{"type":"missing","loc":["body"],"msg":"Field required","input":null}]}`},
 		"null":                       {422, `{"detail":[{"type":"missing","loc":["body"],"msg":"Field required","input":null}]}`},
 		"1.0":                        {422, `{"detail":[{"type":"model_attributes_type","loc":["body"],"msg":"Input should be a valid dictionary or object to extract fields from","input":1.0}]}`},
-		"{bad":                       {422, `{"detail":[{"type":"json_invalid","loc":["body",1],"msg":"JSON decode error","input":{}}]}`},
+		"{bad":                       {422, `{"detail":[{"type":"json_invalid","loc":["body",1],"msg":"JSON decode error","input":{},"ctx":{"error":"Expecting property name enclosed in double quotes"}}]}`},
 		`{"conversation_ids":[1.0]}`: {422, `{"detail":[{"type":"string_type","loc":["body","conversation_ids",0],"msg":"Input should be a valid string","input":1.0}]}`},
 	} {
 		got := post(t, kit.Handler(), "uid-test-raw", []byte(raw))
-		// Python's json_invalid also carries ctx.error, the decoder's own message.
 		if got.Code != want.status || !sameJSON(t, got.Body.String(), want.body) {
 			t.Errorf("%q: got %d %s, want %d %s", raw, got.Code, got.Body.String(), want.status, want.body)
 		}

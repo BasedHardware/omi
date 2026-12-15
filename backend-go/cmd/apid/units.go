@@ -12,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/authsessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/chatsessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homemode"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/entitlementstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/folderstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/goalstore"
@@ -149,7 +150,7 @@ func (b *batch) conversations() (apix.Unit, error) {
 		b.conversationReads = m
 	}
 	list := b.conversationList
-	list.Redis = b.redis
+	list.Redis = homemode.RedisExists(b.redis)
 	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithBatchStage(strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE"))), slog.Default()).
 		WithList(list, clock.System{}, b.conversationReads)
 	return conversations.Unit(views, clock.System{}), nil
@@ -185,7 +186,9 @@ func (b *batch) insights() (apix.Unit, error) {
 func (b *batch) tasks() (apix.Unit, error) {
 	c := clock.System{}
 	u, err := stagedtasks.Unit(stagedtaskstore.New(b.docs), c)
-	if err != nil || b.mode == ModeReadOnly {
+	// Route-scoped serving wires no resolution, so a listed staged-tasks route fails the
+	// binding check at boot rather than serving without it.
+	if err != nil || b.mode == ModeReadOnly || b.mode == ModeRoutes {
 		return u, err
 	}
 	if b.mode == 0 {

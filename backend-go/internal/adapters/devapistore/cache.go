@@ -61,13 +61,21 @@ func (c Cache) read(ctx context.Context, hash string) (credential, markerState, 
 	if err != nil {
 		return credential{}, unknown, false
 	}
-	if reply.Nil {
+	if reply.Nil || reply.Str == "" {
 		return credential{}, active, false
 	}
-	key, valid := decodeCache(reply.Str)
+	var data map[string]any
+	if json.Unmarshal([]byte(reply.Str), &data) != nil || data == nil {
+		// A payload that is not a JSON object disables the positive cache for this request,
+		// so it is neither used nor refilled (api_key_cache.py:93-115, dev_api_key.py:245-249).
+		return credential{}, unknown, false
+	}
+	key, valid := decodeCache(data)
 	return key, active, valid
 }
 
+// fill writes the positive entry unless the marker exists: active for a written entry,
+// revoked for a refused one, unknown for a Redis error or any other reply.
 func (c Cache) fill(ctx context.Context, hash string, key credential) markerState {
 	payload, err := json.Marshal(key)
 	if err != nil {

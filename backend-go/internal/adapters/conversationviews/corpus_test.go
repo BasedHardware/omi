@@ -136,10 +136,10 @@ func hasKey(env map[string]string, key string) bool {
 	return set
 }
 
-// markerGate is apid's deletion gate (cmd/apid batch.Status) over the emulator.
-type markerGate struct{ docs *docstore.Store }
+// corpusGate is apid's deletion gate (cmd/apid batch.Status) over the emulator.
+type corpusGate struct{ docs *docstore.Store }
 
-func (g markerGate) Status(ctx context.Context, tenant string) (apix.Marker, error) {
+func (g corpusGate) Status(ctx context.Context, tenant string) (apix.Marker, error) {
 	marker, err := g.docs.ReadDeletionMarker(ctx, tenant)
 	return apix.Marker{Exists: marker != nil, Status: marker["wipe_status"]}, err
 }
@@ -206,7 +206,7 @@ func serveCase(t *testing.T, c corpusCase, adapter bool) corpusReply {
 		LiveRecapCohort: c.Given.Env["CONVERSATIONS_V3_LIVE_RECAP_COHORT"],
 		LiveRecapSet:    hasKey(c.Given.Env, "CONVERSATIONS_V3_LIVE_RECAP_COHORT"),
 		LeanSkip:        !slices.Contains([]string{"0", "false", "off", "no"}, strings.ToLower(strings.TrimSpace(c.Given.Env["OMI_LIST_LEAN_SKIP_ENABLED"]))),
-		Redis:           rc, Caches: homemode.NewCaches(16),
+		Redis:           homemode.RedisExists(rc), Caches: homemode.NewCaches(16),
 		Env: func(key string) (string, bool) {
 			value, set := c.Given.Env[key]
 			return value, set
@@ -220,7 +220,7 @@ func serveCase(t *testing.T, c corpusCase, adapter bool) corpusReply {
 		return adapterDetail(t, c, store, reads)
 	}
 	kit, err := apitest.Mount(conversations.Unit(store, clk), apitest.Deps{
-		Gate: markerGate{metered}, Limiter: apitest.Unlimited{}, Clock: clk,
+		Gate: corpusGate{metered}, Limiter: apitest.Unlimited{}, Clock: clk,
 	})
 	if err != nil {
 		t.Fatal(err)

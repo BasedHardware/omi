@@ -1,5 +1,11 @@
 # Candidate control proof
 
+**Adding or changing a unit** (keeps unit PRs from conflicting with each other):
+1. Register it in `registeredUnits` (`selection.go`) in unit-name order, and in `requiresRedis` (`registry.go`), one name per line, sorted, if it needs no Redis.
+2. Run `go test ./cmd/apid -run TestCombinedInventory -update` to rewrite `testdata/routes.jsonl`.
+3. Add or change the unit's one row in the [unit table](#local-registry-and-docker-proof), in name order; the test prints the expected row.
+4. Never hand-edit a route count anywhere: totals are not written down, and the smoke script derives its allowlist.
+
 Run from `backend-go` with a loopback Firestore emulator and an RSA public JWKS
 for test Firebase tokens. Only the `apidfixture` build reads the fixture key set;
 the production binary (no build tag) verifies against Google's published keys
@@ -27,9 +33,33 @@ env TEST_FIRESTORE_REQUIRED=1 ./scripts/with-firestore.sh go test -race -count=1
 
 Only exact GET paths are served. Both addresses require literal loopback IPs
 and numeric ports. The one exception: `--mode=read-only` may bind the API
-listener to `0.0.0.0:<port>` for the dark canary NEG
-([deploy/apid](../../deploy/apid/README.md)); ops stays on loopback.
-Port zero is allowed only for the loopback listener. Each flag may
+listener to `0.0.0.0:<port>` for the dark canary NEG, and the ops listener to
+`0.0.0.0:<port>` for the Managed Prometheus scrape
+([deploy/apid](../../deploy/apid/README.md)); `--mode=routes` may do the same.
+
+`--mode=routes --routes=<file> --allowlist=<units>` serves the allowlist as
+read-only does, plus the exact `METHOD pattern` lines in the file, writable. A
+unit that owns a listed route is built with full wiring and mounts only its
+listed routes and its read-only-eligible routes; every other unit is the
+read-only selection. Boot refuses a listed route that no allowlisted unit
+declares, any `DELETE`, any `pilot` route, a staged-tasks write (no resolution
+wiring) and an activity route without the production hook. Unlike
+`--mode=all`, it uses real Firestore and may bind `0.0.0.0:<port>`. Wave W1 is
+[`deploy/apid/routes/w1.txt`](../../deploy/apid/routes/w1.txt);
+`--dump-routes --mode=routes` marks its rows `"writable": true`.
+
+In `--mode=routes` the activity routes (`AuthWithActivityHooks`) record Python's
+platform and device activity through the writer the telemetry routes use, with
+the same Redis throttle keys; without Redis they do not mount. Each listed
+route's writes are counted in
+`omi_apid_write_total{route,store,effect,outcome}` (every series starts at 0),
+and a request answered below 500 after a write error is counted once in
+`omi_apid_write_failed_requests_total{route}`. A request answered 4xx before
+any write counts its primary effect `fenced` (403) or `refused`. A fenced
+commit that rotates an owner's `batch_pipeline_privacy` token also writes
+Python's `batch-privacy-write-window:v1` Redis marker. These counters are on the
+ops listener's `/metrics`, which the `podMonitoring.enabled` scrape reads.
+Port zero is allowed only for a loopback listener. Each flag may
 appear once. Startup validates and snapshots the public JWKS (64 KiB maximum,
 unique key IDs, RSA keys of at least 2048 bits). Restart to pick up key changes.
 The bound address is printed on stdout and JSON logs go to stderr. An unavailable
@@ -48,46 +78,50 @@ go run ./cmd/apid --dump-routes --mode=read-only
 ./scripts/smoke-apid.sh
 ```
 
-The registry includes the 23 D4 units and the nine first-party GETs from
-integrations plus two full-mode userstail routes, the receipt long poll
-([synchttp-receipts-wait](#synchttp-receipts-wait)), the Go Batch status poll
-([synchttp-status-poll](#synchttp-status-poll)) and the task-presence POST. Its 272 routes include 148 read handlers (118 pure and 30 with
-cache access). By HTTP method these are **135 GETs**, 12 POSTs and one HEAD.
-The other 124 handlers declare mutations, including 20 GETs.
+[`testdata/routes.jsonl`](testdata/routes.jsonl) pins every registered route, one
+read-only dump row per line: unit, method, path, effect, `auth_activity` and
+`mountable_in_mode`. `TestCombinedInventory` compares it with the registry and checks the
+unit table below against the same rows. After adding or changing a route, run
+`go test ./cmd/apid -run TestCombinedInventory -update` and add the unit's table row; a unit
+added on another branch then touches other lines. Totals are not written down: count them
+from the file.
 
-Of the 135 read GETs, 33 declare `auth_activity=with_activity_hooks`.
-They require full mode because admission can write. The emulator hook counts
-admissions without storing device hints or recovering content. The four
-developer-key integrations routes remain outside this proof.
+Read GETs that declare `auth_activity=with_activity_hooks` require full mode because
+admission can write. The emulator hook counts admissions without storing device hints or
+recovering content. The four developer-key integrations routes remain outside this proof.
 
-Read-only serving admits 115 routes, including 102 GETs. It permits 89 pure
-reads and 26 cache reads approved by exact unit, method and path. The dump
-marks excluded routes with `mountable_in_mode=false`. Mixed units bind only
+Read-only serving admits pure reads and the cache reads approved by exact unit, method and
+path. The dump marks excluded routes with `mountable_in_mode=false`. Mixed units bind only
 the eligible subset. Selecting a full-only unit rejects the entire read-only
 allowlist before any client opens.
 
 | Unit | Routes | Read handlers | Read GETs | Mountable reads | Mountable GETs |
 | --- | ---: | ---: | ---: | ---: | ---: |
+| account-reads | 2 | 2 | 2 | 2 | 2 |
 | action-items | 18 | 8 | 8 | 1 | 1 |
 | appscatalog | 15 | 15 | 15 | 15 | 15 |
 | authsession | 5 | 0 | 0 | 0 | 0 |
 | chat-sessions | 9 | 5 | 5 | 5 | 5 |
 | conversations | 8 | 4 | 4 | 4 | 4 |
 | desktop | 7 | 7 | 5 | 7 | 5 |
+| desktop-prompts | 1 | 1 | 1 | 1 | 1 |
 | edge | 16 | 16 | 11 | 16 | 11 |
 | entitlements | 6 | 6 | 6 | 6 | 6 |
 | folders | 9 | 2 | 2 | 2 | 2 |
 | goals | 18 | 9 | 9 | 9 | 9 |
 | insights | 9 | 4 | 4 | 4 | 4 |
 | integrations | 9 | 9 | 9 | 0 | 0 |
+| mcp-metadata | 8 | 8 | 4 | 8 | 4 |
 | memories | 1 | 1 | 1 | 1 | 1 |
 | phone-calls | 6 | 0 | 0 | 0 | 0 |
 | pilot | 2 | 0 | 0 | 0 | 0 |
 | review | 4 | 4 | 4 | 4 | 4 |
 | screen-frames | 17 | 6 | 6 | 1 | 1 |
+| speech-stt-availability | 1 | 1 | 1 | 1 | 1 |
 | staged-tasks | 10 | 8 | 4 | 8 | 4 |
 | synchttp-receipts-wait | 1 | 1 | 0 | 1 | 0 |
 | synchttp-status-poll | 1 | 1 | 1 | 1 | 1 |
+| task-integrations-reads | 2 | 2 | 2 | 2 | 2 |
 | task-presence | 1 | 1 | 0 | 1 | 0 |
 | telemetry | 22 | 7 | 7 | 7 | 7 |
 | updates | 12 | 12 | 12 | 12 | 12 |
@@ -96,10 +130,10 @@ allowlist before any client opens.
 | users | 18 | 9 | 9 | 9 | 9 |
 | userstail | 2 | 0 | 0 | 0 | 0 |
 | workstreams | 15 | 5 | 5 | 0 | 0 |
-| **Total** | 272 | 148 | 135 | 115 | 102 |
 
 The smoke script builds Dockerfile.apid and compares the host and container
-JSON byte for byte for both inventories and the 20-unit read allowlist.
+JSON byte for byte for both inventories and the read allowlist (every unit with a
+mountable route in `testdata/routes.jsonl`), and requires the read-only dump to equal that file.
 It runs the image as 65532:65532 with networking disabled and a read-only
 root filesystem. To include HTTP admission checks against disposable stores, run
 
@@ -154,7 +188,7 @@ go run ./cmd/apid --mode=read-only --allowlist=edge,updates,appscatalog,desktop
 
 The API defaults to `127.0.0.1:8080`. Operations probes (`/healthz`, `/readyz`)
 and metrics use `127.0.0.1:9090`. Both `--listen` and `--ops-listen` require
-loopback addresses, including inside the container. No production traffic
+loopback addresses, except `0.0.0.0:<port>` in `--mode=read-only`. No production traffic
 is routed here.
 
 For the local parity cohort, use `scripts/parity/run.sh` as described in

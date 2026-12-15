@@ -16,7 +16,7 @@ type lookupEnv func(string) (string, bool)
 type config struct {
 	addr string
 	// mode is "shadow" or "serve". serve starts only when every port has a production
-	// adapter (adapters.go, unported); README.md has the gate.
+	// adapter and its gates pass (adapters.go checkServe); README.md has the gate.
 	mode string
 	// maxSessions bounds concurrent sockets; excess sockets are accepted and closed 1013.
 	maxSessions int
@@ -28,6 +28,9 @@ type config struct {
 	drainTimeout time.Duration
 	// shutdownGrace is how long SIGTERM waits for sockets to end before closing them 1012.
 	shutdownGrace time.Duration
+	// custodyDrainGrace is how long SIGTERM lets closed private-cloud sockets clear and seal
+	// before their drains are cancelled and each settled one is abandoned.
+	custodyDrainGrace time.Duration
 	// shadowSettings are the switches every session uses while PUSHD_SETTINGS=fixed.
 	shadowSettings pushd.Settings
 	// adapters selects the production adapters.
@@ -46,7 +49,7 @@ const (
 func readConfig(lookup lookupEnv) (config, error) {
 	cfg := config{
 		addr: ":8080", mode: modeShadow, maxSessions: 1000, maxFrameBytes: 4 << 20,
-		receiveTimeout: 300 * time.Second, drainTimeout: 30 * time.Second,
+		receiveTimeout: 300 * time.Second, drainTimeout: 30 * time.Second, custodyDrainGrace: 30 * time.Second,
 	}
 	if v, ok := lookup("PUSHD_ADDR"); ok && v != "" {
 		cfg.addr = v
@@ -82,7 +85,7 @@ func readConfig(lookup lookupEnv) (config, error) {
 		dst *time.Duration
 	}{
 		{"PUSHD_RECEIVE_TIMEOUT", &cfg.receiveTimeout}, {"PUSHD_DRAIN_TIMEOUT", &cfg.drainTimeout},
-		{"PUSHD_SHUTDOWN_GRACE", &cfg.shutdownGrace},
+		{"PUSHD_SHUTDOWN_GRACE", &cfg.shutdownGrace}, {"PUSHD_CUSTODY_DRAIN_GRACE", &cfg.custodyDrainGrace},
 	} {
 		if durationErr := durationEnv(lookup, d.key, d.dst); durationErr != nil {
 			return config{}, durationErr
