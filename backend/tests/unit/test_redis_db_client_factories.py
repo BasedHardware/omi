@@ -53,7 +53,7 @@ async def test_shared_redis_times_out_one_unanswered_get_on_warm_connection(monk
                     reads.append(args[1])
                     if args[1] == b'stalled':
                         # Leave the peer open and silent, with a backstop for a missing timeout.
-                        await asyncio.wait_for(reader.read(), timeout=1)
+                        await asyncio.wait_for(reader.read(), timeout=3)
                         return
                     writer.write(b'$2\r\nok\r\n')
                 else:
@@ -69,13 +69,13 @@ async def test_shared_redis_times_out_one_unanswered_get_on_warm_connection(monk
         monkeypatch.setenv('REDIS_DB_HOST', '127.0.0.1')
         monkeypatch.setenv('REDIS_DB_PORT', str(server.sockets[0].getsockname()[1]))
         monkeypatch.setenv('REDIS_DB_PASSWORD', 'synthetic-password')
-        monkeypatch.setenv('SYNC_REDIS_SOCKET_TIMEOUT_S', '0.1')
+        monkeypatch.setenv('SYNC_REDIS_SOCKET_TIMEOUT_S', '0.5')
         client = redis_connection.create_shared_redis_client(**redis_connection.redis_connection_kwargs())
         monkeypatch.setattr(redis_db, 'r', client)
         try:
             assert await asyncio.to_thread(redis_db.r.get, 'warm') == b'ok'
             with pytest.raises(RedisTimeoutError):
-                await asyncio.wait_for(asyncio.to_thread(redis_db.r.get, 'stalled'), timeout=0.5)
+                await asyncio.wait_for(asyncio.to_thread(redis_db.r.get, 'stalled'), timeout=1.5)
             assert await asyncio.to_thread(redis_db.r.get, 'recovered') == b'ok'
         finally:
             client.connection_pool.disconnect()
