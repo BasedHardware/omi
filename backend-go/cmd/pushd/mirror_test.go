@@ -67,9 +67,11 @@ func TestMirrorParity(t *testing.T) {
 			select {
 			case line := <-logs:
 				var row struct {
-					Event, Digest    string
-					Windows, Samples int
-					ID               string `json:"mirror_id"`
+					Event   string `json:"event"`
+					Digest  string `json:"digest"`
+					Windows int    `json:"windows"`
+					Samples int    `json:"samples"`
+					ID      string `json:"mirror_id"`
 				}
 				if json.Unmarshal(line, &row) != nil || row.Event != "custody_mirror" || row.ID != id || row.Digest != tc.digest || row.Windows != tc.windows || row.Samples != tc.samples || bytes.Contains(line, []byte("private-uid")) {
 					t.Fatalf("unexpected log %s", line)

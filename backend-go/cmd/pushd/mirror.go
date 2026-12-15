@@ -42,7 +42,9 @@ func (m *custodyMirror) accept(a pushd.Action) error {
 			return err
 		}
 		for _, sealed := range closed {
-			m.add(sealed)
+			if err := m.add(sealed); err != nil {
+				return err
+			}
 		}
 	case pushd.ActConversation:
 		if a.Switch.From != a.Switch.To {
@@ -57,21 +59,24 @@ func (m *custodyMirror) accept(a pushd.Action) error {
 
 func (m *custodyMirror) cut() error {
 	sealed, ok, err := m.buffer.Cut()
-	if ok {
-		m.add(sealed)
+	if err != nil || !ok {
+		return err
 	}
-	return err
+	return m.add(sealed)
 }
 
 // Fixed-width encoding shared with WindowDigest. Neither the per-socket key nor
 // any individual conversation or PCM digest leaves this accumulator.
-func (m *custodyMirror) add(sealed pushd.SealedWindow) {
+func (m *custodyMirror) add(sealed pushd.SealedWindow) error {
 	w := sealed.Window()
+	seq, n := w.FirstSequence, w.Samples()
+	if seq < 0 || n < 0 {
+		return pushd.ErrCustodyWindow
+	}
 	cid := hmac.New(sha256.New, m.key)
 	cid.Write([]byte(w.ConversationID))
 	m.chain.Write(cid.Sum(nil))
-	n := w.Samples()
-	m.chain.Write(binary.BigEndian.AppendUint64(nil, uint64(w.FirstSequence)))
+	m.chain.Write(binary.BigEndian.AppendUint64(nil, uint64(seq)))
 	m.chain.Write(binary.BigEndian.AppendUint64(nil, uint64(n)))
 	pcm := sha256.Sum256(w.PCM)
 	m.chain.Write(pcm[:])
@@ -82,6 +87,7 @@ func (m *custodyMirror) add(sealed pushd.SealedWindow) {
 	m.chain.Write([]byte{gap})
 	m.windows++
 	m.samples += n
+	return nil
 }
 
 func (m *custodyMirror) digest() string { return hex.EncodeToString(m.chain.Sum(nil)) }
