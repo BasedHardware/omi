@@ -125,6 +125,7 @@ allowlist before any client opens.
 | task-presence | 1 | 1 | 0 | 1 | 0 |
 | telemetry | 22 | 7 | 7 | 7 | 7 |
 | updates | 12 | 12 | 12 | 12 | 12 |
+| usage-quota | 1 | 1 | 1 | 1 | 1 |
 | user-content | 23 | 8 | 8 | 1 | 1 |
 | user-notifications | 8 | 0 | 0 | 0 | 0 |
 | users | 18 | 9 | 9 | 9 | 9 |
