@@ -1257,7 +1257,7 @@ def find_similar_action_items(uid: str, query: str, threshold: float = 0.6, limi
         )
         return kept
     except Exception as exc:
-        if isinstance(exc, pinecone.PineconeApiException) and exc.status == 429:
+        if getattr(exc, 'status', None) == 429 and isinstance(exc, pinecone.PineconeApiException):
             raise ActionItemQueryThrottled from None
         logger.exception('find_similar_action_items failed uid=%s', uid)
         return []

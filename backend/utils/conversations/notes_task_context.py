@@ -14,20 +14,20 @@ from utils.observability.fallback import record_fallback
 logger = logging.getLogger(__name__)
 
 
-def _dedup_excluded_conversation_ids(conversation: Any) -> set:
+def _dedup_excluded_conversation_ids(conversation: Any) -> set[str]:
     """The conversation's own id plus any merge-source ids. Items from these
     conversations must never be dedup candidates: on reprocess/merge they are
     this conversation's previous items — the LLM would suppress re-extracting
     them, and the save step then deletes them, silently losing the tasks."""
-    excluded = {getattr(conversation, 'id', None)}
-    external_data = getattr(conversation, 'external_data', None) or {}
-    merge_metadata = external_data.get('merge_metadata') or {}
+    excluded: set[Any] = {getattr(conversation, 'id', None)}
+    external_data: dict[str, Any] = getattr(conversation, 'external_data', None) or {}
+    merge_metadata: dict[str, Any] = external_data.get('merge_metadata') or {}
     excluded.update(merge_metadata.get('source_conversation_ids') or [])
     excluded.discard(None)
     return excluded
 
 
-def _eligible(item: dict, excluded: set, cutoff: datetime) -> bool:
+def _eligible(item: dict[str, Any], excluded: set[str], cutoff: datetime) -> bool:
     last_active = item.get('updated_at') or item.get('created_at')
     return (
         not item.get('completed')
@@ -37,13 +37,13 @@ def _eligible(item: dict, excluded: set, cutoff: datetime) -> bool:
     )
 
 
-def _mentioned_tasks(uid: str, ids: list[str], query: str, excluded: set) -> list[dict]:
+def _mentioned_tasks(uid: str, ids: list[str], query: str, excluded: set[str]) -> list[dict[str, Any]]:
     # Only pass a complete phrase actually present in the transcript. Arbitrary
     # recent tasks could suppress a new task during deterministic notes repair.
     items = read_dedup_probe_items(uid, ids)
     cutoff = datetime.now(timezone.utc) - timedelta(days=7)
     transcript = ' ' + ' '.join(re.findall(r'\w+', query[:8000].casefold())) + ' '
-    matches = []
+    matches: list[dict[str, Any]] = []
     for item in items:
         if item.get('deleted') or item.get('is_locked') or item.get('status', 'active') != 'active':
             continue
@@ -62,7 +62,7 @@ def fetch_dedup_candidates_for_query(uid: str, query: str, conversation: Any = N
     if not query.strip():
         return []
 
-    excluded_conversation_ids = _dedup_excluded_conversation_ids(conversation) if conversation else set()
+    excluded_conversation_ids: set[str] = _dedup_excluded_conversation_ids(conversation) if conversation else set()
 
     try:
         cutoff = datetime.now(timezone.utc) - timedelta(days=7)
