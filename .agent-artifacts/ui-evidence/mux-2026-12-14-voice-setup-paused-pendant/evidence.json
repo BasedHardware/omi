@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-voice-setup-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Before/after comparison: paused pendant voice setup unblocked with Resume Recording CTA transitioning to live listening",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-voice-setup-paused-dark.png",
+      "platform": "mobile-ios",
+      "description": "Dark mode paused pendant notice with Resume Recording primary button and Skip action",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-voice-setup-paused-xxxl.png",
+      "platform": "mobile-ios",
+      "description": "AX5 max text size paused voice setup showing wrapped two-line Resume Recording button and Skip without clipping or overflow",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-voice-setup-resumed.png",
+      "platform": "mobile-ios",
+      "description": "Live voice listening state reached immediately after tapping Resume Recording",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

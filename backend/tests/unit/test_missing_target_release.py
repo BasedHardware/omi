@@ -173,6 +173,9 @@ def test_the_command_never_settles_a_ghost(monkeypatch):
     assert store.ghost_settled
 
 
+# Replays whole runs per stop point; the [9-1] case sits just over the 1.0 s
+# fast-unit CPU guard on CI runners and blocked the merge queue.
+@pytest.mark.slow
 @pytest.mark.parametrize('window', [1, 8])
 @pytest.mark.parametrize('stop_after', range(0, 13, 3))
 def test_a_stopped_run_resumes_to_the_same_cards(monkeypatch, window, stop_after):

@@ -808,9 +808,13 @@ async def _answer_registered_upload(
         # request below it: the identical check still answers without decoding.
         return _coverage_pending(uid, conversation_id, content, coverage_key, identity, memo='hit')
     failure_reason = RecordUploadWait.ARTIFACT_LOOKUP_FAILED
+    shadow_handle = None
     try:
         packet_state = None
-        if packet_mode != 'off':
+        if packet_mode == 'shadow':
+            # Read only local staged files before _covered() removes them; network diff runs detached after.
+            shadow_handle = await record_wal_packet_diff.prepare_shadow(paths)
+        elif packet_mode != 'off':
             # Before the PCM check: its decode removes the staged files the diff hashes.
             packet_state = await record_wal_packet_diff.evaluate(
                 mode=packet_mode,
@@ -832,6 +836,22 @@ async def _answer_registered_upload(
             covered = await run_blocking(sync_executor, _covered, paths, jobs, artifacts)
             if packet_state is not None:
                 record_wal_metrics.packet_diff_pcm.labels(packet_state, 'covered' if covered else 'miss').inc()
+        if shadow_handle is not None:
+            record_wal_packet_diff.launch_shadow(
+                shadow_handle,
+                covered=covered,
+                uid=uid,
+                cid=conversation_id,
+                source=source,
+                device=client_device_id,
+                paths=paths,
+                store=store,
+                attestation=attestation,
+                jobs=jobs,
+                artifacts_factory=lambda: artifacts_for(store),
+                coalesced=coalesced,
+            )
+            shadow_handle = None
         if not covered:
             if packet_mode == 'enforce' and packet_state in record_wal_packet_diff.RETRYABLE:
                 # Not a verdict on these bytes. No memo and no coverage ticket, so the
@@ -873,3 +893,6 @@ async def _answer_registered_upload(
         # An erased/missing manifest cannot prove WAL coverage. Retain it;
         # never translate a storage/privacy failure into legacy compute.
         return _pending(failure_reason, content)
+    finally:
+        if shadow_handle is not None:
+            shadow_handle.release()

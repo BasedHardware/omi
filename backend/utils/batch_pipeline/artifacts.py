@@ -9,6 +9,7 @@ callers must not substitute cached profile data for that transactional check.
 from dataclasses import dataclass
 import hashlib
 import json
+import math
 import os
 import re
 import threading
@@ -23,6 +24,7 @@ from google.cloud.storage.retry import DEFAULT_RETRY
 from google.api_core.exceptions import DeadlineExceeded, NotFound, PreconditionFailed
 
 from utils.batch_pipeline.contracts import WorkItem
+from utils.batch_pipeline.recovery_disposition import silence_payload
 from utils.batch_pipeline import leaf_timings
 from utils.batch_pipeline import voice_centroids
 from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
@@ -182,6 +184,7 @@ class ArtifactStore:
         limit: int,
         *,
         result_key: str | None = None,
+        intake_silence: bool = False,
         record_origin: bool | None = None,
         record_lane_owner: str | None = None,
     ) -> str:
@@ -208,6 +211,7 @@ class ArtifactStore:
             kind,
             context,
             **({'record_origin': record_origin} if record_origin is not None else {}),
+            **({'intake_silence': True} if intake_silence else {}),
             **({'record_lane_owner': record_lane_owner} if record_lane_owner is not None else {}),
             **({'result_reservation_id': reservation_id} if reservation_id else {}),
         )
@@ -397,7 +401,7 @@ class ArtifactStore:
         else:
             sealed = download(reload_size())
         if read_budget is not None:
-            read_budget.received_bytes += len(sealed)
+            read_budget.record_received(len(sealed))
             read_budget.timeout(60)
         if len(sealed) > limit + len(MAGIC) + 28 or not sealed.startswith(MAGIC):
             raise ValueError('invalid batch artifact envelope')
@@ -473,8 +477,8 @@ class ArtifactStore:
     def load_record_plan(self, item: WorkItem, uri: str) -> dict:
         return json.loads(self._read(item, uri, 'audio', RESULT_LIMIT))
 
-    def load_record_references(self, item: WorkItem, *, read_budget=None) -> list[dict[str, Any]]:
-        """Read and verify only a staged record job's OMIRECORD1 source reference table (no audio decode)."""
+    def load_record_source_table(self, item: WorkItem, *, read_budget=None) -> tuple[float, list[dict[str, Any]]]:
+        """Read and verify only a staged record job's OMIRECORD1 capture_at and source references."""
         body = self._read(item, item.audio_uri, 'audio', RESULT_LIMIT, read_budget=read_budget)
         if not body.startswith(RECORD_MAGIC):
             raise InvalidRetainedManifest('record job audio is not a retained source manifest')
@@ -485,20 +489,29 @@ class ArtifactStore:
         finally:
             del body
         references = manifest.get('references') if isinstance(manifest, dict) else None
+        capture_at = manifest.get('capture_at') if isinstance(manifest, dict) else None
         if (
             not isinstance(references, list)
             or not isinstance(manifest.get('context'), dict)
             or not 1 <= len(references) <= MAX_REFERENCES
             or manifest.get('owner_id') != item.owner_id
             or manifest.get('conversation_id') != item.conversation_id
-            or manifest.get('capture_at') != item.capture_at
+            or isinstance(capture_at, bool)
+            or not isinstance(capture_at, (int, float))
+            or not math.isfinite(capture_at)
+            or capture_at <= 0
+            or capture_at != item.capture_at
         ):
             raise InvalidRetainedManifest('retained audio manifest binding mismatch')
         result = [dict(ref) for ref in references if isinstance(ref, dict)]
         manifest.clear()
         if len(result) != len(references):
             raise InvalidRetainedManifest('malformed retained audio manifest')
-        return result
+        return float(capture_at), result
+
+    def load_record_references(self, item: WorkItem, *, read_budget=None) -> list[dict[str, Any]]:
+        """Read and verify only a staged record job's OMIRECORD1 source reference table (no audio decode)."""
+        return self.load_record_source_table(item, read_budget=read_budget)[1]
 
     def fetch_audio(self, item: WorkItem, *, read_budget=None, confirm_retained_digest=False) -> bytes:
         body = self._read(item, item.audio_uri, 'audio', AUDIO_LIMIT, read_budget=read_budget)
@@ -553,6 +566,13 @@ class ArtifactStore:
             self._authorize(item, read_budget)
             return wav
         return body
+
+    def stage_intake_silence(self, item: WorkItem, duration: float, *, record_origin: bool) -> str:
+        """Reserve the worker's strict-silence result before atomic intake."""
+        if item.shadow or item.requires_compute_admission:
+            raise ValueError('intake silence cannot enter shadow or compute admission')
+        body = json.dumps(silence_payload(duration), allow_nan=False, separators=(',', ':')).encode()
+        return self._write(item, 'results', body, RESULT_LIMIT, record_origin=record_origin, intake_silence=True)
 
     def persist_result(self, item: WorkItem, payload: dict[str, Any], *, record_origin: bool | None = None) -> str:
         if item.shadow:

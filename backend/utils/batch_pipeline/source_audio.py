@@ -266,7 +266,7 @@ def read_reference(
                 raise
             if read_budget is not None:
                 # A failed precondition returns no object body.
-                read_budget.downloaded_bytes -= size
+                read_budget.release_reserved(size)
             REPLACEMENT_CALLS.labels('source_metadata', 'payload').inc()
             size, metageneration, metadata = reload_source()
             raw = download(size, metageneration)
@@ -287,7 +287,7 @@ def read_reference(
         ref['_gcs_payload_bytes'] = len(raw)
     record_seal_profile.received(len(raw))
     if read_budget is not None:
-        read_budget.received_bytes += len(raw)
+        read_budget.record_received(len(raw))
         read_budget.timeout(60)
     if frames is None and ref['path'].startswith('raw-live/') and metadata:
         # A gapped, unframed omi-wal pack has no declared frame schema, so the

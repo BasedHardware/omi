@@ -16406,6 +16406,12 @@ class AppLocalizationsSk extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Ukončiť konverzáciu a naučiť Omi';
 
   @override
+  String get voiceProfileOmiPaused => 'Váš Omi je pozastavený. Obnovte nahrávanie, aby ste Omi naučili svoj hlas.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Nahrávanie sa nepodarilo obnoviť. Skúste to znova.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Konverzáciu sa nepodarilo ukončiť. Skúste to znova.';
 
   @override

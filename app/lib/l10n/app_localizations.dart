@@ -28845,6 +28845,18 @@ abstract class AppLocalizations {
   /// **'End Conversation and Teach'**
   String get voiceProfileEndAndTeach;
 
+  /// Notice on the Teach Omi your voice page when the reader's Omi pendant is connected and paused with no open conversation. Tapping Resume Recording unpauses it so voice setup can start.
+  ///
+  /// In en, this message translates to:
+  /// **'Your Omi is paused. Resume recording to teach Omi your voice.'**
+  String get voiceProfileOmiPaused;
+
+  /// Teach Omi your voice page: error toast when resuming a paused Omi failed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t resume recording. Try again.'**
+  String get voiceProfileCouldNotResume;
+
   /// Teach Omi your voice page: error toast when ending the running conversation failed
   ///
   /// In en, this message translates to:

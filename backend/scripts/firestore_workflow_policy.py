@@ -15,7 +15,8 @@ _YAML_LOADER = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
 
 RECONCILE_SCRIPT = 'reconcile_firestore_indexes.py'
 FIELD_EXEMPTION_SCRIPT = 'reconcile_firestore_field_exemptions.py'
-FIRESTORE_SCHEMA_SCRIPTS = frozenset({RECONCILE_SCRIPT, FIELD_EXEMPTION_SCRIPT})
+COMPOSITE_PRUNE_SCRIPT = 'prune_firestore_composite_indexes.py'
+FIRESTORE_SCHEMA_SCRIPTS = frozenset({RECONCILE_SCRIPT, FIELD_EXEMPTION_SCRIPT, COMPOSITE_PRUNE_SCRIPT})
 FIRESTORE_MUTATION_VERBS = frozenset({'create', 'delete', 'update'})
 
 
@@ -56,7 +57,7 @@ class ReconciliationInvocation:
 
     @property
     def mutates_schema(self) -> bool:
-        if any(token.endswith(FIELD_EXEMPTION_SCRIPT) for token in self.tokens):
+        if any(token.endswith((FIELD_EXEMPTION_SCRIPT, COMPOSITE_PRUNE_SCRIPT)) for token in self.tokens):
             return '--apply' in self.tokens
         return (
             '--check-only' not in self.tokens

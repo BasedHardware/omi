@@ -187,7 +187,7 @@ def present_in(old_segments, *, recordings=None):
         s.get('id')
         for rec in (recordings or {}).values()
         for s in rec.get('transcript_segments') or ()
-        if s.get('id') and sync_repeats.is_sync(s, rec)
+        if isinstance(s, dict) and s.get('id') and sync_repeats.is_sync(s, rec)
     }
     stored_sync_ids = {
         s.get('id') for s in old_segments if s.get('id') and (sync_repeats.is_sync(s) or s.get('id') in sync_ids)
@@ -289,10 +289,11 @@ def _capped(lines, sections=(), ownership=None, *, size_cap=False, budget=None, 
                 evidence.add(costs[i])
             size += next_size
             latest = max(latest, lines[i]['end'])
-        if cut is None and len(lines) - offset == 1 and latest <= limit:
-            break  # a source segment is atomic
         if cut is None:
-            raise ValueError('single_transcript_segment_exceeds_two_hours')
+            # A source segment is atomic, even if its own clock spans more than CAP.
+            cut = offset + 1
+            if cut == len(lines):
+                break
         parts.append(lines[offset:cut])
         if size_cap:
             remaining -= sum(sizes[offset:cut])
