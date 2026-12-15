@@ -398,6 +398,14 @@ def _redis_after(run: Run):
     return finish
 
 
+@emitter('taps')
+def _taps(run: Run):
+    """The conversations read stack's component boundaries (conv_taps.py); other units: none."""
+    from .conv_taps import start
+
+    return start(run)
+
+
 def _quiesce(cost: _Cost, baseline: set) -> bool:
     """Wait until no executor has work, no new thread is alive and the Firestore counters are still."""
     import utils.executors as executors
