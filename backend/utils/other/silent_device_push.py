@@ -330,7 +330,7 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
             uid=uid,
             event=morning.RESULT,
             properties={
-                f'$feature/{morning.KEY}': member.arm,
+                f'$feature/{morning.MORNING_FLAG_KEY}': member.arm,
                 'arm': member.arm,
                 'accepted': bool(outcome.delivered),
                 'treatment': treatment,

@@ -14,7 +14,7 @@ from utils import omi_flags
 from utils.product_telemetry import emit_product_event
 
 logger = logging.getLogger(__name__)
-KEY = 'wear-trial-morning-v1'
+MORNING_FLAG_KEY = 'wear-trial-morning-v1'
 RESULT = 'Wear Morning Push Experiment Result'
 DAY = 86400
 TIPS = (
@@ -34,14 +34,16 @@ RETURN = (
 
 def roster(now: datetime) -> Mapping[str, Any]:
     """A single bounded point read per pass. The notifications job has no Stripe access."""
-    rule = omi_flags.snapshot().rules.get(KEY)
+    rule = omi_flags.snapshot().rules.get(MORNING_FLAG_KEY)
     if not rule or not rule.active:
         return {}
     try:
         client = store.flags_client()
         if client is None:
             return {}
-        row = client.collection('wear_experiments').document(KEY).get(timeout=3, retry=None).to_dict() or {}
+        row = (
+            client.collection('wear_experiments').document(MORNING_FLAG_KEY).get(timeout=3, retry=None).to_dict() or {}
+        )
         if 0 <= now.timestamp() - row['as_of'] < 5400 and isinstance(row['members'], dict):
             return row['members']
     except Exception as error:
@@ -66,14 +68,14 @@ class Morning:
             return True
         if not self.daily(at):
             return False
-        event_id = str(uuid5(NAMESPACE_URL, f'{KEY}/{uid}'))
+        event_id = str(uuid5(NAMESPACE_URL, f'{MORNING_FLAG_KEY}/{uid}'))
         if not emit_product_event(
             uid=uid,
             event='$feature_flag_called',
             properties={
-                '$feature_flag': KEY,
+                '$feature_flag': MORNING_FLAG_KEY,
                 '$feature_flag_response': self.arm,
-                f'$feature/{KEY}': self.arm,
+                f'$feature/{MORNING_FLAG_KEY}': self.arm,
                 'starter_type': 'trial',
                 'assignment_day': at.astimezone(pytz.timezone(zone)).date().isoformat(),
                 '$insert_id': event_id,
@@ -97,10 +99,10 @@ def member(roster: Mapping[str, Any], uid: str, user: Mapping[str, Any], at: dat
     start, end = interval
     if not (0 < start <= at.timestamp() < end + 28 * DAY and end > start):
         return None
-    flag = omi_flags.resolve(KEY, uid)
+    flag = omi_flags.resolve(MORNING_FLAG_KEY, uid)
     if not flag or not flag.enabled:
         return None
-    arm = 'test' if omi_flags.rollout_hash(KEY + '-arm', uid) >= 0.5 else 'control'
+    arm = 'test' if omi_flags.rollout_hash(MORNING_FLAG_KEY + '-arm', uid) >= 0.5 else 'control'
     return Morning(arm, start, end)
 
 

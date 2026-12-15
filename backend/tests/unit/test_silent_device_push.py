@@ -1173,7 +1173,7 @@ def morning_world(world: World, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(
         push.morning.omi_flags,
         'resolve',
-        lambda k, uid: SimpleNamespace(enabled=True) if k == push.morning.KEY else None,
+        lambda k, uid: SimpleNamespace(enabled=True) if k == push.morning.MORNING_FLAG_KEY else None,
     )
     monkeypatch.setattr(push.morning.omi_flags, 'rollout_hash', lambda k, uid: 0.75 if state.arm == 'test' else 0.1)
     monkeypatch.setattr(push.claims, 'morning_assigned', lambda uid: state.assigned)
