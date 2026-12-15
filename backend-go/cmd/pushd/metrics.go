@@ -163,7 +163,7 @@ func (m *metrics) registerCustody() {
 	})
 	m.custodyDebt = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "omi_pushd_custody_projection_debt_total",
-		Help: "Projection debt markers by result: marked (per conversation), error or fenced (per Mark call), abandoned (per conversation, after the drain's close attempts).",
+		Help: "Projection debt markers by result: marked (per conversation), error or fenced (per Mark call).",
 	}, []string{"result"})
 	m.custodyRecoveryRefused = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "omi_pushd_custody_recovery_refused_total",
