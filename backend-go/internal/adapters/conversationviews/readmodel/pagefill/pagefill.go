@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
 // ErrUnsupported is a request pagefill does not serve. offset > 0 stays on Python by route rule.
@@ -114,4 +115,112 @@ func base(r readmodel.ListRequest, branch string, cutoff *time.Time) readmodel.Q
 		add("created_at", "<=", *r.End)
 	}
 	return readmodel.Query{Filters: fs}
+}
+
+// Fill reads one page. visible is is_visible_conversation with the route's options, called on
+// the stored fields plus updated_at; scout is _Scout.hidden, or nil when OMI_LIST_LEAN_SKIP_ENABLED
+// is off; prepare is prepare_conversation_for_read (false = None); mint encodes a cursor for a
+// position and branch ("", "recent" or "tail") and returns "" when Python would send none.
+//
+// Rows holds the prepared rows and Checkpoints one checkpoint per row, so a later finish-phase
+// cut keeps a prefix. A read that ends at or past b.ReadDeadline returns Python's route prefix.
+func Fill(
+	src readmodel.Source,
+	r readmodel.ListRequest,
+	m readmodel.HomeMode,
+	a *readmodel.Anchor,
+	cur *readmodel.Position,
+	visible func(map[string]any) bool,
+	scout func(map[string]any) bool,
+	prepare func(readmodel.Stored) (readmodel.Row, bool, error),
+	mint func(readmodel.Position, string) string,
+	b *readmodel.Budget,
+	clk clock.Clock,
+) (readmodel.PageResult, error) {
+	_ = a // C8 is cut; the anchor is always nil
+	if r.Offset > 0 {
+		return readmodel.PageResult{}, ErrUnsupported
+	}
+	if m.Restart {
+		cur = nil
+	}
+	f := &filler{src: src, r: r, visible: visible, prepare: prepare, mint: mint, b: b, clk: clk}
+	if !r.IncludeDiscarded {
+		f.scout = scout
+	}
+	// Route: _within_list_page_deadline refuses a read that would start past the deadline.
+	if !clk.Now().Before(b.ReadDeadline) {
+		return readmodel.PageResult{HasMore: true, Truncated: true}, nil
+	}
+	var totals readmodel.Checkpoint
+	var err error
+	if m.Cutoff == nil {
+		totals, _, err = f.read("", r.Limit, cur, nil, 0)
+	} else {
+		totals, err = f.hybrid(r.Limit, cur, m.Cutoff)
+	}
+	if err != nil {
+		return readmodel.PageResult{}, err
+	}
+	result := readmodel.PageResult{Rows: f.rows, Checkpoints: f.checkpoints, Checkpoint: totals, Truncated: f.reason != ""}
+	if !clk.Now().Before(b.ReadDeadline) {
+		// Route: a read that ends past the deadline serves the prepared prefix, at the last
+		// scanned row's checkpoint (a row prepared as None included), or at the start.
+		result.Truncated = true
+		result.Checkpoint = readmodel.Checkpoint{HasMore: true}
+		if f.scanned != nil {
+			result.Checkpoint = *f.scanned
+		}
+	}
+	return result, nil
+}
+
+// hybrid is get_home_hybrid_conversations: the indexed slice above the cutoff, then the tail.
+func (f *filler) hybrid(limit int, cur *readmodel.Position, cutoff *time.Time) (readmodel.Checkpoint, error) {
+	if cur != nil && !recentPosition(cur, cutoff) {
+		tail, _, err := f.read(branchTail, limit, cur, cutoff, 0)
+		tail.Branch = branchTail
+		return tail, err
+	}
+	recent, recentRows, err := f.read(branchRecent, limit, cur, cutoff, 0)
+	if err != nil {
+		return readmodel.Checkpoint{}, err
+	}
+	if recent.HasMore || recentRows >= limit {
+		recent.Branch = branchRecent
+		return recent, nil
+	}
+	// The recent slice is exhausted: fill the rest of this page from the top of the tail.
+	tail, _, err := f.read(branchTail, limit-recentRows, nil, cutoff, recent.StorageRows)
+	if err != nil {
+		return readmodel.Checkpoint{}, err
+	}
+	branch := branchTail
+	if recentRows > 0 || cur == nil {
+		branch = branchBoth
+	}
+	return readmodel.Checkpoint{
+		StorageRows: recent.StorageRows + tail.StorageRows,
+		HasMore:     tail.HasMore,
+		HiddenRows:  recent.HiddenRows + tail.HiddenRows,
+		NextCursor:  tail.NextCursor,
+		Branch:      branch,
+	}, nil
+}
+
+// filler holds one request's page state across its branch reads.
+type filler struct {
+	src     readmodel.Source
+	r       readmodel.ListRequest
+	visible func(map[string]any) bool
+	scout   func(map[string]any) bool
+	prepare func(readmodel.Stored) (readmodel.Row, bool, error)
+	mint    func(readmodel.Position, string) string
+	b       *readmodel.Budget
+	clk     clock.Clock
+
+	reason      string // the budget's first exhaustion reason, sticky as in ListReadBudget
+	rows        []readmodel.Row
+	checkpoints []readmodel.Checkpoint
+	scanned     *readmodel.Checkpoint // the last row handed to on_prepared, None included
 }

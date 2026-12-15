@@ -315,6 +315,32 @@ func request(c oracleCase) (readmodel.ListRequest, readmodel.HomeMode, *readmode
 	return r, m, cur
 }
 
+func fillCase(o oracle, c oracleCase) run {
+	r, m, cur := request(c)
+	hidden := map[string]bool{}
+	for _, id := range c.Hidden {
+		hidden[id] = true
+	}
+	var scout func(map[string]any) bool
+	if c.Params.Lean {
+		scout = scoutHidden(c.Params.IncludeRecordings, c.Params.HideHome)
+	}
+	mintFor := mint
+	if !c.Params.Lever && c.Params.Cutoff == nil {
+		mintFor = func(readmodel.Position, string) string { return "" } // conversation_list_cursor off
+	}
+	x := run{src: newSource(o.Datasets[c.Data]), clk: &ticks{base: epoch}}
+	x.budget = &readmodel.Budget{MaxDocuments: c.Params.MaxDocs, ReadDeadline: epoch.Add(time.Duration(c.Params.Deadline) * time.Second)}
+	x.result, x.err = Fill(x.src, r, m, nil, cur,
+		func(f map[string]any) bool { return !hidden[idOf(f)] },
+		scout,
+		func(s readmodel.Stored) (readmodel.Row, bool, error) {
+			return readmodel.Row(s.Fields), s.Fields["prep_none"] != true, nil
+		},
+		mintFor, x.budget, x.clk)
+	return x
+}
+
 // jsonValue renders a Go filter value as the recorder encodes Python's.
 func jsonValue(v any) any {
 	switch v := v.(type) {
