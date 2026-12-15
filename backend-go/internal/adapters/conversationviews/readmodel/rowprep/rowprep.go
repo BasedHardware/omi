@@ -25,6 +25,11 @@ const fieldSegments = "transcript_segments"
 // other owner-read failure, so only this OwnerFacts error is passed on.
 func isBudget(err error) bool { return errors.Is(err, readmodel.ErrBudgetExhausted) }
 
+// unprovable is a stored value whose Python decoding Go cannot reproduce exactly. Python's
+// fallbacks are for values it cannot read; this one Python may read, so no fallback here may
+// serve an empty value in its place.
+func unprovable(err error) bool { return errors.Is(err, readmodel.ErrUnprovable) }
+
 // Prepare is prepare_conversation_for_read(s.Fields, owner) with the transcript already
 // decoded into t. reveal is _reveal_json_value bound to the owner: it returns a dict or list
 // as stored, and decrypts and decompresses a sealed or zlib blob. now is the sidecar clock.
@@ -61,7 +66,9 @@ func Prepare(s readmodel.Stored, t readmodel.Transcript, owner string, c crypt.C
 	if err := revealManualAssignments(data, reveal); err != nil {
 		return nil, false, err
 	}
-	revealMatchScores(data, reveal)
+	if err := revealMatchScores(data, reveal); err != nil {
+		return nil, false, err
+	}
 	if err := hydrate(data); err != nil {
 		return nil, false, err
 	}
