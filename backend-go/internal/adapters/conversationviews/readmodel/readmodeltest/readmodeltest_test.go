@@ -20,10 +20,13 @@ func TestDecodeValue(t *testing.T) {
 	if !ok {
 		t.Fatalf("decoded %#v", got)
 	}
-	b, _ := m["b"].([]byte)
-	ts, _ := m["t"].(time.Time)
-	a, _ := m["a"].([]any)
-	e, _ := m["e"].([]any)
+	b, okB := m["b"].([]byte)
+	ts, okT := m["t"].(time.Time)
+	a, okA := m["a"].([]any)
+	e, okE := m["e"].([]any)
+	if !okB || !okT || !okA || !okE {
+		t.Fatalf("decoded types %#v", m)
+	}
 	want := time.Date(2026, 12, 8, 10, 0, 0, 123456000, time.UTC)
 	if m["n"] != int64(7) || m["d"] != 7.0 || m["s"] != "x" || m["z"] != nil || string(b) != "hi" ||
 		!ts.Equal(want) || len(a) != 1 || a[0] != true || e == nil || len(e) != 0 || m["u"] != ServerTimestamp {

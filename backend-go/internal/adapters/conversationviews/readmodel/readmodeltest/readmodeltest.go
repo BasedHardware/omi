@@ -44,13 +44,13 @@ type Tap = readmodel.Tap
 
 // Load reads every tap file in dir and returns the taps of the named oracles (all taps when
 // none is named), in case then call order. It fails the test when the directory holds none.
-func Load(t testing.TB, dir string, oracles ...string) []Tap {
-	t.Helper()
+func Load(tb testing.TB, dir string, oracles ...string) []Tap {
+	tb.Helper()
 	paths, err := filepath.Glob(filepath.Join(dir, "*.json"))
 	zipped, zerr := filepath.Glob(filepath.Join(dir, "*.json.gz"))
 	paths = append(paths, zipped...)
 	if err != nil || zerr != nil || len(paths) == 0 {
-		t.Fatalf("goldens: no tap files in %s (err %v)", dir, err)
+		tb.Fatalf("goldens: no tap files in %s (err %v)", dir, err)
 	}
 	sort.Strings(paths)
 	want := map[string]bool{}
@@ -61,11 +61,11 @@ func Load(t testing.TB, dir string, oracles ...string) []Tap {
 	for _, path := range paths {
 		raw, err := readFile(path)
 		if err != nil {
-			t.Fatalf("goldens: %v", err)
+			tb.Fatalf("goldens: %v", err)
 		}
 		var taps []Tap
 		if err := json.Unmarshal(raw, &taps); err != nil {
-			t.Fatalf("goldens: %s: %v", path, err)
+			tb.Fatalf("goldens: %s: %v", path, err)
 		}
 		for _, tap := range taps {
 			if len(want) == 0 || want[tap.Oracle] {
@@ -74,7 +74,7 @@ func Load(t testing.TB, dir string, oracles ...string) []Tap {
 		}
 	}
 	if len(out) == 0 {
-		t.Fatalf("goldens: no taps of %v in %s", oracles, dir)
+		tb.Fatalf("goldens: no taps of %v in %s", oracles, dir)
 	}
 	return out
 }
@@ -88,32 +88,35 @@ func readFile(path string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	defer func() { _ = zr.Close() }()
-	return io.ReadAll(zr)
+	data, err := io.ReadAll(zr)
+	if closeErr := zr.Close(); err == nil {
+		err = closeErr
+	}
+	return data, err
 }
 
 // Input is the tap's bound arguments by parameter name.
-func Input(t testing.TB, tap Tap) map[string]any {
-	t.Helper()
-	return mapOf(t, tap, tap.Input)
+func Input(tb testing.TB, tap Tap) map[string]any {
+	tb.Helper()
+	return mapOf(tb, tap, tap.Input)
 }
 
 // Return is what the oracle returned (nil for a tap that raised).
-func Return(t testing.TB, tap Tap) any {
-	t.Helper()
+func Return(tb testing.TB, tap Tap) any {
+	tb.Helper()
 	if tap.Error != "" {
 		return nil
 	}
-	return mapOf(t, tap, tap.Output)["return"]
+	return mapOf(tb, tap, tap.Output)["return"]
 }
 
 // Mutated is each argument the oracle changed in place, after the call (empty when none).
-func Mutated(t testing.TB, tap Tap) map[string]any {
-	t.Helper()
+func Mutated(tb testing.TB, tap Tap) map[string]any {
+	tb.Helper()
 	if tap.Error != "" {
 		return map[string]any{}
 	}
-	mutated, ok := mapOf(t, tap, tap.Output)["mutated"].(map[string]any)
+	mutated, ok := mapOf(tb, tap, tap.Output)["mutated"].(map[string]any)
 	if !ok {
 		return map[string]any{}
 	}
@@ -122,10 +125,10 @@ func Mutated(t testing.TB, tap Tap) map[string]any {
 
 // Equal fails the test, naming the case and oracle, when got is not want. Both are decoded
 // values (DecodeValue's types); an int64 never equals a float64, as in the wire.
-func Equal(t testing.TB, tap Tap, got, want any) {
-	t.Helper()
+func Equal(tb testing.TB, tap Tap, got, want any) {
+	tb.Helper()
 	if !Same(got, want) {
-		t.Errorf("%s %s:\n got  %#v\n want %#v", tap.Case, tap.Oracle, got, want)
+		tb.Errorf("%s %s:\n got  %#v\n want %#v", tap.Case, tap.Oracle, got, want)
 	}
 }
 
@@ -136,28 +139,9 @@ func Same(a, b any) bool {
 	case nil:
 		return b == nil
 	case map[string]any:
-		y, ok := b.(map[string]any)
-		if !ok || len(x) != len(y) {
-			return false
-		}
-		for key, value := range x {
-			other, found := y[key]
-			if !found || !Same(value, other) {
-				return false
-			}
-		}
-		return true
+		return sameMap(x, b)
 	case []any:
-		y, ok := b.([]any)
-		if !ok || len(x) != len(y) {
-			return false
-		}
-		for i := range x {
-			if !Same(x[i], y[i]) {
-				return false
-			}
-		}
-		return true
+		return sameArray(x, b)
 	case []byte:
 		y, ok := b.([]byte)
 		return ok && bytes.Equal(x, y)
@@ -171,15 +155,42 @@ func Same(a, b any) bool {
 	return a == b
 }
 
-func mapOf(t testing.TB, tap Tap, raw json.RawMessage) map[string]any {
-	t.Helper()
+func sameMap(x map[string]any, b any) bool {
+	y, ok := b.(map[string]any)
+	if !ok || len(x) != len(y) {
+		return false
+	}
+	for key, value := range x {
+		other, found := y[key]
+		if !found || !Same(value, other) {
+			return false
+		}
+	}
+	return true
+}
+
+func sameArray(x []any, b any) bool {
+	y, ok := b.([]any)
+	if !ok || len(x) != len(y) {
+		return false
+	}
+	for i := range x {
+		if !Same(x[i], y[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func mapOf(tb testing.TB, tap Tap, raw json.RawMessage) map[string]any {
+	tb.Helper()
 	decoded, err := DecodeValue(raw)
 	if err != nil {
-		t.Fatalf("goldens: %s %s: %v", tap.Case, tap.Oracle, err)
+		tb.Fatalf("goldens: %s %s: %v", tap.Case, tap.Oracle, err)
 	}
 	m, ok := decoded.(map[string]any)
 	if !ok {
-		t.Fatalf("goldens: %s %s: not a mapValue", tap.Case, tap.Oracle)
+		tb.Fatalf("goldens: %s %s: not a mapValue", tap.Case, tap.Oracle)
 	}
 	return m
 }
