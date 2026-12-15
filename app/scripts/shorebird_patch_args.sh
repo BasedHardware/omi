@@ -22,4 +22,16 @@ if [[ "$flags" == "$note" || ! "$flags" =~ $pattern || "${BASH_REMATCH[3]}" != "
   echo "Use the exact Omi OTA base line from the matching store build as the tag subject" >&2
   exit 2
 fi
+base="${BASH_REMATCH[1]}"
+if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+  git fetch --no-tags origin "$base"
+fi
+# Check the entire range, including other merges since the store build.
+# Shorebird also compares the binary and assets after compilation.
+if ! git diff --quiet --no-renames "$base" HEAD -- ':(top)app' \
+    ':(top,exclude,glob)app/lib/**/*.dart' ':(top,exclude)app/test' \
+    ':(top,exclude)app/integration_test' ':(top,exclude)app/changelog' ':(top,exclude)app/docs'; then
+  echo "Non-Dart mobile inputs changed since the base. Use a store build." >&2
+  exit 1
+fi
 printf '%s\n' "--release-version=$version+$build --build-name=$version --build-number=$build --dart-define=OMI_SHOREBIRD=true $flags"

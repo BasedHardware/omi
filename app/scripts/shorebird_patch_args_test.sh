@@ -16,6 +16,10 @@ refuse() {
 commit
 base="$(git rev-parse HEAD)"
 flags="--dart-define=OMI_GIT_SHA=$base --dart-define=OMI_GIT_DIRTY=true --dart-define=OMI_BUILD_NUMBER=1111"
+mkdir -p app/lib app/changelog
+echo 'void main() {}' >app/lib/main.dart
+echo '{}' >app/changelog/test.json
+git add app
 commit
 for platform in ios android; do
   export CM_TAG="v1.2.3+1111-r1-$platform-patch-cm"
@@ -34,8 +38,14 @@ for platform in ios android; do
 done
 CM_TAG=v1.2.3+1111-r1-ios-patch-cm
 refuse android
+mkdir -p app/android
+echo changed >app/android/build.gradle
+git add app
 commit
 refuse ios
+CM_TAG=v1.2.3+1111-r5-android-patch-cm
+tag "$note"
+refuse android
 CM_TAG=v1.2.3+1111-r1-mobile-patch-cm
 refuse ios
 echo "Patch identity and rejection checks passed."
