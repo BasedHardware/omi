@@ -144,25 +144,6 @@ fi
 grep -F "does not match" "$err" >/dev/null \
   || fail "wrong-platform tag did not fail loudly"
 
-# android-prod-internal may name a Play-allocated code above the tag build.
-(
-  cd "$repo"
-  env -u OMI_BUILD_NUMBER OMI_RELEASE_PLATFORM=android CM_TAG='v1.2.3+456-android-cm' \
-    BUILD_NUMBER=459 OMI_PLAY_ALLOCATED_BUILD_NUMBER=459 "$SCRIPT" >"$out"
-)
-parse_defines "$out"
-[[ "$build" == "459" ]] || fail "Play-allocated Android build: got $build"
-for case in "ios 459 459" "android 459 460" "android 455 455" "android 459 "; do
-  read -r platform number allocated <<<"$case"
-  if (
-    cd "$repo"
-    env -u OMI_BUILD_NUMBER OMI_RELEASE_PLATFORM="$platform" CM_TAG='v1.2.3+456-mobile-cm' \
-      BUILD_NUMBER="$number" OMI_PLAY_ALLOCATED_BUILD_NUMBER="${allocated:-}" "$SCRIPT" >"$out" 2>"$err"
-  ); then
-    fail "accepted build $number for $platform tag 456 (allocated '${allocated:-}')"
-  fi
-done
-
 # A failed source identity must not be silently replaced by local provenance.
 if (
   cd "$repo"

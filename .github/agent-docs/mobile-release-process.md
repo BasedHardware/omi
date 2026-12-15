@@ -125,11 +125,18 @@ validates the tag, checked-out commit, and tag-resolved commit before invoking
 Flutter. A malformed tag, platform mismatch, or source mismatch stops the
 build.
 
+The Android tag's build is the build number: `android-prod-internal` checks it
+against the Play floor (every track plus every uploaded bundle) and fails,
+naming the next valid code, when Play already used it. Cut a fresh
+`v<version>+<next>-android-cm` tag then; build provenance still requires the
+build to equal the tag build.
+
 With the platform's Shorebird switch on, a store tag must be platform-specific
-(`-mobile-cm` is refused) and an iOS tag must carry an even build. Android
-rounds its Play-floor allocation up to the next odd code, and build provenance
-accepts only that exact allocated code above the tag
-(`FC-mobile-shared-ota-release-identity`).
+(`-mobile-cm` is refused), an iOS tag must carry an even build and an Android
+tag an odd one (`FC-mobile-shared-ota-release-identity`). The automatic lanes
+also read `shorebird releases list` and allocate above every registered
+Shorebird release, because `shorebird release` registers `version+build`
+before the store upload and a failed upload would otherwise reuse it.
 
 ## Admission evidence
 
@@ -700,7 +707,11 @@ recipients.
    suffix for each new attempt. The source tag identifies the fix. The base
    compiler flags preserve binary provenance.
 2. Codemagic targets only the specified release on staging. From `app/`,
-   use `shorebird preview --flavor prod --release-version 1.2.3+1234 --track staging -d DEVICE`.
+   use `shorebird preview --flavor prod --release-version 1.2.3+1234 --track staging -d DEVICE`
+   **only on a dedicated disposable test device**. Shorebird CLI `v1.6.156`
+   uninstalls the installed production app first on Android (and on older iOS
+   paths), which erases local recordings that have not synced yet. Never run
+   it on a phone used for real recordings.
    Verify startup, recording, sync, offline behavior and a natural restart
    on the target device. Check the actual patch number in Shorebird.
 3. For a verified fix start a limited rollout using

@@ -86,15 +86,7 @@ if [[ -n "${CM_TAG:-}" ]]; then
       die "BUILD_NUMBER and OMI_BUILD_NUMBER disagree"
     fi
     if [[ -n "$build" && "$build" != "$tag_build" ]]; then
-      # android-prod-internal allocates a higher code when Play already burned
-      # the tag's code (or Shorebird needs an odd one); it names that exact
-      # number. Every other mismatch still fails.
-      if [[ "${OMI_RELEASE_PLATFORM:-}" == android && "${OMI_PLAY_ALLOCATED_BUILD_NUMBER:-}" == "$build" \
-          && "$build" =~ ^[1-9][0-9]{0,9}$ ]] && (( build > tag_build && build <= 2100000000 )); then
-        tag_build="$build"
-      else
-        die "build number '$build' does not match mobile tag build '$tag_build'"
-      fi
+      die "build number '$build' does not match mobile tag build '$tag_build'"
     fi
     build="$tag_build"
   elif [[ -z "$build" ]]; then

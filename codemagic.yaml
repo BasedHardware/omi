@@ -122,19 +122,32 @@ workflows:
             echo "App Store version lookup failed; refusing to guess a release version." >&2
             exit 1
           fi
+          # shorebird release registers version+build before the store upload,
+          # so a failed upload leaves a release the stores never saw; clear it.
+          SHOREBIRD_RELEASES_RAW=""
+          if [[ "${OMI_SHOREBIRD_IOS:-false}" == true ]]; then
+            bash scripts/install_shorebird.sh >&2
+            if ! SHOREBIRD_RELEASES_RAW="$("$HOME/.shorebird/bin/shorebird" releases list --flavor prod --json)"; then
+              echo "Shorebird release lookup failed; refusing to guess a release version." >&2
+              exit 1
+            fi
+          fi
           STORE_INPUT="$(mktemp)"
           trap 'rm -f "$STORE_INPUT"' EXIT
-          export TF_RAW AS_RAW
+          export TF_RAW AS_RAW SHOREBIRD_RELEASES_RAW
           python3 - "$STORE_INPUT" <<'PY'
           import json
           import os
           import sys
           from pathlib import Path
 
-          Path(sys.argv[1]).write_text(json.dumps({
+          store_input = {
               "testflight": {"stdout": os.environ["TF_RAW"], "exit_code": 0},
               "app_store": {"stdout": os.environ["AS_RAW"], "exit_code": 0},
-          }), encoding="utf-8")
+          }
+          if os.environ.get("OMI_SHOREBIRD_IOS") == "true":
+              store_input["shorebird"] = {"stdout": os.environ["SHOREBIRD_RELEASES_RAW"], "exit_code": 0}
+          Path(sys.argv[1]).write_text(json.dumps(store_input), encoding="utf-8")
           PY
           PUBSPEC_VERSION="$(grep '^version:' pubspec.yaml | sed 's/version: //' | tr -d ' ')"
           RELEASE_PLAN="$(python3 scripts/mobile_store_version.py \
@@ -362,20 +375,33 @@ workflows:
             echo "Play production track lookup failed; refusing to guess a release version." >&2
             exit 1
           fi
-          export TF_RAW AS_RAW PLAY_RAW PLAY_BUNDLES_RAW PLAY_PRODUCTION_RAW
+          # shorebird release registers version+build before the store upload,
+          # so a failed upload leaves a release the stores never saw; clear it.
+          SHOREBIRD_RELEASES_RAW=""
+          if [[ "${OMI_SHOREBIRD_ANDROID:-false}" == true ]]; then
+            bash scripts/install_shorebird.sh >&2
+            if ! SHOREBIRD_RELEASES_RAW="$("$HOME/.shorebird/bin/shorebird" releases list --flavor prod --json)"; then
+              echo "Shorebird release lookup failed; refusing to guess a release version." >&2
+              exit 1
+            fi
+          fi
+          export TF_RAW AS_RAW PLAY_RAW PLAY_BUNDLES_RAW PLAY_PRODUCTION_RAW SHOREBIRD_RELEASES_RAW
           python3 - "$STORE_INPUT" <<'PY'
           import json
           import os
           import sys
           from pathlib import Path
 
-          Path(sys.argv[1]).write_text(json.dumps({
+          store_input = {
               "testflight": {"stdout": os.environ["TF_RAW"], "exit_code": 0},
               "app_store": {"stdout": os.environ["AS_RAW"], "exit_code": 0},
               "play": {"stdout": os.environ["PLAY_RAW"], "exit_code": 0},
               "play_bundles": {"stdout": os.environ["PLAY_BUNDLES_RAW"], "exit_code": 0},
               "play_production": {"stdout": os.environ["PLAY_PRODUCTION_RAW"], "exit_code": 0},
-          }), encoding="utf-8")
+          }
+          if os.environ.get("OMI_SHOREBIRD_ANDROID") == "true":
+              store_input["shorebird"] = {"stdout": os.environ["SHOREBIRD_RELEASES_RAW"], "exit_code": 0}
+          Path(sys.argv[1]).write_text(json.dumps(store_input), encoding="utf-8")
           PY
           PUBSPEC_VERSION="$(grep '^version:' pubspec.yaml | sed 's/version: //' | tr -d ' ')"
           RELEASE_PLAN="$(python3 scripts/mobile_store_version.py \
@@ -958,28 +984,40 @@ workflows:
 
           # Google Play version codes are global and immutable, and the
           # internal-auto lane keeps allocating them after a release tag
-          # pins its build number. Keep the tag number when it is above the
-          # live floor; otherwise allocate floor + 1 so publishing cannot
-          # collide with an already-used code.
+          # pins its build number. The tag stays the build identity
+          # (provenance requires build == tag build), so a code Play already
+          # used, on any track or in an orphaned bundle, fails here naming
+          # the next valid code to tag; Shorebird Android also needs odd.
+          if ! google-play bundles list --help >/dev/null 2>&1; then
+            echo "google-play bundles list unavailable; upgrading codemagic-cli-tools to >=0.57.0" >&2
+            if ! pip3 install --upgrade 'codemagic-cli-tools>=0.57.0,<1'; then
+              echo "codemagic-cli-tools upgrade failed; refusing to guess a build number." >&2
+              exit 1
+            fi
+            if ! google-play bundles list --help >/dev/null 2>&1; then
+              echo "google-play bundles list unavailable after upgrading codemagic-cli-tools; refusing to guess a build number." >&2
+              exit 1
+            fi
+          fi
           PLAY_LOOKUP="$(mktemp)"
+          PLAY_BUNDLES_LOOKUP="$(mktemp)"
+          trap 'rm -f "$PLAY_LOOKUP" "$PLAY_BUNDLES_LOOKUP"' EXIT
           if ! google-play get-latest-build-number \
-              --package-name "$PACKAGE_NAME" --tracks internal \
+              --package-name "$PACKAGE_NAME" \
               > "$PLAY_LOOKUP" 2>/dev/null; then
             echo "Google Play version lookup failed; refusing to guess a build number." >&2
             exit 1
           fi
-          PLAY_PLAN="$(python3 scripts/mobile_play_build_number.py \
-            --tag-number "$BUILD_NUMBER" \
-            --play-output "$PLAY_LOOKUP")"
-          rm -f "$PLAY_LOOKUP"
-          TAG_BUILD_NUMBER="$BUILD_NUMBER"
-          BUILD_NUMBER="$(jq -er '.build_number' <<<"$PLAY_PLAN")"
-          export BUILD_NUMBER
-          if [[ "$BUILD_NUMBER" != "$TAG_BUILD_NUMBER" ]]; then
-            # Provenance accepts only this exact allocated code above the tag.
-            export OMI_PLAY_ALLOCATED_BUILD_NUMBER="$BUILD_NUMBER"
+          if ! google-play bundles list --package-name "$PACKAGE_NAME" --json \
+              > "$PLAY_BUNDLES_LOOKUP" 2>/dev/null; then
+            echo "Google Play bundle list lookup failed; refusing to guess a build number." >&2
+            exit 1
           fi
-          echo "Android build number $BUILD_NUMBER (tag $TAG_BUILD_NUMBER, source: $(jq -r '.source' <<<"$PLAY_PLAN"))"
+          python3 scripts/mobile_play_build_number.py \
+            --tag-number "$BUILD_NUMBER" \
+            --play-output "$PLAY_LOOKUP" \
+            --play-bundles-output "$PLAY_BUNDLES_LOOKUP" >/dev/null
+          echo "Android build number $BUILD_NUMBER (tag, clear of the Play floor)"
           echo "BUILD_NAME=$BUILD_NAME" >> "$CM_ENV"
           echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$CM_ENV"
 
