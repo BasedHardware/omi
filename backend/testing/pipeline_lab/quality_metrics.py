@@ -738,6 +738,19 @@ def _recording_rows(run_dir: Path) -> list[Mapping[str, Any]]:
     return [row for row in rows or [] if isinstance(row, Mapping)]
 
 
+def _speech_hours(rows: list[Mapping[str, Any]]) -> float:
+    spans = []
+    for row in rows:
+        start = parse_time(row.get('started_at'))
+        if start is None:
+            continue
+        for segment in _segments(row):
+            a, b = segment.get('start'), segment.get('end')
+            if all(type(t) in (int, float) and isfinite(t) for t in (a, b)) and b > a:
+                spans.append((start + timedelta(seconds=a), start + timedelta(seconds=b)))
+    return round(_seconds(_union(spans)) / 3600, 6)
+
+
 def experiment_metrics(
     run_dir: Path,
     *,
@@ -749,7 +762,20 @@ def experiment_metrics(
     rows = day_cards(run_dir)
     if cache_root is None and run_dir.parent.name == 'runs':
         cache_root = run_dir.parents[1]
+    summary = (read_json(run_dir / 'day.json') or {}).get('daily_summary') or {}
+    live = [row for row in rows if not row.get('discarded')]
     out: Numbers = {
+        'live_cards': len(live),
+        'speech_hours': _speech_hours(live),
+        'daily_highlight_episodes': len(
+            {
+                cid
+                for item in summary.get('highlights') or []
+                if isinstance(item, Mapping)
+                for cid in item.get('conversation_ids') or []
+                if isinstance(cid, str) and cid
+            }
+        ),
         'dup_adjacent_title': dup_adjacent_title(rows),
         'title_lang_mismatch': title_lang_mismatch(rows),
         **title_lag(rows),

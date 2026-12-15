@@ -348,6 +348,22 @@ def test_compare_judges_deltas_against_the_noise_floor(tmp_path):
     assert 'Same' not in text and 'Other' not in text  # titles never print
 
 
+def test_compare_unions_speech_and_weights_fragmentation_by_total_speech(tmp_path):
+    first = card(0, 'First')
+    first['segments'][0]['end'] = 120
+    second = card(1, 'Second')
+    second['segments'][0]['end'] = 120
+    run = write_run(tmp_path, 'day1-base', [first, second])
+    summary = {'highlights': [{'conversation_ids': ['a', 'b']}, {'conversation_ids': ['b']}]}
+    (run / 'day.json').write_text(json.dumps({'daily_summary': summary}))
+    write_run(tmp_path, 'day2-base', [first, {**second, 'discarded': True}])
+    result = experiment.compare(root=tmp_path, arms=['base'], days=['day1', 'day2'], baseline='base')
+    totals = result['totals']['base']
+    assert totals['daily_highlight_episodes'] == 2
+    assert totals['speech_hours'] == pytest.approx(5 / 60, abs=1e-6)
+    assert totals['cards_per_speech_hour'] == 36
+
+
 def test_compare_refuses_a_502_poisoned_run(tmp_path):
     _arm_runs(tmp_path, 's1', dups=False, notes_calls=1)
     _arm_runs(tmp_path, 'h15on', dups=False, notes_calls=1, status=502)

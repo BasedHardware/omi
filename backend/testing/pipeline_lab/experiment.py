@@ -32,7 +32,20 @@ from testing.pipeline_lab.store import atomic_write_json, lab_root, read_json, r
 
 # Summable per-day numbers on the scorecard, in print order. Lower is better for all but Home cards.
 SCORECARD = (
+    'live_cards',
     'cards_shown_on_home',
+    'speech_hours',
+    'cards_per_speech_hour',
+    'hollow_envelope_shown_count',
+    'consecutive_repeat_loops_shown',
+    'repeat_loops_min3_shown',
+    'language_named_title_shown_count',
+    'action_items_total',
+    'action_items_from_zero_owner_cards',
+    'action_items_from_voice_work_cards',
+    'action_item_duplicate_pairs',
+    'daily_summary_present',
+    'daily_highlight_episodes',
     'r20261026_02_total_leaks',
     'placeholder_or_generic_title_shown_count',
     'dup_adjacent_title',
@@ -263,6 +276,8 @@ def arm_totals(
         for key in SCORECARD:
             if key in values:
                 totals[key] = round(totals.get(key, 0) + values[key], 6)
+    if totals.get('speech_hours'):
+        totals['cards_per_speech_hour'] = round(totals['live_cards'] / totals['speech_hours'], 3)
     return totals
 
 
