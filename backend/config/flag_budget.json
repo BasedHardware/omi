@@ -85,6 +85,11 @@
       "owner": "batch record lane",
       "review_by": "2026-12-28"
     },
+    "BATCH_ADMISSION_BATCHED_RECHECK_ENABLED": {
+      "owner": "Goal: Margin",
+      "review_by": "2027-01-15",
+      "reason": "SCA-5987 PR A ship-on kill switch: one shared read-only recheck fence per owner in authorize-compute; false restores the per-lease fence."
+    },
     "BATCH_ADMISSION_PARALLEL_CALLS": {
       "owner": "planscost",
       "review_by": "2026-12-06",
