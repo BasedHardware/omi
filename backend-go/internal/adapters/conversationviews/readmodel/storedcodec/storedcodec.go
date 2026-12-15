@@ -31,7 +31,7 @@ var ErrUndecodable = errors.New("storedcodec: undecodable stored value")
 // ErrUnprovable means Python's result for this value cannot be reproduced exactly: Python may
 // decode it, or raise, where Go would decode it differently. A caller must not serve it and must
 // not swallow it as a decode failure; the request answers unavailable.
-var ErrUnprovable = errors.New("storedcodec: stored value outside what Go reproduces exactly")
+var ErrUnprovable = readmodel.ErrUnprovable
 
 // The forms and outcomes of readmodel.Transcript.
 const (
