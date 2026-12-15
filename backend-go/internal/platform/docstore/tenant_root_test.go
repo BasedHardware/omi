@@ -106,6 +106,7 @@ func TestScanTenantChildrenPagesProjectedRowsWithoutTheMarker(t *testing.T) {
 		{Collection: "task_integrations", Limit: 2},
 		{Collection: "a/b", Fields: []string{"connected"}, Limit: 2},
 		{Collection: "task_integrations", Fields: []string{"connected"}, Limit: 501},
+		{Collection: "task_integrations", Fields: []string{"connected"}, Limit: 2, DocumentIDDescending: true},
 		{Collection: "task_integrations", Fields: []string{"connected"}, Limit: 2, AfterPath: "users/other/task_integrations/asana"},
 		{Collection: "task_integrations", Fields: []string{"connected"}, Limit: 2, Filters: []docstore.Filter{{Field: "connected", Operator: "==", Value: true}}},
 	} {

@@ -44,7 +44,7 @@ func (s *Store) ScanTenantChildren(ctx context.Context, live Live, scan GroupSca
 	owner := live.Tenant()
 	parent, err := Doc("users", owner)
 	if err != nil || scan.Limit <= 0 || scan.Limit > 500 || len(scan.Fields) == 0 || !validSegment(scan.Collection) ||
-		len(scan.Filters) != 0 || len(scan.Orders) != 0 || len(scan.After) != 0 || scan.Offset != 0 || scan.FullDocument || scan.StartPath != "" {
+		len(scan.Filters) != 0 || len(scan.Orders) != 0 || len(scan.After) != 0 || scan.Offset != 0 || scan.DocumentIDDescending || scan.FullDocument || scan.StartPath != "" {
 		return nil, ErrPath
 	}
 	if err := live.Err(); err != nil {
