@@ -16,12 +16,14 @@ abstract final class HomeDiscoveryPromptGate {
     tasks: String.fromEnvironment('OMI_HOME_TASKS_CARD') == '1',
   );
 
-  static Future<HomeDiscoveryFlags?> read() async {
+  static Future<HomeDiscoveryFlags?> read(String uid) async {
     if (kDebugMode && (_debugFlags.agent || _debugFlags.mac || _debugFlags.tasks)) return _debugFlags;
     if (!AnalyticsManager.trackingEnabled) return (agent: false, mac: false, tasks: false);
+    if (AnalyticsManager.settledIdentity.value != uid) return null;
     final analytics = AnalyticsManager();
     try {
       if (!await analytics.reloadFeatureFlags().timeout(const Duration(seconds: 5))) return null;
+      if (AnalyticsManager.settledIdentity.value != uid) return null;
       return (
         agent: analytics.isBooleanFeatureEnabledCached(_AgentPrompt.enabledFlag),
         mac: analytics.isBooleanFeatureEnabledCached(_MacPrompt.enabledFlag),
@@ -44,6 +46,10 @@ abstract final class HomeDiscoveryPromptGate {
       ? 'test'
       : arm(_TasksPrompt.enabledFlag, uid);
 
+  // Separate salt so a card's priority reveals nothing about its arm.
+  static int slot(String uid, int count) =>
+      count == 1 ? 0 : sha256.convert(utf8.encode('home.discovery.slot.v2.$uid')).bytes.first % count;
+
   static String arm(String key, String uid) =>
       sha256.convert(utf8.encode('$key.arm.v1.$uid')).bytes.first < 128 ? 'control' : 'test';
 
@@ -52,7 +58,7 @@ abstract final class HomeDiscoveryPromptGate {
   static void recordTasks(String arm) => _record(_TasksPrompt.enabledFlag, arm);
 
   static void _record(String key, String arm) {
-    AnalyticsManager().recordFeatureFlagExposure(key, arm);
+    AnalyticsManager().recordFeatureFlagExposure(key, arm, cohort: 'eligible_first_v2');
   }
 }
 

@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-ai.png",
+      "platform": "mobile-ios",
+      "description": "First eligible Home visit with Connect an Agent",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-mac.png",
+      "platform": "mobile-ios",
+      "description": "First eligible Home visit with Get Omi for Mac",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-tasks.png",
+      "platform": "mobile-ios",
+      "description": "First eligible Home visit with six open tasks",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-after-dismissal.png",
+      "platform": "mobile-ios",
+      "description": "Home after dismissing Mac and relaunching on the same day",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}
