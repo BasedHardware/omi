@@ -16441,6 +16441,12 @@ class AppLocalizationsLv extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Beigt sarunu un mācīt';
 
   @override
+  String get voiceProfileOmiPaused => 'Jūsu Omi ir pauzēts. Atsāciet ierakstu, lai iemācītu Omi savu balsi.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Neizdevās atsākt ierakstu. Mēģiniet vēlreiz.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Neizdevās beigt sarunu. Mēģiniet vēlreiz.';
 
   @override
@@ -17519,4 +17525,10 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekts';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Gaida augšupielādi';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Tikai ierīcē';
 }

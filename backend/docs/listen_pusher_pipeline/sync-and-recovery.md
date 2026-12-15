@@ -383,7 +383,8 @@ conversation's `speaker_resolution` tells clients whether ids are people:
 open onto capture's ids; `CONVERSATION_SPEAKER_RESOLUTION_ENABLED=false` disables
 it, and `CONVERSATION_SPEAKER_RESOLUTION_BUDGET_SECONDS` (45; a ceiling of 120 on
 backend-sync, see `utils/conversations/speaker_budget.py` and
-[the change note](changes/2026-12-13-speaker-resolution-budget-cap.md)) and
+[the change note](changes/2026-12-13-speaker-resolution-budget-cap.md); a run that ran out of time can get
+one background labels-only run, see [its change note](changes/2026-12-13-speaker-label-rerun.md)) and
 `..._MAX_EMBEDDINGS` (1500) bound one run, which resumes from the cache next time.
 Every early exit retains its aggregate reason (`no_audio`, `unaligned_audio`, or
 `no_embeddings`) so a successful sync reprocess cannot conceal an unavailable

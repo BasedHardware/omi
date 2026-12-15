@@ -238,7 +238,7 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                     # re-charging the lease cycle at every escalation step.
                     # Transient denials keep the short retry.
                     retries[segment] = (
-                        allowance_hold_retry_seconds()
+                        allowance_hold_retry_seconds(gpu=True)
                         if reason
                         in {
                             DispatchReason.ALLOWANCE_EXHAUSTED.value,

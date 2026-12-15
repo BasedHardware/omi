@@ -649,6 +649,9 @@ def test_every_fenced_work_outcome_counts_capture_seconds_once(outcome):
     result = WorkResult('a', 'encrypted://result', outcome)
     assert queue.complete(result, lease.token, 1) and queue.complete(result, lease.token, 2)
     assert registry.get_sample_value('omi_batch_pipeline_completed_audio_seconds_total', {'outcome': outcome}) == 2
+    assert registry.get_sample_value('omi_batch_rollout_completed_units_total', {'engine': 'python'}) == (
+        0 if outcome == 'unknown' else 1
+    )
 
 
 def test_privacy_delete_during_persist_never_publishes(monkeypatch):
@@ -703,6 +706,7 @@ def test_closed_metric_events_and_completed_seconds_include_silence_once():
     allowed = {
         worker_metrics.DISPATCH_ADMISSION_WAIT: {'stage', 'le'},
         worker_metrics.DISPATCH_RECHECK: {'within_ttl'},
+        worker_metrics.RETAINED_OPUS_DIGEST_ACCEPTED: {'source_kind'},
     }
     for collector in worker_metrics.COLLECTORS:
         for metric in collector.collect():

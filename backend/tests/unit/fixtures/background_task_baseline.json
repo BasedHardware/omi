@@ -15,6 +15,13 @@
       "why": "End lock priority (2026-12-03): removes the two-second Redis key that says an End is waiting for an account's builder lock, right after the wait took that lock. Not awaited on purpose: nothing may suspend or fail between the claim and the pass's release guard, or the lock would stay held for its 240 s life. Losing it at SIGKILL is safe: the key expires by itself within two seconds, and a leftover marker can consume the remaining yield allowance (up to four passes in the fixed 60-second window opened by the first yield)."
     },
     {
+      "path": "utils/conversations/speaker_label_rerun.py",
+      "function": "offer",
+      "kind": "submit_with_context",
+      "count": 1,
+      "why": "Off-by-default background labels-only speaker rerun (#28452): submits the bounded Redis-cap + Cloud Tasks enqueue onto speaker_label_offer_executor after a 45 s End or v3 summary resolver runs out of time so the request path never blocks on Redis/Cloud Tasks. Losing an offer at SIGKILL is safe: the conversation and its transcript are already durably persisted, no custody or billing depends on the offer, and any missed timed-out row simply remains in its pre-#28452 state (and remains eligible for offer_past)."
+    },
+    {
       "path": "services/users/account_deletion.py",
       "function": "enqueue_deletion_wipe",
       "kind": "submit_with_context",
@@ -419,6 +426,13 @@
       "kind": "submit_with_context",
       "count": 1,
       "why": "Shadow-only, read-only Firestore census sampler on GKE batch-pipeline-worker (leader-leased, 300s cadence, 25s timeout). Writes no durable state and has no live HPA or custody authority; losing a pass at SIGKILL only leaves the shadow gauge stale (automatically excluded by the adapter's 60s freshness window) until the next leader pass completes."
+    },
+    {
+      "path": "utils/batch_pipeline/record_wal_packet_diff.py",
+      "function": "launch_shadow",
+      "kind": "start_background_task",
+      "count": 1,
+      "why": "Strictly counting-only shadow packet diff (SCA-5807 / #27622): runs read-only Firestore authority and bounded parallel GCS manifest checks on storage_executor after _covered() completes so backend-sync HTTP latency is unaffected. Bounded to one concurrent task via _slot with a 5 s deadline, tracked in _SHADOW_TASKS, and never alters HTTP answers, custody, or billing; losing an in-flight task at SIGKILL only drops one diagnostic metric sample."
     }
   ]
 }

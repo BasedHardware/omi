@@ -259,7 +259,8 @@ the own-word floor. Validated manual finishes remain visible at every setting.
 conversation under either word minimum listed on Home when it stands alone. With the default-on
 `CONVERSATIONS_V3_HOME_FRAGMENT_FILTER`, an uncertain-background fragment under 20 own words stays hidden, and a
 completed full card can hide an already-loaded neighbouring short. Turn that switch off to restore the prior rules
-on subsequent passes. The row keeps its reason (`below_word_minimum` or
+on subsequent passes. `CONVERSATIONS_V3_KEEP_SETTLED_CARDS` (default on) keeps a completed titled card that has been on Home for more
+than 24 hours on Home through a rebuild. The row keeps its reason (`below_word_minimum` or
 `uncertain_background_below_word_minimum`), gets the same notes as when it was hidden and owes no
 conversation-created delivery. Media and recognized background stay hidden. To roll back, set the five
 prod overlay entries to `off`; deleting them leaves the value on the service.
@@ -604,7 +605,8 @@ A one-seed closure still over the derived budget (one long recording owning hund
 one-line windows) parks with `v3_bounded_pending_attempted` already set. The owner list
 `CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS` is bound on every loader from its Secret Manager secret, pinned to
 one version (`deploy/runtime_env/prod.overlay.yaml`). Version 1 is `none` and admits nobody; version 2 admits
-the first measured owner (#27655). Owner tags never go in Git (this repository is public), so the list reaches
+the first measured owner (#27655); version 3 is version 2 plus one watch-high parked owner (David 2026-12-15,
+SCA-9095). Rollback from version 3: pin version 2. Owner tags never go in Git (this repository is public), so the list reaches
 the loaders only through Secret Manager. Rollback: pin version 1 and roll the four loaders.
 
 **Before the first owner (done 2026-12-10, #27910; kept for a rebuild).** This step needs an operator with Secret Manager and

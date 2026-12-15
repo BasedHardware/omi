@@ -219,6 +219,21 @@ def test_hold_window_knob_is_bounded_and_60_restores_the_short_cycle(monkeypatch
     assert authorize(store, tokens(lease), now=1)['retry_after']['segment'] == 900
 
 
+def test_gpu_hold_key_overrides_the_shared_hold_for_gpu_admission_only(monkeypatch):
+    # SCA-5987 Track 1A: backend-integration serves GPU admission (2 h) beside its provider-STT lane (24 h).
+    from config.batch_pipeline import allowance_hold_retry_seconds
+
+    store, _, lease, _ = setup(monkeypatch)
+    monkeypatch.setattr(admission, 'cap_dispatch_enabled', lambda *a: True)
+    monkeypatch.setattr(admission, 'batch_admission', Mock(return_value=(False, 'allowance_exhausted')))
+    monkeypatch.setenv('BATCH_ALLOWANCE_HOLD_RETRY_SECONDS', '86400')
+    monkeypatch.setenv('BATCH_ALLOWANCE_GPU_HOLD_RETRY_SECONDS', '7200')
+    assert authorize(store, tokens(lease), now=1)['retry_after']['segment'] == 7200
+    assert allowance_hold_retry_seconds() == 86400
+    monkeypatch.setenv('BATCH_ALLOWANCE_GPU_HOLD_RETRY_SECONDS', '')
+    assert authorize(store, tokens(lease), now=1)['retry_after']['segment'] == 86400
+
+
 HOLD_CYCLE_HORIZON_SECONDS = 7200.0
 
 

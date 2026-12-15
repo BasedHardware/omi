@@ -212,6 +212,9 @@ BODY_DIGEST = {
     'database.batch_pipeline_allowance_migration.candidates': '04c9beae56ec6091544a2ec69a8ba170032dbe3670697b704db2f88d513bc5cb',
     'database.conversation_batch_purge_jobs.RunProgress.pending_segments': '86b3d882fe3c575b3a540bb00d1845c941c5256d99848c4dc89917eb707ff3cc',
     'database.conversations._PageFill._run_lean': '772433aaab54cf200cccd36c08e18e260c385283e5c93ebee74b0775df961459',
+    'database.conversations.get_closest_fenced_conversation_to_timestamps': '11e1da68257e2f8aba2928086615a63e1f4cebcd77c0312aa83bc54f33e0753f',
+    'database.conversations._unbound_candidate_id': '16ec60291c8e1d97894c21cc495a588196d584fe2f2c546bf3761269bcf91630',
+    'database.conversations.assign_sync_conversation': '6fc5a9b1c608de9a213e5d07c66034e7971ff7600c531c039d214e069312e097',
     'database.conversation_batch_purge_jobs.RunProgress.segments': '8abb8d7ed330ab91cc91af8b792809121c06605ff0180e0c90da4b66d6e3ef45',
     'database.conversation_batch_purge_jobs._drop_segment_records': '2db3123e6e11d177d434326668969249a7fd4e0aade9788d045056fbdefe8c9d',
     'database.conversation_batch_purge_jobs._owes_segments': '5945da3db3e539efafe6dbc95560280683ea863b77a8e7e720ee3c2902b59c68',
@@ -1650,7 +1653,38 @@ _add(
         neutrals={
             'window_seconds': (600, 'range bound value only; same fields and order'),
             'eligible': (None, 'in-memory post-filter; not part of the query'),
+            'exclude_recording_denied': (
+                True,
+                'opt-in in-memory post-filter for fenced batch projector; same query and index',
+            ),
         },
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.conversations.get_closest_fenced_conversation_to_timestamps',
+        ('database.conversations.get_closest_conversation_to_timestamps',),
+        'Fenced projector wrapper delegating to get_closest_conversation_to_timestamps.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.conversations.get_closest_fenced_conversation_to_timestamps'],
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.conversations._unbound_candidate_id',
+        ('database.conversations.get_closest_conversation_to_timestamps',),
+        'Reassigns unbound after SyncDiscoveredTargetDenied using get_closest_fenced_conversation_to_timestamps.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.conversations._unbound_candidate_id'],
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.conversations.assign_sync_conversation',
+        ('database.conversations.get_closest_conversation_to_timestamps',),
+        'Only calls _unbound_candidate_id when SyncDiscoveredTargetDenied triggers unbound fallback.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.conversations.assign_sync_conversation'],
     )
 )
 _add(
@@ -1667,6 +1701,24 @@ _add(
             'incoming': {'started_at': T0, 'finished_at': T1, 'client_device_id': 'device-1', 'source': 'omi'},
         },
         neutrals={'diagnostics': (None, 'caller-owned diagnostic sink; no filter, order or projection effect')},
+    )
+)
+_add(
+    DriverEntry(
+        'database.missing_target_placement_reads.tombstones_created_between',
+        base={'uid': UID, 'start': T0, 'end': T1},
+    )
+)
+_add(
+    DriverEntry(
+        'database.missing_target_placement_reads.rows_created_between',
+        base={'uid': UID, 'start': T0, 'end': T1},
+    )
+)
+_add(
+    DriverEntry(
+        'database.missing_target_placement_reads.rows_touching',
+        base={'uid': UID, 'start': T0, 'end': T1},
     )
 )
 _add(
@@ -1947,7 +1999,6 @@ _add(
         'database.feedback.list_negative_events', base={'start_at': T0, 'end_at': T1}, neutrals={'limit': _LIMIT}
     )
 )
-_add(DriverEntry('database.feedback.list_report_dates', neutrals={'limit': _LIMIT}))
 _add(
     DriverEntry(
         'database.focus_sessions.get_focus_sessions',
@@ -2432,7 +2483,13 @@ _add(
             'categories': [None, ['one'], ['one', 'two']],
             'extra_field_paths': [None, ('created_at',)],
         },
-        neutrals={'limit': _LIMIT, 'offset': _OFFSET, 'budget': _BUDGET},
+        neutrals={
+            'limit': _LIMIT,
+            'offset': _OFFSET,
+            'budget': _BUDGET,
+            'hide_home': (False, 'python list predicate; no query effect'),
+            'kind': (None, 'python list predicate; no query effect'),
+        },
     )
 )
 _add(
@@ -2446,7 +2503,12 @@ _add(
             'categories': [None, ['one'], ['one', 'two']],
             'extra_field_paths': [None, ('created_at',)],
         },
-        neutrals={'limit': _LIMIT, 'budget': _BUDGET},
+        neutrals={
+            'limit': _LIMIT,
+            'budget': _BUDGET,
+            'hide_home': (False, 'python list predicate; no query effect'),
+            'kind': (None, 'python list predicate; no query effect'),
+        },
     )
 )
 _add(
@@ -2454,7 +2516,13 @@ _add(
         'database.mcp_conversation_pages.get_mcp_conversation_ingest_page',
         base={'uid': UID, 'ingested_since': T0, 'query_started': T1},
         domains={'after': [None, (T0, 'doc-1')]},
-        neutrals={'limit': _LIMIT, 'budget': _BUDGET, 'pin': (None, 'watermark state; no filter effect')},
+        neutrals={
+            'limit': _LIMIT,
+            'budget': _BUDGET,
+            'pin': (None, 'watermark state; no filter effect'),
+            'hide_home': (False, 'python list predicate; no query effect'),
+            'kind': (None, 'python list predicate; no query effect'),
+        },
     )
 )
 _add(DriverEntry('database.mcp_oauth.list_user_grants', base={'uid': UID}))
@@ -3580,6 +3648,25 @@ _add(
             'limit': _LIMIT,
             'stale_after': (timedelta(minutes=10), 'staleness bound; fixed'),
             'running_stale_after': (timedelta(minutes=10), 'staleness bound; fixed'),
+        },
+    )
+)
+_add(
+    DriverEntry(
+        'database.account_deletion_recheck.list_due_t7_rechecks',
+        neutrals={
+            'limit': _LIMIT,
+            'firestore_client': (None, 'injected Firestore client; uses default data-plane client'),
+            'now': _NOW,
+        },
+    )
+)
+_add(
+    DriverEntry(
+        'database.account_deletion_recheck.scan_overdue_deletions',
+        neutrals={
+            'firestore_client': (None, 'injected Firestore client; uses default data-plane client'),
+            'now': _NOW,
         },
     )
 )
@@ -4787,12 +4874,13 @@ for _key, _reason in (
     _add(SkipEntry(_key, reason=_reason, body_digest=BODY_DIGEST[_key]))
 
 
-# Support operator CLI (scripts/support/ops.py): audited, ticket-scoped operator reads, never serving.
+# Support operator CLI (scripts/support/ops.py): audited, ticket-scoped operator reads; list_legal_holds also batch cleanup.
 for _key, _reason in (
     (
         'database.legal_holds.list_legal_holds',
-        'Support operator CLI `hold list` only: bounded limit() scan of the small legal_holds collection by '
-        'document id (no filter, no order); active/review state filtered in Python.',
+        'Support operator CLI `hold list`, and batch artifact cleanup at most once a minute (SCA-8001): bounded '
+        'limit() scan of the small legal_holds collection by document id (no filter, no order); active/review '
+        'state filtered in Python.',
     ),
     (
         'utils.support.holds._events',

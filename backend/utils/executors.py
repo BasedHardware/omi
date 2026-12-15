@@ -382,6 +382,16 @@ record_language_executor = MonitoredThreadPoolExecutor(
     wait_on_saturation=True,
     thread_name_prefix="record-language",
 )
+# Strict local intake VAD has a hard caller deadline, but running Python/native VAD
+# work cannot be stopped when that deadline expires. Keep abandoned scans away from
+# the record language pool so repeated timeouts cannot starve ordinary record work.
+intake_vad_executor = MonitoredThreadPoolExecutor(
+    name="intake_vad",
+    max_workers=4,
+    max_queue_size=0,
+    wait_on_saturation=True,
+    thread_name_prefix="intake-vad",
+)
 postprocess_executor = MonitoredThreadPoolExecutor(
     name="postprocess",
     # backend-integration raises this: its enrichment handler holds a thread per LLM-bound request.
@@ -459,6 +469,13 @@ open_loops_executor = MonitoredThreadPoolExecutor(
     name="open_loops", max_workers=4, max_queue_size=64, thread_name_prefix="openloops"
 )
 
+# Labels-only speaker rerun offers (utils/conversations/speaker_label_rerun.py): one Redis count and one named
+# Cloud Task per timed-out End or v3 summary, off the resolver's thread so a slow Redis or Cloud Tasks never
+# lengthens the pass. A full queue drops the offer (ExecutorSaturatedError), counted as outcome saturated.
+speaker_label_offer_executor = MonitoredThreadPoolExecutor(
+    name="speaker_label_offer", max_workers=2, max_queue_size=64, thread_name_prefix="slr-offer"
+)
+
 _ALL_EXECUTORS = [
     quiet_replay_executor,
     critical_executor,
@@ -479,6 +496,7 @@ _ALL_EXECUTORS = [
     ios_from_segments_executor,
     macos_from_segments_executor,
     record_language_executor,
+    intake_vad_executor,
     postprocess_executor,
     cleanup_executor,
     erasure_executor,
@@ -490,6 +508,7 @@ _ALL_EXECUTORS = [
     speaker_tag_verify_executor,
     cimd_executor,
     open_loops_executor,
+    speaker_label_offer_executor,
 ]
 
 # refactor: superseded by bounded lifecycle pools when LIFECYCLE_V2_MODE=serve

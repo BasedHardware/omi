@@ -77,6 +77,7 @@ KILL_SWITCHES = {
     'BATCH_HELD_REDRIVE_COUNTER_ENABLED': True,
     'BATCH_HELD_REDRIVE_BUDGET_ENABLED': False,
     'BATCH_PIPELINE_RETAINED_DIGEST_HOLD_ENABLED': True,
+    'BATCH_PIPELINE_RETAINED_OPUS_DIGEST_TOLERANCE_ENABLED': True,
     # SCA-6158: racer aliases stop waiting on the canonical upload's other units.
     'BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED': True,
     # SCA-3363: batch-arrival realtime webhook and app dispatch.
@@ -165,6 +166,7 @@ def kill_switch(name: str, *, policy_id: str = 'control', flags=None, log: bool 
         'BATCH_PIPELINE_DELIVERED_SHARE_ENABLED',
         'BATCH_PROJECTION_OUTBOX',
         'BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED',
+        'BATCH_PIPELINE_RETAINED_OPUS_DIGEST_TOLERANCE_ENABLED',
     }:
         enabled = value not in {'false', '0', 'off', 'no'}
     elif name == 'CONVERSATION_BATCH_PURGE_COALESCING_ENABLED':

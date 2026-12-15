@@ -9,12 +9,13 @@ from io import BytesIO
 import logging
 import os
 import wave
-from typing import Any, Dict, List, Optional, Tuple, cast
+from typing import Any, Dict, List, Optional, Sequence, Tuple, cast
 
 import httpx
 
 from config.prerecorded_stt import PrerecordedSTTService, require_provider_environment
 from config.prerecorded_vendor import vendor_fail_fast_enabled
+from utils.stt.modulate_terms import modulate_config
 from utils.stt.stream_close import MODULATE_BUDGET_MARKERS
 from utils.stt.vendor_guard import (
     ENDPOINT_STT,
@@ -99,6 +100,7 @@ async def modulate_batch_async(
     mark_fallback: bool = False,
     filename: str = 'audio.wav',
     content_type: str = 'audio/wav',
+    custom_terms: Optional[Sequence[str]] = None,
 ) -> Tuple[List[Dict[str, Any]], str]:
     """One Velma batch POST awaited on the event loop: no executor thread held, no client retry.
 
@@ -121,12 +123,16 @@ async def modulate_batch_async(
     from utils.byok import get_byok_uid
 
     await observe_async(get_byok_uid(), 'prerecorded', 'modulate', burn_seconds)
+    data = {'speaker_diarization': str(diarize).lower()}
+    config = modulate_config(custom_terms)
+    if config:
+        data['config'] = config
     try:
         response = await client.post(
             MODULATE_BATCH_URL,
             headers={'X-API-Key': api_key},
             files={'upload_file': (filename, BytesIO(audio_bytes), content_type)},
-            data={'speaker_diarization': str(diarize).lower()},
+            data=data,
             timeout=MODULATE_TIMEOUT,
         )
     except Exception as error:

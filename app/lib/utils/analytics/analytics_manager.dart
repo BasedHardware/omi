@@ -138,15 +138,14 @@ class AnalyticsManager {
         'handoff_failures': _handoffFailures,
       };
 
+  void setRunningPatch(int number) => _eventContext['shorebird_patch'] = number;
+
   void setSessionContext(String sessionId, {bool foreground = true}) {
     _eventContext['app_session_id'] = sessionId;
     try {
       CrashlyticsManager.instance.setUserAttribute('app_session_id', sessionId);
     } catch (_) {}
-    _eventContext['app_state'] = foreground ? 'foreground' : 'background';
-    try {
-      CrashlyticsManager.instance.setUserAttribute('app_state', foreground ? 'foreground' : 'background');
-    } catch (_) {}
+    setForeground(foreground);
   }
 
   void setForeground(bool foreground) {

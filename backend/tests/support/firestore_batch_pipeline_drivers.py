@@ -51,6 +51,11 @@ def entries():
             },
         ),
         DriverEntry(
+            'database.missing_target_placement_reads.committed_between',
+            domains={'namespace': namespaces},
+            base={'owner_key': 'owner-hash', 'start': 2000000000.0, 'end': 2000001800.0},
+        ),
+        DriverEntry(
             'database.record_wal_handoff.pending_sample',
             domains={'namespace': namespaces},
         ),

@@ -183,7 +183,7 @@ def test_build_only_run_of_main_takes_its_own_group_not_the_lock():
         assert lock.read_status(api).held is False, source
 
 
-@pytest.mark.parametrize('mode', ['listend-image-only', 'workerd-image-only'])
+@pytest.mark.parametrize('mode', ['listend-image-only', 'workerd-image-only', 'apid-image-only'])
 def test_go_image_publish_of_main_takes_its_own_group_not_the_lock(mode):
     """David 2026-12-12: immutable Go image publishes dedupe per artifact and commit, never on prod-train."""
 
@@ -214,6 +214,20 @@ def test_go_image_publish_of_main_takes_its_own_group_not_the_lock(mode):
         (
             f'Deploy Backend (prod workerd-install service=all source={SOURCE} lock=prod-train images=default eligibility=proof) by x',
             'main',
+        ),
+        # apid-install and apid-rollback mutate GKE and keep prod-train (SCA-9016)
+        (
+            f'Deploy Backend (prod apid-install service=all source={SOURCE} lock=prod-train images=default eligibility=proof) by x',
+            'main',
+        ),
+        (
+            f'Deploy Backend (prod apid-rollback service=all source={SOURCE} lock=prod-train images=default eligibility=proof) by x',
+            'main',
+        ),
+        # a branch copy of the workflow could title a deploying run apid-image-only
+        (
+            f'Deploy Backend (prod apid-image-only service=all source={SOURCE} lock=build images=default eligibility=proof) by x',
+            'feature',
         ),
         # a branch copy of the workflow could title a deploying run image-only
         (
@@ -326,4 +340,4 @@ def test_title_modes_match_the_workflow_build_lanes():
     group = doc['concurrency']['group'].split("'prod-train'")[0]
     grouped = set(re.findall(r"github\.event\.inputs\.mode == '([a-z-]+)'", group))
     trusted = set(re.search(r'\(\?:([^)]*)\)', lock.BUILD_ONLY_TITLE.pattern).group(1).split('|'))
-    assert titled == grouped == trusted == {'build-only', 'listend-image-only', 'workerd-image-only'}
+    assert titled == grouped == trusted == {'build-only', 'listend-image-only', 'workerd-image-only', 'apid-image-only'}

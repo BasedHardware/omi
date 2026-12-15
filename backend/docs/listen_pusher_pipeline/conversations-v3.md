@@ -49,6 +49,9 @@ later, the builder also updates eligible short cards already loaded in that pass
 be complete and have at least 150 of its own word units for that update. A short card keeps its
 classification reason and owes no conversation-created delivery. Media and recognized background stay hidden.
 Set `CONVERSATIONS_V3_HOME_FRAGMENT_FILTER=off` to restore the previous short-card rules on subsequent passes.
+A completed titled automatic card that Home has listed for more than 24 hours stays listed when its window is
+rebuilt, whatever these rules say, unless other listed cards show at least half of its words
+([note](changes/2026-12-14-v3-settled-cards-stay.md); off: `CONVERSATIONS_V3_KEEP_SETTLED_CARDS=off`).
 
 Late speech can join a published card under `CONVERSATIONS_V3_ABSORB_LATE_SPEECH`. Estimated times need a
 shared original WAL or an explicit relative clock run, except for a corroborated safety copy wholly inside
@@ -372,11 +375,11 @@ See the [outline recovery follow-up](./changes/2026-12-10-v3-outline-recovery-re
 Its reconcile deliveries use `name_class="outline_open"` in the
 [delivery counter](./changes/2026-12-11-v3-outline-recovery-delivery-attribution.md).
 
-The `/v1/conversations-v3/reconcile` and `/v1/conversations-v3/backfill` Cloud Tasks
-routes answer retryable provider faults with HTTP 409 `dependency_warming`; Cloud Tasks
+The `/v1/conversations-v3/reconcile`, `/v1/conversations-v3/memory` and `/v1/conversations-v3/backfill`
+Cloud Tasks routes answer retryable provider faults with HTTP 409 `dependency_warming`; Cloud Tasks
 uses queue backoff and ignores `Retry-After`. A typed retryable 503 from the shared
 composition boundary is translated without a second metric. Owner-busy on native
-manual-ready reconcile and backfill answers 409 `locked`; ordinary background
+manual-ready reconcile, memory (`lock`/`claim`) and backfill answers 409 `locked`; ordinary background
 reconcile acknowledges `busy` with HTTP 200 while another pass owns the work. The
 `CONVERSATION_PROCESSING_RETRYABLE_PROVIDER_FAILURE_ENABLED` switch defaults to on;
 off restores the generic 500 provider-failure path. Synchronous mobile processing

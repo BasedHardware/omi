@@ -3,7 +3,7 @@
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-reads=action-items,appscatalog,chat-sessions,conversations,desktop,edge,entitlements,folders,goals,insights,memories,review,screen-frames,staged-tasks,telemetry,updates,user-content,users
+reads=action-items,appscatalog,chat-sessions,conversations,desktop,edge,entitlements,folders,goals,insights,memories,review,screen-frames,staged-tasks,synchttp-receipts-wait,synchttp-status-poll,task-presence,telemetry,updates,user-content,users
 if [[ -n ${FIRESTORE_EMULATOR_HOST:-} && -n ${REDIS_TEST_ADDR:-} && -n ${TEST_DATABASE_URL:-} ]]; then
     go test -count=1 -v -run "^TestCombinedHTTP$" ./cmd/apid
 fi
@@ -32,20 +32,20 @@ all_routes, inventory, selected = [
     json.loads((root / f"{name}.json").read_bytes())
     for name in ("all", "inventory", "selected")
 ]
-assert len(all_routes) == len(inventory) == 269
-assert len({row["unit"] for row in inventory}) == 25
-assert len({(row["method"], row["path"]) for row in inventory}) == 269
+assert len(all_routes) == len(inventory) == 272
+assert len({row["unit"] for row in inventory}) == 28
+assert len({(row["method"], row["path"]) for row in inventory}) == 272
 assert inventory == sorted(inventory, key=lambda r: (r["unit"], r["method"], r["path"]))
 assert all_routes == [dict(row, mountable_in_mode=True) for row in inventory]
 names = set(sys.argv[2].split(","))
 assert selected == [r for r in inventory if r["unit"] in names]
 mounted = [r for r in inventory if r["mountable_in_mode"]]
-assert len(mounted) == 110
+assert len(mounted) == 114
 assert {r["unit"] for r in mounted} == names
 reads = [r for r in inventory if r["effect"] in ("pure_read", "read_with_cache")]
-assert len(reads) == 143
-assert sum(r["method"] == "GET" for r in reads) == 132
+assert len(reads) == 147
+assert sum(r["method"] == "GET" for r in reads) == 134
 assert mounted == [r for r in reads if r["auth_activity"] == "read_only"]
-assert sum(r["method"] == "GET" for r in mounted) == 99
-print("25 units, 269 unique routes, 143 read handlers (132 GET), 110 mountable reads (99 GET) across 18 units, 3 byte-identical dumps")
+assert sum(r["method"] == "GET" for r in mounted) == 101
+print("28 units, 272 unique routes, 147 read handlers (134 GET), 114 mountable reads (101 GET) across 21 units, 3 byte-identical dumps")
 PY

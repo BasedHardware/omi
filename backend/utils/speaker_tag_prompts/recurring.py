@@ -1,10 +1,8 @@
 """Existing identify-card evidence for recurring voices, without new wire copy."""
 
-import re
 from types import SimpleNamespace
 
 from config.batch_conversation_speakers import recurring_enabled_for
-from utils.llm.known_spellings import trusted_people_spellings
 
 
 def recurring_run(uid, conversation, segment_ids, profile_ids=None):
@@ -25,21 +23,6 @@ def recurring_run(uid, conversation, segment_ids, profile_ids=None):
         and bool(next(iter(ids)))
         and (profile_ids is None or next(iter(ids)) in profile_ids)
     )
-
-
-def mentioned_people(conversation, stored_people):
-    text = ' '.join(s.get('text') or '' for s in (conversation.get('transcript_segments') or [])[:2000])[
-        :64000
-    ].casefold()
-    result = []
-    for person in stored_people[:200]:
-        trusted = trusted_people_spellings([person])
-        if not trusted:
-            continue
-        name = trusted[0]['name'].casefold()
-        if re.search(r'(?<!\w)' + re.escape(name) + r'(?!\w)', text):
-            result.append(person['id'])
-    return result[:5]
 
 
 def metric_origin(uid, conversation, segment_ids, fallback, profile_ids=None):

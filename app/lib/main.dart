@@ -6,6 +6,8 @@
 // (Firebase messaging, on-device overflow) initialize only their own slice of
 // the app instead of the full UI tree.
 import 'package:omi/services/live_preview/live_preview_setup.dart';
+import 'package:omi/services/app_update/patch_updates.dart';
+import 'package:shorebird_code_push/shorebird_code_push.dart';
 import 'package:omi/services/on_device/on_device_background.dart';
 import 'package:omi/services/onboarding_sync_runtime.dart';
 import 'package:omi/env/physical_qualification.dart';
@@ -48,6 +50,7 @@ import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/coordinators/provider_capture_external_actions.dart';
 import 'package:omi/core/app_shell.dart';
+import 'package:omi/core/primary_language_sync.dart';
 import 'package:omi/env/backend_url_override.dart';
 import 'package:omi/env/dev_env.dart';
 import 'package:omi/env/env.dart';
@@ -599,6 +602,7 @@ class MyApp extends StatefulWidget {
 
 class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   Timer? _deviceSignalHeartbeat;
+  PatchUpdates? _patchUpdates;
   final AppSessionTelemetry _appSessionTelemetry = AppSessionTelemetry();
   late final PhoneBatterySampleTelemetry _phoneBatteryTelemetry = PhoneBatterySampleTelemetry(
     captureContext: () {
@@ -632,6 +636,21 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     if (!PhysicalQualification.enabled) {
       _appSessionTelemetry.recordColdStart();
+      if (kReleaseMode && const bool.fromEnvironment('OMI_SHOREBIRD')) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          _patchUpdates = PatchUpdates(
+            updater: ShorebirdUpdater(),
+            onRunningPatch: (number) {
+              CrashlyticsManager.instance.setUserAttribute('shorebird_patch', '$number');
+              AnalyticsManager().setRunningPatch(number);
+              Logger.debug('Running Shorebird patch $number');
+            },
+            onError: (error) => Logger.warning('Patch check failed: ${error.runtimeType}'),
+          );
+          if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) _patchUpdates?.resume();
+        });
+      }
       _performanceTelemetry.attach();
       unawaited(_phoneBatteryTelemetry.start());
       PlatformManager.instance.analytics.recordTelemetryHealth();
@@ -649,6 +668,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _patchUpdates?.pause();
     _stopDeviceSignalHeartbeat();
     WidgetsBinding.instance.removeObserver(this);
     if (!PhysicalQualification.enabled) _performanceTelemetry.dispose();
@@ -704,6 +724,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     super.didChangeAppLifecycleState(state);
 
     if (state == AppLifecycleState.resumed) {
+      _patchUpdates?.resume();
       if (!PhysicalQualification.enabled) _startDeviceSignalHeartbeat();
       OnboardingSyncRuntime.setActive(true);
       unawaited(LivePreviewSetup.instance.resumePendingAsset());
@@ -714,6 +735,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       }
       unawaited(_refreshAccountCutoverThenWakeUploads());
     } else if (state == AppLifecycleState.inactive || state == AppLifecycleState.hidden) {
+      _patchUpdates?.pause();
       // Dart timers are throttled before `paused` arrives, so the lag
       // watchdog must already be stopped here or the background gap reads as
       // UI stalls on the last visible surface.
@@ -721,6 +743,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
         _performanceTelemetry.onLifecycleState(state);
       }
     } else if (state == AppLifecycleState.paused) {
+      _patchUpdates?.pause();
       _stopDeviceSignalHeartbeat();
       OnboardingSyncRuntime.setActive(false);
       ClientTelemetry.instance.onBackground();
@@ -731,6 +754,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       SyncReconciler.instance.onBackground();
       _onAppPaused();
     } else if (state == AppLifecycleState.detached) {
+      _patchUpdates?.pause();
       _stopDeviceSignalHeartbeat();
       ClientTelemetry.instance.onBackground();
       _deinit();
@@ -879,11 +903,13 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
                 child: KeyedSubtree(key: ValueKey(brightness), child: child!),
               );
               final guidedContent = BluetoothGuidanceListener(child: content);
-              return ExperimentalDesignScope(
-                child: SessionReplayScope(
-                  child: PlatformService.isIOS && Env.posthogApiKey != null
-                      ? RageClickContextTracker(child: guidedContent)
-                      : guidedContent,
+              return PrimaryLanguageSync(
+                child: ExperimentalDesignScope(
+                  child: SessionReplayScope(
+                    child: PlatformService.isIOS && Env.posthogApiKey != null
+                        ? RageClickContextTracker(child: guidedContent)
+                        : guidedContent,
+                  ),
                 ),
               );
             },

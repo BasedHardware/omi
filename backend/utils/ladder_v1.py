@@ -91,19 +91,13 @@ def enforce_daily_cap(uid: str) -> dict | None:
             outcome='degraded',
         )
         raise HTTPException(status_code=503, detail='usage_unavailable', headers={'Retry-After': '30'})
+    plan_id = entitlement['plan_id']
+    upgrade_plan = 'plus' if plan_id == 'basic' else 'operator' if plan_id == 'plus' else None
     if not result['allowed']:
         raise HTTPException(
             status_code=429,
-            detail={
-                'error': 'mcp_daily_cap',
-                'trigger': 'mcp_daily_cap',
-                **result,
-                'upgrade_plan': (
-                    'plus'
-                    if entitlement['plan_id'] == 'basic'
-                    else 'operator' if entitlement['plan_id'] == 'plus' else None
-                ),
-            },
+            detail={'error': 'mcp_daily_cap', 'trigger': 'mcp_daily_cap', **result, 'upgrade_plan': upgrade_plan},
             headers={'Retry-After': str(max(1, result['reset_at'] - int(datetime.now(timezone.utc).timestamp())))},
         )
-    return result
+    # plan_id comes from the entitlement read above: callers reuse it rather than read again.
+    return dict(result, plan_id=plan_id, upgrade_plan=upgrade_plan)
