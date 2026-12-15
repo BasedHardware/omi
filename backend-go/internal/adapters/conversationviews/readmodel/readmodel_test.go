@@ -11,7 +11,7 @@ import (
 // stubSource pins Source's method set: a changed signature fails to compile here first.
 type stubSource struct{}
 
-func (stubSource) Window(Query) ([]Stored, error) { return nil, nil }
+func (stubSource) Window(Query, func(Stored) (bool, error)) error { return nil }
 func (stubSource) Hydrate([]string, []string) (map[string]Stored, error) {
 	return map[string]Stored{}, nil
 }

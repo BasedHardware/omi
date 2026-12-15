@@ -15,19 +15,48 @@ import (
 // DocumentIDDescending must follow the last order's direction. A page started this way
 // resumes with GroupScan.AfterRow and ScanChildren.
 func (t TenantReadTx) ScanAt(parent []string, scan GroupScan, at ...any) ([]ScanRow, error) {
+	query, err := t.scanAtQuery(parent, scan, at)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := t.tx.tx.Documents(query).GetAll()
+	if err != nil {
+		if status.Code(err) == codes.Aborted {
+			return nil, scanContentionError{classify(err)}
+		}
+		return nil, classify(err)
+	}
+	result := make([]ScanRow, 0, len(rows))
+	for _, row := range rows {
+		_, path, _ := strings.Cut(row.Ref.Path, "/documents/")
+		result = append(result, ScanRow{Path: path, Fields: row.Data(), UpdateTime: row.UpdateTime})
+	}
+	return result, nil
+}
+
+// ScanAtEach streams the page ScanAt reads to fn, as ScanChildrenEach does.
+func (t TenantReadTx) ScanAtEach(parent []string, scan GroupScan, fn func(ScanRow) (bool, error), at ...any) error {
+	query, err := t.scanAtQuery(parent, scan, at)
+	if err != nil {
+		return err
+	}
+	return t.tx.each(query, fn)
+}
+
+func (t TenantReadTx) scanAtQuery(parent []string, scan GroupScan, at []any) (firestore.Query, error) {
 	if len(at) == 0 || len(at) != len(scan.Orders) || scan.StartPath != "" || scan.AfterPath != "" ||
 		scan.DocumentIDDescending != scan.Orders[len(scan.Orders)-1].Descending {
-		return nil, ErrPath
+		return firestore.Query{}, ErrPath
 	}
 	ref, err := Doc("users", t.tx.owner, parent...)
 	if err != nil {
-		return nil, err
+		return firestore.Query{}, err
 	}
 	client := t.tx.store.client
 	// childScanQuery checks the page; its explicit document-id order would make the SDK
 	// demand an id in the cursor, so the query itself is built here without it.
 	if _, err = childScanQuery(client, ref, scan); err != nil {
-		return nil, err
+		return firestore.Query{}, err
 	}
 	query := client.Doc(ref.path).Collection(scan.Collection).Query
 	if !scan.FullDocument {
@@ -43,17 +72,5 @@ func (t TenantReadTx) ScanAt(parent []string, scan GroupScan, at ...any) ([]Scan
 		}
 		query = query.OrderBy(order.Field, direction)
 	}
-	rows, err := t.tx.tx.Documents(query.StartAt(at...).Offset(scan.Offset).Limit(scan.Limit)).GetAll()
-	if err != nil {
-		if status.Code(err) == codes.Aborted {
-			return nil, scanContentionError{classify(err)}
-		}
-		return nil, classify(err)
-	}
-	result := make([]ScanRow, 0, len(rows))
-	for _, row := range rows {
-		_, path, _ := strings.Cut(row.Ref.Path, "/documents/")
-		result = append(result, ScanRow{Path: path, Fields: row.Data(), UpdateTime: row.UpdateTime})
-	}
-	return result, nil
+	return query.StartAt(at...).Offset(scan.Offset).Limit(scan.Limit), nil
 }

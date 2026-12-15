@@ -204,7 +204,9 @@ func match(fields map[string]any, f readmodel.Filter) bool {
 	panic("unhandled op " + f.Op)
 }
 
-func (s *fakeSource) Window(q readmodel.Query) ([]readmodel.Stored, error) {
+// Window streams the matching rows to each and records the window and the rows each saw: a
+// read stops at the row each stops at, as Firestore's streamed query does.
+func (s *fakeSource) Window(q readmodel.Query, each func(readmodel.Stored) (bool, error)) error {
 	var out []readmodel.Stored
 	for _, row := range s.rows {
 		ok := true
@@ -236,8 +238,15 @@ func (s *fakeSource) Window(q readmodel.Query) ([]readmodel.Stored, error) {
 		}
 	}
 	s.windows = append(s.windows, q)
-	s.results = append(s.results, out)
-	return out, nil
+	s.results = append(s.results, nil)
+	read := &s.results[len(s.results)-1]
+	for _, row := range out {
+		*read = append(*read, row)
+		if stop, err := each(row); stop || err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *fakeSource) Hydrate(ids []string, fields []string) (map[string]readmodel.Stored, error) {

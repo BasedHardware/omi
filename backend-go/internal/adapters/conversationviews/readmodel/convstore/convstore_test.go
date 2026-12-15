@@ -142,7 +142,7 @@ func TestWindowReturnsPythonsIDsInPythonsOrder(t *testing.T) {
 	}
 	read(t, b, "reader", func(src readmodel.Source) {
 		for _, c := range cases {
-			rows, err := src.Window(c.query)
+			rows, err := window(src, c.query)
 			if err != nil || !slices.Equal(ids(rows), c.want) {
 				t.Errorf("%s: got %v %v, want %v", c.name, ids(rows), err, c.want)
 				continue
@@ -200,7 +200,7 @@ func TestWindowLongerThanAPageKeepsOrderAcrossPages(t *testing.T) {
 			"exactly-500":           {readmodel.Query{Filters: filters, Limit: 500}, want(0, 500)},
 			"to-the-end":            {readmodel.Query{Filters: filters, Limit: 1012, After: &readmodel.Position{CreatedAt: order[599].at, ID: order[599].id}}, want(600, 500)},
 		} {
-			got, err := src.Window(c.q)
+			got, err := window(src, c.q)
 			if err != nil || !slices.Equal(ids(got), c.want) {
 				t.Errorf("%s: got %d rows %v, want %d", name, len(got), err, len(c.want))
 			}
@@ -323,7 +323,7 @@ func TestChargesOnlyTheDocumentReadsItOwns(t *testing.T) {
 		charge int
 	}{
 		"reader": {
-			{"window", func(s readmodel.Source) error { _, err := s.Window(readmodel.Query{Limit: 5}); return err }, 0},
+			{"window", func(s readmodel.Source) error { _, err := window(s, readmodel.Query{Limit: 5}); return err }, 0},
 			{"hydrate", func(s readmodel.Source) error { _, err := s.Hydrate([]string{"a", "b"}, nil); return err }, 0},
 			{"get existing", func(s readmodel.Source) error { _, _, err := s.Get("a"); return err }, 1},
 			{"get missing", func(s readmodel.Source) error { _, _, err := s.Get("missing"); return err }, 0},
@@ -406,4 +406,14 @@ func TestAnOverdrawnBudgetFailsTheRead(t *testing.T) {
 	if err != nil || budget.Charged != 2 {
 		t.Fatalf("read: %v, charged %d", err, budget.Charged)
 	}
+}
+
+// window collects a streamed window.
+func window(src readmodel.Source, q readmodel.Query) ([]readmodel.Stored, error) {
+	var rows []readmodel.Stored
+	err := src.Window(q, func(s readmodel.Stored) (bool, error) {
+		rows = append(rows, s)
+		return false, nil
+	})
+	return rows, err
 }

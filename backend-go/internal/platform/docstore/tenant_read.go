@@ -62,6 +62,15 @@ func (t TenantReadTx) ScanChildren(parent []string, scan GroupScan) ([]ScanRow, 
 	return t.tx.ScanChildren(ref, scan)
 }
 
+// ScanChildrenEach streams one page under a tenant-relative parent, as Tx.ScanChildrenEach.
+func (t TenantReadTx) ScanChildrenEach(parent []string, scan GroupScan, fn func(ScanRow) (bool, error)) error {
+	ref, err := Doc("users", t.tx.owner, parent...)
+	if err != nil {
+		return err
+	}
+	return t.tx.ScanChildrenEach(ref, scan, fn)
+}
+
 // CountChildren counts documents matching every filter in a single direct
 // subcollection of users/{tenant}, in the snapshot that passed the fence.
 func (t TenantReadTx) CountChildren(subcollection string, filters ...Filter) (int64, error) {

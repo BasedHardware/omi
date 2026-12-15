@@ -308,7 +308,7 @@ func (r *replay) window(t *testing.T, want []string) []string {
 	var rows []readmodel.Stored
 	r.read(t, func(s readmodel.Source, _ *readmodel.Budget) {
 		var err error
-		if rows, err = s.Window(q); err != nil {
+		if rows, err = window(s, q); err != nil {
 			t.Fatal(err)
 		}
 	})
