@@ -89,14 +89,19 @@ class Query:
         )
 
     def start_after(self, cursor):
-        assert self.order == '__name__' and set(cursor) == {'__name__'}
+        if isinstance(cursor, StrictFirestoreSnapshot):
+            after = (self._order_value(cursor.reference.path, cursor.to_dict()), cursor.reference.path)
+        else:
+            assert self.order == '__name__' and set(cursor) == {'__name__'}
+            path = cursor['__name__'].path
+            after = (path[-1], path)
         return Query(
             self.database,
             self.path,
             order=self.order,
             descending=self.descending,
             bound=self.bound,
-            after=cursor['__name__'].id,
+            after=after,
             projection=self.projection,
         )
 
@@ -126,6 +131,16 @@ class Query:
 
         return SimpleNamespace(get=get)
 
+    def _order_value(self, path, row):
+        if self.order == '__name__':
+            return path[-1]
+        value = row
+        for field in self.order.split('.'):
+            if not isinstance(value, dict) or field not in value:
+                return None
+            value = value[field]
+        return value
+
     def stream(self, transaction=None, timeout=None, retry=None):
         if timeout is not None:
             assert 0 < timeout <= 3
@@ -134,24 +149,14 @@ class Query:
             assert transaction._database is self.database
             transaction._assert_read_allowed()
 
-        def order_value(path, row):
-            if self.order == '__name__':
-                return path[-1]
-            value = row
-            for field in self.order.split('.'):
-                if not isinstance(value, dict) or field not in value:
-                    return None
-                value = value[field]
-            return value
-
-        ordered = [(order_value(path, row), path, row) for path, row in self._rows()]
+        ordered = [(self._order_value(path, row), path, row) for path, row in self._rows()]
         rows = sorted(
             ((value, path, row) for value, path, row in ordered if value is not None),
             key=lambda entry: (entry[0], entry[1]),
             reverse=self.descending,
         )
         if self.after is not None:
-            rows = [entry for entry in rows if entry[1][-1] > self.after]
+            rows = [entry for entry in rows if entry[:2] > self.after]
         result = []
         for _, path, row in rows[: self.bound]:
             projected = (

@@ -262,7 +262,7 @@ def update_privacy(
             }
             needs_scrub = withdrawn and bool(owner.get(recurring_voices.INDEX))
             pending = owner.get(recurring_voice_privacy.SCRUB_FIELD)
-            if needs_scrub and request_deadline is not None:
+            if needs_scrub:
                 pending = recurring_voice_privacy.new_scrub(version + 1, trace_id)
                 patch[recurring_voice_privacy.SCRUB_FIELD] = pending
             certify = enabled and (not owner or bool(ACCOUNT_FIELD_GROUPS[USER_COLLECTION].keys() & updates.keys()))
@@ -315,12 +315,10 @@ def update_privacy(
         return
 
     progress = recurring_voice_privacy.ScrubProgress()
-    if request_deadline is not None and pending:
+    if pending:
         progress.cursor = pending['cursor']
         recurring_voice_privacy.scrub_transcripts(uid, firestore_client=client, progress=progress, expected_job=pending)
         recurring_voice_privacy.checkpoint(client, user, pending, progress)
-    elif needs_scrub:
-        recurring_voice_privacy.scrub_transcripts(uid, firestore_client=client, progress=progress)
     recurring_voice_privacy.log_phase(
         'scrub_done',
         scrub_started,

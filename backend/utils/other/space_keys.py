@@ -65,7 +65,7 @@ class FakeKMS:
         wrapped = self.PREFIX + nonce + AESGCM(self._key()).encrypt(nonce, request['plaintext'], self.PREFIX)
         return _KMSResult(ciphertext=wrapped)
 
-    def decrypt(self, *, request):
+    def decrypt(self, *, request, timeout=None, retry=None):
         wrapped = request['ciphertext']
         if not wrapped.startswith(self.PREFIX):
             raise ValueError('Not a FakeKMS envelope')

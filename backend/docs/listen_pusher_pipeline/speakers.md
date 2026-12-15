@@ -20,6 +20,32 @@ a busy-gate 409 leaves no partial deletion. See
 for the transactional settlement contract.
 See [quality, privacy and release contract](../runbooks/speaker-auto-enroll.md).
 
+## Recurring voice privacy scrub
+
+A privacy opt-out commits consent, revokes indexed recurring profiles and records
+pending transcript cleanup in the same transaction. An empty index creates no
+new job. Read and processing-write filters enforce revocation immediately.
+Synchronous voice profile settings still attempt cleanup inline. If that cleanup
+fails after the commit, a retry or scheduled sweep can pick up the persisted job.
+
+`POST /v1/users/private-cloud-sync` gives the consent transaction up to 20 seconds
+from request start. An unavailable or expired write returns
+`503 privacy_write_unavailable` with `Retry-After: 1`. With cleanup deferral
+enabled the success response follows the consent commit without waiting for a
+transcript scan. Content-free phase logs carry a request trace ID, elapsed time
+and page and document counts.
+
+The production `recurring-voice-privacy-scrub` Scheduler job invokes the
+OIDC-protected sweep on `backend-sync-backfill` once a minute. A tick has a 45-second
+budget. It pages past fenced owners, advances only through confirmed conversation
+writes and saves the cursor only for the job it read. The Firestore deletion
+fence still governs every transcript write and cursor update.
+
+`PRIVACY_SCRUB_BUDGET_SECONDS` defaults to 15 seconds per owner's scheduled
+transcript scan, excluding checkpoint time, and is capped at 41 seconds. Set it to
+`0` on the API and sweep services to restore inline cleanup and disable the
+scheduled scan. Pending jobs remain available for later retry.
+
 ## Same-provider speaker scope preservation and successor replay deduplication
 
 During live `/v4/listen` sessions on flaky connections, mid-session reconnects to the same STT provider retain the session's active `SpeakerProviderEpoch` and connection scope across successor sockets (`same_provider=True`). This guarantees that `ConversationSpeakerIdAllocator` preserves mapped speaker numbers (e.g. SPEAKER_0, SPEAKER_1) across reconnects without renumbering speakers. Successor replay duplicates and straddling segments are deduplicated against the session timeline's `last_end` in the session callback, while successor windowed sockets count stream seconds from their own 0.0 boundary without premature `last_emitted_end` truncation.

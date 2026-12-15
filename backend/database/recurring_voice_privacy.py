@@ -20,7 +20,7 @@ SCRUB_FIELD = 'speaker_recurring_voice_scrub'
 READY_AT = f'{SCRUB_FIELD}.ready_at'
 SWEEP_SECONDS = 45
 CHECKPOINT_SECONDS = 2
-MAX_OWNERS_PER_SWEEP = 20
+OWNER_PAGE_SIZE = 20
 
 logger = logging.getLogger(__name__)
 
@@ -255,15 +255,26 @@ def resume_pending_scrubs(*, firestore_client=None) -> dict:
         firestore_client if firestore_client is not None else _client.get_data_plane_firestore_client()
     )
     deadline = rpc_deadline.now() + SWEEP_SECONDS
-    with rpc_deadline.rpc_deadline(deadline - CHECKPOINT_SECONDS):
-        query = client.collection('users').order_by(READY_AT).select([SCRUB_FIELD]).limit(MAX_OWNERS_PER_SWEEP)
-        page = list(query.stream(retry=FIRESTORE_NO_RETRY))
+    query = client.collection('users').order_by(READY_AT).select([SCRUB_FIELD]).limit(OWNER_PAGE_SIZE)
+    page_query = query
+    attempted = set()
     visited = completed = 0
-    for snapshot in page:
-        started = rpc_deadline.now()
-        if started + CHECKPOINT_SECONDS >= deadline:
+    while rpc_deadline.now() + CHECKPOINT_SECONDS < deadline:
+        with rpc_deadline.rpc_deadline(deadline - CHECKPOINT_SECONDS):
+            page = list(page_query.stream(retry=FIRESTORE_NO_RETRY))
+        for snapshot in page:
+            started = rpc_deadline.now()
+            if started + CHECKPOINT_SECONDS >= deadline:
+                break
+            if snapshot.id in attempted:
+                continue
+            attempted.add(snapshot.id)
+            job = snapshot.to_dict()[SCRUB_FIELD]
+            visited += 1
+            completed += _resume(client, snapshot.reference, job, min(started + budget + CHECKPOINT_SECONDS, deadline))
+        if len(page) < OWNER_PAGE_SIZE:
             break
-        job = snapshot.to_dict()[SCRUB_FIELD]
-        visited += 1
-        completed += _resume(client, snapshot.reference, job, min(started + budget + CHECKPOINT_SECONDS, deadline))
+        # Use the last observed key. A fenced owner cannot update ready_at,
+        # and a successful checkpoint can move an owner into a later page.
+        page_query = query.start_after(page[-1])
     return {'visited': visited, 'completed': completed}

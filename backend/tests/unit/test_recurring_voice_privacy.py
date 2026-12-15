@@ -18,6 +18,7 @@ from database import (
     recurring_voices,
     rpc_deadline,
     speaker_auto_enroll,
+    voice_profiles,
 )
 from tests.support.dream_firestore import DreamFirestore
 from utils.other.timeout import TimeoutMiddleware
@@ -144,6 +145,52 @@ def test_privacy_scrub_resumes_after_budget_and_replayed_toggle(store, clock, mo
     assert writes == {conversation_path(cid): 1 for cid in CONVERSATIONS}
     assert 'phase=scrub_exhausted elapsed_ms=5100 pages=1 documents=2' in caplog.text
     assert 'phase=scrub_done elapsed_ms=0 pages=1 documents=1' in caplog.text
+
+
+def test_privacy_scrub_paginates_past_fenced_owners(store, monkeypatch):
+    monkeypatch.setattr(scrub, 'OWNER_PAGE_SIZE', 2)
+    toggle(store)
+    pending = store.rows[OWNER][scrub.SCRUB_FIELD].copy()
+    for uid in ('fenced-a', 'fenced-b'):
+        store.rows[('users', uid)] = {scrub.SCRUB_FIELD: pending.copy()}
+        store.rows[('users', uid, 'conversations', 'a')] = {
+            'transcript_segments': [{'recurring_voice_id': 'revoked-id'}],
+        }
+        store.rows[('account_deletions', uid)] = {'wipe_status': 'pending_deletion'}
+
+    assert scrub.resume_pending_scrubs(firestore_client=store) == {'visited': 3, 'completed': 1}
+    assert scrub.SCRUB_FIELD not in store.rows[OWNER]
+    for uid in ('fenced-a', 'fenced-b'):
+        assert store.rows[('users', uid)][scrub.SCRUB_FIELD] == pending
+        assert store.rows[('users', uid, 'conversations', 'a')]['transcript_segments'] == [
+            {'recurring_voice_id': 'revoked-id'}
+        ]
+
+
+def test_voice_profile_settings_retry_preserves_scrub_after_commit(store, monkeypatch):
+    scrub_document = scrub._scrub_document
+
+    def fail_second_document(client, user, reference, expected_job):
+        if reference.id == 'b':
+            raise DeadlineExceeded('cleanup interrupted after consent commit')
+        return scrub_document(client, user, reference, expected_job)
+
+    monkeypatch.setattr(scrub, '_scrub_document', fail_second_document)
+    settings = {'save_other_voice_profiles': False}
+    with pytest.raises(DeadlineExceeded):
+        voice_profiles.set_voice_profile_settings(UID, settings, firestore_client=store)
+
+    assert store.rows[OWNER]['save_other_voice_profiles'] is False
+    assert not store.rows[OWNER].get(recurring_voices.INDEX)
+    assert scrub.SCRUB_FIELD in store.rows[OWNER]
+    assert read_segments(store, 'b')[0]['recurring_voice_id'] == 'revoked-id'
+
+    monkeypatch.setattr(scrub, '_scrub_document', scrub_document)
+    voice_profiles.set_voice_profile_settings(UID, settings, firestore_client=store)
+    assert scrub.SCRUB_FIELD not in store.rows[OWNER]
+    assert all(read_segments(store, cid) == [{'text': 'synthetic words'}] for cid in CONVERSATIONS)
+    writes = Counter(path for tx in store.transactions for path, _ in tx.updates if len(path) == 4)
+    assert writes == {conversation_path(cid): 1 for cid in CONVERSATIONS}
 
 
 def test_privacy_scrub_rollback_switch_runs_inline(store, monkeypatch):
