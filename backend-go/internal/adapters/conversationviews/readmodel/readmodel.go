@@ -121,10 +121,18 @@ type Source interface {
 
 // Budget is a request's read budget. One *Budget is shared by every read of a request,
 // as Python shares one ListReadBudget.
+//
+// Charged counts the documents charged so far (Python's docs_scanned); MaxDocuments minus
+// Charged remains. Who charges:
+//   - pagefill alone charges what Source.Window and Source.Hydrate return, row by row as
+//     budgeted_stream_iter does, and caps each Window limit at remaining + 1;
+//   - convstore does not charge in Window or Hydrate; it charges Get, Photos and
+//     Subscription +1 when the document exists, as budgeted_document_get does;
+//   - rowfacts and voicefacts charge their own single-document reads the same way.
 type Budget struct {
 	MaxDocuments                 int       // 25,000 or OMI_LIST_READ_MAX_DOCUMENTS
 	ReadDeadline, FinishDeadline time.Time // request start + 24 s, + 2 s
-	Charged                      int       // documents charged so far (docs_scanned); remaining = MaxDocuments - Charged
+	Charged                      int       // see the type comment for who charges
 }
 
 // Checkpoint is the page state after a row, or the page totals.
