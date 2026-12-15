@@ -37,7 +37,7 @@
 {{- end }}
 {{- /* Existing keys only: references to the backend's Secret, never new secrets. */}}
 {{- $secretNames := list "GITHUB_TOKEN" "ADMIN_KEY" "GOOGLE_MAPS_API_KEY" "ENCRYPTION_SECRET" }}
-{{- $envNames := list "ADMIN_KEY_AUTH_ENABLED" "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD" "REVIEW_SURFACE_MODE" "DESKTOP_UPDATE_POINTERS_MODE" }}
+{{- $envNames := list "ADMIN_KEY_AUTH_ENABLED" "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD" "REVIEW_SURFACE_MODE" "DESKTOP_UPDATE_POINTERS_MODE" "APID_DELETION_MARKER_CACHE" "FSR_DELETION_NEGATIVE_TTL_SECONDS" }}
 {{- $extraNames := list }}
 {{- range $canary.secretEnv }}
 {{- if not (and (has .name $secretNames) .secret .key) }}
@@ -47,7 +47,7 @@
 {{- end }}
 {{- range $canary.env }}
 {{- if not (and (has .name $envNames) (kindIs "string" .value)) }}
-{{- fail "canary.env entries are {name, value} with a string value and name in ADMIN_KEY_AUTH_ENABLED, MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD, REVIEW_SURFACE_MODE, DESKTOP_UPDATE_POINTERS_MODE" }}
+{{- fail "canary.env entries are {name, value} with a string value and name in ADMIN_KEY_AUTH_ENABLED, MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD, REVIEW_SURFACE_MODE, DESKTOP_UPDATE_POINTERS_MODE, APID_DELETION_MARKER_CACHE, FSR_DELETION_NEGATIVE_TTL_SECONDS" }}
 {{- end }}
 {{- $extraNames = append $extraNames .name }}
 {{- end }}
