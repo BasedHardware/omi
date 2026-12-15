@@ -705,6 +705,7 @@ class CanonicalMemoryBackend:
         vector_only: bool = False,
         budget: Optional[ListReadBudget] = None,
         owner_summary: bool = False,
+        similarity_ranked: bool = False,
     ) -> List[MemorySearchMatch]:
         search_kwargs: Dict[str, Any] = {
             "limit": limit,
@@ -714,6 +715,8 @@ class CanonicalMemoryBackend:
         }
         if owner_summary:
             search_kwargs["owner_summary"] = True
+        if similarity_ranked:
+            search_kwargs["similarity_ranked"] = True
         if vector_only:
             search_kwargs.update(vector_only=True, budget=budget)
         if ledger_kinds is not None:
@@ -736,7 +739,8 @@ class CanonicalMemoryBackend:
             memory_obj = search_result_to_memorydb(uid, item, **({'owner_summary': True} if owner_summary else {}))
             if memory_obj.is_locked or memory_obj.user_review is False or memory_obj.invalid_at is not None:
                 continue
-            raw_score = item.get("score") or item.get("relevance_score")
+            # A similarity-ranked hit scores on the historical cosine scale, not the rank placeholder.
+            raw_score = item.get("vector_score", item.get("score") or item.get("relevance_score"))
             try:
                 score = float(raw_score) if raw_score is not None else 1.0 - rank * 0.0001
             except (TypeError, ValueError):
@@ -3553,6 +3557,7 @@ class MemoryService:
         budget: Optional[ListReadBudget] = None,
         single_attempt: bool = False,
         owner_summary: bool = False,
+        similarity_ranked: bool = False,
     ) -> List[MemorySearchMatch]:
         capped = max(1, min(int(limit or 5), 20))
         # Default 3× oversample so dedup/canonical suppression still yields `limit` hits.
@@ -3571,6 +3576,8 @@ class MemoryService:
                 budget.check()
             if owner_summary:
                 canonical_kwargs["owner_summary"] = True
+            if similarity_ranked:
+                canonical_kwargs["similarity_ranked"] = True
             if vector_only:
                 canonical_kwargs.update(vector_only=True, budget=budget)
             if ledger_kinds is not None:
@@ -3822,7 +3829,8 @@ class MemoryService:
                 "relevance_score": round(float(match.score), 4),
                 **project_fields(match.memory.model_dump()),
             }
-            for match in self.search(uid, query, limit=limit)
+            # relevance_score is the query's cosine in both stores, so they rank on one scale.
+            for match in self.search(uid, query, limit=limit, similarity_ranked=True)
         ]
 
     def default_product_search(

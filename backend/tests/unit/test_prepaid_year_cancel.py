@@ -293,22 +293,27 @@ def test_resubscribe_resumes_a_kept_prepaid_year(monkeypatch):
     modify.assert_called_once_with('sub_year', cancel_at_period_end=False)
 
 
-# --- immediate cancel (Support, after the Shopify order was refunded): no paid-through grace -----------------
+# --- immediate cancel: a paid year keeps Pro to its end; only the marker ends it now (Support, Dec 13) ----------
 
 PAID_YEAR_END = TRIAL_END + 365 * DAY
+ZERO_INVOICE = {'id': 'in_year', 'status': 'paid', 'total': 0, 'amount_paid': 0}
 
 
-def _canceled_now(coupon=COUPON, current_period_end=PAID_YEAR_END):
+def _canceled_now(coupon=COUPON, current_period_end=PAID_YEAR_END, marker=False):
     # Sandbox (API 2024-04-10): an immediately canceled subscription keeps its discount, its future period end and
     # its paid $0 latest invoice.
-    return _sub(
+    sub = _sub(
         coupon=coupon,
         status='canceled',
         canceled_at=NOW,
+        ended_at=NOW,
         current_period_start=TRIAL_END,
         current_period_end=current_period_end,
         latest_invoice='in_year',
     )
+    if marker:
+        sub['metadata'] = {'uid': 'uid_1', 'prepaid_code_redemption': '1'}
+    return sub
 
 
 @pytest.fixture
@@ -316,34 +321,44 @@ def pro_price(monkeypatch):
     monkeypatch.setattr(payment, 'get_plan_type_from_price_id', Mock(return_value=PlanType.unlimited_v2))
 
 
+def _row(canceled):
+    kept_until = payment.cancel_grace_reads.grace_end(canceled, NOW, ZERO_INVOICE)
+    return payment._build_subscription_from_stripe_object(
+        canceled, grant_cancel_grace=True, now=NOW, kept_until=kept_until
+    )
+
+
 @pytest.mark.parametrize('period_end', [TRIAL_END, PAID_YEAR_END], ids=['in_trial', 'after_trial'])
-def test_immediate_cancel_of_a_prepaid_year_drops_to_free(pro_price, period_end):
-    canceled = _canceled_now(current_period_end=period_end)
-    row = payment._build_subscription_from_stripe_object(canceled, grant_cancel_grace=True, now=NOW, period_paid=True)
-    assert row.plan == PlanType.basic
-
-
-def test_immediate_cancel_with_another_coupon_keeps_the_grace(pro_price):
-    canceled = _canceled_now(coupon='creator_three_months')
-    row = payment._build_subscription_from_stripe_object(canceled, grant_cancel_grace=True, now=NOW, period_paid=True)
+def test_immediate_cancel_of_a_prepaid_year_keeps_pro_to_the_year_end(pro_price, period_end):
+    row = _row(_canceled_now(current_period_end=period_end))
     assert row.plan == PlanType.unlimited_v2
-    assert row.current_period_end == PAID_YEAR_END
+    assert row.current_period_end == YEAR_END  # the discount's end, never 12 months from the period start
     assert row.cancel_at_period_end is True
+
+
+@pytest.mark.parametrize('period_end', [TRIAL_END, PAID_YEAR_END], ids=['in_trial', 'after_trial'])
+def test_immediate_cancel_of_a_refunded_prepaid_year_with_the_marker_drops_to_free(pro_price, period_end):
+    assert _row(_canceled_now(current_period_end=period_end, marker=True)).plan == PlanType.basic
+
+
+def test_immediate_cancel_with_a_free_code_drops_to_free(pro_price):
+    assert _row(_canceled_now(coupon='creator_three_months')).plan == PlanType.basic
 
 
 @pytest.mark.parametrize('status', ['trialing', 'active'])
 def test_period_end_cancel_of_a_prepaid_year_still_keeps_the_year(pro_price, status):
-    row = payment._build_subscription_from_stripe_object(
-        _kept(status=status), grant_cancel_grace=True, now=NOW, period_paid=True
-    )
+    row = payment._build_subscription_from_stripe_object(_kept(status=status), grant_cancel_grace=True, now=NOW)
     assert row.plan == PlanType.unlimited_v2
     assert row.current_period_end == YEAR_END
     assert row.cancel_at_period_end is True
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('coupon,restored', [(COUPON, False), ('creator_three_months', True)])
-async def test_late_invoice_paid_never_restores_a_prepaid_year_grace(monkeypatch, pro_price, coupon, restored):
+@pytest.mark.parametrize(
+    'coupon,marker,restored_to',
+    [(COUPON, False, YEAR_END), (COUPON, True, None), ('creator_three_months', False, None)],
+)
+async def test_late_invoice_paid_follows_the_same_rule(monkeypatch, pro_price, coupon, marker, restored_to):
     stored = payment.Subscription(plan=PlanType.basic, stripe_subscription_id='sub_year')
     monkeypatch.setattr(payment, '_deletion_webhook_blocks_entitlement', AsyncMock(return_value=False))
     monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription', Mock(return_value=stored))
@@ -353,7 +368,17 @@ async def test_late_invoice_paid_never_restores_a_prepaid_year_grace(monkeypatch
     monkeypatch.setattr(payment.memories_db, 'unlock_all_memories', Mock())
     monkeypatch.setattr(payment.action_items_db, 'unlock_all_action_items', Mock())
     monkeypatch.setattr(payment, 'set_credits_invalidation_signal', Mock())
+    monkeypatch.setattr(payment, 'find_active_paid_subscription_for_user', Mock(return_value=None))
 
-    await payment._restore_paid_cancel_grace({'id': 'in_year', 'status': 'paid'}, _canceled_now(coupon=coupon))
+    await payment._restore_paid_cancel_grace(ZERO_INVOICE, _canceled_now(coupon=coupon, marker=marker))
 
-    assert write.called is restored
+    assert write.called is (restored_to is not None)
+    if restored_to:
+        assert write.call_args.args[1]['current_period_end'] == restored_to
+
+
+def test_the_later_of_two_year_codes_is_the_year_end():
+    years = [{'coupon': {'id': COUPON}, 'end': end} for end in (YEAR_END, YEAR_END + 30 * 86400, None)]
+    for discounts in (years, years[::-1]):
+        assert prepaid_year.year_end({'discount': None, 'discounts': discounts}) == YEAR_END + 30 * 86400
+        assert prepaid_year.year_end({'discount': discounts[0], 'discounts': discounts}) == YEAR_END + 30 * 86400

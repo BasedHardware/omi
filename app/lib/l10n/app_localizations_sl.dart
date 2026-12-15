@@ -291,7 +291,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'To bo $count pogovorov kombiniralo v enega. Vsa vsebina bo združena in regenerirana.';
+    return 'To bo združilo $count pogovorov v enega. Izvirni pogovori bodo izbrisani in jih ne bo mogoče obnoviti.';
   }
 
   @override
@@ -7654,6 +7654,9 @@ class AppLocalizationsSl extends AppLocalizations {
   String mcpServerConnected(int count) {
     return '$count orodja uspešno povezana';
   }
+
+  @override
+  String get mcpSignInNeeded => 'Za to povezavo je potrebna nova prijava.';
 
   @override
   String get mcpConnectionFailed => 'Napaka pri povezavi na MCP strežnik';
@@ -15966,7 +15969,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi trenutno snema pogovor. Najprej ga dokončajte, nato se vrnite in Omi naučite prepoznati svoj glas.';
+      'Omi trenutno snema pogovor. Odprite ga na vrhu zaslona Domov in tapnite »Končaj pogovor«, nato se vrnite in Omi naučite prepoznati svoj glas.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16430,6 +16433,13 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Končajte pogovor in naučite Omi';
+
+  @override
+  String get voiceProfileOmiPaused =>
+      'Vaš Omi je začasno ustavljen. Nadaljujte snemanje, da Omi naučite svojega glasu.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Snemanja ni bilo mogoče nadaljevati. Poskusite znova.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Pogovora ni bilo mogoče končati. Poskusite znova.';
@@ -17241,6 +17251,28 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Posnetki, ki jih ni mogoče povezati z vašim računom: $count',
+      one: 'Posnetka ni mogoče povezati z vašim računom',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Morda so iz drugega računa, ki je bil uporabljen v tem telefonu.',
+      one: 'Morda je iz drugega računa, ki je bil uporabljen v tem telefonu.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Prenesite vse';
 
   @override
@@ -17485,4 +17517,10 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekt';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Čaka na nalaganje';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Le na napravi';
 }

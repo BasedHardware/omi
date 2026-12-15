@@ -289,10 +289,97 @@ def read_cases():
                 '/v1/telemetry/client/aggregates': dict(days='7', channel='all'),
                 '/v1/conversations/hidden-noise-counts': dict(start_date='2025-04-01', end_date='2025-04-10'),
                 '/v1/entities': dict(type='project'),
+                '/v1/conversations': CAPTURE_POLL,
+                '/v1/conversations/item0': DETAIL_POLL,
             }.get(path, {})
-            if scenario == 'malformed':
+            if scenario == 'malformed' and query is not CAPTURE_POLL and query is not DETAIL_POLL:
                 query = {}
             cases.append(dict(method='GET', path=path, query=query, headers=headers))
+    return cases
+
+
+# The Flutter capture screen's poll, the only list shape apid serves (SCA-9191).
+CAPTURE_POLL = dict(include_discarded='false', limit='1', offset='0', statuses='in_progress')
+# The detail status poll, the detail shape apid serves besides a source-constrained read (SCA-9191).
+DETAIL_POLL = dict(status_poll='1')
+
+
+def capture_cases():
+    """Capture-poll owners, each stored through the Python write encoder as the listen path writes it."""
+    import sys
+
+    sys.path.insert(0, str(Path('../backend').resolve()))
+    from database.conversations import encode_conversation_for_write
+    from models.conversation import Conversation, ConversationStatus, Structured
+    from models.transcript_segment import TranscriptSegment
+    from utils.conversations.projection_payload import omit_null_processing_state
+
+    base = datetime(2026, 3, 1, 9, 30, 15, 123456, tzinfo=timezone.utc)
+
+    def capture(ident, at, level, **overrides):
+        segments = [
+            TranscriptSegment(id=f'{ident}-s{n}', text=f'Synthetic line {n}.', speaker=f'SPEAKER_0{n % 2}',
+                              is_user=n % 2 == 0, start=n * 2.5, end=n * 2.5 + 2.0).model_dump(mode='json')
+            for n in range(3)
+        ]
+        row = Conversation(
+            id=ident, created_at=at, started_at=at, finished_at=at + timedelta(seconds=7), structured=Structured(),
+            language='en', transcript_segments=[], photos=[], status=ConversationStatus.in_progress,
+            private_cloud_sync_enabled=True, client_device_id='device-hash', client_platform='ios',
+            external_data={'recording_origin_id': ident},
+        )
+        payload = omit_null_processing_state(row.model_dump())
+        payload['transcript_segments'] = segments
+        payload['data_protection_level'] = level
+        payload.update(overrides)
+        return payload
+
+    def batch_wait(hours):
+        pending = datetime.now(timezone.utc) - timedelta(hours=hours, minutes=10)
+        return dict(
+            transcript_segments=[],
+            record_lane_owner='batch_live_v1',
+            has_content=False,
+            home_transcription_pending_at=pending,
+            home_transcription_deadline_at=pending + timedelta(hours=2),
+        )
+
+    owners = {
+        'none': [('done', dict(status='completed'))],
+        'one': [('live', {})],
+        # Two rows share created_at: Firestore breaks the tie by document id, descending.
+        'tie': [('a-live', {}), ('b-live', {}), ('older', dict(created_at=base - timedelta(hours=1)))],
+        'enhanced': [('live', {})],
+        'empty': [('live', dict(transcript_segments=[]))],
+        'recording': [('live', dict(recording=True))],
+        'locked': [('live', dict(is_locked=True))],
+        'derived': [('live', dict(v3_derived=True)), ('older', dict(created_at=base - timedelta(hours=1)))],
+        'duplicate': [('live', dict(dream_duplicate_of='other'))],
+        'deleted': [('live', dict(deleted=True)), ('older', dict(created_at=base - timedelta(hours=1)))],
+        'bridge': [('live', dict(sync_bridge_pending={'expires_at': 4102444800.0}))],
+        'discarded': [('live', dict(discarded=True))],
+        'deleting': [('live', {})],
+        # Server-batch captures with no speech yet: within the 2 h deadline, and past it (noise).
+        'batch-live': [('live', batch_wait(hours=0))],
+        'batch-stale': [('live', batch_wait(hours=3))],
+    }
+    cases = []
+    for name, rows in owners.items():
+        uid = 'capture-' + name
+        user = db.collection('users').document(uid)
+        user.set(dict(uid=uid, language='en', name='Fixture'))
+        level = 'enhanced' if name == 'enhanced' else 'standard'
+        for ident, overrides in rows:
+            payload = capture(ident, base, level, **overrides)
+            user.collection('conversations').document(ident).set(
+                encode_conversation_for_write(uid, payload, level, allow_offload=False)
+            )
+        if name == 'deleting':
+            db.document('account_deletions/' + uid).set(dict(wipe_status='pending'))
+        headers = {'Authorization': 'Bearer ' + token(uid), 'X-Omi-Home-Ownership': '1'}
+        cases.append(dict(method='GET', path='/v1/conversations', query=CAPTURE_POLL, headers=headers))
+    for headers in ({}, {'Authorization': 'Bearer invalid'}):
+        cases.append(dict(method='GET', path='/v1/conversations', query=CAPTURE_POLL, headers=headers))
     return cases
 
 
@@ -464,5 +551,5 @@ if os.environ.get('PARITY_MAINTENANCE_NOTICE') == '1':
     )
     batch.commit()
 
-cases = {'1': public_cases, '2': read_cases, '3': full_cases}[os.environ['COHORT']]()
+cases = {'1': public_cases, '2': lambda: read_cases() + capture_cases(), '3': full_cases}[os.environ['COHORT']]()
 (out / 'cases').write_text(json.dumps(cases))

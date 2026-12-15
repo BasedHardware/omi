@@ -290,7 +290,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'פעולה זו תשלב $count שיחות לאחת. כל התוכן יוזג ויוחדש.';
+    return 'פעולה זו תשלב $count שיחות לאחת. השיחות המקוריות יימחקו ולא ניתן יהיה לשחזר אותן.';
   }
 
   @override
@@ -7579,6 +7579,9 @@ class AppLocalizationsHe extends AppLocalizations {
   String mcpServerConnected(int count) {
     return '$count כלים התחברו בהצלחה';
   }
+
+  @override
+  String get mcpSignInNeeded => 'החיבור הזה דורש התחברות מחדש.';
 
   @override
   String get mcpConnectionFailed => 'חיבור לשרת MCP נכשל';
@@ -15823,7 +15826,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi מקליט שיחה כרגע. סיימו אותה קודם, ואז חזרו ללמד את Omi את הקול שלכם.';
+      'Omi מקליט שיחה כרגע. פתחו אותה בראש מסך הבית והקישו על ״סיים שיחה״, ואז חזרו ללמד את Omi את הקול שלכם.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16281,6 +16284,12 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'סיום השיחה ולימוד';
+
+  @override
+  String get voiceProfileOmiPaused => 'ה-Omi שלך מושהה. המשך בהקלטה כדי ללמד את Omi את קולך.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'לא ניתן להמשיך בהקלטה. נסו שוב.';
 
   @override
   String get voiceProfileCouldNotEnd => 'לא ניתן לסיים את השיחה. נסו שוב.';
@@ -17084,6 +17093,28 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'לא ניתן לשייך $count הקלטות לחשבון שלך',
+      one: 'לא ניתן לשייך הקלטה אחת לחשבון שלך',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ייתכן שהן שייכות לחשבון אחר שהיה בשימוש בטלפון הזה.',
+      one: 'ייתכן שהיא שייכת לחשבון אחר שהיה בשימוש בטלפון הזה.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'הורד הכול';
 
   @override
@@ -17325,4 +17356,10 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'פרויקט';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'ממתין להעלאה';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'במכשיר בלבד';
 }

@@ -141,11 +141,14 @@ func (s SessionWriter) createSessionPlaceholder(tx *docstore.Tx, path string, us
 		"summary_due_at": nil, "summary_first_pending_at": nil,
 		"id": row.ID, "uid": row.UID, sessionBinding: row.ID, "status": "processing",
 		"source": row.Metadata.Source, "created_at": partTime(row.CaptureStart), "started_at": partTime(row.CaptureStart),
-		"finished_at": partTime(row.CaptureEnd), "data_protection_level": level,
+		"finished_at": partTime(row.CaptureEnd), "sync_recorded_end_at": partTime(row.CaptureEnd), "data_protection_level": level,
 		"recording": false, "deleted": false, "discarded": false, "has_content": false,
 		"home_list_visible": true, "home_sort_at": partTime(row.CaptureStart),
 		"transcript_segments": []any{}, "is_locked": row.Metadata.Locked,
 		"client_device_id": row.Metadata.ClientDeviceID, "language": row.Metadata.Language,
+	}
+	if row.Metadata.UntrustedCapture {
+		fields["capture_time_trust"] = "untrusted"
 	}
 	if row.Metadata.Source == "" {
 		fields["source"] = "omi"
@@ -323,11 +326,20 @@ func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionS
 		return nil, err
 	}
 	clockOrigin := partTime(row.CaptureStart)
-	finish := partTime(row.CaptureEnd)
+	closeAt := partTime(row.CaptureEnd)
+	finish := closeAt
 	if row.Live {
 		clockOrigin = value[time.Time](stored, "started_at")
 		if current := value[time.Time](stored, "finished_at"); current.After(finish) {
 			finish = current
+		}
+		// Preserve later recorded evidence on a live target without using its finish as a clock source.
+		currentClose := value[time.Time](stored, "sync_recorded_end_at")
+		if currentClose.IsZero() {
+			currentClose = value[time.Time](stored, "last_speech_at")
+		}
+		if currentClose.After(closeAt) {
+			closeAt = currentClose
 		}
 	}
 	segments := rules.RebuildSession(logical, clockOrigin, spans)
@@ -337,10 +349,14 @@ func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionS
 	}
 	fields := map[string]any{
 		"transcript_segments": wireSegments, "started_at": clockOrigin, "finished_at": finish,
-		"has_content": len(segments) > 0, "sync_batch_session_revision": row.Revision,
+		"sync_recorded_end_at": closeAt,
+		"has_content":          len(segments) > 0, "sync_batch_session_revision": row.Revision,
 		"sync_content_revision":     value[int64](stored, "sync_content_revision") + 1,
 		"go_batch_last_accepted_at": row.LastChunkAt,
 		"data_protection_level":     value[string](stored, "data_protection_level"),
+	}
+	if row.Metadata.UntrustedCapture {
+		fields["capture_time_trust"] = "untrusted"
 	}
 	r := encoder{codec: s.Codec, owner: row.UID, now: s.Clock.Now(), summaryLane: "batch"}
 	remove, err := r.protect(fields, stored)

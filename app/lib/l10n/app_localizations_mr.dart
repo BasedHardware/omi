@@ -291,7 +291,7 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'यामुळे $count संभाषण एकात विलीन होतील. सर्व सामग्री विलीन आणि पुनः निर्मित केली जाईल.';
+    return 'यामुळे $count संभाषणे एकात विलीन होतील. मूळ संभाषणे हटवली जातील आणि ती पुनर्संचयित करता येणार नाहीत.';
   }
 
   @override
@@ -7648,6 +7648,9 @@ class AppLocalizationsMr extends AppLocalizations {
   String mcpServerConnected(int count) {
     return '$count साधने यशस्वीरित्या जोडली गेली';
   }
+
+  @override
+  String get mcpSignInNeeded => 'या कनेक्शनसाठी पुन्हा साइन इन करणे आवश्यक आहे.';
 
   @override
   String get mcpConnectionFailed => 'MCP सर्व्हरशी जोडणे अयशस्वी झाले';
@@ -15946,7 +15949,7 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi सध्या संभाषण रेकॉर्ड करत आहे. आधी ते पूर्ण करा, मग Omi ला तुमचा आवाज शिकवण्यासाठी परत या.';
+      'Omi सध्या संभाषण रेकॉर्ड करत आहे. मुख्यपृष्ठावर सर्वात वर ते उघडा आणि “संभाषण समाप्त करा” वर टॅप करा, मग Omi ला तुमचा आवाज शिकवण्यासाठी परत या.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16407,6 +16410,13 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'संभाषण संपवा आणि शिकवा';
+
+  @override
+  String get voiceProfileOmiPaused =>
+      'तुमचा Omi थांबलेला आहे. Omi ला तुमचा आवाज शिकवण्यासाठी रेकॉर्डिंग पुन्हा सुरू करा.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'रेकॉर्डिंग पुन्हा सुरू करता आले नाही. पुन्हा प्रयत्न करा.';
 
   @override
   String get voiceProfileCouldNotEnd => 'संभाषण संपवता आले नाही. पुन्हा प्रयत्न करा.';
@@ -17218,6 +17228,28 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count रेकॉर्डिंग तुमच्या खात्याशी जुळत नाहीत',
+      one: '1 रेकॉर्डिंग तुमच्या खात्याशी जुळत नाही',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'त्या या फोनवर वापरलेल्या दुसऱ्या खात्याच्या असू शकतात.',
+      one: 'ती या फोनवर वापरलेल्या दुसऱ्या खात्याची असू शकते.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'सर्व डाउनलोड करा';
 
   @override
@@ -17460,4 +17492,10 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'प्रोजेक्ट';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'अपलोडसाठी प्रतीक्षेत';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'फक्त डिव्हाइसवर';
 }

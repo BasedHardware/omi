@@ -71,6 +71,7 @@ from models.sync_job_status import (
 from routers.enrichment import enrichment_response
 from database import conversations as conversations_db
 from utils.conversations import end_checkpoint
+from utils.conversations import speaker_label_rerun as label_rerun
 from database import record_audio as record_audio_db
 from config import record_seal_rules as record_lease
 from utils.sync import record_token_lease as custody_lease
@@ -188,6 +189,7 @@ from utils.sync.repeat_work_metrics import (
 from utils.product_metrics import record_product_event, sanitize_app_build
 from utils.journey_metrics_contract import resolve_client_kind
 from utils.client_device import resolve_client_device, resolve_client_device_from_request
+from config.policy.kill_switches import cloud_admission_enabled
 from config.firestore_read_levers import lever_enabled
 from utils.subscription import (
     TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS,
@@ -793,6 +795,7 @@ async def sync_local_files_v2(
     x_omi_firmware_version: Optional[str] = Header(None, alias='X-Omi-Firmware-Version'),
     x_omi_device_model: Optional[str] = Header(None, alias='X-Omi-Device-Model'),
     x_omi_conversation_geolocation: Optional[str] = Header(None, alias='X-Omi-Conversation-Geolocation'),
+    x_omi_phone_first: Optional[str] = Header(None, alias='X-Omi-Phone-First', include_in_schema=False),
     x_omi_wal_retry: Optional[str] = Header(None, alias='X-Omi-Wal-Retry', include_in_schema=False),
     x_omi_wal_coverage: Optional[str] = Header(None, alias='X-Omi-Wal-Coverage', include_in_schema=False),
     x_omi_wal_coverage_recovery: Optional[str] = Header(None, alias=RECOVERY_HEADER, include_in_schema=False),
@@ -1062,31 +1065,59 @@ async def sync_local_files_v2(
             cloud_trace_context=x_cloud_trace_context if isinstance(x_cloud_trace_context, str) else None,
         )
 
-    # A lookup failure must not durably lock: unlike gating the live listen socket, nothing
-    # routinely re-checks is_locked later, so a transient blip would paywall it forever (#15232).
-    # Reuse the first answer. At 0, preserve the old wrapper + conditional second lookup,
-    # including its different lock decision if allowance state changes between calls.
-    if lever_enabled('sync_allowance_single_resolve', uid):
+    if cloud_admission_enabled():
+        should_lock = False
         allowance = await run_blocking(critical_executor, resolve_transcription_allowance, uid)
-        has_credits = allowance.managed
+        if not allowance.managed:
+            future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
+            if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
+                return JSONResponse(
+                    status_code=503, headers={'Retry-After': '60'}, content={'code': 'allowance_unavailable'}
+                )
+            if (x_omi_phone_first or '').strip() == '1':
+                return JSONResponse(
+                    status_code=202, content={'status': 'kept_on_device', 'reason_code': 'keep_on_device'}
+                )
+            return JSONResponse(
+                status_code=429,
+                headers={'Retry-After': '86400'},
+                content={
+                    'code': 'cloud_admission_refused',
+                    'detail': 'Transcription for this plan runs on the phone; local audio was not consumed',
+                },
+            )
     else:
-        has_credits = await run_blocking(critical_executor, has_transcription_credits, uid)
-        allowance = None
-    should_lock = False
-    if not has_credits:
-        if allowance is None:
-            allowance = await run_blocking(critical_executor, resolve_transcription_allowance, uid)
-        should_lock = (
-            allowance.reason not in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
-            and allowance.reason != 'usage_budget_exhausted'
-        )
+        # A lookup failure must not durably lock: unlike gating the live listen socket, nothing
+        # routinely re-checks is_locked later, so a transient blip would paywall it forever (#15232).
+        # Reuse the first answer. At 0, preserve the old wrapper + conditional second lookup,
+        # including its different lock decision if allowance state changes between calls.
+        if lever_enabled('sync_allowance_single_resolve', uid):
+            allowance = await run_blocking(
+                critical_executor, resolve_transcription_allowance, uid, provision_subscription=False
+            )
+            has_credits = allowance.managed
+        else:
+            has_credits = await run_blocking(critical_executor, has_transcription_credits, uid)
+            allowance = None
+        should_lock = False
+        if not has_credits:
+            if allowance is None:
+                allowance = await run_blocking(
+                    critical_executor, resolve_transcription_allowance, uid, provision_subscription=False
+                )
+            should_lock = (
+                allowance.reason not in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
+                and allowance.reason != 'usage_budget_exhausted'
+            )
 
     # The unlimited_v2 backfill day cap is enforced here and only here: an over-cap
     # historical upload is refused retryably before any audio is consumed, so the
     # phone keeps it and retries after the UTC day rolls. No server hold is created.
     if backfill_hours_cap.cap_enabled() and lane_decision.lane is SyncLane.BACKFILL and repair_identity is None:
         if allowance is None:
-            allowance = await run_blocking(critical_executor, resolve_transcription_allowance, uid)
+            allowance = await run_blocking(
+                critical_executor, resolve_transcription_allowance, uid, provision_subscription=False
+            )
         if await run_blocking(
             critical_executor, _backfill_day_cap_defers, uid, lane_decision.lane, repair_identity, allowance
         ):
@@ -2091,7 +2122,7 @@ async def run_sync_job(request: Request, task_retry_count: int = Depends(verify_
     except Exception:
         payload = None
     kind = payload.get('kind') if isinstance(payload, dict) else None
-    if kind in ('batch_final_pass', 'sync_reprocess'):
+    if kind in ('batch_final_pass', 'sync_reprocess', 'speaker_label_rerun'):
         try:
             async with asyncio.timeout_at(route_deadline):
                 fence_mode = await run_blocking(db_executor, get_sync_ledger_fence_mode)
@@ -2110,6 +2141,22 @@ async def run_sync_job(request: Request, task_retry_count: int = Depends(verify_
         return JSONResponse(
             status_code=200, content=await run_blocking(postprocess_executor, consume_speaker_pass, *task)
         )
+    if kind == 'speaker_label_rerun':
+        rerun = label_rerun.parse_task(payload)
+        if rerun is None:
+            return JSONResponse(status_code=400, content={'status': 'invalid_speaker_task'})
+        if not label_rerun.try_slot():
+            # 409 is the task-target retry contract; 429 or 503 would throttle the whole queue (#22371).
+            if task_retry_count >= get_sync_tasks_max_attempts() - 1:
+                label_rerun.count_dropped_busy()
+                return JSONResponse(status_code=200, content={'status': 'dropped_busy'})
+            return JSONResponse(status_code=409, content={'status': 'retry'})
+        try:
+            return JSONResponse(
+                status_code=200, content=await run_blocking(postprocess_executor, label_rerun.run, *rerun)
+            )
+        finally:
+            label_rerun.release_slot()
     if kind == 'sync_reprocess':
         if isinstance(payload.get('uid'), str):
             try:
@@ -2181,6 +2228,30 @@ async def _defer_merge_for_destructive_operation(payload: dict):
     return await _defer_audio_merge(
         {**payload, 'destructive_deferrals': deferrals + 1}, deferrals, 'destructive_operation'
     )
+
+
+async def _mark_unavailable_or_defer(payload: dict, task_retry_count: int, mark, *args) -> JSONResponse | None:
+    """Persist a terminal playback verdict; None means the caller may ack.
+
+    Acking the task without the marker leaves /urls pending, and the named
+    task's tombstone blocks a re-enqueue. A destructive-operation fence on the
+    marker write therefore defers the task, or asks Cloud Tasks to retry while
+    it still has attempts. On the last attempt a retry buys nothing, so the
+    caller's own ack stands.
+    """
+    from database.legal_holds import DestructiveOperationInProgress
+
+    try:
+        await run_blocking(storage_executor, mark, *args)
+        return None
+    except DestructiveOperationInProgress:
+        logger.info('audio_merge: unavailable marker deferred reason=destructive_operation')
+        deferred = await _defer_merge_for_destructive_operation(payload)
+        if deferred is not None:
+            return deferred
+        if task_retry_count < get_sync_tasks_max_attempts() - 1:
+            return JSONResponse(status_code=503, content={'status': 'retry'})
+        return None
 
 
 async def _defer_audio_merge(payload: dict, deferrals: int, reason: str) -> JSONResponse | None:
@@ -2317,15 +2388,16 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
             logger.warning(f'audio_merge: chunks missing conv={conversation_id} file={audio_file_id}, dropping')
             # Persist the verdict or /urls reports pending forever and clients
             # poll to exhaustion (named-task tombstones block re-enqueues too)
-            try:
-                await run_blocking(
-                    storage_executor, mark_playback_unavailable, uid, conversation_id, audio_file_id, 'chunks_missing'
-                )
-            except DestructiveOperationInProgress:
-                logger.info(
-                    f'audio_merge: unavailable marker deferred reason=destructive_operation '
-                    f'conv={conversation_id} file={audio_file_id}'
-                )
+            if retry := await _mark_unavailable_or_defer(
+                payload,
+                task_retry_count,
+                mark_playback_unavailable,
+                uid,
+                conversation_id,
+                audio_file_id,
+                'chunks_missing',
+            ):
+                return retry
             return JSONResponse(status_code=200, content={'status': 'dropped', 'reason': 'chunks_missing'})
         except Exception as e:
             if isinstance(e, DestructiveOperationInProgress):
@@ -2338,20 +2410,16 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
                 # Same pending-forever trap as chunks_missing: a consumed task
                 # leaves a tombstone that blocks re-enqueue. Mark unavailable so
                 # clients stop polling; the 30-day lifecycle grants a retry.
-                try:
-                    await run_blocking(
-                        storage_executor,
-                        mark_playback_unavailable,
-                        uid,
-                        conversation_id,
-                        audio_file_id,
-                        'merge_failed',
-                    )
-                except DestructiveOperationInProgress:
-                    logger.info(
-                        f'audio_merge: unavailable marker deferred reason=destructive_operation '
-                        f'conv={conversation_id} file={audio_file_id}'
-                    )
+                if retry := await _mark_unavailable_or_defer(
+                    payload,
+                    task_retry_count,
+                    mark_playback_unavailable,
+                    uid,
+                    conversation_id,
+                    audio_file_id,
+                    'merge_failed',
+                ):
+                    return retry
                 return JSONResponse(status_code=200, content={'status': 'failed_final'})
             logger.warning(
                 f'audio_merge: attempt {task_retry_count + 1} failed conv={conversation_id} '
@@ -2361,15 +2429,10 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
 
         if not mp3_data:
             logger.warning(f'audio_merge: no audio data conv={conversation_id} file={audio_file_id}, dropping')
-            try:
-                await run_blocking(
-                    storage_executor, mark_playback_unavailable, uid, conversation_id, audio_file_id, 'empty_audio'
-                )
-            except DestructiveOperationInProgress:
-                logger.info(
-                    f'audio_merge: unavailable marker deferred reason=destructive_operation '
-                    f'conv={conversation_id} file={audio_file_id}'
-                )
+            if retry := await _mark_unavailable_or_defer(
+                payload, task_retry_count, mark_playback_unavailable, uid, conversation_id, audio_file_id, 'empty_audio'
+            ):
+                return retry
             return JSONResponse(status_code=200, content={'status': 'dropped', 'reason': 'empty_audio'})
 
         try:
@@ -2389,20 +2452,16 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
             max_attempts = get_sync_tasks_max_attempts()
             if task_retry_count >= max_attempts - 1:
                 logger.error(f'audio_merge_failed_final conv={conversation_id} file={audio_file_id}: {e}')
-                try:
-                    await run_blocking(
-                        storage_executor,
-                        mark_playback_unavailable,
-                        uid,
-                        conversation_id,
-                        audio_file_id,
-                        'merge_failed',
-                    )
-                except DestructiveOperationInProgress:
-                    logger.info(
-                        f'audio_merge: unavailable marker deferred reason=destructive_operation '
-                        f'conv={conversation_id} file={audio_file_id}'
-                    )
+                if retry := await _mark_unavailable_or_defer(
+                    payload,
+                    task_retry_count,
+                    mark_playback_unavailable,
+                    uid,
+                    conversation_id,
+                    audio_file_id,
+                    'merge_failed',
+                ):
+                    return retry
                 return JSONResponse(status_code=200, content={'status': 'failed_final'})
             logger.warning(
                 f'audio_merge: attempt {task_retry_count + 1} failed conv={conversation_id} '
@@ -2600,19 +2659,16 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
             return JSONResponse(status_code=200, content={'status': 'unavailable', 'reason': 'piece_readiness_expired'})
         except FileNotFoundError:
             logger.warning(f'audio_merge: conversation chunks missing conv={conversation_id}, dropping')
-            try:
-                await run_blocking(
-                    storage_executor,
-                    mark_conversation_playback_unavailable,
-                    uid,
-                    conversation_id,
-                    fingerprint,
-                    'chunks_missing',
-                )
-            except DestructiveOperationInProgress:
-                logger.info(
-                    f'audio_merge: unavailable marker deferred reason=destructive_operation conv={conversation_id}'
-                )
+            if retry := await _mark_unavailable_or_defer(
+                payload,
+                task_retry_count,
+                mark_conversation_playback_unavailable,
+                uid,
+                conversation_id,
+                fingerprint,
+                'chunks_missing',
+            ):
+                return retry
             return JSONResponse(status_code=200, content={'status': 'dropped', 'reason': 'chunks_missing'})
         except Exception as e:
             if isinstance(e, DestructiveOperationInProgress):
@@ -2622,19 +2678,16 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
             max_attempts = get_sync_tasks_max_attempts()
             if task_retry_count >= max_attempts - 1:
                 logger.error(f'audio_merge_failed_final conversation artifact conv={conversation_id}: {e}')
-                try:
-                    await run_blocking(
-                        storage_executor,
-                        mark_conversation_playback_unavailable,
-                        uid,
-                        conversation_id,
-                        fingerprint,
-                        'merge_failed',
-                    )
-                except DestructiveOperationInProgress:
-                    logger.info(
-                        f'audio_merge: unavailable marker deferred reason=destructive_operation conv={conversation_id}'
-                    )
+                if retry := await _mark_unavailable_or_defer(
+                    payload,
+                    task_retry_count,
+                    mark_conversation_playback_unavailable,
+                    uid,
+                    conversation_id,
+                    fingerprint,
+                    'merge_failed',
+                ):
+                    return retry
                 return JSONResponse(status_code=200, content={'status': 'failed_final'})
             logger.warning(
                 f'audio_merge: conversation attempt {task_retry_count + 1} failed conv={conversation_id}, will retry: {e}'

@@ -419,7 +419,13 @@ def mcp_success_op_type(tool_name: str) -> str:
 
 
 def schedule_mcp_tool_use_succeeded(
-    *, uid: str, tool_name: Any, client_name: Any, initiator: str = "unknown", agent: Any = "unknown"
+    *,
+    uid: str,
+    tool_name: Any,
+    client_name: Any,
+    initiator: str = "unknown",
+    agent: Any = "unknown",
+    plan_tier: Any = None,
 ) -> None:
     """Enqueue every application success directly onto the family's SDK queue.
 
@@ -444,6 +450,7 @@ def schedule_mcp_tool_use_succeeded(
         initiator=initiator,
         occurred_at=occurred_at,
         agent=agent,
+        plan_tier=plan_tier,
     )
 
 
@@ -455,8 +462,13 @@ def schedule_mcp_daily_rollup(
     initiator: str,
     occurred_at: Optional[datetime] = None,
     agent: Any = "unknown",
+    plan_tier: Any = None,
 ) -> None:
     """Queue the Redis accumulation for the ``MCP Daily Activity`` snapshot off the request path.
+
+    ``plan_tier`` is the plan the daily-cap admission already resolved for this
+    call (``None`` when the cap is off or the account is legacy). It never
+    triggers a subscription read: 0 extra Firestore reads per call.
 
     The UTC day comes from the success time, not from when the queued task runs."""
     tool = mcp_tool_enum(tool_name)
@@ -472,6 +484,7 @@ def schedule_mcp_daily_rollup(
             initiator=initiator if initiator in {"user", "scheduled_agent", "unknown"} else "unknown",
             now=occurred_at or datetime.now(timezone.utc),
             agent=bounded_agent(agent),
+            plan_tier=mcp_daily_rollup.plan_tier_enum(plan_tier),
         )
     except Exception:  # noqa: BLE001 - optional telemetry must fail open
         mcp_daily_rollup.record_rollup_degradation('executor_submit', 'skip', 'enqueue_failed')

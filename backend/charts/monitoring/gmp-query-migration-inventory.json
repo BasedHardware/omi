@@ -559,14 +559,14 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "(max(max_over_time(omi_held_content_paid_oldest_age_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\"}[2h])) > 604800) and (time() - max(max_over_time(omi_held_content_paid_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\"}[2h])) < 1800)",
+      "expression": "max(max_over_time(omi_held_content_paid_oldest_age_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\"}[2h]) and (time() - max_over_time(omi_held_content_paid_observed_at_seconds{project_id=\"based-hardware\",cluster=\"__run__\",namespace=\"backend-sync\"}[2h]) < 1800)) > 86400",
       "file": "alerts/batch-census.json",
       "issues": [],
       "metrics": [
         "omi_held_content_paid_observed_at_seconds",
         "omi_held_content_paid_oldest_age_seconds"
       ],
-      "owner_title": "Actionable paid hold older than seven days",
+      "owner_title": "Actionable paid hold older than 24 hours",
       "owner_uid": "omi-flow-cap-paid-hold-age",
       "panel": null,
       "pointer": "/data/0/model/expr",
@@ -609,6 +609,19 @@
       ],
       "owner_title": "Batch transcripts - one language delivered well below its own baseline",
       "owner_uid": "omi-batch-delivered-share-language",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(min(omi_batch_pipeline_delivered_share_sample_age_seconds{job=\"omi-cloud-run-application-metrics\"}) >= bool 600) or vector(1)",
+      "file": "alerts/batch-delivered-share.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_pipeline_delivered_share_sample_age_seconds"
+      ],
+      "owner_title": "Batch delivered share sampler stale or missing",
+      "owner_uid": "omi-batch-delivered-share-stale",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
@@ -2264,6 +2277,34 @@
       ],
       "owner_title": "Pipeline census gate receipt is older than one hour",
       "owner_uid": "omi-pipeline-ledger-gate-receipt-stale",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(sum by (component) (increase(omi_recovery_failed_total{job=\"omi-cloud-run-application-metrics\",component!=\"summary_auto_retry\"}[30m])) >= 3) and (sum by (component) (increase(omi_recovery_failed_total{job=\"omi-cloud-run-application-metrics\",component!=\"summary_auto_retry\"}[30m])) >= 0.5 * sum by (component) (increase(omi_recovery_attempted_total{job=\"omi-cloud-run-application-metrics\",component!=\"summary_auto_retry\"}[30m]))) and (sum by (component) (increase(omi_recovery_attempted_total{job=\"omi-cloud-run-application-metrics\",component!=\"summary_auto_retry\"}[30m])) > 0)",
+      "file": "alerts/processing-recovery.json",
+      "issues": [],
+      "metrics": [
+        "omi_recovery_attempted_total",
+        "omi_recovery_failed_total"
+      ],
+      "owner_title": "Enrichment recovery repeatedly fails",
+      "owner_uid": "omi-enrichment-recovery-failing",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(sum(increase(omi_summary_auto_retry_total{job=\"omi-cloud-run-application-metrics\",outcome=~\"failed|error\"}[1h])) >= 3) and (sum(increase(omi_summary_auto_retry_total{job=\"omi-cloud-run-application-metrics\",outcome=~\"failed|error\"}[1h])) >= 0.5 * sum(increase(omi_recovery_attempted_total{job=\"omi-cloud-run-application-metrics\",component=\"summary_auto_retry\"}[1h]))) and (sum(increase(omi_recovery_attempted_total{job=\"omi-cloud-run-application-metrics\",component=\"summary_auto_retry\"}[1h])) > 0)",
+      "file": "alerts/processing-recovery.json",
+      "issues": [],
+      "metrics": [
+        "omi_recovery_attempted_total",
+        "omi_summary_auto_retry_total"
+      ],
+      "owner_title": "Automatic summary retries repeatedly fail",
+      "owner_uid": "omi-summary-auto-retry-failing",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
@@ -7293,7 +7334,7 @@
   ],
   "counts": {
     "explicit_bridge": 22,
-    "query_consumers": 472
+    "query_consumers": 475
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

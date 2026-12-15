@@ -61,14 +61,9 @@ on:
         default: false
         type: boolean
 
-# LLM Gateway deployment reapplies shared backend-secrets, so it joins the
-# full backend mutation domain for the selected environment.
-# B5 (named by David, 2026-10-19 fourth round #9): every prod deploy writer shares the
-# prod-train lock, so trains, config-trains and GPU/listen deploys never overlap and the
-# ramp controller can refuse while one runs (backend/scripts/prod_train_lock.py).
-# Break-glass keeps the pre-B5 per-target lock. Development groups are unchanged.
+# Both gateway entry points can reapply the same backend-secrets release as Listen.
 concurrency:
-  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
+  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-gke-backend-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
   cancel-in-progress: false
 
 env:

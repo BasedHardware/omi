@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "Ово ће комбиновати {count} разговора у један. Сав садржај ће бити спојен и регенерисан.",
+    "mergeConversationsMessage": "Ово ће комбиновати {count} разговора у један. Оригинални разговори ће бити избрисани и не могу се вратити.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "За ову везу потребна је нова пријава.",
     "mcpConnectionFailed": "Неуспело повезивање на MCP сервер",
     "authorizingMcpServer": "Аутентификовање…",
     "whereDidYouHearAboutOmi": "Како си сазнао за нас?",
@@ -12297,7 +12298,7 @@
     "firstMemoryFreeTalkPhone": "Само причајте. За сада Оми слуша преко телефона.",
     "consentPromiseEncrypted": "Шифровано током преноса и чувања.",
     "deviceUploadingQueue": "отпрема се {duration}",
-    "voiceProfileRecordingInProgress": "Оми тренутно снима разговор. Прво га завршите, па се вратите да научите Оми свом гласу.",
+    "voiceProfileRecordingInProgress": "Оми тренутно снима разговор. Отворите га на врху екрана Почетна и додирните „Заврши разговор“, па се вратите да научите Оми свом гласу.",
     "speakerClipStop": "Заустави исечак",
     "localAudioKeepAlwaysSubtitle": "Сви снимци остају на овом телефону.",
     "firstMemoryTranscriptPlaceholder": "Ваше речи ће се појављивати овде док говорите.",
@@ -12406,6 +12407,8 @@
     "peopleDeletePartial": "Није могуће обрисати све: обрисано {deleted}/{total}. Покушајте поново за остатак.",
     "voiceProfileEndToTeach": "Omi тренутно снима разговор. Завршите га, па ће га Omi сачувати као и обично, а затим слушати ваш глас.",
     "voiceProfileEndAndTeach": "Завршите разговор и научите Omi",
+    "voiceProfileOmiPaused": "Ваш Omi је паузиран. Наставите снимање да бисте научили Omi свом гласу.",
+    "voiceProfileCouldNotResume": "Није могуће наставити снимање. Покушајте поново.",
     "voiceProfileCouldNotEnd": "Није могуће завршити разговор. Покушајте поново.",
     "voiceSetupReadyEmpty": "Изговорите нечије име током разговора и Omi ће научити да препознаје глас те особе",
     "storageOnThisPhone": "На овом телефону",
@@ -12620,6 +12623,8 @@
     "phoneOnlySavePreparing": "Припрема {done} од {total}",
     "phoneOnlySavePartial": "Сачувано: {saved} од {total} датотека. Није могуће прочитати: {failed}.",
     "phoneOnlySaveNoSpace": "Нема довољно слободног простора. За чување овог звука потребно је око {gigabytes} GB.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 снимак није могуће повезати са вашим налогом} other{Снимци које није могуће повезати са вашим налогом: {count}}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Можда потиче са другог налога који је коришћен на овом телефону.} other{Можда потичу са другог налога који је коришћен на овом телефону.}}",
     "phoneOnlyDownloadAll": "Преузми све",
     "captureCheckSttKey": "Проверите API кључ",
     "captureSttAudioRefused": "Део звука није преписан",
@@ -12690,5 +12695,7 @@
     "projectUseTask": "Користи овај задатак",
     "projectChooseTitle": "Изабери задатак",
     "projectCreatedFeedback": "Пројекат је направљен",
-    "taskProjectPickerTitle": "Пројекат"
+    "taskProjectPickerTitle": "Пројекат",
+    "syncDetailsWaitingToUpload": "Чека на отпремање",
+    "syncDetailsOnDeviceOnly": "Само на уређају"
 }

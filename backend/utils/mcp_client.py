@@ -41,6 +41,19 @@ class McpAuthenticationRequired(PermissionError):
     """The MCP server refused to serve the request without authorization."""
 
 
+class McpSignInRequired(Exception):
+    """The stored sign-in no longer works and only a new authorization can restore it.
+
+    Carries the refused credentials so the connection is marked only while they are
+    still the stored ones. They stay out of the message, which can reach logs.
+    """
+
+    def __init__(self, access_token: Optional[str], refresh_token: Optional[str]):
+        super().__init__("MCP connection needs a new sign-in")
+        self.access_token = access_token
+        self.refresh_token = refresh_token
+
+
 # ---------------------------------------------------------------------------
 # Outbound guard
 # ---------------------------------------------------------------------------
@@ -794,7 +807,8 @@ async def _recover_mcp_access_token(
     """Refresh or reload MCP OAuth credentials after a 401 response.
 
     Returns ``(effective_access_token, None)`` on recovery, or ``(None, error_message)``
-    when no refresh token is available or recovery fails.
+    when recovery fails for a reason that may pass. Raises ``McpSignInRequired`` when the
+    connection has no refresh token or its provider refused it.
     """
     if not oauth_tokens:
         return None, "Error: MCP server returned 401 Unauthorized and no refresh token available."
@@ -813,7 +827,7 @@ async def _recover_mcp_access_token(
 
     old_refresh = oauth_tokens.get("refresh_token")
     if not isinstance(old_refresh, str) or not old_refresh.strip():
-        return None, "Error: MCP server returned 401 Unauthorized and no refresh token available."
+        raise McpSignInRequired(current_access, old_refresh)
 
     token_endpoint = oauth_tokens.get("token_endpoint")
     client_id = oauth_tokens.get("client_id")
@@ -859,6 +873,10 @@ async def _recover_mcp_access_token(
                 ):
                     _replace_token_dict(oauth_tokens, fresh)
                     return fresh_access, None
+        # 400 and 401 are the token endpoint's refusals (RFC 6749 section 5.2). Providers differ
+        # on the error code in the body; anything else, such as a timeout or 5xx, may pass.
+        if isinstance(refresh_err, httpx.HTTPStatusError) and refresh_err.response.status_code in (400, 401):
+            raise McpSignInRequired(current_access, old_refresh) from None
         return None, "Error: MCP server returned 401 Unauthorized and token refresh failed."
 
     refreshed_payload = build_refreshed_oauth_payload(new_tokens)

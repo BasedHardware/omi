@@ -865,19 +865,27 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
           if (_reference(row, documents) case final ref?) ref,
   };
   final liveNames = {for (final r in liveReferences) path.basename(r).toLowerCase()};
-  final quarantinedOwners = <String, bool>{};
+  final quarantinedOwners = <String, _OwnerEvidence>{};
   for (final row in buckets['quarantine_index'] ?? const <RecordingInventoryRow>[]) {
     pace?.checkpoint();
     final ref = _reference(row, documents);
     if (ref == null || !audio.containsKey(ref) || !_audio(path.basename(ref))) continue;
     if (liveReferences.contains(ref) || liveNames.contains(path.basename(ref).toLowerCase())) continue;
-    quarantinedOwners[ref] = (quarantinedOwners[ref] ?? false) || ownerIsAnotherAccount(row.owner, currentOwner);
+    // Another account's row wins; then one naming the signed-in account.
+    final evidence = {quarantinedOwners[ref], _ownerEvidence(row.owner, currentOwner)};
+    quarantinedOwners[ref] = evidence.contains(_OwnerEvidence.foreign)
+        ? _OwnerEvidence.foreign
+        : evidence.contains(_OwnerEvidence.same)
+            ? _OwnerEvidence.same
+            : _OwnerEvidence.unknown;
   }
   final census = RecordingOrphanCensus(
       summary, classified.files, sourceDirectories, metadata, currentOwner, classified.cache,
       quarantinedIndexAudio: [
         for (final entry in quarantinedOwners.entries)
-          QuarantinedIndexAudio(entry.key, audio[entry.key]!.bytes, namesAnotherAccount: entry.value),
+          QuarantinedIndexAudio(entry.key, audio[entry.key]!.bytes,
+              namesAnotherAccount: entry.value == _OwnerEvidence.foreign,
+              namesThisAccount: entry.value == _OwnerEvidence.same),
       ]);
   if (audit) {
     try {

@@ -292,7 +292,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Això combinarà $count converses en una. Tot el contingut es fusionarà i regenerarà.';
+    return 'Això combinarà $count converses en una. Les converses originals s\'eliminaran i no es podran recuperar.';
   }
 
   @override
@@ -7678,6 +7678,9 @@ class AppLocalizationsCa extends AppLocalizations {
   String mcpServerConnected(int count) {
     return '$count eines connectades correctament';
   }
+
+  @override
+  String get mcpSignInNeeded => 'Aquesta connexió necessita un inici de sessió nou.';
 
   @override
   String get mcpConnectionFailed => 'No s\'ha pogut connectar al servidor MCP';
@@ -16021,7 +16024,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi està enregistrant una conversa ara mateix. Acaba-la primer i després torna per ensenyar la teva veu a Omi.';
+      'Omi està enregistrant una conversa ara mateix. Obre-la a la part superior d\'Inici, toca «Finalitzar conversa» i després torna per ensenyar la teva veu a Omi.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16483,6 +16486,12 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Acaba la conversa i ensenya';
+
+  @override
+  String get voiceProfileOmiPaused => 'El teu Omi està en pausa. Reprèn la gravació per ensenyar la teva veu a Omi.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'No s\'ha pogut reprendre la gravació. Torna-ho a provar.';
 
   @override
   String get voiceProfileCouldNotEnd => 'No s’ha pogut acabar la conversa. Torna-ho a provar.';
@@ -17309,6 +17318,28 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count enregistraments no es poden associar al teu compte',
+      one: '1 enregistrament no es pot associar al teu compte',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Poden ser d\'un altre compte utilitzat en aquest telèfon.',
+      one: 'Pot ser d\'un altre compte utilitzat en aquest telèfon.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Descarregar-ho tot';
 
   @override
@@ -17555,4 +17586,10 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projecte';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Pendent de pujar';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Només al dispositiu';
 }

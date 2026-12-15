@@ -292,7 +292,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Dit combineert $count gesprekken tot één. Alle inhoud wordt samengevoegd en opnieuw gegenereerd.';
+    return 'Dit combineert $count gesprekken tot één. De oorspronkelijke gesprekken worden verwijderd en kunnen niet worden hersteld.';
   }
 
   @override
@@ -7653,6 +7653,9 @@ class AppLocalizationsNl extends AppLocalizations {
   String mcpServerConnected(int count) {
     return '$count tools succesvol verbonden';
   }
+
+  @override
+  String get mcpSignInNeeded => 'Voor deze verbinding moet je opnieuw inloggen.';
 
   @override
   String get mcpConnectionFailed => 'Kan geen verbinding maken met MCP-server';
@@ -15985,7 +15988,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi neemt momenteel een gesprek op. Rond dat eerst af en kom daarna terug om Omi je stem te leren.';
+      'Omi neemt momenteel een gesprek op. Open het bovenaan Home, tik op ‘Gesprek beëindigen’ en kom daarna terug om Omi je stem te leren.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16447,6 +16450,12 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Gesprek beëindigen en leren';
+
+  @override
+  String get voiceProfileOmiPaused => 'Je Omi staat op pauze. Hervat de opname om Omi je stem te leren.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'De opname kon niet worden hervat. Probeer het opnieuw.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Het gesprek kon niet worden beëindigd. Probeer het opnieuw.';
@@ -17267,6 +17276,28 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count opnamen kunnen niet aan je account worden gekoppeld',
+      one: '1 opname kan niet aan je account worden gekoppeld',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Deze komen mogelijk van een ander account dat op deze telefoon is gebruikt.',
+      one: 'Deze komt mogelijk van een ander account dat op deze telefoon is gebruikt.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Alles downloaden';
 
   @override
@@ -17511,4 +17542,10 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Project';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Wacht op upload';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Alleen op apparaat';
 }

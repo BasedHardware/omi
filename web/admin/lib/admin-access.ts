@@ -271,7 +271,6 @@ export const PAGE_SCOPES: { prefix: string; scope: Scope; write?: Scope }[] = [
     write: "users:write",
   },
   { prefix: "/dashboard/fair-use", scope: "users:read", write: "users:write" },
-  { prefix: "/dashboard/feedback", scope: "users:read", write: "users:write" },
   { prefix: "/dashboard/ops", scope: "ops:read", write: "ops:write" },
   { prefix: "/dashboard", scope: "analytics:read" },
 ];

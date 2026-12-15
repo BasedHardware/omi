@@ -292,7 +292,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Detta kommer att kombinera $count konversationer till en. Allt innehåll kommer att slås ihop och genereras på nytt.';
+    return 'Detta kommer att kombinera $count konversationer till en. De ursprungliga konversationerna raderas och kan inte återställas.';
   }
 
   @override
@@ -7641,6 +7641,9 @@ class AppLocalizationsSv extends AppLocalizations {
   String mcpServerConnected(int count) {
     return '$count verktyg anslutna';
   }
+
+  @override
+  String get mcpSignInNeeded => 'Den här anslutningen kräver en ny inloggning.';
 
   @override
   String get mcpConnectionFailed => 'Kunde inte ansluta till MCP-server';
@@ -15952,7 +15955,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi spelar in en konversation just nu. Avsluta den först och kom sedan tillbaka för att lära Omi din röst.';
+      'Omi spelar in en konversation just nu. Öppna den högst upp på Hem, tryck på ”Avsluta konversation” och kom sedan tillbaka för att lära Omi din röst.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16413,6 +16416,12 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Avsluta samtalet och lär Omi';
+
+  @override
+  String get voiceProfileOmiPaused => 'Din Omi är pausad. Återuppta inspelningen för att lära Omi din röst.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Det gick inte att återuppta inspelningen. Försök igen.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Det gick inte att avsluta samtalet. Försök igen.';
@@ -17229,6 +17238,28 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count inspelningar kan inte kopplas till ditt konto',
+      one: '1 inspelning kan inte kopplas till ditt konto',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'De kan komma från ett annat konto som använts på den här telefonen.',
+      one: 'Den kan komma från ett annat konto som använts på den här telefonen.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Ladda ner alla';
 
   @override
@@ -17475,4 +17506,10 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekt';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Väntar på uppladdning';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Endast på enheten';
 }

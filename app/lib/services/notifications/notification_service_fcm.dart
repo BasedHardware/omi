@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'package:awesome_notifications/awesome_notifications.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -34,6 +35,7 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
   _FCMNotificationService._();
 
   final FirebaseMessaging _firebaseMessaging = FirebaseMessaging.instance;
+  static const _pushRegistrationChannel = MethodChannel('com.omi/push_registration');
 
   // Resolved in initialize() after NotificationChannelStrings.loadAppLocale().
   late final NotificationChannel channel;
@@ -54,6 +56,8 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
     readToken: _firebaseMessaging.getToken,
     readTimeZone: getTimeZone,
     requiresApns: Platform.isIOS,
+    requestApns:
+        Platform.isIOS ? () => _pushRegistrationChannel.invokeMethod<void>('registerForRemoteNotifications') : null,
     persist: (token, zone, owner, canLogDiagnostic) async {
       bool current() => AuthService.instance.isSessionSnapshotCurrent(owner);
       final accepted =

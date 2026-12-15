@@ -292,7 +292,7 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Dette vil kombinere $count samtaler til én. Alt innhold vil bli slått sammen og regenerert.';
+    return 'Dette vil kombinere $count samtaler til én. De opprinnelige samtalene blir slettet og kan ikke gjenopprettes.';
   }
 
   @override
@@ -7633,6 +7633,9 @@ class AppLocalizationsNo extends AppLocalizations {
   String mcpServerConnected(int count) {
     return '$count verktøy koblet til';
   }
+
+  @override
+  String get mcpSignInNeeded => 'Denne tilkoblingen krever ny pålogging.';
 
   @override
   String get mcpConnectionFailed => 'Kunne ikke koble til MCP-server';
@@ -15943,7 +15946,7 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi tar opp en samtale akkurat nå. Fullfør den først, og kom deretter tilbake for å lære Omi stemmen din.';
+      'Omi tar opp en samtale akkurat nå. Åpne den øverst på Hjem, trykk på «Avslutt samtale», og kom deretter tilbake for å lære Omi stemmen din.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16405,6 +16408,12 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Avslutt samtalen og lær opp Omi';
+
+  @override
+  String get voiceProfileOmiPaused => 'Omi-en din er satt på pause. Gjenoppta opptaket for å lære Omi stemmen din.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Kunne ikke gjenoppta opptaket. Prøv igjen.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Kunne ikke avslutte samtalen. Prøv igjen.';
@@ -17214,6 +17223,28 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count opptak kan ikke knyttes til kontoen din',
+      one: '1 opptak kan ikke knyttes til kontoen din',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'De kan komme fra en annen konto som er brukt på denne telefonen.',
+      one: 'Det kan komme fra en annen konto som er brukt på denne telefonen.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Last ned alle';
 
   @override
@@ -17458,4 +17489,10 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Prosjekt';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Venter på opplasting';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Kun på enheten';
 }

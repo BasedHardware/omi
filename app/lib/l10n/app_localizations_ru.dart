@@ -292,7 +292,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Это объединит $count разговоров в один. Всё содержимое будет объединено и перегенерировано.';
+    return 'Это объединит $count разговоров в один. Исходные разговоры будут удалены без возможности восстановления.';
   }
 
   @override
@@ -7660,6 +7660,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String mcpServerConnected(int count) {
     return 'Успешно подключено инструментов: $count';
   }
+
+  @override
+  String get mcpSignInNeeded => 'Для этого подключения нужно войти заново.';
 
   @override
   String get mcpConnectionFailed => 'Не удалось подключиться к серверу MCP';
@@ -15991,7 +15994,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Сейчас Omi записывает разговор. Сначала завершите его, а затем вернитесь, чтобы обучить Omi своему голосу.';
+      'Сейчас Omi записывает разговор. Откройте его вверху экрана «Главная» и нажмите «Завершить разговор», а затем вернитесь, чтобы обучить Omi своему голосу.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16454,6 +16457,12 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Завершить разговор и обучить Omi';
+
+  @override
+  String get voiceProfileOmiPaused => 'Ваш Omi на паузе. Возобновите запись, чтобы обучить Omi своему голосу.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Не удалось возобновить запись. Попробуйте ещё раз.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Не удалось завершить разговор. Попробуйте ещё раз.';
@@ -17267,6 +17276,28 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Записи, которые не удаётся связать с вашим аккаунтом: $count',
+      one: '1 запись не удаётся связать с вашим аккаунтом',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Они могут быть из другого аккаунта, который использовался на этом телефоне.',
+      one: 'Она может быть из другого аккаунта, который использовался на этом телефоне.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Скачать всё';
 
   @override
@@ -17511,4 +17542,10 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Проект';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Ожидает загрузки';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Только на устройстве';
 }

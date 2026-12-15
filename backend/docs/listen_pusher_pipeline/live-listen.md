@@ -212,9 +212,17 @@ serving cohort require owner-bound quote evidence before paid work, and source
 revisions are fenced at canonical apply. Original capture is retained. See the
 required-intake ownership, switches and cost/ramp in [the Dream runbook](../runbooks/dream-agent.md#memory-intake-is-independent-of-dream-cleanup).
 Shadow writes only admission state and encrypted reports, preserving finalization, user records, questions and vocabulary. See [the dream runbook](../runbooks/dream-agent.md).
-Dream vocabulary is optional capture context: `DREAM_AGENT_VOCABULARY_STT=true` combines encrypted per-user vocabulary spellings with existing live and offline-sync keyterms;
-read failure uses existing terms with fallback telemetry.
-Vocabulary and STT gate defaults remain off.
+Live and offline-sync keyterms come from one per-user vocabulary (`utils/llm/known_spellings.user_vocabulary`):
+preference terms (Omi first), accepted Dream spellings, trusted People names, then proper nouns that recur in
+memories; at most 100 terms, explicit terms first. Parakeet takes them as keywords. Modulate Velma-2 takes them as
+`custom_terms`, which carry no fee: managed live sessions send them in the first text frame before audio, and the batch
+provider stage sends them in the request's `config` form field.
+**Omi never sends custom vocabulary to Soniox**, live or batch: Soniox bills context as input tokens on every request
+and config frame (idle reopens included), so its configs carry no `context` (David 2026-12-14).
+`DREAM_AGENT_VOCABULARY_STT` defaults on; `false` restores the preference terms alone and sends Modulate no `custom_terms`.
+`USER_VOCABULARY_MEMORY_SEED=false` drops the memory nouns. Memories are read fresh on every request; trusted
+People names are shared in Redis keyed by the People generation, so a dismissed or renamed person stops at its
+write. A read that misses the 0.75 s connect budget uses existing terms with fallback telemetry.
 
 Conversation processing adds a shared **Known spellings** block from Dream vocabulary
 (including aliases) and trustworthy active People names. `CONVERSATION_KNOWN_SPELLINGS` defaults
@@ -685,6 +693,10 @@ The CURRENT session's legacy live persist loop (`TranscriptProcessor.process_loo
 
 After supervisor exit, remaining tasks drain with `BG_DRAIN_TIMEOUT` (30s) before force-cancel. A durable private-cloud worker with record barrier debt transfers to a tracked process owner if it still needs to drain; `PUSHER_MAX_CLOSED_RECORD_DRAINS` sets the per-process closed-worker cap (default 32, clamped to 8..128; invalid values use 32). The prod pusher values set 64; 128 requires a separate retained-PCM byte budget before production use. The process logs `event=record_closed_finish_cap value=N` once at first socket initialization. It keeps the original projection and retries transient finish metadata errors with per-close exponential backoff (equal jitter, 1–2 seconds initially, capped at 30–60 seconds) rather than abandoning the token after three attempts. At most four close metadata operations hold active admission per process; deadline-bounded abandoned calls use the separate capped allowance described below. A deferred retry preserves the close request and producer fence. The queue and close scan account for each conversation independently and process a bounded snapshot, so later recordings cannot require the entire socket queue to empty before an earlier token clears. Projection/tail failures and SIGTERM retain the durable producer fence. At capacity the worker is still cancelled. With `PUSHER_ABANDON_EVICTED_TOKENS` (on unless set to `off`), one of at most `PUSHER_MAX_ABANDON_RECORD_DRAINS` process-owned metadata coordinators (default/prod 4, clamped 0..16) first waits for worker settlement and every socket storage/record-barrier executor future, including deadline-expired writes, then transactionally adds `abandoned_at` to each exact remaining token owned by that socket (including its own pending clear). Inherited pending clears from another socket are excluded: their writer settlement is not proven by this eviction. Full coordinator admission starts no new task, leaves the token fenced for existing process/pod-death repair, and logs `outcome=abandon_overflow`. Registration candidates survive cancellation racing a late begin response. Abandonment never clears a token or seals; the registry forgets its recovery hint immediately, and normal clears refuse abandoned tokens, including stale reconnect recovery snapshots. Admission refusal or write failure retries with bounded jittered backoff while the process lives; process death still permits the existing pod proof. A finite `abandoned_at >= process_started_at` attests stoppage without pod proof, but repair still requires archive discovery and retained-tail validation before clearing the fence and sealing. Setting the kill switch to `off` restores cancel-and-strand; roll the cap back to 32 independently. Durable custody, PCM reads, uploads and projection refresh use the existing shared `storage_executor` (128 workers), with its original queue behavior. Socket tracking shields and waits for the actual futures, including queued work; it does not reroute submissions or refuse custody before ACK on a separate pool. Closed-worker and coordinator counts do not bound retained PCM or total pod RSS. Closed outcomes are logged as `event=record_closed_finish outcome=retained|completed|failed|cancelled|capacity|abandoned|abandon_overflow`; completion is worker settlement, not seal success. See the [durable audio runbook](../runbooks/audio-durable-outbox.md#recovery-and-acceptance). The connection gauge (`inc`/`dec`) is always paired in `try`/`finally`.
 
+### Rolling-update socket drain
+
+A Listen or Pusher pod no longer closes every socket at SIGTERM. Its preStop hook calls the loopback-only `POST /__internal/drain?wait=true` (`utils/ws_drain.py`). Readiness flips to 503 at once (Listen `/v1/ready`, Pusher `/ready`; liveness and the LB health check stay on `/v1/health` and `/health`). After 20 s for NEG deregistration, each tracked socket closes with `1012` at a uniform random offset inside the window: `LISTEN_DRAIN_JITTER_SECONDS` (default 240) or `PUSHER_DRAIN_JITTER_SECONDS` (default 180). `0` is the legacy path: readiness flips, nothing closes early, and uvicorn closes the rest with `1012` at SIGTERM. Listen closes the client socket and lets the session run its ordinary teardown. `listen_rollout` counts those `1012` ends as planned. The SIGTERM-only `pod_drain` marker stays unset, so sessions still open during the window keep local BYOK finalization and STT recovery. Pusher closes between frames, as uvicorn did, and acknowledges each close. The drain holds SIGTERM until every close is acknowledged, or for at most 25 s (one listen heartbeat). backend-listen replays its buffered runs on `1012`. Each socket closes once, so each client reconnects once. The LB must hold a removed endpoint's connections for the whole window: Listen's backend service needs `connectionDraining.drainingTimeoutSec >= 300`, and Pusher's BackendConfig sets 240. Grace is 360 s on both charts.
+
 ### Translation admission and output truthfulness
 
 After connect preferences load, `TranscriptProcessor` construction binds the
@@ -1053,3 +1065,12 @@ approved. Authorization approval and backend-sync capacity readbacks are both
 required; the rolling 7-day p99.9 peak concurrency must be no more than 50% of
 measured free backend-sync capacity before headroom approval. See the
 [implementation note](changes/2026-12-11-pushd-app-integration-adapter.md).
+
+Audio-bytes apps use the sibling route `POST /internal/pushd/realtime-audio-bytes`
+behind the same gate, flag and caller identity. The body is the batched raw PCM
+(`application/octet-stream`, at most 4 MiB + 4 KiB); `X-Pushd-Uid` and
+`X-Pushd-Sample-Rate` (8000–48000) carry the owner and rate. The route returns
+`202 {"outcome": "accepted"}` and runs `trigger_realtime_audio_bytes` in one of
+24 per-process background slots (503 when full); that function keeps its own
+account-deletion check, app lookup, delivery, breaker and health. Pushd makes one
+attempt per batch and never retries, as the Python pusher drops optional audio.

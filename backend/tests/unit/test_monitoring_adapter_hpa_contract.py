@@ -1,28 +1,38 @@
 """Prevent the prod values/live drift that would remove Parakeet HPA metrics."""
 
 import copy
+import os
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 
 from scripts.diff_prod_adapter import (
+    ADMISSIBLE_QUERY,
+    ADMISSIBLE_QUERY_60,
     API_SERVICES,
     CLAIMABLE_RULE,
+    CLAIMABLE_RULE_60,
+    CLAIMABLE_RULE_LIVE,
     BATCH_PIPELINE_CHAIN_RULE,
     BATCH_PIPELINE_CHAIN_RULE_LIVE,
     ENGINE_AVG_GPU_UTILIZATION_RULE,
     ENGINE_TO_API_POD_RATIO_RULE,
     HELD_BACK_RULE_NAMES,
-    LISTEN_REQUESTS_QUERIES,
+    LISTEN_REQUESTS_ALL_CODES,
+    LISTEN_REQUESTS_UPGRADES_ONLY,
     LISTEN_WS_QUERIES,
     PARAKEET_QUEUE_RULES,
     RECORD_SEAL_RULE,
     compare,
     expected_config,
+    hpa_adapter_metric_names,
+    hpa_metric_read_paths,
     normalized_config,
+    rollback_errors,
 )
 from scripts import select_backend_unit_tests as selector
 
@@ -53,12 +63,20 @@ def test_prod_render_matches_reviewed_adapter_config():
     assert normalized_config(_values_config()) == expected_config(_live_config())
 
 
-def test_live_capture_carries_the_deployed_listen_query_form():
-    # Guards the fixture itself: a fixture re-saved from the rendered side
-    # would already carry the after form and mask a missing transition.
+def test_live_capture_carries_the_pre_filter_listen_query_form():
+    # Guards the fixture itself: the 2026-12-10 capture predates #27963.
     live = _live_config()
     requests = next(rule for rule in live['externalRules'] if rule['name']['as'] == 'backend_listen_requests_per_pod')
-    assert requests['metricsQuery'] == LISTEN_REQUESTS_QUERIES['metricsQuery'][0]
+    assert requests['metricsQuery'] == LISTEN_REQUESTS_ALL_CODES
+
+
+def test_prod_render_reverts_the_serving_upgrades_only_listen_query():
+    # Since 2026-12-13T18:06Z prod serves the 101-only form; the SCA-8045 revert
+    # render must pass the gate against that live state.
+    live = _live_config()
+    requests = next(rule for rule in live['externalRules'] if rule['name']['as'] == 'backend_listen_requests_per_pod')
+    requests['metricsQuery'] = LISTEN_REQUESTS_UPGRADES_ONLY
+    assert normalized_config(_values_config()) == expected_config(live)
 
 
 def test_prod_adapter_preserves_live_engine_rules_verbatim():
@@ -123,10 +141,6 @@ def test_prod_hpa_consumed_metrics_have_adapter_rules(service):
         command.extend(['--show-only', template])
     if service == 'batch-pipeline-worker':
         command.extend(['--set-string', 'image.digest=sha256:' + 'b' * 64])
-        # The production default remains fixed4 until qualification. Verify the
-        # prepared HPA cutover against the adapter without enabling it by default.
-        # f05065 cutover shape: single OD-pinned HPA from the prod 3/16 budget.
-        command.extend(['--set', 'autoscaling.enabled=true'])
     rendered = subprocess.run(command, check=True, capture_output=True, text=True).stdout
     hpas = [obj for obj in yaml.safe_load_all(rendered) if obj and obj['kind'] == 'HorizontalPodAutoscaler']
     if service == 'parakeet':
@@ -145,6 +159,8 @@ def test_prod_hpa_consumed_metrics_have_adapter_rules(service):
         'Pods': {rule['name']['as'] for rule in rules.get('custom', [])},
     }
     for hpa in hpas:
+        if service == 'batch-pipeline-worker':
+            assert hpa['spec']['metrics'][0]['external']['metric']['name'] == CLAIMABLE_RULE['name']['as']
         for metric in hpa['spec']['metrics']:
             kind = metric['type']
             if kind in available:
@@ -179,8 +195,12 @@ def test_batch_pipeline_adapter_adopts_sampler_heartbeat_and_holds_back_seal():
     supplied_index = {rule['name']['as']: rule for rule in supplied['external']}
     live_index = {rule['name']['as']: rule for rule in _live_config()['externalRules']}
     # Preserve age and capacity rules and align the GPU busy rule with the worker chart.
-    for name in ('omi_batch_pipeline_ready_age_seconds', 'omi_batch_pipeline_admissible_ready_units'):
-        assert values_index[name] == live_index[name] == supplied_index[name]
+    age = 'omi_batch_pipeline_ready_age_seconds'
+    assert values_index[age] == live_index[age] == supplied_index[age]
+    admissible = 'omi_batch_pipeline_admissible_ready_units'
+    assert values_index[admissible] == supplied_index[admissible]
+    assert values_index[admissible]['metricsQuery'] == ADMISSIBLE_QUERY
+    assert live_index[admissible]['metricsQuery'] == ADMISSIBLE_QUERY_60
     assert values_index['omi_batch_pipeline_gpu_chain_busy_seconds'] == BATCH_PIPELINE_CHAIN_RULE
     assert live_index['omi_batch_pipeline_gpu_chain_busy_seconds'] == BATCH_PIPELINE_CHAIN_RULE_LIVE
     assert supplied_index['omi_batch_pipeline_gpu_chain_busy_seconds'] == BATCH_PIPELINE_CHAIN_RULE
@@ -202,16 +222,16 @@ def test_batch_pipeline_adapter_adopts_sampler_heartbeat_and_holds_back_seal():
     capacity_query = supplied_index['omi_batch_pipeline_admissible_ready_units']['metricsQuery']
     assert 'max by (namespace, worker_release, priority)' in capacity_query
     assert 'count by (namespace, worker_release)' in capacity_query and '== 3' in capacity_query
-    assert 'capacity_refreshed_at_seconds < 60' in capacity_query
+    assert 'capacity_refreshed_at_seconds < 120' in capacity_query
     assert 'or vector(0)' not in capacity_query
 
 
-def test_diff_upgrades_the_deployed_listen_query_to_the_approved_form():
+def test_diff_targets_the_all_codes_listen_query():
     expected = expected_config(_live_config())
     requests = next(
         rule for rule in expected['externalRules'] if rule['name']['as'] == 'backend_listen_requests_per_pod'
     )
-    assert requests['metricsQuery'] == LISTEN_REQUESTS_QUERIES['metricsQuery'][1]
+    assert requests['metricsQuery'] == LISTEN_REQUESTS_ALL_CODES
 
 
 def test_diff_rejects_unexpected_live_transition_query():
@@ -279,7 +299,7 @@ def _comparison_inputs():
     live = _live_config()
     config = expected_config(live)
     deployment = {'kind': 'Deployment', 'spec': {'template': {'spec': {'containers': [{'args': ['--config=x']}]}}}}
-    api = {
+    api: dict[str, Any] = {
         'kind': 'APIService',
         'metadata': {
             'name': 'v1beta1.external.metrics.k8s.io',
@@ -293,7 +313,12 @@ def _comparison_inputs():
     }
     custom_api = copy.deepcopy(api)
     custom_api['metadata']['name'] = 'v1beta1.custom.metrics.k8s.io'
-    rendered = [{'kind': 'ConfigMap', 'data': {'config.yaml': yaml.safe_dump(config)}}, deployment, api, custom_api]
+    rendered: list[dict[str, Any]] = [
+        {'kind': 'ConfigMap', 'data': {'config.yaml': yaml.safe_dump(config)}},
+        deployment,
+        api,
+        custom_api,
+    ]
     live_apis = copy.deepcopy([api, custom_api])
     for live_api in live_apis:
         live_api['spec']['service']['port'] = 443
@@ -387,35 +412,199 @@ def test_rollback_review_before_live_ownership_adoption():
     assert compare(rendered, live, deployment, apiservices, allow_reviewed_changes=False)[1] == []
 
 
+def _live_hpa(namespace, name, *metrics):
+    return {
+        'metadata': {'namespace': namespace, 'name': name},
+        'spec': {'metrics': list(metrics)},
+    }
+
+
+def _external_hpa_metric(name):
+    return {'type': 'External', 'external': {'metric': {'name': name}}}
+
+
+def _pods_hpa_metric(name):
+    return {'type': 'Pods', 'pods': {'metric': {'name': name}}}
+
+
+def _rollback_target_without(*dropped):
+    rendered, live, deployment, apiservices = _comparison_inputs()
+    target = copy.deepcopy(rendered)
+    config = yaml.safe_load(target[0]['data']['config.yaml'])
+    config['externalRules'] = [rule for rule in config['externalRules'] if rule['name']['as'] not in dropped]
+    config['rules'] = [rule for rule in config['rules'] if rule['name']['as'] not in dropped]
+    target[0]['data']['config.yaml'] = yaml.safe_dump(config)
+    return target, live, deployment, apiservices
+
+
+def test_rollback_may_drop_a_reviewed_addition_no_live_hpa_consumes():
+    # The claimable shadow rule is a reviewed removable addition: dropping it is
+    # fine while no live HPA reads it.
+    target, live, deployment, apiservices = _rollback_target_without(CLAIMABLE_RULE['name']['as'])
+    hpas = {
+        'items': [
+            _live_hpa(
+                'prod-omi-backend',
+                'prod-omi-backend-listen',
+                _external_hpa_metric('backend_listen_requests_per_pod'),
+            )
+        ]
+    }
+    assert rollback_errors(target, live, deployment, apiservices, hpas) == []
+
+
+def test_rollback_refuses_a_target_dropping_a_consumed_removable_rule():
+    # F1 trigger: a rollback target whose manifest lacks a rule a live HPA reads
+    # must not pass the gate, removable or not.
+    target, live, deployment, apiservices = _rollback_target_without(CLAIMABLE_RULE['name']['as'])
+    # The post-upgrade live ConfigMap serves the shadow claimable rule.
+    config = yaml.safe_load(live['data']['config.yaml'])
+    config['externalRules'].append(copy.deepcopy(CLAIMABLE_RULE))
+    live['data']['config.yaml'] = yaml.safe_dump(config)
+    hpas = {
+        'items': [
+            _live_hpa(
+                'prod-omi-backend',
+                'prod-omi-batch-pipeline',
+                _external_hpa_metric(CLAIMABLE_RULE['name']['as']),
+            )
+        ]
+    }
+    errors = rollback_errors(target, live, deployment, apiservices, hpas)
+    assert any('live HPAs consume' in error and CLAIMABLE_RULE['name']['as'] in error for error in errors)
+
+
+def test_rollback_ignores_a_consumed_rule_the_live_adapter_never_served():
+    # Live HPAs may reference a reviewed held-back rule before the combined
+    # rollout serves it; it cannot gate a rollback on either side.
+    rendered, live, deployment, apiservices = _comparison_inputs()
+    target = copy.deepcopy(rendered)
+    target[0]['data']['config.yaml'] = live['data']['config.yaml']
+    hpas = {
+        'items': [
+            _live_hpa(
+                'prod-omi-backend',
+                'record-seal-worker',
+                _external_hpa_metric('omi_record_seal_backlog'),
+            )
+        ]
+    }
+    assert 'omi_record_seal_backlog' in HELD_BACK_RULE_NAMES
+    assert rollback_errors(target, live, deployment, apiservices, hpas) == []
+
+
+def test_rollback_refuses_a_target_dropping_a_consumed_pods_metric():
+    _, live, _, _ = _comparison_inputs()
+    consumed = next(rule['name']['as'] for rule in yaml.safe_load(live['data']['config.yaml'])['rules'])
+    target, live, deployment, apiservices = _rollback_target_without(consumed)
+    hpas = {'items': [_live_hpa('prod-omi-backend', 'hpa', _pods_hpa_metric(consumed))]}
+    assert any(consumed in error for error in rollback_errors(target, live, deployment, apiservices, hpas))
+
+
+def test_hpa_consumed_names_and_read_paths_cover_external_and_pods_metrics():
+    hpas = {
+        'items': [
+            _live_hpa(
+                'prod-omi-backend',
+                'prod-omi-diarizer',
+                _external_hpa_metric('diarizer_request_latency_p99'),
+                _pods_hpa_metric('omi_diarization_v2_queue_depth'),
+                _external_hpa_metric('omi_record_seal_backlog'),
+                {'type': 'Resource', 'resource': {'name': 'cpu'}},
+            ),
+            _live_hpa(
+                'prod-omi-backend',
+                'prod-omi-backend-listen',
+                _external_hpa_metric('backend_listen_requests_per_pod'),
+            ),
+        ]
+    }
+    assert hpa_adapter_metric_names(hpas) == {
+        'diarizer_request_latency_p99',
+        'omi_diarization_v2_queue_depth',
+        'omi_record_seal_backlog',
+        'backend_listen_requests_per_pod',
+    }
+    served = {
+        'diarizer_request_latency_p99',
+        'omi_diarization_v2_queue_depth',
+        'backend_listen_requests_per_pod',
+    }
+    # The held-back reference produces no read path; only served names poll.
+    assert hpa_metric_read_paths(hpas, served) == [
+        '/apis/custom.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/pods/*/omi_diarization_v2_queue_depth',
+        '/apis/external.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/backend_listen_requests_per_pod',
+        '/apis/external.metrics.k8s.io/v1beta1/namespaces/prod-omi-backend/diarizer_request_latency_p99',
+    ]
+
+
 def test_claimable_adapter_requires_complete_same_scrape_before_deduplication():
     supplied = yaml.safe_load((CHARTS / 'batch-pipeline-worker/prometheus-adapter-rules.yaml').read_text())
     for rules in (supplied['external'], _values_config()['externalRules']):
         assert [rule for rule in rules if rule['name']['as'] == CLAIMABLE_RULE['name']['as']] == [CLAIMABLE_RULE]
+        admissible = next(r for r in rules if r['name']['as'] == 'omi_batch_pipeline_admissible_ready_units')
+        assert CLAIMABLE_RULE['seriesQuery'] == admissible['seriesQuery']
+        assert CLAIMABLE_RULE['name']['matches'] == admissible['name']['matches']
     query = CLAIMABLE_RULE['metricsQuery']
-    assert 'max by (namespace, worker_release)' in query
-    assert 'sum without (priority)' in query and 'count without (priority)' in query and '== 3' in query
-    assert query.count('priority=~"fresh|recent|deep"') == 2
+    branches = query.split('\nor\n')
+    assert len(branches) == 2
+    primary, fallback = branches
+    assert 'max by (namespace, worker_release)' in primary
+    assert 'omi_batch_pipeline_claimable_ready_units' in primary
+    assert 'omi_batch_pipeline_admissible_ready_units' not in primary
+    assert 'sum without (priority)' in primary and 'count without (priority)' in primary and '== 3' in primary
+    assert primary.count('priority=~"fresh|recent|deep"') == 2
     from utils.batch_pipeline import claimable_ready
 
-    assert f'claimable_refreshed_at_seconds{{<<.LabelMatchers>>}} < {claimable_ready.CAPACITY_TTL}' in query
-    assert f'claimable_census_at_seconds{{<<.LabelMatchers>>}} < {claimable_ready.CENSUS_TTL}' in query
-    assert 'capacity_refreshed_at_seconds' not in query and 'vector(0)' not in query
+    assert f'claimable_refreshed_at_seconds{{<<.LabelMatchers>>}} < {claimable_ready.CAPACITY_TTL}' in primary
+    assert f'claimable_census_at_seconds{{<<.LabelMatchers>>}} < {claimable_ready.CENSUS_TTL}' in primary
+    assert 'omi_batch_pipeline_admissible_ready_units' in fallback
+    assert 'omi_batch_pipeline_claimable_ready_units' not in fallback
+    assert 'capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 120' in fallback
+    assert 'and on (namespace, worker_release)' in fallback and '== 3' in fallback
+    assert fallback.count('priority=~"fresh|recent|deep"') == 2
+    assert 'vector(0)' not in query
+
+
+@pytest.mark.parametrize('existing', [None, CLAIMABLE_RULE_LIVE, CLAIMABLE_RULE_60, CLAIMABLE_RULE])
+def test_claimable_upgrade_accepts_only_reviewed_rules(existing):
     live = _live_config()
-    live['externalRules'].append(copy.deepcopy(CLAIMABLE_RULE))
+    if existing is not None:
+        live['externalRules'].append(copy.deepcopy(existing))
     assert expected_config(live) == normalized_config(_values_config())
+
+
+def test_claimable_rollback_requires_hpa_switch_before_downgrade():
+    target, live, deployment, apiservices = _comparison_inputs()
+    live['data']['config.yaml'] = target[0]['data']['config.yaml']
+    config = yaml.safe_load(live['data']['config.yaml'])
+    config['externalRules'][config['externalRules'].index(CLAIMABLE_RULE)] = CLAIMABLE_RULE_LIVE
+    target[0]['data']['config.yaml'] = yaml.safe_dump(config)
+    hpas_claimable = {'items': [_live_hpa('prod', 'batch', _external_hpa_metric(CLAIMABLE_RULE['name']['as']))]}
+    errors = rollback_errors(target, live, deployment, apiservices, hpas_claimable)
+    assert len(errors) == 1 and 'downgrades' in errors[0] and 'HOLD' in errors[0]
+    hpas_admissible = {
+        'items': [_live_hpa('prod', 'batch', _external_hpa_metric('omi_batch_pipeline_admissible_ready_units'))]
+    }
+    assert rollback_errors(target, live, deployment, apiservices, hpas_admissible) == []
+
+
+def test_claimable_upgrade_rejects_drift():
+    live = _live_config()
+    live['externalRules'].append(copy.deepcopy(CLAIMABLE_RULE_LIVE))
     live['externalRules'][-1]['metricsQuery'] = 'vector(0)'
     with pytest.raises(ValueError, match='claimable'):
         expected_config(live)
 
 
 def test_claimable_promql_deduplicates_and_rejects_incomplete_or_stale_sources(tmp_path):
-    promtool = shutil.which('promtool')
+    promtool = os.environ.get('PROMTOOL_BIN') or shutil.which('promtool')
     if not promtool:
         pytest.skip('local PromQL execution requires promtool')
     scope = 'namespace="prod",worker_release="batch"'
     expr = CLAIMABLE_RULE['metricsQuery'].replace('<<.LabelMatchers>>', scope)
 
-    def source(job, priorities=(3, 193, 4), refreshed=540, census=300):
+    def source(job, priorities=(3, 193, 4), refreshed: int | None = 540, census: int | None = 300):
         labels = f'{scope},pod="one",job="{job}",worker_process="0"'
         rows = [
             (f'ready_units{{{labels},priority="{priority}"}}', value)
@@ -428,6 +617,18 @@ def test_claimable_promql_deduplicates_and_rejects_incomplete_or_stale_sources(t
             if value is not None
         ]
 
+    def capacity(job, priorities=(), refreshed=550):
+        labels = f'{scope},pod="one",job="{job}",worker_process="0"'
+        rows = [(f'capacity_refreshed_at_seconds{{{labels}}}', refreshed)]
+        rows.extend(
+            (f'admissible_ready_units{{{labels},priority="{priority}"}}', value)
+            for priority, value in zip(('fresh', 'recent', 'deep'), priorities)
+        )
+        return [
+            {'series': 'omi_batch_pipeline_' + metric, 'values': f'_ _ _ _ _ _ _ _ _ _ {value}'}
+            for metric, value in rows
+        ]
+
     def case(rows, expected=None):
         samples = [] if expected is None else [{'labels': '{' + scope + '}', 'value': expected}]
         return {
@@ -436,15 +637,27 @@ def test_claimable_promql_deduplicates_and_rejects_incomplete_or_stale_sources(t
             'promql_expr_test': [{'expr': expr, 'eval_time': '10m', 'exp_samples': samples}],
         }
 
+    surge = capacity('a', (3, 53370, 4))
     cases = [
-        case(source('a') + source('b') + source('old', (500, 500, 500), census=120), 200),
-        case(source('a', (0, 0, 0)), 0),
-        case(source('a', (3, 193)) + source('b', (None, None, 4))),
-        case(source('a', refreshed=420)),
-        case(source('a', refreshed=601)),
-        case(source('a', census=601)),
-        case(source('a', census=120)),
-        case(source('a', census=None) + source('b', refreshed=None)),
+        case(
+            source('a')
+            + source('b')
+            + source('old', (500, 500, 500), census=120)
+            + surge
+            + capacity('b')
+            + capacity('old'),
+            200,
+        ),
+        case(source('a', (0, 0, 0)) + surge, 0),
+        case(surge + capacity('b', (3, 53370, 4)), 53377),
+        case(source('a', (3, 193)) + source('b', (None, None, 4)) + surge + capacity('b'), 53377),
+        case(source('a', refreshed=420) + surge, 53377),
+        case(source('a', refreshed=601) + surge, 53377),
+        case(source('a', census=601) + surge, 53377),
+        case(source('a', census=120) + surge, 53377),
+        case(source('a', census=None) + source('b', refreshed=None) + surge + capacity('b'), 53377),
+        case(source('a') + capacity('a', (3, 193, 4), refreshed=480)),
+        case(source('a') + capacity('b', (3, 193))),
         case([]),
     ]
     fixture = tmp_path / 'claimable.yaml'

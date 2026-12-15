@@ -291,7 +291,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Bus sujungti $count pokalbiai į vieną. Visas turinys bus sujungtas ir iš naujo sugeneruotas.';
+    return 'Bus sujungti $count pokalbiai į vieną. Pradiniai pokalbiai bus ištrinti ir jų nebus galima atkurti.';
   }
 
   @override
@@ -7640,6 +7640,9 @@ class AppLocalizationsLt extends AppLocalizations {
   String mcpServerConnected(int count) {
     return 'Sėkmingai prijungta $count įrankių';
   }
+
+  @override
+  String get mcpSignInNeeded => 'Šiam ryšiui reikia prisijungti iš naujo.';
 
   @override
   String get mcpConnectionFailed => 'Nepavyko prisijungti prie MCP serverio';
@@ -15964,7 +15967,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi šiuo metu įrašo pokalbį. Pirmiausia jį užbaikite, tada grįžkite mokyti Omi savo balso.';
+      'Omi šiuo metu įrašo pokalbį. Atidarykite jį Pradžios ekrano viršuje ir bakstelėkite „Baigti pokalbį“, tada grįžkite mokyti Omi savo balso.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16427,6 +16430,12 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Baigti pokalbį ir mokyti';
+
+  @override
+  String get voiceProfileOmiPaused => 'Jūsų Omi pristabdytas. Tęskite įrašymą, kad išmokytumėte Omi savo balso.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Nepavyko tęsti įrašymo. Bandykite dar kartą.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Nepavyko užbaigti pokalbio. Bandykite dar kartą.';
@@ -17241,6 +17250,28 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Įrašai, kurių nepavyksta susieti su jūsų paskyra: $count',
+      one: 'Įrašo nepavyksta susieti su jūsų paskyra',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Jie gali būti iš kitos paskyros, naudotos šiame telefone.',
+      one: 'Jis gali būti iš kitos paskyros, naudotos šiame telefone.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Atsisiųsti viską';
 
   @override
@@ -17486,4 +17517,10 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projektas';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Laukia įkėlimo';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Tik įrenginyje';
 }

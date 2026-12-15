@@ -291,7 +291,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'See ühendab $count vestlust üheks. Kogu sisu ühendatakse ja luuakse uuesti.';
+    return 'See ühendab $count vestlust üheks. Algsed vestlused kustutatakse ja neid ei saa taastada.';
   }
 
   @override
@@ -7632,6 +7632,9 @@ class AppLocalizationsEt extends AppLocalizations {
   String mcpServerConnected(int count) {
     return '$count tööriista edukalt ühendatud';
   }
+
+  @override
+  String get mcpSignInNeeded => 'See ühendus vajab uut sisselogimist.';
 
   @override
   String get mcpConnectionFailed => 'MCP serveriga ühendamine ebaõnnestus';
@@ -15935,7 +15938,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi salvestab praegu vestlust. Lõpeta see esmalt ja tule siis tagasi, et õpetada Omile oma häält.';
+      'Omi salvestab praegu vestlust. Ava see Avalehe ülaosas ja puuduta „Lõpeta vestlus“, siis tule tagasi, et õpetada Omile oma häält.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16397,6 +16400,12 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Lõpeta vestlus ja õpeta';
+
+  @override
+  String get voiceProfileOmiPaused => 'Sinu Omi on peatatud. Jätka salvestamist, et õpetada Omile oma häält.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Salvestamist ei õnnestunud jätkata. Proovi uuesti.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Vestlust ei õnnestunud lõpetada. Proovi uuesti.';
@@ -17211,6 +17220,28 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count salvestist ei saa sinu kontoga siduda',
+      one: '1 salvestist ei saa sinu kontoga siduda',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Need võivad pärineda teiselt kontolt, mida selles telefonis kasutati.',
+      one: 'See võib pärineda teiselt kontolt, mida selles telefonis kasutati.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Laadi kõik alla';
 
   @override
@@ -17456,4 +17487,10 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekt';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Ootab üleslaadimist';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Ainult seadmes';
 }

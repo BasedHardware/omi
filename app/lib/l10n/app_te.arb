@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "ఇది {count} సంభాషణలను ఒకటిగా కలిపిస్తుంది. అన్ని కంటెంట్ విలీనం చేయబడుతుంది మరియు పునర్నిర్మించబడుతుంది.",
+    "mergeConversationsMessage": "ఇది {count} సంభాషణలను ఒకటిగా కలిపిస్తుంది. అసలు సంభాషణలు తొలగించబడతాయి, వాటిని పునరుద్ధరించడం సాధ్యం కాదు.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "ఈ కనెక్షన్ కోసం మళ్లీ సైన్ ఇన్ చేయాలి.",
     "mcpConnectionFailed": "MCP సర్వర్‌కు కనెక్ట్ చేయడం విఫలమైంది",
     "authorizingMcpServer": "అధికారం ఇస్తోంది…",
     "whereDidYouHearAboutOmi": "మీరు amin గురించి ఎలా తెలుసుకున్నారు?",
@@ -12297,7 +12298,7 @@
     "firstMemoryFreeTalkPhone": "మాట్లాడండి చాలు. ప్రస్తుతానికి Omi మీ ఫోన్ ద్వారా వింటోంది.",
     "consentPromiseEncrypted": "పంపేటప్పుడు, నిల్వ చేసినప్పుడు గుప్తీకరించబడతాయి.",
     "deviceUploadingQueue": "{duration} అప్‌లోడ్ అవుతోంది",
-    "voiceProfileRecordingInProgress": "Omi ప్రస్తుతం సంభాషణను రికార్డ్ చేస్తోంది. ముందుగా దాన్ని ముగించి, ఆపై మీ స్వరాన్ని Omiకి నేర్పించడానికి తిరిగి రండి.",
+    "voiceProfileRecordingInProgress": "Omi ప్రస్తుతం సంభాషణను రికార్డ్ చేస్తోంది. హోమ్ పైభాగంలో దాన్ని తెరిచి “సంభాషణను ముగించండి” నొక్కండి, ఆపై మీ స్వరాన్ని Omiకి నేర్పించడానికి తిరిగి రండి.",
     "speakerClipStop": "క్లిప్‌ను ఆపండి",
     "localAudioKeepAlwaysSubtitle": "ప్రతి రికార్డింగ్ ఈ ఫోన్‌లోనే ఉంటుంది.",
     "firstMemoryTranscriptPlaceholder": "మీరు మాట్లాడుతుండగా మీ మాటలు ఇక్కడ కనిపిస్తాయి.",
@@ -12406,6 +12407,8 @@
     "peopleDeletePartial": "అందరినీ తొలగించలేకపోయాం: {deleted}/{total} తొలగించారు. మిగిలినవారి కోసం మళ్లీ ప్రయత్నించండి.",
     "voiceProfileEndToTeach": "Omi ప్రస్తుతం ఒక సంభాషణను రికార్డ్ చేస్తోంది. దాన్ని ముగించండి; Omi ఎప్పటిలాగే సేవ్ చేసి, ఆ తర్వాత మీ స్వరం కోసం వింటుంది.",
     "voiceProfileEndAndTeach": "సంభాషణను ముగించి Omiకి నేర్పండి",
+    "voiceProfileOmiPaused": "మీ Omi పాజ్ చేయబడింది. Omiకి మీ స్వరాన్ని నేర్పించడానికి రికార్డింగ్‌ను కొనసాగించండి.",
+    "voiceProfileCouldNotResume": "రికార్డింగ్‌ను మళ్లీ ప్రారంభించలేకపోయింది. మళ్లీ ప్రయత్నించండి.",
     "voiceProfileCouldNotEnd": "సంభాషణను ముగించలేకపోయింది. మళ్లీ ప్రయత్నించండి.",
     "voiceSetupReadyEmpty": "సంభాషణలో ఎవరి పేరైనా చెప్పండి, Omi వారి స్వరాన్ని నేర్చుకుంటుంది",
     "storageOnThisPhone": "ఈ ఫోన్‌లో",
@@ -12620,6 +12623,8 @@
     "phoneOnlySavePreparing": "సిద్ధమవుతోంది {done}/{total}",
     "phoneOnlySavePartial": "సేవ్ చేసినవి: {saved}/{total} ఫైళ్లు. చదవలేనివి: {failed}.",
     "phoneOnlySaveNoSpace": "తగినంత ఖాళీ స్థలం లేదు. ఈ ఆడియోను సేవ్ చేయడానికి సుమారు {gigabytes} GB ఖాళీ స్థలం కావాలి.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 రికార్డింగ్‌ను మీ ఖాతాతో సరిపోల్చలేకపోయాం} other{{count} రికార్డింగ్‌లను మీ ఖాతాతో సరిపోల్చలేకపోయాం}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{ఇది ఈ ఫోన్‌లో ఉపయోగించిన వేరే ఖాతాకు చెందినది కావచ్చు.} other{ఇవి ఈ ఫోన్‌లో ఉపయోగించిన వేరే ఖాతాకు చెందినవి కావచ్చు.}}",
     "phoneOnlyDownloadAll": "అన్నింటినీ డౌన్‌లోడ్ చేయండి",
     "captureCheckSttKey": "API కీని తనిఖీ చేయండి",
     "captureSttAudioRefused": "కొంత ఆడియో ట్రాన్స్‌క్రైబ్ కాలేదు",
@@ -12690,5 +12695,7 @@
     "projectUseTask": "ఈ పనిని ఉపయోగించండి",
     "projectChooseTitle": "పనిని ఎంచుకోండి",
     "projectCreatedFeedback": "ప్రాజెక్ట్ సృష్టించబడింది",
-    "taskProjectPickerTitle": "ప్రాజెక్ట్"
+    "taskProjectPickerTitle": "ప్రాజెక్ట్",
+    "syncDetailsWaitingToUpload": "అప్‌లోడ్ కోసం వేచి ఉంది",
+    "syncDetailsOnDeviceOnly": "డివైస్‌లో మాత్రమే"
 }

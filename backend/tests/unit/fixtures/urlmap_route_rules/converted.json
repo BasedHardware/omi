@@ -1,0 +1,311 @@
+{
+  "name": "custom-domains-49a4",
+  "fingerprint": "converted",
+  "hostRules": [
+    {
+      "hosts": [
+        "apps.omi.me"
+      ],
+      "pathMatcher": "apps-omi-me"
+    },
+    {
+      "hosts": [
+        "web.omi.me"
+      ],
+      "pathMatcher": "web-omi-me"
+    },
+    {
+      "hosts": [
+        "h.omi.me",
+        "link.omi.me"
+      ],
+      "pathMatcher": "h-omi-me"
+    },
+    {
+      "hosts": [
+        "personas.omi.me"
+      ],
+      "pathMatcher": "personas-omi-me"
+    },
+    {
+      "hosts": [
+        "dev-cloud-armor-personas.omi.me"
+      ],
+      "pathMatcher": "dev-cloud-armor-personas-omi-me"
+    },
+    {
+      "hosts": [
+        "api.omi.me"
+      ],
+      "pathMatcher": "api-omi-me"
+    },
+    {
+      "hosts": [
+        "macos.omi.me"
+      ],
+      "pathMatcher": "macos-omi-me"
+    },
+    {
+      "hosts": [
+        "windows.omi.me"
+      ],
+      "pathMatcher": "windows-omi-me"
+    }
+  ],
+  "pathMatchers": [
+    {
+      "defaultService": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/custom-domains-api-omi-me-backend-49a4-be",
+      "name": "api-omi-me",
+      "routeRules": [
+        {
+          "priority": 10,
+          "description": "apid update-policy",
+          "matchRules": [
+            {
+              "fullPathMatch": "/v2/desktop/update-policy"
+            }
+          ],
+          "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/custom-domains-api-omi-me-apid-49a4-be"
+        },
+        {
+          "priority": 100000,
+          "description": "converted path rule /v1/mcp",
+          "matchRules": [
+            {
+              "fullPathMatch": "/v1/mcp"
+            }
+          ],
+          "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/prod-omi-backend-integration"
+        },
+        {
+          "priority": 100010,
+          "description": "converted path rule /v1/sync-local-files",
+          "matchRules": [
+            {
+              "fullPathMatch": "/v1/sync-local-files"
+            }
+          ],
+          "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/custom-domains-api-omi-me-backend-sync-49a4-be"
+        },
+        {
+          "priority": 100020,
+          "description": "converted path rule /v1/users/migration/batch-requests",
+          "matchRules": [
+            {
+              "fullPathMatch": "/v1/users/migration/batch-requests"
+            }
+          ],
+          "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/custom-domains-api-omi-me-backend-sync-49a4-be"
+        },
+        {
+          "priority": 100030,
+          "description": "converted path rule /v2/sync-local-files",
+          "matchRules": [
+            {
+              "fullPathMatch": "/v2/sync-local-files"
+            }
+          ],
+          "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/custom-domains-api-omi-me-backend-sync-49a4-be"
+        },
+        {
+          "priority": 100040,
+          "description": "converted path rule /v3/listen",
+          "matchRules": [
+            {
+              "fullPathMatch": "/v3/listen"
+            }
+          ],
+          "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/custom-domains-api-omi-me-backend-listen-49a4-be"
+        },
+        {
+          "priority": 100050,
+          "description": "converted path rule /v4/listen",
+          "matchRules": [
+            {
+              "fullPathMatch": "/v4/listen"
+            }
+          ],
+          "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/custom-domains-api-omi-me-backend-listen-49a4-be"
+        },
+        {
+          "priority": 100060,
+          "description": "converted path rule /v4/live-words",
+          "matchRules": [
+            {
+              "fullPathMatch": "/v4/live-words"
+            }
+          ],
+          "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/custom-domains-api-omi-me-backend-listen-49a4-be"
+        },
+        {
+          "priority": 100070,
+          "description": "converted path rule /v4/web/listen",
+          "matchRules": [
+            {
+              "fullPathMatch": "/v4/web/listen"
+            }
+          ],
+          "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/custom-domains-api-omi-me-backend-listen-49a4-be"
+        },
+        {
+          "priority": 100080,
+          "description": "converted path rule /v2/integrations/*",
+          "matchRules": [
+            {
+              "prefixMatch": "/v2/integrations/"
+            }
+          ],
+          "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/prod-omi-backend-integration"
+        },
+        {
+          "priority": 100090,
+          "description": "converted path rule /v1/sync/audio/*",
+          "matchRules": [
+            {
+              "prefixMatch": "/v1/sync/audio/"
+            }
+          ],
+          "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/custom-domains-api-omi-me-backend-sync-49a4-be"
+        },
+        {
+          "priority": 100100,
+          "description": "converted path rule /v1/mcp/*",
+          "matchRules": [
+            {
+              "prefixMatch": "/v1/mcp/"
+            }
+          ],
+          "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/prod-omi-backend-integration"
+        }
+      ]
+    },
+    {
+      "defaultService": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/custom-domains-api-omi-me-backend-49a4-be",
+      "name": "macos-omi-me",
+      "routeRules": [
+        {
+          "matchRules": [
+            {
+              "fullPathMatch": "/beta"
+            }
+          ],
+          "priority": 1,
+          "urlRedirect": {
+            "hostRedirect": "api.omi.me",
+            "pathRedirect": "/v2/desktop/download/latest?channel=beta&identity=beta",
+            "redirectResponseCode": "MOVED_PERMANENTLY_DEFAULT",
+            "stripQuery": true
+          }
+        },
+        {
+          "matchRules": [
+            {
+              "prefixMatch": "/beta/"
+            }
+          ],
+          "priority": 2,
+          "urlRedirect": {
+            "hostRedirect": "api.omi.me",
+            "pathRedirect": "/v2/desktop/download/latest?channel=beta&identity=beta",
+            "redirectResponseCode": "MOVED_PERMANENTLY_DEFAULT",
+            "stripQuery": true
+          }
+        },
+        {
+          "matchRules": [
+            {
+              "prefixMatch": "/"
+            }
+          ],
+          "priority": 100,
+          "urlRedirect": {
+            "hostRedirect": "api.omi.me",
+            "pathRedirect": "/v2/desktop/download/latest",
+            "redirectResponseCode": "MOVED_PERMANENTLY_DEFAULT",
+            "stripQuery": true
+          }
+        }
+      ]
+    }
+  ],
+  "tests": [
+    {
+      "description": "api default",
+      "host": "api.omi.me",
+      "path": "/url-map-sample-default",
+      "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/custom-domains-api-omi-me-backend-49a4-be"
+    },
+    {
+      "description": "api /v2/desktop/update-policy",
+      "host": "api.omi.me",
+      "path": "/v2/desktop/update-policy",
+      "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/custom-domains-api-omi-me-apid-49a4-be"
+    },
+    {
+      "description": "api /v1/mcp",
+      "host": "api.omi.me",
+      "path": "/v1/mcp",
+      "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/prod-omi-backend-integration"
+    },
+    {
+      "description": "api /v1/sync-local-files",
+      "host": "api.omi.me",
+      "path": "/v1/sync-local-files",
+      "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/custom-domains-api-omi-me-backend-sync-49a4-be"
+    },
+    {
+      "description": "api /v1/users/migration/batch-requests",
+      "host": "api.omi.me",
+      "path": "/v1/users/migration/batch-requests",
+      "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/custom-domains-api-omi-me-backend-sync-49a4-be"
+    },
+    {
+      "description": "api /v2/sync-local-files",
+      "host": "api.omi.me",
+      "path": "/v2/sync-local-files",
+      "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/custom-domains-api-omi-me-backend-sync-49a4-be"
+    },
+    {
+      "description": "api /v3/listen",
+      "host": "api.omi.me",
+      "path": "/v3/listen",
+      "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/custom-domains-api-omi-me-backend-listen-49a4-be"
+    },
+    {
+      "description": "api /v4/listen",
+      "host": "api.omi.me",
+      "path": "/v4/listen",
+      "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/custom-domains-api-omi-me-backend-listen-49a4-be"
+    },
+    {
+      "description": "api /v4/live-words",
+      "host": "api.omi.me",
+      "path": "/v4/live-words",
+      "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/custom-domains-api-omi-me-backend-listen-49a4-be"
+    },
+    {
+      "description": "api /v4/web/listen",
+      "host": "api.omi.me",
+      "path": "/v4/web/listen",
+      "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/custom-domains-api-omi-me-backend-listen-49a4-be"
+    },
+    {
+      "description": "api /v2/integrations/url-map-sample",
+      "host": "api.omi.me",
+      "path": "/v2/integrations/url-map-sample",
+      "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/prod-omi-backend-integration"
+    },
+    {
+      "description": "api /v1/sync/audio/url-map-sample",
+      "host": "api.omi.me",
+      "path": "/v1/sync/audio/url-map-sample",
+      "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/custom-domains-api-omi-me-backend-sync-49a4-be"
+    },
+    {
+      "description": "api /v1/mcp/url-map-sample",
+      "host": "api.omi.me",
+      "path": "/v1/mcp/url-map-sample",
+      "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/prod-omi-backend-integration"
+    }
+  ]
+}

@@ -62,7 +62,8 @@ class _Recordings extends ChangeNotifier implements LocalRecordingsProvider {
 
   @override
   Future<({ShareResultStatus status, int saved, int skipped})> saveAllAudio(List<LocalRecording> recordings,
-      {void Function(int done, int total)? onProgress}) async {
+      {required Future<bool> Function(int count) confirmUnmatched,
+      void Function(int done, int total)? onProgress}) async {
     savedAll.add([for (final r in recordings) r.id]);
     progress = onProgress;
     await saveAllGate?.future;

@@ -146,12 +146,20 @@ func (s *Store) RecheckGPU(ctx context.Context, a queue.Admitting, key session.I
 func (s *Store) ExpireAuthorized(ctx context.Context) error {
 	_, err := s.pool.Exec(ctx, `WITH expired AS (
 		UPDATE session_chunks c SET state='failed',lease_until=NULL,settled_at=statement_timestamp(),paid=true
-		WHERE state='reserved' AND authorized_at IS NOT NULL AND lease_until<=statement_timestamp()
+		WHERE state='reserved' AND authorized_at IS NOT NULL AND lease_until<=statement_timestamp() AND result IS NULL
 		RETURNING uid,`+byokChunk+` AS byok
 	)
 	INSERT INTO owner_usage(uid,paid_calls) SELECT uid,count(*) FROM expired WHERE NOT byok GROUP BY uid ORDER BY uid
 	ON CONFLICT(uid) DO UPDATE SET paid_calls=owner_usage.paid_calls+excluded.paid_calls`)
-	return err
+	if err != nil {
+		return err
+	}
+	for {
+		recovered, err := s.ReplayVendorReceipt(ctx, "")
+		if !recovered || err != nil {
+			return err
+		}
+	}
 }
 
 // Release can only reopen a reservation that never crossed the paid boundary.

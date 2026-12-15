@@ -52,7 +52,7 @@ def payment_recovery_transition(
     )
 
 
-def payment_recovery_notification_issue(
+def payment_recovery_issue(
     uid: str,
     subscription: Mapping[str, Any],
     previous_attributes: Optional[Mapping[str, Any]],
@@ -63,12 +63,12 @@ def payment_recovery_notification_issue(
         return None
     if (subscription.get('metadata') or {}).get('app_id'):
         return None
-    issue = payment_issue_from_stripe(uid, subscription, invoice)
-    # The Home row stays payable after retries end. Trial pushes require an upcoming retry.
-    if issue and issue.kind == TRIAL_CHARGE_DECLINED:
-        if issue.status != 'past_due' or not _trial_retry_coming(invoice):
-            return None
-    return issue
+    return payment_issue_from_stripe(uid, subscription, invoice)
+
+
+def can_notify(issue: PaymentIssue, invoice: Optional[Mapping[str, Any]]) -> bool:
+    # A trial decline grants grace even after Stripe stops retrying. Only the push needs a retry.
+    return issue.kind != TRIAL_CHARGE_DECLINED or (issue.status == 'past_due' and _trial_retry_coming(invoice))
 
 
 def _trial_retry_coming(invoice: Optional[Mapping[str, Any]]) -> bool:

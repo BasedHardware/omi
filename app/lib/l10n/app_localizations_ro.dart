@@ -293,7 +293,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Aceasta va combina $count conversații într-una singură. Tot conținutul va fi combinat și regenerat.';
+    return 'Aceasta va combina $count conversații într-una singură. Conversațiile originale vor fi șterse și nu vor putea fi restaurate.';
   }
 
   @override
@@ -7672,6 +7672,9 @@ class AppLocalizationsRo extends AppLocalizations {
   String mcpServerConnected(int count) {
     return '$count instrumente conectate cu succes';
   }
+
+  @override
+  String get mcpSignInNeeded => 'Această conexiune necesită o nouă autentificare.';
 
   @override
   String get mcpConnectionFailed => 'Conectarea la serverul MCP a eșuat';
@@ -16009,7 +16012,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi înregistrează o conversație chiar acum. Termin-o mai întâi, apoi revino pentru a-ți învăța vocea pe Omi.';
+      'Omi înregistrează o conversație chiar acum. Deschide-o din partea de sus a ecranului Acasă și atinge „Încheie conversația”, apoi revino pentru a-ți învăța vocea pe Omi.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16472,6 +16475,12 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Încheie conversația și învață-o pe Omi';
+
+  @override
+  String get voiceProfileOmiPaused => 'Omi este în pauză. Reia înregistrarea pentru a-i învăța vocea ta lui Omi.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Înregistrarea nu a putut fi reluată. Încearcă din nou.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Conversația nu a putut fi încheiată. Încearcă din nou.';
@@ -17290,6 +17299,28 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Înregistrări care nu pot fi asociate contului tău: $count',
+      one: '1 înregistrare nu poate fi asociată contului tău',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Pot proveni de la alt cont folosit pe acest telefon.',
+      one: 'Poate proveni de la alt cont folosit pe acest telefon.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Descarcă tot';
 
   @override
@@ -17536,4 +17567,10 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Proiect';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'În așteptarea încărcării';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Doar pe dispozitiv';
 }

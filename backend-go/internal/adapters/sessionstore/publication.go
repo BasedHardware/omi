@@ -181,7 +181,11 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now tim
 	if err != nil || !row.DeletedAt.IsZero() || !publishDue(now, row) {
 		return err
 	}
-	results, err := tx.Query(ctx, `SELECT `+chunkColumns+` FROM session_chunks c
+	// The session interval also includes admitted chunks without a transcript result.
+	results, err := tx.Query(ctx, `SELECT `+chunkColumns+`,
+		EXISTS (SELECT 1 FROM session_chunks
+		    WHERE uid=$1 AND session_id=$2 AND metadata @> '{"untrusted_capture": true}')
+		FROM session_chunks c
 		WHERE c.uid=$1 AND c.session_id=$2 AND c.state='complete' AND c.result IS NOT NULL`, a.Tenant(), id)
 	if err != nil {
 		return err
@@ -189,7 +193,7 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now tim
 	var chunks []rules.Captured[session.Chunk]
 	for results.Next() {
 		var c session.Chunk
-		if queryErr := results.Scan(chunkFields(&c)...); queryErr != nil {
+		if queryErr := results.Scan(append(chunkFields(&c), &row.Metadata.UntrustedCapture)...); queryErr != nil {
 			results.Close()
 			return queryErr
 		}

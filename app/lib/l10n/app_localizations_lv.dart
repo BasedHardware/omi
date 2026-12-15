@@ -292,7 +292,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Tas apvienos $count sarunas vienā. Viss saturs tiks apvienots un ģenerēts no jauna.';
+    return 'Tas apvienos $count sarunas vienā. Sākotnējās sarunas tiks dzēstas, un tās nevarēs atjaunot.';
   }
 
   @override
@@ -7655,6 +7655,9 @@ class AppLocalizationsLv extends AppLocalizations {
   String mcpServerConnected(int count) {
     return 'Veiksmīgi savienoti $count rīki';
   }
+
+  @override
+  String get mcpSignInNeeded => 'Šim savienojumam ir jāpierakstās vēlreiz.';
 
   @override
   String get mcpConnectionFailed => 'Neizdevās savienoties ar MCP serveri';
@@ -15972,7 +15975,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi pašlaik ieraksta sarunu. Vispirms pabeidziet to, pēc tam atgriezieties, lai mācītu Omi savu balsi.';
+      'Omi pašlaik ieraksta sarunu. Atveriet to sadaļas Sākums augšdaļā un pieskarieties „Beigt sarunu”, pēc tam atgriezieties, lai mācītu Omi savu balsi.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16436,6 +16439,12 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Beigt sarunu un mācīt';
+
+  @override
+  String get voiceProfileOmiPaused => 'Jūsu Omi ir pauzēts. Atsāciet ierakstu, lai iemācītu Omi savu balsi.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Neizdevās atsākt ierakstu. Mēģiniet vēlreiz.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Neizdevās beigt sarunu. Mēģiniet vēlreiz.';
@@ -17250,6 +17259,28 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ieraksti, kurus nevar sasaistīt ar jūsu kontu: $count',
+      one: 'Ierakstu nevar sasaistīt ar jūsu kontu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Tie var būt no cita konta, kas izmantots šajā tālrunī.',
+      one: 'Tas var būt no cita konta, kas izmantots šajā tālrunī.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Lejupielādēt visu';
 
   @override
@@ -17494,4 +17525,10 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekts';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Gaida augšupielādi';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Tikai ierīcē';
 }

@@ -49,17 +49,25 @@ class _Recordings extends ChangeNotifier implements LocalRecordingsProvider {
   bool canPlay(LocalRecording r) => true;
 
   /// What the next Save All reports: files built of the total before [gate] completes, a partial
-  /// export's counts once its share sheet closes, or an error such as no space.
+  /// export's counts once its share sheet closes, or an error such as no space. [unmatched] files
+  /// no record matches to the account are confirmed first; [confirmed] keeps each answer.
   ({int done, int total})? progress;
+  int unmatched = 0;
+  final confirmed = <bool>[];
   ({int saved, int skipped})? partial;
   Object? error;
   Completer<void>? gate;
 
   @override
   Future<({ShareResultStatus status, int saved, int skipped})> saveAllAudio(List<LocalRecording> recordings,
-      {void Function(int done, int total)? onProgress}) async {
+      {required Future<bool> Function(int count) confirmUnmatched,
+      void Function(int done, int total)? onProgress}) async {
     exports.add(recordings);
     if (error case final error?) throw error;
+    if (unmatched > 0) {
+      confirmed.add(await confirmUnmatched(unmatched));
+      if (!confirmed.last) return (status: ShareResultStatus.dismissed, saved: 0, skipped: 0);
+    }
     if (progress case (:final done, :final total)) onProgress?.call(done, total);
     await gate?.future;
     if (partial case (:final saved, :final skipped)) {
@@ -209,4 +217,20 @@ void main() {
     await captureRenderFrame(tester, '004-mobile-ios-activity-download-all-no-space');
     await finish(tester, recordings);
   });
+
+  for (final answer in ['Cancel', 'Continue']) {
+    testWidgets('Download all asks once before saving recordings not matched to the account: $answer', (tester) async {
+      final recordings = await pumpDownloadAll(tester, (r) => r.unmatched = 775);
+      expect(find.text("775 recordings can't be matched to your account"), findsOneWidget);
+      expect(find.text('They may come from another account used on this phone.'), findsOneWidget);
+      if (answer == 'Cancel') await captureRenderFrame(tester, '005-mobile-ios-activity-download-all-unmatched');
+      await tester.tap(find.text(answer));
+      await settleRenderFrames(tester);
+      expect(recordings.confirmed, [answer == 'Continue']);
+      expect(find.text("775 recordings can't be matched to your account"), findsNothing);
+      await finish(tester, recordings);
+      expect(find.text('Download all'), findsOneWidget);
+      expect(find.text("Couldn't save the audio."), findsNothing, reason: 'neither answer is a failure');
+    });
+  }
 }

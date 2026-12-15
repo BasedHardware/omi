@@ -24,6 +24,28 @@ void main() {
       expect(decoded.seconds, closeTo(4 / 16000, 1e-9));
     });
 
+    test('rejects empty, odd, truncated, non-PCM and out-of-range audio', () {
+      Uint8List wav(int samples, {int rate = 16000}) =>
+          WavBytes.fromPcm(Uint8List(samples * 2), sampleRate: rate, numChannels: 1).asBytes();
+      final oddSize = wav(2);
+      ByteData.sublistView(oddSize).setUint32(40, 3, Endian.little);
+      final truncated = wav(2);
+      ByteData.sublistView(truncated).setUint32(40, 8, Endian.little);
+      final badTag = wav(2)..[36] = 0;
+      for (final bytes in [wav(0), oddSize, truncated, badTag, wav(2, rate: 1), wav(2, rate: 96000)]) {
+        expect(() => decodePcm16Wav(bytes), throwsFormatException);
+      }
+    });
+
+    test('caps native PCM at 30 seconds for both pendant sample rates', () {
+      for (final rate in [8000, 16000]) {
+        Uint8List wav(int samples) =>
+            WavBytes.fromPcm(Uint8List(samples * 2), sampleRate: rate, numChannels: 1).asBytes();
+        expect(decodePcm16Wav(wav(30 * rate)).seconds, 30);
+        expect(() => decodePcm16Wav(wav(30 * rate + 1)), throwsFormatException);
+      }
+    });
+
     test('refuses stereo and short input', () {
       final stereo = WavBytes.fromPcm(Uint8List(8), sampleRate: 16000, numChannels: 2).asBytes();
       expect(() => decodePcm16Wav(stereo), throwsFormatException);

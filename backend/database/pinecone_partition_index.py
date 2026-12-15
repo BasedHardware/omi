@@ -260,14 +260,16 @@ class OwnerIndex:
         self._check_filter(filter)
         key = self._key(namespace)
         route = state.get_route(key, firestore_client=self.firestore_client)
-        # A late uncertain delete cannot resurrect data, so only other
-        # unresolved provider work blocks completion. Migration stays blocked.
+        # A late uncertain delete cannot resurrect data, and a write admitted
+        # before the deletion request cannot still be in flight a day later, so
+        # only other unresolved provider work blocks completion. The emptiness
+        # proof below still runs. Migration stays blocked.
         if (
             route.pending_count
             or route.mode == 'copying'
             or (
                 route.uncertain_count
-                and not state.uncertain_mutations_are_deletes(
+                and not state.uncertain_mutations_allow_account_purge(
                     key, route.revision, firestore_client=self.firestore_client
                 )
             )

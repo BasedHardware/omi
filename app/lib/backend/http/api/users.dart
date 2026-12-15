@@ -628,12 +628,18 @@ Future<String?> getUserPrimaryLanguage() async {
 /// Returns the server-decided `single_language_mode` on success, null on
 /// failure. The server derives eligibility from the live STT capability
 /// policy (#10022) — clients must not re-decide it locally.
-Future<bool?> setUserPrimaryLanguage(String languageCode) async {
+Future<bool?> setUserPrimaryLanguage(
+  String languageCode, {
+  bool Function()? canSend,
+  ApiExecutionSeams? execution,
+}) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/language',
     headers: {},
     method: 'PATCH',
     body: jsonEncode({'language': languageCode}),
+    canSend: canSend,
+    execution: execution,
   );
   if (response == null) return null;
   Logger.debug('setUserPrimaryLanguage response: ${response.body}');

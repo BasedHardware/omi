@@ -12,11 +12,23 @@ reroute the notes lane may make. It never reads or logs request content.
 
 from __future__ import annotations
 
+import contextvars
 import logging
 from dataclasses import dataclass
 from typing import Any, Mapping
 
+from utils.llm.model_config import BYOK_OPENROUTER_ZDR_NOTES_MODEL
+
 logger = logging.getLogger(__name__)
+_OPENROUTER_REROUTE_PENDING: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    'omi_openrouter_route_reroute_pending', default=False
+)
+
+
+def openrouter_route_reroute_pending() -> bool:
+    """True during the first attempt of a ZDR-reroutable OpenRouter notes call."""
+    return _OPENROUTER_REROUTE_PENDING.get()
+
 
 # OpenRouter reports policy exclusions in endpoint metadata. Capacity and
 # some guardrail errors arrive with only a message.
@@ -106,6 +118,11 @@ def provider_route_exclusion(error: BaseException) -> RouteExclusion | None:
     return RouteExclusion(reason=reason, excluded_endpoints=excluded_endpoints)
 
 
+def is_notes_route_exclusion(error: BaseException) -> bool:
+    exclusion = provider_route_exclusion(error)
+    return exclusion is not None and exclusion.reason in _NOTES_REROUTE_REASONS
+
+
 def _model_name(model: object) -> str | None:
     for attribute in ('model_name', 'model'):
         value = getattr(model, attribute, None)
@@ -122,6 +139,15 @@ def _openrouter_base_url(model: object) -> str | None:
     return None
 
 
+def _has_zdr_notes_fallback(model: Any) -> bool:
+    if _openrouter_base_url(model) != OPENROUTER_BASE_URL:
+        return False
+    name = _model_name(model)
+    if name is None or name == BYOK_OPENROUTER_ZDR_NOTES_MODEL:
+        return False
+    return callable(getattr(model, 'model_copy', None))
+
+
 def zdr_eligible_notes_model(model: Any) -> Any | None:
     """Copy an OpenRouter notes client onto a model whose endpoints may be ZDR.
 
@@ -130,17 +156,9 @@ def zdr_eligible_notes_model(model: Any) -> Any | None:
     stays on the same user key and transport; it only asks a non-Google model
     that keeps a ZDR-eligible endpoint under every model-group ZDR scope.
     """
-    from utils.llm.model_config import BYOK_OPENROUTER_ZDR_NOTES_MODEL
-
-    if _openrouter_base_url(model) != OPENROUTER_BASE_URL:
+    if not _has_zdr_notes_fallback(model):
         return None
-    name = _model_name(model)
-    if name is None or name == BYOK_OPENROUTER_ZDR_NOTES_MODEL:
-        return None
-    model_copy = getattr(model, 'model_copy', None)
-    if not callable(model_copy):
-        return None
-    return model_copy(update={'model_name': BYOK_OPENROUTER_ZDR_NOTES_MODEL})
+    return model.model_copy(update={'model_name': BYOK_OPENROUTER_ZDR_NOTES_MODEL})
 
 
 def _record_reroute(outcome: str) -> None:
@@ -164,9 +182,14 @@ async def invoke_notes_model_with_route_fallback(model: Any, messages: list[Any]
     moves to a different payer. A failed reroute propagates the fallback
     attempt's provider error to the composition boundary.
     """
+    reroutable = _has_zdr_notes_fallback(model)
+    token = _OPENROUTER_REROUTE_PENDING.set(True) if reroutable else None
     try:
         return await model.ainvoke(messages)
     except Exception as error:
+        if token is not None:
+            _OPENROUTER_REROUTE_PENDING.reset(token)
+            token = None
         exclusion = provider_route_exclusion(error)
         if exclusion is None or exclusion.reason not in _NOTES_REROUTE_REASONS:
             raise
@@ -188,3 +211,6 @@ async def invoke_notes_model_with_route_fallback(model: Any, messages: list[Any]
             raise
         _record_reroute('recovered')
         return reply
+    finally:
+        if token is not None:
+            _OPENROUTER_REROUTE_PENDING.reset(token)

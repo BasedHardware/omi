@@ -91,18 +91,18 @@ class OfflineRecordingCache {
 
 /// Derived from the expiry-aware pending-work list, which can differ from
 /// the full inventory. Progress notifications reuse the same snapshot.
+/// Backup copies of saved conversations ([walIsConversationCopy]) are internal custody, never
+/// waiting user work (ruling David 2026-12-14); they still upload and are kept on disk.
 class PendingAudio {
   PendingAudio(this.source) {
     for (final w in source) {
       if (w.status == WalStatus.uploaded) {
         hasUploads = true;
         processingSeconds += max<int>(0, w.seconds);
-      } else if (w.status == WalStatus.miss) {
+      } else if (w.status == WalStatus.miss && !walIsConversationCopy(w)) {
         hasWaiting = true;
-        if (!walIsConversationCopy(w)) {
-          hasNewAudio = true;
-          waitingSeconds += max<int>(0, w.seconds);
-        }
+        waitingSeconds += max<int>(0, w.seconds);
+        waiting.add(w);
       }
     }
   }
@@ -110,7 +110,16 @@ class PendingAudio {
   final List<Wal> source;
   bool hasUploads = false;
   bool hasWaiting = false;
-  bool hasNewAudio = false;
   int processingSeconds = 0;
   int waitingSeconds = 0;
+
+  /// The recordings [waitingSeconds] counts, for a count when their length is unknown.
+  final waiting = <Wal>[];
+
+  /// [waiting] as the classic page lists recordings ([groupOfflineRecordings]), once per snapshot.
+  int waitingRecordings({required int nowSeconds}) => _waitingRecordings ??= groupOfflineRecordings(
+        List.of(waiting)..sort((a, b) => b.timerStart.compareTo(a.timerStart)),
+        nowSeconds: nowSeconds,
+      ).length;
+  int? _waitingRecordings;
 }

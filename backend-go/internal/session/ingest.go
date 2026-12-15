@@ -8,6 +8,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
@@ -50,6 +51,10 @@ type UploadDetails struct {
 	Finish       *Finish
 	// Keys lists the complete upload, including single-request native records.
 	Keys []IdempotencyKey
+	// AcceptBy, when set, is the last instant the admission may commit
+	// (SCA-9064): the store re-reads its clock inside the transaction, after
+	// every write and just before commit, and rolls back with ErrExpired after it.
+	AcceptBy time.Time
 }
 
 // ValidManifest keeps multipart receipts external-only. Staged parts carry

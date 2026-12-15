@@ -327,6 +327,19 @@ class WorkerEnvPrimaryTest(unittest.TestCase):
                     cluster.execute(**kwargs)
                 self.assertEqual(cluster.commands, [])
 
+    def test_admission_url_rollback_moves_only_between_unset_and_the_reviewed_host(self):
+        # SCA-5987 Track 1A rollback: the CAS writer returns authorize-compute to backend-sync.
+        key = "BATCH_PIPELINE_ADMISSION_API_URL"
+        integration = "https://backend-integration-hhibjajaja-uc.a.run.app"
+        for change in ({"key": key, "from": integration, "to": None}, {"key": key, "from": "", "to": integration}):
+            self.assertEqual(env.reviewed_change(change, reviewed), (key, change["from"], change["to"]))
+        for bad in (
+            {"key": key, "from": integration, "to": "https://backend-sync-hhibjajaja-uc.a.run.app"},
+            {"key": key, "from": "", "to": "https://attacker.example"},
+        ):
+            with self.assertRaises(ValueError):
+                env.reviewed_change(bad, reviewed)
+
     def test_value_comes_only_from_the_reviewed_chart(self):
         def chart(**files):
             return lambda path: files[path] if path in files else reviewed(path)
@@ -639,6 +652,7 @@ class WorkflowTest(unittest.TestCase):
             {"ENV_CHANGE": ""},
             {"EXPECTED_WORKER_RESOURCE_VERSION": ""},
             {"DEPTH_OPERATION": "invalid"},
+            {"T4_OPERATION": "apply"},
             {"ENV_BASELINE": "{}"},
         ):
             with self.subTest(changes=changes):
@@ -658,6 +672,7 @@ class WorkflowTest(unittest.TestCase):
         for mode, extra in (
             ("standard", {}),
             ("publish-only", {}),
+            ("worker-t4-repin", {"CANDIDATE_DIGEST": DIGEST, "LIVE_BASELINE": "{}"}),
             ("worker-depth-only", {"TARGET_DEPTH": "4", "EXPECTED_CURRENT_DEPTH": "3", **depth}),
         ):
             with self.subTest(mode=mode):

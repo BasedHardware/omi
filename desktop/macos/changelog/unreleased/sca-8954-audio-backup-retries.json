@@ -1,0 +1,3 @@
+{
+  "change": "Fixed audio backup retries so recordings keep a limited backlog during storage failures"
+}

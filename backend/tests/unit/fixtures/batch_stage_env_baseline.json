@@ -73,6 +73,13 @@
     {
       "path": "utils/batch_pipeline/compute_client.py",
       "function": "from_env",
+      "name": "BATCH_PIPELINE_ADMISSION_API_URL",
+      "count": 1,
+      "why": "SCA-5987 Track 1A: the GPU spend-admission host is per-worker transport, like BATCH_PIPELINE_API_URL, not batch policy"
+    },
+    {
+      "path": "utils/batch_pipeline/compute_client.py",
+      "function": "from_env",
       "name": "BATCH_PIPELINE_API_URL",
       "count": 1,
       "why": "pre-existing; unreviewed"

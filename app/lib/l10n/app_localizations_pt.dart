@@ -291,7 +291,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Isso combinará $count conversas em uma. Todo o conteúdo será mesclado e regenerado.';
+    return 'Isso combinará $count conversas em uma. As conversas originais serão excluídas e não poderão ser restauradas.';
   }
 
   @override
@@ -7640,6 +7640,9 @@ class AppLocalizationsPt extends AppLocalizations {
   String mcpServerConnected(int count) {
     return '$count ferramentas conectadas com sucesso';
   }
+
+  @override
+  String get mcpSignInNeeded => 'Esta conexão precisa de um novo login.';
 
   @override
   String get mcpConnectionFailed => 'Falha ao conectar ao servidor MCP';
@@ -15972,7 +15975,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'O Omi está a gravar uma conversa neste momento. Termine-a primeiro e depois volte para ensinar a sua voz ao Omi.';
+      'O Omi está a gravar uma conversa neste momento. Abra-a no topo do Início e toque em «Terminar conversa», depois volte para ensinar a sua voz ao Omi.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16435,6 +16438,12 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Terminar conversa e ensinar a Omi';
+
+  @override
+  String get voiceProfileOmiPaused => 'O seu Omi está em pausa. Retome a gravação para ensinar a sua voz ao Omi.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Não foi possível retomar a gravação. Tente novamente.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Não foi possível terminar a conversa. Tente novamente.';
@@ -17256,6 +17265,28 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count gravações não podem ser associadas à sua conta',
+      one: '1 gravação não pode ser associada à sua conta',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Elas podem ser de outra conta usada neste telefone.',
+      one: 'Ela pode ser de outra conta usada neste telefone.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Baixar tudo';
 
   @override
@@ -17501,4 +17532,10 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projeto';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Aguardando envio';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Somente no dispositivo';
 }

@@ -252,16 +252,34 @@ func (e batchComputeEndpoint) poll(ctx context.Context, request batch.PullReques
 	defer cancel()
 	ticker := time.NewTicker(batchComputeRecheck)
 	defer ticker.Stop()
+	passes, cut := 0, false
 	for wait.Err() == nil {
+		passes++
 		leases, err := e.compute.Pull(wait, request)
 		if len(leases) != 0 || (err != nil && wait.Err() == nil) {
 			return leases, err
 		}
+		// The wait ran out during this pass, so it examined no state before returning.
+		cut = err != nil
 		// No tenant scope or queue transaction is open between claim passes.
 		select {
 		case <-wait.Done():
 		case <-ticker.C:
 		}
+	}
+	// Nothing has looked at the queue since the wait ran out — the last pass was cut by it,
+	// or the loop never ran. Work admitted meanwhile would be missed, and the wait the
+	// client asked for would end unexamined. Look once more under the request's context,
+	// which does not carry the expired budget.
+	if cut || passes == 0 {
+		if ctx.Err() == nil {
+			if leases, err := e.compute.Pull(ctx, request); err == nil || ctx.Err() == nil {
+				return leases, err
+			}
+		}
+		// No look survived the request's own deadline. That is still an empty timed-out
+		// pull, which the wire contract keeps a 200 with no leases, not a claim failure.
+		return []batchLeaseWire{}, nil
 	}
 	return []batchLeaseWire{}, ctx.Err()
 }

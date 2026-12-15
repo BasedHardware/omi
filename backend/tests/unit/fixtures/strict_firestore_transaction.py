@@ -93,6 +93,22 @@ class StrictFirestoreSnapshot:
         return deepcopy(self._data)
 
 
+def _field_mask(data: dict[str, Any], field_paths: list[str]) -> dict[str, Any]:
+    """Firestore's field mask: each listed path, dotted ones nested, and nothing else."""
+    masked: dict[str, Any] = {}
+    for field in field_paths:
+        *parents, leaf = field.split('.')
+        source = data
+        for part in parents:
+            source = source.get(part) if isinstance(source, dict) else None
+        if isinstance(source, dict) and leaf in source:
+            target = masked
+            for part in parents:
+                target = target.setdefault(part, {})
+            target[leaf] = source[leaf]
+    return masked
+
+
 class StrictFirestoreDocument:
     def __init__(self, database: StrictFirestore, path: tuple[str, ...]):
         self._database = database
@@ -113,12 +129,17 @@ class StrictFirestoreDocument:
 
     def get(
         self,
-        transaction: StrictFirestoreTransaction | None = None,
+        transaction: StrictFirestoreTransaction | list[str] | None = None,
         *,
         field_paths: list[str] | None = None,
         timeout: float | None = None,
         retry: Any = None,
     ) -> StrictFirestoreSnapshot:
+        # Real DocumentReference.get takes field_paths as its first positional
+        # argument; accept a positional field_paths list here too.
+        if isinstance(transaction, list) and field_paths is None:
+            field_paths = transaction
+            transaction = None
         # Callers on bounded-read boundaries (canonical apply control) pass
         # ``retry=None`` to disable the SDK's own retry deadline; model the kwarg.
         if timeout is not None:
@@ -133,6 +154,9 @@ class StrictFirestoreDocument:
             supported_field_paths = [field for field in field_paths if field != 'recording']
             if supported_field_paths not in (
                 ['deleted'],
+                ['subscription'],
+                ['subscription', 'stripe_renewal_state'],
+                ['subscription', 'stripe_renewal_state', 'subscription_promo'],
                 ['v3_recording_ids'],
                 ['claims', 'deleted_spans', 'deleted', 'is_locked'],
                 ['v3_manual_end', 'deleted', 'v3_finish_requested', 'v3_finalization_finish_observed_at'],
@@ -280,12 +304,22 @@ class StrictFirestoreDocument:
                     'manual_speaker_assignments',
                     'manual_speaker_assignments_compressed',
                 ],
+                # conversation_idle_policy: the idle and operator title claims.
+                [
+                    'idle_backlog',
+                    'structured.title',
+                    'structured.title_provenance',
+                    'deleted',
+                    'home_hidden',
+                    'home_hidden_reason',
+                    'finished_at',
+                ],
             ):
                 raise UnsupportedFirestoreOperationError(
                     "only privacy, folder membership, language, episode visibility and speaker-evidence projections "
                     "are supported"
                 )
-            data = {key: value for key, value in data.items() if key in field_paths}
+            data = _field_mask(data, field_paths)
         return StrictFirestoreSnapshot(data)
 
     def create(self, data: dict[str, Any]) -> None:
@@ -535,6 +569,19 @@ class StrictFirestoreTransaction:
                 prior = deepcopy(self._database.rows.get(ref.path) or {})
                 prior.update(payload)
                 self._database.rows[ref.path] = prior
+            elif ref.path[0] == 'users' and len(ref.path) == 2:
+                # Firestore merge=True recursively merges nested maps while replacing
+                # scalar/list leaves, matching emulator behavior for users/{uid} writes.
+                def _deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+                    merged = deepcopy(base)
+                    for key, value in patch.items():
+                        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+                            merged[key] = _deep_merge(merged[key], value)
+                        else:
+                            merged[key] = deepcopy(value)
+                    return merged
+
+                self._database.rows[ref.path] = _deep_merge(self._database.rows.get(ref.path) or {}, payload)
             elif set(data) == {'generation'} and isinstance(data['generation'], Increment):
                 # Proven by fsr_people_generation_emulator_test.py: set+Increment
                 # without merge replaces the counter and repeatedly stores 1.
