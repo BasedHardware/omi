@@ -37,14 +37,14 @@ return {1, current}
 """
 # Registered on first use, not at import: importing this module (via the MCP
 # transport) must not require a Redis client that supports register_script.
-_RESERVE_LUA: Any = None
+_reserve_lua_script: Any = None
 
 
 def _reserve_lua() -> Any:
-    global _RESERVE_LUA
-    if _RESERVE_LUA is None:
-        _RESERVE_LUA = r.register_script(_RESERVE_LUA_SOURCE)
-    return _RESERVE_LUA
+    global _reserve_lua_script
+    if _reserve_lua_script is None:
+        _reserve_lua_script = r.register_script(_RESERVE_LUA_SOURCE)
+    return _reserve_lua_script
 
 
 def _as_int(raw: Any) -> int:

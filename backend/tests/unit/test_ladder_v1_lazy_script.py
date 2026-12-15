@@ -19,7 +19,7 @@ def test_import_does_not_register_script(monkeypatch):
     monkeypatch.setattr(redis_db, 'r', _BareRedis())
     monkeypatch.delitem(sys.modules, 'database.ladder_v1', raising=False)
     module = importlib.import_module('database.ladder_v1')
-    assert module._RESERVE_LUA is None
+    assert module._reserve_lua_script is None
     monkeypatch.delitem(sys.modules, 'database.ladder_v1', raising=False)
 
 
@@ -34,7 +34,7 @@ def test_script_registered_once_on_first_use(monkeypatch):
             return lambda keys, args, client=None: [1, 1]
 
     monkeypatch.setattr(ladder, 'r', _Redis())
-    monkeypatch.setattr(ladder, '_RESERVE_LUA', None)
+    monkeypatch.setattr(ladder, '_reserve_lua_script', None)
     assert ladder.reserve_daily_request('u', 5)['allowed'] is True
     assert ladder.reserve_daily_request('u', 5)['allowed'] is True
     assert calls == [ladder._RESERVE_LUA_SOURCE]
