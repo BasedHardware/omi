@@ -28,7 +28,7 @@ def test_no_public_ci_route_and_original_writer_dependencies():
     assert readback['if'] == "${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'canary-permissions' }}"
     assert 'needs' not in readback
     assert data['concurrency'] == {
-        'group': "${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment || 'development') }}",
+        'group': "${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-gke-backend-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment || 'development') }}",
         'cancel-in-progress': False,
     }
 
