@@ -289,6 +289,12 @@ server's certificate, inside the VPC. `sslmode=verify-ca` with `sslrootcert` als
 instance CA is supplied. There is no Cloud SQL connector, so `roles/cloudsql.client` is not
 needed.
 
+Accepted risk with `sslmode=require` (the same as Python's on this instance): a host inside
+the VPC that can answer on the private IP could present any certificate and receive a login
+token, which it could replay as `apid-runtime@` until the token expires (at most an hour). To
+close this, pass the instance's server CA with `sslmode=verify-ca&sslrootcert=<path>`. The startup
+check already accepts that; it is not used yet because no CA file is mounted.
+
 Startup refuses each of these:
 - a password in the URL, `PGPASSWORD` or a password file alongside the flag;
 - any `sslmode` that allows plaintext (`disable`, `allow`, `prefer`);

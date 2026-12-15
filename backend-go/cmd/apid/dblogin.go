@@ -57,7 +57,8 @@ func (b *batch) databaseLogin(ctx context.Context) (string, func(context.Context
 		}
 	}
 	if b.loginTokens == nil {
-		creds, credsErr := transport.Creds(ctx, option.WithScopes(sqlLoginScope))
+		// The source refreshes for the life of the process: not under the startup deadline.
+		creds, credsErr := transport.Creds(context.WithoutCancel(ctx), option.WithScopes(sqlLoginScope))
 		if credsErr != nil {
 			return "", nil, fmt.Errorf("%w: no application default credentials: %w", errLoginToken, credsErr)
 		}
