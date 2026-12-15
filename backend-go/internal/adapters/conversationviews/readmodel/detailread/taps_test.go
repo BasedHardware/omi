@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -45,21 +46,21 @@ func TestRecordedTaps(t *testing.T) {
 	count := map[string]int{}
 	stores := map[string]*tapStore{}
 	for _, tap := range taps {
-		in := unmaskTaps(readmodeltest.Input(t, tap)).(map[string]any)
+		in := of[map[string]any](t, unmaskTaps(readmodeltest.Input(t, tap)))
 		count[tap.Oracle]++
 		switch tap.Oracle {
 		case oracleValid:
 			src := storeFor(t, stores, tap.Case)
-			got, err := Resolve(src, in["uid"].(string), readmodel.DetailQuery{ID: in["conversation_id"].(string), StatusPoll: true}, tapNow, noBlobAbsent)
+			got, err := Resolve(src, of[string](t, in["uid"]), readmodel.DetailQuery{ID: of[string](t, in["conversation_id"]), StatusPoll: true}, tapNow, noBlobAbsent)
 			checkResolve(t, tap, got, err)
 		case oracleRedirected:
 			src := storeFor(t, stores, tap.Case)
-			id := in["conversation_id"].(string)
+			id := of[string](t, in["conversation_id"])
 			first, found, err := src.Get(id)
 			if err != nil || !found {
 				t.Fatalf("%s: bridge row %s not seeded", tap.Case, id)
 			}
-			survivor, ok, err := follow(src, in["uid"].(string), id, first)
+			survivor, ok, err := follow(src, of[string](t, in["uid"]), id, first)
 			if err != nil {
 				t.Errorf("%s: follow: %v", tap.Case, err)
 				continue
@@ -75,9 +76,9 @@ func TestRecordedTaps(t *testing.T) {
 			readmodeltest.Equal(t, tap, gotID, wantID)
 		case oracleRecapOn:
 			cohort := storeFor(t, stores, tap.Case).env["CONVERSATIONS_V3_LIVE_RECAP_COHORT"]
-			readmodeltest.Equal(t, tap, LiveRecap(in["uid"].(string), cohort), readmodeltest.Return(t, tap))
+			readmodeltest.Equal(t, tap, LiveRecap(of[string](t, in["uid"]), cohort), readmodeltest.Return(t, tap))
 		case oracleLive:
-			got := readLiveSummary(codec, in["uid"].(string), readmodel.Row(in["row"].(map[string]any)))
+			got := readLiveSummary(codec, of[string](t, in["uid"]), readmodel.Row(of[map[string]any](t, in["row"])))
 			var gotAny any
 			if got != nil {
 				gotAny = maskTaps(got)
@@ -85,11 +86,11 @@ func TestRecordedTaps(t *testing.T) {
 			readmodeltest.Equal(t, tap, gotAny, readmodeltest.Return(t, tap))
 		case oracleRedact:
 			// Python changes conv in place and returns None.
-			conv := maps.Clone(in["conv"].(map[string]any))
+			conv := maps.Clone(of[map[string]any](t, in["conv"]))
 			redactLegacyLiveRecap(conv)
 			readmodeltest.Equal(t, tap, maskTaps(conv), maskTaps(afterInPlace(t, tap, in, "conv")))
 		case oracleNotes:
-			got := PresentNoteSections(readmodel.Row(in["conversation"].(map[string]any)))
+			got := PresentNoteSections(readmodel.Row(of[map[string]any](t, in["conversation"])))
 			readmodeltest.Equal(t, tap, maskTaps(map[string]any(got)), readmodeltest.Return(t, tap))
 		default:
 			t.Errorf("%s: oracle %s has no Go step", tap.Case, tap.Oracle)
@@ -112,13 +113,13 @@ func TestRecordedLiveSummary(t *testing.T) {
 		if i+1 >= len(taps) || taps[i+1].Case != tap.Case || taps[i+1].Oracle == oracleRecapOn {
 			t.Fatalf("%s: live_recap_enabled tap %d not followed by its block", tap.Case, i)
 		}
-		on := readmodeltest.Return(t, tap).(bool)
+		on := of[bool](t, readmodeltest.Return(t, tap))
 		next := taps[i+1]
-		in := unmaskTaps(readmodeltest.Input(t, next)).(map[string]any)
+		in := of[map[string]any](t, unmaskTaps(readmodeltest.Input(t, next)))
 		var row, want map[string]any
 		switch {
 		case on && next.Oracle == oracleLive:
-			row = in["row"].(map[string]any)
+			row = of[map[string]any](t, in["row"])
 			want = maps.Clone(row)
 			delete(want, "live_summary")
 			delete(want, "v3_live_summary")
@@ -126,14 +127,14 @@ func TestRecordedLiveSummary(t *testing.T) {
 				want["live_summary"] = preview
 			}
 		case !on && next.Oracle == oracleRedact:
-			row = in["conv"].(map[string]any)
-			want = maps.Clone(afterInPlace(t, next, unmaskTaps(readmodeltest.Input(t, next)).(map[string]any), "conv"))
+			row = of[map[string]any](t, in["conv"])
+			want = maps.Clone(afterInPlace(t, next, of[map[string]any](t, unmaskTaps(readmodeltest.Input(t, next))), "conv"))
 			delete(want, "live_summary")
 			delete(want, "v3_live_summary")
 		default:
 			t.Fatalf("%s: live_recap_enabled %v followed by %s", tap.Case, on, next.Oracle)
 		}
-		got := LiveSummary(readmodel.Row(row), codec, readmodeltest.Input(t, tap)["uid"].(string), on)
+		got := LiveSummary(readmodel.Row(row), codec, of[string](t, readmodeltest.Input(t, tap)["uid"]), on)
 		readmodeltest.Equal(t, next, maskTaps(map[string]any(got)), maskTaps(want))
 		composed++
 	}
@@ -164,7 +165,7 @@ func checkResolve(t *testing.T, tap readmodeltest.Tap, got readmodel.Stored, err
 	case err != nil:
 		t.Errorf("%s: Python served the row, Go: %v", tap.Case, err)
 	default:
-		want := readmodeltest.Return(t, tap).(map[string]any)
+		want := of[map[string]any](t, readmodeltest.Return(t, tap))
 		readmodeltest.Equal(t, tap,
 			map[string]any{"id": got.Fields["id"], "photos": got.Fields["photos"]},
 			map[string]any{"id": want["id"], "photos": want["photos"]})
@@ -179,18 +180,13 @@ func afterInPlace(t *testing.T, tap readmodeltest.Tap, in map[string]any, name s
 		t.Fatalf("%s %s: returned a value; it changes %s in place", tap.Case, tap.Oracle, name)
 	}
 	if changed, ok := readmodeltest.Mutated(t, tap)[name].(map[string]any); ok {
-		return unmaskTaps(changed).(map[string]any)
+		return of[map[string]any](t, unmaskTaps(changed))
 	}
-	return in[name].(map[string]any)
+	return of[map[string]any](t, in[name])
 }
 
 func refusalText(r RefusalError) string {
-	return "HTTPException: " + itoa(r.Status) + " " + r.Detail
-}
-
-func itoa(n int) string {
-	b, _ := json.Marshal(n)
-	return string(b)
+	return "HTTPException: " + strconv.Itoa(r.Status) + " " + r.Detail
 }
 
 // tapStore is a case's seeded documents for one owner tree, as a readmodel.Source.
@@ -224,7 +220,7 @@ func storeFor(t *testing.T, stores map[string]*tapStore, name string) *tapStore 
 		if err != nil {
 			t.Fatalf("%s %s: %v", name, path, err)
 		}
-		s.docs[path] = v.(map[string]any)
+		s.docs[path] = of[map[string]any](t, v)
 		if parts := strings.Split(path, "/"); len(parts) == 4 && parts[2] == "conversations" {
 			if s.uid != "" && s.uid != parts[1] {
 				t.Fatalf("%s: conversations of two owners", name)
@@ -326,4 +322,14 @@ func maskTaps(v any) any {
 		return out
 	}
 	return v
+}
+
+// of is v as a T, or the test stops: a recorded value of another type is a corpus change.
+func of[T any](tb testing.TB, v any) T {
+	tb.Helper()
+	x, ok := v.(T)
+	if !ok {
+		tb.Fatalf("goldens: %T where %T was expected", v, x)
+	}
+	return x
 }

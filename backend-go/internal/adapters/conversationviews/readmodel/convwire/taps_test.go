@@ -33,7 +33,7 @@ func TestRecordedTaps(t *testing.T) {
 		case []any:
 			rows := make([]readmodel.Served, len(c))
 			for i, row := range c {
-				rows[i] = row.(map[string]any)
+				rows[i] = of[map[string]any](t, row)
 			}
 			got, err = EncodeList(rows)
 		case map[string]any:
@@ -82,6 +82,7 @@ func wireTree(t *testing.T, tap readmodeltest.Tap, raw []byte) any {
 }
 
 func typed(t *testing.T, v any) any {
+	t.Helper()
 	switch x := v.(type) {
 	case json.Number:
 		if strings.ContainsAny(string(x), ".eE") {
@@ -110,4 +111,14 @@ func typed(t *testing.T, v any) any {
 		}
 	}
 	return v
+}
+
+// of is v as a T, or the test stops: a recorded value of another type is a corpus change.
+func of[T any](tb testing.TB, v any) T {
+	tb.Helper()
+	x, ok := v.(T)
+	if !ok {
+		tb.Fatalf("goldens: %T where %T was expected", v, x)
+	}
+	return x
 }

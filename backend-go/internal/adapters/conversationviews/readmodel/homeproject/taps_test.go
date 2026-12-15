@@ -37,35 +37,38 @@ func TestRecordedTaps(t *testing.T) {
 			t.Errorf("%s %s: Python raised %s; no raise is expected in this corpus", tap.Case, tap.Oracle, tap.Error)
 			continue
 		}
-		in := unmaskTaps(readmodeltest.Input(t, tap)).(map[string]any)
+		in := of[map[string]any](t, unmaskTaps(readmodeltest.Input(t, tap)))
 		want := readmodeltest.Return(t, tap)
 		count[tap.Oracle]++
 		p := newProjector(tapConfig, tapNow)
 		var got any
 		switch tap.Oracle {
 		case oracleHomeStep:
-			row := cloneMap(in["row"].(map[string]any))
-			p.homeStep(row, in["show_held"].(bool))
+			row := cloneMap(of[map[string]any](t, in["row"]))
+			p.homeStep(row, of[bool](t, in["show_held"]))
 			got = row
 		case oracleHold:
-			row := cloneMap(in["row"].(map[string]any))
-			homeList, _ := in["home_list"].(bool)
+			row := cloneMap(of[map[string]any](t, in["row"]))
+			homeList := false // the detail route's call passes no home_list
+			if v, ok := in["home_list"]; ok {
+				homeList = of[bool](t, v)
+			}
 			p.holdProject(row, homeList, admissionOf(t, tap, in["admission"]))
 			got = row
 		case oracleDeadline:
-			got = p.deadline(in["row"].(map[string]any))
+			got = p.deadline(of[map[string]any](t, in["row"]))
 		case oracleHistorical:
-			row := cloneMap(in["row"].(map[string]any))
+			row := cloneMap(of[map[string]any](t, in["row"]))
 			p.historical(row)
 			got = row
 		case oracleRedact:
-			row := cloneMap(in["conv"].(map[string]any))
+			row := cloneMap(of[map[string]any](t, in["conv"]))
 			p.redactForList(row)
 			got = row
 		case oracleRedactBatch:
 			var rows []any
-			for _, c := range in["conversations"].([]any) {
-				row := cloneMap(c.(map[string]any))
+			for _, c := range of[[]any](t, in["conversations"]) {
+				row := cloneMap(of[map[string]any](t, c))
 				p.redactForList(row)
 				rows = append(rows, row)
 			}
@@ -96,36 +99,36 @@ func TestRecordedListRowsAndDetailHolds(t *testing.T) {
 	var list, detail int
 	for i := 0; i < len(taps); i++ {
 		tap := taps[i]
-		switch {
-		case tap.Oracle == oracleHomeStep:
+		switch tap.Oracle {
+		case oracleHomeStep:
 			// finish_page: home_step, hold(home_list), historical, redact, per row.
 			if i+3 >= len(taps) || taps[i+3].Oracle != oracleRedact || taps[i+3].Case != tap.Case {
 				t.Fatalf("%s: home_step tap %d not followed by its redaction", tap.Case, i)
 			}
-			in := unmaskTaps(readmodeltest.Input(t, tap)).(map[string]any)
-			served, err := ListRow(in["row"].(map[string]any), readmodel.ListRowInputs{
-				ShowHeld: in["show_held"].(bool), Now: tapNow, Config: tapConfig,
+			in := of[map[string]any](t, unmaskTaps(readmodeltest.Input(t, tap)))
+			served, err := ListRow(of[map[string]any](t, in["row"]), readmodel.ListRowInputs{
+				ShowHeld: of[bool](t, in["show_held"]), Now: tapNow, Config: tapConfig,
 			})
 			if err != nil {
 				t.Errorf("%s: ListRow: %v", tap.Case, err)
 				continue
 			}
-			want := readmodeltest.Return(t, taps[i+3]).(map[string]any)
+			want := of[map[string]any](t, readmodeltest.Return(t, taps[i+3]))
 			if truthy(want["is_locked"]) {
 				delete(want, "home_list_transcript_evidence") // the router's locked-row pop
 			}
 			readmodeltest.Equal(t, tap, maskTaps(map[string]any(served)), want)
 			list++
 			i += 3
-		case tap.Oracle == oracleHold:
+		case oracleHold:
 			if _, homeList := readmodeltest.Input(t, tap)["home_list"]; homeList {
 				t.Fatalf("%s: list hold tap %d outside a finish_page run", tap.Case, i)
 			}
 			if i+1 >= len(taps) || taps[i+1].Oracle != oracleHistorical || taps[i+1].Case != tap.Case {
 				t.Fatalf("%s: detail hold tap %d not followed by its historical projection", tap.Case, i)
 			}
-			in := unmaskTaps(readmodeltest.Input(t, tap)).(map[string]any)
-			row, err := DetailHold(in["row"].(map[string]any), admissionOf(t, tap, in["admission"]), tapNow, tapConfig)
+			in := of[map[string]any](t, unmaskTaps(readmodeltest.Input(t, tap)))
+			row, err := DetailHold(of[map[string]any](t, in["row"]), admissionOf(t, tap, in["admission"]), tapNow, tapConfig)
 			if err != nil {
 				t.Errorf("%s: DetailHold: %v", tap.Case, err)
 				continue
@@ -191,4 +194,14 @@ func maskTaps(v any) any {
 		return out
 	}
 	return v
+}
+
+// of is v as a T, or the test stops: a recorded value of another type is a corpus change.
+func of[T any](tb testing.TB, v any) T {
+	tb.Helper()
+	x, ok := v.(T)
+	if !ok {
+		tb.Fatalf("goldens: %T where %T was expected", v, x)
+	}
+	return x
 }
