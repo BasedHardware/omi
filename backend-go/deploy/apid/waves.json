@@ -50,7 +50,7 @@
         "sameAsApid": ["FIRESTORE_DATABASE_ID"]
       },
       "refusalCounter": "omi_apid_usage_quota_byok_refusals_total",
-      "byHand": ["URL map: a header-presence rule keeps GET /v1/users/me/usage-quota on Python for each of X-BYOK-OpenAI, X-BYOK-Anthropic, X-BYOK-Gemini, X-BYOK-OpenRouter and X-BYOK-Deepgram (backend/utils/byok.py BYOK_HEADERS); urlmap.py refuses header matches other than :method today"]
+      "byHand": ["URL map: a header-presence rule keeps GET /v1/users/me/usage-quota on Python for each of X-BYOK-OpenAI, X-BYOK-Anthropic, X-BYOK-Gemini, X-BYOK-OpenRouter and X-BYOK-Deepgram (backend/utils/byok.py BYOK_HEADERS); the planner has no header-present-to-Python guard rule yet (headerMatches route matches to apid only)"]
     }
   },
   "sloOverrides": {"requiredHeaders": {}},
