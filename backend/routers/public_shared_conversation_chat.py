@@ -142,6 +142,8 @@ class _BoundedSharedChatRoute(APIRoute):
                         if len(body) > _MAX_REQUEST_BODY_BYTES - received:
                             raise _route_http_exception(413, 'Request body too large')
                         received += len(body)
+                    else:
+                        raise _route_http_exception(400, 'Malformed request body payload')
                 return message
 
             bounded_request = Request(request.scope, receive=bounded_receive)
@@ -207,7 +209,7 @@ async def _trusted_frontend_subject_for_preparse(request: Request) -> str:
     subject = override()
     if isawaitable(subject):
         subject = await subject
-    if not isinstance(subject, str):
+    if not isinstance(subject, str) or not _OPAQUE_SUBJECT_PATTERN.fullmatch(subject):
         raise _route_http_exception(403, 'Trusted frontend authentication required')
     return subject
 
