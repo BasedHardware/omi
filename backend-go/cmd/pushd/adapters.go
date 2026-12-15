@@ -29,8 +29,16 @@ const (
 // start while it is non-empty, the way Python's _validate_static_capabilities refuses a
 // revision that cannot finalize. README.md says what each one needs.
 func unported() []string {
-	return nil
+	return []string{playbackCoordinatorUnported}
 }
+
+// playbackCoordinatorUnported keeps live custody refused until D1 is decided: pushd marks
+// projection debt for the rebuild job only, which matches neither Python mode (with
+// PUSHER_PROJECTION_DEBT_DURABLE_ENABLED on Python also runs its in-process playback
+// coordinator; off, it writes no marker). No environment variable lifts it; the PR that
+// ports D1's ruling removes it.
+const playbackCoordinatorUnported = "playback coordinator: debt is marked for the rebuild job only; " +
+	"Python's in-process coordinator is not ported; D1 pending"
 
 // adapterConfig selects the production adapters and says how to reach their stores.
 type adapterConfig struct {

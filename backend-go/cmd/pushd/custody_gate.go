@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -20,14 +19,7 @@ import (
 // Python divergence: pushd ports Python's production custody configuration only. Each flag
 // below changes what Python's pusher writes or when; a pod configured with one would silently
 // diverge from Python on the same rows, so it refuses to start instead.
-//
-// Projection debt: pushd ports Python's in-memory debt marker only. Python reads
-// PUSHER_PROJECTION_DEBT_DURABLE_ENABLED as on unless it is 0, false or off
-// (config/batch_pipeline_projection_rebuild.py:7), so pushd refuses unless the key is explicitly off.
-const (
-	producerProofCoverageKey = "RECORD_PRODUCER_PROOF_COVERAGE"
-	projectionDebtDurableKey = "PUSHER_PROJECTION_DEBT_DURABLE_ENABLED"
-)
+const producerProofCoverageKey = "RECORD_PRODUCER_PROOF_COVERAGE"
 
 // custodyDivergence is one Python custody flag pushd does not port, and the values that
 // would make Python behave differently from pushd.
@@ -79,10 +71,6 @@ func checkCustodyGates(lookup lookupEnv) error {
 	if len(diverging) > 0 {
 		return errors.New("PUSHD_CUSTODY=live ports Python's production custody only; unset or zero: " +
 			strings.Join(diverging, ", "))
-	}
-	if v, _ := lookup(projectionDebtDurableKey); !slices.Contains([]string{"0", "false", "off"}, strings.ToLower(strings.TrimSpace(v))) {
-		return fmt.Errorf("PUSHD_CUSTODY=live ports Python's in-memory projection debt only: set %s=0 "+
-			"(unset reads as on in Python)", projectionDebtDurableKey)
 	}
 	return nil
 }

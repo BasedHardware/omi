@@ -69,24 +69,18 @@ func TestServeIsRefusedUntilEveryPortHasAProductionAdapter(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "pod memory limit") {
 		t.Fatalf("serve at 1000 sockets: %v", err)
 	}
-	// With every port ported (unported() is empty), every adapter live and sockets the pod
-	// can hold, serve is accepted; the custody gates still refuse it without the producer
-	// proof coverage key (TestLiveCustodyIsRefusedUntilProducerProofCoversPushd).
+	// With every adapter live and sockets the pod can hold, serve is still refused: the
+	// playback coordinator is unported until D1, whatever Python's durable-debt key says.
 	base["PUSHD_MAX_SESSIONS"] = "13"
-	if missing := unported(); len(missing) != 0 {
-		t.Fatalf("unported = %q, want none", missing)
+	for _, durable := range []string{"", "0", "off", "1"} {
+		base["PUSHER_PROJECTION_DEBT_DURABLE_ENABLED"] = durable
+		if _, err = readConfig(liveEnv(base)); err == nil || !strings.Contains(err.Error(), playbackCoordinatorUnported) {
+			t.Fatalf("serve with every adapter live, durable debt %q: %v", durable, err)
+		}
 	}
-	if _, err = readConfig(liveEnv(base)); err != nil {
-		t.Fatalf("serve with every adapter live: %v", err)
-	}
-	// Python reads an unset durable-debt key as on: the same all-live config without it is refused.
-	delete(base, projectionDebtDurableKey)
-	if _, err = readConfig(liveEnv(base)); err == nil || !strings.Contains(err.Error(), projectionDebtDurableKey) {
-		t.Fatalf("serve with durable projection debt unset: %v", err)
-	}
-	base[projectionDebtDurableKey] = "off"
-	if _, err = readConfig(liveEnv(base)); err != nil {
-		t.Fatalf("serve with durable projection debt off: %v", err)
+	delete(base, "PUSHER_PROJECTION_DEBT_DURABLE_ENABLED")
+	if _, err = readConfig(liveEnv(base)); err == nil || !strings.Contains(err.Error(), playbackCoordinatorUnported) {
+		t.Fatalf("serve with every adapter live, durable debt unset: %v", err)
 	}
 }
 
@@ -141,11 +135,12 @@ func TestServeMemoryBudgetReadsThePodLimitAndNeverRefusesShadow(t *testing.T) {
 		"PUSHD_SPEAKER_LEARNING_READBACK":    "approved",
 		"PUSHD_MAX_SESSIONS":                 "13",
 	})
-	// 13 sockets fit the default and a 512 MiB limit, so serve starts; 256 MiB refuses them.
+	// 13 sockets fit the default and a 512 MiB limit, so serve passes the budget and stops only
+	// at the unported playback coordinator; 256 MiB refuses them first.
 	for limit, refused := range map[string]bool{"": false, "536870912": false, "268435456": true} {
 		base["PUSHD_POD_MEMORY_LIMIT_BYTES"] = limit
 		_, err := readConfig(liveEnv(base))
-		if refused != (err != nil) || (refused && !strings.Contains(err.Error(), "pod memory limit")) {
+		if err == nil || refused != strings.Contains(err.Error(), "pod memory limit") {
 			t.Errorf("serve with pod limit %q: %v", limit, err)
 		}
 	}
@@ -160,8 +155,8 @@ func custodyEnv(extra map[string]string) map[string]string {
 	values := map[string]string{
 		"PUSHD_CUSTODY": "live", "BUCKET_PRIVATE_CLOUD_SYNC": "private",
 		"ENCRYPTION_SECRET":      "0123456789abcdef0123456789abcdef",
-		producerProofCoverageKey: "pusher,pushd", projectionDebtDurableKey: "0",
-		"HOSTNAME": "prod-omi-pushd-0", "OMI_ENV_STAGE": "prod",
+		producerProofCoverageKey: "pusher,pushd",
+		"HOSTNAME":               "prod-omi-pushd-0", "OMI_ENV_STAGE": "prod",
 	}
 	maps.Copy(values, extra)
 	return values
