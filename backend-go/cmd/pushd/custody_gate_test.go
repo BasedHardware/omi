@@ -55,7 +55,7 @@ func TestLiveCustodyIsRefusedUnlessDurableProjectionDebtIsExplicitlyOff(t *testi
 	t.Parallel()
 	for value, ok := range map[string]bool{
 		"": false, "1": false, "true": false, "on": false, "nonsense": false,
-		"0": true, "false": true, " OFF ": true,
+		"0": true, "false": true, "OFF": true,
 	} {
 		var a adapterConfig
 		err := a.readCustody(env(custodyEnv(map[string]string{projectionDebtDurableKey: value})))

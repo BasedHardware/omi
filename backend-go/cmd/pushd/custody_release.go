@@ -54,23 +54,12 @@ func (c *custodySession) finish(ctx context.Context, cid string) bool {
 	if c.now().Before(c.retryAt[cid]) {
 		return false
 	}
-	if c.owed[cid] {
-		// The conversation's projection debt is durable before its producer is released, for
-		// as many attempts as Python's close makes; then, as Python's close does, the producer
-		// is released and the conversation is left to the rebuild path.
-		c.markDebt(ctx)
-		if c.fenced {
-			c.retire(cid)
-			return true // A deleting owner: the deletion executor owns the tokens.
-		}
-		if c.owed[cid] {
-			if c.markFailures[cid]++; c.markFailures[cid] < closeMarkAttempts {
-				return c.retry(cid)
-			}
-			delete(c.owed, cid)
-			c.m.custodyDebt.WithLabelValues("abandoned").Inc()
-			c.log.Warn("pushd custody projection debt abandoned after Python's close attempts")
-		}
+	if c.owed[cid] && !c.markOwed(ctx, cid) {
+		return c.retry(cid)
+	}
+	if c.fenced {
+		c.retire(cid)
+		return true // The Mark was refused for a deleting owner: its executor owns the tokens.
 	}
 	if token, ok := c.minted[cid]; ok {
 		c.pendingClears[tokenRef{cid, token}] = struct{}{}
@@ -113,6 +102,23 @@ func (c *custodySession) finish(ctx context.Context, cid string) bool {
 		return c.retry(cid)
 	}
 	c.retire(cid)
+	return true
+}
+
+// markOwed makes the conversation's projection debt durable before its producer is released,
+// for as many attempts as Python's close makes; then, as Python's close does, the producer is
+// released and the conversation is left to the rebuild path. It reports false while another
+// attempt is due.
+func (c *custodySession) markOwed(ctx context.Context, cid string) bool {
+	if c.markDebt(ctx); !c.owed[cid] {
+		return true
+	}
+	if c.markFailures[cid]++; c.markFailures[cid] < closeMarkAttempts {
+		return false
+	}
+	delete(c.owed, cid)
+	c.m.custodyDebt.WithLabelValues("abandoned").Inc()
+	c.log.Warn("pushd custody projection debt abandoned after Python's close attempts")
 	return true
 }
 
