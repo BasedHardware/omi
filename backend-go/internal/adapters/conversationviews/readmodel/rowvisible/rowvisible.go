@@ -65,7 +65,7 @@ func settlingHidden(fields map[string]any, now float64, o readmodel.Visibility) 
 	if err != nil || !settling || !o.Presentation {
 		return settling, err
 	}
-	held, err := transcribingHold(fields)
+	held, err := transcribingHold(fields, true)
 	return !held, err
 }
 
@@ -228,11 +228,16 @@ func settlingFragment(d map[string]any, now float64, showHeld bool) (bool, error
 	return serverMinimum || batchShort, nil
 }
 
-// --- transcribing_hold.applies(stored=True) ---
+// --- transcribing_hold.applies(stored=...) ---
 
-func transcribingHold(row map[string]any) (bool, error) {
+// transcribingHold is applies(row, stored=stored). The read path calls it with stored=True,
+// where only a non-empty list counts as a transcript; stored=False counts any truthy value.
+func transcribingHold(row map[string]any, stored bool) (bool, error) {
 	segments, isList := row["transcript_segments"].([]any)
 	hasTranscript := isList && len(segments) > 0
+	if !stored {
+		hasTranscript = truthy(row["transcript_segments"])
+	}
 	// home_transcription_presentation_gate_enabled(): held on.
 	if row["status"] != "completed" {
 		return false, nil
