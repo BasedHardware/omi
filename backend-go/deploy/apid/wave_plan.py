@@ -654,7 +654,8 @@ def gate(observation: dict, name: str, revision: str, weight: int, accept_unobse
     # may have sent requests to the leaving pod, and the observation no longer describes one
     # steady pod set. It holds as its own reason, whatever else the window shows (SCA-9167).
     pods, start = observation.get('pods') or {}, (observation.get('window') or {}).get('start')
-    if not isinstance(pods.get('created'), dict) or not start:
+    if (not isinstance(pods.get('created'), dict) or not start
+            or len(pods['created']) != canary._count(pods.get('pods', 0)) or not pods['created']):
         raise ValueError('the observation must carry `window.start` and `pods.created` (wave_observe.py reads both)')
     replaced = sorted(n for n, t in pods['created'].items() if _utc(t) > _utc(start))
     if replaced:
