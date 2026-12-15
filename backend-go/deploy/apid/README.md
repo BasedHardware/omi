@@ -77,6 +77,22 @@ Firestore access is read-only. The canary route reads
 Redis serves the readiness check; any `updates` cache entries use Python's own
 `cache:` keys (`internal/adapters/updatesstore/README.md`).
 
+### Rate limits follow the incumbent's boost
+
+Python serves `max(1, int(base × RATE_LIMIT_BOOST))` for every policy outside its exempt list
+(`backend/utils/rate_limit_config.py`, `get_effective_limit`). The prod `backend` runs
+`RATE_LIMIT_BOOST=100`, with `RATE_LIMIT_BOOST_EXEMPT` and `RATE_LIMIT_SHADOW_MODE` unset
+(revision `backend-p715f3b8-04994`, read at `ro-prod` 2026-12-15T04:40Z). apid takes the boost
+as a typed flag, never from the environment: the chart's `rateLimitBoost` becomes
+`--rate-limit-boost`. `values-prod.yaml` sets it to 100. At 1 (apid's default) the chart omits
+the flag. The exempt list is compiled in, copied from Python's default; `cmd/apid`'s
+`TestBoostExemptIsPythonsDefault` fails when Python's list changes. Both services charge the
+same `rl:{policy}:{uid}` counters, so a split route never doubles anyone's allowance.
+
+Install order: an apid binary older than `--rate-limit-boost` rejects the flag and exits, so
+the install rolls back. Run the image-only step at this change's merge SHA or later before an
+`apid-install` with `rateLimitBoost` other than 1.
+
 ### Prerequisites, each separately approved
 
 1. Workload Identity binding for the service account: IAM, David's approval.

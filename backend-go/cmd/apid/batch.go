@@ -51,6 +51,7 @@ type batch struct {
 	githubConfig   githubreleases.Config
 	jwks           http.RoundTripper // Firebase key transport (see localAuth)
 	namespace      string
+	boost          float64 // RATE_LIMIT_BOOST of the incumbent (--rate-limit-boost); zero is 1.0
 	drain          <-chan struct{}
 	loops          []func(context.Context)
 	probes         map[string]func(context.Context) error // readiness of mounted units
@@ -98,6 +99,7 @@ func (b *batch) serve(ctx context.Context, opt options, reg registry, ready func
 
 func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Server, error) {
 	var err error
+	b.boost = opt.boost
 	if b.jwks, _, err = localAuth(os.Getenv("FIRESTORE_PROJECT"), os.Getenv("FIRESTORE_EMULATOR_HOST"), &b.githubConfig); err != nil {
 		return nil, err
 	}
@@ -370,5 +372,5 @@ func (b *batch) Take(ctx context.Context, limit apix.RateLimit, key string) (api
 	if err != nil || len(v.Items) != 2 {
 		return apix.Count{}, errors.New("rate counter unavailable")
 	}
-	return apix.Count{Current: v.Items[0].Int, TTLSeconds: v.Items[1].Int, Max: int64(limit.Max)}, nil
+	return apix.Count{Current: v.Items[0].Int, TTLSeconds: v.Items[1].Int, Max: b.effectiveMax(limit)}, nil
 }

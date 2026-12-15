@@ -1,5 +1,7 @@
 replicaCount: 0
 envStage: dev
+# Python's RATE_LIMIT_BOOST on the incumbent backend; apid multiplies its non-exempt limits by it.
+rateLimitBoost: 1
 trafficEnabled: false
 image:
   repository: apid
