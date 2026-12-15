@@ -28,6 +28,11 @@ import (
 // each of these cases; the message is fixed so it can be logged.
 var ErrUndecodable = errors.New("storedcodec: undecodable stored value")
 
+// ErrUnprovable means Python's result for this value cannot be reproduced exactly: Python may
+// decode it, or raise, where Go would decode it differently. A caller must not serve it and must
+// not swallow it as a decode failure; the request answers unavailable.
+var ErrUnprovable = errors.New("storedcodec: stored value outside what Go reproduces exactly")
+
 // The forms and outcomes of readmodel.Transcript.
 const (
 	formAbsent     readmodel.TranscriptForm = "absent"
@@ -84,12 +89,7 @@ func enhanced(c crypt.Codec, owner string, raw any, compressed bool) readmodel.T
 		return readmodel.Transcript{Form: formInline, Outcome: outcomeOK, Segments: deepCopyList(v)}
 	case string:
 		form = formEncrypted
-		payload := decrypt(c, owner, v)
-		if compressed {
-			parsed, err = hexZlibJSON(payload)
-		} else {
-			parsed, err = loadJSON([]byte(payload))
-		}
+		parsed, err = revealString(c, owner, v, compressed)
 	case []byte:
 		form = formCompressed
 		if !compressed {
@@ -98,6 +98,9 @@ func enhanced(c crypt.Codec, owner string, raw any, compressed bool) readmodel.T
 		parsed, err = zlibJSON(v)
 	default:
 		return readmodel.Transcript{Form: formInline, Outcome: outcomeUnavailable}
+	}
+	if errors.Is(err, ErrUnprovable) {
+		return readmodel.Transcript{Form: form, Outcome: outcomeUnavailable}
 	}
 	if err != nil {
 		return readmodel.Transcript{Form: form, Outcome: outcomeEmpty, Segments: []any{}}
@@ -119,6 +122,9 @@ func standard(raw any, compressed bool) readmodel.Transcript {
 			return readmodel.Transcript{Form: formCompressed, Outcome: outcomeUnavailable}
 		}
 		parsed, err := zlibJSON(v)
+		if errors.Is(err, ErrUnprovable) {
+			return readmodel.Transcript{Form: formCompressed, Outcome: outcomeUnavailable}
+		}
 		list, ok := parsed.([]any)
 		if err != nil || !ok || !allMaps(list) {
 			return readmodel.Transcript{Form: formCompressed, Outcome: outcomeDropped}
@@ -133,17 +139,14 @@ func standard(raw any, compressed bool) readmodel.Transcript {
 // RevealJSON is _reveal_json_value: a dict or list is returned as is; a string is decrypted
 // (falling back to itself, as encryption.decrypt does) and parsed, from lowercase-or-uppercase
 // hex of zlib when compressed; bytes are parsed from zlib when compressed. Anything else, and
-// every decode failure, is ErrUndecodable.
+// every decode failure, is ErrUndecodable. A value Go cannot decode exactly as Python does is
+// ErrUnprovable, which no caller may swallow.
 func RevealJSON(c crypt.Codec, owner string, raw any, compressed bool) (any, error) {
 	switch v := raw.(type) {
 	case map[string]any, []any:
 		return v, nil
 	case string:
-		payload := decrypt(c, owner, v)
-		if compressed {
-			return hexZlibJSON(payload)
-		}
-		return loadJSON([]byte(payload))
+		return revealString(c, owner, v, compressed)
 	case []byte:
 		if compressed {
 			return zlibJSON(v)
@@ -152,16 +155,16 @@ func RevealJSON(c crypt.Codec, owner string, raw any, compressed bool) (any, err
 	return nil, ErrUndecodable
 }
 
-// decrypt is utils/encryption.py:decrypt: on any failure it returns its input unchanged.
-func decrypt(c crypt.Codec, owner, envelope string) string {
-	if envelope == "" {
-		return envelope
+// revealString decrypts a stored string and parses it, from hex of zlib when compressed.
+func revealString(c crypt.Codec, owner, raw string, compressed bool) (any, error) {
+	payload, err := decrypt(c, owner, raw)
+	if err != nil {
+		return nil, err
 	}
-	plain, err := c.Open(owner, envelope)
-	if err != nil || !utf8.Valid(plain) {
-		return envelope
+	if compressed {
+		return hexZlibJSON(payload)
 	}
-	return string(plain)
+	return loadJSON([]byte(payload))
 }
 
 func hexZlibJSON(payload string) (any, error) {
@@ -221,49 +224,76 @@ func zlibJSON(data []byte) (any, error) {
 	return loadJSON(plain)
 }
 
-// loadJSON is json.loads on UTF-8 text: integers become int64, other numbers float64.
+// loadJSON is json.loads on UTF-8 text: integers become int64, other numbers float64. Where
+// Python's result differs from what Go can hold or decode, it is ErrUnprovable (see exact.go).
 func loadJSON(data []byte) (any, error) {
 	if !utf8.Valid(data) {
 		return nil, ErrUndecodable
 	}
+	if tooDeep(data) {
+		return nil, ErrUnprovable
+	}
+	v, err := decodeJSON(data)
+	if err != nil {
+		if pythonOnlyJSON(data) {
+			return nil, ErrUnprovable
+		}
+		return nil, ErrUndecodable
+	}
+	if loneSurrogate(data) {
+		return nil, ErrUnprovable
+	}
+	return numbers(v)
+}
+
+func decodeJSON(data []byte) (any, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	var v any
-	if dec.Decode(&v) != nil {
-		return nil, ErrUndecodable
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
 	}
 	if len(bytes.Trim(data[dec.InputOffset():], " \t\n\r")) != 0 {
 		return nil, ErrUndecodable
 	}
-	return numbers(v), nil
+	return v, nil
 }
 
-func numbers(v any) any {
+// numbers turns json.Number into int64 or float64. An integer beyond int64 is a Python int Go
+// cannot hold, so it is ErrUnprovable.
+func numbers(v any) (any, error) {
+	var err error
 	switch x := v.(type) {
 	case map[string]any:
 		for k, item := range x {
-			x[k] = numbers(item)
+			if x[k], err = numbers(item); err != nil {
+				return nil, err
+			}
 		}
 	case []any:
 		for i, item := range x {
-			x[i] = numbers(item)
+			if x[i], err = numbers(item); err != nil {
+				return nil, err
+			}
 		}
 	case json.Number:
 		s := x.String()
 		if !strings.ContainsAny(s, ".eE") {
-			if n, err := strconv.ParseInt(s, 10, 64); err == nil {
-				return n
+			n, err := strconv.ParseInt(s, 10, 64)
+			if err != nil {
+				return nil, ErrUnprovable
 			}
+			return n, nil
 		}
 		// Python's float() turns an out-of-range literal into ±inf. ParseFloat returns the
 		// same ±inf with ErrRange; a JSON number literal fails it in no other way.
 		f, err := strconv.ParseFloat(s, 64)
 		if err != nil && !errors.Is(err, strconv.ErrRange) {
-			return v
+			return nil, ErrUndecodable
 		}
-		return f
+		return f, nil
 	}
-	return v
+	return v, nil
 }
 
 func allMaps(list []any) bool {

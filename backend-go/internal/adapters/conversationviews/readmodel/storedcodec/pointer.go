@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"compress/zlib"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"math"
 	"regexp"
@@ -87,6 +89,7 @@ func lakeSegment(s string) bool {
 }
 
 type manifest struct {
+	cid   string
 	parts []string
 	tail  any
 	sizes []int64
@@ -110,13 +113,13 @@ func parseManifest(m map[string]any) (manifest, bool) {
 	}
 	codec := m["body_codec"]
 	if codec == nil {
-		return manifest{parts, tail, sizes, false}, true
+		return manifest{cid, parts, tail, sizes, false}, true
 	}
 	b, isBytes := tail.([]byte)
 	if codec != encryptedBodyCodec || !isBytes || len(b) < minEncryptedBody {
 		return manifest{}, false
 	}
-	return manifest{parts, tail, sizes, true}, true
+	return manifest{cid, parts, tail, sizes, true}, true
 }
 
 // manifestParts: 1 to 128 distinct lowercase sha256 hex ids.
@@ -198,24 +201,23 @@ func multipart(c crypt.Codec, owner string, m map[string]any, pointer func(map[s
 	if !ok || pointer == nil {
 		return nil, false
 	}
-	// owner_encrypted_binary_v2 parts are AES-GCM sealed with associated data, which
-	// crypt.Codec cannot open yet. Python decodes them; this answers unavailable.
-	if man.coded {
-		return nil, false
-	}
 	blobs, err := pointer(m)
 	if err != nil || len(blobs) != len(man.parts) {
 		return nil, false
 	}
 	for i, b := range blobs {
-		if !validBlob(b) || blobID(b) != man.parts[i] {
+		if !validBlob(b) || blobID(b) != man.parts[i] || (man.coded && !sealedBody(b)) {
 			return nil, false
 		}
+	}
+	var aad []byte
+	if man.coded {
+		aad = bodyAAD(owner, man.cid)
 	}
 	remaining := int64(maxDecodedBytes)
 	var segments []any
 	for i, b := range append(blobs, man.tail) {
-		part, used, ok := decodePart(c, owner, b, min(remaining, man.sizes[i]))
+		part, used, ok := decodePart(c, owner, aad, b, min(remaining, man.sizes[i]))
 		if !ok {
 			return nil, false
 		}
@@ -225,18 +227,79 @@ func multipart(c crypt.Codec, owner string, m map[string]any, pointer func(map[s
 	return segments, true
 }
 
-// decodePart is transcript_multipart._decode_part without a body codec.
-func decodePart(c crypt.Codec, owner string, blob any, limit int64) ([]any, int64, bool) {
+// sealedBody is the owner_encrypted_binary_v2 shape check: bytes of at least nonce, tag and
+// one byte.
+func sealedBody(v any) bool {
+	b, ok := v.([]byte)
+	return ok && len(b) >= minEncryptedBody
+}
+
+// bodyAAD is transcript_multipart._body_aad: json.dumps([format, codec, uid, cid],
+// separators=(',', ':')) with Python's default ASCII escaping.
+func bodyAAD(owner, cid string) []byte {
+	var b strings.Builder
+	b.WriteByte('[')
+	for i, s := range []string{multipartFormat, encryptedBodyCodec, owner, cid} {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		pyJSONString(&b, s)
+	}
+	b.WriteByte(']')
+	return []byte(b.String())
+}
+
+// pyJSONString writes s as Python's json.dumps(ensure_ascii=True) does: everything outside
+// printable ASCII is escaped, astral characters as a surrogate pair.
+func pyJSONString(b *strings.Builder, s string) {
+	b.WriteByte('"')
+	for _, r := range s {
+		switch {
+		case r == '"' || r == '\\':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\r':
+			b.WriteString(`\r`)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case r == '\b':
+			b.WriteString(`\b`)
+		case r == '\f':
+			b.WriteString(`\f`)
+		case r >= 0x20 && r < 0x7f:
+			b.WriteRune(r)
+		case r > 0xffff:
+			r -= 0x10000
+			fmt.Fprintf(b, `\u%04x\u%04x`, 0xd800+(r>>10), 0xdc00+(r&0x3ff))
+		default:
+			fmt.Fprintf(b, `\u%04x`, r)
+		}
+	}
+	b.WriteByte('"')
+}
+
+// decodePart is transcript_multipart._decode_part. aad is nil without a body codec.
+func decodePart(c crypt.Codec, owner string, aad []byte, blob any, limit int64) ([]any, int64, bool) {
 	var data []byte
 	switch b := blob.(type) {
 	case []byte:
 		data = b
+		if aad != nil {
+			var err error
+			if data, err = c.OpenAAD(owner, base64.StdEncoding.EncodeToString(b), aad); err != nil {
+				return nil, 0, false
+			}
+		}
 	case string:
-		plain := decrypt(c, owner, b)
-		if plain == b {
+		if aad != nil {
 			return nil, 0, false
 		}
-		var err error
+		plain, err := decrypt(c, owner, b)
+		if err != nil || plain == b {
+			return nil, 0, false
+		}
 		if data, err = fromHex(plain); err != nil {
 			return nil, 0, false
 		}
