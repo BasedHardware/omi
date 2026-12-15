@@ -341,13 +341,17 @@ Each wave lists its whole cumulative `canary.allowlist`, and each is one path ru
 | 2D | none | 9 (POST) | desktop: `/v2/agent/provision`, `/v2/agent/vm/stop-self`; edge: `/v1/jit/trigger-feedback`, `/v1/jit/proactivity/reservations`, `/v1/proactivity/items/*` (`{item_id}/outcomes`); staged-tasks: `/v1/staged-tasks/migrate`, `/v1/staged-tasks/migrate-conversation-items`, `/v1/action-items/restore-legacy-conversation-items`, `/v1/candidates/migrate-staged` |
 | receipts-wait | `synchttp-receipts-wait` | 1 (POST) | `/v2/sync-local-files/receipts/wait`, stages 0, 10, 50, 100 |
 
-`GET /v1/conversations/count` left 2C on 2026-12-15 (SCA-9191). Python counts with a Firestore
-`count()` aggregation (`backend/database/conversations.py` `get_conversations_count`: about one read
-per 1,000 matches, no cap, always 200). Go walks up to 2,000 candidate documents
-(`internal/adapters/conversationviews/collection.go` `Count`), so it bills far more reads for a
-heavy user and answers 503 past the cap (`walkCandidates` returns `ErrUnsupported`). A 10% stage
-on a route this quiet (288 requests a day) would rarely see either. The route returns to a wave once
-Go counts by aggregation and replays clean. 2C's latency cap stays as measured with it: the gate's
+`GET /v1/conversations/count` left 2C on 2026-12-15 (SCA-9191). Go walks up to 2,000 candidate
+documents (`internal/adapters/conversationviews/collection.go` `Count`) and answers 503 past them
+(`walkCandidates` returns `ErrUnsupported`). Python (`backend/database/conversations.py`
+`get_conversations_count`, `database/conversation_visibility_counts.py`) takes a base `count()`,
+subtracts the hidden layers (more `count()`s when unfiltered; streams of up to 10,001 rows when
+filtered, answering 503 "Filtered conversation count exceeds scan budget" past 10,000), and
+streams deleted rows, Dream duplicates and live bridge holds. So Go 503s where Python still
+serves, and Go's walk also counts two row kinds differently (a tombstone marker without
+`deleted: true`; `sync_merged_into` without `deleted: true`). A 10% stage on a route this quiet
+(288 requests a day) would rarely see either. The route returns to a wave once Go ports Python's
+arithmetic and replays clean. 2C's latency cap stays as measured with it: the gate's
 incumbent-relative limit is the lower one.
 
 2D's POSTs write nothing on either side: Python answers them with 410 tombstones, inert stubs,
