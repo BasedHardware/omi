@@ -1,14 +1,15 @@
 # Prod release prod-omi-apid in prod-omi-backend (README.md, Prod wiring). Installed only by
 # gcp_backend.yml mode=apid-install, which supplies image.digest and pins canary.weight=0 and
 # trafficEnabled=false: the release publishes the standalone NEG's endpoints and no traffic.
-replicaCount: 2
+# SCA-9167: five available pods give a 625m CPU budget at 50% of requests.
+replicaCount: 6
 envStage: prod
 # The prod backend's RATE_LIMIT_BOOST (Cloud Run backend revision backend-p715f3b8-04994, read at
 # ro-prod 2026-12-15T04:40Z). apid serves Python's effective limits only when this matches it.
 rateLimitBoost: 100
 trafficEnabled: false
 # The wave gate and the deletion-gate counters (omi_apid_*) need apid's /metrics in Managed
-# Prometheus: two pods, one 15 s scrape target each.
+# Prometheus: one 15 s scrape target per pod.
 podMonitoring:
   enabled: true
 image:
@@ -16,7 +17,7 @@ image:
   tag: ""
   # Supplied at install time: --set-string image.digest=sha256:...
   digest: ""
-# A read-only Go binary: small requests so two pods schedule on busy nodes, room to burst.
+# A read-only Go binary: small requests so pods schedule on busy nodes, room to burst.
 resources:
   requests:
     cpu: 250m

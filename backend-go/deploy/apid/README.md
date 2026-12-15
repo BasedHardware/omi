@@ -12,8 +12,8 @@ the binary's own `--probe` command inside the container. With
 `podMonitoring.enabled` (prod), ops binds `0.0.0.0:9090` instead (read-only mode only; it serves
 `/healthz`, `/readyz` and `/metrics`, and the Service never publishes it), and a Managed Prometheus
 `PodMonitoring` scrapes `/metrics` every 15 s, labelled `service_name` and `revision` like
-workerd and pushd: two pods, one target each. The 35-second grace
-covers HTTP shutdown and the final ops shutdown. `trafficEnabled` stays false:
+workerd and pushd: six production pods, one target each. The 45-second grace
+covers the 25-second preStop, HTTP shutdown and the final ops shutdown. `trafficEnabled` stays false:
 the only traffic admission is the canary below. To return to dark idle, set
 `replicaCount=0`.
 
@@ -58,7 +58,7 @@ redisPasswordSecret: {name: prod-omi-backend-secrets, key: REDIS_DB_PASSWORD}
 redisPort: "13151"  # literal in every prod chart; the ConfigMap has no port key
 ```
 
-`values-prod.yaml` carries that wiring at two replicas with the canary enabled at
+`values-prod.yaml` carries that wiring at six replicas with the canary enabled at
 weight 0, and loads waves 2A to 2C (below). Release installs it only through
 `.github/workflows/gcp_backend.yml`:
 
@@ -68,7 +68,7 @@ weight 0, and loads waves 2A to 2C (below). Release installs it only through
 2. `mode=apid-install` with `apid_digest` checks that the image carries the admitted
    revision or backend-go tree and that the `prod-omi-apid` account exists, then runs
    `helm upgrade --install prod-omi-apid` with `--set canary.weight=0
-   --set trafficEnabled=false` after `values-prod.yaml`, and verifies 2/2 ready pods
+   --set trafficEnabled=false` after `values-prod.yaml`, and verifies 6/6 ready pods
    on that digest and the `prod-apid-neg` annotation. It changes no URL-map rule.
 3. `mode=apid-rollback` with `apid_helm_revision` restores an earlier weight-0 revision.
 
