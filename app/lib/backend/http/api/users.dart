@@ -21,6 +21,7 @@ import 'package:omi/models/subscription.dart';
 import 'package:omi/models/user_usage.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/pendant_journal/runtime.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart' show PendantStopQuestionAnsweredReason;
@@ -351,17 +352,24 @@ Future<bool?> getStoreRecordingPermission() async {
 }
 
 Future<bool> deletePermissionAndRecordings() async {
+  final auth = AuthService.instance;
+  final session = auth.captureSessionSnapshot();
+  if (session == null) return false;
+  bool current() => auth.isSessionSnapshotCurrent(session);
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/store-recording-permission',
     headers: {},
     method: 'DELETE',
+    canSend: current,
     body: '',
   );
   if (response == null) return false;
   Logger.debug('deletePermissionAndRecordings response: ${response.body}');
   if (response.statusCode != 200) return false;
   final data = wire.GeneratedUserStatusResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
-  return data.status == 'ok';
+  if (data.status != 'ok' || !current()) return false;
+  await PendantJournal.instance.erase(session.ownerUid, pendingOnly: false, authorized: current);
+  return true;
 }
 
 Future<bool> setPrivateCloudSyncEnabled(
