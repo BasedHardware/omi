@@ -349,6 +349,20 @@ wave's measured 24 h traffic (`dailyRequests` in `waves.json`). It is at least 1
 expecting fewer requests than the floor (2D) cannot be planned forward without
 `--accept-low-traffic "<who accepted>"`, which `plan` echoes on stderr for the stage receipt.
 
+**Latency cap per wave** (lead decision on SCA-9164, 2026-12-15). The p99 limit is
+`min(maxP99Ms, max(1.25 x incumbent, incumbent + 50 ms))` in the same window, so the ratio binds
+and the cap only backstops. Load-balancer latency includes the client's transfer, so a wave whose
+incumbent is slow needs a cap above it: 1.25 x its slowest route's p99, rounded up to 5 s. Measured
+at `ro-prod` from load-balancer logs, 2026-12-14T05:41Z to 2026-12-15T05:41Z (rows read = the
+24 h request counts above):
+
+| Wave | Incumbent p99, all routes | Slowest three routes (p99, requests) | Cap |
+| --- | ---: | --- | ---: |
+| 2A | 9,255 ms | `update-feed/windows` 11,622 ms (17); `download/latest` 10,930 ms (21); `download/windows` 10,467 ms (6) | 15,000 ms |
+| 2B | 885 ms | `jit/knowledge-ledger/prompt-snapshot` 15,965 ms (58); `scores` 2,699 ms (43); `static-map` 2,215 ms (24) | 20,000 ms |
+| 2C | 1,711 ms | `conversations/count` 7,290 ms (288); `review/changes` 1,574 ms (58); `desktop/messages/reconcile` 1,267 ms (245) | 10,000 ms |
+| 2D | 159 ms | `restore-legacy-conversation-items` 159 ms (3); no other traffic | default 1,000 ms |
+
 The limits are `canary.json`'s, except that the content type is left out (a wave mixes XML,
 redirects and JSON), plus each wave's own `stages` and `slo` in `waves.json`. receipts-wait
 holds an empty wait about 20 s by design (incumbent day of 2026-12-14: 2,023,561 requests, 5

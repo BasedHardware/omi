@@ -418,9 +418,10 @@ def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ce
     assert int(61644 / 24 * 0.10 / 2) == 128  # 2A, sized
     assert 3171 / 24 * 0.10 / 2 < 10 <= 3171 / 24 * 0.10  # 2C: the floor, and still plannable
     assert [w["name"] for w in wave_plan.CONTRACT["waves"] if wave_plan.low_traffic(w)] == ["2D"]
-    # Every other gate condition is canary.json's.
-    assert {k: v for k, v in wave_plan.slo(wave_plan.wave("2C")).items() if k != "minCanaryRequests"} == {
-        k: v for k, v in wave_plan.SLO.items() if k != "minCanaryRequests"}
+    # Every other gate condition is canary.json's, apart from the measured latency cap.
+    own = ("minCanaryRequests", "maxP99Ms")
+    assert {k: v for k, v in wave_plan.slo(wave_plan.wave("2C")).items() if k not in own} == {
+        k: v for k, v in wave_plan.SLO.items() if k not in own}
 
 
 def test_a_wave_below_the_request_floor_needs_a_named_acceptance(tmp_path):
@@ -534,6 +535,23 @@ def observation(name="2A", weight=10, **changes):
 
 def decision(result):
     return {k: result[k] for k in ("decision", "to_weight", "reasons")}
+
+
+def test_2a_latency_is_bound_by_the_incumbent_not_the_absolute_cap():
+    # 2A's incumbent p99 is 9 to 12 s (load-balancer latency includes the client's transfer).
+    # The 15 s cap only backstops; the ratio rule in the same window is the binding limit.
+    assert wave_plan.slo(wave_plan.wave("2A"))["maxP99Ms"] == 15000
+    same = observation(canary__p99_ms=9000, incumbent__p99_ms=9000)
+    assert decision(wave_plan.gate(same, "2A", REVISION, 10))["decision"] == "ADVANCE"
+    slower = observation(canary__p99_ms=11300, incumbent__p99_ms=9000)  # > 1.25 x 9000, < 15000
+    assert decision(wave_plan.gate(slower, "2A", REVISION, 10)) == {"decision": "ROLLBACK", "to_weight": 0, "reasons": ["p99"]}
+    over_cap = observation(canary__p99_ms=15100, incumbent__p99_ms=14000)  # within ratio, above cap
+    assert decision(wave_plan.gate(over_cap, "2A", REVISION, 10))["reasons"] == ["p99"]
+
+
+def test_measured_latency_caps_per_wave():
+    caps = {name: wave_plan.slo(wave_plan.wave(name))["maxP99Ms"] for name in ("2A", "2B", "2C", "2D")}
+    assert caps == {"2A": 15000, "2B": 20000, "2C": 10000, "2D": wave_plan.SLO["maxP99Ms"]}
 
 
 def test_gate_advances_10_to_100_and_serves_at_100():
