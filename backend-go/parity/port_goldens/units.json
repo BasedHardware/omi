@@ -49,6 +49,23 @@
       "recoverable": false,
       "routes": [],
       "rules": []
+    },
+    "updates-releases": {
+      "case_floor": 1,
+      "go_paths": [
+        "internal/api/updates/**",
+        "internal/adapters/updatesstore/**",
+        "internal/adapters/githubreleases/**"
+      ],
+      "kind": "http",
+      "lane": "apid-2a",
+      "python_sources": [
+        "backend/routers/firmware.py",
+        "backend/utils/github_releases.py"
+      ],
+      "recoverable": false,
+      "routes": [],
+      "rules": []
     }
   },
   "version": 1

@@ -48,8 +48,8 @@ The process remembers the highest generation read from Firestore per channel.
 
 ## Intentional differences from Python
 
-The Go unit distinguishes upstream failure from an empty release list (U1–U3).
+A failed release-list refresh with no last-known-good list serves what it read, possibly nothing, cached for 60 s and never recorded as last good, as Python does (U1 matched 2026-12-15; Go answered 503 before).
 The shell authenticates the admin manifest request before decoding it (U4).
 Go skips random reconciliation scans and reads pointers only on macOS (U6–U7).
 A missing publication timestamp falls back to creation time (U10).
-Closed query sets reject trailing newlines (U11).
+Closed query sets reject trailing newlines, as Python's pydantic-core patterns do (U11 is not a departure).
