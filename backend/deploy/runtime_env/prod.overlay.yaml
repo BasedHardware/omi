@@ -2445,9 +2445,15 @@ overlay:
           # Allowance-exhausted provider-STT units park 24 h between admission re-checks on this service
           # (David 2026-11-13; interim until a plan change or renewal wakes held units). At 2 h, 83% of
           # provider-stt queue wakes were re-checks of units still refused. 86400 is the code's maximum;
-          # a higher value falls back to the 1800 s default. GPU-lane admission runs on backend-sync and
-          # keeps 7200. Kill switch: '7200' restores the previous cycle.
+          # a higher value falls back to the 1800 s default. Kill switch: '7200' restores the previous cycle.
           BATCH_ALLOWANCE_HOLD_RETRY_SECONDS: {value: '86400', category: ops_kill}
+          # GPU-lane spend admission (authorize-compute) is also served here (SCA-5987 Track 1A, David
+          # 2026-12-14 A1) and keeps backend-sync's 2 h hold; the provider-STT lane above keeps 24 h. Same
+          # spend policy as backend-sync: the backfill day cap below is pinned to sync's value.
+          # Rollback: remove this line, the admission audience and the backfill pin (the worker falls back first).
+          BATCH_ALLOWANCE_GPU_HOLD_RETRY_SECONDS: {value: '7200', category: ops_kill}
+          # Binds only when SYNC_BACKFILL_ADMISSION_LIMITS=true; mirrors backend-sync for GPU admission parity.
+          SYNC_BACKFILL_GLOBAL_DAILY_HOURS: {value: '1665', category: rollout}
           # The outbox sweep repairs a lost wake only for rows younger than this. At the 14-day default a
           # held row whose 24 h due time crossed day 14 could lose its last wake with no repair. 30 days is
           # the staging bucket's lifecycle: repair stays available for as long as the audio can still be
@@ -2503,6 +2509,11 @@ overlay:
           # Lead hold: keep disabled until newly admitted words have independent acoustic evidence.
           BATCH_PIPELINE_GUARDED_LONG_RECOVERY_MAX_SECONDS: {value: '0', category: ops_kill}
           BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE:
+            value: https://backend-integration-hhibjajaja-uc.a.run.app
+            category: service_auth
+          # The GPU worker's OIDC audience for authorize-compute only (SCA-5987 Track 1A). Every other worker
+          # route keeps BATCH_PIPELINE_WORKER_AUDIENCE, which stays empty here (403).
+          BATCH_PIPELINE_ADMISSION_AUDIENCE:
             value: https://backend-integration-hhibjajaja-uc.a.run.app
             category: service_auth
           # Recovery must not wait behind legacy transcription retries.

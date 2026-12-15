@@ -34,7 +34,10 @@ def verify_worker(request: Request) -> int:
 
     audience = os.getenv('BATCH_PIPELINE_WORKER_AUDIENCE', '').strip()
     invoker = os.getenv('BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT', '').strip()
-    if request.url.path == '/v2/batch-pipeline/recover-quarantine':
+    if request.url.path == '/v2/batch-pipeline/authorize-compute':
+        # A host can serve GPU spend admission without the rest of the worker RPC (SCA-5987 Track 1A).
+        audience = os.getenv('BATCH_PIPELINE_ADMISSION_AUDIENCE', '').strip() or audience
+    elif request.url.path == '/v2/batch-pipeline/recover-quarantine':
         audience = os.getenv('BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE', '').strip()
         invoker = os.getenv('SYNC_TASKS_INVOKER_SA', '').strip()
     elif request.url.path in {
