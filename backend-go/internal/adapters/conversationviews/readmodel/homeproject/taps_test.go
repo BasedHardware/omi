@@ -1,6 +1,8 @@
 package homeproject
 
 import (
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,8 +35,8 @@ func TestRecordedTaps(t *testing.T) {
 	taps := readmodeltest.Load(t, "testdata/goldens")
 	count := map[string]int{}
 	for _, tap := range taps {
-		if tap.Error != "" {
-			t.Errorf("%s %s: Python raised %s; no raise is expected in this corpus", tap.Case, tap.Oracle, tap.Error)
+		if tap.Error != "" && tap.Oracle != oracleAdmissions {
+			t.Errorf("%s %s: Python raised %s; only read_admissions raises in this corpus", tap.Case, tap.Oracle, tap.Error)
 			continue
 		}
 		in := of[map[string]any](t, unmaskTaps(readmodeltest.Input(t, tap)))
@@ -74,10 +76,31 @@ func TestRecordedTaps(t *testing.T) {
 			}
 			got = rows
 		case oracleAdmissions:
-			// Admissions are a read the integration makes and passes in as ListRowInputs.Admission
-			// or DetailHold's a; offline, Python answers none for every row, so every hold tap
-			// above ran with admission None, as Go's nil.
-			got = map[string]any{}
+			// read_admissions is _pending_admission over every row with an id, then a job read the
+			// integration makes. C10 owns the predicate: it raises where Python raises, and Python
+			// answers only for rows it selects. The answers reach C10 as ListRowInputs.Admission
+			// and DetailHold's a (the composed test below).
+			pending := map[string]bool{}
+			for _, r := range of[[]any](t, in["rows"]) {
+				row := of[map[string]any](t, r)
+				if id, ok := row["id"].(string); ok && id != "" && p.pendingAdmission(row) {
+					pending[id] = true
+				}
+			}
+			if tap.Error != "" {
+				if p.err == nil || !strings.HasPrefix(tap.Error, "TypeError") {
+					t.Errorf("%s %s: Python raised %s, Go raises %v", tap.Case, tap.Oracle, tap.Error, p.err)
+				}
+				continue
+			}
+			answered := map[string]any{}
+			for id, state := range of[map[string]any](t, want) {
+				if !pending[id] || (state != "processing" && state != "allowance_held") {
+					t.Errorf("%s: Python answers %v for %s, which Go does not select", tap.Case, state, id)
+				}
+				answered[id] = state
+			}
+			got = answered
 		default:
 			t.Errorf("%s: oracle %s has no Go step", tap.Case, tap.Oracle)
 			continue
@@ -95,19 +118,43 @@ func TestRecordedTaps(t *testing.T) {
 // ListRow from its home_step input equals Python's redacted row, and each detail
 // DetailHold from its transcribing_hold input equals Python's historical projection.
 func TestRecordedListRowsAndDetailHolds(t *testing.T) {
-	taps := readmodeltest.Load(t, "testdata/goldens", oracleHomeStep, oracleHold, oracleHistorical, oracleRedact)
-	var list, detail int
+	taps := readmodeltest.Load(t, "testdata/goldens", oracleAdmissions, oracleHomeStep, oracleHold, oracleHistorical, oracleRedact)
+	var list, detail, refused int
+	admissions := map[string]any{} // the case's read_admissions answer, by row id
 	for i := 0; i < len(taps); i++ {
 		tap := taps[i]
 		switch tap.Oracle {
+		case oracleAdmissions:
+			admissions = map[string]any{}
+			if tap.Error == "" {
+				admissions = of[map[string]any](t, readmodeltest.Return(t, tap))
+				continue
+			}
+			// Python raises before it projects any row, so the request answers 500: Go must
+			// refuse the page, whatever admission the integration passes.
+			var raised bool
+			for _, r := range of[[]any](t, unmaskTaps(readmodeltest.Input(t, tap)["rows"])) {
+				_, err := ListRow(of[map[string]any](t, r), readmodel.ListRowInputs{Now: tapNow, Config: tapConfig})
+				var raise *RaiseError
+				raised = raised || errors.As(err, &raise)
+			}
+			if !raised {
+				t.Errorf("%s: Python raised %s in read_admissions; Go serves every row", tap.Case, tap.Error)
+			}
+			refused++
 		case oracleHomeStep:
 			// finish_page: home_step, hold(home_list), historical, redact, per row.
 			if i+3 >= len(taps) || taps[i+3].Oracle != oracleRedact || taps[i+3].Case != tap.Case {
 				t.Fatalf("%s: home_step tap %d not followed by its redaction", tap.Case, i)
 			}
 			in := of[map[string]any](t, unmaskTaps(readmodeltest.Input(t, tap)))
-			served, err := ListRow(of[map[string]any](t, in["row"]), readmodel.ListRowInputs{
-				ShowHeld: of[bool](t, in["show_held"]), Now: tapNow, Config: tapConfig,
+			row := of[map[string]any](t, in["row"])
+			var adm *readmodel.Admission
+			if id, ok := row["id"].(string); ok {
+				adm = admissionOf(t, tap, admissions[id])
+			}
+			served, err := ListRow(row, readmodel.ListRowInputs{
+				ShowHeld: of[bool](t, in["show_held"]), Admission: adm, Now: tapNow, Config: tapConfig,
 			})
 			if err != nil {
 				t.Errorf("%s: ListRow: %v", tap.Case, err)
@@ -140,7 +187,7 @@ func TestRecordedListRowsAndDetailHolds(t *testing.T) {
 			t.Fatalf("%s: unpaired %s tap %d", tap.Case, tap.Oracle, i)
 		}
 	}
-	t.Logf("%d list rows and %d detail holds composed", list, detail)
+	t.Logf("%d list rows and %d detail holds composed; %d raising pages refused", list, detail, refused)
 }
 
 func admissionOf(t *testing.T, tap readmodeltest.Tap, v any) *readmodel.Admission {
