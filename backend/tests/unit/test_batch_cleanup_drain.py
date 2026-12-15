@@ -208,6 +208,7 @@ def test_a_pass_reads_several_pages_and_never_steps_back_over_rows_it_deleted(mo
     table = Table(1200)
     monkeypatch.setattr(retention.queries, 'due_artifacts', table.due)
     monkeypatch.setattr(retention.queries, 'late_sweep_owners', lambda *a: [])
+    monkeypatch.setattr(retention, '_read_legal_holds', lambda _limit: [])
     monkeypatch.setattr(retention, 'mirror_refresh', lambda *args: None)
     retention.CLEANUP.reset()
     store = Store(table)
