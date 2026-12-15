@@ -127,9 +127,6 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "POST /api/omi/fair-use/user/[uid]/reset": "users:write",
   "POST /api/omi/fair-use/user/[uid]/set-stage": "users:write",
   "POST /api/omi/fair-use/user/[uid]/resolve-event/[eventId]": "users:write",
-  "GET /api/omi/feedback/reports/[reportDate]": "users:read",
-  "POST /api/omi/feedback/reports/[reportDate]": "users:write",
-  "GET /api/omi/feedback/events/[eventId]/context": "users:read",
   "GET /api/omi/notifications/user-notifications": "users:read",
   "POST /api/omi/notifications/regenerate": "users:write",
 
