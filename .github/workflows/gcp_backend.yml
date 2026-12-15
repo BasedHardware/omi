@@ -736,10 +736,6 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
-          # Admission reads the commit graph, .github/scripts and one floor blob (fetched on demand).
-          # A full clone took 2m50s of this job's 3.5 min (SCA-9154); blobless+sparse skips the ~1 GB tree.
-          filter: blob:none
-          sparse-checkout: .github/scripts
 
       - name: Verify exact admitted main source
         id: admitted_source
@@ -829,8 +825,6 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ steps.admitted_source.outputs.admitted_sha }}
-          # The readiness composite checks out its own backend/database; stay sparse in this blobless clone.
-          sparse-checkout: backend/database
 
       - name: Checkout immutable Firestore gate controls
         uses: actions/checkout@v7
