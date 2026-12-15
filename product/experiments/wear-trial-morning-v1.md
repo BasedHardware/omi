@@ -1,0 +1,52 @@
+# Morning reminder and first week email
+
+Nik approved these two independent experiments on 2026-12-15. Neither changes a subscription.
+Both use a stable 50/50 split, keyed independently by account. The controls keep existing messages.
+PostHog receives $feature_flag_called with the arm on assignment. Its flags have zero targeting.
+A person in both experiments counts in both. Report overlap by arm before reading lift.
+
+## Morning reminder
+
+The notifications job reads the backend-only Omi rule `wear-trial-morning-v1` in the existing
+10:00 local silent-device pass. A missing or inactive rule leaves that pass unchanged. The arm is
+`control` below 0.5 on the Omi hash of `wear-trial-morning-v1-arm` and uid, otherwise `test`.
+The launch cohort is frozen at 566 renewing Stripe trials with matching customer, subscription,
+proven phone-relayed pendant recording, timezone and token. Assignment occurs on the first eligible
+trial morning. The 293 control and 273 test accounts are upper bounds. Exclude lost eligibility
+before dispatch. Keep every assigned owner in the readout, including failed deliveries.
+
+The operator refreshes one private document in the named flag database, path
+`wear_experiments/wear-trial-morning-v1`. The field `as_of` is UTC Unix seconds. Each `members`
+key is SHA-256 of uid, a colon and the current subscription ID. Its value is the live trial
+start and end as Unix seconds. The operator rechecks the frozen membership against Stripe and
+Firestore each refresh and omits cancelled, paused, expired, mismatched and opted-out accounts.
+Only renewing conversions on the same subscription stay for 28 days after trial. The job skips
+the experiment for missing, future or 90-minute-old data. No Stripe credentials in the job.
+Read budget is one point read per active pass, at most 96 scheduled reads per day.
+
+Test uses seven rotating practical tips during trial. A Redis claim limits this to once per local
+date, at least 20 hours apart and at most 350 daily trial attempts per UTC day. Each attempt holds
+the existing seven-day silent push cooldown. After trial, only the existing 24–72 hour window
+can qualify. Test also requires an entire missed local day and no recent upload or listen signal.
+Control keeps the existing 24–72 hour copy and cadence. No simultaneous first-week or skip-day
+experiment. `Wear Morning Push Experiment Result` records treatment, daily and FCM acceptance,
+which does not prove a screen impression. Disable the Omi rule to stop experimental sends.
+
+## First week email
+
+Omi Support owns `wear-starter-email-v1` and its frozen, consented audience of recent trial or
+paid starts with pendant evidence. Existing mail continues in both arms. Test adds one email
+about remembering commitments. Remove suppressions and overlapping sends before dispatch.
+Record both arms before delivery. Use acceptance and delivery receipts separately. Stop at
+the sender. Never rerandomize a trial on conversion.
+
+## Decision
+
+Compare mean hours per assigned owner including zeroes for local days 1–7 after first assignment.
+Deduplicate Mobile Device Health Daily by person and date, take the latest connected_time_fraction
+times 24 and allow three days for late uploads. This is connected time. Check actual recording
+days, missing telemetry by arm and connected time without audio before attributing a wear gain.
+Check daily for duplicate or wrong-arm treatment, opt-outs and cancellations. Stop for a wrong-arm
+send or duplicate. Review safety on day seven, then read the mature cohort once. Require a positive
+lower 95% confidence bound on the difference in means with no safety regression to expand.
+Report an inconclusive result when underpowered. No automatic widening of either mailing list.

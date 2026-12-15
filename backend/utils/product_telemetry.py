@@ -91,6 +91,7 @@ CAPTURE_MARK_EVENTS = frozenset({'Capture Day Marked'})
 EXPERIMENT_EVENTS = frozenset(
     {
         '$feature_flag_called',
+        'Wear Morning Push Experiment Result',
         'First Week Silence Day Recorded',
         'First Week Recording Days',
         'Skip Day Silence Day Recorded',
@@ -297,7 +298,7 @@ def emit_product_event(
         )
         if timestamp is not None:
             capture_args['timestamp'] = timestamp
-        if event in BILLING_EVENTS and properties.get('$insert_id'):
+        if (event in BILLING_EVENTS or event == '$feature_flag_called') and properties.get('$insert_id'):
             capture_args['uuid'] = properties['$insert_id']
             if properties.get('occurred_at'):
                 capture_args['timestamp'] = datetime.fromisoformat(properties['occurred_at'].replace('Z', '+00:00'))
