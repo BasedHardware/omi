@@ -28,6 +28,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
 
@@ -131,9 +132,10 @@ func TestSyncAudioMatchesPython(t *testing.T) {
 	var golden struct {
 		Fingerprint string      `json:"fingerprint"`
 		Source      string      `json:"source"`
+		Legacy      string      `json:"legacy"`
 		Cases       []audioCase `json:"cases"`
 	}
-	if err = json.Unmarshal(raw, &golden); err != nil || len(golden.Cases) < 22 || len(golden.Source) != 64 {
+	if err = json.Unmarshal(raw, &golden); err != nil || len(golden.Cases) < 23 || len(golden.Source) != 64 {
 		t.Fatal(err)
 	}
 	db := docstoretest.Open(t)
@@ -146,7 +148,10 @@ func TestSyncAudioMatchesPython(t *testing.T) {
 			row := sampleAudio(golden.Fingerprint)
 			media.missing.Store(tc.Name == "missing_chunks")
 			media.terminal.Store(tc.Name == "terminal")
+			media.legacy.Store(tc.Name == "filename_clock")
 			switch tc.Name {
+			case "filename_clock":
+				row["audio_files"] = []any{map[string]any{"id": "part", "chunk_timestamps": []float64{1}, "source_fingerprint": golden.Legacy}}
 			case "pcm":
 				row["audio_files"] = []any{map[string]any{"id": "part", "chunk_timestamps": []float64{1, 1.001}, "source_fingerprint": golden.Source}}
 			case "no_audio", "empty":
@@ -274,8 +279,9 @@ type audioStorage struct {
 	t                            *testing.T
 	data                         map[string][]byte
 	calls, reads, ranged, writes atomic.Int32
-	missing, terminal            atomic.Bool
-	onRead                       atomic.Pointer[func()]
+	missing, terminal, legacy    atomic.Bool
+	onRead, onWrite              atomic.Pointer[func()]
+	rollbacks                    atomic.Int32
 }
 
 func audioPlayer(t *testing.T, db docstoretest.Bench) (*syncaudio.Player, *audioStorage) {
@@ -301,7 +307,7 @@ func audioPlayer(t *testing.T, db docstoretest.Bench) (*syncaudio.Player, *audio
 	}
 	fence := pushdowner.Store{Docs: db.Store, Clock: clock.System{}}
 	return &syncaudio.Player{Objects: client.Objects, Cache: "demo", Sources: []string{"demo"}, Clock: clock.System{},
-		Codec: codec, Store: syncaudio.Reader{Docs: db.Store}, CheckWrite: fence.CheckWrite, Sign: func(_ context.Context, key string, ttl time.Duration) (string, error) {
+		Codec: codec, Store: syncaudio.Reader{Docs: db.Store}, LoadForWrite: fence.LoadForWrite, Sign: func(_ context.Context, key string, ttl time.Duration) (string, error) {
 			if ttl != time.Hour {
 				t.Errorf("expiry %s", ttl)
 			}
@@ -311,6 +317,14 @@ func audioPlayer(t *testing.T, db docstoretest.Bench) (*syncaudio.Player, *audio
 
 func (m *audioStorage) serve(w http.ResponseWriter, r *http.Request) {
 	m.calls.Add(1)
+	if r.Method == http.MethodDelete {
+		if !strings.HasSuffix(r.URL.Path, "/o/merged/owner/conv/part.wav") || r.URL.Query().Get("generation") != "8" || r.URL.Query().Get("ifGenerationMatch") != "8" {
+			m.t.Error("rollback without exact owned generation")
+		}
+		m.rollbacks.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if r.Method == http.MethodPost {
 		m.publish(w, r)
 		return
@@ -323,7 +337,11 @@ func (m *audioStorage) serve(w http.ResponseWriter, r *http.Request) {
 		var items []gcs.Object
 		for name, data := range m.data {
 			if !m.missing.Load() && strings.HasPrefix(name, "chunks/") {
-				items = append(items, gcs.Object{Name: name, Size: uint64(len(data)), Generation: 7})
+				object := gcs.Object{Name: name, Size: uint64(len(data)), Generation: 7}
+				if m.legacy.Load() && strings.HasSuffix(name, "1.000.enc") {
+					object.Metadata = map[string]string{"v2_start": "1.00025", "v2_samples": "2", "v2_sample_rate": "16000"}
+				}
+				items = append(items, object)
 			}
 		}
 		if err := json.NewEncoder(w).Encode(map[string]any{"items": items}); err != nil {
@@ -398,8 +416,75 @@ func (m *audioStorage) publish(w http.ResponseWriter, r *http.Request) {
 	if err != nil || !bytes.HasPrefix(data, []byte("RIFF")) {
 		m.t.Error("bad payload")
 	}
+	if f := m.onWrite.Load(); f != nil {
+		(*f)()
+	}
 	w.Header().Set("Content-Type", "application/json")
 	if _, err = io.WriteString(w, `{"generation":"8","size":"`+strconv.Itoa(len(data))+`"}`); err != nil {
 		m.t.Error(err)
+	}
+}
+
+func TestSyncAudioPublicationFence(t *testing.T) {
+	for _, target := range []string{"account_deletions/owner", "users/owner/deleted_conversations/conv", "users/owner/conversations/conv", "legal_hold_deletion_gates/owner"} {
+		t.Run(target, func(t *testing.T) {
+			db := docstoretest.Open(t)
+			if _, err := db.Raw.Doc("users/owner/conversations/conv").Set(t.Context(), sampleAudio("unused")); err != nil {
+				t.Fatal(err)
+			}
+			p, media := audioPlayer(t, db)
+			onWrite := func() {
+				// A malformed gate also fails closed. A bare tombstone blocks by existence.
+				if _, err := db.Raw.Doc(target).Set(t.Context(), map[string]any{"deleted": true, "wipe_status": "pending_deletion"}); err != nil {
+					t.Error(err)
+				}
+			}
+			media.onWrite.Store(&onWrite)
+			h := audioHandlerForTest(t, p, &audioGate{})
+			w := audioRequest(t, h, "owner", audioCase{Method: http.MethodGet, Path: "part"})
+			if w.Code != http.StatusServiceUnavailable || media.writes.Load() != 1 || media.rollbacks.Load() != 1 || bytes.Contains(w.Body.Bytes(), []byte("RIFF")) {
+				t.Fatalf("status=%d writes=%d rollbacks=%d", w.Code, media.writes.Load(), media.rollbacks.Load())
+			}
+		})
+	}
+}
+
+func TestSyncAudioReadBudget(t *testing.T) {
+	db := docstoretest.Open(t)
+	doc := db.Raw.Doc("users/owner/conversations/conv")
+	if _, err := doc.Set(t.Context(), sampleAudio("unused")); err != nil {
+		t.Fatal(err)
+	}
+	// As in docstore.TestAccountingObservesScopedFirestoreRPCs, use the
+	// explicit emulator connection so the SDK installs the read interceptor.
+	host := os.Getenv(docstoretest.HostEnv)
+	t.Setenv(docstoretest.HostEnv, "")
+	var reads atomic.Int64
+	store, err := docstore.Open(t.Context(), docstore.Config{Project: strings.Split(doc.Path, "/")[1], Emulator: host}, docstore.Accounting{
+		Enabled: func(context.Context) bool { return true },
+		Read:    func(_, _, _ string, count int) { reads.Add(int64(count)) },
+		Write:   func(_, _, _ string) { t.Error("playback wrote Firestore") },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if e := store.Close(); e != nil {
+			t.Error(e)
+		}
+	})
+	db.Store = store
+	p, media := audioPlayer(t, db)
+	h := audioHandlerForTest(t, p, &audioGate{})
+	for _, tc := range []struct {
+		method, path string
+		want         int64
+	}{{http.MethodPost, "precache", 11}, {http.MethodGet, "part", 6}} {
+		reads.Store(0)
+		p.Artifacts = tc.method == http.MethodGet
+		w := audioRequest(t, h, "owner", audioCase{Method: tc.method, Path: tc.path})
+		if w.Code != http.StatusOK || reads.Load() != tc.want || media.rollbacks.Load() != 0 {
+			t.Fatalf("%s status=%d reads=%d want=%d rollback=%d", tc.path, w.Code, reads.Load(), tc.want, media.rollbacks.Load())
+		}
 	}
 }

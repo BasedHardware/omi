@@ -97,6 +97,26 @@ func ownerFrom(exists bool, fields map[string]any) Owner {
 // and legal-hold deletion gate (external_write_fence), then the conversation's tombstone
 // when it has one. Any refusal or unreadable authority is an error.
 func (s Store) CheckWrite(ctx context.Context, uid, conversationID string) error {
+	return s.checkWrite(ctx, uid, conversationID, nil)
+}
+
+// LoadForWrite reads the conversation in the same snapshot as all three write
+// authorities. Playback must also verify the source identity before publishing.
+func (s Store) LoadForWrite(ctx context.Context, uid, conversationID string, dst any) (bool, error) {
+	ref, err := docstore.Doc("users", uid, "conversations", conversationID)
+	if err != nil {
+		return false, err
+	}
+	var found bool
+	err = s.checkWrite(ctx, uid, conversationID, func(tx *docstore.Tx) error {
+		var readErr error
+		found, readErr = tx.Get(ref, dst)
+		return readErr
+	})
+	return found && err == nil, err
+}
+
+func (s Store) checkWrite(ctx context.Context, uid, conversationID string, read func(*docstore.Tx) error) error {
 	gate, err := docstore.Doc(gateCollection, uid)
 	if err != nil {
 		return err
@@ -110,7 +130,10 @@ func (s Store) CheckWrite(ctx context.Context, uid, conversationID string) error
 		if blocked, gateErr := gateBlocks(exists, fields, s.Clock.Now()); gateErr != nil || blocked {
 			return errors.Join(gateErr, blockedErr(blocked))
 		}
-		return tombstoned(tx, uid, conversationID)
+		if e := tombstoned(tx, uid, conversationID); e != nil || read == nil {
+			return e
+		}
+		return read(tx)
 	})
 }
 

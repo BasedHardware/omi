@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 
 from routers import sync
 from utils.other import storage
-from utils.other.playback_identity import source_fingerprint
+from utils.other.playback_identity import resolve_sources, source_fingerprint
 from utils.sync import playback
 
 app = FastAPI()
@@ -128,6 +128,21 @@ record('terminal', 'part')
 record('missing_chunks', 'part?format=pcm', artifact=False)
 record('pcm', 'part?format=pcm', artifact=False)
 record('wav', 'old', artifact=False)
+# Before the sample clock normalized the lookup timestamp, the same immutable
+# chunk was stamped using its filename. Only the timestamp may change.
+chunk = {
+    'path': 'chunks/owner/conv/1.000.enc',
+    'generation': 7,
+    'size': 68,
+    'timestamp': 1.0,
+    'span': {'start': 1.00025, 'samples': 2, 'sample_rate': 16000},
+}
+legacy = source_fingerprint([chunk])
+old_file = {'id': 'part', 'chunk_timestamps': [1.0], 'source_fingerprint': legacy}
+current = {**chunk, 'timestamp': 1.00025, 'legacy_timestamp': 1.0}
+assert resolve_sources(old_file, [current]) == [current]
+pcm = b'\x01\x00\x02\x00'
+record('filename_clock', 'part?format=pcm', artifact=False, owner={'audio_files': [old_file]})
 Path(__file__).with_name('python.json').write_text(
-    json.dumps(dict(fingerprint=fp, source=source, cases=cases), indent=2) + '\n'
+    json.dumps(dict(fingerprint=fp, source=source, legacy=legacy, cases=cases), indent=2) + '\n'
 )

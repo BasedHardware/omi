@@ -37,7 +37,9 @@ func (s *Player) decode(uid, name string, raw []byte) ([]byte, error) {
 	if strings.HasSuffix(strings.TrimSuffix(name, ".enc"), ".opus") {
 		return s.decodeOpus(raw)
 	}
-	if len(raw) == 0 || len(raw)%2 != 0 {
+	// align_pcm16_frames discards an interrupted final sample per blob.
+	raw = raw[:len(raw)-len(raw)%2]
+	if len(raw) == 0 {
 		return nil, synchttp.ErrDecodeFailed
 	}
 	return raw, nil

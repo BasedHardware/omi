@@ -86,7 +86,7 @@ func (b *batch) syncAudio() (apix.Unit, error) {
 	}
 	fence := pushdowner.Store{Docs: b.docs, Clock: clock.System{}}
 	return synchttp.AudioUnit(store, &syncaudio.Player{
-		Objects: service.Objects, Cache: cache, Sources: sources, Artifacts: artifacts, Store: store, CheckWrite: fence.CheckWrite,
+		Objects: service.Objects, Cache: cache, Sources: sources, Artifacts: artifacts, Store: store, LoadForWrite: fence.LoadForWrite,
 		Sign: signer.SignGET, Codec: crypt.New(secret), Clock: clock.System{},
 		NewDecoder: func(rate int) (syncaudio.Decoder, error) { return opusdec.NewOpus(rate) },
 	})

@@ -31,10 +31,27 @@ listing at ten pages per bucket and decoded media or a requested range at
 The only media write is a generation-conditional inline cache publication at
 `merged/{uid}/{conversation_id}/{id}.wav` with a 72-hour expiry. Each publication
 rechecks the conversation and the owner write gate, including the deletion
-tombstone and legal-hold gate. The source objects and conversation are never
-modified. Cache and `playback/` paths use the private bucket, or the derived
+tombstone and legal-hold gate. The final check covers the whole request.
+If the final snapshot refuses access, the adapter rolls back only the GCS
+generations that request created. It pins both the version and generation
+condition. A failed rollback returns an error. Source objects and conversation
+documents are never modified. Cache and `playback/` paths use the private bucket, or the derived
 bucket for a fully enabled regional cache. Partial regional cohorts are refused.
 Signing uses `APID_AUDIO_SIGNER_EMAIL` and ADC. No key material is stored here.
+
+## Firestore read budget
+
+`TestSyncAudioReadBudget` counts document reads at the Firestore RPC boundary,
+excluding the shared shell's account gate and activity hooks. A cached download
+uses six reads, three at admission and three before disclosure. A cold one-file
+precache uses eleven. Each additional publication adds four. The pre-publication
+and final checks each read the account marker, destructive-operation gate,
+conversation tombstone and playback projection together.
+
+This exceeds the incumbent's single conversation lookup plus its two
+external-write authority reads per upload. Keep these paths out of the traffic
+allowlist until the rollout owner resolves read parity. A cached shell decision
+alone cannot detect a deletion that begins during a merge.
 
 ## Remaining Python paths
 
@@ -64,5 +81,6 @@ shapes return 503 with Retry-After. The adapter never acknowledges queued work.
 `TestStorageRejectsMismatchedRanges` and `TestExpiredWAVIsNotSigned` exercise
 the adapter. `TestSyncAudioMatchesPython` replays the real FastAPI responses
 recorded by `cmd/apid/testdata/syncaudio/record.py` using synthetic boundaries.
-`TestSyncAudioFencesAndUnsupportedRequests` exercises the account gate and
+`TestSyncAudioPublicationFence` verifies rollback when an authority changes
+during upload. `TestSyncAudioFencesAndUnsupportedRequests` exercises the account gate and
 conversation changes against the Firestore emulator.

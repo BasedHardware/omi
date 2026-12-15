@@ -42,16 +42,16 @@ func (r Reader) Load(ctx context.Context, c apix.Call, collection, id string, ds
 // Player binds private sync and derived storage. Artifacts selects Python's
 // cloud_tasks read contract. This reader never dispatches work to Python.
 type Player struct {
-	Objects    *gcs.ObjectsService
-	Sources    []string
-	Cache      string
-	Artifacts  bool
-	Clock      clock.Clock
-	Codec      crypt.Codec
-	NewDecoder func(int) (Decoder, error)
-	Sign       func(context.Context, string, time.Duration) (string, error)
-	CheckWrite func(context.Context, string, string) error
-	Store      synchttp.AudioReader
+	Objects      *gcs.ObjectsService
+	Sources      []string
+	Cache        string
+	Artifacts    bool
+	Clock        clock.Clock
+	Codec        crypt.Codec
+	NewDecoder   func(int) (Decoder, error)
+	Sign         func(context.Context, string, time.Duration) (string, error)
+	LoadForWrite func(context.Context, string, string, any) (bool, error)
+	Store        synchttp.AudioReader
 }
 
 func segment(s string) bool {
@@ -60,9 +60,15 @@ func segment(s string) bool {
 
 // Re-read the same projection under the deletion fence. A change of permissions,
 // pieces or source identity during a merge discards its result.
-func (s *Player) current(ctx context.Context, c apix.Call, r synchttp.PlaybackRequest) bool {
+func (s *Player) current(ctx context.Context, c apix.Call, r synchttp.PlaybackRequest, writing bool) bool {
 	var now synchttp.AudioConversation
-	found, err := s.Store.Load(ctx, c, "conversations", r.Conversation, &now)
+	var found bool
+	var err error
+	if writing {
+		found, err = s.LoadForWrite(ctx, c.Tenant(), r.Conversation, &now)
+	} else {
+		found, err = s.Store.Load(ctx, c, "conversations", r.Conversation, &now)
+	}
 	if err != nil || !found || now.Deleted || now.Locked || c.Err() != nil {
 		return false
 	}
@@ -90,23 +96,32 @@ func (s *Player) Play(ctx context.Context, c apix.Call, r synchttp.PlaybackReque
 			return out, synchttp.ErrUnavailable
 		}
 	}
+	run := playbackRun{Player: s}
 	prefix := c.Tenant() + "/" + r.Conversation + "/"
 	var err error
 	if r.Action == "download" {
-		out, err = s.download(ctx, c, r, prefix)
+		out, err = run.download(ctx, c, r, prefix)
 	} else {
-		out, err = s.warm(ctx, c, r, prefix)
+		out, err = run.warm(ctx, c, r, prefix)
+	}
+	writing := len(run.created) != 0
+	if (err == nil || writing) && !s.current(ctx, c, r, writing) {
+		return synchttp.Playback{}, errors.Join(synchttp.ErrUnavailable, run.rollback(ctx))
 	}
 	if err != nil {
 		return synchttp.Playback{}, err
 	}
-	if !s.current(ctx, c, r) {
-		return synchttp.Playback{}, synchttp.ErrUnavailable
-	}
 	return out, nil
 }
 
-func (s *Player) download(ctx context.Context, c apix.Call, r synchttp.PlaybackRequest, prefix string) (synchttp.Playback, error) {
+// The final snapshot covers every cache generation created by this request,
+// including a successful publication followed by a later part failing.
+type playbackRun struct {
+	*Player
+	created []publication
+}
+
+func (s *playbackRun) download(ctx context.Context, c apix.Call, r synchttp.PlaybackRequest, prefix string) (synchttp.Playback, error) {
 	var out synchttp.Playback
 	for _, f := range r.Files {
 		if f["id"] != r.FileID {
@@ -142,22 +157,21 @@ func (s *Player) download(ctx context.Context, c apix.Call, r synchttp.PlaybackR
 	return out, synchttp.ErrUnavailable
 }
 
-func (s *Player) build(ctx context.Context, c apix.Call, r synchttp.PlaybackRequest, prefix string, f map[string]any, generation int64) ([]byte, error) {
+func (s *playbackRun) build(ctx context.Context, c apix.Call, r synchttp.PlaybackRequest, prefix string, f map[string]any, generation int64) ([]byte, error) {
 	pcm, err := s.merge(ctx, c.Tenant(), prefix, f)
 	if err != nil {
 		return nil, err
 	}
 	data := wav(pcm)
 	id, ok := f["id"].(string)
-	if !ok || !s.current(ctx, c, r) || s.CheckWrite(ctx, c.Tenant(), r.Conversation) != nil || c.Err() != nil {
+	if !ok || !s.current(ctx, c, r, true) {
 		return nil, synchttp.ErrUnavailable
 	}
-	if err = s.publish(ctx, "merged/"+prefix+id+".wav", id, generation, data); err != nil {
+	pub, err := s.publish(ctx, "merged/"+prefix+id+".wav", id, generation, data)
+	if err != nil {
 		return nil, err
 	}
-	if s.CheckWrite(ctx, c.Tenant(), r.Conversation) != nil {
-		return nil, synchttp.ErrUnavailable
-	}
+	s.created = append(s.created, pub)
 	return data, nil
 }
 
@@ -185,7 +199,7 @@ func (s *Player) terminal(ctx context.Context, prefix, id string) (bool, error) 
 	}
 }
 
-func (s *Player) fileURL(ctx context.Context, c apix.Call, r synchttp.PlaybackRequest, prefix string, f map[string]any) (synchttp.AudioURL, error) {
+func (s *playbackRun) fileURL(ctx context.Context, c apix.Call, r synchttp.PlaybackRequest, prefix string, f map[string]any) (synchttp.AudioURL, error) {
 	id, ok := f["id"].(string)
 	if !ok {
 		return synchttp.AudioURL{}, synchttp.ErrUnavailable
@@ -198,6 +212,9 @@ func (s *Player) fileURL(ctx context.Context, c apix.Call, r synchttp.PlaybackRe
 	if obj == nil && !s.Artifacts {
 		if _, err = s.build(ctx, c, r, prefix, f, generation); err != nil {
 			return synchttp.AudioURL{}, err
+		}
+		if r.Action == "precache" {
+			return synchttp.AudioURL{}, nil
 		}
 		obj, _, err = s.cached(ctx, prefix, id, strict)
 		if err != nil || obj == nil {
@@ -214,21 +231,22 @@ func (s *Player) fileURL(ctx context.Context, c apix.Call, r synchttp.PlaybackRe
 		row.Status = "unavailable"
 		return row, nil
 	}
-	if r.Action == "urls" {
-		link, signErr := s.Sign(ctx, obj.Name, time.Hour)
-		if signErr != nil {
-			return synchttp.AudioURL{}, synchttp.ErrUnavailable
-		}
-		row.URL, row.Status = &link, "cached"
-		if s.Artifacts {
-			content := mediaType(obj.Name)
-			row.ContentType = &content
-		}
+	if r.Action != "urls" {
+		return row, nil
+	}
+	link, signErr := s.Sign(ctx, obj.Name, time.Hour)
+	if signErr != nil {
+		return synchttp.AudioURL{}, synchttp.ErrUnavailable
+	}
+	row.URL, row.Status = &link, "cached"
+	if s.Artifacts {
+		content := mediaType(obj.Name)
+		row.ContentType = &content
 	}
 	return row, nil
 }
 
-func (s *Player) warm(ctx context.Context, c apix.Call, r synchttp.PlaybackRequest, prefix string) (synchttp.Playback, error) {
+func (s *playbackRun) warm(ctx context.Context, c apix.Call, r synchttp.PlaybackRequest, prefix string) (synchttp.Playback, error) {
 	var out synchttp.Playback
 	for _, f := range r.Files {
 		row, err := s.fileURL(ctx, c, r, prefix, f)

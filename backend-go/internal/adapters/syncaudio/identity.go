@@ -137,6 +137,22 @@ func (s *Player) conversation(ctx context.Context, r synchttp.PlaybackRequest, p
 // sourceMatches checks the immutable encoded-object subset of playback_identity.source_fingerprint.
 // A projection that needs a raw fragment or a different sibling cannot match this hash.
 func sourceMatches(parts []chunk, primary, expected string) bool {
+	if manifestMatches(parts, primary, expected, false) {
+		return true
+	}
+	// Older stamps used the filename clock. Only change that lookup key,
+	// retaining all span, checksum and generation evidence.
+	return slices.ContainsFunc(parts, func(p chunk) bool { return p.first != p.start }) && manifestMatches(parts, primary, expected, true)
+}
+
+func (p chunk) lookupTime(legacy bool) float64 {
+	if legacy {
+		return p.first
+	}
+	return p.start
+}
+
+func manifestMatches(parts []chunk, primary, expected string, legacy bool) bool {
 	items := make([]any, 0, len(parts))
 	for _, p := range parts {
 		o := p.object
@@ -144,7 +160,7 @@ func sourceMatches(parts []chunk, primary, expected string) bool {
 			return false
 		}
 		item := map[string]any{"bucket": nil, "path": o.Name, "generation": o.Generation, "size": int64(o.Size),
-			"md5_hash": nil, "crc32c": nil, "timestamp": p.start, "span": nil}
+			"md5_hash": nil, "crc32c": nil, "timestamp": p.lookupTime(legacy), "span": nil}
 		if p.bucket != primary {
 			item["bucket"] = p.bucket
 		}

@@ -188,3 +188,36 @@ func TestRejectUnknownSourceShapes(t *testing.T) {
 		}
 	}
 }
+
+func TestTrimInterruptedPCMSample(t *testing.T) {
+	p := Player{Codec: crypt.New(strings.Repeat("x", 32))}
+	raw := []byte{1, 2, 3}
+	encrypted, err := p.Codec.SealAudioChunk("u", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{"1.bin": raw, "1.batch.bin": raw, "1.enc": encrypted, "1.batch.enc": encrypted} {
+		pcm, e := p.decode("u", name, data)
+		if e != nil || !bytes.Equal(pcm, []byte{1, 2}) {
+			t.Error(name, pcm, e)
+		}
+	}
+}
+
+func TestRollbackRefusesGenerationConflict(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("generation") != "8" || r.URL.Query().Get("ifGenerationMatch") != "8" {
+			t.Error("unconditional rollback")
+		}
+		w.WriteHeader(http.StatusPreconditionFailed)
+	}))
+	t.Cleanup(server.Close)
+	svc, err := gcs.NewService(t.Context(), option.WithEndpoint(server.URL+"/"), option.WithHTTPClient(server.Client()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := playbackRun{Player: &Player{Objects: svc.Objects, Cache: "demo"}, created: []publication{{"merged/u/c/part.wav", 8}}}
+	if !errors.Is(run.rollback(t.Context()), errRollback) {
+		t.Fatal("lost cleanup failure")
+	}
+}

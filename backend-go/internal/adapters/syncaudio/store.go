@@ -126,14 +126,37 @@ func (s *Player) cached(ctx context.Context, prefix, id string, strictExpiry boo
 	return obj, 0, nil
 }
 
-func (s *Player) publish(ctx context.Context, key, id string, generation int64, wav []byte) error {
+type publication struct {
+	key        string
+	generation int64
+}
+
+func (s *Player) publish(ctx context.Context, key, id string, generation int64, wav []byte) (publication, error) {
 	meta := &gcs.Object{Name: key, ContentType: "audio/wav", Metadata: map[string]string{
 		"audio_file_id": id, "expires_at": s.Clock.Now().UTC().Add(72 * time.Hour).Format(time.RFC3339Nano),
 	}}
-	_, err := s.Objects.Insert(s.Cache, meta).IfGenerationMatch(generation).
+	created, err := s.Objects.Insert(s.Cache, meta).IfGenerationMatch(generation).
 		Media(bytes.NewReader(wav), googleapi.ContentType("audio/wav")).Context(ctx).Do()
-	if err != nil {
-		return synchttp.ErrUnavailable
+	if err != nil || created.Generation <= 0 {
+		return publication{}, synchttp.ErrUnavailable
 	}
-	return nil
+	return publication{key, created.Generation}, nil
+}
+
+var errRollback = errors.New("syncaudio: cache generation rollback failed")
+
+func (s *playbackRun) rollback(ctx context.Context) error {
+	if len(s.created) == 0 {
+		return nil
+	}
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	var failed error
+	for _, pub := range s.created {
+		err := s.Objects.Delete(s.Cache, pub.key).Generation(pub.generation).IfGenerationMatch(pub.generation).Context(cleanup).Do()
+		if err != nil && !status(err, http.StatusNotFound) {
+			failed = errRollback
+		}
+	}
+	return failed
 }

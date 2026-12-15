@@ -1,6 +1,7 @@
 {
   "fingerprint": "019f01917a1c06689ef894f359aefa4da97593edf7e6a7683c170e71709c6b4e",
   "source": "222207c2e099826118d84946315f3037640689a6602bca2e50e363c3a83943c9",
+  "legacy": "4da9ae34dfef4cbdfe146bc67223eb7ac1373399ccc7e2cdc5450680c3569c6b",
   "cases": [
     {
       "name": "range ",
@@ -339,6 +340,22 @@
         "cache-control": "public, max-age=3600",
         "content-length": "76",
         "content-type": "audio/wav"
+      }
+    },
+    {
+      "name": "filename_clock",
+      "path": "part?format=pcm",
+      "method": "GET",
+      "header": "",
+      "status": 200,
+      "artifact": false,
+      "data": "01000200",
+      "headers": {
+        "content-disposition": "attachment; filename=conversation_conv_audio_part.pcm",
+        "accept-ranges": "bytes",
+        "cache-control": "public, max-age=3600",
+        "content-length": "4",
+        "content-type": "application/octet-stream"
       }
     }
   ]
