@@ -208,8 +208,8 @@ def _build_message(
         data = {k: v for k, v in data.items() if k != '_wear_morning'}
         ttl = 3600
         android.ttl = ttl
-        apns.headers['apns-expiration'] = str(int(time.time()) + ttl)
-        webpush.headers['TTL'] = str(ttl)
+        apns.headers = {**(apns.headers or {}), 'apns-expiration': str(int(time.time()) + ttl)}
+        webpush.headers = {**(webpush.headers or {}), 'TTL': str(ttl)}
     return messaging.Message(
         token=token, notification=notification, data=data, android=android, apns=apns, webpush=webpush
     )
