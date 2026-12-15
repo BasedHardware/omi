@@ -178,7 +178,8 @@ def value(obj: Any, depth: int = 0) -> dict:
     fields = {'$type': {'stringValue': type(obj).__name__}}
     attrs = vars(obj) if hasattr(obj, '__dict__') else {}
     for name, item in sorted(attrs.items()):
-        if isinstance(item, (type(None), bool, int, float, str, _dt.datetime, enum.Enum)):
+        # No floats: on a plumbing object they are monotonic deadlines, not data.
+        if isinstance(item, (type(None), bool, int, str, _dt.datetime, enum.Enum)):
             fields[name] = value(item, depth + 1)
     return {'mapValue': {'fields': fields}}
 
@@ -600,7 +601,8 @@ def start(run) -> Any:
         from .app import _mask_server_time
 
         hits: list[str] = []
-        taps = _mask_server_time(taps, (started, _real_time()), hits, '/taps')
+        # From well before the seed (given.clock is at least a day from the real clock).
+        taps = _mask_server_time(taps, (started - 600.0, _real_time()), hits, '/taps')
         return pack(taps)
 
     started = _real_time()
