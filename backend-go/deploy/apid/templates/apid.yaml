@@ -123,6 +123,12 @@
 {{- if not (and (or (kindIs "float64" $boost) (kindIs "int64" $boost) (kindIs "int" $boost)) (gt (float64 $boost) 0.0) (le (float64 $boost) 1000000.0)) }}
 {{- fail "rateLimitBoost must be a number above 0 and at most apid's ceiling of 1000000: the incumbent backend's RATE_LIMIT_BOOST" }}
 {{- end }}
+{{- if not (kindIs "bool" .Values.podMonitoring.enabled) }}
+{{- fail "podMonitoring.enabled must be a boolean" }}
+{{- end }}
+{{- /* Managed Prometheus scrapes /metrics from the pod address, so with a PodMonitoring the ops
+     listener (/healthz, /readyz, /metrics only) binds the pod; apid allows that in read-only mode. */}}
+{{- $ops := ternary "--ops-listen=0.0.0.0:9090" "--ops-listen=127.0.0.1:9090" .Values.podMonitoring.enabled }}
 {{- $labels := dict "app.kubernetes.io/name" "apid" "app.kubernetes.io/instance" .Release.Name }}
 {{- $repo := required "image.repository is required" .Values.image.repository }}
 {{- $image := "" }}
@@ -170,9 +176,9 @@ spec:
           image: {{ $image | quote }}
           {{- if $canary.enabled }}
           # /health (desktop) answers the load balancer health check without a store read.
-          args: ["--mode=read-only", {{ printf "--allowlist=%s" (join "," $allowlist) | quote }}, "--listen=0.0.0.0:8080", "--ops-listen=127.0.0.1:9090"{{ if ne (float64 $boost) 1.0 }}, {{ printf "--rate-limit-boost=%v" $boost | quote }}{{ end }}]
+          args: ["--mode=read-only", {{ printf "--allowlist=%s" (join "," $allowlist) | quote }}, "--listen=0.0.0.0:8080", {{ $ops | quote }}{{ if ne (float64 $boost) 1.0 }}, {{ printf "--rate-limit-boost=%v" $boost | quote }}{{ end }}]
           {{- else }}
-          args: ["--mode=read-only", "--allowlist=desktop", "--listen=127.0.0.1:8080", "--ops-listen=127.0.0.1:9090"]
+          args: ["--mode=read-only", "--allowlist=desktop", "--listen=127.0.0.1:8080", {{ $ops | quote }}]
           {{- end }}
           env:
             - {name: OMI_ENV_STAGE, value: {{ .Values.envStage | quote }}}
@@ -259,4 +265,21 @@ metadata:
   name: {{ .Release.Name }}-canary-route
 data:
   route.json: {{ dict "method" $canary.method "path" $canary.path "weight" $weight "neg" $canary.negName "revision" (.Values.image.digest | trimPrefix "sha256:" | trunc 40) "inverse" (dict "weight" 0) | toJson | quote }}
+{{- end }}
+{{- if .Values.podMonitoring.enabled }}
+---
+# Google Managed Prometheus scrape of apid's ops port (same pattern as workerd and pushd).
+apiVersion: monitoring.googleapis.com/v1
+kind: PodMonitoring
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  targetLabels:
+    fromPod:
+      - {from: service_name, to: service_name}
+      - {from: omi_image_revision, to: revision}
+  selector:
+    matchLabels: {{ toYaml $labels | nindent 6 }}
+  endpoints:
+    - {port: ops, path: /metrics, interval: 15s}
 {{- end }}
