@@ -12,6 +12,8 @@ class AppleRemindersDueAlarmTest < Minitest::Test
       body = SERVICE[/func #{name}\(.*?^    }/m]
       assert_match(/Self\.applyDueDate\(.*?eventStore\.save\(/m, body, name)
     end
+    retry_body = SERVICE[/if let reminder = existing\[marker\].*?^                    } else/m]
+    assert_match(/Self\.restoreDueAlarm.*?eventStore\.save.*?finish\(reminder\.calendarItemIdentifier\)/m, retry_body)
     assert_includes SERVICE, 'self.addReminder(call: export.call, marker: marker, result: finish)'
   end
 

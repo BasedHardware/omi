@@ -71,13 +71,22 @@ class AppleRemindersService {
             // Keep relative and location alerts when moving the absolute due-time alarm.
             let otherAlarms = (reminder.alarms ?? []).filter { $0.absoluteDate == nil }
             reminder.alarms = [EKAlarm(absoluteDate: dueDate)] + otherAlarms
-        } else if let components = reminder.dueDateComponents, components.hour != nil,
-                  let date = Calendar.current.date(from: components) {
-            let alerts = (reminder.alarms ?? []).compactMap(\.absoluteDate)
-            if !alerts.contains(where: { Calendar.current.isDate($0, equalTo: date, toGranularity: .minute) }) {
-                reminder.addAlarm(EKAlarm(absoluteDate: date))
-            }
+        } else {
+            restoreDueAlarm(on: reminder)
         }
+    }
+
+    @discardableResult
+    static func restoreDueAlarm(on reminder: EKReminder) -> Bool {
+        guard !reminder.isCompleted, let components = reminder.dueDateComponents, components.hour != nil,
+              let date = Calendar.current.date(from: components) else { return false }
+        let alerts = (reminder.alarms ?? []).compactMap(\.absoluteDate)
+        guard !alerts.contains(where: { Calendar.current.isDate($0, equalTo: date, toGranularity: .minute) }) else {
+            return false
+        }
+        if reminder.startDateComponents == nil { reminder.startDateComponents = components }
+        reminder.addAlarm(EKAlarm(absoluteDate: date))
+        return true
     }
 
     // Python's isoformat() includes fractional seconds only when they are nonzero.
@@ -338,10 +347,10 @@ class AppleRemindersService {
         // completed reminders and reminders moved out of the original list.
         let predicate = eventStore.predicateForReminders(in: nil)
         eventStore.fetchReminders(matching: predicate) { reminders in
-            let existing = reminders?.reduce(into: [URL: String]()) { index, reminder in
+            let existing = reminders?.reduce(into: [URL: EKReminder]()) { index, reminder in
                 guard let url = reminder.url, url.scheme == "omi-reminder", url.host == "task" else { return }
                 if index[url] == nil {
-                    index[url] = reminder.calendarItemIdentifier
+                    index[url] = reminder
                 }
             }
             DispatchQueue.main.async {
@@ -355,8 +364,18 @@ class AppleRemindersService {
                         finish(FlutterError(code: "EXPORT_UNAVAILABLE", message: "Task reminder lookup is unavailable", details: nil))
                         continue
                     }
-                    if let existingID = existing[marker] {
-                        finish(existingID)
+                    if let reminder = existing[marker] {
+                        // A retry may find a pre-alarm export. Keep edits made in Reminders
+                        // and only save when the current due time needs an alert.
+                        let args = export.call.arguments as? [String: Any]
+                        do {
+                            if args?["completed"] as? Bool != true, Self.restoreDueAlarm(on: reminder) {
+                                try self.eventStore.save(reminder, commit: true)
+                            }
+                            finish(reminder.calendarItemIdentifier)
+                        } catch {
+                            finish(FlutterError(code: "SAVE_FAILED", message: "Could not restore reminder alert", details: nil))
+                        }
                     } else {
                         self.addReminder(call: export.call, marker: marker, result: finish)
                     }

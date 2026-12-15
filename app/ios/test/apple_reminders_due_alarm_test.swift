@@ -36,6 +36,14 @@ struct AppleRemindersDueAlarmTest {
         precondition(reminder.startDateComponents?.date == due)
         precondition(reminder.alarms?.map(\.absoluteDate) == [due])
 
+        // A lost export receipt can leave a legacy reminder with a date but no alarm.
+        reminder.alarms = nil
+        reminder.startDateComponents = nil
+        precondition(AppleRemindersService.restoreDueAlarm(on: reminder))
+        precondition(reminder.startDateComponents?.date == due)
+        precondition(!AppleRemindersService.restoreDueAlarm(on: reminder))
+        precondition(reminder.alarms?.map(\.absoluteDate) == [due])
+
         reminder.addAlarm(EKAlarm(relativeOffset: -600))
         apply(moved, reminder)
         apply(moved, reminder)
@@ -47,6 +55,7 @@ struct AppleRemindersDueAlarmTest {
         reminder.isCompleted = true
         apply(nil, reminder)
         precondition(!reminder.hasAlarms && Calendar.current.date(from: reminder.dueDateComponents!) == moved)
+        precondition(!AppleRemindersService.restoreDueAlarm(on: reminder))
         apply(due, reminder)
         precondition(!reminder.hasAlarms && Calendar.current.date(from: reminder.dueDateComponents!) == due)
 
