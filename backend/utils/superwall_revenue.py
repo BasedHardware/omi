@@ -98,7 +98,7 @@ REPORT_SECONDS = 20.0
 HOLD_QUEUE_ENV = 'SUPERWALL_FIRST_REPORT_TASKS_QUEUE'
 HOLD_HANDLER_URL_ENV = 'SUPERWALL_FIRST_REPORT_HANDLER_URL'
 HOLD_SECONDS_ENV = 'SUPERWALL_FIRST_REPORT_HOLD_SECONDS'
-DEFAULT_HOLD_SECONDS = 120
+DEFAULT_HOLD_SECONDS = 300
 # The app may hand the id over this long after the subscription was created; no wait is longer.
 ATTACH_WINDOW_SECONDS = 15 * 60
 # An id is refused this long before the wait can end, so the write never races the held report.
@@ -417,6 +417,8 @@ def _from_subscription_event(event: Mapping, adopted: bool) -> Built:
         return _skip('not_reported')
 
     transaction_id = _reference(subscription.get('latest_invoice')) or f'{subscription_id}:{start}'
+    # Stripe has advanced to the unpaid period. A simultaneous cancellation must not extend it either.
+    expires_at = _iso(start if status == 'past_due' else end)
     events = []
     for kind, extra in kinds:
         base = _base(event, kind, uid, product, subscription_id)
@@ -427,7 +429,7 @@ def _from_subscription_event(event: Mapping, adopted: bool) -> Built:
                 **base,
                 'transaction_id': transaction_id,
                 'purchased_at': _iso(start),
-                'expires_at': None if kind == 'expiration' else _iso(end),
+                'expires_at': None if kind == 'expiration' else expires_at,
                 'period_type': 'trial' if _trial_period(subscription, end) else 'normal',
                 **extra,
             }
@@ -546,6 +548,9 @@ def _from_charge_refunded(
     if invoice_id is None or _reference(subscription.get('latest_invoice')) != invoice_id:
         # A refund ends the subscription for good in Superwall; only the current period counts.
         return _skip('refund_not_current_period')
+    # Even cancel_at_period_end can be undone. Superwall never restores a refunded subscription id.
+    if subscription.get('status') != 'canceled':
+        return _skip('not_reported')
     net = _net_amount(invoice)
     price = _price(min(amount, net) if type(net) is int and net > 0 else amount, charge.get('currency'))
     base = _base(event, 'refund', uid, product, subscription_id)

@@ -289,7 +289,7 @@ def test_only_the_first_report_waits(world):
     assert [e['type'] for e in world.sent[0]] == ['cancellation']
 
 
-@pytest.mark.parametrize('value,seconds', [('', 120), ('45', 45), ('0', 0), ('99999', 900), ('-5', 0), ('soon', 120)])
+@pytest.mark.parametrize('value,seconds', [('', 300), ('45', 45), ('0', 0), ('99999', 900), ('-5', 0), ('soon', 300)])
 def test_the_wait_is_bounded_by_the_window_the_app_has(world, monkeypatch, value, seconds):
     monkeypatch.setenv(sw.HOLD_SECONDS_ENV, value)
     assert sw.hold_seconds() == seconds
@@ -367,11 +367,12 @@ def test_another_id_never_replaces_the_first(world):
 
 
 def test_id_is_refused_once_the_waiting_report_may_have_gone(world):
-    hold = sw.hold_seconds()
-    world.stripe.subscriptions[SUB]['created'] = NOW - (hold - sw.HOLD_MARGIN_SECONDS)
+    world.stripe.subscriptions[SUB]['created'] = NOW - 290
     assert _attach() == 'too_late'
-    world.stripe.subscriptions[SUB]['created'] = NOW - (hold - sw.HOLD_MARGIN_SECONDS) + 1
+    assert world.stripe.writes == [] and world.released == []
+    world.stripe.subscriptions[SUB]['created'] = NOW - 289
     assert _attach() == 'attached'
+    assert world.released == [(QUEUE, TASK)]
 
 
 def test_id_is_refused_when_nothing_waits(world, monkeypatch):

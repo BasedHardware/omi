@@ -219,10 +219,13 @@ def test_cancel_at_period_end_on_and_off():
     assert 'cancel_reason' not in off
 
 
-def test_failed_renewal_payment_is_a_billing_issue():
-    past_due = _subscription('past_due', TRIAL_END, PAID_END, latest_invoice='in_fixture_2')
-    event = _one(sw.build_events(_event('customer.subscription.updated', past_due, {'status': 'trialing'})))
+@pytest.mark.parametrize('previous,price,days', [('trialing', _price(), 31), ('active', _price(YEARLY, 'year'), 365)])
+def test_failed_renewal_expires_at_the_start_of_the_unpaid_period(previous, price, days):
+    end = TRIAL_END + days * 86400
+    past_due = _subscription('past_due', TRIAL_END, end, price=price, latest_invoice='in_fixture_2')
+    event = _one(sw.build_events(_event('customer.subscription.updated', past_due, {'status': previous})))
     assert event['type'] == 'billing_issue'
+    assert event['expires_at'] == event['purchased_at'] == '2025-12-16T00:00:00Z'
     assert event['period_type'] == 'normal'
     assert event['transaction_id'] == 'in_fixture_2'
     assert 'price' not in event
@@ -234,6 +237,7 @@ def test_one_stripe_event_with_two_changes_gets_two_distinct_ids():
         _event('customer.subscription.updated', both, {'status': 'active', 'cancel_at_period_end': False})
     )
     assert [e['type'] for e in built.events] == ['billing_issue', 'cancellation']
+    assert all(e['expires_at'] == e['purchased_at'] for e in built.events)
     assert len({e['event_id'] for e in built.events}) == 2
 
 
@@ -298,7 +302,7 @@ def _refund(amount=2999, refunded=2999, invoice='in_fixture_2'):
 
 def test_full_refund_of_the_current_period():
     invoice = _invoice('subscription_cycle', 2999, TRIAL_END, PAID_END, invoice_id='in_fixture_2')
-    subscription = _subscription('active', TRIAL_END, PAID_END, latest_invoice='in_fixture_2')
+    subscription = _subscription('canceled', TRIAL_END, PAID_END, latest_invoice='in_fixture_2')
     event = _one(sw.build_events(_refund(), subscription=subscription, invoice=invoice))
     assert event['type'] == 'refund'
     assert event['price'] == {'amount': '29.99', 'currency': 'USD'}
@@ -306,11 +310,21 @@ def test_full_refund_of_the_current_period():
     assert event['transaction_id'] == 'in_fixture_2'
 
 
+@pytest.mark.parametrize('status,pending', [('active', False), ('active', True), ('past_due', False)])
+def test_full_refund_does_not_permanently_end_a_subscription_that_can_renew(status, pending):
+    invoice = _invoice('subscription_cycle', 2999, TRIAL_END, PAID_END, invoice_id='in_fixture_2')
+    subscription = _subscription(
+        status, TRIAL_END, PAID_END, latest_invoice='in_fixture_2', cancel_at_period_end=pending
+    )
+    built = sw.build_events(_refund(), subscription=subscription, invoice=invoice)
+    assert not built.events and built.skipped == 'not_reported'
+
+
 def test_refund_excludes_the_tax_the_purchase_never_reported():
     invoice = _invoice(
         'subscription_cycle', 3299, TRIAL_END, PAID_END, invoice_id='in_fixture_2', total_excluding_tax=2999
     )
-    subscription = _subscription('active', TRIAL_END, PAID_END, latest_invoice='in_fixture_2')
+    subscription = _subscription('canceled', TRIAL_END, PAID_END, latest_invoice='in_fixture_2')
     event = _one(sw.build_events(_refund(3299, 3299), subscription=subscription, invoice=invoice))
     assert event['price']['amount'] == '29.99'
 
