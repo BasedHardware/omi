@@ -84,12 +84,10 @@ const (
 	reasonRefillNonTimestamp = "refill_nontimestamp"
 	reasonAdmissionUnread    = "admission_unread"
 	reasonUnsupported        = "unsupported_shape"
-	reasonCursorPartial      = "cursor_lever_partial"
 	reasonWireInvalid        = "wire_invalid"
 	reasonVisibleRaises      = "visible_raises"
 	reasonRowprepRaises      = "rowprep_raises"
 	reasonPendingAudioList   = "pending_audio_card"
-	reasonCompactRows        = "compact_rows"
 	reasonRedisUnset         = "redis_unset"
 	reasonCutoffMissing      = "cutoff_missing"
 	reasonHomeRaises         = "home_raises" // homeproject.RaiseError: one label, whatever field raised
@@ -172,13 +170,10 @@ func defaultHome(f conversations.Filter) bool {
 
 func (s *Store) listPage(ctx context.Context, call apix.Call, f conversations.Filter) (conversations.ListPage, string, error) {
 	l := s.list
-	switch {
-	case f.Unsupported != "":
-		return conversations.ListPage{}, "", refusal{f.Unsupported, conversations.ErrUnsupported}
-	case l.cfg.CursorPartial:
-		return conversations.ListPage{}, "", refusal{reasonCursorPartial, conversations.ErrUnsupported}
-	case f.Compact && l.cfg.IndexedListReads:
-		return conversations.ListPage{}, "", refusal{reasonCompactRows, conversations.ErrUnsupported}
+	// conversations.ShapeReason answers the URL map's question with this same decision.
+	levers := conversations.ShapeLevers{CursorPartial: l.cfg.CursorPartial, IndexedListReads: l.cfg.IndexedListReads}
+	if reason := conversations.ListRefusal(f, levers); reason != "" {
+		return conversations.ListPage{}, "", refusal{reason, conversations.ErrUnsupported}
 	}
 	owner, now := call.Tenant(), l.clk.Now()
 	req := listRequest(owner, f, now)

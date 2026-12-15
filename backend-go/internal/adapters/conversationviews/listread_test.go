@@ -361,7 +361,7 @@ func TestListStaysOnPython(t *testing.T) {
 	}{
 		{"limit=0", "query_invalid", nil},
 		{"start_date=2026-12-05T00:00:00%2B05:30", "date_offset", nil},
-		{"statuses=completed", reasonCompactRows, map[string]string{"X-Omi-Home-List-Transcript": "1"}},
+		{"statuses=completed", conversations.ReasonCompactRows, map[string]string{"X-Omi-Home-List-Transcript": "1"}},
 		{"", reasonRedisUnset, nil},
 	} {
 		if code := send(f, tc.query, tc.header); code != http.StatusServiceUnavailable || f.refused(tc.reason) != 1 {

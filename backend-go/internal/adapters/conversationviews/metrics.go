@@ -24,7 +24,7 @@ type ReadMetrics struct {
 // android) and compact rows (X-Omi-Home-List-Transcript: 1). Every other reason, on every
 // route, is refused: the URL map cannot tell it apart, so a routed request of it is a 503.
 func deferredReason(route, reason string) bool {
-	return route == routeList && (reason == reasonUnsupported || reason == reasonPendingAudioList || reason == reasonCompactRows)
+	return route == routeList && (reason == reasonUnsupported || reason == reasonPendingAudioList || reason == conversations.ReasonCompactRows)
 }
 
 // classifiedReasons are the reasons classify gives a component error, on either route.
@@ -40,8 +40,8 @@ func classifiedReasons() []string {
 func routeReasons() map[string][]string {
 	return map[string][]string{
 		routeList: append([]string{
-			conversations.ReasonQueryInvalid, conversations.ReasonDateOffset, reasonCursorPartial,
-			reasonCompactRows, reasonCutoffMissing, reasonPendingAudioList, reasonRedisUnset,
+			conversations.ReasonQueryInvalid, conversations.ReasonDateOffset, conversations.ReasonCursorPartial,
+			conversations.ReasonCompactRows, reasonCutoffMissing, reasonPendingAudioList, reasonRedisUnset,
 			reasonAdmissionUnread, reasonTranscript, reasonRowprepRaises,
 		}, classifiedReasons()...),
 		routeDetail: append([]string{
