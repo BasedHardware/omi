@@ -47,6 +47,16 @@ type oracle struct {
 		Row  map[string]any `json:"row"`
 		Then map[string]any `json:"then"`
 	} `json:"notes"`
+	Order []struct {
+		Name         string         `json:"name"`
+		Row          map[string]any `json:"row"`
+		HoldIn       map[string]any `json:"hold_in"`
+		HoldOut      map[string]any `json:"hold_out"`
+		Then         map[string]any `json:"then"`
+		Diverges     string         `json:"diverges"`
+		SingleBefore map[string]any `json:"single_before"`
+		SingleAfter  map[string]any `json:"single_after"`
+	} `json:"order"`
 	Cohort []struct {
 		Name   string `json:"name"`
 		Owner  string `json:"owner"`
@@ -227,13 +237,14 @@ func detailAnswer(src *fakeSource, owner string, q readmodel.DetailQuery) map[st
 	}
 }
 
-// TestFinishMatchesPython replays the live-summary block and present_generated_note_sections.
+// TestFinishMatchesPython replays the live-summary block and present_generated_note_sections
+// on rows the hold projection leaves unchanged.
 func TestFinishMatchesPython(t *testing.T) {
 	o := loadOracle(t)
 	codec := crypt.New(o.Secret)
 	for _, c := range o.Finish {
 		t.Run(c.Name, func(t *testing.T) {
-			got := Finish(fields(t, c.Row), codec, o.Owner, c.LiveRecap)
+			got := PresentNoteSections(LiveSummary(fields(t, c.Row), codec, o.Owner, c.LiveRecap))
 			if want := fields(t, c.Then); !equal(map[string]any(got), want) {
 				t.Fatalf("got %#v\nwant %#v", got, want)
 			}
@@ -241,9 +252,46 @@ func TestFinishMatchesPython(t *testing.T) {
 	}
 	for _, c := range o.Notes {
 		t.Run(c.Name, func(t *testing.T) {
-			got := Finish(fields(t, c.Row), codec, o.Owner, false)
+			got := PresentNoteSections(LiveSummary(fields(t, c.Row), codec, o.Owner, false))
 			if want := fields(t, c.Then); !equal(map[string]any(got), want) {
 				t.Fatalf("got %#v\nwant %#v", got["structured"], want["structured"])
+			}
+		})
+	}
+}
+
+// detailTail is the order the integration runs after visibility: LiveSummary, then the hold
+// projection (homeproject.DetailHold, a sibling this package may not import), then
+// PresentNoteSections.
+func detailTail(r readmodel.Row, c crypt.Codec, owner string, hold func(readmodel.Row) readmodel.Row) readmodel.Row {
+	return PresentNoteSections(hold(LiveSummary(r, c, owner, false)))
+}
+
+// TestOrderMatchesPython runs the full order on the two rows where any single position for
+// the old Finish diverged. The hold step replays Python's own transcribing_hold.project and
+// historical_projection.project, after checking that LiveSummary handed it Python's input.
+func TestOrderMatchesPython(t *testing.T) {
+	o := loadOracle(t)
+	if len(o.Order) != 2 {
+		t.Fatalf("order cases = %d, want 2", len(o.Order))
+	}
+	for _, c := range o.Order {
+		t.Run(c.Name, func(t *testing.T) {
+			holdIn, holdOut := fields(t, c.HoldIn), fields(t, c.HoldOut)
+			hold := func(r readmodel.Row) readmodel.Row {
+				if !equal(map[string]any(r), holdIn) {
+					t.Fatalf("hold input %#v\nwant %#v", r, holdIn)
+				}
+				return holdOut
+			}
+			got := detailTail(fields(t, c.Row), crypt.New(o.Secret), o.Owner, hold)
+			want := fields(t, c.Then)
+			if !equal(map[string]any(got), want) {
+				t.Fatalf("got %#v\nwant %#v", got, want)
+			}
+			single := map[string]map[string]any{"single_before": c.SingleBefore, "single_after": c.SingleAfter}[c.Diverges]
+			if equal(want, fields(t, single)) {
+				t.Fatalf("Python's %s order equals its full order: the case no longer tells them apart", c.Diverges)
 			}
 		})
 	}

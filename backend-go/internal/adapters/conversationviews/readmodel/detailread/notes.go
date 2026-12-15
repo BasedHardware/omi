@@ -10,9 +10,14 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 )
 
-// presentNoteSections is render.py present_generated_note_sections: stored v3 notes lose UUID
-// citation parentheticals, and the recovered ids join each section's source_segment_ids.
-func presentNoteSections(conv readmodel.Row) readmodel.Row {
+// PresentNoteSections is present_generated_note_sections (utils/conversations/render.py line
+// 174 on origin/main 1dface029431): stored v3 notes lose UUID citation parentheticals, and the
+// recovered ids join each section's source_segment_ids. The row is not changed; a changed row
+// is a copy.
+//
+// Order: the last step of get_conversation_by_id (routers/conversations.py lines 1926-1928),
+// after homeproject.DetailHold, whose historical projection reads the uncleaned sections.
+func PresentNoteSections(conv readmodel.Row) readmodel.Row {
 	if conv["v3_derived"] != true || conv["v3_notes_written"] != true {
 		return conv
 	}

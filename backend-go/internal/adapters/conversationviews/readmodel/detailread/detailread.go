@@ -212,19 +212,16 @@ func OwesEnrichment(r readmodel.Row, q readmodel.DetailQuery) bool {
 	return mayEnrich && truthy(r["deferred"]) && !truthy(r["processing_deferred"])
 }
 
-// Finish is the router's tail after visibility, for the served row: the live recap or the
-// legacy recap redaction, then the generated-note citation cleanup. liveRecap must be
+// LiveSummary is the live-summary block of get_conversation_by_id, routers/conversations.py
+// lines 1916-1924 on origin/main 1dface029431: the live recap preview when liveRecap, else the
+// legacy recap redaction; then the stored live_summary and v3_live_summary are dropped and the
+// preview, if any, is served as live_summary. liveRecap must be
 // `r["id"] == q.ID && LiveRecap(owner, cohort)`: a followed bridge never reads the live recap.
 //
-// Python runs the live-summary block before transcribing_hold and historical_projection
-// (homeproject.DetailHold) and present_generated_note_sections after them, so no single place
-// for Finish matches Python on every row:
-//   - before DetailHold, historical_projection reads present() on note sections this cleanup
-//     emptied (a historical-tier row whose v3 notes are only citations);
-//   - after DetailHold, placeholder_title_wire reads notes_pending() on sections the legacy recap
-//     redaction has not yet removed (an in-progress v3 row with a fallback title, no overview
-//     and section bodies keeps its title, where Python serves an empty one).
-func Finish(r readmodel.Row, c crypt.Codec, owner string, liveRecap bool) readmodel.Row {
+// Order: after Resolve, preparation, CheckSource and detail visibility, and before
+// homeproject.DetailHold (Python's transcribing_hold.project and historical_projection.project,
+// lines 1925-1927), which reads the redacted sections; PresentNoteSections runs last.
+func LiveSummary(r readmodel.Row, c crypt.Codec, owner string, liveRecap bool) readmodel.Row {
 	out := make(readmodel.Row, len(r)+1)
 	maps.Copy(out, r)
 	var preview map[string]any
@@ -238,7 +235,7 @@ func Finish(r readmodel.Row, c crypt.Codec, owner string, liveRecap bool) readmo
 	if preview != nil {
 		out["live_summary"] = preview
 	}
-	return presentNoteSections(out)
+	return out
 }
 
 // LiveRecap is live_recap_enabled: cohort is CONVERSATIONS_V3_LIVE_RECAP_COHORT, a list of

@@ -31,7 +31,7 @@ import routers.conversations as router
 from config import conversations_v3 as v3_config
 from database import conversations as conversations_db
 from database import conversations_v3_processing as processing
-from utils.conversations import paid_lock_recovery
+from utils.conversations import historical_projection, paid_lock_recovery, transcribing_hold
 from utils.conversations.render import present_generated_note_sections, redact_legacy_live_recap_sections
 from utils.conversations.v3 import policy
 from utils.encryption import encrypt
@@ -149,6 +149,64 @@ def finish(row, live_recap):
     if preview:
         conversation['live_summary'] = preview
     return present_generated_note_sections(conversation)
+
+
+def live_block(row, live_recap):
+    conversation = copy.deepcopy(row)
+    preview = None
+    if live_recap:
+        preview = processing.read_live_summary(UID, conversation)
+    else:
+        redact_legacy_live_recap_sections(conversation)
+    conversation.pop('live_summary', None)
+    conversation.pop(policy.LIVE_SUMMARY_FIELD, None)
+    if preview:
+        conversation['live_summary'] = preview
+    return conversation
+
+
+def hold(row):
+    """get_conversation_by_id lines 1925-1927 with no admission: homeproject.DetailHold's oracle."""
+    return historical_projection.project(transcribing_hold.project(copy.deepcopy(row), admission=None))
+
+
+def order_case(name, row, diverges):
+    """The full order live block, hold, cleanup; and Finish's two old single positions."""
+    held_in = live_block(row, False)
+    held_out = hold(held_in)
+    return {
+        'name': name,
+        'row': encode(row),
+        'hold_in': encode(held_in),
+        'hold_out': encode(held_out),
+        'then': encode(present_generated_note_sections(copy.deepcopy(held_out))),
+        'diverges': diverges,
+        'single_before': encode(hold(present_generated_note_sections(live_block(row, False)))),
+        'single_after': encode(present_generated_note_sections(live_block(hold(row), False))),
+    }
+
+
+def order_cases():
+    fallback = conversation(
+        'c-order-a',
+        v3_derived=True,
+        status='in_progress',
+        summary_covers_through=T0,
+        transcript_segments=[segment(U1, 0, 1.5, 'Live words')],
+        structured={'title': 'Discussion notes', 'sections': [{'heading': 'Agenda', 'body_markdown': 'Live body'}]},
+    )
+    historical = conversation(
+        'c-order-b',
+        processing_tier='historical',
+        v3_derived=True,
+        v3_notes_written=True,
+        transcript_segments=[segment(U1, 0, 1.5, 'Old words')],
+        structured={'title': 'Kept title', 'overview': '', 'sections': [{'heading': 'Notes', 'body_markdown': f'({U1})'}]},
+    )
+    return [
+        order_case('detailread-order-fallback-title-redacted', fallback, 'single_after'),
+        order_case('detailread-order-historical-citation-only-notes', historical, 'single_before'),
+    ]
 
 
 def detail_cases():
@@ -436,6 +494,7 @@ def main():
     os.environ['CONVERSATIONS_V3_LIVE_RECAP_COHORT'] = f'uid:{UID}'
     for name, row, live_recap in finish_cases():
         out['finish'].append({'name': name, 'row': encode(row), 'live_recap': live_recap, 'then': encode(finish(row, live_recap))})
+    out['order'] = order_cases()
     for name, row in notes_cases():
         out['notes'].append({'name': name, 'row': encode(row), 'then': encode(finish(row, False))})
     for name, uid, raw in cohort_cases():
