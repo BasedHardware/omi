@@ -16402,6 +16402,12 @@ class AppLocalizationsEt extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Lõpeta vestlus ja õpeta';
 
   @override
+  String get voiceProfileOmiPaused => 'Sinu Omi on peatatud. Jätka salvestamist, et õpetada Omile oma häält.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Salvestamist ei õnnestunud jätkata. Proovi uuesti.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Vestlust ei õnnestunud lõpetada. Proovi uuesti.';
 
   @override

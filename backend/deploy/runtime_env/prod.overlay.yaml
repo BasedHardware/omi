@@ -791,6 +791,9 @@ overlay:
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
           CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
+          # SCA-9094 (#27657): set aside a v3 head that keeps tripping a closure budget or planning a deleted id.
+          # Needs SIZE_QUARANTINE and BOUNDED_PENDING (default on). Rollback: 'off'.
+          CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
           CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
           CONVERSATIONS_V3_FAST_FINISH_CHUNKED: {value: 'on', category: ops_kill}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
@@ -1175,6 +1178,9 @@ overlay:
           BATCH_PIPELINE_UNIT_SECONDS:
             value: '3600'
             category: reliability
+          BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED:
+            value: 'true'
+            category: ops_kill
           BATCH_PIPELINE_WORKER_ENABLED:
             value: 'false'
             category: ops_kill
@@ -1302,6 +1308,9 @@ overlay:
           CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
           CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
+          # SCA-9094 (#27657): set aside a v3 head that keeps tripping a closure budget or planning a deleted id.
+          # Needs SIZE_QUARANTINE and BOUNDED_PENDING (default on). Rollback: 'off'.
+          CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED: {value: 'true', category: config}
           BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}
@@ -1680,6 +1689,9 @@ overlay:
           BATCH_PIPELINE_UNIT_SECONDS:
             value: '3600'
             category: reliability
+          BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED:
+            value: 'true'
+            category: ops_kill
           BATCH_PIPELINE_WORKER_ENABLED:
             value: 'false'
             category: ops_kill
@@ -1876,6 +1888,9 @@ overlay:
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
           CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
+          # SCA-9094 (#27657): set aside a v3 head that keeps tripping a closure budget or planning a deleted id.
+          # Needs SIZE_QUARANTINE and BOUNDED_PENDING (default on). Rollback: 'off'.
+          CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
             value: 'off'
             category: rollout
@@ -2164,6 +2179,9 @@ overlay:
           BATCH_PIPELINE_UNIT_SECONDS:
             value: '3600'
             category: reliability
+          BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED:
+            value: 'true'
+            category: ops_kill
           BATCH_PIPELINE_WORKER_ENABLED:
             value: 'false'
             category: ops_kill
@@ -2330,6 +2348,9 @@ overlay:
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'off', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
           CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
+          # SCA-9094 (#27657): set aside a v3 head that keeps tripping a closure budget or planning a deleted id.
+          # Needs SIZE_QUARANTINE and BOUNDED_PENDING (default on). Rollback: 'off'.
+          CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
           CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
           CONVERSATIONS_V3_FAST_FINISH_CHUNKED: {value: 'on', category: ops_kill}
           # SCA-5555: widen long Finish on the record-admission carrier. The Redis reservation
@@ -2405,9 +2426,11 @@ overlay:
           # Phase 2 (David Zhang 2026-12-10, anx event:ev-34ef2c376673b9773375; SCA-8765): MODE all
           # for every owner (OWNER_KEYS stays empty), RATE 5000/h, then 15000 at +12h and 25000 at +24h.
           # Close: STATE closed (or WRITER disabled; the gate expires in 180s), or MODE allowlist_only.
+          # 15000 step 2026-12-14 (SCA-8765; David Zhang anx event:ev-39ecac7bb9d130935ba5): guard
+          # RAMP_STEP_15K, weekday-matched Firestore stop +$50/day. Rollback: RATE back to '5000'.
           BATCH_PIPELINE_BACKLOG_RELEASE_WRITER: {value: enabled, category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_STATE: {value: open, category: config}
-          BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '5000', category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '15000', category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS: {value: '0', category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_MODE: {value: all, category: config}
           # Off on backend-integration: this host has no HOSTED_DIARIZATION_API_URL (listed in forbidden_env),
@@ -2656,6 +2679,9 @@ overlay:
           BATCH_PIPELINE_UNIT_SECONDS:
             value: '3600'
             category: reliability
+          BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED:
+            value: 'true'
+            category: ops_kill
           BATCH_PIPELINE_WORKER_ENABLED:
             value: 'false'
             category: ops_kill

@@ -16137,6 +16137,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get voiceProfileEndAndTeach => '结束对话并教学';
 
   @override
+  String get voiceProfileOmiPaused => '你的 Omi 已暂停。请继续录音以教 Omi 认识你的声音。';
+
+  @override
+  String get voiceProfileCouldNotResume => '无法继续录音。请重试。';
+
+  @override
   String get voiceProfileCouldNotEnd => '无法结束对话。请重试。';
 
   @override

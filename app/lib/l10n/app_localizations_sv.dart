@@ -16418,6 +16418,12 @@ class AppLocalizationsSv extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Avsluta samtalet och lär Omi';
 
   @override
+  String get voiceProfileOmiPaused => 'Din Omi är pausad. Återuppta inspelningen för att lära Omi din röst.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Det gick inte att återuppta inspelningen. Försök igen.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Det gick inte att avsluta samtalet. Försök igen.';
 
   @override

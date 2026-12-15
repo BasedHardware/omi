@@ -7,7 +7,7 @@ the transport itself.
 
 import json
 from datetime import datetime
-from typing import Any, Dict
+from typing import Any, Callable, Dict
 
 from utils.mcp_server.versions import JSONRPC_VERSION, META_SERVER_INFO, PROTOCOL_VERSION_2026, SERVER_INFO
 
@@ -71,3 +71,26 @@ def tool_response_serialized_chars(result: Dict[str, Any]) -> int:
         "result": complete_result(tool_result_payload(result), PROTOCOL_VERSION_2026),
     }
     return len(f"event: message\ndata: {json.dumps(response, default=str)}\n\n")
+
+
+def admitted_row_count(count: int, build: Callable[[int], Dict[str, Any]], max_chars: int) -> int:
+    """How many leading rows fit in one tool response of at most ``max_chars``.
+
+    ``build(n)`` returns the complete result the handler would emit for its
+    first ``n`` rows — including the continuation fields (``has_more``,
+    ``next_cursor``, ``truncated_by``) it adds when ``n < count`` — so the
+    measurement is exactly what the transport sends. The size grows with
+    ``n``, so a binary search needs O(log count) builds. A first row too large
+    on its own is still admitted: dropping it would page forever on the same
+    row, and the caller always resumes after the rows it emitted.
+    """
+    if count <= 0 or tool_response_serialized_chars(build(count)) <= max_chars:
+        return count
+    low, high = 1, count - 1
+    while low < high:
+        middle = (low + high + 1) // 2
+        if tool_response_serialized_chars(build(middle)) <= max_chars:
+            low = middle
+        else:
+            high = middle - 1
+    return low

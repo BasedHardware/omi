@@ -265,7 +265,7 @@ def isolated_checkout_count(text: str, contract: str) -> int:
     )
 
 
-BOOTSTRAP_RUN = 'python3 .github/listen-evidence-control/.github/scripts/listen_runtime.py reconstruct --root "$RUNNER_TEMP/listen-runtime"\necho "$RUNNER_TEMP/listen-runtime/helm/linux-amd64" >> "$GITHUB_PATH"\n'
+BOOTSTRAP_RUN = 'python3 -I -B .github/listen-evidence-control/.github/scripts/listen_runtime.py reconstruct --root "$RUNNER_TEMP/listen-runtime"\necho "$RUNNER_TEMP/listen-runtime/helm/linux-amd64" >> "$GITHUB_PATH"\n'
 
 
 PRODUCER_RUN = 'set -euo pipefail\numask 077\nexport LD_LIBRARY_PATH="$RUNNER_TEMP/listen-runtime/python/lib"\nunset LD_PRELOAD PYTHONHOME PYTHONPATH\n"$RUNNER_TEMP/listen-runtime/python/bin/python3.12" -I -B .github/listen-evidence-control/.github/scripts/listen_overlay_evidence.py job \\\n  --root "$GITHUB_WORKSPACE" --output "$RUNNER_TEMP/listen-overlay-receipt.json"\n'
@@ -409,18 +409,30 @@ def listend_dark_checkouts_are_bound(text: str) -> bool:
 def evidence_commands_bound(text: str) -> bool:
     steps = workflow_steps(text)
     controls = [step for step in steps if step.get('with', {}).get('path') == '.github/listen-evidence-control']
-    if (
-        len(controls) != 1
-        or controls[0]['job'] != 'helm-upgrade'
-        or controls[0].get('if') != "${{ inputs.mode == 'evidence' }}"
-    ):
+    protected = "${{ inputs.mode == 'evidence' || inputs.mode == 'image-only' }}"
+    image_only = "${{ inputs.mode != 'evidence' && inputs.mode == 'image-only' }}"
+    if len(controls) != 1 or controls[0]['job'] != 'helm-upgrade' or controls[0].get('if') != protected:
         return False
     expected = {
-        'Reconstruct evidence runtime before credentials': BOOTSTRAP_RUN,
-        'Produce private-overlay effect receipt without mutation': PRODUCER_RUN,
+        'Reconstruct evidence runtime before credentials': (BOOTSTRAP_RUN, protected, {}),
+        'Produce private-overlay effect receipt without mutation': (
+            PRODUCER_RUN, "${{ inputs.mode == 'evidence' }}",
+            {'LISTEN_PRIVATE_VALUES_YAML': ("${{ inputs.mode == 'evidence' && "
+                                          "fromJSON(inputs.evidence_request).overlay_state != 'references' "
+                                          "&& secrets.LISTEN_PRIVATE_VALUES_YAML || '' }}")}),
     }
+    image_command = (
+        'set -euo pipefail\nexport LD_LIBRARY_PATH="$RUNNER_TEMP/listen-runtime/python/lib"\n'
+        'unset LD_PRELOAD PYTHONHOME PYTHONPATH\n'
+        '"$RUNNER_TEMP/listen-runtime/python/bin/python3.12" -I -B '
+        '.github/listen-evidence-control/.github/scripts/listen_overlay_evidence.py '
+    )
+    image_env = {'IMAGE_ONLY_PROOF': '${{ inputs.evidence_request }}', 'EXPECTED_SHA': '${{ inputs.expected_sha }}'}
+    for name, operation in (('Replace only the admitted Listen image', 'apply-image-only'),
+                            ('Verify admitted Listen digest on every serving pod', 'verify-image-only')):
+        expected[name] = (image_command + operation + '\n', image_only, image_env)
     indices = [controls[0]['index']]
-    for name, run in expected.items():
+    for name, (run, condition, env) in expected.items():
         matches = [step for step in steps if step.get('name') == name]
         if len(matches) != 1:
             return False
@@ -428,23 +440,22 @@ def evidence_commands_bound(text: str) -> bool:
         if (
             step['job'] != 'helm-upgrade'
             or step.get('run') != run
-            or step.get('if') != "${{ inputs.mode == 'evidence' }}"
+            or step.get('if') != condition
+            or step.get('env', {}) != env
             or any(key in step for key in ('uses', 'working-directory', 'shell', 'continue-on-error'))
         ):
             return False
-        expected_env = (
-            {}
-            if name.startswith('Reconstruct')
-            else {
-                'LISTEN_PRIVATE_VALUES_YAML': ("${{ inputs.mode == 'evidence' && "
-                                               "fromJSON(inputs.evidence_request).overlay_state != 'references' "
-                                               "&& secrets.LISTEN_PRIVATE_VALUES_YAML || '' }}"),
-            }
-        )
-        if step.get('env', {}) != expected_env:
-            return False
         indices.append(step['index'])
-    return indices == sorted(set(indices))
+    guard = [step for step in steps if step.get('name') == 'Verify staged evidence scripts before Python']
+    return (
+        len(guard) == 1
+        and guard[0]['job'] == 'helm-upgrade'
+        and guard[0].get('if') == protected
+        and guard[0].get('working-directory') == '.github/listen-evidence-control'
+        and 'continue-on-error' not in guard[0]
+        and indices[0] < guard[0]['index'] < indices[1]
+        and indices == sorted(set(indices))
+    )
 
 
 def validate(root: Path) -> list[str]:
