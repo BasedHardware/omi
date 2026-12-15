@@ -279,8 +279,8 @@ func TestPostFenceStallHoldsOnlyAnAdmissionThatPassedTheFence(t *testing.T) {
 		}
 		return n
 	}
-	// Past the fence 200 ms before its deadline, then stalled: it commits after the
-	// deadline, which is exactly the post-fence case the rehearsal must measure.
+	// Past the fence 200 ms before its deadline, then stalled: with a live context the
+	// store commits after the deadline (a process that stalls without its context).
 	deadline := time.Now().Add(200 * time.Millisecond)
 	type result struct {
 		took time.Duration
@@ -306,5 +306,27 @@ func TestPostFenceStallHoldsOnlyAnAdmissionThatPassedTheFence(t *testing.T) {
 	// No acceptance deadline, no fence: no stall.
 	if took, err := admit(chunk(3), time.Time{}); err != nil || took >= stall {
 		t.Fatalf("admission without a deadline = %v after %v, want no stall", err, took)
+	}
+	// The HTTP path bounds the admission context by the proof's expiry, and workerd's
+	// hook returns when it ends: a stall that outlives the proof rolls back.
+	s.AfterFence = func(ctx context.Context, _ string) {
+		select {
+		case <-time.After(stall):
+		case <-ctx.Done():
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	c := chunk(4)
+	err := q.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		_, _, err := s.AdmitUpload(ctx, sc.Admitting(), c.Key.UploadID(), []session.Chunk{c},
+			session.UploadDetails{Files: 1, Lane: "fresh", EngineEpoch: 1, AcceptBy: time.Now().Add(time.Second)})
+		return err
+	})
+	if err == nil {
+		t.Fatal("an admission whose context ended during the stall committed")
+	}
+	if n := committed(); n != 2 {
+		t.Fatalf("committed rows = %d, want 2 (the canceled admission rolled back)", n)
 	}
 }
