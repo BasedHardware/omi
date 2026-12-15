@@ -337,7 +337,7 @@ Each wave lists its whole cumulative `canary.allowlist`, and each is one path ru
 | --- | --- | ---: | --- |
 | 2A | none (`desktop`, `updates` already load) | 10 | `/v2/firmware/{latest,stable,version}`, `/v2/desktop/appcast.xml`, `/v2/desktop/download/{latest,beta,windows}`, `/v2/desktop/update-feed/windows`, `/.well-known/apple-developer-domain-association.txt`, `/v2/agent/status` |
 | 2B | `edge`, `entitlements`, `goals`, `insights`, `staged-tasks`, `users`, `action-items`, `user-content`, `telemetry` | 32 | edge: `/v1/health` (GET, HEAD), `/v1/static-map`, `/v1/jit/knowledge-ledger/{prompt,mirror}-snapshot`, `/v1/jit/rollout-decision`, `/v1/jit/trigger-snapshot`, `/v1/proactivity/feed`, `/v1/flags`, `/v1/trends`, `/v1/frame-requests/temporary/*`; updates: `/v2/desktop/releases/*`; entitlements: `/v1/users/me/{paywall,trial,usage}`, `/v1/users/me/llm-usage/{top-features,total}`; goals: `/v1/goals/all`, `/v1/goals/canonical/list`, `/v1/daily-score`, `/v1/scores`; insights: `/v1/knowledge-graph/canonical`; staged-tasks: `/v1/candidates/control`; users: `/v1/users/profile`, `/v1/users/available-languages`; action-items: `/v1/action-items/shared/*`; user-content: `/v1/daily-summaries/*`; telemetry: `/v1/announcements/{changelogs,features,general,all}`, `/v1/telemetry/client/aggregates` |
-| 2C | `review`, `chat-sessions`, `conversations` | 6 | `/v1/entities`, `/v1/review/open-loops`, `/v1/review/changes`, `/v2/desktop/messages/reconcile`, `/v1/users/stats/chat-messages`, `/v1/conversations/hidden-noise-counts` (`/v1/conversations/count` is out: see below) |
+| 2C | `review`, `chat-sessions`, `conversations` (loaded; none of its routes is in 2C) | 5 | `/v1/entities`, `/v1/review/open-loops`, `/v1/review/changes`, `/v2/desktop/messages/reconcile`, `/v1/users/stats/chat-messages` (`/v1/conversations/count` and `/v1/conversations/hidden-noise-counts` are out: see below) |
 | 2D | none | 9 (POST) | desktop: `/v2/agent/provision`, `/v2/agent/vm/stop-self`; edge: `/v1/jit/trigger-feedback`, `/v1/jit/proactivity/reservations`, `/v1/proactivity/items/*` (`{item_id}/outcomes`); staged-tasks: `/v1/staged-tasks/migrate`, `/v1/staged-tasks/migrate-conversation-items`, `/v1/action-items/restore-legacy-conversation-items`, `/v1/candidates/migrate-staged` |
 | receipts-wait | `synchttp-receipts-wait` | 1 (POST) | `/v2/sync-local-files/receipts/wait`, stages 0, 10, 50, 100 |
 
@@ -353,6 +353,15 @@ serves, and Go's walk also counts two row kinds differently (a tombstone marker 
 (288 requests a day) would rarely see either. The route returns to a wave once Go ports Python's
 arithmetic and replays clean. 2C's latency cap stays as measured with it: the gate's
 incumbent-relative limit is the lower one.
+
+`GET /v1/conversations/hidden-noise-counts` left 2C on the same day, for the same class of fault.
+Go (`conversationviews/collection.go` `NoiseCounts`) scans up to 1,000 discarded rows, and when the
+user has any `deleted_conversations` document it also reads one tombstone per candidate
+(`hasTombstone`): up to about 1,000 extra reads, about twice Python's. It then drops tombstoned
+rows from the counts. Python (`backend/database/hidden_noise_counts.py` `count_hidden_noise_by_day`)
+streams up to 1,001 rows and filters on row fields only, with no tombstone lookup. So the body
+can differ from Python's and Go bills up to about twice the reads, at the same status: the gate
+sees neither. It returns with the `/count` port.
 
 2D's POSTs write nothing on either side: Python answers them with 410 tombstones, inert stubs,
 or (`migrate-staged`) a dry-run inventory, and apid serves the same answers read-only.
@@ -402,6 +411,11 @@ incumbent Cloud Run `backend` also reads. The chart accepts only these names (`c
 | 2C | as 2B | 2B, plus `ENCRYPTION_SECRET` (secret ref), `REVIEW_SURFACE_MODE=on` | These units decrypt user content; the chart refuses them without the key. |
 | 2D | as 2B | as 2C | Every 2D unit already loads for 2B and 2C; `migrate-staged`'s dry-run inventory reads tenant data. |
 | receipts-wait | 2B, plus `roles/cloudsql.instanceUser` on `prod-jobs` (held, condition `prod-jobs-only`), the IAM database user `apid-runtime@based-hardware.iam` (exists), and `apid-reader-grants.sql` applied for it (not observable at `ro-prod`) | 2C, plus `APID_DATABASE_URL=postgres://apid-runtime%40based-hardware.iam@172.25.29.2:5432/workerd?sslmode=require` and `APID_DATABASE_IAM_AUTH=true` | Postgres for Go Batch session status (`prod-jobs` private IP, IAM login, #28610), Redis (the existing refs: the `rl:sync_job_poll` counter, notes and wakes), the flag store (`receipt_long_poll`; off answers 404), and Firestore `sync_http_jobs` and `account_deletions` gets. There is no database password: the chart refuses one in the URL, and it requires `sslmode=require` or stricter. |
+
+**2B is not cleared for staging: read comparison not done.** A green gate is not enough. Before
+the first 2B stage, each 2B route's Firestore reads must be compared with Python's, with Python's
+code path read to the leaf; the lane records the result in
+`/Volumes/Ephemeral/scratch/go-flip/conv/ROUTE-SHAPES.md` (hazard scan). Until then, do not stage 2B.
 
 receipts-wait needs an apid image containing #28598 (the unit) and #28610 (the IAM login), and
 the grants applied. `values-prod.yaml` loads the unit, so an install from an image without

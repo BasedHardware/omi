@@ -122,7 +122,7 @@
     },
     {
       "name": "2C",
-      "dailyRequests": {"count": 2883, "source": "load-balancer logs at ro-prod (wave_observe.py), 2026-12-14T05:41Z to 2026-12-15T05:41Z: 3171, less GET /v1/conversations/count (288), taken out of 2C on 2026-12-15"},
+      "dailyRequests": {"count": 2883, "source": "load-balancer logs at ro-prod (wave_observe.py), 2026-12-14T05:41Z to 2026-12-15T05:41Z: 3171, less GET /v1/conversations/count (288) and GET /v1/conversations/hidden-noise-counts (0), both taken out of 2C on 2026-12-15"},
       "slo": {"maxP99Ms": 10000},
       "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users",
                     "action-items", "user-content", "telemetry", "review", "chat-sessions", "conversations"],
@@ -146,8 +146,7 @@
         {"unit": "review", "method": "GET", "pattern": "/v1/review/open-loops", "boostedRateLimit": "review:read"},
         {"unit": "review", "method": "GET", "pattern": "/v1/review/changes", "boostedRateLimit": "review:read"},
         {"unit": "chat-sessions", "method": "GET", "pattern": "/v2/desktop/messages/reconcile"},
-        {"unit": "chat-sessions", "method": "GET", "pattern": "/v1/users/stats/chat-messages"},
-        {"unit": "conversations", "method": "GET", "pattern": "/v1/conversations/hidden-noise-counts"}
+        {"unit": "chat-sessions", "method": "GET", "pattern": "/v1/users/stats/chat-messages"}
       ]
     },
     {

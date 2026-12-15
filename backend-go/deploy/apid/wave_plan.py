@@ -215,7 +215,7 @@ FALSE_WORDS = frozenset(('0', 'false', 'off', 'no'))  # backend/config/refactor_
 
 def route_preconditions(w: dict) -> list[tuple[str, dict]]:
     """The route preconditions that apply to wave `w`: each names routes, and applies when the
-    wave serves any of them (2C's /v1/conversations/hidden-noise-counts does not make 2C a list wave)."""
+    wave serves any of them."""
     keys = {route_key(r) for r in w['routes']}
     return [(n, pre) for n, pre in CONTRACT.get('routePreconditions', {}).items() if keys & set(pre['routes'])]
 

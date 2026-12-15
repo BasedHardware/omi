@@ -188,6 +188,8 @@ def dumps():
         for r in w["routes"]:
             apid.append({"unit": r["unit"], "method": r["method"], "path": r["pattern"], "mountable_in_mode": True})
             python.append({"method": r["method"], "path": r["pattern"]})
+    # apid mounts conversations read-only though no wave routes it (count and hidden-noise-counts left 2C).
+    apid.append({"unit": "conversations", "method": "GET", "path": "/v1/conversations/count", "mountable_in_mode": True})
     return apid, python
 
 
@@ -830,9 +832,10 @@ def backend(**changes):
 
 def test_the_drift_list_applies_to_conversation_reads_not_to_2c():
     keys = {wave_plan.route_key(r) for r in wave_plan.wave("2C")["routes"]}
-    # /count is out until Go counts by aggregation (Go walks up to 2,000 documents and 503s past them).
-    assert "GET /v1/conversations/hidden-noise-counts" in keys and "GET /v1/conversations/count" not in keys
-    assert not any("/v1/conversations/count" in wave_plan.paths(w) for w in wave_plan.CONTRACT["waves"])
+    # /count and /hidden-noise-counts are out until Go ports Python's reads and arithmetic.
+    assert not keys & {"GET /v1/conversations/count", "GET /v1/conversations/hidden-noise-counts"}
+    assert not any(p in wave_plan.paths(w) for w in wave_plan.CONTRACT["waves"]
+                   for p in ("/v1/conversations/count", "/v1/conversations/hidden-noise-counts"))
     assert wave_plan.route_preconditions(wave_plan.wave("2C")) == []
     assert wave_plan.backend_drift(wave_plan.wave("2C"), None) == ([], [])
 
