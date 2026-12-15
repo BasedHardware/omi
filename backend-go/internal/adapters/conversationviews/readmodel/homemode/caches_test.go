@@ -49,7 +49,7 @@ var cachedEnv = lookup(map[string]string{
 // store once, as one Python process does (markers 120 s, membership 60 s, cutoff kept).
 func TestCachesBillWhatPythonBills(t *testing.T) {
 	s := &store{seen: true, capable: true, cutoff: &oracleCutoff}
-	rd, c := s.reads(), NewCaches(10)
+	rd, c := s.reads(), newCaches(10, 10, 10)
 	for i := range 6 {
 		f := readFacts(homeRequest(oracleNow.Add(time.Duration(i)*10*time.Second)), cachedEnv, c, rd)
 		want := CutoffStored
@@ -69,7 +69,7 @@ func TestCachesBillWhatPythonBills(t *testing.T) {
 // before, as in Python. A stored cutoff is never re-read; a missing one after 600 s.
 func TestCachesSeeChangesAfterTheTTL(t *testing.T) {
 	s := &store{seen: true, capable: true}
-	rd, c := s.reads(), NewCaches(10)
+	rd, c := s.reads(), newCaches(10, 10, 10)
 	at := func(d time.Duration) Facts { return readFacts(homeRequest(oracleNow.Add(d)), cachedEnv, c, rd) }
 	if f := at(0); !f.V3 || f.HeldOut || f.CutoffRead != CutoffMissing {
 		t.Fatalf("t0 facts %+v", f)
@@ -106,7 +106,7 @@ func TestCachesSeeChangesAfterTheTTL(t *testing.T) {
 // are not, as in Python. Each read fault is reported once; the holdout fallback per request.
 func TestFailedReadsCacheOnlyWherePythonDoes(t *testing.T) {
 	s := &store{seen: true, capable: true, cutoffErr: errors.New("unavailable")}
-	rd, c := s.reads(), NewCaches(10)
+	rd, c := s.reads(), newCaches(10, 10, 10)
 	env := lookup(map[string]string{EnvV3Stage: "all", EnvRolloutStage: "prod", EnvIndexOwners: "owner-1",
 		EnvIndexWriterSet: "2026-12-02T05:15:00Z"})
 	for i := range 2 {
@@ -119,7 +119,7 @@ func TestFailedReadsCacheOnlyWherePythonDoes(t *testing.T) {
 	}
 
 	s = &store{markerErr: errors.New("down"), cohortErr: errors.New("timeout")}
-	rd, c = s.reads(), NewCaches(10)
+	rd, c = s.reads(), newCaches(10, 10, 10)
 	first := readFacts(homeRequest(oracleNow), cachedEnv, c, rd)
 	second := readFacts(homeRequest(oracleNow.Add(30*time.Second)), cachedEnv, c, rd)
 	if first.V3 || second.V3 {
@@ -133,7 +133,7 @@ func TestFailedReadsCacheOnlyWherePythonDoes(t *testing.T) {
 	}
 
 	s = &store{capable: true, cohortErr: errors.New("timeout")}
-	rd, c = s.reads(), NewCaches(10)
+	rd, c = s.reads(), newCaches(10, 10, 10)
 	all := lookup(map[string]string{EnvV3Stage: "all", EnvRolloutStage: "prod"})
 	for i := range 2 {
 		f := readFacts(homeRequest(oracleNow.Add(time.Duration(i)*time.Second)), all, c, rd)
@@ -148,7 +148,7 @@ func TestFailedReadsCacheOnlyWherePythonDoes(t *testing.T) {
 }
 
 func TestCachesAreBounded(t *testing.T) {
-	c := newTTLCache[bool](2)
+	c := newTTLCache[bool](2, false)
 	for _, k := range []string{"a", "b", "c"} {
 		c.put(k, true, time.Time{})
 	}
@@ -157,5 +157,28 @@ func TestCachesAreBounded(t *testing.T) {
 	}
 	if _, hit := c.get("c", oracleNow); !hit {
 		t.Fatal("the newest entry was dropped")
+	}
+}
+
+// Stored cutoffs and membership evict the least recently used owner, as Python's OrderedDict
+// memos do (home_visibility_index._Cutoffs, rollout_cohorts._TTLReads): a read keeps an owner.
+func TestLRUCachesEvictTheOldest(t *testing.T) {
+	c := newTTLCache[bool](2, true)
+	c.put("a", true, time.Time{})
+	c.put("b", true, time.Time{})
+	if _, hit := c.get("a", oracleNow); !hit {
+		t.Fatal("a missing")
+	}
+	c.put("c", true, time.Time{})
+	for key, want := range map[string]bool{"a": true, "b": false, "c": true} {
+		if _, hit := c.get(key, oracleNow); hit != want {
+			t.Errorf("%s: hit %v, want %v", key, hit, want)
+		}
+	}
+	if len(c.entries) != 2 || c.order.Len() != 2 {
+		t.Fatalf("%d entries, %d ordered", len(c.entries), c.order.Len())
+	}
+	if p := NewCaches(); p.seen.size != 50_000 || p.cutoffs.size != 50_000 || !p.cutoffs.lru || p.members.size != 4096 || !p.members.lru || p.seen.lru {
+		t.Fatalf("Python's bounds: %+v", p)
 	}
 }

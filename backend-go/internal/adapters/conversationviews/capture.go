@@ -353,7 +353,8 @@ func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmode
 		return row, ok, err
 	}
 	mint := func(p readmodel.Position, branch string) string {
-		if !l.cfg.CursorEnabled {
+		// cursor_enabled = indexed_home or strict_cursor or the lever (conversations.py:1575).
+		if !l.cfg.CursorEnabled && mode.Cutoff == nil {
 			return ""
 		}
 		token, err := l.cfg.Cursor.Encode(p, s.scope(req, mode, branch), now)
@@ -384,6 +385,9 @@ func (s *Store) position(req readmodel.ListRequest, mode readmodel.HomeMode) (*r
 	}
 	codec, now := s.list.cfg.Cursor, req.Now
 	if mode.Cutoff == nil {
+		if !s.list.cfg.CursorEnabled {
+			return nil, mode // cursor_enabled is false: Python ignores the cursor and reads by offset
+		}
 		if p, err := codec.Decode(*req.Cursor, s.scope(req, mode, ""), now); err == nil {
 			return &p, mode
 		}

@@ -381,7 +381,7 @@ func TestListStaysOnPython(t *testing.T) {
 	})
 	v3 := map[string]string{homemode.EnvV3: "on", homemode.EnvV3Stage: "all", homemode.EnvV3Holdout: "false"}
 	g := newListFixture(t, clock.Fixed{T: listNow}, func(c *ListConfig) {
-		c.Redis, c.Caches = homemode.RedisExists(rc), homemode.NewCaches(4)
+		c.Redis, c.Caches = homemode.RedisExists(rc), homemode.NewCaches()
 		c.Env = func(key string) (string, bool) { v, ok := v3[key]; return v, ok }
 	})
 	if code := send(g, "", map[string]string{"X-App-Platform": "iOS"}); code != http.StatusServiceUnavailable || g.refused(reasonPendingAudioList) != 1 {

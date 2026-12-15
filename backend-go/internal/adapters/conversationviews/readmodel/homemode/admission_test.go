@@ -52,7 +52,7 @@ func loadConfigOracle(t *testing.T) configOracle {
 }
 
 func newOwner(env func(string) (string, bool), rd reads) *owner {
-	return &owner{id: "owner-1", now: oracleNow, env: env, rd: rd, c: NewCaches(10), f: &Facts{}}
+	return &owner{id: "owner-1", now: oracleNow, env: env, rd: rd, c: newCaches(10, 10, 10), f: &Facts{}}
 }
 
 // TestFenceMatchesPython: writer_fence on Python 3.11 for each recorded value.

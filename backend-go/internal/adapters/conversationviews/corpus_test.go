@@ -205,7 +205,7 @@ func serveCase(t *testing.T, c corpusCase, adapter bool) corpusReply {
 		LiveRecapCohort: c.Given.Env["CONVERSATIONS_V3_LIVE_RECAP_COHORT"],
 		LiveRecapSet:    hasKey(c.Given.Env, "CONVERSATIONS_V3_LIVE_RECAP_COHORT"),
 		LeanSkip:        !slices.Contains([]string{"0", "false", "off", "no"}, strings.ToLower(strings.TrimSpace(c.Given.Env["OMI_LIST_LEAN_SKIP_ENABLED"]))),
-		Redis:           homemode.RedisExists(rc), Caches: homemode.NewCaches(16),
+		Redis:           homemode.RedisExists(rc), Caches: homemode.NewCaches(),
 		Env: func(key string) (string, bool) {
 			value, set := c.Given.Env[key]
 			return value, set

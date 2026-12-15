@@ -21,7 +21,9 @@ const (
 // listAdmissions is transcribing_hold.read_admissions(uid, rows, budget=budget) on the list
 // (routers/conversations.py:1664): the owner's batch jobs for the page's pending rows, 30
 // conversations a query, at most 256 job reads and never past the page budget, each query
-// billed max(1, jobs) and charged to the budget. A spent budget or deadline ends the read and
+// billed max(1, jobs) and charged to the budget. A query that outlasts Python's per-query
+// timeout (the rest of the 1.5 s admission budget, or of the page) ends the read with no state
+// for its batch, as Python's DeadlineExceeded does. A spent budget or deadline ends the read and
 // marks the page truncated, as ListReadBudget.check does. A failed or undecodable read, and a
 // window back to the epoch, refuse: Python degrades, which Go cannot prove.
 func (s *Store) listAdmissions(tx docstore.TenantReadTx, rows []readmodel.Row, b *readmodel.Budget, truncated *bool, now time.Time) (map[string]readmodel.Admission, error) {
@@ -37,15 +39,24 @@ func (s *Store) listAdmissions(tx docstore.TenantReadTx, rows []readmodel.Row, b
 	started, remaining := l.clk.Now(), admissionMaxReads
 	states := map[string]readmodel.Admission{}
 	for batch := range slices.Chunk(ids, admissionPerQuery) {
+		asked := l.clk.Now()
 		limit := min(remaining, max(0, b.MaxDocuments-b.Charged))
-		if limit <= 0 || l.clk.Now().Sub(started) >= admissionBudget {
+		// timeout = min(budget.rpc_timeout(), admission deadline - now)
+		timeout := min(admissionBudget-asked.Sub(started), b.ReadDeadline.Sub(asked))
+		if limit <= 0 || asked.Sub(started) >= admissionBudget {
 			break
 		}
-		if b.ReadDeadline.Sub(l.clk.Now()) <= minRPC {
+		if b.ReadDeadline.Sub(asked) <= minRPC {
 			*truncated = true // rpc_timeout marks the budget exhausted
 			break
 		}
 		jobs, err := tx.BatchAdmissionJobs(s.batchStage, batch, limit)
+		if l.clk.Now().Sub(asked) >= timeout {
+			// Python's query raises DeadlineExceeded at this timeout and read_admissions degrades:
+			// this batch and every later one set no state and charge nothing. A transaction read
+			// takes no per-call deadline, so Go waits for the answer and discards it.
+			break
+		}
 		if err != nil {
 			return nil, refuse(reasonAdmissionUnread)
 		}

@@ -217,7 +217,7 @@ func TestReadFactsAsksWhatPythonAsks(t *testing.T) {
 				},
 			}
 			r := c.request()
-			f := readFacts(r, getenv, NewCaches(10), rd)
+			f := readFacts(r, getenv, newCaches(10, 10, 10), rd)
 			if !slices.Equal(asked, c.Then.Asked) && (len(asked) > 0 || len(c.Then.Asked) > 0) {
 				t.Fatalf("asked %v, python asked %v", asked, c.Then.Asked)
 			}
@@ -239,7 +239,7 @@ func TestMissingCutoffAnswersLegacy(t *testing.T) {
 		cohorts: func() (map[string]any, bool, error) { return nil, false, nil },
 		cutoff:  func() (map[string]any, bool, error) { return nil, false, nil },
 	}
-	f := readFacts(r, env, NewCaches(10), rd)
+	f := readFacts(r, env, newCaches(10, 10, 10), rd)
 	if f.CutoffRead != CutoffMissing || f.Cutoff != nil || !f.Indexed {
 		t.Fatalf("facts %+v", f)
 	}
@@ -341,7 +341,7 @@ func TestReadFactsOnEmulator(t *testing.T) {
 	var f Facts
 	*reads = nil
 	err := store.ReadTenant(ctx, live(uid), func(tx docstore.TenantReadTx) error {
-		f = ReadFacts(ctx, tx, RedisExists(rc), NewCaches(10), r, env)
+		f = ReadFacts(ctx, tx, RedisExists(rc), newCaches(10, 10, 10), r, env)
 		var row map[string]any
 		_, err := tx.Get([]string{"conversations", "c1"}, &row) // the page's reads, same snapshot
 		return err

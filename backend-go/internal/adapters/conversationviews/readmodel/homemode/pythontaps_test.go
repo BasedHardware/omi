@@ -74,7 +74,7 @@ func (r recorded) reads(uid string) reads {
 
 // newOwner is a fresh process's owner: empty caches, the recorded clock.
 func (r recorded) newOwner(uid string) *owner {
-	return &owner{id: uid, now: r.given.Clock, env: r.env, rd: r.reads(uid), c: NewCaches(16), f: &Facts{}}
+	return &owner{id: uid, now: r.given.Clock, env: r.env, rd: r.reads(uid), c: newCaches(16, 16, 16), f: &Facts{}}
 }
 
 func checkHomeTap(t *testing.T, tap readmodeltest.Tap) {
@@ -127,7 +127,7 @@ func checkHomeTap(t *testing.T, tap readmodeltest.Tap) {
 func checkReadPage(t *testing.T, tap readmodeltest.Tap, rec recorded, in map[string]any) {
 	t.Helper()
 	r := listRequest(t, rec, in)
-	f := readFacts(r, rec.env, NewCaches(16), rec.reads(r.Owner))
+	f := readFacts(r, rec.env, newCaches(16, 16, 16), rec.reads(r.Owner))
 	asked := as[map[string]any](in["facts"])
 	first := func(name string) any {
 		values := as[[]any](asked[name])
