@@ -1,10 +1,13 @@
 """Run from this directory: python3 -m unittest test_burndown -v"""
 
+import re
 import tempfile
+from datetime import datetime
 import unittest
 from pathlib import Path
 
 import burndown
+import traffic_query
 
 PYTHON = [
     {'method': m, 'path': p}
@@ -22,6 +25,8 @@ PYTHON = [
         ('POST', '/v1/conversations-v3/reconcile'),
         ('DELETE', '/v1/conversations-v3/reconcile'),
         ('GET', '/v1/apps'),
+        ('GET', '/v1/task-integrations/default'),
+        ('PUT', '/v1/task-integrations/default'),
         ('POST', '/v1/conversations/task-presence'),
         ('POST', '/v1/conversations/from-segments'),
     ]
@@ -83,7 +88,7 @@ TRAFFIC = [
         ('backend-sync', 'POST', '/v1/{id}/reconcile', 200, 400.0),
         ('backend', 'OPTIONS', '/v1/conversations', 30, 0.0),
         ('backend', 'GET', '/favicon.ico', 20, 0.0),
-        ('backend', 'GET', '(classes under 50)', 10, 1.0),
+        ('backend', 'GET', '(unmatched classes under 50)', 10, 1.0),
     ]
 ]
 
@@ -94,6 +99,9 @@ def go_tree(root: Path) -> Path:
         'cmd/apid/main.go': 'import "github.com/BasedHardware/omi/backend-go/internal/api/wired"\n',
         'internal/api/wired/unit.go': 'var p = "/v1/conversations/from-segments"\n',
         'internal/api/pipe/unit.go': 'const v3 = "/v1/conversations-v3/"\nvar a = route("POST", v3 + "reconcile")\n',
+        # Like taskintegrations: GET is declared with /default, PUT only with another path.
+        'internal/api/ti/unit.go': '{Method: "GET", Pattern: "/v1/task-integrations/default"},\n'
+        '{Method: "PUT", Pattern: "/v1/task-integrations/other"},\n',
         'internal/api/pipe/unit_test.go': 'var t = "/v1/conversations/from-segments"\n',
     }.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -122,6 +130,9 @@ class BurndownTest(unittest.TestCase):
         self.assertEqual(self.status[('POST', '/v1/conversations-v3/reconcile')][1], 'pipe')
         # A method the unwired package never names is not ported, even when the path matches.
         self.assertEqual(self.st('DELETE', '/v1/conversations-v3/reconcile'), 'not ported')
+        # Method and path are matched as declared together: the PUT is not ported (F2).
+        self.assertEqual(self.st('GET', '/v1/task-integrations/default'), 'ported, not wired')
+        self.assertEqual(self.st('PUT', '/v1/task-integrations/default'), 'not ported')
         # A whole-unit decision outranks a wave entry.
         self.assertEqual(self.st('GET', '/v1/apps'), 'ported, not at parity')
         self.assertEqual(self.st('POST', '/v1/conversations/task-presence'), 'in wave SCA-9190')
@@ -148,8 +159,8 @@ class BurndownTest(unittest.TestCase):
         self.assertEqual(rows[('backend', 'OPTIONS', '/v1/conversations', 'never')]['note'], 'CORS preflight')
         self.assertEqual(rows[('backend', 'GET', '/favicon.ico', 'not ported')]['note'], '(no Python route)')
         self.assertEqual(
-            rows[('backend', 'GET', '(classes under 50)', 'not ported')]['note'],
-            'unattributed: classes under 50 requests',
+            rows[('backend', 'GET', '(unmatched classes under 50)', 'not ported')]['note'],
+            'unattributed: unmatched classes under 50',
         )
         # A route without traffic still has its row.
         self.assertEqual(rows[('-', 'GET', '/v1/users/profile-lite', 'ported, wave-ready')]['requests'], 0)
@@ -163,3 +174,55 @@ class BurndownTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TrafficQueryTest(unittest.TestCase):
+    """F3: a matched route keeps its count however small; only unmatched classes under 50 fold."""
+
+    def readout(self, classes):
+        """traffic_query.py's selection, in Python: first strict match, then relaxed, else the floor."""
+        pats = [(r['method'], r['path']) + tuple(map(re.compile, traffic_query.regexes(r['path']))) for r in PYTHON]
+        out = []
+        for service, method, template, n in classes:
+            route = next((p for m, p, s, _ in pats if m == method and s.match(template)), None) or next(
+                (p for m, p, _, x in pats if m == method and x.match(template)), None
+            )
+            if route is None and n < 50:
+                route = '(unmatched classes under 50)'
+            out.append(
+                {
+                    'service': service,
+                    'method': method,
+                    'template': route or template,
+                    'requests': n,
+                    'request_seconds': float(n),
+                }
+            )
+        return out
+
+    def test_low_volume_route_keeps_its_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            status = burndown.classify(
+                PYTHON, APID_ALL, APID_RO, WAVES, DECIDED, burndown.unwired_literals(go_tree(Path(tmp)))
+            )
+        traffic = self.readout(
+            [
+                ('backend', 'GET', '/v1/users/profile-lite', 7),  # 1-49 requests: the old query folded it to 0
+                ('backend-sync', 'POST', '/v1/{id}/reconcile', 3),  # the collapse hid `conversations-v3`
+                ('backend', 'GET', '/v9/unknown/thing', 3),  # unmatched, under 50: folds
+            ]
+        )
+        rows = {(r['path'], r['status']): r for r in burndown.join(PYTHON, status, traffic)}
+        self.assertEqual(rows[('/v1/users/profile-lite', 'ported, wave-ready')]['requests'], 7)
+        self.assertEqual(rows[('/v1/conversations-v3/reconcile', 'ported, not wired')]['requests'], 3)
+        self.assertEqual(rows[('(unmatched classes under 50)', 'not ported')]['requests'], 3)
+        self.assertNotIn(('/v9/unknown/thing', 'not ported'), rows)
+
+    def test_query_has_no_floor_on_matched_routes(self):
+        sql = traffic_query.query(PYTHON, datetime(2026, 12, 15, 3, 51, 17))
+        self.assertNotIn('HAVING', sql)
+        self.assertIn(
+            "COALESCE(s.route, x.route, IF(g.requests >= 50, g.template, '(unmatched classes under 50)'))", sql
+        )
+        self.assertIn("TIMESTAMP('2026-12-14T03:51:17Z')", sql)
+        self.assertIn("'20261214', '20261215'", sql)
