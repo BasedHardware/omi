@@ -85,8 +85,8 @@ func (s *Player) Play(ctx context.Context, c apix.Call, r synchttp.PlaybackReque
 		return out, synchttp.ErrUnavailable
 	}
 	for _, f := range r.Files {
-		id, _ := f["id"].(string)
-		if !segment(id) || f["recording_id"] != nil {
+		id, ok := f["id"].(string)
+		if !ok || !segment(id) || f["recording_id"] != nil {
 			return out, synchttp.ErrUnavailable
 		}
 	}
@@ -127,8 +127,8 @@ func (s *Player) download(ctx context.Context, c apix.Call, r synchttp.PlaybackR
 			return s.media(ctx, obj, r.Range)
 		}
 		if s.Artifacts {
-			terminal, err := s.terminal(ctx, prefix, r.FileID)
-			if err == nil && terminal {
+			terminal, markerErr := s.terminal(ctx, prefix, r.FileID)
+			if markerErr == nil && terminal {
 				return synchttp.Playback{State: "unavailable"}, nil
 			}
 			return out, synchttp.ErrUnavailable
@@ -148,8 +148,8 @@ func (s *Player) build(ctx context.Context, c apix.Call, r synchttp.PlaybackRequ
 		return nil, err
 	}
 	data := wav(pcm)
-	id, _ := f["id"].(string)
-	if !s.current(ctx, c, r) || s.CheckWrite(ctx, c.Tenant(), r.Conversation) != nil || c.Err() != nil {
+	id, ok := f["id"].(string)
+	if !ok || !s.current(ctx, c, r) || s.CheckWrite(ctx, c.Tenant(), r.Conversation) != nil || c.Err() != nil {
 		return nil, synchttp.ErrUnavailable
 	}
 	if err = s.publish(ctx, "merged/"+prefix+id+".wav", id, generation, data); err != nil {
@@ -186,8 +186,12 @@ func (s *Player) terminal(ctx context.Context, prefix, id string) (bool, error) 
 }
 
 func (s *Player) fileURL(ctx context.Context, c apix.Call, r synchttp.PlaybackRequest, prefix string, f map[string]any) (synchttp.AudioURL, error) {
-	id, _ := f["id"].(string)
-	obj, generation, err := s.cached(ctx, prefix, id, !s.Artifacts && r.Action == "precache")
+	id, ok := f["id"].(string)
+	if !ok {
+		return synchttp.AudioURL{}, synchttp.ErrUnavailable
+	}
+	strict := !s.Artifacts && r.Action == "precache"
+	obj, generation, err := s.cached(ctx, prefix, id, strict)
 	if err != nil {
 		return synchttp.AudioURL{}, err
 	}
@@ -195,7 +199,7 @@ func (s *Player) fileURL(ctx context.Context, c apix.Call, r synchttp.PlaybackRe
 		if _, err = s.build(ctx, c, r, prefix, f, generation); err != nil {
 			return synchttp.AudioURL{}, err
 		}
-		obj, _, err = s.cached(ctx, prefix, id, !s.Artifacts && r.Action == "precache")
+		obj, _, err = s.cached(ctx, prefix, id, strict)
 		if err != nil || obj == nil {
 			return synchttp.AudioURL{}, synchttp.ErrUnavailable
 		}
@@ -208,17 +212,16 @@ func (s *Player) fileURL(ctx context.Context, c apix.Call, r synchttp.PlaybackRe
 			return synchttp.AudioURL{}, synchttp.ErrUnavailable
 		}
 		row.Status = "unavailable"
-	} else if r.Action == "urls" {
+		return row, nil
+	}
+	if r.Action == "urls" {
 		link, signErr := s.Sign(ctx, obj.Name, time.Hour)
 		if signErr != nil {
 			return synchttp.AudioURL{}, synchttp.ErrUnavailable
 		}
 		row.URL, row.Status = &link, "cached"
 		if s.Artifacts {
-			content := "audio/wav"
-			if strings.HasSuffix(obj.Name, ".mp3") {
-				content = "audio/mpeg"
-			}
+			content := mediaType(obj.Name)
 			row.ContentType = &content
 		}
 	}

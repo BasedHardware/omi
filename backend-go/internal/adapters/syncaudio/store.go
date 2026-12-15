@@ -42,7 +42,7 @@ func (s *Player) lookup(ctx context.Context, key string) (*gcs.Object, error) {
 // read checks both the generation and the provider's interval before returning
 // bytes. Ignored ranges and short reads cannot become successful partial audio.
 func (s *Player) read(ctx context.Context, bucket string, obj *gcs.Object, start, end int, partial bool) ([]byte, error) {
-	if start < 0 || end <= start || end-start > maxBytes || uint64(end) > obj.Size || obj.Generation <= 0 {
+	if start < 0 || end <= start || end-start > maxBytes || obj.Size > 1<<40 || end > int(obj.Size) || obj.Generation <= 0 {
 		return nil, synchttp.ErrUnavailable
 	}
 	get := s.Objects.Get(bucket, obj.Name).IfGenerationMatch(obj.Generation).Context(ctx)
@@ -53,15 +53,14 @@ func (s *Player) read(ctx context.Context, bucket string, obj *gcs.Object, start
 	if err != nil {
 		return nil, synchttp.ErrUnavailable
 	}
-	return readInterval(resp, obj.Size, start, end, partial)
+	data, readErr := readInterval(resp, obj.Size, start, end, partial)
+	if closeErr := resp.Body.Close(); readErr != nil || closeErr != nil {
+		return nil, synchttp.ErrUnavailable
+	}
+	return data, nil
 }
 
-func readInterval(resp *http.Response, size uint64, start, end int, partial bool) (data []byte, err error) {
-	defer func() {
-		if closeErr := resp.Body.Close(); closeErr != nil {
-			data, err = nil, synchttp.ErrUnavailable
-		}
-	}()
+func readInterval(resp *http.Response, size uint64, start, end int, partial bool) ([]byte, error) {
 	if partial {
 		want := fmt.Sprintf("bytes %d-%d/%d", start, end-1, size)
 		if resp.StatusCode != http.StatusPartialContent || resp.Header.Get("Content-Range") != want {
@@ -70,17 +69,24 @@ func readInterval(resp *http.Response, size uint64, start, end int, partial bool
 	} else if resp.StatusCode != http.StatusOK {
 		return nil, synchttp.ErrUnavailable
 	}
-	data, err = io.ReadAll(io.LimitReader(resp.Body, int64(end-start)+1))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(end-start)+1))
 	if err != nil || len(data) != end-start {
 		return nil, synchttp.ErrUnavailable
 	}
 	return data, nil
 }
 
+func mediaType(name string) string {
+	if strings.HasSuffix(name, ".mp3") {
+		return "audio/mpeg"
+	}
+	return "audio/wav"
+}
+
 func (s *Player) media(ctx context.Context, obj *gcs.Object, spec string) (synchttp.Playback, error) {
-	p := synchttp.Playback{Extension: "wav", ContentType: "audio/wav"}
-	if strings.HasSuffix(obj.Name, ".mp3") {
-		p.Extension, p.ContentType = "mp3", "audio/mpeg"
+	p := synchttp.Playback{Extension: "wav", ContentType: mediaType(obj.Name)}
+	if p.ContentType == "audio/mpeg" {
+		p.Extension = "mp3"
 	}
 	if obj.Size > 1<<40 {
 		return p, synchttp.ErrUnavailable

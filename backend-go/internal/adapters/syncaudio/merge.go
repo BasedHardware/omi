@@ -163,7 +163,10 @@ func number(value any) (float64, bool) {
 }
 
 func selectChunk(chunks []chunk, t float64) (chunk, error) {
-	rounded, _ := strconv.ParseFloat(strconv.FormatFloat(t, 'f', 3, 64), 64)
+	rounded, err := strconv.ParseFloat(strconv.FormatFloat(t, 'f', 3, 64), 64)
+	if err != nil {
+		return chunk{}, synchttp.ErrUnavailable
+	}
 	var best chunk
 	ambiguous := false
 	for _, p := range chunks {
@@ -254,7 +257,10 @@ func (s *Player) merge(ctx context.Context, uid, prefix string, file map[string]
 	if err != nil {
 		return nil, err
 	}
-	stamps, _ := file["chunk_timestamps"].([]any)
+	stamps, ok := file["chunk_timestamps"].([]any)
+	if !ok {
+		return nil, synchttp.ErrUnavailable
+	}
 	parts, err := choose(chunks, stamps)
 	if err != nil && file["source_fingerprint"] != nil {
 		return nil, synchttp.ErrUnavailable
@@ -262,8 +268,8 @@ func (s *Player) merge(ctx context.Context, uid, prefix string, file map[string]
 	if err != nil {
 		return nil, err
 	}
-	expected, _ := file["source_fingerprint"].(string)
-	if file["source_fingerprint"] != nil && (expected == "" || !sourceMatches(parts, s.Sources[0], expected)) {
+	expected, valid := file["source_fingerprint"].(string)
+	if file["source_fingerprint"] != nil && (!valid || expected == "" || !sourceMatches(parts, s.Sources[0], expected)) {
 		return nil, synchttp.ErrUnavailable
 	}
 	pcm, err := s.render(ctx, uid, parts)
@@ -283,7 +289,7 @@ func (s *Player) merge(ctx context.Context, uid, prefix string, file map[string]
 
 func supported(part chunk) bool {
 	m := part.object.Metadata
-	if _, framed := m["framed_receipt"]; framed || part.object.Size > maxBytes {
+	if _, framed := m["framed_receipt"]; framed {
 		return false
 	}
 	if sr := m["record_sample_rate"]; sr != "" && sr != "16000" {
@@ -298,7 +304,7 @@ func (s *Player) render(ctx context.Context, uid string, parts []chunk) ([]byte,
 	var pcm []byte
 	var cursor float64
 	for _, part := range parts {
-		if !supported(part) {
+		if !supported(part) || part.object.Size > maxBytes {
 			return nil, synchttp.ErrUnavailable
 		}
 		data, readErr := s.read(ctx, part.bucket, part.object, 0, int(part.object.Size), false)
@@ -325,11 +331,12 @@ func (s *Player) render(ctx context.Context, uid string, parts []chunk) ([]byte,
 }
 
 func wav(pcm []byte) []byte {
-	if len(pcm) > maxBytes {
+	size := len(pcm)
+	if size < 0 || size > maxBytes {
 		return nil
 	}
 	header := []byte("RIFF0000WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80\x3e\x00\x00\x00\x7d\x00\x00\x02\x00\x10\x00data0000")
-	binary.LittleEndian.PutUint32(header[4:], uint32(len(pcm)+36))
-	binary.LittleEndian.PutUint32(header[40:], uint32(len(pcm)))
+	binary.LittleEndian.PutUint32(header[4:], uint32(size)+36)
+	binary.LittleEndian.PutUint32(header[40:], uint32(size))
 	return append(header, pcm...)
 }

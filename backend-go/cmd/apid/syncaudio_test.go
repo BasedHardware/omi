@@ -311,7 +311,7 @@ func audioPlayer(t *testing.T, db docstoretest.Bench) (*syncaudio.Player, *audio
 
 func (m *audioStorage) serve(w http.ResponseWriter, r *http.Request) {
 	m.calls.Add(1)
-	if r.Method == "POST" {
+	if r.Method == http.MethodPost {
 		m.publish(w, r)
 		return
 	}
@@ -340,7 +340,7 @@ func (m *audioStorage) serve(w http.ResponseWriter, r *http.Request) {
 		data, ok = []byte("chunks_missing"), name == "playback/owner/conv/part.unavailable"
 	}
 	if !ok || m.missing.Load() {
-		http.Error(w, "missing", 404)
+		http.Error(w, "missing", http.StatusNotFound)
 		return
 	}
 	if r.URL.Query().Get("alt") != "media" {
@@ -361,11 +361,11 @@ func (m *audioStorage) serve(w http.ResponseWriter, r *http.Request) {
 		var start, end int
 		if _, err := fmt.Sscanf(v, "bytes=%d-%d", &start, &end); err != nil || start < 0 || end < start || end >= len(data) {
 			m.t.Errorf("range %q", v)
-			http.Error(w, "bad range", 416)
+			http.Error(w, "bad range", http.StatusRequestedRangeNotSatisfiable)
 			return
 		}
 		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(data)))
-		w.WriteHeader(206)
+		w.WriteHeader(http.StatusPartialContent)
 		data = data[start : end+1]
 	}
 	if _, err := w.Write(data); err != nil {
@@ -378,7 +378,7 @@ func (m *audioStorage) publish(w http.ResponseWriter, r *http.Request) {
 	_, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || r.URL.Query().Get("ifGenerationMatch") != "0" {
 		m.t.Error("unconditional create")
-		http.Error(w, "bad insert", 400)
+		http.Error(w, "bad insert", http.StatusBadRequest)
 		return
 	}
 	parts := multipart.NewReader(r.Body, params["boundary"])
@@ -386,7 +386,7 @@ func (m *audioStorage) publish(w http.ResponseWriter, r *http.Request) {
 	var obj gcs.Object
 	if err != nil || json.NewDecoder(head).Decode(&obj) != nil || obj.Name != "merged/owner/conv/part.wav" || obj.Metadata["expires_at"] == "" {
 		m.t.Error("bad wav metadata")
-		http.Error(w, "bad insert", 400)
+		http.Error(w, "bad insert", http.StatusBadRequest)
 		return
 	}
 	content, err := parts.NextPart()
