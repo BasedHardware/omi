@@ -91,7 +91,7 @@ func TestCombinedInventory(t *testing.T) {
 			}
 		}
 	}
-	if len(names) != 28 || len(effects) != 3 || effects[apix.EffectPureRead] != 116 || effects[apix.EffectReadWithCache] != 30 || effects[apix.EffectMutation] != 126 {
+	if len(names) != 28 || len(effects) != 3 || effects[apix.EffectPureRead] != 117 || effects[apix.EffectReadWithCache] != 30 || effects[apix.EffectMutation] != 125 {
 		t.Fatalf("units %v effects %v", names, effects)
 	}
 	for _, mode := range []SelectionMode{ModeFull, ModeReadOnly} {
@@ -125,7 +125,7 @@ func TestCombinedInventory(t *testing.T) {
 				count++
 			}
 		}
-		if len(rows) != 272 || mode == ModeReadOnly && count != 113 {
+		if len(rows) != 272 || mode == ModeReadOnly && count != 114 {
 			t.Fatalf("%d routes, %d mountable", len(rows), count)
 		}
 	}

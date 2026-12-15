@@ -1,10 +1,9 @@
 """The one per-user vocabulary: STT keyterms and notes spelling hints share it.
 
-Sources, in authority order: explicit user terms (transcription preferences and
-accepted Dream vocabulary), trusted People names, then proper nouns recurring in
-the user's memories. Notes render it as a bounded "Known spellings" block, loaded
-lazily once per conversation processing run; live and sync STT take it as
-keyterms through ``utils.dream_vocabulary``.
+Notes render accepted Dream vocabulary and trusted People names as a bounded
+"Known spellings" block, loaded lazily once per conversation processing run.
+Live and sync STT also use transcription preferences and proper nouns recurring
+in the user's memories through ``utils.dream_vocabulary``.
 """
 
 import json
@@ -153,12 +152,14 @@ def conversation_known_spellings(uid: str) -> str:
     cache = _run_cache.get()
     if cache is not None and uid in cache:
         return cache[uid]
-    vocabulary = user_vocabulary(uid, component='conversation_processing')
+    # The notes path already reads Dream vocabulary and People. Extra preference
+    # and memory queries belong to STT startup, outside conversation finalization.
+    vocabulary = user_vocabulary(uid, (), component='conversation_processing', include_memory=False)
     # The renderer interleaves its sources, so an explicit spelling ('NIK') must win over the
     # same People name ('Nik') before interleaving, as it does for STT keyterms.
     explicit = {_name(row.get('spelling')).casefold() for row in vocabulary.explicit}
     people = [row for row in vocabulary.people if _name(row.get('name')).casefold() not in explicit]
-    block = render_known_spellings([*vocabulary.explicit, *vocabulary.memory], people)
+    block = render_known_spellings(vocabulary.explicit, people)
     if cache is not None:
         cache[uid] = block
     return block
@@ -186,7 +187,12 @@ class UserVocabulary:
 
 
 def user_vocabulary(
-    uid: str, preferences: Iterable[str] | None = None, *, component: str, shared_seed: bool = False
+    uid: str,
+    preferences: Iterable[str] | None = None,
+    *,
+    component: str,
+    shared_seed: bool = False,
+    include_memory: bool = True,
 ) -> UserVocabulary:
     """Read every vocabulary source once; a failed source degrades to the others.
 
@@ -200,7 +206,7 @@ def user_vocabulary(
         lambda: _preference_terms(uid, preferences),
         lambda: [row for row in dream_store.vocabulary(uid) or [] if isinstance(row, dict)],
         lambda: _shared_people_spellings(uid) if shared_seed else _people_spellings(uid),
-        lambda: _memory_terms(uid) if memory_seed_enabled() else [],
+        lambda: _memory_terms(uid) if include_memory and memory_seed_enabled() else [],
     ):
         try:
             sources.append(read() or [])
