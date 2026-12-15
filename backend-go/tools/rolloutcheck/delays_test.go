@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -16,7 +17,10 @@ import (
 
 const maxBareHoldMinutes = 15 // Tier 1; a longer hold names a PHYSICS: clock or a ruling.
 
-var deployDir = filepath.Join("..", "..", "deploy")
+var (
+	deployDir     = filepath.Join("..", "..", "deploy")
+	defaultStages = []int{0, 10, 100}
+)
 
 var (
 	holdDuration = `(?:(\d+(?:\.\d+)?)\s*-?\s*(h|hr|hrs|hours?|d|days?|weeks?|min|mins|minutes?)\b|\b(?:one|a|another|one more)\s+(day|week|hour)\b)`
@@ -110,6 +114,12 @@ func TestDeployDocsHaveNoBareHourHolds(t *testing.T) {
 	if err != nil || len(readmes) == 0 {
 		t.Fatalf("no deploy READMEs under %s: %v", deployDir, err)
 	}
+	// A binary's README carries its rollout section (deploy/pushd links cmd/pushd#rollout).
+	binaries, err := filepath.Glob(filepath.Join("..", "..", "cmd", "*", "README.md"))
+	if err != nil || len(binaries) == 0 {
+		t.Fatalf("no cmd READMEs: %v", err)
+	}
+	readmes = append(readmes, binaries...)
 	scripts, err := filepath.Glob(filepath.Join(deployDir, "apid", "*.py"))
 	if err != nil {
 		t.Fatal(err)
@@ -160,8 +170,8 @@ func TestApidStageWindowsAreShort(t *testing.T) {
 	if len(waves.Waves) == 0 {
 		t.Fatal("waves.json lists no waves")
 	}
-	if len(waves.Stages) > 3 {
-		t.Errorf("waves.json default stages %v: no intermediate rung beyond 0, 10, 100", waves.Stages)
+	if !slices.Equal(waves.Stages, defaultStages) {
+		t.Errorf("waves.json default stages %v: must be %v", waves.Stages, defaultStages)
 	}
 	if w := waves.SLOOverrides.MinWindowMinutes; w != nil && *w > maxBareHoldMinutes {
 		t.Errorf("waves.json sloOverrides.minWindowMinutes %v over %d", *w, maxBareHoldMinutes)
@@ -170,8 +180,8 @@ func TestApidStageWindowsAreShort(t *testing.T) {
 		if m := w.SLO.MinWindowMinutes; m != nil && *m > maxBareHoldMinutes {
 			t.Errorf("wave %s: slo.minWindowMinutes %v over %d", w.Name, *m, maxBareHoldMinutes)
 		}
-		if len(w.Stages) > 3 && strings.TrimSpace(w.PhysicsClockReason) == "" {
-			t.Errorf("wave %s: stages %v add a rung without physicsClockReason", w.Name, w.Stages)
+		if w.Stages != nil && !slices.Equal(w.Stages, defaultStages) && strings.TrimSpace(w.PhysicsClockReason) == "" {
+			t.Errorf("wave %s: stages %v differ from %v without physicsClockReason", w.Name, w.Stages, defaultStages)
 		}
 	}
 }
