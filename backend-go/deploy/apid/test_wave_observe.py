@@ -220,5 +220,9 @@ def test_the_backend_read_keeps_only_drift_names_and_secret_references(monkeypat
                                  'valueFrom': {'secretKeyRef': {'name': 'c', 'key': '1'}}},
                                 {'name': 'BUCKET_OBJECT_LAKE'}]
     assert all('--project' in a and 'us-central1' in a for a in calls)
+    # Panel F2 (#28730): a secretRefs name set as a plain value keeps its name, never its value.
+    plain = {'spec': {'containers': [{'env': [{'name': 'CONVERSATIONS_V3_LIVE_RECAP_COHORT', 'value': 'leak'}]}]}}
+    assert wave_observe.drift_entries(plain, names, ('CONVERSATIONS_V3_LIVE_RECAP_COHORT',)) == [
+        {'name': 'CONVERSATIONS_V3_LIVE_RECAP_COHORT'}]
     with pytest.raises(ValueError, match='positive traffic'):
         wave_observe.serving_revisions({'status': {'traffic': [{'revisionName': 'r', 'percent': 0}]}})

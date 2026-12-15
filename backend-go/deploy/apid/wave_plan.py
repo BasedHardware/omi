@@ -300,13 +300,17 @@ def backend_drift(w: dict, backend_env: dict | None) -> tuple[list[str], list[st
     for revision, entries in sorted(backend_env.items()):
         allowed = {n for _, pre in pres for n in pre['backendEnv'].get('secretRefs', [])}
         # Cloud Run omits `value` for an empty plain variable: only `valueFrom` marks a reference.
+        # A name that flips between plain value and secret reference is drift, not a bad read: the
+        # gate rolls back and `drift` names it (panel F3, #28730). Neither side's value is read.
         secret = {e['name'] for e in entries if 'valueFrom' in e}
-        if secret - allowed or any('valueFrom' not in e and e['name'] in allowed for e in entries):
-            raise ValueError(f'{revision}: {sorted(secret - allowed) or sorted(allowed)}: a drift-list value is a '
-                             'plain {name, value}; a secretRefs name is its {name, valueFrom} reference; read no secret')
-        env = {e['name']: e.get('value', '') for e in entries if 'valueFrom' not in e}
-        if (set(env) | secret) - set(names):
-            raise ValueError(f'{revision}: names outside the drift list: {sorted((set(env) | secret) - set(names))}')
+        problems += [f'{revision}: {n} is a secret reference where Go reads a plain value; read no secret'
+                     for n in sorted(secret - allowed)]
+        problems += [f'{revision}: {n} is a plain value where a secret reference belongs; read no secret'
+                     for n in sorted({e['name'] for e in entries if 'valueFrom' not in e} & allowed)]
+        secret &= allowed
+        env = {e['name']: e.get('value', '') for e in entries if 'valueFrom' not in e and e['name'] not in allowed}
+        if {e['name'] for e in entries} - set(names):
+            raise ValueError(f'{revision}: names outside the drift list: {sorted({e["name"] for e in entries} - set(names))}')
         notes += [f'{revision}: {n} comes from a secret reference; not read' for n in sorted(secret)]
         for pname, pre in pres:
             rules, at = pre['backendEnv'], f'{revision} ({pname})'

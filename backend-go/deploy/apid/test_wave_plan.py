@@ -1083,6 +1083,18 @@ def test_the_gate_rolls_back_when_the_serving_backend_drifts():
                for r in result["reasons"]), result["reasons"]
 
 
+def test_a_secret_reference_flip_rolls_back_instead_of_aborting():
+    """Panel F3 (#28730): REVIEW_SURFACE_MODE moved to a secret reference is drift the gate
+    rolls back on, and `drift` names; it is not an unreadable observation."""
+    flipped = {"backend-prod-00002": [{"name": "REVIEW_SURFACE_MODE", "valueFrom": {"secretKeyRef": {}}}]}
+    result = wave_plan.gate(observation("2C", backend_env=flipped), "2C", REVISION, 10)
+    assert result["decision"] == "ROLLBACK"
+    assert "drift:backend-prod-00002: REVIEW_SURFACE_MODE is a secret reference where Go reads a plain value; " \
+           "read no secret" in result["reasons"]
+    routed = snapshot(wave_plan.rule(wave_plan.wave("2C"), 10))
+    assert list(wave_plan.routed_drift(routed, flipped)) == ["2C"]
+
+
 def test_the_gate_refuses_an_observation_without_the_backend_read():
     obs = observation("2C")
     del obs["backend_env"]

@@ -302,22 +302,25 @@ def serving_revisions(service: dict) -> list[str]:
     return revisions
 
 
-def drift_entries(revision: dict, names: list[str]) -> list[dict]:
+def drift_entries(revision: dict, names: list[str], secret_names: tuple = ()) -> list[dict]:
     """Only the drift names of one revision's env, as wave_plan.backend_drift takes them: a plain
     {name, value} (Cloud Run omits an empty value) or the {name, valueFrom} reference. No other
-    variable is kept, and no secret is read."""
+    variable is kept, and no secret is read: a secret_names entry set as a plain value keeps its
+    name only (panel F2, #28730), which backend_drift reports as drift."""
     out = []
     for e in revision['spec']['containers'][0].get('env', []):
         if e['name'] in names:
-            out.append({k: e[k] for k in ('name', 'value', 'valueFrom') if k in e})
+            keys = ('name', 'valueFrom') if e['name'] in secret_names else ('name', 'value', 'valueFrom')
+            out.append({k: e[k] for k in keys if k in e})
     return out
 
 
-def backend_env(names: list[str]) -> dict:
+def backend_env(names: list[str], secret_names: tuple = ()) -> dict:
     """{revision: drift entries} for every serving `backend` revision, read now."""
     gcloud = ['gcloud', 'run', '--project', PROJECT, '--region', BACKEND_REGION, '--format=json']
     service = json.loads(_run([*gcloud[:2], 'services', 'describe', BACKEND_SERVICE, *gcloud[2:]]))
-    return {rev: drift_entries(json.loads(_run([*gcloud[:2], 'revisions', 'describe', rev, *gcloud[2:]])), names)
+    return {rev: drift_entries(json.loads(_run([*gcloud[:2], 'revisions', 'describe', rev, *gcloud[2:]])), names,
+                                 secret_names)
             for rev in serving_revisions(service)}
 
 
@@ -353,7 +356,8 @@ def main(argv: list[str]) -> int:
         names = wave_plan.backend_env_names(w)
         if names:
             # Read at collection time: a backend roll during the window shows as its new revision.
-            obs['backend_env'] = backend_env(names)
+            secret_names = {n for _, pre in wave_plan.route_preconditions(w) for n in pre['backendEnv'].get('secretRefs', [])}
+            obs['backend_env'] = backend_env(names, tuple(secret_names))
         counters = {pre['refusalCounter'] for _, pre in wave_plan.route_preconditions(w) if pre.get('refusalCounter')}
         if len(counters) > 1:
             raise ValueError(f'wave {args.wave} names more than one refusal counter: {sorted(counters)}')
