@@ -21,6 +21,7 @@ import database.play_subscriptions as play_db
 import database.users as users_db
 from config import play_billing as config
 from config import prepaid_code_redeem as prepaid_code_config
+from config.subscription_promo import promo_subscription_payload
 from database import action_items as action_items_db, conversations as conversations_db, memories as memories_db
 from database import redis_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
@@ -264,10 +265,16 @@ def _revoke(uid: str, token_hash: str) -> bool:
     current = users_db.get_user_subscription(uid)
     if getattr(current, 'provider', None) != 'play':
         return False
+    promo_payload = promo_subscription_payload(users_db.get_user_subscription_promo(uid))
+    fallback = (
+        Subscription(**promo_payload, limits=get_plan_limits(PlanType(promo_payload['plan'])))
+        if promo_payload is not None
+        else Subscription(plan=PlanType.basic, status=SubscriptionStatus.active)
+    )
     users_db.update_user_subscription(
         uid,
         {
-            **Subscription(plan=PlanType.basic, status=SubscriptionStatus.active).model_dump(),
+            **fallback.model_dump(),
             '_first_week_payment_status': 'expired',
         },
     )
@@ -275,12 +282,21 @@ def _revoke(uid: str, token_hash: str) -> bool:
     return True
 
 
-def _holds_live_paid_row(uid: str, *, exclude_play: bool = False, require_billable_stripe: bool = False) -> bool:
+def _holds_live_paid_row(
+    uid: str,
+    *,
+    exclude_play: bool = False,
+    require_play: bool = False,
+    require_stripe_id: bool = False,
+    require_billable_stripe: bool = False,
+) -> bool:
     stored = users_db.get_user_valid_subscription(uid)
     return bool(
         stored is not None
         and is_paid_plan(stored.plan)
         and not (exclude_play and stored.provider == 'play')
+        and (not require_play or stored.provider == 'play')
+        and (not require_stripe_id or bool(stored.stripe_subscription_id))
         and (
             not require_billable_stripe
             or (not stored.prepaid and (stored.stripe_subscription_id or '').startswith('sub_'))
@@ -303,12 +319,14 @@ def _is_billable_stripe_subscription(uid: str, data: Mapping[str, Any]) -> bool:
 
 
 def _live_stripe_evidence(uid: str) -> tuple[bool, tuple[str, ...]]:
-    """Whether a paid non-Play entitlement is live, and the billable Stripe IDs seen while checking.
+    """Whether a paid non-Play Stripe entitlement is live, and the billable Stripe IDs seen while checking.
 
-    The IDs let conflict recording keep what this listing already confirmed, so a later listing
-    that fails part-way cannot erase a billable subscription found here.
+    Non-Stripe promotional grants (``stripe_subscription_id is None``) are excluded so they never
+    block fresh Google Play purchases or Play payment-hold recovery. The returned IDs let conflict
+    recording keep what this listing already confirmed, so a later listing that fails part-way cannot
+    erase a billable subscription found here.
     """
-    if _holds_live_paid_row(uid, exclude_play=True):
+    if _holds_live_paid_row(uid, exclude_play=True, require_stripe_id=True):
         return True, ()
     customer_id = users_db.get_stripe_customer_id(uid)
     if not customer_id:
@@ -511,7 +529,7 @@ def _settle(uid: str, token_hash: str, state: PlayState, token: str, publisher: 
                 raise PlayBillingError(*_STRIPE_ACTIVE)
             _record_stripe_conflict(uid, token_hash, state, billable_ids)
             return 'stripe_conflict'
-        if pointer and pointer != token_hash and _holds_live_paid_row(uid):
+        if pointer and pointer != token_hash and _holds_live_paid_row(uid, require_play=True):
             return 'not_current'  # a newer Play token owns the live row
         _acknowledge(publisher, state, token)
         _grant(uid, replace(state, acknowledged=True), token_hash)

@@ -47,7 +47,7 @@ def test_waves_are_disjoint_cumulative_and_leave_the_canary_path_alone():
         for r in w["routes"]:
             assert r["method"] in ("GET", "HEAD")
             if "{" in r["pattern"]:
-                assert r["urlPath"].endswith("/*") and r["pattern"].startswith(r["urlPath"][:-1])
+                assert r["urlPath"].endswith("*") and r["pattern"].startswith(r["urlPath"][:-1])
             else:
                 assert "urlPath" not in r
 
@@ -103,10 +103,12 @@ def test_each_wave_renders_on_the_prod_values(tmp_path, name):
     assert route["weight"] == 0 and route["path"] == canary.PATH
 
 
-def test_prod_values_still_serve_only_the_update_policy_units():
-    c = container(render(*PROD_INSTALL))
-    assert c["args"][1] == "--allowlist=desktop,updates"
-    assert not {"GITHUB_TOKEN", "ADMIN_KEY", "ENCRYPTION_SECRET"} & {v["name"] for v in c["env"]}
+def test_prod_values_load_every_wave_ahead_of_its_routes():
+    # Every wave afterwards needs only URL-map stages (ruling event:ev-df168545de37282ef240).
+    values = yaml.safe_load((HERE / "values-prod.yaml").read_text())["canary"]
+    assert {k: values[k] for k in ("allowlist", "secretEnv", "env")} == wave_plan.values(NAMES[-1])
+    manifest = subprocess.check_output(["helm", "template", "dark", HERE, *PROD_INSTALL], text=True)
+    assert wave_plan.manifest_allowlist(manifest) == wave_plan.wave(NAMES[-1])["allowlist"]
 
 
 def test_disabled_chart_ignores_the_wave_values(tmp_path):
@@ -147,19 +149,23 @@ def test_audit_accepts_matching_dumps():
     assert wave_plan.audit(*dumps()) == ([], [])
 
 
-def test_audit_lists_templates_that_shadow_a_literal_wave_path():
+def test_audit_lists_other_methods_that_only_a_path_rule_would_move():
+    # On route rules each wave method has its own matchRule, so Python keeps PATCH; a path rule
+    # would move it, so the line is informational for route rules and blocks a path-rule plan.
     apid, python = dumps()
-    python += [{"method": "DELETE", "path": "/v1/goals/{goal_id}"}, {"method": "GET", "path": "/v1/files/{rest:path}"},
-               {"method": "GET", "path": "/v1/goals/{goal_id}/detail"}]
-    problems, shadowed = wave_plan.audit(apid, python)
-    assert problems == [] and shadowed == ["2B: DELETE /v1/goals/{goal_id} matches /v1/goals/all"]
+    python += [{"method": "PATCH", "path": "/v1/users/profile"}, {"method": "POST", "path": "/v1/daily-summaries/{id}/share"},
+               {"method": "DELETE", "path": "/v1/goals/{goal_id}"}]
+    problems, unsafe = wave_plan.audit(apid, python)
+    assert problems == []
+    assert sorted(unsafe) == ["2B: Python PATCH /v1/users/profile shares /v1/users/profile",
+                              "2B: Python POST /v1/daily-summaries/{}/share shares /v1/daily-summaries/*"]
 
 
 @pytest.mark.parametrize(("mutate", "problem"), [
-    # A write on a wave path would reach read-only apid: URL-map path rules match every method.
-    (lambda a, p: p.append({"method": "PATCH", "path": "/v1/users/profile"}), "Python also serves PATCH /v1/users/profile"),
-    # A sibling under a reviewed wildcard would move too.
-    (lambda a, p: p.append({"method": "POST", "path": "/v1/daily-summaries/{id}/share"}), "Python also serves POST"),
+    # A prefix would capture another Python route of a wave method, even on route rules.
+    (lambda a, p: p.append({"method": "GET", "path": "/v1/daily-summaries/{id}/raw"}),
+     "/v1/daily-summaries/* would also capture Python GET /v1/daily-summaries/{}/raw"),
+    (lambda a, p: p.append({"method": "GET", "path": "/v1/action-items/shared/{token}/{rest:path}"}), "would also capture"),
     (lambda a, p: p.remove({"method": "GET", "path": "/v1/trends"}), "Python does not serve GET /v1/trends"),
     (lambda a, p: a[0].update(mountable_in_mode=False), "is not mountable read-only"),
     (lambda a, p: a[0].update(unit="edge"), "is not mountable read-only"),
@@ -168,6 +174,18 @@ def test_audit_reports_unsafe_routes(mutate, problem):
     apid, python = dumps()
     mutate(apid, python)
     assert any(problem in line for line in wave_plan.audit(apid, python)[0])
+
+
+@pytest.mark.parametrize(("template", "prefix", "captured"), [
+    ("/v2/sync-local-files/{job_id}", "/v2/sync-local-files/bp_go_", True),  # partial segment
+    ("/v2/sync-local-files/{job_id}/release-hold", "/v2/sync-local-files/bp_go_", True),
+    ("/v2/sync-local-files/receipts/wait", "/v2/sync-local-files/bp_go_", False),
+    ("/v2/sync-local-files", "/v2/sync-local-files/", False),  # `/x/` never matches `/x`
+    ("/v1/files/{rest:path}", "/v1/files/a/b/", True),
+    ("/v1/apps/{app_id}", "/v1/apps/x/", False),
+])
+def test_prefix_capture(template, prefix, captured):
+    assert wave_plan._captures(template, prefix) is captured
 
 
 def test_audit_refuses_a_unit_with_no_read_only_route():
@@ -200,7 +218,7 @@ def test_plan_walks_every_wave_stage_and_back_to_zero(name):
     for before, after in zip(wave_plan.STAGES, wave_plan.STAGES[1:]):
         live = apply(live, wave_plan.plan(live, name, before, after))
         assert wave_plan.current_weight(live, name) == after
-        assert canary.stage(live) == 100
+        assert canary.current_weight(live) == 100
         assert apply(live, wave_plan.plan(live, name, after, 0)) == start
     assert live["pathMatchers"][0]["pathRules"][-1] == {"paths": wave_plan.paths(wave_plan.wave(name)), "service": canary.TARGET}
 
@@ -357,34 +375,74 @@ def test_cli(tmp_path):
     assert run("current", tmp_path / "map.json", "--wave", "2A") == {"wave": "2A", "weight": 0}
     assert run("gate", tmp_path / "obs.json", "--wave", "2A", "--revision", REVISION, "--weight", "10")["decision"] == "ADVANCE"
     assert run("values", "--wave", "2A") == wave_plan.values("2A")
-    assert run("audit", tmp_path / "apid.json", tmp_path / "py.json") == {"clean": True, "problems": [], "shadowed": []}
-    python.append({"method": "POST", "path": "/v1/scores"})
+    assert run("audit", tmp_path / "apid.json", tmp_path / "py.json") == {"clean": True, "problems": [], "path_rule_unsafe": []}
+    python.remove({"method": "GET", "path": "/v1/scores"})
     (tmp_path / "py.json").write_text(json.dumps(python))
     assert subprocess.run([*cli, "audit", tmp_path / "apid.json", tmp_path / "py.json"], capture_output=True).returncode == 1
     assert subprocess.run([*cli, "plan", tmp_path / "map.json", "--wave", "2A", "--from-weight", "0", "--to-weight", "100"],
                           capture_output=True).returncode == 2
 
 
-# --- The apid-install guard ------------------------------------------------------------------
+# --- The apid-install and apid-rollback guard ------------------------------------------------
 
-@pytest.mark.parametrize("weight", [10, 100])
-def test_install_guard_refuses_while_any_wave_routes_to_apid(weight):
-    # gcp_backend.yml refuses apid-install and apid-rollback on canary.current_weight != 0 or an error.
+BASE = ["desktop", "updates"]
+
+
+def staged(*moves):
     live = snapshot()
-    live = apply(live, wave_plan.plan(live, "2A", 0, 10))
-    if weight == 100:
-        live = apply(live, wave_plan.plan(live, "2A", 10, 100))
-    with pytest.raises(ValueError, match="route traffic to apid"):
-        canary.current_weight(live)
-    # The update-policy route still steps and inverts on its own.
-    assert canary.stage(live) == 0
-    stepped = apply(live, canary.plan(live, 0, 1))
-    assert canary.stage(apply(stepped, canary.plan(stepped, 1, 0))) == 0
-    # Inverting the wave clears the guard.
-    assert canary.current_weight(apply(live, wave_plan.plan(live, "2A", weight, 0))) == 0
+    for name, frm, to in moves:
+        live = apply(live, (canary.plan(live, frm, to) if name == "policy" else wave_plan.plan(live, name, frm, to)))
+    return live
 
 
-def test_install_guard_ignores_rules_with_no_apid_share():
+def test_guard_allows_any_release_while_nothing_routes():
+    assert wave_plan.guard(snapshot(), ["desktop"]) == {"routed": [], "allowlist": ["desktop"]}
+
+
+def test_guard_allows_rolls_that_keep_every_routed_unit():
+    live = staged(("policy", 0, 1), ("2A", 0, 10), ("2A", 10, 100), ("2B", 0, 10))
+    allow = wave_plan.wave("2B")["allowlist"]
+    assert wave_plan.guard(live, allow)["routed"] == sorted(set(allow))
+    # A superset (loading 2C ahead of its routes) is also fine.
+    assert wave_plan.guard(live, wave_plan.wave("2C")["allowlist"])["routed"] == sorted(set(allow))
+
+
+@pytest.mark.parametrize(("moves", "allowlist", "dropped"), [
+    ([("policy", 0, 1)], ["desktop"], "updates"),  # a dark rollback while update-policy serves
+    ([("2B", 0, 10)], BASE, "action-items"),  # a 10% wave counts
+    ([("2C", 0, 10), ("2C", 10, 100)], wave_plan.wave("2B")["allowlist"], "chat-sessions"),
+])
+def test_guard_refuses_a_release_that_drops_a_routed_unit(moves, allowlist, dropped):
+    with pytest.raises(ValueError, match=f"would drop routed units .*{dropped}"):
+        wave_plan.guard(staged(*moves), allowlist)
+    # Inverting the routes first lifts the refusal.
+    live = staged(*moves)
+    for name, _, to in reversed(moves):
+        if to:
+            live = apply(live, canary.plan(live, to, 0) if name == "policy" else wave_plan.plan(live, name, to, 0))
+            break
+    assert wave_plan.guard(live, allowlist)["routed"] == []
+
+
+@pytest.mark.parametrize("live", [
+    snapshot({"paths": ["/v1/unreviewed"], "service": canary.TARGET}),
+    snapshot(default=canary.TARGET),
+])
+def test_guard_refuses_an_apid_rule_it_cannot_attribute(live):
+    with pytest.raises(ValueError):
+        wave_plan.guard(live, wave_plan.wave("2C")["allowlist"])
+
+
+def test_guard_ignores_rules_with_no_apid_share():
     zero = {"paths": ["/v1/other"], "routeAction": {"weightedBackendServices": [
         {"backendService": canary.INCUMBENT, "weight": 100}, {"backendService": canary.TARGET, "weight": 0}]}}
-    assert canary.current_weight(snapshot(zero)) == 0
+    assert wave_plan.guard(snapshot(zero), BASE)["routed"] == []
+
+
+def test_guard_cli_reads_the_rendered_manifest(tmp_path):
+    live = staged(("2B", 0, 10))
+    (tmp_path / "map.json").write_text(json.dumps(live))
+    cli = [sys.executable, HERE / "wave_plan.py", "guard", tmp_path / "map.json"]
+    for options, code in ((PROD_INSTALL, 0), ([], 2)):  # prod values load 2B; the dark default does not
+        (tmp_path / "apid.yaml").write_text(subprocess.check_output(["helm", "template", "dark", HERE, *options], text=True))
+        assert subprocess.run([*cli, tmp_path / "apid.yaml"], capture_output=True).returncode == code

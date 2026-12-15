@@ -55,7 +55,8 @@ redisPort: "13151"  # literal in every prod chart; the ConfigMap has no port key
 ```
 
 `values-prod.yaml` carries that wiring at two replicas with the canary enabled at
-weight 0. Release installs it only through `.github/workflows/gcp_backend.yml`:
+weight 0, and loads waves 2A to 2C (below). Release installs it only through
+`.github/workflows/gcp_backend.yml`:
 
 1. `mode=apid-image-only` builds `Dockerfile.apid` for linux/amd64 from the admitted
    SHA and pushes `gcr.io/based-hardware/apid` (`<sha7>` and a `tree-v1-<tree20>` tag
@@ -64,8 +65,25 @@ weight 0. Release installs it only through `.github/workflows/gcp_backend.yml`:
    revision or backend-go tree and that the `prod-omi-apid` account exists, then runs
    `helm upgrade --install prod-omi-apid` with `--set canary.weight=0
    --set trafficEnabled=false` after `values-prod.yaml`, and verifies 2/2 ready pods
-   on that digest and the `prod-apid-neg` annotation. It sends no traffic.
+   on that digest and the `prod-apid-neg` annotation. It changes no URL-map rule.
 3. `mode=apid-rollback` with `apid_helm_revision` restores an earlier weight-0 revision.
+
+Both run as a rolling update under live traffic (ruling `event:ev-df168545de37282ef240`,
+2026-12-14T22:35Z). The Deployment rolls with `maxUnavailable: 0, maxSurge: 1`, and a new pod
+takes traffic only once Ready. Readiness requires Redis and Firestore to be reachable, and
+apid mounts every allowlisted unit before it listens, so a unit that cannot build never becomes
+Ready. The PodDisruptionBudget keeps one pod. After the roll the job reads the running pods. Every
+live pod must be Ready, on the release's image digest (`status.containerStatuses[].imageID`) and
+the release's allowlist. On an install, Helm `--rollback-on-failure --wait` reverts a roll that
+never becomes Ready, and a failed pod check restores the prior revision (a first install has none
+to restore). A rollback runs `helm rollback --wait` only: if it fails, the old pods keep serving
+under `maxUnavailable: 0`, the job fails, and Release dispatches the next step itself.
+
+The one refusal (`wave_plan.py guard`, run before the Helm write) is physical. The release about
+to run, the rendered chart for an install or the stored manifest for a rollback, must load every
+unit that a live URL-map rule routes to apid. update-policy needs `updates`, and a wave at 10 or
+100 needs its route units. It also refuses an apid rule that matches no reviewed stage, since
+the units that rule needs are unknown. To drop a routed unit, first plan its routes to 0.
 
 Install and rollback hold `prod-train`; the image publish does not.
 
@@ -77,6 +95,22 @@ Firestore access is read-only. The canary route reads
 `desktop_preview_manifests`, but the URL map routes no other path to apid.
 Redis serves the readiness check; any `updates` cache entries use Python's own
 `cache:` keys (`internal/adapters/updatesstore/README.md`).
+
+### Rate limits follow the incumbent's boost
+
+Python serves `max(1, int(base × RATE_LIMIT_BOOST))` for every policy outside its exempt list
+(`backend/utils/rate_limit_config.py`, `get_effective_limit`). The prod `backend` runs
+`RATE_LIMIT_BOOST=100`, with `RATE_LIMIT_BOOST_EXEMPT` and `RATE_LIMIT_SHADOW_MODE` unset
+(revision `backend-p715f3b8-04994`, read at `ro-prod` 2026-12-15T04:40Z). apid takes the boost
+as a typed flag, never from the environment: the chart's `rateLimitBoost` becomes
+`--rate-limit-boost`. `values-prod.yaml` sets it to 100. At 1 (apid's default) the chart omits
+the flag. The exempt list is compiled in, copied from Python's default; `cmd/apid`'s
+`TestBoostExemptIsPythonsDefault` fails when Python's list changes. Both services charge the
+same `rl:{policy}:{uid}` counters, so a split route never doubles anyone's allowance.
+
+Install order: an apid binary older than `--rate-limit-boost` rejects the flag and exits, so
+the install rolls back. Run the image-only step at this change's merge SHA or later before an
+`apid-install` with `rateLimitBoost` other than 1.
 
 ### Prerequisites, each separately approved
 
@@ -140,14 +174,10 @@ fast-track `10% for 1h, clean -> 100%`, batched by domain unit instead of one ro
 four stages. `waves.json` is the contract and `wave_plan.py` stages it (`test_wave_plan.py`).
 update-policy keeps its own `canary.py` stages, and no wave may take its path.
 
-### Why most of the 110 cannot move yet
+### Where the 110 stand
 
 `cmd/apid --dump-routes --mode=read-only` admits 110 routes from 18 units: 7 whole units and 11
-mixed ones. The api.omi.me matcher is path-rule only (`canary.py` refuses `routeRules`). A path
-rule matches **every method** and either an exact path or a trailing `/*`. A path joins a wave
-only if Python serves exactly the wave's methods there, so a write never reaches read-only apid,
-and a templated route moves only through a `/*` that holds nothing else. `wave_plan.py audit`
-checks both against fresh dumps.
+mixed ones.
 
 | Disposition | Routes |
 | --- | ---: |
@@ -156,15 +186,143 @@ checks both against fresh dumps.
 | Wave 2C | 7 |
 | update-policy canary (`canary.py`) | 1 |
 | 2D, POST compatibility routes (need a POST-aware gate) | 10 |
-| Held: Python serves writes on the same path | 24 |
-| Held: templated, and its `/*` prefix holds other Python routes | 10 |
+| Movable once api.omi.me runs on route rules, in a later PR (same-path writes, templated paths) | 34 |
 | Held: `appscatalog` refuses the incumbent's `OMI_PLUGIN_TRANSPORT_JSON` (`ErrPluginTransportSet`) | 12 |
 | Never routed: `/`, `/health`, `/ready`, `/metrics` | 4 |
 | **Total** | **110** |
 
-The two held groups of 34 need a different matcher. Options are `routeRules` with
-`pathTemplateMatch` plus a method match, or a Go port of the writes. That needs a separate
-design and is not in this rail.
+A path rule matches every method, so on path rules a path could join a wave only if Python
+served exactly the wave's methods there. Route rules (next section) give each method its own
+matchRule, so that limit, and the two hold categories it created, go away.
+
+## Method-aware route rules on api.omi.me
+
+Ruling (David, 2026-12-14T23:12Z): api.omi.me moves to route rules (option A of
+`omi-knowledge-base/projects/backend-target-architecture/apid-routing-beyond-path-rules-2026-12-14.md`).
+Python `backend` stays the default. Release applies a one-time conversion; this directory only
+builds and checks it (`urlmap.py`, `test_urlmap.py`).
+
+- **Matcher modes.** `canary.py` and `wave_plan.py` read either mode. On path rules they behave
+  as before. On route rules a managed apid rule is one rule at a fixed priority with a fixed
+  description: update-policy is `10` / `apid update-policy`, and wave *n* is `100 + 10n` /
+  `apid wave <name>`. It holds one matchRule per (method, path), and the method is an
+  `exactMatch` on `:method`. HEAD moves only where apid mounts it (the wave lists it), and
+  OPTIONS never moves, so preflights stay on Python. Paths are written `fullPathMatch` for an
+  exact path and `prefixMatch` for `prefix*`, at any character (for example
+  `/v2/sync-local-files/bp_go_*`); path rules cannot express the latter, and refuse it. A plan
+  refuses any change that would move a request outside its own paths. It also refuses a rule that
+  does not otherwise reach `backend`, a priority clash and drift. A rule carried by the conversion
+  keeps its method-agnostic form until its next plan, which emits the method-scoped form.
+- **Audit.** Every wave (method, path) must be mounted read-only in apid and served by Python. A
+  prefix may capture no other Python route of a wave method, matched as Starlette templates
+  (`{id}` is one segment, `{p:path}` the rest). `path_rule_unsafe` lists literal siblings of
+  another method on a wave path. A path rule would move them, so that wave waits for route rules;
+  2A to 2C list none. The old `shadowed` lines are gone: on route rules a template that reads a
+  literal wave path as an id keeps its other methods on Python.
+- **Convert.** `python3 wave_plan.py convert URLMAP.json` emits the whole map, changed only in
+  path matcher `api-omi-me` and the api.omi.me `tests`. The `describe` output-only fields (`kind`,
+  `id`, `selfLink`, `creationTimestamp`) are dropped because `validate` refuses them; the
+  `fingerprint` is kept so the write is fenced (Write path, below). Each apid path rule keeps its current target at
+  its managed priority. Every other path becomes one route rule (exact paths first, then
+  prefixes longest first, from priority 100000 in steps of 10). The `/*` rule that only repeats
+  the default is dropped. One test covers each path predicate that every method sends to one plain
+  service, plus the default. Weighted rules and `:method`-scoped apid rules have no single expected
+  service and are left to the dry diff. The cap is 100 tests per map.
+- **Plans keep the tests true.** Google rejects a URL-map update whose tests fail. On route rules
+  every `canary.py plan` and `wave_plan.py plan`, forward or inverse, emits `tests` beside
+  `pathMatchers`: other hosts' tests as they are live, api.omi.me's regenerated for the planned
+  matcher. The update-policy inverse on the converted map drops its test with its rule.
+- **Dry diff.** `python3 wave_plan.py diff BEFORE.json AFTER.json --apid apid.json --python
+  python.json` resolves every method (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS) on samples:
+  each rule's paths in both maps, each apid and Python route, each wave path, `/` and an unmatched
+  path. It fails if any request changes backend, if the maps differ outside `api-omi-me` and its
+  tests, or if an api.omi.me test disagrees with the converted matcher for any method. Both modes
+  match the path without its query string or fragment, as the load balancer does. It prints rule and predicate
+  counts against the limits: 1,000 rules, 1,000 predicates (header matches count),
+  100 `pathTemplateMatch` per matcher and 100 tests per map.
+- **URL-map tests and methods.** The URL-map reference (2026-12-14) gives `tests[]` a `headers`
+  list of `{name, value}`. It does not say whether a pseudo-header such as `:method` is honoured
+  there, while `headerMatches[].headerName` documents `:method` explicitly. The generated tests
+  therefore assert host and path only, and the dry diff is the proof for method cases.
+
+**Live map, 2026-12-14** (`custom-domains-49a4`, fingerprint `IMW9xmyB20M=`, read at `ro-prod`):
+
+| | Before | After |
+| --- | ---: | ---: |
+| Rules | 5 path rules | 12 route rules |
+| Predicates | 13 | 12 |
+| `pathTemplateMatch` | 0 | 0 |
+| Tests | 0 | 13 |
+
+The dry diff found no change across 4,970 (method, path) samples. The `ro-prod` tier cannot run
+`validate`: the server requires `compute.backendServices.use` on every backend the map names, so
+the read-only account got a 403. The local schema check passed.
+
+### Write path: REST with the reviewed fingerprint
+
+`gcloud compute url-maps import` is not fenced: it reads the live map and substitutes the live
+fingerprint before writing (Cloud SDK 578.0.0, `surface/compute/url_maps/import.py`, the
+`url_map.fingerprint = url_map_old.fingerprint` line). Never use it on this map. Write with the
+REST API instead, which sends the reviewed fingerprint unchanged. Google's reference for the
+`fingerprint` field: "An up-to-date fingerprint must be provided in order to update the
+`UrlMap`, otherwise the request will fail with error `412 conditionNotMet`."
+
+- Whole maps (`convert`, `restore`) go through `urlMaps.update`, `PUT`, which "updates the
+  specified UrlMap resource with the data included in the request". `urlMaps.patch` is JSON merge
+  patch: a field missing from the body is kept, so a `restore` body without `tests` would leave
+  the converted map's tests in place. `import` works around that with a cleared-field list that a
+  JSON body cannot carry.
+- Plan bodies (`fingerprint`, `pathMatchers` and, on route rules, `tests`) go through
+  `urlMaps.patch`, `PATCH`: each top-level key replaces the map's.
+
+```sh
+# write_map PUT|PATCH FILE: send FILE as is; stop on any HTTP error (412 = the map changed
+# since FILE was built: read it again and start over), then wait until the operation is DONE.
+write_map() {
+  base=https://compute.googleapis.com/compute/v1/projects/based-hardware/global
+  token="$(gcloud auth print-access-token)" || return 1
+  curl -sS --fail-with-body -X "$1" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+    --data-binary @"$2" "$base/urlMaps/custom-domains-49a4" > op.json || return 1
+  op="$(python3 -c 'import json; print(json.load(open("op.json"))["name"])')" || return 1
+  while :; do  # each wait call returns DONE or gives up after about 2 minutes
+    curl -sS --fail-with-body -X POST -H "Authorization: Bearer $token" --data '' \
+      "$base/operations/$op/wait" > done.json || return 1
+    python3 -c 'import json, sys; sys.exit(json.load(open("done.json"))["status"] != "DONE")' && break
+  done
+  python3 -c 'import json, sys; o = json.load(open("done.json")); print(o["status"], o.get("error", "")); sys.exit("error" in o)'
+}
+```
+
+`write_map` fails (non-zero) on a 412, on any other HTTP error, and on an operation that ends with
+an `error`. `done.json` keeps the final operation for evidence.
+
+### Operator runbook (Release; this PR applies nothing)
+
+1. Freeze stages: every apid rule at 0 or 100% (`canary.py`/`wave_plan.py current`). Save the
+   map and its fingerprint to evidence:
+   `gcloud compute url-maps describe custom-domains-49a4 --global --format=json > before.json`.
+2. Run `python3 wave_plan.py convert before.json > converted.json`.
+3. Run `gcloud compute url-maps validate --source=converted.json --global
+   --load-balancing-scheme=EXTERNAL_MANAGED` with an account that holds
+   `compute.backendServices.use`. It must report no test failures; it applies nothing.
+4. Run `python3 wave_plan.py diff before.json converted.json --apid apid.json --python python.json`,
+   with the dumps from the admitted SHA (Activating a wave, step 1). It must print
+   `"equivalent": true`.
+5. Apply, fenced by the fingerprint in `converted.json`: `write_map PUT converted.json`. A 412
+   means someone else wrote the map; start again from step 1.
+6. Soak for 24 h against the prior day:
+   - per-backend `loadbalancing.googleapis.com/https/request_count` and its 4xx/5xx share
+     within range;
+   - apid still receives exactly its staged routes (update-policy at 100%);
+   - no new 404 or 405 class on `backend`.
+7. Rollback: read the live map (`describe > live.json`), then run
+   `python3 wave_plan.py restore before.json live.json > rollback.json`. The rollback is the live
+   map with only `api-omi-me` and the api.omi.me tests put back from `before.json`, so later
+   changes to other hosts survive. It drops the output-only fields and keeps the live fingerprint.
+   It refuses if the hosts that select `api-omi-me` differ between the two maps. Then run one call:
+   `write_map PUT rollback.json`; on a 412, read `live.json` again and rebuild. Route
+   rules carry no state, so nothing is lost. A wave staged after the conversion is rolled back
+   with it; plan such waves to 0 first if their traffic must stop in a known order.
 
 ### Waves
 
@@ -179,9 +337,10 @@ Each wave lists its whole cumulative `canary.allowlist`, and each is one path ru
 ### Prerequisites per wave
 
 `apid-runtime@based-hardware.iam.gserviceaccount.com` holds two conditioned custom roles.
-`apidFirestoreGet` (`datastore.entities.get`) applies on `omi-uc1`.
+`apidFirestoreGet` applies on `omi-uc1`: `datastore.entities.get`, plus `datastore.entities.list`
+added 2026-12-14T22:37Z for 2B (ruling `event:ev-df168545de37282ef240`).
 `apidFlagsRead` (`datastore.entities.get`, `datastore.entities.list`) applies on `omi-flags`.
-These were read at `ro-prod` on 2026-12-14. Firestore IAM is per database, not per collection.
+Firestore IAM is per database, not per collection.
 Every secret below is an existing key of the `prod-omi-backend-secrets` Secret, which the
 incumbent Cloud Run `backend` also reads. The chart accepts only these names (`canary.secretEnv`,
 `canary.env`).
@@ -189,7 +348,7 @@ incumbent Cloud Run `backend` also reads. The chart accepts only these names (`c
 | Wave | IAM | Env | Why |
 | --- | --- | --- | --- |
 | 2A | none | `GITHUB_TOKEN` (secret ref) | Firmware and desktop feeds refresh GitHub release lists on a shared Redis cache miss. Without the token the anonymous GitHub limit applies. The pointers, manifests and update policy are single-document gets. |
-| 2B | add `datastore.entities.list` on `omi-uc1` (David: IAM) | 2A, plus `ADMIN_KEY` (secret ref), `ADMIN_KEY_AUTH_ENABLED=true`, `GOOGLE_MAPS_API_KEY` (secret ref), `MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD=1683` | Tenant routes run queries in read-only transactions, and trends and announcements scan. Firebase routes also accept Python's `<ADMIN_KEY><uid>` form (the parity harness's principal), and Python enables it when the variable is unset. Go needs the literal `true`; that is an auth change, so David decides. Three routes accept only the admin key. `static-map` calls Google Maps. The two literals are the incumbent's values. |
+| 2B | `datastore.entities.list` on `omi-uc1` (added, above) | 2A, plus `ADMIN_KEY` (secret ref), `ADMIN_KEY_AUTH_ENABLED=true`, `GOOGLE_MAPS_API_KEY` (secret ref), `MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD=1683` | Tenant routes run queries in read-only transactions, and trends and announcements scan. Firebase routes also accept Python's `<ADMIN_KEY><uid>` form (the parity harness's principal), and Python enables it when the variable is unset. Go needs the literal `true`; David approved it for prod-omi-apid in the same ruling. Three routes accept only the admin key. `static-map` calls Google Maps. The two literals are the incumbent's values. |
 | 2C | as 2B | 2B, plus `ENCRYPTION_SECRET` (secret ref), `REVIEW_SURFACE_MODE=on` | These units decrypt user content; the chart refuses them without the key. |
 
 Firebase ID tokens need nothing new. Every unit except desktop opens Firestore, which installs
@@ -203,13 +362,12 @@ marker, a get.
    `go run ./cmd/apid --dump-routes --mode=read-only > apid.json`. Dump the FastAPI routes of
    `backend/main.py` as `[{"method", "path"}]` with `OMI_ROLE=all` under the hermetic bootstrap
    in `backend/scripts/export_openapi.py`. Then run `python3 wave_plan.py audit apid.json python.json`.
-   It must say `clean`. The `shadowed` lines are Python templates that read a literal wave path
-   as an id: today the PUT and DELETE announcement handlers, PATCH and DELETE goals, and DELETE
-   conversations, 12 lines in all. apid answers those nonsense requests 405 where Python looks up
-   the id. Review them; they do not block.
-2. Land the wave's values in `values-prod.yaml` (`python3 wave_plan.py values --wave 2A` prints
-   the `canary:` keys) and install through `mode=apid-install`. That loads units and env and
-   routes nothing. A unit that cannot start fails readiness, and the install rolls back.
+   It must say `clean`; on path rules `path_rule_unsafe` must also be empty.
+2. `values-prod.yaml` already loads waves 2A to 2C (`python3 wave_plan.py values --wave 2C`),
+   installed like any apid release, while update-policy serves. Loading units routes nothing. On
+   2026-12-14 the production build booted dark with all 14 units, exactly this env and placeholder
+   secrets, against the Firestore emulator and Redis. `/readyz` answered 200. A later wave needs
+   only the map stages below.
 3. `omi-deployer` steps the map one stage at a time:
    `python3 wave_plan.py plan MAP.json --wave 2A --from-weight 0 --to-weight 10`, then `10 -> 100`.
    The plan refuses a skipped stage, drift, and a live rule that already names a wave path or sits
@@ -223,10 +381,5 @@ request under a wave `/*` that neither service mounts). The limits are `canary.j
    `non_get` counts methods other than GET and HEAD. Every GET route needs a parity sample, else
    HOLD. Any breach returns `ROLLBACK`; the inverse from any stage is `plan --to-weight 0`.
 
-`apid-install` and `apid-rollback` refuse while the URL map sends any traffic to apid. Their guard
-(`canary.current_weight`) checks the update-policy stage and fails on any other rule with an apid
-share, so a live wave blocks a pod roll. `canary.plan` still steps update-policy on its own. Any
-values change therefore costs a round trip once a route serves, 2A's `GITHUB_TOKEN` included:
-plan update-policy and every wave to 0, install, then re-stage. The cheaper order is
-to land a wave's values before its routes go live. Never drop a unit from the allowlist while a
-wave still routes to it.
+Installs and rollbacks roll under live traffic (Prod wiring, above). They refuse only a release
+that would drop a unit a live route still needs.

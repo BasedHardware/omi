@@ -86,6 +86,10 @@ enum LockedUplinkParkBlocker {
   autoSyncOff,
 }
 
+/// End/button unparks already offer the sealed tail for upload. Avoid queueing
+/// a full backlog drain ahead of that latency-sensitive tail.
+bool shouldResumeParkedUplinkBacklog(String reason) => reason != 'end' && reason != 'button';
+
 /// The pure park rule, apart from the app lifecycle and its debounce. Null means park.
 LockedUplinkParkBlocker? lockedUplinkParkBlocker(LockedUplinkParkInputs i) {
   if (!i.experimentEnabled) return LockedUplinkParkBlocker.experimentOff;

@@ -140,9 +140,30 @@ and fixture tests live in `.github/scripts/verify_mobile_release_admission.py`.
 The source SHA must also be an ancestor of current `main`. The merge-group run
 must be the first successful attempt on the exact source SHA; a later push of
 that same queued commit is not required. Android tags additionally require a
-successful exact-SHA **Android Emulator Acceptance** job. Manual re-minting on
+successful exact-SHA **Android Emulator Acceptance** job. For the dedicated
+**Android Emulator Acceptance (merge group)** job, admission also requires
+successful execution of **Exercise actual native lifecycle and packaged startup**.
+A green scope check with the emulator skipped cannot admit a build. Manual re-minting on
 current `main` keeps the app-path coverage used for push admission; it cannot
 retroactively prove an older commit.
+
+### Testing isolated Dart fixes
+
+When native changes have landed since a store build, use the actual source
+pin from that build and the first-parent merge SHA for each reviewed fix.
+From the repository root, fetch main and run
+`python3 .github/scripts/prepare_mobile_patch.py BASE FIX [FIX ...]`
+with full SHAs. Include every still-needed fix in merge order. This produces
+a tree ID without touching the checkout or index. Mixed changes, code outside
+Dart, and conflicts require a different candidate or a store build.
+
+Add `--create-branch` to create a new local `release/ota-*` branch for QA.
+Check its tree against the printed ID. Run the affected tests and device
+journeys on that exact candidate using the base dependency lockfile.
+Record the base, ordered fixes, tree and candidate commit with the results.
+The command never uploads or publishes anything. Admission evidence for a
+different commit cannot authorize this candidate. The store and production
+patch workflows still require the exact source proofs above.
 
 ## Store and distribution behavior
 
@@ -150,6 +171,13 @@ Automatic internal builds fail closed when an App Store Connect or Google Play
 version lookup fails or returns malformed data. A successful empty response is
 still allowed to seed from `pubspec.yaml`; a command failure is never turned
 into build zero.
+
+Both Android internal builders read the Play production track. When an
+Android hotfix has already reached or passed the version selected from
+Apple, use the next patch version above Play. Otherwise keep the Apple
+version. Completed and in-progress releases count toward this floor, just
+as they do when the train selects a candidate. A failed read or unrecognized
+live release stops allocation. Draft and halt gates remain in the train.
 
 The Android build number also clears version codes Play has already burned off
 every track: the lane reads the highest build number across all tracks plus the
@@ -163,6 +191,13 @@ leaves its uploaded bundle on no track — invisible to track-only lookups — b
 Play version codes are global and immutable, so reusing one fails the upload as
 a duplicate (2026-10-27/28: build 1527 was picked twice this way after a policy
 rejection orphaned its bundle; both reads fail closed like every other source).
+
+When the platform's Shorebird switch is enabled, automatic builds round the
+resolved number up to the next matching parity (even iOS, odd Android).
+Both platforms use one Shorebird app, which requires the same Flutter revision
+for every artifact of a version and build. The stores can otherwise allocate
+identical numbers while the engines differ. Keep explicit store tags distinct
+across platforms and target the original binary number for patches.
 
 The internal dispatcher advances an iOS or Android baseline only after explicit
 platform-matched distribution evidence. Upload/build completion alone is not a

@@ -4,6 +4,10 @@ enabled: false
 # Keep the first-week lane off on chart workloads until its activation gates pass.
 firstWeekSummaryGuaranteeEnabled: false
 audioDerivedBucket: ""
+# GPU spend admission (POST /v2/batch-pipeline/authorize-compute) only, with the OIDC audience equal
+# to this URL; empty keeps it on worker.apiUrl. Every other worker RPC stays on worker.apiUrl
+# (SCA-5987 Track 1A). Top level so .github/scripts/worker_env_primary.py can revert it under CAS.
+admissionApiUrl: ""
 # Part A only. All repair children inherit a stable release epoch; 0 is
 # dormant while off. The release owner pins the epoch with the shadow flip,
 # then retains it across restarts and later ramp steps.
