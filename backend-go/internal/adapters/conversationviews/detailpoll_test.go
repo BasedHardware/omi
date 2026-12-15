@@ -5,6 +5,7 @@ import (
 	"compress/zlib"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
@@ -330,8 +332,13 @@ func TestDetailStaysOnPython(t *testing.T) {
 		"status": "completed", "record_lane_owner": "batch_sync_v1", "record_audio_closed": true, "finalization_status": "dead_letter",
 	})
 	f.capture("no-wait", listNow.Add(-time.Hour), map[string]any{"status": "completed", "record_lane_owner": "batch_live_v1"})
+	// The route admits only status polls; a non-poll read reaches the adapter only in tests,
+	// where an owed enrichment stays on Python.
+	omi := "omi"
+	if _, err := f.store.DetailBody(t.Context(), apitest.CallForTest(t, ownerID), conversations.DetailRead{ID: "deferred", Source: &omi}); !errors.Is(err, conversations.ErrUnsupported) || f.refusedDetail(reasonEnrichmentOwed) != 1 {
+		t.Errorf("owed enrichment: %v", err)
+	}
 	for _, c := range []struct{ id, query, reason string }{
-		{"deferred", "source=omi", reasonEnrichmentOwed},
 		{pendingAudioCardID(ownerID), poll, reasonPendingAudioCard},
 		{"held", poll, reasonAdmissionUnread},
 	} {

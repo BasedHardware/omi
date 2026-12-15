@@ -42,9 +42,10 @@ func TestDetailQuery(t *testing.T) {
 		"status_poll=1&include_discarded=false":    true,
 		"status_poll=1&status_poll=1":              false,
 		"status_poll=0&source=omi":                 false,
-		"source=omi":                               true,
+		"source=omi":                               false,
+		"status_poll=1&source=omi":                 true,
 		"status_poll=1&include_translations=false": false,
-		"source=omi&translation_cursor=x":          false,
+		"status_poll=1&translation_cursor=x":       false,
 	} {
 		values, err := url.ParseQuery(raw)
 		if err != nil {
@@ -61,13 +62,6 @@ func TestDetailQuery(t *testing.T) {
 			(query.ID != "note" || !query.StatusPoll || query.IncludeDiscarded == nil || *query.IncludeDiscarded) {
 			t.Errorf("decoded %+v", query)
 		}
-	}
-	explicit := url.Values{"source": {"omi"}}
-	if _, refused := decodeDetail(apix.Input{
-		Path: func(string) string { return "note" }, Query: func(key string) []string { return explicit[key] },
-		Header: func(name string) string { return map[string]string{recordingDetailHeader: "1"}[name] },
-	}); refused == nil {
-		t.Error("an explicit open without a status poll was served")
 	}
 }
 

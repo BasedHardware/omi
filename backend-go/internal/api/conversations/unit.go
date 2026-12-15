@@ -141,7 +141,6 @@ func Unit(reader Reader, clk clock.Clock) apix.Unit {
 	// on Python (ErrUnsupported), so the route is a pure read.
 	detail := policy
 	detail.Effect = apix.EffectPureRead
-	detail.Headers = []string{recordingDetailHeader}
 	routes := append(collectionRoutes(reader, policy, clk), apix.Route{
 		Method: "GET", Pattern: "/v1/conversations/{conversation_id}", Policy: detail,
 		Handle: apix.Typed(decodeDetail, func(ctx context.Context, call apix.Call, query DetailRead) (json.RawMessage, error) {
@@ -155,18 +154,14 @@ func Unit(reader Reader, clk clock.Clock) apix.Unit {
 	return apix.Unit{Name: "conversations", Reasons: Reasons(), Routes: routes}
 }
 
-// recordingDetailHeader is Python's explicit open, which writes a first-open receipt and may
-// start outline recovery when the request is not a status poll.
-const recordingDetailHeader = "X-Omi-Recording-Detail"
-
-// detailShape admits the detail reads Python answers without a write: a status poll
-// (status_poll=1, once), or a provenance-constrained read (source set) without an explicit
-// open. On-open translation is refused on both. Every other detail shape stays on Python.
+// detailShape admits only the status poll (status_poll=1, once) without on-open translation.
+// Python's other detail reads may enrich a deferred row (a write and an LLM call,
+// routers/conversations.py get_conversation_by_id) or write a first-open receipt, so they
+// stay on Python.
 func detailShape(in apix.Input) bool {
 	poll := in.Query("status_poll")
-	ok := len(poll) == 1 && poll[0] == "1" ||
-		len(poll) == 0 && len(in.Query("source")) > 0 && in.Header(recordingDetailHeader) == ""
-	return ok && len(in.Query("include_translations")) == 0 && len(in.Query("translation_cursor")) == 0
+	return len(poll) == 1 && poll[0] == "1" &&
+		len(in.Query("include_translations")) == 0 && len(in.Query("translation_cursor")) == 0
 }
 
 func decodeDetail(in apix.Input) (DetailRead, *apix.Error) {
@@ -181,7 +176,7 @@ func decodeDetail(in apix.Input) (DetailRead, *apix.Error) {
 	if !detailShape(in) {
 		return DetailRead{}, &apix.Error{Status: 503, Reason: unavailable, Detail: "Conversation projection unavailable"}
 	}
-	query.IncludeDiscarded, query.StatusPoll = discarded, len(in.Query("status_poll")) == 1
+	query.IncludeDiscarded, query.StatusPoll = discarded, true
 	return query, nil
 }
 

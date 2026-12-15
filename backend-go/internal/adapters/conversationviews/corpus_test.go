@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -144,7 +145,7 @@ func corpusCursorLever(env map[string]string) bool {
 
 // serveCase seeds a case's given.firestore in a project of its own and answers its request
 // with the Go unit, counting every read Firestore bills for it.
-func serveCase(t *testing.T, c corpusCase) corpusReply {
+func serveCase(t *testing.T, c corpusCase, adapter bool) corpusReply {
 	t.Helper()
 	bench := docstoretest.Open(t) // skips without FIRESTORE_EMULATOR_HOST; never a real project
 	for path, doc := range c.Given.Firestore {
@@ -182,6 +183,9 @@ func serveCase(t *testing.T, c corpusCase) corpusReply {
 		LiveRecapCohort: c.Given.Env["CONVERSATIONS_V3_LIVE_RECAP_COHORT"],
 		LiveRecapSet:    hasKey(c.Given.Env, "CONVERSATIONS_V3_LIVE_RECAP_COHORT"),
 	}, clk, metrics)
+	if adapter {
+		return adapterDetail(t, c, store, reads)
+	}
 	kit, err := apitest.Mount(conversations.Unit(store, clk), apitest.Deps{
 		Gate: markerGate{docs}, Limiter: apitest.Unlimited{}, Clock: clk,
 	})
@@ -272,23 +276,85 @@ func corpusMismatch(t *testing.T, c corpusCase, got corpusReply, window [2]time.
 	return strings.Join(diffs, "; ")
 }
 
-// replayCorpus replays every recorded case matching pattern against the Go handler on the
-// Firestore emulator. Score 1.00 is every case equal. Go never bills more reads than Python's
-// recorded cost; the log carries both.
-func replayCorpus(t *testing.T, pattern string, want int) {
+// adapterDetail answers a detail case at the adapter (DetailBody, the unit's gate bypassed): a
+// component proof for a shape the route leaves on Python. Errors become the status Python
+// answers for them; only a served row carries a body.
+func adapterDetail(t *testing.T, c corpusCase, store *Store, reads *int) corpusReply {
 	t.Helper()
-	cases := loadCases(t, pattern)
-	if len(cases) != want {
-		t.Fatalf("%d cases %s, want %d", len(cases), pattern, want)
+	var auth string
+	q := conversations.DetailRead{ID: strings.TrimPrefix(c.When.Path, "/v1/conversations/")}
+	for _, pair := range c.When.Headers {
+		if strings.EqualFold(pair[0], "Authorization") {
+			auth = pair[1]
+		}
+	}
+	for _, pair := range c.When.Query {
+		switch pair[0] {
+		case "source":
+			q.Source = &pair[1]
+		case "include_discarded":
+			q.IncludeDiscarded = new(pair[1] == "true")
+		case "status_poll":
+			q.StatusPoll = pair[1] == "1"
+		default:
+			t.Fatalf("query %s is not replayed at the adapter", pair[0])
+		}
+	}
+	body, err := store.DetailBody(t.Context(), apitest.CallForTest(t, strings.TrimPrefix(auth, apitest.Bearer(""))), q)
+	status := http.StatusOK
+	switch {
+	case err == nil:
+	case errors.Is(err, conversations.ErrMissing):
+		status = http.StatusNotFound
+	case errors.Is(err, conversations.ErrLocked):
+		status = http.StatusPaymentRequired
+	case errors.Is(err, conversations.ErrSource):
+		status = http.StatusBadRequest
+	case errors.Is(err, conversations.ErrPythonRaises):
+		status = http.StatusInternalServerError
+	default:
+		t.Logf("adapter answered %v", err)
+		status = http.StatusServiceUnavailable
+	}
+	return corpusReply{status: status, body: body, reads: *reads}
+}
+
+// pollShape is the detail shape the route serves: status_poll=1, once.
+func pollShape(c corpusCase) bool {
+	polls := 0
+	for _, pair := range c.When.Query {
+		if pair[0] == "status_poll" {
+			if pair[1] != "1" {
+				return false
+			}
+			polls++
+		}
+	}
+	return polls == 1
+}
+
+// replayCorpus replays recorded cases on the Firestore emulator, through the handler or, with
+// adapter, at DetailBody. Score 1.00 is every case equal. Go never bills more reads than Python's
+// recorded cost; the log carries both. The set comes from the corpus, never a fixed count.
+func replayCorpus(t *testing.T, cases []corpusCase, adapter bool) {
+	t.Helper()
+	if len(cases) == 0 {
+		t.Fatal("no corpus cases of this shape")
 	}
 	pass := 0
 	table := []string{"| case | status | Python reads | Go reads |", "| --- | ---: | ---: | ---: |"}
 	for _, c := range cases {
 		t.Run(strings.TrimPrefix(c.ID, "conversations-read-"), func(t *testing.T) {
 			start := clock.System{}.Now().Add(-time.Second)
-			got := serveCase(t, c)
+			got := serveCase(t, c, adapter)
 			window := [2]time.Time{start, clock.System{}.Now().Add(time.Second)}
-			if diff := corpusMismatch(t, c, got, window); diff != "" {
+			diff := ""
+			if adapter {
+				diff = adapterMismatch(t, c, got, window)
+			} else {
+				diff = corpusMismatch(t, c, got, window)
+			}
+			if diff != "" {
 				t.Errorf("%s", diff)
 			} else {
 				pass++
@@ -303,13 +369,47 @@ func replayCorpus(t *testing.T, pattern string, want int) {
 	t.Logf("corpus score %d/%d\n%s", pass, len(cases), strings.Join(table, "\n"))
 }
 
-// TestCorpusCapturePoll replays every recorded capture-poll case (conversations-read-capture-*).
-func TestCorpusCapturePoll(t *testing.T) {
-	replayCorpus(t, "conversations-read-capture-*.json", 15)
+// adapterMismatch compares an adapter answer with Python's: the status, and the canonical body
+// of a served row.
+func adapterMismatch(t *testing.T, c corpusCase, got corpusReply, window [2]time.Time) string {
+	t.Helper()
+	if got.status != c.Then.Status {
+		return "status " + strconv.Itoa(got.status)
+	}
+	if got.status != http.StatusOK {
+		return ""
+	}
+	if want, have := canonicalJSON(t, c.Then.Body, window), canonicalJSON(t, got.body, window); want != have {
+		return "body\n  want " + want + "\n  have " + have
+	}
+	return ""
 }
 
-// TestCorpusDetail replays every recorded detail case: the status polls
-// (conversations-read-detail-poll-*) and the source-constrained reads (detail-source-*).
+func casesWhere(t *testing.T, pattern string, keep func(corpusCase) bool) []corpusCase {
+	t.Helper()
+	var out []corpusCase
+	for _, c := range loadCases(t, pattern) {
+		if keep(c) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// TestCorpusCapturePoll replays every recorded capture-poll case (conversations-read-capture-*).
+func TestCorpusCapturePoll(t *testing.T) {
+	replayCorpus(t, loadCases(t, "conversations-read-capture-*.json"), false)
+}
+
+// TestCorpusDetail replays every recorded detail case of the served shape (status_poll=1)
+// through the handler, exactly as Python answered it.
 func TestCorpusDetail(t *testing.T) {
-	replayCorpus(t, "conversations-read-detail-*.json", 29)
+	replayCorpus(t, casesWhere(t, "conversations-read-detail-*.json", pollShape), false)
+}
+
+// TestCorpusDetailAdapter replays every other recorded detail case (the source-constrained
+// reads, the speaker-grouping sidecars) at DetailBody with the gate bypassed: these stay on
+// Python by route rule, and the replay proves the components answer them as Python does.
+func TestCorpusDetailAdapter(t *testing.T) {
+	replayCorpus(t, casesWhere(t, "conversations-read-detail-*.json", func(c corpusCase) bool { return !pollShape(c) }), true)
 }
