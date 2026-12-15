@@ -1089,8 +1089,18 @@ async def test_custody_fence_old_partial_pass_then_bytes_land_is_rerun(source, a
 
 @pytest.mark.parametrize('writer', ['renew', 'begin'])
 @pytest.mark.parametrize('status', ['completed', 'processing', 'recording'])
+@pytest.mark.parametrize(
+    'pin',
+    [
+        {},
+        {'batch_engine': 'to_go', 'batch_engine_epoch': 3},
+        {'batch_engine': 'go', 'batch_engine_epoch': 3},
+        {'batch_engine': 'to_go', 'batch_engine_epoch': 3, 'go_batch_external': True},
+        {'batch_engine': 'go', 'batch_engine_epoch': 3, 'go_batch_external': True},
+    ],
+)
 async def test_frames_fill_interior_gap_after_complete_seal_and_schedule_real_work(
-    source, audio, monkeypatch, writer, status
+    source, audio, monkeypatch, writer, status, pin
 ):
     from database.batch_pipeline_record_lease_recovery import recovery_segment
 
@@ -1143,6 +1153,8 @@ async def test_frames_fill_interior_gap_after_complete_seal_and_schedule_real_wo
         set_record_upload_pending('synthetic', 'record', 'resumed', False, firestore_client=source[1])
         assert seal_record_audio('synthetic', 'record', firestore_client=source[1]) is None
     segment = recovery_segment('synthetic', 'record')
+    if pin:
+        source[1].rows['batch_pipeline_dev_owners', record_partial.owner_key('synthetic')] = pin
     await live.admit_recording(source[0], source[0].run(lambda tx: tx.get('jobs', segment)), now=NOW)
     await live.admit_recording(source[0], source[0].run(lambda tx: tx.get('jobs', segment)), now=NOW)
     jobs = [
@@ -1279,7 +1291,11 @@ async def test_partial_page_cannot_cross_go_parent_custody(source, audio, marker
     assert store.run(lambda tx: tx.get('content', 'synthetic/' + page))['dispatch_protocol'] == 'batch_v1'
 
 
-async def test_external_pin_rejects_a_copied_partial_parent_at_another_key(source, audio, monkeypatch):
+@pytest.mark.parametrize('use_recovery_key', [False, True])
+async def test_external_pin_rejects_a_copied_partial_parent_at_another_key(
+    source, audio, monkeypatch, use_recovery_key
+):
+    from database.batch_pipeline_record_lease_recovery import recovery_segment
     from database.batch_engine_pin import GoAdmissionRequired
 
     store, client, _ = source
@@ -1293,11 +1309,12 @@ async def test_external_pin_rejects_a_copied_partial_parent_at_another_key(sourc
         'batch_engine_epoch': 3,
         'go_batch_external': True,
     }
-    store.run(lambda tx: tx.put('jobs', 'other', dict(parent, segment_id='other')))
+    other = recovery_segment('synthetic', 'record') if use_recovery_key else 'other'
+    store.run(lambda tx: tx.put('jobs', other, dict(parent, segment_id=other)))
     original = record_partial.admit_record_units
 
     def redirect(*args, **kwargs):
-        kwargs['intake']['record_partial_parent'] = 'other'
+        kwargs['intake']['record_partial_parent'] = other
         return original(*args, **kwargs)
 
     monkeypatch.setattr(record_partial, 'admit_record_units', redirect)

@@ -17,6 +17,7 @@ from config.record_audio import record_identity, require_record_audio_barrier, r
 from config.record_seal_rules import token_lease_mode
 from config.record_drain import record_intake_extended_fresh_enabled
 from config.record_latency import recent_record_end, record_fresh_merge_enabled, record_notes_eager_enabled
+from database.batch_pipeline_record_lease_recovery import recovery_segment
 from database.batch_pipeline_store import Store
 from database.batch_engine_pin import require_python_admission
 from database import batch_pipeline_allowance_hold as allowance_hold
@@ -249,6 +250,10 @@ def admit(
         native_reservation = False
         if binding.native_record and binding.record_origin and reserved_recording and binding.target_conversation_id:
             parent_content, parent_segment = record_identity(binding.owner_id, binding.target_conversation_id)
+            # Late frames after publication use a separate coordinator so the
+            # original unit and its projection binding stay immutable.
+            if partial_parent and pending.get('lease_recovery') is True:
+                parent_segment = recovery_segment(binding.owner_id, binding.target_conversation_id)
             native_reservation = (
                 (partial_parent or binding.segment_ids[0]) == parent_segment
                 and pending.get('record_content_id') == parent_content
