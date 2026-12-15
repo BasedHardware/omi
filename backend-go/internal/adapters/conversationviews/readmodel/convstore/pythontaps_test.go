@@ -27,9 +27,10 @@ import (
 //   - Go bills no more Firestore reads than Python: max(1, rows) per query (Firestore's
 //     minimum of one read per query) and one per document get, against firestore_reads.
 //
-// Document gets of other readers (rollout cohorts, account deletion markers, the Home cutoff,
-// correction overlays, transcript part blobs) are read back from the seeded store and must
-// exist exactly where Python found them; their readers' own taps score the logic.
+// Document gets and root queries of other readers (rollout cohorts, account deletion markers,
+// the Home cutoff, correction overlays, transcript part blobs, admission jobs) are read back
+// from the seeded store and must exist exactly where Python found them; their readers' own
+// taps score the logic.
 func TestRecordedPythonTaps(t *testing.T) {
 	taps := readmodeltest.Load(t, "testdata/goldens")
 	pages := loadPages(t)
@@ -125,6 +126,16 @@ func (r *replay) check(t *testing.T, tap readmodeltest.Tap) {
 				t.Errorf("%s window %d: Go %v, Python %v", tap.Case, r.windows, got, want)
 			}
 			billed(max(1, len(got)))
+			return
+		}
+		if parent == "projects/<project>/databases/(default)/documents" {
+			// A root collection query: transcribing_hold.read_admissions' job read (homeproject,
+			// C10), not convstore's. Every document Python's query returned is in this store.
+			for _, path := range want {
+				if snap, err := r.bench.Raw.Doc(path).Get(t.Context()); err != nil || !snap.Exists() {
+					t.Errorf("%s: Python's %s is not in the seeded store (%v)", tap.Case, path, err)
+				}
+			}
 			return
 		}
 		id, ok := strings.CutPrefix(parent, "users/"+r.owner+"/conversations/")
