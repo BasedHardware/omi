@@ -54,7 +54,7 @@ func prepareBlob(t *testing.T, field string, blob any) (readmodel.Row, error) {
 		Form: "inline", Outcome: "ok", Segments: asList(stored.Fields["transcript_segments"]),
 	}
 	facts := readmodel.OwnerFacts{
-		TimeZone:          func() (*string, error) { return nil, nil },
+		TimeZone:          func() (*string, error) { zone := "UTC"; return &zone, nil },
 		SuggestableVoices: func() (map[string]bool, error) { return map[string]bool{}, nil },
 		Overlay:           func(string, any) ([]any, error) { return []any{}, nil },
 	}
