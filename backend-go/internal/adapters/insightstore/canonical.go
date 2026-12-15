@@ -95,7 +95,8 @@ func atlasScan(rev revision, limit int) docstore.GroupScan {
 		Filters: []docstore.Filter{equal("account_generation", rev.generation), equal("tier", "long_term"),
 			equal("status", "active"), equal("processing_state", "processed")},
 		Orders: []docstore.ScanOrder{{Field: "updated_at", Descending: true}},
-		Limit:  min(limit+1, batchSize), DocumentIDDescending: true,
+		// Python's window: limit+1 rows (_read_canonical_graph_page_once).
+		Limit: limit + 1, DocumentIDDescending: true,
 	}
 }
 

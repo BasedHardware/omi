@@ -165,6 +165,7 @@ CASES = [
     {'name': 'limit 500 over 1,200 shown', **deep(0, 1200), 'limit': 500},
     {'name': 'limit 500 over 501 shown', **deep(0, 501), 'limit': 500},
     {'name': 'limit 500 over 499 hidden and 2 shown', **deep(499, 2), 'limit': 500},
+    {'name': 'limit 500 over 1,002 hidden', **deep(1002, 0), 'limit': 500},
 ]
 
 
