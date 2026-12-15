@@ -101,7 +101,7 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	if b.jwks, _, err = localAuth(os.Getenv("FIRESTORE_PROJECT"), os.Getenv("FIRESTORE_EMULATOR_HOST"), &b.githubConfig); err != nil {
 		return nil, err
 	}
-	selected, err := reg.resolve(opt.mode, opt.names)
+	selected, err := reg.resolveRoutes(opt.mode, opt.names, opt.writes)
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +137,7 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	if err = b.readiness(server); err != nil {
 		return nil, err
 	}
-	if err = reg.mount(b, server, opt.mode, opt.names); err != nil {
+	if err = reg.mount(b, server, opt.mode, opt.names, opt.writes); err != nil {
 		return nil, err
 	}
 	for name, ask := range b.probes {
@@ -197,9 +197,13 @@ func (b *batch) openSelected(startup context.Context, opt options, selected regi
 			return err
 		}
 	}
-	// receipts/wait reads Go Batch session status from the same tables as userstail, in either mode.
-	audio := opt.mode == ModeFull && slices.Contains(opt.names, "userstail") || slices.Contains(opt.names, synchttp.ReceiptsWaitName)
-	if audio || opt.mode == ModeFull && slices.Contains(opt.names, "action-items") {
+	// A unit selected with full wiring (--mode=all, or owning a listed route) gets its queue.
+	// receipts/wait reads Go Batch session status from the same tables as userstail, in any mode.
+	fullUnit := func(name string) bool {
+		return slices.ContainsFunc(selected, func(d UnitDescriptor) bool { return d.Declaration.Name == name && d.Mode == ModeFull })
+	}
+	audio := fullUnit("userstail") || slices.Contains(opt.names, synchttp.ReceiptsWaitName)
+	if audio || fullUnit("action-items") {
 		return b.openQueue(startup, audio)
 	}
 	return nil

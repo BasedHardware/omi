@@ -17,7 +17,7 @@ func TestDumpRoutesWithActivity(t *testing.T) {
 	p.AuthActivity = apix.AuthWithActivityHooks
 	reg := registry{d}
 	var out bytes.Buffer
-	if err := reg.dumpRoutes(&out, ModeReadOnly, nil); err != nil {
+	if err := reg.dumpRoutes(&out, ModeReadOnly, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	const want = `[{"unit":"owner","method":"GET","path":"/sample/owner","effect":"pure_read","auth_activity":"with_activity_hooks","mountable_in_mode":false}]`
@@ -96,11 +96,11 @@ func TestCombinedInventory(t *testing.T) {
 	}
 	for _, mode := range []SelectionMode{ModeFull, ModeReadOnly} {
 		var a, b bytes.Buffer
-		if err := reg.dumpRoutes(&a, mode, nil); err != nil {
+		if err := reg.dumpRoutes(&a, mode, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		slices.Reverse(names)
-		if err := reg.dumpRoutes(&b, mode, names); err != nil {
+		if err := reg.dumpRoutes(&b, mode, names, nil); err != nil {
 			t.Fatal(err)
 		}
 		if !bytes.Equal(a.Bytes(), b.Bytes()) {

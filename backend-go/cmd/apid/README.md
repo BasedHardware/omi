@@ -29,6 +29,17 @@ Only exact GET paths are served. Both addresses require literal loopback IPs
 and numeric ports. The one exception: `--mode=read-only` may bind the API
 listener to `0.0.0.0:<port>` for the dark canary NEG
 ([deploy/apid](../../deploy/apid/README.md)); ops stays on loopback.
+
+`--mode=routes --routes=<file> --allowlist=<units>` serves the allowlist as
+read-only does, plus the exact `METHOD pattern` lines in the file, writable. A
+unit that owns a listed route is built with full wiring and mounts only its
+listed routes and its read-only-eligible routes; every other unit is the
+read-only selection. Boot refuses a listed route that no allowlisted unit
+declares, any `DELETE`, any `pilot` route, a staged-tasks write (no resolution
+wiring) and an activity route without the production hook. Unlike
+`--mode=all`, it uses real Firestore and may bind `0.0.0.0:<port>`. Wave W1 is
+[`deploy/apid/routes/w1.txt`](../../deploy/apid/routes/w1.txt);
+`--dump-routes --mode=routes` marks its rows `"writable": true`.
 Port zero is allowed only for the loopback listener. Each flag may
 appear once. Startup validates and snapshots the public JWKS (64 KiB maximum,
 unique key IDs, RSA keys of at least 2048 bits). Restart to pick up key changes.
