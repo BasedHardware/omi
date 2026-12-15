@@ -25,6 +25,7 @@ func (nopPort) Seal(context.Context, string, string) (sealOutcome, error)     { 
 func (nopPort) MarkFailed(context.Context, string, string) error              { return nil }
 func (nopPort) Abandon(context.Context, string, string, string) (bool, error) { return false, nil }
 func (nopPort) Mark(context.Context, string, []string) error                  { return nil }
+func (nopPort) Lease(string) tokenLease                                       { return tokenLease{} }
 
 // A binary builds a custody session only when every lane's port is present: any one missing
 // leaves custody incomplete, and serve refused.

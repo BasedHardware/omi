@@ -55,6 +55,10 @@ type metrics struct {
 	custodyDrains         *prometheus.CounterVec
 	custodyAbandons       *prometheus.CounterVec
 	custodyDrainsRetained prometheus.Gauge
+	custodyDebt           *prometheus.CounterVec
+	// custodyRecoveryRefused counts late frames on a pre-policy record that pushdrecord
+	// refused before any write (D4): a non-zero count halts ramp advancement.
+	custodyRecoveryRefused prometheus.Counter
 }
 
 func newMetrics() *metrics {
@@ -157,8 +161,16 @@ func (m *metrics) registerCustody() {
 	m.custodyDrainsRetained = prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "omi_pushd_custody_drains_retained", Help: "Closed sockets whose custody drain the process retains (cap 64).",
 	})
+	m.custodyDebt = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_pushd_custody_projection_debt_total",
+		Help: "Projection debt markers by result: marked (per conversation) or error (per Mark call).",
+	}, []string{"result"})
+	m.custodyRecoveryRefused = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "omi_pushd_custody_recovery_refused_total",
+		Help: "Late frames on a pre-policy record refused before any write: Python's admission_fallback has no Go port.",
+	})
 	m.registry.MustRegister(m.custodyWindows, m.custodyTokens, m.custodySeals, m.custodyDrains, m.custodyAbandons,
-		m.custodyDrainsRetained)
+		m.custodyDrainsRetained, m.custodyDebt, m.custodyRecoveryRefused)
 }
 
 // Dropped implements pushd.Observer.

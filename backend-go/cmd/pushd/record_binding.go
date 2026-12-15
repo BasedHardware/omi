@@ -20,7 +20,33 @@ import (
 
 // newC1Windows is C1's per-socket buffer behind the windowBuffer port.
 func newC1Windows(sampleRate int, root string, timelineV2 bool) windowBuffer {
-	return pushd.NewWindowBuffer(sampleRate, root, timelineV2)
+	return sealingWindows{pushd.NewWindowBuffer(sampleRate, root, timelineV2)}
+}
+
+// sealingWindows seals each window C1's buffer closes. It exists until lane L1 makes
+// pushd.WindowBuffer return sealed windows itself; newC1Windows then returns the buffer.
+type sealingWindows struct{ *pushd.WindowBuffer }
+
+func (s sealingWindows) Append(run pushd.CustodyRun) ([]pushd.SealedWindow, error) {
+	windows, err := s.WindowBuffer.Append(run)
+	sealed := make([]pushd.SealedWindow, 0, len(windows))
+	for _, w := range windows {
+		one, sealErr := pushd.Seal(w)
+		if sealErr != nil {
+			return sealed, sealErr
+		}
+		sealed = append(sealed, one)
+	}
+	return sealed, err
+}
+
+func (s sealingWindows) Cut() (pushd.SealedWindow, bool, error) {
+	w, ok := s.WindowBuffer.Cut()
+	if !ok {
+		return pushd.SealedWindow{}, false, nil
+	}
+	sealed, err := pushd.Seal(w)
+	return sealed, err == nil, err
 }
 
 // recordStore is pushdrecord.Store behind the recordTokens port: its transactions as they
@@ -113,7 +139,7 @@ func ledgerTTL(raw string) time.Duration {
 // openRecordStore builds the C2 store on the custody Firestore store, with the producer
 // identity read once from /proc as Python's producer_identity does. A missing /proc refuses
 // live custody: a token without a process start can never be proven dead.
-func openRecordStore(docs *docstore.Store, s recordSettings, readFile func(string) ([]byte, error)) (recordTokens, error) {
+func openRecordStore(docs *docstore.Store, s recordSettings, readFile func(string) ([]byte, error), m *metrics) (recordTokens, error) {
 	system, err := readFile("/proc/stat")
 	if err != nil {
 		return nil, fmt.Errorf("pushd custody producer identity: %w", err)
@@ -126,11 +152,21 @@ func openRecordStore(docs *docstore.Store, s recordSettings, readFile func(strin
 	if err != nil {
 		return nil, err
 	}
-	// RecoveryPolicy stays nil: Python's admission_fallback (resolve_batch_policy) has no Go
-	// port, so pushdrecord refuses a late frame on a pre-policy reservation with ErrSchema
-	// before any write, and the socket marks that recording failed. adapters.go keeps live
-	// custody on the serve refusal list until the owner decides this.
+	config := s.config
+	config.RecoveryPolicy = refuseRecovery(m)
 	return recordStore{pushdrecord.Store{
-		Docs: docs, Clock: clock.System{}, Producer: producer, Leases: s.leases, Config: s.config,
+		Docs: docs, Clock: clock.System{}, Producer: producer, Leases: s.leases, Config: config,
 	}}, nil
+}
+
+// refuseRecovery is the recovery policy for a late frame on a pre-policy reservation (D4):
+// Python's admission_fallback (resolve_batch_policy) has no Go port, so it refuses. It
+// counts the refusal and returns no policy, and pushdrecord then fails the token
+// transaction with ErrSchema before any write; the socket marks that recording failed and
+// holds its token for repair. A non-zero count halts ramp advancement.
+func refuseRecovery(m *metrics) func(uid string, pending bool) map[string]any {
+	return func(string, bool) map[string]any {
+		m.custodyRecoveryRefused.Inc()
+		return nil
+	}
 }

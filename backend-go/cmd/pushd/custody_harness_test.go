@@ -140,7 +140,9 @@ func TestIntegratedCustodyReadsPerWindowAndRelease(t *testing.T) {
 		Producer: pushdrecord.Producer{Pod: "pushd-harness", StartedAt: float64(time.Now().Add(-time.Minute).Unix())},
 		Config:   pushdrecord.Config{Stage: "prod", RefusedStamp: true, NativeWake: true},
 	}}
-	ports := custodyPorts{writer: writer, windows: newC1Windows, tokens: tokens}
+	// L3's marker adapter has not landed: the debt port is the journaling fake.
+	debt := &fakeDebt{j: &journal{}}
+	ports := custodyPorts{writer: writer, windows: newC1Windows, tokens: tokens, debt: debt}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx := t.Context()
 

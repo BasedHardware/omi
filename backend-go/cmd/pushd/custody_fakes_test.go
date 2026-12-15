@@ -65,14 +65,16 @@ func newFakeWindows(j *journal) newWindowBuffer {
 
 func (f *fakeWindows) limit() int { return f.sampleRate * 2 * 60 }
 
-func (f *fakeWindows) Append(run pushd.CustodyRun) ([]pushd.Window, error) {
+func (f *fakeWindows) Append(run pushd.CustodyRun) ([]pushd.SealedWindow, error) {
 	f.j.add("append", run.ConversationID)
 	if len(run.PCM)%2 != 0 {
 		return nil, pushd.ErrCustodyWindow
 	}
-	var closed []pushd.Window
+	var closed []pushd.SealedWindow
 	if run.Discontinuity {
-		if w, ok := f.Cut(); ok {
+		if w, ok, err := f.Cut(); err != nil {
+			return closed, err
+		} else if ok {
 			closed = append(closed, w)
 		}
 	}
@@ -91,19 +93,24 @@ func (f *fakeWindows) Append(run pushd.CustodyRun) ([]pushd.Window, error) {
 	f.win.Frames = append(f.win.Frames, frame)
 	f.win.PCM = append(f.win.PCM, run.PCM...)
 	if len(f.win.PCM) >= f.limit() {
-		w, _ := f.Cut()
+		w, _, err := f.Cut()
+		if err != nil {
+			return closed, err
+		}
 		closed = append(closed, w)
 	}
 	return closed, nil
 }
 
-func (f *fakeWindows) Cut() (pushd.Window, bool) {
+// Cut seals the open window with the real pushd.Seal, as C1's buffer does.
+func (f *fakeWindows) Cut() (pushd.SealedWindow, bool, error) {
 	if !f.open || len(f.win.PCM) == 0 {
-		return pushd.Window{}, false
+		return pushd.SealedWindow{}, false, nil
 	}
 	w := f.win
 	f.open, f.win = false, pushd.Window{}
-	return w, true
+	sealed, err := pushd.Seal(w)
+	return sealed, err == nil, err
 }
 
 func (f *fakeWindows) Bytes() int { return len(f.win.PCM) }
@@ -180,8 +187,15 @@ func (f *fakeTokens) Clear(_ context.Context, _, cid, token string) error {
 }
 
 func (f *fakeTokens) Seal(_ context.Context, _, cid string) (sealOutcome, error) {
-	err := f.call("seal", cid, "", func() {})
-	return f.seal, err
+	var outcome sealOutcome
+	err := f.call("seal", cid, "", func() { outcome = f.seal })
+	return outcome, err
+}
+
+func (f *fakeTokens) setSeal(o sealOutcome) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.seal = o
 }
 
 func (f *fakeTokens) MarkFailed(_ context.Context, _, cid string) error {
@@ -227,10 +241,12 @@ func (f *fakeTokens) wasAbandoned(token string) bool {
 // block makes a commit wait for its channel, ignoring ctx, as a storage call that has not
 // returned.
 type fakeWriter struct {
-	j     *journal
-	mu    sync.Mutex
-	errs  []error
-	block chan struct{}
+	j    *journal
+	mu   sync.Mutex
+	errs []error
+	// committed are the custody roots of committed windows, in order.
+	committed []string
+	block     chan struct{}
 	// started is signalled when a commit begins, if set.
 	started chan struct{}
 }
@@ -255,10 +271,39 @@ func (f *fakeWriter) Commit(_ context.Context, _ string, _ bool, w pushd.Window)
 	if err != nil {
 		return pushd.Receipt{}, err
 	}
+	f.committed = append(f.committed, w.SourceRoot)
 	return pushd.Receipt{
 		Bucket: "b", Path: "raw-live/u/" + w.ObjectName(), Generation: "1", ManifestGeneration: "2",
 		ConversationID: w.ConversationID, Start: w.Start, Samples: w.Samples(), SampleRate: w.SampleRate,
 	}, nil
+}
+
+func (f *fakeWriter) roots() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.committed)
+}
+
+// fakeDebt is the projection debt port: each Mark journals one "mark:<cid>" per cid. fail
+// makes the next n Marks fail before writing.
+type fakeDebt struct {
+	j    *journal
+	mu   sync.Mutex
+	fail int
+}
+
+func (f *fakeDebt) Mark(_ context.Context, _ string, cids []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail > 0 {
+		f.fail--
+		f.j.add("mark_error")
+		return errFakeToken
+	}
+	for _, cid := range cids {
+		f.j.add("mark", cid)
+	}
+	return nil
 }
 
 // custodyFixture is one set of custody ports sharing a journal.
@@ -266,15 +311,16 @@ type custodyFixture struct {
 	j      *journal
 	tokens *fakeTokens
 	writer *fakeWriter
+	debt   *fakeDebt
 }
 
 func newCustodyFixture() custodyFixture {
 	j := &journal{}
-	return custodyFixture{j: j, tokens: newFakeTokens(j), writer: &fakeWriter{j: j}}
+	return custodyFixture{j: j, tokens: newFakeTokens(j), writer: &fakeWriter{j: j}, debt: &fakeDebt{j: j}}
 }
 
 func (f custodyFixture) ports() custodyPorts {
-	return custodyPorts{writer: f.writer, windows: newFakeWindows(f.j), tokens: f.tokens}
+	return custodyPorts{writer: f.writer, windows: newFakeWindows(f.j), tokens: f.tokens, debt: f.debt}
 }
 
 // session builds a custody session directly, for tests of one socket's state machine.

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"time"
 
@@ -34,6 +35,7 @@ type custodySession struct {
 	encrypted bool
 	writer    custodian
 	tokens    recordTokens
+	debt      projectionDebt
 	buffer    windowBuffer
 	m         *metrics
 	log       *slog.Logger
@@ -59,7 +61,11 @@ type custodySession struct {
 	uploadFailed  bool
 
 	// retained are cut windows not yet committed, oldest first (refused_windows).
-	retained []pushd.Window
+	retained []pushd.SealedWindow
+	// owed are conversations with a committed window whose projection debt marker is not yet
+	// written. A committed window owes its debt before its 203 is sent, so a peer that leaves
+	// after the commit cannot drop it (pusher.py: "slot ownership precedes the ACK").
+	owed map[string]bool
 	// closeRequests are conversations whose producer release the drain owes, in order.
 	closeRequests []string
 	// unresolved latches an unknown storage outcome; fenced latches an owner that may no
@@ -96,12 +102,13 @@ var (
 
 func newCustodySession(uid string, encrypted bool, p custodyPorts, buffer windowBuffer, m *metrics, log *slog.Logger) *custodySession {
 	return &custodySession{
-		uid: uid, encrypted: encrypted, writer: p.writer, tokens: p.tokens, buffer: buffer, m: m, log: log,
+		uid: uid, encrypted: encrypted, writer: p.writer, tokens: p.tokens, debt: p.debt, buffer: buffer, m: m, log: log,
 		now: time.Now, newToken: newCustodyToken, closing: func() bool { return false },
 		minted: map[string]string{}, pendingClears: map[tokenRef]struct{}{}, checked: map[string]bool{},
 		registered: map[string]bool{}, failed: map[string]bool{}, lateAppends: map[string]bool{},
 		renewFailed: map[string]bool{}, renewedAt: map[string]time.Time{}, deleted: map[string]bool{},
 		closeFailures: map[string]int{}, retryAt: map[string]time.Time{}, producerPending: map[string]int{},
+		owed: map[string]bool{},
 	}
 }
 
@@ -131,18 +138,15 @@ func (c *custodySession) audio(ctx context.Context, run pushd.CustodyRun) error 
 		c.renew(ctx, cid)
 	}
 	windows, err := c.buffer.Append(run)
-	if err != nil {
-		// append_window_run refused the run (stored_capture false): it is not custody.
-		c.m.custodyWindows.WithLabelValues("refused").Inc()
-		if run.ConversationID != "" {
-			c.fail(ctx, run.ConversationID)
-		}
-		return nil
-	}
-	if len(windows) == 0 {
-		return nil
-	}
 	c.retained = append(c.retained, windows...)
+	if err != nil {
+		// append_window_run refused the run (stored_capture false), or a closed window failed
+		// its seal: neither is custody, and nothing of it reaches the writer.
+		c.refused(ctx, run.ConversationID)
+	}
+	if len(c.retained) == 0 {
+		return nil
+	}
 	return c.flush(ctx, false)
 }
 
@@ -182,16 +186,15 @@ func (c *custodySession) tail(ctx context.Context) {
 		return
 	}
 	if !c.unresolved {
-		if w, ok := c.buffer.Cut(); ok {
-			c.retained = append(c.retained, w)
-		}
+		c.take(ctx)
 		if err := c.flush(ctx, true); err != nil {
 			c.log.Warn("pushd custody tail not committed", "error_type", errorType(err))
 		}
 	}
+	c.markDebt(ctx)
 	for _, w := range c.retained {
-		if w.ConversationID != "" {
-			c.hold(w.ConversationID)
+		if cid := w.Window().ConversationID; cid != "" {
+			c.hold(cid)
 		}
 	}
 	if c.conversation != "" {
@@ -200,18 +203,39 @@ func (c *custodySession) tail(ctx context.Context) {
 }
 
 func (c *custodySession) cut(ctx context.Context) error {
-	if w, ok := c.buffer.Cut(); ok {
+	c.take(ctx)
+	return c.flush(ctx, false)
+}
+
+// take cuts the open window into retained. A window that fails its seal is refused under
+// the conversation it was buffered for.
+func (c *custodySession) take(ctx context.Context) {
+	w, ok, err := c.buffer.Cut()
+	switch {
+	case err != nil:
+		c.refused(ctx, c.conversation)
+	case ok:
 		c.retained = append(c.retained, w)
 	}
-	return c.flush(ctx, false)
+}
+
+// refused counts a run or window that is not custody and fails its conversation's
+// recording, so its token is held for repair and never cleared by this socket.
+func (c *custodySession) refused(ctx context.Context, cid string) {
+	c.m.custodyWindows.WithLabelValues("refused").Inc()
+	if cid != "" {
+		c.fail(ctx, cid)
+	}
 }
 
 // flush commits retained windows in order. A window whose lease renewal is refused while
 // the lease serves stays retained: mid-session the receive loop waits for it, as Python
 // stops intake on the first refusal; at the tail it is held.
 func (c *custodySession) flush(ctx context.Context, tail bool) error {
+	defer c.markDebt(ctx)
 	for len(c.retained) > 0 && !c.latched() {
-		w := c.retained[0]
+		sealed := c.retained[0]
+		w := sealed.Window()
 		if c.deleted[w.ConversationID] && w.ConversationID != "" {
 			c.retained = c.retained[1:]
 			c.m.custodyWindows.WithLabelValues("deleted").Inc()
@@ -228,7 +252,7 @@ func (c *custodySession) flush(ctx context.Context, tail bool) error {
 			}
 			continue
 		}
-		if err := c.commit(ctx, w); err != nil {
+		if err := c.commit(ctx, sealed); err != nil {
 			return err
 		}
 	}
@@ -238,12 +262,16 @@ func (c *custodySession) flush(ctx context.Context, tail bool) error {
 // commit writes one window. Success acknowledges it; a tombstoned conversation drops it and
 // its later windows; an owner fence refusal latches fenced; anything else is an unknown
 // outcome: latched, never rerun, its token held.
-func (c *custodySession) commit(ctx context.Context, w pushd.Window) error {
+func (c *custodySession) commit(ctx context.Context, sealed pushd.SealedWindow) error {
+	w := sealed.Window()
 	receipt, err := c.writer.Commit(ctx, c.uid, c.encrypted, w)
 	switch {
 	case err == nil:
 		c.retained = c.retained[1:]
 		c.m.custodyWindows.WithLabelValues("committed").Inc()
+		if w.ConversationID != "" {
+			c.owed[w.ConversationID] = true
+		}
 		if c.lateAppends[w.ConversationID] {
 			delete(c.lateAppends, w.ConversationID)
 			c.m.custodyTokens.WithLabelValues("late_append", "ok").Inc()
@@ -257,6 +285,7 @@ func (c *custodySession) commit(ctx context.Context, w pushd.Window) error {
 	case errors.Is(err, pushdcustody.ErrDeleted), errors.Is(err, pushdowner.ErrConversationDeleted):
 		c.retained = c.retained[1:]
 		c.deleted[w.ConversationID] = true
+		delete(c.owed, w.ConversationID) // a tombstoned conversation is not projected
 		c.m.custodyWindows.WithLabelValues("deleted").Inc()
 		return nil
 	case errors.Is(err, docstore.ErrOwnerDeleting), errors.Is(err, pushdowner.ErrDestructiveOperation):
@@ -279,7 +308,32 @@ func (c *custodySession) commit(ctx context.Context, w pushd.Window) error {
 // Its tokens stay as they are: the deletion executor removes the rows.
 func (c *custodySession) discard() {
 	c.retained = nil
-	c.buffer.Cut()
+	clear(c.owed)
+	if _, _, err := c.buffer.Cut(); err != nil {
+		// The open window is dropped either way: a fenced socket stores nothing.
+		c.log.Debug("pushd custody fenced window not sealed", "error_type", errorType(err))
+	}
+}
+
+// markDebt writes the projection debt every committed conversation owes, in one Mark:
+// defer_close_refresh's durable marker without the in-process playback coordinator. A
+// failed write keeps the debt owed; the next flush, the tail or the drain writes it again.
+// A fenced socket writes nothing: the deletion executor owns its rows.
+func (c *custodySession) markDebt(ctx context.Context) {
+	if c.fenced || len(c.owed) == 0 {
+		return
+	}
+	cids := slices.Sorted(maps.Keys(c.owed))
+	call, cancel := context.WithTimeout(ctx, closeMetadataDeadline)
+	err := c.debt.Mark(call, c.uid, cids)
+	cancel()
+	if err != nil {
+		c.m.custodyDebt.WithLabelValues("error").Inc()
+		c.log.Warn("pushd custody projection debt not marked", "error_type", errorType(err))
+		return
+	}
+	c.m.custodyDebt.WithLabelValues("marked").Add(float64(len(cids)))
+	clear(c.owed)
 }
 
 // begin is begin_recording: the exact candidate is kept before dispatch, so a lost response

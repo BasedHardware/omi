@@ -8,12 +8,11 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdrecord"
-	"github.com/BasedHardware/omi/backend-go/internal/pushd"
 )
 
 // The real C1 and C2 types satisfy the custody session's ports.
 var (
-	_ windowBuffer = (*pushd.WindowBuffer)(nil)
+	_ windowBuffer = sealingWindows{}
 	_ recordTokens = recordStore{}
 )
 
@@ -85,7 +84,7 @@ func TestRecordStoreRefusesWithoutAProducerIdentity(t *testing.T) {
 	t.Parallel()
 	s := recordSettings{pod: "prod-omi-pushd-0", config: pushdrecord.Config{Stage: "prod"}}
 	missing := func(string) ([]byte, error) { return nil, fs.ErrNotExist }
-	if _, err := openRecordStore(nil, s, missing); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := openRecordStore(nil, s, missing, newMetrics()); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("missing /proc = %v", err)
 	}
 	stat := func(name string) ([]byte, error) {
@@ -94,7 +93,8 @@ func TestRecordStoreRefusesWithoutAProducerIdentity(t *testing.T) {
 		}
 		return []byte("1 (pushd) S 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 5000 0"), nil
 	}
-	tokens, err := openRecordStore(nil, s, stat)
+	m := newMetrics()
+	tokens, err := openRecordStore(nil, s, stat, m)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,5 +104,9 @@ func TestRecordStoreRefusesWithoutAProducerIdentity(t *testing.T) {
 	}
 	if got := store.Producer; got.Pod != "prod-omi-pushd-0" || got.StartedAt != 1050 {
 		t.Fatalf("producer = %+v", got)
+	}
+	// D4: with no admission_fallback port the recovery policy refuses, and counts it.
+	if policy := store.Config.RecoveryPolicy("u", true); policy != nil || value(m.custodyRecoveryRefused) != 1 {
+		t.Fatalf("recovery policy = %v, refused = %v", policy, value(m.custodyRecoveryRefused))
 	}
 }

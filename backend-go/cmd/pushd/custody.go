@@ -47,11 +47,13 @@ func openCustody(ctx context.Context, a adapterConfig, m *metrics) (custodyPorts
 		return custodyPorts{}, nil, nil, errors.Join(fmt.Errorf("pushd custody token firestore: %w", err), docs.Close())
 	}
 	release := func() error { return errors.Join(tokenDocs.Close(), docs.Close()) }
-	tokens, err := openRecordStore(tokenDocs, a.record, os.ReadFile)
+	tokens, err := openRecordStore(tokenDocs, a.record, os.ReadFile, m)
 	if err != nil {
 		return custodyPorts{}, nil, nil, errors.Join(err, release())
 	}
 	owner := pushdowner.Store{Docs: docs, Clock: clock.System{}}
+	// debt stays nil until lane L3's marker adapter lands: the ports are then incomplete, so
+	// no custody session is built, and serve is refused (adapters.go unported) besides.
 	ports := custodyPorts{writer: newCustodian(storage.Objects, a, owner), windows: newC1Windows, tokens: tokens}
 	return ports, owner, release, nil
 }

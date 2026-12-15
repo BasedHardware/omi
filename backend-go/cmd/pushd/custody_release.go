@@ -54,6 +54,12 @@ func (c *custodySession) finish(ctx context.Context, cid string) bool {
 	if c.now().Before(c.retryAt[cid]) {
 		return false
 	}
+	if c.owed[cid] {
+		// The conversation's projection debt is durable before its producer is released.
+		if c.markDebt(ctx); c.owed[cid] {
+			return c.retry(cid)
+		}
+	}
 	if token, ok := c.minted[cid]; ok {
 		c.pendingClears[tokenRef{cid, token}] = struct{}{}
 	}
