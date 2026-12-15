@@ -34,6 +34,13 @@ OPEN_LOOPS_BACKEND = {"backend-prod-00001": [{"name": "CALLS_RECAP_MODE", "value
 CONTRACT_WAVES = {w["name"]: w for w in deepcopy(wave_plan.CONTRACT["waves"])}
 
 
+def installed_manifest(env):
+    """An installed apid release (as `helm get manifest`) whose container carries `env`."""
+    import yaml
+    return yaml.safe_dump({"kind": "Deployment", "spec": {"template": {"spec": {"containers": [
+        {"name": "apid", "args": ["serve", "--allowlist=x"], "env": [{"name": e["name"], "value": e["value"]} for e in env]}]}}}})
+
+
 def matching_backend(w):
     """A backend revision whose drift-list names hold exactly what each precondition asks."""
     env = {}
@@ -59,6 +66,13 @@ def contract_waves_read_a_matching_backend(monkeypatch):
             backend_env = matching_backend(w)
         return real(w, backend_env)
     monkeypatch.setattr(wave_plan, "backend_drift", drift)
+    real_install = wave_plan.apid_install_drift
+
+    def install(w, apid_manifest):
+        if apid_manifest is None:  # the installed release carries the wave's env (tested directly below)
+            apid_manifest = installed_manifest(w["env"])
+        return real_install(w, apid_manifest)
+    monkeypatch.setattr(wave_plan, "apid_install_drift", install)
 
 
 @pytest.fixture(autouse=True)
@@ -783,7 +797,8 @@ def test_the_poll_waves_move_only_the_polls_and_never_a_home_page():
                 assert urlmap.resolve(m, "GET", url, headers) == {"service": canary.INCUMBENT}, (weight, url, headers)
         for url in ("/v1/conversations/abc", "/v1/conversations/abc?status_poll=0", "/v1/conversations/abc?status_poll=true",
                     "/v1/conversations/abc?include_translations=true", "/v1/conversations/count",
-                    "/v1/conversations/abc/photos?status_poll=1"):
+                    "/v1/conversations/abc/photos?status_poll=1", "/v1/conversations/count?status_poll=1",
+                    "/v1/conversations/hidden-noise-counts?status_poll=1"):
             assert urlmap.resolve(m, "GET", url) == {"service": canary.INCUMBENT}, (weight, url)
         live_waves = {r.get("description") for r in m["routeRules"]}
         moved = [u for name, u in (("P1", "/v1/conversations?statuses=in_progress&limit=1&offset=0"),

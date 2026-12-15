@@ -295,6 +295,10 @@
       "iam": ["datastore.entities.list on projects/based-hardware/databases/omi-uc1", "datastore.databases.get on projects/based-hardware/databases/omi-uc1 (apidFirestoreGet, added 2026-12-15T03:25Z: tenant reads run in a Firestore transaction)", "roles/cloudsql.instanceUser on prod-jobs, condition prod-jobs-only (applied 2026-12-15T01:18Z, same record)", "IAM database user apid-runtime@based-hardware.iam on prod-jobs (created 2026-12-15T01:18Z, same record)", "apid-reader-grants.sql applied to that user as workerd_migrator, 2026-12-15T01:18Z (approved by David, anx event:ev-f651242d0ac191f997d3; omi-workspace data/run-2026-12-15-apid-reader-role)"],
       "routes": [
         {"unit": "conversations", "method": "GET", "pattern": "/v1/conversations/{conversation_id}", "queryParameterMatches": [{"name": "status_poll", "exactMatch": "1"}]}
+      ],
+      "guards": [
+        {"method": "GET", "pattern": "/v1/conversations/count", "queryParameterMatches": [{"name": "status_poll", "presentMatch": true}]},
+        {"method": "GET", "pattern": "/v1/conversations/hidden-noise-counts", "queryParameterMatches": [{"name": "status_poll", "presentMatch": true}]}
       ]
     }
   ]

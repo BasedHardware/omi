@@ -35,6 +35,8 @@ def test_p2_sends_only_the_status_poll_and_flags_literal_routes():
     r = run("P2", "/v1/conversations/abc?status_poll=1", "/v1/conversations/abc",
             "/v1/conversations/abc?status_poll=1&include_translations=true",
             "/v1/conversations/count?status_poll=1", "/v1/conversations/abc?status_poll=1&source=omi")
+    # P2's guards keep the literal /count route on Python even with status_poll (panel F6, #28725).
     assert r["table"] == {"apid|served": 1, "apid|served_source": 1, "backend|conversation_projection_unavailable(shape)": 1,
-                          "apid|conversation_projection_unavailable(shape)": 1, "apid|literal:count": 1}
-    assert r["refused_shapes"] == {"include_translations=other status_poll=1 [id]": 1, "status_poll=1 [count]": 1}
+                          "apid|conversation_projection_unavailable(shape)": 1, "backend|literal:count": 1}
+    assert r["refused_shapes"] == {"include_translations=other status_poll=1 [id]": 1}
+    assert (r["guarded"], r["guarded_reaching_apid"]) == (1, 0)

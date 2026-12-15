@@ -34,6 +34,7 @@ def boost_installed(monkeypatch, request):
 DIGEST = "sha256:" + "a" * 64
 REVISION = "a" * 40
 NAMES = [w["name"] for w in wave_plan.CONTRACT["waves"]]
+REAL_INSTALL = wave_plan.apid_install_drift
 # Waves path rules can hold. The poll waves select requests by query, which needs route rules.
 PATH_NAMES = [w["name"] for w in wave_plan.CONTRACT["waves"] if not any(wave_plan.predicates(r) for r in w["routes"])]
 LISTEN = canary.ROOT + "custom-domains-api-omi-me-backend-listen-49a4-be"
@@ -261,6 +262,13 @@ OPEN_LOOPS_BACKEND = {"backend-prod-00001": [{"name": "CALLS_RECAP_MODE", "value
 CONTRACT_WAVES = {w["name"]: w for w in deepcopy(wave_plan.CONTRACT["waves"])}
 
 
+def installed_manifest(env):
+    """An installed apid release (as `helm get manifest`) whose container carries `env`."""
+    import yaml
+    return yaml.safe_dump({"kind": "Deployment", "spec": {"template": {"spec": {"containers": [
+        {"name": "apid", "args": ["serve", "--allowlist=x"], "env": [{"name": e["name"], "value": e["value"]} for e in env]}]}}}})
+
+
 def matching_backend(w):
     """A backend revision whose drift-list names hold exactly what each precondition asks."""
     env = {}
@@ -286,6 +294,13 @@ def contract_waves_read_a_matching_backend(monkeypatch):
             backend_env = matching_backend(w)
         return real(w, backend_env)
     monkeypatch.setattr(wave_plan, "backend_drift", drift)
+    real_install = wave_plan.apid_install_drift
+
+    def install(w, apid_manifest):
+        if apid_manifest is None:  # the installed release carries the wave's env (tested directly below)
+            apid_manifest = installed_manifest(w["env"])
+        return real_install(w, apid_manifest)
+    monkeypatch.setattr(wave_plan, "apid_install_drift", install)
 
 
 def snapshot(*rules, default=canary.INCUMBENT):
@@ -1033,3 +1048,17 @@ def test_go_defaults_do_not_stand_in_for_the_backends_conversation_stage(monkeyp
     w["env"] = [e for e in w["env"] if e["name"] != "CONVERSATIONS_V3_STAGE"]
     problems, _ = wave_plan.backend_drift(w, backend())
     assert problems == ["backend-prod-00001 (conversation-reads): CONVERSATIONS_V3_STAGE is 'all' on backend, None in apid's chart values"]
+
+
+def test_planning_a_compared_wave_reads_the_installed_apid():
+    """Panel F2 (#28725): the drift check compares backend with the wave's chart env; a plan
+    also proves the installed release carries it, so a wave cannot pass against values apid
+    does not run."""
+    w = wave_plan.wave("P1")
+    assert "CONVERSATIONS_V3_STAGE" in wave_plan.apid_compared_names(w)
+    assert REAL_INSTALL(w, installed_manifest(w["env"])) == []
+    stale = [e if e["name"] != "CONVERSATIONS_V3_STAGE" else {**e, "value": "beta"} for e in w["env"]]
+    assert REAL_INSTALL(w, installed_manifest(stale)) == ["CONVERSATIONS_V3_STAGE is 'beta' in the installed apid, 'all' in the wave"]
+    with pytest.raises(ValueError, match="pass --apid-manifest"):
+        REAL_INSTALL(w, None)
+    assert REAL_INSTALL(wave_plan.wave("2A"), None) == []  # nothing compared, nothing to read

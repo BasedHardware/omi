@@ -528,7 +528,12 @@ Android, indexed with the compact transcript) still reach `backend`.
   that P1's rule sits above its guards. It stays out of `waves.json` until the Home owner closes
   `cutoff_missing` and `query_invalid`. Go also refuses `pending_audio_card` on a phone first page
   (`X-App-Platform` `ios`/`android`, sent on every app request); no guard here covers that yet.
-- **Units and env:** both waves load no new unit. Their env pins apid's conversation settings to the serving backend's, read at `ro-prod` 2026-12-15T12:32-12:43Z (`test_wave_plan.py` `PROD_BACKEND`), and the `conversation-reads` precondition re-reads them at every stage. The chart now accepts those names.
+- **P2's guards:** `GET /v1/conversations/count` and `/hidden-noise-counts` with `status_poll`
+  present go to Python. P2's template also matches those literal segments, and apid serves its
+  own count handlers there, which differ from Python's.
+- **Units and env:** P1 and P2 add no unit of their own. The cumulative allowlist contract,
+  though, makes their install carry everything before them, including `synchttp-receipts-wait`
+  and its Cloud SQL env. Their install therefore follows receipts-wait's own approved install. Their env pins apid's conversation settings to the serving backend's, read at `ro-prod` 2026-12-15T12:32-12:43Z (`test_wave_plan.py` `PROD_BACKEND`), and the `conversation-reads` precondition re-reads them at every stage. The chart now accepts those names.
 
 ### Prerequisites per wave
 
@@ -744,8 +749,11 @@ write_map() {
    the listed names, never the whole env:
    `names="$(python3 wave_plan.py backend-env-names --wave W)"`, then for each revision REV
    `gcloud run revisions describe REV --region us-central1 --format=json | jq --argjson n "$names" '[.spec.containers[0].env[] | select(.name as $x | $n | index($x))]'`,
-   collected as `{"REV": [...], ...}`. The plan refuses on any of these, against apid's side (the
-   wave's chart env):
+   collected as `{"REV": [...], ...}`. When a precondition compares backend with apid
+   (`sameAsApid` or levers), also pass the installed release, read-only:
+   `helm get manifest apid -n prod-omi-backend > MANIFEST.yaml`, then `plan --apid-manifest MANIFEST.yaml`.
+   The plan refuses unless that install carries the wave's chart env for every compared name. The
+   plan refuses on any of these, against apid's side (the wave's chart env):
    - set on `backend` while Go assumes it unset: `OMI_INDEXED_LIST_READS_ENABLED`,
      `OMI_LIST_READ_MAX_DOCUMENTS`, `OMI_LIST_READ_BUDGET_SECONDS` (the capture poll's equivalence
      needs both unset), `CONVERSATIONS_V3_HOLDOUT`, `CONVERSATIONS_V3_UID_ALLOWLIST`,

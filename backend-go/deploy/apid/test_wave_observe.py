@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -167,7 +168,11 @@ def test_cli_refuses_a_window_inside_the_log_lag():
 
 def test_refusals_come_from_managed_prometheus_with_coverage():
     coverage, series, sampled, counts = wave_observe.refusal_queries('omi_apid_conversation_read_refused_total', 60)
-    assert coverage == 'min_over_time((count by (revision) (up{job="prod-omi-apid",namespace="prod-omi-backend"} == 1))[60m:1m])'
+    sel = 'job="prod-omi-apid",namespace="prod-omi-backend"'
+    # Coverage is the share of the revision's targets up each minute: one unscraped pod of two is 0.5.
+    assert coverage == f'min_over_time((count by (revision) (up{{{sel}}} == 1) / count by (revision) (up{{{sel}}}))[60m:1m])'
+    half = wave_observe.refusals('c', [{'metric': {'revision': 'r1'}, 'value': [0, '0.5']}], [], [], [])
+    assert half['scraped_targets'] == {'r1': 0}
     assert series == ('count by (revision) (last_over_time(omi_apid_conversation_read_refused_total'
                       '{job="prod-omi-apid",namespace="prod-omi-backend"}[60m]))')
     assert sampled == ('count by (revision) (count_over_time(omi_apid_conversation_read_refused_total'
@@ -182,3 +187,11 @@ def test_refusals_come_from_managed_prometheus_with_coverage():
                     'counts': {'r1': {'GET /v1/conversations a': 0, 'GET /v1/conversations b': 1}}}
     assert wave_observe.refusals('c', [], [], [], []) == {'counter': 'c', 'scraped_targets': {}, 'series': {}, 'sampled': {},
                                                           'counts': {}}
+
+
+def test_a_template_wave_path_matches_one_segment():
+    """Panel F1 (#28725): P2's `{conversation_id}` is one path segment in the log filter and the
+    aggregate, not the literal template."""
+    rx = re.compile("^" + wave_observe._path_re("/v1/conversations/{conversation_id}") + "$")
+    assert rx.match("/v1/conversations/abc") and not rx.match("/v1/conversations/a/b") and not rx.match("/v1/conversations/")
+    assert "/v1/conversations/[^/]+" in wave_observe.log_filter(wave_plan.wave("P2"), "a", "b")

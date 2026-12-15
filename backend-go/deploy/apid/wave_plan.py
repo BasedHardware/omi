@@ -322,8 +322,43 @@ def backend_drift(w: dict, backend_env: dict | None) -> tuple[list[str], list[st
     return problems, notes
 
 
+def apid_compared_names(w: dict) -> list[str]:
+    """The apid env names a wave's preconditions compare with backend (sameAsApid, levers)."""
+    names = set()
+    for _, pre in route_preconditions(w):
+        names.update(pre['backendEnv'].get('sameAsApid', []))
+        if 'levers' in pre['backendEnv']:
+            names.add(pre['backendEnv']['levers']['name'])
+    return sorted(names)
+
+
+def manifest_env(manifest: str) -> dict:
+    """The plain {name: value} env of the apid container in a rendered or stored Helm manifest."""
+    import yaml
+
+    deployments = [d for d in yaml.safe_load_all(manifest) if d and d.get('kind') == 'Deployment']
+    if len(deployments) != 1:
+        raise ValueError('expected one Deployment in the apid manifest')
+    (container,) = deployments[0]['spec']['template']['spec']['containers']
+    return {e['name']: e.get('value', '') for e in container.get('env', []) if 'valueFrom' not in e}
+
+
+def apid_install_drift(w: dict, apid_manifest: str | None) -> list[str]:
+    """The drift check compares backend with the wave's chart env; this proves the installed apid
+    release carries that env for every compared name (`helm get manifest apid`, read-only)."""
+    names = apid_compared_names(w)
+    if not names:
+        return []
+    if apid_manifest is None:
+        raise ValueError(f'wave {w["name"]} compares backend with apid: pass --apid-manifest with the installed '
+                         'release (`helm get manifest apid -n prod-omi-backend`)')
+    installed, wanted = manifest_env(apid_manifest), {e['name']: e['value'] for e in w['env']}
+    return [f'{n} is {installed.get(n)!r} in the installed apid, {wanted.get(n)!r} in the wave'
+            for n in names if installed.get(n) != wanted.get(n)]
+
+
 def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffic_accepted_by: str = '',
-         python_documents: dict | None = None, backend_env: dict | None = None) -> dict:
+         python_documents: dict | None = None, backend_env: dict | None = None, apid_manifest: str | None = None) -> dict:
     """A fingerprint-fenced patch: forward one stage at a time, or straight back to weight 0.
     On route rules it also carries the map's `tests`, regenerated for the planned matcher."""
     w = wave(name)
@@ -342,6 +377,7 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffi
     if to_weight > from_weight:
         unit_preconditions(w, python_documents)
         problems, _ = backend_drift(w, backend_env)
+        problems += apid_install_drift(w, apid_manifest)
         if problems:
             raise ValueError(f'wave {name}: the serving backend differs from what Go assumes:\n  ' + '\n  '.join(problems))
     boosted = sorted({r['boostedRateLimit'] for r in w['routes'] if 'boostedRateLimit' in r})
@@ -687,6 +723,8 @@ def main(argv: list[str]) -> int:
                    help='{path: document} of Python\'s public discovery documents, for a wave with unitPreconditions')
     p.add_argument('--backend-env', type=Path, metavar='ENV.json',
                    help='{revision: [{name, value}]} of backend-env-names on every serving backend revision')
+    p.add_argument('--apid-manifest', type=Path, metavar='MANIFEST.yaml',
+                   help='the installed apid release (`helm get manifest apid`), for a wave compared with apid')
     p.add_argument('--accept-low-traffic', default='', metavar='WHO',
                    help='who accepted planning a wave below the request floor (echoed on stderr)')
     r = sub.add_parser('guard')
@@ -737,7 +775,8 @@ def main(argv: list[str]) -> int:
             backend_env = json.loads(args.backend_env.read_text()) if args.backend_env else None
             result = plan(json.loads(args.snapshot.read_text()), args.wave, args.from_weight, args.to_weight,
                           args.accept_low_traffic,
-                          json.loads(args.python_documents.read_text()) if args.python_documents else None, backend_env)
+                          json.loads(args.python_documents.read_text()) if args.python_documents else None, backend_env,
+                          args.apid_manifest.read_text() if args.apid_manifest else None)
             if args.to_weight > args.from_weight:
                 for note in backend_drift(wave(args.wave), backend_env)[1]:
                     print(note, file=sys.stderr)

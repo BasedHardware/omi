@@ -58,10 +58,11 @@ def _pattern_re(pattern: str) -> re.Pattern:
 
 
 def _path_re(url_path: str) -> str:
-    """One URL-map path as a regex over the path: exact, or `prefix/*` (which excludes `prefix`)."""
+    """One URL-map path as a regex over the path: exact, a `{name}` template segment (one
+    segment), or `prefix/*` (which excludes `prefix`)."""
     if url_path.endswith('/*'):
         return re.escape(url_path[:-1]) + '.*'
-    return re.escape(url_path)
+    return re.sub(r'\\\{[^/]+?\\\}', '[^/]+', re.escape(url_path))
 
 
 def log_filter(w: dict, start: str, end: str) -> str:
@@ -238,12 +239,13 @@ PROM_JOB = 'prod-omi-apid'
 
 def refusal_queries(counter: str, minutes: int) -> tuple[str, str, str, str]:
     """(coverage, series, sampled, counts) PromQL for one window ending at the query time, all per
-    revision. Coverage is the fewest apid /metrics targets up at any minute; series counts the
+    revision. Coverage is the lowest share of the revision's apid /metrics targets that were up at
+    any minute (1 only when every pod present was scraped every minute); series counts the
     counter's exported series (apid pre-initializes them, so none means the image does not export
     it); sampled counts the series with at least two samples, the least increase() needs to report
     one (a series with fewer is unknown, not zero); counts are the window's refusals."""
     sel = f'job="{PROM_JOB}",namespace="{NAMESPACE}"'
-    return (f'min_over_time((count by (revision) (up{{{sel}}} == 1))[{minutes}m:1m])',
+    return (f'min_over_time((count by (revision) (up{{{sel}}} == 1) / count by (revision) (up{{{sel}}}))[{minutes}m:1m])',
             f'count by (revision) (last_over_time({counter}{{{sel}}}[{minutes}m]))',
             f'count by (revision) (count_over_time({counter}{{{sel}}}[{minutes}m]) >= 2)',
             f'sum by (revision, route, reason) (increase({counter}{{{sel}}}[{minutes}m]))')
