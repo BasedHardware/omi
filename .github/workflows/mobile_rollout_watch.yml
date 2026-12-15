@@ -41,6 +41,7 @@ on:
 concurrency:
   group: mobile-release-control-plane
   cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: read
