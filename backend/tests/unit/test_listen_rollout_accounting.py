@@ -134,6 +134,26 @@ def test_planned_end_without_identity_stays_unclassified(monkeypatch, capture_id
     assert outcomes == [expected]
 
 
+def test_jittered_drain_close_counts_as_planned_without_the_sigterm_marker(monkeypatch):
+    monkeypatch.setattr(accounting, 'is_draining', lambda: False)
+    monkeypatch.setattr(accounting.LISTEN_DRAIN, '_task', object())  # preStop drain under way
+    socket = accounting.Socket()
+    socket.bind_capture('synthetic-owner', 'capture')
+    outcomes = []
+
+    async def write(event, at, outcome):
+        outcomes.append(outcome)
+
+    monkeypatch.setattr(socket, '_write', write)
+
+    async def close():
+        socket.end(1012)
+        await asyncio.gather(*socket.writes)
+
+    asyncio.run(close())
+    assert outcomes == ['planned_drain']
+
+
 def test_receipt_refuses_missing_series_counter_resets_and_missing_legacy_scrapes():
     steps = {15: 1.0, 30: 2.0, 45: 3.0}
     assert receipt.counter_deltas({('pod', 'ok'): steps}, {'pod'}, 15, 45, (('ok',),)) == {('ok',): 2}

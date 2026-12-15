@@ -36,3 +36,89 @@ counts. Its PodMonitoring target carries the pinned image revision. Summary
 delivery exports Go Batch closed-to-summary observations at the durable summary
 boundary. Backend intake also exports attempted custody handbacks separately
 from the runtime percent gauge.
+
+## Rollback telemetry contract (SCA-9063)
+
+The instrumentation can serve with external admission at 0% and both
+native-record switches off. Zero-initialized counters and histograms establish
+scrape coverage before traffic reaches a lane. Check series presence and the
+serving revision before calculating increases. A present zero provides no
+samples for promotion.
+
+| Metric | Emitter and event | Metric labels |
+|---|---|---|
+| `omi_batch_rollout_intake_total` | Python sync edge, once per logical attempt at the selected engine's final admission boundary. A new or replayed durable receipt is `ok`. A failed attempt to obtain one is `error`. Go multipart RPCs count as one attempt at the edge. | `engine=go\|python`, `outcome=ok\|error`, `serving_revision` |
+| `omi_batch_rollout_session_total` | Shared Python enrichment consumer, for claimed, stamped first-summary work. Counts a processed callback as `ok`, and dependency retries, unavailable or unreadable output, or uncaught failures as `error`. Ordinary custody deferrals, lost claims and superseded work do not count. The label identifies the engine that produced the obligation. | `engine=go\|python`, `outcome=ok\|error`, `serving_revision` |
+| `omi_batch_rollout_completed_units_total` | Workerd and Python scheduler. A new fenced settlement of a successful compute unit counts once in each engine, including silence and no recoverable speech. A replay of the same settlement adds zero. The counters measure each engine's native unit and can include work outside the external comparison cohort. | `engine=go\|python` |
+| `omi_batch_rollout_closed_to_summary_seconds` | Shared Python summary commit path. Observe the first usable durable summary for a stamped obligation from the last-speech timestamp when it agrees with the persisted finish. Both engines use the existing closed-to-summary bucket boundaries. | `engine=go\|python`, `serving_revision`, `le` on buckets |
+| `omi_batch_rollout_close_clock_total` | Same commit path. Counts the clock evidence for each first durable summary on a stamped obligation, including coverage gaps. | `engine=go\|python`, `outcome=observed\|missing_clock\|finish_mismatch\|invalid_clock`, `serving_revision` |
+| `omi_batch_rollout_failures_total` | Python, on the engine-fence rejection or failed handback. The explicit `go_admission_required` reason records the typed exception. Malformed pins, conflicting custody and other handback failures have separate reasons. An acknowledged drain in progress does not increment a failure. | `engine=python`, `reason=go_admission_required\|invalid_engine_pin\|custody_conflict\|handback_error`, `serving_revision` |
+| `omi_go_batch_custody_failures_total` | Workerd, at external admission or seal. A stale sealed epoch and a conflicting existing manifest have distinct reasons. Seal store failures and sealed-receipt read failures are separately visible. | `reason=epoch_sealed\|receipt_conflict\|seal_error\|sealed_receipts_error` |
+| `omi_go_batch_session_store_billed_reads_total`, `omi_go_batch_session_store_billed_writes_total` | Workerd session Firestore adapter, billed-equivalent document reads and successful writes on existing RPCs. These include session-store work across units, retries, and maintenance. Python has existing billed operation counters by caller, but this Go adapter boundary and those Python selectors have different coverage. | none |
+
+Cloud Run `serving_revision` is the emitting container's `K_REVISION`.
+Pair it with the collector's service identity and Release's Cloud Run traffic
+receipt. Workerd and dedicated Python Batch worker series use GMP
+`service_name` and `revision`, with `revision` sourced from the first 40
+hex characters of the pinned image digest on the pod. Where a Python service
+runs on GKE, use its verified scrape target and image binding. Read the
+engine label for work ownership and the serving revision label for image
+provenance. Use a window wholly inside one verified serving revision
+per involved writer or consumer. Application labels carry no owner, upload,
+job, epoch, conversation, or session identifier.
+
+The 07:34 UTC GMP readback on SCA-7612 and the SCA-4373 qualification receipt
+leave the comparison open. Go adapter billing needs a crosswalk to the same
+eligible logical units as Python and complete billed-operation receipts.
+Clock coverage and the eligibility of the session and completion observations
+still require a matched census.
+The proposed 15-minute intake/session/units/latency floors remain unverified
+at 2% (50/50/50/5), 25% (500/500/500/50) and 100% (2,000/2,000/2,000/200).
+
+After review and a dark deploy, Release should record the serving Cloud Run
+revisions and GKE image digests and the adoption time. Collect a fresh
+read-only GMP window pinned to those targets, including all zero-initialized
+failure reasons. Confirm that positive observations have the required
+population and clock semantics before using any floor. A normal Release
+revert rolls back the instrumentation.
+
+## Worker replay
+
+Run `go run ./cmd/batchcompare -rollout -python <python.json> -go <go.json>
+-python-commit <full-python-sha> -commit <full-go-sha> -output <new-report.json>`
+from `backend-go`. Both input implementation SHAs must match the requested
+commits. The report records both verified SHAs. Keep
+the paired input and output paths outside Git worktrees. The report includes
+aggregate coverage, billing and cumulative latency buckets and omits replay
+keys. Exit 1 indicates incomplete cost or clock evidence. Exit 2 indicates
+invalid input or a report error.
+
+Each engine's JSON has the implementation SHA, the canonical eligible
+population (`units`), billed operation receipts (`operations`), an
+independently measured billed total (`billed`), a unit-level cost coverage
+list (`cost_observed_units`), and summary receipts (`summaries`). The cost
+coverage list includes units with explicitly observed zero operations and
+failed units with complete cost evidence. Unit receipts contain `outcome`
+(`retry`, `failed`, or `settled`) and an RFC3339 `at` timestamp.
+Repeated settlements of a unit count once. Operation receipts contain
+`receipt`, `kind` (`reads` or `writes`), `count`, and the beneficiary
+unit keys in `units`. Sort distinct beneficiaries by canonical key, divide
+evenly in whole operations, and give one remainder operation to each of the
+first keys until exhausted. Receipt replays count once; retries that incurred
+new billable work use a distinct receipt. An empty beneficiary list is
+unattributed cost. A replay may qualify measured zero only with complete
+unit coverage and independently measured zero totals.
+
+Summary receipts are grouped by canonical close key and contain RFC3339
+`capture_end`, `finished_at` and `durable_at`. Replay uses the earliest
+durable receipt, compares both engines' canonical close clocks, and requires
+stored finish to match before counting the observation. A later reprocess
+cannot replace an incomplete or conflicting first receipt.
+
+Build the crosswalk from the same prepared unit inputs or a verified durable
+lineage export. Python's ordinary scheduler keys use content ID plus ordinal.
+Go's session keys use authenticated owner, capture start and a hash of chunk
+bytes. The upload receipt alone does not establish one-to-one unit identity
+when chunking differs. The replay tool checks the supplied mapping and
+observations for coverage and reconciliation. Production qualification still
+requires an exporter that can prove those inputs for both serving engines.

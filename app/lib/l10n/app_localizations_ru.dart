@@ -17542,4 +17542,10 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Проект';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Ожидает загрузки';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Только на устройстве';
 }

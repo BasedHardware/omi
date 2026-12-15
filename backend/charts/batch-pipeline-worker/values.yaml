@@ -76,7 +76,7 @@ tolerations:
 # HPA (min 1, max maxReplicas, same queue metric) runs only on `pools`, at a
 # negative PriorityClass so the owning workload (default priority 0) preempts
 # it, with a short grace so the owner gets the GPU back in minutes, not the OD
-# worker's 1500s drain. A freed node then passes straight to a borrower instead
+# worker's 480s drain. A freed node then passes straight to a borrower instead
 # of returning to GCE. The OD deployment, its HPA and its drain are unchanged.
 # Each pool must be on-demand g2-standard-8 + L4 whose only taint the worker
 # tolerates. Outside a stockout the min-1 borrower can make the autoscaler buy

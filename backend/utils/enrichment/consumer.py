@@ -26,6 +26,7 @@ from __future__ import annotations
 from utils.observability.delivery import record_delivery
 
 import logging
+import math
 import re
 import threading
 import time
@@ -38,11 +39,16 @@ from database.outbox import Claim, OutboxKind, Outcome
 from config.sync_reprocess import empty_output_backoff_seconds
 from utils.enrichment.outbox import EMPTY_OUTPUT_DEFER_REASON, LIVE_DEFER_SECONDS, V3_CUSTODY_MAX_DEFERS
 from utils.observability.reasons import ConsumerReason, RetryReason
+from utils.observability import batch_rollout
 from utils.workers.consumer import Result, Role, run_push
 from utils.sync import processing_hold
 from utils.sync.assignment_errors import SyncAssignmentConflict, SyncAssignmentConflictReason
 from database.firestore_transaction_retry import is_transaction_retry_failure
-from utils.enrichment import early_abort
+from utils.enrichment import early_abort, held_backlog
+from config import held_backlog as held_backlog_policy
+from utils.conversations.processing_trigger import held_summary_authorized
+from utils.conversations.summary_delivery import field as summary_field, present as summary_present
+from utils.llm import usage_tracker
 
 logger = logging.getLogger(__name__)
 
@@ -215,10 +221,60 @@ class EnrichmentConsumer:
 
         return enrich_conversation
 
+    def _held_summary(self, uid: str, conversation_id: str, language: str):
+        """The one bounded, summary-only attempt a committed held-backlog charge paid for."""
+        try:
+            with held_summary_authorized(), usage_tracker.track_usage(uid, usage_tracker.Features.HELD_BACKLOG_SUMMARY):
+                output = self._callback()(uid, conversation_id, language)
+        except held_backlog_policy.OverBound:
+            held_backlog.record('denied', 'too_long')
+            raise
+        except BaseException:
+            held_backlog.record('failed')
+            raise
+        if output is not None and summary_field(output, 'discarded', False):
+            held_backlog.record('discarded')
+        elif output is not None and summary_present(summary_field(output, 'structured')):
+            held_backlog.record('persisted')
+        else:
+            held_backlog.record('failed')
+        return output
+
     def run_push(self, row_id: str, wake_token: str, *, now: float) -> Result:
         return run_push(self, self.outbox, row_id, wake_token, now=now)
 
     def process(self, claim: Claim, heartbeat: Callable[[], bool]) -> Result:
+        engine = claim.payload.get('batch_rollout_engine')
+        accepted = claim.payload.get('batch_rollout_accepted_at')
+        if (
+            engine not in ('python', 'go')
+            or accepted is None
+            or type(accepted) not in (float, int)
+            or not math.isfinite(accepted)
+            or accepted <= 0
+            or claim.payload.get('effects_only')
+            or claim.payload.get('summary_seen')
+        ):
+            return self._process_claim(claim, heartbeat)
+        token = batch_rollout.SUMMARY_SOURCE.set((engine, accepted))
+        try:
+            result = self._process_claim(claim, heartbeat)
+        except Exception:
+            batch_rollout.observe_session(engine, 'error')
+            raise
+        finally:
+            batch_rollout.SUMMARY_SOURCE.reset(token)
+        if result.outcome == Outcome.DONE:
+            batch_rollout.observe_session(engine, 'ok')
+        elif (
+            result.outcome == Outcome.RETRY
+            or result.reason in (ConsumerReason.TRANSCRIPT_UNREADABLE, ConsumerReason.EMPTY_OUTPUT_BLOCKED)
+            or result.defer_cause == EMPTY_OUTPUT_DEFER_REASON
+        ):
+            batch_rollout.observe_session(engine, 'error')
+        return result
+
+    def _process_claim(self, claim: Claim, heartbeat: Callable[[], bool]) -> Result:
         # Covers every store/gateway call below, including the effects-only path and the empty-output strike.
         # A consumer-side write that already moved ownership makes the release refuse, so that settles STALE.
         try:
@@ -281,6 +337,8 @@ class EnrichmentConsumer:
                 return Result(Outcome.STALE, ConsumerReason.STALE_TOKEN)
             return Result(Outcome.DONE, ConsumerReason.PROCESSED)
 
+        # Only a claim transaction that committed a prepaid charge sets this (database.outbox_firestore).
+        held_grant = None if first_week_forced else getattr(claim, 'held_summary', None)
         summary_policy = rows.summary_policy_for(row)
         context: dict[str, Any] | None = (
             {'owner': claim.lease_token, 'lease_until': claim.lease_until}
@@ -316,6 +374,8 @@ class EnrichmentConsumer:
 
                         with funded_processing.backlog_consent(uid, funded_processing.period_id()):
                             output = self._callback()(uid, conversation_id, language, first_week_forced=True)
+                    elif held_grant is not None:
+                        output = self._held_summary(uid, conversation_id, language)
                     else:
                         output = self._callback()(uid, conversation_id, language)
                 finally:
@@ -342,6 +402,14 @@ class EnrichmentConsumer:
             )
         except rows.FirstSummaryCallbackPending as error:
             return _callback_pending(_cause(error), now)
+        except held_backlog_policy.OverBound:
+            # No model call was made. The next claim cannot charge past the per-revision limit, then parks.
+            return Result(
+                Outcome.DEFERRED,
+                ConsumerReason.NOT_DUE,
+                available_at=now + LIVE_DEFER_SECONDS,
+                defer_cause='held_summary_over_bound',
+            )
         except rows.TranscriptUnreadable:
             # SCA-4178: the stored ciphertext cannot be decrypted, so rerunning this
             # delivery cannot produce a summary. Park the obligation on the FIRST delivery

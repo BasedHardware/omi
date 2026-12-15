@@ -2,11 +2,19 @@ package sessionstore
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+// Preserve the wire disposition while identifying the custody failure to the edge.
+var (
+	ErrEpochSealed     = fmt.Errorf("session epoch already sealed: %w", queue.ErrState)
+	ErrReceiptConflict = fmt.Errorf("durable session receipt conflicts with manifest: %w", session.ErrInvalid)
 )
 
 // SealEpoch rejects appends at or below epoch. The tenant row lock orders
@@ -57,7 +65,7 @@ func registerReceipt(ctx context.Context, tx pgx.Tx, uid, handle string, details
 	err := tx.QueryRow(ctx, `SELECT epoch=$3 AND handle=$4 AND keys=$5 FROM session_external_receipts
 		WHERE uid=$1 AND content_id=$2 AND epoch=$3`, uid, details.ContentID, details.EngineEpoch, handle, keys).Scan(&bound)
 	if err == nil && !bound {
-		return session.ErrInvalid
+		return ErrReceiptConflict
 	}
 	return err
 }

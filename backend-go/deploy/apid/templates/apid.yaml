@@ -18,6 +18,47 @@
 {{- if ne $canary.path "/v2/desktop/update-policy" }}
 {{- fail "the canary route admits only /v2/desktop/update-policy" }}
 {{- end }}
+{{- /* Units apid can load in --mode=read-only (cmd/apid --dump-routes --mode=read-only). */}}
+{{- $readOnlyUnits := list "action-items" "appscatalog" "chat-sessions" "conversations" "desktop" "edge" "entitlements" "folders" "goals" "insights" "memories" "review" "screen-frames" "staged-tasks" "telemetry" "updates" "user-content" "users" }}
+{{- $allowlist := $canary.allowlist }}
+{{- if not (kindIs "slice" $allowlist) }}
+{{- fail "canary.allowlist must be a list of read-only units" }}
+{{- end }}
+{{- range $allowlist }}
+{{- if not (has . $readOnlyUnits) }}
+{{- fail (printf "canary.allowlist: %v is not a read-only apid unit" .) }}
+{{- end }}
+{{- end }}
+{{- if ne (len (uniq $allowlist)) (len $allowlist) }}
+{{- fail "canary.allowlist repeats a unit" }}
+{{- end }}
+{{- if not (and (has "desktop" $allowlist) (has "updates" $allowlist)) }}
+{{- fail "canary.allowlist must keep desktop (the health check) and updates (the update-policy canary)" }}
+{{- end }}
+{{- /* Existing keys only: references to the backend's Secret, never new secrets. */}}
+{{- $secretNames := list "GITHUB_TOKEN" "ADMIN_KEY" "GOOGLE_MAPS_API_KEY" "ENCRYPTION_SECRET" }}
+{{- $envNames := list "ADMIN_KEY_AUTH_ENABLED" "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD" "REVIEW_SURFACE_MODE" "DESKTOP_UPDATE_POINTERS_MODE" }}
+{{- $extraNames := list }}
+{{- range $canary.secretEnv }}
+{{- if not (and (has .name $secretNames) .secret .key) }}
+{{- fail "canary.secretEnv entries are {name, secret, key} with name in GITHUB_TOKEN, ADMIN_KEY, GOOGLE_MAPS_API_KEY, ENCRYPTION_SECRET" }}
+{{- end }}
+{{- $extraNames = append $extraNames .name }}
+{{- end }}
+{{- range $canary.env }}
+{{- if not (and (has .name $envNames) (kindIs "string" .value)) }}
+{{- fail "canary.env entries are {name, value} with a string value and name in ADMIN_KEY_AUTH_ENABLED, MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD, REVIEW_SURFACE_MODE, DESKTOP_UPDATE_POINTERS_MODE" }}
+{{- end }}
+{{- $extraNames = append $extraNames .name }}
+{{- end }}
+{{- if ne (len (uniq $extraNames)) (len $extraNames) }}
+{{- fail "canary.secretEnv and canary.env repeat a name" }}
+{{- end }}
+{{- range list "review" "chat-sessions" "conversations" "folders" "screen-frames" }}
+{{- if and (has . $allowlist) (not (has "ENCRYPTION_SECRET" $extraNames)) }}
+{{- fail (printf "canary.allowlist unit %s requires ENCRYPTION_SECRET in canary.secretEnv" .) }}
+{{- end }}
+{{- end }}
 {{- if and (gt $weight 0) (not $canary.enabled) }}
 {{- fail "a positive canary.weight requires canary.enabled" }}
 {{- end }}
@@ -93,7 +134,7 @@ spec:
           image: {{ $image | quote }}
           {{- if $canary.enabled }}
           # /health (desktop) answers the load balancer health check without a store read.
-          args: ["--mode=read-only", "--allowlist=desktop,updates", "--listen=0.0.0.0:8080", "--ops-listen=127.0.0.1:9090"]
+          args: ["--mode=read-only", {{ printf "--allowlist=%s" (join "," $allowlist) | quote }}, "--listen=0.0.0.0:8080", "--ops-listen=127.0.0.1:9090"]
           {{- else }}
           args: ["--mode=read-only", "--allowlist=desktop", "--listen=127.0.0.1:8080", "--ops-listen=127.0.0.1:9090"]
           {{- end }}
@@ -117,6 +158,14 @@ spec:
             - {name: FIRESTORE_DATABASE_ID, value: {{ $canary.firestoreDatabase | quote }}}
             - {name: OMI_FLAGS_FIRESTORE_PROJECT, value: {{ $canary.flagsFirestoreProject | quote }}}
             - {name: OMI_FLAGS_FIRESTORE_DATABASE, value: {{ $canary.flagsFirestoreDatabase | quote }}}
+            {{- range $canary.secretEnv }}
+            - name: {{ .name }}
+              valueFrom:
+                secretKeyRef: {name: {{ .secret | quote }}, key: {{ .key | quote }}}
+            {{- end }}
+            {{- range $canary.env }}
+            - {name: {{ .name }}, value: {{ .value | quote }}}
+            {{- end }}
             {{- end }}
           ports:
             - {name: http, containerPort: 8080}

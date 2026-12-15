@@ -78,6 +78,22 @@ def test_processed_delivery_retires_the_row(rows):
     assert KEY not in rows[0]
 
 
+@pytest.mark.parametrize('engine', ['go', 'python'])
+@pytest.mark.parametrize('outcome', ['ok', 'error'])
+def test_batch_session_counts_the_same_claimed_callback_outcome(rows, engine, outcome, monkeypatch):
+    from utils.observability import batch_rollout
+
+    rows[0][KEY].update(batch_rollout_engine=engine, batch_rollout_accepted_at=1)
+    tracked = Mock()
+    monkeypatch.setattr(batch_rollout, 'observe_session', tracked)
+    callback = Mock(return_value=SUMMARY, side_effect=Aborted('retry') if outcome == 'error' else None)
+    result = _deliver(rows, callback)
+    assert result.outcome == ('done' if outcome == 'ok' else 'retry')
+    callback.assert_called_once()
+    tracked.assert_called_once_with(engine, outcome)
+    assert batch_rollout.SUMMARY_SOURCE.get() is None
+
+
 def test_first_summary_keeps_a_dormant_receipt(rows, monkeypatch):
     result = _deliver(rows, lambda *_: SUMMARY)
     assert result.outcome == 'done'

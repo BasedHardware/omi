@@ -17489,4 +17489,10 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Prosjekt';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Venter på opplasting';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Kun på enheten';
 }
