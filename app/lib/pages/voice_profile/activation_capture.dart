@@ -31,6 +31,7 @@ import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/audio/wav_bytes.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:omi/utils/reliability_experiments.dart';
 
 /// What the first-run dictation became: the conversation Omi wrote from it, or (when Omi could not
 /// make one in time, or judged it not worth keeping) just the words the reader said.
@@ -138,10 +139,22 @@ class LiveTextMark {
     this.conversationStartedAt,
     this.textBySegment = const {},
     this.end = 0,
+    this.phoneEnd,
+    this.untimedPhoneText = const {},
   });
 
   /// The phone's clock at the mark: the phone's own recogniser words are placed by it.
   final DateTime at;
+
+  /// Where the phone recogniser's own timeline stood at the mark, for when the server sends no live
+  /// words. It counts only the audio it got, and an Omi sends nothing in silence, so after a pause it
+  /// runs behind [at]. Null while it has written nothing.
+  final DateTime? phoneEnd;
+
+  /// The phone's lines at the mark whose words it had not told apart in time (older systems, until a
+  /// line is final, and any line of one word): while that lasts, only what is added later is new.
+  /// [timed] is a one-word line whose time was real, so [phoneEnd] places its later words.
+  final Map<String, ({String text, bool timed})> untimedPhoneText;
 
   /// The server conversation open at the mark. Another one later means the server rolled over (a
   /// long quiet ends a conversation), so every word in it came after the mark.
@@ -315,6 +328,15 @@ class PipelineActivationCapture
   /// follows its edges only (see [_onCaptureChange]).
   bool _screenCapturing = false;
   int _startIndex = 0;
+
+  /// Where the phone's own words stood when the dictation began. Set by the first [markLiveText], so
+  /// only a page that asks several questions places the phone's words this way.
+  LiveTextMark? _firstMark;
+
+  /// The end of the phone's newest words, on its own timeline, and [_audioSeconds] when it last moved.
+  DateTime? _phoneEnd;
+  double _phoneEndAudio = 0;
+
   bool _device = false;
   bool _listening = false;
 
@@ -551,6 +573,7 @@ class PipelineActivationCapture
     if (segments.length < _startIndex) _startIndex = 0;
     final start = _startIndex;
     final current = segments.skip(start).toList();
+    _learnPhoneEnd();
     _heardText.value = current.map((s) => s.text.trim()).where((t) => t.isNotEmpty).join(' ');
     _live.value = [_heard, _phoneWords(segments)].where((t) => t.isNotEmpty).join(' ');
     _countWords(current);
@@ -600,6 +623,7 @@ class PipelineActivationCapture
 
   @override
   LiveTextMark markLiveText() {
+    _learnPhoneEnd();
     final texts = <String, String>{};
     var end = 0.0;
     if (_listening) {
@@ -616,14 +640,63 @@ class PipelineActivationCapture
         if (heardUpTo > end) end = heardUpTo;
       }
     }
-    return LiveTextMark(
+    final mark = LiveTextMark(
       at: DateTime.now(),
       // Between conversations (a long quiet just closed one, the next has not begun) the mark keeps
       // the last one seen, so the next conversation still reads as new and all its words show.
       conversationStartedAt: _capture.liveTranscriptStartedAt ?? _countedConversation,
       textBySegment: texts,
       end: end,
+      // Audio since the newest words may hold speech the phone has not written yet, as above.
+      phoneEnd: _phoneEnd
+          ?.add(Duration(milliseconds: (math.min(_audioSeconds - _phoneEndAudio, maxUnwritten) * 1000).round())),
+      untimedPhoneText: {
+        for (final line in _preview?.lines ?? const <LivePreviewLine>[])
+          if (!_wordsTimed(line)) line.id: (text: line.text, timed: _timed(line)),
+      },
     );
+    _firstMark ??= mark;
+    return mark;
+  }
+
+  void _learnPhoneEnd() {
+    for (final line in _preview?.lines ?? const <LivePreviewLine>[]) {
+      final end = line.endedAt;
+      if (end == null || !_timed(line) || !end.isAfter(_phoneEnd ?? end.subtract(_tick))) continue;
+      _phoneEnd = end;
+      _phoneEndAudio = _audioSeconds;
+    }
+  }
+
+  static const _tick = Duration(microseconds: 1);
+
+  /// Whether the phone tells the words of [line] apart in time. Some systems give no times, or the
+  /// same one for every word until the line is final.
+  static bool _wordsTimed(LivePreviewLine line) =>
+      line.spans.length > 1 && line.spans.last.startedAt.isAfter(line.spans.first.startedAt);
+
+  /// Whether the times of [line] are real: a lone word of no length has only its line's start.
+  static bool _timed(LivePreviewLine line) =>
+      _wordsTimed(line) || line.spans.length == 1 && line.spans.first.endedAt.isAfter(line.spans.first.startedAt);
+
+  /// The phone's words said after [mark], placed on the phone recogniser's own timeline.
+  static String _phoneWordsAfter(LivePreviewController preview, LiveTextMark mark) {
+    final end = mark.phoneEnd;
+    final words = <String>[];
+    for (final line in preview.lines) {
+      final before = mark.untimedPhoneText[line.id];
+      if (before != null && !(before.timed && _wordsTimed(line))) {
+        words.addAll(_tokens(line.text).skip(_tokens(before.text).length));
+      } else if (!_timed(line)) {
+        if (line.firstSeenAt?.isAfter(mark.at) ?? false) words.addAll(_tokens(line.text));
+      } else {
+        // By the middle of each word: one the mark falls inside belongs where most of it was said.
+        final after = line.spans
+            .where((w) => end == null || w.startedAt.add(w.endedAt.difference(w.startedAt) ~/ 2).isAfter(end));
+        words.addAll(_tokens(LivePreviewLine.textOf(after)));
+      }
+    }
+    return words.join(' ');
   }
 
   @override
@@ -673,17 +746,29 @@ class PipelineActivationCapture
     }
     final listening = _listeningSince;
     final since = mark.at;
-    final phone = _phoneWords(segments, since: listening == null || since.isAfter(listening) ? since : listening);
+    final phone =
+        _phoneWords(segments, since: listening == null || since.isAfter(listening) ? since : listening, mark: mark);
     return [...server, phone].where((t) => t.isNotEmpty).join(' ');
   }
 
   /// The phone recogniser's words since the dictation began (or since [since], when untimed words
   /// cannot be placed and stay out) that the server's words do not cover yet. Display only: this
   /// never starts or stops the recogniser.
-  String _phoneWords(List<TranscriptSegment> segments, {DateTime? since}) {
+  String _phoneWords(List<TranscriptSegment> segments, {DateTime? since, LiveTextMark? mark}) {
     final preview = _preview;
     final from = since ?? _listeningSince;
     if (preview == null || from == null) return '';
+    // On a page that asks several questions, with no live words from the server at all (it can write
+    // the whole recording afterwards), the phone's words are all there is: place them on its own
+    // timeline. [LivePreviewController.liveWordsExperiment] mixes in words timed by the clock (and
+    // corrects the iPhone's own), so there the rule below is the right one.
+    final placeBy = mark ?? _firstMark;
+    if (placeBy != null &&
+        _heardWords == 0 &&
+        _heard.isEmpty &&
+        !ReliabilityExperiments.enabled(LivePreviewController.liveWordsExperiment)) {
+      return _phoneWordsAfter(preview, placeBy);
+    }
     final lines = preview.lines.where((line) {
       final at = line.startedAt ?? line.firstSeenAt;
       return at == null ? since == null : !at.isBefore(from);

@@ -271,6 +271,86 @@ void main() {
         });
       });
 
+      test('first memory at 115 s: the next ask is at 118 s, and the limit is still 120 s', () {
+        fakeAsync((clock) {
+          final askedAt = <int>[];
+          final source = _Script(() {
+            final now = clock.elapsed.inSeconds;
+            askedAt.add(now);
+            return [if (now >= 115) m1, if (now >= 117) m3];
+          });
+          final watcher = GuidedSaveWatcher(source: source);
+          watcher.start(Future.value(const ActivationResult(transcript: 'hi')), since: _since);
+          clock.flushMicrotasks();
+          clock.elapse(const Duration(seconds: 115));
+          expect(watcher.memories.map((m) => m.id), ['m1']);
+          clock.elapse(const Duration(seconds: 3));
+          expect(watcher.memories.map((m) => m.id), ['m1', 'm3'], reason: 'asked again at 118 s');
+          clock.elapse(const Duration(minutes: 5));
+          expect(askedAt.skipWhile((t) => t < 115), [115, 118], reason: 'no ask after 120 s');
+          expect(watcher.stillChecking, isFalse);
+          watcher.dispose();
+        });
+      });
+
+      test('whenever the first memory shows, one ready up to 15 s after it was shows within 3 s', () {
+        var checked = 0;
+        for (var first = 0; first < 120; first++) {
+          for (var gap = 1; gap <= 15; gap++) {
+            final second = first + gap;
+            fakeAsync((clock) {
+              final source = _Script(() {
+                final now = clock.elapsed.inSeconds;
+                return [if (now >= first) m1, if (now >= second) m3];
+              });
+              final watcher = GuidedSaveWatcher(source: source);
+              watcher.start(Future.value(const ActivationResult(transcript: 'hi')), since: _since);
+              clock.flushMicrotasks();
+              while (watcher.state != GuidedSaveState.found && watcher.stillChecking) {
+                clock.elapse(const Duration(seconds: 1));
+              }
+              // 3 s from when both are true: the first shows, and the second is ready.
+              final shown = clock.elapsed.inSeconds;
+              final due = (shown > second ? shown : second) + 3;
+              if (due < watcher.giveUpAfter.inSeconds) {
+                checked++;
+                clock.elapse(Duration(seconds: due - shown));
+                expect(watcher.memories.map((m) => m.id), ['m1', 'm3'], reason: 'first $first s, second $second s');
+              }
+              watcher.dispose();
+            });
+          }
+        }
+        expect(checked, greaterThan(1500), reason: 'only the last seconds before the limit are left out');
+      });
+
+      test('the last part was not kept but an earlier part was: it keeps asking until those memories come', () {
+        fakeAsync((clock) {
+          final source = _Script(() => [if (clock.elapsed.inSeconds >= 10) m1]);
+          final watcher = GuidedSaveWatcher(source: source);
+          watcher.start(Future.value(const ActivationResult(transcript: 'ok', discarded: true)),
+              since: _since, hasEarlierPart: true);
+          clock.elapse(const Duration(seconds: 9));
+          expect(watcher.state, GuidedSaveState.saving);
+          clock.elapse(const Duration(seconds: 3));
+          expect(watcher.state, GuidedSaveState.found);
+          expect(watcher.memories.map((m) => m.id), ['m1']);
+          watcher.dispose();
+        });
+      });
+
+      test('an earlier part whose memories never come: the asks still end', () {
+        fakeAsync((clock) {
+          final watcher = GuidedSaveWatcher(source: _Script(() => []));
+          watcher.start(Future.value(const ActivationResult(transcript: 'ok', discarded: true)),
+              since: _since, hasEarlierPart: true);
+          clock.elapse(watcher.giveUpAfter);
+          expect(watcher.state, GuidedSaveState.stillWriting);
+          expect(watcher.stillChecking, isFalse);
+          watcher.dispose();
+        });
+      });
+
       test('a failed ask after the first memories keeps them on screen and tries again', () {
         fakeAsync((clock) {
           var calls = 0;

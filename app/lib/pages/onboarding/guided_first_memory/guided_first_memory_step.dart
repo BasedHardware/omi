@@ -86,6 +86,14 @@ class GuidedFirstMemoryStep extends StatefulWidget {
   /// How long Saving waits for memories before it says "still writing" (or "couldn't load").
   static const saveWindow = Duration(seconds: 45);
 
+  /// How long Saving waits for the recording's notes when a long quiet already closed the part with the
+  /// answers and nothing was said since: no notes may come, and the memories are asked for by time.
+  static const closedPartWait = Duration(seconds: 5);
+
+  /// The quiet after which the server closes a conversation. A recording at least this long may have
+  /// an earlier part with memories of its own, also when no live words came to show the close.
+  static const quietCloses = Duration(minutes: 2);
+
   /// How long with no live audio at all since listening began before the box says Omi can't hear
   /// yet (the Omi is off, far away, or still sending older recordings).
   static const noAudioAfter = Duration(seconds: 15);
@@ -164,6 +172,15 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
   /// Any question heard [GuidedFirstMemoryStep.voiceToGo] of voice, so the recording is worth keeping.
   bool _heardVoice = false;
 
+  /// The server's words went from some to none: a long quiet closed their conversation. True until the
+  /// next one brings words. (The phone's own words can stay on the live text, so only the server's say.)
+  bool _partClosed = false;
+  bool _hadServerWords = false;
+
+  /// [_partClosed] happened at least once: an earlier part of the talk was heard, and makes memories of
+  /// its own.
+  bool _hasClosedPart = false;
+
   late final String _accountName = _readAccountName();
 
   GuidedAnswers? _answers;
@@ -188,11 +205,14 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
   @override
   void initState() {
     super.initState();
+    // First, so a close is known before the live text it empties is read.
+    _capture.heardText.addListener(_onHeard);
     _capture.liveText.addListener(_onWords);
   }
 
   @override
   void dispose() {
+    _capture.heardText.removeListener(_onHeard);
     _capture.liveText.removeListener(_onWords);
     _voiceTimer?.cancel();
     _audioWatch?.cancel();
@@ -224,6 +244,7 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
   /// ([TimedLiveText]), since the live text is rewritten as the server's words replace the phone's;
   /// otherwise by length, from where the text stood when the question opened.
   void _onWords() {
+    if (_left) return;
     final capture = _capture;
     final mark = _questionMark;
     final String fresh;
@@ -234,9 +255,26 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
       fresh = text.length <= _questionStart ? '' : text.substring(_questionStart).trimLeft();
     }
     // New words replace the earlier answer for good: it never comes back, even while words are rewritten.
-    if (fresh.isNotEmpty) _shownBefore = '';
+    if (fresh.isNotEmpty) {
+      _shownBefore = '';
+    } else if (_partClosed && _questionWords.value.isNotEmpty) {
+      // What was said is saved with the closed part, so it stays on screen as the earlier answer until
+      // new words come.
+      _shownBefore = _questionWords.value;
+    }
     _questionWords.value = fresh.isEmpty ? _shownBefore : fresh;
     _showingEarlier.value = fresh.isEmpty && _shownBefore.isNotEmpty;
+  }
+
+  /// Notices the server closing a part of the talk: its words go from some to none.
+  void _onHeard() {
+    if (_left) return;
+    final has = _capture.heardText.value.trim().isNotEmpty;
+    if (has == _hadServerWords) return;
+    _hadServerWords = has;
+    _partClosed = !has;
+    if (_partClosed) _hasClosedPart = true;
+    _onWords();
   }
 
   void _openQuestion(_Screen screen, {bool food = false}) {
@@ -351,7 +389,7 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
       return;
     }
     _starting = false;
-    _listeningSince = DateTime.now();
+    _listeningSince = clock.now();
     final capture = _capture;
     if (capture is VoiceSampleProgress && !SharedPreferencesUtil().hasSpeakerProfile) {
       // The bar follows the rule that saves the voice (loud speech or enough words), so two full
@@ -425,8 +463,10 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
     _left = true;
     _voiceTimer?.cancel();
     _audioWatch?.cancel();
-    final heard =
-        _heardVoice || _capture.heardText.value.trim().isNotEmpty || _capture.liveText.value.trim().isNotEmpty;
+    final heard = _heardVoice ||
+        _hasClosedPart ||
+        _capture.heardText.value.trim().isNotEmpty ||
+        _capture.liveText.value.trim().isNotEmpty;
     _answers = GuidedAnswers(
       help: List.unmodifiable(_help),
       answered: Set.unmodifiable(_answered),
@@ -457,8 +497,17 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
       // Closes the recording now so it is summarized, as today's step does; the watcher then asks for
       // its memories.
       watcher.addListener(_onSaveState);
-      watcher.start(_capture.finish(timeout: GuidedFirstMemoryStep.saveWindow),
-          since: _listeningSince ?? DateTime.now());
+      final since = _listeningSince ?? clock.now();
+      // With no live words from the server, a long enough recording is the only sign of a close.
+      final mayHaveClosed =
+          _capture.heardText.value.trim().isEmpty && clock.now().difference(since) >= GuidedFirstMemoryStep.quietCloses;
+      watcher.start(
+          _capture.finish(
+              timeout: _partClosed || mayHaveClosed
+                  ? GuidedFirstMemoryStep.closedPartWait
+                  : GuidedFirstMemoryStep.saveWindow),
+          since: since,
+          hasEarlierPart: _hasClosedPart || mayHaveClosed);
       _saveWatcher = watcher;
       _continueTimer = Timer(GuidedFirstMemoryStep.continueAfter, () {
         if (mounted) setState(() => _showContinue = true);

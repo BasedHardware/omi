@@ -21,7 +21,9 @@ import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
+import 'package:omi/services/live_preview/live_preview_engine.dart';
 import 'package:omi/services/live_preview/live_preview_telemetry.dart';
+import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/enums.dart';
@@ -460,6 +462,169 @@ void main() {
       expect(page.liveTextSince(third), isNot(contains('Lost in time')));
       await page.cancel();
       expect(page.liveTextSince(third), '', reason: 'nothing once it stopped listening');
+    });
+
+    group('no live words from the server: the phone counts only the audio it got', () {
+      late PipelineActivationCapture page;
+      late DateTime origin;
+
+      /// The Omi sends this much audio: only that moves the phone recogniser's timeline.
+      void audio(double seconds) {
+        for (var i = 0; i < seconds * 10; i++) {
+          capture.deviceAudioTap!([0, 0, 0, ...List<int>.filled(3200, 0)]);
+        }
+      }
+
+      /// [words] with each word's start on the phone's timeline, half a second long.
+      Future<void> write(String id, Map<double, String> words, {bool isFinal = false}) async {
+        DateTime at(double s) => origin.add(Duration(milliseconds: (s * 1000).round()));
+        engine.emit(id, words.values.join(' '), isFinal,
+            startedAt: at(words.keys.first),
+            endedAt: at(words.keys.last + 0.5),
+            spans: [
+              for (final w in words.entries)
+                LivePreviewSpan(text: w.value, startedAt: at(w.key), endedAt: at(w.key + 0.5)),
+            ]);
+        await pumpEventQueue();
+      }
+
+      final name = {1.0: 'You', 1.5: 'can', 2.0: 'call', 2.5: 'me', 3.0: 'Sam.'};
+
+      setUp(() async {
+        capture.tapCodec = BleAudioCodec.pcm16;
+        page = PipelineActivationCapture.withProviders(
+            capture, ConversationProvider(isSignedIn: () => false), HomeProvider(),
+            expectDevice: true, standalone: true);
+        expect(await page.start(), ActivationStart.listening);
+        await pumpEventQueue();
+        // The phone has listened through minutes of quiet: its timeline is far behind the clock.
+        origin = DateTime.now().subtract(const Duration(minutes: 5));
+      });
+
+      tearDown(() async {
+        ReliabilityExperiments.overrideForTesting(null);
+        await page.cancel();
+      });
+
+      test('an answer shows under its own question, even a quick one, and the earlier one stays out', () async {
+        page.markLiveText();
+        audio(4);
+        await write('p1', name, isFinal: true);
+        expect(page.liveText.value, 'You can call me Sam.');
+        final third = page.markLiveText();
+        expect(page.liveTextSince(third), '');
+        audio(1);
+        await write('p2', {4.2: 'Milk'});
+        expect(page.liveTextSince(third), 'Milk');
+      });
+
+      test('words from before the first question stay out', () async {
+        await page.cancel();
+        // The phone was already listening when the page opened.
+        capture.preview!.setScreenCapture(true, language: 'en');
+        await pumpEventQueue();
+        await write('p0', {1.0: 'Unboxing', 1.5: 'chatter'}, isFinal: true);
+        page = PipelineActivationCapture.withProviders(
+            capture, ConversationProvider(isSignedIn: () => false), HomeProvider(),
+            expectDevice: true, standalone: true);
+        expect(await page.start(), ActivationStart.listening);
+        expect(capture.preview!.lines, isNotEmpty);
+        final first = page.markLiveText();
+        expect(page.liveTextSince(first), '');
+      });
+
+      test('words written late, split off or given a new line id stay with the question they answer', () async {
+        page.markLiveText();
+        audio(3);
+        await write('p1', {1.0: 'You', 1.5: 'can', 2.0: 'call'});
+        audio(1);
+        final third = page.markLiveText();
+        // The rest of the first answer, written after the third question opened, on another line.
+        await write('p1', {1.0: 'You', 1.5: 'can'}, isFinal: true);
+        await write('p2', {2.0: 'call', 2.5: 'me', 3.0: 'Sam.'}, isFinal: true);
+        expect(page.liveTextSince(third), '');
+        audio(3);
+        await write('p2', {2.0: 'call', 2.5: 'me', 3.0: 'Sam.', 4.5: 'Buy', 5.0: 'milk.'}, isFinal: true);
+        expect(page.liveTextSince(third), 'Buy milk.');
+      });
+
+      test('a line with no word times shows only what was added to it', () async {
+        page.markLiveText();
+        engine.emit('p1', 'You can call me Sam', false);
+        await pumpEventQueue();
+        final third = page.markLiveText();
+        expect(page.liveTextSince(third), '');
+        engine.emit('p1', 'You can call me Sam call the plumber', false);
+        await pumpEventQueue();
+        expect(page.liveTextSince(third), 'call the plumber');
+      });
+
+      test('a one-word name, then the next answer in the same line before it has word times', () async {
+        page.markLiveText();
+        // An older iPhone gives every word the line's start until the line is final.
+        Future<void> untimed(List<String> words) async {
+          engine.emit('p1', words.join(' '), false, startedAt: origin, endedAt: origin, spans: [
+            for (final w in words) LivePreviewSpan(text: w, startedAt: origin, endedAt: origin),
+          ]);
+          await pumpEventQueue();
+        }
+
+        audio(1);
+        await untimed(['Sam']);
+        audio(1);
+        final third = page.markLiveText();
+        expect(page.liveTextSince(third), '');
+        audio(1);
+        await untimed(['Sam', 'buy', 'milk']);
+        expect(page.liveTextSince(third), 'buy milk');
+        // Final: the words get their times, and the name still stays out, also one said after a wait.
+        await write('p1', {5.0: 'Sam', 7.2: 'buy', 7.7: 'milk'}, isFinal: true);
+        expect(page.liveTextSince(third), 'buy milk');
+      });
+
+      test('one word with a real time, then its line grows: late words stay with the first question', () async {
+        page.markLiveText();
+        audio(1.5);
+        await write('p1', {1.0: 'You'});
+        audio(2.5);
+        final third = page.markLiveText();
+        await write('p1', name);
+        expect(page.liveTextSince(third), '');
+        audio(2);
+        await write('p1', {...name, 4.5: 'Buy', 5.0: 'milk.'}, isFinal: true);
+        expect(page.liveTextSince(third), 'Buy milk.');
+      });
+
+      test("the server's first words replace the phone's at once, never shown twice", () async {
+        final first = page.markLiveText();
+        audio(4);
+        await write('p1', name, isFinal: true);
+        final shown = <String>[];
+        void note() => shown.addAll([page.liveText.value, page.liveTextSince(first)]);
+        page.liveText.addListener(note);
+        page.heardText.addListener(note);
+        capture.conversationStartedAt = origin;
+        capture.segments = [_said('s1', 'You can call me Sam.', 1)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        expect(shown, isNotEmpty);
+        for (final text in shown) {
+          expect('Sam'.allMatches(text).length, lessThan(2), reason: text);
+        }
+      });
+
+      test('with the live words experiment on, the times are right already and the old rule stays', () async {
+        ReliabilityExperiments.overrideForTesting({LivePreviewController.liveWordsExperiment});
+        page.markLiveText();
+        final third = page.markLiveText();
+        await write('p1', name, isFinal: true);
+        expect(page.liveTextSince(third), '');
+      });
+
+      test("today's voice step, which asks no questions, keeps its own rule", () async {
+        await write('p1', name);
+        expect(page.liveText.value, '');
+      });
     });
 
     group('a real Omi pendant, which sends nothing in silence', () {

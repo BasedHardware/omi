@@ -162,6 +162,7 @@ class GuidedSaveWatcher extends ChangeNotifier {
   bool _quiet = false;
   bool _stopped = false;
   bool _paused = false;
+  bool _hasEarlierPart = false;
   bool _disposed = false;
   Timer? _windowTimer;
   Timer? _giveUpTimer;
@@ -169,8 +170,11 @@ class GuidedSaveWatcher extends ChangeNotifier {
   Timer? _keepLookingTimer;
 
   /// Starts the wait; [finishing] is the capture's one finish(), [since] when it started listening.
-  void start(Future<ActivationResult> finishing, {required DateTime since}) {
+  /// [hasEarlierPart]: a long quiet closed an earlier part of the talk, which makes memories of its own
+  /// whatever becomes of the last part.
+  void start(Future<ActivationResult> finishing, {required DateTime since, bool hasEarlierPart = false}) {
     _since = since;
+    _hasEarlierPart = hasEarlierPart;
     _openWindow();
     finishing.then(_finished, onError: (Object _) => _finished(null));
   }
@@ -260,7 +264,7 @@ class GuidedSaveWatcher extends ChangeNotifier {
 
   void _finished(ActivationResult? result) {
     if (_disposed || _state == GuidedSaveState.found) return;
-    if (result != null && result.discarded) {
+    if (result != null && result.discarded && !_hasEarlierPart) {
       _stop();
       _setState(GuidedSaveState.nothingSaved);
       return;
@@ -281,6 +285,8 @@ class GuidedSaveWatcher extends ChangeNotifier {
     if (lookup.ok && lookup.memories.isNotEmpty) {
       if (_state != GuidedSaveState.found) {
         _windowTimer?.cancel();
+        // A late first find comes while the asks are slow: back to [checkEvery] for the ones after it.
+        _quiet = false;
         _keepLookingTimer = Timer(keepLookingAfterFound, () => _quiet = true);
         _memories = lookup.memories;
         _setState(GuidedSaveState.found);

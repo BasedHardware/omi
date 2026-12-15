@@ -34,6 +34,7 @@ class _Capture implements ActivationCapture {
   final ValueNotifier<double> audio = ValueNotifier(0);
   int starts = 0;
   int finishes = 0;
+  Duration? finishTimeout;
   int cancels = 0;
 
   @override
@@ -52,6 +53,7 @@ class _Capture implements ActivationCapture {
 
   @override
   Future<ActivationResult> finish({Duration timeout = const Duration(seconds: 30)}) async {
+    finishTimeout = timeout;
     finishes++;
     return ActivationResult(transcript: live.value, conversationId: conversationId, discarded: discarded);
   }
@@ -87,6 +89,37 @@ class _TimedCapture extends _Capture implements TimedLiveText {
 
   @override
   String liveTextSince(LiveTextMark mark) => _words.where((w) => !w.$1.isBefore(mark.at)).map((w) => w.$2).join(' ');
+}
+
+/// A capture whose server words and shown words differ, as the real one's do: the phone's own recogniser
+/// can keep words on the live text after the server closes a conversation and empties its own.
+class _PhoneWordsCapture extends _Capture implements TimedLiveText {
+  _PhoneWordsCapture({super.discarded}) : super(conversationId: 'conv-2');
+
+  final ValueNotifier<String> server = ValueNotifier('');
+
+  /// What [liveTextSince] answers: the phone's words can be dated before the question and left out.
+  String since = '';
+
+  void hear(String text) {
+    since = text;
+    server.value = text;
+    live.value = text;
+  }
+
+  /// The server closes the conversation; the phone's words stay on the live text.
+  void close() {
+    since = '';
+    server.value = '';
+    live.value = 'need to call the plumber';
+  }
+
+  @override
+  ValueListenable<String> get heardText => server;
+  @override
+  LiveTextMark markLiveText() => LiveTextMark(at: DateTime.now());
+  @override
+  String liveTextSince(LiveTextMark mark) => since;
 }
 
 /// A capture that counts its audio, as the real one does: [arrive] is one piece of audio coming in.
@@ -524,6 +557,180 @@ void main() {
     expect(said('Call me Sammy.'), findsNothing, reason: 'question 3 never shows question 1\'s words');
     expect(nextOn(), isFalse, reason: 'question 3 was not answered yet');
     await _leave(tester);
+  });
+
+  group('a long quiet closes the conversation mid-way (the server empties the words)', () {
+    Future<(_Capture, AppLocalizations)> open(WidgetTester tester) async {
+      final capture = _Capture(conversationId: 'conv-1');
+      SharedPreferencesUtil().givenName = 'Sam';
+      await tester.pumpWidget(_app(GuidedFirstMemoryStep(
+        deviceConnected: true,
+        capture: capture,
+        onDone: ({required bool made}) {},
+        memorySource: _Source([_found]),
+      )));
+      final l10n = AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
+      await _tapVisible(tester, find.text(l10n.guidedFirstMemoryLetsGo));
+      await tester.pump();
+      capture.live.value = 'You can call me Sam.';
+      await tester.pump();
+      return (capture, l10n);
+    }
+
+    const next = Key('guided_first_memory_next');
+    const skip = Key('guided_first_memory_skip');
+
+    testWidgets('the answer stays on screen and Next stays on; new words then replace it', (tester) async {
+      final (capture, _) = await open(tester);
+      capture.live.value = '';
+      await tester.pump();
+      expect(find.text('You can call me Sam.'), findsOneWidget);
+      expect(tester.widget<OmiButton>(find.byKey(next)).onPressed, isNotNull);
+      capture.live.value = 'Call me Sammy.';
+      await tester.pump();
+      expect(find.text('Call me Sammy.'), findsOneWidget);
+      expect(find.text('You can call me Sam.'), findsNothing);
+      await _leave(tester);
+    });
+
+    testWidgets('then the rest skipped: the name was heard, so the recording finishes and its memory shows',
+        (tester) async {
+      final (capture, l10n) = await open(tester);
+      await _tapVisible(tester, find.byKey(next));
+      await tester.pump();
+      capture.live.value = '';
+      await tester.pump();
+      for (var i = 0; i < 3; i++) {
+        await _tapVisible(tester, find.byKey(skip));
+        await tester.pump();
+      }
+      await tester.pump();
+      expect(capture.cancels, 0);
+      expect(capture.finishes, 1);
+      expect(find.text(l10n.guidedFirstMemoryGotItName('Sam')), findsOneWidget);
+      await _leave(tester);
+    });
+
+    /// Q1 and the chips answered, then Q3 answered and the conversation closed by a long quiet.
+    Future<_Source> answerThenClose(
+        WidgetTester tester, _PhoneWordsCapture capture, List<GuidedMemoryLookup Function()> script) async {
+      final source = _Source(script);
+      SharedPreferencesUtil().givenName = 'Sam';
+      await tester.pumpWidget(_app(GuidedFirstMemoryStep(
+        deviceConnected: true,
+        capture: capture,
+        onDone: ({required bool made}) {},
+        memorySource: source,
+      )));
+      final l10n = AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
+      await _tapVisible(tester, find.text(l10n.guidedFirstMemoryLetsGo));
+      await tester.pump();
+      capture.hear('You can call me Sam.');
+      await tester.pump();
+      await _tapVisible(tester, find.byKey(next));
+      await tester.pump();
+      capture.since = '';
+      await _tapVisible(tester, find.byKey(skip));
+      await tester.pump();
+      capture.hear('I need to call the plumber.');
+      await tester.pump();
+      capture.close();
+      await tester.pump();
+      return source;
+    }
+
+    testWidgets('the phone still holds its own words: the answer stays on screen all the same', (tester) async {
+      final capture = _PhoneWordsCapture();
+      await answerThenClose(tester, capture, [_found]);
+      expect(find.text('I need to call the plumber.'), findsOneWidget);
+      expect(tester.widget<OmiButton>(find.byKey(next)).onPressed, isNotNull);
+      await _tapVisible(tester, find.byKey(next));
+      await tester.pump();
+      expect(capture.finishTimeout, GuidedFirstMemoryStep.closedPartWait);
+      await _leave(tester);
+    });
+
+    testWidgets('the empty part after the answers is not kept: their memories, still being written, show',
+        (tester) async {
+      final capture = _PhoneWordsCapture(discarded: true);
+      await answerThenClose(tester, capture, [_none, _none, _none, _found]);
+      await _tapVisible(tester, find.byKey(next));
+      await tester.pump();
+      final l10n = AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
+      expect(find.text(l10n.guidedFirstMemoryNoProblemName('Sam')), findsNothing, reason: 'something was said');
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(seconds: 3));
+      }
+      expect(find.text(l10n.guidedFirstMemoryGotItName('Sam')), findsOneWidget);
+      await _leave(tester);
+    });
+
+    testWidgets('no live words from the server: after two minutes the last part alone never says nothing saved',
+        (tester) async {
+      // Only the phone's words show, so nothing says the server closed the part with the answers.
+      final capture = _PhoneWordsCapture(discarded: true);
+      SharedPreferencesUtil().givenName = 'Sam';
+      await tester.pumpWidget(_app(GuidedFirstMemoryStep(
+        deviceConnected: true,
+        capture: capture,
+        onDone: ({required bool made}) {},
+        memorySource: _Source([_none, _none, _found]),
+      )));
+      final l10n = AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
+      await _tapVisible(tester, find.text(l10n.guidedFirstMemoryLetsGo));
+      await tester.pump();
+      capture.since = 'You can call me Sam.';
+      capture.live.value = 'You can call me Sam.';
+      await tester.pump(const Duration(minutes: 2, seconds: 5));
+      await _tapVisible(tester, find.byKey(next));
+      await tester.pump();
+      for (var i = 0; i < 3; i++) {
+        await _tapVisible(tester, find.byKey(skip));
+        await tester.pump();
+      }
+      expect(capture.finishes, 1);
+      expect(find.text(l10n.guidedFirstMemoryNoProblemName('Sam')), findsNothing);
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(seconds: 3));
+      }
+      expect(find.text(l10n.guidedFirstMemoryGotItName('Sam')), findsOneWidget);
+      await _leave(tester);
+    });
+
+    testWidgets('two minutes without a word is still nothing heard', (tester) async {
+      final capture = _PhoneWordsCapture();
+      SharedPreferencesUtil().givenName = 'Sam';
+      await tester.pumpWidget(_app(GuidedFirstMemoryStep(
+        deviceConnected: true,
+        capture: capture,
+        onDone: ({required bool made}) {},
+        memorySource: _Source([_found]),
+      )));
+      final l10n = AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
+      await _tapVisible(tester, find.text(l10n.guidedFirstMemoryLetsGo));
+      await tester.pump(const Duration(minutes: 3));
+      for (var i = 0; i < 4; i++) {
+        await _tapVisible(tester, find.byKey(skip));
+        await tester.pump();
+      }
+      expect(capture.finishes, 0);
+      expect(capture.cancels, 1);
+      await _leave(tester);
+    });
+
+    testWidgets('nothing said in the open part: Saving does not wait the whole window for notes', (tester) async {
+      final (capture, _) = await open(tester);
+      capture.live.value = '';
+      await tester.pump();
+      await _tapVisible(tester, find.byKey(next));
+      await tester.pump();
+      for (var i = 0; i < 3; i++) {
+        await _tapVisible(tester, find.byKey(skip));
+        await tester.pump();
+      }
+      expect(capture.finishTimeout, GuidedFirstMemoryStep.closedPartWait);
+      await _leave(tester);
+    });
   });
 
   testWidgets('a visible Back shows on questions 2 and 3 only, and steps back one question', (tester) async {
