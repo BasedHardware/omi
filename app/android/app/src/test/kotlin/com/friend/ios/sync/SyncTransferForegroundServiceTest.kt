@@ -107,7 +107,15 @@ class SyncTransferForegroundServiceTest {
     }
 
     @Test
-    fun `dataSync timeout refuses native restart and already queued start without reacquiring wake lock`() {
+    fun `dataSync timeout refuses new native starts before they are queued`() {
+        val context = RuntimeEnvironment.getApplication()
+        DataSyncTimeoutPolicy(preferences()).onTimeout()
+        assertFalse(SyncTransferForegroundService.start(context))
+        assertNull(shadowOf(context).getNextStartedService())
+    }
+
+    @Test
+    fun `queued restart delivered after dataSync timeout promotes shortService before stopping`() {
         val context = RuntimeEnvironment.getApplication()
         assertTrue(SyncTransferForegroundService.start(context))
         val start = shadowOf(context).getNextStartedService()
@@ -115,18 +123,22 @@ class SyncTransferForegroundServiceTest {
         val service = controller.get()
         service.onStartCommand(start, 0, 1)
         val wakeLock = ShadowPowerManager.getLatestWakeLock()
+        assertTrue(SyncTransferForegroundService.start(context))
+        val restart = shadowOf(context).getNextStartedService()
+
         service.onTimeout(1, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         assertNull(shadowOf(service).lastForegroundNotification)
         assertTrue(preferences().contains(DataSyncTimeoutPolicy.TIMED_OUT_AT_KEY))
-        assertFalse(SyncTransferForegroundService.start(context))
-        assertNull(shadowOf(context).getNextStartedService())
-        assertEquals(android.app.Service.START_NOT_STICKY, service.onStartCommand(start, 0, 2))
-        assertTrue(shadowOf(service).isStoppedBySelf)
-        assertNull(shadowOf(service).lastForegroundNotification)
-        assertTrue(shadowOf(service).isForegroundStopped)
+
+        assertEquals(android.app.Service.START_NOT_STICKY, service.onStartCommand(restart, 0, 2))
+        assertNotNull(shadowOf(service).lastForegroundNotification)
+        assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE, service.foregroundServiceType)
+        assertEquals(2, shadowOf(service).stopSelfResultId)
         assertSame(wakeLock, ShadowPowerManager.getLatestWakeLock())
         assertFalse(wakeLock.isHeld)
         controller.destroy()
+        assertNull(shadowOf(service).lastForegroundNotification)
+        assertTrue(shadowOf(service).isForegroundStopped)
     }
 
     @Test
