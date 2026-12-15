@@ -497,10 +497,12 @@ def test_boosted_rate_limits_match_python():
 def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ceiling():
     # Half of a 10% hour of measured 24 h traffic (lead decision, SCA-9164), floor 10, ceiling 300.
     sized = {w["name"]: wave_plan.slo(w)["minCanaryRequests"] for w in wave_plan.CONTRACT["waves"]}
-    assert sized == {"2A": 128, "2B": 300, "2C": 10, "2D": 10, "receipts-wait": 300, "P1": 300, "P2": 12}
-    assert int(6034 / 24 * 0.10 / 2) == 12  # P2, sized
-    assert int(61644 / 24 * 0.10 / 2) == 128  # 2A, sized
-    assert 61 / 24 * 0.10 < 10  # 2C (open-loops out): under the floor, so it plans with an acceptance like 2D
+    assert sized == {"2A": 128, "2B": 300, "2C": 10, "2D": 10, "receipts-wait": 300, "P1": 300, "P2": 11}
+    # Sized in the rows Logging keeps: every error and a tenth of the successes.
+    assert int(((28552 - 25416) + 25416 * 0.10) / 24 * 0.10 / 2) == 11  # P2, sized
+    assert int(((125699 - 70882) + 70882 * 0.10) / 24 * 0.10 / 2) == 128  # 2A, sized
+    assert 692 * 0.10 / 24 * 0.10 < 10  # 2C: under the floor, so it plans with an acceptance like 2D
+    assert wave_plan.logged_daily(wave_plan.wave("P1")) == pytest.approx(21 + 2691464 * 0.10)
     assert [w["name"] for w in wave_plan.CONTRACT["waves"] if wave_plan.low_traffic(w)] == ["2C", "2D"]
     # Every other gate condition is canary.json's, apart from the measured latency cap.
     own = ("minCanaryRequests", "maxP99Ms")

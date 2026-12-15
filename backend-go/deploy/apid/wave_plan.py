@@ -53,9 +53,22 @@ def stages(w: dict) -> tuple:
 MIN_REQUESTS_FLOOR, MIN_REQUESTS_CEILING = 10, 300
 
 
+# Logging keeps only this share of 2xx/3xx request entries (the `_Default` sink exclusions
+# `cost-audit-alb-success-sample` and `cost-audit-cloud-run-success-sample`, sample(insertId, 0.9))
+# and every 4xx/5xx. wave_observe.py counts the rows Logging kept, so a stage's request minimum is
+# sized in kept rows, while `dailyRequests` holds the true volume from the BigQuery request sink.
+LOGGED_SUCCESS_SHARE = 0.10
+
+
+def logged_daily(w: dict) -> float:
+    """The rows Logging keeps of the wave's 24 h traffic: every error, a tenth of the successes."""
+    daily = w['dailyRequests']
+    return daily['count'] - daily['successes'] * (1 - LOGGED_SUCCESS_SHARE)
+
+
 def expected_requests(w: dict) -> float:
-    """Requests the 10% stage should see in one hour, from the wave's measured 24 h traffic."""
-    return w['dailyRequests']['count'] / 24 * 0.10
+    """Logged rows the 10% stage should show in one hour: what wave_observe.py can count."""
+    return logged_daily(w) / 24 * 0.10
 
 
 def low_traffic(w: dict) -> bool:
