@@ -593,8 +593,9 @@ write_map() {
    for the gated revision. `wave_observe.py` reads it from Managed Prometheus (the chart's
    `prod-omi-apid` PodMonitoring, #28714) along with scrape coverage and exported series. Any
    non-zero count holds the stage, and so does a window where the revision was not scraped
-   throughout (`refusals-unscraped`) or exports no series of the counter (`refusals-unexported`;
-   apid must pre-initialize its route/reason series). No flag accepts any of these: an unknown
+   throughout (`refusals-unscraped`), exports no series of the counter (`refusals-unexported`;
+   apid must pre-initialize its route/reason series), or has a series with fewer than two samples
+   in the window, which `increase()` cannot count (`refusals-unsampled`). No flag accepts any of these: an unknown
    count is never read as zero.
 2. `ro-prod`: `gcloud compute url-maps describe custom-domains-49a4 --global --format=json > MAP.json`,
    then `python3 wave_plan.py current MAP.json --wave W` must print the stage you expect.
