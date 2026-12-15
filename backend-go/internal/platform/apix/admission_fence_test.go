@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
@@ -28,7 +29,8 @@ func pureRead() apix.Policy {
 }
 
 // Guard: the admission-only list admits only side-effect-free reads behind the gate. A listed
-// route that could write, record activity or skip the gate does not mount.
+// route that could write (Firestore, a Redis cache or rate counter), record activity or skip
+// the gate does not mount.
 func TestAdmissionOnlyRouteMountsOnlyAsAPureReadBehindTheGate(t *testing.T) {
 	t.Parallel()
 	for name, edit := range map[string]func(*apix.Policy){
@@ -36,6 +38,9 @@ func TestAdmissionOnlyRouteMountsOnlyAsAPureReadBehindTheGate(t *testing.T) {
 		"cache write": func(p *apix.Policy) { p.Effect = apix.EffectReadWithCache },
 		"activity":    func(p *apix.Policy) { p.AuthActivity = apix.AuthWithActivityHooks },
 		"gate open":   func(p *apix.Policy) { p.Deletion = apix.GateOpen },
+		"rate counter": func(p *apix.Policy) {
+			p.RateLimit = apix.RateLimit{Name: "conversations:search", Subject: apix.SubjectUID, Max: 60, Window: time.Hour, Outage: apix.OutageAllow}
+		},
 	} {
 		policy := pureRead()
 		edit(&policy)

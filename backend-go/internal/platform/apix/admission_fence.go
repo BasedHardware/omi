@@ -9,7 +9,9 @@ import "slices"
 // (docstore.FencedRead). Every other route keeps that fence, and every write keeps it.
 //
 // A route may be listed only if it is a side-effect-free read behind the gate: Mount
-// refuses a listed route that is not EffectPureRead, AuthReadOnly and GateEnforced.
+// refuses a listed route that is not EffectPureRead, AuthReadOnly, GateEnforced and
+// NoRateLimit: such a route writes nothing (no Firestore, no Redis but the gate's own
+// marker-cache publish, no queue), so a marker it misses cannot let a write through.
 func admissionOnly(method, pattern string) bool {
 	return slices.Contains([]string{
 		"GET /v1/conversations", // the capture poll: Go serves only statuses=in_progress&limit=1
@@ -20,10 +22,10 @@ func admissionOnly(method, pattern string) bool {
 func admissionOnlyProblem(route Route) string {
 	p := route.Policy
 	if !admissionOnly(route.Method, route.Pattern) ||
-		p.Effect == EffectPureRead && p.AuthActivity == AuthReadOnly && p.Deletion == GateEnforced {
+		p.Effect == EffectPureRead && p.AuthActivity == AuthReadOnly && p.Deletion == GateEnforced && p.RateLimit == NoRateLimit() {
 		return ""
 	}
-	return "an admission-only deletion fence requires EffectPureRead, AuthReadOnly and GateEnforced"
+	return "an admission-only deletion fence requires EffectPureRead, AuthReadOnly, GateEnforced and NoRateLimit"
 }
 
 // AdmissionFenced reports that the shell's deletion gate admitted this call's tenant and
