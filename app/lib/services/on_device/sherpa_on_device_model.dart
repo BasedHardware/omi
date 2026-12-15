@@ -7,6 +7,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:crypto/crypto.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:http/http.dart' as http;
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'package:omi/backend/preferences.dart';
@@ -15,6 +16,7 @@ import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/on_device_settings.dart';
 import 'package:omi/services/on_device/phone_power_source.dart';
 import 'package:omi/services/on_device/sherpa_batch_engine.dart';
+import 'package:omi/services/on_device/sherpa_decode_guard.dart';
 import 'package:omi/utils/logger.dart';
 
 /// Model files live in `<app support>/models/sherpa/<model id>/`; a model is installed when its
@@ -216,7 +218,39 @@ class SherpaOnDeviceModel extends OnDeviceModel {
       if (_status.phase != OnDeviceModelPhase.downloading) await _check(spec, keepFailure: true);
       return null;
     }
-    return SherpaBatchEngine.open(spec, (await _dirFor(spec)).path, language: normalizeAsrLanguage(language));
+    final dir = await _dirFor(spec);
+    for (final file in spec.files) {
+      if (!await _verifyFile(File('${dir.path}/${file.name}'), file)) {
+        // Keep the download eligible to repair this installation. Its reuse path verifies files too.
+        try {
+          await File('${dir.path}/$installedMarker').delete();
+        } on PathNotFoundException {
+          // Another runner already invalidated the installation.
+        }
+        await _check(spec, keepFailure: false);
+        Logger.warning({'event': 'sherpa_model_integrity_failed', 'model': spec.id.name, 'file': file.name});
+        return null;
+      }
+    }
+    SherpaDecodeGuard? guard;
+    if (Platform.isAndroid) {
+      final package = await PackageInfo.fromPlatform();
+      final support = await getApplicationSupportDirectory();
+      guard = SherpaDecodeGuard(
+        File('${support.path}/sherpa-decode/${spec.id.name}.json'),
+        '${package.version}+${package.buildNumber}/${spec.revision}/${Abi.current()}',
+      );
+    }
+    return SherpaBatchEngine.open(spec, dir.path, language: normalizeAsrLanguage(language), guard: guard);
+  }
+
+  Future<bool> _verifyFile(File target, AsrModelFile file) async {
+    final stat = await target.stat();
+    if (stat.type != FileSystemEntityType.file || stat.size != file.sizeBytes) return false;
+    if (await _hashFile(target.path) != file.sha256) return false;
+    // A concurrent replacement must go through verification on its own.
+    final after = await target.stat();
+    return after.size == stat.size && after.modified == stat.modified && after.changed == stat.changed;
   }
 
   @override
@@ -333,7 +367,7 @@ class SherpaOnDeviceModel extends OnDeviceModel {
       if (await marker.exists()) await marker.delete();
       for (final file in spec.files) {
         final target = File('${dir.path}/${file.name}');
-        if (!(await target.exists() && await target.length() == file.sizeBytes)) {
+        if (!await _verifyFile(target, file)) {
           await _fetchWithRetry(client, spec, file, target, (bytes, added) => progress(bytes, newBytes: added));
         }
         done += file.sizeBytes;

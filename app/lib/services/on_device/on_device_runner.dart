@@ -23,6 +23,7 @@ import 'package:omi/env/env.dart';
 import 'package:omi/services/on_device/on_device_engine.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/sherpa_batch_engine.dart';
+import 'package:omi/services/on_device/sherpa_decode_guard.dart';
 import 'package:omi/services/on_device/sherpa_on_device_model.dart';
 import 'package:omi/services/on_device/on_device_projection.dart';
 import 'package:omi/services/on_device/on_device_provenance.dart';
@@ -293,7 +294,13 @@ class OnDeviceRunner with WidgetsBindingObserver {
           // A group whose own audio cannot be transcribed (no speech, unreadable or missing bytes)
           // never blocks the rest: it waits 30 min, doubling to a day, with its audio untouched.
           // Anything else (network, server, cancellation) ends the run as before.
-          if (error is! OnDeviceNoSpeech && error is! FormatException && error is! FileSystemException) rethrow;
+          final quarantinedChunk = error is SherpaDecodeQuarantined && error.scope == SherpaQuarantineScope.chunk;
+          if (error is! OnDeviceNoSpeech &&
+              error is! FormatException &&
+              error is! FileSystemException &&
+              !quarantinedChunk) {
+            rethrow;
+          }
           final failures = (_groupFailures[key] ?? 0) + 1;
           _groupFailures[key] = failures;
           _groupRetryAt[key] = now().add(Duration(minutes: (30 << (failures - 1).clamp(0, 6)).clamp(30, 1440)));
@@ -377,7 +384,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
         transcribeWav: (wav, lang) => transcribeChunk != null
             ? transcribeChunk!(wav, lang)
             : sherpa != null
-                ? sherpa.transcribe(wav, language: lang)
+                ? sherpa.transcribe(wav, language: lang, allowLongAudio: true)
                 : apple.transcribe(wav, language: lang.isEmpty ? 'en' : lang),
         publish: (conv) {
           if (_published.add(conv.id)) publish(conv);

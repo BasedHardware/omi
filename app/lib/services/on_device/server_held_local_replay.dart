@@ -11,6 +11,7 @@ import 'package:omi/backend/http/api/held_local_replay.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
+import 'package:omi/services/on_device/sherpa_decode_guard.dart';
 import 'package:omi/services/on_device/on_device_engine.dart';
 import 'package:omi/services/on_device/on_device_segment_upload.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
@@ -240,6 +241,7 @@ class ServerHeldLocalReplay {
       }
     }
 
+    String? decodeError;
     for (final unit in group.units) {
       if (!shouldContinue()) break;
       final audioRes = await api.downloadHeldAudio(unit.segmentId);
@@ -263,7 +265,17 @@ class ServerHeldLocalReplay {
 
       if (!shouldContinue()) break;
       final lang = unit.language.isNotEmpty ? unit.language : (defaultLanguage.isEmpty ? 'en' : defaultLanguage);
-      final result = await transcribeWav(wav, lang);
+      final OnDeviceBatchResult result;
+      try {
+        result = await transcribeWav(wav, lang);
+      } on SherpaDecodeQuarantined catch (error) {
+        if (error.scope == SherpaQuarantineScope.model) rethrow;
+        decodeError ??= 'held_audio_quarantined';
+        continue;
+      } on FormatException {
+        decodeError ??= 'held_audio_invalid_pcm';
+        continue;
+      }
       final offset = (unit.captureAt - groupOrigin).clamp(0.0, double.infinity);
       final unitSegments = _buildSegments(
         result: result,
@@ -313,7 +325,7 @@ class ServerHeldLocalReplay {
     return ServerHeldReplayOutcome(
       committedConversations: committedConversations,
       committedUnits: committedUnits,
-      error: finalErr,
+      error: finalErr ?? decodeError,
     );
   }
 

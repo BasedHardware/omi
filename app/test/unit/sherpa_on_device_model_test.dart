@@ -156,6 +156,23 @@ void main() {
     expect(again.status.sizeBytes, _spec(current).sizeBytes);
   });
 
+  test('rejects same-size model corruption before native load and repairs it on download', () async {
+    final m = model();
+    await m.download(wifiOnly: false);
+    final dir = await m.installedDirectory();
+    final path = File('$dir/tokens.txt');
+    path.writeAsBytesSync(List.filled(path.lengthSync(), 0), flush: true);
+
+    expect(await m.openEngine(language: 'en'), isNull);
+    expect(m.status.phase, OnDeviceModelPhase.notDownloaded);
+
+    requests.clear();
+    await m.download(wifiOnly: false);
+    expect(requests.map((r) => r.url.pathSegments.last), ['tokens.txt']);
+    expect(path.readAsBytesSync(), _bodies['tokens.txt']);
+    expect(m.status.isInstalled, isTrue);
+  });
+
   test('resumes a partial file with an HTTP range', () async {
     final dir = Directory('${root.path}/parakeetV3')..createSync(recursive: true);
     File('${dir.path}/encoder.int8.onnx.part').writeAsBytesSync(_bodies['encoder.int8.onnx']!.sublist(0, 7));
