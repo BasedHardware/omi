@@ -12626,7 +12626,8 @@ class AppLocalizationsRo extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Încă nu există rulări';
 
   @override
-  String get dreamReportEmptyBody => 'Dream verifică ce s-a schimbat în contul tău aproximativ o dată pe oră.';
+  String get dreamReportEmptyBody =>
+      'Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.';
 
   @override
   String get dreamReportScheduled => 'Programată';
@@ -17573,4 +17574,16 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'Doar pe dispozitiv';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi\'s own reminders still alert you at the time you set.';
 }

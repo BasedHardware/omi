@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "暂时没有新内容需要查看。",
     "dreamReportLoadFailed": "无法加载 Dream 报告。",
     "dreamReportEmptyTitle": "还没有运行记录",
-    "dreamReportEmptyBody": "Dream 大约每小时查看一次你账户中的更改。",
+    "dreamReportEmptyBody": "Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.",
     "dreamReportScheduled": "定时",
     "dreamReportManual": "手动",
     "dreamReportFailed": "失败（{error}）",
@@ -5223,5 +5223,8 @@
     "projectCreatedFeedback": "项目已创建",
     "taskProjectPickerTitle": "项目",
     "syncDetailsWaitingToUpload": "等待上传",
-    "syncDetailsOnDeviceOnly": "仅在设备上"
+    "syncDetailsOnDeviceOnly": "仅在设备上",
+    "dreamReportExplainer": "Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.",
+    "dreamReportPassExplainer": "Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.",
+    "googleTasksDueDateOnly": "Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi's own reminders still alert you at the time you set."
 }

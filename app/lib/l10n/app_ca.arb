@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "Encara no hi ha res de nou per revisar.",
     "dreamReportLoadFailed": "No s'ha pogut carregar l'informe de Dream.",
     "dreamReportEmptyTitle": "Encara no hi ha execucions",
-    "dreamReportEmptyBody": "Dream revisa què ha canviat al teu compte aproximadament cada hora.",
+    "dreamReportEmptyBody": "Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.",
     "dreamReportScheduled": "Programada",
     "dreamReportManual": "Manual",
     "dreamReportFailed": "Error ({error})",
@@ -5223,5 +5223,8 @@
     "projectCreatedFeedback": "Projecte creat",
     "taskProjectPickerTitle": "Projecte",
     "syncDetailsWaitingToUpload": "Pendent de pujar",
-    "syncDetailsOnDeviceOnly": "Només al dispositiu"
+    "syncDetailsOnDeviceOnly": "Només al dispositiu",
+    "dreamReportExplainer": "Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.",
+    "dreamReportPassExplainer": "Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.",
+    "googleTasksDueDateOnly": "Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi's own reminders still alert you at the time you set."
 }

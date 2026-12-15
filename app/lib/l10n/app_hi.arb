@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "देखने के लिए अभी कुछ नया नहीं है।",
     "dreamReportLoadFailed": "Dream रिपोर्ट लोड नहीं हो सकी।",
     "dreamReportEmptyTitle": "अभी कोई पास नहीं",
-    "dreamReportEmptyBody": "Dream लगभग हर घंटे देखता है कि आपके खाते में क्या बदला।",
+    "dreamReportEmptyBody": "Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.",
     "dreamReportScheduled": "शेड्यूल किया गया",
     "dreamReportManual": "मैन्युअल",
     "dreamReportFailed": "विफल ({error})",
@@ -5223,5 +5223,8 @@
     "projectCreatedFeedback": "प्रोजेक्ट बनाया गया",
     "taskProjectPickerTitle": "प्रोजेक्ट",
     "syncDetailsWaitingToUpload": "अपलोड होने की प्रतीक्षा में",
-    "syncDetailsOnDeviceOnly": "केवल डिवाइस पर"
+    "syncDetailsOnDeviceOnly": "केवल डिवाइस पर",
+    "dreamReportExplainer": "Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.",
+    "dreamReportPassExplainer": "Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.",
+    "googleTasksDueDateOnly": "Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi's own reminders still alert you at the time you set."
 }

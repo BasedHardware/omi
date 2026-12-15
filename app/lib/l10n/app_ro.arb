@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "Încă nu e nimic nou de verificat.",
     "dreamReportLoadFailed": "Nu s-a putut încărca raportul Dream.",
     "dreamReportEmptyTitle": "Încă nu există rulări",
-    "dreamReportEmptyBody": "Dream verifică ce s-a schimbat în contul tău aproximativ o dată pe oră.",
+    "dreamReportEmptyBody": "Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.",
     "dreamReportScheduled": "Programată",
     "dreamReportManual": "Manuală",
     "dreamReportFailed": "Eșuată ({error})",
@@ -5223,5 +5223,8 @@
     "projectCreatedFeedback": "Proiectul a fost creat",
     "taskProjectPickerTitle": "Proiect",
     "syncDetailsWaitingToUpload": "În așteptarea încărcării",
-    "syncDetailsOnDeviceOnly": "Doar pe dispozitiv"
+    "syncDetailsOnDeviceOnly": "Doar pe dispozitiv",
+    "dreamReportExplainer": "Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.",
+    "dreamReportPassExplainer": "Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.",
+    "googleTasksDueDateOnly": "Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi's own reminders still alert you at the time you set."
 }

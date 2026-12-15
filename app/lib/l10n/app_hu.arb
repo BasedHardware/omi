@@ -3980,7 +3980,7 @@
     "dreamReportIdle": "Még nincs mit átnézni.",
     "dreamReportLoadFailed": "A Dream-jelentés betöltése nem sikerült.",
     "dreamReportEmptyTitle": "Még nem volt futás",
-    "dreamReportEmptyBody": "A Dream nagyjából óránként átnézi, mi változott a fiókodban.",
+    "dreamReportEmptyBody": "Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.",
     "dreamReportScheduled": "Ütemezett",
     "dreamReportManual": "Kézi",
     "dreamReportFailed": "Sikertelen ({error})",
@@ -5316,5 +5316,8 @@
     "projectCreatedFeedback": "Projekt létrehozva",
     "taskProjectPickerTitle": "Projekt",
     "syncDetailsWaitingToUpload": "Feltöltésre vár",
-    "syncDetailsOnDeviceOnly": "Csak az eszközön"
+    "syncDetailsOnDeviceOnly": "Csak az eszközön",
+    "dreamReportExplainer": "Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.",
+    "dreamReportPassExplainer": "Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.",
+    "googleTasksDueDateOnly": "Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi's own reminders still alert you at the time you set."
 }

@@ -11224,7 +11224,7 @@
     "dreamReportIdle": "Zasad nema ničeg novog za pregled.",
     "dreamReportLoadFailed": "Dream izvještaj nije moguće učitati.",
     "dreamReportEmptyTitle": "Još nema prolaza",
-    "dreamReportEmptyBody": "Dream otprilike jednom na sat pregleda šta se promijenilo u vašem računu.",
+    "dreamReportEmptyBody": "Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.",
     "dreamReportScheduled": "Zakazano",
     "dreamReportManual": "Ručno",
     "dreamReportFailed": "Nije uspjelo ({error})",
@@ -12697,5 +12697,8 @@
     "projectCreatedFeedback": "Projekat je kreiran",
     "taskProjectPickerTitle": "Projekat",
     "syncDetailsWaitingToUpload": "Čeka otpremanje",
-    "syncDetailsOnDeviceOnly": "Samo na uređaju"
+    "syncDetailsOnDeviceOnly": "Samo na uređaju",
+    "dreamReportExplainer": "Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.",
+    "dreamReportPassExplainer": "Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.",
+    "googleTasksDueDateOnly": "Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi's own reminders still alert you at the time you set."
 }

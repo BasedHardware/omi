@@ -11224,7 +11224,7 @@
     "dreamReportIdle": "ನೋಡಲು ಇನ್ನೂ ಹೊಸದೇನೂ ಇಲ್ಲ.",
     "dreamReportLoadFailed": "Dream ವರದಿಯನ್ನು ಲೋಡ್ ಮಾಡಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ.",
     "dreamReportEmptyTitle": "ಇನ್ನೂ ಪಾಸ್‌ಗಳಿಲ್ಲ",
-    "dreamReportEmptyBody": "ನಿಮ್ಮ ಖಾತೆಯಲ್ಲಿ ಏನು ಬದಲಾಗಿದೆ ಎಂದು Dream ಸುಮಾರು ಗಂಟೆಗೊಮ್ಮೆ ನೋಡುತ್ತದೆ.",
+    "dreamReportEmptyBody": "Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.",
     "dreamReportScheduled": "ನಿಗದಿತ",
     "dreamReportManual": "ಹಸ್ತಚಾಲಿತ",
     "dreamReportFailed": "ವಿಫಲವಾಗಿದೆ ({error})",
@@ -12697,5 +12697,8 @@
     "projectCreatedFeedback": "ಪ್ರಾಜೆಕ್ಟ್ ರಚಿಸಲಾಗಿದೆ",
     "taskProjectPickerTitle": "ಪ್ರಾಜೆಕ್ಟ್",
     "syncDetailsWaitingToUpload": "ಅಪ್‌ಲೋಡ್ ಆಗಲು ಕಾಯುತ್ತಿದೆ",
-    "syncDetailsOnDeviceOnly": "ಸಾಧನದಲ್ಲಿ ಮಾತ್ರ"
+    "syncDetailsOnDeviceOnly": "ಸಾಧನದಲ್ಲಿ ಮಾತ್ರ",
+    "dreamReportExplainer": "Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.",
+    "dreamReportPassExplainer": "Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.",
+    "googleTasksDueDateOnly": "Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi's own reminders still alert you at the time you set."
 }

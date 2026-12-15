@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "아직 새로 확인할 내용이 없어요.",
     "dreamReportLoadFailed": "Dream 리포트를 불러오지 못했어요.",
     "dreamReportEmptyTitle": "아직 실행 기록이 없어요",
-    "dreamReportEmptyBody": "Dream은 약 한 시간마다 계정에서 바뀐 내용을 살펴봅니다.",
+    "dreamReportEmptyBody": "Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.",
     "dreamReportScheduled": "예약",
     "dreamReportManual": "수동",
     "dreamReportFailed": "실패 ({error})",
@@ -5223,5 +5223,8 @@
     "projectCreatedFeedback": "프로젝트가 생성되었습니다",
     "taskProjectPickerTitle": "프로젝트",
     "syncDetailsWaitingToUpload": "업로드 대기 중",
-    "syncDetailsOnDeviceOnly": "기기에만 저장됨"
+    "syncDetailsOnDeviceOnly": "기기에만 저장됨",
+    "dreamReportExplainer": "Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.",
+    "dreamReportPassExplainer": "Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.",
+    "googleTasksDueDateOnly": "Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi's own reminders still alert you at the time you set."
 }
