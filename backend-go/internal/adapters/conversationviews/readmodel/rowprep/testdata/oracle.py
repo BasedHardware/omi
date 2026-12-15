@@ -416,6 +416,41 @@ case(
     transcript=('encrypted', 'ok', SEALED_GROUPED),
 )
 
+# ---- cases: recurring-voice privacy filter --------------------------------------------------
+
+VOICED = [
+    segment(0, 'Allowed voice.', recurring_voice_id='rv-allowed'),
+    segment(1, 'Revoked voice.', recurring_voice_id='rv-revoked'),
+    segment(2, 'Empty id.', recurring_voice_id=''),
+    segment(3, 'Null id.', recurring_voice_id=None),
+    segment(4, 'Numeric id.', recurring_voice_id=7),
+    segment(5, 'No id.'),
+]
+case('rowprep-recurring-voice-allowed-and-denied', base_row(transcript_segments=VOICED), suggestable=['rv-allowed'])
+case('rowprep-recurring-voice-read-failed', base_row(transcript_segments=VOICED), suggestable=FAIL)
+case('rowprep-recurring-voice-budget', base_row(transcript_segments=VOICED), suggestable=BUDGET)
+case(
+    'rowprep-recurring-voice-none-linked',
+    base_row(transcript_segments=[segment(0, 'Empty id.', recurring_voice_id=''), segment(1, 'Plain.')]),
+    suggestable=FAIL,
+)
+case(
+    'rowprep-recurring-voice-unhashable',
+    base_row(transcript_segments=[segment(0, 'Listed.', recurring_voice_id=['rv-allowed'])]),
+    suggestable=['rv-allowed'],
+)
+SEALED_VOICED = [segment(0, 'Sealed allowed.', recurring_voice_id='rv-allowed'), segment(1, 'Sealed revoked.', recurring_voice_id='rv-x')]
+case(
+    'rowprep-recurring-voice-enhanced',
+    base_row(
+        data_protection_level='enhanced',
+        transcript_segments=sealed_json(SEALED_VOICED),
+        transcript_segments_compressed=True,
+    ),
+    transcript=('encrypted', 'ok', SEALED_VOICED),
+    suggestable=['rv-allowed'],
+)
+
 
 if __name__ == '__main__':
     json.dump([run(spec) for spec in CASES], sys.stdout, indent=1, sort_keys=True)

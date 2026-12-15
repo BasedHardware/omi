@@ -59,6 +59,9 @@ func Prepare(s readmodel.Stored, t readmodel.Transcript, owner string, c crypt.C
 	applyUserTitle(data, effectiveUserTitle(data["user_title"]))
 	if segments, ok := data[fieldSegments].([]any); ok {
 		revealSegments(segments, owner, c, now)
+		if err := filterSegments(segments, facts.SuggestableVoices); err != nil {
+			return nil, false, err
+		}
 	}
 	return readmodel.Row(data), true, nil
 }
