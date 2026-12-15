@@ -377,6 +377,8 @@ Each wave lists its whole cumulative `canary.allowlist`, and each is one path ru
 | 2C | `review`, `chat-sessions`, `conversations` (loaded; none of its routes is in 2C) | 4 | `/v1/entities`, `/v1/review/open-loops`, `/v1/review/changes`, `/v1/users/stats/chat-messages` (`/v1/conversations/count`, `/v1/conversations/hidden-noise-counts` and `/v2/desktop/messages/reconcile` are out: see below) |
 | 2D | none | 9 (POST) | desktop: `/v2/agent/provision`, `/v2/agent/vm/stop-self`; edge: `/v1/jit/trigger-feedback`, `/v1/jit/proactivity/reservations`, `/v1/proactivity/items/*` (`{item_id}/outcomes`); staged-tasks: `/v1/staged-tasks/migrate`, `/v1/staged-tasks/migrate-conversation-items`, `/v1/action-items/restore-legacy-conversation-items`, `/v1/candidates/migrate-staged` |
 | receipts-wait | `synchttp-receipts-wait` | 1 (POST) | `/v2/sync-local-files/receipts/wait`, stages 0, 10, 50, 100 |
+| P1 | none (`conversations` already loads) | 1 | route rules only: `GET /v1/conversations` with `statuses` exact `in_progress` and `limit` exact `1` (the capture poll) |
+| P2 | none | 1 | route rules only: `GET /v1/conversations/{conversation_id}` with `status_poll` exact `1` (the detail status poll) |
 
 `GET /v1/conversations/count` left 2C on 2026-12-15 (SCA-9191). Go walks up to 2,000 candidate
 documents (`internal/adapters/conversationviews/collection.go` `Count`) and answers 503 past them
@@ -463,6 +465,39 @@ and `/v1/sync/audio/*`) to the sync service. No rule covers `/v2/sync-local-file
 other `/v2/sync-local-files/...` path keeps falling through to `backend`. `test_wave_plan.py`
 proves that on the live shape. If a `/v2/sync-local-files/*` rule to another service were
 added, the plan would refuse.
+
+### Poll waves (P1, P2)
+
+P1 and P2 move only the polls, selected by query predicates. They need route rules: path rules
+refuse them. Everything else on these paths stays on Python in every rule set, including the
+whole Home list (default first pages, phone pages, offset and cursor pages), until the Home
+owner closes `cutoff_missing` and `query_invalid`. A Home page never carries
+`statuses=in_progress&limit=1`, so no ordering is needed. `test_urlmap.py` walks both waves
+through every stage and checks the Home pages from every client header set (none, iOS,
+Android, indexed with the compact transcript) still reach `backend`.
+
+**Shape replay** (`poll_replay.py`, 24 h of unsampled load-balancer logs read at `ro-prod`,
+2026-12-14T12:00Z to 2026-12-15T12:00Z). Each URL goes through (i) the wave's rule, simulated by
+`urlmap.resolve`, and (ii) Go's own shape decision for the route. Only aggregates are printed.
+
+| Wave | Rows | Rule sends to apid | Unverified reading | Sent to Go, refused by Go on shape |
+| --- | ---: | ---: | ---: | ---: |
+| P1 | 308,723 | 270,569 | 0 | **0** |
+| P2 | P2_ROWS | P2_APID | P2_UNVERIFIED | **P2_REFUSED** |
+
+P2_NOTES
+
+- **Go's P1 shape decision**, on lane/apid-conv-home (#28710):
+  - `list.go` `decodeList` refuses `query_invalid` and `date_offset`, and `queryValue` reads the last value of a repeated parameter.
+  - `adapters/conversationviews/capture.go` `listPage` refuses `CursorPartial`, which P1's levers hold off, and a compact transcript with indexed list reads, which P1's backend precondition holds off.
+  - `readmodel/pagefill/pagefill.go:185-186` refuses `offset > 0`.
+- **Go's P2 shape decision:** `api/conversations/unit.go` `detailShape` serves only `status_poll` once and equal to `1`, with neither `include_translations` nor `translation_cursor`.
+- **Latent, 0 in 24 h:** a capture poll that also carries `offset > 0` matches P1 and Go answers it 503. The load balancer cannot keep it on Python:
+  - a query predicate cannot test that a parameter is absent;
+  - a second, backend-bound rule is outside the one-rule-per-wave planner.
+
+  P1 waits on Go serving that page (conversations lane) or the lead's call.
+- **Units and env:** both waves load no new unit. Their env pins apid's conversation settings to the serving backend's, read at `ro-prod` 2026-12-15T12:32-12:43Z (`test_wave_plan.py` `PROD_BACKEND`), and the `conversation-reads` precondition re-reads them at every stage. The chart now accepts those names.
 
 ### Prerequisites per wave
 

@@ -223,8 +223,8 @@
     },
     {
       "name": "P1",
-      "dailyRequests": {"count": 0, "source": "TBD"},
-      "slo": {"maxP99Ms": 25000, "maxPodRestarts": 0, "maxMemoryRatio": 0.8},
+      "dailyRequests": {"count": 270569, "source": "load-balancer logs at ro-prod, unsampled, 2026-12-14T12:00Z to 2026-12-15T12:00Z: GET /v1/conversations requests the P1 rule selects (statuses=in_progress and limit=1), by shape replay (backend-go/deploy/apid/README.md, Poll waves); 308,723 list requests in all"},
+      "slo": {"maxP99Ms": 10000},
       "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users", "action-items", "user-content", "telemetry", "review", "chat-sessions", "conversations", "synchttp-receipts-wait"],
       "secretEnv": [
         {"name": "GITHUB_TOKEN", "secret": "prod-omi-backend-secrets", "key": "GITHUB_TOKEN"},
@@ -262,7 +262,7 @@
     {
       "name": "P2",
       "dailyRequests": {"count": 0, "source": "TBD"},
-      "slo": {"maxP99Ms": 25000, "maxPodRestarts": 0, "maxMemoryRatio": 0.8},
+      "slo": {"maxP99Ms": 10000},
       "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users", "action-items", "user-content", "telemetry", "review", "chat-sessions", "conversations", "synchttp-receipts-wait"],
       "secretEnv": [
         {"name": "GITHUB_TOKEN", "secret": "prod-omi-backend-secrets", "key": "GITHUB_TOKEN"},

@@ -34,6 +34,8 @@ def boost_installed(monkeypatch, request):
 DIGEST = "sha256:" + "a" * 64
 REVISION = "a" * 40
 NAMES = [w["name"] for w in wave_plan.CONTRACT["waves"]]
+# Waves path rules can hold. The poll waves select requests by query, which needs route rules.
+PATH_NAMES = [w["name"] for w in wave_plan.CONTRACT["waves"] if not any(wave_plan.predicates(r) for r in w["routes"])]
 LISTEN = canary.ROOT + "custom-domains-api-omi-me-backend-listen-49a4-be"
 SYNC = canary.ROOT + "sync-be"
 
@@ -64,7 +66,9 @@ def test_waves_are_disjoint_cumulative_and_leave_the_canary_path_alone():
         assert {r["unit"] for r in w["routes"]} <= set(allow)
         for r in w["routes"]:
             assert r["method"] in ("GET", "HEAD", "POST")
-            if "{" in r["pattern"]:
+            if "{" in r["pattern"] and wave_plan.predicates(r):
+                assert "urlPath" not in r  # route rules hold the template itself
+            elif "{" in r["pattern"]:
                 assert r["urlPath"].endswith("*") and r["pattern"].startswith(r["urlPath"][:-1])
             else:
                 assert "urlPath" not in r
@@ -254,14 +258,32 @@ OPEN_LOOPS_BACKEND = {"backend-prod-00001": [{"name": "CALLS_RECAP_MODE", "value
                                              {"name": "REVIEW_SURFACE_MODE", "value": "on"}]}
 
 
+CONTRACT_WAVES = {w["name"]: w for w in deepcopy(wave_plan.CONTRACT["waves"])}
+
+
+def matching_backend(w):
+    """A backend revision whose drift-list names hold exactly what each precondition asks."""
+    env = {}
+    for _, pre in wave_plan.route_preconditions(w):
+        rules = pre["backendEnv"]
+        apid = {e["name"]: e["value"] for e in w["env"]}
+        env.update({n: "false" for n in rules.get("off", [])})
+        env.update({n: "off" for n in rules.get("modeOff", [])})
+        env.update({n: apid[n] for n in rules.get("sameAsApid", []) if n in apid})
+        if "levers" in rules:
+            env[rules["levers"]["name"]] = apid.get(rules["levers"]["name"], "")
+    return {"backend-prod-00001": [{"name": k, "value": v} for k, v in sorted(env.items())]}
+
+
 @pytest.fixture(autouse=True)
-def open_loops_backend(monkeypatch):
+def contract_waves_read_a_matching_backend(monkeypatch):
+    # Walks and stage tests plan the contract's waves against a backend that meets their
+    # preconditions; the drift refusals themselves are tested with explicit readings.
     real = wave_plan.backend_drift
 
     def drift(w, backend_env):
-        names = set(wave_plan.backend_env_names(w))
-        if backend_env is None and names and names <= {"CALLS_RECAP_MODE", "OPEN_LOOPS_ENABLED", "REVIEW_SURFACE_MODE"}:
-            backend_env = OPEN_LOOPS_BACKEND
+        if backend_env is None and CONTRACT_WAVES.get(w["name"]) == w:
+            backend_env = matching_backend(w)
         return real(w, backend_env)
     monkeypatch.setattr(wave_plan, "backend_drift", drift)
 
@@ -280,7 +302,7 @@ def apply(snap, patch):
     return {**snap, "pathMatchers": patch["pathMatchers"]}
 
 
-@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("name", PATH_NAMES)
 def test_plan_walks_every_wave_stage_and_back_to_zero(name):
     start = snapshot(canary.rule(100))  # the update-policy canary already serving
     live = start
@@ -295,12 +317,17 @@ def test_plan_walks_every_wave_stage_and_back_to_zero(name):
 
 def test_waves_stage_independently():
     live = snapshot()
-    for name in NAMES:
+    for name in PATH_NAMES:
         live = apply(live, wave_plan.plan(live, name, 0, 10))
     live = apply(live, wave_plan.plan(live, "2A", 10, 100))
-    assert [wave_plan.current_weight(live, n) for n in NAMES] == [100] + [10] * (len(NAMES) - 1)
+    assert [wave_plan.current_weight(live, n) for n in PATH_NAMES] == [100] + [10] * (len(PATH_NAMES) - 1)
     live = apply(live, wave_plan.plan(live, "2B", 10, 0))
-    assert [wave_plan.current_weight(live, n) for n in NAMES] == [100, 0] + [10] * (len(NAMES) - 2)
+    assert [wave_plan.current_weight(live, n) for n in PATH_NAMES] == [100, 0] + [10] * (len(PATH_NAMES) - 2)
+    # The poll waves are never live on path rules, and refuse to plan there.
+    for name in set(NAMES) - set(PATH_NAMES):
+        assert wave_plan.current_weight(live, name) == 0
+        with pytest.raises(ValueError, match="cannot express"):
+            wave_plan.plan(live, name, 0, 10)
 
 
 def test_weighted_wave_rule_splits_between_incumbent_and_apid():

@@ -31,14 +31,32 @@ OPEN_LOOPS_BACKEND = {"backend-prod-00001": [{"name": "CALLS_RECAP_MODE", "value
                                              {"name": "REVIEW_SURFACE_MODE", "value": "on"}]}
 
 
+CONTRACT_WAVES = {w["name"]: w for w in deepcopy(wave_plan.CONTRACT["waves"])}
+
+
+def matching_backend(w):
+    """A backend revision whose drift-list names hold exactly what each precondition asks."""
+    env = {}
+    for _, pre in wave_plan.route_preconditions(w):
+        rules = pre["backendEnv"]
+        apid = {e["name"]: e["value"] for e in w["env"]}
+        env.update({n: "false" for n in rules.get("off", [])})
+        env.update({n: "off" for n in rules.get("modeOff", [])})
+        env.update({n: apid[n] for n in rules.get("sameAsApid", []) if n in apid})
+        if "levers" in rules:
+            env[rules["levers"]["name"]] = apid.get(rules["levers"]["name"], "")
+    return {"backend-prod-00001": [{"name": k, "value": v} for k, v in sorted(env.items())]}
+
+
 @pytest.fixture(autouse=True)
-def open_loops_backend(monkeypatch):
+def contract_waves_read_a_matching_backend(monkeypatch):
+    # Walks and stage tests plan the contract's waves against a backend that meets their
+    # preconditions; the drift refusals themselves are tested with explicit readings.
     real = wave_plan.backend_drift
 
     def drift(w, backend_env):
-        names = set(wave_plan.backend_env_names(w))
-        if backend_env is None and names and names <= {"CALLS_RECAP_MODE", "OPEN_LOOPS_ENABLED", "REVIEW_SURFACE_MODE"}:
-            backend_env = OPEN_LOOPS_BACKEND
+        if backend_env is None and CONTRACT_WAVES.get(w["name"]) == w:
+            backend_env = matching_backend(w)
         return real(w, backend_env)
     monkeypatch.setattr(wave_plan, "backend_drift", drift)
 
@@ -316,6 +334,11 @@ def test_each_wave_walks_on_route_rules_with_one_match_rule_per_method(name):
     m = api(snap)
     for r in w["routes"]:
         probe = urlmap.sample(wave_plan.url_path(r))
+        if wave_plan.predicates(r):
+            # A predicated route moves only the requests its predicates select; its bare path stays.
+            assert urlmap.resolve(m, r["method"], probe) == {"service": canary.INCUMBENT}
+            (match,) = urlmap.native_matches([(r["method"], wave_plan.url_path(r), wave_plan.predicates(r))])
+            probe = urlmap.predicate_sample(urlmap.match_path(match), match)
         assert urlmap.resolve(m, r["method"], probe) == {"service": canary.TARGET}
         own = {x["method"] for x in w["routes"] if wave_plan.url_path(x) == wave_plan.url_path(r)}
         for method in {"POST", "PATCH", "DELETE", "OPTIONS"} - own:  # 2D and receipts-wait move POSTs
@@ -368,8 +391,10 @@ def test_path_mode_refuses_a_path_rules_cannot_express(monkeypatch):
     w = deepcopy(wave_plan.wave("2A"))
     w["routes"] = [{"unit": "updates", "method": "GET", "pattern": "/v2/x/{id}", "urlPath": "/v2/x/bp_*"}]
     monkeypatch.setitem(wave_plan.WAVES, "2A", w)
+    # Path rules cannot hold the wave, so it is not live there, and planning it refuses.
+    assert wave_plan.current_weight(live(), "2A") == 0
     with pytest.raises(ValueError, match="cannot express"):
-        wave_plan.current_weight(live(), "2A")
+        wave_plan.plan(live(), "2A", 0, 10)
 
 
 def test_guard_reads_route_rules():
@@ -723,3 +748,46 @@ def test_a_partial_segment_prefix_with_predicates_plans():
     routes = [("GET", "/v2/sync-local-files/bp_go_*", {"queryParameterMatches": [{"name": "statuses", "exactMatch": "in_progress"}]})]
     planned = urlmap.managed_plan(m, routes, 300, "apid test", 10, canary.INCUMBENT, canary.TARGET)
     assert urlmap.managed_weight(planned, routes, 300, "apid test", (0, 10, 100), canary.INCUMBENT, canary.TARGET) == 10
+
+
+# --- The poll waves (P1, P2) ---------------------------------------------------------------------
+# The Home list stays on Python until its owner closes cutoff_missing and query_invalid: every
+# default-Home page, from any client, falls through to backend at every stage.
+
+HOME_PAGES = [
+    "/v1/conversations", "/v1/conversations?limit=25&offset=0", "/v1/conversations?limit=50&offset=50",
+    "/v1/conversations?statuses=processing,completed&limit=25", "/v1/conversations?cursor=abc&limit=25",
+    "/v1/conversations?include_discarded=false&limit=1", "/v1/conversations?statuses=in_progress",
+    "/v1/conversations?limit=1", "/v1/conversations?statuses=in_progress&limit=2",
+    "/v1/conversations?statuses=in_progress,processing&limit=1",
+]
+CLIENTS = [(), (("X-App-Platform", "ios"),), (("X-App-Platform", "android"),),
+           (("X-Omi-Home-Page-Mode", "indexed"), ("X-Omi-Home-List-Transcript", "1"))]
+
+
+def walked(*names):
+    snap = converted(live(canary.rule(100)))
+    for name in names:
+        st = wave_plan.stages(wave_plan.wave(name))
+        for a, b in zip(st, st[1:]):
+            snap = apply(snap, wave_plan.plan(snap, name, a, b))
+            yield b, api(snap)
+
+
+def test_the_poll_waves_move_only_the_polls_and_never_a_home_page():
+    for weight, m in walked("P1", "P2"):
+        for url in HOME_PAGES:
+            for headers in CLIENTS:
+                assert urlmap.resolve(m, "GET", url, headers) == {"service": canary.INCUMBENT}, (weight, url, headers)
+        for url in ("/v1/conversations/abc", "/v1/conversations/abc?status_poll=0", "/v1/conversations/abc?status_poll=true",
+                    "/v1/conversations/abc?include_translations=true", "/v1/conversations/count",
+                    "/v1/conversations/abc/photos?status_poll=1"):
+            assert urlmap.resolve(m, "GET", url) == {"service": canary.INCUMBENT}, (weight, url)
+        live_waves = {r.get("description") for r in m["routeRules"]}
+        moved = [u for name, u in (("P1", "/v1/conversations?statuses=in_progress&limit=1"),
+                                   ("P2", "/v1/conversations/abc?status_poll=1")) if f"apid wave {name}" in live_waves]
+        for url in moved:
+            target = urlmap.resolve(m, "GET", url)
+            assert target == {"service": canary.TARGET} or canary.TARGET in json.dumps(target), (weight, url)
+            for method in ("HEAD", "POST", "DELETE", "OPTIONS"):
+                assert urlmap.resolve(m, method, url) == {"service": canary.INCUMBENT}

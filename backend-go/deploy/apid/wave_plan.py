@@ -148,9 +148,14 @@ def current_weight(snapshot: dict, name: str) -> int:
     if urlmap.mode(matcher) == 'route':
         return urlmap.managed_weight(matcher, routes(w), priority(name), description(name), stages(w),
                                      canary.INCUMBENT, canary.TARGET)
-    _path_mode(w)
     rules = matcher.get('pathRules', [])
     touching = [r for r in rules if own & set(r['paths'])]
+    try:
+        _path_mode(w)
+    except ValueError:
+        if touching:
+            raise
+        return 0  # path rules cannot hold this wave, so it is not live; planning it still refuses
     others = [r for r in rules if r not in touching]
     for r in others:
         for p in r['paths']:
@@ -341,6 +346,7 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffi
         matchers[matchers.index(matcher)] = planned
         return {'fingerprint': snapshot['fingerprint'], 'pathMatchers': matchers,
                 'tests': urlmap.with_tests(snapshot.get('tests', []), canary.CONTRACT['host'], planned)}
+    _path_mode(w)
     matcher['pathRules'] = [r for r in matcher.get('pathRules', []) if not own & set(r['paths'])]
     if to_weight:
         matcher['pathRules'].append(rule(w, to_weight))
