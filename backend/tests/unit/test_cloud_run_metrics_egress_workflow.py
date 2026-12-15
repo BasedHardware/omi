@@ -854,7 +854,7 @@ def sync_release(monkeypatch, tmp_path):
     }
     docs = [
         {'kind': 'Deployment', 'metadata': {'name': name}, 'spec': {'template': {'spec': {'containers': [container]}}}},
-        {'kind': 'Service', 'metadata': {'name': name}},
+        {'kind': 'Service', 'metadata': {'name': name}, 'spec': {'ports': [{'port': 9255}]}},
     ]
     snapshots = {11: (values, docs)}
     rows = [dict(revision=11, status='deployed', chart=census.CHART)]
@@ -892,7 +892,31 @@ def sync_release(monkeypatch, tmp_path):
 
     monkeypatch.setenv('RUNNER_TEMP', str(tmp_path))
     monkeypatch.setattr(census, 'helm', fake_helm)
-    monkeypatch.setattr(census, 'verify_live', lambda manifest: None)
+
+    def fake_kubectl(cmd, *args, stdin=None):
+        if cmd == 'rollout':
+            return ''
+        if cmd == 'get':
+            obj = copy.deepcopy(next(d for d in snapshots[max(snapshots)][1] if d['kind'] == args[0]))
+            meta = obj['metadata']
+            meta['resourceVersion'] = '123'
+            meta['annotations'] = {
+                'meta.helm.sh/release-name': name,
+                'meta.helm.sh/release-namespace': census.NAMESPACE,
+            }
+            if obj['kind'] == 'Service':
+                obj['spec'].update(clusterIP='10.0.0.1', clusterIPs=['10.0.0.1'])
+            else:
+                meta['annotations']['deployment.kubernetes.io/revision'] = '7'
+        else:
+            assert cmd == 'replace' and args == ('--dry-run=server', '-f', '-', '-o', 'json')
+            obj = json.loads(stdin)
+            assert obj['metadata']['resourceVersion'] == '123'
+        if obj['kind'] == 'Deployment':
+            obj['spec'].setdefault('replicas', 1)
+        return json.dumps(obj)
+
+    monkeypatch.setattr(census, 'kubectl', fake_kubectl)
     return snapshots, rows, writes
 
 
@@ -941,4 +965,35 @@ def test_sync_forward_fails_before_writes(sync_release, drift):
         census.exporter(docs)['args'][-1] = '--different'
     with pytest.raises(SystemExit):
         census.reconcile('apply', '10' if drift == 'stale' else '11')
+    assert writes == []
+
+
+@pytest.mark.parametrize('mode', ['preflight', 'apply', 'rollback'])
+@pytest.mark.parametrize('drift', ['replicas', 'env', 'annotation', 'service'])
+def test_sync_live_drift_holds_before_write(sync_release, monkeypatch, mode, drift):
+    _, _, writes = sync_release
+    if mode == 'rollback':
+        census.reconcile('apply', '11')
+        writes.clear()
+    clean = census.kubectl
+
+    def drifted(cmd, *args, stdin=None):
+        result = clean(cmd, *args, stdin=stdin)
+        if cmd != 'get':
+            return result
+        obj = json.loads(result)
+        if obj['kind'] == 'Deployment':
+            if drift == 'replicas':
+                obj['spec']['replicas'] = 2
+            if drift == 'env':
+                census.exporter([obj])['env'] = [{'name': 'OTHER', 'value': '1'}]
+            if drift == 'annotation':
+                obj['metadata']['annotations']['extra'] = 'changed'
+        elif drift == 'service':
+            obj['spec']['ports'][0]['port'] = 1234
+        return json.dumps(obj)
+
+    monkeypatch.setattr(census, 'kubectl', drifted)
+    with pytest.raises(SystemExit, match='drift'):
+        census.reconcile(mode, '' if mode == 'preflight' else '11')
     assert writes == []

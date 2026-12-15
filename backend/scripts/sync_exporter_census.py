@@ -87,13 +87,49 @@ def candidate(baseline):
     return values, manifest
 
 
+def kubectl(*args, stdin=None):
+    return subprocess.run(
+        ['kubectl', '--context', CONTEXT, '--namespace', NAMESPACE, *args],
+        input=stdin,
+        text=True,
+        stdout=subprocess.PIPE,
+        check=True,
+    ).stdout
+
+
 def verify_live(manifest):
-    command = ['kubectl', '--context', CONTEXT, '--namespace', NAMESPACE]
-    subprocess.run([*command, 'rollout', 'status', f'deployment/{RELEASE}', '--timeout=5m'], check=True)
-    live = json.loads(subprocess.check_output([*command, 'get', 'deployment', RELEASE, '-o', 'json']))
-    expected = exporter(manifest)
-    actual = exporter([live])
-    require(all(actual[key] == expected[key] for key in ('image', 'command', 'args')), 'Deployment drift')
+    require(sorted(d['kind'] for d in manifest) == ['Deployment', 'Service'], 'unexpected chart objects')
+    kubectl('rollout', 'status', f'deployment/{RELEASE}', '--timeout=5m')
+    for desired in copy.deepcopy(manifest):
+        kind = desired['kind']
+        meta = desired['metadata']
+        require(meta['name'] == RELEASE and meta.get('namespace', NAMESPACE) == NAMESPACE, 'unexpected target')
+        live = json.loads(kubectl('get', kind, RELEASE, '-o', 'json'))
+        actual = live['metadata']
+        require('deletionTimestamp' not in actual, f'{kind} terminating')
+        # Helm stamps ownership outside the rendered manifest. Bind the dry run to the
+        # object we just read and preserve only the cluster-allocated Service addresses.
+        meta['resourceVersion'] = actual['resourceVersion']
+        meta.setdefault('annotations', {}).update(
+            {
+                'meta.helm.sh/release-name': RELEASE,
+                'meta.helm.sh/release-namespace': NAMESPACE,
+            }
+        )
+        if kind == 'Service':
+            for key in ('clusterIP', 'clusterIPs'):
+                desired['spec'].setdefault(key, live['spec'][key])
+        else:
+            actual['annotations'].pop('deployment.kubernetes.io/revision', None)
+
+        # Full replacement, dry-run only. A merge would silently retain fields added
+        # out of band. Let the API server apply its own spec defaults before comparing.
+        normalized = json.loads(
+            kubectl('replace', '--dry-run=server', '-f', '-', '-o', 'json', stdin=json.dumps(desired))
+        )
+        require(normalized['spec'] == live['spec'], f'{kind} spec drift')
+        for key in ('labels', 'annotations', 'ownerReferences', 'finalizers'):
+            require(normalized['metadata'].get(key) == actual.get(key), f'{kind} {key} drift')
 
 
 def verify_pair(rows, base, marker):
