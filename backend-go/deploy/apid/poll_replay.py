@@ -110,9 +110,16 @@ def replay(lines, name):
     w = wave_plan.wave(name)
     (route,) = w['routes']
     detail = '{' in route['pattern']
-    matcher = {'defaultService': PY, 'routeRules': [{'priority': wave_plan.priority(name), 'service': APID,
-                                                      'matchRules': urlmap.native_matches(wave_plan.routes(w))}]}
+    rules = [{'priority': wave_plan.priority(name), 'service': APID, 'matchRules': urlmap.native_matches(wave_plan.routes(w))}]
+    guard_matches = []
+    if wave_plan.guards(w):
+        guard = urlmap.guard_rule(wave_plan.guards(w), wave_plan.guard_priority(name), wave_plan.description(name), PY)
+        rules.append(guard)
+        guard_matches = guard['matchRules']
+    matcher = {'defaultService': PY, 'routeRules': rules}
     rows, table, bad = 0, collections.Counter(), collections.Counter()
+    guarded = guarded_to_apid = guarded_wave_match = 0
+    wave_only = {'defaultService': PY, 'routeRules': rules[:1]}
     for line in lines:
         url = line.strip()
         if not url:
@@ -125,7 +132,14 @@ def replay(lines, name):
             kind = seg if seg in LITERALS else 'id'
         else:
             kind = 'list'
-        rule = urlmap.resolve(matcher, 'GET', path + ('?' + query if query else ''))
+        target_url = path + ('?' + query if query else '')
+        p_, q_ = urlmap.split(target_url)
+        if any(urlmap.match_rule_matches(g, 'GET', p_, r) for r in urlmap.readings(q_) for g in guard_matches):
+            # Per row: a request a guard selects never reaches apid, under any reading.
+            guarded += 1
+            guarded_wave_match += urlmap.resolve(wave_only, 'GET', target_url) != {'service': PY}
+            guarded_to_apid += any(t != {'service': PY} for t in urlmap.resolve_all(matcher, 'GET', target_url))
+        rule = urlmap.resolve(matcher, 'GET', target_url)
         rule = 'apid' if rule == {'service': APID} else ('backend' if rule == {'service': PY} else 'unverified')
         q, dropped = go_query(query)
         go = (go_detail(q) if detail else go_list(q)) if kind in ('list', 'id') else f'literal:{kind}'
@@ -133,7 +147,9 @@ def replay(lines, name):
         if rule != 'backend' and not go.startswith('served'):
             bad[' '.join(sorted(vclass(k, v) for k, v in q.items())) + f' [{kind}]'] += 1
     return {'wave': name, 'rows': rows, 'table': {'|'.join(k).rstrip('|'): v for k, v in sorted(table.items())},
-            'rule_to_go_but_go_refuses': sum(bad.values()), 'refused_shapes': dict(bad.most_common(50))}
+            'rule_to_go_but_go_refuses': sum(bad.values()), 'refused_shapes': dict(bad.most_common(50)),
+            'guarded': guarded, 'guarded_also_matching_the_wave_rule': guarded_wave_match,
+            'guarded_reaching_apid': guarded_to_apid}
 
 
 if __name__ == '__main__':

@@ -760,8 +760,8 @@ HOME_PAGES = [
     "/v1/conversations?include_discarded=false&limit=1", "/v1/conversations?statuses=in_progress",
     "/v1/conversations?limit=1", "/v1/conversations?statuses=in_progress&limit=2",
     "/v1/conversations?statuses=in_progress,processing&limit=1",
-    # P1's guard: a capture poll carrying offset stays on Python (Go refuses offset > 0).
-    "/v1/conversations?statuses=in_progress&limit=1&offset=20", "/v1/conversations?statuses=in_progress&limit=1&offset=0",
+    # P1 takes offset exact 0: a poll with offset > 0 (Go refuses it) or none stays on Python.
+    "/v1/conversations?statuses=in_progress&limit=1&offset=20", "/v1/conversations?statuses=in_progress&limit=1",
 ]
 CLIENTS = [(), (("X-App-Platform", "ios"),), (("X-App-Platform", "android"),),
            (("X-Omi-Home-Page-Mode", "indexed"), ("X-Omi-Home-List-Transcript", "1"))]
@@ -786,7 +786,7 @@ def test_the_poll_waves_move_only_the_polls_and_never_a_home_page():
                     "/v1/conversations/abc/photos?status_poll=1"):
             assert urlmap.resolve(m, "GET", url) == {"service": canary.INCUMBENT}, (weight, url)
         live_waves = {r.get("description") for r in m["routeRules"]}
-        moved = [u for name, u in (("P1", "/v1/conversations?statuses=in_progress&limit=1"),
+        moved = [u for name, u in (("P1", "/v1/conversations?statuses=in_progress&limit=1&offset=0"),
                                    ("P2", "/v1/conversations/abc?status_poll=1")) if f"apid wave {name}" in live_waves]
         for url in moved:
             target = urlmap.resolve(m, "GET", url)
@@ -888,3 +888,35 @@ def test_guards_take_no_regex_and_path_rules_refuse_them(monkeypatch):
     guard_wave(monkeypatch)
     with pytest.raises(ValueError, match="cannot express"):
         wave_plan.plan(live(), "guard-test", 0, 10)
+
+
+# The Home list as defined (not staged; lead, SCA-9191): GET /v1/conversations with offset exact 0,
+# guarded so a request carrying X-Omi-Home-Page-Mode auto or indexed (Python's cutoff write,
+# routers/conversations.py:1537-1541) stays on Python. It is not in waves.json until its owner
+# closes cutoff_missing and query_invalid; README, Poll waves.
+HOME_LIST = {"routes": [{"unit": "conversations", "method": "GET", "pattern": "/v1/conversations",
+                         "queryParameterMatches": [{"name": "offset", "exactMatch": "0"}]}],
+             "guards": [{"method": "GET", "pattern": "/v1/conversations",
+                         "headerMatches": [{"headerName": "X-Omi-Home-Page-Mode", "exactMatch": v}]} for v in ("auto", "indexed")]}
+
+
+def test_the_home_list_definition_keeps_its_guarded_and_offset_pages_on_python(monkeypatch):
+    monkeypatch.setitem(wave_plan.WAVES, "H1", {**deepcopy(wave_plan.wave("P2")), "name": "H1", **deepcopy(HOME_LIST)})
+    CONTRACT_WAVES["H1"] = wave_plan.WAVES["H1"]  # plan it against a backend that meets its preconditions
+    try:
+        snap = converted(live(canary.rule(100)))
+        st = wave_plan.stages(wave_plan.wave("H1"))
+        for a, b in zip(st, st[1:]):
+            snap = apply(snap, wave_plan.plan(snap, "H1", a, b))
+    finally:
+        del CONTRACT_WAVES["H1"]
+    # P1's rule sits above H1's guards, which sit above H1's rule.
+    assert wave_plan.priority("P1") < wave_plan.guard_priority("H1") < wave_plan.priority("H1")
+    m = api(snap)
+    apid, py = {"service": canary.TARGET}, {"service": canary.INCUMBENT}
+    assert urlmap.resolve(m, "GET", "/v1/conversations?limit=25&offset=0") == apid
+    for url, headers in (("/v1/conversations?limit=25&offset=0", (("X-Omi-Home-Page-Mode", "auto"),)),
+                         ("/v1/conversations?limit=25&offset=0", (("X-Omi-Home-Page-Mode", "indexed"),)),
+                         ("/v1/conversations?limit=25&offset=50", ()), ("/v1/conversations?limit=25", ())):
+        assert urlmap.resolve(m, "GET", url, headers) == py, (url, headers)
+    assert urlmap.resolve(m, "GET", "/v1/conversations?limit=25&offset=0", (("X-Omi-Home-Page-Mode", "legacy"),)) == apid

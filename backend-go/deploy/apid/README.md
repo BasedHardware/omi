@@ -394,7 +394,7 @@ Each wave lists its whole cumulative `canary.allowlist`, and each is one path ru
 | 2C | `review`, `chat-sessions`, `conversations` (loaded; none of its routes is in 2C) | 4 | `/v1/entities`, `/v1/review/open-loops`, `/v1/review/changes`, `/v1/users/stats/chat-messages` (`/v1/conversations/count`, `/v1/conversations/hidden-noise-counts` and `/v2/desktop/messages/reconcile` are out: see below) |
 | 2D | none | 9 (POST) | desktop: `/v2/agent/provision`, `/v2/agent/vm/stop-self`; edge: `/v1/jit/trigger-feedback`, `/v1/jit/proactivity/reservations`, `/v1/proactivity/items/*` (`{item_id}/outcomes`); staged-tasks: `/v1/staged-tasks/migrate`, `/v1/staged-tasks/migrate-conversation-items`, `/v1/action-items/restore-legacy-conversation-items`, `/v1/candidates/migrate-staged` |
 | receipts-wait | `synchttp-receipts-wait` | 1 (POST) | `/v2/sync-local-files/receipts/wait`, stages 0, 10, 50, 100 |
-| P1 | none (`conversations` already loads) | 1 | route rules only: `GET /v1/conversations` with `statuses` exact `in_progress` and `limit` exact `1` (the capture poll) |
+| P1 | none (`conversations` already loads) | 1 | route rules only: `GET /v1/conversations` with `statuses` exact `in_progress`, `limit` exact `1` and `offset` exact `0` (the capture poll) |
 | P2 | none | 1 | route rules only: `GET /v1/conversations/{conversation_id}` with `status_poll` exact `1` (the detail status poll) |
 
 `GET /v1/conversations/count` left 2C on 2026-12-15 (SCA-9191). Go walks up to 2,000 candidate
@@ -499,21 +499,35 @@ Android, indexed with the compact transcript) still reach `backend`.
 
 | Wave | Rows | Rule sends to apid | Unverified reading | Sent to Go, refused by Go on shape |
 | --- | ---: | ---: | ---: | ---: |
-| P1 | 308,723 | 270,569 | 0 | **0** |
-| P2 | P2_ROWS | P2_APID | P2_UNVERIFIED | **P2_REFUSED** |
+| P1 | 308,723 | 268,932 | 0 | **0** |
+| P2 | 493,686 | 6,034 | 0 | **0** |
 
-P2_NOTES
+- **P2.** 476,820 detail reads carry no `status_poll=1`. Go refuses those at `decodeDetail` (`unit.go:177`), which shows only in the request metric, but they stay on Python. 293 are `/v1/conversations/count` and also stay. No status poll carried `source`.
 
 - **Go's P1 shape decision**, on lane/apid-conv-home (#28710):
   - `list.go` `decodeList` refuses `query_invalid` and `date_offset`, and `queryValue` reads the last value of a repeated parameter.
   - `adapters/conversationviews/capture.go` `listPage` refuses `CursorPartial`, which P1's levers hold off, and a compact transcript with indexed list reads, which P1's backend precondition holds off.
   - `readmodel/pagefill/pagefill.go:185-186` refuses `offset > 0`.
 - **Go's P2 shape decision:** `api/conversations/unit.go` `detailShape` serves only `status_poll` once and equal to `1`, with neither `include_translations` nor `translation_cursor`.
-- **Latent, 0 in 24 h:** a capture poll that also carries `offset > 0` matches P1 and Go answers it 503. The load balancer cannot keep it on Python:
-  - a query predicate cannot test that a parameter is absent;
-  - a second, backend-bound rule is outside the one-rule-per-wave planner.
-
-  P1 waits on Go serving that page (conversations lane) or the lead's call.
+- **P1 takes `offset` exact `0`, not a guard.** The app's capture poll always sends
+  `offset=0`: 268,932 of 270,569 polls carry it, and the other 1,637 come from non-app clients
+  with no `offset`. Go refuses `offset > 0`, so the rule matches `offset=0` only. A poll with any
+  other `offset`, or none, never matches and stays on Python. An `offset`-present guard would
+  have sent 99.4% of the polls back to Python.
+- **Residual, accepted (lead, SCA-9191): a repeated `offset`**, such as
+  `offset=0&offset=5`. The load balancer may match the first value while Go reads the last and
+  refuses the page. It takes a hand-built request; no client sends it (0 in 24 h), and
+  `poll_replay.py` keeps counting the shape. **Runbook:** on a staged P1 (or Home-list) wave,
+  `omi_apid_conversation_read_deferred_total{reason="unsupported_shape"}` above 0 means the URL
+  map let such an `offset` through. Look before advancing the stage.
+- **The Home list, defined but not staged.** `GET /v1/conversations` with `offset` exact `0`
+  (99.0% of first pages send `offset=0` explicitly: 28,880 of 29,179). Guards send
+  `X-Omi-Home-Page-Mode` `auto` and `indexed` to Python, because those values reach Python's
+  cutoff write (`routers/conversations.py:1537-1541`; only the app sends the header, as `auto`).
+  The definition is `HOME_LIST` in `test_urlmap.py`, which walks it through every stage and checks
+  that P1's rule sits above its guards. It stays out of `waves.json` until the Home owner closes
+  `cutoff_missing` and `query_invalid`. Go also refuses `pending_audio_card` on a phone first page
+  (`X-App-Platform` `ios`/`android`, sent on every app request); no guard here covers that yet.
 - **Units and env:** both waves load no new unit. Their env pins apid's conversation settings to the serving backend's, read at `ro-prod` 2026-12-15T12:32-12:43Z (`test_wave_plan.py` `PROD_BACKEND`), and the `conversation-reads` precondition re-reads them at every stage. The chart now accepts those names.
 
 ### Prerequisites per wave

@@ -484,7 +484,8 @@ def test_boosted_rate_limits_match_python():
 def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ceiling():
     # Half of a 10% hour of measured 24 h traffic (lead decision, SCA-9164), floor 10, ceiling 300.
     sized = {w["name"]: wave_plan.slo(w)["minCanaryRequests"] for w in wave_plan.CONTRACT["waves"]}
-    assert sized == {"2A": 128, "2B": 300, "2C": 10, "2D": 10, "receipts-wait": 300}
+    assert sized == {"2A": 128, "2B": 300, "2C": 10, "2D": 10, "receipts-wait": 300, "P1": 300, "P2": 12}
+    assert int(6034 / 24 * 0.10 / 2) == 12  # P2, sized
     assert int(61644 / 24 * 0.10 / 2) == 128  # 2A, sized
     assert 2638 / 24 * 0.10 / 2 < 10 <= 2638 / 24 * 0.10  # 2C: the floor, and still plannable
     assert [w["name"] for w in wave_plan.CONTRACT["waves"] if wave_plan.low_traffic(w)] == ["2D"]
