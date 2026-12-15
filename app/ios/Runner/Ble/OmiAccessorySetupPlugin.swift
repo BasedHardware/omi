@@ -52,8 +52,8 @@ enum OmiAccessoryCatalog {
         Entry(deviceType: "limitless", name: "Limitless Pendant", asset: "assets/images/limitless.png",
               serviceUuid: "632DE001-604C-446B-A80F-7963E950F3FB", companyId: nil, manufacturerData: nil),
         // The same pendant by its over-the-air name "Pendant" and the 0xFFFF company id its manufacturer
-        // data starts with, for pendants the service descriptor never finds (omi#27313). Offered only
-        // where the app lists finds itself (`offered`), so one pendant is never two rows.
+        // data starts with, for pendants the service descriptor never finds (omi#27313). On iOS
+        // versions below 26.1, the system picker may show a row for each matching descriptor.
         Entry(deviceType: "limitless", name: "Limitless Pendant", asset: "assets/images/limitless.png",
               serviceUuid: nil, companyId: 0xFFFF, manufacturerData: nil, bluetoothName: "Pendant"),
         Entry(deviceType: "plaud", name: "PLAUD", asset: "assets/images/plaud_note_pin.webp",
@@ -68,12 +68,6 @@ enum OmiAccessoryCatalog {
         Entry(deviceType: "friendPendant", name: "Friend", asset: "assets/images/friend-pendant.webp",
               serviceUuid: "1A3FD0E7-B1F3-AC9E-2E49-B647B2C4F8DA", companyId: nil, manufacturerData: nil),
     ]
-
-    /// The entries a pick offers. Below iOS 26.1 the sheet lists its finds itself, and a pendant both
-    /// Limitless descriptors find could show twice there, so the name entry needs the app's filtering.
-    static func offered(filtering: Bool) -> [Entry] {
-        entries.filter { filtering || $0.bluetoothName == nil }
-    }
 
     #if canImport(AccessorySetupKit)
     /// The entry whose descriptor found [descriptor].
@@ -808,7 +802,7 @@ private final class OmiAccessorySessionCore {
         // to discover nearby accessories first; that consent was accepted on device (2026-12-01).
         let filtering: Bool
         if #available(iOS 26.1, *) { filtering = true } else { filtering = false }
-        let items = OmiAccessoryCatalog.offered(filtering: filtering).map { entry in
+        let items = OmiAccessoryCatalog.entries.map { entry in
             let descriptor = Self.descriptor(for: entry)
             descriptor.bluetoothRange = .default
             return ASPickerDisplayItem(
