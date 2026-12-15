@@ -17513,4 +17513,10 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Proyek';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Menunggu untuk diunggah';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Hanya di perangkat';
 }

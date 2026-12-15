@@ -17560,4 +17560,10 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'ప్రాజెక్ట్';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'అప్‌లోడ్ కోసం వేచి ఉంది';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'డివైస్‌లో మాత్రమే';
 }

@@ -17553,4 +17553,10 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekt';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Feltöltésre vár';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Csak az eszközön';
 }

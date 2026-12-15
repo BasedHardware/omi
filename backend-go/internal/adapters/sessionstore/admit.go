@@ -168,7 +168,7 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 		return out, err
 	}
 	if sealed {
-		return out, queue.ErrState
+		return out, ErrEpochSealed
 	}
 	if details.ContentID != "" {
 		var err error

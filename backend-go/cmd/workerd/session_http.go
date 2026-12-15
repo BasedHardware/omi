@@ -27,14 +27,15 @@ const (
 )
 
 type sessionHTTP struct {
-	intake        session.Intake
-	store         *sessionstore.Store
-	queue         *queue.Store
-	secret        []byte
-	clock         session.Clock
-	vendor        map[session.Route]sessionVendor
-	observeIntake func(outcome string)
-	admitUpload   func(context.Context, string, []sessionprivacy.Capture, float64, func() error) error
+	intake         session.Intake
+	store          *sessionstore.Store
+	queue          *queue.Store
+	secret         []byte
+	clock          session.Clock
+	vendor         map[session.Route]sessionVendor
+	observeIntake  func(outcome string)
+	observeCustody func(reason string)
+	admitUpload    func(context.Context, string, []sessionprivacy.Capture, float64, func() error) error
 	// byok admits uploads whose owner proof claims BYOK funding. When false
 	// (the GO_BATCH_SESSION_BYOK=off kill switch) they are refused with 403.
 	byok bool
@@ -179,6 +180,14 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		return err
 	}
 	err := s.admitUpload(ctx, uid, spans, session.CaptureGap.Seconds(), upload)
+	if s.observeCustody != nil && details.Kind == session.ExternalUpload {
+		switch {
+		case errors.Is(err, sessionstore.ErrEpochSealed):
+			s.observeCustody("epoch_sealed")
+		case errors.Is(err, sessionstore.ErrReceiptConflict):
+			s.observeCustody("receipt_conflict")
+		}
+	}
 	if s.observeIntake != nil {
 		switch {
 		case err == nil:
@@ -328,6 +337,9 @@ func (s sessionHTTP) seal(w http.ResponseWriter, r *http.Request, uid string) {
 	defer cancel()
 	drained, err := s.store.SealEpoch(ctx, uid, request.Epoch)
 	if err != nil {
+		if s.observeCustody != nil && !errors.Is(err, queue.ErrErased) && !errors.Is(err, session.ErrDeleted) {
+			s.observeCustody("seal_error")
+		}
 		batchComputeError(w, http.StatusServiceUnavailable)
 		return
 	}
@@ -335,6 +347,9 @@ func (s sessionHTTP) seal(w http.ResponseWriter, r *http.Request, uid string) {
 	if drained {
 		page, err := s.store.SealedReceipts(ctx, uid, request.Epoch, request.After)
 		if err != nil {
+			if s.observeCustody != nil {
+				s.observeCustody("sealed_receipts_error")
+			}
 			batchComputeError(w, http.StatusServiceUnavailable)
 			return
 		}

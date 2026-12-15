@@ -17544,4 +17544,10 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekt';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Oczekuje na przesłanie';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Tylko na urządzeniu';
 }

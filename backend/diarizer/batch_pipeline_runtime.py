@@ -318,6 +318,24 @@ async def supervise(
             await run_blocking(db_executor, worker_sampler_lease.release)
 
 
+# SIGTERM stops new pulls at once and lets the current chain finish. A chain
+# still running after this many seconds is abandoned: its leases are refunded
+# (no attempt charge, claimable at once) and the process exits without waiting
+# for CUDA. The chart's terminationGracePeriodSeconds (480) leaves room for that.
+DRAIN_DEADLINE_SECONDS = 360
+
+
+async def abandon_after(seconds: float, pump: Callable[[], Any], exit: Callable[[int], None] = os._exit) -> None:
+    """Refund what the pump still holds, then exit; cancelled if the drain finishes first."""
+    await asyncio.sleep(seconds)
+    current = pump()
+    refunded = await current.refund_held() if current is not None else 0
+    logger.warning('event=batch_worker_drain outcome=deadline refunded=%d', refunded)
+    # os._exit: the abandoned chain's executor thread cannot be joined, and an
+    # ordinary interpreter exit would wait for it.
+    exit(0)
+
+
 async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, state: RuntimeState) -> None:
     try:
         await run_blocking(db_executor, advertise, store)
@@ -328,10 +346,15 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
         raise ValueError('worker deployment requires the dedicated batch GPU pool')
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()
+    pump = None
+    deadline = None
 
     def stop():
+        nonlocal deadline
         state.stopping = True
         stop_event.set()
+        if deadline is None:
+            deadline = loop.create_task(abandon_after(DRAIN_DEADLINE_SECONDS, lambda: pump))
 
     def fatal():
         state.fatal = True
@@ -405,6 +428,8 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             worker_sampler_lease=worker_sampler_lease,
         )
     finally:
+        if deadline is not None:
+            deadline.cancel()
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.remove_signal_handler(sig)
 

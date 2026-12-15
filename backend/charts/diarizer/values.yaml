@@ -8,6 +8,8 @@ shadowCanary: false
 
 # This will set the replicaset count more information can be found here: https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/
 replicaCount: 1
+# 15s preStop, then uvicorn finishes in-flight requests before SIGKILL.
+terminationGracePeriodSeconds: 120
 
 # One fixed warm Deployment in this SAME Helm release. Derives its image,
 # runtime settings and probes from the primary, so every deploy rolls both.
