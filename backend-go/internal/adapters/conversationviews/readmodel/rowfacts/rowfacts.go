@@ -11,7 +11,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"strconv"
 	"sync"
@@ -176,7 +175,7 @@ func (f *facts) readZone() (*string, error) {
 		}
 		zone = ""
 		if found {
-			zone = pyStr(fields["time_zone"])
+			zone = storedZone(fields["time_zone"])
 		}
 		f.zones.set(f.owner, zone, f.clk.Now())
 	}
@@ -191,17 +190,16 @@ func optional(zone string) *string {
 	return &zone
 }
 
-// pyStr is `str(tz) if tz else ”`. A stored time_zone is a string or absent; any other
-// value is rendered with fmt, which is unproven against Python's str().
-func pyStr(v any) string {
-	switch value := v.(type) {
-	case nil:
-		return ""
-	case string:
-		return value
-	default:
-		return fmt.Sprint(value)
+// storedZone is the zone a stored time_zone leaves the title with. Python stores str(tz)
+// (notifications.py get_cached_user_time_zone) and resolves it with ZoneInfo, falling back
+// to UTC when that raises (deterministic_minimum.py _resolve_zone). No IANA key is the str()
+// of a number, bool, map or list, so every non-string value ends in UTC, the same title as
+// no zone: testdata/zone_vectors.json records that from Python's fallback_title.
+func storedZone(v any) string {
+	if zone, ok := v.(string); ok {
+		return zone
 	}
+	return ""
 }
 
 // overlay is the read half of transcripts.project: the inline overlay's source, or

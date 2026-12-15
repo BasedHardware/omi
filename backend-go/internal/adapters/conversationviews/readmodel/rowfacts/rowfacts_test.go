@@ -8,8 +8,10 @@ package rowfacts
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -116,6 +118,41 @@ func TestTimeZone(t *testing.T) {
 				t.Fatalf("next request zone %v gets %d", got, next.gets)
 			}
 		})
+	}
+}
+
+// TestNonStringZoneIsUTC replays testdata/zone_vectors.json, recorded from Python's
+// fallback_title: every non-string stored time_zone renders the same title as no zone.
+func TestNonStringZoneIsUTC(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("testdata/zone_vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recorded struct {
+		ControlDiffers bool `json:"control_differs"`
+		Vectors        []struct {
+			Name      string `json:"name"`
+			Value     any    `json:"value"`
+			SameAsUTC bool   `json:"same_as_utc"`
+		} `json:"vectors"`
+	}
+	if err := json.Unmarshal(raw, &recorded); err != nil {
+		t.Fatal(err)
+	}
+	if !recorded.ControlDiffers || len(recorded.Vectors) != 11 {
+		t.Fatalf("vectors do not discriminate: %+v", recorded)
+	}
+	for _, vector := range recorded.Vectors {
+		value := vector.Value
+		if number, ok := value.(float64); ok && strings.HasPrefix(vector.Name, "int") {
+			value = int64(number) // docstore decodes a Firestore integer as int64
+		}
+		store := &fakeStore{docs: map[string]map[string]any{"": {"time_zone": value}}}
+		got := zoneOf(t, request(store, NewZoneCache(4), start(), nil))
+		if !vector.SameAsUTC || got != nil {
+			t.Errorf("%s: python same_as_utc=%v, go zone %v", vector.Name, vector.SameAsUTC, got)
+		}
 	}
 }
 
