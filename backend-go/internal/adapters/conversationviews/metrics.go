@@ -47,3 +47,11 @@ func (m *ReadMetrics) truncated(route, cause string) {
 		m.truncatedTotal.WithLabelValues(route, cause).Inc()
 	}
 }
+
+// missingCutoff counts a negotiated Home read answered legacy because no usable cutoff is
+// stored: Python would certify and create one, a write Go does not make.
+func (m *ReadMetrics) missingCutoff() {
+	if m != nil {
+		m.cutoffMissing.Inc()
+	}
+}

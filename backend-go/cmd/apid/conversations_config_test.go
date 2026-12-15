@@ -131,3 +131,32 @@ func TestConversationsConfigureNeverBlocksOnTheCursorLever(t *testing.T) {
 		t.Fatalf("partial cursor lever: %d %v %s", res.Code, res.Header(), res.Body)
 	}
 }
+
+// The list's Python switches are read once, at Python's defaults: OMI_LIST_LEAN_SKIP_ENABLED is
+// on unless 0/false/off/no; OMI_INDEXED_LIST_READS_ENABLED is off unless 1/true/on/yes; the
+// Home negotiation sees its variables by presence.
+func TestConversationListSwitches(t *testing.T) {
+	for _, tc := range []struct {
+		lean, indexed     string
+		wantLean, wantIdx bool
+	}{
+		{"", "", true, false},
+		{"on", "on", true, true},
+		{" No ", "TRUE", false, true},
+		{"0", "maybe", false, false},
+	} {
+		t.Setenv("OMI_LIST_LEAN_SKIP_ENABLED", tc.lean)
+		t.Setenv("OMI_INDEXED_LIST_READS_ENABLED", tc.indexed)
+		t.Setenv("CONVERSATIONS_V3_STAGE", "")
+		cfg := conversationListConfig("synthetic-secret-0123456789abcdef")
+		if cfg.LeanSkip != tc.wantLean || cfg.IndexedListReads != tc.wantIdx {
+			t.Errorf("lean %q indexed %q: %v %v", tc.lean, tc.indexed, cfg.LeanSkip, cfg.IndexedListReads)
+		}
+		if value, set := cfg.Env("CONVERSATIONS_V3_STAGE"); !set || value != "" {
+			t.Errorf("CONVERSATIONS_V3_STAGE set empty: %q %v", value, set)
+		}
+		if _, set := cfg.Env("CONVERSATIONS_V3_HOLDOUT"); set {
+			t.Error("an unset variable must read as unset")
+		}
+	}
+}

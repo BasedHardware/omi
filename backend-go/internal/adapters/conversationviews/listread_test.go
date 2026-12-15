@@ -3,6 +3,7 @@ package conversationviews
 import (
 	"bytes"
 	"compress/zlib"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -19,6 +21,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/convwire"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homemode"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homeproject"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/pagecursor"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowfacts"
@@ -28,6 +31,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
 
 const listSecret = "synthetic-list-secret-0123456789abcdef"
@@ -250,7 +254,7 @@ func TestListPagefillErrors(t *testing.T) {
 	f := newListFixture(t, clock.Fixed{T: listNow}, func(c *ListConfig) { c.MaxDocuments = 0 })
 	f.capture("row", listNow.Add(-time.Hour), nil)
 	call := apitest.CallForTest(t, ownerID)
-	_, err := f.store.CapturePage(t.Context(), call, conversations.Filter{Limit: 1, Offset: 1, Statuses: []string{"in_progress"}})
+	_, err := f.store.ListPage(t.Context(), call, conversations.Filter{Limit: 1, Offset: 1, Statuses: []string{"in_progress"}})
 	if !errors.Is(err, conversations.ErrUnsupported) || f.refused(reasonUnsupported) != 1 {
 		t.Errorf("offset page: %v, counted %v", err, f.refused(reasonUnsupported))
 	}
@@ -356,5 +360,60 @@ func TestReadMetricNames(t *testing.T) {
 		if !names[name] {
 			t.Errorf("missing %s in %v", name, names)
 		}
+	}
+}
+
+// A list request Go does not answer as Python does stays on Python (503, no Retry-After),
+// counted by reason: an invalid or offset-dated query, compact Home rows under
+// OMI_INDEXED_LIST_READS_ENABLED, the default Home without Redis for its client markers, and
+// the phone app's first v3 Home page, which Python's pending_audio_card experiment may lead.
+func TestListStaysOnPython(t *testing.T) {
+	t.Parallel()
+	send := func(f listFixture, query string, header map[string]string) int {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/conversations?"+query, nil)
+		req.Header.Set("Authorization", apitest.Bearer(ownerID))
+		for k, v := range header {
+			req.Header.Set(k, v)
+		}
+		res := httptest.NewRecorder()
+		f.kit.Handler().ServeHTTP(res, req)
+		return res.Code
+	}
+	f := newListFixture(t, clock.Fixed{T: listNow}, func(c *ListConfig) { c.IndexedListReads = true })
+	for _, tc := range []struct {
+		query, reason string
+		header        map[string]string
+	}{
+		{"limit=0", "query_invalid", nil},
+		{"start_date=2026-12-05T00:00:00%2B05:30", "date_offset", nil},
+		{"statuses=completed", reasonCompactRows, map[string]string{"X-Omi-Home-List-Transcript": "1"}},
+		{"", reasonRedisUnset, nil},
+	} {
+		if code := send(f, tc.query, tc.header); code != http.StatusServiceUnavailable || f.refused(tc.reason) != 1 {
+			t.Errorf("%s: %d, counted %v", tc.reason, code, f.refused(tc.reason))
+		}
+	}
+	rc := redistest.Open(t, os.Getenv)
+	// Stage "all" admits an owner whose app has said it is v3-capable (client_capability.py).
+	marker := "conversations_v3:client_capable:" + ownerID
+	if _, err := rc.Do(t.Context(), "SET", marker, "1", "EX", "60"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := rc.Do(context.Background(), "DEL", marker); err != nil {
+			t.Log(err)
+		}
+	})
+	v3 := map[string]string{homemode.EnvV3: "on", homemode.EnvV3Stage: "all", homemode.EnvV3Holdout: "false"}
+	g := newListFixture(t, clock.Fixed{T: listNow}, func(c *ListConfig) {
+		c.Redis, c.Caches = rc, homemode.NewCaches(4)
+		c.Env = func(key string) (string, bool) { v, ok := v3[key]; return v, ok }
+	})
+	if code := send(g, "", map[string]string{"X-App-Platform": "iOS"}); code != http.StatusServiceUnavailable || g.refused(reasonPendingAudioList) != 1 {
+		t.Errorf("pending audio card: %d, counted %v", code, g.refused(reasonPendingAudioList))
+	}
+	// The desktop app and a cursor page are not led by the card.
+	if code := send(g, "", map[string]string{"X-App-Platform": "macos"}); code != http.StatusOK {
+		t.Errorf("desktop v3 Home: %d", code)
 	}
 }

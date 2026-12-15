@@ -5,12 +5,14 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homemode"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homeproject"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/pagecursor"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowfacts"
@@ -71,6 +73,29 @@ func conversationListConfig(secret string) conversationviews.ListConfig {
 		Zones:         rowfacts.NewZoneCache(conversationZoneOwners),
 		// config/conversations_v3.py live_recap_enabled; the detail route's live summary.
 		LiveRecapCohort: cohort, LiveRecapSet: cohortSet,
+		// database/conversations.py:1483-1485: unset is on.
+		LeanSkip: !slices.Contains([]string{"0", "false", "off", "no"}, strings.ToLower(strings.TrimSpace(os.Getenv("OMI_LIST_LEAN_SKIP_ENABLED")))),
+		// utils/other/list_budget.py indexed_list_reads_enabled: unset is off.
+		IndexedListReads: slices.Contains([]string{"1", "true", "on", "yes"}, strings.ToLower(strings.TrimSpace(os.Getenv("OMI_INDEXED_LIST_READS_ENABLED")))),
+		Caches:           homemode.NewCaches(conversationZoneOwners),
+		Env:              homeEnv(os.LookupEnv),
+	}
+}
+
+// homeEnv is the Home negotiation's environment, read once: homemode's variables, by presence.
+func homeEnv(lookup func(string) (string, bool)) func(string) (string, bool) {
+	env := map[string]string{}
+	for _, key := range []string{
+		homemode.EnvV3, homemode.EnvV3Stage, homemode.EnvV3Holdout, homemode.EnvV3Allowlist, homemode.EnvRolloutStage,
+		homemode.EnvIndexEnabled, homemode.EnvIndexOwners, homemode.EnvIndexPercent, homemode.EnvIndexStage, homemode.EnvIndexWriterSet,
+	} {
+		if value, set := lookup(key); set {
+			env[key] = value
+		}
+	}
+	return func(key string) (string, bool) {
+		value, set := env[key]
+		return value, set
 	}
 }
 

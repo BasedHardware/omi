@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	dto "github.com/prometheus/client_model/go"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homemode"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homeproject"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/pagecursor"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/readmodeltest"
@@ -32,6 +34,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
 
 const (
@@ -41,15 +44,24 @@ const (
 	corpusSecret = "test-encryption-secret-for-e2e-testing-32chars!"
 )
 
+// corpusDoc is one seeded Firestore document: its fields as Firestore values.
+type corpusDoc struct {
+	Fields map[string]json.RawMessage `json:"fields"`
+}
+
 // corpusCase is the part of a recorded parity-case/v1 file the replay reads.
 type corpusCase struct {
 	ID    string `json:"id"`
 	Given struct {
-		Clock     string            `json:"clock"`
-		Env       map[string]string `json:"env"`
-		Firestore map[string]struct {
-			Fields map[string]json.RawMessage `json:"fields"`
-		} `json:"firestore"`
+		Clock     string               `json:"clock"`
+		Env       map[string]string    `json:"env"`
+		Firestore map[string]corpusDoc `json:"firestore"`
+		// Packed is a large seed: gzip+base64 of the same path → document map.
+		Packed *struct {
+			Encoding string `json:"encoding"`
+			Data     string `json:"data"`
+		} `json:"firestore_packed"`
+		Redis map[string]string `json:"redis"`
 	} `json:"given"`
 	When struct {
 		Method  string      `json:"method"`
@@ -152,7 +164,11 @@ func corpusCursorLever(env map[string]string) bool {
 func serveCase(t *testing.T, c corpusCase, adapter bool) corpusReply {
 	t.Helper()
 	bench := docstoretest.Open(t) // skips without FIRESTORE_EMULATOR_HOST; never a real project
-	for path, doc := range c.Given.Firestore {
+	docs := c.Given.Firestore
+	if p := c.Given.Packed; p != nil {
+		docs = unpackSeed(t, c.ID, p.Encoding, p.Data)
+	}
+	for path, doc := range docs {
 		fields := make(map[string]any, len(doc.Fields))
 		for name, raw := range doc.Fields {
 			value, err := readmodeltest.DecodeValue(raw)
@@ -174,18 +190,26 @@ func serveCase(t *testing.T, c corpusCase, adapter bool) corpusReply {
 	if err != nil {
 		t.Fatal(err)
 	}
-	docs, reads := meteredStore(t, bench)
+	metered, reads := meteredStore(t, bench)
+	rc := redistest.Open(t, os.Getenv) // skips without REDIS_TEST_ADDR unless TEST_REDIS_REQUIRED=1
+	seedRedis(t, rc, c.Given.Redis)
 	home := readmodel.HomeConfig{}
 	for _, key := range homeproject.ConfigKeys() {
 		if value, set := c.Given.Env[key]; set {
 			home[key] = value
 		}
 	}
-	store := New(docs, crypt.New(corpusSecret)).WithList(ListConfig{
+	store := New(metered, crypt.New(corpusSecret)).WithList(ListConfig{
 		Cursor: pagecursor.New([]byte(corpusSecret), time.Hour), CursorEnabled: corpusCursorLever(c.Given.Env),
-		MaxDocuments: 25_000, ReadBudget: 24 * time.Second, Home: home, Zones: rowfacts.NewZoneCache(16),
+		MaxDocuments: corpusMaxDocuments(c.Given.Env), ReadBudget: corpusReadBudget(c.Given.Env), Home: home, Zones: rowfacts.NewZoneCache(16),
 		LiveRecapCohort: c.Given.Env["CONVERSATIONS_V3_LIVE_RECAP_COHORT"],
 		LiveRecapSet:    hasKey(c.Given.Env, "CONVERSATIONS_V3_LIVE_RECAP_COHORT"),
+		LeanSkip:        !slices.Contains([]string{"0", "false", "off", "no"}, strings.ToLower(strings.TrimSpace(c.Given.Env["OMI_LIST_LEAN_SKIP_ENABLED"]))),
+		Redis:           rc, Caches: homemode.NewCaches(16),
+		Env: func(key string) (string, bool) {
+			value, set := c.Given.Env[key]
+			return value, set
+		},
 	}, clk, metrics)
 	if stage := c.Given.Env["OMI_ENV_STAGE"]; stage != "" {
 		// read_admissions reads batch jobs only on the prod and dev stages, as Python ran.
@@ -195,7 +219,7 @@ func serveCase(t *testing.T, c corpusCase, adapter bool) corpusReply {
 		return adapterDetail(t, c, store, reads)
 	}
 	kit, err := apitest.Mount(conversations.Unit(store, clk), apitest.Deps{
-		Gate: markerGate{docs}, Limiter: apitest.Unlimited{}, Clock: clk,
+		Gate: markerGate{metered}, Limiter: apitest.Unlimited{}, Clock: clk,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -213,7 +237,11 @@ func serveCase(t *testing.T, c corpusCase, adapter bool) corpusReply {
 	reply := corpusReply{status: res.Code, header: res.Header(), body: res.Body.Bytes(), reads: *reads}
 	if reason, ok := acceptedRefusals[c.ID]; ok {
 		var counted dto.Metric
-		if err := metrics.refusedTotal.WithLabelValues(routeDetail, reason).Write(&counted); err != nil {
+		route := routeDetail
+		if c.When.Path == "/v1/conversations" {
+			route = routeList
+		}
+		if err := metrics.refusedTotal.WithLabelValues(route, reason).Write(&counted); err != nil {
 			t.Fatal(err)
 		}
 		if counted.GetCounter().GetValue() == 1 {
@@ -266,7 +294,11 @@ func maskStamps(v any, window [2]time.Time) any {
 func corpusMismatch(t *testing.T, c corpusCase, got corpusReply, window [2]time.Time) string {
 	t.Helper()
 	if diff, pinned := acceptedRefusal(c, got); pinned {
-		if diff == "" && (got.header.Get("Retry-After") != "2" || !strings.Contains(string(got.body), "Conversation projection unavailable")) {
+		retry := "2"
+		if stays[acceptedRefusals[c.ID]] {
+			retry = ""
+		}
+		if diff == "" && (got.header.Get("Retry-After") != retry || !strings.Contains(string(got.body), "Conversation projection unavailable")) {
 			diff = "refusal answer: Retry-After " + got.header.Get("Retry-After") + ", body " + string(got.body)
 		}
 		return diff
@@ -399,24 +431,6 @@ func replayCorpus(t *testing.T, cases []corpusCase, adapter bool) {
 
 // adapterMismatch compares an adapter answer with Python's: the status, and the canonical body
 // of a served row.
-// acceptedRefusals are recorded rows Python serves that Go refuses by design, each for one
-// named, counted reason: a UTF-16 multipart part Python's json.loads transcodes and Go does not
-// (unprovable).
-var acceptedRefusals = map[string]string{
-	"conversations-read-detail-poll-unprovable-utf16": reasonUnprovable,
-}
-
-// acceptedRefusal checks a pinned row's answer: the counted 503, never a body or another reason.
-func acceptedRefusal(c corpusCase, got corpusReply) (string, bool) {
-	reason, ok := acceptedRefusals[c.ID]
-	if !ok || c.Then.Status != http.StatusOK {
-		return "", false
-	}
-	if got.status != http.StatusServiceUnavailable || got.refused != reason {
-		return "want the counted refusal " + reason + ", got status " + strconv.Itoa(got.status) + " " + got.refused, true
-	}
-	return "", true
-}
 
 func adapterMismatch(t *testing.T, c corpusCase, got corpusReply, window [2]time.Time) string {
 	t.Helper()

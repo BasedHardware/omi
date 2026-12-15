@@ -6,15 +6,20 @@ This unit is the Go read model behind `GET /v1/conversations` and `GET /v1/conve
 What serves today: nothing in production. Merged into this branch, not yet routed:
 - **I1** (#28675): the capture poll (`statuses=in_progress&limit=1&offset=0`, no cursor) through the list chain below, on the legacy Home arm without `homemode`.
 - **I2** (#28679, merged 2026-12-15 as `70444ed22bf2`): the detail poll, `GET /v1/conversations/{id}?status_poll=1`. A `source=` read and every other detail shape answer `ErrUnsupported` and stay on Python. Its corpus: 26/26 poll cases through the handler, and the other 12 detail cases at `DetailBody` (lane R's 13 detail-path seeds included); Go bills fewer reads than Python on every case.
-- Home (I3), I4 and I6 are open; I5 is cut.
+- **I3** (open PR): every `GET /v1/conversations` at offset 0 or with a cursor, in every Home mode, through `homemode` → the page fill (with `pagefill.Scout` while `OMI_LIST_LEAN_SKIP_ENABLED` is on) → `homeproject.ListRow` → the wire. An offset page stays on Python (`unsupported_shape`). Corpus: 48/48 list cases byte-equal through the handler; the default Home bills one read more than Python (homemode's own fenced transaction), and `hidden-run-page1` reads one window past the hidden cap.
+- I4 and I6 are open; I5 is cut.
 
 Refusals on the served shapes. `ErrUnsupported` keeps the request on Python (never a 5xx); a counted refusal answers 503 with `Retry-After: 2` and increments `omi_apid_conversation_read_refused_total{route,reason}`:
 
 | Reason | Route | Answer | When | What clears it |
 | --- | --- | --- | --- | --- |
-| `unsupported_shape` | list, detail | stays on Python | any shape other than the capture poll or `status_poll=1` | I3, I4, I6 |
+| `unsupported_shape` | list, detail | stays on Python | a list page at offset > 0; a detail shape other than `status_poll=1` | I4, I6 |
+| `query_invalid`, `date_offset` | list | stays on Python | a parameter FastAPI answers 422 for (its body lists every invalid parameter); a date with a non-zero UTC offset, which Python keeps in the cursor scope | none needed: Python answers |
+| `compact_rows` | list | stays on Python | `X-Omi-Home-List-Transcript: 1` while `OMI_INDEXED_LIST_READS_ENABLED` is on (compact Home rows, not ported) | porting compact rows |
+| `cutoff_missing` | list | stays on Python | a negotiated Home read with no stored cutoff: Python certifies and creates it (a write) and answers indexed | the cutoff existing |
+| `redis_unset` | list | 503 | the default Home on an apid with no Redis configured (`REDIS_DB_HOST`) | mounting Redis |
 | `cursor_lever_partial` | list | stays on Python | `conversation_list_cursor` is neither 0 nor 100 | the lever at 0 or 100 |
-| `pending_audio_card` | detail | stays on Python | the owner's pending-audio-card id, answered from an unstored card | porting or retiring that experiment |
+| `pending_audio_card` | list, detail | stays on Python | detail: the owner's pending-audio-card id, answered from an unstored card; list: the first page of a v3 Home for `X-App-Platform` ios or android, which Python's flag store may lead with that card | porting or retiring that experiment |
 | `enrichment_owed` | detail | stays on Python | a deferred row Python would enrich on this read | enrichment leaving the read path |
 | `paid_lock_heal` | detail | stays on Python | a paid, active owner's locked row, which Python heals with a write | the paid-lock heal leaving the read path (David; `int-detail-heal-hard-stop`) |
 | `admission_unread` | list, detail | 503 | Detail (`readAdmission`, `detailpoll.go`), on the `prod` and `dev` stages, three conditions where Go cannot prove Python's answer: (1) the batch-job read (`read_jobs`, at most 256) fails or a job does not decode, where Python degrades to no admission; (2) the row id is not a non-empty string; (3) `home_transcription_max_age_seconds` reaches back to the epoch, where Python's `_recent` tells a missing job clock from 0 and Go cannot. List: a `completed` row on the capture poll, whose admission Go does not read. Otherwise the admission is read and served: `detail-admission-held-poll` and `-processing-poll` equal Python through the handler, and `detail-admission-held`/`-processing` at `DetailBody` (#28701) | (1) a job read Go can prove; (2) none expected: the id is the Firestore document id; (3) a max-age below the clock; list: the admission read on the list path (I3) |
@@ -65,7 +70,8 @@ In code since I1 (`internal/adapters/conversationviews/metrics.go`):
 - The transcribing hold is derived at read time from row stamps and the clock (`transcribing_hold.deadline`: a 24 h bound from the pending, deadline or episode stamp, moved by `record_admitted_at`). No job or cache lookup is involved.
 - Python's `read_admissions` is live only on the `prod` and `dev` stages (`OMI_ENV_STAGE`, `utils/sync/stage.py`). Detail reads `batch_pipeline_{stage}_jobs` only where the hold's answer turns on the admission, a subset of Python's reads; recorded on `dev`.
 - A cursor is a stateless signed token: an HMAC under `ENCRYPTION_SECRET`, with the query scope hash and a TTL. Each side decodes the other's tokens (`internal/adapters/conversationviews/readmodel/pagecursor/testdata/crosscheck.sh`). Byte equality is open for a row Python deep-copies before minting, where Python writes a 6-digit stamp (`int-cursor-deepcopy-6digit-stamp`).
-- Home mode reads the Redis keys `conversations_v3:client_capable:{uid}` and `episodes:client_seen:{uid}`, and never writes them.
+- Home mode reads the Redis keys `conversations_v3:client_capable:{uid}` and `episodes:client_seen:{uid}` (EXISTS), and never writes them; a failed read is Python's fallback (`homemode.Fault`). The list makes no other Redis call. Python's list also writes Redis, which Go does not: `clbm:{uid}:{scope}` (the offset bookmark, `conversation_list_bookmarks.record`, on a page-one read with `has_more` while `conversation_list_bookmark` is on; never authoritative, so a missing entry only costs Python an offset page), the paid-lock heal's credits signal (Go serves the locked row, Decision 1), and the deletion-marker cache (the gate's, not the list's).
+- The list serves locked rows locked: Python's paid-lock heal (a write) is not ported, and Decision 1 caps the list until it is decided.
 
 ## Crash and race table
 The read path writes nothing, so a crash at any step leaves no state, and a retry re-reads. The lock, deletion, part-rewrite and visibility interleavings are in [the conversations note](../conversations/DESIGN.md#crash-and-race-table).

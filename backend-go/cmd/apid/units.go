@@ -148,8 +148,10 @@ func (b *batch) conversations() (apix.Unit, error) {
 		}
 		b.conversationReads = m
 	}
+	list := b.conversationList
+	list.Redis = b.redis
 	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithBatchStage(strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE"))), slog.Default()).
-		WithList(b.conversationList, clock.System{}, b.conversationReads)
+		WithList(list, clock.System{}, b.conversationReads)
 	return conversations.Unit(views, clock.System{}), nil
 }
 
