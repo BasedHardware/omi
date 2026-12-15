@@ -196,7 +196,8 @@ def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
         ) as response:
             if response.status_code in {404, 410}:
                 return None
-            refused = response.status_code in {403, 422}
+            # 401 too: session workerd answers it only before admitting or after an expired admission rolled back.
+            refused = response.status_code in {401, 403, 422}
             if response.status_code != 200:
                 raise ValueError
             reply = json.loads(read_workerd_receipt(response, 65536))

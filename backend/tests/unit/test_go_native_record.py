@@ -630,8 +630,10 @@ def test_bounded_send_stops_before_the_last_byte_once_the_deadline_passes(monkey
     assert b''.join(sent) == b'abcd'
 
 
-@pytest.mark.parametrize(('code', 'refused'), [(403, True), (422, True), (500, False), (503, False), (429, False)])
-def test_only_403_and_422_are_definitive_refusals(monkeypatch, code, refused):
+@pytest.mark.parametrize(
+    ('code', 'refused'), [(401, True), (403, True), (422, True), (500, False), (503, False), (429, False)]
+)
+def test_only_401_403_and_422_are_definitive_refusals(monkeypatch, code, refused):
     import httpx
     from unittest.mock import MagicMock
 

@@ -202,10 +202,15 @@ def _submit_admitted(uid, upload, total_files, lane, journal):
     admit_by = time.time() + go_session.ADMISSION_DEADLINE_SECONDS
     if not session_cohort_contains(uid):
         return None
+    external = bool(journal)  # Step 0 owners send no content journal
+    if external:
+        batch_rollout.go_external_submit_attempted.inc()
     try:
         return upload.submit(total_files, lane, send_by=admit_by, **journal)
     except go_session.AdmissionNotSent:
         batch_rollout.go_intake_deadline.inc()
+        if external:
+            batch_rollout.go_external_submit_deadline.inc()
         return None
 
 

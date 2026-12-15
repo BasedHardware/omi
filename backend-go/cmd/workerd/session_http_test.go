@@ -382,7 +382,7 @@ func TestSessionAdmissionAcceptsOnlyWithinTheProofExpiry(t *testing.T) {
 		return encoded + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 	}
 	// The subject format is unchanged: old and new callers send <uid>:<expiry>:<funding>.
-	request := httptest.NewRequest(http.MethodPost, sessionAdmissionPath, nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, nil)
 	request.Header.Set("X-Omi-Session-Owner", sign(subject+":125:platform"))
 	proof := sessionHTTP{secret: secret, clock: clock.Fixed{T: time.Unix(100, 0)}}.owner(request)
 	if proof.uid != "owner" || !proof.expires.Equal(time.Unix(125, 0)) {
@@ -410,7 +410,7 @@ func TestSessionAdmissionAcceptsOnlyWithinTheProofExpiry(t *testing.T) {
 				return stored
 			}}
 		response := httptest.NewRecorder()
-		edge.admit(response, httptest.NewRequest(http.MethodPost, sessionAdmissionPath, bytes.NewReader(body)),
+		edge.admit(response, httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, bytes.NewReader(body)),
 			sessionOwnerProof{uid: "owner", expires: expires})
 		return response.Code, calls, limit
 	}

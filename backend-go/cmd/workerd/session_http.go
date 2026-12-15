@@ -175,19 +175,11 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		batchComputeError(w, http.StatusUnprocessableEntity)
 		return
 	}
-	// The proof bounds acceptance, not only the request's start: a body that
-	// arrives after the proof expires is refused, and admission stops by then.
-	limit := 25 * time.Second
-	if !proof.expires.IsZero() {
-		remaining := proof.expires.Sub(s.clock.Now())
-		if remaining <= 0 {
-			if s.observeIntake != nil {
-				s.observeIntake("expired")
-			}
-			batchComputeError(w, http.StatusUnauthorized)
-			return
-		}
-		limit = min(limit, remaining)
+	limit, open := s.admissionLimit(proof)
+	if !open {
+		s.recordIntake(session.ErrExpired)
+		batchComputeError(w, http.StatusUnauthorized)
+		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), limit)
 	defer cancel()
@@ -206,18 +198,7 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 			s.observeCustody("receipt_conflict")
 		}
 	}
-	if s.observeIntake != nil {
-		switch {
-		case err == nil:
-			s.observeIntake("ok")
-		case errors.Is(err, session.ErrExpired):
-			s.observeIntake("expired")
-		case errors.Is(err, session.ErrDeleted), errors.Is(err, queue.ErrErased), errors.Is(err, session.ErrInvalid):
-			// Policy refusals and bad input are neither successful work nor service failures.
-		default:
-			s.observeIntake("error")
-		}
-	}
+	s.recordIntake(err)
 	switch {
 	case errors.Is(err, session.ErrDeleted), errors.Is(err, queue.ErrErased):
 		batchComputeError(w, http.StatusGone)
@@ -235,6 +216,33 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 			disposition = "accepted"
 		}
 		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "disposition": disposition, "upload_id": receipt.Handle})
+	}
+}
+
+// admissionLimit bounds acceptance by the proof, not only the request's start:
+// a body that arrives after the proof expires is refused, and admission stops by then.
+func (s sessionHTTP) admissionLimit(proof sessionOwnerProof) (time.Duration, bool) {
+	limit := 25 * time.Second
+	if proof.expires.IsZero() {
+		return limit, true
+	}
+	remaining := proof.expires.Sub(s.clock.Now())
+	return min(limit, remaining), remaining > 0
+}
+
+func (s sessionHTTP) recordIntake(err error) {
+	if s.observeIntake == nil {
+		return
+	}
+	switch {
+	case err == nil:
+		s.observeIntake("ok")
+	case errors.Is(err, session.ErrExpired):
+		s.observeIntake("expired")
+	case errors.Is(err, session.ErrDeleted), errors.Is(err, queue.ErrErased), errors.Is(err, session.ErrInvalid):
+		// Policy refusals and bad input are neither successful work nor service failures.
+	default:
+		s.observeIntake("error")
 	}
 }
 

@@ -332,19 +332,30 @@ def test_a_cohort_still_open_at_send_time_admits_as_before(monkeypatch):
 
 
 def test_a_stall_after_the_recheck_inside_the_admission_deadline_is_admitted(monkeypatch):
+    from utils.observability import batch_rollout
+
+    attempted, refused = (batch_rollout.go_external_submit_attempted, batch_rollout.go_external_submit_deadline)
+    before = (attempted._value.get(), refused._value.get())
     response, posts = admit_one_unit(monkeypatch, close_before_send=False, stall=24.0)
     assert posts == [go_session.ADMISSION_PATH] and response.status_code == 202
+    assert (attempted._value.get(), refused._value.get()) == (before[0] + 1, before[1])
 
 
 def test_a_stall_after_the_recheck_past_the_admission_deadline_sends_nothing(monkeypatch):
     """SCA-9064: the cohort check and the acceptance are at most 25 s apart."""
     from utils.observability import batch_rollout
 
-    before = batch_rollout.go_intake_deadline._value.get()
+    counters = (
+        batch_rollout.go_intake_deadline,
+        batch_rollout.go_external_submit_attempted,
+        batch_rollout.go_external_submit_deadline,
+    )
+    before = [c._value.get() for c in counters]
     response, posts = admit_one_unit(monkeypatch, close_before_send=False, stall=25.0)
     unavailable = go_session_intake.sync_unavailable_response()
     assert posts == []
-    assert batch_rollout.go_intake_deadline._value.get() == before + 1  # the 2% rung measures the share
+    # The 2% rung reports external deadline refusals against attempted external submits.
+    assert [c._value.get() for c in counters] == [n + 1 for n in before]
     assert (response.status_code, response.body) == (unavailable.status_code, unavailable.body)
 
 
