@@ -33,6 +33,7 @@ type Store struct {
 	codec      crypt.Codec
 	shares     ShareIndex
 	recordings RecordingObjects
+	list       *listRead
 }
 
 // New constructs a read adapter with the configured transcript codec.

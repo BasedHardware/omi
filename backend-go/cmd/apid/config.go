@@ -1,12 +1,19 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homeproject"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/pagecursor"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowfacts"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
@@ -35,4 +42,77 @@ func shutdownTimeout() (time.Duration, error) {
 		return 0, errors.New("SHUTDOWN_SECONDS must be between 5 and 300")
 	}
 	return time.Duration(seconds) * time.Second, nil
+}
+
+// conversationZoneOwners bounds rowfacts' per-process time-zone cache (owners, never content).
+const conversationZoneOwners = 10_000
+
+// conversationListConfig reads the conversation list's environment once per process, as
+// Python's backend reads it: the cursor lever and TTL, the list read budget and HomeConfig.
+func conversationListConfig(secret string) conversationviews.ListConfig {
+	cursorOn, partial := cursorLever(os.Getenv("FIRESTORE_READ_LEVERS"))
+	if partial {
+		slog.Warn("FIRESTORE_READ_LEVERS conversation_list_cursor is a partial rollout: the conversation list stays on Python")
+	}
+	home := readmodel.HomeConfig{}
+	for _, key := range homeproject.ConfigKeys() {
+		if value, set := os.LookupEnv(key); set {
+			home[key] = value
+		}
+	}
+	return conversationviews.ListConfig{
+		Cursor:        pagecursor.New([]byte(secret), cursorTTL(os.Getenv("FSR_CONVERSATION_CURSOR_TTL_SECONDS"))),
+		CursorEnabled: cursorOn,
+		CursorPartial: partial,
+		MaxDocuments:  listMaxDocuments(os.Getenv("OMI_LIST_READ_MAX_DOCUMENTS")),
+		ReadBudget:    listReadBudget(os.Getenv("OMI_LIST_READ_BUDGET_SECONDS"), os.Getenv("HTTP_GET_TIMEOUT")),
+		Home:          home,
+		Zones:         rowfacts.NewZoneCache(conversationZoneOwners),
+	}
+}
+
+// cursorLever is config/firestore_read_levers.py for conversation_list_cursor: absent, invalid
+// or 0 is off (DEFAULT_PERCENTAGES has no entry for it) and 100 is on. A partial rollout
+// (1-99) hashes the uid in Python, which Go does not port, so the list stays on Python.
+func cursorLever(raw string) (on, partial bool) {
+	var levers map[string]json.RawMessage
+	if strings.TrimSpace(raw) == "" || json.Unmarshal([]byte(raw), &levers) != nil {
+		return false, false
+	}
+	// Python accepts only an int literal in 0-100; a float, bool or string is invalid and off.
+	pct, err := strconv.Atoi(string(levers["conversation_list_cursor"]))
+	if err != nil || pct <= 0 || pct > 100 {
+		return false, false
+	}
+	return pct == 100, pct < 100
+}
+
+// cursorTTL is FSR_CONVERSATION_CURSOR_TTL_SECONDS: max(1, int), default 3600.
+func cursorTTL(raw string) time.Duration {
+	seconds, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil {
+		seconds = 3600
+	}
+	return time.Duration(max(1, seconds)) * time.Second
+}
+
+// listMaxDocuments is resolve_list_read_max_documents: a positive override, else 25,000.
+func listMaxDocuments(raw string) int {
+	if n, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && n > 0 {
+		return n
+	}
+	return 25_000
+}
+
+// listReadBudget is the list route's min(_LIST_PAGE_READ_SECONDS, resolve_list_read_budget_seconds()):
+// the override, else HTTP_GET_TIMEOUT less 6 s of serialization headroom (at least 1 s), never
+// more than 24 s.
+func listReadBudget(override, httpGet string) time.Duration {
+	seconds := 24.0
+	if v, err := strconv.ParseFloat(strings.TrimSpace(override), 64); err == nil {
+		seconds = min(24, max(0, v))
+	} else if v, err := strconv.ParseFloat(strings.TrimSpace(httpGet), 64); err == nil && v > 0 {
+		seconds = min(24, max(1, v-6))
+	}
+	return time.Duration(seconds * float64(time.Second))
 }
