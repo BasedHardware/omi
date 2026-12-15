@@ -1571,3 +1571,41 @@ def test_prod_runtime_env_serves_gpu_admission_on_integration_with_sync_policy()
     assert 'BATCH_PIPELINE_ADMISSION_AUDIENCE' not in sync
     assert integration['BATCH_ALLOWANCE_GPU_HOLD_RETRY_SECONDS'] == sync['BATCH_ALLOWANCE_HOLD_RETRY_SECONDS']
     assert integration['SYNC_BACKFILL_GLOBAL_DAILY_HOURS'] == sync['SYNC_BACKFILL_GLOBAL_DAILY_HOURS']
+
+
+@pytest.mark.asyncio
+async def test_artifact_cleanup_runs_on_its_own_tick_not_the_maintenance_cycle(monkeypatch):
+    """SCA-8001: inside maintenance alone a pass ran once per 200-460 s cycle with a one-tick budget (~2 rows/s)."""
+    from utils.batch_pipeline import serving
+
+    stop = asyncio.Event()
+    passes, waits = [], []
+    service = SimpleNamespace(clean_artifacts=Mock(side_effect=lambda: passes.append(1)))
+
+    async def run_on(executor, fn, *args, **kwargs):
+        assert executor is serving.sync_executor  # never storage_executor: the pass waits on that pool
+        return fn(*args, **kwargs)
+
+    async def tick(awaitable, timeout):
+        waits.append(timeout)
+        awaitable.close()
+        if len(waits) == 3:
+            stop.set()
+        raise asyncio.TimeoutError
+
+    monkeypatch.setattr(serving, 'serving_for_stage', lambda stage: service)
+    monkeypatch.setattr(serving, 'current_stage', lambda: 'prod')
+    monkeypatch.setattr(serving, 'run_blocking', run_on)
+    monkeypatch.setattr(serving.asyncio, 'wait_for', tick)
+
+    await serving._supervise_artifact_cleanup(stop)
+
+    assert len(passes) == 3
+    assert all(0 < timeout <= serving.CLEANUP_TICK_SECONDS for timeout in waits)
+
+
+def test_clean_artifacts_keeps_a_cleanup_error_inside_the_pass():
+    store = MemoryStore()
+    service = Serving(store, cleanup=Mock(side_effect=TimeoutError('synthetic')))
+    service.clean_artifacts()  # logged, not raised: the loop and maintenance go on
+    service.cleanup.assert_called_once()
