@@ -384,29 +384,37 @@ func pyEq(a, b any) bool {
 		return ok && micro(x).Equal(micro(y))
 	case []any:
 		y, ok := b.([]any)
-		if !ok || len(x) != len(y) {
-			return false
-		}
-		for i := range x {
-			if !pyEq(x[i], y[i]) {
-				return false
-			}
-		}
-		return true
+		return ok && listsEqual(x, y)
 	case map[string]any:
 		y, ok := asMap(b)
-		if !ok || len(x) != len(y) {
-			return false
-		}
-		for k, v := range x {
-			w, ok := y[k]
-			if !ok || !pyEq(v, w) {
-				return false
-			}
-		}
-		return true
+		return ok && mapsEqual(x, y)
 	}
 	return false
+}
+
+func listsEqual(x, y []any) bool {
+	if len(x) != len(y) {
+		return false
+	}
+	for i := range x {
+		if !pyEq(x[i], y[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func mapsEqual(x, y map[string]any) bool {
+	if len(x) != len(y) {
+		return false
+	}
+	for k, v := range x {
+		w, ok := y[k]
+		if !ok || !pyEq(v, w) {
+			return false
+		}
+	}
+	return true
 }
 
 func pyNumber(v any) (float64, bool) {

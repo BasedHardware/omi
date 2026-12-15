@@ -41,7 +41,7 @@ func loadOracle(t *testing.T) (time.Time, []oracleCase) {
 		t.Fatalf("read oracle: %v", err)
 	}
 	var file oracleFile
-	if err := json.Unmarshal(raw, &file); err != nil {
+	if err = json.Unmarshal(raw, &file); err != nil {
 		t.Fatalf("parse oracle: %v", err)
 	}
 	now, err := time.Parse(time.RFC3339Nano, file.Now)
