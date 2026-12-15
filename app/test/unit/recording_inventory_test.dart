@@ -17,6 +17,17 @@ Future<FileStat> _fixtureStat(File file) async {
   return file.stat();
 }
 
+/// Stats like the real walk, but the first time it sees an audio file it writes a batch journal
+/// naming it: a reference that appears after the directory listing and before the census ends.
+Future<FileStat> _lateJournalStat(File file) async {
+  final name = file.uri.pathSegments.last;
+  if (name.endsWith('.bin')) {
+    final journal = File('${file.parent.path}/$name.batch-journal');
+    if (!journal.existsSync()) journal.writeAsStringSync(jsonEncode({'file_path': name}));
+  }
+  return file.stat();
+}
+
 void main() {
   late Directory dir;
   const now = 1794744000;
@@ -191,6 +202,24 @@ void main() {
     expect(bounded.sourcesUnchanged(), isFalse);
     expect(legacy.sourcesUnchanged(), isFalse);
   });
+  for (final bounded in [false, true]) {
+    test('a reference file created during the census walk breaks the source fence (bounded: $bounded)', () async {
+      // Directory mtimes only move once per filesystem clock tick (milliseconds in FileStat, plus
+      // kernel coarse time). A stamp taken in the same tick as the directory's last change cannot
+      // see an entry added later in that tick, so the census must not keep such a stamp as proof
+      // that no reference file appeared after its listing (#28380).
+      for (var i = 0; i < 20; i++) {
+        await file('audio_pendant_opus_fs320_16000_1_fs320_${now - i}.bin', [1, 0, 0, 0, 7]);
+        final census = await captureRecordingCensus(
+            documents: dir.path,
+            phoneSeconds: now,
+            memoryBuckets: {'active': []},
+            bounded: bounded,
+            statForTesting: _lateJournalStat);
+        expect(census.sourcesUnchanged(), isFalse, reason: 'pass $i missed a new file in the census directory');
+      }
+    });
+  }
   test('both walks produce interchangeable framing caches across multiple batches', () async {
     const count = 131;
     for (var i = 0; i < count; i++) {

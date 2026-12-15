@@ -312,6 +312,30 @@ Future<RecordingOrphanCensus> captureRecordingCensus(
   return Isolate.run(scan, debugName: 'recording_census');
 }
 
+/// FileStat times only move once per filesystem clock tick: milliseconds in Dart, plus a few ms
+/// of kernel coarse time on Linux and Android. A directory stamped in the same tick as its last
+/// change keeps that mtime when another entry is added later in the tick, so
+/// [RecordingOrphanCensus.sourcesUnchanged] could miss a reference file created right after the
+/// census (#28380). Only keep a stamp whose mtime was already older than this window when it
+/// was taken; then any later entry change lands on a newer tick.
+const recordingCensusRacyStampWindow = Duration(milliseconds: 20);
+
+Future<FileStat> _settledDirectoryStat(Directory directory, Set<String> racy) async {
+  for (var attempt = 0;; attempt++) {
+    final takenAt = DateTime.now();
+    final stat = await directory.stat();
+    final age = takenAt.difference(stat.modified);
+    if (stat.type != FileSystemEntityType.directory || age > recordingCensusRacyStampWindow) return stat;
+    if (attempt == 2) {
+      // Still changing (or dated in the future): keep the stamp, but it proves nothing.
+      racy.add(directory.path);
+      return stat;
+    }
+    await Future<void>.delayed(
+        recordingCensusRacyStampWindow - (age.isNegative ? Duration.zero : age) + const Duration(milliseconds: 1));
+  }
+}
+
 class _CensusPacer {
   _CensusPacer({int? cancelAddress})
       : _cancel = cancelAddress == null ? null : Pointer<Int32>.fromAddress(cancelAddress);
@@ -383,6 +407,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
   final receiptReferences = <String>{};
   final directoryErrors = <int>[];
   final sourceDirectories = <String, FileStat>{};
+  final racyDirectories = <String>{};
   var statErrors = 0, linksSkipped = 0, receiptScanErrors = 0;
   var receiptScanTruncated = false;
   for (var i = 0; i < roots.length; i++) {
@@ -428,7 +453,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
     }
 
     try {
-      sourceDirectories[roots[i]] = await Directory(roots[i]).stat();
+      sourceDirectories[roots[i]] = await _settledDirectoryStat(Directory(roots[i]), racyDirectories);
       await for (final entry in Directory(roots[i]).list(followLinks: false)) {
         if (entry is! File) pace?.checkpoint();
         if (entry is Link) {
@@ -437,7 +462,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
         }
         if (entry is File && addToBatch(entry)) await drainBatch();
         if (entry is Directory && path.basename(entry.path) == 'pendant_ring_custody') {
-          sourceDirectories[entry.path] = await entry.stat();
+          sourceDirectories[entry.path] = await _settledDirectoryStat(entry, racyDirectories);
           await for (final receipt in entry.list(followLinks: false)) {
             if (receipt is File) {
               if (addToBatch(receipt)) await drainBatch();
@@ -470,7 +495,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
       followLinks: false,
     );
     if (receiptType == FileSystemEntityType.directory) {
-      sourceDirectories[receipts.path] = await receipts.stat();
+      sourceDirectories[receipts.path] = await _settledDirectoryStat(receipts, racyDirectories);
       var entriesSeen = 0;
       await for (final entry in receipts.list(followLinks: false)) {
         final name = path.basename(entry.path);
@@ -881,6 +906,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
   }
   final census = RecordingOrphanCensus(
       summary, classified.files, sourceDirectories, metadata, currentOwner, classified.cache,
+      racyDirectories: racyDirectories,
       quarantinedIndexAudio: [
         for (final entry in quarantinedOwners.entries)
           QuarantinedIndexAudio(entry.key, audio[entry.key]!.bytes,

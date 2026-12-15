@@ -39,7 +39,8 @@ class RecordingOrphanCensus {
     this.owner,
     this.frameCache, {
     this.quarantinedIndexAudio = const [],
-  });
+    Set<String> racyDirectories = const {},
+  }) : _racyDirectories = racyDirectories;
   Map<String, Object?>? _dryRun;
   Map<String, Object?>? get dryRun => _dryRun;
   final Map<String, Object?> summary;
@@ -52,6 +53,10 @@ class RecordingOrphanCensus {
   /// reclaim never touch them. Listed only for the read-only audio export.
   final List<QuarantinedIndexAudio> quarantinedIndexAudio;
   final Map<String, FileStat> _directories;
+
+  /// Directories whose stamp was taken in the same clock tick as their last change; see
+  /// [recordingCensusRacyStampWindow]. Their stamps cannot prove that nothing was added.
+  final Set<String> _racyDirectories;
   final List<_Metadata> _sources;
   final String owner;
   final OrphanAudioFrameCache frameCache;
@@ -75,6 +80,7 @@ class RecordingOrphanCensus {
     // An unusually large receipt archive remains classified but is deferred
     // rather than doing unbounded synchronous work on the capture queue.
     if (_sources.length > _maxFenceSources || _directories.length > _maxFenceDirectories) return false;
+    if (_racyDirectories.isNotEmpty) return false;
     try {
       for (final e in _directories.entries) {
         // omi-perf-allow: sync-file-io -- At most five directory stamps; no traversal, and no await between final fence and publication.
