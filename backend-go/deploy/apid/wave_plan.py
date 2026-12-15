@@ -616,12 +616,15 @@ def gate(observation: dict, name: str, revision: str, weight: int, accept_unobse
         if not counter:
             continue
         if not (isinstance(seen, dict) and seen.get('counter') == counter
-                and all(isinstance(seen.get(k), dict) for k in ('scraped_targets', 'series', 'sampled', 'counts'))):
+                and all(isinstance(seen.get(k), dict) for k in ('pods', 'scraped_targets', 'series', 'sampled', 'counts'))):
             raise ValueError(f'wave {name} serves {pname}: the observation must carry `refusals` for {counter} '
                              f'(wave_observe.py reads it from Managed Prometheus)')
-        if canary._count(seen['scraped_targets'].get(revision, 0)) < 1:
-            thin.append(f'refusals-unscraped:{pname} ({counter}: no apid /metrics target for {revision} '
-                        f'throughout the window)')
+        # Every pod kubectl lists for the revision must have been up every minute: a pod with no
+        # `up` series is not in Prometheus's count, so compare with kubectl's (panel F3, #28725).
+        expected = max(1, canary._count(seen['pods'].get(revision, 0)))
+        if canary._count(seen['scraped_targets'].get(revision, 0)) < expected:
+            thin.append(f'refusals-unscraped:{pname} ({counter}: fewer apid /metrics targets up for {revision} '
+                        f'than its {expected} pods at some minute of the window)')
         elif canary._count(seen['series'].get(revision, 0)) < 1:
             thin.append(f'refusals-unexported:{pname} ({counter}: {revision} exports no series)')
         elif canary._count(seen['sampled'].get(revision, 0)) < canary._count(seen['series'][revision]):

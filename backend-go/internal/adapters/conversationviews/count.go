@@ -2,7 +2,7 @@ package conversationviews
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -47,7 +47,7 @@ func noiseFields() []string {
 
 // errPythonRaises is a count Python answers with its unhandled 500: a date bound compared
 // with a stored value it cannot be compared with.
-var errPythonRaises = errors.New("conversationviews: Python raises on this count")
+var errPythonRaises = fmt.Errorf("conversationviews: a count comparison: %w", conversations.ErrPythonRaises)
 
 func equal(field string, value any) docstore.Filter {
 	return docstore.Filter{Field: field, Operator: "==", Value: value}
@@ -239,7 +239,7 @@ func (c hiddenCount) matches(data map[string]any) (bool, error) {
 	for _, bound := range []struct {
 		at         *time.Time
 		naive, end bool
-	}{{f.Start, f.NaiveStart, false}, {f.End, f.NaiveEnd, true}} {
+	}{{f.Start, f.StartNaive, false}, {f.End, f.EndNaive, true}} {
 		if bound.at == nil {
 			continue
 		}

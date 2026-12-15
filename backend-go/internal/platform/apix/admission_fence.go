@@ -14,7 +14,7 @@ import "slices"
 // marker-cache publish, no queue), so a marker it misses cannot let a write through.
 func admissionOnly(method, pattern string) bool {
 	return slices.Contains([]string{
-		"GET /v1/conversations", // the capture poll: Go serves only statuses=in_progress&limit=1
+		"GET /v1/conversations", // the list: get_conversations checks the marker only at auth, for every shape
 	}, method+" "+pattern)
 }
 

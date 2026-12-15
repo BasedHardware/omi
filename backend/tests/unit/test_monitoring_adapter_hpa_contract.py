@@ -22,7 +22,8 @@ from scripts.diff_prod_adapter import (
     ENGINE_AVG_GPU_UTILIZATION_RULE,
     ENGINE_TO_API_POD_RATIO_RULE,
     HELD_BACK_RULE_NAMES,
-    LISTEN_REQUESTS_QUERIES,
+    LISTEN_REQUESTS_ALL_CODES,
+    LISTEN_REQUESTS_UPGRADES_ONLY,
     LISTEN_WS_QUERIES,
     PARAKEET_QUEUE_RULES,
     RECORD_SEAL_RULE,
@@ -62,12 +63,20 @@ def test_prod_render_matches_reviewed_adapter_config():
     assert normalized_config(_values_config()) == expected_config(_live_config())
 
 
-def test_live_capture_carries_the_deployed_listen_query_form():
-    # Guards the fixture itself: a fixture re-saved from the rendered side
-    # would already carry the after form and mask a missing transition.
+def test_live_capture_carries_the_pre_filter_listen_query_form():
+    # Guards the fixture itself: the 2026-12-10 capture predates #27963.
     live = _live_config()
     requests = next(rule for rule in live['externalRules'] if rule['name']['as'] == 'backend_listen_requests_per_pod')
-    assert requests['metricsQuery'] == LISTEN_REQUESTS_QUERIES['metricsQuery'][0]
+    assert requests['metricsQuery'] == LISTEN_REQUESTS_ALL_CODES
+
+
+def test_prod_render_reverts_the_serving_upgrades_only_listen_query():
+    # Since 2026-12-13T18:06Z prod serves the 101-only form; the SCA-8045 revert
+    # render must pass the gate against that live state.
+    live = _live_config()
+    requests = next(rule for rule in live['externalRules'] if rule['name']['as'] == 'backend_listen_requests_per_pod')
+    requests['metricsQuery'] = LISTEN_REQUESTS_UPGRADES_ONLY
+    assert normalized_config(_values_config()) == expected_config(live)
 
 
 def test_prod_adapter_preserves_live_engine_rules_verbatim():
@@ -217,12 +226,12 @@ def test_batch_pipeline_adapter_adopts_sampler_heartbeat_and_holds_back_seal():
     assert 'or vector(0)' not in capacity_query
 
 
-def test_diff_upgrades_the_deployed_listen_query_to_the_approved_form():
+def test_diff_targets_the_all_codes_listen_query():
     expected = expected_config(_live_config())
     requests = next(
         rule for rule in expected['externalRules'] if rule['name']['as'] == 'backend_listen_requests_per_pod'
     )
-    assert requests['metricsQuery'] == LISTEN_REQUESTS_QUERIES['metricsQuery'][1]
+    assert requests['metricsQuery'] == LISTEN_REQUESTS_ALL_CODES
 
 
 def test_diff_rejects_unexpected_live_transition_query():

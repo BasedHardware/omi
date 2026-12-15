@@ -209,7 +209,7 @@ def _count_query_shape(cost: _Cost) -> None:
     FirestoreClient.run_query = run_query
 
 
-def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked, unit: str):
+def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked, unit: str, env: dict | None = None):
     """Import the real app the way the hermetic e2e harness does, minus its Firestore fake."""
     for path in (str(BACKEND_DIR), str(E2E_DIR)):
         if path not in sys.path:
@@ -248,6 +248,15 @@ def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked, unit: str
         for name in ('MARKETPLACE_APP_REVIEWERS', 'ANDROID_BILLING', 'OMI_PLUGIN_TRANSPORT_JSON'):
             os.environ.pop(name, None)
         os.environ['BUCKET_APP_THUMBNAILS'] = 'app-thumbnails'
+    # given.env: per-case variables, applied last and before the app is imported. An empty
+    # string removes the variable, so a case can unset what the e2e environment sets.
+    for name, value in (env or {}).items():
+        if not isinstance(value, str):
+            raise ValueError(f'given.env[{name!r}] must be a string')
+        if value:
+            os.environ[name] = value
+        else:
+            os.environ.pop(name, None)
 
     import google.auth
     import google.auth.credentials
@@ -281,6 +290,20 @@ def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked, unit: str
     if db_client.db.project != project:
         raise RuntimeError(f'the app opened Firestore project {db_client.db.project!r}, not {project!r}')
     return app, fake_redis
+
+
+def given_documents(given: dict) -> dict:
+    """given.firestore, or given.firestore_packed: the same documents as gzip (mtime 0) of their
+    compact JSON, base64, for a case whose seed is too large to keep as indented JSON."""
+    packed = given.get('firestore_packed')
+    if packed is None:
+        return given.get('firestore') or {}
+    if given.get('firestore') or packed.get('encoding') != 'gzip+base64':
+        raise ValueError('given.firestore_packed: gzip+base64 only, and not beside given.firestore')
+    import base64
+    import gzip
+
+    return json.loads(gzip.decompress(base64.b64decode(packed['data'])))
 
 
 def _seed_side_stores(given: dict, fake_redis) -> None:
@@ -387,6 +410,14 @@ def _redis_after(run: Run):
         return {key: value.decode('utf-8') if value is not None else None for key, value in values.items()}
 
     return finish
+
+
+@emitter('taps')
+def _taps(run: Run):
+    """The conversations read stack's component boundaries (conv_taps.py); other units: none."""
+    from .conv_taps import start
+
+    return start(run)
 
 
 def _quiesce(cost: _Cost, baseline: set) -> bool:
@@ -549,10 +580,13 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
 
         install_firestore_meter()
         _count_query_shape(cost)
-        app, fake_redis = _hermetic_app(project, stub, blocked, unit)
+        app, fake_redis = _hermetic_app(project, stub, blocked, unit, given.get('env'))
 
+        # A seeded document's update time is a server timestamp too; under load seeding runs
+        # seconds before the request, so the masked window starts here.
+        seeded = time.time()
         emulator.clear()
-        emulator.seed(given.get('firestore') or {})
+        emulator.seed(given_documents(given))
         _seed_side_stores(given, fake_redis)
         before = emulator.dump()
         run = Run(case=case, project=project, app=app, fake_redis=fake_redis, emulator=emulator)
@@ -592,7 +626,7 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
     errors.extend(f'provider call matched no given.providers row: {c["method"]} {c["path"]}' for c in stub.unmatched)
 
     hits: list[str] = []
-    window = (started, finished)
+    window = (min(seeded, started), finished)
     then = {
         'status': response.status_code,
         'headers': _response_headers(response),

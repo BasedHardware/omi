@@ -1,0 +1,323 @@
+// Package rowvisible ports Python's conversation visibility predicates (SCA-9191): which stored
+// or prepared conversation rows a list or detail read may show. Every function is pure over a
+// Python-shaped map and an explicit clock reading.
+//
+// Oracle (BasedHardware/omi backend, origin/main): database/conversations.py
+// is_visible_conversation and _Scout.hidden; utils/conversations/fragment_visibility.py;
+// utils/sync/bridge_pending.py; utils/conversations/transcribing_hold.py applies(stored=True);
+// routers/conversations.py _assert_detail_visible.
+//
+// Python reads four default-on kill switches here: HOME_HIDE_BELOW_FLOOR_ROWS,
+// HOME_TRANSCRIPTION_PRESENTATION_GATE, HOME_TRANSCRIPTION_SEAL_WAIT_ENABLED and
+// HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED. backend/deploy/runtime_env.yaml sets none of them off,
+// so this port holds all four on. A switch turned off in Python makes the two disagree.
+package rowvisible
+
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+)
+
+// settlingMaxHoldSeconds and settlingRowMaxSeconds are fragment_visibility's bounds.
+const (
+	settlingMaxHoldSeconds = 2 * 60 * 60
+	settlingRowMaxMicros   = 60 * 1_000_000
+)
+
+// ErrPythonRaises means Python's predicate raises on this row, so its request answers 500.
+// Go must not serve the row. Test with errors.Is; the message names the field.
+var ErrPythonRaises = errors.New("rowvisible: python raises")
+
+// Visible is is_visible_conversation(fields, **options) over a stored document.
+func Visible(fields map[string]any, o readmodel.Visibility) (bool, error) {
+	if len(fields) == 0 {
+		return false, nil
+	}
+	if o.CaptureOnly && truthy(fields["v3_derived"]) {
+		return false, nil
+	}
+	if (truthy(fields["recording"]) && !o.IncludeRecordings) || (o.HideHome && truthy(fields["home_hidden"])) {
+		return false, nil
+	}
+	if truthy(fields["deleted"]) || fields["status"] == "failed" {
+		return false, nil
+	}
+	if o.IncludeDiscarded {
+		return true, nil
+	}
+	now := pyTimestamp(o.Now)
+	if truthy(fields["dream_duplicate_of"]) || bridgeHidden(fields, now) {
+		return false, nil
+	}
+	hidden, err := settlingHidden(fields, now, o)
+	if err != nil || hidden {
+		return false, err
+	}
+	return !truthy(fields["discarded"]) && !completedRuleDiscard(fields), nil
+}
+
+// settlingHidden is `is_settling_fragment(...) and not (presentation and transcribing_hold.applies(...))`.
+func settlingHidden(fields map[string]any, now float64, o readmodel.Visibility) (bool, error) {
+	settling, err := settlingFragment(fields, now, o.ShowHeld)
+	if err != nil || !settling || !o.Presentation {
+		return settling, err
+	}
+	held, err := transcribingHold(fields, true)
+	return !held, err
+}
+
+// ScoutHidden is _Scout.hidden: the stored-flag clauses a lean refill reads before a full row.
+func ScoutHidden(fields map[string]any, includeRecordings, hideHome bool) bool {
+	return (truthy(fields["recording"]) && !includeRecordings) ||
+		(hideHome && truthy(fields["home_hidden"])) ||
+		truthy(fields["deleted"])
+}
+
+// DetailVisible is _assert_detail_visible: false where Python answers 404.
+// includeDiscarded nil is an omitted query parameter.
+func DetailVisible(r readmodel.Row, includeDiscarded *bool, now time.Time) (bool, error) {
+	explicit := includeDiscarded != nil && *includeDiscarded
+	if (bridgeHidden(r, pyTimestamp(now)) || completedRuleDiscard(r)) && !explicit {
+		return false, nil
+	}
+	return Visible(r, readmodel.Visibility{
+		IncludeDiscarded: includeDiscarded == nil || *includeDiscarded,
+		Presentation:     true,
+		Now:              now,
+	})
+}
+
+// --- bridge_pending ---
+
+func bridgeHidden(row map[string]any, now float64) bool {
+	state, ok := row["sync_bridge_pending"].(map[string]any)
+	if !ok || userCurated(row) {
+		return false
+	}
+	deadline, ok := pyNumber(state["expires_at"], true)
+	return ok && deadline > now
+}
+
+// --- fragment_visibility ---
+
+// batchRecordOwner is `v in BATCH_RECORD_OWNERS`.
+func batchRecordOwner(v any) (bool, error) {
+	if err := hashable("record_lane_owner", v); err != nil {
+		return false, err
+	}
+	return v == "batch_live_v1" || v == "batch_sync_v1", nil
+}
+
+// standInTitleProvenance is `v in STAND_IN_TITLE_PROVENANCES`.
+func standInTitleProvenance(v any) (bool, error) {
+	if err := hashable("structured.title_provenance", v); err != nil {
+		return false, err
+	}
+	return v == "server_minimum" || v == "historical_minimum", nil
+}
+
+// hashable mirrors the TypeError `x in frozenset` raises for a dict or list value.
+func hashable(field string, v any) error {
+	switch v.(type) {
+	case map[string]any, []any:
+		return fmt.Errorf("%w: unhashable %s", ErrPythonRaises, field)
+	}
+	return nil
+}
+
+func ruleDiscardReason(v any) bool {
+	return v == "no_content_words" || v == "filler_only" || v == "mic_check" || v == "empty_transcript"
+}
+
+func userCurated(d map[string]any) bool {
+	return truthy(d["sync_relevance_user_kept"]) || truthy(d["has_photos"]) || truthy(d["photos"]) ||
+		truthy(d["user_title"]) || truthy(d["starred"]) || truthy(d["folder_user_set"])
+}
+
+func relevanceDiscarded(d map[string]any) bool {
+	decision, ok := d["relevance_decision"].(map[string]any)
+	return truthy(d["discarded"]) || (ok && decision["verdict"] == "discard" && !userCurated(d))
+}
+
+func ruleDiscardDecision(v any) bool {
+	decision, ok := v.(map[string]any)
+	if !ok || decision["verdict"] != "discard" || decision["decided_by"] != "rule" {
+		return false
+	}
+	return ruleDiscardReason(decision["reason"])
+}
+
+func completedRuleDiscard(d map[string]any) bool {
+	return len(d) > 0 && d["status"] == "completed" && !userCurated(d) && ruleDiscardDecision(d["relevance_decision"])
+}
+
+func completedBelowFloor(d map[string]any) bool {
+	decision, ok := d["relevance_decision"].(map[string]any)
+	return d["status"] == "completed" && !userCurated(d) &&
+		(d["summary_blocked_reason"] == "content_below_floor" || (ok && decision["reason"] == "content_below_floor"))
+}
+
+func heldForNotes(d map[string]any, now float64) bool {
+	hold, isHold := d["sync_processing_hold"].(map[string]any)
+	if !isHold {
+		hold = map[string]any{}
+	}
+	bridge, isBridge := d["sync_bridge_pending"].(map[string]any)
+	waiting := hold["held"] == true || (isBridge && truthy(bridge["target_id"]))
+	if !waiting ||
+		d["status"] != "completed" ||
+		d["sync_relevance"] != "keep" ||
+		!truthy(d["has_content"]) ||
+		truthy(d["deleted"]) ||
+		truthy(d["sync_merged_into"]) ||
+		truthy(d["recording"]) ||
+		truthy(d["v3_derived"]) ||
+		truthy(d["summary_blocked_reason"]) ||
+		truthy(d["summary_output_present"]) ||
+		truthy(d["summary_completed_at"]) ||
+		relevanceDiscarded(d) ||
+		ruleDiscardDecision(d["relevance_decision"]) ||
+		completedBelowFloor(d) {
+		return false
+	}
+	// Python: _epoch(last_content_at) or _epoch(finished_at); a 0.0 epoch falls through.
+	anchor, ok := epoch(hold["last_content_at"])
+	if !ok || anchor == 0 {
+		anchor, ok = epoch(d["finished_at"])
+	}
+	return ok && now-anchor < settlingMaxHoldSeconds
+}
+
+func settlingFragment(d map[string]any, now float64, showHeld bool) (bool, error) {
+	// home_hide_below_floor_rows_enabled(): held on (package comment).
+	if completedBelowFloor(d) {
+		return true, nil
+	}
+	if userCurated(d) || (showHeld && heldForNotes(d, now)) {
+		return false, nil
+	}
+	if truthy(d["record_projection_revision"]) || truthy(d["record_upload_failed"]) || truthy(d["record_audio_partial"]) {
+		return false, nil
+	}
+	if d["status"] != "completed" {
+		return false, nil
+	}
+	finished, ok := d["finished_at"].(time.Time)
+	if !ok || now-pyTimestamp(finished) >= settlingMaxHoldSeconds {
+		return false, nil
+	}
+	// Python computes both server_minimum and batch_short before it returns, so either may raise.
+	serverMinimum := false
+	if structured, isMap := d["structured"].(map[string]any); isMap {
+		var err error
+		if serverMinimum, err = standInTitleProvenance(structured["title_provenance"]); err != nil {
+			return false, err
+		}
+	}
+	batchShort := false
+	if started, isTime := d["started_at"].(time.Time); isTime {
+		owner, err := batchRecordOwner(d["record_lane_owner"])
+		if err != nil {
+			return false, err
+		}
+		batchShort = owner && finished.UnixMicro()-started.UnixMicro() < settlingRowMaxMicros
+	}
+	return serverMinimum || batchShort, nil
+}
+
+// --- transcribing_hold.applies(stored=...) ---
+
+// transcribingHold is applies(row, stored=stored). The read path calls it with stored=True,
+// where only a non-empty list counts as a transcript; stored=False counts any truthy value.
+func transcribingHold(row map[string]any, stored bool) (bool, error) {
+	segments, isList := row["transcript_segments"].([]any)
+	hasTranscript := isList && len(segments) > 0
+	if !stored {
+		hasTranscript = truthy(row["transcript_segments"])
+	}
+	// home_transcription_presentation_gate_enabled(): held on.
+	if row["status"] != "completed" {
+		return false, nil
+	}
+	owner, err := batchRecordOwner(row["record_lane_owner"])
+	if err != nil || !owner || truthy(row["record_projection_revision"]) || hasTranscript {
+		return false, err
+	}
+	_, home := row["home_transcription_deadline_at"].(time.Time)
+	// seal_wait_enabled() and home_transcription_queue_hold_enabled(): held on.
+	_, episode := row["episode_transcription_deadline_at"].(time.Time)
+	if !home && !episode {
+		return false, nil
+	}
+	if strNonBlank(row["user_title"]) {
+		return false, nil
+	}
+	structured := row["structured"]
+	if !truthy(structured) {
+		structured = map[string]any{}
+	}
+	return untitledPending(structured), nil
+}
+
+// --- Python value semantics ---
+
+// truthy is Python's bool() over the values docstore decodes.
+func truthy(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return x
+	case int64:
+		return x != 0
+	case int:
+		return x != 0
+	case float64:
+		return x != 0
+	case string:
+		return x != ""
+	case []byte:
+		return len(x) > 0
+	case []any:
+		return len(x) > 0
+	case map[string]any:
+		return len(x) > 0
+	default:
+		return true
+	}
+}
+
+// pyNumber is isinstance(v, (int, float)); bool is an int in Python unless excluded.
+func pyNumber(v any, boolIsInt bool) (float64, bool) {
+	switch x := v.(type) {
+	case int64:
+		return float64(x), true
+	case int:
+		return float64(x), true
+	case float64:
+		return x, true
+	case bool:
+		if !boolIsInt {
+			return 0, false
+		}
+		if x {
+			return 1, true
+		}
+		return 0, true
+	}
+	return 0, false
+}
+
+// epoch is fragment_visibility._epoch: a datetime's timestamp, or a number that is not a bool.
+func epoch(v any) (float64, bool) {
+	if t, ok := v.(time.Time); ok {
+		return pyTimestamp(t), true
+	}
+	return pyNumber(v, false)
+}
+
+// pyTimestamp is datetime.timestamp(): microseconds over 1e6.
+func pyTimestamp(t time.Time) float64 { return float64(t.UnixMicro()) / 1e6 }

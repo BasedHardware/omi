@@ -43,6 +43,25 @@ func (t *Tx) ScanChildren(parent Ref, scan GroupScan) ([]ScanRow, error) {
 	return result, nil
 }
 
+// ScanChildrenEach streams the page ScanChildren reads to fn in order and stops the query at
+// the first row fn stops at or fails on. Rows past it are never received, as Python's streamed
+// query that stops there; fn's error is returned as it is.
+func (t *Tx) ScanChildrenEach(parent Ref, scan GroupScan, fn func(ScanRow) (bool, error)) error {
+	root, rest, _ := strings.Cut(parent.path, "/")
+	owner, _, _ := strings.Cut(rest, "/")
+	if root != "users" || owner == "" {
+		return ErrPath
+	}
+	if owner != t.owner {
+		return ErrOwnerMismatch
+	}
+	query, err := childScanQuery(t.store.client, parent, scan)
+	if err != nil {
+		return err
+	}
+	return t.each(query, fn)
+}
+
 // each streams query's rows to fn until fn stops, fails, or the rows end.
 func (t *Tx) each(query firestore.Query, fn func(ScanRow) (bool, error)) error {
 	it := t.tx.Documents(query)

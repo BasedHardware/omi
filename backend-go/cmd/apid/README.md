@@ -107,7 +107,7 @@ allowlist before any client opens.
 | appscatalog | 15 | 15 | 15 | 15 | 15 |
 | authsession | 5 | 0 | 0 | 0 | 0 |
 | chat-sessions | 9 | 5 | 5 | 5 | 5 |
-| conversations | 8 | 3 | 3 | 3 | 3 |
+| conversations | 8 | 4 | 4 | 4 | 4 |
 | desktop | 7 | 7 | 5 | 7 | 5 |
 | desktop-prompts | 1 | 1 | 1 | 1 | 1 |
 | edge | 16 | 16 | 11 | 16 | 11 |
@@ -130,6 +130,7 @@ allowlist before any client opens.
 | task-presence | 1 | 1 | 0 | 1 | 0 |
 | telemetry | 22 | 7 | 7 | 7 | 7 |
 | updates | 12 | 12 | 12 | 12 | 12 |
+| usage-quota | 1 | 1 | 1 | 1 | 1 |
 | user-content | 23 | 8 | 8 | 1 | 1 |
 | user-notifications | 8 | 0 | 0 | 0 | 0 |
 | users | 18 | 9 | 9 | 9 | 9 |
