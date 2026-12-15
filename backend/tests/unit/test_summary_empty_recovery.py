@@ -6,11 +6,12 @@ import importlib
 from unittest.mock import Mock
 
 import pytest
+from google.api_core.exceptions import DeadlineExceeded
 
 from database import summary_processing
 from database.enrichment_outbox_schema import RECEIPT_OWNER_FIELD, receipt_owner_key
 from services import summary_debt_repair as repair
-from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
 from tests.unit.test_sync_cross_job_assignment import chunk, intake
 from utils.conversations import summary_delivery as delivery
 from utils.enrichment import age_gate, custody, outbox
@@ -304,9 +305,18 @@ def test_lost_ack_preserves_a_banked_summary_despite_owner_change(store, monkeyp
     assert receipt['expires_at'] == datetime.fromtimestamp(1000, timezone.utc) + timedelta(days=30)
 
 
-def test_repeated_empty_cycles_stop_after_nine_calls_even_with_more_transcripts(store):
-    store.rows[OUTBOX].update(dormant=False, summary_empty_failures=0, summary_blocked_reason=None)
+@pytest.mark.parametrize('engine', ['go', 'python'])
+def test_repeated_empty_cycles_stop_after_nine_calls_even_with_more_transcripts(store, engine, monkeypatch):
+    store.rows[OUTBOX].update(
+        dormant=False,
+        summary_empty_failures=0,
+        summary_blocked_reason=None,
+        batch_rollout_engine=engine,
+        batch_rollout_accepted_at=100,
+    )
     store.rows[CONVERSATION].update(summary_empty_failures=0, summary_blocked_reason=None, summary_due_at=220)
+    tracked = Mock()
+    monkeypatch.setattr(batch_rollout, 'observe_session', tracked)
     calls = 0
     for cycle in range(3):
         token = store.rows[OUTBOX]['task_token']
@@ -325,6 +335,8 @@ def test_repeated_empty_cycles_stop_after_nine_calls_even_with_more_transcripts(
         if cycle < 2:
             assert row['summary_empty_rearms'] == cycle + 1
             assert repair.redrive(store, 'u', 'c', now=row['summary_due_at'] + 1)
+            assert batch_rollout.summary_source(store.rows[OUTBOX]) == (engine, 100)
+            tracked.assert_not_called()
             store.rows[OUTBOX]['owner'] = 'worker'
         else:
             assert row['summary_empty_rearms'] == 2
@@ -339,6 +351,59 @@ def test_repeated_empty_cycles_stop_after_nine_calls_even_with_more_transcripts(
         assert delivery.refusal(row) == delivery.EMPTY_LIFETIME_BLOCKED_REASON
         assert not repair.redrive(store, 'u', 'c', now=10000)
     assert store.rows[OUTBOX]['dormant']
+    tracked.assert_called_once_with(engine, 'error')
+
+
+@pytest.mark.parametrize(
+    'engine,committed',
+    [('go', True), ('python', True), ('python', False), (None, True)],
+)
+def test_terminal_strike_commit_timeout_confirms_only_its_own_stamped_receipt(store, monkeypatch, engine, committed):
+    store.rows[OUTBOX].update(
+        dormant=False, summary_empty_failures=2, batch_rollout_engine=engine, batch_rollout_accepted_at=100
+    )
+    store.rows[CONVERSATION].update(summary_blocked_reason=None, summary_empty_rearms=delivery.MAX_EMPTY_REARMS)
+    before = deepcopy(store.rows)
+    original_transaction = store.transaction
+    original_get = StrictFirestoreDocument.get
+    observed = Mock()
+    reads = []
+
+    def get(ref, *args, **kwargs):
+        if kwargs.get('transaction') is None:
+            reads.append(ref.path)
+        return original_get(ref, *args, **kwargs)
+
+    def transaction(max_attempts=None):
+        tx = original_transaction(max_attempts)
+
+        def timeout():
+            # StrictFirestore applies writes on update(). Rewind the fixture
+            # when simulating a deadline before the server applied the write.
+            if not committed:
+                store.rows.clear()
+                store.rows.update(deepcopy(before))
+            raise DeadlineExceeded('synthetic commit response timeout')
+
+        tx._commit = timeout
+        return tx
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', get)
+    monkeypatch.setattr(store, 'transaction', transaction)
+    monkeypatch.setattr(batch_rollout, 'observe_session', observed)
+    result = summary_processing.record_empty_failure(store, outbox.COLLECTION, KEY, 'worker', 'old-token')
+    monkeypatch.setattr(store, 'transaction', original_transaction)
+    if committed and engine:
+        assert result is summary_processing.EmptyFailureOutcome.BLOCKED
+        assert (
+            summary_processing.record_empty_failure(store, outbox.COLLECTION, KEY, 'worker', 'old-token')
+            is summary_processing.EmptyFailureOutcome.STALE
+        )
+        observed.assert_called_once_with(engine, 'error')
+    else:
+        assert result is summary_processing.EmptyFailureOutcome.UNAVAILABLE
+        observed.assert_not_called()
+    assert reads == ([CONVERSATION] if engine else [])
 
 
 @pytest.mark.parametrize('rearms', [0, 2])
