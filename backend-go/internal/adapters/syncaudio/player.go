@@ -14,7 +14,30 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
+
+// Reader reads the account marker, tombstone and conversation in one owner snapshot.
+type Reader struct{ Docs *docstore.Store }
+
+// Load treats a tombstoned conversation as absent even if an old copy remains.
+func (r Reader) Load(ctx context.Context, c apix.Call, collection, id string, dst any) (bool, error) {
+	if collection != "conversations" || !segment(id) {
+		return false, synchttp.ErrUnavailable
+	}
+	var found bool
+	err := r.Docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
+		var tombstone map[string]any
+		deleted, err := tx.Get([]string{"deleted_conversations", id}, &tombstone)
+		if err != nil || deleted {
+			found = false
+			return err
+		}
+		found, err = tx.Get([]string{collection, id}, dst)
+		return err
+	})
+	return found && err == nil, err
+}
 
 // Player binds private sync and derived storage. Artifacts selects Python's
 // cloud_tasks read contract. This reader never dispatches work to Python.

@@ -16,23 +16,12 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/opusdec"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdowner"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncaudio"
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/cloudhttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
-
-func audioMetadata(docs *docstore.Store) synchttp.AudioReader {
-	return synchttp.Fenced[*docstore.Tx]{
-		Ops: syncstore.New[*docstore.Tx](docstore.Doc),
-		Read: func(ctx context.Context, c apix.Call, fn func(*docstore.Tx) error) error {
-			return docs.FencedRead(ctx, c, c.Tenant(), fn)
-		},
-	}
-}
 
 // A Firestore emulator must never authorize access to real storage.
 type offlineAudio struct{}
@@ -45,7 +34,7 @@ func (b *batch) syncAudio() (apix.Unit, error) {
 	if b.docs == nil {
 		return synchttp.AudioDeclaration(), nil
 	}
-	store := audioMetadata(b.docs)
+	store := syncaudio.Reader{Docs: b.docs}
 	if b.primary.Emulator != "" {
 		return synchttp.AudioUnit(store, offlineAudio{})
 	}

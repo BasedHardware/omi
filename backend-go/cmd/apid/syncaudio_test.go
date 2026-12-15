@@ -237,13 +237,13 @@ func TestSyncAudioFencesAndUnsupportedRequests(t *testing.T) {
 		t.Fatal("published stale manifest")
 	}
 	set(base)
-	db.Mark(t, "owner", map[string]any{"status": "pending_deletion"})
+	db.Mark(t, "owner", map[string]any{"wipe_status": "pending_deletion"})
 	before := media.calls.Load()
 	check("owner", "part", 503)
 	if media.calls.Load() != before {
 		t.Fatal("stale open gate bypassed deletion snapshot")
 	}
-	db.Mark(t, "owner", map[string]any{"status": "cancelled"})
+	db.Mark(t, "owner", map[string]any{"wipe_status": "cancelled"})
 	p.Artifacts = true
 	onRead := func() {
 		if _, err := doc.Set(t.Context(), map[string]any{"deleted": true}); err != nil {
@@ -251,7 +251,23 @@ func TestSyncAudioFencesAndUnsupportedRequests(t *testing.T) {
 		}
 	}
 	media.onRead.Store(&onRead)
+	reads := media.reads.Load()
 	check("owner", "part", 503)
+	if media.reads.Load() != reads+1 {
+		t.Fatal("request did not reach object read")
+	}
+	media.onRead.Store(nil)
+	set(base)
+	p.Artifacts = false
+	if _, err := db.Raw.Doc("users/owner/deleted_conversations/conv").Set(t.Context(), map[string]any{"deleted": true}); err != nil {
+		t.Fatal(err)
+	}
+	check("owner", "part", 404)
+	p.Artifacts = true
+	check("owner", "part", 404)
+	if media.writes.Load() != 0 {
+		t.Fatal("published after conversation tombstone")
+	}
 }
 
 type audioStorage struct {
@@ -285,7 +301,7 @@ func audioPlayer(t *testing.T, db docstoretest.Bench) (*syncaudio.Player, *audio
 	}
 	fence := pushdowner.Store{Docs: db.Store, Clock: clock.System{}}
 	return &syncaudio.Player{Objects: client.Objects, Cache: "demo", Sources: []string{"demo"}, Clock: clock.System{},
-		Codec: codec, Store: audioMetadata(db.Store), CheckWrite: fence.CheckWrite, Sign: func(_ context.Context, key string, ttl time.Duration) (string, error) {
+		Codec: codec, Store: syncaudio.Reader{Docs: db.Store}, CheckWrite: fence.CheckWrite, Sign: func(_ context.Context, key string, ttl time.Duration) (string, error) {
 			if ttl != time.Hour {
 				t.Errorf("expiry %s", ttl)
 			}

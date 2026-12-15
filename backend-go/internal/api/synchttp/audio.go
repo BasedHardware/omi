@@ -59,7 +59,7 @@ type AudioConversation struct {
 	Locked       bool             `firestore:"is_locked" json:"is_locked"`
 	Files        []map[string]any `firestore:"audio_files" json:"audio_files"`
 	Epoch        any              `firestore:"playback_eager_epoch" json:"playback_eager_epoch"`
-	Pieces       []map[string]any `firestore:"recording_pieces" json:"recording_pieces"`
+	Pieces       any              `firestore:"recording_pieces" json:"recording_pieces"`
 	Owner        string           `firestore:"record_lane_owner" json:"record_lane_owner"`
 	Started      any              `firestore:"started_at" json:"started_at"`
 	Created      any              `firestore:"created_at" json:"created_at"`

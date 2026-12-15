@@ -46,7 +46,6 @@ func (s *Player) read(ctx context.Context, bucket string, obj *gcs.Object, start
 		return nil, synchttp.ErrUnavailable
 	}
 	get := s.Objects.Get(bucket, obj.Name).IfGenerationMatch(obj.Generation).Context(ctx)
-	get.Header().Set("Accept-Encoding", "identity")
 	if partial {
 		get.Header().Set("Range", fmt.Sprintf("bytes=%d-%d", start, end-1))
 	}

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -103,7 +104,9 @@ func TestStorageRejectsMismatchedRanges(t *testing.T) {
 		status       int
 		extent, body string
 	}{{200, "", "234"}, {206, "bytes 1-3/10", "234"}, {206, "bytes 2-4/10", "23"}, {412, "", ""}} {
+		var reached atomic.Bool
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			reached.Store(true)
 			if r.Header.Get("Range") != "bytes=2-4" || r.URL.Query().Get("ifGenerationMatch") != "7" {
 				t.Error("lost range or generation")
 			}
@@ -120,7 +123,7 @@ func TestStorageRejectsMismatchedRanges(t *testing.T) {
 		}
 		p := Player{Objects: service.Objects, Cache: "demo"}
 		play, err := p.media(t.Context(), &gcs.Object{Name: "example.mp3", Generation: 7, Size: 10}, "bytes=2-4")
-		if !errors.Is(err, synchttp.ErrUnavailable) || play.Audio != nil {
+		if !reached.Load() || !errors.Is(err, synchttp.ErrUnavailable) || play.Audio != nil {
 			t.Fatal(tc, err)
 		}
 	}

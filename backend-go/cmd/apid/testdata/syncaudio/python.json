@@ -1,0 +1,345 @@
+{
+  "fingerprint": "019f01917a1c06689ef894f359aefa4da97593edf7e6a7683c170e71709c6b4e",
+  "source": "222207c2e099826118d84946315f3037640689a6602bca2e50e363c3a83943c9",
+  "cases": [
+    {
+      "name": "range ",
+      "path": "old",
+      "method": "GET",
+      "header": "",
+      "status": 200,
+      "artifact": true,
+      "data": "30313233343536373839",
+      "headers": {
+        "content-disposition": "attachment; filename=conversation_conv_audio_part.mp3",
+        "accept-ranges": "bytes",
+        "cache-control": "public, max-age=3600",
+        "content-length": "10",
+        "content-type": "audio/mpeg"
+      }
+    },
+    {
+      "name": "range bytes=1-4",
+      "path": "old",
+      "method": "GET",
+      "header": "bytes=1-4",
+      "status": 206,
+      "artifact": true,
+      "data": "31323334",
+      "headers": {
+        "content-disposition": "attachment; filename=conversation_conv_audio_part.mp3",
+        "accept-ranges": "bytes",
+        "cache-control": "public, max-age=3600",
+        "content-range": "bytes 1-4/10",
+        "content-length": "4",
+        "content-type": "audio/mpeg"
+      }
+    },
+    {
+      "name": "range bytes=7-",
+      "path": "old",
+      "method": "GET",
+      "header": "bytes=7-",
+      "status": 206,
+      "artifact": true,
+      "data": "373839",
+      "headers": {
+        "content-disposition": "attachment; filename=conversation_conv_audio_part.mp3",
+        "accept-ranges": "bytes",
+        "cache-control": "public, max-age=3600",
+        "content-range": "bytes 7-9/10",
+        "content-length": "3",
+        "content-type": "audio/mpeg"
+      }
+    },
+    {
+      "name": "range bytes=-3",
+      "path": "old",
+      "method": "GET",
+      "header": "bytes=-3",
+      "status": 206,
+      "artifact": true,
+      "data": "373839",
+      "headers": {
+        "content-disposition": "attachment; filename=conversation_conv_audio_part.mp3",
+        "accept-ranges": "bytes",
+        "cache-control": "public, max-age=3600",
+        "content-range": "bytes 7-9/10",
+        "content-length": "3",
+        "content-type": "audio/mpeg"
+      }
+    },
+    {
+      "name": "range bytes=4-50",
+      "path": "old",
+      "method": "GET",
+      "header": "bytes=4-50",
+      "status": 206,
+      "artifact": true,
+      "data": "343536373839",
+      "headers": {
+        "content-disposition": "attachment; filename=conversation_conv_audio_part.mp3",
+        "accept-ranges": "bytes",
+        "cache-control": "public, max-age=3600",
+        "content-range": "bytes 4-9/10",
+        "content-length": "6",
+        "content-type": "audio/mpeg"
+      }
+    },
+    {
+      "name": "range bytes=10-",
+      "path": "old",
+      "method": "GET",
+      "header": "bytes=10-",
+      "status": 416,
+      "artifact": true,
+      "data": "",
+      "headers": {
+        "content-range": "bytes */10",
+        "content-disposition": "attachment; filename=conversation_conv_audio_part.mp3",
+        "accept-ranges": "bytes",
+        "cache-control": "public, max-age=3600",
+        "content-length": "0"
+      }
+    },
+    {
+      "name": "range bytes=0-1,3-5",
+      "path": "old",
+      "method": "GET",
+      "header": "bytes=0-1,3-5",
+      "status": 416,
+      "artifact": true,
+      "data": "",
+      "headers": {
+        "content-range": "bytes */10",
+        "content-disposition": "attachment; filename=conversation_conv_audio_part.mp3",
+        "accept-ranges": "bytes",
+        "cache-control": "public, max-age=3600",
+        "content-length": "0"
+      }
+    },
+    {
+      "name": "range bytes=-0",
+      "path": "old",
+      "method": "GET",
+      "header": "bytes=-0",
+      "status": 416,
+      "artifact": true,
+      "data": "",
+      "headers": {
+        "content-range": "bytes */10",
+        "content-disposition": "attachment; filename=conversation_conv_audio_part.mp3",
+        "accept-ranges": "bytes",
+        "cache-control": "public, max-age=3600",
+        "content-length": "0"
+      }
+    },
+    {
+      "name": "urls",
+      "path": "urls",
+      "method": "GET",
+      "header": "",
+      "status": 200,
+      "artifact": true,
+      "body": {
+        "audio_files": [
+          {
+            "id": "part",
+            "status": "cached",
+            "signed_url": "https://storage.googleapis.com/demo/playback/owner/conv/part.mp3",
+            "content_type": "audio/mpeg",
+            "duration": 3.0
+          }
+        ],
+        "conversation_audio": {
+          "status": "cached",
+          "signed_url": "https://storage.googleapis.com/demo/playback/owner/conv/conversation-019f01917a1c06689ef894f359aefa4da97593edf7e6a7683c170e71709c6b4e.mp3",
+          "content_type": "audio/mpeg",
+          "duration": 3.0,
+          "captured_duration": 3.0,
+          "spans": [
+            {
+              "file_id": "part",
+              "wall_offset": 0.0,
+              "artifact_offset": 0.0,
+              "len": 3.0
+            }
+          ]
+        },
+        "poll_after_ms": null
+      }
+    },
+    {
+      "name": "precache",
+      "path": "precache",
+      "method": "POST",
+      "header": "",
+      "status": 200,
+      "artifact": true,
+      "body": {
+        "status": "started",
+        "message": null,
+        "audio_file_count": 1
+      }
+    },
+    {
+      "name": "no_audio",
+      "path": "precache",
+      "method": "POST",
+      "header": "",
+      "status": 200,
+      "artifact": true,
+      "body": {
+        "status": "no_audio",
+        "message": "No audio files in conversation",
+        "audio_file_count": null
+      }
+    },
+    {
+      "name": "empty",
+      "path": "urls",
+      "method": "GET",
+      "header": "",
+      "status": 200,
+      "artifact": true,
+      "body": {
+        "audio_files": [],
+        "conversation_audio": null,
+        "poll_after_ms": null
+      }
+    },
+    {
+      "name": "absent",
+      "path": "part",
+      "method": "GET",
+      "header": "",
+      "status": 404,
+      "artifact": true,
+      "body": {
+        "detail": "Conversation not found"
+      }
+    },
+    {
+      "name": "deleted",
+      "path": "urls",
+      "method": "GET",
+      "header": "",
+      "status": 404,
+      "artifact": true,
+      "body": {
+        "detail": "Conversation not found"
+      }
+    },
+    {
+      "name": "locked",
+      "path": "precache",
+      "method": "POST",
+      "header": "",
+      "status": 402,
+      "artifact": true,
+      "body": {
+        "detail": "A paid plan is required to access this conversation."
+      }
+    },
+    {
+      "name": "unknown",
+      "path": "missing",
+      "method": "GET",
+      "header": "",
+      "status": 404,
+      "artifact": true,
+      "body": {
+        "detail": "Audio file not found in conversation"
+      }
+    },
+    {
+      "name": "no_stamps",
+      "path": "part",
+      "method": "GET",
+      "header": "",
+      "status": 500,
+      "artifact": true,
+      "body": {
+        "detail": "Audio file has no chunk timestamps"
+      }
+    },
+    {
+      "name": "invalid",
+      "path": "part?format=mp3",
+      "method": "GET",
+      "header": "",
+      "status": 422,
+      "artifact": true,
+      "body": {
+        "detail": [
+          {
+            "type": "string_pattern_mismatch",
+            "loc": [
+              "query",
+              "format"
+            ],
+            "msg": "String should match pattern '^(wav|pcm)$'",
+            "input": "mp3",
+            "ctx": {
+              "pattern": "^(wav|pcm)$"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "terminal",
+      "path": "part",
+      "method": "GET",
+      "header": "",
+      "status": 404,
+      "artifact": true,
+      "body": {
+        "detail": "Audio is unavailable"
+      }
+    },
+    {
+      "name": "missing_chunks",
+      "path": "part?format=pcm",
+      "method": "GET",
+      "header": "",
+      "status": 404,
+      "artifact": false,
+      "body": {
+        "detail": "Audio chunks not found in storage"
+      }
+    },
+    {
+      "name": "pcm",
+      "path": "part?format=pcm",
+      "method": "GET",
+      "header": "",
+      "status": 200,
+      "artifact": false,
+      "data": "0100020000000000000000000000000000000000000000000000000000000300",
+      "headers": {
+        "content-disposition": "attachment; filename=conversation_conv_audio_part.pcm",
+        "accept-ranges": "bytes",
+        "cache-control": "public, max-age=3600",
+        "content-length": "32",
+        "content-type": "application/octet-stream"
+      }
+    },
+    {
+      "name": "wav",
+      "path": "old",
+      "method": "GET",
+      "header": "",
+      "status": 200,
+      "artifact": false,
+      "data": "524946464400000057415645666d74201000000001000100803e0000007d00000200100064617461200000000100020000000000000000000000000000000000000000000000000000000300",
+      "headers": {
+        "content-disposition": "attachment; filename=conversation_conv_audio_part.wav",
+        "accept-ranges": "bytes",
+        "cache-control": "public, max-age=3600",
+        "content-length": "76",
+        "content-type": "audio/wav"
+      }
+    }
+  ]
+}
