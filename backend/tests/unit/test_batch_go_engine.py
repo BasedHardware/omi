@@ -251,6 +251,70 @@ def test_two_hour_capture_uses_bounded_posts_with_one_upload_handle(monkeypatch)
     assert payload['job_id'] == 'bp_go_' + hashlib.sha256(''.join(posts[0][0]['chunk_keys']).encode()).hexdigest()
 
 
+def admit_one_unit(monkeypatch, *, close_before_send):
+    """One unit through the session intake; optionally close the cohort while the send task is queued."""
+    monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(go_session_intake, 'select_intake_route', lambda *args, **kwargs: (None, False, None))
+    monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda uid: False)
+    admitted = [True]
+    monkeypatch.setattr(go_session_intake, 'session_cohort_contains', lambda uid: admitted[0])
+    queued = go_session_intake.run_blocking
+
+    async def run_blocking(executor, fn, *args, **kwargs):
+        if fn is go_session_intake._submit_admitted and close_before_send:
+            admitted[0] = False  # the zero is written while the task waits on the executor
+        return await queued(executor, fn, *args, **kwargs)
+
+    monkeypatch.setattr(go_session_intake, 'run_blocking', run_blocking)
+    posts = []
+
+    def workerd(method, path, uid, body, *, byok):
+        posts.append(path)
+        end = body.index(b',"chunks":[')
+        (key,) = json.loads(body[:end] + b'}')['chunk_keys']  # one chunk: the handle is its key
+        return {'version': 1, 'disposition': 'accepted', 'upload_id': 'bp_go_' + key}
+
+    monkeypatch.setattr(go_session, '_call', workerd)
+    response = asyncio.run(
+        go_session_intake.admit_session_upload(
+            OWNER,
+            ['one.bin'],
+            lambda max_seconds: iter([audio_unit(100, bytes(2 * RATE))]),
+            EnginePin('go', 1),
+            SimpleNamespace(generation=0),
+            staged_work()[0],
+            POLICY,
+            'multi',
+            'omi',
+            None,
+            False,
+            'backfill',
+            None,
+            intake_context=None,
+            store=None,
+            vendor_table=False,
+            unsupported=False,
+            user={},
+            content_id='content',
+        )
+    )
+    return response, posts
+
+
+def test_a_cohort_closed_before_the_queued_send_sends_nothing(monkeypatch):
+    """SCA-9064 F2: the decision and the POST are separated by the executor queue."""
+    response, posts = admit_one_unit(monkeypatch, close_before_send=True)
+    unavailable = go_session_intake.sync_unavailable_response()
+    assert posts == []
+    assert (response.status_code, response.body) == (unavailable.status_code, unavailable.body)
+
+
+def test_a_cohort_still_open_at_send_time_admits_as_before(monkeypatch):
+    response, posts = admit_one_unit(monkeypatch, close_before_send=False)
+    assert posts == [go_session.ADMISSION_PATH]
+    assert response.status_code == 202 and json.loads(response.body)['status'] == 'queued'
+
+
 def test_go_pinned_intake_refuses_private_cloud_sync_off_before_decoding(monkeypatch):
     store = MemoryStore()
     monkeypatch.setattr(intake, 'current_stage', lambda: 'test')
