@@ -8,10 +8,15 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
-// PureRead exposes only fenced reads. No route in this unit populates a cache.
-type PureRead interface {
+// StatusReads backs the two integration status GETs.
+type StatusReads interface {
 	Status(context.Context, apix.Call) (Status, error)
 	Default(context.Context, apix.Call) (Default, error)
+}
+
+// PureRead exposes only reads. No route in this unit populates a cache.
+type PureRead interface {
+	StatusReads
 	Debug(context.Context, apix.Call, DebugRequest) (Document, error)
 }
 

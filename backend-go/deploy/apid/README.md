@@ -247,12 +247,45 @@ builds and checks it (`urlmap.py`, `test_urlmap.py`).
   path. It fails if any request changes backend, if the maps differ outside `api-omi-me` and its
   tests, or if an api.omi.me test disagrees with the converted matcher for any method. Both modes
   match the path without its query string or fragment, as the load balancer does. It prints rule and predicate
-  counts against the limits: 1,000 rules, 1,000 predicates (header matches count),
+  counts against the limits: 1,000 rules, 1,000 predicates (header and query matches count),
   100 `pathTemplateMatch` per matcher and 100 tests per map.
 - **URL-map tests and methods.** The URL-map reference (2026-12-14) gives `tests[]` a `headers`
   list of `{name, value}`. It does not say whether a pseudo-header such as `:method` is honoured
   there, while `headerMatches[].headerName` documents `:method` explicitly. The generated tests
   therefore assert host and path only, and the dry diff is the proof for method cases.
+- **Query and header predicates (route rules only; no wave uses them yet).** A wave route may
+  carry `queryParameterMatches` and `headerMatches` in the URL-map form, each with exactly one of
+  `exactMatch`, `regexMatch` (RE2) or `presentMatch: true`. Its matchRule ANDs them with the path
+  and `:method`. From the reference: route rules apply "in order of priority, from the lowest to
+  highest number", "The first rule that matches the request is applied", matchRules "has OR
+  semantics", "predicates within a given matchRule have AND semantics", and a missing parameter
+  fails the match ("The query parameter must exist in the request"). A path-rule matcher refuses a
+  predicated wave. `resolve` takes a URL with its query and optional headers; path rules never
+  read either.
+  - **Unverified, kept on Python.** The reference does not say:
+    - whether a query value is matched raw or decoded (`+` as a space, `%2B`, `%31`);
+    - which value of a repeated parameter or header is matched;
+    - whether `regexMatch` must cover the whole value.
+
+    Its only encoding sentence is about paths ("Requests are not percent-encoding normalized").
+    The resolver tries every reading, and a request whose readings disagree resolves to
+    `unverified`. For `statuses=in_progress&limit=1`:
+    - `limit=1&limit=50` and `statuses=in%5Fprogress` are unverified.
+    - `in+progress`, `in_progress%2B` and `limit=1+` reach Python under every reading.
+
+    The dry diff adds these shapes for each predicated rule and lists every unverified request
+    under `unverified`. A wave that uses predicates must show, by a replay of real traffic, that
+    no request of such a shape arrives that Go would answer differently.
+  - **Tests and samples.** A URL-map test holds a path with no query, so a predicated request gets
+    no test; the bare path's test still asserts `backend`. Samples percent-encode names and values.
+  - **Regex is read, not emitted.** `resolve` reads a `regexMatch` already in the map. A wave route
+    takes only `exactMatch` or `presentMatch`, and a map holding a `regexMatch` refuses to be
+    sampled, so its dry diff and plans stop: no sampler can produce the requests a regex selects,
+    and an unsampled rule would pass the checks unseen.
+  - **Ownership.** A plan claims a rule on its own paths only when that rule holds no query or
+    header predicate. Another owner's predicated rule stays, and the fall-through check refuses it
+    if it intercepts the wave's requests.
+  - **Limits.** Query matches count as predicates, like header matches.
 
 **Live map, 2026-12-14** (`custom-domains-49a4`, fingerprint `IMW9xmyB20M=`, read at `ro-prod`):
 

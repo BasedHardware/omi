@@ -2440,9 +2440,11 @@ overlay:
           # Close: STATE closed (or WRITER disabled; the gate expires in 180s), or MODE allowlist_only.
           # 15000 step 2026-12-14 (SCA-8765; David Zhang anx event:ev-39ecac7bb9d130935ba5): guard
           # RAMP_STEP_15K, weekday-matched Firestore stop +$50/day. Rollback: RATE back to '5000'.
+          # 25000 step 2026-12-15 (SCA-8765; David Zhang anx event:ev-215d4e39d6b1d27f145d): guard
+          # RAMP_STEP_25K, weekday-matched Firestore stop +$50/day. Rollback: RATE back to '15000'.
           BATCH_PIPELINE_BACKLOG_RELEASE_WRITER: {value: enabled, category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_STATE: {value: open, category: config}
-          BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '15000', category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '25000', category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS: {value: '0', category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_MODE: {value: all, category: config}
           # Off on backend-integration: this host has no HOSTED_DIARIZATION_API_URL (listed in forbidden_env),

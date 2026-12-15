@@ -168,6 +168,7 @@
 {"unit":"screen-frames","method":"POST","path":"/v1/frame-requests/{request_id}/state","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
 {"unit":"screen-frames","method":"POST","path":"/v1/frame-requests/{request_id}/upload","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
 {"unit":"screen-frames","method":"POST","path":"/v1/screen-activity/sync","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
+{"unit":"speech-stt-availability","method":"GET","path":"/v3/speech-profile/stt-availability","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"staged-tasks","method":"GET","path":"/v1/candidates","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"staged-tasks","method":"GET","path":"/v1/candidates/control","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"staged-tasks","method":"GET","path":"/v1/candidates/{candidate_id}","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
@@ -180,6 +181,8 @@
 {"unit":"staged-tasks","method":"POST","path":"/v1/staged-tasks/migrate-conversation-items","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"synchttp-receipts-wait","method":"POST","path":"/v2/sync-local-files/receipts/wait","effect":"read_with_cache","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"synchttp-status-poll","method":"GET","path":"/v2/sync-local-files/{job_id}","effect":"read_with_cache","auth_activity":"read_only","mountable_in_mode":true}
+{"unit":"task-integrations-reads","method":"GET","path":"/v1/task-integrations","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
+{"unit":"task-integrations-reads","method":"GET","path":"/v1/task-integrations/default","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"task-presence","method":"POST","path":"/v1/conversations/task-presence","effect":"read_with_cache","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"telemetry","method":"DELETE","path":"/v1/announcements/{announcement_id}","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
 {"unit":"telemetry","method":"GET","path":"/email/unsubscribe","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
@@ -232,7 +235,7 @@
 {"unit":"user-content","method":"PATCH","path":"/v1/users/people/{person_id}/name","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
 {"unit":"user-content","method":"POST","path":"/v1/users/analytics/chat_message","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
 {"unit":"user-content","method":"POST","path":"/v1/users/analytics/memory_summary","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
-{"unit":"user-content","method":"POST","path":"/v1/users/desktop-usage/daily","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
+{"unit":"user-content","method":"POST","path":"/v1/users/desktop-usage/daily","effect":"mutation","auth_activity":"with_activity_hooks","mountable_in_mode":false}
 {"unit":"user-content","method":"POST","path":"/v1/users/developer/button-event","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
 {"unit":"user-content","method":"POST","path":"/v1/users/developer/webhook/{wtype}","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
 {"unit":"user-content","method":"POST","path":"/v1/users/developer/webhook/{wtype}/disable","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
@@ -257,9 +260,9 @@
 {"unit":"users","method":"GET","path":"/v1/users/training-data-opt-in","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"users","method":"GET","path":"/v1/users/transcription-preferences","effect":"read_with_cache","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"users","method":"PATCH","path":"/v1/users/assistant-settings","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
-{"unit":"users","method":"PATCH","path":"/v1/users/geolocation","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
+{"unit":"users","method":"PATCH","path":"/v1/users/geolocation","effect":"mutation","auth_activity":"with_activity_hooks","mountable_in_mode":false}
 {"unit":"users","method":"PATCH","path":"/v1/users/language","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
-{"unit":"users","method":"PATCH","path":"/v1/users/onboarding","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
+{"unit":"users","method":"PATCH","path":"/v1/users/onboarding","effect":"mutation","auth_activity":"with_activity_hooks","mountable_in_mode":false}
 {"unit":"users","method":"PATCH","path":"/v1/users/transcription-preferences","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
 {"unit":"users","method":"POST","path":"/v1/users/pendant-stop-feedback","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
 {"unit":"users","method":"POST","path":"/v1/users/store-recording-permission","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
