@@ -42,8 +42,9 @@ func scoutFields() []string { return []string{"created_at", "deleted", "home_hid
 
 // Plan returns the first window of each branch the page reads, in Python's filter order and in
 // the order Fill reads them. A page one or a recent cursor on a v3 Home reads the recent slice,
-// then the tail; a tail cursor reads only the tail. An archive page (include_discarded) has no
-// limit in Python; its first window here asks for the page size.
+// then the tail; a tail cursor reads only the tail. Each Limit is the page size, an upper bound:
+// Fill asks the tail only for the rows the recent slice left, and asks the archive scan (which
+// Python streams with no limit) only for the rows the page still needs.
 func Plan(r readmodel.ListRequest, m readmodel.HomeMode, a *readmodel.Anchor, cur *readmodel.Position) []readmodel.Query {
 	_ = a // C8 is cut; the anchor is always nil
 	if m.Restart {
@@ -138,11 +139,12 @@ func Fill(
 	clk clock.Clock,
 ) (readmodel.PageResult, error) {
 	_ = a // C8 is cut; the anchor is always nil
+	if m.Restart {
+		// A negotiated Home continuation that cannot be honored restarts at page one.
+		r.Offset, cur = 0, nil
+	}
 	if r.Offset > 0 {
 		return readmodel.PageResult{}, ErrUnsupported
-	}
-	if m.Restart {
-		cur = nil
 	}
 	f := &filler{src: src, r: r, visible: visible, prepare: prepare, mint: mint, b: b, clk: clk}
 	if !r.IncludeDiscarded {

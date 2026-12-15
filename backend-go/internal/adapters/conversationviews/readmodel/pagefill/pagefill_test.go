@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 )
@@ -216,5 +217,83 @@ func TestOffsetPagesStayOnPython(t *testing.T) {
 		nil, nil, nil, nil, &readmodel.Budget{}, &ticks{base: epoch})
 	if !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("offset > 0: got %v, want ErrUnsupported", err)
+	}
+}
+
+// TestRestartServesPageOne: a Home continuation the route restarts (HomeMode.Restart) drops its
+// offset and cursor before the offset rule, as routers/conversations.py read_page does.
+func TestRestartServesPageOne(t *testing.T) {
+	o := loadOracle(t)
+	i := slices.IndexFunc(o.Cases, func(c oracleCase) bool { return c.Name == "home-recent-then-tail" })
+	c := o.Cases[i]
+	want := fillCase(o, c)
+	r, m, _ := request(c)
+	r.Offset, m.Restart = 50, true
+	src := newSource(o.Datasets[c.Data])
+	hidden := map[string]bool{}
+	for _, id := range c.Hidden {
+		hidden[id] = true
+	}
+	got, err := Fill(src, r, m, nil, &readmodel.Position{CreatedAt: epoch, ID: "c0001"},
+		func(f map[string]any) bool { return !hidden[idOf(f)] }, scoutHidden(false, true),
+		func(s readmodel.Stored) (readmodel.Row, bool, error) { return readmodel.Row(s.Fields), true, nil },
+		mint, &readmodel.Budget{MaxDocuments: 25_000, ReadDeadline: epoch.Add(time.Hour)}, &ticks{base: epoch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Checkpoint != want.result.Checkpoint || len(got.Rows) != len(want.result.Rows) {
+		t.Fatalf("restart: got %+v (%d rows), want page one %+v (%d rows)",
+			got.Checkpoint, len(got.Rows), want.result.Checkpoint, len(want.result.Rows))
+	}
+}
+
+// TestPrepareErrors: a preparation error propagates, unless the budget is overspent or the read
+// is past its deadline, where Python returns the truncated prefix.
+func TestPrepareErrors(t *testing.T) {
+	o := loadOracle(t)
+	i := slices.IndexFunc(o.Cases, func(c oracleCase) bool { return c.Name == "home-page-one" })
+	c := o.Cases[i]
+	unavailable := errors.New("transcript unavailable")
+	for _, tc := range []struct {
+		name    string
+		left    time.Duration // read time left when the second row fails; -1 leaves it far
+		overrun bool          // the failing read overspent the budget
+		wantErr bool
+	}{
+		{"plain error", -1, false, true},
+		{"within the rpc guard, before the deadline", 20 * time.Millisecond, false, true},
+		{"at the deadline", 0, false, false},
+		{"budget overspent", -1, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, m, cur := request(c)
+			b := &readmodel.Budget{MaxDocuments: 25_000, ReadDeadline: epoch.Add(time.Hour)}
+			clk := &ticks{base: epoch}
+			calls := 0
+			got, err := Fill(newSource(o.Datasets[c.Data]), r, m, nil, cur,
+				func(map[string]any) bool { return true }, nil,
+				func(s readmodel.Stored) (readmodel.Row, bool, error) {
+					calls++
+					if calls < 2 {
+						return readmodel.Row(s.Fields), true, nil
+					}
+					if tc.overrun {
+						b.Charged = b.MaxDocuments + 1
+					}
+					if tc.left >= 0 {
+						b.ReadDeadline = epoch.Add(time.Duration(clk.n)*time.Second + tc.left)
+					}
+					return nil, false, unavailable
+				}, mint, b, clk)
+			if tc.wantErr {
+				if !errors.Is(err, unavailable) {
+					t.Fatalf("got %v, want the preparation error", err)
+				}
+				return
+			}
+			if err != nil || !got.Truncated || len(got.Rows) != 1 {
+				t.Fatalf("got %v, truncated %v, %d rows; want a one-row truncated prefix", err, got.Truncated, len(got.Rows))
+			}
+		})
 	}
 }

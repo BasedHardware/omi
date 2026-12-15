@@ -68,12 +68,13 @@ func (f *filler) consume(s readmodel.Stored, storageRows, hidden int, branch str
 	}
 	row, ok, err := f.prepare(s)
 	if err != nil {
-		// A fact read inside preparation (C3, C13) charges this budget and fails when it is
-		// spent; Python raises ListReadBudgetExhausted from there.
+		// A fact read inside preparation (C3, C13) charges this budget, and Python raises
+		// ListReadBudgetExhausted at the read that overspends it. Past the read deadline the route
+		// serves the prefix whatever the read raised. Every other error propagates.
 		if f.b.Charged > f.b.MaxDocuments {
 			return f.exhaust("documents")
 		}
-		if f.b.ReadDeadline.Sub(f.clk.Now()) <= minRPC {
+		if !f.clk.Now().Before(f.b.ReadDeadline) {
 			return f.exhaust("deadline")
 		}
 		return err
