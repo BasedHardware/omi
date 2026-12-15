@@ -7634,6 +7634,9 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'This connection needs a new sign-in.';
+
+  @override
   String get mcpConnectionFailed => 'Failed to connect to MCP server';
 
   @override
@@ -16387,6 +16390,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'End Conversation and Teach';
 
   @override
+  String get voiceProfileOmiPaused => 'Your Omi is paused. Resume recording to teach Omi your voice.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Couldn\'t resume recording. Try again.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Couldn\'t end the conversation. Try again.';
 
   @override
@@ -17456,4 +17465,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Project';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'On-device only';
 }

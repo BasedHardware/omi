@@ -18196,6 +18196,11 @@
             ],
             "title": "Mcp Server Url"
           },
+          "mcp_sign_in_required": {
+            "default": false,
+            "title": "Mcp Sign In Required",
+            "type": "boolean"
+          },
           "setup_completed_url": {
             "anyOf": [
               {
@@ -22042,6 +22047,12 @@
       },
       "ImportJobResponse": {
         "properties": {
+          "cancellation_pending": {
+            "default": false,
+            "description": "Cancellation accepted; worker has not yet acknowledged its final counters",
+            "title": "Cancellation Pending",
+            "type": "boolean"
+          },
           "conversations_created": {
             "anyOf": [
               {
@@ -70025,6 +70036,7 @@
     },
     "/v1/mcp/conversations": {
       "get": {
+        "description": "Newest-first conversation cards. A page cut by the request read budget returns 200 with X-Omi-List-Truncated: true and X-Next-Cursor for the next position; an empty truncated page means the caller should retry the same position.",
         "operationId": "get_conversations_v1_mcp_conversations_get",
         "parameters": [
           {

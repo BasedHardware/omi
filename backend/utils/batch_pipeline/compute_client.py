@@ -8,6 +8,7 @@ import queue
 import ssl
 import threading
 import time
+from typing import cast
 from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import Request
@@ -133,22 +134,65 @@ class _KeepAlivePool:
                     pass
 
 
+def _https_base(url: str) -> str:
+    parsed = urlsplit(url)
+    if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.query or parsed.fragment:
+        raise ValueError('explicit HTTPS batch service URL required')
+    return url.rstrip('/')
+
+
 class ComputeClient:
-    def __init__(self, base_url: str, audience: str, stage: str, *, token=None, send=None):
-        parsed = urlsplit(base_url)
-        if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.query or parsed.fragment:
-            raise ValueError('explicit HTTPS batch service URL required')
+    def __init__(
+        self,
+        base_url: str,
+        audience: str,
+        stage: str,
+        *,
+        token=None,
+        send=None,
+        admission_url: str = '',
+        admission_token=None,
+    ):
+        self.base_url = _https_base(base_url)
         if not audience or stage not in {'prod', 'dev'}:
             raise ValueError('explicit worker audience and runtime stage required')
-        self.url = base_url.rstrip('/') + '/v2/batch-pipeline/authorize-compute'
-        self.base_url = base_url.rstrip('/')
+        # Only authorize-compute may move to another host, whose OIDC audience is its URL (SCA-5987
+        # Track 1A). Every other worker RPC stays on base_url with the worker audience.
+        admission_base = _https_base(admission_url) if admission_url else self.base_url
+        self.url = admission_base + '/v2/batch-pipeline/authorize-compute'
+        self.admission_audience = admission_base if admission_url else audience
         self.audience, self.stage = audience, stage
         self._token_source = token or (lambda: fetch_id_token(GoogleRequest(), audience))
         # One thread-safe stdlib keep-alive pool per worker authority.
         self._pool = _KeepAlivePool(maxsize=8)
         self._send = send
         self._token, self._refresh_at = '', 0.0
+        # A separate token cache only when admission needs another audience.
+        self._admission_source = None
+        if self.admission_audience != audience:
+            self._admission_source = admission_token or (
+                lambda: fetch_id_token(GoogleRequest(), self.admission_audience)
+            )
+        self._admission_token, self._admission_refresh_at = '', 0.0
         self._lock = threading.Lock()
+
+    def _admission_bearer(self) -> str:
+        with self._lock:
+            if self._admission_source is None:
+                if time.monotonic() >= self._refresh_at:
+                    self._token = self._token_source()
+                    self._refresh_at = time.monotonic() + 300
+                return cast(str, self._token)
+            if time.monotonic() >= self._admission_refresh_at:
+                self._admission_token = cast(str, self._admission_source())
+                self._admission_refresh_at = time.monotonic() + 300
+            return self._admission_token
+
+    def _expire_admission_bearer(self) -> None:
+        if self._admission_source is None:
+            self._refresh_at = 0.0
+        else:
+            self._admission_refresh_at = 0.0
 
     def _post(self, request, *, timeout, retry_stale_socket: bool = False):
         if self._send is not None:
@@ -183,11 +227,7 @@ class ComputeClient:
         raise AssertionError('unreachable')
 
     def __call__(self, leases: list[LeasedWork]) -> dict:
-        with self._lock:
-            if time.monotonic() >= self._refresh_at:
-                self._token = self._token_source()
-                self._refresh_at = time.monotonic() + 300
-            token = self._token
+        token = self._admission_bearer()
         body = {
             'stage': self.stage,
             'leases': [{'segment_id': lease.item.segment_id, 'token': lease.token} for lease in leases],
@@ -233,7 +273,7 @@ class ComputeClient:
                 raise InvalidReceipt('invalid spend admission hold receipt')
             return result
         except Exception:
-            self._refresh_at = 0.0
+            self._expire_admission_bearer()
             raise
 
     def shadow_recover(self, segment_id: str) -> dict:
@@ -323,6 +363,7 @@ def from_env() -> ComputeClient:
         os.getenv('BATCH_PIPELINE_API_URL', '').strip(),
         os.getenv('BATCH_PIPELINE_WORKER_AUDIENCE', '').strip(),
         os.getenv('OMI_ENV_STAGE', '').strip().lower(),
+        admission_url=os.getenv('BATCH_PIPELINE_ADMISSION_API_URL', '').strip(),
     )
 
 

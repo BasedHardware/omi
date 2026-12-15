@@ -7705,6 +7705,9 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Kailangan ng bagong pag-sign in para sa koneksyong ito.';
+
+  @override
   String get mcpConnectionFailed => 'Nabigo ang pagkonekta sa MCP server';
 
   @override
@@ -16537,6 +16540,13 @@ class AppLocalizationsTl extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Tapusin ang Pag-uusap at Magturo';
 
   @override
+  String get voiceProfileOmiPaused =>
+      'Naka-pause ang iyong Omi. Ipagpatuloy ang pag-record para ituro sa Omi ang boses mo.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Hindi naipagpatuloy ang pag-record. Subukan ulit.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Hindi natapos ang pag-uusap. Subukan ulit.';
 
   @override
@@ -17629,4 +17639,10 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Proyekto';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Naghihintay na i-upload';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Sa device lamang';
 }

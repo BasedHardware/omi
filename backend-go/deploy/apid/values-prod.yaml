@@ -1,0 +1,59 @@
+# Prod release prod-omi-apid in prod-omi-backend (README.md, Prod wiring). Installed only by
+# gcp_backend.yml mode=apid-install, which supplies image.digest and pins canary.weight=0 and
+# trafficEnabled=false: the release publishes the standalone NEG's endpoints and no traffic.
+replicaCount: 2
+envStage: prod
+# The prod backend's RATE_LIMIT_BOOST (Cloud Run backend revision backend-p715f3b8-04994, read at
+# ro-prod 2026-12-15T04:40Z). apid serves Python's effective limits only when this matches it.
+rateLimitBoost: 100
+trafficEnabled: false
+# The wave gate and the deletion-gate counters (omi_apid_*) need apid's /metrics in Managed
+# Prometheus: two pods, one 15 s scrape target each.
+podMonitoring:
+  enabled: true
+image:
+  repository: gcr.io/based-hardware/apid
+  tag: ""
+  # Supplied at install time: --set-string image.digest=sha256:...
+  digest: ""
+# A read-only Go binary: small requests so two pods schedule on busy nodes, room to burst.
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi
+# The backend's existing Redis, wired as the other prod-omi-backend pods wire it.
+redisHostConfigMap:
+  name: prod-omi-backend-config
+  key: REDIS_DB_HOST
+redisPasswordSecret:
+  name: prod-omi-backend-secrets
+  key: REDIS_DB_PASSWORD
+redisPort: "13151"
+canary:
+  enabled: true
+  weight: 0
+  method: GET
+  path: /v2/desktop/update-policy
+  negName: prod-apid-neg
+  serviceAccountName: prod-omi-apid
+  firestoreProject: based-hardware
+  firestoreDatabase: omi-uc1
+  flagsFirestoreProject: based-hardware
+  flagsFirestoreDatabase: omi-flags
+  # Waves 2A-2C loaded ahead of their routes (waves.json; wave_plan.py values --wave 2C). Loading a
+  # unit routes nothing: only wave_plan.py plan moves URL-map traffic. Every secret is an existing
+  # prod-omi-backend-secrets key; the literals are the incumbent Cloud Run backend's values.
+  allowlist: [desktop, updates, edge, entitlements, goals, insights, staged-tasks, users, action-items,
+              user-content, telemetry, review, chat-sessions, conversations]
+  secretEnv:
+    - {name: GITHUB_TOKEN, secret: prod-omi-backend-secrets, key: GITHUB_TOKEN}
+    - {name: ADMIN_KEY, secret: prod-omi-backend-secrets, key: ADMIN_KEY}
+    - {name: GOOGLE_MAPS_API_KEY, secret: prod-omi-backend-secrets, key: GOOGLE_MAPS_API_KEY}
+    - {name: ENCRYPTION_SECRET, secret: prod-omi-backend-secrets, key: ENCRYPTION_SECRET}
+  env:
+    - {name: ADMIN_KEY_AUTH_ENABLED, value: "true"}
+    - {name: MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD, value: "1683"}
+    - {name: REVIEW_SURFACE_MODE, value: "on"}

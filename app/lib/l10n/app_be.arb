@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "Гэтаму падключэнню патрэбны новы ўваход.",
     "mcpConnectionFailed": "Не ўдалося падключыцца да MCP-сервера",
     "authorizingMcpServer": "Аўтарызацыя…",
     "whereDidYouHearAboutOmi": "Як вы пра нас даведаліся?",
@@ -12406,6 +12407,8 @@
     "peopleDeletePartial": "Не ўдалося выдаліць усіх: выдалена {deleted}/{total}. Паспрабуйце яшчэ раз выдаліць астатніх.",
     "voiceProfileEndToTeach": "Omi зараз запісвае размову. Завяршыце яе: Omi захавае запіс як звычайна, а потым пачне слухаць ваш голас.",
     "voiceProfileEndAndTeach": "Завяршыць размову і навучыць",
+    "voiceProfileOmiPaused": "Ваш Omi прыпынены. Аднавіце запіс, каб навучыць Omi вашаму голасу.",
+    "voiceProfileCouldNotResume": "Не ўдалося аднавіць запіс. Паспрабуйце яшчэ раз.",
     "voiceProfileCouldNotEnd": "Не ўдалося завяршыць размову. Паспрабуйце яшчэ раз.",
     "voiceSetupReadyEmpty": "Назавіце кагосьці ў размове, і Omi вывучыць голас",
     "storageOnThisPhone": "На гэтым тэлефоне",
@@ -12692,5 +12695,7 @@
     "projectUseTask": "Выкарыстаць гэту задачу",
     "projectChooseTitle": "Выберыце задачу",
     "projectCreatedFeedback": "Праект створаны",
-    "taskProjectPickerTitle": "Праект"
+    "taskProjectPickerTitle": "Праект",
+    "syncDetailsWaitingToUpload": "Чакае загрузкі",
+    "syncDetailsOnDeviceOnly": "Толькі на прыладзе"
 }

@@ -7624,6 +7624,9 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Denne forbindelse kræver et nyt login.';
+
+  @override
   String get mcpConnectionFailed => 'Kunne ikke oprette forbindelse til MCP-server';
 
   @override
@@ -16395,6 +16398,12 @@ class AppLocalizationsDa extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Afslut samtale og lær';
 
   @override
+  String get voiceProfileOmiPaused => 'Din Omi er sat på pause. Genoptag optagelse for at lære Omi din stemme.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Optagelsen kunne ikke genoptages. Prøv igen.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Samtalen kunne ikke afsluttes. Prøv igen.';
 
   @override
@@ -17478,4 +17487,10 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekt';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Venter på at uploade';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Kun på enheden';
 }

@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
@@ -32,9 +34,35 @@ func TestDetailQuery(t *testing.T) {
 	}
 	query, refused := decodeDetail(apix.Input{
 		Path: func(string) string { return "note" }, Query: func(key string) []string { return url.Values{"include_discarded": {"false"}}[key] },
+		Header: func(string) string { return "" },
 	})
-	if refused != nil || query.ID != "note" || query.IncludeDiscarded {
-		t.Fatalf("decoded %+v, %v", query, refused)
+	if refused == nil || refused.Status != http.StatusServiceUnavailable {
+		t.Fatalf("a detail read outside the served shapes decoded as %+v, %v", query, refused)
+	}
+	for raw, want := range map[string]bool{
+		"status_poll=1&include_discarded=false":    true,
+		"status_poll=1&status_poll=1":              false,
+		"status_poll=0&source=omi":                 false,
+		"source=omi":                               false,
+		"status_poll=1&source=omi":                 true,
+		"status_poll=1&include_translations=false": false,
+		"status_poll=1&translation_cursor=x":       false,
+	} {
+		values, err := url.ParseQuery(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		query, refused := decodeDetail(apix.Input{
+			Path: func(string) string { return "note" }, Query: func(key string) []string { return values[key] },
+			Header: func(string) string { return "" },
+		})
+		if (refused == nil) != want {
+			t.Errorf("%s: served = %v, want %v", raw, refused == nil, want)
+		}
+		if want && raw == "status_poll=1&include_discarded=false" &&
+			(query.ID != "note" || !query.StatusPoll || query.IncludeDiscarded == nil || *query.IncludeDiscarded) {
+			t.Errorf("decoded %+v", query)
+		}
 	}
 }
 
@@ -169,5 +197,68 @@ func TestLockedConversationPaymentDetail(t *testing.T) {
 	ok := errors.As(responseError(ErrLocked), &got)
 	if !ok || got.Status != http.StatusPaymentRequired || got.Detail != "A paid plan is required to access this conversation." {
 		t.Fatalf("locked response = %+v", got)
+	}
+}
+
+// The list decode is get_conversations' parameter handling: Python's statuses default and
+// split, the raw cursor and headers, and the forms Go leaves on Python, marked for the store
+// to count.
+func TestListDecode(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		query, unsupported string
+		status             int
+		statuses           []string
+		hideHome           bool
+	}{
+		{query: "", statuses: []string{"processing", "completed"}, hideHome: true},
+		{query: "statuses=", statuses: []string{"processing", "completed"}, hideHome: true},
+		{query: "statuses=completed,%20processing,", statuses: []string{"completed", " processing", ""}},
+		{query: "statuses=processing,completed&sources=,", statuses: []string{"processing", "completed"}},
+		{query: "start_date=2026-12-05T00:00:00Z", statuses: []string{"processing", "completed"}, hideHome: true},
+		{query: "limit=0", unsupported: ReasonQueryInvalid},
+		{query: "include_discarded=maybe", unsupported: ReasonQueryInvalid},
+		{query: "start_date=yesterday", unsupported: ReasonQueryInvalid},
+		{query: "start_date=2026-12-05T00:00:00%2B05:30", unsupported: ReasonDateOffset},
+		{query: "start_date=2026-12-09T00:00:00Z&end_date=2026-12-08T00:00:00Z", status: 400},
+		{query: "sources=omi,friend&statuses=processing,completed", status: 400},
+	} {
+		values, err := url.ParseQuery(tc.query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, refused := decodeList(apix.Input{
+			Query:  func(k string) []string { return values[k] },
+			Header: func(k string) string { return map[string]string{homeModeHeader: "auto", platformHeader: "ios"}[k] },
+		})
+		switch {
+		case tc.status != 0:
+			if refused == nil || refused.Status != tc.status {
+				t.Errorf("%s: %+v, want %d", tc.query, refused, tc.status)
+			}
+		case refused != nil || f.Unsupported != tc.unsupported:
+			t.Errorf("%s: refused %+v, unsupported %q", tc.query, refused, f.Unsupported)
+		case tc.unsupported == "" && (!slices.Equal(f.Statuses, tc.statuses) || f.HideHome != tc.hideHome || f.HomeMode != "auto" || f.Platform != "ios"):
+			t.Errorf("%s: filter %+v", tc.query, f)
+		}
+	}
+}
+
+// Timestamps render as Pydantic does: six microsecond digits, or none at a whole microsecond-free second.
+func TestWireTimeMatchesPydantic(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		nanos int
+		want  string
+	}{
+		{0, "2026-03-01T09:30:15Z"},
+		{999, "2026-03-01T09:30:15Z"},
+		{120000000, "2026-03-01T09:30:15.120000Z"},
+		{123456789, "2026-03-01T09:30:15.123456Z"},
+	} {
+		stamp := time.Date(2026, 3, 1, 9, 30, 15, tc.nanos, time.UTC)
+		if got := Render(Detail{CreatedAt: stamp, UpdatedAt: stamp})["updated_at"]; got != tc.want {
+			t.Errorf("%d: %v", tc.nanos, got)
+		}
 	}
 }

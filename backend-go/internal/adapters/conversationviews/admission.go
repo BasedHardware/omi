@@ -93,7 +93,7 @@ func (s *Store) admissions(tx docstore.TenantReadTx, rows []Detail, pending map[
 	jobs := s.readJobs(tx, ids)
 	for i := range rows {
 		d := &rows[i]
-		d.Admission = admission(jobs[d.ID], now)
+		d.Admission = admission(jobs[d.ID], now, 24*60*60)
 		if d.Admission == conversations.Processing {
 			d.Status, d.Transcribing, d.Overdue = "processing", true, false
 			d.Title = pending[d.ID]
@@ -128,7 +128,9 @@ func (s *Store) readJobs(tx docstore.TenantReadTx, ids []string) map[string][]do
 	return jobs
 }
 
-func admission(jobs []docstore.BatchAdmission, now time.Time) conversations.Admission {
+// admission is transcribing_hold._admission over one conversation's jobs; window is
+// home_transcription_max_age_seconds.
+func admission(jobs []docstore.BatchAdmission, now time.Time, window float64) conversations.Admission {
 	var result conversations.Admission
 	for _, job := range jobs {
 		if job.State == "dead" || job.State == "quarantined" || job.State == "privacy_blocked" ||
@@ -141,15 +143,14 @@ func admission(jobs []docstore.BatchAdmission, now time.Time) conversations.Admi
 			}
 			continue
 		}
-		if result == "" && activeJob(job, float64(now.Unix())+float64(now.Nanosecond())/1e9) {
+		if result == "" && activeJob(job, float64(now.Unix())+float64(now.Nanosecond())/1e9, window) {
 			result = conversations.Processing
 		}
 	}
 	return result
 }
 
-func activeJob(job docstore.BatchAdmission, now float64) bool {
-	const window = 24 * 60 * 60
+func activeJob(job docstore.BatchAdmission, now, window float64) bool {
 	var stamp float64
 	switch job.State {
 	case "ready":

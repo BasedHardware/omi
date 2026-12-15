@@ -7662,6 +7662,9 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Для этого подключения нужно войти заново.';
+
+  @override
   String get mcpConnectionFailed => 'Не удалось подключиться к серверу MCP';
 
   @override
@@ -16456,6 +16459,12 @@ class AppLocalizationsRu extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Завершить разговор и обучить Omi';
 
   @override
+  String get voiceProfileOmiPaused => 'Ваш Omi на паузе. Возобновите запись, чтобы обучить Omi своему голосу.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Не удалось возобновить запись. Попробуйте ещё раз.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Не удалось завершить разговор. Попробуйте ещё раз.';
 
   @override
@@ -17533,4 +17542,10 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Проект';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Ожидает загрузки';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Только на устройстве';
 }

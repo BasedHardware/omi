@@ -7634,6 +7634,9 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'See ühendus vajab uut sisselogimist.';
+
+  @override
   String get mcpConnectionFailed => 'MCP serveriga ühendamine ebaõnnestus';
 
   @override
@@ -16399,6 +16402,12 @@ class AppLocalizationsEt extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Lõpeta vestlus ja õpeta';
 
   @override
+  String get voiceProfileOmiPaused => 'Sinu Omi on peatatud. Jätka salvestamist, et õpetada Omile oma häält.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Salvestamist ei õnnestunud jätkata. Proovi uuesti.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Vestlust ei õnnestunud lõpetada. Proovi uuesti.';
 
   @override
@@ -17478,4 +17487,10 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekt';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Ootab üleslaadimist';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Ainult seadmes';
 }

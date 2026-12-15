@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "این اتصال به ورود دوباره نیاز دارد.",
     "mcpConnectionFailed": "اتصال به سرور MCP ناموفق بود",
     "authorizingMcpServer": "تأیید هویت…",
     "whereDidYouHearAboutOmi": "چگونه ما را پیدا کردید؟",
@@ -12406,6 +12407,8 @@
     "peopleDeletePartial": "حذف همه ممکن نشد: {deleted}/{total} حذف شدند. برای بقیه دوباره تلاش کنید.",
     "voiceProfileEndToTeach": "Omi همین حالا در حال ضبط یک گفتگو است. آن را تمام کنید تا Omi مثل همیشه ذخیره‌اش کند و بعد به صدای شما گوش دهد.",
     "voiceProfileEndAndTeach": "پایان گفتگو و آموزش",
+    "voiceProfileOmiPaused": "دستگاه Omi شما متوقف شده است. برای آموزش صدایتان به Omi، ضبط را ادامه دهید.",
+    "voiceProfileCouldNotResume": "ضبط ادامه نیافت. دوباره تلاش کنید.",
     "voiceProfileCouldNotEnd": "گفتگو تمام نشد. دوباره تلاش کنید.",
     "voiceSetupReadyEmpty": "در یک گفتگو نام کسی را بگویید تا Omi یاد بگیرد صدای او را تشخیص دهد",
     "storageOnThisPhone": "روی این گوشی",
@@ -12692,5 +12695,7 @@
     "projectUseTask": "استفاده از این وظیفه",
     "projectChooseTitle": "انتخاب وظیفه",
     "projectCreatedFeedback": "پروژه ایجاد شد",
-    "taskProjectPickerTitle": "پروژه"
+    "taskProjectPickerTitle": "پروژه",
+    "syncDetailsWaitingToUpload": "در انتظار آپلود",
+    "syncDetailsOnDeviceOnly": "فقط روی دستگاه"
 }

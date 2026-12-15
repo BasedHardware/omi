@@ -1,0 +1,64 @@
+{
+  "cases": [
+    {
+      "id": "activity-bad-device-hash-platform-only",
+      "sha256": "e264a801867406c467deaf62a716a98e1260e9bf0c8988afd3b52fb151f445f5"
+    },
+    {
+      "id": "activity-existing-user-signup-from-created-at",
+      "sha256": "fc50f13385f512c0109d10123424f3b8b438d2b1dcf98e7d12b2f4c9f767f277"
+    },
+    {
+      "id": "activity-new-user-desktop",
+      "sha256": "042dd06557eaf52e103448dbc53f624db99c3198b6dc4d8b086a1218096857d3"
+    },
+    {
+      "id": "activity-no-headers",
+      "sha256": "8266710ccb5c26067579c06e5b7fab13949fd2790cd0b9a69ff3f133e545d4ee"
+    },
+    {
+      "id": "activity-owner-deleting",
+      "sha256": "7cb1a62ffbf2421099c27f747344521d15a0c4d250b62ade098e451b5f723174"
+    },
+    {
+      "id": "activity-platform-switch-inside-window",
+      "sha256": "7fb59569ca7f8769a5d3668d737d7b39a568a378c236d5882fa5984414dfe10c"
+    },
+    {
+      "id": "activity-rate-limited-still-records",
+      "sha256": "c078d35673abbfc0102c118e94ecc25aab2b27eec86e27162c43f5c1747f6c08"
+    },
+    {
+      "id": "activity-redis-down-writes-through",
+      "sha256": "02af310fb63b7108f0957d6bfaa5adef966dc18e9c9e3998cad8af066c9abf8b"
+    },
+    {
+      "id": "activity-route-that-does-not-record",
+      "sha256": "32e41fda63c80f249b009e1555c374cf11e544c2f243d57ce77bc6cbe4b6acbe"
+    },
+    {
+      "id": "activity-signup-kept-platforms-union",
+      "sha256": "9e5ce6aa15faca0572111de110aae87a264bc77a9e3f9dbef5ecdf876ca59cae"
+    },
+    {
+      "id": "activity-throttle-held",
+      "sha256": "8fa8737c86a185528f36ad1c8bc7c678a3cdddbbedfd6d8ddc9317d184b4ccae"
+    },
+    {
+      "id": "activity-unknown-platform-device-only",
+      "sha256": "94218f75eb72be49bedce6c70462c866292220cdefc3c7b989918e2c107b10ae"
+    }
+  ],
+  "python": {
+    "commit": "01c973c6e779a82d5260a0725aaa2e3508cb0a5f",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/redis_db.py": "e473e298e624ccc5fc8a21b0d7db6bb75da069881b556c882f2bb469659bf6d5",
+    "backend/database/users.py": "9d9cd645aaac66787777329f1e0a12da2739da6d266d2d9d33a34c7f8daf42bf",
+    "backend/utils/client_device.py": "1ea2f74e7d8554ee4df1148013c509acc8869ff07c36c95739c7e6e1afa1868b",
+    "backend/utils/other/endpoints.py": "bb13d1f79ae23f32b79439d09afc58eb2485e3ee0633f81485e68c3a0b039d2c"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "activity"
+}

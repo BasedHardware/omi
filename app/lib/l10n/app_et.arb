@@ -2413,6 +2413,7 @@
     "connectExternalAiTools": "Ühenda välised AI tööriistad",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count} tööriista edukalt ühendatud",
+    "mcpSignInNeeded": "See ühendus vajab uut sisselogimist.",
     "mcpConnectionFailed": "MCP serveriga ühendamine ebaõnnestus",
     "authorizingMcpServer": "Autoriseerimine…",
     "whereDidYouHearAboutOmi": "Kuidas sa meid leidsid?",
@@ -4932,6 +4933,8 @@
     "peopleDeletePartial": "Kõiki ei saanud kustutada: {deleted}/{total} kustutatud. Proovi ülejäänud uuesti.",
     "voiceProfileEndToTeach": "Omi salvestab praegu vestlust. Lõpeta see ja Omi salvestab selle tavapäraselt, seejärel kuulab sinu häält.",
     "voiceProfileEndAndTeach": "Lõpeta vestlus ja õpeta",
+    "voiceProfileOmiPaused": "Sinu Omi on peatatud. Jätka salvestamist, et õpetada Omile oma häält.",
+    "voiceProfileCouldNotResume": "Salvestamist ei õnnestunud jätkata. Proovi uuesti.",
     "voiceProfileCouldNotEnd": "Vestlust ei õnnestunud lõpetada. Proovi uuesti.",
     "voiceSetupReadyEmpty": "Nimeta vestluses keegi ja Omi õpib tema häält ära tundma",
     "storageOnThisPhone": "Selles telefonis",
@@ -5218,5 +5221,7 @@
     "projectUseTask": "Kasutage seda ülesannet",
     "projectChooseTitle": "Valige ülesanne",
     "projectCreatedFeedback": "Projekt loodi",
-    "taskProjectPickerTitle": "Projekt"
+    "taskProjectPickerTitle": "Projekt",
+    "syncDetailsWaitingToUpload": "Ootab üleslaadimist",
+    "syncDetailsOnDeviceOnly": "Ainult seadmes"
 }

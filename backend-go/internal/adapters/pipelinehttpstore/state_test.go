@@ -143,7 +143,7 @@ func TestComputePolicy(t *testing.T) {
 
 func TestParkedRetention(t *testing.T) {
 	const now = 59*86400 + 100
-	m := row{"state": "quarantine_parked", "recovery_state": "parked", "merge_pending": false, "quarantine_reason": "worker_failed", "audio_uri": "gs://based-hardware-batch-pipeline-staging/a"}
+	m := row{"state": "quarantine_parked", "recovery_state": "parked", "merge_pending": false, "quarantine_reason": "worker_failed", "audio_uri": "gs://based-hardware-batch-pipeline-staging/batch-pipeline/ns/session-staging/a"}
 	check := func(want bool) {
 		t.Helper()
 		patch, ok := redrive(m, "requeue-quarantined", now)
@@ -158,6 +158,13 @@ func TestParkedRetention(t *testing.T) {
 	check(false)
 	m["audio_staged_at"] = 100.1
 	check(true)
+	// Kept inputs have no age limit, but still need a usable clock.
+	m["audio_uri"], m["audio_staged_at"] = "gs://based-hardware-batch-pipeline-staging/batch-pipeline/ns/owners/a", 1.0
+	check(true)
+	delete(m, "audio_staged_at")
+	delete(m, "enqueued_at")
+	check(false)
+	m["enqueued_at"] = int64(101)
 	delete(m, "audio_uri")
 	check(false)
 }

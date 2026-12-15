@@ -458,7 +458,8 @@ def test_noop_stages_no_conversation_writes_and_reads_the_same_documents(owner, 
         monkeypatch.setenv('CONVERSATIONS_V3_SKIP_UNCHANGED_WRITES', 'off')
         projection_pass(owner, rows, [])
         assert staged.count(path) == 1
-        assert len(enabled_reads) == len(reads) == 8
+        # Includes the transactional account_deletions/{uid} fence read batched in leases.acquire.
+        assert len(enabled_reads) == len(reads) == 9
         assert enabled_reads == reads
 
 

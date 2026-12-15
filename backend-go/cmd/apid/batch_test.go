@@ -17,12 +17,17 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/deletionmarkercache"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/deletionmarkercache/deletionmarkercachetest"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
@@ -71,17 +76,18 @@ func TestBatchManifest(t *testing.T) {
 func TestBatchRejectsBeforeBoot(t *testing.T) {
 	for _, args := range [][]string{{"--mode=read-only"}, {"--mode=read-only", "--allowlist=edge,unknown"}, {"--mode=read-only", "--allowlist=edge", "--allowlist=edge"}, {"--mode=read-only", "--allowlist=edge,edge"},
 		{"--dump-routes", "--ops-listen=127.0.0.1:0"},
-		{"--mode=read-only", batchUnits, "--ops-listen=0.0.0.0:9090"}} {
+		{"--mode=read-only", batchUnits, "--ops-listen=10.0.0.1:9090"}} {
 		if err := run(t.Context(), args, io.Discard, registeredUnits()); err == nil {
 			t.Fatalf("accepted %v", args)
 		}
 	}
 	for _, effect := range []apix.Effect{apix.EffectMutation, apix.EffectReadWithCache} {
 		reg := registeredUnits()
-		r := &reg[0].Declaration.Routes[0]
+		i := slices.IndexFunc(reg, func(d UnitDescriptor) bool { return d.Declaration.Name == "edge" })
+		r := &reg[i].Declaration.Routes[0]
 		r.Policy.Effect = effect
 		if effect == apix.EffectMutation {
-			reg[0].CacheReads[RouteKey{r.Method, r.Pattern}] = true
+			reg[i].CacheReads[RouteKey{r.Method, r.Pattern}] = true
 		}
 		if _, err := reg.resolve(ModeReadOnly, []string{"edge"}); err == nil {
 			t.Fatalf("accepted effect %v", effect)
@@ -214,7 +220,7 @@ func testBatchHTTP(t *testing.T, wantAuth []string, wantSHA string) {
 	}
 	const feed = "/v1/proactivity/feed"
 	apidRequest(t, client, "GET", base+feed, admin+uid, 200)
-	bench.Mark(t, uid, map[string]any{"wipe_status": "running"})
+	deletionmarkercachetest.Mark(t, redistest.Open(t, os.Getenv), bench, uid, map[string]any{"wipe_status": "running"})
 	apidRequest(t, client, "GET", base+feed, admin+uid, 403)
 	// backend/utils/other/endpoints.py distinguishes absent and invalid credentials.
 	for token, detail := range map[string]string{"": "Authorization header not found", "malformed": "Invalid authorization token"} {
@@ -309,11 +315,11 @@ func TestCombinedHTTP(t *testing.T) {
 	t.Setenv("SPACES_SYNC_API_ENABLED", "false")
 	for _, mode := range []string{"read-only", "all"} {
 		t.Run(mode, func(t *testing.T) {
-			if mode == "all" {
-				t.Setenv("APID_DATABASE_URL", audioDatabase(t))
-			} else {
-				t.Setenv("APID_DATABASE_URL", "invalid")
-			}
+			// Read-only serving opens the session database only for synchttp-receipts-wait.
+			t.Setenv("APID_DATABASE_URL", audioDatabase(t))
+			// Each boot reads the flag store afresh: admit the viewer in one mode only.
+			admitted := mode == "read-only"
+			receiptWaitRule(t, bench, uid, admitted)
 			var names []string
 			for _, d := range registeredUnits() {
 				if mode == "all" || d.Mode == ModeReadOnly || d.Reads != nil {
@@ -323,7 +329,7 @@ func TestCombinedHTTP(t *testing.T) {
 			api, ops := startSelected(t, &batch{}, mode, "--allowlist="+strings.Join(names, ","))
 			client := &http.Client{Timeout: 5 * time.Second}
 			defer client.CloseIdleConnections()
-			apidRequest(t, client, "GET", "http://"+ops.String()+"/readyz", "", 200)
+			awaitReady(t, client, "http://"+ops.String()+"/readyz")
 			base := "http://" + api.String()
 			apidRequest(t, client, "GET", base+"/v1/candidates/control", "", 401)
 			for _, tc := range []struct {
@@ -371,6 +377,11 @@ func TestCombinedHTTP(t *testing.T) {
 				t.Fatalf("subscription: %s", sub)
 			}
 			apidRequest(t, client, "POST", base+"/v1/users/processing-backlog/process", "", want)
+			checkReceiptWait(t, client, base, token, uid, admitted)
+			if admitted {
+				checkSessionReceipt(t, client, base, token, uid)
+				checkFullWindow(t, base, token)
+			}
 		})
 	}
 }
@@ -424,7 +435,33 @@ func TestFirestoreOnlyReadinessWithoutRedis(t *testing.T) {
 			if (b.redis != nil) != (port != "") {
 				t.Error("unexpected optional rate limiter configuration")
 			}
+			// The gate's cache has no Redis (port "") or a dead one (port 1): Firestore answers.
+			if marker, err := b.Status(t.Context(), "apid-gate-probe"); err != nil || marker.Exists {
+				t.Fatalf("gate without a usable Redis: %+v, %v", marker, err)
+			}
 		})
+	}
+}
+
+type unreadableMarkers struct{}
+
+func (unreadableMarkers) ReadDeletionMarker(context.Context, string) (map[string]any, error) {
+	return nil, errors.New("firestore unavailable")
+}
+
+// With Redis and Firestore both down the gate returns an error, which the shell answers with
+// Python's retryable 503 (apix TestGateUnreadableMarkerIs503AndTheHandlerDoesNotRun).
+func TestGateFailsClosedWhenRedisAndFirestoreFail(t *testing.T) {
+	down, err := redisx.New(redisx.Config{Addr: "127.0.0.1:1", DialTimeout: 50 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	markers, err := deletionmarkercache.New(unreadableMarkers{}, down, "based-hardware", "omi-uc1", deletionmarkercache.MaxTTL, clock.System{}, prometheus.NewRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&batch{markers: markers}).Status(t.Context(), "u1"); err == nil {
+		t.Fatal("an unreadable marker was read as absent")
 	}
 }
 func TestFixtureRequiresDemoEmulator(t *testing.T) {

@@ -30,6 +30,7 @@ from prometheus_client.registry import Collector
 from config.stt_cap_dispatch import execution_admission_configured as cap_dispatch_enabled, offline_enforcement_enabled
 from utils.other.private_sync_get_metrics import CALLS, OBJECT_GETS
 from utils.observability.stt_cap_dispatch import AUDIO_SECONDS
+from utils.observability.fallback import OMI_FALLBACK_TOTAL
 from utils.observability.firestore_probe_export import register_probe_collectors
 from utils.stt.allowance_metrics import COLLECTORS as ALLOWANCE_WATCH_COLLECTORS
 from database.batch_pipeline_upload_metrics import COLLECTORS as UPLOAD_COLLECTORS
@@ -60,6 +61,7 @@ from database.privacy_check_metrics import (
 from database.batch_pipeline_shadow_hook import shadow_from_env, shadow_parity_collectors
 from diarizer.asr_spend import AsrSpend
 from diarizer.batch_pipeline import is_fatal_cuda_error
+from diarizer.batch_pipeline_phrase_boost import COLLECTORS as PHRASE_BOOST_COLLECTORS
 from diarizer.batch_pipeline_startup import ChainMemoryProbe, load_worker, synchronize_gpu
 from utils.batch_pipeline.artifact_policy import create_artifact_store
 from utils.batch_pipeline.capacity import PoolCapacity
@@ -188,6 +190,7 @@ def health_server(
     registry.register(CALLS)
     registry.register(LANGUAGE_ROUTES)
     registry.register(RESULT_PROTOCOL_REFUSED)
+    registry.register(OMI_FALLBACK_TOTAL)
     for collector in WORKER_IO_COLLECTORS:
         registry.register(collector)
     for collector in SHADOW_COLLECTORS:
@@ -223,6 +226,8 @@ def health_server(
     ):
         registry.register(collector)
     register_gpu_skip_counters(registry)  # diarization decisions + per-unit FP32-parity counters
+    for collector in PHRASE_BOOST_COLLECTORS:  # Parakeet per-owner phrase boosting LRU and recaptures.
+        registry.register(collector)
     for collector in SCAN_LOOP_COLLECTORS:  # Lease/retry recovery under the PUMP_RECOVERY lease (SCA-7909).
         registry.register(collector)
     for collector in shadow_parity_collectors():  # Caller denominator/freshness also export in primary-only mode.
@@ -313,6 +318,24 @@ async def supervise(
             await run_blocking(db_executor, worker_sampler_lease.release)
 
 
+# SIGTERM stops new pulls at once and lets the current chain finish. A chain
+# still running after this many seconds is abandoned: its leases are refunded
+# (no attempt charge, claimable at once) and the process exits without waiting
+# for CUDA. The chart's terminationGracePeriodSeconds (480) leaves room for that.
+DRAIN_DEADLINE_SECONDS = 360
+
+
+async def abandon_after(seconds: float, pump: Callable[[], Any], exit: Callable[[int], None] = os._exit) -> None:
+    """Refund what the pump still holds, then exit; cancelled if the drain finishes first."""
+    await asyncio.sleep(seconds)
+    current = pump()
+    refunded = await current.refund_held() if current is not None else 0
+    logger.warning('event=batch_worker_drain outcome=deadline refunded=%d', refunded)
+    # os._exit: the abandoned chain's executor thread cannot be joined, and an
+    # ordinary interpreter exit would wait for it.
+    exit(0)
+
+
 async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, state: RuntimeState) -> None:
     try:
         await run_blocking(db_executor, advertise, store)
@@ -323,10 +346,15 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
         raise ValueError('worker deployment requires the dedicated batch GPU pool')
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()
+    pump = None
+    deadline = None
 
     def stop():
+        nonlocal deadline
         state.stopping = True
         stop_event.set()
+        if deadline is None:
+            deadline = loop.create_task(abandon_after(DRAIN_DEADLINE_SECONDS, lambda: pump))
 
     def fatal():
         state.fatal = True
@@ -400,6 +428,8 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             worker_sampler_lease=worker_sampler_lease,
         )
     finally:
+        if deadline is not None:
+            deadline.cancel()
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.remove_signal_handler(sig)
 

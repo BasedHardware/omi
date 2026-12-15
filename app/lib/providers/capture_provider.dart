@@ -38,6 +38,7 @@ class CaptureProvider extends CaptureController {
     super.calendarGapMonitor,
     super.mobileStandardBatch,
     super.excludeSpeaker,
+    super.excludeLine,
     LocalSegmentStore? localSegmentStore,
   }) : localSegmentStore = localSegmentStore ?? LocalSegmentStore.disabled() {
     addListener(_persistLiveSegments);

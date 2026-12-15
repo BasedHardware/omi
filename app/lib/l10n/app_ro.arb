@@ -2413,6 +2413,7 @@
     "connectExternalAiTools": "Conectează instrumente AI externe",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count} instrumente conectate cu succes",
+    "mcpSignInNeeded": "Această conexiune necesită o nouă autentificare.",
     "mcpConnectionFailed": "Conectarea la serverul MCP a eșuat",
     "authorizingMcpServer": "Se autorizează…",
     "whereDidYouHearAboutOmi": "Cum ne-ai găsit?",
@@ -4932,6 +4933,8 @@
     "peopleDeletePartial": "Nu s-au putut șterge toate persoanele: {deleted}/{total} șterse. Încearcă din nou pentru restul.",
     "voiceProfileEndToTeach": "Omi înregistrează o conversație chiar acum. Încheie-o, iar Omi o va salva ca de obicei, apoi îți va asculta vocea.",
     "voiceProfileEndAndTeach": "Încheie conversația și învață-o pe Omi",
+    "voiceProfileOmiPaused": "Omi este în pauză. Reia înregistrarea pentru a-i învăța vocea ta lui Omi.",
+    "voiceProfileCouldNotResume": "Înregistrarea nu a putut fi reluată. Încearcă din nou.",
     "voiceProfileCouldNotEnd": "Conversația nu a putut fi încheiată. Încearcă din nou.",
     "voiceSetupReadyEmpty": "Spune numele cuiva în timpul unei conversații, iar Omi va învăța să-i recunoască vocea",
     "storageOnThisPhone": "Pe acest telefon",
@@ -5218,5 +5221,7 @@
     "projectUseTask": "Folosește această sarcină",
     "projectChooseTitle": "Alege o sarcină",
     "projectCreatedFeedback": "Proiectul a fost creat",
-    "taskProjectPickerTitle": "Proiect"
+    "taskProjectPickerTitle": "Proiect",
+    "syncDetailsWaitingToUpload": "În așteptarea încărcării",
+    "syncDetailsOnDeviceOnly": "Doar pe dispozitiv"
 }

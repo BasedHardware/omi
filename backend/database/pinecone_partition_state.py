@@ -7,19 +7,25 @@ expires: an unknown provider outcome must block migration until reconciled.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from hashlib import sha256
 from functools import wraps
 import json
 import logging
 from threading import Lock
 from time import sleep
-from typing import Any, Mapping, Sequence, cast
+from typing import Any, Mapping, Sequence, TypeGuard, cast
 from uuid import uuid4
 
 from google.api_core.exceptions import Aborted, DeadlineExceeded, Unauthenticated, ServiceUnavailable
 
 from database import _client as firestore_clients
-from database.account_deletion_policy import account_deletion_marker_blocks_access
+from database.account_deletion_policy import (
+    ACCOUNT_DELETION_INVALID_STATUS,
+    account_deletion_blocks_access,
+    account_deletion_marker_blocks_access,
+    normalize_account_deletion_status,
+)
 from database.firestore_transaction_retry import equal_jitter_delay
 from database.pinecone_mutation_lifecycle import MutationRegistry, UNCERTAIN
 
@@ -475,25 +481,89 @@ def _uncertain_operation_refs(ref: Any, transaction: Any, limit: int) -> list[An
     return [snapshot.reference for snapshot in query.select([]).limit(limit).stream(transaction=transaction)]
 
 
-def uncertain_mutations_are_deletes(key: PartitionKey, revision: int, *, firestore_client: Any | None = None) -> bool:
-    """Whether every uncertain operation at ``revision`` is a delete.
+# Account purge only. A write whose caller gave up can land only while that one
+# provider request or draining process is still alive; 24 h leaves a wide margin
+# beyond both request timeouts and process shutdown drain.
+ACCOUNT_PURGE_STALE_WRITE_AFTER = timedelta(hours=24)
+_ACCOUNT_PURGE_STALE_WRITE_KINDS = frozenset({'upsert', 'update'})
 
-    Account-purge verification only; migration still requires reconciliation.
+
+def uncertain_mutations_allow_account_purge(
+    key: PartitionKey, revision: int, *, firestore_client: Any | None = None
+) -> bool:
+    """Whether no uncertain operation at ``revision`` can still add owner data.
+
+    Account-purge verification only, and nothing is settled here: the purge
+    still deletes both copies and proves them empty. It only stops waiting for
+    a delete, or for a write admitted before the deletion request that is too
+    old to still be in flight. Migration still requires reconciliation.
     """
     client = _client(firestore_client)
-    return _uncertain_mutations_are_deletes(client.transaction(), _document(client, key), key, revision)
+    deletion_ref = client.collection('account_deletions').document(key.uid)
+    return _uncertain_mutations_allow_account_purge(
+        client.transaction(), _document(client, key), key, revision, deletion_ref
+    )
+
+
+def _is_aware_datetime(value: Any) -> TypeGuard[datetime]:
+    return isinstance(value, datetime) and value.tzinfo is not None and value.utcoffset() is not None
 
 
 @_transactional
-def _uncertain_mutations_are_deletes(transaction: Any, ref: Any, key: PartitionKey, revision: int) -> bool:
+def _uncertain_mutations_allow_account_purge(
+    transaction: Any, ref: Any, key: PartitionKey, revision: int, deletion_ref: Any
+) -> bool:
     row = _read(ref, key, transaction)
     expected = row['uncertain_count']
-    if row['revision'] != revision or row['pending']:
+    if row['revision'] != revision or row['pending'] or row['mode'] == 'copying':
         return False
     refs = _uncertain_operation_refs(ref, transaction, expected + 1)
     if len(refs) != expected:
         return False
-    return all((op.get(transaction=transaction).to_dict() or {}).get('operation_kind') == 'delete' for op in refs)
+    allow = True
+    writes: list[Any] = []
+    for op in refs:
+        snapshot = op.get(transaction=transaction)
+        kind = (snapshot.to_dict() or {}).get('operation_kind')
+        if kind == 'delete':
+            continue
+        if kind not in _ACCOUNT_PURGE_STALE_WRITE_KINDS:
+            allow = False
+            continue
+        writes.append(snapshot)
+    if not writes:
+        return allow
+    deletion_snapshot = deletion_ref.get(transaction=transaction)
+    if not deletion_snapshot.exists:
+        return False
+    deletion = deletion_snapshot.to_dict()
+    if not isinstance(deletion, dict):
+        return False
+    wipe_status = normalize_account_deletion_status(marker_exists=True, raw_status=deletion.get('wipe_status'))
+    if wipe_status == ACCOUNT_DELETION_INVALID_STATUS or not account_deletion_blocks_access(wipe_status):
+        return False
+    requested_at = deletion.get('wipe_intent_at')
+    if not _is_aware_datetime(requested_at):
+        return False
+    for snapshot in writes:
+        # Server clocks only: the journal row's admission time and this read's time.
+        admitted_at, read_at = getattr(snapshot, 'create_time', None), getattr(snapshot, 'read_time', None)
+        if not _is_aware_datetime(admitted_at):
+            allow = False
+            continue
+        if admitted_at >= requested_at:
+            # Unexpected write admitted at or after the deletion request; refuse so an operator reconciles it.
+            logger.error(
+                'event=pinecone_account_purge outcome=uncertain_write_after_deletion_request route=%s',
+                key.document_id,
+            )
+            return False
+        if not _is_aware_datetime(read_at):
+            allow = False
+            continue
+        if read_at - admitted_at < ACCOUNT_PURGE_STALE_WRITE_AFTER:
+            allow = False
+    return allow
 
 
 def _is_digest(value: Any) -> bool:

@@ -232,6 +232,10 @@ autoscaling:
   targetCPUUtilizationPercentage: 70
   targetMemoryUtilizationPercentage: 70
 
+# HPA minReplicas is 2, so minAvailable 1 never blocks a node drain.
+podDisruptionBudget:
+  enabled: true
+
 nodeSelector: {}
 tolerations: []
 affinity:

@@ -12,7 +12,7 @@ from unittest.mock import Mock
 import pytest
 
 from database import llm_usage
-from database.batch_pipeline_allowance_hold import OWNERS, STATE
+from database.batch_pipeline_allowance_hold import STATE
 from database.batch_pipeline_intake import admit
 from database.batch_pipeline_legacy_period import (
     FIELD,
@@ -27,8 +27,6 @@ from database.batch_pipeline_projection import ProjectionStore
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, item
 from utils.batch_pipeline import admission
-from utils.batch_pipeline import allowance_legacy_release as release
-from utils.batch_pipeline.allowance_legacy_release import Releaser
 from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.batch_pipeline.scheduler import Priority, Scheduler, owner_key
 from utils.observability.stt_cap_dispatch import DispatchPath
@@ -423,20 +421,6 @@ def test_provider_start_keeps_a_recorded_stamp_after_the_switch_goes_off(monkeyp
     assert provider.job(store, 'p1')[FIELD] == '2026-10'
 
 
-# --- one-time release of re-parked legacy rows ----------------------------------------------------
-
-
-def held_rows(store, key, after, limit):
-    found = sorted(
-        (job['capture_at'], job['segment_id'])
-        for (table, _), job in store.rows.items()
-        if table == 'jobs' and job.get('owner_key') == key and job.get('state') == STATE
-    )
-    if after is not None:
-        found = [entry for entry in found if list(entry) > list(after)]
-    return [(segment, [capture, segment], dict(store.rows['jobs', segment])) for capture, segment in found[:limit]]
-
-
 def parked(store, queue, *segments, owner='owner', enqueued_at=NOV_ENQUEUE, priority=Priority.DEEP):
     for capture, segment in enumerate(segments, start=1):
         queue.enqueue(item(segment, owner=owner, capture=OCT_CAPTURE + capture, priority=priority), enqueued_at)
@@ -454,26 +438,6 @@ def world(monkeypatch):
     return store, Scheduler(store)
 
 
-def test_release_returns_legacy_rows_and_leaves_this_month_refusals(world):
-    store, queue = world
-    parked(store, queue, 'nov-1', 'nov-2')
-    parked(store, queue, 'dec-1', enqueued_at=DEC_ENQUEUE)
-    key = owner_key('owner')
-    held = store.rows[OWNERS, key]['held_count']
-
-    report = Releaser(store, lambda *a: held_rows(store, *a), apply=True).owner(key, True, DEC_NOW)
-
-    assert (report.rows_scanned, report.candidates, report.released, report.skipped) == (3, 2, 2, 0)
-    for segment in ('nov-1', 'nov-2'):
-        job = store.rows['jobs', segment]
-        assert job['state'] == 'ready'
-        assert job['compute_decision'] == {'outcome': 'unattempted'}
-    assert store.rows['jobs', 'dec-1']['state'] == STATE
-    assert store.rows[OWNERS, key]['held_count'] == held - 2
-    # Released rows rejoin the owner's FIFO for the normal admission decision.
-    assert {lease.item.segment_id for lease in queue.pull(DEC_NOW, 5)} == {'nov-1', 'nov-2'}
-
-
 @pytest.mark.parametrize(
     'enqueued_at,switch,priority',
     [
@@ -489,7 +453,7 @@ def test_release_rejoins_legacy_stock_at_deep_at_most(world, monkeypatch, enqueu
     if switch:
         monkeypatch.setenv(SWITCH, switch)
     key = owner_key('owner')
-    assert store.run(lambda tx: release.release_in_transaction(tx, 'fresh-1', key, DEC_NOW, enqueued_before=DEC_NOW))
+    store.run(lambda tx: Scheduler.release_allowance_in_transaction(tx, tx.get('jobs', 'fresh-1'), DEC_NOW))
     job = store.rows['jobs', 'fresh-1']
     assert job['state'] == 'ready' and job['priority'] == priority
     # The row's admitted identity is kept; only its service class drops.
@@ -500,152 +464,3 @@ def test_release_rejoins_legacy_stock_at_deep_at_most(world, monkeypatch, enqueu
     assert heads == {int(level): 'fresh-1' if level == priority else '' for level in Priority}
     [lease] = queue.pull(DEC_NOW, 5)
     assert lease.item.segment_id == 'fresh-1'
-
-
-def test_release_dry_run_counts_and_writes_nothing(world):
-    store, queue = world
-    parked(store, queue, 'nov-1')
-    snapshot = {address: dict(row) for address, row in store.rows.items()}
-    report = Releaser(store, lambda *a: held_rows(store, *a), apply=False).owner(owner_key('owner'), True, DEC_NOW)
-    assert (report.rows_scanned, report.candidates, report.released) == (1, 1, 0)
-    assert {address: dict(row) for address, row in store.rows.items()} == snapshot
-
-
-def test_release_replay_is_a_noop_and_the_transaction_rechecks(world):
-    store, queue = world
-    parked(store, queue, 'nov-1')
-    key = owner_key('owner')
-    first = Releaser(store, lambda *a: held_rows(store, *a), apply=True).owner(key, True, DEC_NOW)
-    count = store.rows[OWNERS, key]['held_count']
-    second = Releaser(store, lambda *a: held_rows(store, *a), apply=True).owner(key, True, DEC_NOW + 1)
-    assert first.released == 1 and second.rows_scanned == 0
-    assert store.rows[OWNERS, key]['held_count'] == count
-    # A row that already left the hold is not touched.
-    assert not store.run(lambda tx: release.release_in_transaction(tx, 'nov-1', key, DEC_NOW))
-
-
-def test_release_transaction_refuses_another_owners_row(world):
-    store, queue = world
-    parked(store, queue, 'nov-1')
-    assert not store.run(lambda tx: release.release_in_transaction(tx, 'nov-1', owner_key('other'), DEC_NOW))
-    assert store.rows['jobs', 'nov-1']['state'] == STATE
-
-
-def test_release_skips_inactive_owners(world):
-    store, queue = world
-    parked(store, queue, 'nov-1')
-    report = Releaser(store, lambda *a: held_rows(store, *a), apply=True).owner(owner_key('owner'), False, DEC_NOW)
-    assert (report.owners_skipped, report.rows_scanned) == (1, 0)
-    assert store.rows['jobs', 'nov-1']['state'] == STATE
-
-
-def test_release_cutoff_is_strict(world):
-    store, queue = world
-    parked(store, queue, 'nov-1')
-    report = Releaser(store, lambda *a: held_rows(store, *a), apply=True, enqueued_before=NOV_ENQUEUE).owner(
-        owner_key('owner'), True, DEC_NOW
-    )
-    assert (report.rows_scanned, report.candidates) == (1, 0)
-
-
-def test_release_page_report_sums_owners(world):
-    from scripts import batch_pipeline_allowance_legacy_release as cli
-
-    store, queue = world
-    parked(store, queue, 'a-1', owner='a')
-    parked(store, queue, 'b-1', 'b-2', owner='b')
-    releaser = Releaser(store, lambda *a: held_rows(store, *a), apply=True)
-    owners = [(owner_key('a'), True), (owner_key('b'), False)]
-    for concurrency in (1, 2):
-        report = cli.run_page(releaser, owners, DEC_NOW, concurrency).as_dict()
-        assert report['owners'] == 2 and report['owners_skipped'] == 1
-    assert store.rows['jobs', 'a-1']['state'] == 'ready'
-    assert store.rows['jobs', 'b-1']['state'] == STATE
-
-
-def test_cli_refuses_unconfirmed_apply_and_wrong_identity(monkeypatch, capsys):
-    from scripts import batch_pipeline_allowance_legacy_release as cli
-
-    monkeypatch.setattr('sys.argv', ['x', '--stage', 'prod', '--apply'])
-    with pytest.raises(SystemExit):
-        cli.main()
-    monkeypatch.setattr(
-        'sys.argv', ['x', '--stage', 'prod', '--apply', '--confirm-approved-release', '--max-rows-per-second', '50']
-    )
-    monkeypatch.setenv('GCP_AGENT_TIER', 'ro-prod')
-    monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
-    with pytest.raises(SystemExit):
-        cli.main()
-    assert 'wrong identity' in capsys.readouterr().err
-
-
-@pytest.mark.parametrize('rate', [None, '0', '101'])
-def test_cli_apply_requires_a_bounded_rate(monkeypatch, capsys, rate):
-    from scripts import batch_pipeline_allowance_legacy_release as cli
-
-    argv = ['x', '--stage', 'dev', '--apply', '--confirm-approved-release']
-    if rate is not None:
-        argv += ['--max-rows-per-second', rate]
-    monkeypatch.setattr('sys.argv', argv)
-    with pytest.raises(SystemExit):
-        cli.main()
-    assert 'max-rows-per-second' in capsys.readouterr().err
-
-
-def test_drive_checkpoints_each_page_and_resumes_after_a_failed_page(monkeypatch, capsys):
-    from database.batch_pipeline_store import FirestoreStore
-    from scripts import batch_pipeline_allowance_legacy_release as cli
-
-    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
-    monkeypatch.setattr(cli, 'OWNER_PAGE', 2)
-    store = FirestoreStore('batch_pipeline_dev', firestore_client=StrictFirestore())
-    owners = [(f'k{i}', True) for i in range(5)]
-    marker = ('batch_pipeline_dev_migrations', release.KEY)
-
-    def owner_page(_store, after):
-        return [owner for owner in owners if after is None or owner[0] > after][:2]
-
-    class Walker:
-        def __init__(self, fail_on=None):
-            self.fail_on, self.seen = fail_on, []
-            self.stopped = SimpleNamespace(set=lambda: None)
-
-        def owner(self, key, active, now):
-            if key == self.fail_on:
-                raise RuntimeError('synthetic page failure')
-            self.seen.append(key)
-            return release.Report(owners=1)
-
-    first = Walker(fail_on='k3')
-    with pytest.raises(RuntimeError):
-        cli.drive(store, first, owner_page, apply=True, max_owner_pages=10, concurrency=1, clock=lambda: 7.0)
-    # Page 1 (k0, k1) checkpointed; page 2 failed on k3 and did not advance.
-    assert store.client.rows[marker]['after'] == 'k1' and not store.client.rows[marker]['complete']
-    second = Walker()
-    total = cli.drive(store, second, owner_page, apply=True, max_owner_pages=10, concurrency=1, clock=lambda: 8.0)
-    assert second.seen == ['k2', 'k3', 'k4'] and total.owners == 3
-    assert store.client.rows[marker] == {'after': None, 'complete': True, 'updated_at': 8.0}
-    capsys.readouterr()
-
-
-def test_dry_run_drive_never_touches_the_checkpoint(monkeypatch, capsys):
-    from database.batch_pipeline_store import FirestoreStore
-    from scripts import batch_pipeline_allowance_legacy_release as cli
-
-    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
-    store = FirestoreStore('batch_pipeline_dev', firestore_client=StrictFirestore())
-
-    class Walker:
-        def owner(self, key, active, now):
-            return release.Report(owners=1)
-
-    cli.drive(
-        store,
-        Walker(),
-        lambda _s, after: [] if after else [('k0', True)],
-        apply=False,
-        max_owner_pages=5,
-        concurrency=1,
-    )
-    assert ('batch_pipeline_dev_migrations', release.KEY) not in store.client.rows
-    capsys.readouterr()

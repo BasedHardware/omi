@@ -10,6 +10,9 @@ serviceAccountName: batch-pipeline-worker
 gcpServiceAccount: batch-pipeline-worker@based-hardware.iam.gserviceaccount.com
 bucket: based-hardware-batch-pipeline-staging
 audioDerivedBucket: "omi-audio-derived-uc1"
+# SCA-5987 Track 1A: authorize-compute only. On backend-sync it queues behind sync-local-files retries
+# (dispatch_admission p50 2.72 s). Rollback: worker-env-primary CAS to unset, then "" here.
+admissionApiUrl: https://backend-integration-hhibjajaja-uc.a.run.app
 audioCanonicalRegionalBucket: omi-audio-canonical-uc1
 dataPlaneProject: based-hardware
 # SCA-6184 cutover: the region-moved database. Rollback: "" ((default) nam5).
@@ -54,6 +57,8 @@ secretName: prod-omi-backend-secrets
 replicaCount: 6
 autoscaling:
   enabled: true
+  # Rollback: useClaimableReady: false (HPA-only Helm update, zero pod restarts)
+  useClaimableReady: true
   minReplicas: 6
   maxReplicas: 12
   balancedPools:
@@ -192,10 +197,10 @@ worker:
   # No rule admits anyone until one is written; rollback of a rule is deactivating it.
   flagStoreProject: based-hardware
   flagStoreDatabase: omi-flags
-  # Strict-VAD shadow at 10% (batchdesign §9 PR-3, 2026-11-01): the shadow cost
-  # up to 0.6s of the 2.55s/unit flight. 100 restores full sampling for the
-  # silence qualification; 0 turns the shadow off entirely.
-  strictVadShadowPercent: 10
+  # Strict-VAD shadow retired (review_by 2026-12-06; workerSilenceDispositionEnabled
+  # serves at 100%, zero alerts consume strict_vad_shadow, saved ~1.0-1.2 s/s CPU ONNX
+  # VAD on decode). Rollback: 10 restores 10% sampling; 100 restores full sampling.
+  strictVadShadowPercent: 0
   apiUrl: https://backend-sync-hhibjajaja-uc.a.run.app
   audience: https://backend-sync-hhibjajaja-uc.a.run.app
   # Go Batch compute lease client (SCA-4373): drains GPU-routed Go Batch chunks alongside Python.

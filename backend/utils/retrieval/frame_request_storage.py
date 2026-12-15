@@ -97,6 +97,12 @@ def delete_frame_request_pixels_for_user(uid: str, storage_ids: list[str]) -> in
     return deleted
 
 
+def frame_request_owner_targets(uid: str) -> list[tuple[str, tuple[str, ...]]]:
+    """Configured (bucket, prefixes) pairs holding this owner's frame requests."""
+    names = [(os.getenv(name) or '').strip() for name in ("BUCKET_FRAME_REQUESTS_TEMPORARY", "BUCKET_FRAME_REQUESTS")]
+    return [(name, (f'frame-requests/{uid}/',)) for name in names if name]
+
+
 def delete_all_frame_request_pixels_for_user(uid: str) -> int:
     """Enumerate both frame-request tiers so orphaned IDs cannot survive a wipe."""
 
@@ -125,6 +131,7 @@ __all__ = [
     "delete_frame_request_pixels",
     "delete_frame_request_pixels_for_user",
     "delete_all_frame_request_pixels_for_user",
+    "frame_request_owner_targets",
     "download_frame_request_pixels",
     "copy_frame_request_pixels_to_permanent",
     "PERMANENT_STORAGE_PREFIX",

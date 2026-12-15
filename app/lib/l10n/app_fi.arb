@@ -2413,6 +2413,7 @@
     "connectExternalAiTools": "Yhdistä ulkoiset tekoälytyökalut",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count} työkalua yhdistetty onnistuneesti",
+    "mcpSignInNeeded": "Tämä yhteys vaatii uuden kirjautumisen.",
     "mcpConnectionFailed": "MCP-palvelimeen yhdistäminen epäonnistui",
     "authorizingMcpServer": "Valtuutetaan…",
     "whereDidYouHearAboutOmi": "Miten löysit meidät?",
@@ -4932,6 +4933,8 @@
     "peopleDeletePartial": "Kaikkien poistaminen ei onnistunut: {deleted}/{total} poistettu. Yritä uudelleen muiden kohdalla.",
     "voiceProfileEndToTeach": "Omi tallentaa parhaillaan keskustelua. Lopeta se, niin Omi tallentaa sen tavalliseen tapaan ja kuuntelee sitten ääntäsi.",
     "voiceProfileEndAndTeach": "Lopeta keskustelu ja opeta",
+    "voiceProfileOmiPaused": "Omisi on keskeytetty. Jatka nauhoitusta, jotta voit opettaa Omille äänesi.",
+    "voiceProfileCouldNotResume": "Nauhoitusta ei voitu jatkaa. Yritä uudelleen.",
     "voiceProfileCouldNotEnd": "Keskustelua ei voitu lopettaa. Yritä uudelleen.",
     "voiceSetupReadyEmpty": "Mainitse jonkun nimi keskustelussa, niin Omi oppii tunnistamaan hänen äänensä",
     "storageOnThisPhone": "Tässä puhelimessa",
@@ -5218,5 +5221,7 @@
     "projectUseTask": "Käytä tätä tehtävää",
     "projectChooseTitle": "Valitse tehtävä",
     "projectCreatedFeedback": "Projekti luotiin",
-    "taskProjectPickerTitle": "Projekti"
+    "taskProjectPickerTitle": "Projekti",
+    "syncDetailsWaitingToUpload": "Odottaa lataamista",
+    "syncDetailsOnDeviceOnly": "Vain laitteella"
 }

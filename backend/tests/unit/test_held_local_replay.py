@@ -5,12 +5,14 @@ from __future__ import annotations
 from copy import deepcopy
 from datetime import datetime, timezone
 from typing import Any
+from unittest.mock import Mock
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
 from database import conversations as conversations_db
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from routers import held_local_replay as replay_router
 from utils.sync import held_local_replay as replay
 
@@ -146,7 +148,7 @@ def _make_client(
 ) -> TestClient:
     monkeypatch.setattr(replay_router, '_namespace', lambda: 'batch_pipeline_prod')
     monkeypatch.setattr(replay_router, '_store', lambda _ns: store)
-    monkeypatch.setattr(replay_router, '_artifacts', lambda _ns: artifacts)
+    monkeypatch.setattr(replay_router, 'artifacts_for', lambda _store: artifacts)
     monkeypatch.setattr(conversations_db, 'get_conversation', conv_store.get)
     monkeypatch.setattr(replay.conversation_lifecycle, 'create_completed_conversation', conv_store.upsert)
     monkeypatch.setattr(replay, '_invalidate_held_summary_cache', invalidated.append)
@@ -155,6 +157,65 @@ def _make_client(
     app.include_router(replay_router.router)
     app.dependency_overrides[replay_router.held_replay_uid] = lambda: uid_box[0]
     return TestClient(app)
+
+
+def test_download_uses_the_same_store_for_artifacts_and_held_audio(monkeypatch):
+    namespace = 'batch_pipeline_prod'
+    store = _FakeBatchStore()
+    store.seed_job('seg-1', _sync_job('owner-a', capture_at=1797100000.0))
+    artifacts = _FakeArtifacts({'seg-1': b'RIFF-wav-1'})
+
+    def store_for(requested_namespace):
+        assert requested_namespace == namespace
+        return store
+
+    def artifacts_for(requested_store):
+        assert requested_store is store
+        return artifacts
+
+    monkeypatch.setattr(replay_router, '_store', store_for)
+    monkeypatch.setattr(replay_router, 'artifacts_for', artifacts_for)
+
+    assert replay_router._run_download('owner-a', namespace, 'seg-1') == b'RIFF-wav-1'
+
+
+def test_download_deleted_conversation_returns_404(monkeypatch):
+    uid, segment_id, conversation_id = 'owner-a', 'seg-deleted', 'deleted-conversation'
+    store = _FakeBatchStore()
+    store.seed_job(segment_id, _live_job(uid, capture_at=1797100000.0, conversation_id=conversation_id))
+    artifacts = _FakeArtifacts({})
+    refusal = BatchPrivacyBlocked('conversation_deleted', conversation_id=conversation_id)
+    monkeypatch.setattr(artifacts, 'fetch_audio', Mock(side_effect=refusal))
+    client = _make_client(
+        monkeypatch,
+        uid_box=[uid],
+        store=store,
+        artifacts=artifacts,
+        conv_store=_FakeConversationStore(),
+        invalidated=[],
+    )
+
+    with pytest.raises(replay.HeldUnitNotFound, match='^held_unit_not_found$') as caught:
+        replay.fetch_held_unit_audio(uid, segment_id, store=store, artifacts=artifacts)
+    assert caught.value.__cause__ is refusal
+
+    response = client.get(f'/v2/sync-local-files/held-audio/{segment_id}/audio')
+    assert response.status_code == 404
+    assert response.headers['content-type'] == 'application/json'
+    assert response.json() == {'detail': 'held_unit_not_found'}
+    assert store.tables['jobs'][segment_id]['state'] == 'allowance_held'
+
+
+def test_download_propagates_other_privacy_refusals(monkeypatch):
+    store = _FakeBatchStore()
+    store.seed_job('seg-1', _sync_job('owner-a', capture_at=1797100000.0))
+    artifacts = _FakeArtifacts({})
+    refusal = BatchPrivacyBlocked('privacy_generation_changed')
+    monkeypatch.setattr(artifacts, 'fetch_audio', Mock(side_effect=refusal))
+
+    with pytest.raises(BatchPrivacyBlocked) as caught:
+        replay.fetch_held_unit_audio('owner-a', 'seg-1', store=store, artifacts=artifacts)
+    assert caught.value is refusal
 
 
 def test_cross_account_denial_on_list_audio_and_commit(monkeypatch):

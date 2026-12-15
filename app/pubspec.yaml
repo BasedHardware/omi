@@ -149,6 +149,7 @@ dependencies:
   in_app_review: ^2.0.12
   cryptography: ^2.9.0
   superwallkit_flutter: ^2.9.0
+  shorebird_code_push: 2.0.7
 
 dependency_overrides:
   js: ^0.7.1

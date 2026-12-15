@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "За оваа врска е потребна нова најава.",
     "mcpConnectionFailed": "Неуспешна врска со MCP сервер",
     "authorizingMcpServer": "Овластување…",
     "whereDidYouHearAboutOmi": "Како ви се натипа Omi?",
@@ -12406,6 +12407,8 @@
     "peopleDeletePartial": "Не можеа да се избришат сите: избришани се {deleted}/{total}. Обидете се повторно за останатите.",
     "voiceProfileEndToTeach": "Omi снима разговор во моментов. Завршете го, па Omi ќе го зачува како и обично и потоа ќе го слуша вашиот глас.",
     "voiceProfileEndAndTeach": "Заврши го разговорот и научи го",
+    "voiceProfileOmiPaused": "Вашиот Omi е паузиран. Продолжете со снимањето за да го научите Omi на вашиот глас.",
+    "voiceProfileCouldNotResume": "Снимањето не можеше да продолжи. Обидете се повторно.",
     "voiceProfileCouldNotEnd": "Разговорот не можеше да се заврши. Обидете се повторно.",
     "voiceSetupReadyEmpty": "Наведете нечие име во разговор и Omi ќе го научи гласот на таа личност",
     "storageOnThisPhone": "На овој телефон",
@@ -12692,5 +12695,7 @@
     "projectUseTask": "Користи ја оваа задача",
     "projectChooseTitle": "Избери задача",
     "projectCreatedFeedback": "Проектот е креиран",
-    "taskProjectPickerTitle": "Проект"
+    "taskProjectPickerTitle": "Проект",
+    "syncDetailsWaitingToUpload": "Се чека подигнување",
+    "syncDetailsOnDeviceOnly": "Само на уред"
 }

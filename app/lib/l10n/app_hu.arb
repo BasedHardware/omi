@@ -2506,6 +2506,7 @@
     "connectExternalAiTools": "Külső AI eszközök csatlakoztatása",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count} eszköz sikeresen csatlakoztatva",
+    "mcpSignInNeeded": "Ehhez a kapcsolathoz újra be kell jelentkezni.",
     "mcpConnectionFailed": "Nem sikerült csatlakozni az MCP szerverhez",
     "authorizingMcpServer": "Engedélyezés…",
     "whereDidYouHearAboutOmi": "Hogyan találtál ránk?",
@@ -5025,6 +5026,8 @@
     "peopleDeletePartial": "Nem sikerült mindenkit törölni: {deleted}/{total} törölve. Próbáld újra a többivel.",
     "voiceProfileEndToTeach": "Omi éppen egy beszélgetést rögzít. Fejezd be, és Omi a szokásos módon menti, majd figyelni kezdi a hangodat.",
     "voiceProfileEndAndTeach": "Beszélgetés befejezése és tanítás",
+    "voiceProfileOmiPaused": "Az Omi szünetel. Folytasd a felvételt, hogy megtanítsd az Ominak a hangodat.",
+    "voiceProfileCouldNotResume": "Nem sikerült folytatni a felvételt. Próbáld újra.",
     "voiceProfileCouldNotEnd": "Nem sikerült befejezni a beszélgetést. Próbáld újra.",
     "voiceSetupReadyEmpty": "Nevezz meg valakit egy beszélgetésben, és Omi megtanulja felismerni a hangját",
     "storageOnThisPhone": "Ezen a telefonon",
@@ -5311,5 +5314,7 @@
     "projectUseTask": "Használd ezt a feladatot",
     "projectChooseTitle": "Feladat kiválasztása",
     "projectCreatedFeedback": "Projekt létrehozva",
-    "taskProjectPickerTitle": "Projekt"
+    "taskProjectPickerTitle": "Projekt",
+    "syncDetailsWaitingToUpload": "Feltöltésre vár",
+    "syncDetailsOnDeviceOnly": "Csak az eszközön"
 }

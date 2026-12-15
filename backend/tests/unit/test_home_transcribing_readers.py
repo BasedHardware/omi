@@ -129,9 +129,12 @@ def test_hosted_mcp_projects_pending_and_overdue_captures(monkeypatch, overdue, 
     row = capture(overdue)
     monkeypatch.setenv('HOME_TRANSCRIPTION_PRESENTATION_GATE', gate)
     query = mcp_store(monkeypatch, row)
-    monkeypatch.setattr(tools, 'local_date_window', lambda *a: (None, None, timezone.utc))
+    monkeypatch.setattr(tools, 'local_date_window', lambda *a, **k: (None, None, timezone.utc))
     if surface in ('list', 'offset'):
-        result = tools.get_conversations('u', {'limit': 2, 'offset': 1 if surface == 'offset' else 0})
+        # This store ignores Firestore offset, so the offset surface lists hidden rows too: the
+        # Home filter otherwise counts the offset in listed rows and would skip the only card.
+        offset = {'offset': 1, 'include_hidden': True} if surface == 'offset' else {}
+        result = tools.get_conversations('u', {'limit': 2, **offset})
         wire = result['conversations'][0]
         fields = query.select.call_args.args[0]
     elif surface == 'detail':
@@ -163,7 +166,7 @@ def test_hosted_mcp_heals_old_deadline_using_loaded_row(monkeypatch, surface):
     now = datetime.now(timezone.utc)
     row.update(finished_at=now - timedelta(hours=3), home_transcription_deadline_at=now - timedelta(hours=1))
     query = mcp_store(monkeypatch, row)
-    monkeypatch.setattr(tools, 'local_date_window', lambda *a: (None, None, timezone.utc))
+    monkeypatch.setattr(tools, 'local_date_window', lambda *a, **k: (None, None, timezone.utc))
     if surface == 'list':
         wire = tools.get_conversations('u', {'limit': 2})['conversations'][0]
         assert query.stream.call_count == 1

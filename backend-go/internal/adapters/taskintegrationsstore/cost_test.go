@@ -50,9 +50,9 @@ func TestReceiptAndProjectionCosts(t *testing.T) {
 	if v, present := empty["default_app"]; !present || v != nil {
 		t.Fatalf("expected explicit null: %v", empty)
 	}
-	check(3, 0) // fence, connections query, root
+	check(2, 0) // connections query and root, as Python's stream and get; no fence marker
 	f.call("GET", "/v1/task-integrations/default", nil, nil, 200)
-	check(2, 0)
+	check(1, 0) // root only, as Python's get
 	f.call("GET", base+"debug/evaluations/missing", nil, map[string]string{"X-Omi-Debug": "true"}, 404)
 	check(5, 0) // fence and generation twice, decision once
 	intervention := f.call("POST", base+"interventions", f.intervention("task", "task-1"), headers("source"), 200)

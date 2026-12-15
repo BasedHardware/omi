@@ -36,6 +36,12 @@ FRESH = 'omi_listen_rollout_accounting_refreshed_at_seconds'
 ERRORS = 'omi_listen_rollout_accounting_errors_total'
 SETTLED_SECONDS = 150
 MAX_SOCKETS_PER_POD = 35
+# Active drain: scaling a retired slot to zero runs each pod's preStop
+# /__internal/drain, which closes its sockets with 1012 over 20 s + 240 s. The
+# load balancer must keep a removed endpoint's sockets for that long, or it cuts
+# them at once; below this the adapter keeps the passive zero-socket wait.
+MIN_LB_DRAINING_SECONDS = 300
+ACTIVE_DRAIN_SECONDS = 360 + 60  # pod terminationGracePeriodSeconds + margin
 SLOT_B_OWNER = 'Managed by the protected weighted Listen workflow'
 BACKEND_SETTINGS = (
     'protocol',
@@ -531,8 +537,24 @@ class Cloud:
             raise RolloutError('promotion marker does not match this rollout')
         return True
 
+    def _active_drain(self, backend, deadline):
+        draining = compute(backend).get('connectionDraining', {}).get('drainingTimeoutSec', 0)
+        if draining < MIN_LB_DRAINING_SECONDS:
+            print(f'{SLOT[backend]} LB drain {draining}s < {MIN_LB_DRAINING_SECONDS}s; waiting passively', flush=True)
+            return False
+        if self.deployment(backend, optional=True) is not None:
+            kube('delete', f'hpa/{RELEASES[backend]}', '--ignore-not-found')
+            kube('scale', f'deployment/{RELEASES[backend]}', '--replicas=0')
+        deadline = min(deadline, monotonic() + ACTIVE_DRAIN_SECONDS)
+        while self.pods(backend):
+            if monotonic() >= deadline:
+                raise RolloutError(f'{SLOT[backend]} drain incomplete')
+            sleep(max(0, min(30, deadline - monotonic())))
+        return True
+
     def drain_incumbent(self, journal, deadline):
-        self._drain(journal['incumbent'], deadline)
+        if not self._active_drain(journal['incumbent'], deadline):
+            self._drain(journal['incumbent'], deadline)
         receipt = {
             'active': SLOT[journal['candidate']],
             'digest': journal['candidate_digest'],

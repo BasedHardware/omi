@@ -2413,6 +2413,7 @@
     "connectExternalAiTools": "Pripojiť externé AI nástroje",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "Úspešne pripojených {count} nástrojov",
+    "mcpSignInNeeded": "Toto pripojenie vyžaduje nové prihlásenie.",
     "mcpConnectionFailed": "Nepodarilo sa pripojiť k MCP serveru",
     "authorizingMcpServer": "Autorizácia…",
     "whereDidYouHearAboutOmi": "Ako ste nás našli?",
@@ -4932,6 +4933,8 @@
     "peopleDeletePartial": "Nepodarilo sa odstrániť všetkých: odstránené {deleted}/{total}. Skúste to znova a odstráňte zvyšok.",
     "voiceProfileEndToTeach": "Omi práve nahráva konverzáciu. Ukončite ju a Omi ju uloží ako zvyčajne, potom začne počúvať váš hlas.",
     "voiceProfileEndAndTeach": "Ukončiť konverzáciu a naučiť Omi",
+    "voiceProfileOmiPaused": "Váš Omi je pozastavený. Obnovte nahrávanie, aby ste Omi naučili svoj hlas.",
+    "voiceProfileCouldNotResume": "Nahrávanie sa nepodarilo obnoviť. Skúste to znova.",
     "voiceProfileCouldNotEnd": "Konverzáciu sa nepodarilo ukončiť. Skúste to znova.",
     "voiceSetupReadyEmpty": "Vyslovte meno niekoho počas rozhovoru a Omi sa naučí rozpoznávať hlas tejto osoby",
     "storageOnThisPhone": "V tomto telefóne",
@@ -5218,5 +5221,7 @@
     "projectUseTask": "Použiť túto úlohu",
     "projectChooseTitle": "Vybrať úlohu",
     "projectCreatedFeedback": "Projekt bol vytvorený",
-    "taskProjectPickerTitle": "Projekt"
+    "taskProjectPickerTitle": "Projekt",
+    "syncDetailsWaitingToUpload": "Čaká na nahranie",
+    "syncDetailsOnDeviceOnly": "Iba v zariadení"
 }

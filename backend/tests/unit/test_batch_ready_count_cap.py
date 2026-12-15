@@ -377,38 +377,24 @@ def test_rendered_cap_keeps_every_rendered_hpa_at_the_same_replicas(arguments, n
         caps.add(env[cap_config.HPA_CAP_ENV])
     assert len(caps) == 1
     cap = int(caps.pop())
-    hpas = [
-        doc
-        for doc in docs
-        if doc['kind'] == 'HorizontalPodAutoscaler'
-        and any(
-            m.get('external', {}).get('metric', {}).get('name') == 'omi_batch_pipeline_admissible_ready_units'
-            for m in doc['spec']['metrics']
-        )
-    ]
-    assert hpas
-    for hpa in hpas:
-        ready = next(
-            m
-            for m in hpa['spec']['metrics']
-            if m['external']['metric']['name'] == 'omi_batch_pipeline_admissible_ready_units'
-        )
-        assert ready['external']['target']['type'] == 'AverageValue'
-        target = int(ready['external']['target']['averageValue'])
-        low, high = hpa['spec']['minReplicas'], hpa['spec']['maxReplicas']
-        assert_replica_parity(cap, low=low, high=high, target=target)
-    assert cap == max(
-        2
-        * h['spec']['maxReplicas']
-        * int(
-            next(
-                m
-                for m in h['spec']['metrics']
-                if m['external']['metric']['name'] == 'omi_batch_pipeline_admissible_ready_units'
-            )['external']['target']['averageValue']
-        )
-        for h in hpas
+    worker_names = {worker['metadata']['name'] for worker in workers}
+    queue_metric = (
+        'omi_batch_pipeline_claimable_ready_units'
+        if namespace == 'prod-omi-backend'
+        else 'omi_batch_pipeline_admissible_ready_units'
     )
+    required_caps = []
+    for doc in docs:
+        if doc['kind'] != 'HorizontalPodAutoscaler' or doc['spec']['scaleTargetRef']['name'] not in worker_names:
+            continue
+        hpa = doc['spec']
+        ready = next(m['external'] for m in hpa['metrics'] if m['external']['metric']['name'] == queue_metric)
+        assert ready['target']['type'] == 'AverageValue'
+        target = int(ready['target']['averageValue'])
+        low, high = hpa['minReplicas'], hpa['maxReplicas']
+        assert_replica_parity(cap, low=low, high=high, target=target)
+        required_caps.append(2 * high * target)
+    assert cap == max(required_caps)
 
 
 def test_prod_renders_the_committed_cap():

@@ -1280,6 +1280,12 @@ environment_shared:
           ACCOUNT_CUTOVER_ENFORCEMENT:
             value: 'off'
             category: rollout
+          LOCKED_CONTENT_RESET_RECOVERY_ENABLED:
+            value: 'false'
+            category: rollout
+          DIRECTORY_ROUTING_MODE:
+            value: 'off'
+            category: rollout
           DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE:
             value: '0.01'
             category: rollout
@@ -1652,6 +1658,12 @@ environment_shared:
           ACCOUNT_CUTOVER_ENFORCEMENT:
             value: 'off'
             category: rollout
+          LOCKED_CONTENT_RESET_RECOVERY_ENABLED:
+            value: 'false'
+            category: rollout
+          DIRECTORY_ROUTING_MODE:
+            value: 'off'
+            category: rollout
           SYNC_BACKFILL_MAX_AGE_SECONDS:
             provisional: true
             value: '2592000'
@@ -1723,6 +1735,12 @@ environment_shared:
             value: '4096'
             category: rollout
           BUCKET_SCREEN_FRAMES:
+            category: storage_retention
+          BUCKET_CHAT_FILES:
+            category: storage_retention
+          BUCKET_MEMORIES_RECORDINGS:
+            category: storage_retention
+          BUCKET_OMIGLASS:
             category: storage_retention
           CONVERSATION_RELEVANCE_JEV_PERCENT:
             category: ops_kill
@@ -2025,6 +2043,12 @@ environment_shared:
             value: gateway
             category: rollout
           ACCOUNT_CUTOVER_ENFORCEMENT:
+            value: 'off'
+            category: rollout
+          LOCKED_CONTENT_RESET_RECOVERY_ENABLED:
+            value: 'false'
+            category: rollout
+          DIRECTORY_ROUTING_MODE:
             value: 'off'
             category: rollout
           SYNC_BACKFILL_MAX_AGE_SECONDS:
@@ -2376,6 +2400,12 @@ environment_shared:
             value: gateway
             category: rollout
           ACCOUNT_CUTOVER_ENFORCEMENT:
+            value: 'off'
+            category: rollout
+          LOCKED_CONTENT_RESET_RECOVERY_ENABLED:
+            value: 'false'
+            category: rollout
+          DIRECTORY_ROUTING_MODE:
             value: 'off'
             category: rollout
           MEMORY_TYPESENSE_COLLECTION:

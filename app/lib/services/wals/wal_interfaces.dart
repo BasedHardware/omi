@@ -120,6 +120,9 @@ abstract class LocalWalSync implements IWalSync {
 
   Future<bool> hasDurableWal(Wal wal, {required int admittedGeneration});
 
+  /// Reserve scratch bytes until the caller closes and removes its spool.
+  Future<void Function()?> reserveStorageSpool(int bytes, {required int admittedGeneration});
+
   void releaseStorageAdmission(int bytes) {}
 }
 

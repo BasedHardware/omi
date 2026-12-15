@@ -2413,6 +2413,7 @@
     "connectExternalAiTools": "เชื่อมต่อเครื่องมือ AI ภายนอก",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "เชื่อมต่อ {count} เครื่องมือสำเร็จ",
+    "mcpSignInNeeded": "การเชื่อมต่อนี้ต้องลงชื่อเข้าใช้ใหม่",
     "mcpConnectionFailed": "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ MCP ได้",
     "authorizingMcpServer": "กำลังอนุญาต…",
     "whereDidYouHearAboutOmi": "คุณพบเราได้อย่างไร?",
@@ -4932,6 +4933,8 @@
     "peopleDeletePartial": "ลบทุกคนไม่สำเร็จ: ลบแล้ว {deleted}/{total} คน ลองอีกครั้งเพื่อลบคนที่เหลือ",
     "voiceProfileEndToTeach": "Omi กำลังบันทึกบทสนทนาอยู่ จบบทสนทนา แล้ว Omi จะบันทึกตามปกติก่อนฟังเสียงของคุณ",
     "voiceProfileEndAndTeach": "จบบทสนทนาและสอน",
+    "voiceProfileOmiPaused": "Omi ของคุณหยุดชั่วคราวอยู่ กดบันทึกต่อเพื่อสอนเสียงของคุณให้ Omi",
+    "voiceProfileCouldNotResume": "บันทึกต่อไม่ได้ โปรดลองอีกครั้ง",
     "voiceProfileCouldNotEnd": "จบบทสนทนาไม่ได้ โปรดลองอีกครั้ง",
     "voiceSetupReadyEmpty": "พูดชื่อใครสักคนในบทสนทนา แล้ว Omi จะเรียนรู้เสียงของคนนั้น",
     "storageOnThisPhone": "ในโทรศัพท์เครื่องนี้",
@@ -5218,5 +5221,7 @@
     "projectUseTask": "ใช้งานนี้",
     "projectChooseTitle": "เลือกงาน",
     "projectCreatedFeedback": "สร้างโปรเจกต์แล้ว",
-    "taskProjectPickerTitle": "โปรเจกต์"
+    "taskProjectPickerTitle": "โปรเจกต์",
+    "syncDetailsWaitingToUpload": "กำลังรออัปโหลด",
+    "syncDetailsOnDeviceOnly": "อยู่ในอุปกรณ์เท่านั้น"
 }
