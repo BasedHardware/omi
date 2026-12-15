@@ -2,8 +2,6 @@ name: UI author approval
 on:
   pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review, edited, closed]
-  pull_request_review:
-    types: [submitted, dismissed]
   merge_group:
     types: [checks_requested]
   issue_comment:
@@ -54,12 +52,11 @@ jobs:
     needs: priority
     name: Request UI approval evaluation
     # Bot comments never carry an approval, and an edit only matters when it
-    # adds or removes a /approve-ui or /reject-ui command. Comments and reviews
-    # request an evaluation only for the approver IDs the resolver accepts (Nik,
-    # the actor and Aryan), and reviews only when they approve, request changes
-    # or are dismissed. A review event runs this file from the PR merge ref, so
-    # it is limited to same-repository PRs and executes main's script, never the
-    # PR's; fork PR reviews count at the next evaluation.
+    # adds or removes a /approve-ui or /reject-ui command. Comments request an
+    # evaluation only for the approver IDs the resolver accepts (Nik, the actor
+    # and Aryan). GitHub reviews are read at every evaluation; there is no review
+    # trigger, because pull_request_review runs the PR merge ref's workflow
+    # definition with write access.
     if: >-
       !cancelled() && (github.event_name == 'merge_group'
       || (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref))
@@ -68,14 +65,7 @@ jobs:
           && github.event.comment.user.type != 'Bot'
           && (github.event.action != 'edited'
               || contains(github.event.comment.body, '-ui ')
-              || contains(github.event.changes.body.from, '-ui ')))
-      || (github.event_name == 'pull_request_review'
-          && github.event.pull_request.head.repo.id == github.repository_id
-          && contains(fromJSON('[43514161,9387252,106255197]'), github.event.review.user.id)
-          && github.event.review.user.type != 'Bot'
-          && (github.event.action == 'dismissed'
-              || github.event.review.state == 'approved'
-              || github.event.review.state == 'changes_requested')))
+              || contains(github.event.changes.body.from, '-ui '))))
     permissions:
       actions: write
       contents: write
@@ -89,10 +79,9 @@ jobs:
     timeout-minutes: 3
     steps:
       # Both jobs need trusted code and write access to the per-head lock ref.
-      # pull_request_review's workflow_sha is the PR merge commit: use main's code.
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.event_name == 'pull_request_review' && 'refs/heads/main' || github.workflow_sha }}
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
           sparse-checkout: |
             .github/scripts/ui-author-approval.cjs

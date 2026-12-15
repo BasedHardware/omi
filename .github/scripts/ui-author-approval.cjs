@@ -1132,11 +1132,11 @@ async function requestApproval(github, repo, pr, comments, sha) {
     && typeof c.body === 'string' && c.body.includes(MARKER_PREFIX));
   if (own.some(c => c.body.includes(marker))) return;
   const body = `${marker}\n@aryanorastar @kodjima33 UI changes involving Git-on-my-level need UI approval at head \`${sha}\`. `
-    + 'Review the current diff, then approve this head with a GitHub **Approve** review (Nik or Aryan), '
-    + `or comment \`/approve-ui ${sha}\` (Nik, Aryan or David; a unique prefix of at least 7 characters also works). `
+    + `Review the current diff, then comment \`/approve-ui ${sha}\` (Nik, Aryan or David; a unique prefix of at least 7 characters also works). `
+    + 'A GitHub **Approve** review on this head (Nik or Aryan) also counts, from the next evaluation (a push or an approver comment). '
     + 'A later head keeps the approval while the PR\'s own UI changes stay the same, including after a rebase '
-    + 'or a merge from main; a new or edited UI change needs a fresh one. To withdraw it, request changes in a review '
-    + 'or comment `/reject-ui <head SHA>`. This comment is updated for each new head. Non-UI work and unrelated access are unaffected.';
+    + 'or a merge from main; a new or edited UI change needs a fresh one. To withdraw it, comment `/reject-ui <head SHA>` '
+    + '(a changes-requested review also withdraws it from the next evaluation). This comment is updated for each new head. Non-UI work and unrelated access are unaffected.';
   const latest = own.sort((a, b) => a.id - b.id).at(-1);
   if (latest) await github.rest.issues.updateComment({...repo,comment_id:latest.id,body});
   else await github.rest.issues.createComment({...repo,issue_number:pr.number,body});
@@ -1262,9 +1262,7 @@ async function evaluateHead({github, context, headSha, requestId}) {
 }
 async function requestEvaluation({github, context}) {
   const event = context.payload;
-  // A review payload's PR snapshot can predate the current head: read it live.
-  const pr = event.pull_request && !event.review ? event.pull_request
-    : await resolveCommentPR(github,context,event.pull_request?.number || event.issue.number);
+  const pr = event.pull_request || await resolveCommentPR(github,context,event.issue.number);
   const heads = new Set([pr.head?.sha]);
   // Synchronize changes membership for both the event head and its predecessor.
   if (event.pull_request && event.action === 'synchronize') heads.add(event.before);

@@ -4642,7 +4642,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Restricts issue_comment priority runner selection to approver IDs (43514161, 9387252) matching resolve. 2026-12-15: Aryan's (106255197) approval comments also select the priority runner on priority authors' PRs (+5/day); the priority-author policy stays the one shared with the mobile workflows. pull_request_review events never select the priority pool because their workflow_ref is the PR merge ref.",
+      "rationale": "Restricts issue_comment priority runner selection to approver IDs (43514161, 9387252) matching resolve. 2026-12-15: Aryan's (106255197) approval comments also select the priority runner on priority authors' PRs (+5/day); the priority-author policy stays the one shared with the mobile workflows.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4655,13 +4655,13 @@
       "display_name": "Request UI approval evaluation",
       "expected_merge_group_runs_per_day": 60,
       "expected_runs_class": "measured-pr-day-plus-lifecycle",
-      "expected_runs_per_day": 170,
-      "if": "!cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref)) || (github.event_name == 'issue_comment' && github.event.issue.pull_request\n    && contains(fromJSON('[43514161,9387252,106255197]'), github.event.comment.user.id)\n    && github.event.comment.user.type != 'Bot'\n    && (github.event.action != 'edited'\n        || contains(github.event.comment.body, '-ui ')\n        || contains(github.event.changes.body.from, '-ui ')))\n|| (github.event_name == 'pull_request_review'\n    && github.event.pull_request.head.repo.id == github.repository_id\n    && contains(fromJSON('[43514161,9387252,106255197]'), github.event.review.user.id)\n    && github.event.review.user.type != 'Bot'\n    && (github.event.action == 'dismissed'\n        || github.event.review.state == 'approved'\n        || github.event.review.state == 'changes_requested')))",
+      "expected_runs_per_day": 155,
+      "if": "!cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref)) || (github.event_name == 'issue_comment' && github.event.issue.pull_request\n    && contains(fromJSON('[43514161,9387252,106255197]'), github.event.comment.user.id)\n    && github.event.comment.user.type != 'Bot'\n    && (github.event.action != 'edited'\n        || contains(github.event.comment.body, '-ui ')\n        || contains(github.event.changes.body.from, '-ui '))))",
       "matrix": {},
       "matrix_size": 1,
       "needs": "priority",
       "owner": "CI maintainers",
-      "rationale": "Forecast lowered from 530 to 450 requests per day (SCA-6325, 2026-12-03): bot comments and command-free comment edits no longer request an evaluation; 77 of the day's issue_comment runs came from chatgpt-codex-connector[bot] alone. Budget 30 seconds for trusted checkout, live PR lookup, status writes and up to two SHA dispatches; the resolver previously had a five-second median with only the lookup. Queue forecast (2026-12-02): 60 merge-group evaluations/day from ~60 main merges/day; every group checks each represented PR for UI approval. Allow one rollout verification run/day. Only same-repository PRs from the three priority authors use the two-core pool. 2026-12-06: issue_comment events dispatch only for approver IDs 43514161 and 9387252, and still ignore bot comments and edits that do not touch a UI command. Forecast lowered from the unfiltered comment volume. 2026-12-15 (ANX event:ev-3d5a821ec02a51b992c7): Aryan (106255197) joins the approver IDs; pull_request_review submitted/dismissed events from approver accounts on same-repository PRs request an evaluation only when the review approves, requests changes or is dismissed; forecast raised by 20/day for them (Nik and Aryan reviews). The job reads PR evidence inline (one Compare call, one GraphQL query per 50 commits, bounded parallel source reads; 1-4 s in a replay of 83 December PRs) and stops at 40 s, so the 30-second p50 budget is kept; timeout raised from 2 to 3 minutes for that bound.",
+      "rationale": "Forecast lowered from 530 to 450 requests per day (SCA-6325, 2026-12-03): bot comments and command-free comment edits no longer request an evaluation; 77 of the day's issue_comment runs came from chatgpt-codex-connector[bot] alone. Budget 30 seconds for trusted checkout, live PR lookup, status writes and up to two SHA dispatches; the resolver previously had a five-second median with only the lookup. Queue forecast (2026-12-02): 60 merge-group evaluations/day from ~60 main merges/day; every group checks each represented PR for UI approval. Allow one rollout verification run/day. Only same-repository PRs from the three priority authors use the two-core pool. 2026-12-06: issue_comment events dispatch only for approver IDs 43514161 and 9387252, and still ignore bot comments and edits that do not touch a UI command. Forecast lowered from the unfiltered comment volume. 2026-12-15 (ANX event:ev-3d5a821ec02a51b992c7): Aryan (106255197) joins the approver IDs, so his /approve-ui and /reject-ui comments request an evaluation; forecast raised by 5/day for them. GitHub reviews are read at each evaluation and trigger nothing (pull_request_review would run the PR merge ref's workflow definition with write access). The job reads PR evidence inline (one Compare call, one GraphQL query per 50 commits, bounded parallel source reads; 1-4 s in a replay of 83 December PRs) and stops at 40 s, so the 30-second p50 budget is kept; timeout raised from 2 to 3 minutes for that bound.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -8382,7 +8382,7 @@
     "ui-author-approval.yml": {
       "name": "UI author approval",
       "owner": "CI maintainers",
-      "rationale": "Refresh approval for main and stacked PRs on the affected SHAs. Event jobs request a main-only worker per active head; only workers enter the per-SHA concurrency group. Both jobs use trusted workflow code and perform no builds. Merge-group forecast is recorded separately from PR events: one queue group per observed main merge/day as the conservative baseline. pull_request_review events (approver reviews on same-repository PRs) request an evaluation like approver comments; they run main's script, never the PR merge ref's.",
+      "rationale": "Refresh approval for main and stacked PRs on the affected SHAs. Event jobs request a main-only worker per active head; only workers enter the per-SHA concurrency group. Both jobs use trusted workflow code and perform no builds. Merge-group forecast is recorded separately from PR events: one queue group per observed main merge/day as the conservative baseline.",
       "triggers": {
         "issue_comment": {
           "types": [
@@ -8394,12 +8394,6 @@
         "merge_group": {
           "types": [
             "checks_requested"
-          ]
-        },
-        "pull_request_review": {
-          "types": [
-            "submitted",
-            "dismissed"
           ]
         },
         "pull_request_target": {

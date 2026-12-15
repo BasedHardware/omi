@@ -47,7 +47,7 @@ test('API truncation fails closed even with approval', () => {
   assert.equal(decision({...pr,commits:250},ui,[],[approve]).allowed,false);
   assert.equal(decision({...pr,changed_files:3001},ui,[],[approve]).allowed,false);
 });
-test('comment and review filtering match the implementation approver IDs', () => {
+test('comment filtering matches the implementation approver IDs; reviews trigger nothing', () => {
   const workflow = readFileSync(join(__dirname,'../../workflows/ui-author-approval.yml'),'utf8');
   const source = readFileSync(join(__dirname,'../ui-author-approval.cjs'),'utf8');
   const resolveJob = workflow.split('  resolve:\n')[1].split('\n  guard:\n')[0];
@@ -63,16 +63,13 @@ test('comment and review filtering match the implementation approver IDs', () =>
   assert.match(resolveJob,/github\.event\.issue\.pull_request/);
   assert.match(resolveJob,/github\.event\.comment\.user\.id/);
   assert.match(workflow,/issue_comment:\n    types: \[created, edited, deleted\]/);
-  assert.match(workflow,/pull_request_review:\n    types: \[submitted, dismissed\]/);
+  // pull_request_review would run the PR merge ref's workflow definition with write access (panel F1).
+  assert.doesNotMatch(workflow.split("\njobs:\n")[0],/pull_request_review/);
+  assert.doesNotMatch(workflow,/github\.event\.review\./);
   const commentIds = resolveJob.match(/fromJSON\('(\[[0-9,]+\])'\), github\.event\.comment\.user\.id\)/);
-  const reviewIds = resolveJob.match(/fromJSON\('(\[[0-9,]+\])'\), github\.event\.review\.user\.id\)/);
-  assert.ok(commentIds && reviewIds,'comment and review conditions must list the allowed approver IDs');
+  assert.ok(commentIds,'the comment condition must list the allowed approver IDs');
   assert.deepEqual(sorted(commentIds[1]),approverIds);
-  assert.deepEqual(sorted(reviewIds[1]),approverIds);
-  assert.match(resolveJob,/github\.event\.review\.user\.type != 'Bot'/);
-  // A review event runs the PR merge ref's workflow: same-repository PRs only, main's script.
-  assert.match(resolveJob,/github\.event\.pull_request\.head\.repo\.id == github\.repository_id/);
-  assert.match(resolveJob,/ref: \$\{\{ github\.event_name == 'pull_request_review' && 'refs\/heads\/main' \|\| github\.workflow_sha \}\}/);
+  assert.equal(workflow.match(/ref: \$\{\{ github\.workflow_sha \}\}/g)?.length,2);
   // Priority routing: every approver's command comment; the author policy stays the one shared with
   // mobile-pr-checks.yml and mobile-app-checks.yml (scripts/ci/test_nightly_main_workflow.py).
   const priorityComment = [...priorityJob.matchAll(/github\.event\.comment\.user\.id == (\d+)/g)].map(([,id]) => Number(id));
@@ -1966,7 +1963,7 @@ test('drafts get no approval request; a ready PR gets one comment, edited in pla
   assert.equal(f.comments[1].length,2);
   assert.equal(quote.body,'quoted <!-- ui-author-approval:git-on-my-level:x -->');
   assert.ok(legacy.body.startsWith(`<!-- ui-author-approval:git-on-my-level:${f.p.head.sha} -->\n@aryanorastar @kodjima33 `));
-  assert.match(legacy.body,/GitHub \*\*Approve\*\* review \(Nik or Aryan\)/);
+  assert.match(legacy.body,/GitHub \*\*Approve\*\* review on this head \(Nik or Aryan\) also counts/);
   assert.match(legacy.body,new RegExp(`/approve-ui ${f.p.head.sha}`));
   // The merge queue uses the same single comment.
   const group = fixture();
@@ -2048,13 +2045,10 @@ test('same-head PRs come from the commit index when it lists the trigger, else f
   assert.deepEqual(methods,['prs']);
 });
 
-test('a review event evaluates the live PR head, not the review payload snapshot', async () => {
+test('the worker and the merge queue read approver reviews at every evaluation', async () => {
   const f = filesFixture(ui);
-  f.context.payload = {action:'submitted',review:{state:'approved',user:aryan},pull_request:{...f.p,head:{sha:'9'.repeat(40)}}};
-  const dispatched = [];
-  f.github.rest.actions = {createWorkflowDispatch:async ({inputs}) => dispatched.push(inputs.head_sha)};
-  await run.requestEvaluation(f);
-  assert.deepEqual(dispatched,[f.p.head.sha]);
+  f.github.rest.actions = {createWorkflowDispatch:async () => {}};
+  await run.requestEvaluation({...f,context:{...f.context,payload:{issue:{number:1,pull_request:{}}}}});
   f.reviews[1] = [review(1,'APPROVED',f.p.head.sha)];
   await run.evaluateDispatch({github:f.github,context:{...f.context,payload:{inputs:{pull_number:'1',head_sha:f.p.head.sha}}}});
   assert.equal(f.statuses.at(-1).state,'success');
