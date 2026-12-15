@@ -752,6 +752,12 @@ class QueueMetrics:
             ['outcome'],
             registry=registry,
         )
+        self.completed_units = Counter(
+            'omi_batch_rollout_completed_units_total',
+            'Newly settled successful Batch compute units, including silence.',
+            ['engine'],
+            registry=registry,
+        ).labels('python')
 
         self.head_not_found = Counter(
             'omi_batch_pipeline_head_not_found_total',
@@ -1250,4 +1256,6 @@ class QueueMetrics:
     def record_completed_audio(self, outcome: str, seconds: float) -> None:
         if outcome not in WORK_OUTCOMES:
             raise ValueError('invalid completion outcome')
+        if outcome in {'success', 'silence', 'no_recoverable_speech'}:
+            self.completed_units.inc()
         self.completed_audio.labels(outcome).inc(seconds)

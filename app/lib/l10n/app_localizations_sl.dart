@@ -17517,4 +17517,10 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekt';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Čaka na nalaganje';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Le na napravi';
 }

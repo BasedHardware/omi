@@ -17386,4 +17386,10 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'المشروع';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'في انتظار الرفع';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'على الجهاز فقط';
 }

@@ -17486,4 +17486,10 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekt';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Čeká na nahrání';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Pouze v zařízení';
 }
