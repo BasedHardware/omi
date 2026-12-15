@@ -33,10 +33,9 @@ func (b *batch) receiptsWait() (apix.Unit, error) {
 	if b.docs == nil {
 		return synchttp.ReceiptsWaitDeclaration(), nil
 	}
-	// The stage prefixes the Redis keys exactly as Python's utils/sync/stage.redis_key does.
-	stage := strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE")))
-	if !slices.Contains([]string{"prod", "dev", "local", "offline"}, stage) {
-		return apix.Unit{}, errors.New("OMI_ENV_STAGE must be prod, dev, local or offline for synchttp-receipts-wait")
+	stage, err := syncStage()
+	if err != nil {
+		return apix.Unit{}, err
 	}
 	if b.redis == nil || b.flags == nil || b.jobs == nil || b.audioPool == nil || b.metrics == nil {
 		return apix.Unit{}, errors.New("synchttp-receipts-wait requires Redis, the flag store and Postgres")
@@ -53,13 +52,6 @@ func (b *batch) receiptsWait() (apix.Unit, error) {
 		},
 		Write: func(context.Context, apix.Call, func(*docstore.Tx) error) error { return errReceiptsReadOnly },
 	}
-	cache := synchttp.RedisCache{Stage: stage, Eval: func(ctx context.Context, c apix.Call, script, key string, args ...string) (int64, error) {
-		if err := c.Err(); err != nil {
-			return 0, err
-		}
-		v, err := redis.Do(ctx, append([]string{"EVAL", script, "1", key}, args...)...)
-		return v.Int, err
-	}}
 	sessions := sessionstore.New(b.audioPool, b.jobs)
 	poller := syncreceipts.NewPoller(sessionFinished(sessions), clock.System{})
 	hub := syncreceipts.NewHub(redis, stage, clock.System{})
@@ -81,12 +73,34 @@ func (b *batch) receiptsWait() (apix.Unit, error) {
 	}
 	return synchttp.ReceiptsWaitUnit(synchttp.Ports{
 		Store:     store,
-		Cache:     cache,
+		Cache:     b.pollCache(stage),
 		Processor: syncreceipts.Lookup{Session: sessionStatus(b.jobs, sessions)},
 		Receipts:  syncreceipts.Waiter{Redis: redis, Hub: hub, Clock: clock.System{}, Stage: stage, Drain: b.drain, Sessions: poller},
 		Gate:      syncreceipts.Gate{Snapshot: b.flags.Snapshot},
 		Fallback:  func(reason string) { fallback.WithLabelValues(reason).Inc() },
 	})
+}
+
+// syncStage is OMI_ENV_STAGE, which prefixes the sync Redis keys exactly as Python's
+// utils/sync/stage.redis_key does.
+func syncStage() (string, error) {
+	stage := strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE")))
+	if !slices.Contains([]string{"prod", "dev", "local", "offline"}, stage) {
+		return "", errors.New("OMI_ENV_STAGE must be prod, dev, local or offline for the sync units")
+	}
+	return stage, nil
+}
+
+// pollCache charges Python's per-account poll counter, rl:[stage:]sync_job_poll:{uid}.
+func (b *batch) pollCache(stage string) synchttp.RedisCache {
+	redis := b.redis
+	return synchttp.RedisCache{Stage: stage, Eval: func(ctx context.Context, c apix.Call, script, key string, args ...string) (int64, error) {
+		if err := c.Err(); err != nil {
+			return 0, err
+		}
+		v, err := redis.Do(ctx, append([]string{"EVAL", script, "1", key}, args...)...)
+		return v.Int, err
+	}}
 }
 
 // sessionFinished is the poller's one batched read: which waited session uploads are terminal.

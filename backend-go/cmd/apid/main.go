@@ -58,6 +58,7 @@ type options struct {
 	names     []string
 	writes    map[RouteKey]bool // --routes, for --mode=routes only
 	dump      bool
+	boost     float64
 }
 
 func (opt *options) setMode(value string) error {
@@ -154,7 +155,20 @@ func parseArgs(args []string) (options, error) {
 	flags.Func("listen", "loopback host:port, or 0.0.0.0:port in read-only or routes mode", listenerFlag(&opt.addr, true))
 	flags.Func("ops-listen", "loopback host:port for probes and metrics", listenerFlag(&opt.ops, false))
 	flags.Func("metrics-listen", "loopback host:port or 0.0.0.0:port serving only /metrics", listenerFlag(&opt.metrics, true))
-	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
+	// Only the boost's own refusal is reported: it names a parsed number, never argv text.
+	var boostErr error
+	setBoost := boostFlag(&opt.boost)
+	flags.Func("rate-limit-boost", "the incumbent's RATE_LIMIT_BOOST (default 1)", func(value string) error {
+		boostErr = setBoost(value)
+		return boostErr
+	})
+	if err := flags.Parse(args); err != nil {
+		if boostErr != nil {
+			return options{}, fmt.Errorf("invalid apid flags: %w", boostErr)
+		}
+		return options{}, errors.New("invalid apid flags")
+	}
+	if flags.NArg() != 0 {
 		return options{}, errors.New("invalid apid flags")
 	}
 	return validateOptions(opt)

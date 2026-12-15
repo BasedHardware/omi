@@ -121,6 +121,17 @@ func TestRouteScopedOptions(t *testing.T) {
 			t.Errorf("accepted %v", args)
 		}
 	}
+	// --rate-limit-boost and --mode=routes parse together; each refuses as it does alone.
+	w1 := []string{"--mode=routes", "--allowlist=m", routes, "--metrics-listen=0.0.0.0:9091"}
+	if opt, err := parseArgs(append(w1, "--rate-limit-boost=100")); err != nil || opt.boost != 100 || len(opt.writes) != 1 || opt.metrics == "" {
+		t.Errorf("routes with boost: %+v %v", opt, err)
+	}
+	if _, err := parseArgs(append(w1, "--rate-limit-boost=1000001")); err == nil || !strings.Contains(err.Error(), "ceiling of 1e+06") {
+		t.Errorf("routes with an over-ceiling boost: %v", err)
+	}
+	if _, err := parseArgs([]string{"--mode=routes", "--allowlist=m", "--rate-limit-boost=100"}); err == nil || !strings.Contains(err.Error(), "--mode=routes requires --routes") {
+		t.Errorf("boost without a routes file: %v", err)
+	}
 }
 
 // mixedSample is a unit with a read, a listed write and an unlisted write, each on its own

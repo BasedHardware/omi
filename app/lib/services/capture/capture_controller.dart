@@ -2270,8 +2270,8 @@ class CaptureController extends ChangeNotifier
     });
   }
 
-  // End voice command session and process the collected audio
   void _endVoiceCommandSession(String deviceId, {bool autoSubmitted = false}) {
+    final tapStop = !autoSubmitted && _voiceCommandTrigger == _VoiceCommandTrigger.toggle;
     _voiceCommandTimeoutTimer?.cancel();
     _voiceCommandTimeoutTimer = null;
     _voiceCommandSession = null;
@@ -2294,7 +2294,7 @@ class CaptureController extends ChangeNotifier
         'auto_submitted': autoSubmitted,
       }),
     );
-    unawaited(_processVoiceCommandBytes(deviceId, data, allowWhenDisabled: allowWhenDisabled));
+    unawaited(_processVoiceCommandBytes(deviceId, data, allowWhenDisabled: allowWhenDisabled, stoppedByTap: tapStop));
   }
 
   void cancelActiveVoiceSession() {
