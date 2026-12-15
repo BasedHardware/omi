@@ -24,7 +24,8 @@ const (
 )
 
 // TouchKey updates metadata within the owner’s deletion fence. An absent document returns
-// docstore.ErrMissing. The scopes argument preserves null versus an empty array.
+// docstore.ErrMissing. A blocked owner is not written and not refused here: apix's deletion
+// gate answers Python's 403. The scopes argument preserves null versus an empty array.
 type TouchKey func(ctx context.Context, owner, id string, at time.Time, scopes []string) error
 
 // Authenticator verifies Developer API bearer credentials before apix's deletion gate.
@@ -129,7 +130,7 @@ func (a *Authenticator) lookupDocument(ctx context.Context, hash string, useCach
 		return credential{}, unknownKey()
 	}
 	switch err := a.touch(ctx, key.UserID, key.KeyID, a.now.Now(), key.Scopes); {
-	case errors.Is(err, docstore.ErrMissing), errors.Is(err, docstore.ErrOwnerDeleting):
+	case errors.Is(err, docstore.ErrMissing):
 		return credential{}, unknownKey()
 	case err != nil:
 		return credential{}, unavailable()

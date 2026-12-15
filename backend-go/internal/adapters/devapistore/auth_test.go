@@ -294,28 +294,3 @@ func TestDisappearingCredentialCannotCompleteLookup(t *testing.T) {
 		t.Fatal("update recreated the credential")
 	}
 }
-
-func TestDeletingOwnerCannotTouchOrCacheCredential(t *testing.T) {
-	t.Parallel()
-	b := openAuth(t)
-	b.seed(t, false, nil)
-	ctx := t.Context()
-	if _, err := b.store.Raw.Doc("account_deletions/uid-test-owner").Set(ctx, map[string]any{"wipe_status": "pending"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, refusal := b.authenticate(ctx); refusal == nil || refusal.Status != 401 {
-		t.Fatalf("expected refusal, got %v", refusal)
-	}
-	snap, err := b.store.Raw.Doc("dev_api_keys/key-1").Get(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, field := range []string{"last_used_at", "app_id", "scopes", "id"} {
-		if _, ok := snap.Data()[field]; ok {
-			t.Fatalf("wrote %s while deleting", field)
-		}
-	}
-	if !do(t, b.probe.Client, "GET", contextKey(b.hash)).Nil {
-		t.Fatal("cached a deleting owner's key")
-	}
-}

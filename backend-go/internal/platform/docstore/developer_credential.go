@@ -9,6 +9,9 @@ import (
 
 // TouchDeveloperCredential updates only metadata on an existing Developer API
 // credential. Its caller must have verified the bearer and checked revocation.
+// An owner whose deletion marker blocks access gets no write and no error: Python
+// stamps and then answers 403 from its deletion fence (dev_api_key.py:313-324,
+// endpoints.py:121-134), which apix's gate reproduces.
 func (s *Store) TouchDeveloperCredential(ctx context.Context, owner, id string, at time.Time, scopes []string) error {
 	ref, err := Doc("dev_api_keys", id)
 	if err != nil {
@@ -32,7 +35,7 @@ func (s *Store) TouchDeveloperCredential(ctx context.Context, owner, id string, 
 			return err
 		}
 		if Blocks(exists, fields[markerStatusField]) {
-			return ErrOwnerDeleting
+			return nil
 		}
 		var key struct {
 			Owner string `firestore:"user_id"`

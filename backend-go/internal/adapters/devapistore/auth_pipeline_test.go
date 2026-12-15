@@ -1,0 +1,89 @@
+package devapistore
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+)
+
+// markerGate is apix's deletion gate over the emulator's account_deletions marker.
+type markerGate struct{ store *docstore.Store }
+
+func (g markerGate) Status(ctx context.Context, uid string) (apix.Marker, error) {
+	m, err := g.store.ReadDeletionMarker(ctx, uid)
+	return apix.Marker{Exists: m != nil, Status: m["wipe_status"]}, err
+}
+
+// serve sends one Developer API GET through the apix shell: the authenticator under test,
+// then the deletion gate on the emulator. The route answers the admitted owner.
+func (b *authBench) serve(t *testing.T) *httptest.ResponseRecorder {
+	t.Helper()
+	unit := apix.Unit{Name: "devauth", Routes: []apix.Route{{
+		Method: http.MethodGet, Pattern: "/v1/dev/user/goals",
+		Policy: apix.Policy{
+			Effect: apix.EffectMutation, Auth: []apix.AuthClass{apix.AuthDevAPIKey}, Deletion: apix.GateEnforced,
+			Timeout: apix.TimeoutDefault, RateLimit: apix.NoRateLimit(), MaxBodyBytes: apix.BodyNone,
+			Surface: apix.SurfaceDeveloperAPI, DataDomain: apix.DomainCredentials,
+		},
+		Handle: func(_ context.Context, call apix.Call, _ apix.Input) (apix.Output, error) {
+			return apix.Output{Body: map[string]any{"uid": call.Tenant()}}, nil
+		},
+	}}}
+	auth := make(apix.Authenticators)
+	auth[apix.AuthDevAPIKey] = b.auth
+	kit := apitest.Open(t, unit, apitest.Deps{Auth: auth, Gate: markerGate{b.store.Store}, Limiter: apitest.Unlimited{}})
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/dev/user/goals", nil)
+	r.Header.Set("Authorization", "Bearer "+b.token)
+	rec := httptest.NewRecorder()
+	kit.Handler().ServeHTTP(rec, r)
+	return rec
+}
+
+func expectResponse(t *testing.T, got *httptest.ResponseRecorder, status int, body string) {
+	t.Helper()
+	var have, want any
+	if err := json.Unmarshal(got.Body.Bytes(), &have); err != nil {
+		t.Fatalf("status %d, body %q is not JSON: %v", got.Code, got.Body, err)
+	}
+	if err := json.Unmarshal([]byte(body), &want); err != nil {
+		t.Fatal(err)
+	}
+	haveJSON, _ := json.Marshal(have)
+	wantJSON, _ := json.Marshal(want)
+	if got.Code != status || string(haveJSON) != string(wantJSON) {
+		t.Fatalf("got %d %s, want %d %s", got.Code, haveJSON, status, wantJSON)
+	}
+}
+
+// D2. Python stamps the key of an owner being deleted and then answers 403 from its
+// deletion fence (dev_api_key.py:313-324, endpoints.py:121-134). Go writes nothing for that
+// owner and lets apix's gate give the same 403, never 401.
+func TestDeletingOwnerOnACacheMissGetsPythonsForbidden(t *testing.T) {
+	t.Parallel()
+	b := openAuth(t)
+	b.seed(t, false, nil)
+	ctx := t.Context()
+	if _, err := b.store.Raw.Doc("account_deletions/uid-test-owner").Set(ctx, map[string]any{"wipe_status": "pending"}); err != nil {
+		t.Fatal(err)
+	}
+	expectResponse(t, b.serve(t), 403,
+		`{"detail":{"code":"account_deletion_in_progress","status":"pending","retryable":false}}`)
+	snap, err := b.store.Raw.Doc("dev_api_keys/key-1").Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"last_used_at", "app_id", "scopes", "id"} {
+		if _, ok := snap.Data()[field]; ok {
+			t.Fatalf("wrote %s while deleting", field)
+		}
+	}
+	// The next request is a cache hit and still meets the gate.
+	expectResponse(t, b.serve(t), 403,
+		`{"detail":{"code":"account_deletion_in_progress","status":"pending","retryable":false}}`)
+}
