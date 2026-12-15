@@ -221,6 +221,9 @@ def test_apid_install_pins_weight_zero_after_prod_values():
     assert '-f "$CHART/values-prod.yaml"' in install
     assert install.index("values-prod.yaml") < install.index("--set canary.weight=0 --set trafficEnabled=false")
     assert "--rollback-on-failure --wait --timeout 5m" in install
+    replicas = render(*INSTALL)["Deployment"]["spec"]["replicas"]
+    assert f'assert docs["Deployment"]["spec"]["replicas"] == {replicas},' in job
+    assert f'[[ "$ready" == {replicas}/{replicas} ]]' in job
     assert "RELEASE: prod-omi-apid" in job and "NAMESPACE: prod-omi-backend" in job
 
 # --- URL-map plan ----------------------------------------------------------------------------
