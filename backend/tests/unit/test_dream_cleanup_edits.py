@@ -121,6 +121,17 @@ def test_each_cleanup_applies_and_exactly_restores_missing_fields_on_undo_and_re
     assert store.rows[path] == after
 
 
+def test_merge_tasks_requires_the_same_promiser(store):
+    seen = records(store)
+    operation = edit('merge_tasks', other='action_items/two')
+    seen['action_items/one'].update(owner='other', waiting_on='Vendor A')
+    seen['action_items/two'].update(owner='other', waiting_on='Vendor B')
+    with pytest.raises(ValueError, match='agent_task_merge_metadata_mismatch'):
+        dream_cleanup_edits.validate_cleanup(operation, seen)
+    seen['action_items/two']['waiting_on'] = ' vendor  A '
+    dream_cleanup_edits.validate_cleanup(operation, seen)
+
+
 @pytest.mark.parametrize('changed', ['row', 'generation', 'account_delete'])
 def test_later_user_edit_generation_or_deletion_prevents_cleanup_reversal(store, changed):
     operation = edit('merge_tasks', other='action_items/two')

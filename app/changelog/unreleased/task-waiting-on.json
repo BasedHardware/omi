@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "The Tasks row shows who a task is waiting on only when the server sends the name, which happens behind ACTION_ITEM_WAITING_ON_ENABLED (default off); nothing visible changes until that flag is turned on."
+}

@@ -18,7 +18,9 @@ construction): those must not re-buy anything.
 
 from __future__ import annotations
 
-NOTES_PROMPT_VERSION = 'notes-17'
+NOTES_PROMPT_VERSION = 'notes-18'
+# notes-18 gates one-shot extraction for identified pairs. Eligible calls include the contact
+# in their input key. Unchanged calls can still reuse notes-17.
 # notes-17 applies the normalized response language to one-shot and agentic notes, on top of notes-16.
 # Keep validated notes-16 and earlier checkpoints for identical inputs reusable: new instructions govern
 # new model calls, without rewriting saved titles or re-buying completed notes.
@@ -55,6 +57,7 @@ NOTES_PROMPT_VERSION = 'notes-17'
 # Unchanged notes-4 checkpoints are filtered locally, not invalidated by the
 # quality prompt. Retain the earlier unscaled notes-3 alias.
 NOTES_REUSABLE_PREVIOUS_VERSIONS = (
+    'notes-17',
     'notes-16',
     'notes-15',
     'notes-14',

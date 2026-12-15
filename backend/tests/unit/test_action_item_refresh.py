@@ -208,6 +208,48 @@ def test_duplicate_occurrences_do_not_create_more_tasks(world):
     assert len([p for p in world.store.rows if p[-2] == 'action_items']) == 1
 
 
+@pytest.mark.parametrize('first', [False, True])
+def test_promises_preserve_user_work_and_distinguish_people_even_on_reprocess(world, monkeypatch, first):
+    monkeypatch.setenv('ACTION_ITEM_REFRESH_PRESERVE_ENABLED', 'off')
+    original = task_path('original')
+    if first:
+        del world.store.rows[original]
+    else:
+        world.store.rows[original].update(source='manual', owner='user')
+    before = deepcopy(world.store.rows.get(original))
+    conversation = SimpleNamespace(id='survivor', sync_content_revision=1, waiting_on_input_hash='verified')
+    world.store.rows[conv_path('survivor')]['waiting_on_input_hash'] = 'verified'
+    promises = [
+        item('Send report', owner='other', waiting_on='Vendor A'),
+        item('Send report', owner='other', waiting_on='Vendor B'),
+        item('Email report', owner='other', waiting_on='  VENDOR  B '),
+    ]
+    for _ in range(2):
+        assert flow.preserve(UID, conversation, promises, Trigger.USER_REPROCESS, pc.upsert_action_item_vectors_batch)
+        world.drain()
+    assert world.store.rows.get(original) == before
+    assert len(set(world.external)) == len(world.external) == 2
+    assert {world.store.rows[task_path(tid)]['waiting_on'] for tid in world.external} == {'Vendor A', 'Vendor B'}
+
+
+@pytest.mark.parametrize('flag', ['true', 'false'])
+def test_reprocess_with_only_new_owner_tasks_keeps_an_edited_promise(world, monkeypatch, flag):
+    monkeypatch.setenv('ACTION_ITEM_WAITING_ON_ENABLED', flag)
+    original = world.store.rows[task_path('original')]
+    original.update(owner='other', waiting_on='Vendor', description='Edited title', completed=True)
+    before = deepcopy(original)
+    monkeypatch.setattr(
+        pc.action_items_db, 'get_action_items_by_conversation', lambda *a: [dict(original, id='original')]
+    )
+    monkeypatch.setattr(
+        pc.action_items_db, 'delete_action_items_for_conversation', lambda *a: pytest.fail('would delete the promise')
+    )
+    world.write(['Book room'], Trigger.USER_REPROCESS)
+    world.drain()
+    assert world.store.rows[task_path('original')] == before
+    assert len(world.external) == 1
+
+
 def test_user_edit_at_commit_retries_and_does_not_clobber(world):
     world.store.before_commit = lambda: world.store.rows[task_path('original')].update(completed=True, due_at=NOW)
     world.write(['Send report', 'Book room'])
@@ -270,6 +312,20 @@ def seed_donor(world):
         provenance=[{'kind': 'conversation', 'id': 'donor', 'transcript_segment_ids': ['s2']}],
     )
     world.store.rows[task_path('donor-duplicate')] = item('Send report', conversation_id='donor', exported=True)
+
+
+@pytest.mark.parametrize('owner,waiting_on', [('user', None), ('other', 'Vendor B')])
+def test_done_promise_donor_never_completes_or_hides_another_persons_task(world, owner, waiting_on):
+    seed_donor(world)
+    # Its former ordinary-task key may still be an alias after an assignment change.
+    world.store.rows[conv_path('donor')][RECEIPT] = {'generation': 0, 'keys': {key('Send report'): ['donor-duplicate']}}
+    world.store.rows[task_path('original')].update(owner=owner, waiting_on=waiting_on)
+    world.store.rows[task_path('donor-duplicate')].update(owner='other', waiting_on='Vendor A', completed=True)
+    flow.transfer_donor(UID, 'donor', 'survivor')
+    assert not world.store.rows[task_path('original')]['completed']
+    transferred = world.store.rows[task_path('donor-duplicate')]
+    assert transferred['conversation_id'] == 'survivor' and not transferred.get('deleted')
+    assert 'refresh_duplicate_of' not in transferred
 
 
 @pytest.mark.parametrize('step', [1, 2, 3])

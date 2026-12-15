@@ -110,6 +110,8 @@ PINNED: dict[str, dict[str, str]] = {
         # SCA-9051 re-pins notes-17 for agent packet source coverage and aligned
         # post-generation language filtering. Existing checkpoints stay reusable.
         'notes-17': 'b42113b70df072cac813bc946335a2d37ed3bb47bcf2b4e8aec156211678cf0f',
+        # notes-18 adds the optional promise rule to one-shot notes for identified pairs.
+        'notes-18': '476ffdfacfa39f1b859527b31158dcc9ed3a7d9892dfc765b1d84b7224283e85',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.

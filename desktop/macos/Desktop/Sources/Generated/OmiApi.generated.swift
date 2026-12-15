@@ -371,6 +371,7 @@ public enum OmiAPI {
     public let supersededBy: String?
     public let taskId: String?
     public let updatedAt: String?
+    public let waitingOn: String?
     public let workstreamId: String?
 
     private enum CodingKeys: String, CodingKey {
@@ -403,6 +404,7 @@ public enum OmiAPI {
       case supersededBy = "superseded_by"
       case taskId = "task_id"
       case updatedAt = "updated_at"
+      case waitingOn = "waiting_on"
       case workstreamId = "workstream_id"
     }
 
@@ -437,10 +439,11 @@ public enum OmiAPI {
       supersededBy = try c.decodeIfPresent(String.self, forKey: .supersededBy)
       taskId = try c.decodeIfPresent(String.self, forKey: .taskId)
       updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt)
+      waitingOn = try c.decodeIfPresent(String.self, forKey: .waitingOn)
       workstreamId = try c.decodeIfPresent(String.self, forKey: .workstreamId)
     }
 
-    public init(appleReminderId: String? = nil, completed: Bool, completedAt: String? = nil, conversationId: String? = nil, createdAt: String? = nil, creationReceipt: [String: OmiAnyCodable]? = nil, description_: String, due: TaskDue? = nil, dueAt: String? = nil, dueConfidence: Double? = nil, exportDate: String? = nil, exportPlatform: String? = nil, exported: Bool? = nil, goalId: String? = nil, id: String, indentLevel: Int? = nil, isLocked: Bool? = nil, owner: TaskOwner? = nil, priority: TaskPriority? = nil, provenance: [EvidenceRef]? = nil, recurrenceParentId: String? = nil, recurrenceRule: String? = nil, reminderOrigin: ReminderOrigin? = nil, sortOrder: Int? = nil, source: String? = nil, status: TaskStatus? = nil, supersededBy: String? = nil, taskId: String? = nil, updatedAt: String? = nil, workstreamId: String? = nil) {
+    public init(appleReminderId: String? = nil, completed: Bool, completedAt: String? = nil, conversationId: String? = nil, createdAt: String? = nil, creationReceipt: [String: OmiAnyCodable]? = nil, description_: String, due: TaskDue? = nil, dueAt: String? = nil, dueConfidence: Double? = nil, exportDate: String? = nil, exportPlatform: String? = nil, exported: Bool? = nil, goalId: String? = nil, id: String, indentLevel: Int? = nil, isLocked: Bool? = nil, owner: TaskOwner? = nil, priority: TaskPriority? = nil, provenance: [EvidenceRef]? = nil, recurrenceParentId: String? = nil, recurrenceRule: String? = nil, reminderOrigin: ReminderOrigin? = nil, sortOrder: Int? = nil, source: String? = nil, status: TaskStatus? = nil, supersededBy: String? = nil, taskId: String? = nil, updatedAt: String? = nil, waitingOn: String? = nil, workstreamId: String? = nil) {
       self.appleReminderId = appleReminderId
       self.completed = completed
       self.completedAt = completedAt
@@ -470,6 +473,7 @@ public enum OmiAPI {
       self.supersededBy = supersededBy
       self.taskId = taskId
       self.updatedAt = updatedAt
+      self.waitingOn = waitingOn
       self.workstreamId = workstreamId
     }
   }

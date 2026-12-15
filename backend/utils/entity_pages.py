@@ -13,8 +13,10 @@ from uuid import uuid4
 from fastapi import HTTPException
 from google.cloud.firestore_v1.base_query import FieldFilter
 
+from config.action_item_extraction_policy import waiting_on_enabled
 from database import action_items, conversations, knowledge_graph, review_queries, review_store as store, users
 from database import transcript_multipart
+from models.action_item import waiting_on_name
 from models.entity_pages import ConversationRef, EntityPage, Fact, FactSource, TaskRef
 from models.review import EntityRef, ReviewItem
 from utils.other.list_budget import ListReadBudget, budgeted_document_get
@@ -317,13 +319,15 @@ def get_entity_page(uid: str, entity_id: str) -> EntityPage:
             task = action_items.prepare_action_item_for_read(task_data | {'id': snapshot.id}) if task_data else None
             if not task or task.get('status', 'active') != 'active' or task.get('account_generation', 0) != generation:
                 continue
+            if task.get('is_locked') and task.get('waiting_on'):
+                continue
             open_tasks.append(
                 TaskRef(
                     task_id=snapshot.id,
                     description=task['description'],
                     owner_label=task.get('owner_label') or task.get('owner'),
                     due_at=task.get('due_at'),
-                    waiting_on=task.get('waiting_on'),
+                    waiting_on=waiting_on_name(task) if waiting_on_enabled() else None,
                 )
             )
             if task.get('conversation_id'):

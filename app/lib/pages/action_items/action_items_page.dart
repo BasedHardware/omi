@@ -1641,6 +1641,11 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
                           decorationColor: OmiColors.textTertiary,
                         ),
                       ),
+                      if (item.waitingOn?.trim() case final name? when name.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(context.l10n.entityWaitingOn(name),
+                            style: OmiType.footnote.copyWith(color: OmiColors.textTertiary)),
+                      ],
                       if (projectName != null) ...[
                         const SizedBox(height: 4),
                         Row(

@@ -341,6 +341,8 @@ def notes_steps(uid: str, conversation: Any, prefix: Any, generate, hashes: dict
         saved = Structured.model_validate(clean_structured(saved.model_dump()))
     if saved is not None and not regenerate:
         output = saved
+        if kwargs.get('waiting_on_contact') and row.get('waiting_on_input_hash'):
+            output._waiting_on_input_hash = row['waiting_on_input_hash']
         SKIPPED.labels(feature='notes').inc()
         record_feature(uid, conversation, 'notes', 'reused')
     else:

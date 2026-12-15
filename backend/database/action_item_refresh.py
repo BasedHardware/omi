@@ -20,6 +20,7 @@ from database.action_items import typed_doc
 from database.action_items import _prepare_action_item_for_write  # pyright: ignore[reportPrivateUsage]
 from database.action_items_cache import bump_action_items_list_version
 from database.action_item_refresh_policy import LIMIT, RECEIPT, plan
+from database.action_item_waiting_on import NOTES_OUTPUT_HASH, waiting_on_links
 
 
 class RefreshRevisionChanged(ValueError):
@@ -52,6 +53,7 @@ def reconcile(
     items: list[dict],
     *,
     expected_revision: int | None,
+    expected_waiting_on_hash: str | None = None,
     donor_id: str | None = None,
     firestore_client: Any = None,
 ) -> dict | None:
@@ -67,6 +69,12 @@ def reconcile(
             successor = conversation.get('sync_merged_into') if conversation else None
             raise RefreshConversationUnavailable(successor if isinstance(successor, str) and successor else None)
         if donor_id is None and conversation.get('sync_content_revision') != expected_revision:
+            raise RefreshRevisionChanged()
+        # Reprocessing can replace the notes without advancing the sync revision.
+        has_promises = any(item.get('waiting_on') for item in items)
+        if has_promises and (
+            not expected_waiting_on_hash or conversation.get('waiting_on_input_hash') != expected_waiting_on_hash
+        ):
             raise RefreshRevisionChanged()
         control = typed_doc(user.collection('task_intelligence_control').document('state').get(transaction=transaction))
         generation = int(control.get('account_generation', 0))
@@ -91,11 +99,9 @@ def reconcile(
             donor_receipt = donor.get(RECEIPT) or {}
             if donor_receipt and donor_receipt.get('generation') != generation:
                 raise ValueError('refresh donor generation changed')
-        elif not rows and not conversation.get(RECEIPT):
-            return None  # First processing: original writer and delivery order, unchanged.
         all_rows = {**rows, **(donor_rows or {})}
-        if not all_rows and not conversation.get(RECEIPT) and not donor_receipt:
-            return None  # Empty donor cleanup must not change first-processing behavior.
+        if not all_rows and not conversation.get(RECEIPT) and not donor_receipt and not has_promises:
+            return None  # Only promises need an add-only transaction on first processing.
         if any(row.get('account_generation', 0) != generation for row in all_rows.values()):
             raise ValueError('refresh account generation changed')
         receipt, creates, updates, counts = plan(
@@ -115,7 +121,14 @@ def reconcile(
             tasks.stage_write('create', task_id, _prepare_action_item_for_write(item))
         for task_id, patch in updates.items():
             tasks.stage_write('update', task_id, patch)
-        transaction.update(conversation_ref, {RECEIPT: receipt})
+        patch = {RECEIPT: receipt}
+        if has_promises:
+            links = waiting_on_links(conversation, items, receipt, {**rows, **creates})
+            # Named fields only, so this write can never carry the conversation's status.
+            for field in ('structured', NOTES_OUTPUT_HASH):
+                if field in links:
+                    patch[field] = links[field]
+        transaction.update(conversation_ref, patch)
         pending = [task_id for task_id, row in rows.items() if row.get('refresh_delivery') == 'pending']
         return {'counts': counts, 'pending': [*pending, *creates]}
 

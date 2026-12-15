@@ -169,6 +169,28 @@ def test_a_write_invalidates_the_cached_page(fake_redis):
     assert db_call.call_count == 2
 
 
+@pytest.mark.parametrize('page_cohort', [True, False])
+def test_waiting_on_rollout_partitions_cached_pages_and_etags(monkeypatch, fake_redis, page_cohort):
+    monkeypatch.setattr(action_items_router, 'lever_enabled', lambda *_: page_cohort)
+    task = dict(_item('one'), owner='other', waiting_on='Supplier')
+    locked = dict(task, id='two', description='Get quote from Supplier', is_locked=True)
+    with patch.object(action_items_router.action_items_db, 'get_action_items', return_value=[task, locked]) as read:
+        monkeypatch.delenv('ACTION_ITEM_WAITING_ON_ENABLED', raising=False)
+        response = _Response()
+        page = _call(request=_request(), response=response)
+        assert 'waiting_on' not in page['action_items'][0].model_dump(mode='json')
+        etag = response.headers['ETag']
+        monkeypatch.setenv('ACTION_ITEM_WAITING_ON_ENABLED', 'true')
+        _call(request=_request({'If-None-Match': etag}), response=response)
+        assert response.headers['ETag'] != etag
+        active, hidden = json.loads(_call(request=_request()).body)['action_items']
+        assert active['waiting_on'] == 'Supplier'
+        assert 'Supplier' not in str(hidden)
+        monkeypatch.delenv('ACTION_ITEM_WAITING_ON_ENABLED')
+        assert _call(request=_request({'If-None-Match': etag})).status_code == 304
+        assert read.call_count == 2
+
+
 def test_date_filtered_reads_are_not_cached(fake_redis):
     from datetime import datetime, timezone
 

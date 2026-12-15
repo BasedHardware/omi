@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from typing import Literal, cast
 
+from config.action_item_identity_key import promiser
 from database import conversations, review_changes, review_store
 from database.action_item_refresh_policy import protected_donor
 from database.task_intelligence_control import get_task_workflow_control
@@ -110,7 +111,9 @@ def validate_cleanup(edit, records, *, authority='dream'):
                 raise ValueError('agent_missing_duplicate')
             if authority == 'dream':
                 require_generated_task(other)
-            if any(row.get(key) != other.get(key) for key in ('due_at', 'owner', 'account_generation')):
+            if promiser(row) != promiser(other) or any(
+                row.get(key) != other.get(key) for key in ('due_at', 'owner', 'account_generation')
+            ):
                 raise ValueError('agent_task_merge_metadata_mismatch')
     elif edit.kind == 'merge_conversations':
         other = records.get(base_ref(edit.other))

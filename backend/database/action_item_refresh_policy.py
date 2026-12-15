@@ -11,21 +11,28 @@ from copy import deepcopy
 from hashlib import sha256
 from typing import Any
 
-from config.action_item_identity_key import identity_key
+from config.action_item_identity_key import identity_key, promiser
 from config.action_item_similarity import near_duplicate_tokens, tokens
 
 LIMIT = 200
 RECEIPT = 'action_item_refresh'
 
 
-def key(value: object) -> str:
+def key(value: object, person: str = '') -> str:
     normalized = identity_key(value)
+    # identity_key removes control characters. Preserve existing receipt hashes for ordinary tasks.
+    if normalized and person:
+        normalized += '\0' + person
     return sha256(normalized.encode()).hexdigest() if normalized else ''
+
+
+def task_key(row: dict) -> str:
+    return key(row.get('description'), promiser(row))
 
 
 def enroll(ledger: dict[str, list[str]], rows: dict[str, dict]) -> None:
     for task_id, row in sorted(rows.items()):
-        identity = key(row.get('description'))
+        identity = task_key(row)
         if identity and task_id not in ledger.setdefault(identity, []):
             ledger[identity].append(task_id)
 
@@ -78,9 +85,19 @@ def plan(
         for identity, task_ids in donor_keys.items():
             ledger.setdefault(identity, []).extend(i for i in task_ids if i not in ledger.get(identity, []))
         for task_id, row in sorted(donor_rows.items()):
-            identity = key(row.get('description'))
+            identity = task_key(row)
             aliases = [identity, *(k for k, ids in donor_keys.items() if task_id in ids and k != identity)]
-            matches = next((available[k] for k in aliases if available.get(k)), [])
+            # An alias may predate a reassignment. Never merge across current promisers.
+            person = promiser(row)
+            target_id = next(
+                (
+                    tid
+                    for alias in aliases
+                    for tid in available.get(alias, [])
+                    if promiser(rows.get(tid) or donor_rows.get(tid) or row) == person
+                ),
+                None,
+            )
             patch: dict[str, Any] = {'conversation_id': conversation_id}
             # Transfer is never a new-task delivery. Retire even a donor's
             # pre-claim retry marker before the survivor can observe it.
@@ -88,8 +105,7 @@ def plan(
                 patch['refresh_delivery'] = 'transferred'
             # Only ordinary unedited generated duplicates can be hidden. Never
             # delete a user-created/edited task or discard a separate external link.
-            if matches:
-                target_id = matches[0]
+            if target_id is not None:
                 patch['refresh_duplicate_of'] = target_id
                 target = rows.get(target_id) or donor_rows.get(target_id) or {}
                 if not protected_donor(row, aliases):
@@ -97,7 +113,7 @@ def plan(
                 if (
                     (row.get('completed') or row.get('status') == 'completed')
                     and target
-                    and key(target.get('description')) == identity
+                    and task_key(target) == identity
                     and not (
                         target.get('deleted')
                         or target.get('status') in ('cancelled', 'superseded')
@@ -114,20 +130,21 @@ def plan(
             updates.setdefault(task_id, {}).update(patch)
             counts['transferred_from_donor'] += 1
     else:
-        existing_tokens = {task_id: tokens(row.get('description')) for task_id, row in rows.items()}
+        existing_tokens = {task_id: (promiser(row), tokens(row.get('description'))) for task_id, row in rows.items()}
         for item in items:
-            identity = key(item.get('description'))
+            identity = task_key(item)
             if not identity:
                 raise ValueError('refresh requires a nonempty exact task identity')
             if ledger.get(identity):
                 counts['skipped_duplicate'] += 1
                 continue
             candidate_tokens = tokens(item.get('description'))
+            person = promiser(item)
             match = next(
                 (
                     task_id
-                    for task_id, words in existing_tokens.items()
-                    if near_duplicate_tokens(candidate_tokens, words)
+                    for task_id, (other, words) in existing_tokens.items()
+                    if person == other and near_duplicate_tokens(candidate_tokens, words)
                 ),
                 None,
             )
@@ -139,7 +156,7 @@ def plan(
             task_id = 'refresh-' + sha256(f'{conversation_id}:{generation}:{identity}:{ordinal}'.encode()).hexdigest()
             ledger[identity] = [task_id]
             creates[task_id] = {**item, 'account_generation': generation, 'refresh_delivery': 'pending'}
-            existing_tokens[task_id] = candidate_tokens
+            existing_tokens[task_id] = (person, candidate_tokens)
             counts['added_new'] += 1
     if (
         len(ledger) > LIMIT
