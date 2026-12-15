@@ -5,6 +5,7 @@ Domain-unit waves: whole read-only units move 0 -> 10 -> 100 with an instant inv
 
 from copy import deepcopy
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -187,6 +188,9 @@ def dumps():
         for r in w["routes"]:
             apid.append({"unit": r["unit"], "method": r["method"], "path": r["pattern"], "mountable_in_mode": True})
             python.append({"method": r["method"], "path": r["pattern"]})
+    # apid mounts conversations read-only though no wave routes it (count and hidden-noise-counts left 2C).
+    apid.append({"unit": "conversations", "method": "GET", "path": "/v1/conversations/count", "mountable_in_mode": True})
+    apid.append({"unit": "insights", "method": "GET", "path": "/v1/knowledge-graph/canonical", "mountable_in_mode": True})
     return apid, python
 
 
@@ -435,7 +439,7 @@ def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ce
     sized = {w["name"]: wave_plan.slo(w)["minCanaryRequests"] for w in wave_plan.CONTRACT["waves"]}
     assert sized == {"2A": 128, "2B": 300, "2C": 10, "2D": 10, "receipts-wait": 300}
     assert int(61644 / 24 * 0.10 / 2) == 128  # 2A, sized
-    assert 3171 / 24 * 0.10 / 2 < 10 <= 3171 / 24 * 0.10  # 2C: the floor, and still plannable
+    assert 2883 / 24 * 0.10 / 2 < 10 <= 2883 / 24 * 0.10  # 2C: the floor, and still plannable
     assert [w["name"] for w in wave_plan.CONTRACT["waves"] if wave_plan.low_traffic(w)] == ["2D"]
     # Every other gate condition is canary.json's, apart from the measured latency cap.
     own = ("minCanaryRequests", "maxP99Ms")
@@ -744,9 +748,11 @@ def test_guard_allows_any_release_while_nothing_routes():
 def test_guard_allows_rolls_that_keep_every_routed_unit():
     live = staged(("policy", 0, 1), ("2A", 0, 10), ("2A", 10, 100), ("2B", 0, 10))
     allow = wave_plan.wave("2B")["allowlist"]
-    assert wave_plan.guard(live, allow)["routed"] == sorted(set(allow))
+    # insights loads for 2B but none of its routes moves (knowledge-graph/canonical left 2B).
+    routed = sorted(set(allow) - {"insights"})
+    assert wave_plan.guard(live, allow)["routed"] == routed
     # A superset (loading 2C ahead of its routes) is also fine.
-    assert wave_plan.guard(live, wave_plan.wave("2C")["allowlist"])["routed"] == sorted(set(allow))
+    assert wave_plan.guard(live, wave_plan.wave("2C")["allowlist"])["routed"] == routed
 
 
 @pytest.mark.parametrize(("moves", "allowlist", "dropped"), [
@@ -788,3 +794,168 @@ def test_guard_cli_reads_the_rendered_manifest(tmp_path):
     for options, code in ((PROD_INSTALL, 0), ([], 2)):  # prod values load 2B; the dark default does not
         (tmp_path / "apid.yaml").write_text(subprocess.check_output(["helm", "template", "dark", HERE, *options], text=True))
         assert subprocess.run([*cli, tmp_path / "apid.yaml"], capture_output=True).returncode == code
+
+
+LIST = "GET /v1/conversations"
+LEVERS = '{"conversation_list_cursor": 100, "conversation_list_bookmark": 100, "conversation_list_bookmark_shadow": 0, "deletion_marker_cache": 100, "subscription_cache": 100}'
+# Production backend-pd14c61a-36066 and backend-p3d793cb-37702 at ro-prod 2026-12-15T12:32-12:43Z, drift-list
+# names only. BUCKET_OBJECT_LAKE is plain and empty (Cloud Run omits the empty `value`); only
+# CONVERSATIONS_V3_LIVE_RECAP_COHORT is a secret reference.
+PROD_BACKEND = {"BUCKET_OBJECT_LAKE": "", "DELETION_MARKER_FOUND_CACHE": "false", "FIRESTORE_READ_LEVERS": LEVERS,
+                "FSR_DELETION_NEGATIVE_TTL_SECONDS": "30", "HTTP_GET_TIMEOUT": "30",
+                "HOME_SETTLED_EMPTY_WIRE_ENABLED": "true", "HOME_TRANSCRIPTION_PRESENTATION_GATE": "true",
+                "HOME_TRANSCRIPTION_DEADLINE_SECONDS": "7200", "HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED": "true",
+                "HOME_TRANSCRIPTION_MAX_AGE_SECONDS": "86400", "HOME_PROCESSING_MAX_AGE_SECONDS": "21600",
+                "ENRICHMENT_MAX_AGE_HOURS": "72", "FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED": "true",
+                # backend-p3d793cb-37702 at 12:43Z; OMI_HOME_VISIBILITY_INDEX_ENABLED/OWNERS/PERCENT are unset.
+                # Go defaults differ (CONVERSATIONS_V3_STAGE beta), so the promotion PR must pin these.
+                "CONVERSATIONS_V3": "on", "CONVERSATIONS_V3_STAGE": "all", "OMI_HOME_VISIBILITY_INDEX_STAGE": "beta",
+                "OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT": "2026-12-02T05:15:00Z"}
+SECRET_REFS = [{"name": "CONVERSATIONS_V3_LIVE_RECAP_COHORT",
+                "valueFrom": {"secretKeyRef": {"name": "CONVERSATIONS_V3_LIVE_RECAP_COHORT", "key": "1"}}}]
+
+
+def conv_wave(monkeypatch, env=None):
+    """A conversation-read wave (its own entry lands with the conversations promotion PR)."""
+    apid = {**PROD_BACKEND, "FIRESTORE_READ_LEVERS": '{"conversation_list_cursor":100,"conversation_list_bookmark":100,"deletion_marker_cache":100}'}
+    apid.pop("BUCKET_OBJECT_LAKE"), apid.pop("DELETION_MARKER_FOUND_CACHE")
+    w = {**deepcopy(wave_plan.wave("2A")), "name": "C1",
+         "env": [{"name": k, "value": v} for k, v in (apid if env is None else env).items()],
+         "routes": [{"unit": "conversations", "method": "GET", "pattern": "/v1/conversations"}]}
+    monkeypatch.setitem(wave_plan.WAVES, "C1", w)
+    return w
+
+
+def backend(**changes):
+    env = {**PROD_BACKEND, **changes}
+    # As `gcloud run revisions describe` prints them: an empty plain value has no `value` key.
+    return {"backend-prod-00001": [{"name": k, **({"value": v} if v else {})} for k, v in env.items() if v is not None]
+            + SECRET_REFS}
+
+
+def test_the_drift_list_applies_to_conversation_reads_not_to_2c():
+    keys = {wave_plan.route_key(r) for r in wave_plan.wave("2C")["routes"]}
+    # /count and /hidden-noise-counts are out until Go ports Python's reads and arithmetic.
+    assert not keys & {"GET /v1/conversations/count", "GET /v1/conversations/hidden-noise-counts"}
+    assert not any(p in wave_plan.paths(w) for w in wave_plan.CONTRACT["waves"]
+                   for p in ("/v1/conversations/count", "/v1/conversations/hidden-noise-counts"))
+    assert wave_plan.route_preconditions(wave_plan.wave("2C")) == []
+    assert wave_plan.backend_drift(wave_plan.wave("2C"), None) == ([], [])
+
+
+def test_conversation_reads_plan_only_when_backend_matches_what_go_assumes(monkeypatch):
+    live = snapshot()
+    w = conv_wave(monkeypatch)
+    names = wave_plan.backend_env_names(w)
+    assert {"BUCKET_OBJECT_LAKE", "FIRESTORE_READ_LEVERS", "OMI_LIST_READ_MAX_DOCUMENTS", "HOME_STEP_PROJECTION",
+            "CONVERSATIONS_V3_LIVE_RECAP_COHORT", "DELETION_MARKER_FOUND_CACHE"} <= set(names)
+    with pytest.raises(ValueError, match="pass --backend-env"):
+        wave_plan.plan(live, "C1", 0, 10)
+    assert wave_plan.current_weight(apply(live, wave_plan.plan(live, "C1", 0, 10, backend_env=backend())), "C1") == 10
+    problems, notes = wave_plan.backend_drift(w, backend())
+    assert problems == []
+    assert "backend-prod-00001: CONVERSATIONS_V3_LIVE_RECAP_COHORT comes from a secret reference; not read" in notes
+    assert any(n.startswith("by hand (conversation-reads): Redis") for n in notes)
+    staged = snapshot(wave_plan.rule(w, 10))
+    assert wave_plan.current_weight(apply(staged, wave_plan.plan(staged, "C1", 10, 0)), "C1") == 0  # inverse open
+
+
+@pytest.mark.parametrize("changes, refused", [
+    ({"OMI_LIST_READ_MAX_DOCUMENTS": "100"}, "OMI_LIST_READ_MAX_DOCUMENTS is set"),
+    ({"OMI_INDEXED_LIST_READS_ENABLED": "true"}, "OMI_INDEXED_LIST_READS_ENABLED is set"),
+    ({"BUCKET_OBJECT_LAKE": "omi-lake"}, "BUCKET_OBJECT_LAKE is non-empty"),
+    ({"OMI_LIST_LEAN_SKIP_ENABLED": "off"}, "OMI_LIST_LEAN_SKIP_ENABLED='off' is off"),
+    ({"HOME_HIDE_BELOW_FLOOR_ROWS": "0"}, "HOME_HIDE_BELOW_FLOOR_ROWS='0' is off"),
+    ({"DELETION_MARKER_FOUND_CACHE": None}, "DELETION_MARKER_FOUND_CACHE must be set to a false word"),
+    ({"HOME_STEP_PROJECTION": "serve"}, "HOME_STEP_PROJECTION is 'serve' on backend, None in apid"),
+    ({"HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED": None}, "HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED is None on backend, 'true'"),
+    ({"FIRESTORE_READ_LEVERS": LEVERS.replace('"conversation_list_cursor": 100', '"conversation_list_cursor": 50')},
+     "conversation_list_cursor=50 is a partial rollout"),
+    ({"FIRESTORE_READ_LEVERS": LEVERS.replace('"conversation_list_bookmark_shadow": 0', '"conversation_list_bookmark_shadow": 100')},
+     "conversation_list_bookmark_shadow is 100 on backend, 0 in apid"),
+])
+def test_each_drift_refuses_the_stage(monkeypatch, changes, refused):
+    conv_wave(monkeypatch)
+    with pytest.raises(ValueError, match=re.escape(refused)):
+        wave_plan.plan(snapshot(), "C1", 0, 10, backend_env=backend(**changes))
+
+
+def test_apid_without_the_levers_mints_no_cursors_and_is_refused(monkeypatch):
+    env = {**PROD_BACKEND}
+    env.pop("BUCKET_OBJECT_LAKE"), env.pop("DELETION_MARKER_FOUND_CACHE"), env.pop("FIRESTORE_READ_LEVERS")
+    conv_wave(monkeypatch, env=env)
+    with pytest.raises(ValueError, match="conversation_list_cursor is 100 on backend, 0 in apid"):
+        wave_plan.plan(snapshot(), "C1", 0, 10, backend_env=backend())
+
+
+def test_the_backend_read_carries_only_plain_drift_list_names(monkeypatch):
+    conv_wave(monkeypatch)
+    secret = backend()
+    secret["backend-prod-00001"].append({"name": "OMI_LIST_READ_MAX_DOCUMENTS", "valueFrom": {"secretKeyRef": {}}})
+    with pytest.raises(ValueError, match="read no secret"):
+        wave_plan.plan(snapshot(), "C1", 0, 10, backend_env=secret)
+    revealed = backend()
+    revealed["backend-prod-00001"][-1] = {"name": "CONVERSATIONS_V3_LIVE_RECAP_COHORT", "value": "x"}
+    with pytest.raises(ValueError, match="read no secret"):
+        wave_plan.plan(snapshot(), "C1", 0, 10, backend_env=revealed)
+    lake_ref = backend(BUCKET_OBJECT_LAKE=None)
+    lake_ref["backend-prod-00001"].append({"name": "BUCKET_OBJECT_LAKE", "valueFrom": {"secretKeyRef": {}}})
+    with pytest.raises(ValueError, match="read no secret"):
+        wave_plan.plan(snapshot(), "C1", 0, 10, backend_env=lake_ref)
+    extra = backend()
+    extra["backend-prod-00001"].append({"name": "OPENAI_API_KEY", "value": "x"})
+    with pytest.raises(ValueError, match="names outside the drift list"):
+        wave_plan.plan(snapshot(), "C1", 0, 10, backend_env=extra)
+    two = {**backend(), "backend-prod-00002": backend(OMI_LIST_READ_MAX_DOCUMENTS="5")["backend-prod-00001"]}
+    with pytest.raises(ValueError, match="backend-prod-00002 .*OMI_LIST_READ_MAX_DOCUMENTS"):
+        wave_plan.plan(snapshot(), "C1", 0, 10, backend_env=two)
+
+
+def seen(counts=None, targets=2, series=4, revision=REVISION, sampled=None):
+    """wave_observe.py's `refusals`: Managed Prometheus coverage, exported series and counts."""
+    return {"counter": "omi_apid_conversation_read_refused_total", "scraped_targets": {revision: targets},
+            "series": {revision: series}, "sampled": {revision: series if sampled is None else sampled},
+            "counts": {revision: counts or {}}}
+
+
+def test_any_counted_refusal_stops_the_conversation_ramp(monkeypatch):
+    conv_wave(monkeypatch)
+    obs = observation("C1")
+    with pytest.raises(ValueError, match="must carry `refusals`"):
+        wave_plan.gate(obs, "C1", REVISION, 10)
+    # An operator map without scrape evidence is not an observation (panel F1: `{}` advanced).
+    for bare in ({}, {f"{LIST} x": 0}, {**seen(), "counter": "other_total"}, {k: v for k, v in seen().items() if k != "series"}):
+        with pytest.raises(ValueError, match="must carry `refusals`"):
+            wave_plan.gate({**obs, "refusals": bare}, "C1", REVISION, 10)
+    assert decision(wave_plan.gate({**obs, "refusals": seen()}, "C1", REVISION, 10))["decision"] == "ADVANCE"
+    held = wave_plan.gate({**obs, "refusals": seen({f"{LIST} locked_structured_list": 1, f"{LIST} other": 0})}, "C1", REVISION, 10)
+    assert decision(held) == {"decision": "HOLD", "to_weight": 10,
+                              "reasons": [f"refused:{LIST} locked_structured_list (omi_apid_conversation_read_refused_total 1)"]}
+    quiet = observation("C1", parity={"level": "status", "routes": {LIST: judged(level="unobserved", samples=0, canary=0)}},
+                        refusals=seen({f"{LIST} x": 2}))
+    accepted = wave_plan.gate(quiet, "C1", REVISION, 10, accept_unobserved=(LIST,))
+    assert accepted["decision"] == "HOLD" and any(r.startswith("refused:") for r in accepted["reasons"])
+
+
+def test_unscraped_or_unexported_refusals_hold_and_no_flag_accepts_them(monkeypatch):
+    conv_wave(monkeypatch)
+    for refusals, reason in ((seen(targets=0), "refusals-unscraped:conversation-reads"),
+                             (seen(revision="b" * 40), "refusals-unscraped:conversation-reads"),
+                             (seen(series=0), "refusals-unexported:conversation-reads"),
+                             (seen(sampled=3), "refusals-unsampled:conversation-reads")):
+        result = wave_plan.gate(observation("C1", refusals=refusals), "C1", REVISION, 10, accept_unobserved=(LIST,))
+        assert result["decision"] == "HOLD" and [r.split(" ")[0] for r in result["reasons"]] == [reason]
+
+
+def test_backend_env_names_cli():
+    out = subprocess.run([sys.executable, HERE / "wave_plan.py", "backend-env-names", "--wave", "2C"],
+                         capture_output=True, text=True, check=True)
+    assert json.loads(out.stdout) == []
+
+
+def test_go_defaults_do_not_stand_in_for_the_backends_conversation_stage(monkeypatch):
+    # Unset in apid, Go reads CONVERSATIONS_V3_STAGE as beta; the backend serves all.
+    w = conv_wave(monkeypatch)
+    w["env"] = [e for e in w["env"] if e["name"] != "CONVERSATIONS_V3_STAGE"]
+    problems, _ = wave_plan.backend_drift(w, backend())
+    assert problems == ["backend-prod-00001 (conversation-reads): CONVERSATIONS_V3_STAGE is 'all' on backend, None in apid's chart values"]

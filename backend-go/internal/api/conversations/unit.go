@@ -25,6 +25,8 @@ var (
 	ErrRefused = errors.New("conversation read refused")
 	// ErrPythonRaises reports a request Python answers 500 for: Go serves no row of it.
 	ErrPythonRaises = errors.New("conversation read raises in Python")
+	// ErrScanBudget is Python's own 503 for a filtered count past 10,000 hidden-layer rows.
+	ErrScanBudget = errors.New("filtered conversation count exceeds scan budget")
 )
 
 // DetailQuery is a request for one owner conversation.
@@ -126,6 +128,8 @@ const (
 	private     apix.Reason = "conversation_private"
 	refused     apix.Reason = "conversation_read_refused"
 	raises      apix.Reason = "conversation_read_python_raises"
+	// scanBudget is Python's answer, not a Go refusal, so it has a reason of its own.
+	scanBudget apix.Reason = "conversation_count_scan_budget"
 )
 
 // Unit binds the conversation routes to the shared HTTP shell.
@@ -182,7 +186,7 @@ func decodeDetail(in apix.Input) (DetailRead, *apix.Error) {
 
 // Reasons declares the unit-specific request outcomes.
 func Reasons() []apix.Reason {
-	return []apix.Reason{missing, locked, unavailable, invalidFilter, private, refused, raises}
+	return []apix.Reason{missing, locked, unavailable, invalidFilter, private, refused, raises, scanBudget}
 }
 
 func responseError(err error) error {
@@ -195,6 +199,8 @@ func responseError(err error) error {
 		return &apix.Error{Status: 404, Reason: missing, Detail: "Conversation not found"}
 	case errors.Is(err, ErrLocked):
 		return &apix.Error{Status: 402, Reason: locked, Detail: "A paid plan is required to access this conversation."}
+	case errors.Is(err, ErrScanBudget):
+		return &apix.Error{Status: 503, Reason: scanBudget, Detail: "Filtered conversation count exceeds scan budget"}
 	case errors.Is(err, ErrUnsupported):
 		return &apix.Error{Status: 503, Reason: unavailable, Detail: "Conversation projection unavailable"}
 	case errors.Is(err, ErrRefused):

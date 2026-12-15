@@ -1,7 +1,9 @@
 """Build one wave stage's gate observation (OBS.json) from production reads.
 
 Reads only, at the `ro-prod` agent tier: the api.omi.me load-balancer request logs for the
-wave's paths over one window, and the apid pods (`kubectl get` and `kubectl top`). Prints the
+wave's paths over one window, the apid pods (`kubectl get` and `kubectl top`), and, for a wave
+with a refusal counter (conversation reads), that counter and apid's scrape coverage from
+Managed Prometheus (the chart's `prod-omi-apid` PodMonitoring). Prints the
 observation `wave_plan.py gate` takes. Request URLs stay in memory; only counts are printed.
 
   source ~/.local/bin/gcp-agent-env.sh ro-prod
@@ -230,6 +232,49 @@ def _entries(flt: str):
         raise RuntimeError(f'gcloud logging read exited {proc.returncode}')
 
 
+PROM_QUERY = f'https://monitoring.googleapis.com/v1/projects/{PROJECT}/location/global/prometheus/api/v1/query'
+PROM_JOB = 'prod-omi-apid'
+
+
+def refusal_queries(counter: str, minutes: int) -> tuple[str, str, str, str]:
+    """(coverage, series, sampled, counts) PromQL for one window ending at the query time, all per
+    revision. Coverage is the fewest apid /metrics targets up at any minute; series counts the
+    counter's exported series (apid pre-initializes them, so none means the image does not export
+    it); sampled counts the series with at least two samples, the least increase() needs to report
+    one (a series with fewer is unknown, not zero); counts are the window's refusals."""
+    sel = f'job="{PROM_JOB}",namespace="{NAMESPACE}"'
+    return (f'min_over_time((count by (revision) (up{{{sel}}} == 1))[{minutes}m:1m])',
+            f'count by (revision) (last_over_time({counter}{{{sel}}}[{minutes}m]))',
+            f'count by (revision) (count_over_time({counter}{{{sel}}}[{minutes}m]) >= 2)',
+            f'sum by (revision, route, reason) (increase({counter}{{{sel}}}[{minutes}m]))')
+
+
+def refusals(counter: str, coverage: list, series: list, sampled: list, counts: list) -> dict:
+    """The gate's `refusals` from four PromQL vector results. A revision with no coverage or
+    series sample is absent (unknown); increase() extrapolates, so any positive count rounds up."""
+    out = {'counter': counter, 'scraped_targets': {}, 'series': {}, 'sampled': {}, 'counts': {}}
+    for s in coverage:
+        out['scraped_targets'][s['metric'].get('revision', '')] = int(float(s['value'][1]))
+    for s in series:
+        out['series'][s['metric'].get('revision', '')] = int(float(s['value'][1]))
+    for s in sampled:
+        out['sampled'][s['metric'].get('revision', '')] = int(float(s['value'][1]))
+    for s in counts:
+        m, n = s['metric'], math.ceil(float(s['value'][1]))
+        out['counts'].setdefault(m.get('revision', ''), {})[f'{m.get("route", "")} {m.get("reason", "")}'] = n
+    return out
+
+
+def _prom(query: str, at: str) -> list:
+    token = _run(['gcloud', 'auth', 'print-access-token']).strip()
+    body = _run(['curl', '-sfG', '-H', f'Authorization: Bearer {token}', PROM_QUERY,
+                 '--data-urlencode', f'query={query}', '--data-urlencode', f'time={at}'])
+    data = json.loads(body)
+    if data.get('status') != 'success' or data['data']['resultType'] != 'vector':
+        raise RuntimeError('Managed Prometheus query failed')
+    return data['data']['result']
+
+
 def _utc(value: str) -> datetime:
     t = datetime.fromisoformat(value.replace('Z', '+00:00'))
     if t.tzinfo is None:
@@ -259,6 +304,12 @@ def main(argv: list[str]) -> int:
         revisions, pod_health = pods(json.loads(_run([*kube, 'get', 'pods', '-l', SELECTOR, '-o', 'json'])),
                                      _run([*kube, 'top', 'pods', '-l', SELECTOR, '--no-headers']))
         obs.update(revisions=revisions, pods=pod_health, window={'start': iso(start), 'end': iso(end)})
+        counters = {pre['refusalCounter'] for _, pre in wave_plan.route_preconditions(w) if pre.get('refusalCounter')}
+        if len(counters) > 1:
+            raise ValueError(f'wave {args.wave} names more than one refusal counter: {sorted(counters)}')
+        for counter in counters:
+            minutes = int((end - start).total_seconds() // 60)
+            obs['refusals'] = refusals(counter, *(_prom(q, iso(end)) for q in refusal_queries(counter, minutes)))
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as exc:
         print(f'error: {exc}', file=sys.stderr)
         return 2
