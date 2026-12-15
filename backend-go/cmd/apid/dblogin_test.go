@@ -168,11 +168,12 @@ func (s issuing) Token() (*oauth2.Token, error) {
 // its token expires; connections made after expiry (the pool's hourly recycle) log in with a
 // new token; a stale token is refused without leaking into the error.
 func TestIAMLoginEndToEnd(t *testing.T) {
-	admin, err := url.Parse(audioDatabase(t))
+	database := audioDatabase(t)
+	admin, err := url.Parse(database)
 	if err != nil {
 		t.Fatal(err)
 	}
-	proxy, addr := newLoginProxy(t, admin.Host)
+	proxy, addr := newLoginProxy(t, database)
 	iam := *admin
 	iam.Host, iam.User = addr, url.User(admin.User.Username())
 	query := iam.Query()

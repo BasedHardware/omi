@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -16,14 +17,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgproto3"
 )
 
 // loginProxy stands where Cloud SQL's IAM login does: TLS only, a cleartext password checked
-// against the tokens the test still counts as unexpired, then the session relayed to the
-// test's Postgres (which trusts loopback, so on its own it would accept any password).
+// against the tokens the test still counts as unexpired, then the session relayed to a
+// connection the proxy opened to the test's Postgres with the test's own credentials.
 type loginProxy struct {
-	upstream string
+	upstream string // the admin database URL
 	tls      *tls.Config
 	mu       sync.Mutex
 	valid    map[string]bool
@@ -112,29 +114,38 @@ func (p *loginProxy) session(raw net.Conn) error {
 	if err != nil || startup == nil {
 		return errors.Join(err, raw.Close())
 	}
-	up, err := new(net.Dialer).Dial("tcp", p.upstream)
+	// Log in upstream as the test's own admin (the CI server checks passwords; a local one
+	// may trust loopback), keeping the client's session settings, then hand the session over.
+	cfg, err := pgconn.ParseConfig(p.upstream)
 	if err != nil {
 		return errors.Join(err, client.Close())
 	}
-	front, back := pgproto3.NewBackend(client, client), pgproto3.NewFrontend(up, up)
-	back.Send(startup)
-	if err = back.Flush(); err != nil {
-		return errors.Join(err, client.Close(), up.Close())
-	}
-	for {
-		m, recvErr := back.Receive()
-		if recvErr != nil {
-			return errors.Join(recvErr, client.Close(), up.Close())
-		}
-		front.Send(m)
-		if _, ready := m.(*pgproto3.ReadyForQuery); ready {
-			break
+	for name, value := range startup.Parameters {
+		if name != "user" && name != "database" {
+			cfg.RuntimeParams[name] = value
 		}
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, err := pgconn.ConnectConfig(ctx, cfg)
+	if err != nil {
+		return errors.Join(err, client.Close())
+	}
+	up, err := conn.Hijack()
+	if err != nil {
+		return errors.Join(err, client.Close(), conn.Close(ctx))
+	}
+	front := pgproto3.NewBackend(client, client)
+	front.Send(&pgproto3.AuthenticationOk{})
+	for name, value := range up.ParameterStatuses {
+		front.Send(&pgproto3.ParameterStatus{Name: name, Value: value})
+	}
+	front.Send(&pgproto3.BackendKeyData{ProcessID: up.PID, SecretKey: up.SecretKey})
+	front.Send(&pgproto3.ReadyForQuery{TxStatus: up.TxStatus})
 	if err = front.Flush(); err != nil {
-		return errors.Join(err, client.Close(), up.Close())
+		return errors.Join(err, client.Close(), up.Conn.Close())
 	}
-	return relay(client, up)
+	return relay(client, up.Conn)
 }
 
 // login runs TLS and the password exchange. A refused login returns no startup message.
