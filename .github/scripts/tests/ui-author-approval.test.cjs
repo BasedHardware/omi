@@ -1962,8 +1962,8 @@ test('drafts get no approval request; a ready PR gets one comment, edited in pla
   assert.equal(edits,1);
   assert.equal(f.comments[1].length,2);
   assert.equal(quote.body,'quoted <!-- ui-author-approval:git-on-my-level:x -->');
-  assert.ok(legacy.body.startsWith(`<!-- ui-author-approval:git-on-my-level:${f.p.head.sha} -->\n@aryanorastar @kodjima33 `));
-  assert.match(legacy.body,/GitHub \*\*Approve\*\* review on this head \(Nik or Aryan\) also counts/);
+  assert.ok(legacy.body.startsWith(`<!-- ui-author-approval:git-on-my-level:${f.p.head.sha} -->\n@Git-on-my-level @aryanorastar @kodjima33 `));
+  assert.match(legacy.body,/GitHub \*\*Approve\*\* review on this head \(David, Aryan, or Nik\) also counts/);
   assert.match(legacy.body,new RegExp(`/approve-ui ${f.p.head.sha}`));
   // The merge queue uses the same single comment.
   const group = fixture();

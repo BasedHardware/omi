@@ -1131,9 +1131,9 @@ async function requestApproval(github, repo, pr, comments, sha) {
   const own = comments.filter(c => c.user?.type === 'Bot' && c.user?.login === BOT_LOGIN
     && typeof c.body === 'string' && c.body.includes(MARKER_PREFIX));
   if (own.some(c => c.body.includes(marker))) return;
-  const body = `${marker}\n@aryanorastar @kodjima33 UI changes involving Git-on-my-level need UI approval at head \`${sha}\`. `
-    + `Review the current diff, then comment \`/approve-ui ${sha}\` (Nik, Aryan or David; a unique prefix of at least 7 characters also works). `
-    + 'A GitHub **Approve** review on this head (Nik or Aryan) also counts, from the next evaluation (a push or an approver comment). '
+  const body = `${marker}\n@Git-on-my-level @aryanorastar @kodjima33 UI changes involving Git-on-my-level need UI approval at head \`${sha}\`. `
+    + `Review the current diff, then comment \`/approve-ui ${sha}\` (David, Aryan, or Nik; a unique prefix of at least 7 characters also works). `
+    + 'A GitHub **Approve** review on this head (David, Aryan, or Nik) also counts, from the next evaluation (a push or an approver comment). '
     + 'A later head keeps the approval while the PR\'s own UI changes stay the same, including after a rebase '
     + 'or a merge from main; a new or edited UI change needs a fresh one. To withdraw it, comment `/reject-ui <head SHA>` '
     + '(a changes-requested review also withdraws it from the next evaluation). This comment is updated for each new head. Non-UI work and unrelated access are unaffected.';
