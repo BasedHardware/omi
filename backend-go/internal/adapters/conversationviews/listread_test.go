@@ -1,12 +1,16 @@
 package conversationviews
 
 import (
+	"bytes"
+	"compress/zlib"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -148,19 +152,56 @@ func TestListWireUnprovenRefuses(t *testing.T) {
 	}
 }
 
-// int-unprovable-not-degraded: a sidecar Go cannot reproduce exactly answers the typed error
-// with a counted reason; it is never served with an empty value.
+// int-unprovable-not-degraded: a sidecar Go cannot reproduce exactly (here, zlib JSON holding
+// NaN, which Python decodes) answers the typed 503 with a counted reason; the row is never
+// served with an empty value in its place.
 func TestListUnprovableNotDegraded(t *testing.T) {
-	t.Skip("int-unprovable-not-degraded waits for rowprep to return readmodel.ErrUnprovable from its " +
-		"sidecar reveals instead of serving an empty value; that fix is not yet on lane/apid-conv-read")
 	t.Parallel()
+	var nan bytes.Buffer
+	w := zlib.NewWriter(&nan)
+	if _, err := w.Write([]byte(`{"s0": NaN}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
 	segment := map[string]any{"id": "s0", "text": "Synthetic.", "start": 0.0, "end": 1.0, "is_user": false, "speaker": "SPEAKER_01", "speaker_id": int64(1)}
-	for _, sidecar := range []string{"manual_speaker_assignments", "speaker_match_scores", "translation_materializations"} {
+	for sidecar, extra := range map[string]map[string]any{
+		"manual_speaker_assignments": {"manual_speaker_assignments_compressed": true},
+		"speaker_match_scores":       {},
+		// Reached only after the correction overlay loads: an inline overlay with no entries.
+		"translation_materializations": {"has_transcript_corrections": true, "transcript_correction_overlay": map[string]any{"source": []any{}}},
+	} {
 		f := newListFixture(t, clock.Fixed{T: listNow}, nil)
-		f.capture("row", listNow.Add(-time.Hour), map[string]any{"transcript_segments": []any{segment}, sidecar: "[NaN]"})
-		if res := f.poll(""); res.Code != http.StatusServiceUnavailable || f.refused(reasonUnprovable) != 1 {
+		fields := map[string]any{"transcript_segments": []any{segment}, sidecar: nan.Bytes()}
+		maps.Copy(fields, extra)
+		f.capture("row", listNow.Add(-time.Hour), fields)
+		if res := f.poll(""); res.Code != http.StatusServiceUnavailable || res.Header().Get("Retry-After") != "2" || f.refused(reasonUnprovable) != 1 {
 			t.Errorf("%s: %d %s, counted %v", sidecar, res.Code, res.Body, f.refused(reasonUnprovable))
 		}
+	}
+}
+
+// int-sidecar-strict-decode, Go side only (no recorded case carries a speaker-grouping
+// sidecar): rowprep strips the grouping fields and restores only a record it accepts, and
+// convwire never serves them, so a rejected record leaves the served row as if it had none.
+func TestListRejectedGroupingSidecarLeavesWire(t *testing.T) {
+	t.Parallel()
+	body := func(segment map[string]any) string {
+		f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+		f.capture("row", listNow.Add(-time.Hour), map[string]any{"transcript_segments": []any{segment}})
+		res := f.poll("")
+		if res.Code != http.StatusOK {
+			t.Fatalf("%d %s", res.Code, res.Body)
+		}
+		return regexp.MustCompile(`"updated_at":"[^"]*"`).ReplaceAllString(res.Body.String(), "")
+	}
+	plain := map[string]any{"id": "s0", "text": "Synthetic.", "start": 0.0, "end": 1.0, "is_user": false, "speaker": "SPEAKER_01", "speaker_id": int64(1)}
+	sealed := maps.Clone(plain)
+	sealed["speaker_grouping_internal"] = "not a sealed record"
+	sealed["provider_speaker"] = "SPEAKER_07"
+	if got, want := body(sealed), body(plain); got != want {
+		t.Errorf("a rejected sidecar changed the wire:\n%s\n%s", got, want)
 	}
 }
 

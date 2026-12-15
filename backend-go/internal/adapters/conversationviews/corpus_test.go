@@ -1,4 +1,4 @@
-package conversations_test
+package conversationviews
 
 import (
 	"bytes"
@@ -17,7 +17,6 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/pagecursor"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/readmodeltest"
@@ -139,20 +138,20 @@ func (g markerGate) Status(ctx context.Context, tenant string) (apix.Marker, err
 }
 
 // replay is one case answered by the Go handler, and the reads Go billed for it.
-type replay struct {
+type corpusReply struct {
 	status int
 	header http.Header
 	body   []byte
 	reads  int
 }
 
-func cursorLever(env map[string]string) bool {
+func corpusCursorLever(env map[string]string) bool {
 	var levers map[string]any
 	return json.Unmarshal([]byte(env["FIRESTORE_READ_LEVERS"]), &levers) == nil && levers["conversation_list_cursor"] == float64(100)
 }
 
 // serve seeds a case's given.firestore and answers its request with the Go unit.
-func serve(t *testing.T, bench docstoretest.Bench, c corpusCase) replay {
+func serveCase(t *testing.T, bench docstoretest.Bench, c corpusCase) corpusReply {
 	t.Helper()
 	for path, doc := range c.Given.Firestore {
 		fields := make(map[string]any, len(doc.Fields))
@@ -172,15 +171,16 @@ func serve(t *testing.T, bench docstoretest.Bench, c corpusCase) replay {
 		t.Fatalf("%s: clock: %v", c.ID, err)
 	}
 	clk := clock.Fixed{T: at}
-	metrics, err := conversationviews.NewReadMetrics(prometheus.NewRegistry())
+	metrics, err := NewReadMetrics(prometheus.NewRegistry())
 	if err != nil {
 		t.Fatal(err)
 	}
 	var reads int
-	store := conversationviews.New(bench.Store, crypt.New(corpusSecret)).WithList(conversationviews.ListConfig{
-		Cursor: pagecursor.New([]byte(corpusSecret), time.Hour), CursorEnabled: cursorLever(c.Given.Env),
+	store := New(bench.Store, crypt.New(corpusSecret)).WithList(ListConfig{
+		Cursor: pagecursor.New([]byte(corpusSecret), time.Hour), CursorEnabled: corpusCursorLever(c.Given.Env),
 		MaxDocuments: 25_000, ReadBudget: 24 * time.Second, Home: readmodel.HomeConfig{}, Zones: rowfacts.NewZoneCache(16),
-	}, clk, metrics).WithSourceForTest(func(src readmodel.Source) readmodel.Source { return tally{src, &reads} })
+	}, clk, metrics)
+	store.list.source = func(src readmodel.Source) readmodel.Source { return tally{src, &reads} }
 	kit, err := apitest.Mount(conversations.Unit(store, clk), apitest.Deps{
 		Gate: markerGate{bench.Store, &reads}, Limiter: apitest.Unlimited{}, Clock: clk,
 	})
@@ -200,12 +200,12 @@ func serve(t *testing.T, bench docstoretest.Bench, c corpusCase) replay {
 	if res.Code != http.StatusForbidden {
 		reads++ // the deletion fence's marker read inside the snapshot; the gate refuses a 403 first
 	}
-	return replay{status: res.Code, header: res.Header(), body: res.Body.Bytes(), reads: reads}
+	return corpusReply{status: res.Code, header: res.Header(), body: res.Body.Bytes(), reads: reads}
 }
 
 // canonical is a JSON body with object keys sorted and numbers kept as written. A store update
 // time Go wrote inside the replay window reads as the recorder's <server-timestamp> mask.
-func canonical(t *testing.T, raw []byte, window [2]time.Time) string {
+func canonicalJSON(t *testing.T, raw []byte, window [2]time.Time) string {
 	t.Helper()
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
@@ -213,7 +213,7 @@ func canonical(t *testing.T, raw []byte, window [2]time.Time) string {
 	if err := d.Decode(&v); err != nil {
 		return "unparsable: " + string(raw)
 	}
-	v = mask(v, window)
+	v = maskStamps(v, window)
 	out, err := json.Marshal(v)
 	if err != nil {
 		t.Fatal(err)
@@ -221,7 +221,7 @@ func canonical(t *testing.T, raw []byte, window [2]time.Time) string {
 	return string(out)
 }
 
-func mask(v any, window [2]time.Time) any {
+func maskStamps(v any, window [2]time.Time) any {
 	switch x := v.(type) {
 	case map[string]any:
 		for key, item := range x {
@@ -231,11 +231,11 @@ func mask(v any, window [2]time.Time) any {
 					continue
 				}
 			}
-			x[key] = mask(item, window)
+			x[key] = maskStamps(item, window)
 		}
 	case []any:
 		for i := range x {
-			x[i] = mask(x[i], window)
+			x[i] = maskStamps(x[i], window)
 		}
 	}
 	return v
@@ -243,7 +243,7 @@ func mask(v any, window [2]time.Time) any {
 
 // mismatch compares Go's answer with Python's recorded one: the status, every header Python
 // sent, no X-Omi or Retry-After header Python did not send, and the canonical body.
-func mismatch(t *testing.T, c corpusCase, got replay, window [2]time.Time) string {
+func corpusMismatch(t *testing.T, c corpusCase, got corpusReply, window [2]time.Time) string {
 	t.Helper()
 	var diffs []string
 	if got.status != c.Then.Status {
@@ -260,7 +260,7 @@ func mismatch(t *testing.T, c corpusCase, got replay, window [2]time.Time) strin
 			diffs = append(diffs, "extra header "+lower)
 		}
 	}
-	if want, have := canonical(t, c.Then.Body, window), canonical(t, got.body, window); want != have {
+	if want, have := canonicalJSON(t, c.Then.Body, window), canonicalJSON(t, got.body, window); want != have {
 		diffs = append(diffs, "body\n  want "+want+"\n  have "+have)
 	}
 	return strings.Join(diffs, "; ")
@@ -279,9 +279,9 @@ func TestCorpusCapturePoll(t *testing.T) {
 	table := []string{"| case | Python reads | Go reads |", "| --- | ---: | ---: |"}
 	for _, c := range cases {
 		start := clock.System{}.Now().Add(-time.Second)
-		got := serve(t, bench, c)
+		got := serveCase(t, bench, c)
 		window := [2]time.Time{start, clock.System{}.Now().Add(time.Second)}
-		if diff := mismatch(t, c, got, window); diff != "" {
+		if diff := corpusMismatch(t, c, got, window); diff != "" {
 			t.Errorf("%s: %s", c.ID, diff)
 		} else {
 			pass++

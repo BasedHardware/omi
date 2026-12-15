@@ -51,13 +51,6 @@ func (s *Store) WithList(cfg ListConfig, clk clock.Clock, m *ReadMetrics) *Store
 	return s
 }
 
-// WithSourceForTest wraps each list request's Source, so a parity test can tally the reads
-// Go bills. Production code never calls it.
-func (s *Store) WithSourceForTest(wrap func(readmodel.Source) readmodel.Source) *Store {
-	s.list.source = wrap
-	return s
-}
-
 // Refusal reasons: fixed strings, one counter series each.
 const (
 	reasonUnprovable         = "unprovable"
