@@ -38,6 +38,9 @@ enum WakeTrigger {
   /// back while the uplink is parked uploads in this same radio window.
   parkedUplinkBurst,
 
+  /// A park ended while the app is still backgrounded; resume the held backlog.
+  parkedUplinkUnparked,
+
   /// Periodic in-process wake while recordings wait to upload. Wake sources
   /// are all event-driven otherwise, and a missed event stranded rows for hours.
   watchdog,
@@ -226,6 +229,7 @@ class RecordingTransferCoordinator {
   Timer? _liveTailTimer;
   bool _liveTailDeferred = false;
   int _liveTailGeneration = 0;
+  WakeTrigger? _activeWakeTrigger;
   void Function({String? deviceId, bool fromBle})? onRingWake;
 
   /// True while the live uplink is parked (`locked_uplink_park`: locked,
@@ -311,6 +315,20 @@ class RecordingTransferCoordinator {
   /// Cooldown timers start that pass with [unawaited]; observers must use
   /// [waitUntilIdle] rather than a wall-clock sleep.
   bool get hasInFlight => _inFlight != null;
+
+  /// True while an automatic background pass that can drain historical phone WALs is active.
+  bool get hasActiveBackgroundBacklogPass {
+    if (_foreground || _inFlight == null) return false;
+    return switch (_activeWakeTrigger) {
+      WakeTrigger.periodic ||
+      WakeTrigger.deviceConnected ||
+      WakeTrigger.ringChunkDurable ||
+      WakeTrigger.watchdog ||
+      WakeTrigger.parkedUplinkUnparked =>
+        true,
+      _ => false,
+    };
+  }
 
   /// Completes when no recovery pass is running, including wakes chained from
   /// [_pendingWake]. Bounded: a stuck pass fails instead of hanging teardown.
@@ -557,7 +575,8 @@ class RecordingTransferCoordinator {
   static bool _announcesReadyPhoneFile(WakeTrigger? trigger) =>
       trigger == WakeTrigger.mobileBatchReady ||
       trigger == WakeTrigger.liveTailDurable ||
-      trigger == WakeTrigger.parkedUplinkBurst;
+      trigger == WakeTrigger.parkedUplinkBurst ||
+      trigger == WakeTrigger.parkedUplinkUnparked;
 
   WakeTrigger? _readyPhoneWake(WakeTrigger? pending) {
     if (_announcesReadyPhoneFile(pending)) return pending;
@@ -571,6 +590,7 @@ class RecordingTransferCoordinator {
       trigger == WakeTrigger.periodic ||
       trigger == WakeTrigger.mobileBatchReady ||
       trigger == WakeTrigger.parkedUplinkBurst ||
+      trigger == WakeTrigger.parkedUplinkUnparked ||
       trigger == WakeTrigger.ringChunkDurable ||
       trigger == WakeTrigger.liveTailDurable ||
       trigger == WakeTrigger.manualRingUpload ||
@@ -583,13 +603,14 @@ class RecordingTransferCoordinator {
 
   WakeTrigger _preferWake(WakeTrigger? existing, WakeTrigger incoming) {
     if (existing == null) return incoming;
+    if (existing == WakeTrigger.parkedUplinkBurst && incoming == WakeTrigger.parkedUplinkUnparked) return incoming;
     return _wakePriority(incoming) > _wakePriority(existing) ? incoming : existing;
   }
 
   int _wakePriority(WakeTrigger trigger) => switch (trigger) {
         WakeTrigger.userRetry || WakeTrigger.manualRingUpload => 4,
         // Above mobileBatchReady: a coalesced burst must keep its backlog window.
-        WakeTrigger.parkedUplinkBurst || WakeTrigger.phoneBacklogReady => 4,
+        WakeTrigger.parkedUplinkBurst || WakeTrigger.phoneBacklogReady || WakeTrigger.parkedUplinkUnparked => 4,
         WakeTrigger.mobileBatchReady => 3,
         WakeTrigger.periodic ||
         WakeTrigger.deviceConnected ||
@@ -623,7 +644,12 @@ class RecordingTransferCoordinator {
       var passes = 0;
       do {
         _pendingWake = null;
-        await _runPass(wake, manualRingGeneration);
+        _activeWakeTrigger = wake;
+        try {
+          await _runPass(wake, manualRingGeneration);
+        } finally {
+          _activeWakeTrigger = null;
+        }
         if (_backgroundLeaseLost) return;
         passes++;
         // A superseding manual pass can exit before claiming any phone WALs.
@@ -757,6 +783,7 @@ class RecordingTransferCoordinator {
         trigger == WakeTrigger.ringChunkDurable ||
         trigger == WakeTrigger.manualRingUpload ||
         trigger == WakeTrigger.parkedUplinkBurst ||
+        trigger == WakeTrigger.parkedUplinkUnparked ||
         trigger == WakeTrigger.watchdog;
     // A newly ready phone WAL can wake us while the pendant is still
     // capturing. Only drain phone audio on those wakes.
@@ -792,7 +819,9 @@ class RecordingTransferCoordinator {
       var reconcileFailed = !await _tryReconcile();
       if (expired()) return;
       // A parked burst only uploads what is already on the phone; device discovery keeps its own wakes.
-      if (canDrainBacklog() && trigger != WakeTrigger.parkedUplinkBurst) {
+      if (canDrainBacklog() &&
+          trigger != WakeTrigger.parkedUplinkBurst &&
+          trigger != WakeTrigger.parkedUplinkUnparked) {
         await _discover();
       }
       if (expired()) return;
@@ -819,6 +848,13 @@ class RecordingTransferCoordinator {
           UploadTrace.instance.noteGate('thermal_paced');
           backlog = false;
         }
+      }
+      // Parking can begin while the asynchronous pacing read is in flight.
+      // Recheck immediately before choosing the drain so that race still holds
+      // historical WALs for the next burst.
+      if (backlog && !_foreground && _holdsBacklogForParkedUplink(trigger)) {
+        UploadTrace.instance.noteGate('background');
+        backlog = false;
       }
       final drain = backlog
           ? (trigger == WakeTrigger.parkedUplinkBurst && !_foreground ? (_drainParkedBurst ?? _drain) : _drain)

@@ -10,6 +10,9 @@ serviceAccountName: batch-pipeline-worker
 gcpServiceAccount: batch-pipeline-worker@based-hardware.iam.gserviceaccount.com
 bucket: based-hardware-batch-pipeline-staging
 audioDerivedBucket: "omi-audio-derived-uc1"
+# SCA-5987 Track 1A: authorize-compute only. On backend-sync it queues behind sync-local-files retries
+# (dispatch_admission p50 2.72 s). Rollback: worker-env-primary CAS to unset, then "" here.
+admissionApiUrl: https://backend-integration-hhibjajaja-uc.a.run.app
 audioCanonicalRegionalBucket: omi-audio-canonical-uc1
 dataPlaneProject: based-hardware
 # SCA-6184 cutover: the region-moved database. Rollback: "" ((default) nam5).

@@ -205,7 +205,7 @@ jobs:
               exit 1
             fi
           done
-          # Keep the four lookups independent. A successful empty store has
+          # Keep the store lookups independent. A successful empty store has
           # meaning, but an API or parse failure must stop version allocation.
           TF_RAW="$(app-store-connect get-latest-testflight-build-number "$APP_ID" --include-version --json)"
           AS_RAW="$(app-store-connect get-latest-app-store-build-number "$APP_ID" --include-version --json)"
@@ -213,11 +213,14 @@ jobs:
             --credentials @env:GCLOUD_SERVICE_ACCOUNT_CREDENTIALS)"
           PLAY_BUNDLES_RAW="$(google-play bundles list --package-name "$PACKAGE_NAME" \
             --credentials @env:GCLOUD_SERVICE_ACCOUNT_CREDENTIALS --json)"
-          export TF_RAW AS_RAW PLAY_RAW PLAY_BUNDLES_RAW
+          PLAY_PRODUCTION_RAW="$(google-play tracks get --track production --package-name "$PACKAGE_NAME" \
+            --credentials @env:GCLOUD_SERVICE_ACCOUNT_CREDENTIALS --json)"
+          export TF_RAW AS_RAW PLAY_RAW PLAY_BUNDLES_RAW PLAY_PRODUCTION_RAW
           STORE_INPUT="$(mktemp)"
           trap 'rm -f "$STORE_INPUT"' EXIT
           jq -n '{testflight: {stdout: env.TF_RAW}, app_store: {stdout: env.AS_RAW},
-                  play: {stdout: env.PLAY_RAW}, play_bundles: {stdout: env.PLAY_BUNDLES_RAW}}' > "$STORE_INPUT"
+                  play: {stdout: env.PLAY_RAW}, play_bundles: {stdout: env.PLAY_BUNDLES_RAW},
+                  play_production: {stdout: env.PLAY_PRODUCTION_RAW}}' > "$STORE_INPUT"
           PUBSPEC_VERSION="$(awk '/^version:/ { print $2 }' pubspec.yaml)"
           RELEASE_PLAN="$(python3 scripts/mobile_store_version.py --platform android \
             --pubspec-version "$PUBSPEC_VERSION" --input "$STORE_INPUT")"

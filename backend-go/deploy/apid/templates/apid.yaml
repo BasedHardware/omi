@@ -37,7 +37,7 @@
 {{- end }}
 {{- /* Existing keys only: references to the backend's Secret, never new secrets. */}}
 {{- $secretNames := list "GITHUB_TOKEN" "ADMIN_KEY" "GOOGLE_MAPS_API_KEY" "ENCRYPTION_SECRET" }}
-{{- $envNames := list "ADMIN_KEY_AUTH_ENABLED" "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD" "REVIEW_SURFACE_MODE" "DESKTOP_UPDATE_POINTERS_MODE" }}
+{{- $envNames := list "ADMIN_KEY_AUTH_ENABLED" "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD" "REVIEW_SURFACE_MODE" "DESKTOP_UPDATE_POINTERS_MODE" "APID_DELETION_MARKER_CACHE" "FSR_DELETION_NEGATIVE_TTL_SECONDS" }}
 {{- $extraNames := list }}
 {{- range $canary.secretEnv }}
 {{- if not (and (has .name $secretNames) .secret .key) }}
@@ -47,7 +47,7 @@
 {{- end }}
 {{- range $canary.env }}
 {{- if not (and (has .name $envNames) (kindIs "string" .value)) }}
-{{- fail "canary.env entries are {name, value} with a string value and name in ADMIN_KEY_AUTH_ENABLED, MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD, REVIEW_SURFACE_MODE, DESKTOP_UPDATE_POINTERS_MODE" }}
+{{- fail "canary.env entries are {name, value} with a string value and name in ADMIN_KEY_AUTH_ENABLED, MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD, REVIEW_SURFACE_MODE, DESKTOP_UPDATE_POINTERS_MODE, APID_DELETION_MARKER_CACHE, FSR_DELETION_NEGATIVE_TTL_SECONDS" }}
 {{- end }}
 {{- $extraNames = append $extraNames .name }}
 {{- end }}
@@ -91,6 +91,12 @@
 {{- end }}
 {{- if not (has .Values.envStage (list "dev" "prod")) }}
 {{- fail "envStage must be dev or prod" }}
+{{- end }}
+{{- /* The incumbent's RATE_LIMIT_BOOST: apid's limits must equal Python's effective limits. At 1
+     (apid's default) the flag is omitted, so an image from before --rate-limit-boost installs. */}}
+{{- $boost := .Values.rateLimitBoost }}
+{{- if not (and (or (kindIs "float64" $boost) (kindIs "int64" $boost) (kindIs "int" $boost)) (gt (float64 $boost) 0.0) (le (float64 $boost) 1000000.0)) }}
+{{- fail "rateLimitBoost must be a number above 0 and at most apid's ceiling of 1000000: the incumbent backend's RATE_LIMIT_BOOST" }}
 {{- end }}
 {{- $labels := dict "app.kubernetes.io/name" "apid" "app.kubernetes.io/instance" .Release.Name }}
 {{- $repo := required "image.repository is required" .Values.image.repository }}
@@ -139,7 +145,7 @@ spec:
           image: {{ $image | quote }}
           {{- if $canary.enabled }}
           # /health (desktop) answers the load balancer health check without a store read.
-          args: ["--mode=read-only", {{ printf "--allowlist=%s" (join "," $allowlist) | quote }}, "--listen=0.0.0.0:8080", "--ops-listen=127.0.0.1:9090"]
+          args: ["--mode=read-only", {{ printf "--allowlist=%s" (join "," $allowlist) | quote }}, "--listen=0.0.0.0:8080", "--ops-listen=127.0.0.1:9090"{{ if ne (float64 $boost) 1.0 }}, {{ printf "--rate-limit-boost=%v" $boost | quote }}{{ end }}]
           {{- else }}
           args: ["--mode=read-only", "--allowlist=desktop", "--listen=127.0.0.1:8080", "--ops-listen=127.0.0.1:9090"]
           {{- end }}

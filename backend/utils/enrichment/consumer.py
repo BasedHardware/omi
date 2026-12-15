@@ -26,7 +26,6 @@ from __future__ import annotations
 from utils.observability.delivery import record_delivery
 
 import logging
-import math
 import re
 import threading
 import time
@@ -244,35 +243,11 @@ class EnrichmentConsumer:
         return run_push(self, self.outbox, row_id, wake_token, now=now)
 
     def process(self, claim: Claim, heartbeat: Callable[[], bool]) -> Result:
-        engine = claim.payload.get('batch_rollout_engine')
-        accepted = claim.payload.get('batch_rollout_accepted_at')
-        if (
-            engine not in ('python', 'go')
-            or accepted is None
-            or type(accepted) not in (float, int)
-            or not math.isfinite(accepted)
-            or accepted <= 0
-            or claim.payload.get('effects_only')
-            or claim.payload.get('summary_seen')
-        ):
-            return self._process_claim(claim, heartbeat)
-        token = batch_rollout.SUMMARY_SOURCE.set((engine, accepted))
+        token = batch_rollout.SUMMARY_SOURCE.set(batch_rollout.summary_source(claim.payload))
         try:
-            result = self._process_claim(claim, heartbeat)
-        except Exception:
-            batch_rollout.observe_session(engine, 'error')
-            raise
+            return self._process_claim(claim, heartbeat)
         finally:
             batch_rollout.SUMMARY_SOURCE.reset(token)
-        if result.outcome == Outcome.DONE:
-            batch_rollout.observe_session(engine, 'ok')
-        elif (
-            result.outcome == Outcome.RETRY
-            or result.reason in (ConsumerReason.TRANSCRIPT_UNREADABLE, ConsumerReason.EMPTY_OUTPUT_BLOCKED)
-            or result.defer_cause == EMPTY_OUTPUT_DEFER_REASON
-        ):
-            batch_rollout.observe_session(engine, 'error')
-        return result
 
     def _process_claim(self, claim: Claim, heartbeat: Callable[[], bool]) -> Result:
         # Covers every store/gateway call below, including the effects-only path and the empty-output strike.
