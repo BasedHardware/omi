@@ -10,10 +10,11 @@ class _Updater implements ShorebirdUpdater {
   int checks = 0;
   int downloads = 0;
   Patch? current;
+  Future<Patch?>? pendingRead;
   Future<UpdateStatus> Function() check = () async => UpdateStatus.outdated;
 
   @override
-  Future<Patch?> readCurrentPatch() async => current;
+  Future<Patch?> readCurrentPatch() => pendingRead ?? Future.value(current);
   @override
   Future<Patch?> readNextPatch() async => throw StateError('A pending patch is not running');
   @override
@@ -44,6 +45,58 @@ void main() {
   });
 
   tearDown(() => updates.pause());
+
+  Future<PatchUpdates?> prepare() => PatchUpdates.prepare(
+        createUpdater: () async => updater,
+        onRunningPatch: patches.add,
+        onError: errors.add,
+      );
+
+  testWidgets('preparing before the first frame only reads the running patch', (tester) async {
+    updater.current = const Patch(number: 9);
+    final service = await prepare();
+    expect(patches, [9]);
+    await tester.pump(PatchUpdates.interval);
+    expect(updater.checks, 0);
+    service!.resume();
+    await tester.pump();
+    expect(patches, [9]);
+    expect(updater.checks, 0);
+    service.pause();
+  });
+
+  testWidgets('no engine or a blocked native read never reports a false base', (tester) async {
+    updater.isAvailable = false;
+    expect(await prepare(), isNull);
+    updater.isAvailable = true;
+    final pending = Completer<Patch?>();
+    updater.pendingRead = pending.future;
+    final future = prepare();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    final service = await future;
+    expect(patches, isEmpty);
+    expect(errors.single, isA<TimeoutException>());
+    updater.pendingRead = null;
+    service!.resume();
+    await tester.pump();
+    pending.complete(const Patch(number: 42));
+    await tester.pump();
+    expect(patches, [0]);
+    expect(updater.checks, 0);
+    service.pause();
+  });
+
+  test('initialization failure leaves patch identity unknown', () async {
+    final result = await PatchUpdates.prepare(
+      createUpdater: () async => throw StateError('unavailable'),
+      onRunningPatch: patches.add,
+      onError: errors.add,
+    );
+    expect(result, isNull);
+    expect(patches, isEmpty);
+    expect(errors.single, isA<StateError>());
+  });
 
   testWidgets('startup reports only the running patch and leaves the first download to the engine', (tester) async {
     updater.current = const Patch(number: 7);
