@@ -56,24 +56,6 @@ def summarize(jobs: Iterable[dict], now: float, window: int, unmeasured: int) ->
     return LiveReady(units, now - oldest_end if units else 0.0, unmeasured)
 
 
-def _candidate_rows(candidates, deadline: float) -> Iterable[dict]:
-    # The SDK consults retry._predicate even on a mid-stream timeout.
-    # Disable automatic retries and resume only after making progress.
-    query = candidates
-    for attempt in range(4):
-        last = None
-        try:
-            for doc in query.stream(retry=FIRESTORE_NO_RETRY, timeout=_remaining_timeout(deadline)):
-                last = doc
-                yield doc.to_dict()
-            return
-        except DeadlineExceeded:
-            if last is None or attempt == 3:
-                raise
-            # A snapshot cursor includes the document ID for equal sort keys.
-            query = candidates.start_after(last)
-
-
 def sample_live_ready(client, namespace: str, now: float) -> LiveReady:
     deadline = time.monotonic() + READ_DEADLINE_SECONDS
     window = live_window_seconds()
@@ -124,4 +106,22 @@ def sample_live_ready(client, namespace: str, now: float) -> LiveReady:
             ]
         )
     )
-    return summarize(_candidate_rows(candidates, deadline), now, window, unmeasured)
+
+    def candidate_rows() -> Iterable[dict]:
+        # The SDK consults retry._predicate even on a mid-stream timeout.
+        # Disable automatic retries and resume only after making progress.
+        query = candidates
+        for attempt in range(4):
+            last = None
+            try:
+                for doc in query.stream(retry=FIRESTORE_NO_RETRY, timeout=_remaining_timeout(deadline)):
+                    last = doc
+                    yield doc.to_dict()
+                return
+            except DeadlineExceeded:
+                if last is None or attempt == 3:
+                    raise
+                # A snapshot cursor includes the document ID for equal sort keys.
+                query = candidates.start_after(last)
+
+    return summarize(candidate_rows(), now, window, unmeasured)
