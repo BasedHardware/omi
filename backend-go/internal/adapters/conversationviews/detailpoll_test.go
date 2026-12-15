@@ -1,0 +1,319 @@
+package conversationviews
+
+import (
+	"bytes"
+	"compress/zlib"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"reflect"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+)
+
+// detail sends GET /v1/conversations/{id} with the query, as the owner.
+func (f listFixture) detail(id, query string) *httptest.ResponseRecorder {
+	f.t.Helper()
+	req := httptest.NewRequestWithContext(f.t.Context(), http.MethodGet, "/v1/conversations/"+id+"?"+query, nil)
+	req.Header.Set("Authorization", apitest.Bearer(ownerID))
+	res := httptest.NewRecorder()
+	f.kit.Handler().ServeHTTP(res, req)
+	return res
+}
+
+func (f listFixture) refusedDetail(reason string) float64 {
+	return f.counted("apid_conversation_read_refused_total", map[string]string{"route": routeDetail, "reason": reason})
+}
+
+func (f listFixture) seed(path string, fields map[string]any) {
+	f.t.Helper()
+	if _, err := f.bench.Raw.Doc("users/"+ownerID+"/"+path).Set(f.t.Context(), fields); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+const poll = "status_poll=1"
+
+// int-detail-no-budget: Python's detail path checks no budget, so a row with more photos than
+// the list budget allows is served whole.
+func TestDetailNoBudget(t *testing.T) {
+	t.Parallel()
+	f := newListFixture(t, clock.Fixed{T: listNow}, func(c *ListConfig) { c.MaxDocuments, c.ReadBudget = 1, time.Nanosecond })
+	f.capture("many", listNow.Add(-time.Hour), nil)
+	for i := range 40 {
+		f.seed(fmt.Sprintf("conversations/many/photos/p%02d", i), map[string]any{
+			"id": fmt.Sprintf("p%02d", i), "base64": "aGVsbG8=", "description": "Synthetic photo",
+			"created_at": listNow.Add(-time.Hour), "data_protection_level": "standard", "discarded": false,
+		})
+	}
+	res := f.detail("many", poll)
+	var body struct {
+		Photos []any `json:"photos"`
+	}
+	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &body) != nil || len(body.Photos) != 40 {
+		t.Fatalf("%d, %d photos: %.300s", res.Code, len(body.Photos), res.Body)
+	}
+}
+
+// oracleValue is detailread's oracle fixture as docstore decodes it: {"$t"} a time, {"$b}
+// bytes, a number with a fraction or exponent a float64, else an int64.
+func oracleValue(t *testing.T, v any) any {
+	t.Helper()
+	switch x := v.(type) {
+	case json.Number:
+		if strings.ContainsAny(x.String(), ".eE") {
+			f, err := x.Float64()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return f
+		}
+		n, err := x.Int64()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	case []any:
+		out := make([]any, len(x))
+		for i := range x {
+			out[i] = oracleValue(t, x[i])
+		}
+		return out
+	case map[string]any:
+		if s, ok := x["$t"].(string); ok && len(x) == 1 {
+			at, err := time.Parse(time.RFC3339Nano, s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return at
+		}
+		if s, ok := x["$b"].(string); ok && len(x) == 1 {
+			b, err := base64.StdEncoding.DecodeString(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return b
+		}
+		out := make(map[string]any, len(x))
+		for k, item := range x {
+			out[k] = oracleValue(t, item)
+		}
+		return out
+	}
+	return v
+}
+
+// int-detail-hold-finish-order: the composition's tail (live summary, hold, note cleanup)
+// gives Python's answer on detailread's two order rows, recorded from Python with its own
+// hold step: the in-progress v3 row whose fallback title Python serves empty, and the
+// historical-tier row whose v3 notes are only citations.
+func TestDetailHoldFinishOrder(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("readmodel/detailread/testdata/oracle.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	var o struct {
+		Secret string `json:"secret"`
+		Owner  string `json:"owner"`
+		Order  []struct {
+			Name    string         `json:"name"`
+			Row     map[string]any `json:"row"`
+			HoldIn  map[string]any `json:"hold_in"`
+			HoldOut map[string]any `json:"hold_out"`
+			Then    map[string]any `json:"then"`
+		} `json:"order"`
+	}
+	if err := d.Decode(&o); err != nil {
+		t.Fatal(err)
+	}
+	if len(o.Order) != 2 {
+		t.Fatalf("%d order rows, want 2", len(o.Order))
+	}
+	for _, c := range o.Order {
+		row := oracleValue(t, c.Row).(map[string]any)
+		in, out := oracleValue(t, c.HoldIn).(map[string]any), oracleValue(t, c.HoldOut).(map[string]any)
+		hold := func(r readmodel.Row) (readmodel.Row, error) {
+			if !reflect.DeepEqual(map[string]any(r), in) {
+				t.Errorf("%s: hold input %v\nwant %v", c.Name, r, in)
+			}
+			return readmodel.Row(maps.Clone(out)), nil
+		}
+		got, err := detailTail(readmodel.Row(row), crypt.New(o.Secret), o.Owner, false, hold)
+		if err != nil || !reflect.DeepEqual(map[string]any(got), oracleValue(t, c.Then)) {
+			t.Errorf("%s: %v %v\nwant %v", c.Name, got, err, oracleValue(t, c.Then))
+		}
+	}
+}
+
+// int-detail-bridge: a donor follows its bridge to a live target; a bridge to a deleted
+// target, and a tombstoned donor, read as missing.
+func TestDetailBridge(t *testing.T) {
+	t.Parallel()
+	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+	f.capture("target", listNow.Add(-time.Hour), map[string]any{"source": "omi"})
+	f.capture("donor", listNow.Add(-time.Hour), map[string]any{"deleted": true, "sync_merged_into": "target"})
+	f.capture("gone", listNow.Add(-time.Hour), map[string]any{"deleted": true})
+	f.capture("to-gone", listNow.Add(-time.Hour), map[string]any{"deleted": true, "sync_merged_into": "gone"})
+	f.capture("tombed", listNow.Add(-time.Hour), map[string]any{"deleted": true, "sync_merged_into": "target"})
+	f.seed("deleted_conversations/tombed", map[string]any{"deleted": true})
+	if res := f.detail("donor", poll); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"id":"target"`) {
+		t.Errorf("bridge to a live target: %d %.200s", res.Code, res.Body)
+	}
+	for _, id := range []string{"to-gone", "tombed"} {
+		if res := f.detail(id, poll); res.Code != http.StatusNotFound || !strings.Contains(res.Body.String(), "Conversation not found") {
+			t.Errorf("%s: %d %s", id, res.Code, res.Body)
+		}
+	}
+}
+
+// int-tombstoned-bad-id: resolve_snapshot's id guard (empty, '/', over 256 bytes) reads as
+// missing, before any tombstone read. A hop id the guard passes but docstore cannot address
+// ('.' or '..') is refused and counted, never a 500 of Go's own. A path id with an encoded '/'
+// never reaches the route: the mux answers 404 Not Found, as Starlette does.
+func TestDetailTombstonedBadID(t *testing.T) {
+	t.Parallel()
+	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+	for name, next := range map[string]string{"empty": "", "slash": "a/b", "long": strings.Repeat("x", 257)} {
+		f.capture("bad-"+name, listNow.Add(-time.Hour), map[string]any{"deleted": true, "sync_merged_into": next})
+		if res := f.detail("bad-"+name, poll); res.Code != http.StatusNotFound {
+			t.Errorf("bridge to a %s id: %d %s", name, res.Code, res.Body)
+		}
+	}
+	for i, next := range []string{".", ".."} {
+		id := fmt.Sprint("dots-", i)
+		f.capture(id, listNow.Add(-time.Hour), map[string]any{"deleted": true, "sync_merged_into": next})
+		if res := f.detail(id, poll); res.Code != http.StatusServiceUnavailable || f.refusedDetail(reasonIDUnaddressable) != float64(i+1) {
+			t.Errorf("bridge to %q: %d %s", next, res.Code, res.Body)
+		}
+	}
+	if res := f.detail("a%2Fb", poll); res.Code != http.StatusNotFound || res.Body.String() != `{"detail":"Not Found"}` {
+		t.Errorf("encoded slash path id: %d %s", res.Code, res.Body)
+	}
+}
+
+// int-subscription-odd-period-end: a locked row's owner whose current_period_end is a numeric
+// string or a bool is a typed refusal, never a guessed plan. A paid active owner is the heal
+// Python writes, so it stays on Python; a basic owner is Python's 402.
+func TestDetailLockedSubscription(t *testing.T) {
+	t.Parallel()
+	future := listNow.Add(30 * 24 * time.Hour).Unix()
+	for _, c := range []struct {
+		name   string
+		sub    map[string]any
+		status int
+		reason string
+	}{
+		{"numeric-string", map[string]any{"plan": "unlimited", "status": "active", "current_period_end": fmt.Sprint(future)}, 503, reasonSubscription},
+		{"bool", map[string]any{"plan": "unlimited", "status": "active", "current_period_end": true}, 503, reasonSubscription},
+		{"paid", map[string]any{"plan": "unlimited", "status": "active", "current_period_end": future}, 503, reasonPaidLockHeal},
+		{"basic", map[string]any{"plan": "basic", "status": "active"}, 402, ""},
+	} {
+		f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+		if _, err := f.bench.Raw.Doc("users/"+ownerID).Set(t.Context(), map[string]any{"subscription": c.sub}); err != nil {
+			t.Fatal(err)
+		}
+		f.capture("locked", listNow.Add(-time.Hour), map[string]any{"is_locked": true})
+		res := f.detail("locked", poll)
+		retry := res.Header().Get("Retry-After")
+		if res.Code != c.status || c.reason != "" && f.refusedDetail(c.reason) != 1 ||
+			c.reason == reasonSubscription && retry != "2" || c.reason == reasonPaidLockHeal && retry != "" {
+			t.Errorf("%s: %d retry %q %s", c.name, res.Code, retry, res.Body)
+		}
+	}
+}
+
+// int-detail-missing-blob-404: Python prepares the row before its lock and bridge checks, so a
+// locked row or a bridge donor whose transcript blob is missing reads as missing.
+func TestDetailMissingBlob404(t *testing.T) {
+	t.Parallel()
+	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+	f.store.list.blobAbsent = func(s readmodel.Stored) bool { return s.ID == "locked" || s.ID == "donor" }
+	f.capture("locked", listNow.Add(-time.Hour), map[string]any{"is_locked": true})
+	f.capture("target", listNow.Add(-time.Hour), nil)
+	f.capture("donor", listNow.Add(-time.Hour), map[string]any{"deleted": true, "sync_merged_into": "target"})
+	for _, id := range []string{"locked", "donor"} {
+		if res := f.detail(id, poll); res.Code != http.StatusNotFound {
+			t.Errorf("%s with its blob missing: %d %s", id, res.Code, res.Body)
+		}
+	}
+}
+
+// int-unprovable-not-degraded on detail: a transcript Go cannot decode exactly is a counted 503.
+func TestDetailUnprovableTranscript(t *testing.T) {
+	t.Parallel()
+	var nan bytes.Buffer
+	w := zlib.NewWriter(&nan)
+	if _, err := w.Write([]byte(`[{"id": "s0", "text": "Synthetic.", "start": NaN, "end": 1.0}]`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+	f.capture("nan", listNow.Add(-time.Hour), map[string]any{"transcript_segments": nan.Bytes(), "transcript_segments_compressed": true})
+	if res := f.detail("nan", poll); res.Code != http.StatusServiceUnavailable || res.Header().Get("Retry-After") != "2" || f.refusedDetail(reasonUnprovable) != 1 {
+		t.Errorf("%d %s, counted %v", res.Code, res.Body, f.refusedDetail(reasonUnprovable))
+	}
+}
+
+// int-sidecar-strict-decode on detail: a speaker-grouping record rowprep rejects leaves the
+// served row as if it had none (no recorded case carries one).
+func TestDetailRejectedGroupingSidecarLeavesWire(t *testing.T) {
+	t.Parallel()
+	body := func(segment map[string]any) string {
+		f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+		f.capture("row", listNow.Add(-time.Hour), map[string]any{"transcript_segments": []any{segment}})
+		res := f.detail("row", poll)
+		if res.Code != http.StatusOK {
+			t.Fatalf("%d %s", res.Code, res.Body)
+		}
+		return regexp.MustCompile(`"updated_at":"[^"]*"`).ReplaceAllString(res.Body.String(), "")
+	}
+	plain := map[string]any{"id": "s0", "text": "Synthetic.", "start": 0.0, "end": 1.0, "is_user": false, "speaker": "SPEAKER_01", "speaker_id": int64(1)}
+	sealed := maps.Clone(plain)
+	sealed["speaker_grouping_internal"] = "not a sealed record"
+	sealed["provider_speaker"] = "SPEAKER_07"
+	if got, want := body(sealed), body(plain); got != want {
+		t.Errorf("a rejected sidecar changed the wire:\n%s\n%s", got, want)
+	}
+}
+
+// The requests Python answers with a write or an unstored card stay on Python, counted: an
+// owed enrichment on a source read, the pending-audio card id, and a completed batch capture
+// whose admission jobs Python reads.
+func TestDetailStaysOnPython(t *testing.T) {
+	t.Parallel()
+	if got := pendingAudioCardID(ownerID); got != "ae2e1e6c-4579-53ac-b20a-d0c82740c33c" { // Python's uuid5
+		t.Fatalf("card id %s", got)
+	}
+	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+	f.capture("deferred", listNow.Add(-time.Hour), map[string]any{"source": "omi", "deferred": true})
+	f.capture("held", listNow.Add(-time.Hour), map[string]any{"status": "completed", "record_lane_owner": "batch_live_v1"})
+	for _, c := range []struct{ id, query, reason string }{
+		{"deferred", "source=omi", reasonEnrichmentOwed},
+		{pendingAudioCardID(ownerID), poll, reasonPendingAudioCard},
+		{"held", poll, reasonAdmissionUnread},
+	} {
+		if res := f.detail(c.id, c.query); res.Code != http.StatusServiceUnavailable || f.refusedDetail(c.reason) != 1 {
+			t.Errorf("%s: %d %s", c.reason, res.Code, res.Body)
+		}
+	}
+	// A status poll never enriches, so the deferred row is served.
+	if res := f.detail("deferred", poll); res.Code != http.StatusOK {
+		t.Errorf("deferred status poll: %d %s", res.Code, res.Body)
+	}
+}

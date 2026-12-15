@@ -47,6 +47,9 @@ type listRead struct {
 	metrics *ReadMetrics
 	// source wraps each request's Source; nil in production, a read tally in the parity test.
 	source func(readmodel.Source) readmodel.Source
+	// blobAbsent replaces storedcodec.BlobAbsent in tests: with the lake bucket unset no
+	// production row is blob-absent.
+	blobAbsent func(readmodel.Stored) bool
 }
 
 // WithList wires the list read components and the counters they report to.

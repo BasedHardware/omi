@@ -2,14 +2,14 @@ package conversationviews
 
 import (
 	"context"
-	"crypto/sha1" //nolint:gosec // uuid5 is defined over SHA-1
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"maps"
 	"math"
 	"net/http"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/convstore"
@@ -23,6 +23,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/voicefacts"
 	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
@@ -82,7 +83,11 @@ func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner s
 		src = l.source(src)
 	}
 	sub := &subscriptionWatch{Source: src}
-	stored, err := detailread.Resolve(sub, owner, q, now, storedcodec.BlobAbsent)
+	blobAbsent := storedcodec.BlobAbsent
+	if l.blobAbsent != nil {
+		blobAbsent = l.blobAbsent
+	}
+	stored, err := detailread.Resolve(sub, owner, q, now, blobAbsent)
 	if err != nil {
 		return nil, sub.lockAnswer(err)
 	}
@@ -120,15 +125,27 @@ func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner s
 		return nil, refusal{reasonEnrichmentOwed, conversations.ErrUnsupported}
 	}
 	recap := row["id"] == any(q.ID) && detailread.LiveRecap(owner, l.cfg.LiveRecapCohort)
-	row = detailread.LiveSummary(row, s.codec, owner, recap)
-	if admissionRead(row) {
+	return detailTail(row, s.codec, owner, recap, func(r readmodel.Row) (readmodel.Row, error) {
+		return homeproject.DetailHold(r, nil, now, l.cfg.Home)
+	})
+}
+
+// detailTail is the end of get_conversation_by_id (routers/conversations.py 1916-1928): the
+// live-summary block, the admission read, the hold and historical projection (hold), then the
+// note-citation cleanup. No single earlier or later position of the cleanup matches Python.
+func detailTail(r readmodel.Row, c crypt.Codec, owner string, recap bool,
+	hold func(readmodel.Row) (readmodel.Row, error),
+) (readmodel.Row, error) {
+	r = detailread.LiveSummary(r, c, owner, recap)
+	if admissionRead(r) {
 		// transcribing_hold.read_admissions reads this row's batch jobs, which Go does not port.
 		return nil, refuse(reasonAdmissionUnread)
 	}
-	if row, err = homeproject.DetailHold(row, nil, now, l.cfg.Home); err != nil {
+	r, err := hold(r)
+	if err != nil {
 		return nil, err
 	}
-	return detailread.PresentNoteSections(row), nil
+	return detailread.PresentNoteSections(r), nil
 }
 
 func orMissing(err error) error {
@@ -205,13 +222,5 @@ func admissionRead(r readmodel.Row) bool {
 // pendingAudioCardID is utils/conversations/v3/pending_audio.py card_id:
 // str(uuid5(NAMESPACE_URL, f'v3-pending-audio:{uid}')).
 func pendingAudioCardID(owner string) string {
-	namespaceURL := [16]byte{0x6b, 0xa7, 0xb8, 0x11, 0x9d, 0xad, 0x11, 0xd1, 0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8}
-	h := sha1.New() //nolint:gosec // uuid5 is defined over SHA-1
-	h.Write(namespaceURL[:])
-	h.Write([]byte("v3-pending-audio:" + owner))
-	u := h.Sum(nil)[:16]
-	u[6] = u[6]&0x0f | 0x50
-	u[8] = u[8]&0x3f | 0x80
-	x := hex.EncodeToString(u)
-	return x[0:8] + "-" + x[8:12] + "-" + x[12:16] + "-" + x[16:20] + "-" + x[20:]
+	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("v3-pending-audio:"+owner)).String()
 }
