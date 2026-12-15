@@ -1321,6 +1321,8 @@ environments:
               category: reliability
             PUBLIC_SHARED_CONVERSATION_CHAT_MODE: {value: gateway, category: rollout}
             ACCOUNT_CUTOVER_ENFORCEMENT: {value: 'off', category: rollout}
+            LOCKED_CONTENT_RESET_RECOVERY_ENABLED: {value: 'false', category: rollout}
+            DIRECTORY_ROUTING_MODE: {value: 'off', category: rollout}
             DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE: {value: '0.01', category: rollout}
             POSTHOG_HOST:
               category: telemetry
@@ -1728,6 +1730,8 @@ environments:
               category: reliability
             PUBLIC_SHARED_CONVERSATION_CHAT_MODE: {value: gateway, category: rollout}
             ACCOUNT_CUTOVER_ENFORCEMENT: {value: 'off', category: rollout}
+            LOCKED_CONTENT_RESET_RECOVERY_ENABLED: {value: 'false', category: rollout}
+            DIRECTORY_ROUTING_MODE: {value: 'off', category: rollout}
             SYNC_BACKFILL_MAX_AGE_SECONDS:
               provisional: true
               value: '2592000'
@@ -2155,6 +2159,8 @@ environments:
               category: reliability
             PUBLIC_SHARED_CONVERSATION_CHAT_MODE: {value: gateway, category: rollout}
             ACCOUNT_CUTOVER_ENFORCEMENT: {value: 'off', category: rollout}
+            LOCKED_CONTENT_RESET_RECOVERY_ENABLED: {value: 'false', category: rollout}
+            DIRECTORY_ROUTING_MODE: {value: 'off', category: rollout}
             SYNC_BACKFILL_MAX_AGE_SECONDS:
               provisional: true
               value: '2592000'
@@ -2556,6 +2562,8 @@ environments:
               value: 'on'
             PUBLIC_SHARED_CONVERSATION_CHAT_MODE: {value: gateway, category: rollout}
             ACCOUNT_CUTOVER_ENFORCEMENT: {value: 'off', category: rollout}
+            LOCKED_CONTENT_RESET_RECOVERY_ENABLED: {value: 'false', category: rollout}
+            DIRECTORY_ROUTING_MODE: {value: 'off', category: rollout}
             MEMORY_TYPESENSE_COLLECTION:
               value: canonical_memory_atoms
               category: memory_rollout
@@ -4573,6 +4581,8 @@ environments:
               category: reliability
             PUBLIC_SHARED_CONVERSATION_CHAT_MODE: {value: gateway, category: rollout}
             ACCOUNT_CUTOVER_ENFORCEMENT: {value: 'off', category: rollout}
+            LOCKED_CONTENT_RESET_RECOVERY_ENABLED: {value: 'false', category: rollout}
+            DIRECTORY_ROUTING_MODE: {value: 'off', category: rollout}
             DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE: {value: '0.01', category: rollout}
             POSTHOG_HOST:
               category: telemetry
@@ -5269,6 +5279,8 @@ environments:
               category: reliability
             PUBLIC_SHARED_CONVERSATION_CHAT_MODE: {value: gateway, category: rollout}
             ACCOUNT_CUTOVER_ENFORCEMENT: {value: 'off', category: rollout}
+            LOCKED_CONTENT_RESET_RECOVERY_ENABLED: {value: 'false', category: rollout}
+            DIRECTORY_ROUTING_MODE: {value: 'off', category: rollout}
             SYNC_BACKFILL_MAX_AGE_SECONDS:
               provisional: true
               value: '5184000'
@@ -5990,6 +6002,8 @@ environments:
               category: reliability
             PUBLIC_SHARED_CONVERSATION_CHAT_MODE: {value: gateway, category: rollout}
             ACCOUNT_CUTOVER_ENFORCEMENT: {value: 'off', category: rollout}
+            LOCKED_CONTENT_RESET_RECOVERY_ENABLED: {value: 'false', category: rollout}
+            DIRECTORY_ROUTING_MODE: {value: 'off', category: rollout}
             SYNC_BACKFILL_MAX_AGE_SECONDS:
               provisional: true
               value: '5184000'
@@ -6665,6 +6679,8 @@ environments:
               value: 'on'
             PUBLIC_SHARED_CONVERSATION_CHAT_MODE: {value: gateway, category: rollout}
             ACCOUNT_CUTOVER_ENFORCEMENT: {value: 'off', category: rollout}
+            LOCKED_CONTENT_RESET_RECOVERY_ENABLED: {value: 'false', category: rollout}
+            DIRECTORY_ROUTING_MODE: {value: 'off', category: rollout}
             MEMORY_TYPESENSE_COLLECTION:
               value: canonical_memory_atoms
               category: memory_rollout
