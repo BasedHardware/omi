@@ -191,8 +191,9 @@ mixed ones.
 | Disposition | Routes |
 | --- | ---: |
 | Wave 2A | 10 |
-| Wave 2B | 32 |
-| Wave 2C | 7 |
+| Wave 2B | 30 |
+| Wave 2C | 3 |
+| Out of 2B and 2C until Go matches Python (`/v1/conversations/count`, `/hidden-noise-counts`, `/v1/knowledge-graph/canonical`, `/v2/desktop/messages/reconcile`, `/v1/review/open-loops`, `/v1/telemetry/client/aggregates`) | 6 |
 | update-policy canary (`canary.py`) | 1 |
 | Wave 2D (POST compatibility routes) | 9 |
 | Movable once api.omi.me runs on route rules, in a later PR (same-path writes, templated paths, incl. `POST /v3/memories/{memory_id}/use`) | 35 |
@@ -390,7 +391,7 @@ Each wave lists its whole cumulative `canary.allowlist`, and each is one path ru
 | Wave | Units added to the allowlist | Routes | URL-map paths |
 | --- | --- | ---: | --- |
 | 2A | none (`desktop`, `updates` already load) | 10 | `/v2/firmware/{latest,stable,version}`, `/v2/desktop/appcast.xml`, `/v2/desktop/download/{latest,beta,windows}`, `/v2/desktop/update-feed/windows`, `/.well-known/apple-developer-domain-association.txt`, `/v2/agent/status` |
-| 2B | `edge`, `entitlements`, `goals`, `insights` (loaded; none of its routes is in 2B), `staged-tasks`, `users`, `action-items`, `user-content`, `telemetry` | 31 | edge: `/v1/health` (GET, HEAD), `/v1/static-map`, `/v1/jit/knowledge-ledger/{prompt,mirror}-snapshot`, `/v1/jit/rollout-decision`, `/v1/jit/trigger-snapshot`, `/v1/proactivity/feed`, `/v1/flags`, `/v1/trends`, `/v1/frame-requests/temporary/*`; updates: `/v2/desktop/releases/*`; entitlements: `/v1/users/me/{paywall,trial,usage}`, `/v1/users/me/llm-usage/{top-features,total}`; goals: `/v1/goals/all`, `/v1/goals/canonical/list`, `/v1/daily-score`, `/v1/scores`; staged-tasks: `/v1/candidates/control`; users: `/v1/users/profile`, `/v1/users/available-languages`; action-items: `/v1/action-items/shared/*`; user-content: `/v1/daily-summaries/*`; telemetry: `/v1/announcements/{changelogs,features,general,all}`, `/v1/telemetry/client/aggregates` | (`/v1/knowledge-graph/canonical` is out: see below)
+| 2B | `edge`, `entitlements`, `goals`, `insights` (loaded; none of its routes is in 2B), `staged-tasks`, `users`, `action-items`, `user-content`, `telemetry` | 30 | edge: `/v1/health` (GET, HEAD), `/v1/static-map`, `/v1/jit/knowledge-ledger/{prompt,mirror}-snapshot`, `/v1/jit/rollout-decision`, `/v1/jit/trigger-snapshot`, `/v1/proactivity/feed`, `/v1/flags`, `/v1/trends`, `/v1/frame-requests/temporary/*`; updates: `/v2/desktop/releases/*`; entitlements: `/v1/users/me/{paywall,trial,usage}`, `/v1/users/me/llm-usage/{top-features,total}`; goals: `/v1/goals/all`, `/v1/goals/canonical/list`, `/v1/daily-score`, `/v1/scores`; staged-tasks: `/v1/candidates/control`; users: `/v1/users/profile`, `/v1/users/available-languages`; action-items: `/v1/action-items/shared/*`; user-content: `/v1/daily-summaries/*`; telemetry: `/v1/announcements/{changelogs,features,general,all}` | (`/v1/knowledge-graph/canonical` and `/v1/telemetry/client/aggregates` are out: see below)
 | 2C | `review`, `chat-sessions`, `conversations` (loaded; none of its routes is in 2C) | 3 | `/v1/entities`, `/v1/review/changes`, `/v1/users/stats/chat-messages` (`/v1/conversations/count`, `/v1/conversations/hidden-noise-counts`, `/v2/desktop/messages/reconcile` and `/v1/review/open-loops` are out: see below) |
 | 2D | none | 9 (POST) | desktop: `/v2/agent/provision`, `/v2/agent/vm/stop-self`; edge: `/v1/jit/trigger-feedback`, `/v1/jit/proactivity/reservations`, `/v1/proactivity/items/*` (`{item_id}/outcomes`); staged-tasks: `/v1/staged-tasks/migrate`, `/v1/staged-tasks/migrate-conversation-items`, `/v1/action-items/restore-legacy-conversation-items`, `/v1/candidates/migrate-staged` |
 | receipts-wait | `synchttp-receipts-wait` | 1 (POST) | `/v2/sync-local-files/receipts/wait`, stages 0, 10, 50, 100 |
@@ -455,6 +456,14 @@ stage is planned, not while traffic flows. Before changing one of a routed wave'
 `backendEnv` names on backend (`wave_plan.py backend-env-names --wave W` lists them), plan that
 wave to 0, change the flag, then walk the wave again from step 1.
 
+`GET /v1/telemetry/client/aggregates` left 2B on 2026-12-15 (lead decision, SCA-9191). It is
+departure T3 (`docs/ports/telemetry/DESIGN.md`): Python builds the channel roster from up to 256
+`client_telemetry_rate` document ids plus process-local hints (`routers/client_telemetry.py:171-189`),
+Go reads it for exactly the actors of the returned rows (`telemetrystore/batches.go` `Roster`).
+Reads differ and the body's classification can differ at the same status, which the gate cannot
+see. Its consumer is the web admin dashboard (`web/admin/lib/telemetry/client.ts:40`); the route
+returns to a wave only with that consumer's yes to the changed classification.
+
 2D's POSTs write nothing on either side: Python answers them with 410 tombstones, inert stubs,
 or (`migrate-staged`) a dry-run inventory, and apid serves the same answers read-only.
 `POST /v3/memories/{memory_id}/use` stays out: its only path rule, `/v3/memories/*`, would
@@ -489,16 +498,18 @@ owner closes `cutoff_missing` and `query_invalid`. A Home page never carries
 through every stage and checks the Home pages from every client header set (none, iOS,
 Android, indexed with the compact transcript) still reach `backend`.
 
-**Shape replay** (`poll_replay.py`, 24 h of unsampled load-balancer logs read at `ro-prod`,
-2026-12-14T12:00Z to 2026-12-15T12:00Z). Each URL goes through (i) the wave's rule, simulated by
+**Shape replay** (`poll_replay.py`, 24 h of load-balancer logs read at `ro-prod`,
+2026-12-14T12:00Z to 2026-12-15T12:00Z: the rows Logging keeps, every error and a uniform tenth of
+the successes, so shapes are representative and counts are not volumes; volumes below come from the
+BigQuery sink, same window). Each URL goes through (i) the wave's rule, simulated by
 `urlmap.resolve`, and (ii) Go's own shape decision for the route. Only aggregates are printed.
 
-| Wave | Rows | Rule sends to apid | Unverified reading | Sent to Go, refused by Go on shape |
-| --- | ---: | ---: | ---: | ---: |
-| P1 | 308,723 | 268,932 | 0 | **0** |
-| P2 | 493,686 | 6,034 | 0 | **0** |
+| Wave | Logged rows | Rule sends to apid (logged) | Unverified reading | Sent to Go, refused by Go on shape | Rule selects, sink (true) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| P1 | 308,723 | 268,932 | 0 | **0** | 2,682,611 |
+| P2 | 493,686 | 6,034 | 0 | **0** | 34,442 |
 
-- **P2.** 476,820 detail reads carry no `status_poll=1`. Go refuses those at `decodeDetail` (`unit.go:177`), which shows only in the request metric, but they stay on Python. 293 are `/v1/conversations/count` and also stay. No status poll carried `source`.
+- **P2.** On the sink, 642,614 detail reads carry no `status_poll=1` (476,820 logged rows). Go refuses those at `decodeDetail` (`unit.go:177`), which shows only in the request metric, but they stay on Python. None of the guarded `/count` and `/hidden-noise-counts` literals carried `status_poll` on the sink. No status poll carried `source`.
 
 - **Go's P1 shape decision**, on lane/apid-conv-home (#28710):
   - `list.go` `decodeList` refuses `query_invalid` and `date_offset`, and `queryValue` reads the last value of a repeated parameter.
@@ -506,18 +517,18 @@ Android, indexed with the compact transcript) still reach `backend`.
   - `readmodel/pagefill/pagefill.go:185-186` refuses `offset > 0`.
 - **Go's P2 shape decision:** `api/conversations/unit.go` `detailShape` serves only `status_poll` once and equal to `1`, with neither `include_translations` nor `translation_cursor`.
 - **P1 takes `offset` exact `0`, not a guard.** The app's capture poll always sends
-  `offset=0`: 268,932 of 270,569 polls carry it, and the other 1,637 come from non-app clients
-  with no `offset`. Go refuses `offset > 0`, so the rule matches `offset=0` only. A poll with any
+  `offset=0`: on the sink every one of the app's 2,682,611 polls carries it, and the other 16,110
+  come from non-app clients with no `offset`. Go refuses `offset > 0`, so the rule matches `offset=0` only. A poll with any
   other `offset`, or none, never matches and stays on Python. An `offset`-present guard would
   have sent 99.4% of the polls back to Python.
 - **Residual, accepted (lead, SCA-9191): a repeated `offset`**, such as
   `offset=0&offset=5`. The load balancer may match the first value while Go reads the last and
-  refuses the page. It takes a hand-built request; no client sends it (0 in 24 h), and
+  refuses the page. It takes a hand-built request; no client sends it (0 of 3,056,863 list reads on the sink in 24 h), and
   `poll_replay.py` keeps counting the shape. **Runbook:** on a staged P1 (or Home-list) wave,
   `omi_apid_conversation_read_deferred_total{reason="unsupported_shape"}` above 0 means the URL
   map let such an `offset` through. Look before advancing the stage.
 - **The Home list, defined but not staged.** `GET /v1/conversations` with `offset` exact `0`
-  (99.0% of first pages send `offset=0` explicitly: 28,880 of 29,179). Guards send
+  (98.9% of first pages send `offset=0` explicitly: 273,312 of 276,409 on the sink; the 3,097 without one are all non-app clients). Guards send
   `X-Omi-Home-Page-Mode` `auto` and `indexed` to Python, because those values reach Python's
   cutoff write (`routers/conversations.py:1537-1541`; only the app sends the header, as `auto`).
   The definition is `HOME_LIST` in `test_urlmap.py`, which walks it through every stage and checks
@@ -563,10 +574,34 @@ and U11 (a final newline in a closed query value is 422, Python 200).
 **2C is cleared to the leaf** (2026-12-15T13:52Z) for its three routes (open-loops is out, see
 above). The record of both is `/Volumes/Ephemeral/scratch/go-flip/conv/ROUTE-SHAPES.md`.
 
-**2B is not cleared for staging: read comparison not done.** A green gate is not enough. Before
-the first 2B stage, each 2B route's Firestore reads must be compared with Python's, with Python's
-code path read to the leaf; the lane records the result in
-`/Volumes/Ephemeral/scratch/go-flip/conv/ROUTE-SHAPES.md` (hazard scan). Until then, do not stage 2B.
+**2B is cleared to the leaf, 30 routes** (2026-12-15T15:25Z). Each route's Firestore, Redis and
+provider reads were compared with Python's, read to the `database/` call; Go reads the same
+documents or fewer on every route (record: `/Volumes/Ephemeral/scratch/go-flip/conv/ROUTE-SHAPES.md`,
+"2B to the leaf"). Its preconditions:
+- apid's Redis is the instance Python writes (`static-map`'s shared render cache, the share-link
+  keys and the deletion gate's marker cache): read one key Python wrote before the first stage.
+- The activity accounting below holds for 2B.
+- Known, bounded and invisible to users: support's account view shows `last_active_at` from
+  Python's 10-minute activity write, so it can lag by one 10-minute window for a user whose every
+  request in that window is a route apid serves.
+
+**Activity writes.** Python records activity on every Firebase-authenticated request
+(`utils/other/endpoints.py` `get_current_user_uid`: `record_user_platform` on `users/{uid}` and
+`record_client_device`, each at most once per 10 minutes per user and platform or device);
+apid in read-only mode records none. The readers (support's account view, the skip-day uninstall
+guard, the signup cohorts behind the day-3 email and the first-week pushes, the finops active-user
+snapshot) stay fed because each client family keeps recording routes on Python. Measured on the
+BigQuery sink, 2026-12-14T15:00Z to 2026-12-15T15:00Z:
+
+| Client family | Moved by 2B + 2C + P1 + P2 | Recording routes that stay on Python (24 h) |
+| --- | ---: | --- |
+| mobile (Flutter) | 3,654,954 | `GET /v2/sync-local-files/{job}` 8,537,000; `POST /v2/sync-local-files/receipts/wait` 2,238,272; `POST /v1/conversations/task-presence` 603,403; `POST /v1/telemetry/home-rows` 399,460; `GET /v1/users/me/subscription` 229,288 |
+| macOS | 628,398 | `GET /v1/users/me/subscription` 139,711; `GET /v2/desktop/prompts` 134,863; `GET /v1/csat/config` 134,451; `POST /v1/users/desktop-usage/daily` 52,397 |
+| Windows | 17,235 | `POST /v1/staged-tasks/promote` 228,080; `GET /v3/memories` 59,067; `GET /v1/action-items` 39,624 |
+
+**Rule:** a wave that moves a route named in that table redoes this accounting first, and a wave
+that would leave any client family (mobile, macOS, Windows) without a recording route on Python
+does not stage until apid records activity.
 
 receipts-wait needs an apid image containing #28598 (the unit) and #28610 (the IAM login), and
 the grants applied. `values-prod.yaml` loads the unit, so an install from an image without
@@ -649,30 +684,49 @@ no automatic acceptance: the lead decides at stage time from the incumbent count
 overrides a 5xx, latency, method, parity or pod breach; each returns `ROLLBACK` to 0, and the
 inverse from any stage is `plan --to-weight 0`.
 
+**Volumes and what Logging keeps.** Logging keeps one in ten 2xx/3xx and 429 request entries and
+every other 4xx and 5xx: the `_Default` sink exclusions `cost-audit-alb-success-sample` (load
+balancer), `cost-audit-cloud-run-success-sample` (Cloud Run) and `cost-request-429-sample` drop the
+rest with `sample(insertId, 0.9)`. Cloud Armor denies are also kept one in ten
+(`cost-lb-armor-deny-sample`); they never reach Cloud Run, so the sink's counts below hold none.
+`wave_observe.py` reads Logging, so the gate's counts are sampled rows on both arms. Its error
+ratios are about ten times the true ones (stricter, never blind); status sets, and so parity,
+are unaffected. True volumes come from the BigQuery request sink
+`cloud_run_logs.run_googleapis_com_requests_*`, which is complete (it leaves out `/health`
+paths). `dailyRequests` holds that volume, its 2xx/3xx share (`successes`) and its 429s (`throttled`; 5 a day in all, all receipts-wait), read 2026-12-14T15:00Z
+to 2026-12-15T15:00Z at `ro-prod`, one aggregate query that classifies each `backend` request by
+the waves' own rules and scanned 6.5 GB (about $0.04).
+
 **Request minimum per wave** (lead decision on SCA-9164, 2026-12-15). A stage needs
-`minCanaryRequests`: half the requests its first stage (10% for one hour) should see, from the
-wave's measured 24 h traffic (`dailyRequests` in `waves.json`). It is at least 10 and at most
-300; every other limit is unchanged.
+`minCanaryRequests`: half the logged rows its first stage (10% for one hour) should show, from
+the wave's 24 h traffic as Logging keeps it (a tenth of the successes and 429s, every other error;
+`wave_plan.logged_daily`). It is at least 10 and at most 300; every other limit is unchanged.
 
-| Wave | 24 h requests | Expected in the 10% hour | Minimum |
-| --- | ---: | ---: | ---: |
-| 2A | 61,644 | 257 | 128 |
-| 2B | 170,490 | 711 | 300 |
-| 2C | 61 | 0.3 | refused, see below |
-| 2D | 3 | 0.01 | refused, see below |
-| receipts-wait | 2,023,561 | 8,432 | 300 |
+| Wave | 24 h requests (sink) | 2xx/3xx | Logged rows a day | Expected in the 10% hour | Minimum |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2A | 125,699 | 70,882 | 61,905 | 258 | 128 |
+| 2B | 1,717,692 | 1,714,604 | 174,548 | 727 | 300 |
+| 2C | 692 | 692 | 69 | 0.3 | refused, see below |
+| 2D | 29 | 29 | 3 | 0.01 | refused, see below |
+| receipts-wait | 2,238,272 | 2,237,942 (429s: 5) | 224,124 | 934 | 300 |
+| P1 | 2,691,485 | 2,691,464 | 269,167 | 1,122 | 300 |
+| P2 | 28,552 | 25,416 | 5,678 | 24 | 11 |
 
-2A–2D were read at `ro-prod` from load-balancer logs (`wave_observe.py`), 2026-12-14T05:41Z to
-2026-12-15T05:41Z; receipts-wait comes from the Cloud Run request sink (KB, 2026-12-14). A wave
-expecting fewer requests than the floor (2C, 2D) cannot be planned forward without
-`--accept-low-traffic "<who accepted>"`, which `plan` echoes on stderr for the stage receipt.
+2B's count includes `GET`/`HEAD /v1/health`, which the sink leaves out: 132,345, estimated from
+13,234 logged 200s and 5 errors. Every minimum but P2's (12 to 11) is unchanged: the earlier
+counts were themselves logged rows. A wave expecting fewer logged rows than the floor (2C, 2D)
+cannot be planned forward without `--accept-low-traffic "<who accepted>"`, which `plan` echoes on
+stderr for the stage receipt.
 
 **Latency cap per wave** (lead decision on SCA-9164, 2026-12-15). The p99 limit is
 `min(maxP99Ms, max(1.25 x incumbent, incumbent + 50 ms))` in the same window, so the ratio binds
 and the cap only backstops. Load-balancer latency includes the client's transfer, so a wave whose
 incumbent is slow needs a cap above it: 1.25 x its slowest route's p99, rounded up to 5 s. Measured
-at `ro-prod` from load-balancer logs, 2026-12-14T05:41Z to 2026-12-15T05:41Z (rows read = the
-24 h request counts above):
+at `ro-prod` from load-balancer logs, 2026-12-14T05:41Z to 2026-12-15T05:41Z, over the rows Logging
+kept (every error, a tenth of the successes). Cloud Run's own latency on the sink, 2026-12-14T15:00Z
+to 2026-12-15T15:00Z, puts the slowest routes at 2A `update-feed/windows` 11,141 ms, 2B `scores`
+1,476 ms, 2C `review/changes` 1,244 ms, P1 688 ms, P2 678 ms and receipts-wait 20,730 ms: no cap
+is too tight; 2B's, 2C's and P1/P2's are two to four times looser than the sink would set.
 
 | Wave | Incumbent p99, all routes | Slowest three routes (p99, requests) | Cap |
 | --- | ---: | --- | ---: |

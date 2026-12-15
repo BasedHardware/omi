@@ -86,6 +86,11 @@ unit table below against the same rows. After adding or changing a route, run
 added on another branch then touches other lines. Totals are not written down: count them
 from the file.
 
+`auth_activity` is Go's admission policy for the route, not a statement about Python: `read_only`
+means apid records no activity on it. Python's `get_current_user_uid` records platform and device
+activity on nearly every Firebase-authenticated route, including most rows marked `read_only`
+here (`deploy/apid/README.md`, "Activity writes").
+
 Read GETs that declare `auth_activity=with_activity_hooks` require full mode because
 admission can write. The emulator hook counts admissions without storing device hints or
 recovering content. The four developer-key integrations routes remain outside this proof.
