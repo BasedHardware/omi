@@ -82,7 +82,20 @@ func registeredUnits() registry {
 		full((*batch).pilot),
 		full((*batch).notifications),
 		full((*batch).workstreams),
+		receiptsWait(),
 	}
+}
+
+// receiptsWait admits POST /v2/sync-local-files/receipts/wait to read-only serving. Its only
+// write is the per-account poll counter rl:sync_job_poll:{uid} (Python admit_sync_job_poll),
+// a derived rate-limit cache like the counters behind the approved GET cache reads; it never
+// writes Firestore or Postgres. Its admission is AuthReadOnly: Python's get_current_user_uid
+// also records device hints, which the same phone's upload and status calls to Python keep
+// recording.
+func receiptsWait() UnitDescriptor {
+	d := reads((*batch).receiptsWait)
+	d.CacheReads[RouteKey{"POST", "/v2/sync-local-files/receipts/wait"}] = true
+	return d
 }
 
 func (d UnitDescriptor) approveCache(method, pattern string) bool {

@@ -2413,6 +2413,7 @@
     "connectExternalAiTools": "외부 AI 도구 연결",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count}개 도구가 성공적으로 연결되었습니다",
+    "mcpSignInNeeded": "이 연결은 다시 로그인해야 합니다.",
     "mcpConnectionFailed": "MCP 서버 연결에 실패했습니다",
     "authorizingMcpServer": "인증 중…",
     "whereDidYouHearAboutOmi": "어떻게 알게 되셨나요?",
@@ -4932,6 +4933,8 @@
     "peopleDeletePartial": "모두 삭제하지 못했습니다: {deleted}/{total}명 삭제됨. 나머지는 다시 시도하세요.",
     "voiceProfileEndToTeach": "Omi가 지금 대화를 녹음하고 있어요. 대화를 종료하면 Omi가 평소처럼 저장한 뒤 내 목소리를 들어요.",
     "voiceProfileEndAndTeach": "대화 종료하고 가르치기",
+    "voiceProfileOmiPaused": "Omi가 일시정지 상태예요. Omi에게 내 목소리를 가르치려면 녹음을 재개하세요.",
+    "voiceProfileCouldNotResume": "녹음을 재개하지 못했어요. 다시 시도하세요.",
     "voiceProfileCouldNotEnd": "대화를 종료하지 못했어요. 다시 시도하세요.",
     "voiceSetupReadyEmpty": "대화 중 누군가의 이름을 말하면 Omi가 그 사람의 목소리를 학습합니다",
     "storageOnThisPhone": "이 휴대전화에 있음",
@@ -5218,5 +5221,7 @@
     "projectUseTask": "이 작업 사용",
     "projectChooseTitle": "작업 선택",
     "projectCreatedFeedback": "프로젝트가 생성되었습니다",
-    "taskProjectPickerTitle": "프로젝트"
+    "taskProjectPickerTitle": "프로젝트",
+    "syncDetailsWaitingToUpload": "업로드 대기 중",
+    "syncDetailsOnDeviceOnly": "기기에만 저장됨"
 }

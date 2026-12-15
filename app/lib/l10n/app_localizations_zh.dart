@@ -7521,6 +7521,9 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => '此连接需要重新登录。';
+
+  @override
   String get mcpConnectionFailed => '连接 MCP 服务器失败';
 
   @override
@@ -16134,6 +16137,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get voiceProfileEndAndTeach => '结束对话并教学';
 
   @override
+  String get voiceProfileOmiPaused => '你的 Omi 已暂停。请继续录音以教 Omi 认识你的声音。';
+
+  @override
+  String get voiceProfileCouldNotResume => '无法继续录音。请重试。';
+
+  @override
   String get voiceProfileCouldNotEnd => '无法结束对话。请重试。';
 
   @override
@@ -17195,4 +17204,10 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => '项目';
+
+  @override
+  String get syncDetailsWaitingToUpload => '等待上传';
+
+  @override
+  String get syncDetailsOnDeviceOnly => '仅在设备上';
 }

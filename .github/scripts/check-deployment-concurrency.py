@@ -58,7 +58,7 @@ LOCK_CONTRACTS = {
         "deploy-cloud-run-omi-web-app-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || github.ref == 'refs/heads/development' && 'development' || github.ref == 'refs/heads/main' && 'prod' || format('nondeploy-{0}', github.run_id) }}"
     ),
     "gcp_backend.yml": LockContract(
-        "${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}"
+        "${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'apid-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}"
     ),
     # Create-only schema reconciliation owns its own domain. See
     # validate_firestore_schema_lock_isolation for why it must not be in the
@@ -244,6 +244,7 @@ def validate_lock(name: str, text: str, contract: LockContract) -> list[str]:
             "reconcile_composite_indexes": contract.group,
             "reconcile_development_composite_indexes": "firestore-schema-development",
             "apply_field_exemptions": "firestore-schema-prod",
+            "prune_composite_indexes": "firestore-schema-prod",
         }
         for job, group in writers.items():
             block = job_block(text, job) or []
@@ -795,7 +796,7 @@ SURFACE_WRITERS = {
     "gcp_parakeet.yml": {"": "deploy-gke-parakeet-prod"},
 }
 # Modes a surface writer declares; every one of them takes the surface lock.
-SURFACE_MODES = {"gcp_diarizer.yml": ("standard", "worker-depth-only", "worker-env-primary", "worker-env-only",
+SURFACE_MODES = {"gcp_diarizer.yml": ("standard", "worker-depth-only", "worker-env-primary", "worker-t4-repin", "worker-env-only",
                                      "worker-env-fixture-inverse")}
 # Build-only lanes of a surface writer: (mode, service, group). They write no prod surface.
 SURFACE_BUILD_LANES = {
@@ -860,7 +861,7 @@ def validate_prod_train_lock(groups: dict[str, str], workflow_text: dict[str, st
 # David's 2026-12-01 ruling (release delay audit): a build-only run pushes an immutable
 # image and writes no prod surface, so it takes no deploy lock. It serializes only with
 # other builds of the same source commit. David, 2026-12-12 (ANX ev-54fa5edae12191f2857b): the
-# immutable Go image publishes (listend, workerd) likewise dedupe per (artifact, source commit).
+# immutable Go image publishes (listend, workerd, apid) likewise dedupe per (artifact, source commit).
 # Every other prod mode keeps prod-train.
 # workflow -> {image-only mode: its group}
 BUILD_ONLY_LANES = {
@@ -868,14 +869,17 @@ BUILD_ONLY_LANES = {
         "build-only": "build-backend-prod-RELEASE_SHA",
         "listend-image-only": "build-listend-image-only-prod-RELEASE_SHA",
         "workerd-image-only": "build-workerd-image-only-prod-RELEASE_SHA",
+        "apid-image-only": "build-apid-image-only-prod-RELEASE_SHA",
     },
 }
 # Every other mode the workflow declares; each must keep prod-train.
 BUILD_ONLY_OTHER_MODES = {
     "gcp_backend.yml": ("deploy", "workerd-install", "workerd-rollback",
                         "workerd-install-batchshadow", "workerd-rollback-batchshadow",
+                        "apid-install", "apid-rollback",
                         "repair-traffic-only", "operator-qualify-publish",
-                        "recover-split", "probe-app-icon"),
+                        "recover-split", "probe-app-icon", "plan-pipeline-ledger-ttl",
+                        "enable-pipeline-ledger-ttl"),
 }
 
 
@@ -1289,7 +1293,8 @@ def _self_test_firestore_schema_job_locks() -> None:
         f"  {job}:\n    concurrency:\n      group: {lock}\n      cancel-in-progress: false\n"
         for job, lock in (("reconcile_composite_indexes", group),
                           ("reconcile_development_composite_indexes", "firestore-schema-development"),
-                          ("apply_field_exemptions", "firestore-schema-prod"))
+                          ("apply_field_exemptions", "firestore-schema-prod"),
+                          ("prune_composite_indexes", "firestore-schema-prod"))
     )
     if validate_lock(name, fixture, LOCK_CONTRACTS[name]):
         raise PolicyError("matching schema writer job locks rejected")
@@ -1644,7 +1649,8 @@ def _self_test_prod_train_lock() -> None:
     # 2026-12-12: the immutable Go image publishes dedupe per (artifact, commit), never on prod-train.
     image_clause = (
         "github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || "
-        "github.event.inputs.mode == 'workerd-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, "
+        "github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'apid-image-only') && "
+        "format('build-{0}-prod-{1}', github.event.inputs.mode, "
         "github.event.inputs.release_sha) || ")
     if image_clause not in backend:
         raise PolicyError("the backend image-only clause moved; update this self-test")

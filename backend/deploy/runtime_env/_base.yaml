@@ -1724,6 +1724,12 @@ environment_shared:
             category: rollout
           BUCKET_SCREEN_FRAMES:
             category: storage_retention
+          BUCKET_CHAT_FILES:
+            category: storage_retention
+          BUCKET_MEMORIES_RECORDINGS:
+            category: storage_retention
+          BUCKET_OMIGLASS:
+            category: storage_retention
           CONVERSATION_RELEVANCE_JEV_PERCENT:
             category: ops_kill
           BATCH_PIPELINE_AUTHORITATIVE_LABELS_ENABLED:

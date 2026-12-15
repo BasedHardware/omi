@@ -2416,6 +2416,7 @@
     "connectExternalAiTools": "连接外部 AI 工具",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "已成功连接 {count} 个工具",
+    "mcpSignInNeeded": "此连接需要重新登录。",
     "mcpConnectionFailed": "连接 MCP 服务器失败",
     "authorizingMcpServer": "正在授权…",
     "whereDidYouHearAboutOmi": "你是怎么知道我们的？",
@@ -4932,6 +4933,8 @@
     "peopleDeletePartial": "无法删除所有人：已删除 {deleted}/{total}。请重试以删除其余人员。",
     "voiceProfileEndToTeach": "Omi 正在录制一段对话。结束对话后，Omi 会照常保存，然后聆听你的声音。",
     "voiceProfileEndAndTeach": "结束对话并教学",
+    "voiceProfileOmiPaused": "你的 Omi 已暂停。请继续录音以教 Omi 认识你的声音。",
+    "voiceProfileCouldNotResume": "无法继续录音。请重试。",
     "voiceProfileCouldNotEnd": "无法结束对话。请重试。",
     "voiceSetupReadyEmpty": "在对话中说出某个人的名字，Omi 就会学习对方的声音",
     "storageOnThisPhone": "在此手机上",
@@ -5218,5 +5221,7 @@
     "projectUseTask": "使用此任务",
     "projectChooseTitle": "选择任务",
     "projectCreatedFeedback": "项目已创建",
-    "taskProjectPickerTitle": "项目"
+    "taskProjectPickerTitle": "项目",
+    "syncDetailsWaitingToUpload": "等待上传",
+    "syncDetailsOnDeviceOnly": "仅在设备上"
 }

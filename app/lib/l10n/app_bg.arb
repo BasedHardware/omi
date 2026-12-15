@@ -2404,6 +2404,7 @@
     "connectExternalAiTools": "Свързване на външни AI инструменти",
     "mcpServerUrl": "MCP Server URL",
     "mcpServerConnected": "{count} инструмента свързани успешно",
+    "mcpSignInNeeded": "Тази връзка изисква ново влизане.",
     "mcpConnectionFailed": "Неуспешно свързване с MCP сървър",
     "authorizingMcpServer": "Упълномощаване…",
     "whereDidYouHearAboutOmi": "Как ни намерихте?",
@@ -4932,6 +4933,8 @@
     "peopleDeletePartial": "Неуспешно изтриване на всички: изтрити са {deleted}/{total}. Опитайте отново за останалите.",
     "voiceProfileEndToTeach": "Omi записва разговор в момента. Завършете го и Omi ще го запази както обикновено, а после ще слуша за гласа ви.",
     "voiceProfileEndAndTeach": "Завършване на разговора и обучение",
+    "voiceProfileOmiPaused": "Вашият Omi е на пауза. Възобновете записа, за да научите Omi на гласа си.",
+    "voiceProfileCouldNotResume": "Записът не можа да бъде възобновен. Опитайте отново.",
     "voiceProfileCouldNotEnd": "Разговорът не можа да бъде приключен. Опитайте отново.",
     "voiceSetupReadyEmpty": "Назовете човек в разговор и Omi ще научи гласа",
     "storageOnThisPhone": "На този телефон",
@@ -5218,5 +5221,7 @@
     "projectUseTask": "Използвайте тази задача",
     "projectChooseTitle": "Избор на задача",
     "projectCreatedFeedback": "Проектът е създаден",
-    "taskProjectPickerTitle": "Проект"
+    "taskProjectPickerTitle": "Проект",
+    "syncDetailsWaitingToUpload": "В очакване на качване",
+    "syncDetailsOnDeviceOnly": "Само на устройството"
 }

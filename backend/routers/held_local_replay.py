@@ -102,8 +102,8 @@ def _store(namespace: str) -> Any:
     return shadow_from_env(FirestoreStore(namespace))
 
 
-def _artifacts(namespace: str) -> Any:
-    return artifacts_for(namespace)
+def _artifacts(store: Any) -> Any:
+    return artifacts_for(store)
 
 
 def _run_list(uid: str, namespace: str, cursor: str | None, limit: int) -> dict[str, Any]:
@@ -111,7 +111,8 @@ def _run_list(uid: str, namespace: str, cursor: str | None, limit: int) -> dict[
 
 
 def _run_download(uid: str, namespace: str, segment_id: str) -> bytes:
-    return fetch_held_unit_audio(uid, segment_id, store=_store(namespace), artifacts=_artifacts(namespace))
+    store = _store(namespace)
+    return fetch_held_unit_audio(uid, segment_id, store=store, artifacts=_artifacts(store))
 
 
 def _run_commit(uid: str, namespace: str, body: HeldLocalCommitRequest) -> HeldLocalCommitResponse:

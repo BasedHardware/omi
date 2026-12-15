@@ -208,6 +208,12 @@ FILL_WORDS = (
     'lantern', 'harbor', 'maple', 'pebble', 'orchard', 'canvas', 'meadow', 'copper', 'willow', 'saffron',
     'beacon', 'thistle', 'juniper', 'quarry', 'marble', 'hazel', 'tundra', 'velvet', 'cobalt', 'fennel',
 )  # fmt: skip
+# Neutral, obviously synthetic unspaced CJK placeholder tokens (mirroring FILL_WORDS)
+# for unspaced-script scenario tests without committing prose.
+CJK_FILL_WORDS = (
+    '灯籠', '港湾', '紅葉', '小石', '果樹', '帆布', '草原', '赤銅', '柳葉', '紅花',
+    '灯台', '薊花', '杜松', '採石', '大理', '榛木', '凍原', '天鵞', '瑠璃', '茴香',
+)  # fmt: skip
 STT_KEYS = ('provider', 'model', 'language', 'vocabulary')
 DEFAULT_LANGUAGE = 'en'
 AUDIO_SPAN_TOLERANCE = 0.05

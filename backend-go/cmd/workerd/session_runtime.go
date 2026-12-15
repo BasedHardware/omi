@@ -58,7 +58,7 @@ func migrateSession(ctx context.Context, databaseURL string) error {
 
 func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store, registry *prometheus.Registry, logger *slog.Logger) (*sessionRuntime, error) {
 	s := cfg.session
-	store, privacy, docs, closeRuntime, err := openSessionStores(ctx, startup, cfg, q, logger)
+	store, privacy, docs, closeRuntime, err := openSessionStores(ctx, startup, cfg, q, newSessionFirestoreAccounting(registry), logger)
 	if err != nil {
 		return nil, err
 	}
@@ -76,6 +76,14 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	objects := batchobjects.SessionObjects{Objects: storage.Objects, Bucket: s.bucket, Namespace: s.namespace, Codec: codec}
 	store.Plans = &sessionstore.PlanReader{Docs: docs, Clock: clock.System{}}
 	ops, intakes, steps := registerSessionMetrics(registry, store)
+	custodyFailures := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_go_batch_custody_failures_total",
+		Help: "External Go Batch custody failures observed by workerd.",
+	}, []string{"reason"})
+	for _, reason := range []string{"epoch_sealed", "receipt_conflict", "seal_error", "sealed_receipts_error"} {
+		custodyFailures.WithLabelValues(reason)
+	}
+	registry.MustRegister(custodyFailures)
 	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts}
 	writer := batchconv.SessionWriter{Docs: docs, Codec: codec, Clock: clock.System{},
 		Count: func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
@@ -84,9 +92,10 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	vendors[session.Modulate] = speech.NewReservedModulate(s.modulateKey)
 	vendors[session.Soniox] = speech.NewReservedSoniox(s.sonioxKey, clock.System{}, logger)
 	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(s.edgeKey), vendor: vendors, byok: s.byok, admitUpload: privacy.Admit,
-		nativeRecord:  s.nativeRecord,
-		intake:        session.Intake{Queue: q, Store: store, Objects: objects},
-		observeIntake: func(outcome string) { intakes.WithLabelValues(outcome).Inc() }}
+		nativeRecord:   s.nativeRecord,
+		intake:         session.Intake{Queue: q, Store: store, Objects: objects},
+		observeIntake:  func(outcome string) { intakes.WithLabelValues(outcome).Inc() },
+		observeCustody: func(reason string) { custodyFailures.WithLabelValues(reason).Inc() }}
 	compute := batchComputeEndpoint{compute: gpu,
 		caller: authorizeBatchCompute(validator.Validate, s.audience, s.subject)}
 	mux := http.NewServeMux()
@@ -113,7 +122,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		closeRuntime()
 		return nil, err
 	}
-	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger}
+	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
 	return &sessionRuntime{handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, writer: writer, records: records,
 		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, outbox: outbox, close: closeRuntime}, nil
 }
@@ -131,7 +140,15 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 	for _, outcome := range []string{"complete", "silent"} {
 		units.WithLabelValues(outcome)
 	}
-	store.ObserveCompleted = func(outcome string, count int) { units.WithLabelValues(outcome).Add(float64(count)) }
+	completed := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_batch_rollout_completed_units_total",
+		Help: "Newly settled successful Batch compute units, including silence.",
+	}, []string{"engine"})
+	goCompleted := completed.WithLabelValues("go")
+	store.ObserveCompleted = func(outcome string, count int) {
+		units.WithLabelValues(outcome).Add(float64(count))
+		goCompleted.Add(float64(count))
+	}
 	steps = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_session_steps_total",
 		Help: "Go Batch session publication and summary dispatch attempts by result."}, []string{"phase", "outcome"})
 	for _, phase := range []string{"publish", "summarize", "promote"} {
@@ -140,11 +157,11 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 		}
 	}
 	steps.WithLabelValues("publish", "handoff")
-	registry.MustRegister(operations, intakes, units, steps, newCustodyCollector(store, clock.System{}))
+	registry.MustRegister(operations, intakes, units, steps, completed, newCustodyCollector(store, clock.System{}))
 	return operations, intakes, steps
 }
 
-func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store, logger *slog.Logger) (*sessionstore.Store, sessionprivacy.Store, *docstore.Store, func(), error) {
+func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store, accounting docstore.Accounting, logger *slog.Logger) (*sessionstore.Store, sessionprivacy.Store, *docstore.Store, func(), error) {
 	pool, err := pgxpool.New(startup, cfg.databaseURL)
 	if err != nil {
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session Postgres pool")
@@ -157,7 +174,7 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		pool.Close()
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session privacy Postgres pool")
 	}
-	docs, err := docstore.Open(ctx, docstore.Config{Project: cfg.firestoreProject, Database: cfg.firestoreDatabase})
+	docs, err := docstore.Open(ctx, docstore.Config{Project: cfg.firestoreProject, Database: cfg.firestoreDatabase}, accounting)
 	if err != nil {
 		pool.Close()
 		privacyPool.Close()
@@ -237,49 +254,6 @@ func (s *sessionRuntime) tick(ctx context.Context, logger *slog.Logger, operatio
 			}
 		}
 	}
-}
-
-func (s *sessionRuntime) publish(ctx context.Context) error {
-	now := time.Now()
-	const batchSize = 32
-	s.records.sweep(now)
-	// Each parked key can displace at most one row in the ordered query.
-	targets, err := s.privacy.PublicationTargets(ctx, now, batchSize+len(s.records.parked))
-	if err != nil {
-		return err
-	}
-	var passErr error
-	remaining := batchSize
-	for _, target := range targets {
-		if _, parked := s.records.parked[target]; parked {
-			continue
-		}
-		if remaining == 0 {
-			break
-		}
-		remaining--
-		work, cancel := context.WithTimeout(ctx, 4*time.Second)
-		err := s.gpu.queue.Tenant(work, target.UID, func(scope *queue.Scope) error {
-			return scope.Subject(work, "session.publish", target.ID, func() error {
-				refused, err := s.privacy.PublicationRefused(work, target.UID, target.ID)
-				if err != nil || refused {
-					return err
-				}
-				return s.store.Publish(work, scope.Admitting(), target.ID, now, s.records.writer)
-			})
-		})
-		cancel()
-		if errors.Is(err, batchconv.ErrRecordRollover) {
-			s.records.park(target, now)
-			s.observeHandoff()
-			continue
-		}
-		if !errors.Is(err, queue.ErrErased) && !errors.Is(err, session.ErrAbsent) {
-			s.observeStep("publish", err)
-			passErr = errors.Join(passErr, err)
-		}
-	}
-	return passErr
 }
 
 func (s *sessionRuntime) summarize(ctx context.Context) error {

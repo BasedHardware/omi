@@ -107,6 +107,8 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     "$PYTHON" -m scripts.quiet_finalization_replay_emulator_test
   run_proof "pipeline ledger and finalization jobs (ordering and account erasure)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_pipeline_ledger_firestore.py
+  run_proof "conversations v3 lease account-deletion fence (acquire and acquire_observed)" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_lease_deletion_fence_firestore.py
   run_proof "conversation purge (coalescing, pre-PR consumers, rollback and WAL)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider \
     tests/integration/test_conversation_batch_purge_emulator.py \
@@ -142,6 +144,8 @@ run_proof "v3 reconcile write elision (unchanged pass, Home receipts, kill switc
 run_proof "v3 locked-closure allowance (heavy closure custody, kill switches, batch cap, per-batch lease renewal, refinement, Home visibility on first contact)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_locked_closure_cost_firestore.py \
   -k "rows_1156_sources_20 or kill_switch or outlives_its_lease or batch_cap or four_line_windows or first_contact"
+run_proof "v3 locked-closure save stopped between batches (dead process, lost lease, new upload, limit lowered halfway)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_locked_save_interrupted_firestore.py
 # Two accounts in one database, one admitted to outline_keep_stored: the same stories, everything stored
 # compared after every builder pass. The suite's own docstring lists what is real and what is faked.
 run_proof "v3 outline_keep_stored against the baseline (late pieces, speaker writes, app open, failed outline, bounds, live capture)" \

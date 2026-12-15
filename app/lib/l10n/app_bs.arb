@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "Za ovu vezu potrebna je nova prijava.",
     "mcpConnectionFailed": "Nije uspelo povezivanje na MCP server",
     "authorizingMcpServer": "Autorizacija u toku…",
     "whereDidYouHearAboutOmi": "Kako ste saznali za nas?",
@@ -12406,6 +12407,8 @@
     "peopleDeletePartial": "Nije moguće izbrisati sve: izbrisano {deleted}/{total}. Pokušajte ponovo za ostale.",
     "voiceProfileEndToTeach": "Omi trenutno snima razgovor. Završite ga i Omi će ga sačuvati kao i obično, a zatim će slušati vaš glas.",
     "voiceProfileEndAndTeach": "Završi razgovor i nauči",
+    "voiceProfileOmiPaused": "Vaš Omi je pauziran. Nastavite snimanje da naučite Omi svoj glas.",
+    "voiceProfileCouldNotResume": "Nije moguće nastaviti snimanje. Pokušajte ponovo.",
     "voiceProfileCouldNotEnd": "Nije moguće završiti razgovor. Pokušajte ponovo.",
     "voiceSetupReadyEmpty": "Izgovorite nečije ime tokom razgovora i Omi će naučiti glas te osobe",
     "storageOnThisPhone": "Na ovom telefonu",
@@ -12692,5 +12695,7 @@
     "projectUseTask": "Koristi ovaj zadatak",
     "projectChooseTitle": "Odaberi zadatak",
     "projectCreatedFeedback": "Projekat je kreiran",
-    "taskProjectPickerTitle": "Projekat"
+    "taskProjectPickerTitle": "Projekat",
+    "syncDetailsWaitingToUpload": "Čeka otpremanje",
+    "syncDetailsOnDeviceOnly": "Samo na uređaju"
 }

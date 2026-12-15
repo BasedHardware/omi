@@ -33,7 +33,7 @@ never stamp a window; the read is the commercial subscription.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED` | on | Kill switch for the deadline, lane and counter; production serves it on `backend-integration` and `backend-sync` (SCA-4790 PR1) and keeps it off everywhere else until activation |
+| `FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED` | on | Kill switch for the deadline, lane and counter; production serves it on `backend-integration`, `backend-sync`, the main app server and the GKE listen server (SCA-4790 PR1 plus its 2026-12-12 producer extension) and keeps it off on `desktop-backend`, every job and the `batch-pipeline-worker` chart |
 | `FIRST_WEEK_SUMMARY_DEADLINE_HOURS` | `168` | Stored window length; `0` disables stamping |
 | `ENRICHMENT_FIRST_WEEK_TASKS_QUEUE` | `enrichment-first-week` | Reserved lane; empty falls back to `enrichment-fresh` |
 | `FIRST_WEEK_FORCED_CLOSE_ENABLED` | **off** | Forced attempt for a capacity-refused row before its window closes (SCA-4806) |
@@ -149,9 +149,14 @@ activation-bounded cohort.
 ## Read and generation budget before activation
 
 The code default is on. SCA-4790 PR1 turned it on for `backend-integration`
-and `backend-sync` (2026-12-04). Every other production service and job, and the
-`batch-pipeline-worker` chart, explicitly keep `FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED=false`
-until the approved read-only census and activation gates are complete. The chart binds the
+and `backend-sync` (2026-12-04); the producer extension David approved on
+2026-12-12 and confirmed on 2026-12-14 turned it on for the main app server and
+the GKE listen server, the surfaces that write `paid_since` and create the
+conversations. The consumer-only window stamped nothing in seven days because
+those producers still read false. `desktop-backend`, every other production
+service and job, and the
+`batch-pipeline-worker` chart explicitly keep `FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED=false`
+until their own approved read-only census and activation gates are complete. The chart binds the
 flag off on the GPU deployment and its record-seal worker, sweeper, and repair
 jobs. While disabled, the added production reads and summary attempts are zero.
 Before enabling, record the

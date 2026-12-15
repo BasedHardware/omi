@@ -100,6 +100,7 @@ def test_default_chart_has_no_resources_or_admission():
     values = yaml.safe_load((CHART / 'values.yaml').read_text())
     assert values['enabled'] is False and values['autoscaling']['minReplicas'] == 1
     assert values['autoscaling']['enabled'] is False
+    assert values['autoscaling']['useClaimableReady'] is False
     assert values['podMonitoring']['enabled'] is True
     assert values['worker']['batchSize'] == 8
     assert values['worker']['shardSpreadEnabled'] is True
@@ -283,7 +284,7 @@ def test_environment_values_render_worker_identity_and_gpu_pool(
     else:
         assert len(deployments) == 1 and deployment['spec']['replicas'] == 1
     assert pod['serviceAccountName'] == 'batch-pipeline-worker'
-    assert pod['terminationGracePeriodSeconds'] == 1500 and 'priorityClassName' not in pod
+    assert pod['terminationGracePeriodSeconds'] == 480 and 'priorityClassName' not in pod
     expected_selector = {'service': 'batch-pipeline', 'env': stage}
     if environment in ('dev', 'prod'):  # prod pins OD-first (f05065); dev keeps its pool pin
         expected_selector['cloud.google.com/gke-nodepool'] = 'batch-pipeline-pool'
@@ -381,12 +382,13 @@ def test_balanced_pools_have_distinct_ownership_and_shared_fresh_queue_scope():
         assert pod['metadata']['labels'] == {
             **d['spec']['selector']['matchLabels'],
             'service_name': 'batch-pipeline-worker',
+            'omi_image_revision': 'a' * 40,
         }
         assert pod['metadata']['labels']['app.kubernetes.io/instance'] == name
         assert pod['spec']['nodeSelector']['cloud.google.com/gke-nodepool'] == pool
         assert 'topologySpreadConstraints' not in pod['spec']
         assert d['spec']['strategy'] == NO_SURGE_ROLL
-        assert pod['spec']['terminationGracePeriodSeconds'] == 1500
+        assert pod['spec']['terminationGracePeriodSeconds'] == 480
         env = {v['name']: v.get('value') for v in pod['spec']['containers'][0]['env']}
         assert env['BATCH_PIPELINE_WORKER_RELEASE'] == 'synthetic-worker'
         assert env['BATCH_PIPELINE_STAGE_PROFILING_ENABLED'] == 'true'
@@ -522,7 +524,7 @@ def test_production_cutover_preserves_single_od_hpa_min6_max12():
     assert not [name for name in hpas if name.endswith('-spot')]
     pod = by_name(docs, 'Deployment')['synthetic-worker']['spec']['template']['spec']
     assert pod['nodeSelector']['cloud.google.com/gke-nodepool'] == 'batch-pipeline-pool'
-    assert pod['terminationGracePeriodSeconds'] == 1500
+    assert pod['terminationGracePeriodSeconds'] == 480
     assert 'affinity' not in pod and 'priorityClassName' not in pod
     # The T4 stockout fallback ships at zero replicas with no HPA.
     assert by_name(docs, 'Deployment')['synthetic-worker-t4']['spec']['replicas'] == 0
@@ -628,7 +630,7 @@ PROD_BORROWED = ['parakeet-pool', 'parakeet-pool-b', 'parakeet-pool-v2']
 def test_prod_borrower_runs_only_on_parakeet_nodes_and_yields_fast():
     # L4 stockout (l4capacity 2026-11-01): nodes Parakeet frees go to borrower
     # workers instead of back to GCE. Parakeet (no class, priority 0) preempts a
-    # borrower, which must release the GPU in minutes, not the OD 1500s drain.
+    # borrower, which must release the GPU in minutes, not the OD 480s drain.
     result = render_prod()
     assert result.returncode == 0, result.stderr
     docs = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
@@ -853,13 +855,24 @@ def test_gpu_efficiency_levers_ship_on_with_helm_kill_switches(value, env_name, 
 
 
 @pytest.mark.parametrize(
-    'arguments,expected', [((), 'false'), (('--set', 'worker.dispatchOverlapEnabled=true'), 'true')]
+    'arguments,expected', [((), 'true'), (('--set', 'worker.dispatchOverlapEnabled=false'), 'false')]
 )
-def test_dispatch_overlap_renders_as_an_opt_in(arguments, expected):
+def test_dispatch_overlap_ships_on_with_helm_kill_switch(arguments, expected):
     result = render(*enabled_arguments(), *arguments)
     assert result.returncode == 0, result.stderr
     deployment = next(doc for doc in yaml.safe_load_all(result.stdout) if doc and doc['kind'] == 'Deployment')
     env = {v['name']: v.get('value') for v in deployment['spec']['template']['spec']['containers'][0]['env']}
+    assert env['BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED'] == expected
+
+
+@pytest.mark.parametrize(
+    'arguments,expected', [((), 'true'), (('--set', 'worker.dispatchOverlapEnabled=false'), 'false')]
+)
+def test_production_dispatch_overlap_and_rollback(arguments, expected):
+    result = render_prod(*arguments)
+    assert result.returncode == 0, result.stderr
+    primary = by_name([doc for doc in yaml.safe_load_all(result.stdout) if doc], 'Deployment')['synthetic-worker']
+    env = {v['name']: v.get('value') for v in primary['spec']['template']['spec']['containers'][0]['env']}
     assert env['BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED'] == expected
 
 
@@ -999,6 +1012,7 @@ def test_t4_fallback_is_a_zero_replica_t4_sibling_without_hpa():
     assert pod['metadata']['labels'] == {
         **t4['spec']['selector']['matchLabels'],
         'service_name': 'batch-pipeline-worker',
+        'omi_image_revision': 'a' * 40,
     }
     assert pod['spec']['nodeSelector'] == {
         **primary['spec']['template']['spec']['nodeSelector'],
@@ -1606,32 +1620,20 @@ def test_prod_renders_go_compute_polling_and_default_keeps_it_off():
     assert missing_aud.returncode != 0 and 'worker.goComputeAudience is required' in missing_aud.stderr
 
 
-def test_claimable_rule_is_shadow_only_on_every_rendered_worker_hpa():
-    result = render_prod()
-    assert result.returncode == 0, result.stderr
-    hpas = by_name([d for d in yaml.safe_load_all(result.stdout) if d], 'HorizontalPodAutoscaler')
-    assert 'synthetic-worker' in hpas
-    for name, hpa in hpas.items():
-        metrics = [m['external']['metric']['name'] for m in hpa['spec']['metrics'] if 'external' in m]
-        assert 'omi_batch_pipeline_claimable_ready_units' not in metrics
-        if name == 'synthetic-worker':
-            assert metrics == ['omi_batch_pipeline_admissible_ready_units', 'omi_batch_pipeline_gpu_chain_busy_seconds']
-
-
-def test_opt_in_changes_only_the_worker_queue_name():
+def test_prod_uses_claimable_ready_and_rollback_changes_only_worker_queue_names():
     def rendered(*args):
         result = render_prod(*args)
         assert result.returncode == 0, result.stderr
         return [d for d in yaml.safe_load_all(result.stdout) if d]
 
     expected = rendered()
-    changed = set()
-    for name, hpa in by_name(expected, 'HorizontalPodAutoscaler').items():
-        queue = hpa['spec']['metrics'][0]['external']['metric']
-        if queue['name'] == 'omi_batch_pipeline_admissible_ready_units':
-            queue['name'] = 'omi_batch_pipeline_claimable_ready_units'
-            changed.add(name)
-    assert changed == {'synthetic-worker', 'synthetic-worker-borrow'}
-    assert rendered('--set', 'autoscaling.useClaimableReady=true') == expected
+    hpas = by_name(expected, 'HorizontalPodAutoscaler')
+    for name in ('synthetic-worker', 'synthetic-worker-borrow'):
+        ready, chain = hpas[name]['spec']['metrics']
+        queue = ready['external']['metric']
+        assert queue['name'] == 'omi_batch_pipeline_claimable_ready_units'
+        assert chain['external']['metric']['name'] == 'omi_batch_pipeline_gpu_chain_busy_seconds'
+        queue['name'] = 'omi_batch_pipeline_admissible_ready_units'
+    assert rendered('--set', 'autoscaling.useClaimableReady=false') == expected
     invalid = render_prod('--set-string', 'autoscaling.useClaimableReady=false')
     assert invalid.returncode != 0

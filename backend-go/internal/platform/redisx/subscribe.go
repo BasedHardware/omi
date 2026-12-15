@@ -8,12 +8,15 @@ import (
 	"time"
 )
 
-// Subscription is one dedicated connection subscribed to one channel. Messages delivers each
-// published payload in order; Done closes when the connection ends, and Err then says why.
+// Message is one published payload and the channel it was published on.
+type Message struct{ Channel, Payload string }
+
+// Subscription is one dedicated connection subscribed to one channel or one pattern. Messages
+// delivers each published message in order; Done closes when the connection ends, and Err then says why.
 // Close releases the connection. It is safe to Close from any goroutine, more than once.
 type Subscription struct {
 	cn      *conn
-	msgs    chan string
+	msgs    chan Message
 	done    chan struct{}
 	closing chan struct{}
 	err     error // Written once before done closes.
@@ -28,6 +31,17 @@ type Subscription struct {
 // confirmation that does not arrive in time is a KindTransient "subscribe_ack" error; a failed
 // dial or write is KindTransient with its own code.
 func (c *Client) Subscribe(ctx context.Context, channel string) (*Subscription, error) {
+	return c.subscribe(ctx, "subscribe", channel)
+}
+
+// PSubscribe is Subscribe for a glob pattern (PSUBSCRIBE): one connection receives every
+// channel the pattern matches, and each Message names its channel.
+func (c *Client) PSubscribe(ctx context.Context, pattern string) (*Subscription, error) {
+	return c.subscribe(ctx, "psubscribe", pattern)
+}
+
+// subscribe runs SUBSCRIBE or PSUBSCRIBE (kind, lower case) for target.
+func (c *Client) subscribe(ctx context.Context, kind, target string) (*Subscription, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, &CallError{Kind: KindTransient, Code: "cancelled", cause: err}
 	}
@@ -56,14 +70,14 @@ func (c *Client) Subscribe(ctx context.Context, channel string) (*Subscription, 
 		release()
 		return nil, errors.Join(err, cn.nc.Close())
 	}
-	v, err := roundTrip(ctx, cn, []string{"SUBSCRIBE", channel})
+	v, err := roundTrip(ctx, cn, []string{kind, target})
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			return fail(&CallError{Kind: KindTransient, Code: "subscribe_ack", cause: err})
 		}
 		return fail(transient("io", err))
 	}
-	if len(v.Items) != 3 || v.Items[0].Str != "subscribe" || v.Items[1].Str != channel {
+	if len(v.Items) != 3 || v.Items[0].Str != kind || v.Items[1].Str != target {
 		return fail(unexpected())
 	}
 	// The reader below waits without a deadline; Close ends it.
@@ -71,14 +85,14 @@ func (c *Client) Subscribe(ctx context.Context, channel string) (*Subscription, 
 		return fail(transient("io", err))
 	}
 	s := &Subscription{
-		cn: cn, msgs: make(chan string, 16), done: make(chan struct{}), closing: make(chan struct{}), release: release,
+		cn: cn, msgs: make(chan Message, 16), done: make(chan struct{}), closing: make(chan struct{}), release: release,
 		closeFailures: &c.closeFailures,
 	}
-	go s.read(channel)
+	go s.read(kind, target)
 	return s, nil
 }
 
-func (s *Subscription) read(channel string) {
+func (s *Subscription) read(kind, target string) {
 	defer close(s.done)
 	for {
 		v, err := decode(s.cn.r, 0)
@@ -91,12 +105,19 @@ func (s *Subscription) read(channel string) {
 			}
 			return
 		}
-		// Only a message on this channel is delivered; other pushes are acknowledgements.
-		if len(v.Items) != 3 || v.Items[0].Str != "message" || v.Items[1].Str != channel {
+		// Only a message for this channel or pattern is delivered; other pushes are
+		// acknowledgements.
+		var m Message
+		switch {
+		case kind == "subscribe" && len(v.Items) == 3 && v.Items[0].Str == "message" && v.Items[1].Str == target:
+			m = Message{target, v.Items[2].Str}
+		case kind == "psubscribe" && len(v.Items) == 4 && v.Items[0].Str == "pmessage" && v.Items[1].Str == target:
+			m = Message{v.Items[2].Str, v.Items[3].Str}
+		default:
 			continue
 		}
 		select {
-		case s.msgs <- v.Items[2].Str:
+		case s.msgs <- m:
 		case <-s.closing:
 			s.err = &CallError{Kind: KindTransient, Code: "closed"}
 			return
@@ -104,8 +125,8 @@ func (s *Subscription) read(channel string) {
 	}
 }
 
-// Messages delivers published payloads. It is never closed: select on Done as well.
-func (s *Subscription) Messages() <-chan string { return s.msgs }
+// Messages delivers published messages. It is never closed: select on Done as well.
+func (s *Subscription) Messages() <-chan Message { return s.msgs }
 
 // Done closes when the connection has ended, by Close or by a transport failure.
 func (s *Subscription) Done() <-chan struct{} { return s.done }

@@ -441,6 +441,69 @@ def push_paths_only_widened(before: dict, after: dict) -> bool:
     }
 
 
+def dispatch_mode_excludes_expansion(before: dict, after: dict, old_job: dict, job: dict, source: dict) -> bool:
+    """Prove an unchanged positive mode guard excludes every added dispatch choice."""
+    if set(before) != {"workflow_dispatch"} or set(after) != {"workflow_dispatch"}:
+        return False
+    old_dispatch, new_dispatch = before["workflow_dispatch"], after["workflow_dispatch"]
+    if not isinstance(old_dispatch, dict) or not isinstance(new_dispatch, dict):
+        return False
+    if set(old_dispatch) != {"inputs"} or set(new_dispatch) != {"inputs"}:
+        return False
+    condition = _normalize_if(job.get("if") or "")
+    if condition != _normalize_if(old_job.get("if") or ""):
+        return False
+    terms = [re.fullmatch(r"inputs\.([A-Za-z_][A-Za-z0-9_]*) == '([A-Za-z0-9_-]+)'", term.strip()) for term in condition.split("||")]
+    if not terms or any(term is None for term in terms) or len({term[1] for term in terms}) != 1:
+        return False
+    selector = terms[0][1]
+    allowed = {term[2].casefold() for term in terms}
+    old_inputs, new_inputs = old_dispatch["inputs"], new_dispatch["inputs"]
+    if not isinstance(old_inputs, dict) or not isinstance(new_inputs, dict) or not old_inputs.keys() <= new_inputs.keys():
+        return False
+    if selector not in old_inputs:
+        return False
+    old_mode, new_mode = old_inputs[selector], new_inputs[selector]
+    if old_mode.get("type") != "choice" or new_mode.get("type") != "choice":
+        return False
+    old_options, new_options = old_mode.get("options"), new_mode.get("options")
+    if not isinstance(old_options, list) or not isinstance(new_options, list):
+        return False
+    old_choices, new_choices = {str(v) for v in old_options}, {str(v) for v in new_options}
+    old_values = {value.casefold() for value in old_choices}
+    added_values = {value.casefold() for value in new_choices - old_choices}
+    if not old_choices < new_choices or not allowed <= old_values or allowed & added_values:
+        return False
+    for name, old_input in old_inputs.items():
+        ignored = {"description", "options"} if name == selector else {"description"}
+        if {k: v for k, v in old_input.items() if k not in ignored} != {k: v for k, v in new_inputs[name].items() if k not in ignored}:
+            return False
+    added = new_inputs.keys() - old_inputs.keys()
+    if any(str(new_inputs[name].get("required", "false")).lower() != "false" for name in added):
+        return False
+    # Added optional inputs must be unused. Reject indirect/dynamic context reads,
+    # which cannot prove exclusion with this deliberately small expression parser.
+    source_text = json.dumps(source)
+    if re.search(r"GITHUB_EVENT_PATH|github\.event_path", source_text, re.IGNORECASE):
+        return False
+    expressions = re.findall(r"\$\{\{(.*?)\}\}", source_text, re.DOTALL)
+    pending = [source]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            if isinstance(value.get("if"), str):
+                expressions.append(value["if"])
+            pending.extend(value.values())
+        elif isinstance(value, list):
+            pending.extend(value)
+    for expression in expressions:
+        if re.search(r"\btojson\s*\(|\bgithub(?:\.event)?\s*\[", expression, re.IGNORECASE) or len(re.findall(r"\binputs\b", expression, re.IGNORECASE)) != len(re.findall(r"\binputs\.[A-Za-z_][A-Za-z0-9_]*", expression, re.IGNORECASE)):
+            return False
+        if {name.casefold() for name in added}.intersection(name.casefold() for name in re.findall(r"\binputs\.([A-Za-z_][A-Za-z0-9_]*)", expression, re.IGNORECASE)):
+            return False
+    return True
+
+
 def totals(data: dict) -> tuple[dict, float]:
     daily = {"linux": 0, "macos": 0}
     signal = {}
@@ -659,9 +722,13 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                             )
                     continue
                 added_events = set(row["triggers"]) - set(previous.get("triggers", {}))
+                workflow_source = yaml.load((root / ".github/workflows" / workflow).read_text(), Loader=yaml.BaseLoader)
                 for key, job in data["jobs"].items():
                     if key.startswith(workflow + "/") and key in base.get("jobs", {}):
                         before = base["jobs"][key]
+                        job_source = {"workflow": {k: v for k, v in workflow_source.items() if k != "jobs"}, "job": workflow_source["jobs"][key.split("/", 1)[1]]}
+                        if dispatch_mode_excludes_expansion(previous["triggers"], row["triggers"], before, job, job_source):
+                            continue
                         if "push" in added_events and push_condition_narrowed(before.get("if"), job.get("if")):
                             continue
                         if "merge_group" in added_events:

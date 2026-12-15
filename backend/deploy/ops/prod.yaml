@@ -179,7 +179,7 @@ cloud_tasks:
   conversations-v3-memory:
     # The lowest priority: work nobody waits for. One conversation's memory extraction per task, and the
     # rewrite of an automatic conversation's summary (late speech joined a conversation that already
-    # shows one). Fewer slots than the summary queue; a 503 (the owner already extracts another
+    # shows one). Fewer slots than the summary queue; a 409 retry (the owner already extracts another
     # conversation, or the conversation is held) is retried by the queue.
     enabled: true
     max_concurrent_dispatches: 64

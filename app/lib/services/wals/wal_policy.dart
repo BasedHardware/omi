@@ -36,6 +36,73 @@ const int maxRetainedCaptureWalCount = 720;
 
 const int minFreeDiskReserveBytes = 512 * 1024 * 1024;
 
+extension _WalStorageAdmission on LocalWalSyncImpl {
+  Future<bool> _checkStorageAdmissionLocked({
+    required int bytes,
+    required int admittedGeneration,
+    required bool failClosedOnUnknownSpace,
+    Object? spoolReservation,
+  }) async {
+    if (!_isCurrent(admittedGeneration)) return false;
+    final retained = _pendingDiskWalCount + _admissionReservations.length;
+    String? blockReason;
+    var unknownSpaceDiagnostic = false;
+    final free = await _freeDiskBytes();
+    if (!_isCurrent(admittedGeneration)) return false;
+    _maybeFreeRetainedAudio(free);
+    if (free == null) {
+      if (failClosedOnUnknownSpace) {
+        blockReason = 'disk_space_unknown';
+      } else {
+        unknownSpaceDiagnostic = true;
+      }
+    } else {
+      final reserved = _spoolReservations.values.fold(
+        _admissionReservations.fold<int>(0, (a, b) => a + b),
+        (a, b) => a + b,
+      );
+      if (free - reserved - bytes < minFreeDiskReserveBytes) {
+        blockReason = 'disk_reserve';
+      }
+    }
+    if (blockReason == null) {
+      if (spoolReservation == null) {
+        _admissionReservations.add(bytes);
+      } else {
+        _spoolReservations[spoolReservation] = bytes;
+      }
+      if (_retentionRisk?.reason == 'disk_reserve') _retentionRisk = null;
+      if (unknownSpaceDiagnostic) {
+        DebugLogManager.logEvent('wal_admission_space_unknown', {
+          'policy': 'admission_count_cap',
+          'retained_count': retained,
+          'reason': 'disk_space_unknown',
+          'proposed_bytes': bytes,
+        });
+      }
+      return true;
+    }
+
+    _admissionBlockedCount++;
+    _retentionRisk = WalRetentionRisk(
+      engagedAt: _retentionRisk?.engagedAt ?? _now(),
+      retainedCount: retained,
+      blockedCount: _admissionBlockedCount,
+      reason: blockReason,
+    );
+    DebugLogManager.logEvent('wal_admission_blocked', {
+      'policy': 'admission_count_cap',
+      'cap': maxRetainedCaptureWalCount,
+      'retained_count': retained,
+      'blocked_count': _admissionBlockedCount,
+      'reason': blockReason,
+      'proposed_bytes': bytes,
+    });
+    _notifyUpdated(admittedGeneration);
+    return false;
+  }
+}
+
 /// Tracks the live frame buffer while maintaining an O(1) count of 3-byte
 /// BLE sync-key frames so 100 Hz pendant ingress never scans [_frames].
 class _TrackedFrameList extends ListBase<WalFrame> {
@@ -133,6 +200,7 @@ class _ActiveWalSlicesCache {
   int changes = -1;
   List<Wal> memWals = const [];
   List<Wal> commitDiskWals = const [];
+  List<Wal> transcriptReleasedWals = const [];
   List<Wal> autoUploadCandidates = const [];
   String? pendantDeviceId;
   int pendantMemFrames = 0;
@@ -158,6 +226,7 @@ extension _PendantBufferPolicy on LocalWalSyncImpl {
     }
     final mem = <Wal>[];
     final commitDisk = <Wal>[];
+    final transcriptReleased = <Wal>[];
     final autoUpload = <Wal>[];
     for (final wal in active) {
       final storage = wal.storage;
@@ -167,6 +236,8 @@ extension _PendantBufferPolicy on LocalWalSyncImpl {
         final status = wal.status;
         if (!wal.playbackCopy && (status == WalStatus.miss || (status == WalStatus.synced && wal.syncedAt == 0))) {
           commitDisk.add(wal);
+        } else if (wal.releasedByTranscriptOnly) {
+          transcriptReleased.add(wal);
         }
         if (wal.canAttemptCloudUpload && (status == WalStatus.uploadRejected || wal.retryCount < walMaxAutoRetries)) {
           autoUpload.add(wal);
@@ -179,6 +250,7 @@ extension _PendantBufferPolicy on LocalWalSyncImpl {
       ..changes = chg
       ..memWals = mem
       ..commitDiskWals = commitDisk
+      ..transcriptReleasedWals = transcriptReleased
       ..autoUploadCandidates = autoUpload
       ..pendantValid = false;
     return cache;
@@ -186,6 +258,7 @@ extension _PendantBufferPolicy on LocalWalSyncImpl {
 
   List<Wal> _memWals() => _walSlices().memWals;
   List<Wal> _commitCandidateDiskWals() => _walSlices().commitDiskWals;
+  List<Wal> _transcriptReleasedWals() => _walSlices().transcriptReleasedWals;
   List<Wal> _autoUploadCandidateWals() => _walSlices().autoUploadCandidates;
 
   int _countPendantBuffered() {
@@ -258,8 +331,9 @@ bool isAutoUploadEligible(Wal wal, {int? nowSeconds}) =>
             wal.refusalRetryDue(nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000)) ||
         (wal.status == WalStatus.miss && wal.retryCount < walMaxAutoRetries));
 
-/// Pause tolerance for saved utterance gaps and WAL edges; coverage only suppresses automatic
-/// repair, never deletes audio, so short gaps are treated as pauses while the copy stays recoverable.
+/// Pause tolerance for saved utterance gaps and WAL edges. Coverage suppresses the automatic repair
+/// upload and starts synced retention, so speech lost inside a gap this short is never repaired on its
+/// own: the released copy is marked [WalAudioEvidence.transcriptOnly] and retention keeps it longer.
 const walTranscriptPauseToleranceSeconds = 30;
 
 /// Whether the saved transcript covers [wal]: [transcriptSpans] share its absolute epoch clock,
@@ -352,6 +426,19 @@ typedef WalCoverageTelemetryEmitter = void Function(Map<String, Object?> fields)
 /// The bounded refusal token for a terminal upload HTTP status.
 String uploadRejectionTokenForStatus(int statusCode) =>
     statusCode == 413 ? WalUploadRejection.tooLarge : WalUploadRejection.serverRefused;
+
+/// Maps a single-file definitive HTTP refusal to its persisted WAL token.
+/// Only HTTP 400 with exact server code `audio_decode_failed` stops automatic
+/// resends permanently; all other 400s keep their existing bounded tokens.
+String uploadRejectionReasonForHttpException(SyncUploadHttpException error) {
+  if (error.statusCode == 400 &&
+      (error.serverCode == WalUploadRejection.audioDecodeFailed ||
+          error.reasonCode == WalUploadRejection.audioDecodeFailed)) {
+    return WalUploadRejection.audioDecodeFailed;
+  }
+  final token = WalUploadRejection.bounded(error.reasonCode ?? uploadRejectionTokenForStatus(error.statusCode));
+  return token == WalUploadRejection.audioDecodeFailed ? WalUploadRejection.serverRefused : token;
+}
 
 /// Capture-time refusals keep their original bytes and clocks for a later
 /// server correction. Recovery needs no install migration or receipt.
@@ -472,10 +559,13 @@ extension InvalidCaptureTimeRepair on LocalWalSyncImpl {
   }
 
   Future<void> applyUploadRefusals(List<Wal> wals, int generation, SyncUploadHttpException error) async {
-    final reason = WalUploadRejection.bounded(error.reasonCode ?? uploadRejectionTokenForStatus(error.statusCode));
+    final reason = wals.length == 1
+        ? uploadRejectionReasonForHttpException(error)
+        : WalUploadRejection.bounded(error.reasonCode ?? uploadRejectionTokenForStatus(error.statusCode));
     for (final wal in wals) {
       await applyUploadRefusal(wal, generation, reason: reason, statusCode: error.statusCode);
     }
+    await _refreshWatchCoverageFor(wals);
     DebugLogManager.logEvent('local_upload_terminal_http_refusal', {
       'statusCode': error.statusCode,
       'walCount': wals.length,
@@ -486,13 +576,22 @@ extension InvalidCaptureTimeRepair on LocalWalSyncImpl {
     final path = await Wal.getFilePath(wal.filePath);
     if (!_isCurrent(generation)) return;
     var empty = false;
+    String? fileDigest;
     if (path != null) {
       try {
-        empty = await File(path).length() <= 4;
+        final file = File(path);
+        empty = await file.length() <= 4;
+        if (!empty && reason == WalUploadRejection.audioDecodeFailed && wal.fileSha256 == null) {
+          fileDigest = (await sha256.bind(file.openRead()).first).toString();
+        }
       } catch (_) {/* Keep unreadable audio. */}
     }
     if (!_isCurrent(generation)) return;
     final now = _now().millisecondsSinceEpoch ~/ 1000;
+    if (!empty && reason == WalUploadRejection.audioDecodeFailed) {
+      if (fileDigest != null) wal.fileSha256 ??= fileDigest;
+      wal.ownerUid ??= _currentWalOwnerUid();
+    }
     wal.markUploadRejected(reasonCode: empty ? 'empty_clip' : reason, statusCode: statusCode, nowSeconds: now);
     _backlogTelemetry.uploadRefused(reason: empty ? 'empty_clip' : reason, statusCode: statusCode);
     if (empty) {
@@ -519,6 +618,7 @@ extension InvalidCaptureTimeRepair on LocalWalSyncImpl {
         'reason': WalUploadRejection.invalidCaptureTime,
       });
     }
+    await _refreshWatchCoverageFor(wals);
   }
 }
 
@@ -536,7 +636,7 @@ extension NativeCustodyInventory on LocalWalSyncImpl {
       _activeWals.revision,
       (_foreignWals as WalTrackedList).revision,
       (_retiredWals as WalTrackedList).revision,
-      _indexInventory.changes
+      _indexInventory.changes,
     );
     var cached = _walsByFilePath[this];
     if (cached == null || cached.key != key) {
@@ -575,30 +675,105 @@ extension _WalConversationCompletion on LocalWalSyncImpl {
   }
 }
 
-/// Transport sends alone are not a server custody guarantee.
-bool watchWalWillReachServer(Wal wal) =>
-    (wal.conversationId?.isNotEmpty ?? false) ||
-    wal.syncedAt > 0 ||
-    (wal.status == WalStatus.miss && !wal.holdForUser && !wal.onDeviceOnly);
+/// Whether a durable Apple Watch live WAL proves the server holds (or will no
+/// longer accept) its audio, making a Watch recovery copy safe to drop.
+///
+/// Only server-confirmed audio (`serverAudio`, or a legacy completed upload
+/// with `uploadedAt > 0 && syncedAt > 0`) or audio already past the 60-day
+/// server cutoff (`serverSyncLookbackSeconds`) returns true. Pending `miss`,
+/// in-flight `uploaded`, refused (`uploadRejected`, `corrupted`,
+/// `unsupportedAudio`, `outsideRecoveryWindow` <60d), transport-only
+/// (`syncedAt == 0`), and `transcript_only` (<60d) WALs return false.
+bool watchWalConfirmedForDedupe(Wal wal, {int? nowSeconds}) {
+  if (wal.playbackCopy || wal.onDeviceConversation != null) return false;
+  final now = nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
+  if (walPastServerSyncLookback(wal, now) &&
+      (wal.status == WalStatus.synced ||
+          wal.status == WalStatus.outsideRecoveryWindow ||
+          (wal.status == WalStatus.uploadRejected &&
+              wal.uploadRejectionReason != WalUploadRejection.invalidCaptureTime))) {
+    return true;
+  }
+  if (wal.status != WalStatus.synced) return false;
+  if (wal.audioEvidence == WalAudioEvidence.serverAudio) return true;
+  if (wal.audioEvidence == WalAudioEvidence.transcriptOnly) return false;
+  if (wal.releasedByTranscriptOnly) return false;
+  return wal.syncedAt > 0 && wal.uploadedAt > 0;
+}
+
+double _watchWalEndSeconds(Wal wal) {
+  if (wal.timerStart <= 0) return wal.timerStart.toDouble();
+  return wal.totalFrames > 0 && wal.frameSize > 0 && wal.sampleRate > 0
+      ? wal.timerStart + wal.totalFrames * wal.frameSize / wal.sampleRate
+      : wal.timerStart + max(0, wal.seconds).toDouble();
+}
 
 extension WatchCustodyJournal on LocalWalSyncImpl {
+  int get currentEpochSeconds => _now().millisecondsSinceEpoch ~/ 1000;
+
+  Future<void> _refreshWatchCoverageFor(Iterable<Wal> wals) async {
+    if (!wals.any((w) => w.deviceType == DeviceType.appleWatch)) return;
+    try {
+      await refreshWatchCoverage(watchCoverage);
+    } catch (e) {
+      Logger.debug('Watch coverage refresh deferred: $e');
+    }
+  }
+
   Future<void> refreshWatchCoverage(WatchLiveCoverage coverage) async {
     final generation = _sessionGeneration;
+    final nowSeconds = currentEpochSeconds;
     final records = <(String, double, double, bool)>[];
+    final pruneDurable = <(String, double, double)>[];
+    for (final wal in List<Wal>.of(_wals)) {
+      if (wal.deviceType != DeviceType.appleWatch || wal.ownerUid == null || wal.timerStart <= 0) {
+        continue;
+      }
+      final confirmed = watchWalConfirmedForDedupe(wal, nowSeconds: nowSeconds);
+      // Terminal refusals/corruption can never confirm live coverage; stop deferring recovery copies.
+      final canStillConfirm = confirmed ||
+          (!wal.holdForUser &&
+              !wal.onDeviceOnly &&
+              wal.onDeviceConversation == null &&
+              (wal.status == WalStatus.miss || wal.status == WalStatus.uploaded || wal.status == WalStatus.synced));
+      final end = _watchWalEndSeconds(wal);
+      if (!canStillConfirm) {
+        if (wal.storage == WalStorage.disk && end > wal.timerStart) {
+          pruneDurable.add((wal.ownerUid!, wal.timerStart.toDouble(), end));
+        }
+        continue;
+      }
+      if (!await nativeWalIsDurable(wal, generation)) continue;
+      records.add((wal.ownerUid!, wal.timerStart.toDouble(), end, confirmed));
+    }
+    if (_isCurrent(generation)) await coverage.recordMany(records, pruneDurable: pruneDurable);
+  }
+
+  /// Whether durable Apple Watch live WALs cover at least 95% of `[start, end]`
+  /// and are already past the 60-day server cutoff (`serverSyncLookbackSeconds`),
+  /// beyond `WatchLiveCoverage`'s 7-day journal TTL.
+  Future<bool> watchLiveCoversPastLookback(String owner, double start, double end) async {
+    final generation = _sessionGeneration;
+    final nowSeconds = currentEpochSeconds;
+    if (owner.isEmpty ||
+        start <= 0 ||
+        end <= start ||
+        nowSeconds <= serverSyncLookbackSeconds ||
+        end > nowSeconds - serverSyncLookbackSeconds) {
+      return false;
+    }
+    final ranges = <(double, double)>[];
     for (final wal in List<Wal>.of(_wals)) {
       if (wal.deviceType != DeviceType.appleWatch ||
-          wal.ownerUid == null ||
+          wal.ownerUid != owner ||
+          !watchWalConfirmedForDedupe(wal, nowSeconds: nowSeconds) ||
           !await nativeWalIsDurable(wal, generation)) {
         continue;
       }
-      records.add((
-        wal.ownerUid!,
-        wal.timerStart.toDouble(),
-        wal.timerStart + wal.totalFrames * wal.frameSize / wal.sampleRate,
-        watchWalWillReachServer(wal)
-      ));
+      ranges.add((wal.timerStart.toDouble(), _watchWalEndSeconds(wal)));
     }
-    if (_isCurrent(generation)) await coverage.recordMany(records);
+    if (!_isCurrent(generation)) return false;
+    return WatchLiveCoverage.intervalCovered(ranges, start, end);
   }
 
   void _observeNativeUpload(Iterable<Wal> wals) {

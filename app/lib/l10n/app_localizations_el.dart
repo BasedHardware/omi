@@ -7690,6 +7690,9 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Αυτή η σύνδεση χρειάζεται νέα είσοδο.';
+
+  @override
   String get mcpConnectionFailed => 'Αποτυχία σύνδεσης με τον διακομιστή MCP';
 
   @override
@@ -16520,6 +16523,13 @@ class AppLocalizationsEl extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Τερματισμός συνομιλίας και εκπαίδευση';
 
   @override
+  String get voiceProfileOmiPaused =>
+      'Το Omi σας είναι σε παύση. Συνεχίστε την εγγραφή για να μάθετε στο Omi τη φωνή σας.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Δεν ήταν δυνατή η συνέχιση της εγγραφής. Δοκιμάστε ξανά.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Δεν ήταν δυνατός ο τερματισμός της συνομιλίας. Δοκιμάστε ξανά.';
 
   @override
@@ -17613,4 +17623,10 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Έργο';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Αναμονή για μεταφόρτωση';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Μόνο στη συσκευή';
 }

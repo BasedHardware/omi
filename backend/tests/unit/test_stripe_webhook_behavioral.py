@@ -168,7 +168,7 @@ class TestBuildSubscriptionFromStripeObject:
         future = int(time.time()) + 86_400 * 20
         sub = _make_stripe_sub(status='canceled', price_id='price_known')
         sub['current_period_end'] = future
-        result = self.fn(sub, grant_cancel_grace=True, period_paid=True)
+        result = self.fn(sub, grant_cancel_grace=True, kept_until=future)
         assert result is not None
         assert result.plan == PlanType.unlimited
         assert result.status == SubscriptionStatus.active
@@ -176,13 +176,27 @@ class TestBuildSubscriptionFromStripeObject:
         assert result.current_period_end == future
 
     def test_immediately_canceled_with_unpaid_period_downgrades_to_basic(self):
-        """A renewal that dunning or a void left unpaid must not re-grant the plan."""
+        """A renewal that dunning or a void left unpaid must not re-grant the plan (the rule gives no date)."""
         sub = _make_stripe_sub(status='canceled', price_id='price_known')
         sub['current_period_end'] = int(time.time()) + 86_400 * 300
         result = self.fn(sub, grant_cancel_grace=True)
         assert result is not None
         assert result.plan == PlanType.basic
         assert result.cancel_at_period_end is False
+
+    def test_kept_date_in_the_past_downgrades_to_basic(self):
+        sub = _make_stripe_sub(status='canceled', price_id='price_known')
+        sub['current_period_end'] = int(time.time()) + 86_400 * 300
+        assert self.fn(sub, grant_cancel_grace=True, kept_until=int(time.time()) - 1).plan == PlanType.basic
+
+    def test_kept_date_past_the_stripe_period_end_is_the_row_end(self):
+        """A paid Shopify year can run past Stripe's own period end (a code redeemed behind a trial)."""
+        year_end = int(time.time()) + 86_400 * 360
+        sub = _make_stripe_sub(status='canceled', price_id='price_known')
+        sub['current_period_end'] = int(time.time()) + 86_400 * 5
+        result = self.fn(sub, grant_cancel_grace=True, kept_until=year_end)
+        assert result.plan == PlanType.unlimited
+        assert result.current_period_end == year_end
 
     def test_canceled_paid_through_keeps_basic_without_grant(self):
         """The builder default (no grant, e.g. checkout) keeps main's downgrade; schedule events pass the grant."""
@@ -199,7 +213,7 @@ class TestBuildSubscriptionFromStripeObject:
         future = int(time.time()) + 86_400 * 20
         sub = _make_stripe_sub(status='canceled', price_id='price_unknown')
         sub['current_period_end'] = future
-        result = self.fn(sub, grant_cancel_grace=True, period_paid=True)
+        result = self.fn(sub, grant_cancel_grace=True, kept_until=future)
         assert result is not None
         assert result.plan == PlanType.basic
 
@@ -208,7 +222,7 @@ class TestBuildSubscriptionFromStripeObject:
         future = int(time.time()) + 86_400 * 20
         sub = _make_stripe_sub(status='unpaid', price_id='price_known')
         sub['current_period_end'] = future
-        result = self.fn(sub, grant_cancel_grace=True, period_paid=True)
+        result = self.fn(sub, grant_cancel_grace=True, kept_until=future)
         assert result is not None
         assert result.plan == PlanType.basic
 

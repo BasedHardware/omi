@@ -189,7 +189,7 @@ checks:
     reason: "2026-10-18 policy-window incident: obligations admitted at first-summary percent zero were graded under another revision's policy; fail reads of snapshot-owned batch keys outside the immutable resolver; keep live switches behind their helper and warn on unowned E1b worker/process keys"
   - id: record-token-lease-promql
     command: ["bash", "scripts/dev-harness/run-python.sh", "backend/scripts/check_record_token_lease_promql.py"]
-    triggers: ["backend/charts/monitoring/**", "backend/tests/promql/record_token_lease.py", "backend/tests/promql/batch_privacy_dead_letter.py", "backend/scripts/check_record_token_lease_promql.py", ".github/checks-manifest.yaml"]
+    triggers: ["backend/charts/monitoring/**", "backend/tests/promql/record_token_lease.py", "backend/tests/promql/batch_privacy_dead_letter.py", "backend/tests/promql/oldest_finalization_job.py", "backend/scripts/check_record_token_lease_promql.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     platforms: ["linux", "macos"]
     reason: "#25018 pre-review: prove the actual lease backlog warning across CronJob replacement, invalid clocks and release gaps with real PromQL instead of uncaught manual-only backtests"
@@ -997,12 +997,24 @@ checks:
     lanes: ["local", "ci"]
     platforms: ["linux", "macos"]
     reason: "Ray-Ban DAT launch collision requires the Meta and mcumgr SwiftProtobuf copies to remain in mutually exclusive iOS pod graphs"
+  - id: ios-push-registration-channel
+    command: ["ruby", "app/ios/test/push_registration_channel_test.rb"]
+    triggers: ["app/ios/Runner/AppDelegate.swift", "app/lib/services/notifications/notification_service_fcm.dart", "app/ios/test/push_registration_channel_test.rb", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    platforms: ["linux", "macos"]
+    reason: "Production iOS logs: APNs token stayed unavailable through every retry under UIScene; Dart re-requests registerForRemoteNotifications over com.omi/push_registration"
   - id: ios-bgtask-launch-registration
     command: ["ruby", "app/ios/test/bgtask_launch_registration_test.rb"]
     triggers: ["app/ios/Runner/AppDelegate.swift", "app/ios/Runner/OnDeviceOverflowPlugin.swift", "app/ios/Runner.xcodeproj/project.pbxproj", "app/packages/flutter_background_service_ios/**", "app/pubspec.yaml", "app/ios/test/bgtask_launch_registration_test.rb", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     platforms: ["linux", "macos"]
-    reason: "Crashlytics 6c17570d/84b41824/3f625542: every BGTask launch handler is registered once, from didFinishLaunching, even when the UIScene fallback resends didFinishLaunching to plugins, and the after-launch OnDeviceParakeet framework carries no second copy of the pods"
+    reason: "Crashlytics 6c17570d/84b41824/3f625542: every BGTask launch handler is registered once, from didFinishLaunching, even when the UIScene fallback resends didFinishLaunching to plugins, and the OnDeviceParakeet framework and BatteryWidget extension carry no second copy of the pods"
+  - id: ios-voice-note-audio-session
+    command: ["ruby", "app/ios/test/omi_voice_note_audio_session_test.rb"]
+    triggers: ["app/ios/Runner/PhoneCalls/OmiVoiceNoteAudioSession.swift", "app/ios/Runner/PhoneCalls/OmiPhoneCallsPlugin.swift", "app/ios/Runner/AppDelegate.swift", "app/ios/Runner.xcodeproj/project.pbxproj", "app/ios/test/omi_voice_note_audio_session_test.rb", "app/ios/test/omi_voice_note_audio_session_test.swift", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    platforms: ["macos"]
+    reason: "SCA-8950: voice-note cleanup (and its delayed retries) must not deactivate the shared AVAudioSession while a call, such as a minimized direct call, holds it, and must still release it once the call ends"
   - id: ios-rayban-audio-capture
     command: ["ruby", "app/ios/test/rayban_audio_capture_test.rb"]
     triggers: ["app/ios/Runner/RayBanMeta/RayBanMetaAudioCapture.swift", "app/ios/test/rayban_audio_capture_test.rb", "app/ios/test/rayban_audio_capture_test.swift", "app/ios/test/fixtures/rayban_audio_avfoundation.swift", ".github/checks-manifest.yaml"]
@@ -1881,6 +1893,12 @@ checks:
     triggers: ["backend-go/scripts/check-dockerignore.py", "backend-go/scripts/test_dockerignore.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#28241 fixture tests for the Docker COPY/ADD source guard: missing and excluded sources, JSON-form and continued instructions, the repository-root listend context, remote and local ADD, and per-Dockerfile ignore files"
+  - id: go-batch-step0-runner-fixtures
+    command: ["python3", ".github/scripts/test_run_go_batch_step0.py"]
+    triggers: [".github/scripts/run_go_batch_step0.sh", ".github/scripts/test_run_go_batch_step0.py", ".github/workflows/gcp_backend.yml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    platforms: ["linux"]
+    reason: "SCA-8742 verifies that the Step 0 runner accepts only approved digest-pinned backend images"
   - id: backend-deploy-lever-fixtures
     command: ["python3", ".github/scripts/test_verify_backend_deploy_levers.py"]
     triggers: [".github/workflows/gcp_backend.yml", ".github/scripts/verify_backend_deploy_levers.py", ".github/scripts/test_verify_backend_deploy_levers.py", "backend/deploy/runtime_env.yaml", ".github/checks-manifest.yaml"]

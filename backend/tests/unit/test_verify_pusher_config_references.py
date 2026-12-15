@@ -54,6 +54,21 @@ def test_extracts_object_and_key_names_without_values(preflight: SimpleNamespace
     assert refs == {("secret", "safe-name", "KEY")}
 
 
+def test_optional_secret_key_requires_only_the_secret_object(preflight: SimpleNamespace):
+    # SCA-8182: PUSHER_SHARED_SECRET is mounted optional before its key exists.
+    refs = preflight.references(
+        {"env": [{"valueFrom": {"secretKeyRef": {"name": "safe-name", "key": "LATER", "optional": True}}}]}
+    )
+    assert refs == {("secret", "safe-name", None)}
+
+
+@pytest.mark.parametrize("environment", ["dev", "prod"])
+def test_rendered_pusher_shared_secret_key_is_not_a_required_key(preflight: SimpleNamespace, environment: str):
+    refs = preflight.pusher_references(environment)
+    assert not any(key == "PUSHER_SHARED_SECRET" for _kind, _name, key in refs)
+    assert ("secret", f"{environment}-omi-backend-secrets", None) in refs
+
+
 def test_rejects_missing_required_configmap_fixture(monkeypatch, preflight: SimpleNamespace):
     monkeypatch.setitem(
         preflight.pusher_references.__globals__,

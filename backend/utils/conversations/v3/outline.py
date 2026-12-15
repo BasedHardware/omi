@@ -501,7 +501,7 @@ def stretches(
                 )
                 for old, o_start, o_end, rid in seen[left:right]
             ):
-                if dedupe_sync_repeats and sync_repeats.is_sync(segment):
+                if dedupe_sync_repeats and sync_repeats.is_sync(segment, row):
                     spent.append(
                         {'start': start, 'end': end, 'text': text, 'segment': segment, 'conversation_id': row['id']}
                     )
@@ -512,10 +512,10 @@ def stretches(
                 seen.insert(position, (normalized, start, end, row['id']))
             # Only a line this rule kept covers: a live line dropped as another recording's duplicate must
             # not also hide the sync line that kept its speech. A deleted live line still covers its copy.
-            if dedupe_sync_repeats and not independent_copy and sync_repeats.covers(segment):
+            if dedupe_sync_repeats and not independent_copy and sync_repeats.covers(segment, row):
                 covering.append((start, end, text))
             if any(start < utc(span['end']) and end > utc(span['start']) for span in row.get('deleted_spans') or []):
-                if dedupe_sync_repeats and sync_repeats.is_sync(segment):
+                if dedupe_sync_repeats and sync_repeats.is_sync(segment, row):
                     spent.append(
                         {'start': start, 'end': end, 'text': text, 'segment': segment, 'conversation_id': row['id']}
                     )
@@ -542,7 +542,12 @@ def stretches(
         if receipt_pairs:
             copies = [line for line in lines if line['conversation_id'] in receipt_pairs]
             lines = [line for line in lines if line['conversation_id'] not in receipt_pairs]
-        lines = copies + sync_repeats.hide(lines, (sync_repeats.Cover(*entry) for entry in covering), spent=spent)
+        lines = copies + sync_repeats.hide(
+            lines,
+            (sync_repeats.Cover(*entry) for entry in covering),
+            spent=spent,
+            recordings={row['id']: row for row in members},
+        )
     lines.sort(key=lambda line: (line['start'], line['conversation_id']))
     groups = []
     native_cuts = {

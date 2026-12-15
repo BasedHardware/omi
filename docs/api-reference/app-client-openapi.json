@@ -18185,6 +18185,11 @@
             ],
             "title": "Mcp Server Url"
           },
+          "mcp_sign_in_required": {
+            "default": false,
+            "title": "Mcp Sign In Required",
+            "type": "boolean"
+          },
           "setup_completed_url": {
             "anyOf": [
               {
