@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -229,6 +230,55 @@ func TestNativeRecordPublishesWithoutDebounceAndPromotesOnce(t *testing.T) {
 	// Publishing again is a no-op: nothing is dirty and the text is current.
 	if err := f.runtime.publish(ctx); err != nil || f.ops["record/write"] != 1 {
 		t.Fatalf("republish: %v %v", err, f.ops)
+	}
+}
+
+func TestPL1054SealedNativeRecordWithEmptyPreviewKeepsBatchWork(t *testing.T) {
+	f := openRecordFixture(t, nil)
+	ctx := t.Context()
+	ref := f.db.Raw.Collection("users").Doc(f.uid).Collection("conversations").Doc("recording")
+	recording := f.recording()
+	recording["transcript_segments"] = []any{}
+	recording["record_audio_closed"] = true
+	if _, err := ref.Set(ctx, recording); err != nil {
+		t.Fatal(err)
+	}
+	sealed := sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges, Finish: &f.finish}
+	for range 2 {
+		if code := f.admit(sealed); code != http.StatusOK {
+			t.Fatalf("sealed native admission = %d", code)
+		}
+	}
+	if owed := f.count(`SELECT count(*) FROM session_chunks WHERE kind='native_record' AND state='pending'`); owed != 1 {
+		t.Fatalf("sealed audio owes exactly one native transcription after replay, got %d", owed)
+	}
+	staging, ok := f.edge.intake.Objects.(*memoryObjects)
+	if !ok {
+		t.Fatal("the native record fixture must provide inspectable staging")
+	}
+	if len(staging.objects) != 1 {
+		t.Fatalf("sealed audio should have one staged copy after replay, got %d", len(staging.objects))
+	}
+	for _, staged := range staging.objects {
+		if !bytes.Equal(staged, f.audio) {
+			t.Fatal("staging changed the sealed recording bytes")
+		}
+	}
+	before := f.recording()
+	if preview, ok := before["transcript_segments"].([]any); !ok || len(preview) != 0 {
+		t.Fatalf("the live preview must still be empty before batch settlement: %v", preview)
+	}
+	if before["record_audio_closed"] != true || before["discarded"] == true {
+		t.Fatal("native admission changed the sealed recording's disposition")
+	}
+	f.settle()
+	for range 2 {
+		if err := f.runtime.publish(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := f.transcript(); len(got) != 1 || got[0] != "Batch words." {
+		t.Fatalf("batch transcript for the original recording = %v", got)
 	}
 }
 
