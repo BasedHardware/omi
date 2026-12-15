@@ -251,7 +251,7 @@ func TestStatusPollHTTP(t *testing.T) {
 	poll("deletion pending", handle, 403, "")
 	metrics := apidRequest(t, client, http.MethodGet, "http://"+ops.String()+"/metrics", "", 200)
 	// Misroutes and the deletion refusal never reach the counter.
-	for _, line := range []string{"omi_apid_sync_job_poll_requests_total 5\n", "omi_apid_sync_job_poll_throttled_total 1\n"} {
+	for _, line := range []string{"omi_apid_sync_job_poll_requests_total 5\n", "omi_apid_sync_job_poll_throttled_total 1\n", "omi_apid_sync_job_poll_limiter_fallback_total 0\n"} {
 		if !bytes.Contains(metrics, []byte(line)) {
 			t.Errorf("metrics lack %q", line)
 		}

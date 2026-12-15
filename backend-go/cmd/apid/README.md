@@ -251,7 +251,9 @@ are `backend/tests/unit/test_sync_go_batch_status.py`. apid answers each of them
 
 `omi_apid_sync_job_poll_requests_total` and `omi_apid_sync_job_poll_throttled_total` count
 what Python's `omi_sync_job_poll_requests_total` and `omi_sync_job_poll_throttled_total` count,
-for the handles it serves. Admission is `AuthReadOnly`, as for the receipt wait.
+for the handles it serves, and `omi_apid_sync_job_poll_limiter_fallback_total` the polls let
+through when the counter fails (Python's `record_fallback` for `redis_ratelimit`). Admission is
+`AuthReadOnly`, as for the receipt wait.
 
 **Prerequisites** are those of the receipt wait less the flag store: `APID_DATABASE_URL` with
 the same login and the same [`apid-reader-grants.sql`](../../deploy/apid/sql/apid-reader-grants.sql)
