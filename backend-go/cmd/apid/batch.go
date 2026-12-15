@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
+	"golang.org/x/oauth2"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
@@ -54,6 +55,8 @@ type batch struct {
 	drain          <-chan struct{}
 	loops          []func(context.Context)
 	probes         map[string]func(context.Context) error // readiness of mounted units
+	loginTokens    oauth2.TokenSource                     // IAM database login; nil until opened (tests preset it)
+	iamLogin       bool
 }
 
 func (b *batch) close() error {
@@ -208,13 +211,13 @@ func (b *batch) openSelected(startup context.Context, opt options, selected regi
 }
 
 func (b *batch) openQueue(startup context.Context, audio bool) error {
-	var err error
-	url := os.Getenv("APID_DATABASE_URL")
-	if url == "" {
-		return errors.New("APID_DATABASE_URL required for full action-items or userstail, or for synchttp-receipts-wait or synchttp-status-poll")
+	url, login, err := b.databaseLogin(startup)
+	if err != nil {
+		return err
 	}
 	cfg := queue.Config{Lease: time.Minute, Workers: 1, MaxAttempts: 3, DeterministicMax: 2, ReconcileMax: 3,
-		GateTimeout: time.Hour, GateAbandoned: "action_item_abandoned", Backoff: time.Second, BudgetDelay: time.Hour}
+		GateTimeout: time.Hour, GateAbandoned: "action_item_abandoned", Backoff: time.Second, BudgetDelay: time.Hour,
+		BeforeConnect: login}
 	b.jobs, err = queue.Open(startup, url, cfg, []queue.Kind{actionitemstore.EffectsDeclaration()}, nil, clock.System{})
 	if err != nil {
 		return fmt.Errorf("cannot open API queue: %w", err)
@@ -222,7 +225,12 @@ func (b *batch) openQueue(startup context.Context, audio bool) error {
 	if !audio {
 		return nil
 	}
-	b.audioPool, err = pgxpool.New(startup, url)
+	pool, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return errors.New("APID_DATABASE_URL does not parse")
+	}
+	pool.BeforeConnect = login
+	b.audioPool, err = pgxpool.NewWithConfig(startup, pool)
 	if err != nil {
 		return err
 	}
@@ -232,6 +240,12 @@ func (b *batch) openQueue(startup context.Context, audio bool) error {
 func (b *batch) readiness(server *apix.Server) error {
 	if b.jobs != nil {
 		if err := server.AddReadiness("postgres", b.jobs.Ping); err != nil {
+			return err
+		}
+	}
+	// Pooled connections outlive their login token; a new one needs a token now.
+	if b.iamLogin {
+		if err := server.AddReadiness("postgres-login", b.loginReady); err != nil {
 			return err
 		}
 	}

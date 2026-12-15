@@ -192,14 +192,16 @@ only to the mode-0 candidate proof server.
 The Postgres login needs exactly [`deploy/apid/sql/apid-reader-grants.sql`](../../deploy/apid/sql/apid-reader-grants.sql):
 SELECT and read-only function EXECUTE, no DML. `TestReaderGrants` applies it to a fresh
 NOSUPERUSER login and runs the startup check, the status read and the poller query as that
-login, and checks that a write is refused.
+login, and checks that a write is refused. It does so twice, the second time for a login named
+like the IAM user (`…@based-hardware.iam`), so the file's identifier quoting is proven. In prod
+the login is the IAM user ([database login](#go-batch-database-login)).
 
 `omi_apid_receipt_wait_fallback_total{reason}` counts the degraded answers Python records
 with `record_fallback`: `transport` (Redis lost, every job sent to the status poll) and
 `limiter` (the poll counter failed, the request let through).
 
 Selecting it requires `APID_DATABASE_URL` (the Go Batch session database, opened in either
-mode), `OMI_FLAGS_FIRESTORE_PROJECT` (and `OMI_FLAGS_FIRESTORE_DATABASE` if not default),
+mode; see [database login](#go-batch-database-login)), `OMI_FLAGS_FIRESTORE_PROJECT` (and `OMI_FLAGS_FIRESTORE_DATABASE` if not default),
 `OMI_ENV_STAGE` (`prod`, `dev`, `local` or `offline`; non-prod prefixes the Redis keys),
 Redis and `FIRESTORE_PROJECT` / `FIRESTORE_DATABASE_ID`. An open wait answers at once when
 shutdown starts.
@@ -256,8 +258,58 @@ through when the counter fails (Python's `record_fallback` for `redis_ratelimit`
 `AuthReadOnly`, as for the receipt wait.
 
 **Prerequisites** are those of the receipt wait less the flag store: `APID_DATABASE_URL` with
-the same login and the same [`apid-reader-grants.sql`](../../deploy/apid/sql/apid-reader-grants.sql)
+the same [IAM login](#go-batch-database-login) and the same [`apid-reader-grants.sql`](../../deploy/apid/sql/apid-reader-grants.sql)
 (no new grant: `TestReaderGrants` already runs this unit's tenant-scoped status read), Redis,
 `OMI_ENV_STAGE`, and `FIRESTORE_PROJECT` / `FIRESTORE_DATABASE_ID` for the deletion gate.
 Before traffic: the unit in the `deploy/apid` allowlist and the method- and regex-scoped route
 rule (design §4, gates G0–G3), neither of which is in this change.
+
+## Go Batch database login
+
+In prod apid reaches the Go Batch database (Cloud SQL `prod-jobs`, database `workerd`) as an
+IAM service-account database user, `apid-runtime@based-hardware.iam`, over the instance's private
+IP: no password and no secret (David, 2026-12-15, SCA-9164). It is configured with two plain
+values, which the chart can carry as literals:
+
+| Env | Prod value |
+| --- | --- |
+| `APID_DATABASE_URL` | `postgres://apid-runtime%40based-hardware.iam@<prod-jobs private IP>:5432/workerd?sslmode=require` |
+| `APID_DATABASE_IAM_AUTH` | `true` |
+
+With `APID_DATABASE_IAM_AUTH=true`, every new connection of both pools (queue and session)
+logs in with a current OAuth2 access token of apid's own service account as the password
+([`dblogin.go`](dblogin.go), pgx `BeforeConnect`). The token comes from Application Default
+Credentials (Workload Identity) with the `https://www.googleapis.com/auth/sqlservice.login`
+scope. Only new connections authenticate, so a pooled connection outlives its token. The pool
+recycles connections hourly (`MaxConnLifetime`), and each new one gets a token that is valid at
+that moment. This mirrors Python's `database/jobstore/connection.py` `iam_connector` for the same
+instance: the same scope, the same user naming (the service account email without
+`.gserviceaccount.com`), and the same `sslmode=require`. That means TLS without checking the
+server's certificate, inside the VPC. `sslmode=verify-ca` with `sslrootcert` also works if the
+instance CA is supplied. There is no Cloud SQL connector, so `roles/cloudsql.client` is not
+needed.
+
+Startup refuses each of these:
+- a password in the URL, `PGPASSWORD` or a password file alongside the flag;
+- any `sslmode` that allows plaintext (`disable`, `allow`, `prefer`);
+- credentials that cannot mint a token.
+
+The error names the cause and never includes a token. `/readyz` adds `postgres-login`, which
+fails while no token can be minted. Without the flag, the URL is used as written; tests and
+dev use password URLs.
+
+Prod prerequisites (none are made by this code):
+- The IAM database user `apid-runtime@based-hardware.iam` on `prod-jobs` (type
+  `CLOUD_IAM_SERVICE_ACCOUNT`).
+- `roles/cloudsql.instanceUser` for `apid-runtime@based-hardware.iam.gserviceaccount.com`. Its
+  `cloudsql.instances.login` permission is what lets the token log in.
+- `apid-reader-grants.sql` applied to that login by the migrator, with
+  `-v role=apid-runtime@based-hardware.iam`.
+- Network reach from the apid pods to the private IP on port 5432.
+
+`TestIAMLoginEndToEnd` proves the wiring with a TLS proxy that, like Cloud SQL, takes the token as
+a cleartext password:
+- every login uses a distinct, freshly minted token;
+- a pooled connection keeps working after its token expires;
+- connections made after expiry log in with new tokens;
+- a stale token is refused, and the error does not carry it.
