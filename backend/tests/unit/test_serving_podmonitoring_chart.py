@@ -125,6 +125,15 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
         for name in names:
             copies = retained(fast, name) + retained(bulk_endpoint['metricRelabeling'], name)
             assert copies == int(name not in excluded), name
+        if chart == 'pusher':
+            for name in (
+                'omi_pusher_http_requests_total',
+                'omi_pusher_http_response_seconds_bucket',
+                'omi_pusher_http_response_seconds_count',
+                'omi_pusher_http_response_seconds_sum',
+            ):
+                assert retained(fast, name)
+                assert not retained(bulk_endpoint['metricRelabeling'], name)
         for name in (
             'backend_listen_active_ws_connections',
             'pusher_active_ws_connections',

@@ -2152,7 +2152,9 @@ def test_late_sweep_settles_receipt_after_normal_retention_cleanup(plane, monkey
 
     retention.CLEANUP.reset()
     retention.CLEANUP.loaded = True  # From the head: other tests' checkpoints share this emulator.
-    assert cleanup_completed_artifacts(store, cleanup_at, delete_uri=delete_uri) == 0
+    assert (
+        cleanup_completed_artifacts(store, cleanup_at, delete_uri=delete_uri, read_legal_holds=lambda _limit: []) == 0
+    )
     # SCA-8001: a pending late sweep keeps the owner's 45-day receipt, so the sweep can still find it and
     # erase the Postgres copy below.
     cleaned = receipt.get()
@@ -2219,7 +2221,10 @@ def test_late_sweep_settles_purged_pending_receipt_after_retention_cleanup(plane
     retention.CLEANUP.reset()
     retention.CLEANUP.loaded = True  # From the head: other tests' checkpoints share this emulator.
     cleanup_at = deadline + timedelta(seconds=1)
-    assert cleanup_completed_artifacts(store, cleanup_at, delete_uri=lambda *_: False) == 0
+    assert (
+        cleanup_completed_artifacts(store, cleanup_at, delete_uri=lambda *_: False, read_legal_holds=lambda _limit: [])
+        == 0
+    )
     kept = receipt.get()
     assert kept.exists and kept.get('erasure_requested') is True
     assert not {'uri', 'cleanup_after', 'cleanup_hold'}.intersection(kept.to_dict())
@@ -2266,7 +2271,12 @@ def test_late_sweep_after_the_cleanup_owner_read_still_finds_its_receipt(plane, 
     # Warm the owner read before any sweep exists for this owner; the receipt is not due yet.
     retention.CLEANUP.reset()
     retention.CLEANUP.loaded = True  # From the head: other tests' checkpoints share this emulator.
-    assert cleanup_completed_artifacts(store, deadline - timedelta(minutes=2), delete_uri=lambda *_: False) == 0
+    assert (
+        cleanup_completed_artifacts(
+            store, deadline - timedelta(minutes=2), delete_uri=lambda *_: False, read_legal_holds=lambda _limit: []
+        )
+        == 0
+    )
     assert retention.CLEANUP.late_owners is not None and plane.uid not in retention.CLEANUP.late_owners
 
     time.sleep(0.005)  # Separate receipt creation from the millisecond-precision policy REQUEST_TIME.
@@ -2303,13 +2313,19 @@ def test_late_sweep_after_the_cleanup_owner_read_still_finds_its_receipt(plane, 
     # Cleanup before the owner read refreshes: a miss, but the read started before the window closed, so the row
     # waits.
     cleanup_at = deadline + timedelta(seconds=1)
-    assert cleanup_completed_artifacts(store, cleanup_at, delete_uri=lambda *_: False) == 0
+    assert (
+        cleanup_completed_artifacts(store, cleanup_at, delete_uri=lambda *_: False, read_legal_holds=lambda _limit: [])
+        == 0
+    )
     assert plane.uid not in retention.CLEANUP.late_owners  # still the warm read
     recheck = receipt.get().get('cleanup_after')
     assert recheck == cleanup_at + retention.CLEANUP_LATE_OWNERS_WAIT
     # The recheck runs on the next owner read (every ten minutes), which shows the sweep: the receipt stays.
     retention.CLEANUP.late_read_at = None
-    assert cleanup_completed_artifacts(store, recheck, delete_uri=lambda *_: False) == 0
+    assert (
+        cleanup_completed_artifacts(store, recheck, delete_uri=lambda *_: False, read_legal_holds=lambda _limit: [])
+        == 0
+    )
     assert plane.uid in retention.CLEANUP.late_owners
     kept = receipt.get()
     assert kept.exists and kept.get('erasure_requested') is True

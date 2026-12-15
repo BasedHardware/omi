@@ -19,6 +19,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/deletionmarkercache"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
@@ -43,6 +44,8 @@ type batch struct {
 	cursorKey      string
 	unsubscribe    []byte
 	docs, flagDocs *docstore.Store
+	primary        docstore.Config            // the plane docs reads, for the marker cache's key
+	markers        *deletionmarkercache.Cache // the shell gate's reads of docs' deletion marker
 	redis          *redisx.Client
 	redisRequired  bool
 	metrics        *prometheus.Registry
@@ -51,6 +54,7 @@ type batch struct {
 	githubConfig   githubreleases.Config
 	jwks           http.RoundTripper // Firebase key transport (see localAuth)
 	namespace      string
+	boost          float64 // RATE_LIMIT_BOOST of the incumbent (--rate-limit-boost); zero is 1.0
 	drain          <-chan struct{}
 	loops          []func(context.Context)
 	probes         map[string]func(context.Context) error // readiness of mounted units
@@ -98,6 +102,7 @@ func (b *batch) serve(ctx context.Context, opt options, reg registry, ready func
 
 func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Server, error) {
 	var err error
+	b.boost = opt.boost
 	if b.jwks, _, err = localAuth(os.Getenv("FIRESTORE_PROJECT"), os.Getenv("FIRESTORE_EMULATOR_HOST"), &b.githubConfig); err != nil {
 		return nil, err
 	}
@@ -118,6 +123,18 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 		return nil, err
 	}
 	b.metrics = prometheus.NewRegistry()
+	if b.docs != nil {
+		// APID_DELETION_MARKER_CACHE=off is the rollback: one Firestore read per gated request.
+		markerRedis := b.redis
+		if os.Getenv("APID_DELETION_MARKER_CACHE") == "off" {
+			markerRedis = nil
+		}
+		// The same TTL pin as Python's: an apid entry never outlives Python's own.
+		ttl := deletionmarkercache.TTLSeconds(os.LookupEnv("FSR_DELETION_NEGATIVE_TTL_SECONDS"))
+		if b.markers, err = deletionmarkercache.New(b.docs, markerRedis, b.primary.Project, b.primary.Database, ttl, clock.System{}, b.metrics); err != nil {
+			return nil, err
+		}
+	}
 	salt := make([]byte, 32)
 	if _, err = rand.Read(salt); err != nil {
 		return nil, err
@@ -197,8 +214,10 @@ func (b *batch) openSelected(startup context.Context, opt options, selected regi
 			return err
 		}
 	}
-	// receipts/wait reads Go Batch session status from the same tables as userstail, in either mode.
-	audio := opt.mode == ModeFull && slices.Contains(opt.names, "userstail") || slices.Contains(opt.names, synchttp.ReceiptsWaitName)
+	// receipts/wait and the status poll read Go Batch session status from the same tables as
+	// userstail, in either mode.
+	audio := opt.mode == ModeFull && slices.Contains(opt.names, "userstail") ||
+		slices.Contains(opt.names, synchttp.ReceiptsWaitName) || slices.Contains(opt.names, synchttp.StatusPollName)
 	if audio || opt.mode == ModeFull && slices.Contains(opt.names, "action-items") {
 		return b.openQueue(startup, audio)
 	}
@@ -209,7 +228,7 @@ func (b *batch) openQueue(startup context.Context, audio bool) error {
 	var err error
 	url := os.Getenv("APID_DATABASE_URL")
 	if url == "" {
-		return errors.New("APID_DATABASE_URL required for full action-items or userstail, or for synchttp-receipts-wait")
+		return errors.New("APID_DATABASE_URL required for full action-items or userstail, or for synchttp-receipts-wait or synchttp-status-poll")
 	}
 	cfg := queue.Config{Lease: time.Minute, Workers: 1, MaxAttempts: 3, DeterministicMax: 2, ReconcileMax: 3,
 		GateTimeout: time.Hour, GateAbandoned: "action_item_abandoned", Backoff: time.Second, BudgetDelay: time.Hour}
@@ -268,7 +287,7 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 	if err != nil {
 		return errors.New("cannot open Firestore")
 	}
-	b.docs = docs
+	b.docs, b.primary = docs, primary
 	receipts := slices.Contains(names, synchttp.ReceiptsWaitName)
 	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || receipts {
 		cfg := edgestore.FlagsConfig{Redis: b.redis, VersionKey: edgestore.FlagsVersionKey}
@@ -348,10 +367,10 @@ func (f firebaseVerifier) Authenticate(ctx context.Context, _ apix.AuthClass, in
 }
 
 func (b *batch) Status(ctx context.Context, tenant string) (apix.Marker, error) {
-	if b.docs == nil {
+	if b.markers == nil {
 		return apix.Marker{}, errors.New("deletion gate unavailable")
 	}
-	fields, err := b.docs.ReadDeletionMarker(ctx, tenant)
+	fields, err := b.markers.ReadDeletionMarker(ctx, tenant)
 	return apix.Marker{Exists: fields != nil, Status: fields["wipe_status"]}, err
 }
 
@@ -370,5 +389,5 @@ func (b *batch) Take(ctx context.Context, limit apix.RateLimit, key string) (api
 	if err != nil || len(v.Items) != 2 {
 		return apix.Count{}, errors.New("rate counter unavailable")
 	}
-	return apix.Count{Current: v.Items[0].Int, TTLSeconds: v.Items[1].Int, Max: int64(limit.Max)}, nil
+	return apix.Count{Current: v.Items[0].Int, TTLSeconds: v.Items[1].Int, Max: b.effectiveMax(limit)}, nil
 }

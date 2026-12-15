@@ -278,6 +278,28 @@ def daily_synthesis_enabled() -> bool:
     return default_on(DAILY_SYNTHESIS_ENV)
 
 
+# Card cohesion and junk cleanup (2026-12-14). Each is a kill switch: on unless set to a false word, read per call.
+JUNK_LOOP_GUARDS_ENV = 'CONVERSATIONS_V3_JUNK_LOOP_GUARDS'
+STALE_OVERVIEW_RESET_ENV = 'CONVERSATIONS_V3_STALE_OVERVIEW_RESET'
+FOLLOWUPS_SKIP_DICTATION_ENV = 'CONVERSATIONS_V3_FOLLOWUPS_SKIP_DICTATION'
+
+
+def junk_loop_guards_enabled() -> bool:
+    """Long runs of a one- or two-word non-owner clause collapse on the card (``pre_filter``), and a short card whose
+    only real words are sparse unspaced script from no recognised owner leaves Home (``visibility.hide_fragments``)."""
+    return default_on(JUNK_LOOP_GUARDS_ENV)
+
+
+def stale_overview_reset_enabled() -> bool:
+    """A rebuilt card that lost most of the span its notes summarized drops those notes (``planner.build``)."""
+    return default_on(STALE_OVERVIEW_RESET_ENV)
+
+
+def followups_skip_dictation_enabled() -> bool:
+    """Voice-work cards (dictation to an agent or software) get no "Follow-ups mentioned" notes section."""
+    return default_on(FOLLOWUPS_SKIP_DICTATION_ENV)
+
+
 OWNER_PERSPECTIVE_GUARD_ENV = 'CONVERSATIONS_V3_OWNER_PERSPECTIVE_GUARD'
 MEMORY_HYGIENE_ENV = 'CONVERSATIONS_V3_MEMORY_HYGIENE'
 
