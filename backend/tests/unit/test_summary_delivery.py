@@ -4,6 +4,7 @@ import importlib
 from copy import deepcopy
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from config import summary_guarantee as flags
@@ -104,6 +105,52 @@ def test_post_speech_latency_excludes_time_before_acceptance_and_open_speech(ena
     receipt = delivery.merge_result(row, {'status': 'completed', 'summary_output_present': True}, 'u', now=2000)
     assert receipt['latency'] == 1900
     assert receipt['closed_latency'] == expected
+
+
+@pytest.mark.parametrize('engine', ['go', 'python'])
+@pytest.mark.parametrize(
+    'clocks,outcome',
+    [
+        ({'sync_recorded_end_at': 1800}, 'observed'),
+        ({'sync_recorded_end_at': 1800, 'last_speech_at': 1790}, 'observed'),
+        ({'last_speech_at': 1800}, 'observed'),
+        ({'sync_recorded_end_at': 1790}, 'finish_mismatch'),
+        ({'sync_recorded_end_at': 2100}, 'invalid_clock'),
+        ({}, 'missing_clock'),
+    ],
+)
+def test_batch_closed_to_summary_observes_after_durable_receipt(engine, clocks, outcome, monkeypatch):
+    from utils.observability import batch_rollout
+
+    row = {**debt(), 'finished_at': datetime.fromtimestamp(1800, timezone.utc)}
+    row.update({field: datetime.fromtimestamp(at, timezone.utc) for field, at in clocks.items()})
+    session = Mock()
+    monkeypatch.setattr(batch_rollout, 'observe_session', session)
+    write = {'status': 'completed', 'summary_output_present': True}
+    labels = {'engine': engine, 'serving_revision': batch_rollout._REVISION}
+
+    def sample(suffix):
+        return next(
+            sample.value
+            for family in batch_rollout.CLOSED_TO_SUMMARY.collect()
+            for sample in family.samples
+            if sample.name == f'omi_batch_rollout_closed_to_summary_seconds_{suffix}' and sample.labels == labels
+        )
+
+    count, seconds = sample('count'), sample('sum')
+    token = batch_rollout.SUMMARY_SOURCE.set((engine, 1850))
+    try:
+        receipt = delivery.merge_result(row, write, 'u', now=2000)
+        assert receipt['batch_rollout_closed'][:2] == (engine, outcome)
+        assert sample('count') == count
+        session.assert_not_called()
+        delivery.emit(receipt)
+        assert sample('count') == count + (outcome == 'observed')
+        assert sample('sum') == seconds + (200 if outcome == 'observed' else 0)
+        delivery.emit(delivery.merge_result({**row, **write}, dict(write), 'u', now=2010))
+        session.assert_called_once_with(engine, 'ok')
+    finally:
+        batch_rollout.SUMMARY_SOURCE.reset(token)
 
 
 @pytest.mark.parametrize(

@@ -32,13 +32,29 @@
         [
           "GET",
           "/.well-known/oauth-protected-resource/v1/mcp/sse"
+        ],
+        [
+          "HEAD",
+          "/.well-known/oauth-authorization-server"
+        ],
+        [
+          "HEAD",
+          "/.well-known/oauth-protected-resource"
+        ],
+        [
+          "HEAD",
+          "/.well-known/oauth-protected-resource/v1/mcp"
+        ],
+        [
+          "HEAD",
+          "/.well-known/oauth-protected-resource/v1/mcp/sse"
         ]
       ]
     },
     {
       "lane": "apid-w3-account-reads",
       "unit": "account-reads",
-      "share": 0.0044,
+      "share": 0.0043,
       "routes": [
         [
           "GET",
@@ -47,10 +63,6 @@
         [
           "GET",
           "/v1/users/deletion-status"
-        ],
-        [
-          "GET",
-          "/v1/users/me/usage-quota"
         ]
       ]
     },
@@ -116,6 +128,15 @@
         ]
       ],
       "why": "no Go adapter; lead dropped it from wave 3"
+    },
+    {
+      "routes": [
+        [
+          "GET",
+          "/v1/users/me/usage-quota"
+        ]
+      ],
+      "why": "waits on #28649's tenant scan; Go must not bill more reads than Python"
     }
   ]
 }

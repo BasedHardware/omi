@@ -340,7 +340,15 @@ jobs:
     # check, so this ceiling stays a hang bound, not the gate.
     timeout-minutes: 35
     strategy:
-      fail-fast: false
+      # Merge groups stop at the first failed shard. The queue reads only the
+      # Backend unit suite gate, which waited for every sibling shard, so a
+      # failed group reported a median 10 min (p90 24 min) after its first
+      # failing shard: 131 failed merge-group runs, 2026-12-12..12-14. Every
+      # group stacked behind a bad entry waits out that window before the
+      # queue can eject it and rebuild. Cancelled siblings still fail the gate
+      # (the matrix result is 'failure'). Pull requests, main and nightly keep
+      # every shard running so authors see every failing file in one run.
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       # The planner emits at most eight indexes; this bound also keeps the
       # static CI budget inventory conservative for the dynamic matrix.
       max-parallel: 8

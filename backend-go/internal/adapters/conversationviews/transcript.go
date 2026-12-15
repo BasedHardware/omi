@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 )
 
@@ -71,7 +72,7 @@ func decodeSegment(raw []byte) (Segment, error) {
 		return Segment{}, crypt.ErrUnreadable
 	}
 	segment := fields.Segment
-	segment.Text, segment.Start, segment.End, segment.IsUser = *fields.Text, *fields.Start, *fields.End, *fields.IsUser
+	segment.Text, segment.Start, segment.End, segment.IsUser = *fields.Text, apix.Float(*fields.Start), apix.Float(*fields.End), *fields.IsUser
 	if fields.SpeakerID != nil {
 		segment.SpeakerID = *fields.SpeakerID
 	} else if _, suffix, ok := strings.Cut(segment.Speaker, "_"); ok {

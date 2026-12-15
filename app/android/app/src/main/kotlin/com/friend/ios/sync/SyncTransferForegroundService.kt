@@ -145,13 +145,14 @@ class SyncTransferForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val generation = intent?.getLongExtra(EXTRA_GENERATION, -1L)?.takeIf { it >= 0 }
-        // Do not re-promote a refused queued restart. onCreate still satisfies
-        // the foreground deadline for an already-accepted cold start.
         if (!timeoutPolicy.canStart()) {
+            // A start queued before timeout can reach this instance without
+            // another onCreate. Satisfy its deadline without re-entering dataSync.
+            promoteColdStart()
             Log.w(TAG, "dataSync timeout refusal window active; stopping queued sync keep-alive start")
             generation?.let { onLeaseState?.invoke(it, "start_refused") }
             stopWakeLock()
-            stopSelf()
+            stopSelfResult(startId)
             return START_NOT_STICKY
         }
         // A queued stop after a fresh start has been accepted cannot stop,

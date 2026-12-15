@@ -6,16 +6,21 @@ import (
 	"log/slog"
 	"os"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/accountreadsstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/adminopstailstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/appsstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/desktopstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/updatesstore"
+	"github.com/BasedHardware/omi/backend-go/internal/api/adminopstail"
 	"github.com/BasedHardware/omi/backend-go/internal/api/appscatalog"
 	"github.com/BasedHardware/omi/backend-go/internal/api/desktop"
 	"github.com/BasedHardware/omi/backend-go/internal/api/edge"
+	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates"
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/safehttp"
@@ -25,7 +30,21 @@ import (
 // making it a startup or readiness dependency.
 func requiresRedis(name string) bool {
 	switch name {
-	case "userstail", "memories", "review", "entitlements", "chat-sessions", "conversations", "folders", "insights", "screen-frames", "workstreams":
+	// One unit per line, so units added on separate branches touch separate lines.
+	case "account-reads",
+		"chat-sessions",
+		"conversations",
+		"desktop-prompts",
+		"entitlements",
+		"folders",
+		"insights",
+		"mcp-metadata",
+		"memories",
+		"review",
+		"screen-frames",
+		"task-presence",
+		"userstail",
+		"workstreams":
 		return false
 	default:
 		return true
@@ -33,7 +52,7 @@ func requiresRedis(name string) bool {
 }
 
 func readUnit(u apix.Unit, build func(*batch) (apix.Unit, error), cached ...string) UnitDescriptor {
-	d := UnitDescriptor{needsDocs: u.Name != "desktop", needsRedis: requiresRedis(u.Name), Declaration: u, Mode: ModeReadOnly, CacheReads: make(map[RouteKey]bool)}
+	d := UnitDescriptor{needsDocs: u.Name != "desktop" && u.Name != "mcp-metadata", needsRedis: requiresRedis(u.Name), Declaration: u, Mode: ModeReadOnly, CacheReads: make(map[RouteKey]bool)}
 	for _, path := range cached {
 		d.CacheReads[RouteKey{"GET", path}] = true
 	}
@@ -72,6 +91,28 @@ func (b *batch) edge() (apix.Unit, error) {
 		Maps: maps, Metrics: edgestore.NewMetrics(b.metrics), Clock: clock.System{},
 		Config: edge.Config{MetricsSecret: os.Getenv("METRICS_SECRET"), HoldIOSMinBuild: os.Getenv("MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD"), FlagsMaxAge: edge.DefaultFlagsMaxAge},
 	}), nil
+}
+
+// The MCP discovery documents must name Python's issuer and resource: pin both env values to
+// Python's before the unit takes traffic.
+func (b *batch) mcpMetadata() (apix.Unit, error) {
+	return mcpoauth.MetadataUnit(mcpoauth.MetadataConfig{Issuer: os.Getenv("MCP_AUTHORIZATION_SERVER_URL"), Resource: os.Getenv("MCP_RESOURCE_URL")})
+}
+
+func (b *batch) desktopPrompts() (apix.Unit, error) {
+	if b.docs == nil {
+		return adminopstail.PromptsDeclaration(), nil
+	}
+	prompts, err := adminopstailstore.NewPrompts(b.docs, clock.System{})
+	if err != nil {
+		return apix.Unit{}, err
+	}
+	return adminopstail.PromptsUnit(adminopstail.PromptsPorts{Prompts: prompts})
+}
+
+func (b *batch) accountReads() (apix.Unit, error) {
+	s := accountreadsstore.New(b.docs)
+	return userstail.AccountReadsUnit(userstail.AccountReadsPorts{Control: s, Deletion: s, GraceDays: deletionAdmission(false, false).WindowDays})
 }
 
 func (b *batch) catalog() (apix.Unit, error) {

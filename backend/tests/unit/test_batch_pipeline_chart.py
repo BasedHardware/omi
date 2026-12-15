@@ -382,6 +382,7 @@ def test_balanced_pools_have_distinct_ownership_and_shared_fresh_queue_scope():
         assert pod['metadata']['labels'] == {
             **d['spec']['selector']['matchLabels'],
             'service_name': 'batch-pipeline-worker',
+            'omi_image_revision': 'a' * 40,
         }
         assert pod['metadata']['labels']['app.kubernetes.io/instance'] == name
         assert pod['spec']['nodeSelector']['cloud.google.com/gke-nodepool'] == pool
@@ -547,6 +548,25 @@ def worker_envs(result):
             envs[name] = {v['name']: v.get('value') for v in container['env']}
     assert envs
     return envs
+
+
+def test_production_workers_send_only_admission_to_the_integration_audience_it_serves():
+    # SCA-5987 Track 1A: authorize-compute on backend-integration, whose admission audience is its own URL;
+    # every other worker RPC stays on backend-sync.
+    result = render_prod()
+    assert result.returncode == 0, result.stderr
+    overlay = yaml.safe_load((CHART.parents[1] / 'deploy/runtime_env/prod.overlay.yaml').read_text())['overlay']
+    integration = overlay['cloud_run']['services']['backend-integration']['env']
+    admission = 'https://backend-integration-hhibjajaja-uc.a.run.app'
+    for name, env in worker_envs(result).items():
+        assert env['BATCH_PIPELINE_ADMISSION_API_URL'] == admission, name
+        assert env['BATCH_PIPELINE_API_URL'] == 'https://backend-sync-hhibjajaja-uc.a.run.app', name
+    assert integration['BATCH_PIPELINE_ADMISSION_AUDIENCE']['value'] == admission
+    unset = render_prod('--set-string', 'admissionApiUrl=')
+    assert unset.returncode == 0, unset.stderr
+    assert all(not env['BATCH_PIPELINE_ADMISSION_API_URL'] for env in worker_envs(unset).values())
+    plain = render_prod('--set-string', 'admissionApiUrl=http://backend-integration.invalid')
+    assert plain.returncode != 0 and 'admissionApiUrl must be an HTTPS service base' in plain.stderr
 
 
 def test_production_workers_read_the_flag_store_the_serving_roles_read():
@@ -1011,6 +1031,7 @@ def test_t4_fallback_is_a_zero_replica_t4_sibling_without_hpa():
     assert pod['metadata']['labels'] == {
         **t4['spec']['selector']['matchLabels'],
         'service_name': 'batch-pipeline-worker',
+        'omi_image_revision': 'a' * 40,
     }
     assert pod['spec']['nodeSelector'] == {
         **primary['spec']['template']['spec']['nodeSelector'],

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -121,12 +122,29 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
 		out, err = s.recordUpload(ctx, tx, uid, handle, chunks, details, plan)
+		if err == nil && !details.AcceptBy.IsZero() {
+			err = acceptBy(ctx, tx, details.AcceptBy)
+		}
 		return err
 	})
 	if err == nil && out.silent > 0 && s.ObserveCompleted != nil {
 		s.ObserveCompleted("silent", out.silent)
 	}
 	return out.chunks, out.inserted && err == nil, err
+}
+
+// acceptBy is the admission's last statement before commit: the database's own
+// clock must still be before the deadline, or the whole admission, including
+// its queued downstream work, rolls back. Only the commit itself follows it.
+func acceptBy(ctx context.Context, tx pgx.Tx, deadline time.Time) error {
+	var open bool
+	if err := tx.QueryRow(ctx, "SELECT clock_timestamp() < $1", deadline).Scan(&open); err != nil {
+		return err
+	}
+	if !open {
+		return session.ErrExpired
+	}
+	return nil
 }
 
 // validRecord checks the record evidence of an admission. An external upload
@@ -168,7 +186,7 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 		return out, err
 	}
 	if sealed {
-		return out, queue.ErrState
+		return out, ErrEpochSealed
 	}
 	if details.ContentID != "" {
 		var err error

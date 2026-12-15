@@ -26,6 +26,7 @@ import 'package:omi/services/on_device/on_device_settings.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/on_device/phone_power_source.dart';
 import 'package:omi/services/on_device/server_held_local_replay.dart';
+import 'package:omi/services/on_device/sherpa_decode_guard.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
@@ -263,6 +264,109 @@ void main() {
     expect(out2.error, isNull);
     expect(commits[2]['client_session_id'], commits[0]['client_session_id']);
     expect(commits[3]['client_session_id'], commits[1]['client_session_id']);
+  });
+
+  test('an empty held listing does not open a recognizer', () async {
+    final controller = OnDeviceTranscriptionController(
+      model: FakeOnDeviceModel(),
+      power: FakePhonePowerSource(const PhonePowerState(isCharging: true, batteryPercent: 90)),
+    )..debugActivate(settings: const OnDeviceSettings(enabled: true));
+    addTearDown(controller.dispose);
+    final replay = ServerHeldLocalReplay(
+      api: HeldLocalReplayApi(
+        baseUrl: 'http://127.0.0.1:1/',
+        send: (_) async => http.Response('{"units":[]}', 200),
+      ),
+      conversations: ConversationApi(baseUrl: 'http://127.0.0.1:1/'),
+    );
+
+    final outcome = await replay.drain(
+      controller: controller,
+      prepareTranscription: () async => fail('Opened a recognizer without replay work'),
+      transcribeWav: (_, __) async => fail('Decoded without replay work'),
+      publish: (_) => fail('Published without replay work'),
+      shouldContinue: () => true,
+      defaultLanguage: 'en',
+      transcribeNow: true,
+    );
+    expect(outcome.committedUnits, 0);
+    expect(outcome.error, isNull);
+  });
+
+  test('quarantined and malformed held audio stays uncommitted while healthy audio is replayed', () async {
+    final controller = OnDeviceTranscriptionController(
+      model: FakeOnDeviceModel(),
+      power: FakePhonePowerSource(const PhonePowerState(isCharging: true, batteryPercent: 90)),
+    );
+    controller.debugActivate(settings: const OnDeviceSettings(enabled: true));
+    addTearDown(controller.dispose);
+    final committed = <String>[];
+    final replay = ServerHeldLocalReplay(
+      api: HeldLocalReplayApi(
+        baseUrl: 'http://127.0.0.1:1/',
+        send: (req) async {
+          if (req.url.contains('/held-audio?')) {
+            return http.Response(
+                jsonEncode({
+                  'units': [
+                    for (final (id, captureAt) in [
+                      ('poison', 1797100000.0),
+                      ('malformed', 1797100030.0),
+                      ('healthy', 1797100060.0)
+                    ])
+                      {
+                        'segment_id': id,
+                        'capture_at': captureAt,
+                        'duration_seconds': 30.0,
+                        'source_role': 'backend-sync',
+                        'record_origin': false,
+                      },
+                  ],
+                }),
+                200);
+          }
+          if (req.url.endsWith('/audio')) {
+            final unit = Uri.parse(req.url).pathSegments.reversed.elementAt(1);
+            return http.Response.bytes(utf8.encode(unit), 200);
+          }
+          if (req.url.endsWith('/commit')) {
+            final body = jsonDecode(req.body) as Map<String, dynamic>;
+            committed.addAll((body['segment_ids'] as List).cast<String>());
+            return http.Response(
+                jsonEncode({
+                  'conversation_id': 'conv-healthy',
+                  'status': 'committed',
+                  'committed_segment_ids': committed,
+                  'home_visible': true,
+                  'segment_count': 1,
+                }),
+                200);
+          }
+          return http.Response('', 404);
+        },
+      ),
+      conversations: ConversationApi(
+        baseUrl: 'http://127.0.0.1:1/',
+        send: (_) async => http.Response(jsonEncode(_fakeConversation('conv-healthy', 'Recovered').toJson()), 200),
+      ),
+    );
+    final outcome = await replay.drain(
+      controller: controller,
+      transcribeWav: (wav, _) async {
+        final unit = utf8.decode(wav);
+        if (unit == 'poison') throw const SherpaDecodeQuarantined(SherpaQuarantineScope.chunk);
+        if (unit == 'malformed') throw const FormatException('Invalid mono PCM16 WAV');
+        return const OnDeviceBatchResult(engine: 'synthetic', text: 'Recovered audio', words: []);
+      },
+      publish: (_) {},
+      shouldContinue: () => true,
+      defaultLanguage: 'en',
+      activeLocalJobIds: {},
+      transcribeNow: true,
+    );
+    expect(committed, ['healthy']);
+    expect(outcome.committedUnits, 1);
+    expect(outcome.error, 'held_audio_quarantined');
   });
 
   test('download failure aborts group before commit and preserves server bytes; 404 endpoint degrades quietly',

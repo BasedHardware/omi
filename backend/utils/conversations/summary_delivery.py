@@ -26,6 +26,7 @@ from config.policy import FirstSummaryPolicy
 from utils.conversations.minimum_derived import intentional_short_clip_minimum, waive_short_clip_summary_debt
 from utils.conversations.processing_trigger import held_summary_active
 from utils.summary_quality import valid_title
+from utils.observability import batch_rollout
 
 Row = dict[str, Any]
 PROJECTION_DEBT_ENV = 'SUMMARY_PROJECTION_DEBT_ENABLED'
@@ -47,7 +48,7 @@ CLOSED_LATENCY = Histogram(
     'omi_closed_to_summary_seconds',
     'First durable summary after both server acceptance and last speech',
     ['lane', 'engine', 'population'],
-    buckets=(30, 60, 120, 180, 300, 600, 1800, 3600, 14400, 43200, 86400, 172800, 345600, 604800),
+    buckets=batch_rollout.CLOSED_BUCKETS,
 )
 # A quiet serving revision still exports an empty comparator histogram.
 for _lane in ('live', 'fresh'):
@@ -687,6 +688,8 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
         go_accepted = _timestamp(existing.get('go_batch_last_accepted_at'))
         if go_accepted is not None and isinstance(finished, datetime) and finished.timestamp() <= current:
             go_batch_latency = max(0, current - max(go_accepted, finished.timestamp()))
+        batch_source = batch_rollout.SUMMARY_SOURCE.get()
+        batch_closed = _batch_close_clock(existing, finished, current, batch_source) if rich and batch_source else None
         ordinary_sync = (
             closed_latency is not None
             and not existing.get('sync_batch_session_id')
@@ -700,6 +703,7 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
             latency=max(0, current - accepted) if accepted is not None else None,
             closed_latency=closed_latency,
             go_batch_latency=go_batch_latency,
+            **({'batch_rollout_closed': batch_closed} if batch_closed is not None else {}),
             population='ordinary_sync' if ordinary_sync else 'other',
             # v3 rows publish a preview first; their notes commit owns the observation.
             processed=(
@@ -708,6 +712,26 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
             unsummarized=None if rich else 'discarded',
         )
     return None
+
+
+def _batch_close_clock(
+    row: Mapping[str, Any], finish: Any, current: float, source: tuple[str, float]
+) -> tuple[str, str, float | None]:
+    engine, accepted = source
+    # Both assignment engines persist the canonical recorded end for uploaded
+    # audio. A row with only finished_at cannot prove where the capture ended.
+    close = row.get('sync_recorded_end_at')
+    if close is None:
+        close = row.get('last_speech_at')
+    closed = _timestamp(close)
+    finished = _timestamp(finish)
+    if closed is None or finished is None:
+        return engine, 'missing_clock', None
+    if row.get('capture_time_trust') == 'untrusted' or max(closed, finished, accepted) > current:
+        return engine, 'invalid_clock', None
+    if closed != finished:
+        return engine, 'finish_mismatch', None
+    return engine, 'observed', current - closed
 
 
 def python_ordinary_sync_source(row: Mapping[str, Any], *, status: str) -> bool:
@@ -768,6 +792,10 @@ def emit(receipt: Row | None) -> None:
         CLOSED_LATENCY.labels(receipt['lane'], 'python', receipt['population']).observe(receipt['closed_latency'])
     if receipt['present'] and receipt.get('go_batch_latency') is not None:
         CLOSED_LATENCY.labels(receipt['lane'], 'go', 'batch_session').observe(receipt['go_batch_latency'])
+    if receipt.get('batch_rollout_closed') is not None:
+        engine, outcome, seconds = receipt['batch_rollout_closed']
+        batch_rollout.observe_session(engine, 'ok')
+        batch_rollout.observe_closed_to_summary(engine, outcome, seconds)
     if receipt['present']:
         observe_processed(receipt['lane'], receipt.get('processed'))
     elif receipt.get('unsummarized'):

@@ -111,8 +111,18 @@ func open(t *testing.T) fixture {
 		v, err := redis.Do(ctx, append([]string{"EVAL", script, "1", key}, args...)...)
 		return v.Int, err
 	}}
+	hub := syncreceipts.NewHub(redis, "", clock.System{})
+	hubCtx, stopHub := context.WithCancel(t.Context())
+	hubDone := make(chan struct{})
+	go func() { hub.Run(hubCtx); close(hubDone) }()
+	t.Cleanup(func() { stopHub(); <-hubDone })
+	for deadline := time.Now().Add(5 * time.Second); !hub.Subscribed(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("receipt hub never subscribed")
+		}
+	}
 	u, err := api.Unit(api.Ports{Store: store, Cache: cache, Clock: clock.Fixed{T: time.Unix(1800000000, 0)}, Secret: []byte("fixture"), Blobs: w, Processor: w, Aux: w, CaptureEnd: true, ReceiptWait: true,
-		Receipts: syncreceipts.Waiter{Redis: redis, Clock: clock.System{}, Window: 100 * time.Millisecond}})
+		Receipts: syncreceipts.Waiter{Redis: redis, Hub: hub, Clock: clock.System{}, Window: 100 * time.Millisecond}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -104,7 +104,11 @@ final class ASDiscoveryDescriptor {
 }
 
 struct ASPickerDisplayItem {
-    init(name: String, productImage: Int, descriptor: ASDiscoveryDescriptor) {}
+    let name: String
+
+    init(name: String, productImage: Int, descriptor: ASDiscoveryDescriptor) {
+        self.name = name
+    }
 }
 
 final class ASPickerDisplaySettings {
@@ -119,8 +123,10 @@ final class TestAccessorySession {
     var pickerDisplaySettings: ASPickerDisplaySettings?
     /// One entry per sheet the app asked for.
     var asks: [(Error?) -> Void] = []
+    var offeredItems: [ASPickerDisplayItem] = []
 
     func showPicker(for items: [ASPickerDisplayItem], completionHandler: @escaping (Error?) -> Void) {
+        offeredItems = items
         asks.append(completionHandler)
     }
 }
@@ -130,8 +136,7 @@ enum OmiAccessoryCatalog {
         let name: String
         let asset: String
     }
-    static let entries = [Entry(name: "Omi", asset: "omi")]
-    static func offered(filtering: Bool) -> [Entry] { entries }
+    static let entries = [Entry(name: "Omi", asset: "omi"), Entry(name: "Limitless Pendant", asset: "limitless")]
     static func productImage(_ asset: String) -> Int { 0 }
 }
 
@@ -154,6 +159,7 @@ final class SessionHarness {
     }
 
     let session = TestAccessorySession()
+    var supportsFiltering = true
     var active = true
     var invalidated = false
     var invalidationError: NSError?
@@ -281,6 +287,14 @@ func testStalePickThenSheetKeepsTheCentralReleasedUntilItEnds() {
     precondition(first[0]["discovery"] == nil, "a pick another one ended reports no discovery")
 }
 
+func testSystemPickerOffersTheFullCatalog() {
+    let (core, _) = freshState()
+    core.supportsFiltering = false
+    core.pick(preferKnownExcluding: []) { _ in }
+    precondition(core.session.offeredItems.map(\.name) == OmiAccessoryCatalog.entries.map(\.name))
+    precondition(core.session.pickerDisplaySettings == nil)
+}
+
 /// What the sheet's discovery found goes with the pick's result and does not leak into the next pick.
 func testDiscoveryCountsGoWithTheResult() {
     let (core, manager) = freshState()
@@ -380,6 +394,7 @@ struct OmiAccessoryPickerSessionTest {
         testStalePickThenHandBackRestoresTheCentral()
         testStalePickThenSheetKeepsTheCentralReleasedUntilItEnds()
         testSupersededPickSharesTheSheet()
+        testSystemPickerOffersTheFullCatalog()
         testDiscoveryCountsGoWithTheResult()
         testRefusedTwiceRestoresTheCentral()
         testBusyCentralIsLeftAlone()

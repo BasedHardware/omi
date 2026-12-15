@@ -568,6 +568,15 @@ CLEANUP_LATE_OWNERS_SECONDS = 600.0
 CLEANUP_LATE_OWNERS_CAP = 5000
 CLEANUP_LATE_OWNERS_SKEW = timedelta(seconds=60)
 CLEANUP_LATE_OWNERS_WAIT = 2 * CLEANUP_LATE_OWNERS_SKEW + timedelta(seconds=CLEANUP_LATE_OWNERS_SECONDS)
+# An account under an active legal hold (database/legal_holds.py) keeps every object and receipt: cleanup re-dates its
+# rows CLEANUP_LEGAL_HOLD_RECHECK on, marked ``cleanup_hold=legal_hold`` and counted ``held``, and sends GCS no delete
+# for them. Before this, only the GCS temporary hold that ``hold place`` sets protected them: GCS answered Forbidden
+# (counted as a failed delete), and objects staged after a placement had no hold at all. The holds (15 documents on
+# 2026-12-15) are read again after every page of rows is read and before any of its deletes start, so a hold placed
+# before that read stops every later delete of its owner; one placed while a page's deletes run reaches the next page.
+# A read that fails, or finds more than CLEANUP_LEGAL_HOLDS_CAP documents, deletes nothing and ends the pass.
+CLEANUP_LEGAL_HOLDS_CAP = 2000
+CLEANUP_LEGAL_HOLD_RECHECK = timedelta(days=1)
 
 CLEANUP_ROWS = Counter(
     'omi_batch_pipeline_cleanup_rows_total',
@@ -586,7 +595,7 @@ CLEANUP_READS = Counter(
     'Firestore document reads by artifact cleanup, by source',
     ['source'],
 )
-for _source in ('rows', 'jobs', 'late_sweeps', 'checkpoint'):
+for _source in ('rows', 'jobs', 'late_sweeps', 'checkpoint', 'legal_holds'):
     CLEANUP_READS.labels(source=_source)
 ROW_OUTCOMES = tuple(item.value for item in BatchCleanupRowOutcome if item is not BatchCleanupRowOutcome.UNKNOWN)
 OBJECT_OUTCOMES = tuple(
@@ -703,6 +712,53 @@ def _late_owners(
     return state.late_owners
 
 
+def _read_legal_holds(limit: int) -> list[dict]:
+    """The default when a caller passes no reader: it raises, so that caller's pass deletes nothing. Serving passes
+    the real one (serving._read_legal_holds); importing database.legal_holds here would put about 1,000 modules into
+    the batch worker's closure, which imports this module but never cleans."""
+    raise LookupError('no legal-hold reader')
+
+
+def _legal_held_owners(tally, read: Callable[[int], list[dict]]) -> frozenset[str] | None:
+    """Owners under an active legal hold, read now; None (unreadable, or over the cap) stops the pass."""
+    try:
+        holds = read(CLEANUP_LEGAL_HOLDS_CAP + 1)
+    except Exception as error:
+        tally['legal_holds_error'] += 1
+        logger.warning(
+            'event=batch_cleanup action=legal_holds outcome=delete_none exception_type=%s', type(error).__name__
+        )
+        return None
+    CLEANUP_READS.labels(source='legal_holds').inc(max(1, len(holds)))
+    if len(holds) > CLEANUP_LEGAL_HOLDS_CAP:
+        logger.warning('event=batch_cleanup action=legal_holds outcome=delete_none reason=over_cap')
+        return None
+    held = frozenset(
+        hold['uid'] for hold in holds if hold.get('active') is True and isinstance(hold.get('uid'), str) and hold['uid']
+    )
+    tally['legal_holds'] = len(held)
+    return held
+
+
+def _hold_for_legal_hold(artifact: Any, now: datetime) -> _Prepared:
+    """Keep a legally held account's row and object: re-date the row, and keep the receipt from its TTL."""
+    try:
+        artifact.reference.update(
+            {
+                'cleanup_hold': 'legal_hold',
+                'cleanup_after': now + CLEANUP_LEGAL_HOLD_RECHECK,
+                'expires_at': firestore.DELETE_FIELD,
+            },
+            option=firestore.LastUpdateOption(artifact.update_time),
+            timeout=CLEANUP_COMMIT_TIMEOUT_SECONDS,
+        )
+    except NotFound:
+        return _Prepared('held')  # Already purged: nothing is recreated.
+    except FailedPrecondition:
+        return _Prepared('stuck')  # A newer write changed the row since the read: read it again.
+    return _Prepared('held', touched=True)
+
+
 def _receipt_needed(owners: frozenset[str] | None, as_of: datetime | None, data: dict) -> bool | None:
     """Whether a late privacy sweep may still need this receipt (see CLEANUP_LATE_OWNERS_SECONDS). True keeps it,
     False lets it go: only when an owner read that started after its reservation window closed did not find its
@@ -787,8 +843,11 @@ def cleanup_completed_artifacts(
     pace: float | None = None,
     clock: Callable[[], float] = time.monotonic,
     lease: Any = None,
+    read_legal_holds: Callable[[int], list[dict]] | None = None,
 ) -> int:
     """Delete due objects, then their receipts, at the rule's pace. Returns receipts deleted.
+
+    ``read_legal_holds(limit)`` returns ``legal_holds`` documents with their ``uid``; without it nothing is deleted.
 
     ``pace`` (rows per second) replaces the rule for a caller that sets its own; ``limit`` caps a page.
     ``lease`` is the strict ``artifact_cleanup`` LeaderLease the caller just acquired: the pass runs under its
@@ -798,13 +857,20 @@ def cleanup_completed_artifacts(
         return 0  # Another maintenance path of this process is already cleaning.
     try:
         return _cleanup_pass(
-            store, now, _delete_cleanup_object if delete_uri is None else delete_uri, limit, pace, clock, lease
+            store,
+            now,
+            _delete_cleanup_object if delete_uri is None else delete_uri,
+            limit,
+            pace,
+            clock,
+            lease,
+            _read_legal_holds if read_legal_holds is None else read_legal_holds,
         )
     finally:
         CLEANUP.lock.release()
 
 
-def _cleanup_pass(store, now, delete_uri, limit, pace, clock, lease) -> int:
+def _cleanup_pass(store, now, delete_uri, limit, pace, clock, lease, read_legal_holds) -> int:
     state = CLEANUP
     guard = None
     if lease is not None:
@@ -857,13 +923,23 @@ def _cleanup_pass(store, now, delete_uri, limit, pace, clock, lease) -> int:
     keep = functools.partial(_receipt_needed, late, state.late_as_of)
     touched: list[tuple[str, str]] = []
     stopped = (lambda: False) if lease is None else (lambda: not lease.is_current_holder())
+
+    def holds(rows) -> frozenset[str] | None:
+        # After the rows are read and before any of their deletes start (CLEANUP_LEGAL_HOLDS_CAP).
+        legal = _legal_held_owners(tally, read_legal_holds) if rows else frozenset()
+        if legal is None:
+            result.mode = 'legal_holds_unknown'
+        return legal
+
     try:
         if is_legacy:
             if not stopped():
                 rows = queries.due_artifacts(store.client, store.namespace, now, min(page, budget))
                 result.pages, result.read = 1, len(rows)
                 CLEANUP_READS.labels(source='rows').inc(max(1, len(rows)))
-                _clean_rows(store, rows, now, delete_uri, result, touched, state, deadline, clock, keep)
+                if (legal := holds(rows)) is None:
+                    return 0
+                _clean_rows(store, rows, now, delete_uri, result, touched, state, deadline, clock, keep, legal)
                 result.complete = len(rows) < min(page, budget)
             return tally['deleted']
         if not state.loaded:
@@ -880,8 +956,11 @@ def _cleanup_pass(store, now, delete_uri, limit, pace, clock, lease) -> int:
                 and isinstance((snapshot.to_dict() or {}).get('cleanup_after'), datetime)
                 and (snapshot.to_dict() or {})['cleanup_after'] <= now
             ]
+            if (legal := holds(due)) is None:
+                state.retry[:0] = keys  # Read again next pass, once the holds can be read.
+                return 0
             handed, started_rows = _clean_rows(
-                store, due, now, delete_uri, result, touched, state, deadline, clock, keep
+                store, due, now, delete_uri, result, touched, state, deadline, clock, keep, legal
             )
             # Not reached this pass: first next time, as long as the list has room; a row that does not fit is
             # read again by the scan, whose bound moves back to it.
@@ -901,8 +980,10 @@ def _cleanup_pass(store, now, delete_uri, limit, pace, clock, lease) -> int:
             result.pages += 1
             result.read += len(rows)
             CLEANUP_READS.labels(source='rows').inc(max(1, len(rows)))  # an empty page is billed one read
+            if (legal := holds(rows)) is None:
+                break  # Nothing handed: the bound stays before this page.
             handed, started_rows = _clean_rows(
-                store, rows, now, delete_uri, result, touched, state, deadline, clock, keep
+                store, rows, now, delete_uri, result, touched, state, deadline, clock, keep, legal
             )
             budget -= started_rows  # every row whose cleanup started, also those past a late or overflow row
             if handed:
@@ -941,7 +1022,9 @@ def _cleanup_pass(store, now, delete_uri, limit, pace, clock, lease) -> int:
     return tally['deleted']
 
 
-def _clean_rows(store, rows, now, delete_uri, result, touched, state, deadline, clock, keep) -> tuple[int, int]:
+def _clean_rows(
+    store, rows, now, delete_uri, result, touched, state, deadline, clock, keep, legal=frozenset()
+) -> tuple[int, int]:
     """Clean ``rows`` in order until the pass's start deadline. Returns ``(resume, started)``: the length of
     the prefix of ``rows`` the scan may move past (every row handed, or up to the first row that was late or that
     the full retry list could not take), and how many rows' cleanup started (what the pace is charged)."""
@@ -952,7 +1035,9 @@ def _clean_rows(store, rows, now, delete_uri, result, touched, state, deadline, 
             break
         if len(pending) >= CLEANUP_CONCURRENCY:
             _done, pending = wait(pending, return_when=FIRST_COMPLETED)
-        future = storage_executor.submit(_prepare_cleanup, store, artifact, now, delete_uri, deadline, clock, keep)
+        future = storage_executor.submit(
+            _prepare_cleanup, store, artifact, now, delete_uri, deadline, clock, keep, legal
+        )
         futures.append(future)
         pending.add(future)
     handed = rows[: len(futures)]
@@ -1063,11 +1148,12 @@ def _prepare_cleanup(
     start_by: float | None = None,
     clock: Callable[[], float] = time.monotonic,
     keep: Callable[[dict], bool | None] = lambda _data: False,
+    legal: frozenset[str] = frozenset(),
 ) -> _Prepared:
     if start_by is not None and clock() >= start_by:
         return _Prepared('late')
     try:
-        return _prepare_one(store, artifact, now, delete_uri, start_by, clock, keep)
+        return _prepare_one(store, artifact, now, delete_uri, start_by, clock, keep, legal)
     except Exception as error:
         # Keep the obligation but move it out of the scan for an hour (the hold recheck).
         return _Prepared(
@@ -1083,14 +1169,18 @@ def _prepare_one(
     start_by: float | None = None,
     clock: Callable[[], float] = time.monotonic,
     keep: Callable[[dict], bool | None] = lambda _data: False,
+    legal: frozenset[str] = frozenset(),
 ) -> _Prepared:
     """Everything for one due receipt before its row delete; the row goes only once its object is gone.
     ``keep(data)`` (_receipt_needed): True, a late privacy sweep may still need the receipt, so it stays as a 45-day
-    receipt; None, the row and its object wait for a later owner read."""
+    receipt; None, the row and its object wait for a later owner read. ``legal``: owners under an active legal hold,
+    whose rows and objects stay (CLEANUP_LEGAL_HOLDS_CAP)."""
     data = artifact.to_dict() or {}
     erasure_requested = data.get('erasure_requested') is True
     uri = data.get('uri')
     uid = data.get('owner_id')
+    if isinstance(uid, str) and uid in legal:
+        return _hold_for_legal_hold(artifact, now)
     if not isinstance(uri, str) or not uri.strip():
         if erasure_requested and isinstance(uid, str) and uid and data.get('owner_key') == privacy_owner_key(uid):
             # Explicit privacy intent erases metadata too. No URI is

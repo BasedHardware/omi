@@ -5,13 +5,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-
-	"github.com/BasedHardware/omi/backend-go/internal/batchcompare"
 )
 
 var errGitOutput = errors.New("report directory is within a Git worktree")
 
-func writeReport(path string, report batchcompare.Report) error {
+func writeReport(path string, report any) error {
 	dir, err := reportDirectory(path)
 	if err != nil {
 		return err

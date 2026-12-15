@@ -38,6 +38,7 @@ from database.outbox import Claim, OutboxKind, Outcome
 from config.sync_reprocess import empty_output_backoff_seconds
 from utils.enrichment.outbox import EMPTY_OUTPUT_DEFER_REASON, LIVE_DEFER_SECONDS, V3_CUSTODY_MAX_DEFERS
 from utils.observability.reasons import ConsumerReason, RetryReason
+from utils.observability import batch_rollout
 from utils.workers.consumer import Result, Role, run_push
 from utils.sync import processing_hold
 from utils.sync.assignment_errors import SyncAssignmentConflict, SyncAssignmentConflictReason
@@ -242,6 +243,13 @@ class EnrichmentConsumer:
         return run_push(self, self.outbox, row_id, wake_token, now=now)
 
     def process(self, claim: Claim, heartbeat: Callable[[], bool]) -> Result:
+        token = batch_rollout.SUMMARY_SOURCE.set(batch_rollout.summary_source(claim.payload))
+        try:
+            return self._process_claim(claim, heartbeat)
+        finally:
+            batch_rollout.SUMMARY_SOURCE.reset(token)
+
+    def _process_claim(self, claim: Claim, heartbeat: Callable[[], bool]) -> Result:
         # Covers every store/gateway call below, including the effects-only path and the empty-output strike.
         # A consumer-side write that already moved ownership makes the release refuse, so that settles STALE.
         try:
