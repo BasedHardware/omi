@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/deletionmarkercache/deletionmarkercachetest"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncreceipts"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
@@ -215,8 +215,9 @@ func TestStatusPollHTTP(t *testing.T) {
 			t.Errorf("%s: %s, want %s", name, got, want)
 		}
 		t.Logf("%s: %d, Firestore RPCs %v", name, status, reads)
-		if !maps.Equal(reads, map[string]int{docstore.MarkerCollection: 1}) {
-			t.Errorf("%s: Firestore reads %v, want one %s read", name, reads, docstore.MarkerCollection)
+		// The gate reads the marker through the marker cache: one read on a miss, none on a hit.
+		if len(reads) > 1 || reads[docstore.MarkerCollection] != len(reads) {
+			t.Errorf("%s: Firestore reads %v, want at most one %s read", name, reads, docstore.MarkerCollection)
 		}
 	}
 	retrying := `{"detail":"Sync recovery finalization is retrying; local audio remains available."}`
@@ -247,7 +248,7 @@ func TestStatusPollHTTP(t *testing.T) {
 	}
 	poll("erased tenant", handle, 404, notFound)
 
-	bench.Mark(t, uid, map[string]any{"wipe_status": "pending"})
+	deletionmarkercachetest.Mark(t, rc, bench, uid, map[string]any{"wipe_status": "pending"})
 	poll("deletion pending", handle, 403, "")
 	metrics := apidRequest(t, client, http.MethodGet, "http://"+ops.String()+"/metrics", "", 200)
 	// Misroutes and the deletion refusal never reach the counter.
