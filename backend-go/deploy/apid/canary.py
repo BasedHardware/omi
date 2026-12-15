@@ -121,7 +121,8 @@ def gate(observation: dict, revision: str, weight: int) -> dict:
 
 
 def evaluate(observation: dict, revision: str, weight: int, *, in_scope: bool, stages: tuple, slo: dict,
-             inverse: int, thin_extra: tuple = (), served_nothing: tuple = ('status_405',)) -> dict:
+             inverse: int, thin_extra: tuple = (), served_nothing: tuple = ('status_405',),
+             extra_breaches: tuple = ()) -> dict:
     """The gate shared by the update-policy canary and the domain-unit waves (wave_plan.py)."""
     if weight not in stages[1:]:
         raise ValueError('the gate runs only at a positive stage')
@@ -162,6 +163,7 @@ def evaluate(observation: dict, revision: str, weight: int, *, in_scope: bool, s
     preflights = _count(non_get[slo['corsPreflight']['countField']])
     if sum(_count(non_get[f]) for f in served_nothing) + preflights != _count(non_get['requests']):
         breaches.append('method')
+    breaches.extend(extra_breaches)
     if breaches:
         return {'decision': 'ROLLBACK', 'to_weight': inverse, 'reasons': breaches}
     thin = [] if reference else ['baseline']

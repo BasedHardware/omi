@@ -108,6 +108,11 @@ Redis serves the readiness check; any `updates` cache entries use Python's own
 
 ### Stages and rollback
 
+What happened: update-policy went to 100% by `urlMaps.patch` on 2026-12-14 between 21:50 and
+21:51Z. No gate observation was taken at any stage, because no collector existed then. The
+procedure below is the intended one; `wave_observe.py` (Domain-unit waves) now builds the
+status-level part of its observation from load-balancer logs.
+
 `omi-deployer` steps `0 → 1 → 10 → 50 → 100`. Each step: read the live map,
 `python3 canary.py plan MAP.json --from-weight F --to-weight T`, apply the
 patch, set `canary.weight=T`. After each window it runs
@@ -173,14 +178,14 @@ checks both against fresh dumps.
 | Wave 2B | 32 |
 | Wave 2C | 7 |
 | update-policy canary (`canary.py`) | 1 |
-| 2D, POST compatibility routes (need a POST-aware gate) | 10 |
+| Wave 2D (POST compatibility routes) | 9 |
 | Held: Python serves writes on the same path | 24 |
-| Held: templated, and its `/*` prefix holds other Python routes | 10 |
+| Held: templated, and its `/*` prefix holds other Python routes (incl. `POST /v3/memories/{memory_id}/use`) | 11 |
 | Held: `appscatalog` refuses the incumbent's `OMI_PLUGIN_TRANSPORT_JSON` (`ErrPluginTransportSet`) | 12 |
 | Never routed: `/`, `/health`, `/ready`, `/metrics` | 4 |
 | **Total** | **110** |
 
-The two held groups of 34 need a different matcher. Options are `routeRules` with
+The two held groups of 35 need a different matcher. Options are `routeRules` with
 `pathTemplateMatch` plus a method match, or a Go port of the writes. That needs a separate
 design and is not in this rail.
 
@@ -193,13 +198,33 @@ Each wave lists its whole cumulative `canary.allowlist`, and each is one path ru
 | 2A | none (`desktop`, `updates` already load) | 10 | `/v2/firmware/{latest,stable,version}`, `/v2/desktop/appcast.xml`, `/v2/desktop/download/{latest,beta,windows}`, `/v2/desktop/update-feed/windows`, `/.well-known/apple-developer-domain-association.txt`, `/v2/agent/status` |
 | 2B | `edge`, `entitlements`, `goals`, `insights`, `staged-tasks`, `users`, `action-items`, `user-content`, `telemetry` | 32 | edge: `/v1/health` (GET, HEAD), `/v1/static-map`, `/v1/jit/knowledge-ledger/{prompt,mirror}-snapshot`, `/v1/jit/rollout-decision`, `/v1/jit/trigger-snapshot`, `/v1/proactivity/feed`, `/v1/flags`, `/v1/trends`, `/v1/frame-requests/temporary/*`; updates: `/v2/desktop/releases/*`; entitlements: `/v1/users/me/{paywall,trial,usage}`, `/v1/users/me/llm-usage/{top-features,total}`; goals: `/v1/goals/all`, `/v1/goals/canonical/list`, `/v1/daily-score`, `/v1/scores`; insights: `/v1/knowledge-graph/canonical`; staged-tasks: `/v1/candidates/control`; users: `/v1/users/profile`, `/v1/users/available-languages`; action-items: `/v1/action-items/shared/*`; user-content: `/v1/daily-summaries/*`; telemetry: `/v1/announcements/{changelogs,features,general,all}`, `/v1/telemetry/client/aggregates` |
 | 2C | `review`, `chat-sessions`, `conversations` | 7 | `/v1/entities`, `/v1/review/open-loops`, `/v1/review/changes`, `/v2/desktop/messages/reconcile`, `/v1/users/stats/chat-messages`, `/v1/conversations/count`, `/v1/conversations/hidden-noise-counts` |
+| 2D | none | 9 (POST) | desktop: `/v2/agent/provision`, `/v2/agent/vm/stop-self`; edge: `/v1/jit/trigger-feedback`, `/v1/jit/proactivity/reservations`, `/v1/proactivity/items/*` (`{item_id}/outcomes`); staged-tasks: `/v1/staged-tasks/migrate`, `/v1/staged-tasks/migrate-conversation-items`, `/v1/action-items/restore-legacy-conversation-items`, `/v1/candidates/migrate-staged` |
+| receipts-wait | `synchttp-receipts-wait` | 1 (POST) | `/v2/sync-local-files/receipts/wait`, stages 0, 10, 50, 100 |
+
+2D's POSTs write nothing on either side: Python answers them with 410 tombstones, inert stubs,
+or (`migrate-staged`) a dry-run inventory, and apid serves the same answers read-only.
+`POST /v3/memories/{memory_id}/use` stays out: its only path rule, `/v3/memories/*`, would
+also take Python's other memories routes. It needs route rules.
+
+receipts-wait moves exactly `/v2/sync-local-files/receipts/wait`. The live matcher sends the
+exact `/v2/sync-local-files` (with `/v1/sync-local-files`, `/v1/users/migration/batch-requests`
+and `/v1/sync/audio/*`) to the sync service. No rule covers `/v2/sync-local-files/*`, so every
+other `/v2/sync-local-files/...` path keeps falling through to `backend`. `test_wave_plan.py`
+proves that on the live shape. If a `/v2/sync-local-files/*` rule to another service were
+added, the plan would refuse.
 
 ### Prerequisites per wave
 
 `apid-runtime@based-hardware.iam.gserviceaccount.com` holds two conditioned custom roles.
 `apidFirestoreGet` applies on `omi-uc1`: `datastore.entities.get`, plus `datastore.entities.list`
 added 2026-12-14T22:37Z for 2B (ruling `event:ev-df168545de37282ef240`).
-`apidFlagsRead` (`datastore.entities.get`, `datastore.entities.list`) applies on `omi-flags`.
+`apidFirestoreGet` also holds `datastore.databases.get`, added 2026-12-15T03:25Z with David's
+approval (role etag `BwZio7RVwB4=`; KB `projects/backend-target-architecture/evidence/2026-12-15-apid-firestore-transaction-permission.md`).
+`docstore` runs tenant reads in `RunTransaction`, and Firestore client v1.29.2 opens it with an
+explicit `BeginTransaction`, which needs that permission: a dev rehearsal answered 403 without it.
+`apidFlagsRead` (`datastore.entities.get`, `datastore.entities.list`) applies on `omi-flags`. The
+flag store never opens a transaction there: `edgestore.Flags` reads through `ReadGlobal`
+(`GetAll`) and `ScanGlobal` (a projected query), so get and list suffice.
 Firestore IAM is per database, not per collection.
 Every secret below is an existing key of the `prod-omi-backend-secrets` Secret, which the
 incumbent Cloud Run `backend` also reads. The chart accepts only these names (`canary.secretEnv`,
@@ -208,8 +233,15 @@ incumbent Cloud Run `backend` also reads. The chart accepts only these names (`c
 | Wave | IAM | Env | Why |
 | --- | --- | --- | --- |
 | 2A | none | `GITHUB_TOKEN` (secret ref) | Firmware and desktop feeds refresh GitHub release lists on a shared Redis cache miss. Without the token the anonymous GitHub limit applies. The pointers, manifests and update policy are single-document gets. |
-| 2B | `datastore.entities.list` on `omi-uc1` (added, above) | 2A, plus `ADMIN_KEY` (secret ref), `ADMIN_KEY_AUTH_ENABLED=true`, `GOOGLE_MAPS_API_KEY` (secret ref), `MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD=1683` | Tenant routes run queries in read-only transactions, and trends and announcements scan. Firebase routes also accept Python's `<ADMIN_KEY><uid>` form (the parity harness's principal), and Python enables it when the variable is unset. Go needs the literal `true`; David approved it for prod-omi-apid in the same ruling. Three routes accept only the admin key. `static-map` calls Google Maps. The two literals are the incumbent's values. |
+| 2B | `datastore.entities.list` and `datastore.databases.get` on `omi-uc1` (added, above) | 2A, plus `ADMIN_KEY` (secret ref), `ADMIN_KEY_AUTH_ENABLED=true`, `GOOGLE_MAPS_API_KEY` (secret ref), `MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD=1683` | Tenant routes run queries in read-only transactions, and trends and announcements scan. Firebase routes also accept Python's `<ADMIN_KEY><uid>` form (the parity harness's principal), and Python enables it when the variable is unset. Go needs the literal `true`; David approved it for prod-omi-apid in the same ruling. Three routes accept only the admin key. `static-map` calls Google Maps. The two literals are the incumbent's values. |
 | 2C | as 2B | 2B, plus `ENCRYPTION_SECRET` (secret ref), `REVIEW_SURFACE_MODE=on` | These units decrypt user content; the chart refuses them without the key. |
+| 2D | as 2B | as 2C | Every 2D unit already loads for 2B and 2C; `migrate-staged`'s dry-run inventory reads tenant data. |
+| receipts-wait | 2B, plus `roles/cloudsql.instanceUser` on `prod-jobs` (held, condition `prod-jobs-only`), the IAM database user `apid-runtime@based-hardware.iam` (exists), and `apid-reader-grants.sql` applied for it (not observable at `ro-prod`) | 2C, plus `APID_DATABASE_URL=postgres://apid-runtime%40based-hardware.iam@172.25.29.2:5432/workerd?sslmode=require` and `APID_DATABASE_IAM_AUTH=true` | Postgres for Go Batch session status (`prod-jobs` private IP, IAM login, #28610), Redis (the existing refs: the `rl:sync_job_poll` counter, notes and wakes), the flag store (`receipt_long_poll`; off answers 404), and Firestore `sync_http_jobs` and `account_deletions` gets. There is no database password: the chart refuses one in the URL, and it requires `sslmode=require` or stricter. |
+
+receipts-wait needs an apid image containing #28598 (the unit) and #28610 (the IAM login), and
+the grants applied. `values-prod.yaml` loads the unit, so an install from an image without
+them fails readiness and rolls back on its own, and so does an install before the grants.
+Merge this after both, and apply the grants first.
 
 Firebase ID tokens need nothing new. Every unit except desktop opens Firestore, which installs
 the Firebase verifier for `FIRESTORE_PROJECT` against Google's published keys. The production
@@ -223,26 +255,83 @@ marker, a get.
    `backend/main.py` as `[{"method", "path"}]` with `OMI_ROLE=all` under the hermetic bootstrap
    in `backend/scripts/export_openapi.py`. Then run `python3 wave_plan.py audit apid.json python.json`.
    It must say `clean`. The `shadowed` lines are Python templates that read a literal wave path
-   as an id: today the PUT and DELETE announcement handlers, PATCH and DELETE goals, and DELETE
-   conversations, 12 lines in all. apid answers those nonsense requests 405 where Python looks up
+   as an id: today the PUT and DELETE announcement handlers, PATCH and DELETE goals, DELETE
+   conversations, and for 2D GET, PATCH and DELETE action items, GET candidates and DELETE staged
+   tasks, 18 lines in all. apid answers those nonsense requests 405 where Python looks up
    the id. Review them; they do not block.
-2. `values-prod.yaml` already loads waves 2A to 2C (`python3 wave_plan.py values --wave 2C`),
+2. `values-prod.yaml` loads every wave (`python3 wave_plan.py values --wave receipts-wait`),
    installed like any apid release, while update-policy serves. Loading units routes nothing. On
-   2026-12-14 the production build booted dark with all 14 units, exactly this env and placeholder
-   secrets, against the Firestore emulator and Redis. `/readyz` answered 200. A later wave needs
-   only the map stages below.
+   2026-12-14 the production build booted dark with the 14 units of 2C, exactly that env and
+   placeholder secrets, against the Firestore emulator and Redis. `/readyz` answered 200. The
+   emulator enforces no IAM, so that boot proves nothing about permissions: the first tenant
+   request at 2B is the first transaction apid begins in prod. Run an early gate then (below). 2D
+   adds no unit. Before staging any wave, confirm that the running pods' `--allowlist=` argument
+   includes the wave's units (`kubectl get pods -o json`, at `ro-prod`).
 3. `omi-deployer` steps the map one stage at a time:
-   `python3 wave_plan.py plan MAP.json --wave 2A --from-weight 0 --to-weight 10`, then `10 -> 100`.
+   `python3 wave_plan.py plan MAP.json --wave 2A --from-weight 0 --to-weight 10`, then `10 -> 100`
+   (receipts-wait: `10 -> 50 -> 100`).
    The plan refuses a skipped stage, drift, and a live rule that already names a wave path or sits
    under a wave `/*`. It also refuses any wave path that does not fall through to `backend`.
-   `/v4/listen`, `/v2/sync-local-files/*` and other services' rules are never touched.
-4. After each window run `python3 wave_plan.py gate OBS.json --wave 2A --revision <rev> --weight 10`.
-   The observation is `canary.py`'s shape with `"wave": "2A"` in place of `path`. It also carries
-   `parity.routes_sampled` (`"GET <pattern>"` strings) and `canary.non_get.status_404` (a non-GET
-request under a wave `/*` that neither service mounts). The limits are `canary.json`'s, except that
-   the content type is left to parity, because a wave mixes XML, redirects and JSON. Here
-   `non_get` counts methods other than GET and HEAD. Every GET route needs a parity sample, else
-   HOLD. Any breach returns `ROLLBACK`; the inverse from any stage is `plan --to-weight 0`.
+   `/v4/listen`, the sync service's rule and other services' rules are never touched.
+4. After each window, build the observation and gate it (below).
+
+### Gate and observation
+
+**Live parity is status-level only.** It comes from load-balancer request logs, which carry
+the method, URL, status and latency of each request but never bodies or headers. Body and
+header parity is the pre-merge parity suite's job (`scripts/parity`); the live gate cannot see
+a wrong body served with the right status.
+
+At the `ro-prod` tier (`source ~/.local/bin/gcp-agent-env.sh ro-prod`), with a window that
+ended at least 5 minutes ago (60 minutes for a stage decision):
+
+```
+python3 wave_observe.py --wave 2A --weight 10 --start <UTC> --end <UTC> [--baseline PREVIOUS_OBS.json] > OBS.json
+python3 wave_plan.py gate OBS.json --wave 2A --revision <omi_image_revision> --weight 10 \
+    [--accept-unobserved "GET /v2/agent/status" ...]
+```
+
+`wave_observe.py` reads the api.omi.me load-balancer logs for the wave's paths (`gcloud logging
+read`, fields projected, URLs kept in memory) and the apid pods (`kubectl get pods` for revisions,
+restarts and the memory limit, `kubectl top pods` for memory). It splits requests into the apid
+and `backend` arms by backend service and judges each route:
+
+| Level | When | Mismatch (rolls back) |
+| --- | --- | --- |
+| `url` | some request URL was answered on both arms | a status code apid returned for a URL that the incumbent never returned for it |
+| `pattern` | apid answered, no URL on both arms | a status class apid returned that the incumbent never returned for the route pattern; at 100% the incumbent classes come from `--baseline` |
+| `unpaired` | apid answered, the incumbent did not, even in `--baseline` | HOLD |
+| `unobserved` | apid answered nothing in the window | HOLD, listed with the incumbent's request count |
+
+The gate reports each route's level. A wave's `canary.non_get` counts apid requests on its paths
+that no wave route serves: a method the wave does not list there (a GET on a 2D POST path, for
+instance; HEAD belongs to a GET route) or a path under a wave `/*` that no route matches. Each
+must be a 405, a 404 or an OPTIONS preflight at 200 or 400, else `ROLLBACK`.
+
+An early read, for example a 5-minute window right after a stage, is allowed. It returns `HOLD`
+for `window` and sample size, but a 5xx, latency, method, parity or pod breach still returns
+`ROLLBACK`: breaches are judged before data sufficiency.
+
+`--accept-unobserved "<METHOD pattern>"` (repeatable) is the one override. It turns `HOLD` into
+the next stage only when every remaining hold reason is an accepted unobserved route, and the
+result echoes `accepted_unobserved` so the stage receipt records them. There is no threshold and
+no automatic acceptance: the lead decides at stage time from the incumbent counts. No flag
+overrides a 5xx, latency, method, parity or pod breach; each returns `ROLLBACK` to 0, and the
+inverse from any stage is `plan --to-weight 0`.
+
+The limits are `canary.json`'s, except that the content type is left out (a wave mixes XML,
+redirects and JSON), plus each wave's own `stages` and `slo` in `waves.json`. receipts-wait
+holds an empty wait about 20 s by design (incumbent day of 2026-12-14: 2,023,561 requests, 5
+5xx, 243 404, p50 20.04 s), so its p99 limit is 25,000 ms, under the load balancer's 30 s
+timeout. It also rolls back on any apid container restart, or on a pod using more than 80% of
+its memory limit. At 100% it holds about 417 waits in flight.
+
+What the collector cannot see: bodies and headers; apid's handler time (load-balancer latency
+includes the client's transfer, which is why the 2A downloads show multi-second p99s on the
+incumbent); memory between samples (`kubectl top` reads the moment of collection); and log
+entries not yet ingested. Restarts are cumulative per pod, so a pod from before the window
+counts its old restarts too. Reads use `ro-prod`; only `gcloud compute url-maps validate` and
+the patch itself use the `human` tier.
 
 Installs and rollbacks roll under live traffic (Prod wiring, above). They refuse only a release
 that would drop a unit a live route still needs.

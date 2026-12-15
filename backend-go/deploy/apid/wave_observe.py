@@ -1,0 +1,270 @@
+"""Build one wave stage's gate observation (OBS.json) from production reads.
+
+Reads only, at the `ro-prod` agent tier: the api.omi.me load-balancer request logs for the
+wave's paths over one window, and the apid pods (`kubectl get` and `kubectl top`). Prints the
+observation `wave_plan.py gate` takes. Request URLs stay in memory; only counts are printed.
+
+  source ~/.local/bin/gcp-agent-env.sh ro-prod
+  python3 wave_observe.py --wave 2A --weight 10 --start 2026-12-15T03:00:00Z --end 2026-12-15T04:00:00Z \
+      [--baseline PREVIOUS_OBS.json] > OBS.json
+
+Parity here is status-level: load-balancer logs carry method, URL, status and latency, never
+bodies or headers. Body parity is the pre-merge parity suite's job (`scripts/parity`). Per route:
+
+  url         some request URL was answered on both arms; a status code apid returned for a
+              URL that the incumbent never returned for that URL is a mismatch
+  pattern     apid answered but no URL was seen on both arms; a status class (2xx..5xx) apid
+              returned that the incumbent never returned for the route pattern is a mismatch
+              (at 100% the incumbent classes come from --baseline)
+  unpaired    apid answered and the incumbent has no answers for the pattern, even in --baseline
+  unobserved  apid answered nothing in the window; reported with the incumbent's count
+
+What it cannot see: bodies and headers, apid's own handler latency (the load balancer's latency
+includes the client), memory between `kubectl top` samples (it reads the moment of collection),
+and log entries not yet ingested (the window must end at least 5 minutes ago).
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+import json
+import math
+from pathlib import Path
+import re
+import subprocess
+import sys
+from urllib.parse import urlsplit
+
+import canary
+import wave_plan
+
+PROJECT = canary.CONTRACT['project']
+HOST = canary.CONTRACT['host']
+KUBE_CONTEXT = f'gke_{PROJECT}_us-central1_prod-omi-gke'
+NAMESPACE = 'prod-omi-backend'
+SELECTOR = 'app.kubernetes.io/name=apid,app.kubernetes.io/instance=prod-omi-apid'
+FIELDS = ('httpRequest.requestMethod', 'httpRequest.status', 'httpRequest.latency',
+          'httpRequest.requestUrl', 'resource.labels.backend_service_name')
+LOG_LAG = timedelta(minutes=5)
+PREFLIGHT = canary.CONTRACT['slo']['corsPreflight']
+
+
+def _pattern_re(pattern: str) -> re.Pattern:
+    return re.compile('^' + re.sub(r'\\\{[^/]+?\\\}', '[^/]+', re.escape(pattern)) + '$')
+
+
+def _path_re(url_path: str) -> str:
+    """One URL-map path as a regex over the path: exact, or `prefix/*` (which excludes `prefix`)."""
+    if url_path.endswith('/*'):
+        return re.escape(url_path[:-1]) + '.*'
+    return re.escape(url_path)
+
+
+def log_filter(w: dict, start: str, end: str) -> str:
+    paths = '|'.join(_path_re(p) for p in wave_plan.paths(w))
+    return ' AND '.join([
+        'resource.type="http_load_balancer"',
+        f'resource.labels.url_map_name="{canary.CONTRACT["urlMap"]}"',
+        f'httpRequest.requestUrl=~"^https://{re.escape(HOST)}({paths})([?#]|$)"',
+        f'timestamp>="{start}"', f'timestamp<"{end}"',
+    ])
+
+
+def _latency_ms(value: str) -> float | None:
+    """The load balancer writes latency as a duration string, e.g. `0.012345s`."""
+    m = re.fullmatch(r'(\d+(?:\.\d+)?)s', value or '')
+    return float(m.group(1)) * 1000 if m else None
+
+
+def _p99(latencies: list[float]) -> float:
+    if not latencies:
+        return 0
+    ordered = sorted(latencies)
+    return round(ordered[math.ceil(0.99 * len(ordered)) - 1], 1)
+
+
+def _class(status: int) -> str:
+    return f'{status // 100}xx'
+
+
+def aggregate(w: dict, weight: int, window_minutes: int, entries, baseline: dict | None = None) -> dict:
+    """The observation from (method, status, latency, url, backend_service_name) tuples.
+
+    Pure: the tests drive it with fixtures. `entries` is any iterable, so the log stream is
+    aggregated as it arrives.
+    """
+    routes = [(wave_plan.route_key(r), r['method'], _pattern_re(r['pattern'])) for r in w['routes']]
+    heads = {rx.pattern for _, m, rx in routes if m == 'HEAD'}
+
+    def route(method: str, path: str) -> str | None:
+        # Go's ServeMux answers HEAD on a GET route, so HEAD there belongs to the route.
+        for k, m, rx in routes:
+            if rx.match(path) and (method == m or (method == 'HEAD' and m == 'GET' and rx.pattern not in heads)):
+                return k
+        return None
+
+    paths = [re.compile('^' + _path_re(p) + '$') for p in wave_plan.paths(w)]
+    canary_be, incumbent_be = canary.CONTRACT['canaryBackendService'], canary.CONTRACT['incumbentBackendService']
+    arms = {a: {'requests': 0, 'status_5xx': 0, 'no_status': 0, 'latencies': []} for a in ('canary', 'incumbent')}
+    foreign = {'requests': 0, 'status_405': 0, 'status_404': 0, PREFLIGHT['countField']: 0}
+    other_backends: dict = defaultdict(int)
+    per = {k: {'canary': 0, 'incumbent': 0, 'ms': {'canary': [], 'incumbent': []}, 'classes': {'canary': set(), 'incumbent': set()},
+               'urls': defaultdict(lambda: {'canary': set(), 'incumbent': set()})} for k, _, _ in routes}
+    for method, status, latency, url, backend in entries:
+        parts = urlsplit(url)
+        if parts.hostname != HOST or not any(p.match(parts.path) for p in paths):
+            continue
+        arm = 'canary' if backend == canary_be else 'incumbent' if backend == incumbent_be else None
+        if arm is None:
+            other_backends[backend or '(none)'] += 1
+            continue
+        code = int(status) if str(status).isdigit() else None
+        key = route(method, parts.path)
+        if key is None:
+            if arm == 'canary':
+                foreign['requests'] += 1
+                if code in (405, 404):
+                    foreign[f'status_{code}'] += 1
+                elif method == PREFLIGHT['method'] and code in PREFLIGHT['statuses']:
+                    foreign[PREFLIGHT['countField']] += 1
+            continue
+        a = arms[arm]
+        a['requests'] += 1
+        ms = _latency_ms(latency)
+        if ms is not None:
+            a['latencies'].append(ms)
+            per[key]['ms'][arm].append(ms)
+        if code is None:
+            a['no_status'] += 1  # e.g. the client left before any response
+            continue
+        a['status_5xx'] += code >= 500
+        r = per[key]
+        r[arm] += 1
+        r['classes'][arm].add(_class(code))
+        r['urls'][parts.path + ('?' + parts.query if parts.query else '')][arm].add(code)
+    carried = (baseline or {}).get('parity', {}).get('routes', {})
+    judged = {}
+    for key, _, _ in routes:
+        r = per[key]
+        incumbent_classes = r['classes']['incumbent'] or set(carried.get(key, {}).get('incumbent_classes', []))
+        paired = [u for u in r['urls'].values() if u['canary'] and u['incumbent']]
+        if not r['canary']:
+            level, samples, mismatches = 'unobserved', 0, 0
+        elif paired:
+            level, samples = 'url', len(paired)
+            mismatches = sum(1 for u in paired if u['canary'] - u['incumbent'])
+        elif incumbent_classes:
+            level, samples = 'pattern', r['canary']
+            mismatches = len(r['classes']['canary'] - incumbent_classes)
+        else:
+            level, samples, mismatches = 'unpaired', 0, 0
+        judged[key] = {'level': level, 'samples': samples, 'mismatches': mismatches,
+                       'canary_requests': r['canary'], 'incumbent_requests': r['incumbent'],
+                       'canary_classes': sorted(r['classes']['canary']), 'incumbent_classes': sorted(incumbent_classes),
+                       'canary_p99_ms': _p99(r['ms']['canary']), 'incumbent_p99_ms': _p99(r['ms']['incumbent'])}
+    out = {'wave': w['name'], 'weight': weight, 'window_minutes': window_minutes,
+           'canary': {**_arm(arms['canary']), 'non_get': foreign},
+           'incumbent': _arm(arms['incumbent']),
+           'parity': {'level': 'status', 'routes': judged}}
+    if other_backends:
+        out['other_backends'] = dict(other_backends)
+    if baseline is not None:
+        prior = baseline['incumbent'] if baseline['incumbent']['requests'] else baseline.get('baseline')
+        if prior:
+            out['baseline'] = {k: prior[k] for k in ('requests', 'status_5xx', 'p99_ms')}
+    return out
+
+
+def _arm(a: dict) -> dict:
+    return {'requests': a['requests'], 'status_5xx': a['status_5xx'], 'no_status': a['no_status'],
+            'p99_ms': _p99(a['latencies'])}
+
+
+_UNITS = {'': 1, 'Ki': 2**10, 'Mi': 2**20, 'Gi': 2**30, 'K': 10**3, 'M': 10**6, 'G': 10**9}
+
+
+def _bytes(quantity: str) -> int:
+    m = re.fullmatch(r'(\d+(?:\.\d+)?)(Ki|Mi|Gi|K|M|G|)', quantity)
+    if not m:
+        raise ValueError(f'unexpected memory quantity {quantity!r}')
+    return int(float(m.group(1)) * _UNITS[m.group(2)])
+
+
+def pods(pod_list: dict, top: str) -> tuple[list[str], dict]:
+    """Revisions, and restarts and memory, from `kubectl get pods -o json` and `kubectl top pods --no-headers`."""
+    items = pod_list['items']
+    if not items:
+        raise ValueError('no apid pods')
+    revisions = sorted({p['metadata']['labels'].get('omi_image_revision', '') for p in items})
+    restarts, limits = 0, set()
+    for p in items:
+        apid = [c for c in p['spec']['containers'] if c['name'] == 'apid']
+        if len(apid) != 1 or 'memory' not in apid[0].get('resources', {}).get('limits', {}):
+            raise ValueError('every apid pod needs one apid container with a memory limit')
+        limits.add(_bytes(apid[0]['resources']['limits']['memory']))
+        restarts += sum(s['restartCount'] for s in p.get('status', {}).get('containerStatuses', []))
+    used = [_bytes(line.split()[2]) for line in top.splitlines() if line.strip()]
+    if len(used) != len(items) or len(limits) != 1:
+        raise ValueError('kubectl top must cover every apid pod, under one memory limit')
+    return revisions, {'pods': len(items), 'restarts': restarts, 'max_memory_bytes': max(used),
+                       'memory_limit_bytes': limits.pop()}
+
+
+def _run(argv: list[str]) -> str:
+    return subprocess.run(argv, check=True, capture_output=True, text=True).stdout
+
+
+def _entries(flt: str):
+    """Stream projected log fields, one tab-separated line per request."""
+    argv = ['gcloud', 'logging', 'read', flt, f'--project={PROJECT}', '--order=asc',
+            '--format=value(' + ','.join(FIELDS) + ')']
+    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, text=True)
+    for line in proc.stdout:
+        fields = line.rstrip('\n').split('\t')
+        if len(fields) == len(FIELDS):
+            yield fields
+    if proc.wait():
+        raise RuntimeError(f'gcloud logging read exited {proc.returncode}')
+
+
+def _utc(value: str) -> datetime:
+    t = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    if t.tzinfo is None:
+        raise ValueError('give times in UTC, e.g. 2026-12-15T03:00:00Z')
+    return t.astimezone(timezone.utc)
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--wave', required=True)
+    parser.add_argument('--weight', type=int, required=True)
+    parser.add_argument('--start', required=True)
+    parser.add_argument('--end', required=True)
+    parser.add_argument('--baseline', type=Path, help="the previous stage's observation (incumbent and its classes)")
+    parser.add_argument('--context', default=KUBE_CONTEXT)
+    args = parser.parse_args(argv)
+    try:
+        w = wave_plan.wave(args.wave)
+        start, end = _utc(args.start), _utc(args.end)
+        if not start < end <= datetime.now(timezone.utc) - LOG_LAG:
+            raise ValueError('the window must be non-empty and end at least 5 minutes ago (log ingestion lag)')
+        baseline = json.loads(args.baseline.read_text()) if args.baseline else None
+        iso = lambda t: t.strftime('%Y-%m-%dT%H:%M:%SZ')
+        obs = aggregate(w, args.weight, int((end - start).total_seconds() // 60),
+                        _entries(log_filter(w, iso(start), iso(end))), baseline)
+        kube = ['kubectl', f'--context={args.context}', '-n', NAMESPACE]
+        revisions, pod_health = pods(json.loads(_run([*kube, 'get', 'pods', '-l', SELECTOR, '-o', 'json'])),
+                                     _run([*kube, 'top', 'pods', '-l', SELECTOR, '--no-headers']))
+        obs.update(revisions=revisions, pods=pod_health, window={'start': iso(start), 'end': iso(end)})
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as exc:
+        print(f'error: {exc}', file=sys.stderr)
+        return 2
+    json.dump(obs, sys.stdout, indent=2, sort_keys=True)
+    print()
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

@@ -1,16 +1,16 @@
 """Stage whole domain-unit waves of apid's read-only routes on api.omi.me.
 
 The update-policy canary (canary.py) moves one path through 0, 1, 10, 50 and 100. A wave moves
-every path in one waves.json entry at once through 0, 10 and 100, with the same instant inverse
+every path in one waves.json entry at once through 0, 10 and 100 (or the wave's own `stages`), with the same instant inverse
 to 0 (ruling event:ev-73f94d3ea8b259915710). Pure functions; no cloud reads or writes. The
-deployer supplies the URL-map snapshot, the route dumps and the observations, and applies the
+deployer supplies the URL-map snapshot, the route dumps and the observations (wave_observe.py), and applies the
 printed patch itself behind the map fingerprint.
 
   python3 wave_plan.py audit APID_ROUTES.json PYTHON_ROUTES.json
   python3 wave_plan.py values --wave 2A
   python3 wave_plan.py current URLMAP.json --wave 2A
   python3 wave_plan.py plan URLMAP.json --wave 2A --from-weight 0 --to-weight 10
-  python3 wave_plan.py gate OBSERVATION.json --wave 2A --revision <40 hex> --weight 10
+  python3 wave_plan.py gate OBSERVATION.json --wave 2A --revision <40 hex> --weight 10 [--accept-unobserved "GET /x" ...]
   python3 wave_plan.py guard URLMAP.json MANIFEST.yaml   # gcp_backend.yml apid-install/rollback
 
 A URL-map path rule matches every method. A path therefore joins a wave only if Python serves
@@ -32,6 +32,20 @@ CONTRACT = json.loads((Path(__file__).parent / 'waves.json').read_text())
 STAGES = tuple(CONTRACT['stages'])
 WAVES = {w['name']: w for w in CONTRACT['waves']}
 SLO = {**canary.CONTRACT['slo'], **CONTRACT['sloOverrides']}
+
+
+def stages(w: dict) -> tuple:
+    """A wave's stages: the contract default (0, 10, 100) unless the wave names its own."""
+    return tuple(w.get('stages', CONTRACT['stages']))
+
+
+def slo(w: dict) -> dict:
+    """canary.json's limits, the wave-wide overrides, then the wave's own (a long poll's p99)."""
+    return {**SLO, **w.get('slo', {})}
+
+
+def route_key(route: dict) -> str:
+    return f"{route['method']} {route['pattern']}"
 
 
 def url_path(route: dict) -> str:
@@ -84,7 +98,7 @@ def current_weight(snapshot: dict, name: str) -> int:
             raise ValueError(f'{p} does not fall through to the backend incumbent')
     if not touching:
         return 0
-    for weight in STAGES[1:]:
+    for weight in stages(w)[1:]:
         if touching == [rule(w, weight)]:
             return weight
     raise ValueError(f'the live rules for wave {name} differ from every reviewed stage')
@@ -93,9 +107,10 @@ def current_weight(snapshot: dict, name: str) -> int:
 def plan(snapshot: dict, name: str, from_weight: int, to_weight: int) -> dict:
     """A fingerprint-fenced patch: forward one stage at a time, or straight back to weight 0."""
     w = wave(name)
-    if from_weight not in STAGES or to_weight not in STAGES:
+    st = stages(w)
+    if from_weight not in st or to_weight not in st:
         raise ValueError('weight is outside the reviewed wave stages')
-    if to_weight > from_weight and STAGES.index(to_weight) != STAGES.index(from_weight) + 1:
+    if to_weight > from_weight and st.index(to_weight) != st.index(from_weight) + 1:
         raise ValueError('a forward change must advance one stage')
     if to_weight < from_weight and to_weight != CONTRACT['inverseWeight']:
         raise ValueError('a backward change must return to weight 0')
@@ -154,20 +169,62 @@ def manifest_allowlist(manifest: str) -> list[str]:
     return found[0].split(',')
 
 
-def gate(observation: dict, name: str, revision: str, weight: int) -> dict:
-    """canary.py's SLO gate over the whole wave, plus a parity sample for every GET route.
+def gate(observation: dict, name: str, revision: str, weight: int, accept_unobserved: tuple = ()) -> dict:
+    """canary.py's SLO gate over a whole wave (wave_observe.py builds the observation).
 
-    `non_get` counts requests on the wave's paths whose method is neither GET nor HEAD. Each
-    must be a 405, a 404 (a path under a wave `/*` that neither service mounts) or a counted
-    preflight.
+    `canary.non_get` counts canary-arm requests on the wave's paths that no wave route serves: a
+    method the wave does not list there (GET on a POST route too), or a path under a wave `/*`
+    that no route matches. Each must be a 405, a 404 or a counted OPTIONS preflight.
+
+    Parity is status-level, from load-balancer logs: per route, `url` when some request URL was
+    answered on both arms, else `pattern` (status classes per route pattern), else `unpaired`
+    (apid answered, the incumbent never did) or `unobserved` (no apid request in the window). Any
+    mismatch rolls back. An unobserved route holds the stage; `accept_unobserved` names routes
+    the lead accepts from the incumbent counts, and turns HOLD into the next stage only when
+    those are the only reasons left. Breaches are never overridden.
     """
     w = wave(name)
-    sampled = set(observation.get('parity', {}).get('routes_sampled', []))
-    missing = tuple(f"parity:{r['method']} {r['pattern']}" for r in w['routes']
-                    if r['method'] == 'GET' and f"{r['method']} {r['pattern']}" not in sampled)
-    return canary.evaluate(observation, revision, weight, in_scope=observation.get('wave') == name,
-                           stages=STAGES, slo=SLO, inverse=CONTRACT['inverseWeight'], thin_extra=missing,
-                           served_nothing=('status_405', 'status_404'))
+    keys = [route_key(r) for r in w['routes']]
+    unknown = set(accept_unobserved) - set(keys)
+    if unknown:
+        raise ValueError(f'--accept-unobserved names routes outside wave {name}: {sorted(unknown)}')
+    routes = observation.get('parity', {}).get('routes', {})
+    if set(routes) != set(keys):
+        raise ValueError('the observation must judge every wave route exactly once')
+    limits, st = slo(w), stages(w)
+    thin, accepted, breaches, samples = [], {}, [], 0
+    for k in keys:
+        level = routes[k]['level']
+        if canary._count(routes[k]['mismatches']):
+            breaches.append(f'parity:{k}')
+        samples += canary._count(routes[k]['samples'])
+        if level == 'unobserved':
+            thin.append(f'unobserved:{k} (incumbent {canary._count(routes[k]["incumbent_requests"])})')
+            if k in accept_unobserved:
+                accepted[thin[-1]] = k
+        elif level == 'unpaired':
+            thin.append(f'unpaired:{k}')
+        elif level not in ('url', 'pattern'):
+            raise ValueError(f'unknown parity level {level!r} for {k}')
+    if 'maxPodRestarts' in limits:
+        pods = observation['pods']
+        if canary._count(pods['restarts']) > limits['maxPodRestarts'] or (
+                canary._count(pods['max_memory_bytes']) > limits['maxMemoryRatio'] * canary._count(pods['memory_limit_bytes'])):
+            breaches.append('pods')
+    # Load-balancer logs carry status codes, not bodies or headers: the per-route status
+    # mismatches above are the whole live parity check (the pre-merge parity suite owns bodies).
+    observation = {**observation, 'parity': {'samples': samples, 'body_mismatches': 0, 'header_mismatches': 0,
+                                             'canary_headers': {}}}
+    result = canary.evaluate(observation, revision, weight, in_scope=observation.get('wave') == name,
+                             stages=st, slo=limits, inverse=CONTRACT['inverseWeight'], thin_extra=tuple(thin),
+                             served_nothing=('status_405', 'status_404'), extra_breaches=tuple(breaches))
+    result['routes'] = {k: routes[k]['level'] for k in keys}
+    result['accepted_unobserved'] = []
+    if result['decision'] == 'HOLD' and accepted and set(result['reasons']) <= set(accepted):
+        nxt = 'SERVING' if weight == st[-1] else 'ADVANCE'
+        result.update(decision=nxt, to_weight=weight if nxt == 'SERVING' else st[st.index(weight) + 1],
+                      accepted_unobserved=[accepted[r] for r in result['reasons']], reasons=[])
+    return result
 
 
 def values(name: str) -> dict:
@@ -257,6 +314,8 @@ def main(argv: list[str]) -> int:
     g.add_argument('--wave', required=True)
     g.add_argument('--revision', required=True)
     g.add_argument('--weight', type=int, required=True)
+    g.add_argument('--accept-unobserved', action='append', default=[], metavar='"METHOD pattern"',
+                   help='accept one unobserved route (repeatable); echoed in the result')
     args = parser.parse_args(argv)
     try:
         if args.command == 'audit':
@@ -272,7 +331,8 @@ def main(argv: list[str]) -> int:
         elif args.command == 'plan':
             result = plan(json.loads(args.snapshot.read_text()), args.wave, args.from_weight, args.to_weight)
         else:
-            result = gate(json.loads(args.observation.read_text()), args.wave, args.revision, args.weight)
+            result = gate(json.loads(args.observation.read_text()), args.wave, args.revision, args.weight,
+                          tuple(args.accept_unobserved))
     except (AttributeError, KeyError, OSError, TypeError, ValueError) as error:
         parser.error(str(error))
     print(json.dumps(result, indent=2))
