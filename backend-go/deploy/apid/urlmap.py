@@ -39,7 +39,9 @@ LIMITS = {'rules': 1000, 'predicates': 1000, 'pathTemplateMatch': 100, 'tests': 
 # Priority bands. apid's managed rules sit above every converted rule, so a more specific
 # apid rule always wins; the planners refuse an apid rule that would split another service's.
 CONVERTED_BASE, CONVERTED_STEP = 100_000, 10
-MATCH_KEYS = {'fullPathMatch', 'prefixMatch', 'pathTemplateMatch'}
+# The sole reviewed path regex has a concrete witness for dry diffs and fall-through checks.
+STATUS_POLL = r'^/v2/sync-local-files/bp_go_[a-f0-9]{64}$'
+MATCH_KEYS = {'fullPathMatch', 'prefixMatch', 'pathTemplateMatch', 'regexMatch'}
 PREDICATE_KEYS = {'headerMatches', 'queryParameterMatches', 'ignoreCase'}
 VALUE_KEYS = ('exactMatch', 'regexMatch', 'presentMatch')
 # The unverified readings (see the module doc). Decoding is tried only when a query holds `%`
@@ -93,6 +95,8 @@ def path_predicate(match: dict) -> tuple[str, str]:
     if keys - MATCH_KEYS or len(keys) != 1 or match.get('ignoreCase'):
         raise ValueError(f'unsupported matchRule {sorted(match)}')
     (key,) = keys
+    if key == 'regexMatch' and match[key] != STATUS_POLL:
+        raise ValueError('unsupported matchRule path regex')
     _value_predicates(match)
     return key, match[key]
 
@@ -157,6 +161,8 @@ def match_rule_matches(match: dict, method: str, path: str, reading: tuple = EMP
         return False
     if key == 'fullPathMatch':
         ok = path == value
+    elif key == 'regexMatch':
+        ok = re.fullmatch(value, path) is not None
     elif key == 'prefixMatch':
         ok = path.startswith(value)
     else:
@@ -240,6 +246,8 @@ def _resolve_path_rules(matcher: dict, path: str) -> dict:
 def match_for(url_path: str) -> dict:
     """The route-rule path predicate for a contract path: exact, `prefix*` (any segment
     boundary, e.g. `/v2/sync-local-files/bp_go_*`) or a `{name}` template."""
+    if url_path == STATUS_POLL:
+        return {'regexMatch': url_path}
     if url_path.endswith('*'):
         return {'prefixMatch': url_path[:-1]}
     if '{' in url_path:
@@ -323,6 +331,8 @@ def carried_matches(url_paths: list[str]) -> list[dict]:
 
 def sample(url_path: str) -> str:
     """A concrete request path the contract path matches."""
+    if url_path == STATUS_POLL:
+        return '/v2/sync-local-files/bp_go_' + 'a' * 64
     if url_path.endswith('*'):
         return url_path[:-1] + ('url-map-sample' if url_path.endswith('/*') else 'sample')
     return re.sub(r'\{[^}]*:path\}', 'a/b', re.sub(r'\{[^}:]*\}', 'sample', url_path))
@@ -346,6 +356,8 @@ def rule_samples(matcher: dict) -> list:
 def match_path(m: dict) -> str:
     """The one request path every sampler uses for a matchRule's path predicate."""
     key, value = path_predicate(m)
+    if key == 'regexMatch':
+        return sample(value)
     if key == 'fullPathMatch':
         return value
     if key == 'prefixMatch':
@@ -610,7 +622,9 @@ def managed_weight(matcher: dict, routes: list[tuple[str, str]], priority: int, 
     if len(mine) != 1:
         raise ValueError(f'{description}: more than one live rule')
     (r,) = mine
-    forms = (native_matches(routes), carried_matches(sorted(url_paths)))
+    forms = [native_matches(routes)]
+    if STATUS_POLL not in url_paths:  # a path rule could never have carried this GET-only regex
+        forms.append(carried_matches(sorted(url_paths)))
     if r.get('description') != description or r['priority'] != priority or r['matchRules'] not in forms:
         raise ValueError(f'{description}: the live rule differs from every reviewed form')
     for weight in stages[1:]:

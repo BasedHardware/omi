@@ -281,7 +281,7 @@ builds and checks it (`urlmap.py`, `test_urlmap.py`).
     no request of such a shape arrives that Go would answer differently.
   - **Tests and samples.** A URL-map test holds a path with no query, so a predicated request gets
     no test; the bare path's test still asserts `backend`. Samples percent-encode names and values.
-  - **Regex is read, not emitted.** `resolve` reads a `regexMatch` already in the map. A wave route
+  - **Query and header regexes.** `resolve` reads a `regexMatch` already in the map. A wave route
     takes only `exactMatch` or `presentMatch`, and a map holding a `regexMatch` refuses to be
     sampled, so its dry diff and plans stop: no sampler can produce the requests a regex selects,
     and an unsampled rule would pass the checks unseen.
@@ -400,6 +400,7 @@ Each wave lists its whole cumulative `canary.allowlist`, and each is one path ru
 | receipts-wait | `synchttp-receipts-wait` | 1 (POST) | `/v2/sync-local-files/receipts/wait`, stages 0, 10, 100 (the default; `ruling: R-20261215-01`) |
 | P1 | none (`conversations` already loads) | 1 | route rules only: `GET /v1/conversations` with `statuses` exact `in_progress`, `limit` exact `1` and `offset` exact `0` (the capture poll) |
 | P2 | none | 1 | route rules only: `GET /v1/conversations/{conversation_id}` with `status_poll` exact `1` (the detail status poll) |
+| status-poll | `synchttp-status-poll` | 1 | route rules only, [GET on complete Go Batch handles](#status-poll) |
 
 `GET /v1/conversations/count` left 2C on 2026-12-15 (SCA-9191). Go walks up to 2,000 candidate
 documents (`internal/adapters/conversationviews/collection.go` `Count`) and answers 503 past them
@@ -927,3 +928,22 @@ result, with its `routes` levels and `accepted_unobserved`.
 
 Installs and rollbacks roll under live traffic (Prod wiring, above). They refuse only a release
 that would drop a unit a live route still needs.
+
+### status-poll
+
+SCA-9171 uses one anchored path regex and an exact GET method match. Before sending traffic,
+verify the serving digest and allowlist, confirm Go Batch admission is producing handles,
+and validate the candidate with `gcloud compute url-maps validate --global
+--load-balancing-scheme=EXTERNAL_MANAGED --source=PLAN.yaml` before the nonce-gated probe.
+The [URL map guide](https://cloud.google.com/load-balancing/docs/url-map-concepts) includes
+global external load balancers, while the [REST reference](https://cloud.google.com/compute/docs/reference/rest/v1/urlMaps)
+lists a narrower scope for path regexes. If validation fails, keep the weight at zero.
+A prefix would also move malformed handles. Only GET on a full lowercase 64-hex
+`bp_go_` handle, with or without a query, should reach apid. HEAD, DELETE, release-hold,
+malformed handles, Python jobs and receipt waits must retain their existing targets.
+
+The measured pre-admission baseline for Go handles was zero. The historical Python volume
+does not size this wave. Record the low-traffic acceptance when planning forward and use
+the standard 0 → 10 → 100 stages with a 15-minute window and at least 10 logged requests
+(ruling: R-20261215-01). Check the deletion gate hit share and errors. On regression,
+plan directly to zero. Python retains its session handler.

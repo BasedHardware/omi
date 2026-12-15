@@ -100,7 +100,10 @@ def route_key(route: dict) -> str:
 
 def url_path(route: dict) -> str:
     """The URL-map path for a route: the exact pattern, or a reviewed `prefix/*` for a templated one."""
-    return route.get('urlPath', route['pattern'])
+    path = route.get('urlPath', route['pattern'])
+    if route.get('unit') == 'synchttp-status-poll' and (route['method'] != 'GET' or path != urlmap.STATUS_POLL):
+        raise ValueError('status-poll requires the reviewed GET handle regex')
+    return path
 
 
 def wave(name: str) -> dict:
@@ -449,6 +452,13 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffi
             matcher, routes(w), priority(name), description(name), to_weight, canary.INCUMBENT, canary.TARGET,
             guards(w), guard_priority(name))
         matchers[matchers.index(matcher)] = planned
+        if name == 'status-poll' and to_weight:
+            # The regex quota is shared across every path matcher on this URL map.
+            used = sum('regexMatch' in item for pm in matchers for rule in pm.get('routeRules', [])
+                       for match in rule['matchRules']
+                       for item in (match, *match.get('headerMatches', []), *match.get('queryParameterMatches', [])))
+            if used > 1:
+                raise ValueError('status-poll needs the URL map’s single regex slot')
         return {'fingerprint': snapshot['fingerprint'], 'pathMatchers': matchers,
                 'tests': urlmap.with_tests(snapshot.get('tests', []), canary.CONTRACT['host'], planned)}
     _path_mode(w)
