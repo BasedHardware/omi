@@ -478,6 +478,18 @@ class UIEvidenceTests(unittest.TestCase):
         self.write(en, "class AppLocalizationsEn {\n  String get a => 'B';\n}\n")
         self.commit()
         self.assert_fail(self.run_check(), "no tracked UI screenshot")
+        # F3: deleting a locale from the shared registry app_localizations.dart stays gated.
+        reg = "app/lib/l10n/app_localizations.dart"
+        self.git("checkout", "-q", "--detach", self.base)
+        self.write(reg, "const supportedLocales = [\n  Locale('en'),\n  Locale('fr'),\n];\n")
+        self.commit()
+        self.base = self.git("rev-parse", "HEAD").stdout.strip()
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        self.write(reg, "const supportedLocales = [\n  Locale('en'),\n];\n")
+        self.commit()
+        self.assert_fail(self.run_check(absent_body=True), "no tracked UI screenshot")
+        # F1: nested Sources/*/UI/ Swift files stay gated.
+        self.assertTrue(CHECK.is_ui_source("desktop/macos/Desktop/Sources/Rewind/UI/RewindPage+CaptureHealth.swift", "import Foundation\n"))
 
     def test_path_rules_come_from_the_shared_config(self) -> None:
         shared = json.loads((SCRIPT_DIR / "ui-paths.json").read_text(encoding="utf-8"))

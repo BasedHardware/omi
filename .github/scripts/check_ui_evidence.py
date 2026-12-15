@@ -23,7 +23,7 @@ UI_PATHS = json.loads((Path(__file__).resolve().parent / "ui-paths.json").read_t
 UI_ASSET_SUFFIXES = (".tsx", ".jsx", ".vue", ".css", ".scss", ".html", ".svg", ".png", ".jpg", ".webp")
 UI_PATH_RE = re.compile(
     r"app/lib/(?:pages|widgets|ui|l10n)/.+\.dart"
-    r"|desktop/macos/Desktop/Sources/(?:Views|Components|Theme|UI)/.+\.swift"
+    r"|desktop/macos/Desktop/Sources/(?:.*/)?(?:Views|Components|Theme|UI)/.+\.swift"
     r"|desktop/macos/Desktop/Sources/.*(?:View|ViewController|Window|Panel)\.swift"
     r"|desktop/windows/src/renderer/.+\.(?:tsx|jsx|css|scss|html|svg|png|jpg|webp)"
     r"|desktop/windows/src/.+\.tsx"
@@ -219,8 +219,11 @@ def translation_fill(relative: str, changed: set[str]) -> bool:
 
 
 def l10n_deletion_only(root: Path, base: str, head: str, relative: str) -> bool:
-    """A string table edit that adds no line: keys and members are only removed."""
-    if not L10N_TABLE_RE.fullmatch(relative):
+    """A per-locale string table edit that adds no line: keys and members are only removed.
+
+    Excludes app_localizations.dart (the supportedLocales registry) so deleting a locale stays gated.
+    """
+    if not L10N_LOCALE_RE.fullmatch(relative):
         return False
     fields = git(root, "diff", "--numstat", "--no-renames", f"{base}...{head}", "--", relative).split()
     return len(fields) >= 3 and fields[0] == "0" and fields[1] not in ("0", "-")

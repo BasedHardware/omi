@@ -184,7 +184,7 @@ function swiftUI(source) {
 // uses a drawing API, a @Published property or a string literal. Any unreadable
 // source, malformed or truncated patch, or rename fails closed.
 const SWIFT_STATE_FILE = /^desktop\/macos\/Desktop\/Sources\/(?:.*\/)?(?:AppState|AppState\+[^/]+|[^/]*(?:Service|Manager|Store|Monitor)|[^/]*Capture[^/]*)\.swift$/;
-const SWIFT_VIEW_CONFORMANCE = /:\s*(?:[\w.]+\s*,\s*)*View\b|\bvar\s+body\s*:/;
+const SWIFT_VIEW_CONFORMANCE = /(?::|->)\s*(?:some\s+|any\s+)?(?:[\w.]+\s*,\s*)*(?:View|ViewModifier|Shape|InsettableShape|ShapeStyle|ButtonStyle|PrimitiveButtonStyle|ToggleStyle|LabelStyle|TextFieldStyle|PickerStyle|ProgressViewStyle|MenuStyle|Scene|App|NSViewRepresentable|NSViewControllerRepresentable|UIViewRepresentable|UIViewControllerRepresentable)\b|\b(?:var|func)\s+body\s*[:(]|@ViewBuilder\b/;
 const SWIFT_STATE_LINE_UI = new RegExp(`(?:${SWIFT_UI_USE.source})|(?:${SWIFT_UI_TYPE.source})|@Published\\b|${STRING_MASK}`);
 function swiftStateHunksInert(file, baseSource, headSource) {
   if (!SWIFT_STATE_FILE.test(file.filename) || isUI(file.filename) || file.previous_filename
@@ -227,7 +227,7 @@ const DART_NON_UI_HELPER_PATH = new RegExp(UI_PATHS.dart_non_ui_helper.path);
 const DART_UI_IMPORT = new RegExp(UI_PATHS.dart_non_ui_helper.ui_import, 'm');
 const DART_UI_SYMBOL = new RegExp(UI_PATHS.dart_non_ui_helper.ui_symbol);
 const dartPureAnalytics = source => !DART_UI_IMPORT.test(source) && !DART_UI_SYMBOL.test(source);
-const isUI = path => !GENERATED_API_FILES.has(path) && !TEST_SOURCE.test(path) && !isInternalUI(path) && (/^(app\/lib\/(pages|widgets|ui|l10n)\/|desktop\/macos\/Desktop\/(Sources\/(Views|Components|Theme|UI)\/|Resources\/)|desktop\/windows\/src\/(components|pages|views|styles)\/|web\/[^/]+\/(app|src)\/.*\.(tsx|jsx|vue|css|scss|html|svg|png|jpg|webp)$|frontend\/.*\.(tsx|jsx|vue|css|scss|html|svg|png|jpg|webp)$)/.test(path)
+const isUI = path => !GENERATED_API_FILES.has(path) && !TEST_SOURCE.test(path) && !isInternalUI(path) && (/^(app\/lib\/(pages|widgets|ui|l10n)\/|desktop\/macos\/Desktop\/(Sources\/(?:.*\/)?(Views|Components|Theme|UI)\/|Resources\/)|desktop\/windows\/src\/(components|pages|views|styles)\/|web\/[^/]+\/(app|src)\/.*\.(tsx|jsx|vue|css|scss|html|svg|png|jpg|webp)$|frontend\/.*\.(tsx|jsx|vue|css|scss|html|svg|png|jpg|webp)$)/.test(path)
   || /^desktop\/macos\/Desktop\/Sources\/.*(View|ViewController|Window|Panel)\.swift$/.test(path)
   || /^desktop\/windows\/src\/renderer\/.*\.(tsx|jsx|css|scss|html|svg|png|jpg|webp)$/.test(path)
   || /\.(figma|sketch)$/.test(path));
@@ -300,7 +300,7 @@ function approverDecisions(comments, reviews, headSha, commits) {
     const [, verb, prefix] = APPROVER_IDS.has(c.user?.id) && typeof c.body === 'string' && c.body.trim().match(COMMAND) || [];
     if (!verb) continue;
     decisions.push({verb, sha:resolveSha(verb, prefix, headSha, commits), login:approverName(c.user),
-      at:Date.parse(c.created_at) || 0, kind:0, id:c.id});
+      at:Date.parse(c.updated_at || c.created_at) || 0, kind:0, id:c.id});
   }
   for (const r of reviews || []) {
     const verb = {APPROVED:'approve', CHANGES_REQUESTED:'reject'}[r.state];
@@ -429,10 +429,7 @@ async function classifyUIFile(github, repo, file, baseSha, headSha, mergeBase, e
       if (ui && plain && SWIFT_STATE_FILE.test(path)) {
         // The patch is relative to the merge base, so its lines are checked there.
         const [before, after] = await readSides(github, repo, path, sidesOf(file, mergeBase, headSha));
-        if (swiftStateHunksInert(file, before, after)) {
-          file.swiftStateHunks = true;
-          continue;
-        }
+        if (swiftStateHunksInert(file, before, after)) continue;
       }
       file.ui ||= ui;
     }

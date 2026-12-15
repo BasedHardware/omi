@@ -2074,3 +2074,37 @@ test('UI path rules live in ui-paths.json, shared with check_ui_evidence.py and 
   await run(f);
   assert.equal(f.statuses.at(-1).state,'failure');
 });
+
+test('panel F1: SwiftUI view extensions (some View) and nested Sources/*/UI/ stay gated', async () => {
+  const path = 'desktop/macos/Desktop/Sources/Rewind/UI/RewindPage+CaptureHealth.swift';
+  const before = 'import SwiftUI\nextension RewindPage {\n  var captureBadge: some View {\n    let tint = Ink.listeningGreen\n    return Circle().fill(tint)\n  }\n}\n';
+  const after = before.replace('Ink.listeningGreen', 'Ink.errorRed');
+  const patch = '@@ -3,3 +3,3 @@\n   var captureBadge: some View {\n-    let tint = Ink.listeningGreen\n+    let tint = Ink.errorRed\n     return Circle().fill(tint)';
+  // Even outside Sources/*/UI/, some View prevents Swift state-file hunk release.
+  const outside = 'desktop/macos/Desktop/Sources/RewindPage+CaptureHealth.swift';
+  for (const filename of [path, outside]) {
+    const f = filesFixture([{filename, status:'modified', patch}]);
+    const blobs = {[`${f.p.base.sha}:${filename}`]: before, [`${f.p.head.sha}:${filename}`]: after};
+    f.github.rest.repos.getContent = async ({path:p, ref}) => {
+      if (blobs[`${ref}:${p}`] !== undefined) return {data:{encoding:'base64',size:blobs[`${ref}:${p}`].length,content:Buffer.from(blobs[`${ref}:${p}`]).toString('base64')}};
+      throw Object.assign(new Error('not found'), {status:404});
+    };
+    await run(f);
+    assert.equal(f.statuses.at(-1).state, 'failure', filename);
+  }
+});
+
+test('panel F2: editing an older /approve-ui comment to /reject-ui after an APPROVED review withdraws approval', () => {
+  const editedReject = {
+    id: 1, user: {id: 106255197, login: 'aryanorastar'},
+    body: `/reject-ui ${pr.head.sha}`,
+    created_at: '2026-12-15T10:00:00Z',
+    updated_at: '2026-12-15T12:00:00Z',
+  };
+  const laterApproveReview = {
+    id: 2, user: {id: 43514161, login: 'kodjima33'},
+    state: 'APPROVED', commit_id: pr.head.sha,
+    submitted_at: '2026-12-15T11:00:00Z',
+  };
+  assert.equal(decision({...pr, user: actor}, ui, [], [editedReject], [laterApproveReview]).allowed, false);
+});
