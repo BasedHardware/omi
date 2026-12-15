@@ -500,7 +500,7 @@ def image_only_plan(reader, revision, old_image, new_image, *, attestation=None,
 
     def other_workloads():
         return [body(reader.obj('ConfigMap', 'prod-omi-backend-config', NS)),
-                body(reader.obj('Deployment', 'prod-omi-neg-coverage-exporter', 'prod-omi-monitoring'))]
+                body(reader.obj('Deployment', 'neg-coverage-exporter', 'prod-omi-monitoring'))]
 
     outside = other_workloads()
     require(all(doc is not None for doc in outside), 'image_only_scope_missing')
