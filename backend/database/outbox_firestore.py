@@ -701,12 +701,12 @@ class FirestoreEnrichmentOutbox:
         return self._mutate(claim.row_id, renew)
 
     def record_summary(self, claim: Claim) -> bool:
-        """Enrichment-only: this lease delivered the first summary, so ``ack`` keeps a dormant receipt."""
+        """Record delivery before ack so a replacement lease retains the first-summary receipt."""
 
         def seen(old):
             if not _holds(old, claim):
                 return old, False
-            return {**old, 'summary_seen_by': claim.lease_token}, True
+            return {**old, 'summary_seen': True, 'summary_seen_by': claim.lease_token}, True
 
         return self._mutate(claim.row_id, seen)
 
@@ -741,7 +741,8 @@ class FirestoreEnrichmentOutbox:
             if old['version'] == version:
                 if retained_hold:
                     # Retain the obligation and its reason without waking it again.
-                    old.pop('summary_seen_by', None)
+                    if old.pop('summary_seen_by', None):
+                        old['summary_seen'] = True
                     old.update(
                         dormant=True,
                         due_at=None,

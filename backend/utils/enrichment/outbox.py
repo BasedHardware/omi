@@ -1363,7 +1363,8 @@ def sweep(
             if expired:
                 # Fence the old holder (invariant 1) and retire its delivery: its task already ran.
                 row.update(owner=None, lease_until=0, task_token=uuid.uuid4().hex, task_due_at=current)
-                row.pop('summary_seen_by', None)
+                if row.pop('summary_seen_by', None):
+                    row['summary_seen'] = True
 
             row['wake_check_after'] = current + WAKE_CHECK_SECONDS
             if not expired and not injected and not promoted and first_summary_pending(row):

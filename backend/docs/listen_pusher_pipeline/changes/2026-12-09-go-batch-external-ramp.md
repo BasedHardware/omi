@@ -79,6 +79,9 @@ multiple compute units. Reconcile those populations in the paired replay
 before using either as an eligible-unit denominator. Start the comparison
 after the session metric's serving revision changes, so the window contains
 only the durable-outcome definition.
+The Go external-upload publisher records the session capture end on its
+placeholder and later publications. A session with an untrusted chunk clock
+is excluded from latency observations.
 The proposed 15-minute intake/session/units/latency floors remain unverified
 at 2% (50/50/50/5), 25% (500/500/500/50) and 100% (2,000/2,000/2,000/200).
 

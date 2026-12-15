@@ -121,6 +121,26 @@ def test_first_summary_keeps_a_dormant_receipt(rows, monkeypatch):
     assert rows[0][KEY]['expires_at'] is None
 
 
+@pytest.mark.parametrize('recovery', ['claim', 'sweep', 'old_receipt_claim', 'old_receipt_sweep'])
+def test_batch_session_unreadable_after_lost_ack_uses_the_summary_receipt(rows, sweep_query, monkeypatch, recovery):
+    row = rows[0][KEY]
+    row.update(batch_rollout_engine='go', batch_rollout_accepted_at=1)
+    claim = ENRICHMENT_OUTBOX.claim_key(KEY, row['task_token'], 120, now=10_000)
+    assert ENRICHMENT_OUTBOX.record_summary(claim)
+    assert rows[0][KEY]['summary_seen']
+    if recovery.startswith('old_receipt'):
+        rows[0][KEY].pop('summary_seen')
+    if recovery.endswith('sweep'):
+        assert reprocess.sweep(now=10_121, wake=lambda _: None)['repaired'] == 1
+        assert 'summary_seen_by' not in rows[0][KEY]
+    tracked = Mock()
+    monkeypatch.setattr(batch_rollout, 'observe_session', tracked)
+    callback = Mock(side_effect=reprocess.TranscriptUnreadable())
+    assert _deliver(rows, callback, now=10_121).outcome == 'discarded'
+    assert rows[0][KEY]['summary_seen']
+    tracked.assert_not_called()
+
+
 def test_callback_pending_is_a_409_retry_that_keeps_the_wake(rows, client, monkeypatch):
     monkeypatch.setattr(consumer_module.EnrichmentConsumer, '_callback', lambda self: _pending)
     token = rows[0][KEY]['task_token']

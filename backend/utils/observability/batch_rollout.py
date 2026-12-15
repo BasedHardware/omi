@@ -66,6 +66,7 @@ def summary_source(payload: Mapping[str, Any]) -> tuple[str, float] | None:
         or accepted <= 0
         or payload.get('effects_only')
         or payload.get('summary_seen')
+        or payload.get('summary_seen_by')
     ):
         return None
     return engine, accepted
