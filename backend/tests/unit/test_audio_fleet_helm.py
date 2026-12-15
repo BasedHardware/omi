@@ -70,6 +70,15 @@ def test_parakeet_helm_apply_changes_only_hpa_against_origin_main(environment):
         if require_flags:
             assert {entry['name'] for entry in flags} == allowed
         container['env'] = [entry for entry in container['env'] if entry['name'] not in allowed]
+        # The graceful-shutdown fields may be added, only with these exact values.
+        pod = deployment['spec']['template']['spec']
+        if require_flags:
+            assert container['lifecycle'] == {'preStop': {'exec': {'command': ['sleep', '15']}}}
+            assert pod['terminationGracePeriodSeconds'] == 150
+        if container.get('lifecycle') == {'preStop': {'exec': {'command': ['sleep', '15']}}}:
+            del container['lifecycle']
+        if pod.get('terminationGracePeriodSeconds') == 150:
+            del pod['terminationGracePeriodSeconds']
         # The language gate's one Ingress path may be added, and only onto the transcribe backend.
         ingress = next((obj for obj in objects if obj['kind'] == 'Ingress'), None)
         if environment == 'prod' and ingress is None:

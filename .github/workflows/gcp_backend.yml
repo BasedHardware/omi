@@ -1942,18 +1942,23 @@ jobs:
           location: ${{ env.REGION }}
           project_id: ${{ vars.GCP_PROJECT_ID }}
 
-      - name: Refuse while the URL map routes traffic to apid
+      - name: Refuse a release that would drop a routed unit
+        env:
+          APID_HELM_REVISION: ${{ inputs.apid_helm_revision }}
         run: |
           set -euo pipefail
-          # Helm weight 0 is only the declared stage; the URL map is what routes requests. A positive
-          # stage must be inverted with the separately approved canary.py plan --to-weight 0 first.
+          # apid rolls under live traffic (maxUnavailable 0, readiness-gated, helm rollback on failure).
+          # The one refusal: the release about to run must still load every unit a live URL-map rule
+          # routes to apid. Invert those routes with canary.py / wave_plan.py plan --to-weight 0 first.
+          if [[ "$ACTION" == rollback ]]; then
+            helm -n "$NAMESPACE" get manifest "$RELEASE" --revision "$APID_HELM_REVISION" > "$RUNNER_TEMP/apid.yaml"
+          fi
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install -q PyYAML==6.0.3
           map="$(jq -r .urlMap "$CHART/canary.json")"
           gcloud compute url-maps describe "$map" --global --project based-hardware --format=json > "$RUNNER_TEMP/url-map.json"
-          weight="$(python3 -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import canary
-          print(canary.current_weight(json.load(open(sys.argv[2]))))' "$CHART" "$RUNNER_TEMP/url-map.json")"
-          [[ "$weight" == 0 ]] ||
-            { echo "::error::$map routes ${weight}% of the update-policy path to apid; apply the canary.py inverse first." >&2; exit 1; }
-          echo "- URL map \`$map\`: update-policy falls through to the backend incumbent (weight 0)" >> "$GITHUB_STEP_SUMMARY"
+          guard="$(python3 "$CHART/wave_plan.py" guard "$RUNNER_TEMP/url-map.json" "$RUNNER_TEMP/apid.yaml")" ||
+            { echo "::error::Refusing $ACTION: the release would stop serving a unit $map routes to apid." >&2; exit 1; }
+          echo "- URL map \`$map\`: routed units $(jq -c .routed <<< "$guard"), all in the release allowlist $(jq -c .allowlist <<< "$guard")" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Record current release
         id: before
@@ -2021,6 +2026,20 @@ jobs:
           neg="$(kubectl -n "$NAMESPACE" get "service/$RELEASE" -o jsonpath='{.metadata.annotations.cloud\.google\.com/neg}')"
           route="$(kubectl -n "$NAMESPACE" get "configmap/$RELEASE-canary-route" -o jsonpath='{.data.route\.json}' 2>/dev/null || true)"
           [[ "${ready%/*}" == "${ready#*/}" ]] || { echo "::error::Only $ready apid replicas are ready." >&2; exit 1; }
+          # The running pods, not the spec: every live pod Ready, on the release's digest and allowlist.
+          helm -n "$NAMESPACE" get manifest "$RELEASE" > "$RUNNER_TEMP/live.yaml"
+          allowlist="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import wave_plan
+          print(",".join(wave_plan.manifest_allowlist(open(sys.argv[2]).read())))' "$CHART" "$RUNNER_TEMP/live.yaml")"
+          kubectl -n "$NAMESPACE" get pods -l "app.kubernetes.io/instance=$RELEASE" -o json > "$RUNNER_TEMP/pods.json"
+          jq -e --arg image "$image" --arg allow "--allowlist=$allowlist" --argjson want "${ready#*/}" '
+            [.items[] | select(.metadata.deletionTimestamp == null)] as $pods
+            | ($pods | length) == $want and all($pods[];
+                ([.status.conditions[]? | select(.type == "Ready") | .status] == ["True"])
+                and .spec.containers[0].image == $image
+                and (.spec.containers[0].args | index($allow)) != null
+                and (.status.containerStatuses[0].imageID | endswith($image | split("@")[1])))' \
+            "$RUNNER_TEMP/pods.json" >/dev/null ||
+            { echo "::error::The running apid pods are not all Ready on $image with $allowlist." >&2; exit 1; }
           if [[ "$ACTION" == install ]]; then
             [[ "$image" == "$REPOSITORY@$APID_DIGEST" ]] ||
               { echo "::error::Deployment serves $image, not $REPOSITORY@$APID_DIGEST." >&2; exit 1; }
@@ -2037,7 +2056,8 @@ jobs:
             echo "- Image: \`$image\`"
             echo "- Ready: \`$ready\`"
             echo "- NEG annotation: \`${neg:-none}\`; declared stage: \`${route:-none}\`"
-            echo "- No URL-map change: this run sends no traffic to apid."
+            echo "- Running pods: \`$ready\` Ready on this image, allowlist \`$allowlist\`"
+            echo "- This run changes no URL-map rule; every routed unit stayed loaded (guard above)."
             if [[ "${{ steps.before.outputs.revision }}" =~ ^[1-9][0-9]*$ ]]; then
               echo "- Roll back: \`gh workflow run gcp_backend.yml --ref main -f environment=prod -f mode=apid-rollback -f release_sha=<admitted sha> -f apid_helm_revision=${{ steps.before.outputs.revision }} -f requested_by=<lane>\`"
             else
@@ -2126,9 +2146,11 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$ADMITTED_SHA"
-          # --baseline also builds today's backend/Dockerfile so the report compares sizes.
+          # No --baseline: build-image already builds and publishes backend/Dockerfile, and a second,
+          # measured-only build of it cost ~3 min on the release path (SCA-9154). role_images.yml keeps
+          # the size comparison on its main pushes.
           python3 .deploy-control/backend/scripts/role_images.py build \
-            --sha "$ADMITTED_SHA" --registry "gcr.io/${PROJECT_ID}" --baseline --context . --manifest "$MANIFEST"
+            --sha "$ADMITTED_SHA" --registry "gcr.io/${PROJECT_ID}" --context . --manifest "$MANIFEST"
 
       - name: Smoke role images before publish
         # runtime_image_contracts.py smoke --dockerfile backend/Dockerfile.roles --target <t>

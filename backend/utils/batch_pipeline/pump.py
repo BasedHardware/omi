@@ -203,6 +203,9 @@ class Pump:
         # Only the serialized model thread reads/writes this. Retain a timed-out
         # wave until all started policy leaves drain, bounding pending dispatch work.
         self._draining_dispatch: Future[dict] | None = None
+        # segment_id -> (scheduler that leased it, lease) while a flight holds it,
+        # so a shutdown deadline can refund work it will not finish.
+        self._held: dict[str, tuple[Any, LeasedWork]] = {}
         self._maintenance = asyncio.Lock()
         self.shadow = shadow
         self._normal_flights = 0
@@ -714,6 +717,8 @@ class Pump:
         if cycle is not None:
             cycle[0] = True
         claimed = leases
+        scheduler = self.scheduler
+        self._held.update((v.item.segment_id, (scheduler, v)) for v in claimed)
         done = asyncio.Event()
         lost: set[str] = set()
         renew = asyncio.create_task(self._renew(leases, done, lost))
@@ -978,9 +983,31 @@ class Pump:
                         raise
             finally:
                 self._forget_grants(claimed)
+                for lease in claimed:
+                    # A later flight may have re-claimed this segment; keep its entry.
+                    if self._held.get(lease.item.segment_id, (None, None))[1] is lease:
+                        del self._held[lease.item.segment_id]
                 self._normal_flights -= 1
                 done.set()
                 await _drain_task(asyncio.shield(renew))
+
+    async def refund_held(self) -> int:
+        """Shutdown deadline: hand back every lease a flight still holds.
+
+        Like the fatal-GPU path, the refund charges no attempt and makes the
+        unit claimable again at once. Each defer is fenced by its token, so a
+        flight that already published (or lost its lease) is untouched, and
+        the abandoned flight's own later publication is refused.
+        """
+        refunded = 0
+        for scheduler, lease in list(self._held.values()):
+            try:
+                if await run_blocking(db_executor, scheduler.defer, lease.item.segment_id, lease.token, time.time(), 1):
+                    refunded += 1
+            except Exception as error:
+                # Lease expiry remains the durable fallback for this unit.
+                logger.error('event=batch_drain_deadline outcome=refund_error exception_type=%s', type(error).__name__)
+        return refunded
 
     async def _release(self, leases: list[LeasedWork]) -> None:
         for lease in leases:

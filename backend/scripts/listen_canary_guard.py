@@ -44,13 +44,11 @@ class Stage:
     reconnects: PromotionPolicy = RECONNECTS
 
 
-STAGES = (
-    Stage(10, 30 * 60),
-    Stage(25, 20 * 60),
-    Stage(50, 20 * 60),
-    Stage(75, 20 * 60),
-    Stage(90, 20 * 60),
-)
+# One sample-gated 10% stage, then 100% of new sockets on the candidate (plan
+# approved 2026-12-14, card s-prodsafety). The retired 25-90% steps took ~80
+# minutes; the old slot's sockets now move by the jittered drain
+# (utils/ws_drain.py) instead of by a slow weight ramp.
+STAGES = (Stage(10, 10 * 60),)
 
 
 @dataclass(frozen=True)

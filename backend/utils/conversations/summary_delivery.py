@@ -24,7 +24,9 @@ from config.refactor_modes import default_on
 from config.summary_guarantee import deadline_seconds, first_week_open
 from config.policy import FirstSummaryPolicy
 from utils.conversations.minimum_derived import intentional_short_clip_minimum, waive_short_clip_summary_debt
+from utils.conversations.processing_trigger import held_summary_active
 from utils.summary_quality import valid_title
+from utils.observability import batch_rollout
 
 Row = dict[str, Any]
 PROJECTION_DEBT_ENV = 'SUMMARY_PROJECTION_DEBT_ENABLED'
@@ -46,7 +48,7 @@ CLOSED_LATENCY = Histogram(
     'omi_closed_to_summary_seconds',
     'First durable summary after both server acceptance and last speech',
     ['lane', 'engine', 'population'],
-    buckets=(30, 60, 120, 180, 300, 600, 1800, 3600, 14400, 43200, 86400, 172800, 345600, 604800),
+    buckets=batch_rollout.CLOSED_BUCKETS,
 )
 # A quiet serving revision still exports an empty comparator histogram.
 for _lane in ('live', 'fresh'):
@@ -536,8 +538,11 @@ def _retire_title_marker(existing: Row, write: Row) -> None:
         write['structured']['title_provenance'] = DELETE_FIELD
 
 
-def _merge_historical(existing: Row, write: Row, current: float) -> None:
-    """A historical row owes no automatic summary; its open-time summary is a delivered one."""
+def _merge_historical(existing: Row, write: Row, current: float, *, owes_open: bool = True) -> None:
+    """A historical row owes no automatic summary; its open-time summary is a delivered one.
+
+    A charged held-backlog summary settles the same way on any legacy row: delivered, with no derived effects.
+    """
     write['summary_due_at'] = None
     if write.get('summary_output_present'):
         _retire_title_marker(existing, write)
@@ -545,7 +550,7 @@ def _merge_historical(existing: Row, write: Row, current: float) -> None:
         write['summary_title_provenance'] = 'generated'
         write['summary_blocked_reason'] = None
         write['summary_processing_lease_until'] = 0
-    elif not existing.get('summary_output_present'):
+    elif owes_open and not existing.get('summary_output_present'):
         write['summary_blocked_reason'] = 'historical_on_open'
     return None
 
@@ -573,11 +578,9 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
     ):
         waive_short_clip_summary_debt(write, PROCESS_CONTEXT.get())
         return None
-    if write.get('terminal_no_derived_effects') and 'historical' in (
-        write.get('processing_tier'),
-        existing.get('processing_tier'),
-    ):
-        return _merge_historical(existing, write, current)
+    historical = 'historical' in (write.get('processing_tier'), existing.get('processing_tier'))
+    if write.get('terminal_no_derived_effects') and (historical or held_summary_active()):
+        return _merge_historical(existing, write, current, owes_open=historical)
     if (
         write.get('terminal_no_derived_effects')
         or write.get('deferred')
@@ -685,6 +688,8 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
         go_accepted = _timestamp(existing.get('go_batch_last_accepted_at'))
         if go_accepted is not None and isinstance(finished, datetime) and finished.timestamp() <= current:
             go_batch_latency = max(0, current - max(go_accepted, finished.timestamp()))
+        batch_source = batch_rollout.SUMMARY_SOURCE.get()
+        batch_closed = _batch_close_clock(existing, current, batch_source) if rich and batch_source else None
         ordinary_sync = (
             closed_latency is not None
             and not existing.get('sync_batch_session_id')
@@ -698,6 +703,7 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
             latency=max(0, current - accepted) if accepted is not None else None,
             closed_latency=closed_latency,
             go_batch_latency=go_batch_latency,
+            **({'batch_rollout_closed': batch_closed} if batch_closed is not None else {}),
             population='ordinary_sync' if ordinary_sync else 'other',
             # v3 rows publish a preview first; their notes commit owns the observation.
             processed=(
@@ -706,6 +712,21 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
             unsummarized=None if rich else 'discarded',
         )
     return None
+
+
+def _batch_close_clock(
+    row: Mapping[str, Any], current: float, source: tuple[str, float]
+) -> tuple[str, str, float | None]:
+    engine, accepted = source
+    speech = _timestamp(row.get('last_speech_at'))
+    finished = _timestamp(row.get('finished_at'))
+    if speech is None or finished is None:
+        return engine, 'missing_clock', None
+    if max(speech, finished, accepted) > current:
+        return engine, 'invalid_clock', None
+    if speech != finished:
+        return engine, 'finish_mismatch', None
+    return engine, 'observed', current - speech
 
 
 def python_ordinary_sync_source(row: Mapping[str, Any], *, status: str) -> bool:
@@ -766,6 +787,8 @@ def emit(receipt: Row | None) -> None:
         CLOSED_LATENCY.labels(receipt['lane'], 'python', receipt['population']).observe(receipt['closed_latency'])
     if receipt['present'] and receipt.get('go_batch_latency') is not None:
         CLOSED_LATENCY.labels(receipt['lane'], 'go', 'batch_session').observe(receipt['go_batch_latency'])
+    if receipt.get('batch_rollout_closed') is not None:
+        batch_rollout.observe_closed_to_summary(*receipt['batch_rollout_closed'])
     if receipt['present']:
         observe_processed(receipt['lane'], receipt.get('processed'))
     elif receipt.get('unsummarized'):

@@ -12695,5 +12695,7 @@
     "projectUseTask": "השתמש במשימה הזו",
     "projectChooseTitle": "בחירת משימה",
     "projectCreatedFeedback": "הפרויקט נוצר",
-    "taskProjectPickerTitle": "פרויקט"
+    "taskProjectPickerTitle": "פרויקט",
+    "syncDetailsWaitingToUpload": "ממתין להעלאה",
+    "syncDetailsOnDeviceOnly": "במכשיר בלבד"
 }

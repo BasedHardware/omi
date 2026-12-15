@@ -17517,4 +17517,10 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projektas';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Laukia įkėlimo';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Tik įrenginyje';
 }

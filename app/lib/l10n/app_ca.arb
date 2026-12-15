@@ -5221,5 +5221,7 @@
     "projectUseTask": "Utilitza aquesta tasca",
     "projectChooseTitle": "Tria una tasca",
     "projectCreatedFeedback": "Projecte creat",
-    "taskProjectPickerTitle": "Projecte"
+    "taskProjectPickerTitle": "Projecte",
+    "syncDetailsWaitingToUpload": "Pendent de pujar",
+    "syncDetailsOnDeviceOnly": "Només al dispositiu"
 }

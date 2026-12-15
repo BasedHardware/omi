@@ -12695,5 +12695,7 @@
     "projectUseTask": "ಈ ಕಾರ್ಯವನ್ನು ಬಳಸಿ",
     "projectChooseTitle": "ಕಾರ್ಯವನ್ನು ಆಯ್ಕೆ ಮಾಡಿ",
     "projectCreatedFeedback": "ಪ್ರಾಜೆಕ್ಟ್ ರಚಿಸಲಾಗಿದೆ",
-    "taskProjectPickerTitle": "ಪ್ರಾಜೆಕ್ಟ್"
+    "taskProjectPickerTitle": "ಪ್ರಾಜೆಕ್ಟ್",
+    "syncDetailsWaitingToUpload": "ಅಪ್‌ಲೋಡ್ ಆಗಲು ಕಾಯುತ್ತಿದೆ",
+    "syncDetailsOnDeviceOnly": "ಸಾಧನದಲ್ಲಿ ಮಾತ್ರ"
 }

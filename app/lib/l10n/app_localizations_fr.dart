@@ -17653,4 +17653,10 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projet';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'En attente d\'envoi';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Sur l\'appareil uniquement';
 }
