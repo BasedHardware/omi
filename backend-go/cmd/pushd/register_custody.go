@@ -14,7 +14,8 @@ import (
 //   - writer (custodian, custody.go): pushdcustody behind the pushdowner fence. Lane L1
 //     makes it take a pushd.SealedWindow.
 //   - windows (windowBuffer): pushd.WindowBuffer. Lane L1 makes it return sealed windows.
-//   - tokens (tokenTransitions): pushdrecord.Store, bound by lane L2 (PR #28155).
+//   - tokens (tokenTransitions): pushdrecord.Store through record_binding.go's wrapper,
+//     which converts pushdrecord.SealOutcome to sealOutcome; lane L2 (PR #28155).
 //   - debt (projectionDebt): the record_projection_rebuild_jobs marker, lane L3.
 //
 // Each method names the Python function whose transaction or boundary it must reproduce.
