@@ -23,6 +23,24 @@ SYNC, LISTEN, INTEGRATION = ROOT + "backend-sync-be", ROOT + "backend-listen-be"
 NAMES = list(wave_plan.WAVES)
 
 
+
+# Production backend-p62105d8-40152 at ro-prod 2026-12-15T13:52Z: CALLS_RECAP_MODE=off,
+# OPEN_LOOPS_ENABLED unset. Walks and stage tests plan 2C (open-loops precondition) against it.
+OPEN_LOOPS_BACKEND = {"backend-prod-00001": [{"name": "CALLS_RECAP_MODE", "value": "off"}]}
+
+
+@pytest.fixture(autouse=True)
+def open_loops_backend(monkeypatch):
+    real = wave_plan.backend_drift
+
+    def drift(w, backend_env):
+        names = set(wave_plan.backend_env_names(w))
+        if backend_env is None and names and names <= {"CALLS_RECAP_MODE", "OPEN_LOOPS_ENABLED"}:
+            backend_env = OPEN_LOOPS_BACKEND
+        return real(w, backend_env)
+    monkeypatch.setattr(wave_plan, "backend_drift", drift)
+
+
 @pytest.fixture(autouse=True)
 def walk_every_wave(monkeypatch):
     # These tests walk every wave's stages on the map; the low-traffic floor (2D) is a planning
