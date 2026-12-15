@@ -1999,7 +1999,6 @@ _add(
         'database.feedback.list_negative_events', base={'start_at': T0, 'end_at': T1}, neutrals={'limit': _LIMIT}
     )
 )
-_add(DriverEntry('database.feedback.list_report_dates', neutrals={'limit': _LIMIT}))
 _add(
     DriverEntry(
         'database.focus_sessions.get_focus_sessions',
