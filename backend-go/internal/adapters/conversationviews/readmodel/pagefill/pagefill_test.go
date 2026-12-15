@@ -199,7 +199,7 @@ func TestBudgetCutLandsOnPythonsRow(t *testing.T) {
 func TestScoutMatchesPython(t *testing.T) {
 	o := loadOracle(t)
 	for _, c := range o.Cases {
-		scout := scoutHidden(c.Params.IncludeRecordings, c.Params.HideHome)
+		scout := Scout(c.Params.IncludeRecordings, c.Params.HideHome)
 		var got []string
 		for _, row := range o.Datasets[c.Data] {
 			if scout(decodeRow(row).Fields) {
@@ -235,7 +235,7 @@ func TestRestartServesPageOne(t *testing.T) {
 		hidden[id] = true
 	}
 	got, err := Fill(src, r, m, nil, &readmodel.Position{CreatedAt: epoch, ID: "c0001"},
-		func(f map[string]any) (bool, error) { return !hidden[idOf(f)], nil }, scoutHidden(false, true),
+		func(f map[string]any) (bool, error) { return !hidden[idOf(f)], nil }, Scout(false, true),
 		func(s readmodel.Stored) (readmodel.Row, bool, error) { return readmodel.Row(s.Fields), true, nil },
 		mint, &readmodel.Budget{MaxDocuments: 25_000, ReadDeadline: epoch.Add(time.Hour)}, &ticks{base: epoch})
 	if err != nil {

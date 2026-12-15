@@ -281,12 +281,6 @@ func mint(p readmodel.Position, branch string) string {
 	return fmt.Sprintf("%s|%d|%s", branch, p.CreatedAt.UnixMicro(), p.ID)
 }
 
-func scoutHidden(includeRecordings, hideHome bool) func(map[string]any) bool {
-	return func(f map[string]any) bool {
-		return f["recording"] == true && !includeRecordings || hideHome && f["home_hidden"] == true || f["deleted"] == true
-	}
-}
-
 type run struct {
 	src    *fakeSource
 	clk    *ticks
@@ -326,7 +320,7 @@ func fillCase(o oracle, c oracleCase) run {
 	}
 	var scout func(map[string]any) bool
 	if c.Params.Lean {
-		scout = scoutHidden(c.Params.IncludeRecordings, c.Params.HideHome)
+		scout = Scout(c.Params.IncludeRecordings, c.Params.HideHome)
 	}
 	mintFor := mint
 	if !c.Params.Lever && c.Params.Cutoff == nil {

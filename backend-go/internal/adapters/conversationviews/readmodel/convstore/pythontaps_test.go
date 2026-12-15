@@ -221,15 +221,16 @@ func (r *replay) checkGet(t *testing.T, tap readmodeltest.Tap, docs, wantFound [
 			}
 		})
 	case "owner":
-		// Subscription reads the owner's document and charges one when it exists.
+		// Subscription reads the owner's document and, like Python's lock heal, charges the
+		// page budget nothing (TestSubscriptionOutsidePageBudget).
 		r.read(t, func(s readmodel.Source, b *readmodel.Budget) {
-			if _, _, err := s.Subscription(r.given.Clock); err != nil {
-				t.Fatal(err)
-			}
-			if b.Charged == 1 {
-				found = docs
+			if _, _, err := s.Subscription(r.given.Clock); err != nil || b.Charged != 0 {
+				t.Fatalf("subscription: charged %d (%v)", b.Charged, err)
 			}
 		})
+		if snap, err := r.bench.Raw.Doc(docs[0]).Get(t.Context()); err == nil && snap.Exists() {
+			found = docs
+		}
 	default:
 		// Another reader's document (cohorts, deletion markers, Home cutoff, overlays, parts).
 		for _, path := range docs {
@@ -437,4 +438,45 @@ func as[T any](v any) T {
 		return zero
 	}
 	return x
+}
+
+// TestSubscriptionOutsidePageBudget pins, on the capture-locked recording, that Python's list
+// page reads the owner's document (the lock heal's entitlement read) without charging its
+// ListReadBudget: every document the page charged is a row its window streamed. Go's
+// Subscription charges nothing to match.
+func TestSubscriptionOutsidePageBudget(t *testing.T) {
+	const caseID = "conversations-read-capture-locked"
+	streamed, ownerRead := 0, false
+	for _, tap := range readmodeltest.Load(t, "testdata/goldens", "firestore:run_query", "firestore:batch_get") {
+		if tap.Case != caseID {
+			continue
+		}
+		in := readmodeltest.Input(t, tap)
+		output, err := readmodeltest.DecodeValue(tap.Output)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := as[map[string]any](output)
+		switch docs := strs(in["documents"]); {
+		case tap.Oracle == "firestore:run_query":
+			streamed += len(as[[]any](out["ids"]))
+		case len(docs) == 1 && strings.Count(docs[0], "/") == 1 && strings.HasPrefix(docs[0], "users/"):
+			ownerRead = len(as[[]any](out["found"])) == 1
+		}
+	}
+	charged := 0
+	for _, tap := range readmodeltest.Load(t, "../pagefill/testdata/goldens", "utils.other.list_budget:ListReadBudget.charge") {
+		if tap.Case == caseID {
+			charged += int(as[int64](readmodeltest.Input(t, tap)["documents"]))
+		}
+	}
+	if !ownerRead || streamed != 1 || charged != streamed {
+		t.Fatalf("recording: owner document read %v, rows streamed %d, Python charged %d", ownerRead, streamed, charged)
+	}
+	r := newReplay(t, caseID, nil)
+	r.read(t, func(s readmodel.Source, b *readmodel.Budget) {
+		if _, _, err := s.Subscription(r.given.Clock); err != nil || b.Charged != 0 {
+			t.Fatalf("Go's Subscription charged %d documents (%v); Python's page charged it none", b.Charged, err)
+		}
+	})
 }
