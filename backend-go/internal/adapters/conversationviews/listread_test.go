@@ -284,6 +284,16 @@ func TestListLoaderBudget(t *testing.T) {
 	if f.truncated("loader") != 1 || f.refused(reasonTranscript) != 0 {
 		t.Errorf("counted loader %v, transcript refusals %v", f.truncated("loader"), f.refused(reasonTranscript))
 	}
+	// A manifest with more parts than the budget has left is refused before any part read, as
+	// Manifest.load_parts does; this one has two parts and one document left after the window.
+	h := newListFixture(t, clock.Fixed{T: listNow}, func(c *ListConfig) { c.MaxDocuments = 2 })
+	keys := []any{h.partKey("row", multipartBlob(t, "a")), h.partKey("row", multipartBlob(t, "b"))}
+	h.capture("row", listNow.Add(-time.Hour), map[string]any{"data_protection_level": "standard", "transcript_segments": map[string]any{
+		"format": multipartFormat, "conversation_id": "row", "parts": keys, "tail": multipartBlob(t, "tail"),
+	}})
+	if res := h.poll(""); res.Code != http.StatusOK || res.Body.String() != "[]" || h.truncated("loader") != 1 {
+		t.Errorf("two parts, one document left: %d %s, counted %v", res.Code, res.Body, h.truncated("loader"))
+	}
 	// With room for the part, the same row is served whole.
 	g := newListFixture(t, clock.Fixed{T: listNow}, nil)
 	key = g.partKey("row", multipartBlob(t, "part"))
@@ -292,6 +302,21 @@ func TestListLoaderBudget(t *testing.T) {
 	}})
 	if res := g.poll(""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"text":"part"`) {
 		t.Errorf("multipart row: %d %s", res.Code, res.Body)
+	}
+}
+
+// A multipart part that is missing makes Python raise (TranscriptPointerFetchError): the request
+// answers 500 and no row is served.
+func TestListMissingPartRaises(t *testing.T) {
+	t.Parallel()
+	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+	blob := multipartBlob(t, "gone")
+	digest := sha256.Sum256(blob)
+	f.capture("row", listNow.Add(-time.Hour), map[string]any{"data_protection_level": "standard", "transcript_segments": map[string]any{
+		"format": multipartFormat, "conversation_id": "row", "parts": []any{hex.EncodeToString(digest[:])}, "tail": multipartBlob(t, "tail"),
+	}})
+	if res := f.poll(""); res.Code != http.StatusInternalServerError || f.refused(reasonTranscript) != 1 {
+		t.Errorf("missing part: %d %s, counted %v", res.Code, res.Body, f.refused(reasonTranscript))
 	}
 }
 

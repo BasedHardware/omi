@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -74,13 +73,14 @@ func conversationListConfig(secret string) (conversationviews.ListConfig, error)
 // absent, invalid or 0 is off and 100 is on. A partial rollout hashes the uid in Python, which
 // Go does not port, so apid refuses to start rather than serve a different cursor.
 func cursorLever(raw string) (bool, error) {
-	var levers map[string]any
+	var levers map[string]json.RawMessage
 	if strings.TrimSpace(raw) == "" || json.Unmarshal([]byte(raw), &levers) != nil {
 		return false, nil
 	}
-	pct, ok := levers["conversation_list_cursor"].(float64)
+	// Python accepts only an int literal in 0-100; a float, bool or string is invalid and off.
+	pct, err := strconv.Atoi(string(levers["conversation_list_cursor"]))
 	switch {
-	case !ok || pct == 0 || pct != math.Trunc(pct) || pct < 0 || pct > 100:
+	case err != nil || pct <= 0 || pct > 100:
 		return false, nil
 	case pct == 100:
 		return true, nil
@@ -105,12 +105,13 @@ func listMaxDocuments(raw string) int {
 	return 25_000
 }
 
-// listReadBudget is resolve_list_read_budget_seconds: the override, else HTTP_GET_TIMEOUT less
-// 6 s of serialization headroom within [1, 24], else 24 s.
+// listReadBudget is the list route's min(_LIST_PAGE_READ_SECONDS, resolve_list_read_budget_seconds()):
+// the override, else HTTP_GET_TIMEOUT less 6 s of serialization headroom (at least 1 s), never
+// more than 24 s.
 func listReadBudget(override, httpGet string) time.Duration {
 	seconds := 24.0
 	if v, err := strconv.ParseFloat(strings.TrimSpace(override), 64); err == nil {
-		seconds = max(0, v)
+		seconds = min(24, max(0, v))
 	} else if v, err := strconv.ParseFloat(strings.TrimSpace(httpGet), 64); err == nil && v > 0 {
 		seconds = min(24, max(1, v-6))
 	}

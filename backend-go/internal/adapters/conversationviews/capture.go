@@ -128,10 +128,7 @@ func (s *Store) capturePage(ctx context.Context, call apix.Call, f conversations
 	if f.Folder != "" {
 		req.FolderID = &f.Folder
 	}
-	fresh := readmodel.Budget{
-		MaxDocuments: l.cfg.MaxDocuments, ReadDeadline: now.Add(l.cfg.ReadBudget),
-		FinishDeadline: now.Add(l.cfg.ReadBudget + 2*time.Second),
-	}
+	fresh := readmodel.Budget{MaxDocuments: l.cfg.MaxDocuments, ReadDeadline: now.Add(l.cfg.ReadBudget)}
 	// Every read of the request, the deletion fence included, ends at the read deadline.
 	ctx, cancel := context.WithTimeout(ctx, l.cfg.ReadBudget)
 	defer cancel()
@@ -208,7 +205,8 @@ func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmode
 			return nil, false, spent
 		}
 		if t.Outcome == "unavailable" {
-			return nil, false, refuse(reasonTranscript)
+			// Python raises here (a multipart part missing or corrupt, a lake pointer): 500.
+			return nil, false, raise(reasonTranscript)
 		}
 		// document_data_with_revision: the stored fields plus the revision as updated_at.
 		st.Fields = maps.Clone(st.Fields)
@@ -236,12 +234,18 @@ func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmode
 	return pagefill.Fill(src, req, mode, nil, nil, visible, nil, prepare, mint, b, l.clk)
 }
 
-// parts is the multipart pointer loader (transcript_multipart.load_parts): each part's stored
-// blob in manifest order, nil for a part that does not exist. It charges one document per part
-// that exists, and records the budget's exhaustion in spent so the page is cut there.
+// parts is the multipart pointer loader (transcript_multipart.Manifest.load_parts): each part's
+// stored blob in manifest order, nil for a part that does not exist. Like Python it refuses
+// before any read when the manifest holds more parts than the budget has left, then charges
+// every part, misses included; an exhaustion is recorded in spent so the page is cut there.
 func (s *Store) parts(ctx context.Context, tx docstore.TenantReadTx, id string, b *readmodel.Budget, spent *error) func(map[string]any) ([]any, error) {
 	return func(manifest map[string]any) ([]any, error) {
 		keys, _ := manifest["parts"].([]any)
+		if len(keys) > b.MaxDocuments-b.Charged {
+			*spent = readmodel.ErrBudgetExhausted
+			return nil, *spent
+		}
+		b.Charged += len(keys)
 		blobs := make([]any, 0, len(keys))
 		for _, raw := range keys {
 			key, ok := raw.(string)
@@ -259,10 +263,6 @@ func (s *Store) parts(ctx context.Context, tx docstore.TenantReadTx, id string, 
 			if !found {
 				blobs = append(blobs, nil)
 				continue
-			}
-			if b.Charged++; b.Charged > b.MaxDocuments {
-				*spent = readmodel.ErrBudgetExhausted
-				return nil, *spent
 			}
 			blobs = append(blobs, part["blob"])
 		}

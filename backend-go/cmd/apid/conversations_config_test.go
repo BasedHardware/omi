@@ -36,6 +36,7 @@ func TestConversationListConfig(t *testing.T) {
 	for raw, want := range map[string]bool{
 		"": false, "not json": false, `{"conversation_list_cursor":100}`: true, `{"conversation_list_cursor":0}`: false,
 		`{"other":100}`: false, `{"conversation_list_cursor":true}`: false, `{"conversation_list_cursor":101}`: false,
+		`{"conversation_list_cursor":100.0}`: false, `{"conversation_list_cursor":1e2}`: false, `{"conversation_list_cursor":50.0}`: false,
 	} {
 		if got, err := cursorLever(raw); err != nil || got != want {
 			t.Errorf("cursor lever %q: %v %v", raw, got, err)
@@ -60,7 +61,7 @@ func TestConversationListConfig(t *testing.T) {
 		want              time.Duration
 	}{
 		{"", "", 24 * time.Second}, {"3.5", "60", 3500 * time.Millisecond}, {"", "20", 14 * time.Second},
-		{"", "60", 24 * time.Second}, {"", "2", time.Second}, {"-1", "", 0},
+		{"", "60", 24 * time.Second}, {"", "2", time.Second}, {"-1", "", 0}, {"30", "", 24 * time.Second},
 	} {
 		if got := listReadBudget(tc.override, tc.httpGet); got != tc.want {
 			t.Errorf("read budget %q %q: %v", tc.override, tc.httpGet, got)

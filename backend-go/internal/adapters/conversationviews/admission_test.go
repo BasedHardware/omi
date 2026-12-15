@@ -47,29 +47,27 @@ func TestAllowanceAdmissionOnHomeAndDetail(t *testing.T) {
 		if _, err := job.Set(t.Context(), map[string]any{"owner_id": tc.owner, "conversation_id": "clip", "state": tc.state, "compute_decision": tc.decision, "available_at": now.Unix()}); err != nil {
 			t.Fatal(err)
 		}
-		for _, suffix := range []string{"/clip"} {
-			var rows []map[string]any
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/conversations"+suffix, nil)
-			req.Header.Set("Authorization", apitest.Bearer(ownerID))
-			res := httptest.NewRecorder()
-			kit.Handler().ServeHTTP(res, req)
-			if res.Code != http.StatusOK {
-				t.Fatalf("%s: %d %s", suffix, res.Code, res.Body.String())
-			}
-			body := []byte("[" + res.Body.String() + "]")
-			if err := json.Unmarshal(body, &rows); err != nil {
-				t.Fatalf("rows %s, %v", body, err)
-			}
-			if len(rows) != 1 {
-				t.Fatalf("%s rows %v", suffix, rows)
-			}
-			row := rows[0]
-			if row["transcription_admission"] != tc.admission || row["transcription_wait"] != tc.wait || row["summary_retryable"] != false {
-				t.Errorf("%s %s: admission=%v wait=%v retryable=%v", suffix, tc.state, row["transcription_admission"], row["transcription_wait"], row["summary_retryable"])
-			}
-			if tc.admission == "processing" && row["status"] != "processing" {
-				t.Errorf("released row: %v", row)
-			}
+		var rows []map[string]any
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/conversations/clip", nil)
+		req.Header.Set("Authorization", apitest.Bearer(ownerID))
+		res := httptest.NewRecorder()
+		kit.Handler().ServeHTTP(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("detail: %d %s", res.Code, res.Body.String())
+		}
+		body := []byte("[" + res.Body.String() + "]")
+		if err := json.Unmarshal(body, &rows); err != nil {
+			t.Fatalf("rows %s, %v", body, err)
+		}
+		if len(rows) != 1 {
+			t.Fatalf("rows %v", rows)
+		}
+		row := rows[0]
+		if row["transcription_admission"] != tc.admission || row["transcription_wait"] != tc.wait || row["summary_retryable"] != false {
+			t.Errorf("%s: admission=%v wait=%v retryable=%v", tc.state, row["transcription_admission"], row["transcription_wait"], row["summary_retryable"])
+		}
+		if tc.admission == "processing" && row["status"] != "processing" {
+			t.Errorf("released row: %v", row)
 		}
 	}
 }
