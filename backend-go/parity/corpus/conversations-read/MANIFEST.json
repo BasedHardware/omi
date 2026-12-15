@@ -101,28 +101,56 @@
       "sha256": "88999bfeb26cadfd1e8aa4f759234ea5affa9a0ce9d5b53095583c5cad5b4fe6"
     },
     {
+      "id": "conversations-read-detail-admission-held-poll",
+      "sha256": "239b40e2dfa06967ebeaa892e9a55ef6e3ebf446082ce1d2876a3ee7f5e59724"
+    },
+    {
       "id": "conversations-read-detail-admission-held",
       "sha256": "545331f3b1cdb593f39f1152aafed996d72d8c05094ffce8c7cc06dfabf4ef25"
+    },
+    {
+      "id": "conversations-read-detail-admission-processing-poll",
+      "sha256": "1e786faf44415320e1afffd91bb637806bba6dbddc43050f6f2b0a864869f1e4"
     },
     {
       "id": "conversations-read-detail-admission-processing",
       "sha256": "91de6597b17137a33236c9a23c9f2106efc0dd8126ce8e38e8722f25b10b1f4f"
     },
     {
+      "id": "conversations-read-detail-citation-repair-poll",
+      "sha256": "bc40634147be715d79d0f3209b3dbad6212f37bd95cd5dbd4190b0b3780bab42"
+    },
+    {
       "id": "conversations-read-detail-citation-repair",
       "sha256": "35aba9ad7d506f8b09ab95a698697a005b6542acc0a7df0e0a494f8020b178c9"
+    },
+    {
+      "id": "conversations-read-detail-historical-poll",
+      "sha256": "bdffe6a85c91db30825377202807ab68e5991ed57aaf1a7b9f06e12d7ee3b841"
     },
     {
       "id": "conversations-read-detail-historical",
       "sha256": "4a1188775a21d87517ba909459dfdb8a78d166b883cbf3ca7c9ac4c6da03fdb4"
     },
     {
+      "id": "conversations-read-detail-legacy-recap-poll",
+      "sha256": "60acbd15867c6b0b2fee5b4adc8c0523fabe56fcf0bcfe45fe01ea9ae42118bd"
+    },
+    {
       "id": "conversations-read-detail-legacy-recap",
       "sha256": "64d19cc30ad07049226dc4325777c5cd3491854e94158c55959c353c14c5e8d9"
     },
     {
+      "id": "conversations-read-detail-live-preview-poll",
+      "sha256": "46ec3aebb368b20345ffdba5ad6e11bd48ab434d4e52e1424301db1539b29715"
+    },
+    {
       "id": "conversations-read-detail-live-preview",
       "sha256": "83ea88b0cb41137626c58abfd14cd49cd44d5326ff2938d2ffccb5eed08e896f"
+    },
+    {
+      "id": "conversations-read-detail-photos-two-poll",
+      "sha256": "c167ae53398f6e09d21d414bacdc33ab82989943433a3526700d42107866142f"
     },
     {
       "id": "conversations-read-detail-photos-two",
