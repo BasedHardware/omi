@@ -1426,6 +1426,11 @@
       "owner": "Goal: Pipeline",
       "review_by": "2027-02-01",
       "reason": "Missing live-target placement for held backlog units: the pilot run id stamped on every conversation placement creates, one for the whole pilot; empty runs nothing; delete with the switch"
+    },
+    "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-31",
+      "reason": "Per-owner Parakeet GPU phrase boosting kill switch: default off until vocabularies flow (PR 2) and a canary qualifies it; delete the switch once it is on at 100%"
     }
   },
   "retired_history": "docs/history/retired-pipeline-flags.json",
