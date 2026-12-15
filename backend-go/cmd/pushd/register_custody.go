@@ -7,29 +7,35 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
 )
 
-// The custody session (custody_session.go) drives three ports. The GCS writer is
-// pushdcustody behind the pushdowner fence (custody.go). The other two are the C1 and C2
-// slices of the custody design (SCA-8598 rev 2-5) and have no production adapter in this
-// build, so live custody stays in the serve refusal (adapters.go unported) until both land:
+// The custody session drives four ports: the contract the SCA-8610 lanes build against
+// (KB projects/backend-target-architecture/pushd-custody-session-2026-12-15.md, section 2).
+// This build wires none of them, so live custody stays in the serve refusal (adapters.go
+// unported) until the integrated change does:
 //
-//   - windowBuffer: C1, internal/pushd window buffering (SCA-8621).
-//   - recordTokens: C2, internal/adapters/pushdrecord (SCA-8623).
+//   - writer (custodian, custody.go): pushdcustody behind the pushdowner fence. Lane L1
+//     makes it take a pushd.SealedWindow.
+//   - windows (windowBuffer): pushd.WindowBuffer. Lane L1 makes it return sealed windows.
+//   - tokens (recordTokens): pushdrecord.Store through record_binding.go's wrapper,
+//     which converts pushdrecord.SealOutcome and the lease to the session's types; lane L2
+//     (PR #28155).
+//   - debt (projectionDebt): the record_projection_rebuild_jobs marker, lane L3.
 //
-// The interfaces below are the contract C3 consumes. Each method names the Python function
-// whose transaction or boundary it must reproduce.
+// Each method names the Python function whose transaction or boundary it must reproduce.
 
 // windowBuffer is one socket's durable private-cloud window: pusher.py's
 // private_cloud_sync_buffer, durable_window_frames, custody_root and custody_sequence. It is
 // called only from the socket's receive loop. The custody session decides when a window is
 // cut for a conversation switch (103), a process close (104) or the tail; the buffer owns
-// every other boundary and the window's frame checkpoints, sequence and source root.
+// every other boundary and the window's frame checkpoints, sequence and source root. Every
+// window it hands back is sealed, so a window whose frames do not match its PCM never
+// reaches the writer.
 type windowBuffer interface {
 	// Append buffers one accepted run and returns, in order, the windows it closed: a v2
 	// discontinuity (run.Discontinuity) cuts the open window before the run, and 60 s of
 	// PCM (sample_rate*2*60 bytes) cuts it after. The run's PCM may be retained.
-	Append(run pushd.CustodyRun) ([]pushd.Window, error)
+	Append(run pushd.CustodyRun) ([]pushd.SealedWindow, error)
 	// Cut closes the open window, if it holds any PCM.
-	Cut() (pushd.Window, bool)
+	Cut() (pushd.SealedWindow, bool, error)
 	// Bytes is the PCM the open window holds, for the per-socket memory bound.
 	Bytes() int
 }
@@ -59,18 +65,18 @@ type tokenLease struct {
 	Duration time.Duration
 }
 
-// recordTokens is the producer-token port on users/{uid}/conversations/{cid}: Python's
-// record_audio transactions, with pushd's producer identity {pod, process_started_at,
-// producer_engine: "pushd"} and the record_pushd_tokens_held inventory marker written in
-// the same transaction as every record_upload_sessions mutation. Tokens are exact: each
-// call names the one token this socket minted and touches no other.
+// recordTokens is tokenTransitions plus the token lease for uid: pushdrecord.Store through
+// record_binding.go's recordStore.
 type recordTokens interface {
 	tokenTransitions
-	// Lease is the token lease for uid.
 	Lease(uid string) tokenLease
 }
 
-// tokenTransitions are the token transactions of recordTokens.
+// tokenTransitions are the producer-token transactions on users/{uid}/conversations/{cid}:
+// Python's record_audio transactions, with pushd's producer identity {pod,
+// process_started_at, producer_engine: "pushd"} and the record_pushd_tokens_held inventory
+// marker written in the same transaction as every record_upload_sessions mutation. Tokens
+// are exact: each call names the one token this socket minted and touches no other.
 type tokenTransitions interface {
 	// Begin is set_record_upload_pending(uid, cid, token, True, producer=...). registered is
 	// false when the row is gone (never recreated) or a legacy lane owns it. late is the
@@ -91,14 +97,26 @@ type tokenTransitions interface {
 	Abandon(ctx context.Context, uid, cid, token string) (bool, error)
 }
 
-// custodyPorts are what live custody needs. A nil windows or tokens means that slice has not
-// landed: such a binary never builds a custody session, and serve stays refused.
+// projectionDebt is pusher_audio_projection.defer_close_refresh's durable half without the
+// in-process playback coordinator: record_projection_rebuild.mark_many(uid, cids) after a
+// committed window. One idempotent marker per (uid, cid) at
+// record_projection_rebuild_jobs/{sha256(json([uid, cid]))}, at most 256 cids per call; the
+// rebuild CronJob projects audio_files from the raw custody objects. Mark always rewrites
+// the marker (a set, so its update_time advances): a rebuild retires only the version it
+// observed (retire_observed), so debt marked during a rebuild survives it.
+type projectionDebt interface {
+	Mark(ctx context.Context, uid string, cids []string) error
+}
+
+// custodyPorts are what live custody needs. A nil port means its lane has not landed: such
+// a binary never builds a custody session, and serve stays refused.
 type custodyPorts struct {
 	writer  custodian
 	windows newWindowBuffer
 	tokens  recordTokens
+	debt    projectionDebt
 }
 
 func (p custodyPorts) complete() bool {
-	return p.writer != nil && p.windows != nil && p.tokens != nil
+	return p.writer != nil && p.windows != nil && p.tokens != nil && p.debt != nil
 }

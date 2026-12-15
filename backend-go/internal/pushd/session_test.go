@@ -162,8 +162,8 @@ func TestUsersWithoutAudioConsumersBufferNothing(t *testing.T) {
 func TestPrivateCloudRunsCarryContinuityAndConversationSwitches(t *testing.T) {
 	t.Parallel()
 	second := make([]byte, 16000) // 1 s at 8 kHz
-	s := NewSession(Params{SampleRate: 8000}, true, Settings{PrivateCloudSync: true}, newDrops())
-	if a := handle(t, s, frame(OpConversationID, "a")); a.Kind != ActConversation || a.Switch != (ConversationSwitch{To: "a"}) {
+	s := NewSession(Params{SampleRate: 8000}, "session-test", true, Settings{PrivateCloudSync: true}, newDrops())
+	if a := handle(t, s, opFrame(OpConversationID, "a")); a.Kind != ActConversation || a.Switch != (ConversationSwitch{To: "a"}) {
 		t.Fatalf("first 103 = %+v", a)
 	}
 	for _, tc := range []struct {
@@ -183,12 +183,22 @@ func TestPrivateCloudRunsCarryContinuityAndConversationSwitches(t *testing.T) {
 			t.Fatalf("run at %v = %+v (%d bytes)", tc.start, r, len(r.PCM))
 		}
 	}
-	if a := handle(t, s, frame(OpConversationID, "b")); a.Switch != (ConversationSwitch{From: "a", To: "b"}) {
+	if a := handle(t, s, opFrame(OpConversationID, "b")); a.Switch != (ConversationSwitch{From: "a", To: "b"}) {
 		t.Fatalf("switch = %+v", a)
 	}
-	plain := NewSession(Params{SampleRate: 8000}, true, Settings{}, newDrops())
-	if a := handle(t, plain, frame(OpConversationID, "a")); a.Kind != ActNone {
+	plain := NewSession(Params{SampleRate: 8000}, "session-test", true, Settings{}, newDrops())
+	if a := handle(t, plain, opFrame(OpConversationID, "a")); a.Kind != ActNone {
 		t.Fatal("a session without private cloud sync gets no custody action")
+	}
+	// Production runs timeline v1: the run is the frame as sent, with no gap flags, and
+	// audio before the first 103 carries no conversation (Python's 'unlinked').
+	v1 := NewSession(Params{SampleRate: 8000}, "session-test", false, Settings{PrivateCloudSync: true}, newDrops())
+	for _, start := range []float64{5, 1} {
+		a := handle(t, v1, audioFrame(start, second))
+		if r := a.Run; a.Kind != ActCustody || r.ConversationID != "" || r.Start != start || len(r.PCM) != len(second) ||
+			r.GapBefore || r.Discontinuity {
+			t.Fatalf("v1 run at %v = %+v", start, r)
+		}
 	}
 }
 
