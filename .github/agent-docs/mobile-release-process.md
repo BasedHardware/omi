@@ -203,6 +203,8 @@ The internal dispatcher advances an iOS or Android baseline only after explicit
 platform-matched distribution evidence. Upload/build completion alone is not a
 distribution receipt. The current destination policy remains TestFlight
 internal for iOS and Play internal with alpha promotion for Android.
+For a pinned main build, the dispatcher uses the verified checkout SHA.
+The clone can include later changes that still need a build.
 
 Play held changes (2026-10-26 → 10-27, 2026-10-28 → 11-21, again since
 2026-11-21 16:53Z): Play's requirement for the `changesNotSentForReview`
@@ -250,7 +252,9 @@ changesNotSentForReview to true", and fails on anything else. It records the
 mode Play accepted as the artifact `play-internal-publish-<normal|held>.json`
 (and the log line `PLAY_INTERNAL_PUBLISH_MODE=`). `mobile_distribution.py`
 counts the build as distributed only when that step succeeded and exactly one
-mode artifact exists, and attaches the mode as `play_review_mode`. When the
+mode artifact exists, and attaches the mode as `play_review_mode`. When
+Codemagic bundles the receipt, the dispatcher checks the ZIP entry, schema,
+internal track and matching mode before advancing the baseline. When the
 newest distributed build is `held`, the dispatcher prints the reminder below.
 A normal-mode build reaches internal testers at once. A held one is committed
 but not installable until Send for review is pressed.
@@ -600,13 +604,15 @@ and verifies the new submission through its regular App Store readback.
   The collector authenticates the GitHub run/check evidence before the local
   verifier accepts it; a missing token fails the tag build closed.
 - Codemagic internal dispatch passes an evaluated source-SHA pin as an
-  environment variable; the internal workflow compares it with its checked-out
-  `HEAD` before doing build work. A branch move therefore fails closed.
+  environment variable. The checkout step verifies that the clone contains
+  the pin, then checks out that exact commit or fails before building.
 - The dispatcher fetches Codemagic build details and requires a normalized,
   platform-matched post-publish receipt before a platform baseline advances.
-  iOS requires every App Store Connect task to succeed; Android requires the
-  settled Codemagic publishing action. Missing, failed, or unknown evidence
-  keeps that platform pending.
+  Both platforms require successful publishing. On iOS the separate App
+  Store Connect distribution task must succeed. A `finished` task needs a
+  matching build ID, completion time and explicit null error. Android also
+  requires the Play step and receipt above for self-healing publishes.
+  Missing, failed, or unknown evidence keeps that platform pending.
 - App Store Connect beta-group membership and automatic distribution are
   operator-owned. An uploaded/processed IPA is not proof that the intended
   group can receive it; verify the configured group and its capabilities in

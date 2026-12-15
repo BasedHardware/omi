@@ -3,11 +3,13 @@
 
 import importlib.util
 import io
+import json
 import os
 import pathlib
 import subprocess
 import sys
 import tempfile
+import zipfile
 from contextlib import redirect_stdout
 from types import SimpleNamespace
 import unittest
@@ -268,6 +270,101 @@ class TestNewestBuiltSha(unittest.TestCase):
                 mod.build_sha(mod.last_built("app", "android-internal-auto", "token", platform="android")),
                 ANDROID_SHA,
             )
+
+
+class TestCodemagicReceipts(unittest.TestCase):
+    def setUp(self):
+        self.time = "2026-12-15T09:00:00Z"
+        self.pin = "c" * 40
+        self.variables = {"OMI_RELEASE_SOURCE_SHA": self.pin, "OMI_RELEASE_PLATFORM": "ios"}
+        self.verify = {"name": "Verify dispatcher source pin", "status": "success"}
+        self.publish = {"name": "Publishing", "type": "publishing", "status": "success",
+                        "subactions": [], "finishedAt": self.time}
+        self.task = {"name": "App Store Connect distribution", "status": "finished", "buildId": "id",
+                     "finishedAt": self.time, "errorMessage": None}
+        self.build = {
+            "_id": "id", "appId": "app", "branch": "main", "createdAt": self.time, "status": "finished",
+            "commit": {"hash": IOS_SHA}, "dynamicConfig": {"environment": {"variables": self.variables}},
+            "buildActions": [self.verify, self.publish], "appStoreConnectTasks": [self.task],
+        }
+
+    def baseline(self, *rows, platform="ios"):
+        with patch.object(mod, "_api_get", return_value={"builds": list(rows)}):
+            return mod.last_built("app", platform + "-internal-auto", "token", platform=platform)
+
+    def test_only_checkout_pin_counts_when_clone_was_newer(self):
+        older = dict(self.build, createdAt="2026-12-14", dynamicConfig=None, buildActions=[self.publish])
+        failed = dict(self.build, createdAt="2026-12-16", appStoreConnectTasks=[dict(self.task, status="failed")])
+        selected = self.baseline(older, failed, self.build)
+        self.assertEqual(mod.build_sha(selected), self.pin)
+        self.assertEqual(selected["distribution_evidence"]["source_sha"], self.pin)
+        self.assertEqual(mod.build_sha(self.build), IOS_SHA)
+
+    def test_invalid_asc_tasks_stay_pending(self):
+        for change in ({"status": "failed"}, {"errorMessage": "failed"}, {"finishedAt": None}, {"finishedAt": "invalid"},
+                       {"buildId": "other"}, {"subactions": [{"status": "failed"}]}):
+            with self.subTest(change=change):
+                self.assertIsNone(self.baseline(dict(self.build, appStoreConnectTasks=[dict(self.task, **change)])))
+        del self.task["errorMessage"]
+        self.assertIsNone(self.baseline(self.build))
+
+    def test_wrong_source_cannot_advance_baseline(self):
+        for change in ({"branch": "release/backport"}, {"appId": "other"}, {"fileWorkflowId": "other"},
+                       {"dynamicConfig": None}, {"buildActions": [self.publish]}):
+            with self.subTest(change=change):
+                self.assertIsNone(self.baseline(dict(self.build, **change)))
+        for row, change in [(self.variables, {"OMI_RELEASE_PLATFORM": "android"}),
+                            (self.variables, {"OMI_RELEASE_SOURCE_SHA": "bad"}),
+                            (self.verify, {"status": "failed"}), (self.publish, {"finishedAt": ""})]:
+            with self.subTest(change=change), patch.dict(row, change):
+                self.assertIsNone(self.baseline(self.build))
+
+    def bundle(self, mode="normal", track="internal"):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as archive:
+            receipt = {"schema": "omi-play-internal-publish/v1", "mode": mode, "track": track}
+            archive.writestr(f"build/play-internal-publish/play-internal-publish-{mode}.json", json.dumps(receipt))
+        raw = data.getvalue()
+        uuid = "12345678-1234-1234-1234-123456789012"
+        self.artifact = {"type": "bundle", "size": len(raw), "name": "Omi_4628_artifacts.zip",
+                         "url": f"https://api.codemagic.io/artifacts/{uuid}/{uuid}/Omi_4628_artifacts.zip"}
+        self.variables["OMI_RELEASE_PLATFORM"] = "android"
+        self.build["artefacts"] = [self.artifact]
+        self.build["buildActions"] = [self.verify, self.publish, {
+            "name": "Publish to Google Play internal (self-healing review mode)", "status": "success",
+            "subactions": [{"status": "success"}],
+        }]
+        return raw
+
+    def test_android_mode_requires_valid_receipt(self):
+        for mode in ("normal", "held"):
+            raw = self.bundle(mode)
+            with patch.object(mod.urllib.request, "urlopen", return_value=io.BytesIO(raw)) as fetch:
+                selected = self.baseline(self.build, platform="android")
+                self.assertEqual(selected["play_review_mode"], mode)
+                self.assertEqual(mod.build_sha(selected), self.pin)
+                self.assertNotIn("X-auth-token", fetch.call_args.args[0].headers)
+
+    def test_invalid_bundle_keeps_android_pending(self):
+        raw = self.bundle(track="production")
+        for data in (raw, raw[:-1], bytes(len(raw))):
+            with patch.object(mod.urllib.request, "urlopen", return_value=io.BytesIO(data)):
+                self.assertIsNone(self.baseline(self.build, platform="android"))
+        with patch.object(mod.urllib.request, "urlopen", side_effect=TimeoutError):
+            self.assertIsNone(self.baseline(self.build, platform="android"))
+
+    def test_do_not_download_untrusted_ambiguous_or_oversized_artifacts(self):
+        self.bundle()
+        for changes in ({"url": "https://example.org/Omi_4628_artifacts.zip"}, {"size": 65537}):
+            with patch.dict(self.artifact, changes), patch.object(mod.urllib.request, "urlopen") as fetch:
+                self.assertIsNone(self.baseline(self.build, platform="android"))
+                fetch.assert_not_called()
+        with patch.object(mod.urllib.request, "urlopen") as fetch:
+            self.build["artefacts"].append(self.artifact)
+            self.assertIsNone(self.baseline(self.build, platform="android"))
+            self.build["buildActions"].pop()
+            self.assertIsNone(self.baseline(self.build, platform="android"))
+            fetch.assert_not_called()
 
 
 class TestPendingCommits(unittest.TestCase):
