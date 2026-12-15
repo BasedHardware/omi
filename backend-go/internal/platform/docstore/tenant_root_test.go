@@ -63,7 +63,7 @@ func TestReadTenantRootProjectsOnlyOneRead(t *testing.T) {
 	}
 }
 
-func TestScanTenantChildrenPagesProjectedRowsWithoutTheMarker(t *testing.T) {
+func TestScanTenantChildrenUnfencedPagesProjectedRowsWithoutTheMarker(t *testing.T) {
 	b := open(t)
 	for _, id := range []string{"asana", "todoist", "trello"} {
 		if _, err := b.Raw.Doc("users/owner/task_integrations/"+id).Set(t.Context(), map[string]any{"connected": true, "access_token": "secret"}); err != nil {
@@ -89,16 +89,16 @@ func TestScanTenantChildrenPagesProjectedRowsWithoutTheMarker(t *testing.T) {
 	})
 	live := &alive{tenant: "owner"}
 	scan := docstore.GroupScan{Collection: "task_integrations", Fields: []string{"connected"}, Limit: 2}
-	first, err := store.ScanTenantChildren(t.Context(), live, scan)
+	first, err := store.ScanTenantChildrenUnfenced(t.Context(), live, scan)
 	if err != nil || len(first) != 2 || first[0].Path != "users/owner/task_integrations/asana" || first[0].Fields["access_token"] != nil || reads.Load() != 2 {
 		t.Fatalf("first page: %+v reads=%d err=%v", first, reads.Load(), err)
 	}
 	scan.AfterPath = first[1].Path
-	rest, err := store.ScanTenantChildren(t.Context(), live, scan)
+	rest, err := store.ScanTenantChildrenUnfenced(t.Context(), live, scan)
 	if err != nil || len(rest) != 1 || rest[0].Path != "users/owner/task_integrations/trello" || reads.Load() != 3 {
 		t.Fatalf("second page: %+v reads=%d err=%v", rest, reads.Load(), err)
 	}
-	empty, err := store.ScanTenantChildren(t.Context(), &alive{tenant: "absent"}, docstore.GroupScan{Collection: "task_integrations", Fields: []string{"connected"}, Limit: 2})
+	empty, err := store.ScanTenantChildrenUnfenced(t.Context(), &alive{tenant: "absent"}, docstore.GroupScan{Collection: "task_integrations", Fields: []string{"connected"}, Limit: 2})
 	if err != nil || len(empty) != 0 || reads.Load() != 4 {
 		t.Fatalf("empty scan bills one read: %+v reads=%d err=%v", empty, reads.Load(), err)
 	}
@@ -110,18 +110,18 @@ func TestScanTenantChildrenPagesProjectedRowsWithoutTheMarker(t *testing.T) {
 		{Collection: "task_integrations", Fields: []string{"connected"}, Limit: 2, AfterPath: "users/other/task_integrations/asana"},
 		{Collection: "task_integrations", Fields: []string{"connected"}, Limit: 2, Filters: []docstore.Filter{{Field: "connected", Operator: "==", Value: true}}},
 	} {
-		if _, err := store.ScanTenantChildren(t.Context(), live, bad); !errors.Is(err, docstore.ErrPath) {
+		if _, err := store.ScanTenantChildrenUnfenced(t.Context(), live, bad); !errors.Is(err, docstore.ErrPath) {
 			t.Fatalf("%+v: %v", bad, err)
 		}
 	}
 	for _, tenant := range []string{"", "owner/extra"} {
-		if _, err := store.ScanTenantChildren(t.Context(), &alive{tenant: tenant}, scan); !errors.Is(err, docstore.ErrPath) {
+		if _, err := store.ScanTenantChildrenUnfenced(t.Context(), &alive{tenant: tenant}, scan); !errors.Is(err, docstore.ErrPath) {
 			t.Fatalf("malformed tenant %q: %v", tenant, err)
 		}
 	}
 	ended := &alive{tenant: "owner"}
 	ended.ended.Store(true)
-	if _, err := store.ScanTenantChildren(t.Context(), ended, scan); !errors.Is(err, errEnded) || reads.Load() != 4 {
+	if _, err := store.ScanTenantChildrenUnfenced(t.Context(), ended, scan); !errors.Is(err, errEnded) || reads.Load() != 4 {
 		t.Fatalf("ended guard: reads=%d err=%v", reads.Load(), err)
 	}
 }

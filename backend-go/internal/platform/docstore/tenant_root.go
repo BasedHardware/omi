@@ -35,19 +35,21 @@ func (s *Store) ReadTenantRoot(ctx context.Context, live Live, mask []string, ds
 	return true, nil
 }
 
-// ScanTenantChildren reads one projected page of users/{live.Tenant()}/{scan.Collection},
-// ordered by document id. Like ReadTenantRoot it does not check the deletion marker, so
-// a pure read behind the shell's deletion gate costs what Python's unfenced read costs.
-// It must never authorize a write or an external effect. A cursor must name a document
-// of the scanned collection.
-func (s *Store) ScanTenantChildren(ctx context.Context, live Live, scan GroupScan) ([]ScanRow, error) {
+// ScanTenantChildrenUnfenced reads one projected page of users/{live.Tenant()}/{scan.Collection},
+// ordered by document id. It has no deletion fence of its own: it does not read the
+// account's deletion marker. Contract: every route whose unit reaches this read must
+// declare Policy.Deletion == apix.GateEnforced, so the shell's deletion gate has admitted
+// the caller first (checked by cmd/apid TestUnfencedReadsSitBehindTheDeletionGate). It
+// must never authorize a write or an external effect. A cursor must name a document of
+// the scanned collection.
+func (s *Store) ScanTenantChildrenUnfenced(ctx context.Context, live Live, scan GroupScan) ([]ScanRow, error) {
 	owner := live.Tenant()
 	parent, err := Doc("users", owner)
 	if err != nil || scan.Limit <= 0 || scan.Limit > 500 || len(scan.Fields) == 0 || !validSegment(scan.Collection) ||
 		len(scan.Filters) != 0 || len(scan.Orders) != 0 || len(scan.After) != 0 || scan.Offset != 0 || scan.DocumentIDDescending || scan.FullDocument || scan.StartPath != "" {
 		return nil, ErrPath
 	}
-	if err := live.Err(); err != nil {
+	if err = live.Err(); err != nil {
 		return nil, err
 	}
 	collection := s.client.Doc(parent.path).Collection(scan.Collection)
@@ -63,7 +65,7 @@ func (s *Store) ScanTenantChildren(ctx context.Context, live Live, scan GroupSca
 	if err != nil {
 		return nil, classify(err)
 	}
-	if err := live.Err(); err != nil {
+	if err = live.Err(); err != nil {
 		return nil, err
 	}
 	result := make([]ScanRow, 0, len(rows))

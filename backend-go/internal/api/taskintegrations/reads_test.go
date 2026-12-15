@@ -2,6 +2,7 @@ package taskintegrations
 
 import (
 	"log/slog"
+	"net/http"
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -29,7 +30,7 @@ func TestReadsSubsetMountsReadOnly(t *testing.T) {
 	}
 	for i, r := range unit.Routes {
 		d := declared.Routes[i]
-		if r.Method != "GET" || r.Pattern != want[i] || d.Method != r.Method || d.Pattern != r.Pattern ||
+		if r.Method != http.MethodGet || r.Pattern != want[i] || d.Method != r.Method || d.Pattern != r.Pattern ||
 			r.Policy.Effect != apix.EffectPureRead || d.Policy.Effect != r.Policy.Effect ||
 			r.Policy.AuthActivity != apix.AuthReadOnly || d.Policy.AuthActivity != apix.AuthReadOnly {
 			t.Fatalf("route %d: %+v, declared %+v", i, r, d)
@@ -40,7 +41,8 @@ func TestReadsSubsetMountsReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	auth := apix.Authenticators{apix.AuthFirebaseUser: admin, apix.AuthAdminKeyUID: admin}
+	auth := make(apix.Authenticators)
+	auth[apix.AuthFirebaseUser], auth[apix.AuthAdminKeyUID] = admin, admin
 	cfg := apix.Config{Timeouts: apix.DefaultTimeouts(), MaxSeries: 10000, LogSalt: []byte("task-integrations-test-salt")}
 	server, err := apix.New(cfg, auth, apitest.OpenGate{}, apitest.Unlimited{}, prometheus.NewRegistry(), clock.Fixed{}, slog.New(slog.DiscardHandler))
 	if err != nil {

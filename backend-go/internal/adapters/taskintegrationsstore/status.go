@@ -31,7 +31,7 @@ func (s *Store) Default(ctx context.Context, call apix.Call) (taskintegrations.D
 // marker read: Python's stream plus get, read for read.
 func (s *Store) Status(ctx context.Context, call apix.Call) (taskintegrations.Status, error) {
 	connections, err := scanConnections(func(_ []string, page docstore.GroupScan) ([]docstore.ScanRow, error) {
-		return s.docs.ScanTenantChildren(ctx, call, page)
+		return s.docs.ScanTenantChildrenUnfenced(ctx, call, page)
 	})
 	if err != nil {
 		return taskintegrations.Status{}, err
