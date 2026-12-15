@@ -2,6 +2,7 @@ package convstore_test
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -258,6 +259,10 @@ func TestHydrateGetAndPhotos(t *testing.T) {
 func TestSubscriptionParsesStatusAndPlanAsPython(t *testing.T) {
 	t.Parallel()
 	b := docstoretest.Open(t)
+	future := base.Unix() + 3600
+	paidUntil := func(plan, status string, end any) map[string]any {
+		return map[string]any{"subscription": map[string]any{"plan": plan, "status": status, "current_period_end": end}}
+	}
 	cases := map[string]struct {
 		user          map[string]any // nil: no user document
 		active, paid  bool
@@ -267,9 +272,16 @@ func TestSubscriptionParsesStatusAndPlanAsPython(t *testing.T) {
 		"no-subscription":   {map[string]any{"name": "x"}, true, false, false},
 		"empty-defaults":    {map[string]any{"subscription": map[string]any{}}, true, false, false},
 		"legacy-free":       {map[string]any{"subscription": map[string]any{"plan": "free", "status": "active"}}, true, false, false},
-		"pro-alias":         {map[string]any{"subscription": map[string]any{"plan": "pro", "status": "active"}}, true, true, false},
-		"paid-active":       {map[string]any{"subscription": map[string]any{"plan": "unlimited_v2", "status": "active"}}, true, true, false},
-		"paid-inactive":     {map[string]any{"subscription": map[string]any{"plan": "plus", "status": "inactive"}}, false, true, false},
+		"pro-alias":         {paidUntil("pro", "active", future), true, true, false},
+		"paid-active":       {paidUntil("unlimited_v2", "active", future), true, true, false},
+		"paid-inactive":     {paidUntil("plus", "inactive", future), false, true, false},
+		"paid-ends-now":     {paidUntil("plus", "active", base.Unix()), true, true, false},
+		"paid-lapsed":       {paidUntil("plus", "active", base.Unix()-1), true, false, false},
+		"paid-no-period":    {map[string]any{"subscription": map[string]any{"plan": "plus", "status": "active"}}, true, false, false},
+		"paid-zero-period":  {paidUntil("plus", "active", int64(0)), true, false, false},
+		"paid-whole-double": {paidUntil("plus", "active", float64(future)), true, true, false},
+		"paid-half-double":  {paidUntil("plus", "active", float64(future)+0.5), false, false, true},
+		"period-text":       {paidUntil("basic", "active", "soon"), false, false, true},
 		"unknown-plan":      {map[string]any{"subscription": map[string]any{"plan": "gold"}}, false, false, true},
 		"unknown-status":    {map[string]any{"subscription": map[string]any{"status": "trialing"}}, false, false, true},
 		"null-plan":         {map[string]any{"subscription": map[string]any{"plan": nil}}, false, false, true},
@@ -284,7 +296,7 @@ func TestSubscriptionParsesStatusAndPlanAsPython(t *testing.T) {
 	}
 	for owner, c := range cases {
 		read(t, b, owner, func(src readmodel.Source) {
-			active, paid, err := src.Subscription()
+			active, paid, err := src.Subscription(base)
 			if active != c.active || paid != c.paid || errors.Is(err, convstore.ErrSubscription) != c.corruptRecord ||
 				(err != nil && !c.corruptRecord) {
 				t.Errorf("%s: got %v %v %v", owner, active, paid, err)
@@ -317,9 +329,9 @@ func TestChargesOnlyTheDocumentReadsItOwns(t *testing.T) {
 			{"get missing", func(s readmodel.Source) error { _, _, err := s.Get("missing"); return err }, 0},
 			{"one photo", func(s readmodel.Source) error { _, err := s.Photos("a"); return err }, 1},
 			{"no photos", func(s readmodel.Source) error { _, err := s.Photos("b"); return err }, 0},
-			{"no user document", func(s readmodel.Source) error { _, _, err := s.Subscription(); return err }, 0},
+			{"no user document", func(s readmodel.Source) error { _, _, err := s.Subscription(base); return err }, 0},
 		},
-		"paid": {{"user document", func(s readmodel.Source) error { _, _, err := s.Subscription(); return err }, 1}},
+		"paid": {{"user document", func(s readmodel.Source) error { _, _, err := s.Subscription(base); return err }, 1}},
 	} {
 		budget := &readmodel.Budget{MaxDocuments: 25000}
 		err := b.Store.ReadTenant(t.Context(), live{owner}, func(tx docstore.TenantReadTx) error {
@@ -335,5 +347,63 @@ func TestChargesOnlyTheDocumentReadsItOwns(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// Tombstoned is resolve_snapshot's deleted_conversations/{id} get: one document, never charged.
+func TestTombstonedReadsTheDeletionMarker(t *testing.T) {
+	t.Parallel()
+	b := docstoretest.Open(t)
+	put(t, b, "reader", seed())
+	if _, err := b.Raw.Doc("users/reader/deleted_conversations/gone").Set(t.Context(), map[string]any{"deleted_at": base}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Raw.Doc("users/other/deleted_conversations/a").Set(t.Context(), map[string]any{"deleted_at": base}); err != nil {
+		t.Fatal(err)
+	}
+	budget := &readmodel.Budget{MaxDocuments: 25000}
+	ctx, cancel := context.WithCancel(t.Context())
+	err := b.Store.ReadTenant(ctx, live{"reader"}, func(tx docstore.TenantReadTx) error {
+		src := convstore.New(tx, "reader", budget)
+		for id, want := range map[string]bool{"gone": true, "a": false, "never-written": false} {
+			if got, err := src.Tombstoned(id); err != nil || got != want {
+				t.Errorf("%s: got %v %v, want %v", id, got, err, want)
+			}
+		}
+		if _, err := src.Tombstoned("a/b"); !errors.Is(err, docstore.ErrPath) {
+			t.Errorf("unaddressable id: %v", err)
+		}
+		cancel()
+		if got, err := src.Tombstoned("gone"); err == nil || got {
+			t.Errorf("read after cancel: %v %v", got, err)
+		}
+		return nil
+	})
+	if err == nil || budget.Charged != 0 {
+		t.Fatalf("read: %v, charged %d", err, budget.Charged)
+	}
+}
+
+// A charge that overdraws the allowance fails the read, as Python's charge() raises.
+func TestAnOverdrawnBudgetFailsTheRead(t *testing.T) {
+	t.Parallel()
+	b := docstoretest.Open(t)
+	put(t, b, "reader", seed())
+	budget := &readmodel.Budget{MaxDocuments: 1}
+	err := b.Store.ReadTenant(t.Context(), live{"reader"}, func(tx docstore.TenantReadTx) error {
+		src := convstore.New(tx, "reader", budget)
+		if _, found, err := src.Get("a"); err != nil || !found {
+			t.Errorf("within the allowance: %v %v", found, err)
+		}
+		if _, found, err := src.Get("missing"); err != nil || found {
+			t.Errorf("a miss charges nothing: %v %v", found, err)
+		}
+		if _, _, err := src.Get("b"); !errors.Is(err, readmodel.ErrBudgetExhausted) {
+			t.Errorf("overdrawn: %v", err)
+		}
+		return nil
+	})
+	if err != nil || budget.Charged != 2 {
+		t.Fatalf("read: %v, charged %d", err, budget.Charged)
 	}
 }

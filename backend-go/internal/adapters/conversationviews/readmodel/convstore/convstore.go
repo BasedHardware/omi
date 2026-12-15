@@ -11,6 +11,7 @@ import (
 	"errors"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -146,19 +147,41 @@ func project(fields map[string]any, paths []string) map[string]any {
 	return out
 }
 
-// Get reads one conversation document; false means it does not exist.
+// charge counts n documents against the shared budget, as Python's ListReadBudget.charge:
+// once the allowance is overdrawn the read fails with readmodel.ErrBudgetExhausted.
+func (s store) charge(n int) error {
+	s.budget.Charged += n
+	if s.budget.Charged > s.budget.MaxDocuments {
+		return readmodel.ErrBudgetExhausted
+	}
+	return nil
+}
+
+// Get reads one conversation document; false means it does not exist. An existing document
+// charges one, as budgeted_document_get.
 func (s store) Get(id string) (readmodel.Stored, bool, error) {
 	snaps, err := s.tx.GetMany(collection, []string{id})
 	if err != nil || !snaps[0].Exists {
 		return readmodel.Stored{}, false, err
 	}
-	s.budget.Charged++
+	if err := s.charge(1); err != nil {
+		return readmodel.Stored{}, false, err
+	}
 	return readmodel.Stored{ID: id, Fields: snaps[0].Fields, UpdateTime: snaps[0].UpdateTime}, true, nil
+}
+
+// Tombstoned reports whether deleted_conversations/{id} exists: the marker read of
+// database/sync_conversation_snapshot.py:resolve_snapshot, one document get per call,
+// unbudgeted there and uncharged here. The caller applies resolve_snapshot's id checks
+// (empty, '/', over 256 bytes) first; an id docstore cannot address fails with ErrPath.
+func (s store) Tombstoned(id string) (bool, error) {
+	var marker map[string]any
+	return s.tx.Get([]string{"deleted_conversations", id}, &marker)
 }
 
 // Photos reads every document of the conversation's photos subcollection in document id
 // order, as Python's unordered photos_ref.stream() returns them. id is the conversation's
-// stored id field, which Python's with_photos uses. Each photo read is one document.
+// stored id field, which Python's with_photos uses. Each photo charges one.
 func (s store) Photos(id string) ([]any, error) {
 	read := func(scan docstore.GroupScan) ([]docstore.ScanRow, error) {
 		return s.tx.ScanChildren([]string{collection, id}, scan)
@@ -167,7 +190,11 @@ func (s store) Photos(id string) ([]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.budget.Charged += len(rows)
+	if len(rows) > 0 {
+		if err := s.charge(len(rows)); err != nil {
+			return nil, err
+		}
+	}
 	out := make([]any, len(rows))
 	for i, row := range rows {
 		out[i] = row.Fields
@@ -175,18 +202,23 @@ func (s store) Photos(id string) ([]any, error) {
 	return out, nil
 }
 
-// Subscription reads the owner's stored subscription status and plan as Python's Subscription
-// model parses them: an absent document or field is the default active basic plan, 'free' is
-// basic, 'pro' is architect (LADDER_V1_RETIRE_PRO_ALIAS_ENABLED unset), and any other value
-// fails the parse.
-func (s store) Subscription() (active, isPaid bool, err error) {
+// Subscription is database/users.py:get_user_valid_subscription(provision=False) as the
+// paid-lock check reads it: status and plan from the owner's document as Python's
+// Subscription model parses them, then a paid plan whose current_period_end is missing, 0
+// or before now reads as the default active basic plan. An absent document or field is the
+// default active basic plan, 'free' is basic, 'pro' is architect
+// (LADDER_V1_RETIRE_PRO_ALIAS_ENABLED unset), and any other value fails the parse. The
+// owner's document charges one when it exists.
+func (s store) Subscription(now time.Time) (active, isPaid bool, err error) {
 	var user map[string]any
 	found, err := s.tx.Get(nil, &user)
 	if err != nil {
 		return false, false, err
 	}
 	if found {
-		s.budget.Charged++
+		if err := s.charge(1); err != nil {
+			return false, false, err
+		}
 	}
 	raw, ok := user["subscription"]
 	if !found || !ok {
@@ -197,17 +229,18 @@ func (s store) Subscription() (active, isPaid bool, err error) {
 		return false, false, ErrSubscription
 	}
 	plan, status := "basic", "active"
-	if value, ok := sub["plan"]; ok {
-		if plan, ok = value.(string); !ok {
+	if value, set := sub["plan"]; set {
+		if plan, set = value.(string); !set {
 			return false, false, ErrSubscription
 		}
 	}
-	if value, ok := sub["status"]; ok {
-		if status, ok = value.(string); !ok {
+	if value, set := sub["status"]; set {
+		if status, set = value.(string); !set {
 			return false, false, ErrSubscription
 		}
 	}
-	if status != "active" && status != "inactive" {
+	end, ok := periodEnd(sub["current_period_end"])
+	if !ok || (status != "active" && status != "inactive") {
 		return false, false, ErrSubscription
 	}
 	switch plan {
@@ -215,9 +248,27 @@ func (s store) Subscription() (active, isPaid bool, err error) {
 		return status == "active", false, nil
 	case "unlimited", "architect", "operator", "plus", "unlimited_v2", "pro":
 		// PAID_PLAN_TYPES; 'pro' is the architect alias.
+		if end == 0 || time.Unix(end, 0).Before(now) {
+			return true, false, nil
+		}
 		return status == "active", true, nil
 	default:
 		return false, false, ErrSubscription
+	}
+}
+
+// periodEnd reads current_period_end as Python's Optional[int]: absent or null is 0, and a
+// double counts only when it is whole.
+func periodEnd(value any) (int64, bool) {
+	switch v := value.(type) {
+	case nil:
+		return 0, true
+	case int64:
+		return v, true
+	case float64:
+		return int64(v), v == math.Trunc(v) && !math.IsInf(v, 0)
+	default:
+		return 0, false
 	}
 }
 
