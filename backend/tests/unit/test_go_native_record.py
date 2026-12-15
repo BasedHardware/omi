@@ -1154,6 +1154,15 @@ def test_race_b_only_the_owners_submit_path_may_hand_back_a_submitting_fence(mon
     assert store.rows[FENCE] == {}
 
 
+@pytest.mark.parametrize('engine', ['to_go', 'go'])
+def test_external_pin_never_claims_native_audio_even_if_listed(cohort, monkeypatch, engine):
+    store = store_with()
+    store.rows[PIN].update(batch_engine=engine, go_batch_external=True)
+    monkeypatch.setattr(go_session, '_call', lambda *args, **kwargs: pytest.fail('external native submit'))
+    assert asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW)) is None
+    assert FENCE not in store.rows and go_native_record.MARKER not in store.rows[JOB]
+
+
 @pytest.mark.parametrize('engine,epoch', [('to_python', 9), ('python', 10), ('go', 11)])
 def test_pin_changes_during_preparation_prevent_stale_claim(cohort, monkeypatch, engine, epoch):
     store = store_with()
@@ -1163,19 +1172,26 @@ def test_pin_changes_during_preparation_prevent_stale_claim(cohort, monkeypatch,
     assert FENCE not in store.rows and go_native_record.MARKER not in store.rows[JOB]
 
 
-@pytest.mark.parametrize('engine,external', [('to_python', False), ('to_go', True), ('go', True)])
-def test_native_reservation_does_not_open_reverse_or_external_fence(monkeypatch, engine, external):
+@pytest.mark.parametrize(
+    'engine,marker',
+    [
+        ('to_python', {}),
+        ('to_python', {'go_batch_external': True}),
+        ('to_go', {'go_batch_external': False}),
+        ('go', {'go_batch_external': 1}),
+    ],
+)
+def test_native_reservation_does_not_open_reverse_or_malformed_fence(monkeypatch, engine, marker):
     from config.batch_pipeline import Priority
     from config.policy import BatchUnitPolicy
-    from database.batch_engine_pin import EXTERNAL_PIN, GoAdmissionRequired
+    from database.batch_engine_pin import GoAdmissionRequired
     from database.batch_pipeline_intake import admit
     from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 
     monkeypatch.setenv('BATCH_PIPELINE_RECORD_PROTOCOL_READY', 'true')
     store = store_with()
     store.rows[PIN]['batch_engine'] = engine
-    if external:
-        store.rows[PIN][EXTERNAL_PIN] = True
+    store.rows[PIN].update(marker)
     item = WorkItem(
         SEGMENT, OWNER, 100, 'gs://fixture/audio#1', 1, Priority.FRESH, conversation_id=CID, privacy_generation=4
     )
