@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"strconv"
 	"strings"
@@ -48,10 +49,10 @@ const conversationZoneOwners = 10_000
 
 // conversationListConfig reads the conversation list's environment once per process, as
 // Python's backend reads it: the cursor lever and TTL, the list read budget and HomeConfig.
-func conversationListConfig(secret string) (conversationviews.ListConfig, error) {
-	cursorOn, err := cursorLever(os.Getenv("FIRESTORE_READ_LEVERS"))
-	if err != nil {
-		return conversationviews.ListConfig{}, err
+func conversationListConfig(secret string) conversationviews.ListConfig {
+	cursorOn, partial := cursorLever(os.Getenv("FIRESTORE_READ_LEVERS"))
+	if partial {
+		slog.Warn("FIRESTORE_READ_LEVERS conversation_list_cursor is a partial rollout: the conversation list stays on Python")
 	}
 	home := readmodel.HomeConfig{}
 	for _, key := range homeproject.ConfigKeys() {
@@ -62,30 +63,28 @@ func conversationListConfig(secret string) (conversationviews.ListConfig, error)
 	return conversationviews.ListConfig{
 		Cursor:        pagecursor.New([]byte(secret), cursorTTL(os.Getenv("FSR_CONVERSATION_CURSOR_TTL_SECONDS"))),
 		CursorEnabled: cursorOn,
+		CursorPartial: partial,
 		MaxDocuments:  listMaxDocuments(os.Getenv("OMI_LIST_READ_MAX_DOCUMENTS")),
 		ReadBudget:    listReadBudget(os.Getenv("OMI_LIST_READ_BUDGET_SECONDS"), os.Getenv("HTTP_GET_TIMEOUT")),
 		Home:          home,
 		Zones:         rowfacts.NewZoneCache(conversationZoneOwners),
-	}, nil
+	}
 }
 
-// cursorLever is config/firestore_read_levers.py for conversation_list_cursor without a cohort:
-// absent, invalid or 0 is off and 100 is on. A partial rollout hashes the uid in Python, which
-// Go does not port, so apid refuses to start rather than serve a different cursor.
-func cursorLever(raw string) (bool, error) {
+// cursorLever is config/firestore_read_levers.py for conversation_list_cursor: absent, invalid
+// or 0 is off (DEFAULT_PERCENTAGES has no entry for it) and 100 is on. A partial rollout
+// (1-99) hashes the uid in Python, which Go does not port, so the list stays on Python.
+func cursorLever(raw string) (on, partial bool) {
 	var levers map[string]json.RawMessage
 	if strings.TrimSpace(raw) == "" || json.Unmarshal([]byte(raw), &levers) != nil {
-		return false, nil
+		return false, false
 	}
 	// Python accepts only an int literal in 0-100; a float, bool or string is invalid and off.
 	pct, err := strconv.Atoi(string(levers["conversation_list_cursor"]))
-	switch {
-	case err != nil || pct <= 0 || pct > 100:
-		return false, nil
-	case pct == 100:
-		return true, nil
+	if err != nil || pct <= 0 || pct > 100 {
+		return false, false
 	}
-	return false, errors.New("FIRESTORE_READ_LEVERS conversation_list_cursor must be 0 or 100 for apid")
+	return pct == 100, pct < 100
 }
 
 // cursorTTL is FSR_CONVERSATION_CURSOR_TTL_SECONDS: max(1, int), default 3600.

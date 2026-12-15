@@ -3,9 +3,14 @@ package main
 import (
 	"go/parser"
 	"go/token"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 )
 
 // int-tzdata-embed: apid embeds the zone database, so a non-UTC zone loads whatever the image
@@ -33,17 +38,17 @@ func TestTimeZoneDatabaseEmbedded(t *testing.T) {
 }
 
 func TestConversationListConfig(t *testing.T) {
-	for raw, want := range map[string]bool{
-		"": false, "not json": false, `{"conversation_list_cursor":100}`: true, `{"conversation_list_cursor":0}`: false,
-		`{"other":100}`: false, `{"conversation_list_cursor":true}`: false, `{"conversation_list_cursor":101}`: false,
-		`{"conversation_list_cursor":100.0}`: false, `{"conversation_list_cursor":1e2}`: false, `{"conversation_list_cursor":50.0}`: false,
+	type lever struct{ on, partial bool }
+	for raw, want := range map[string]lever{
+		"": {}, "not json": {}, "{}": {}, `{"deletion_marker_cache":100}`: {}, `{"conversation_list_cursor":0}`: {},
+		`{"conversation_list_cursor":100}`: {on: true}, `{"conversation_list_cursor":50}`: {partial: true},
+		`{"conversation_list_cursor":1}`: {partial: true}, `{"conversation_list_cursor":99}`: {partial: true},
+		`{"conversation_list_cursor":true}`: {}, `{"conversation_list_cursor":101}`: {}, `{"conversation_list_cursor":-1}`: {},
+		`{"conversation_list_cursor":100.0}`: {}, `{"conversation_list_cursor":1e2}`: {}, `{"conversation_list_cursor":50.0}`: {},
 	} {
-		if got, err := cursorLever(raw); err != nil || got != want {
-			t.Errorf("cursor lever %q: %v %v", raw, got, err)
+		if on, partial := cursorLever(raw); on != want.on || partial != want.partial {
+			t.Errorf("cursor lever %q: on %v partial %v", raw, on, partial)
 		}
-	}
-	if _, err := cursorLever(`{"conversation_list_cursor":50}`); err == nil {
-		t.Error("a partial cursor lever must refuse to start: Go does not port Python's uid cohort hash")
 	}
 	// int-cursor-ttl-config: unset gives 3600 s and 0 gives 1 s.
 	for raw, want := range map[string]time.Duration{"": time.Hour, "0": time.Second, "-5": time.Second, "90": 90 * time.Second, "x": time.Hour} {
@@ -69,11 +74,45 @@ func TestConversationListConfig(t *testing.T) {
 	}
 	t.Setenv("FIRESTORE_READ_LEVERS", `{"conversation_list_cursor":100}`)
 	t.Setenv("HOME_STEP_PROJECTION", "false")
-	cfg, err := conversationListConfig("synthetic-secret-0123456789abcdef")
-	if err != nil || !cfg.CursorEnabled || cfg.Home["HOME_STEP_PROJECTION"] != "false" || cfg.Zones == nil {
-		t.Fatalf("config %+v, %v", cfg, err)
+	cfg := conversationListConfig("synthetic-secret-0123456789abcdef")
+	if !cfg.CursorEnabled || cfg.CursorPartial || cfg.Home["HOME_STEP_PROJECTION"] != "false" || cfg.Zones == nil {
+		t.Fatalf("config %+v", cfg)
 	}
 	if _, set := cfg.Home["HOME_TRANSCRIPTION_SEAL_WAIT_ENABLED"]; set {
 		t.Error("an unset variable must be absent from HomeConfig")
+	}
+}
+
+// The cursor lever never stops apid: the conversations unit configures with the lever absent,
+// empty, carrying other levers only, or partial, and a partial lever keeps the list on Python.
+func TestConversationsConfigureNeverBlocksOnTheCursorLever(t *testing.T) {
+	t.Setenv("ENCRYPTION_SECRET", "synthetic-secret-0123456789abcdef")
+	for _, raw := range []string{"", "{}", `{"deletion_marker_cache":100}`, `{"conversation_list_cursor":50}`} {
+		t.Setenv("FIRESTORE_READ_LEVERS", raw)
+		b := &batch{}
+		if err := b.configure(options{names: []string{"conversations"}}); err != nil {
+			t.Fatalf("configure with FIRESTORE_READ_LEVERS=%q: %v", raw, err)
+		}
+		if b.conversationList.CursorPartial != (raw == `{"conversation_list_cursor":50}`) {
+			t.Errorf("FIRESTORE_READ_LEVERS=%q: partial %v", raw, b.conversationList.CursorPartial)
+		}
+	}
+	// The last configuration is the partial lever: the capture poll answers ErrUnsupported
+	// (503, Python's route keeps it) before any read; this batch has no Firestore.
+	unit, err := (&batch{conversationList: conversationListConfig("synthetic-secret-0123456789abcdef"), secret: "synthetic-secret-0123456789abcdef"}).conversations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kit, err := apitest.Mount(unit, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/conversations?statuses=in_progress&limit=1&offset=0", nil)
+	req.Header.Set("Authorization", apitest.Bearer("uid-synthetic"))
+	res := httptest.NewRecorder()
+	kit.Handler().ServeHTTP(res, req)
+	if res.Code != http.StatusServiceUnavailable || res.Header().Get("Retry-After") != "" ||
+		!strings.Contains(res.Body.String(), "Conversation projection unavailable") {
+		t.Fatalf("partial cursor lever: %d %v %s", res.Code, res.Header(), res.Body)
 	}
 }
