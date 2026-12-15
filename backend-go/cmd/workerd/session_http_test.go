@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -10,6 +11,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -24,6 +26,41 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
+
+func TestExternalSessionCustodyFailuresKeepWireDispositions(t *testing.T) {
+	audio := silentSessionWAV()
+	const uid = "owner"
+	keys := []session.IdempotencyKey{session.Key(uid, 100, sha256.Sum256(audio))}
+	body, err := json.Marshal(sessionAdmissionWire{
+		Version: 1, Files: 1, Lane: "fresh", ContentID: string(keys[0]), Keys: keys,
+		Chunks: []sessionAudioWire{{Bytes: audio, Capture: 100, Route: session.GPU, Meta: session.Metadata{EngineEpoch: 1}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		err    error
+		status int
+		reason []string
+	}{
+		{sessionstore.ErrEpochSealed, http.StatusServiceUnavailable, []string{"epoch_sealed"}},
+		{sessionstore.ErrReceiptConflict, http.StatusUnprocessableEntity, []string{"receipt_conflict"}},
+		{session.ErrInvalid, http.StatusUnprocessableEntity, nil},
+		{queue.ErrErased, http.StatusGone, nil},
+	} {
+		var reasons []string
+		edge := sessionHTTP{
+			admitUpload:    func(context.Context, string, []sessionprivacy.Capture, float64, func() error) error { return test.err },
+			observeCustody: func(reason string) { reasons = append(reasons, reason) },
+		}
+		response := httptest.NewRecorder()
+		edge.admit(response, httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, bytes.NewReader(body)),
+			sessionOwnerProof{uid: uid})
+		if response.Code != test.status || !slices.Equal(reasons, test.reason) {
+			t.Errorf("admission with %v = status %d reasons %v, want %d %v", test.err, response.Code, reasons, test.status, test.reason)
+		}
+	}
+}
 
 func TestSessionOwnerProofBindsMethodAndPath(t *testing.T) {
 	secret := []byte("synthetic-edge-key-at-least-32-bytes")

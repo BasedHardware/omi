@@ -31,6 +31,16 @@
   },
   "budgets": [
     {
+      "collection": "affiliate_payout_claims",
+      "owner": "Omi Admin / Finance",
+      "unit": "one payout queue refresh or one transfer submission",
+      "reads_per_unit_budget": 101,
+      "reads_per_day_budget": 10100,
+      "basis": "planning-bound",
+      "source": "web/admin/lib/affiliate-payout-claims.ts caps an open-claim query at 101 documents. A create-only reservation uses no explicit reads. Recording and settling use one point read each per transaction attempt. The daily estimate assumes 100 operations at the larger bound. Validate with observed volume before rollout.",
+      "reviewed": "2026-12-13"
+    },
+    {
       "collection": "pushd_app_integration_requests",
       "owner": "Goal: Margin / SCA-8612",
       "unit": "one accepted pushd realtime transcript request",
@@ -998,6 +1008,11 @@
       "site": "backend/testing/batch_push_chain/worker.py",
       "expression": "f'{NAMESPACE}_jobs'",
       "reason": "Emulator-only test harness (tests/integration/test_batch_push_wakes_whole_chain_firestore.py). It refuses any Firestore host that is not loopback and blocks outbound network, so it never reads a production collection. It reads back the batch job and result rows its own worlds wrote and adds no collection."
+    },
+    {
+      "site": "backend/testing/batch_push_chain/worker.py",
+      "expression": "f'{NAMESPACE}_results'",
+      "reason": "The loopback-only push-chain harness reads the existing synthetic result row to learn when the held head's follower has committed. This read cannot reach production Firestore."
     }
   ]
 }
