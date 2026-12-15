@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -22,19 +23,27 @@ import (
 
 type commandProbe struct {
 	*redisx.Client
-	gets, fills atomic.Int32
-	before      func(context.Context, string)
+	gets, fills, markers atomic.Int32
+	before               func(context.Context, string)
+	// fault fails the command as a refused connection would.
+	fault func(args []string) bool
 }
 
 func (p *commandProbe) Do(ctx context.Context, args ...string) (redisx.Value, error) {
 	switch args[0] {
 	case "GET":
 		p.gets.Add(1)
+		if strings.HasPrefix(args[1], "api_key:revoked:dev:") {
+			p.markers.Add(1)
+		}
 	case "EVAL":
 		p.fills.Add(1)
 	}
 	if p.before != nil {
 		p.before(ctx, args[0])
+	}
+	if p.fault != nil && p.fault(args) {
+		return redisx.Value{}, errors.New("dial tcp: connection refused")
 	}
 	return p.Client.Do(ctx, args...)
 }
@@ -215,7 +224,8 @@ func TestRevocationAtAtomicFillAndFinalCheckpoint(t *testing.T) {
 	}{
 		{name: "revoked before fill", atFill: true, marker: "1", expectStatus: 401},
 		{name: "revoked during update", marker: "1", expectStatus: 401},
-		{name: "unreadable final marker", marker: "", expectStatus: 503},
+		// Python reloads without the cache and Firestore decides (dev_api_key.py:331-332).
+		{name: "unreadable final marker", marker: "", expectStatus: 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -234,7 +244,7 @@ func TestRevocationAtAtomicFillAndFinalCheckpoint(t *testing.T) {
 				}
 			}
 			_, refusal := b.authenticate(t.Context())
-			if refusal == nil || refusal.Status != c.expectStatus {
+			if c.expectStatus == 0 && refusal != nil || c.expectStatus != 0 && (refusal == nil || refusal.Status != c.expectStatus) {
 				t.Fatalf("want %d, got %v", c.expectStatus, refusal)
 			}
 			if c.atFill && !do(t, b.probe.Client, "GET", contextKey(b.hash)).Nil {
@@ -249,9 +259,11 @@ func TestRevocationBetweenWarmCacheReadAndAdmission(t *testing.T) {
 	for _, tc := range []struct {
 		name, marker string
 		status       int
+		cost         [4]int32
 	}{
-		{"revoked", "1", 401},
-		{"unknown", "", 503},
+		{"revoked", "1", 401, [4]int32{9, 1, 1, 1}},
+		// Python reads Firestore without the cache after an unreadable marker (dev_api_key.py:264).
+		{"unknown", "", 0, [4]int32{11, 1, 2, 2}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -266,10 +278,11 @@ func TestRevocationBetweenWarmCacheReadAndAdmission(t *testing.T) {
 					do(t, b.probe.Client, "SET", markerKey(b.hash), tc.marker)
 				}
 			}
-			if _, refusal := b.authenticate(t.Context()); refusal == nil || refusal.Status != tc.status {
+			_, refusal := b.authenticate(t.Context())
+			if tc.status == 0 && refusal != nil || tc.status != 0 && (refusal == nil || refusal.Status != tc.status) {
 				t.Fatalf("want %d from the cache-hit checkpoint, got %v", tc.status, refusal)
 			}
-			b.expectCost(t, 9, 1, 1, 1)
+			b.expectCost(t, tc.cost[0], tc.cost[1], tc.cost[2], tc.cost[3])
 		})
 	}
 }
@@ -293,4 +306,43 @@ func TestDisappearingCredentialCannotCompleteLookup(t *testing.T) {
 	if b.store.Exists(t, "dev_api_keys/key-1") {
 		t.Fatal("update recreated the credential")
 	}
+}
+
+// D3. With the revocation marker unreadable, Python reloads the lookup once without the
+// positive cache and the Firestore record decides (dev_api_key.py:221-336). Go never answers
+// 503 for it. cost is GETs, fills, queries and stamps.
+func TestUnreadableMarkerLetsFirestoreDecide(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		// at fails the nth marker read of a cold lookup; 0 fails every Redis command.
+		at   int32
+		cost [4]int32
+	}{
+		{name: "redis refusing connections", at: 0, cost: [4]int32{4, 0, 1, 1}},
+		{name: "at entry", at: 1, cost: [4]int32{4, 0, 1, 1}},
+		{name: "in the cache read", at: 2, cost: [4]int32{4, 0, 1, 1}},
+		{name: "after the Firestore read", at: 3, cost: [4]int32{7, 0, 2, 1}},
+		{name: "after the stamp", at: 4, cost: [4]int32{8, 1, 2, 2}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			b := openAuth(t)
+			b.seed(t, true, []any{"goals:read"})
+			b.probe.fault = func(args []string) bool {
+				return c.at == 0 || args[0] == "GET" && strings.HasPrefix(args[1], "api_key:revoked:") && b.probe.markers.Load() == c.at
+			}
+			principal, refusal := b.authenticate(t.Context())
+			expectScopes(t, principal.Scopes, []string{"goals:read"}, refusal)
+			b.expectCost(t, c.cost[0], c.cost[1], c.cost[2], c.cost[3])
+		})
+	}
+	t.Run("unknown key with redis refusing connections", func(t *testing.T) {
+		t.Parallel()
+		b := openAuth(t)
+		b.probe.fault = func([]string) bool { return true }
+		if _, refusal := b.authenticate(t.Context()); refusal == nil || refusal.Status != 401 {
+			t.Fatalf("want 401, got %v", refusal)
+		}
+	})
 }

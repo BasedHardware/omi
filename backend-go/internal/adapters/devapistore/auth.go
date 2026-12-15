@@ -58,7 +58,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, _ apix.AuthClass, in a
 	if refusal != nil {
 		return apix.Principal{}, refusal
 	}
-	key, refusal := a.lookup(ctx, hash)
+	key, refusal := a.lookup(ctx, hash, true)
 	if refusal != nil {
 		return apix.Principal{}, refusal
 	}
@@ -93,12 +93,20 @@ func lowerHex(value string, size int) bool {
 	}) < 0
 }
 
-func (a *Authenticator) lookup(ctx context.Context, hash string) (credential, *apix.Error) {
-	entry := a.cache.marker(ctx, hash)
-	if entry == revoked {
+// lookup is Python's _get_api_key_auth_result (dev_api_key.py:221-336). useCache is its
+// cache_available: an unreadable revocation marker reloads the lookup once without the
+// positive cache, and on that pass Firestore decides. A readable marker refuses at each
+// checkpoint: entry, after a cache hit, after the Firestore read, in the atomic fill, and
+// after the stamp.
+func (a *Authenticator) lookup(ctx context.Context, hash string, useCache bool) (credential, *apix.Error) {
+	switch a.cache.marker(ctx, hash) {
+	case revoked:
 		return credential{}, unknownKey()
+	case unknown:
+		if useCache {
+			return a.lookup(ctx, hash, false)
+		}
 	}
-	useCache := entry == active
 	if useCache {
 		key, state, hit := a.cache.read(ctx, hash)
 		if state == revoked {
@@ -106,7 +114,14 @@ func (a *Authenticator) lookup(ctx context.Context, hash string) (credential, *a
 		}
 		useCache = state == active
 		if hit {
-			return a.finishLookup(ctx, hash, key)
+			switch a.cache.marker(ctx, hash) {
+			case revoked:
+				return credential{}, unknownKey()
+			case active:
+				return key, nil
+			}
+			// An unreadable marker after a hit: read Firestore without the cache.
+			useCache = false
 		}
 	}
 	return a.lookupDocument(ctx, hash, useCache)
@@ -120,9 +135,13 @@ func (a *Authenticator) lookupDocument(ctx context.Context, hash string, useCach
 	if len(rows) == 0 {
 		return credential{}, unknownKey()
 	}
-	checkpoint := a.cache.marker(ctx, hash)
-	if checkpoint == revoked {
+	switch a.cache.marker(ctx, hash) {
+	case revoked:
 		return credential{}, unknownKey()
+	case unknown:
+		if useCache {
+			return a.lookup(ctx, hash, false)
+		}
 	}
 	row := rows[0]
 	key, _ := decodeCredential(row.Fields, rowID(row.Path))
@@ -135,27 +154,20 @@ func (a *Authenticator) lookupDocument(ctx context.Context, hash string, useCach
 	case err != nil:
 		return credential{}, unavailable()
 	}
-	// Never publish a positive entry for a credential that disappeared during lookup.
-	if useCache && checkpoint == active && a.cache.fill(ctx, hash, key) == revoked {
-		// An empty marker is unreadable. Never admit a key refused at the atomic fence.
-		if a.cache.marker(ctx, hash) == unknown {
-			return credential{}, unavailable()
-		}
-		return credential{}, unknownKey()
+	if useCache {
+		// The Lua fill never writes over a marker. Its outcome only decides the write
+		// metric: a refused fill is refused again by the marker read below.
+		a.cache.fill(ctx, hash, key)
 	}
-	return a.finishLookup(ctx, hash, key)
-}
-
-func (a *Authenticator) finishLookup(ctx context.Context, hash string, key credential) (credential, *apix.Error) {
 	switch a.cache.marker(ctx, hash) {
-	case active:
-		return key, nil
 	case revoked:
 		return credential{}, unknownKey()
 	case unknown:
-		return credential{}, unavailable()
+		if useCache {
+			return a.lookup(ctx, hash, false)
+		}
 	}
-	return credential{}, unavailable()
+	return key, nil
 }
 
 func decodeCredential(fields map[string]any, id string) (credential, bool) {
