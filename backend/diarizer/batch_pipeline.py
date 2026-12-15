@@ -1186,6 +1186,7 @@ class PipelineWorker:
                 def gate(backed=backed, launch_ages=launch_ages):
                     # The worker's handoff to the model: every receipt-backed row at most
                     # RECEIPT_MAX_AGE_SECONDS old, inclusive, on this process's monotonic clock.
+                    assert receipts is not None
                     ages = {segment_id: receipts.age(at) for segment_id, at in backed.items()}
                     late = [segment_id for segment_id, age in ages.items() if age > RECEIPT_MAX_AGE_SECONDS]
                     if late:
@@ -1194,6 +1195,7 @@ class PipelineWorker:
 
                 try:
                     hypotheses = None
+                    dispatch_outcomes: list[str] = []
                     while batch:
                         launch = {'before_launch': gate} if backed else {}
                         try:
@@ -1208,6 +1210,7 @@ class PipelineWorker:
                             # First refusal: no launch happened. Every receipt-backed row
                             # takes one synchronous recheck, and the rest of the flight is
                             # synchronous, so the retry cannot be refused again.
+                            assert receipts is not None
                             receipts.disable()
                             worker_metrics.dispatch_receipt('expired', len(refused.segments & backed.keys()))
                             worker_metrics.dispatch_receipt('converted', len(backed.keys() - refused.segments))
@@ -1217,6 +1220,7 @@ class PipelineWorker:
                     if hypotheses is None:
                         continue
                     for segment_id in backed:
+                        assert receipts is not None
                         worker_metrics.dispatch_receipt('used')
                         worker_metrics.dispatch_receipt_age(launch_ages.get(segment_id, 0.0))
                         receipts.used.add(segment_id)
