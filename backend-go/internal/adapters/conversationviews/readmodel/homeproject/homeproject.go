@@ -90,16 +90,7 @@ func (e *RaiseError) Error() string { return "homeproject: python raises on this
 func ListRow(r readmodel.Row, in readmodel.ListRowInputs) (readmodel.Served, error) {
 	p := newProjector(in.Config, in.Now)
 	row := cloneMap(r)
-	step := p.classify(row, in.ShowHeld)
-	if step == stepReady {
-		// home_latency.observe tests record_lane_owner against a set.
-		p.inSet(row["record_lane_owner"], "record_lane_owner", "batch_live_v1", "batch_sync_v1")
-	}
-	if step != "" {
-		row[keyHomeStep] = step
-	}
-	p.emptyCaptureProject(row)
-	p.legacyEmptyWire(row, step == stepNoise)
+	p.homeStep(row, in.ShowHeld)
 	p.holdProject(row, true, in.Admission)
 	p.historical(row)
 	p.redactForList(row)
@@ -110,6 +101,20 @@ func ListRow(r readmodel.Row, in readmodel.ListRowInputs) (readmodel.Served, err
 		delete(row, "home_list_transcript_evidence")
 	}
 	return readmodel.Served(row), nil
+}
+
+// homeStep is home_step.project.
+func (p *projector) homeStep(row map[string]any, showHeld bool) {
+	step := p.classify(row, showHeld)
+	if step == stepReady {
+		// home_latency.observe tests record_lane_owner against a set.
+		p.inSet(row["record_lane_owner"], "record_lane_owner", "batch_live_v1", "batch_sync_v1")
+	}
+	if step != "" {
+		row[keyHomeStep] = step
+	}
+	p.emptyCaptureProject(row)
+	p.legacyEmptyWire(row, step == stepNoise)
 }
 
 // DetailHold is the detail route's transcribing hold and historical projection. It returns

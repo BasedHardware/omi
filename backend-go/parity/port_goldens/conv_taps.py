@@ -72,6 +72,7 @@ ORACLES: list[tuple[str, str, str]] = [
     ('pagefill', 'database.conversations', '_collect_cursor_conversation_page'),
     ('pagefill', 'utils.other.list_budget', 'ListReadBudget.charge'),
     ('pagefill', 'utils.other.list_budget', 'ListReadBudget.check'),
+    ('pagefill', 'utils.other.list_budget', 'ListReadBudget.mark_exhausted'),
     # C7 convstore (plus the composed Firestore windows)
     ('convstore', 'database.conversations', 'get_conversation'),
     ('convstore', 'database.conversations', 'get_sync_redirected_conversation'),
