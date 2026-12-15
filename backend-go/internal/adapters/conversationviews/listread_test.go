@@ -395,7 +395,7 @@ func TestListStaysOnPython(t *testing.T) {
 	// counted as record_fallback counts it.
 	held := map[string]string{homemode.EnvV3: "on", homemode.EnvV3Stage: "all", homemode.EnvV3Holdout: "true"}
 	h := newListFixture(t, clock.Fixed{T: listNow}, func(c *ListConfig) {
-		c.Redis, c.Caches = rc, homemode.NewCaches(4)
+		c.Redis, c.Caches = homemode.RedisExists(rc), homemode.NewCaches(4)
 		c.Env = func(key string) (string, bool) { v, ok := held[key]; return v, ok }
 	})
 	if _, err := h.bench.Raw.Doc("rollout_cohorts/"+ownerID).Set(t.Context(), map[string]any{"cohorts": "not a map"}); err != nil {
