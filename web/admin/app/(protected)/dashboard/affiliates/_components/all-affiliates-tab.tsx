@@ -87,6 +87,8 @@ export function AllAffiliatesTab({
     return () => clearTimeout(t);
   }, [searchInput]);
 
+  const showListing = !error || affiliates.length > 0;
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
@@ -138,7 +140,7 @@ export function AllAffiliatesTab({
         </Card>
       )}
 
-      {!error && (
+      {showListing && (
         <Card>
           <CardContent className="p-0">
             <Table>
@@ -213,7 +215,7 @@ export function AllAffiliatesTab({
 
       <div className="flex items-center justify-between text-sm text-muted-foreground">
         <span>
-          {error
+          {!showListing
             ? null
             : loading && affiliates.length === 0
             ? "Loading…"

@@ -354,10 +354,9 @@ export async function POST(request: NextRequest) {
             },
           ],
         });
-        if (
-          (receipt?.success !== 1 && receipt?.success !== true) ||
-          receipt.error
-        ) {
+        // goaffproPost validates success when present. Completing a payout
+        // also requires an explicit acknowledgement.
+        if (receipt?.success === undefined) {
           throw new Error("GoAffPro did not confirm payment");
         }
         await reservation.complete(transfer.id);

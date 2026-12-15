@@ -85,8 +85,10 @@ export function useAffiliates(filters: AffiliateFilters) {
         setOffset(nextOffset + list.length);
       } catch (err) {
         if (generation.current !== current) return;
-        setAffiliates([]);
-        setHasMore(false);
+        if (replace) {
+          setAffiliates([]);
+          setHasMore(false);
+        }
         setError(
           err instanceof Error ? err.message : "Failed to load affiliates"
         );

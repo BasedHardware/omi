@@ -1,9 +1,17 @@
 import React from "react";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AffiliateRequestsProvider } from "../useAffiliateRequests";
 import { useAffiliatePayouts } from "../useAffiliatePayouts";
 import { useAffiliates } from "../useAffiliates";
+import { AllAffiliatesTab } from "@/app/(protected)/dashboard/affiliates/_components/all-affiliates-tab";
 
 const fetchWithAuth = vi.hoisted(() => vi.fn());
 vi.mock("../useAuthToken", () => ({
@@ -70,6 +78,43 @@ it("waits for the shared deadline on both tabs and does not replay the transfer"
   });
   expect(fetchWithAuth).toHaveBeenCalledTimes(calls + 2);
   expect(result.current.all.error).toBeNull();
+});
+
+it("keeps loaded affiliates and retries the same page after a load-more failure", async () => {
+  const first = { id: 42, name: "First partner" };
+  const second = { id: 43, name: "Second partner" };
+  fetchWithAuth.mockResolvedValueOnce(
+    Response.json({ affiliates: [first], has_more: true })
+  );
+  render(<AllAffiliatesTab onSelect={vi.fn()} />, { wrapper });
+  await screen.findByText(first.name);
+
+  vi.useFakeTimers();
+  fetchWithAuth.mockResolvedValueOnce(limited());
+  const loadMore = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Load more",
+  });
+  await act(async () => {
+    fireEvent.click(loadMore);
+  });
+  expect(screen.getByRole("status").textContent).toContain("26s");
+  expect(screen.getByText(first.name)).toBeTruthy();
+  expect(loadMore.disabled).toBe(true);
+  const failedUrl = fetchWithAuth.mock.lastCall?.[0];
+  expect(failedUrl).toContain("offset=1");
+
+  act(() => vi.advanceTimersByTime(26000));
+  expect(loadMore.disabled).toBe(false);
+  fetchWithAuth.mockResolvedValueOnce(
+    Response.json({ affiliates: [second], has_more: false })
+  );
+  await act(async () => {
+    fireEvent.click(loadMore);
+  });
+  expect(fetchWithAuth.mock.lastCall?.[0]).toBe(failedUrl);
+  expect(screen.getByText(first.name)).toBeTruthy();
+  expect(screen.getByText(second.name)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
 });
 
 it.each([

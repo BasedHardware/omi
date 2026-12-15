@@ -529,6 +529,27 @@ describe("shared payout receipts", () => {
         return Response.json({ success: 1 });
       throw new Error("Unexpected endpoint");
     });
+  it.each(["true", "1"])(
+    "closes the payout hold when GoAffPro acknowledges payment with %j",
+    async (success) => {
+      upstream
+        .mockResolvedValueOnce(Response.json({ pending: [payout] }))
+        .mockResolvedValueOnce(unpaid())
+        .mockResolvedValueOnce(Response.json({ success }));
+
+      const response = await submit(confirmed);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        success: true,
+        transfer_id: "tr_test",
+      });
+      expect(create).toHaveBeenCalledTimes(1);
+
+      upstream.mockResolvedValueOnce(Response.json({ pending: [] }));
+      const refreshed = await read("affiliate-payouts?action=pending");
+      expect(await refreshed.json()).toMatchObject({ payout_holds: [] });
+    }
+  );
   it("allows just one operator to transfer even on simultaneous confirmation", async () => {
     feed();
     const attempts = await Promise.all([submit(confirmed), submit(confirmed)]);
