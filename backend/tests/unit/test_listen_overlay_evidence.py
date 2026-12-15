@@ -138,7 +138,7 @@ def exporter_deployments():
     [
         (rollback, fault)
         for rollback in (False, True)
-        for fault in (None, 'admission', 'sibling', 'reconnect', 'ambiguous', 'missing-exporter')
+        for fault in (None, 'admission', 'sibling', 'reconnect', 'ambiguous', 'missing-exporter', 'hpa-spec')
     ]
     + [(True, 'reversed'), (False, 'reconnect-ancestry'), (False, 'reconnect-drift')],
 )
@@ -156,8 +156,15 @@ def test_image_only_reference_render_and_server_dry_run(rollback, fault, exporte
         primary['env'].append({'name': 'LISTEN_BATCH_RECONNECT_ENABLED', 'value': 'true'})
     if fault == 'ambiguous':
         installed['spec']['template']['spec']['initContainers'][0]['image'] = old
-    raw = yaml.safe_dump(installed)
     target = next(iter(indexed(installed)))
+    hpa = {
+        'apiVersion': 'autoscaling/v2',
+        'kind': 'HorizontalPodAutoscaler',
+        'metadata': {'name': evidence.TARGET, 'namespace': evidence.NS},
+        'spec': {'minReplicas': 32, 'maxReplicas': 60},
+    }
+    hpa_key = next(iter(indexed(hpa)))
+    raw = yaml.safe_dump_all([installed, hpa])
     live = copy.deepcopy(installed)
     live['spec']['template']['spec']['containers'][0]['image'] = before
     if fault == 'reconnect-drift':
@@ -183,8 +190,14 @@ def test_image_only_reference_render_and_server_dry_run(rollback, fault, exporte
             return json.dumps(admitted).encode()
 
         def reference_objects(self, keys):
-            assert keys == [target]
-            return {target: live}
+            assert set(keys) == {target, hpa_key}
+            live_hpa = copy.deepcopy(hpa)
+            self.hpa_reads = getattr(self, 'hpa_reads', 0) + 1
+            live_hpa['metadata'].update(uid='hpa-uid', resourceVersion=str(self.hpa_reads))
+            live_hpa['status'] = {'currentReplicas': 32, 'observedGeneration': self.hpa_reads}
+            if fault == 'hpa-spec' and self.hpa_reads == 2:
+                live_hpa['spec']['maxReplicas'] = 61
+            return {target: live, hpa_key: live_hpa}
 
         def obj(self, kind, name, namespace):
             key = (kind, name, namespace)
@@ -201,11 +214,15 @@ def test_image_only_reference_render_and_server_dry_run(rollback, fault, exporte
                 'reconnect-ancestry': 'image_only_reconnect_ancestry',
                 'reconnect-drift': 'reference_live_env_drift',
                 'missing-exporter': 'image_only_scope_missing',
+                'hpa-spec': 'live_moved',
             }
             with pytest.raises(evidence.Refused, match=reasons.get(fault)):
                 evidence.image_only_plan(Reader(), 936, before, after, forward_source=forward_source)
             return
-        command, _, desired, _, proof = evidence.image_only_plan(Reader(), 936, before, after)
+        command, _, desired, observed, proof = evidence.image_only_plan(Reader(), 936, before, after)
+    coverage = evidence.compare(desired, observed, desired, set(), image_only=True)
+    hpa_doc = next(doc for doc in coverage['documents'] if doc['kind'] == hpa['kind'])
+    assert hpa_doc['live_version'] == {'uid': 'hpa-uid', 'spec_sha256': evidence.sha(evidence.canonical(hpa['spec']))}
     assert len(calls) == 2 and calls[-1] == [*command, '--dry-run=server']
     assert json.loads(command[8]) == [
         {'op': 'test', 'path': '/metadata/uid', 'value': 'uid'},
@@ -216,7 +233,7 @@ def test_image_only_reference_render_and_server_dry_run(rollback, fault, exporte
     expected = raw.replace(old, new)
     assert proof['before_manifest_sha256'] == evidence.sha((expected if rollback else raw).encode())
     assert proof['after_manifest_sha256'] == evidence.sha((raw if rollback else expected).encode())
-    assert desired == indexed(yaml.safe_load(raw if rollback else expected))
+    assert desired == evidence.documents(raw if rollback else expected)
     assert (
         scopes
         == [

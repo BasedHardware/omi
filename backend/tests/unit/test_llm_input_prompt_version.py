@@ -111,7 +111,10 @@ PINNED: dict[str, dict[str, str]] = {
         # post-generation language filtering. Existing checkpoints stay reusable.
         # #28583 re-pins notes-17 in place: held-summary mode binds max_tokens/max_retries=0
         # without changing ordinary notes prompt text or output, so existing checkpoints stay reusable.
-        'notes-17': '23993f35b9382b3a9fa5cacc857cd05437fc63de51ea710f48ad391d52d56971',
+        # Re-pinned in place (CONVERSATIONS_V3_FOLLOWUPS_SKIP_DICTATION): voice-work cards stop receiving the
+        # follow-ups rule in their volatile quality_rules. Those cards get a distinct input fingerprint; identical
+        # inputs keep identical prompts and output, so notes-17 checkpoints stay reusable.
+        'notes-17': '2b81665f07f026d39261228117f7d70e6af6fd4198dccfe9a303d117755187a5',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.

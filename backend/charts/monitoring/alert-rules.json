@@ -35709,7 +35709,7 @@
     "for": "1m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "goal-pipeline should review the hold. Release path: backend/scripts/batch_pipeline_allowance_legacy_release.py",
+      "summary": "goal-pipeline should review the hold. Release path: backend/docs/runbooks/batch-allowance-parking.md",
       "user_impact": "A queue or release decision needs its owner before more work accumulates.",
       "scope": "Production durable queue transitions, aggregated by logical queue.",
       "verification": "Compare admissions, completions, parked rows and fresh depth over the indicated window.",

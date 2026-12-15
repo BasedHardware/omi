@@ -2394,6 +2394,10 @@
     "omi_pipeline_ledger_write_total",
     "omi_pipeline_record_wait_answers_total",
     "omi_pipeline_record_wait_memo_hits_total",
+    "omi_pusher_http_requests_total",
+    "omi_pusher_http_response_seconds_bucket",
+    "omi_pusher_http_response_seconds_count",
+    "omi_pusher_http_response_seconds_sum",
     "omi_pusher_storage_pcm_budget_limit_bytes",
     "omi_pusher_storage_pcm_errors_total",
     "omi_pusher_storage_pcm_inflight_bytes",
@@ -2509,6 +2513,10 @@
         "omi_batch_pipeline_privacy_post_window_pending_observed_at_seconds",
         "omi_batch_pipeline_privacy_post_window_proof_due",
         "omi_held_content_fleet_snapshot_timestamp_seconds",
+        "omi_pusher_http_requests_total",
+        "omi_pusher_http_response_seconds_bucket",
+        "omi_pusher_http_response_seconds_count",
+        "omi_pusher_http_response_seconds_sum",
         "omi_queue_hold_review_by_seconds",
         "omi_queue_input_observed",
         "omi_queue_runnable_depth",
@@ -2527,7 +2535,7 @@
         "omi_scan_loop_last_pass_timestamp_seconds",
         "omi_scan_loop_last_progress_timestamp_seconds"
       ],
-      "declaration_evidence": "Log metrics are declared in backend/charts/monitoring/batch-projection/log-metrics.json and backend/charts/monitoring/cloud-run-start-failures.log-metric.json. The batch privacy counters, stock gauges and late-sweep census gauges are declared in backend/database/privacy_check_metrics.py and backend/database/batch_privacy_dead_letter_stock.py and admitted by the Cloud Run scrape filters and backend-listen fastMetrics. These are source declarations, not observed production series. Queue flow sources are defined in queue-flow/recording-rules.json, the census and the native Cloud Tasks catalog. SCA-7910 loop-progress rules: the overflow diverted counter and vendor in-flight gauges are declared in backend/utils/batch_pipeline/vendor_route_contracts.py and vendor_health.py (ro-prod GMP read 2026-12-09T23:30Z showed them on backend-integration and backend-sync); omi_log_exception_events_total in backend/utils/observability/exception_events.py; the omi_scan_loop_* families in the SCA-7909 guarded-scan helper (not yet serving). The serving supervisor uses the upload_coalescing_scan role of omi_batch_leader_lease_total in backend/utils/batch_pipeline/leader.py, admitted by cloud_run_gmp_backend_integration.yaml."
+      "declaration_evidence": "Log metrics are declared in backend/charts/monitoring/batch-projection/log-metrics.json and backend/charts/monitoring/cloud-run-start-failures.log-metric.json. The batch privacy counters, stock gauges and late-sweep census gauges are declared in backend/database/privacy_check_metrics.py and backend/database/batch_privacy_dead_letter_stock.py and admitted by the Cloud Run scrape filters and backend-listen fastMetrics. These are source declarations, not observed production series. Queue flow sources are defined in queue-flow/recording-rules.json, the census and the native Cloud Tasks catalog. SCA-7910 loop-progress rules: the overflow diverted counter and vendor in-flight gauges are declared in backend/utils/batch_pipeline/vendor_route_contracts.py and vendor_health.py (ro-prod GMP read 2026-12-09T23:30Z showed them on backend-integration and backend-sync); omi_log_exception_events_total in backend/utils/observability/exception_events.py; the omi_scan_loop_* families in the SCA-7909 guarded-scan helper (not yet serving). The serving supervisor uses the upload_coalescing_scan role of omi_batch_leader_lease_total in backend/utils/batch_pipeline/leader.py, admitted by cloud_run_gmp_backend_integration.yaml. SCA-8006 Pusher HTTP response metrics are declared in backend/utils/observability/pusher_http.py and admitted by the primary Pusher PodMonitoring."
     }
   }
 }

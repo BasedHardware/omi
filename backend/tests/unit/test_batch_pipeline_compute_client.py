@@ -41,6 +41,86 @@ def test_oidc_client_sends_only_fenced_ids_and_reuses_short_lived_cached_token()
     assert b'synthetic/segment' not in request.data and b'owner_id' not in request.data
 
 
+def test_admission_host_takes_only_authorize_compute_with_its_url_as_audience():
+    # SCA-5987 Track 1A: authorize-compute moves to backend-integration; every other worker RPC stays on sync.
+    sync, integration = Mock(return_value='sync-token'), Mock(return_value='integration-token')
+    seen = []
+
+    def send(request, timeout):
+        seen.append(request)
+        if request.full_url.endswith('/commit-wake'):
+            return io.BytesIO(json.dumps({'accepted': 1}).encode())
+        return io.BytesIO(json.dumps({'allowed': ['segment']}).encode())
+
+    client = ComputeClient(
+        'https://sync.invalid',
+        'https://sync.invalid',
+        'prod',
+        token=sync,
+        send=send,
+        admission_url='https://integration.invalid/',
+        admission_token=integration,
+    )
+    assert client.admission_audience == 'https://integration.invalid'
+    client([lease()])
+    client([lease()])
+    client.commit_wake(['owner'])
+    assert [r.full_url for r in seen] == [
+        'https://integration.invalid/v2/batch-pipeline/authorize-compute',
+        'https://integration.invalid/v2/batch-pipeline/authorize-compute',
+        'https://sync.invalid/v2/batch-pipeline/commit-wake',
+    ]
+    assert [r.get_header('Authorization') for r in seen] == [
+        'Bearer integration-token',
+        'Bearer integration-token',
+        'Bearer sync-token',
+    ]
+    integration.assert_called_once()
+    sync.assert_called_once()
+
+
+def test_admission_failure_expires_only_the_admission_token():
+    sync, integration = Mock(return_value='sync-token'), Mock(return_value='integration-token')
+    client = ComputeClient(
+        'https://sync.invalid',
+        'https://sync.invalid',
+        'prod',
+        token=sync,
+        send=Mock(side_effect=OSError('compute HTTP 401')),
+        admission_url='https://integration.invalid',
+        admission_token=integration,
+    )
+    for _ in range(2):
+        with pytest.raises(OSError):
+            client([lease()])
+    assert integration.call_count == 2
+    sync.assert_not_called()
+
+
+def test_non_https_admission_url_refuses_before_any_network():
+    with pytest.raises(ValueError):
+        ComputeClient(
+            'https://sync.invalid', 'aud', 'prod', token=lambda: 't', admission_url='http://integration.invalid'
+        )
+
+
+@pytest.mark.parametrize('admission', [None, ''])
+def test_unset_or_empty_admission_env_keeps_authorize_compute_on_the_worker_host(monkeypatch, admission):
+    # The worker-env-primary CAS revert removes the key or empties it; both must fall back to sync.
+    from utils.batch_pipeline import compute_client
+
+    monkeypatch.setenv('BATCH_PIPELINE_API_URL', 'https://sync.invalid')
+    monkeypatch.setenv('BATCH_PIPELINE_WORKER_AUDIENCE', 'https://sync.invalid')
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    if admission is None:
+        monkeypatch.delenv('BATCH_PIPELINE_ADMISSION_API_URL', raising=False)
+    else:
+        monkeypatch.setenv('BATCH_PIPELINE_ADMISSION_API_URL', admission)
+    client = compute_client.from_env()
+    assert client.url == 'https://sync.invalid/v2/batch-pipeline/authorize-compute'
+    assert client.admission_audience == 'https://sync.invalid' and client._admission_source is None
+
+
 @pytest.mark.parametrize(
     'body',
     [

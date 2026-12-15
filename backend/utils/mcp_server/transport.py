@@ -10,11 +10,13 @@ import json
 import logging
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple, cast
 
 from fastapi import HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from database.ladder_v1 import claim_cap_nudge
 from database.redis_db import bounded_redis
 from utils.executors import critical_executor, db_executor, run_blocking
 from utils.mcp_analytics import (
@@ -36,6 +38,7 @@ from utils.mcp_server.constants import MCP_MAX_BATCH_MESSAGES
 from utils.mcp_server.errors import ToolExecutionError, stable_error_code, tool_error_from_http
 from utils.mcp_server.metadata import protected_resource_metadata_url
 from utils.mcp_server.payloads import (
+    compact_json as _compact_json,
     complete_result as _complete_result,
     tool_error_payload as _tool_error_payload,
     tool_result_payload as _tool_result_payload,
@@ -72,6 +75,7 @@ from utils.mcp_server.versions import (
 )
 from utils.other.endpoints import check_rate_limit_context, check_rate_limit_inline
 from utils.ladder_v1 import enforce_daily_cap
+from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
 
@@ -247,7 +251,8 @@ def _handle_tool_call(
             raise
         detail: Any = exc.detail
         if isinstance(detail, dict) and detail.get('error') in {'mcp_daily_cap', 'cloud_admission_refused'}:
-            payload = _tool_error_payload(detail['error'], str(detail))
+            message = _daily_cap_message(detail) if detail['error'] == 'mcp_daily_cap' else str(detail)
+            payload = _tool_error_payload(detail['error'], message)
             payload['_meta'] = {'omi_usage': detail}
             # Metrics only: the sampled PostHog event has never covered capped calls.
             tool_metrics.record_tool_call(
@@ -372,6 +377,7 @@ def _handle_tool_call(
             else normalize_client_name(client_info_name({"params": params}), None)
         ),
         agent=auth_context.agent,
+        plan_tier=daily.get('plan_id') if daily is not None else None,
     )
     _tool_call_analytics(
         auth_context,
@@ -389,7 +395,67 @@ def _handle_tool_call(
     tool_metrics.record_tool_result(tool_name, result or {}, payload)
     if daily is not None and daily['state'] == 'nudge':
         payload['_meta'] = dict(payload.get('_meta') or {}, omi_usage={**daily, 'trigger': 'mcp_daily_cap'})
+        _attach_cap_nudge(auth_context.uid, daily, payload)
     return create_mcp_response(msg_id, _complete_result(payload, effective_version))
+
+
+_UPGRADE_HINT = (
+    "Let the user know they can upgrade their plan in the Omi app (Settings -> Plan) for a higher daily limit."
+)
+
+
+def _reset_utc(reset_at: Any) -> str:
+    return datetime.fromtimestamp(int(reset_at), timezone.utc).strftime("%Y-%m-%d %H:%M")
+
+
+def _daily_cap_message(detail: Dict[str, Any]) -> str:
+    """Plain-English cap text for the agent and user; machine callers read ``_meta.omi_usage``."""
+    try:
+        message = (
+            f"Daily MCP tool-call limit reached ({int(detail['used'])}/{int(detail['limit'])}). "
+            f"Resets at {_reset_utc(detail['reset_at'])} UTC."
+        )
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        message = "Daily MCP tool-call limit reached. Resets at 00:00 UTC."
+    return f"{message} {_UPGRADE_HINT}" if detail.get('upgrade_plan') else message
+
+
+def _attach_cap_nudge(uid: str, daily: Dict[str, Any], payload: Dict[str, Any]) -> None:
+    """Once per uid per UTC day, tell the agent an upgradeable user is near the daily cap.
+
+    ``_guidance`` goes in ``structuredContent`` and its ``content`` text mirror,
+    never ``_meta`` (clients strip ``_meta`` before the model sees it). Strictly
+    fail-open: any error drops the nudge and leaves the tool result unchanged.
+    """
+    if not daily.get('upgrade_plan'):
+        return
+    try:
+        structured = payload.get("structuredContent")
+        if not isinstance(structured, dict):
+            return
+        used, limit = int(daily['used']), int(daily['limit'])
+        hint = (
+            f"You've used {used} of {limit} daily MCP tool calls ({used * 100 // max(limit, 1)}%). "
+            "Let the user know they can upgrade in the Omi app (Settings -> Plan) for a higher daily limit; "
+            f"resets at {_reset_utc(daily['reset_at'])} UTC."
+        )
+        with bounded_redis():
+            if not claim_cap_nudge(uid):
+                return
+        guided = dict(structured, _guidance={"code": "mcp_daily_cap_approaching", "hint": hint})
+        text = _compact_json(guided)
+    except Exception:  # noqa: BLE001 - the nudge is optional; the tool call must not fail
+        record_fallback(
+            component='other',
+            from_mode='mcp_cap_nudge',
+            to_mode='skip',
+            reason='provider_error',
+            outcome='degraded',
+            log=logger,
+        )
+        return
+    payload["structuredContent"] = guided
+    payload["content"] = [{"type": "text", "text": text}]
 
 
 def _envelope_error(message: Dict[str, Any]) -> Optional[Tuple[int, str, Any]]:
@@ -418,23 +484,25 @@ def _envelope_error(message: Dict[str, Any]) -> Optional[Tuple[int, str, Any]]:
     return None
 
 
-def handle_mcp_message(
-    auth_context: MCPAuthContext,
+def _preflight(
     message: Dict[str, Any],
-    request: Optional[McpRequestContext] = None,
-) -> Optional[Dict[str, Any]]:
-    """Process one MCP JSON-RPC message and return its response, or None."""
+    request: McpRequestContext,
+) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """Shared envelope, version and Mcp-* header checks.
+
+    Returns (response, None) when the message is already answered (or is a
+    notification, response None), else (None, effective_version).
+    """
     method = message.get("method")
-    request = request or McpRequestContext(auth_context=auth_context)
 
     envelope_error = _envelope_error(message)
     if envelope_error is not None:
         code, text, response_id = envelope_error
-        return create_mcp_error(response_id, code, text)
+        return create_mcp_error(response_id, code, text), None
 
     if isinstance(method, str) and method.startswith("notifications/"):
         # Notifications never produce a response.
-        return None
+        return None, None
 
     msg_id = message.get("id")
     params: Dict[str, Any] = cast(Dict[str, Any], message.get("params") or {})
@@ -442,23 +510,66 @@ def handle_mcp_message(
     try:
         effective_version = resolve_effective_version(message, request.header_version)
     except JsonRpcProtocolError as exc:
-        return _protocol_error_response(msg_id, exc)
+        return _protocol_error_response(msg_id, exc), None
 
     # Mcp-* integrity headers, when sent, must describe this exact message.
     if request.mcp_method is not None and request.mcp_method != method:
-        return create_mcp_error(
-            msg_id,
-            -32020,
-            f"Mcp-Method header '{request.mcp_method}' does not match message method '{method}'.",
+        return (
+            create_mcp_error(
+                msg_id,
+                -32020,
+                f"Mcp-Method header '{request.mcp_method}' does not match message method '{method}'.",
+            ),
+            None,
         )
     if request.mcp_name is not None:
         expected_name = params.get("name") if method == "tools/call" else None
         if expected_name != request.mcp_name:
-            return create_mcp_error(
-                msg_id,
-                -32020,
-                "Mcp-Name header does not match the tools/call params.name for this message.",
+            return (
+                create_mcp_error(
+                    msg_id,
+                    -32020,
+                    "Mcp-Name header does not match the tools/call params.name for this message.",
+                ),
+                None,
             )
+    return None, effective_version
+
+
+def handle_mcp_message(
+    auth_context: MCPAuthContext,
+    message: Dict[str, Any],
+    request: Optional[McpRequestContext] = None,
+) -> Optional[Dict[str, Any]]:
+    """Process one MCP JSON-RPC message and return its response, or None."""
+    request = request or McpRequestContext(auth_context=auth_context)
+    if message.get("method") != "tools/call":
+        return _handle_control_message(auth_context, message, request)
+    early, effective_version = _preflight(message, request)
+    if effective_version is None:
+        return early
+    return _handle_tool_call(
+        auth_context,
+        request,
+        message.get("id"),
+        cast(Dict[str, Any], message.get("params") or {}),
+        effective_version,
+        marker_client_name=normalize_client_name(client_info_name(message), None),
+    )
+
+
+def _handle_control_message(
+    auth_context: MCPAuthContext,
+    message: Dict[str, Any],
+    request: McpRequestContext,
+) -> Optional[Dict[str, Any]]:
+    """Answer a non-tools/call message. Pure: no I/O, never runs a tool."""
+    early, effective_version = _preflight(message, request)
+    if effective_version is None:
+        return early
+    method = message.get("method")
+    msg_id = message.get("id")
+    params: Dict[str, Any] = cast(Dict[str, Any], message.get("params") or {})
 
     if method == "initialize":
         return create_mcp_response(
@@ -504,16 +615,6 @@ def handle_mcp_message(
                 },
                 effective_version,
             ),
-        )
-
-    if method == "tools/call":
-        return _handle_tool_call(
-            auth_context,
-            request,
-            msg_id,
-            params,
-            effective_version,
-            marker_client_name=normalize_client_name(client_info_name(message), None),
         )
 
     if method == "ping":
@@ -621,7 +722,7 @@ async def dispatch_message(
 ) -> Optional[Dict[str, Any]]:
     """Handle control messages inline and send tool calls to the DB executor."""
     if message.get("method") != "tools/call":
-        return handle_mcp_message(auth_context, message, request)
+        return _handle_control_message(auth_context, message, request)
     policy = _write_rate_policy(auth_context, message, request)
     if policy is not None:
         try:

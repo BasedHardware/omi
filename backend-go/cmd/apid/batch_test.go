@@ -17,12 +17,16 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/deletionmarkercache"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
@@ -429,7 +433,33 @@ func TestFirestoreOnlyReadinessWithoutRedis(t *testing.T) {
 			if (b.redis != nil) != (port != "") {
 				t.Error("unexpected optional rate limiter configuration")
 			}
+			// The gate's cache has no Redis (port "") or a dead one (port 1): Firestore answers.
+			if marker, err := b.Status(t.Context(), "apid-gate-probe"); err != nil || marker.Exists {
+				t.Fatalf("gate without a usable Redis: %+v, %v", marker, err)
+			}
 		})
+	}
+}
+
+type unreadableMarkers struct{}
+
+func (unreadableMarkers) ReadDeletionMarker(context.Context, string) (map[string]any, error) {
+	return nil, errors.New("firestore unavailable")
+}
+
+// With Redis and Firestore both down the gate returns an error, which the shell answers with
+// Python's retryable 503 (apix TestGateUnreadableMarkerIs503AndTheHandlerDoesNotRun).
+func TestGateFailsClosedWhenRedisAndFirestoreFail(t *testing.T) {
+	down, err := redisx.New(redisx.Config{Addr: "127.0.0.1:1", DialTimeout: 50 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	markers, err := deletionmarkercache.New(unreadableMarkers{}, down, "based-hardware", "omi-uc1", deletionmarkercache.MaxTTL, clock.System{}, prometheus.NewRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&batch{markers: markers}).Status(t.Context(), "u1"); err == nil {
+		t.Fatal("an unreadable marker was read as absent")
 	}
 }
 func TestFixtureRequiresDemoEmulator(t *testing.T) {
