@@ -85,9 +85,9 @@ func openAuth(t *testing.T) *authBench {
 	return b
 }
 
-func (b *authBench) touch(ctx context.Context, owner, id string, at time.Time, scopes []string) error {
+func (b *authBench) touch(ctx context.Context, owner, id string, at time.Time) error {
 	b.touches.Add(1)
-	return b.store.Store.TouchDeveloperCredential(ctx, owner, id, at, scopes)
+	return b.store.Store.TouchDeveloperCredential(ctx, owner, id, at)
 }
 
 func (b *authBench) seed(t *testing.T, present bool, value any) {
@@ -238,9 +238,9 @@ func TestRevocationAtAtomicFillAndFinalCheckpoint(t *testing.T) {
 					}
 				}
 			} else {
-				b.auth.touch = func(ctx context.Context, owner, id string, at time.Time, scopes []string) error {
+				b.auth.touch = func(ctx context.Context, owner, id string, at time.Time) error {
 					do(t, b.probe.Client, "SET", markerKey(b.hash), c.marker)
-					return b.touch(ctx, owner, id, at, scopes)
+					return b.touch(ctx, owner, id, at)
 				}
 			}
 			_, refusal := b.authenticate(t.Context())
@@ -287,24 +287,64 @@ func TestRevocationBetweenWarmCacheReadAndAdmission(t *testing.T) {
 	}
 }
 
+// A credential deleted after the lookup fails the stamp's exists precondition: 401, as
+// Python's update raises NotFound, and the document is not recreated. Revoked the way
+// delete_dev_key revokes (marker, then DEL, then the document), no positive entry survives.
 func TestDisappearingCredentialCannotCompleteLookup(t *testing.T) {
 	t.Parallel()
 	b := openAuth(t)
 	b.seed(t, false, nil)
-	b.auth.touch = func(ctx context.Context, owner, id string, at time.Time, scopes []string) error {
+	b.auth.touch = func(ctx context.Context, owner, id string, at time.Time) error {
+		do(t, b.probe.Client, "SET", markerKey(b.hash), "1")
+		do(t, b.probe.Client, "DEL", contextKey(b.hash))
 		if _, err := b.store.Raw.Doc(devCollection + "/" + id).Delete(ctx); err != nil {
 			return err
 		}
-		return b.touch(ctx, owner, id, at, scopes)
+		return b.touch(ctx, owner, id, at)
 	}
 	if _, refusal := b.authenticate(t.Context()); refusal == nil || refusal.Status != 401 {
 		t.Fatalf("a disappearing credential completed admission: %v", refusal)
 	}
 	if !do(t, b.probe.Client, "GET", contextKey(b.hash)).Nil {
-		t.Fatal("failed credential update left a positive cache entry")
+		t.Fatal("a revoked credential kept a positive cache entry")
 	}
 	if b.store.Exists(t, "dev_api_keys/key-1") {
 		t.Fatal("update recreated the credential")
+	}
+	b.auth.touch = b.touch
+	if _, refusal := b.authenticate(t.Context()); refusal == nil || refusal.Status != 401 {
+		t.Fatalf("a revoked credential was admitted: %v", refusal)
+	}
+}
+
+// D6. A miss fills, then stamps last_used_at alone, as Python fills first. The stamp writes
+// no authorization field, so a document without id, app_id or scopes keeps them absent.
+func TestStampWritesOnlyLastUsedAtAfterTheFill(t *testing.T) {
+	t.Parallel()
+	b := openAuth(t)
+	b.seed(t, false, nil)
+	var filled bool
+	b.auth.touch = func(ctx context.Context, owner, id string, at time.Time) error {
+		filled = !do(t, b.probe.Client, "GET", contextKey(b.hash)).Nil
+		return b.touch(ctx, owner, id, at)
+	}
+	if _, refusal := b.authenticate(t.Context()); refusal != nil {
+		t.Fatal(refusal)
+	}
+	if !filled {
+		t.Fatal("stamped before filling the cache")
+	}
+	snap, err := b.store.Raw.Doc("dev_api_keys/key-1").Get(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stamp := timestamp(snap.Data()["last_used_at"]); stamp == nil || !b.now.Equal(*stamp) {
+		t.Fatalf("last_used_at = %v", snap.Data()["last_used_at"])
+	}
+	for _, field := range []string{"id", "app_id", "scopes"} {
+		if _, ok := snap.Data()[field]; ok {
+			t.Fatalf("stamp wrote %s", field)
+		}
 	}
 }
 

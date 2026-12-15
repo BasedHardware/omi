@@ -104,7 +104,7 @@ func TestStoreFailureInTheKeyCheckAnswersPythonsUnhandled500(t *testing.T) {
 			b.auth.scan = func(context.Context, string) ([]docstore.ScanRow, error) { return nil, failure }
 		}},
 		{"stamp", func(b *authBench) {
-			b.auth.touch = func(context.Context, string, string, time.Time, []string) error { return failure }
+			b.auth.touch = func(context.Context, string, string, time.Time) error { return failure }
 		}},
 		{"redis fill", func(b *authBench) {
 			b.probe.fault = func(args []string) bool { return args[0] == "EVAL" }

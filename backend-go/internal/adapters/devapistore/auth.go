@@ -22,10 +22,10 @@ const (
 	prefix        = "omi_dev_"
 )
 
-// TouchKey updates metadata within the owner’s deletion fence. An absent document returns
-// docstore.ErrMissing. A blocked owner is not written and not refused here: apix's deletion
-// gate answers Python's 403. The scopes argument preserves null versus an empty array.
-type TouchKey func(ctx context.Context, owner, id string, at time.Time, scopes []string) error
+// TouchKey sets last_used_at within the owner’s deletion fence and writes nothing else. An
+// absent document returns docstore.ErrMissing. A blocked owner is not written and not
+// refused here: apix's deletion gate answers Python's 403.
+type TouchKey func(ctx context.Context, owner, id string, at time.Time) error
 
 // Authenticator verifies Developer API bearer credentials before apix's deletion gate.
 type Authenticator struct {
@@ -147,19 +147,20 @@ func (a *Authenticator) lookupDocument(ctx context.Context, hash string, useCach
 	if !validIdentity(key) {
 		return credential{}, unknownKey()
 	}
-	switch err := a.touch(ctx, key.UserID, key.KeyID, a.now.Now(), key.Scopes); {
+	if useCache {
+		// The Lua fill never writes over a marker, and as in Python its outcome does not
+		// decide the answer: the marker read after the stamp does. A Redis error is raised,
+		// as fill_if_active raises.
+		if _, err := a.cache.fill(ctx, hash, key); err != nil {
+			return credential{}, internalError()
+		}
+	}
+	// Python fills, then stamps (dev_api_key.py:302-324).
+	switch err := a.touch(ctx, key.UserID, key.KeyID, a.now.Now()); {
 	case errors.Is(err, docstore.ErrMissing):
 		return credential{}, unknownKey()
 	case err != nil:
 		return credential{}, internalError()
-	}
-	if useCache {
-		// The Lua fill never writes over a marker, and as in Python its outcome does not
-		// decide the answer: the marker read below does. A Redis error is raised, as
-		// fill_if_active raises.
-		if _, err := a.cache.fill(ctx, hash, key); err != nil {
-			return credential{}, internalError()
-		}
 	}
 	switch a.cache.marker(ctx, hash) {
 	case revoked:
