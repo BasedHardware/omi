@@ -1,5 +1,11 @@
 # Candidate control proof
 
+**Adding or changing a unit** (keeps unit PRs from conflicting with each other):
+1. Register it in `registeredUnits` (`selection.go`) in unit-name order, and in `requiresRedis` (`registry.go`), one name per line, sorted, if it needs no Redis.
+2. Run `go test ./cmd/apid -run TestCombinedInventory -update` to rewrite `testdata/routes.jsonl`.
+3. Add or change the unit's one row in the [unit table](#local-registry-and-docker-proof), in name order; the test prints the expected row.
+4. Never hand-edit a route count anywhere: totals are not written down, and the smoke script derives its allowlist.
+
 Run from `backend-go` with a loopback Firestore emulator and an RSA public JWKS
 for test Firebase tokens. Only the `apidfixture` build reads the fixture key set;
 the production binary (no build tag) verifies against Google's published keys

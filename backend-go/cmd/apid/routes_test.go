@@ -142,6 +142,18 @@ func TestCombinedInventory(t *testing.T) {
 	}
 }
 
+// TestRegistrySorted keeps registeredUnits in unit-name order. Order has no meaning to
+// serving (selection follows --allowlist; the dump sorts its rows), so a new unit sorts into place.
+func TestRegistrySorted(t *testing.T) {
+	var names []string
+	for _, d := range registeredUnits() {
+		names = append(names, d.Declaration.Name)
+	}
+	if !slices.IsSorted(names) {
+		t.Fatalf("registeredUnits is not sorted by unit name: %v", names)
+	}
+}
+
 // checkRoutesFile compares the read-only dump with routesFile, line by line.
 func checkRoutesFile(t *testing.T, dump []byte) {
 	t.Helper()
