@@ -40,21 +40,25 @@ ended, backfilled and user-curated cards (a user title, a star, photos) never re
 ## Background the outline describes as a recording is media (`CONVERSATIONS_V3_MEDIA_FROM_OUTLINE_WORDS`)
 
 A `background` chapter whose own outline title or line names a recording is passed to `visibility.project` as
-`media`. Only played audio nobody discusses as a topic names one by itself (audio guide or tour, museum audio:
-`planner._MEDIA_SOURCE`). Media a real talk also discusses (video, podcast, broadcast, documentary, music, film,
-advertisement, voice-over, narration, narrator, announcer, sign-off, lyrics, and a train, station, platform, subway,
-airport, flight, boarding or public-address announcement: `_MEDIA_TOPIC`) counts only beside a word that it is being
-played (audible, playing, plays, played back, in the background, on TV, on the radio, on screen: `_MEDIA_HEARD`).
-"Review", "clip", "segment" and "audio" are not cues: they also name what a talk is about, and a title alone never
-names a recording ("Foldable iPhone Review Video" stays background without a playback word). So "They
-plan the product video", "Advertisement campaign brainstorm", "Discussing the train announcements", "Podcast review
-meeting" and "Review video plan", real talks the outline mislabels as background, stay listed conversations under the
-wearer-uncertain rule, while "Train announcement playing on the platform" is media. The card is hidden, kept, retrievable and out of
-the life graph. Before this rule, the wearer-uncertain rule promoted such a chapter to a listed conversation. The
-stored `outline_kind` stays as the outline said, and a card stored as such media stays media when a later pass
-re-plans it under another title, but only while its stored title or overview still names a recording by the same
-test, so a card an earlier word list made media is judged again. "Video call" is not media. The word list is English, so a non-English outline
-line keeps its kind.
+`media`. No word names one by itself. Media (audio guide or tour, museum audio, video, podcast, broadcast,
+documentary, music, film, advertisement, voice-over, narration, narrator, announcer, sign-off, lyrics, and a train,
+station, platform, subway, airport, flight, boarding or public-address announcement: `planner._MEDIA_TOPIC`) counts
+only beside a word that it is being played (audible, playing, plays, played back, in the background, on TV, on the
+radio, on screen: `_MEDIA_HEARD`). "Review", "clip", "segment" and "audio" are not cues: they also name what a talk is
+about, and a title alone never names a recording ("Foldable iPhone Review Video" and "Whitney museum audio" stay
+background without a playback word). So "They plan the product video", "Advertisement campaign brainstorm",
+"Discussing the train announcements", "Podcast review meeting" and "Review video plan", real talks the outline
+mislabels as background, stay listed conversations under the wearer-uncertain rule, while "Train announcement playing
+on the platform" is media.
+
+A card whose transcript has confirmed owner speech (`is_user`, or speaker identity `user`), or whose stored notes hold
+action items, is never made media: the owner took part. A new window has no notes yet, so only the owner-speech test
+applies to it; the action-item test applies on a rebuild. The card is hidden, kept, retrievable and out of the life
+graph. Before this rule, the wearer-uncertain rule promoted such a chapter to a listed conversation. The stored
+`outline_kind` stays as the outline said, and a card stored as such media stays media when a later pass re-plans it
+under another title, but only while its stored title or overview still names a recording by the same test, so a card
+an earlier word list made media is judged again. "Video call" is not media. The word list is English, so a
+non-English outline line keeps its kind.
 
 ## No follow-ups on dictation (`CONVERSATIONS_V3_FOLLOWUPS_SKIP_DICTATION`)
 

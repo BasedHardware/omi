@@ -727,12 +727,12 @@ def ending_cut(finished_at, cuts, silence_gap):
 
 # Words with which the outline itself says a passive chapter is a recording, not people in the room. The outline's
 # own title and line, never the transcript: a background chapter that names one is media (``media_kind``).
-# Played audio that nobody talks about as a topic: names a recording by itself.
-_MEDIA_SOURCE = re.compile(r'\b(?:audio (?:guide|tour)s?|museum audio)\b', re.IGNORECASE)
-# Media that a real talk also discusses ("They plan the launch video", "Advertisement campaign brainstorm",
-# "Discussing the train announcements"): a recording only beside a cue that it is being heard (``_MEDIA_HEARD``).
+# Media a real talk can also discuss ("They plan the launch video", "Advertisement campaign brainstorm", "Discussing
+# the train announcements", "Whitney museum audio"): no word names a recording alone, only beside a cue that it is
+# being heard (``_MEDIA_HEARD``).
 _MEDIA_TOPIC = re.compile(
-    r'\b(?:videos?(?! ?(?:calls?|chats?|meetings?|conferenc\w*))|commercials?|broadcasts?|podcasts?|audiobooks?|'
+    r'\b(?:audio (?:guide|tour)s?|museum audio|'
+    r'videos?(?! ?(?:calls?|chats?|meetings?|conferenc\w*))|commercials?|broadcasts?|podcasts?|audiobooks?|'
     r'(?:train|station|platform|subway|airport|flight|boarding|public address) announcements?|'
     r'documentar(?:y|ies)|trailers?|livestreams?|songs?|music|television|tv|films?|movies?|gameplay|game (?:audio|clip)s?|'
     r'performers?|comedians?|advertisements?|voice-?overs?|narrations?|narrators?|announcers?|sign-?offs?|lyrics)\b',
@@ -749,24 +749,30 @@ _NOTES_FIELDS = ('overview', 'sections', 'participants', 'gist')
 
 def _names_recording(title, detail):
     text = f'{title or ""} {detail or ""}'
-    return bool(_MEDIA_SOURCE.search(text) or (_MEDIA_TOPIC.search(text) and _MEDIA_HEARD.search(text)))
+    return bool(_MEDIA_TOPIC.search(text) and _MEDIA_HEARD.search(text))
 
 
-def media_kind(window, existing=None):
+def media_kind(window, existing=None, segments=()):
     """The window's kind for Home: ``media`` for a ``background`` chapter whose outline title or line names a
-    recording (``CONVERSATIONS_V3_MEDIA_FROM_OUTLINE_WORDS``): an audio guide or museum audio, or media (video,
-    advertisement, narration, a train or airport announcement, …) named beside a word that it is being played; never a
-    talk about media, and never a title alone ("Foldable iPhone Review Video" stays background without a playback word).
-    Wearer uncertainty then never lists it as a conversation. Hidden like every media card, kept and retrievable.
-    A card stored as background-made media stays media when a later pass re-plans it under another title, but only
-    while its stored title or overview still names a recording by the same test. Every other kind is the outline's."""
+    recording (``CONVERSATIONS_V3_MEDIA_FROM_OUTLINE_WORDS``): media (video, audio guide, advertisement, narration, a
+    train or airport announcement, …) named beside a word that it is being played; never a talk about media, and never
+    a title alone ("Foldable iPhone Review Video" stays background without a playback word). A card with confirmed
+    owner speech among ``segments`` (the card's transcript), or whose stored notes hold action items, keeps the
+    outline's kind: the owner took part, so it is no passive recording. Wearer uncertainty then never lists a media
+    card as a conversation. Hidden like every media card, kept and retrievable. A card stored as background-made media
+    stays media when a later pass re-plans it under another title, but only while its stored title or overview still
+    names a recording by the same test. Every other kind is the outline's."""
     kind = window.get('outline_kind', window['kind'])
     if kind != 'background' or not media_from_outline_words_enabled():
         return kind
-    if _names_recording(window.get('title'), window.get('line')):
-        return 'media'
     stored = existing or {}
     structured = stored.get('structured')
+    if any(visibility._owner_speech(segment) for segment in segments) or (
+        isinstance(structured, dict) and structured.get('action_items')
+    ):
+        return kind
+    if _names_recording(window.get('title'), window.get('line')):
+        return 'media'
     if (
         stored.get('kind') == 'media'
         and stored.get('outline_kind') == 'background'
@@ -973,7 +979,7 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         # Passive, manual and wearer-recognition rules still apply to the current projection.
         words = max(words, visibility.MIN_HOME_WORDS)
     kind, hidden, reason = visibility.project(
-        media_kind(window, existing),
+        media_kind(window, existing, segments),
         recordings,
         {line['conversation_id'] for line in lines},
         words=words,

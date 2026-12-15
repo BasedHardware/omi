@@ -280,7 +280,7 @@ def test_stale_overview_reset_off_keeps_inherited_notes(monkeypatch):
     [
         ('Foldable iPhone review video', 'A review video plays.'),
         ('Space elevator', 'A scripted advertisement for a space elevator plays.'),
-        ('Whitney museum audio', 'Narration about colour theory.'),
+        ('Whitney museum audio', 'Narration about colour theory plays.'),
         ('Next stop', 'A train announcement plays over the platform speakers.'),
         ('Train announcement playing on the platform', ''),
         ('Shipbreaking in Bangladesh', 'A documentary about ship recycling plays.'),
@@ -296,6 +296,9 @@ def test_background_named_as_a_recording_is_media(title, line):
     [
         {'kind': 'background', 'title': 'Customer requests and agent operations', 'line': 'Speakers discuss triage.'},
         {'kind': 'background', 'title': 'Twilio event announcements', 'line': 'Event audio mentions the challenge.'},
+        # No word is proof alone: an audio guide or museum audio needs a playback word too.
+        {'kind': 'background', 'title': 'Whitney museum audio', 'line': 'Narration about colour theory.'},
+        {'kind': 'background', 'title': 'Audio guide pricing', 'line': 'They compare audio tour vendors.'},
         # Announcements are a topic too: without a cue that one is being heard, the talk stays background.
         {'kind': 'background', 'title': 'Discussing the train announcements', 'line': ''},
         {'kind': 'background', 'title': 'Next stop', 'line': 'A train announcement names the next station.'},
@@ -322,6 +325,18 @@ def test_background_named_as_a_recording_is_media(title, line):
 )
 def test_other_chapters_keep_the_outline_kind(window):
     assert planner.media_kind(window) == window['kind']
+
+
+def test_owner_speech_or_action_items_keep_a_played_recording_background():
+    window = {'kind': 'background', 'title': 'Phone duo', 'line': 'A review video plays in the background.'}
+    assert planner.media_kind(window, segments=[{'text': 'hm', 'is_user': False}]) == 'media'
+    assert planner.media_kind(window, segments=[{'text': 'Look at this.', 'is_user': True}]) == 'background'
+    owner = [{'text': 'Look at this.', 'speaker_identity_status': 'user'}]
+    assert planner.media_kind(window, segments=owner) == 'background'
+    tasks = {'structured': {'action_items': [{'description': 'Order the phone'}]}}
+    assert planner.media_kind(window, tasks) == 'background'
+    stored = {'kind': 'media', 'outline_kind': 'background', 'structured': {'title': 'Review video playing'}}
+    assert planner.media_kind(window, stored, [{'text': 'Look at this.', 'is_user': True}]) == 'background'
 
 
 def test_stored_media_stays_media_when_re_planned_under_another_title():
@@ -360,6 +375,16 @@ def test_review_video_card_is_hidden_as_media_not_promoted():
     window.update(title='Phone duo impressions', line='')
     row = planner.build('uid', window, {'rec': rec})
     assert (row['kind'], row['home_hidden']) == ('conversation', False)  # wearer-uncertain background still shows
+
+
+def test_review_video_card_with_owner_speech_is_not_media():
+    segments = talk(range(0, 900, 3))
+    segments[0]['is_user'] = True
+    rec = recording(segments)
+    window = plan(rec, T0 + timedelta(minutes=30))[0]
+    window.update(kind='background', title='Phone duo hands-on review video', line='A review video plays.')
+    row = planner.build('uid', window, {'rec': rec})
+    assert row['kind'] == 'background' and row['home_hidden_reason'] == 'background_wearer_recognized'
 
 
 # --- f. no follow-ups on dictation to an agent ----------------------------------------------------------------------
