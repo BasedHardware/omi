@@ -571,10 +571,11 @@ incumbent Cloud Run `backend` also reads. The chart accepts only these names (`c
 | 2D | as 2B | as 2C | Every 2D unit already loads for 2B and 2C; `migrate-staged`'s dry-run inventory reads tenant data. |
 | receipts-wait | 2B, plus `roles/cloudsql.instanceUser` on `prod-jobs` (held, condition `prod-jobs-only`), the IAM database user `apid-runtime@based-hardware.iam` (exists), and `apid-reader-grants.sql` applied for it (not observable at `ro-prod`) | 2C, plus `APID_DATABASE_URL=postgres://apid-runtime%40based-hardware.iam@172.25.29.2:5432/workerd?sslmode=require` and `APID_DATABASE_IAM_AUTH=true` | Postgres for Go Batch session status (`prod-jobs` private IP, IAM login, #28610), Redis (the existing refs: the `rl:sync_job_poll` counter, notes and wakes), the flag store (`receipt_long_poll`; off answers 404), and Firestore `sync_http_jobs` and `account_deletions` gets. There is no database password: the chart refuses one in the URL, and it requires `sslmode=require` or stricter. |
 
-**2A is cleared to the leaf** (2026-12-15T13:50Z): every route's Python path was read to its last
-store call and compared. It keeps two recorded departures from Python: U1 (503 with `Retry-After`
-where Python answers 404, only when GitHub fails and the shared 24 h last-known-good list is gone)
-and U11 (a final newline in a closed query value is 422, Python 200).
+**2A was read to the leaf** (2026-12-15T13:50Z): every route's Python path was read to its last
+store call and compared. Its clearance with U1 as a watched departure was withdrawn at 18:18Z: a
+departure that answers 5xx where Python does not is fixed before staging. U1 now matches Python (a
+failed refresh with no last-known-good list serves what it read, possibly nothing, for 60 s; SCA-9167),
+and U11 was never a departure (pydantic-core refuses a final newline too: 422 on both).
 **2C is cleared to the leaf** (2026-12-15T13:52Z) for its three routes (open-loops is out, see
 above). The record of both is `/Volumes/Ephemeral/scratch/go-flip/conv/ROUTE-SHAPES.md`.
 
