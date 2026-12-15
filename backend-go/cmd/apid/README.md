@@ -35,7 +35,30 @@ Only exact GET paths are served. Both addresses require literal loopback IPs
 and numeric ports. The one exception: `--mode=read-only` may bind the API
 listener to `0.0.0.0:<port>` for the dark canary NEG, and the ops listener to
 `0.0.0.0:<port>` for the Managed Prometheus scrape
-([deploy/apid](../../deploy/apid/README.md)).
+([deploy/apid](../../deploy/apid/README.md)); `--mode=routes` may do the same.
+
+`--mode=routes --routes=<file> --allowlist=<units>` serves the allowlist as
+read-only does, plus the exact `METHOD pattern` lines in the file, writable. A
+unit that owns a listed route is built with full wiring and mounts only its
+listed routes and its read-only-eligible routes; every other unit is the
+read-only selection. Boot refuses a listed route that no allowlisted unit
+declares, any `DELETE`, any `pilot` route, a staged-tasks write (no resolution
+wiring) and an activity route without the production hook. Unlike
+`--mode=all`, it uses real Firestore and may bind `0.0.0.0:<port>`. Wave W1 is
+[`deploy/apid/routes/w1.txt`](../../deploy/apid/routes/w1.txt);
+`--dump-routes --mode=routes` marks its rows `"writable": true`.
+
+In `--mode=routes` the activity routes (`AuthWithActivityHooks`) record Python's
+platform and device activity through the writer the telemetry routes use, with
+the same Redis throttle keys; without Redis they do not mount. Each listed
+route's writes are counted in
+`omi_apid_write_total{route,store,effect,outcome}` (every series starts at 0),
+and a request answered below 500 after a write error is counted once in
+`omi_apid_write_failed_requests_total{route}`. A request answered 4xx before
+any write counts its primary effect `fenced` (403) or `refused`. A fenced
+commit that rotates an owner's `batch_pipeline_privacy` token also writes
+Python's `batch-privacy-write-window:v1` Redis marker. These counters are on the
+ops listener's `/metrics`, which the `podMonitoring.enabled` scrape reads.
 Port zero is allowed only for a loopback listener. Each flag may
 appear once. Startup validates and snapshots the public JWKS (64 KiB maximum,
 unique key IDs, RSA keys of at least 2048 bits). Restart to pick up key changes.

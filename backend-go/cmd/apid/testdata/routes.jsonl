@@ -235,7 +235,7 @@
 {"unit":"user-content","method":"PATCH","path":"/v1/users/people/{person_id}/name","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
 {"unit":"user-content","method":"POST","path":"/v1/users/analytics/chat_message","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
 {"unit":"user-content","method":"POST","path":"/v1/users/analytics/memory_summary","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
-{"unit":"user-content","method":"POST","path":"/v1/users/desktop-usage/daily","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
+{"unit":"user-content","method":"POST","path":"/v1/users/desktop-usage/daily","effect":"mutation","auth_activity":"with_activity_hooks","mountable_in_mode":false}
 {"unit":"user-content","method":"POST","path":"/v1/users/developer/button-event","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
 {"unit":"user-content","method":"POST","path":"/v1/users/developer/webhook/{wtype}","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
 {"unit":"user-content","method":"POST","path":"/v1/users/developer/webhook/{wtype}/disable","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
@@ -260,9 +260,9 @@
 {"unit":"users","method":"GET","path":"/v1/users/training-data-opt-in","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"users","method":"GET","path":"/v1/users/transcription-preferences","effect":"read_with_cache","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"users","method":"PATCH","path":"/v1/users/assistant-settings","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
-{"unit":"users","method":"PATCH","path":"/v1/users/geolocation","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
+{"unit":"users","method":"PATCH","path":"/v1/users/geolocation","effect":"mutation","auth_activity":"with_activity_hooks","mountable_in_mode":false}
 {"unit":"users","method":"PATCH","path":"/v1/users/language","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
-{"unit":"users","method":"PATCH","path":"/v1/users/onboarding","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
+{"unit":"users","method":"PATCH","path":"/v1/users/onboarding","effect":"mutation","auth_activity":"with_activity_hooks","mountable_in_mode":false}
 {"unit":"users","method":"PATCH","path":"/v1/users/transcription-preferences","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
 {"unit":"users","method":"POST","path":"/v1/users/pendant-stop-feedback","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
 {"unit":"users","method":"POST","path":"/v1/users/store-recording-permission","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}

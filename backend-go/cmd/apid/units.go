@@ -175,7 +175,9 @@ func (b *batch) insights() (apix.Unit, error) {
 func (b *batch) tasks() (apix.Unit, error) {
 	c := clock.System{}
 	u, err := stagedtasks.Unit(stagedtaskstore.New(b.docs), c)
-	if err != nil || b.mode == ModeReadOnly {
+	// Route-scoped serving wires no resolution, so a listed staged-tasks route fails the
+	// binding check at boot rather than serving without it.
+	if err != nil || b.mode == ModeReadOnly || b.mode == ModeRoutes {
 		return u, err
 	}
 	if b.mode == 0 {
