@@ -14,10 +14,10 @@ import (
 // recordedNow is the clock every conversations-read case was recorded at (GOLDENS.md, given.env).
 var recordedNow = time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 
-// TestPythonTaps replays every rowvisible tap recorded from Python: every boolean must equal
+// TestRecordedPythonTaps replays every rowvisible tap recorded from Python: every boolean must equal
 // Python's, and a Python raise must be ErrPythonRaises (an HTTPException 404 from
 // _assert_detail_visible is a false, not a raise).
-func TestPythonTaps(t *testing.T) {
+func TestRecordedPythonTaps(t *testing.T) {
 	taps := readmodeltest.Load(t, "testdata/goldens")
 	passed := 0
 	for i, tap := range taps {
