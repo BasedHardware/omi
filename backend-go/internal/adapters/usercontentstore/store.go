@@ -175,7 +175,8 @@ func (s *Store) Usage(ctx context.Context, c apix.Call, u usercontent.Usage) err
 	})
 	countUsage(ctx, err, scheduleKnown, seeding)
 	if err == nil && !scheduleKnown && s.cache != nil && c.Err() == nil {
-		cacheErr := s.cache.SetEX(ctx, hint, "{\"time_zone\":"+strconv.Quote(u.Zone)+"}", 6*time.Hour)
+		// Byte-equal to Python's json.dumps({'time_zone': zone}); the zone is a validated IANA name.
+		cacheErr := s.cache.SetEX(ctx, hint, "{\"time_zone\": "+strconv.Quote(u.Zone)+"}", 6*time.Hour)
 		writeacct.Record(ctx, writeacct.TZHint, writeacct.Result(cacheErr))
 		if cacheErr != nil {
 			return c.Err()

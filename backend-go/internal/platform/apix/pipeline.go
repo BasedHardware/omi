@@ -429,7 +429,15 @@ func checkJSON(contentType string, body []byte) *reply {
 	if json.Valid(body) {
 		return nil
 	}
-	// FastAPI uses zero-based character positions. Go counts bytes through
+	// FastAPI answers with Python's decoder message and character position.
+	if msg, pos, ok := pyDecodeError([]rune(string(body))); ok {
+		r := fromError(&Error{Status: 422, Reason: ReasonBadJSON, Detail: []issueWire{{
+			Type: "json_invalid", Loc: []any{"body", pos}, Msg: "JSON decode error", Input: struct{}{},
+			Context: map[string]any{"error": msg},
+		}}}, nil)
+		return &r
+	}
+	// NaN and Infinity decode in Python and not in Go. FastAPI uses zero-based character positions. Go counts bytes through
 	// the offending byte, except at EOF where the position is already past it.
 	var raw json.RawMessage
 	err := json.Unmarshal(body, &raw)
