@@ -198,12 +198,13 @@ func (s *Store) listPage(ctx context.Context, call apix.Call, f conversations.Fi
 	var result readmodel.PageResult
 	var admissions map[string]readmodel.Admission
 	var loader, filled bool
+	var faults []homemode.Fault
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
-		b, loader, mode = fresh, false, asked
+		b, loader, mode, faults = fresh, false, asked, nil
 		var err error
 		if defaultHome(f) {
 			// read_page's negotiation, in the page's own fenced read.
-			if mode, err = s.homeMode(ctx, tx, f, req); err != nil {
+			if mode, err = s.homeMode(ctx, tx, f, req, &faults); err != nil {
 				return err
 			}
 		}
@@ -214,6 +215,7 @@ func (s *Store) listPage(ctx context.Context, call apix.Call, f conversations.Fi
 		admissions, err = s.listAdmissions(tx, result.Rows, &b, &result.Truncated, now)
 		return err
 	})
+	l.metrics.homeFaults(faults)
 	var refused refusal
 	if err != nil && !errors.As(err, &refused) && pastDeadline(ctx, err, l.clk, &b) {
 		// A read the deadline stops serves Python's prefix: the filled page, or none.
@@ -241,13 +243,15 @@ func (s *Store) listPage(ctx context.Context, call apix.Call, f conversations.Fi
 
 // homeMode is read_page's negotiation for the default Home: homemode's facts, read in the
 // page's fenced transaction, then the arm. It refuses what Python answers with a write or an
-// experiment Go does not read.
-func (s *Store) homeMode(ctx context.Context, tx docstore.TenantReadTx, f conversations.Filter, req readmodel.ListRequest) (readmodel.HomeMode, error) {
+// experiment Go does not read. The degraded reads it made, which Python records as fallbacks,
+// go to faults for the caller to count once the transaction is done.
+func (s *Store) homeMode(ctx context.Context, tx docstore.TenantReadTx, f conversations.Filter, req readmodel.ListRequest, faults *[]homemode.Fault) (readmodel.HomeMode, error) {
 	l := s.list
 	if l.cfg.Redis == nil {
 		return readmodel.HomeMode{}, refuse(reasonRedisUnset)
 	}
 	facts := homemode.ReadFacts(ctx, tx, l.cfg.Redis, l.cfg.Caches, req, l.cfg.Env)
+	*faults = facts.Faults
 	if facts.CutoffRead == homemode.CutoffMissing {
 		// home_visibility_index.cutoff certifies and creates the cutoff (a write Go does not
 		// make) and answers the indexed arm.
@@ -353,7 +357,9 @@ func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmode
 		return row, ok, err
 	}
 	mint := func(p readmodel.Position, branch string) string {
-		if !l.cfg.CursorEnabled {
+		// cursor_enabled = indexed_home or strict_cursor or the lever (database/conversations.py:1575):
+		// both indexed branches read with a strict cursor, so they mint whatever the lever says.
+		if !l.cfg.CursorEnabled && branch == "" {
 			return ""
 		}
 		token, err := l.cfg.Cursor.Encode(p, s.scope(req, mode, branch), now)
@@ -375,15 +381,19 @@ func (s *Store) scope(req readmodel.ListRequest, mode readmodel.HomeMode, branch
 	return pagecursor.Scope(pagecursor.ListScope(req, true, branch, mode.Cutoff))
 }
 
-// position decodes the request's cursor. The legacy read falls back to the offset on a cursor
-// it does not accept; the indexed read tries the recent scope, then the tail scope, and on
-// neither restarts legacy at page one (HomeCursorInvalid).
+// position decodes the request's cursor. The legacy read ignores it with the cursor lever off
+// and falls back to the offset on a cursor it does not accept; the indexed read tries the
+// recent scope, then the tail scope, and on neither restarts legacy at page one
+// (HomeCursorInvalid).
 func (s *Store) position(req readmodel.ListRequest, mode readmodel.HomeMode) (*readmodel.Position, readmodel.HomeMode) {
 	if req.Cursor == nil || mode.Restart {
 		return nil, mode
 	}
 	codec, now := s.list.cfg.Cursor, req.Now
 	if mode.Cutoff == nil {
+		if !s.list.cfg.CursorEnabled {
+			return nil, mode // cursor_enabled is false: Python never decodes the cursor
+		}
 		if p, err := codec.Decode(*req.Cursor, s.scope(req, mode, ""), now); err == nil {
 			return &p, mode
 		}

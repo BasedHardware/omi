@@ -391,6 +391,23 @@ func TestListStaysOnPython(t *testing.T) {
 	if code := send(g, "", map[string]string{"X-App-Platform": "macos"}); code != http.StatusOK {
 		t.Errorf("desktop v3 Home: %d", code)
 	}
+	// A holdout membership Go cannot read fails open, as v3_intake_held_out does, and is
+	// counted as record_fallback counts it.
+	held := map[string]string{homemode.EnvV3: "on", homemode.EnvV3Stage: "all", homemode.EnvV3Holdout: "true"}
+	h := newListFixture(t, clock.Fixed{T: listNow}, func(c *ListConfig) {
+		c.Redis, c.Caches = rc, homemode.NewCaches(4)
+		c.Env = func(key string) (string, bool) { v, ok := held[key]; return v, ok }
+	})
+	if _, err := h.bench.Raw.Doc("rollout_cohorts/"+ownerID).Set(t.Context(), map[string]any{"cohorts": "not a map"}); err != nil {
+		t.Fatal(err)
+	}
+	fault := func(name string) float64 {
+		return h.counted("omi_apid_conversation_home_fault_total", map[string]string{"fault": name})
+	}
+	if code := send(h, "", map[string]string{"X-App-Platform": "macos"}); code != http.StatusOK ||
+		fault(string(homemode.FaultCohortMalformed)) != 1 || fault(string(homemode.FaultHoldoutUnknown)) != 1 || fault(string(homemode.FaultMarkerRead)) != 0 {
+		t.Errorf("unreadable holdout: %d, faults malformed %v unknown %v", code, fault(string(homemode.FaultCohortMalformed)), fault(string(homemode.FaultHoldoutUnknown)))
+	}
 }
 
 // The list reads batch-job admissions as read_admissions does: a pending row's current job sets

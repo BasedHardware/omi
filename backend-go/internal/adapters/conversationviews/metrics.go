@@ -3,6 +3,7 @@ package conversationviews
 import (
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homemode"
 	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 )
 
@@ -15,6 +16,7 @@ type ReadMetrics struct {
 	refusedTotal   *prometheus.CounterVec
 	deferredTotal  *prometheus.CounterVec
 	truncatedTotal *prometheus.CounterVec
+	homeFaultTotal *prometheus.CounterVec
 }
 
 // deferredReason reports the refusals a URL-map rule can keep off Go, by route: offset > 0
@@ -67,8 +69,12 @@ func NewReadMetrics(reg prometheus.Registerer) (*ReadMetrics, error) {
 			Name: "omi_apid_conversation_read_truncated_total",
 			Help: "Conversation list pages cut short by the read budget, by route and cause (documents, deadline, loader).",
 		}, []string{"route", "cause"}),
+		homeFaultTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "omi_apid_conversation_home_fault_total",
+			Help: "Home negotiation reads that degraded to Python's fallback (a failed marker or cohort read, an unknown holdout admitted), by fault.",
+		}, []string{"fault"}),
 	}
-	for _, c := range []prometheus.Collector{m.refusedTotal, m.deferredTotal, m.truncatedTotal} {
+	for _, c := range []prometheus.Collector{m.refusedTotal, m.deferredTotal, m.truncatedTotal, m.homeFaultTotal} {
 		if err := reg.Register(c); err != nil {
 			return nil, err
 		}
@@ -77,6 +83,9 @@ func NewReadMetrics(reg prometheus.Registerer) (*ReadMetrics, error) {
 		for _, reason := range reasons {
 			m.counter(route, reason).WithLabelValues(route, reason)
 		}
+	}
+	for _, fault := range []homemode.Fault{homemode.FaultMarkerRead, homemode.FaultCohortRead, homemode.FaultCohortMalformed, homemode.FaultHoldoutUnknown} {
+		m.homeFaultTotal.WithLabelValues(string(fault))
 	}
 	return m, nil
 }
@@ -92,6 +101,15 @@ func (m *ReadMetrics) counter(route, reason string) *prometheus.CounterVec {
 func (m *ReadMetrics) refused(route string, r refusal) {
 	if m != nil {
 		m.counter(route, r.reason).WithLabelValues(route, r.reason).Inc()
+	}
+}
+
+// homeFaults counts each degraded Home negotiation read, as Python's record_fallback does.
+func (m *ReadMetrics) homeFaults(faults []homemode.Fault) {
+	for _, fault := range faults {
+		if m != nil {
+			m.homeFaultTotal.WithLabelValues(string(fault)).Inc()
+		}
 	}
 }
 

@@ -6,13 +6,16 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
@@ -199,4 +202,67 @@ func TestOwnerKeysSeeWrites(t *testing.T) {
 		}
 		before = after
 	}
+}
+
+// withLever is c with conversation_list_cursor at pct and query name set to value.
+func withLever(t *testing.T, c corpusCase, pct int, name, value string) corpusCase {
+	t.Helper()
+	levers := map[string]any{}
+	if raw := c.Given.Env["FIRESTORE_READ_LEVERS"]; raw != "" {
+		if err := json.Unmarshal([]byte(raw), &levers); err != nil {
+			t.Fatal(err)
+		}
+	}
+	levers["conversation_list_cursor"] = pct
+	encoded, err := json.Marshal(levers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := maps.Clone(c.Given.Env)
+	env["FIRESTORE_READ_LEVERS"] = string(encoded)
+	c.Given.Env = env
+	c.When.Query = slices.DeleteFunc(slices.Clone(c.When.Query), func(kv [2]string) bool { return kv[0] == name })
+	c.When.Query = append(c.When.Query, [2]string{name, value})
+	return c
+}
+
+// cursor_enabled = indexed_home or strict_cursor or the lever (database/conversations.py:1575):
+// the indexed arm mints its strict cursor with the lever at 0 as at 100, and the legacy read
+// with the lever at 0 neither mints a cursor nor reads one it is sent.
+func TestCursorLeverOff(t *testing.T) {
+	cases := map[string]corpusCase{}
+	for _, c := range casesWhere(t, "conversations-read-*.json", func(c corpusCase) bool {
+		return c.ID == "conversations-read-home-indexed-auto" || c.ID == "conversations-read-capture-one"
+	}) {
+		cases[c.ID] = c
+	}
+	indexed, legacy := cases["conversations-read-home-indexed-auto"], cases["conversations-read-capture-one"]
+	if indexed.ID == "" || legacy.ID == "" {
+		t.Fatal("corpus cases missing")
+	}
+	now := clock.System{}.Now()
+	window := [2]time.Time{now.Add(-time.Hour), now.Add(time.Hour)}
+	same := func(a, b []byte) bool { return canonicalJSON(t, a, window) == canonicalJSON(t, b, window) }
+	on := serveOnce(t, withLever(t, indexed, 100, "limit", "1"))
+	off := serveOnce(t, withLever(t, indexed, 0, "limit", "1"))
+	if on.status != 200 || on.header.Get("X-Omi-Next-Cursor") == "" || off.header.Get("X-Omi-Next-Cursor") == "" ||
+		!same(on.body, off.body) || on.header.Get("X-Omi-Home-Page-Mode") != "indexed" {
+		t.Errorf("indexed arm: lever 100 %d %v, lever 0 %d %v", on.status, on.header, off.status, off.header)
+	}
+	minted := serveOnce(t, withLever(t, legacy, 100, "limit", "1")).header.Get("X-Omi-Next-Cursor")
+	first := serveOnce(t, withLever(t, legacy, 0, "limit", "1"))
+	sent := serveOnce(t, withLever(t, withLever(t, legacy, 0, "limit", "1"), 0, "cursor", minted))
+	if minted == "" || first.status != 200 || first.header.Get("X-Omi-Next-Cursor") != "" ||
+		sent.status != 200 || !same(first.body, sent.body) || sent.header.Get("X-Omi-Next-Cursor") != "" {
+		t.Errorf("legacy, lever 0: first %d %v; with a cursor %d %v", first.status, first.header, sent.status, sent.header)
+	}
+}
+
+// serveOnce answers c in a subtest of its own: serveCase's metered store owns the emulator
+// host setting for the test it runs in.
+func serveOnce(t *testing.T, c corpusCase) corpusReply {
+	t.Helper()
+	var reply corpusReply
+	t.Run(strconv.Itoa(len(c.When.Query)), func(t *testing.T) { reply = serveCase(t, c, false) })
+	return reply
 }
