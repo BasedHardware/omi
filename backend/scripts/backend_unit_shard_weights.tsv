@@ -478,7 +478,9 @@ tests/unit/test_batch_upload_measurements.py	26.0
 tests/unit/test_batch_upload_storage.py	3.0
 tests/unit/test_batch_vendor_clients.py	7.0
 tests/unit/test_batch_vendor_health.py	3.0
-tests/unit/test_batch_vendor_outage_drills.py	242.0
+# Split estimate after virtualizing the Soniox 429 retry backoff (~149s in hosted logs).
+tests/unit/test_batch_vendor_outage_drills.py	175.0
+tests/unit/test_batch_vendor_outage_drills_redelivery.py	20.0
 tests/unit/test_batch_vendor_overflow.py	3.0
 tests/unit/test_batch_vendor_overflow_pump.py	12.0
 tests/unit/test_batch_vendor_overflow_served_values_drills.py	32.0
