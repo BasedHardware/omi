@@ -3980,7 +3980,7 @@
     "dreamReportIdle": "Még nincs mit átnézni.",
     "dreamReportLoadFailed": "A Dream-jelentés betöltése nem sikerült.",
     "dreamReportEmptyTitle": "Még nem volt futás",
-    "dreamReportEmptyBody": "Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.",
+    "dreamReportEmptyBody": "A Dream a háttérben lefuttat egy ellenőrző kört, amint új tevékenység gyűlik össze, vagy akárhányszor megérinted a Futtatás most gombot.",
     "dreamReportScheduled": "Ütemezett",
     "dreamReportManual": "Kézi",
     "dreamReportFailed": "Sikertelen ({error})",
@@ -5317,7 +5317,7 @@
     "taskProjectPickerTitle": "Projekt",
     "syncDetailsWaitingToUpload": "Feltöltésre vár",
     "syncDetailsOnDeviceOnly": "Csak az eszközön",
-    "dreamReportExplainer": "Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.",
-    "dreamReportPassExplainer": "Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.",
-    "googleTasksDueDateOnly": "Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi's own reminders still alert you at the time you set."
+    "dreamReportExplainer": "A Dream rendbe teszi a fiókodat a háttérben. Kijavítja az elírásokat és a félrehallott neveket a beszélgetéseidben, összefésüli a duplikátumokat, és azokat a témákat, amelyekről beszélsz, emlékekké és javasolt feladatokká alakítja.",
+    "dreamReportPassExplainer": "Minden futás egy ellenőrző kör: egyetlen áttekintés arról, mi változott a fiókodban az előző kör óta. A Dream által végrehajtott bármilyen módosítást visszavonhatsz a Legutóbbi változásokban.",
+    "googleTasksDueDateOnly": "A feladataid szinkronizálódnak a Google Tasks-fiókoddal. A Google Tasks megtartja a határidőt, de az időpontot nem, ezért az Omi saját emlékeztetői így is az általad beállított időpontban figyelmeztetnek."
 }

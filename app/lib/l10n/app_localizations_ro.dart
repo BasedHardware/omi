@@ -12627,7 +12627,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get dreamReportEmptyBody =>
-      'Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.';
+      'Dream efectuează o verificare în fundal odată ce se acumulează activitate nouă, sau ori de câte ori apeși Rulează acum.';
 
   @override
   String get dreamReportScheduled => 'Programată';
@@ -17577,13 +17577,13 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get dreamReportExplainer =>
-      'Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.';
+      'Dream îți pune contul la punct în fundal. Corectează greșelile de tastare și numele auzite greșit în conversațiile tale, unește duplicatele și transformă ceea ce discuți în amintiri și sarcini sugerate.';
 
   @override
   String get dreamReportPassExplainer =>
-      'Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.';
+      'Fiecare rulare este o verificare: o singură trecere prin schimbările din contul tău de la ultima dată. Poți anula orice modificare făcută de Dream în Modificări recente.';
 
   @override
   String get googleTasksDueDateOnly =>
-      'Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi\'s own reminders still alert you at the time you set.';
+      'Sarcinile tale se sincronizează cu contul tău Google Tasks. Google Tasks păstrează data scadenței, dar nu și ora, așa că memento-urile proprii ale Omi te anunță în continuare la ora pe care ai setat-o.';
 }

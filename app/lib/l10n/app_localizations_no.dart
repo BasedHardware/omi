@@ -12573,7 +12573,7 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get dreamReportEmptyBody =>
-      'Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.';
+      'Dream kjører en gjennomgang i bakgrunnen når det har samlet seg nok ny aktivitet, eller når du trykker Kjør nå.';
 
   @override
   String get dreamReportScheduled => 'Planlagt';
@@ -17499,13 +17499,13 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get dreamReportExplainer =>
-      'Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.';
+      'Dream rydder opp i kontoen din i bakgrunnen. Det retter skrivefeil og navn som ble hørt feil i samtalene dine, slår sammen duplikater, og gjør om det du snakker om til minner og foreslåtte oppgaver.';
 
   @override
   String get dreamReportPassExplainer =>
-      'Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.';
+      'Hver kjøring er en gjennomgang: én kontroll av det som er endret i kontoen din siden forrige gjennomgang. Du kan angre alle endringer Dream gjør i Siste endringer.';
 
   @override
   String get googleTasksDueDateOnly =>
-      'Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi\'s own reminders still alert you at the time you set.';
+      'Oppgavene dine synkroniseres til Google Tasks-kontoen din. Google Tasks beholder forfallsdatoen, men ikke klokkeslettet, så Omis egne påminnelser varsler deg fortsatt på det tidspunktet du har angitt.';
 }

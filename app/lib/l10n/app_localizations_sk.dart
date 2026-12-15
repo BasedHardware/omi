@@ -12567,7 +12567,7 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get dreamReportEmptyBody =>
-      'Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.';
+      'Dream vykoná priebeh na pozadí, keď sa nazbiera dosť novej aktivity, alebo vždy, keď ťuknete na Spustiť teraz.';
 
   @override
   String get dreamReportScheduled => 'Naplánované';
@@ -17497,13 +17497,13 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get dreamReportExplainer =>
-      'Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.';
+      'Dream vám na pozadí dáva účet do poriadku. Opravuje preklepy a zle počuté mená vo vašich konverzáciách, spája duplikáty a mení to, o čom hovoríte, na spomienky a navrhované úlohy.';
 
   @override
   String get dreamReportPassExplainer =>
-      'Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.';
+      'Každé spustenie je jeden priebeh: jedna kontrola toho, čo sa vo vašom účte zmenilo od posledného priebehu. Každú zmenu, ktorú Dream vykoná, môžete vrátiť v Posledných zmenách.';
 
   @override
   String get googleTasksDueDateOnly =>
-      'Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi\'s own reminders still alert you at the time you set.';
+      'Vaše úlohy sa synchronizujú s vaším účtom Google Tasks. Google Tasks uchováva dátum splatnosti, ale nie čas, takže vlastné pripomienky Omi vás aj naďalej upozornia v čase, ktorý ste nastavili.';
 }

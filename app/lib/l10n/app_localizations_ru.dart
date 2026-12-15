@@ -12614,7 +12614,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get dreamReportEmptyBody =>
-      'Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.';
+      'Dream выполняет проход в фоновом режиме, когда накопится достаточно новой активности, или каждый раз, когда вы нажимаете Запустить сейчас.';
 
   @override
   String get dreamReportScheduled => 'По расписанию';
@@ -17552,13 +17552,13 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get dreamReportExplainer =>
-      'Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.';
+      'Dream в фоновом режиме приводит ваш аккаунт в порядок. Он исправляет опечатки и неверно расслышанные имена в ваших разговорах, объединяет дубликаты и превращает то, о чём вы говорите, в воспоминания и предлагаемые задачи.';
 
   @override
   String get dreamReportPassExplainer =>
-      'Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.';
+      'Каждый запуск — это проход: одна проверка того, что изменилось в вашем аккаунте с прошлого раза. Любое изменение, сделанное Dream, можно отменить в разделе Недавние изменения.';
 
   @override
   String get googleTasksDueDateOnly =>
-      'Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi\'s own reminders still alert you at the time you set.';
+      'Ваши задачи синхронизируются с вашим аккаунтом Google Tasks. Google Tasks сохраняет срок выполнения, но не время, поэтому собственные напоминания Omi по-прежнему срабатывают в назначенное вами время.';
 }

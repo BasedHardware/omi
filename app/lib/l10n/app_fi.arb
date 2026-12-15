@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "Ei vielä mitään uutta tarkistettavaa.",
     "dreamReportLoadFailed": "Dream-raportin lataaminen ei onnistunut.",
     "dreamReportEmptyTitle": "Ei vielä ajoja",
-    "dreamReportEmptyBody": "Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.",
+    "dreamReportEmptyBody": "Dream tekee taustalla kierroksen, kun uutta aktiviteettia on kertynyt tarpeeksi, tai aina, kun napautat Suorita nyt.",
     "dreamReportScheduled": "Ajastettu",
     "dreamReportManual": "Manuaalinen",
     "dreamReportFailed": "Epäonnistui ({error})",
@@ -5224,7 +5224,7 @@
     "taskProjectPickerTitle": "Projekti",
     "syncDetailsWaitingToUpload": "Odottaa lataamista",
     "syncDetailsOnDeviceOnly": "Vain laitteella",
-    "dreamReportExplainer": "Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.",
-    "dreamReportPassExplainer": "Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.",
-    "googleTasksDueDateOnly": "Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi's own reminders still alert you at the time you set."
+    "dreamReportExplainer": "Dream siistii tiliäsi taustalla. Se korjaa keskusteluistasi kirjoitusvirheet ja väärin kuullut nimet, yhdistää kaksoiskappaleet sekä muuttaa puheenaiheesi muistoiksi ja ehdotetuiksi tehtäviksi.",
+    "dreamReportPassExplainer": "Jokainen suoritus on yksi kierros: yksi tarkistus siitä, mitä tililläsi on muuttunut edellisestä. Dreamin tekemät muutokset voit kumota kohdasta Viimeaikaiset muutokset.",
+    "googleTasksDueDateOnly": "Tehtäväsi synkronoituvat Google Tasks -tilillesi. Google Tasks säilyttää eräpäivän, mutta ei kellonaikaa, joten Omin omat muistutukset silti hälyttävät sinua asettamallasi hetkellä."
 }

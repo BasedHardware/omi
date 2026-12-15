@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "Encara no hi ha res de nou per revisar.",
     "dreamReportLoadFailed": "No s'ha pogut carregar l'informe de Dream.",
     "dreamReportEmptyTitle": "Encara no hi ha execucions",
-    "dreamReportEmptyBody": "Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.",
+    "dreamReportEmptyBody": "Dream fa una passada en segon pla quan s'acumula activitat nova, o sempre que toqueu Executa ara.",
     "dreamReportScheduled": "Programada",
     "dreamReportManual": "Manual",
     "dreamReportFailed": "Error ({error})",
@@ -5224,7 +5224,7 @@
     "taskProjectPickerTitle": "Projecte",
     "syncDetailsWaitingToUpload": "Pendent de pujar",
     "syncDetailsOnDeviceOnly": "Només al dispositiu",
-    "dreamReportExplainer": "Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.",
-    "dreamReportPassExplainer": "Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.",
-    "googleTasksDueDateOnly": "Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi's own reminders still alert you at the time you set."
+    "dreamReportExplainer": "Dream posa en ordre el vostre compte en segon pla. Corregeix errades tipogràfiques i noms mal sentits a les vostres converses, fusiona els duplicats i converteix allò de què parleu en records i tasques suggerides.",
+    "dreamReportPassExplainer": "Cada execució és una passada: una comprovació d'allò que ha canviat al vostre compte des de l'anterior. Podeu desfer qualsevol canvi que faci Dream a Canvis recents.",
+    "googleTasksDueDateOnly": "Les vostres tasques se sincronitzen amb el vostre compte de Google Tasks. Google Tasks conserva la data de venciment, però no l'hora, de manera que els recordatoris propis d'Omi encara us avisen a l'hora que heu establert."
 }

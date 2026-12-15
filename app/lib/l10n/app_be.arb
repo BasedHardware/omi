@@ -11224,7 +11224,7 @@
     "dreamReportIdle": "Пакуль няма нічога новага.",
     "dreamReportLoadFailed": "Не ўдалося загрузіць справаздачу Dream.",
     "dreamReportEmptyTitle": "Запускаў пакуль няма",
-    "dreamReportEmptyBody": "Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.",
+    "dreamReportEmptyBody": "Dream запускае праход у фонавым рэжыме, калі назбіраецца новая актыўнасць, або ўсякі раз, калі націснеце \"Запусціць зараз\".",
     "dreamReportScheduled": "Па раскладзе",
     "dreamReportManual": "Уручную",
     "dreamReportFailed": "Памылка ({error})",
@@ -12698,7 +12698,7 @@
     "taskProjectPickerTitle": "Праект",
     "syncDetailsWaitingToUpload": "Чакае загрузкі",
     "syncDetailsOnDeviceOnly": "Толькі на прыладзе",
-    "dreamReportExplainer": "Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.",
-    "dreamReportPassExplainer": "Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.",
-    "googleTasksDueDateOnly": "Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi's own reminders still alert you at the time you set."
+    "dreamReportExplainer": "Dream наводзіць парадак у вашым акаўнце ў фонавым рэжыме. Ён выпраўляе памылкі друку і памылкова пачутыя імёны ў размовах, аб'ядноўвае дублікаты і ператварае тое, пра што вы размаўляеце, ва ўспаміны і прапанаваныя задачы.",
+    "dreamReportPassExplainer": "Кожны запуск — гэта адзін праход: адна праверка таго, што змянілася ў акаўнце з апошняга разу. Любое змяненне, якое робіць Dream, можна скасаваць у Апошніх змяненнях.",
+    "googleTasksDueDateOnly": "Вашы задачы сінхранізуюцца з вашым акаўнтам Google Tasks. Google Tasks захоўвае дату выканання, але не час, таму ўласныя напаміны Omi ўсё роўна нагадаюць вам у зададзены час."
 }

@@ -3922,7 +3922,7 @@
     "dreamReportIdle": "Na razie nie ma nic nowego do sprawdzenia.",
     "dreamReportLoadFailed": "Nie udało się wczytać raportu Dream.",
     "dreamReportEmptyTitle": "Brak przebiegów",
-    "dreamReportEmptyBody": "Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.",
+    "dreamReportEmptyBody": "Dream wykonuje przebieg w tle, gdy nagromadzi się wystarczająco dużo nowej aktywności, albo zawsze, gdy dotkniesz Uruchom teraz.",
     "dreamReportScheduled": "Zaplanowany",
     "dreamReportManual": "Ręczny",
     "dreamReportFailed": "Błąd ({error})",
@@ -5259,7 +5259,7 @@
     "taskProjectPickerTitle": "Projekt",
     "syncDetailsWaitingToUpload": "Oczekuje na przesłanie",
     "syncDetailsOnDeviceOnly": "Tylko na urządzeniu",
-    "dreamReportExplainer": "Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.",
-    "dreamReportPassExplainer": "Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.",
-    "googleTasksDueDateOnly": "Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi's own reminders still alert you at the time you set."
+    "dreamReportExplainer": "Dream porządkuje Twoje konto w tle. Poprawia literówki i źle usłyszane imiona w Twoich rozmowach, scala duplikaty i zamienia to, o czym rozmawiasz, na wspomnienia i sugerowane zadania.",
+    "dreamReportPassExplainer": "Każde uruchomienie to jeden przebieg: pojedyncze sprawdzenie tego, co zmieniło się w Twoim koncie od ostatniego przebiegu. Każdą zmianę wprowadzoną przez Dream możesz cofnąć w Ostatnich zmianach.",
+    "googleTasksDueDateOnly": "Twoje zadania są synchronizowane z Twoim kontem Google Tasks. Google Tasks zachowuje termin, ale nie godzinę, dzięki czemu własne przypomnienia Omi nadal powiadomią Cię o ustalonej godzinie."
 }

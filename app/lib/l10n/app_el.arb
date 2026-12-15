@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "Δεν υπάρχει ακόμα κάτι νέο για έλεγχο.",
     "dreamReportLoadFailed": "Δεν ήταν δυνατή η φόρτωση της αναφοράς Dream.",
     "dreamReportEmptyTitle": "Δεν υπάρχουν περάσματα ακόμα",
-    "dreamReportEmptyBody": "Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.",
+    "dreamReportEmptyBody": "Το Dream εκτελεί έναν κύκλο στο παρασκήνιο όταν συσσωρευτεί νέα δραστηριότητα ή όποτε πατήσετε Εκτέλεση τώρα.",
     "dreamReportScheduled": "Προγραμματισμένη",
     "dreamReportManual": "Χειροκίνητη",
     "dreamReportFailed": "Απέτυχε ({error})",
@@ -5224,7 +5224,7 @@
     "taskProjectPickerTitle": "Έργο",
     "syncDetailsWaitingToUpload": "Αναμονή για μεταφόρτωση",
     "syncDetailsOnDeviceOnly": "Μόνο στη συσκευή",
-    "dreamReportExplainer": "Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.",
-    "dreamReportPassExplainer": "Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.",
-    "googleTasksDueDateOnly": "Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi's own reminders still alert you at the time you set."
+    "dreamReportExplainer": "Το Dream τακτοποιεί τον λογαριασμό σας στο παρασκήνιο. Διορθώνει τυπογραφικά λάθη και ονόματα που ακούστηκαν λανθασμένα στις συνομιλίες σας, συγχωνεύει τα διπλότυπα και μετατρέπει όσα συζητάτε σε αναμνήσεις και προτεινόμενες εργασίες.",
+    "dreamReportPassExplainer": "Κάθε εκτέλεση είναι ένας κύκλος: ένας έλεγχος των αλλαγών στον λογαριασμό σας από τον προηγούμενο κύκλο. Μπορείτε να αναιρέσετε οποιαδήποτε αλλαγή του Dream στις Πρόσφατες αλλαγές.",
+    "googleTasksDueDateOnly": "Οι εργασίες σας συγχρονίζονται με τον λογαριασμό σας στο Google Tasks. Το Google Tasks διατηρεί την ημερομηνία λήξης αλλά όχι την ώρα, οπότε οι υπενθυμίσεις του ίδιου του Omi εξακολουθούν να σας ειδοποιούν στην ώρα που έχετε ορίσει."
 }

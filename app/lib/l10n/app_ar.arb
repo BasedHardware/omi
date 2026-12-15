@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "لا يوجد شيء جديد للمراجعة بعد.",
     "dreamReportLoadFailed": "تعذّر تحميل تقرير Dream.",
     "dreamReportEmptyTitle": "لا توجد جولات بعد",
-    "dreamReportEmptyBody": "Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.",
+    "dreamReportEmptyBody": "يشغّل Dream دورة في الخلفية عند تراكم نشاط جديد، أو كلما ضغطت على تشغيل الآن.",
     "dreamReportScheduled": "مجدول",
     "dreamReportManual": "يدوي",
     "dreamReportFailed": "فشل ({error})",
@@ -5224,7 +5224,7 @@
     "taskProjectPickerTitle": "المشروع",
     "syncDetailsWaitingToUpload": "في انتظار الرفع",
     "syncDetailsOnDeviceOnly": "على الجهاز فقط",
-    "dreamReportExplainer": "Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.",
-    "dreamReportPassExplainer": "Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.",
-    "googleTasksDueDateOnly": "Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi's own reminders still alert you at the time you set."
+    "dreamReportExplainer": "يعمل Dream على ترتيب حسابك في الخلفية. يصحح الأخطاء المطبعية والأسماء التي سُمعت خطأً في محادثاتك، ويدمج التكرارات، ويحوّل ما تتحدث عنه إلى ذكريات ومهام مقترحة.",
+    "dreamReportPassExplainer": "كل تشغيل هو دورة: فحص واحد لما تغيّر في حسابك منذ الدورة السابقة. يمكنك التراجع عن أي تغيير يجريه Dream في التغييرات الأخيرة.",
+    "googleTasksDueDateOnly": "تتم مزامنة مهامك مع حسابك في Google Tasks. يحتفظ Google Tasks بتاريخ الاستحقاق دون الوقت، لذلك لا تزال تذكيرات Omi الخاصة تنبهك في الوقت الذي تحدده."
 }

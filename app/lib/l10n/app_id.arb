@@ -3922,7 +3922,7 @@
     "dreamReportIdle": "Belum ada yang baru untuk ditinjau.",
     "dreamReportLoadFailed": "Tidak dapat memuat laporan Dream.",
     "dreamReportEmptyTitle": "Belum ada putaran",
-    "dreamReportEmptyBody": "Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.",
+    "dreamReportEmptyBody": "Dream menjalankan satu putaran di latar belakang begitu aktivitas baru terkumpul, atau setiap kali Anda mengetuk Jalankan Sekarang.",
     "dreamReportScheduled": "Terjadwal",
     "dreamReportManual": "Manual",
     "dreamReportFailed": "Gagal ({error})",
@@ -5259,7 +5259,7 @@
     "taskProjectPickerTitle": "Proyek",
     "syncDetailsWaitingToUpload": "Menunggu untuk diunggah",
     "syncDetailsOnDeviceOnly": "Hanya di perangkat",
-    "dreamReportExplainer": "Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.",
-    "dreamReportPassExplainer": "Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.",
-    "googleTasksDueDateOnly": "Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi's own reminders still alert you at the time you set."
+    "dreamReportExplainer": "Dream merapikan akun Anda di latar belakang. Ia memperbaiki salah ketik dan nama yang salah dengar dalam percakapan Anda, menggabungkan duplikat, dan mengubah apa yang Anda bicarakan menjadi kenangan serta tugas yang disarankan.",
+    "dreamReportPassExplainer": "Setiap eksekusi adalah satu putaran: satu pemeriksaan atas apa yang berubah di akun Anda sejak putaran sebelumnya. Anda dapat mengurungkan perubahan apa pun yang dilakukan Dream di Perubahan Terbaru.",
+    "googleTasksDueDateOnly": "Tugas Anda disinkronkan ke akun Google Tasks Anda. Google Tasks menyimpan tanggal jatuh tempo tetapi tidak waktunya, jadi pengingat bawaan Omi tetap mengingatkan Anda pada waktu yang Anda tetapkan."
 }

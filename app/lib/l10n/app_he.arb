@@ -11224,7 +11224,7 @@
     "dreamReportIdle": "עדיין אין משהו חדש לבדוק.",
     "dreamReportLoadFailed": "לא ניתן לטעון את דוח Dream.",
     "dreamReportEmptyTitle": "עדיין אין הרצות",
-    "dreamReportEmptyBody": "Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.",
+    "dreamReportEmptyBody": "Dream מבצע מעבר ברקע ברגע שמצטברת פעילות חדשה, או בכל פעם שמקישים על \"הפעל עכשיו\".",
     "dreamReportScheduled": "מתוזמן",
     "dreamReportManual": "ידני",
     "dreamReportFailed": "נכשל ({error})",
@@ -12698,7 +12698,7 @@
     "taskProjectPickerTitle": "פרויקט",
     "syncDetailsWaitingToUpload": "ממתין להעלאה",
     "syncDetailsOnDeviceOnly": "במכשיר בלבד",
-    "dreamReportExplainer": "Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.",
-    "dreamReportPassExplainer": "Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.",
-    "googleTasksDueDateOnly": "Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi's own reminders still alert you at the time you set."
+    "dreamReportExplainer": "Dream מסדר את החשבון שלך ברקע. הוא מתקן שגיאות הקלדה ושמות שנשמעו בטעות בשיחות שלך, ממזג כפילויות והופך את נושאי השיחות שלך לזיכרונות ולמשימות מוצעות.",
+    "dreamReportPassExplainer": "כל ריצה היא מעבר אחד: בדיקה אחת של מה שהשתנה בחשבון שלך מאז הקודם. אפשר לבטל כל שינוי ש-Dream מבצע ב\"שינויים אחרונים\".",
+    "googleTasksDueDateOnly": "המשימות שלך מסתנכרנות לחשבון Google Tasks שלך. Google Tasks שומר את תאריך היעד אך לא את השעה, ולכן התזכורות של Omi עצמו עדיין מתריעות לך בשעה שהגדרת."
 }

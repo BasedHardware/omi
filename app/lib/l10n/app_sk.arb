@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "Zatiaľ nie je čo nové skontrolovať.",
     "dreamReportLoadFailed": "Správu Dream sa nepodarilo načítať.",
     "dreamReportEmptyTitle": "Zatiaľ žiadne behy",
-    "dreamReportEmptyBody": "Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.",
+    "dreamReportEmptyBody": "Dream vykoná priebeh na pozadí, keď sa nazbiera dosť novej aktivity, alebo vždy, keď ťuknete na Spustiť teraz.",
     "dreamReportScheduled": "Naplánované",
     "dreamReportManual": "Ručne",
     "dreamReportFailed": "Zlyhalo ({error})",
@@ -5224,7 +5224,7 @@
     "taskProjectPickerTitle": "Projekt",
     "syncDetailsWaitingToUpload": "Čaká na nahranie",
     "syncDetailsOnDeviceOnly": "Iba v zariadení",
-    "dreamReportExplainer": "Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.",
-    "dreamReportPassExplainer": "Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.",
-    "googleTasksDueDateOnly": "Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi's own reminders still alert you at the time you set."
+    "dreamReportExplainer": "Dream vám na pozadí dáva účet do poriadku. Opravuje preklepy a zle počuté mená vo vašich konverzáciách, spája duplikáty a mení to, o čom hovoríte, na spomienky a navrhované úlohy.",
+    "dreamReportPassExplainer": "Každé spustenie je jeden priebeh: jedna kontrola toho, čo sa vo vašom účte zmenilo od posledného priebehu. Každú zmenu, ktorú Dream vykoná, môžete vrátiť v Posledných zmenách.",
+    "googleTasksDueDateOnly": "Vaše úlohy sa synchronizujú s vaším účtom Google Tasks. Google Tasks uchováva dátum splatnosti, ale nie čas, takže vlastné pripomienky Omi vás aj naďalej upozornia v čase, ktorý ste nastavili."
 }
