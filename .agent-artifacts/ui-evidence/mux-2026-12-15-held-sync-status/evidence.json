@@ -4,7 +4,7 @@
     {
       "file": "001-mobile-ios-held-sync-before-after.png",
       "platform": "mobile-ios",
-      "description": "Offline Sync with 2m held for a manual upload, light. Main: 'All recordings synced' and row 'Couldn't process, retrying'. This change (round 1, 00fee228a5): '2m audio saved locally' and row 'Saved on this phone' after the read-only file check.",
+      "description": "Offline Sync with 2m held for a manual upload, light. Main: 'All recordings synced' and row 'Couldn't process, retrying'. This change (round 1, 1f7d3035e6): '2m audio saved locally' and row 'Saved on this phone' after the read-only file check.",
       "captured_by": "agent",
       "source": "screencapture"
     },
