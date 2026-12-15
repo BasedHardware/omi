@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/deletionmarkercache/deletionmarkercachetest"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncreceipts"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
@@ -206,7 +207,7 @@ func TestStatusPollHTTP(t *testing.T) {
 		}
 		return raw
 	}
-	poll := func(name, id string, status int, want string) {
+	poll := func(name, id string, status int, want string, marker bool) {
 		t.Helper()
 		tap.start()
 		got := apidRequest(t, client, http.MethodGet, base+id, token, status)
@@ -215,21 +216,27 @@ func TestStatusPollHTTP(t *testing.T) {
 			t.Errorf("%s: %s, want %s", name, got, want)
 		}
 		t.Logf("%s: %d, Firestore RPCs %v", name, status, reads)
-		if !maps.Equal(reads, map[string]int{docstore.MarkerCollection: 1}) {
-			t.Errorf("%s: Firestore reads %v, want one %s read", name, reads, docstore.MarkerCollection)
+		// The gate reads the marker through the marker cache: one read on a miss, none on a hit,
+		// and nothing else.
+		wantReads := map[string]int{}
+		if marker {
+			wantReads[docstore.MarkerCollection] = 1
+		}
+		if !maps.Equal(reads, wantReads) {
+			t.Errorf("%s: Firestore reads %v, want %v", name, reads, wantReads)
 		}
 	}
 	retrying := `{"detail":"Sync recovery finalization is retrying; local audio remains available."}`
 	notFound := `{"detail":"Sync job not found"}`
 
-	poll("pending session", handle, 200, string(workerd()))
+	poll("pending session", handle, 200, string(workerd()), true) // cold: the cache has no entry
 	if _, err := deps.audioPool.Exec(t.Context(), "UPDATE session_chunks SET state='failed' WHERE uid=$1 AND chunk_key=$2", uid, string(key)); err != nil {
 		t.Fatal(err)
 	}
-	poll("settled session", handle, 200, string(workerd()))
-	poll("absent session", "bp_go_"+strings.Repeat("e", 64), 404, notFound)
-	poll("misrouted wal handoff", "bp_wh_x", 503, retrying)
-	poll("misrouted malformed", "bp_go_"+strings.Repeat("E", 64), 503, retrying)
+	poll("settled session", handle, 200, string(workerd()), false) // a hit within the 30 s TTL
+	poll("absent session", "bp_go_"+strings.Repeat("e", 64), 404, notFound, false)
+	poll("misrouted wal handoff", "bp_wh_x", 503, retrying, false)
+	poll("misrouted malformed", "bp_go_"+strings.Repeat("E", 64), 503, retrying, false)
 
 	// Python's admit_sync_job_poll and apid charge one counter: rl:[stage:]sync_job_poll:{uid}.
 	counter := strings.Replace(loadGoldens(t).Key, goldenUID, uid, 1)
@@ -237,7 +244,7 @@ func TestStatusPollHTTP(t *testing.T) {
 	if _, err := rc.Do(t.Context(), "SET", counter, "40", "EX", "20"); err != nil {
 		t.Fatal(err)
 	}
-	poll("shared counter spent", handle, 429, `{"detail":"Sync job polling too frequent; retry later"}`)
+	poll("shared counter spent", handle, 429, `{"detail":"Sync job polling too frequent; retry later"}`, false)
 	if _, err := rc.Do(t.Context(), "DEL", counter); err != nil {
 		t.Fatal(err)
 	}
@@ -245,10 +252,10 @@ func TestStatusPollHTTP(t *testing.T) {
 	if err := deps.jobs.Erase(t.Context(), uid, func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	poll("erased tenant", handle, 404, notFound)
+	poll("erased tenant", handle, 404, notFound, false)
 
-	bench.Mark(t, uid, map[string]any{"wipe_status": "pending"})
-	poll("deletion pending", handle, 403, "")
+	deletionmarkercachetest.Mark(t, rc, bench, uid, map[string]any{"wipe_status": "pending"})
+	poll("deletion pending", handle, 403, "", true) // the writer fence voided the entry
 	metrics := apidRequest(t, client, http.MethodGet, "http://"+ops.String()+"/metrics", "", 200)
 	// Misroutes and the deletion refusal never reach the counter.
 	for _, line := range []string{"omi_apid_sync_job_poll_requests_total 5\n", "omi_apid_sync_job_poll_throttled_total 1\n", "omi_apid_sync_job_poll_limiter_fallback_total 0\n"} {
