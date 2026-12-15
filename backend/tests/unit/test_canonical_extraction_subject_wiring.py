@@ -299,6 +299,14 @@ def test_extraction_write_stores_named_date_valid_to_from_invalid_at(monkeypatch
     uid = "uid-valid-to"
     now = datetime(2026, 6, 1, tzinfo=timezone.utc)
     valid_to = datetime(2026, 12, 15, tzinfo=timezone.utc)
+
+    class _FixedApplyClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            assert tz is timezone.utc
+            return now
+
+    monkeypatch.setattr(importlib.import_module("models.memory_apply"), "datetime", _FixedApplyClock)
     db = _FakeDb(_control_seed(uid))
     payload = {
         "id": "mem_named_date",
