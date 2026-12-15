@@ -105,16 +105,44 @@ def indexed(doc):
     return evidence.documents(yaml.safe_dump(doc))
 
 
+@pytest.fixture(scope='module')
+def exporter_deployments():
+    chart = ROOT / 'backend/charts/monitoring/neg-coverage-exporter'
+    rendered = subprocess.check_output(
+        [
+            'helm',
+            'template',
+            'prod-omi-neg-coverage-exporter',
+            str(chart),
+            '--namespace',
+            'prod-omi-monitoring',
+            '-f',
+            str(chart / 'prod-values.yaml'),
+            '--set-string',
+            'image.digest=sha256:' + 'a' * 64,
+            '--set-string',
+            'image.tag=',
+        ],
+        text=True,
+        timeout=15,
+    )
+    return {
+        ('Deployment', doc['metadata']['name'], 'prod-omi-monitoring'): doc
+        for doc in yaml.safe_load_all(rendered)
+        if doc and doc['kind'] == 'Deployment'
+    }
+
+
 @pytest.mark.parametrize(
     ('rollback', 'fault'),
     [
         (rollback, fault)
         for rollback in (False, True)
-        for fault in (None, 'admission', 'sibling', 'reconnect', 'ambiguous')
+        for fault in (None, 'admission', 'sibling', 'reconnect', 'ambiguous', 'missing-exporter')
     ]
     + [(True, 'reversed'), (False, 'reconnect-ancestry'), (False, 'reconnect-drift')],
 )
-def test_image_only_reference_render_and_server_dry_run(rollback, fault):
+def test_image_only_reference_render_and_server_dry_run(rollback, fault, exporter_deployments):
     old = 'gcr.io/based-hardware/backend:96f0631'
     new = 'gcr.io/based-hardware/backend:6790e95'
     before, after = (new, old) if rollback else (old, new)
@@ -159,8 +187,11 @@ def test_image_only_reference_render_and_server_dry_run(rollback, fault):
             return {target: live}
 
         def obj(self, kind, name, namespace):
-            scopes.append((kind, name, namespace))
-            return {'data': len(scopes) if fault == 'sibling' else 'unchanged'}
+            key = (kind, name, namespace)
+            scopes.append(key)
+            if key == ('ConfigMap', 'prod-omi-backend-config', 'prod-omi-backend'):
+                return {'data': len(scopes) if fault == 'sibling' else 'unchanged'}
+            return None if fault == 'missing-exporter' else exporter_deployments.get(key)
 
     with patch.object(evidence, 'release_revision', return_value=936):
         if fault:
@@ -169,6 +200,7 @@ def test_image_only_reference_render_and_server_dry_run(rollback, fault):
                 'reversed': 'image_only_predecessor',
                 'reconnect-ancestry': 'image_only_reconnect_ancestry',
                 'reconnect-drift': 'reference_live_env_drift',
+                'missing-exporter': 'image_only_scope_missing',
             }
             with pytest.raises(evidence.Refused, match=reasons.get(fault)):
                 evidence.image_only_plan(Reader(), 936, before, after, forward_source=forward_source)
@@ -189,7 +221,7 @@ def test_image_only_reference_render_and_server_dry_run(rollback, fault):
         scopes
         == [
             ('ConfigMap', 'prod-omi-backend-config', 'prod-omi-backend'),
-            ('Deployment', 'prod-omi-neg-coverage-exporter', 'prod-omi-monitoring'),
+            ('Deployment', 'neg-coverage-exporter', 'prod-omi-monitoring'),
         ]
         * 2
     )
