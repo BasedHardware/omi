@@ -94,11 +94,10 @@ func lowerHex(value string, size int) bool {
 
 // lookup follows Python's _get_api_key_auth_result (dev_api_key.py:221-336). useCache is its
 // cache_available: an unreadable revocation marker reloads the lookup once without the
-// positive cache, and Firestore still refuses an unknown key. Unlike Python, a key is never
-// admitted while its marker is unreadable: a revocation that set the marker before deleting
-// the document would otherwise pass (panel F1, SCA-9189). A readable marker refuses at each
-// checkpoint: entry, after a cache hit, after the Firestore read, in the atomic fill, and
-// after the stamp.
+// positive cache. After that reload an unknown key gets 401 and a key whose revocation status
+// is still indeterminate gets 503; this differs from Python on two replay vectors by design
+// (SCA-9223). A readable marker refuses at each checkpoint: entry, after a cache hit, after
+// the Firestore read, in the atomic fill, and after the stamp.
 func (a *Authenticator) lookup(ctx context.Context, hash string, useCache bool) (credential, *apix.Error) {
 	switch a.cache.marker(ctx, hash) {
 	case revoked:

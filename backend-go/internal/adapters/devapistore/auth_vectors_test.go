@@ -48,9 +48,10 @@ var unstamped = map[string]string{
 	"uid-not-a-document-id": "D7: no write for an owner no fence can guard",
 }
 
-// failClosed lists the cases where Python admits a key whose revocation marker cannot be read
-// and Go answers 503 instead (panel F1): Python would admit a key whose revocation set the
-// marker before deleting the document. Python stamps; Go writes nothing.
+// failClosed lists the two replay vectors where Go answers 503 for a key whose revocation
+// status is indeterminate after one reload, where the recorded Python answer is 200. The
+// difference is by design (SCA-9223); the test fails if the recorded Python answer changes.
+// Go writes no stamp for them.
 var failClosed = map[string]bool{"marker-empty-unreadable": true, "redis-down": true}
 
 // Replays Python's recorded answers against Go: status, content type, body, the positive

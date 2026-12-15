@@ -233,8 +233,7 @@ func TestRevocationAtAtomicFillAndFinalCheckpoint(t *testing.T) {
 	}{
 		{name: "revoked before fill", atFill: true, marker: "1", expectStatus: 401},
 		{name: "revoked during update", marker: "1", expectStatus: 401},
-		// Python reloads without the cache and admits on Firestore (dev_api_key.py:331-332).
-		// Go reloads too but never admits on an unreadable marker (panel F1).
+		// Go reloads once without the cache; an indeterminate revocation status gets 503 (SCA-9223).
 		{name: "unreadable final marker", marker: "", expectStatus: 503},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -272,8 +271,7 @@ func TestRevocationBetweenWarmCacheReadAndAdmission(t *testing.T) {
 		cost         [4]int32
 	}{
 		{"revoked", "1", 401, [4]int32{9, 1, 1, 1}},
-		// Python reads Firestore without the cache after an unreadable marker and admits
-		// (dev_api_key.py:264). Go reads it too, then refuses on the unreadable marker.
+		// Go reads Firestore without the cache; an indeterminate revocation status gets 503 (SCA-9223).
 		{"unknown", "", 503, [4]int32{10, 1, 2, 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -359,12 +357,10 @@ func TestStampWritesOnlyLastUsedAtAfterTheFill(t *testing.T) {
 	}
 }
 
-// D3, with panel F1. Python reloads the lookup once without the positive cache after an
-// unreadable revocation marker and lets Firestore decide (dev_api_key.py:221-336). Go makes
-// the same reload, so a marker that reads again admits as Python does and an unknown key is
-// 401, but a key is never admitted while its marker stays unreadable: Python would admit a
-// key whose revocation set the marker before deleting the document. cost is GETs, fills,
-// queries and stamps.
+// D3 (SCA-9223). After an unreadable revocation marker Go reloads the lookup once without the
+// positive cache: a marker that reads again behaves as Python, an unknown key gets 401, and a
+// key whose revocation status is still indeterminate gets 503. cost is GETs, fills, queries
+// and stamps.
 func TestUnreadableMarkerReloadsButNeverAdmitsUnfenced(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
