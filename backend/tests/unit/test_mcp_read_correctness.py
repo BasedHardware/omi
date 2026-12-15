@@ -571,7 +571,7 @@ def test_large_account_default_is_bounded_and_never_materializes_all(monkeypatch
     service.read_mcp_filtered.assert_not_called()
 
 
-def test_bounded_window_end_reports_no_pageable_continuation(monkeypatch):
+def test_bounded_window_end_continues_into_the_next_older_window(monkeypatch):
     stored = [
         {'id': f'memory-{i}', 'content': 'Synthetic fact', 'created_at': NOW - timedelta(seconds=i)} for i in range(200)
     ]
@@ -594,10 +594,12 @@ def test_bounded_window_end_reports_no_pageable_continuation(monkeypatch):
         if cursor is None:
             break
 
-    # The bounded window is 150 rows; the last page ends it without a cursor.
-    assert len(seen) == len(set(seen)) == 150
+    # The first 150-row window is full, so its end continues into the older
+    # window; the short second window ends paging without a cursor.
+    assert len(seen) == len(set(seen)) == 200
     assert page['has_more'] is False
     assert page['scan_truncated'] is True
+    assert page['source_window_start'] == 150
     assert 'bounded' in page['coverage']
     assert 'sort=updated_desc' in page['coverage'] and 'no cursor' in page['coverage']
 

@@ -634,12 +634,6 @@ class _SyncPageState extends State<SyncPage> {
     } else if (syncProvider.needsAttentionWalsCount > 0) {
       title =
           '${l.activityNeedsAttention} · ${l.captureRecordingsCount(_failed.attentionCount + _pending.attentionCount)}';
-    } else if (audio.hasWaiting && !audio.hasNewAudio) {
-      // Only backup copies of conversations the server already has: nothing is on its way
-      // (ruling David 2026-11-29), but they have not uploaded, so no completion claim either. The
-      // sync details sheet still lists them.
-      title = l.syncCardNoNewRecordings;
-      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
     } else if (audio.hasWaiting && pipeline.state == AudioPipelineState.notUploading) {
       // A server or account error, named as one; Sync stays available for a deliberate retry.
       title = l.uploadsNotGoingThrough;
@@ -781,6 +775,9 @@ class _SyncPageState extends State<SyncPage> {
     final l = context.l10n;
     final slivers = <Widget>[];
     for (final section in RecordingSection.values) {
+      // Backup copies of saved conversations are internal custody, not pending user work
+      // (ruling David 2026-12-14). They stay on disk and still upload; Sync details exports them.
+      if (section == RecordingSection.backups) continue;
       final rows = _pending.section(section);
       if (rows.isEmpty) continue;
       final label = switch (section) {
@@ -792,14 +789,9 @@ class _SyncPageState extends State<SyncPage> {
       slivers.add(SliverToBoxAdapter(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Semantics(
-                header: true,
-                child:
-                    Text('$label · ${rows.length}', style: OmiType.subhead.copyWith(color: OmiColors.textSecondary))),
-            if (section == RecordingSection.backups)
-              Text(l.syncBackupChecking, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
-          ]),
+          child: Semantics(
+              header: true,
+              child: Text('$label · ${rows.length}', style: OmiType.subhead.copyWith(color: OmiColors.textSecondary))),
         ),
       ));
       slivers.add(OptimizedWalsListWidget.recordings(key: ValueKey(section), rows: rows));
@@ -887,7 +879,8 @@ class _SyncPageState extends State<SyncPage> {
       WalStatusFilter.synced => _synced.rows,
       WalStatusFilter.corrupted => _failed.rows,
     };
-    if (rows.isEmpty) return SliverToBoxAdapter(child: _buildEmptyFilterState(context, filter));
+    final empty = filter == WalStatusFilter.pending ? _pending.pendingCount == 0 : rows.isEmpty;
+    if (empty) return SliverToBoxAdapter(child: _buildEmptyFilterState(context, filter));
     return filter == WalStatusFilter.pending ? _buildPendingList() : OptimizedWalsListWidget.recordings(rows: rows);
   }
 }

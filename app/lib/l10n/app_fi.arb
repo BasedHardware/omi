@@ -5221,5 +5221,7 @@
     "projectUseTask": "Käytä tätä tehtävää",
     "projectChooseTitle": "Valitse tehtävä",
     "projectCreatedFeedback": "Projekti luotiin",
-    "taskProjectPickerTitle": "Projekti"
+    "taskProjectPickerTitle": "Projekti",
+    "syncDetailsWaitingToUpload": "Odottaa lataamista",
+    "syncDetailsOnDeviceOnly": "Vain laitteella"
 }

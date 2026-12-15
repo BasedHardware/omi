@@ -12695,5 +12695,7 @@
     "projectUseTask": "Gamitin ang gawaing ito",
     "projectChooseTitle": "Pumili ng Gawain",
     "projectCreatedFeedback": "Nagawa ang proyekto",
-    "taskProjectPickerTitle": "Proyekto"
+    "taskProjectPickerTitle": "Proyekto",
+    "syncDetailsWaitingToUpload": "Naghihintay na i-upload",
+    "syncDetailsOnDeviceOnly": "Sa device lamang"
 }

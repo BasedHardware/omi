@@ -44,7 +44,15 @@ AS_OF = re.compile(r"<!-- feature-flag-registry as-of: (\d{4}-\d{2}-\d{2}) -->")
 MAX_UNRAMPED_PER_OWNER = 5
 ACCOUNT_OWNERS = {"dazheng"}
 # Keys use owner_tokens(); exceptions require an ISO expires date and reason.
-OWNER_BACKLOG_EXCEPTIONS: dict[str, dict[str, str]] = {}
+OWNER_BACKLOG_EXCEPTIONS: dict[str, dict[str, str]] = {
+    # Needed only while SCA-9157 PR 1 adds its flag (merged flags are base keys); the Pipeline goal owner
+    # approves it with DESIGN: OK and ramps or retires the six stale Goal: Pipeline rows separately.
+    "goal: pipeline": {
+        "expires": "2026-12-21",
+        "reason": "SCA-9157 dark Parakeet phrase-boosting switch (ramp due 2027-01-31) behind six stale rows",
+        "keys": "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED",
+    },
+}
 
 REGISTRY_PATH = "config/feature-flags.yaml"
 BASELINE_PATH = "config/feature-flag-registry-baseline.json"
@@ -275,6 +283,10 @@ def check_owner_backlog(
                     f"after this diff (cap {MAX_UNRAMPED_PER_OWNER}); ramp or retire before adding"
                 )
             exception = OWNER_BACKLOG_EXCEPTIONS.get(owner)
+            # An exception may name the only keys it admits (comma-separated); others still hit the cap.
+            if exception is not None and "keys" in exception:
+                if entry["key"] not in {key.strip() for key in exception["keys"].split(",")}:
+                    exception = None
             if exception is None:
                 errors.append(message)
                 continue

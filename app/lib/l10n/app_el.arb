@@ -5221,5 +5221,7 @@
     "projectUseTask": "Χρήση αυτής της εργασίας",
     "projectChooseTitle": "Επιλογή εργασίας",
     "projectCreatedFeedback": "Το έργο δημιουργήθηκε",
-    "taskProjectPickerTitle": "Έργο"
+    "taskProjectPickerTitle": "Έργο",
+    "syncDetailsWaitingToUpload": "Αναμονή για μεταφόρτωση",
+    "syncDetailsOnDeviceOnly": "Μόνο στη συσκευή"
 }

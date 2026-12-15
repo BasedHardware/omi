@@ -17548,4 +17548,10 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'ಪ್ರಾಜೆಕ್ಟ್';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'ಅಪ್‌ಲೋಡ್ ಆಗಲು ಕಾಯುತ್ತಿದೆ';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'ಸಾಧನದಲ್ಲಿ ಮಾತ್ರ';
 }

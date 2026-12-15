@@ -17567,4 +17567,10 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Proiect';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'În așteptarea încărcării';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Doar pe dispozitiv';
 }

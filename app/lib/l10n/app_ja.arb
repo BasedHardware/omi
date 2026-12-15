@@ -5221,5 +5221,7 @@
     "projectUseTask": "このタスクを使用",
     "projectChooseTitle": "タスクを選択",
     "projectCreatedFeedback": "プロジェクトを作成しました",
-    "taskProjectPickerTitle": "プロジェクト"
+    "taskProjectPickerTitle": "プロジェクト",
+    "syncDetailsWaitingToUpload": "アップロード待ち",
+    "syncDetailsOnDeviceOnly": "デバイス内のみ"
 }

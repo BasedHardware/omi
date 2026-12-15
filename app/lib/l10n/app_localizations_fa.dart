@@ -17485,4 +17485,10 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'پروژه';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'در انتظار آپلود';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'فقط روی دستگاه';
 }

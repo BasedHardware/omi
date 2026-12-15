@@ -5221,5 +5221,7 @@
     "projectUseTask": "Naudoti šią užduotį",
     "projectChooseTitle": "Pasirinkti užduotį",
     "projectCreatedFeedback": "Projektas sukurtas",
-    "taskProjectPickerTitle": "Projektas"
+    "taskProjectPickerTitle": "Projektas",
+    "syncDetailsWaitingToUpload": "Laukia įkėlimo",
+    "syncDetailsOnDeviceOnly": "Tik įrenginyje"
 }

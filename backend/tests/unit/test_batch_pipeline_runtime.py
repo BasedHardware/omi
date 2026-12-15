@@ -4,6 +4,7 @@ from tests.unit.fixtures.cap_rollout import full_cap_dispatch_rollout  # noqa: F
 
 import asyncio
 from copy import deepcopy
+from pathlib import Path
 import time
 from types import SimpleNamespace
 import urllib.error
@@ -328,6 +329,45 @@ def test_supervision_drains_after_stop_before_readiness_closes():
         assert events == ['drained'] and not state.ready
 
     asyncio.run(check())
+
+
+def test_drain_deadline_refunds_held_work_then_exits_cleanly():
+    calls = []
+
+    class Held:
+        async def refund_held(self):
+            calls.append('refund')
+            return 2
+
+    asyncio.run(runtime.abandon_after(0, lambda: Held(), exit=lambda code: calls.append(('exit', code))))
+    assert calls == ['refund', ('exit', 0)]
+    # Before the pump exists (SIGTERM during model load) there is nothing to refund.
+    exits = []
+    asyncio.run(runtime.abandon_after(0, lambda: None, exit=exits.append))
+    assert exits == [0]
+
+
+def test_drain_finishing_first_cancels_the_deadline():
+    exits = []
+
+    async def check():
+        deadline = asyncio.create_task(runtime.abandon_after(0.05, lambda: None, exit=exits.append))
+        await asyncio.sleep(0)
+        deadline.cancel()
+        await asyncio.gather(deadline, return_exceptions=True)
+        await asyncio.sleep(0.1)
+
+    asyncio.run(check())
+    assert exits == []
+
+
+def test_drain_deadline_fits_inside_the_chart_termination_grace():
+    template = (
+        Path(__file__).resolve().parents[2] / 'charts/batch-pipeline-worker/templates/deployment.yaml'
+    ).read_text()
+    assert 'terminationGracePeriodSeconds: 480' in template
+    # Refund plus process exit need well under the remaining two minutes.
+    assert runtime.DRAIN_DEADLINE_SECONDS + 60 <= 480
 
 
 def test_queue_sampler_stays_fresh_while_pump_is_inside_a_long_batch(monkeypatch):

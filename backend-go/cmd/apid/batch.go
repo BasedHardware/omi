@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -22,6 +23,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
@@ -49,6 +51,9 @@ type batch struct {
 	githubConfig   githubreleases.Config
 	jwks           http.RoundTripper // Firebase key transport (see localAuth)
 	namespace      string
+	drain          <-chan struct{}
+	loops          []func(context.Context)
+	probes         map[string]func(context.Context) error // readiness of mounted units
 }
 
 func (b *batch) close() error {
@@ -80,6 +85,14 @@ func (b *batch) serve(ctx context.Context, opt options, reg registry, ready func
 	if err != nil {
 		return err
 	}
+	// Background loops of the mounted units stop before the clients close.
+	var loops sync.WaitGroup
+	defer loops.Wait()
+	loopCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	for _, run := range b.loops {
+		loops.Go(func() { run(loopCtx) })
+	}
 	return server.ServeWithReady(ctx, ready)
 }
 
@@ -96,6 +109,8 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	if err != nil {
 		return nil, err
 	}
+	// Shutdown starts when ctx ends: an open receipt wait then answers at once.
+	b.drain = ctx.Done()
 	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	auth := make(apix.Authenticators)
@@ -124,6 +139,11 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	}
 	if err = reg.mount(b, server, opt.mode, opt.names); err != nil {
 		return nil, err
+	}
+	for name, ask := range b.probes {
+		if err = server.AddReadiness(name, ask); err != nil {
+			return nil, err
+		}
 	}
 	return server, nil
 }
@@ -177,8 +197,10 @@ func (b *batch) openSelected(startup context.Context, opt options, selected regi
 			return err
 		}
 	}
-	if opt.mode == ModeFull && (slices.Contains(opt.names, "action-items") || slices.Contains(opt.names, "userstail")) {
-		return b.openQueue(startup, slices.Contains(opt.names, "userstail"))
+	// receipts/wait reads Go Batch session status from the same tables as userstail, in either mode.
+	audio := opt.mode == ModeFull && slices.Contains(opt.names, "userstail") || slices.Contains(opt.names, synchttp.ReceiptsWaitName)
+	if audio || opt.mode == ModeFull && slices.Contains(opt.names, "action-items") {
+		return b.openQueue(startup, audio)
 	}
 	return nil
 }
@@ -187,7 +209,7 @@ func (b *batch) openQueue(startup context.Context, audio bool) error {
 	var err error
 	url := os.Getenv("APID_DATABASE_URL")
 	if url == "" {
-		return errors.New("APID_DATABASE_URL required for full action-items or userstail")
+		return errors.New("APID_DATABASE_URL required for full action-items or userstail, or for synchttp-receipts-wait")
 	}
 	cfg := queue.Config{Lease: time.Minute, Workers: 1, MaxAttempts: 3, DeterministicMax: 2, ReconcileMax: 3,
 		GateTimeout: time.Hour, GateAbandoned: "action_item_abandoned", Backoff: time.Second, BudgetDelay: time.Hour}
@@ -247,9 +269,16 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 		return errors.New("cannot open Firestore")
 	}
 	b.docs = docs
-	if slices.Contains(names, "edge") || slices.Contains(names, "updates") {
+	receipts := slices.Contains(names, synchttp.ReceiptsWaitName)
+	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || receipts {
 		cfg := edgestore.FlagsConfig{Redis: b.redis, VersionKey: edgestore.FlagsVersionKey}
-		if fp := os.Getenv("OMI_FLAGS_FIRESTORE_PROJECT"); fp != "" {
+		fp := os.Getenv("OMI_FLAGS_FIRESTORE_PROJECT")
+		// receipt_long_poll is decided per account by the flag store; without one every account
+		// would silently read off.
+		if receipts && fp == "" {
+			return errors.New("OMI_FLAGS_FIRESTORE_PROJECT required for synchttp-receipts-wait")
+		}
+		if fp != "" {
 			if emulator != "" && !demoProject.MatchString(fp) {
 				return errors.New("require demo flag project for emulation")
 			}

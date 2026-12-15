@@ -5221,5 +5221,7 @@
     "projectUseTask": "Використати це завдання",
     "projectChooseTitle": "Вибрати завдання",
     "projectCreatedFeedback": "Проєкт створено",
-    "taskProjectPickerTitle": "Проєкт"
+    "taskProjectPickerTitle": "Проєкт",
+    "syncDetailsWaitingToUpload": "Очікує на завантаження",
+    "syncDetailsOnDeviceOnly": "Лише на пристрої"
 }
