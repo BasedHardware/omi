@@ -736,6 +736,10 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+          # Admission reads the commit graph, .github/scripts and one floor blob (fetched on demand).
+          # A full clone took 2m50s of this job's 3.5 min (SCA-9154); blobless+sparse skips the ~1 GB tree.
+          filter: blob:none
+          sparse-checkout: .github/scripts
 
       - name: Verify exact admitted main source
         id: admitted_source
@@ -825,6 +829,8 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ steps.admitted_source.outputs.admitted_sha }}
+          # The readiness composite checks out its own backend/database; stay sparse in this blobless clone.
+          sparse-checkout: backend/database
 
       - name: Checkout immutable Firestore gate controls
         uses: actions/checkout@v7
@@ -2126,9 +2132,11 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$ADMITTED_SHA"
-          # --baseline also builds today's backend/Dockerfile so the report compares sizes.
+          # No --baseline: build-image already builds and publishes backend/Dockerfile, and a second,
+          # measured-only build of it cost ~3 min on the release path (SCA-9154). role_images.yml keeps
+          # the size comparison on its main pushes.
           python3 .deploy-control/backend/scripts/role_images.py build \
-            --sha "$ADMITTED_SHA" --registry "gcr.io/${PROJECT_ID}" --baseline --context . --manifest "$MANIFEST"
+            --sha "$ADMITTED_SHA" --registry "gcr.io/${PROJECT_ID}" --context . --manifest "$MANIFEST"
 
       - name: Smoke role images before publish
         # runtime_image_contracts.py smoke --dockerfile backend/Dockerfile.roles --target <t>
