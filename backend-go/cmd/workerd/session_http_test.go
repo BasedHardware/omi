@@ -371,3 +371,58 @@ func TestSessionRejectsIncompleteEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// SCA-9064: the owner proof's expiry bounds acceptance, not only the request start.
+func TestSessionAdmissionAcceptsOnlyWithinTheProofExpiry(t *testing.T) {
+	secret := bytes.Repeat([]byte("k"), 32)
+	subject := base64.RawURLEncoding.EncodeToString([]byte("owner"))
+	sign := func(encoded string) string {
+		mac := hmac.New(sha256.New, secret)
+		mac.Write([]byte(http.MethodPost + "\n" + sessionAdmissionPath + "\n" + encoded))
+		return encoded + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	}
+	// The subject format is unchanged: old and new callers send <uid>:<expiry>:<funding>.
+	request := httptest.NewRequest(http.MethodPost, sessionAdmissionPath, nil)
+	request.Header.Set("X-Omi-Session-Owner", sign(subject+":125:platform"))
+	proof := sessionHTTP{secret: secret, clock: clock.Fixed{T: time.Unix(100, 0)}}.owner(request)
+	if proof.uid != "owner" || !proof.expires.Equal(time.Unix(125, 0)) {
+		t.Fatalf("proof = %+v", proof)
+	}
+
+	body, err := json.Marshal(sessionAdmissionWire{Version: 1, Files: 1, Lane: "fresh",
+		Chunks: []sessionAudioWire{{Bytes: silentSessionWAV(), Capture: 100, Route: session.GPU, Meta: session.Metadata{EngineEpoch: 1}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	admit := func(now, expires time.Time) (int, int, time.Duration) {
+		t.Helper()
+		calls, limit := 0, time.Duration(0)
+		edge := sessionHTTP{clock: clock.Fixed{T: now}, admitUpload: func(ctx context.Context, _ string, _ []sessionprivacy.Capture, _ float64, _ func() error) error {
+			calls++
+			deadline, ok := ctx.Deadline()
+			if !ok {
+				t.Fatal("admission ran without a deadline")
+			}
+			limit = time.Until(deadline)
+			return nil
+		}}
+		response := httptest.NewRecorder()
+		edge.admit(response, httptest.NewRequest(http.MethodPost, sessionAdmissionPath, bytes.NewReader(body)),
+			sessionOwnerProof{uid: "owner", expires: expires})
+		return response.Code, calls, limit
+	}
+	// The proof expired while the body was sent: refused after decoding, nothing admitted.
+	if code, calls, _ := admit(time.Unix(200, 0), time.Unix(200, 0)); code != http.StatusUnauthorized || calls != 0 {
+		t.Fatalf("expired proof = %d with %d admissions", code, calls)
+	}
+	// Admission runs under the proof's remaining life, capped at 25 s.
+	for _, tc := range []struct {
+		expires  int64
+		min, max time.Duration
+	}{{110, 9 * time.Second, 10 * time.Second}, {1000, 24 * time.Second, 25 * time.Second}} {
+		code, calls, limit := admit(time.Unix(100, 0), time.Unix(tc.expires, 0))
+		if code != http.StatusOK || calls != 1 || limit <= tc.min || limit > tc.max {
+			t.Fatalf("expires %d: code %d, %d admissions, deadline in %s", tc.expires, code, calls, limit)
+		}
+	}
+}

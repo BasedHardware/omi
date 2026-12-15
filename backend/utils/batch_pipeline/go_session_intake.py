@@ -197,10 +197,15 @@ async def resume_external_handback(uid, store, pin):
 
 
 def _submit_admitted(uid, upload, total_files, lane, journal):
-    """Recheck the cohort when the queued task runs, before the first POST (SCA-9064)."""
+    """Recheck the cohort when the queued task runs, then send within the admission deadline (SCA-9064)."""
+    # Taken before the check: a stall between the two can only shorten the deadline.
+    admit_by = time.time() + go_session.ADMISSION_DEADLINE_SECONDS
     if not session_cohort_contains(uid):
         return None
-    return upload.submit(total_files, lane, **journal)
+    try:
+        return upload.submit(total_files, lane, send_by=admit_by, **journal)
+    except go_session.AdmissionNotSent:
+        return None
 
 
 def _refuse_denied_recording_policy(user):

@@ -206,8 +206,9 @@ def test_two_hour_capture_uses_bounded_posts_with_one_upload_handle(monkeypatch)
         for offset in range(0, 7200, int(max_seconds)):
             yield replace(unit, capture_at=100 + offset)
 
-    def workerd(method, path, uid, body, *, byok):
+    def workerd(method, path, uid, body, *, byok, send_by=None):
         assert (method, path, uid, byok) == ('POST', go_session.ADMISSION_PATH, OWNER, False)
+        assert send_by is not None  # every request of the upload carries the admission deadline
         assert len(body) <= go_session.MAX_ADMISSION_BYTES
         end = body.index(b',"chunks":[')
         envelope = json.loads(body[:end] + b'}')
@@ -251,13 +252,19 @@ def test_two_hour_capture_uses_bounded_posts_with_one_upload_handle(monkeypatch)
     assert payload['job_id'] == 'bp_go_' + hashlib.sha256(''.join(posts[0][0]['chunk_keys']).encode()).hexdigest()
 
 
-def admit_one_unit(monkeypatch, *, close_before_send):
+def admit_one_unit(monkeypatch, *, close_before_send, stall=0.0, check_stall=0.0):
     """One unit through the session intake; optionally close the cohort while the send task is queued."""
     monkeypatch.setattr(go_session_intake, 'session_log_configured', lambda: True)
     monkeypatch.setattr(go_session_intake, 'select_intake_route', lambda *args, **kwargs: (None, False, None))
     monkeypatch.setattr(go_session_intake, 'step0_session_cohort_contains', lambda uid: False)
     admitted = [True]
-    monkeypatch.setattr(go_session_intake, 'session_cohort_contains', lambda uid: admitted[0])
+    now = [1_800_000_000.0]
+
+    def cohort(uid):
+        now[0] += check_stall  # a slow cohort check cannot extend the deadline taken before it
+        return admitted[0]
+
+    monkeypatch.setattr(go_session_intake, 'session_cohort_contains', cohort)
     queued = go_session_intake.run_blocking
 
     async def run_blocking(executor, fn, *args, **kwargs):
@@ -266,9 +273,18 @@ def admit_one_unit(monkeypatch, *, close_before_send):
         return await queued(executor, fn, *args, **kwargs)
 
     monkeypatch.setattr(go_session_intake, 'run_blocking', run_blocking)
+    monkeypatch.setattr(go_session.time, 'time', lambda: now[0])
+    submit = go_session.Upload.submit
+
+    def stalled(upload, *args, **kwargs):
+        now[0] += stall  # the task stalls after the send-time cohort check, before any POST
+        return submit(upload, *args, **kwargs)
+
+    monkeypatch.setattr(go_session.Upload, 'submit', stalled)
     posts = []
 
-    def workerd(method, path, uid, body, *, byok):
+    def workerd(method, path, uid, body, *, byok, send_by=None):
+        assert send_by == 1_800_000_000.0 + go_session.ADMISSION_DEADLINE_SECONDS
         posts.append(path)
         end = body.index(b',"chunks":[')
         (key,) = json.loads(body[:end] + b'}')['chunk_keys']  # one chunk: the handle is its key
@@ -313,6 +329,53 @@ def test_a_cohort_still_open_at_send_time_admits_as_before(monkeypatch):
     response, posts = admit_one_unit(monkeypatch, close_before_send=False)
     assert posts == [go_session.ADMISSION_PATH]
     assert response.status_code == 202 and json.loads(response.body)['status'] == 'queued'
+
+
+def test_a_stall_after_the_recheck_inside_the_admission_deadline_is_admitted(monkeypatch):
+    response, posts = admit_one_unit(monkeypatch, close_before_send=False, stall=24.0)
+    assert posts == [go_session.ADMISSION_PATH] and response.status_code == 202
+
+
+def test_a_stall_after_the_recheck_past_the_admission_deadline_sends_nothing(monkeypatch):
+    """SCA-9064: the cohort check and the acceptance are at most 25 s apart."""
+    response, posts = admit_one_unit(monkeypatch, close_before_send=False, stall=25.0)
+    unavailable = go_session_intake.sync_unavailable_response()
+    assert posts == []
+    assert (response.status_code, response.body) == (unavailable.status_code, unavailable.body)
+
+
+def test_the_admission_deadline_is_taken_before_the_cohort_check(monkeypatch):
+    response, posts = admit_one_unit(monkeypatch, close_before_send=False, stall=15.0, check_stall=10.0)
+    assert posts == [] and response.status_code == go_session_intake.sync_unavailable_response().status_code
+
+
+@pytest.mark.parametrize('send_by, expires', [(None, 1_800_000_030), (1_800_000_010.9, 1_800_000_010)])
+def test_the_owner_proof_never_outlives_the_send_deadline(monkeypatch, send_by, expires):
+    """The subject format is unchanged (<uid>:<expiry>:<funding>); only the expiry can be earlier."""
+    monkeypatch.setattr(go_session.time, 'time', lambda: 1_800_000_000.0)
+    monkeypatch.setattr(go_session, 'workerd_endpoint', lambda: ('https://workerd.internal', 'aud'))
+    monkeypatch.setattr(go_session, 'session_edge_key', lambda: 'k' * 32)
+    monkeypatch.setattr(go_session, 'fetch_id_token', lambda request, audience: 'token')
+    seen = {}
+
+    class Response:
+        status_code = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def stream(method, url, *, headers, **kwargs):
+        seen['owner'] = headers['X-Omi-Session-Owner']
+        return Response()
+
+    monkeypatch.setattr(go_session.httpx, 'stream', stream)
+    monkeypatch.setattr(go_session, 'read_workerd_receipt', lambda response, limit: '{}')
+    go_session._call('POST', go_session.ADMISSION_PATH, OWNER, b'{}', byok=False, send_by=send_by)
+    subject, expiry, funding = seen['owner'].split('.')[0].split(':')
+    assert (subject, int(expiry), funding) == (go_session._b64(OWNER.encode()), expires, 'platform')
 
 
 def test_go_pinned_intake_refuses_private_cloud_sync_off_before_decoding(monkeypatch):
