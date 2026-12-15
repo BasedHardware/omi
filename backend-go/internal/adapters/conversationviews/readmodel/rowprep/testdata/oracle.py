@@ -400,7 +400,7 @@ case(
 case(
     'rowprep-sidecar-segment-cap',
     base_row(
-        transcript_segments=[segment(i, f'Line {i}.') for i in range(256)]
+        transcript_segments=[{'id': f'seg-{i}', 'text': '.'} for i in range(256)]
         + [grouped(256, {'provider_speaker': {'id': 1}}), grouped(257, {'provider_speaker': {'id': 2}})]
     ),
 )
@@ -872,5 +872,5 @@ case(
 
 
 if __name__ == '__main__':
-    json.dump([run(spec) for spec in CASES], sys.stdout, indent=1, sort_keys=True)
-    sys.stdout.write('\n')
+    # One case per line keeps the file small and each case's diff on its own line.
+    sys.stdout.write('[\n' + ',\n'.join(json.dumps(run(spec), sort_keys=True) for spec in CASES) + '\n]\n')
