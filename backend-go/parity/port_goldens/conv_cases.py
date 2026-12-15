@@ -15,7 +15,9 @@ recorded `then` is kept only while the case's `given` and `when` are unchanged.
 from __future__ import annotations
 
 import argparse
+import base64
 import copy
+import gzip
 import json
 import sys
 from datetime import datetime, timedelta, timezone
@@ -100,8 +102,9 @@ def auth(uid: str) -> list:
 class Owner:
     """One synthetic owner: a user document, rows stored through the write encoder, side stores."""
 
-    def __init__(self, uid: str):
+    def __init__(self, uid: str, *, packed: bool = False):
         self.uid = uid
+        self.packed = packed
         self.docs: dict[str, dict] = {f'users/{uid}': {'uid': uid, 'language': 'en', 'name': 'Fixture'}}
         self.redis: dict[str, str] = {}
 
@@ -166,13 +169,23 @@ class Owner:
             self.put(f'users/{self.uid}/conversations/{ident}/transcript_parts/{key}', {'blob': blob})
 
     def given(self, **extra) -> dict:
+        documents = {path: {'fields': value(fields)['mapValue']['fields']} for path, fields in self.docs.items()}
         out = {
             'clock': CLOCK_TEXT,
             'id_seed': 1,
             'env': dict(BASE_ENV),
-            'firestore': {path: {'fields': value(fields)['mapValue']['fields']} for path, fields in self.docs.items()},
             'redis': dict(self.redis),
         }
+        if self.packed:
+            # Hundreds of rows: kept packed like then.taps (app.given_documents unpacks them).
+            raw = json.dumps(documents, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
+            out['firestore_packed'] = {
+                'count': len(documents),
+                'encoding': 'gzip+base64',
+                'data': base64.b64encode(gzip.compress(raw, mtime=0)).decode('ascii'),
+            }
+        else:
+            out['firestore'] = documents
         for key, item in extra.items():
             if key == 'env':
                 out['env'].update(item)
@@ -492,6 +505,93 @@ def home_cases() -> list[dict]:
     ]
 
 
+def hold_owner(uid: str, *, v3: bool) -> Owner:
+    """Completed batch captures waiting for their transcript (transcribing_hold.applies), each with
+    a different wait clock, so `deadline` runs on every branch it has."""
+    owner = Owner(uid)
+    if v3:
+        owner.redis[f'conversations_v3:client_capable:{uid}'] = '1'
+        owner.redis[f'episodes:client_seen:{uid}'] = '1'
+        cutoff = BASE - timedelta(days=3)
+        owner.put(f'users/{uid}/home_list_index/cutoff', {'cutoff': cutoff, 'certified_at': cutoff, 'version': 1})
+    untitled = {'title': '', 'overview': '', 'emoji': '🧠', 'category': 'other'}
+    waiting = dict(status='completed', record_lane_owner='batch_live_v1', transcript_segments=[], structured=untitled)
+
+    def pending(hours: float) -> dict:
+        at = CLOCK - timedelta(hours=hours)
+        return dict(home_transcription_pending_at=at, home_transcription_deadline_at=at + timedelta(hours=2))
+
+    rows = [
+        # inside the 24 h bound: Transcribing
+        ('hd-fresh', pending(0.2)),
+        # past the bound from its pending stamp
+        ('hd-overdue', pending(25)),
+        # a later first admission moves the anchor
+        ('hd-admitted', {**pending(25), 'record_admitted_at': (CLOCK - timedelta(hours=1)).timestamp()}),
+        # only the episode deadline: the seal-wait branch
+        ('hd-episode', {'episode_transcription_deadline_at': CLOCK - timedelta(hours=1)}),
+        # no pending stamp: the wait starts at the deadline minus its interval
+        ('hd-deadline-only', {'home_transcription_deadline_at': CLOCK - timedelta(hours=30)}),
+    ]
+    for n, (ident, stamps) in enumerate(rows):
+        owner.row(ident, BASE - timedelta(minutes=n), **{**waiting, **stamps})
+    return owner
+
+
+def hold_cases() -> list[dict]:
+    legacy = hold_owner('uid-test-conv-hold', v3=False)
+    v3 = hold_owner('uid-test-conv-hold-v3', v3=True)
+    poll = [['status_poll', '1']]
+    return [
+        case(
+            'home-hold-legacy',
+            legacy,
+            HOME,
+            headers=[['X-Omi-Home-Page-Mode', 'legacy']],
+            note='batch captures waiting for a transcript, one per wait clock',
+        ),
+        case(
+            'home-hold-v3-auto',
+            v3,
+            HOME,
+            headers=[['X-Omi-Home-Page-Mode', 'auto']],
+            note='the same rows on an indexed v3 Home',
+        ),
+        case('scripts-hold', legacy, SCRIPTS),
+        detail('detail-poll-hold-fresh', legacy, 'hd-fresh', poll),
+        detail('detail-poll-hold-overdue', legacy, 'hd-overdue', poll),
+    ]
+
+
+HIDDEN_RUN = 600
+
+
+def hidden_run_cases(recorded: dict) -> list[dict]:
+    """600 hidden rows newest (above the 512 hidden-row cap) over three visible rows: page one stops
+    at the cap, and the Python-minted cursor continues past the run."""
+    owner = Owner('uid-test-conv-hidden-run', packed=True)
+    for n in range(1, 4):
+        owner.row(f'v{n}', BASE - timedelta(days=2, minutes=n), segments=0)
+    for n in range(HIDDEN_RUN):
+        owner.row(f'h{n:03d}', BASE - timedelta(seconds=n), segments=0, home_hidden=True)
+    page = [['include_discarded', 'false'], ['limit', '50'], ['offset', '0'], ['statuses', '']]
+    headers = [['X-Omi-Home-Page-Mode', 'legacy']]
+    cases = [case('hidden-run-page1', owner, page, headers=headers, note='a hidden run longer than the 512-row cap')]
+    previous = recorded.get(f'{UNIT}-hidden-run-page1') or {}
+    token = (previous.get('then') or {}).get('headers', {}).get('x-omi-next-cursor')
+    if token:
+        cases.append(
+            case(
+                'hidden-run-page2',
+                owner,
+                page + [['cursor', token]],
+                headers=headers,
+                note='the continuation on the cursor page one minted inside the run',
+            )
+        )
+    return cases
+
+
 def detail_cases() -> list[dict]:
     owner = Owner('uid-test-conv-detail')
     live = dict(status='in_progress', private_cloud_sync_enabled=True)
@@ -569,6 +669,8 @@ def main(argv: list[str]) -> int:
         + tie_cases(recorded)
         + home_cases()
         + detail_cases()
+        + hold_cases()
+        + hidden_run_cases(recorded)
     )
     seen = set()
     written = 0

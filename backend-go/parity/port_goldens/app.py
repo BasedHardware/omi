@@ -292,6 +292,20 @@ def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked, unit: str
     return app, fake_redis
 
 
+def given_documents(given: dict) -> dict:
+    """given.firestore, or given.firestore_packed: the same documents as gzip (mtime 0) of their
+    compact JSON, base64, for a case whose seed is too large to keep as indented JSON."""
+    packed = given.get('firestore_packed')
+    if packed is None:
+        return given.get('firestore') or {}
+    if given.get('firestore') or packed.get('encoding') != 'gzip+base64':
+        raise ValueError('given.firestore_packed: gzip+base64 only, and not beside given.firestore')
+    import base64
+    import gzip
+
+    return json.loads(gzip.decompress(base64.b64decode(packed['data'])))
+
+
 def _seed_side_stores(given: dict, fake_redis) -> None:
     for key, value in (given.get('redis') or {}).items():
         if not isinstance(value, str):
@@ -572,7 +586,7 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         # seconds before the request, so the masked window starts here.
         seeded = time.time()
         emulator.clear()
-        emulator.seed(given.get('firestore') or {})
+        emulator.seed(given_documents(given))
         _seed_side_stores(given, fake_redis)
         before = emulator.dump()
         run = Run(case=case, project=project, app=app, fake_redis=fake_redis, emulator=emulator)
