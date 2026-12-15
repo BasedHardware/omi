@@ -187,6 +187,7 @@ from utils.product_metrics import extract_app_build, record_product_event
 from utils.product_telemetry import emit_product_event
 from services.conversation_frame_evidence import delete_conversation_and_frame_evidence
 from utils.other.list_budget import (
+    CONVERSATION_SEARCH_READ_BUDGET_SECONDS,
     ListReadBudget,
     ListReadBudgetExhausted,
     LIST_READ_SERIALIZATION_HEADROOM_SECONDS,
@@ -215,7 +216,6 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-CONVERSATION_SEARCH_READ_BUDGET_SECONDS = 5.75
 CONVERSATION_SEARCH_503_EVENT = 'conversation_search_503'
 CONVERSATION_SEARCH_503_RAISE_SITE = 'conversation_search_typesense_unavailable'
 CONVERSATION_SEARCH_BUDGET_RAISE_SITE = 'conversation_search_request_budget_exhausted'

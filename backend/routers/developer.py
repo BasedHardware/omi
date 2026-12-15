@@ -10,7 +10,6 @@ apply here that do not apply to app-facing routes.
 from utils.conversations.layer import read_product as read_product_conversation
 from models.developer_transcript import SimpleTranscriptSegment
 from routers import developer_segments
-from routers.conversations import CONVERSATION_SEARCH_READ_BUDGET_SECONDS
 from routers.developer_segments_models import (
     CreateConversationFromTranscriptRequest,
     DevTranscriptSegment,
@@ -113,6 +112,7 @@ from utils.llm.gateway_error_contract import (
     retryable_provider_failure_http_exception,
 )
 from utils.other.list_budget import (
+    CONVERSATION_SEARCH_READ_BUDGET_SECONDS,
     ListReadBudgetExhausted,
     REQUEST_STARTED_MONOTONIC_STATE_KEY,
     finish_list_budget,
