@@ -13,9 +13,9 @@ func (stubSource) Window(Query) ([]Stored, error) { return nil, nil }
 func (stubSource) Hydrate([]string, []string) (map[string]Stored, error) {
 	return map[string]Stored{}, nil
 }
-func (stubSource) Get(string) (Stored, bool, error)             { return Stored{}, false, nil }
-func (stubSource) Photos(string) ([]any, error)                 { return nil, nil }
-func (stubSource) Subscription() (active, paid bool, err error) { return false, false, nil }
+func (stubSource) Get(string) (Stored, bool, error)                      { return Stored{}, false, nil }
+func (stubSource) Photos(string) ([]any, error)                          { return nil, nil }
+func (stubSource) Subscription(time.Time) (active, paid bool, err error) { return false, false, nil }
 
 // TestShapes constructs every shared type with every field set, so a renamed or retyped
 // field fails this package before it fails a component lane.

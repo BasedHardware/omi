@@ -116,7 +116,9 @@ type Source interface {
 	Hydrate(ids []string, fields []string) (map[string]Stored, error)
 	Get(id string) (Stored, bool, error)
 	Photos(id string) ([]any, error)
-	Subscription() (active, paid bool, err error)
+	// Subscription reports the owner's subscription at now: a paid plan whose
+	// current_period_end is missing or before now reads as free, as Python's does.
+	Subscription(now time.Time) (active, paid bool, err error)
 }
 
 // Budget is a request's read budget. One *Budget is shared by every read of a request,
