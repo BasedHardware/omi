@@ -25,17 +25,20 @@ from pusher_request_guard import (
     WINDOW_MINUTES,
     WINDOW_SECONDS,
     WORKLOAD,
+    PodCohortError,
     Prometheus,
     http_query,
     pod_matcher,
+    rollout_template,
     scalar,
     scrape_age,
     selector_for,
     status_counts,
     vector,
+    window_pods,
 )
 
-from pusher_release_receipt import validate_live_identity
+from pusher_release_receipt import DIGEST_RE, ReceiptError, validate_live_identity
 
 
 def restarts_query(pods):
@@ -140,7 +143,9 @@ def read_live_identity(image=None):
             for container in deployment['spec']['template']['spec']['containers']
             if container['name'] == 'pusher'
         )
-    repository, digest = image.split('@')
+    repository, _, digest = image.partition('@')
+    if not repository or not DIGEST_RE.fullmatch(digest):
+        raise PodCohortError('Pusher candidate image digest is missing or invalid')
     return validate_live_identity(deployment, pods, namespace=NAMESPACE, repository=repository, digest=digest)
 
 
@@ -169,7 +174,7 @@ def window_end(rollout_completed_at, receipt_recorded_at=None):
     now = time.time()
     if rollout_completed_at is None:
         return int(now) - SETTLE_SECONDS
-    # Start after rollout completion and after the verified cohort was recorded.
+    # Start after rollout completion and after the verified template was recorded.
     recorded = datetime.fromisoformat(receipt_recorded_at).timestamp() if receipt_recorded_at else rollout_completed_at
     end = int(max(rollout_completed_at, recorded)) + 1 + WINDOW_SECONDS
     time.sleep(max(0, end + SETTLE_SECONDS - now))
@@ -193,9 +198,10 @@ def main() -> int:
         image = '{repository}@{digest}'.format(**receipt['image']) if receipt else None
         end = window_end(args.rollout_completed_at, receipt and receipt["recorded_at"])
         identity = read_live_identity(image)
-        if receipt and identity != receipt['live_identity']:
-            raise ValueError('Pusher serving cohort changed during the rollout evidence window')
-        pods = {pod['name'] for pod in identity['pods']}
+        template = rollout_template(identity)
+        if receipt and template != rollout_template(receipt.get('live_identity') or {}):
+            raise PodCohortError('Pusher serving pod template changed during the rollout evidence window')
+        pods = window_pods(identity, end - WINDOW_SECONDS)
         prometheus = Prometheus(args.project)
         result = run_guard(
             lambda expression: prometheus.query(expression, end),
@@ -204,6 +210,8 @@ def main() -> int:
             lambda: container_error_count(args.project, end, pods),
             max_5xx_rate=args.max_5xx_rate,
         )
+    except (PodCohortError, ReceiptError) as error:
+        result = GuardResult('UNAVAILABLE', findings=(f'Pusher cohort or template mismatch: {error}',))
     except READ_ERRORS:
         result = GuardResult('UNAVAILABLE', findings=('Pusher serving cohort or rollout evidence is unavailable',))
     print(json.dumps(asdict(result), indent=2, sort_keys=True))

@@ -1040,7 +1040,10 @@ def verify_serving(live, before, changed, image, result):
 
 def observe_requests(start, identity):
     try:
-        return request_guard.observe(start, {pod["name"] for pod in identity["pods"]})
+        request_guard.rollout_template(identity)
+        return request_guard.observe(start, request_guard.window_pods(identity, start))
+    except request_guard.PodCohortError as error:
+        raise Refused("production_request_guard_cohort_or_template_mismatch") from error
     except request_guard.NoRequestRows as error:
         raise Refused("production_request_guard_no_rows") from error
     except (IndexError, KeyError, TypeError, ValueError, OSError, OverflowError, subprocess.SubprocessError) as error:
@@ -1099,7 +1102,13 @@ def verify_candidate_requests(live, before, changed, candidate, incumbent, resul
         "production_request_guard_deployment_changed",
     )
     identity = verify_ready(live, current, candidate, require_drained=True)
-    require(initial["pods"] == identity["pods"], "production_request_guard_telemetry_unavailable")
+    try:
+        require(
+            request_guard.rollout_template(initial) == request_guard.rollout_template(identity),
+            "production_request_guard_cohort_or_template_mismatch",
+        )
+    except request_guard.PodCohortError as error:
+        raise Refused("production_request_guard_cohort_or_template_mismatch") from error
     observation = observe_requests(start, identity)
     require_unchanged(live, after, candidate)
     result["request_guard"] = request_guard.score(incumbent, observation)
