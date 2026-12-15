@@ -56,6 +56,15 @@
       },
       "refusalCounter": "omi_apid_usage_quota_byok_refusals_total",
       "byHand": ["URL map: a header-presence rule keeps GET /v1/users/me/usage-quota on Python for each of X-BYOK-OpenAI, X-BYOK-Anthropic, X-BYOK-Gemini, X-BYOK-OpenRouter and X-BYOK-Deepgram (backend/utils/byok.py BYOK_HEADERS); the planner has no header-present-to-Python guard rule yet (headerMatches route matches to apid only)"]
+    },
+    "kg-canonical": {
+      "why": "insightstore signs and accepts canonical graph cursors as Python does only with Python's cursor secret and TTL; a page then pages across both backends.",
+      "routes": ["GET /v1/knowledge-graph/canonical"],
+      "backendEnv": {
+        "sameAsApid": ["MEMORY_V3_CURSOR_TTL_SECONDS"],
+        "secretRefs": ["MEMORY_V3_CURSOR_SECRET"]
+      },
+      "byHand": ["apid's canary.secretEnv carries MEMORY_V3_CURSOR_SECRET from prod-omi-backend-secrets, and one next_cursor Python issued pages on apid (the two secret stores hold the same value; no secret is read)"]
     }
   },
   "sloOverrides": {"requiredHeaders": {}},

@@ -171,15 +171,7 @@ func TestRefusalSitesListed(t *testing.T) {
 	check := func(pos token.Pos, reasonExpr ast.Expr, kind error) {
 		sites++
 		name := exprName(reasonExpr)
-		if name == "reason" { // refuse and raise themselves
-			return
-		}
-		if name == "f.Unsupported" { // the list decode's reasons, listed by name above
-			for _, r := range []string{conversations.ReasonQueryInvalid, conversations.ReasonDateOffset} {
-				if !listed(r, kind) {
-					t.Errorf("%s: %s not listed as %v", fset.Position(pos), r, kind)
-				}
-			}
+		if name == "reason" { // refuse, raise and ListRefusal's reasons, checked below
 			return
 		}
 		reason, ok := consts[name]
@@ -217,6 +209,11 @@ func TestRefusalSitesListed(t *testing.T) {
 			}
 			return true
 		})
+	}
+	for _, reason := range []string{conversations.ReasonQueryInvalid, conversations.ReasonDateOffset, conversations.ReasonCursorPartial, conversations.ReasonCompactRows} {
+		if !listed(reason, conversations.ErrUnsupported) {
+			t.Errorf("ListRefusal's %s not listed in routeReasons", reason)
+		}
 	}
 	if sites < 20 {
 		t.Errorf("found %d refusal sites; the scan is not seeing the package", sites)

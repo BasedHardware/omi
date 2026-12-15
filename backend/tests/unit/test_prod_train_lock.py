@@ -132,8 +132,8 @@ def test_cli_read_failure_is_unknown():
 
 def test_lock_workflow_list_matches_the_concurrency_policy():
     policy = (Path(__file__).resolve().parents[3] / '.github/scripts/check-deployment-concurrency.py').read_text()
-    # Every prod writer holds the ramp: the shared prod-train writers and the per-surface ones (2026-12-02).
-    audited = policy.split('PROD_TRAIN_WRITERS = {', 1)[1].split('\n}', 1)[0]
+    # Every prod writer holds the ramp: both shared planes and the independent GKE releases.
+    audited = policy.split('PROD_LOCKS = {', 1)[1].split('\n}', 1)[0]
     audited += policy.split('SURFACE_WRITERS = {', 1)[1].split('\n}', 1)[0]
     for path in lock.PROD_TRAIN_WORKFLOWS:
         assert f'"{path.rsplit("/", 1)[-1]}":' in audited
@@ -337,7 +337,7 @@ def test_title_modes_match_the_workflow_build_lanes():
     build_branch = re.search(r"inputs\.environment == 'prod' && \(([^)]*)\) && 'build'", doc['run-name'])
     assert build_branch, 'run-name lost its lock=build branch'
     titled = set(re.findall(r"inputs\.mode == '([a-z-]+)'", build_branch.group(1)))
-    group = doc['concurrency']['group'].split("'prod-train'")[0]
+    group = doc['concurrency']['group'].split("'deploy-backend-cloud-run-prod'")[0]
     grouped = set(re.findall(r"github\.event\.inputs\.mode == '([a-z-]+)'", group))
     trusted = set(re.search(r'\(\?:([^)]*)\)', lock.BUILD_ONLY_TITLE.pattern).group(1).split('|'))
     assert titled == grouped == trusted == {'build-only', 'listend-image-only', 'workerd-image-only', 'apid-image-only'}

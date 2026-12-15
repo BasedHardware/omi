@@ -186,7 +186,8 @@ func serveCase(t *testing.T, c corpusCase, adapter bool) corpusReply {
 		t.Fatalf("%s: clock: %v", c.ID, err)
 	}
 	clk := clock.Fixed{T: at}
-	metrics, err := NewReadMetrics(prometheus.NewRegistry())
+	reg := prometheus.NewRegistry()
+	metrics, err := NewReadMetrics(reg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,6 +241,7 @@ func serveCase(t *testing.T, c corpusCase, adapter bool) corpusReply {
 		t.Errorf("%s: the read wrote Redis: %s", c.ID, diff)
 	}
 	reply := corpusReply{status: res.Code, header: res.Header(), body: res.Body.Bytes(), reads: *reads}
+	checkShape(t, c.ID, req, res.Code, series(t, reg))
 	if reason, ok := acceptedRefusals[c.ID]; ok {
 		var counted dto.Metric
 		route := routeDetail
