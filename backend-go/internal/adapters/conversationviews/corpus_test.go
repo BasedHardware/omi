@@ -18,6 +18,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homeproject"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/pagecursor"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/readmodeltest"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowfacts"
@@ -86,53 +87,39 @@ func loadCases(t *testing.T, pattern string) []corpusCase {
 	return cases
 }
 
-// tally counts the documents Firestore bills for each Source read: every returned document,
-// and one read for a query or lookup that returns none.
-type tally struct {
-	readmodel.Source
-	reads *int
+// meteredStore opens the bench's project through docstore's production accounting
+// interceptors, which count every read Firestore bills: each document returned, one for a
+// lookup that finds none and one for a query that returns none. An explicit emulator endpoint
+// keeps the interceptors (docstore batch_read_test.go).
+func meteredStore(t *testing.T, b docstoretest.Bench) (*docstore.Store, *int) {
+	t.Helper()
+	host := os.Getenv(docstoretest.HostEnv)
+	if host == "" {
+		t.Fatal("the corpus replay runs only on the Firestore emulator")
+	}
+	t.Setenv(docstoretest.HostEnv, "")
+	project := strings.Split(b.Raw.Doc("users/owner").Path, "/")[1]
+	reads := new(int)
+	store, err := docstore.Open(t.Context(), docstore.Config{Project: project, Emulator: host}, docstore.Accounting{
+		Enabled: func(context.Context) bool { return true },
+		Read:    func(_, _, _ string, n int) { *reads += n },
+		Write:   func(string, string, string) { t.Error("the corpus replay wrote to Firestore") },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return store, reads
 }
 
-func (s tally) Window(q readmodel.Query) ([]readmodel.Stored, error) {
-	rows, err := s.Source.Window(q)
-	*s.reads += max(1, len(rows))
-	return rows, err
-}
-
-func (s tally) Hydrate(ids, fields []string) (map[string]readmodel.Stored, error) {
-	*s.reads += len(ids)
-	return s.Source.Hydrate(ids, fields)
-}
-
-func (s tally) Get(id string) (readmodel.Stored, bool, error) {
-	*s.reads++
-	return s.Source.Get(id)
-}
-
-func (s tally) Tombstoned(id string) (bool, error) {
-	*s.reads++
-	return s.Source.Tombstoned(id)
-}
-
-func (s tally) Photos(id string) ([]any, error) {
-	photos, err := s.Source.Photos(id)
-	*s.reads += max(1, len(photos))
-	return photos, err
-}
-
-func (s tally) Subscription(now time.Time) (bool, bool, error) {
-	*s.reads++
-	return s.Source.Subscription(now)
-}
-
-// markerGate is apid's deletion gate (cmd/apid batch.Status) over the emulator, counting reads.
-type markerGate struct {
-	docs  *docstore.Store
-	reads *int
-}
+// markerGate is apid's deletion gate (cmd/apid batch.Status) over the emulator.
+type markerGate struct{ docs *docstore.Store }
 
 func (g markerGate) Status(ctx context.Context, tenant string) (apix.Marker, error) {
-	*g.reads++
 	marker, err := g.docs.ReadDeletionMarker(ctx, tenant)
 	return apix.Marker{Exists: marker != nil, Status: marker["wipe_status"]}, err
 }
@@ -150,9 +137,11 @@ func corpusCursorLever(env map[string]string) bool {
 	return json.Unmarshal([]byte(env["FIRESTORE_READ_LEVERS"]), &levers) == nil && levers["conversation_list_cursor"] == float64(100)
 }
 
-// serve seeds a case's given.firestore and answers its request with the Go unit.
-func serveCase(t *testing.T, bench docstoretest.Bench, c corpusCase) corpusReply {
+// serveCase seeds a case's given.firestore in a project of its own and answers its request
+// with the Go unit, counting every read Firestore bills for it.
+func serveCase(t *testing.T, c corpusCase) corpusReply {
 	t.Helper()
+	bench := docstoretest.Open(t) // skips without FIRESTORE_EMULATOR_HOST; never a real project
 	for path, doc := range c.Given.Firestore {
 		fields := make(map[string]any, len(doc.Fields))
 		for name, raw := range doc.Fields {
@@ -175,14 +164,20 @@ func serveCase(t *testing.T, bench docstoretest.Bench, c corpusCase) corpusReply
 	if err != nil {
 		t.Fatal(err)
 	}
-	var reads int
-	store := New(bench.Store, crypt.New(corpusSecret)).WithList(ListConfig{
+	docs, reads := meteredStore(t, bench)
+	home := readmodel.HomeConfig{}
+	for _, key := range homeproject.ConfigKeys() {
+		if value, set := c.Given.Env[key]; set {
+			home[key] = value
+		}
+	}
+	store := New(docs, crypt.New(corpusSecret)).WithList(ListConfig{
 		Cursor: pagecursor.New([]byte(corpusSecret), time.Hour), CursorEnabled: corpusCursorLever(c.Given.Env),
-		MaxDocuments: 25_000, ReadBudget: 24 * time.Second, Home: readmodel.HomeConfig{}, Zones: rowfacts.NewZoneCache(16),
+		MaxDocuments: 25_000, ReadBudget: 24 * time.Second, Home: home, Zones: rowfacts.NewZoneCache(16),
+		LiveRecapCohort: c.Given.Env["CONVERSATIONS_V3_LIVE_RECAP_COHORT"],
 	}, clk, metrics)
-	store.list.source = func(src readmodel.Source) readmodel.Source { return tally{src, &reads} }
 	kit, err := apitest.Mount(conversations.Unit(store, clk), apitest.Deps{
-		Gate: markerGate{bench.Store, &reads}, Limiter: apitest.Unlimited{}, Clock: clk,
+		Gate: markerGate{docs}, Limiter: apitest.Unlimited{}, Clock: clk,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -197,10 +192,7 @@ func serveCase(t *testing.T, bench docstoretest.Bench, c corpusCase) corpusReply
 	}
 	res := httptest.NewRecorder()
 	kit.Handler().ServeHTTP(res, req)
-	if res.Code != http.StatusForbidden {
-		reads++ // the deletion fence's marker read inside the snapshot; the gate refuses a 403 first
-	}
-	return corpusReply{status: res.Code, header: res.Header(), body: res.Body.Bytes(), reads: reads}
+	return corpusReply{status: res.Code, header: res.Header(), body: res.Body.Bytes(), reads: *reads}
 }
 
 // canonical is a JSON body with object keys sorted and numbers kept as written. A store update
@@ -266,30 +258,43 @@ func corpusMismatch(t *testing.T, c corpusCase, got corpusReply, window [2]time.
 	return strings.Join(diffs, "; ")
 }
 
-// TestCorpusCapturePoll replays every recorded capture-poll case (conversations-read-capture-*)
-// against the Go handler on the Firestore emulator. Score 1.00 is every case equal; the log
-// carries Go's billed reads beside Python's recorded cost.
-func TestCorpusCapturePoll(t *testing.T) {
-	bench := docstoretest.Open(t) // skips without FIRESTORE_EMULATOR_HOST; never a real project
-	cases := loadCases(t, "conversations-read-capture-*.json")
-	if len(cases) != 15 {
-		t.Fatalf("%d capture cases, want 15", len(cases))
+// replayCorpus replays every recorded case matching pattern against the Go handler on the
+// Firestore emulator. Score 1.00 is every case equal. Go never bills more reads than Python's
+// recorded cost; the log carries both.
+func replayCorpus(t *testing.T, pattern string, want int) {
+	cases := loadCases(t, pattern)
+	if len(cases) != want {
+		t.Fatalf("%d cases %s, want %d", len(cases), pattern, want)
 	}
 	pass := 0
-	table := []string{"| case | Python reads | Go reads |", "| --- | ---: | ---: |"}
+	table := []string{"| case | status | Python reads | Go reads |", "| --- | ---: | ---: | ---: |"}
 	for _, c := range cases {
-		start := clock.System{}.Now().Add(-time.Second)
-		got := serveCase(t, bench, c)
-		window := [2]time.Time{start, clock.System{}.Now().Add(time.Second)}
-		if diff := corpusMismatch(t, c, got, window); diff != "" {
-			t.Errorf("%s: %s", c.ID, diff)
-		} else {
-			pass++
-		}
-		table = append(table, "| "+strings.TrimPrefix(c.ID, "conversations-read-")+" | "+strconv.Itoa(c.Then.Cost.FirestoreReads)+" | "+strconv.Itoa(got.reads)+" |")
-		if got.reads > c.Then.Cost.FirestoreReads {
-			t.Errorf("%s: Go billed %d reads, Python %d", c.ID, got.reads, c.Then.Cost.FirestoreReads)
-		}
+		t.Run(strings.TrimPrefix(c.ID, "conversations-read-"), func(t *testing.T) {
+			start := clock.System{}.Now().Add(-time.Second)
+			got := serveCase(t, c)
+			window := [2]time.Time{start, clock.System{}.Now().Add(time.Second)}
+			if diff := corpusMismatch(t, c, got, window); diff != "" {
+				t.Errorf("%s", diff)
+			} else {
+				pass++
+			}
+			table = append(table, "| "+strings.TrimPrefix(c.ID, "conversations-read-")+" | "+strconv.Itoa(c.Then.Status)+" | "+
+				strconv.Itoa(c.Then.Cost.FirestoreReads)+" | "+strconv.Itoa(got.reads)+" |")
+			if got.reads > c.Then.Cost.FirestoreReads {
+				t.Errorf("Go billed %d reads, Python %d", got.reads, c.Then.Cost.FirestoreReads)
+			}
+		})
 	}
 	t.Logf("corpus score %d/%d\n%s", pass, len(cases), strings.Join(table, "\n"))
+}
+
+// TestCorpusCapturePoll replays every recorded capture-poll case (conversations-read-capture-*).
+func TestCorpusCapturePoll(t *testing.T) {
+	replayCorpus(t, "conversations-read-capture-*.json", 15)
+}
+
+// TestCorpusDetail replays every recorded detail case: the status polls
+// (conversations-read-detail-poll-*) and the source-constrained reads (detail-source-*).
+func TestCorpusDetail(t *testing.T) {
+	replayCorpus(t, "conversations-read-detail-*.json", 27)
 }

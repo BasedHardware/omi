@@ -66,6 +66,8 @@ func conversationListConfig(secret string) (conversationviews.ListConfig, error)
 		ReadBudget:    listReadBudget(os.Getenv("OMI_LIST_READ_BUDGET_SECONDS"), os.Getenv("HTTP_GET_TIMEOUT")),
 		Home:          home,
 		Zones:         rowfacts.NewZoneCache(conversationZoneOwners),
+		// config/conversations_v3.py live_recap_enabled; the detail route's live summary.
+		LiveRecapCohort: os.Getenv("CONVERSATIONS_V3_LIVE_RECAP_COHORT"),
 	}, nil
 }
 

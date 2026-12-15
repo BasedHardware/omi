@@ -34,6 +34,8 @@ type ListConfig struct {
 	ReadBudget   time.Duration
 	Home         readmodel.HomeConfig
 	Zones        *rowfacts.ZoneCache
+	// LiveRecapCohort is CONVERSATIONS_V3_LIVE_RECAP_COHORT, read by the detail route only.
+	LiveRecapCohort string
 }
 
 // listRead is the list composition's process state.
