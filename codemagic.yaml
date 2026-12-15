@@ -6,7 +6,7 @@ workflows:
     working_directory: app
     environment:
       groups:
-        - shorebird
+        - omi_mobile_ota
     scripts:
       - name: Check access to both Omi flavors without publishing
         script: |
@@ -38,7 +38,7 @@ workflows:
       groups:
         - app_env
         - firebase
-        - shorebird
+        - omi_mobile_ota
       vars:
         APP_ID: 6502156163
       flutter: 3.44.5
@@ -158,13 +158,17 @@ workflows:
             echo "Build provenance validation failed; refusing to build." >&2
             exit 1
           fi
-          flutter build ipa \
-            --release \
-            --build-name=$BUILD_NAME \
-            --build-number=$BUILD_NUMBER \
-            --flavor prod \
-            --export-options-plist=$HOME/export_options.plist \
-            $PROVENANCE_ARGS
+          if [[ "${OMI_SHOREBIRD_IOS:-false}" == true ]]; then
+            bash scripts/shorebird_release.sh ios "$BUILD_NAME" "$BUILD_NUMBER" $PROVENANCE_ARGS || exit 1
+          else
+            flutter build ipa \
+              --release \
+              --build-name=$BUILD_NAME \
+              --build-number=$BUILD_NUMBER \
+              --flavor prod \
+              --export-options-plist=$HOME/export_options.plist \
+              $PROVENANCE_ARGS
+          fi
 
     artifacts:
       - build/ios/ipa/*.ipa
@@ -220,7 +224,7 @@ workflows:
         - app_env
         - firebase
         - google_play
-        - shorebird
+        - omi_mobile_ota
       vars:
         PACKAGE_NAME: "com.friend.ios"
         APP_ID: 6502156163
@@ -388,12 +392,16 @@ workflows:
             echo "Build provenance validation failed; refusing to build." >&2
             exit 1
           fi
-          flutter build appbundle \
-            --release \
-            --build-name=$BUILD_NAME \
-            --build-number=$BUILD_NUMBER \
-            --flavor prod \
-            $PROVENANCE_ARGS
+          if [[ "${OMI_SHOREBIRD_ANDROID:-false}" == true ]]; then
+            bash scripts/shorebird_release.sh android "$BUILD_NAME" "$BUILD_NUMBER" $PROVENANCE_ARGS || exit 1
+          else
+            flutter build appbundle \
+              --release \
+              --build-name=$BUILD_NAME \
+              --build-number=$BUILD_NUMBER \
+              --flavor prod \
+              $PROVENANCE_ARGS
+          fi
 
       # Play keeps flipping whether changesNotSentForReview is required or
       # rejected, so publish here instead of the built-in google_play block:
@@ -441,7 +449,7 @@ workflows:
       groups:
         - app_env
         - firebase
-        - shorebird
+        - omi_mobile_ota
         - mobile_release_admission  # GITHUB_TOKEN (read-only) for collect_mobile_release_admission.py
       vars:
         APP_ID: 6502156163
@@ -556,13 +564,17 @@ workflows:
             echo "Build provenance validation failed; refusing to build." >&2
             exit 1
           fi
-          flutter build ipa \
-            --release \
-            --build-name=$BUILD_NAME \
-            --build-number=$BUILD_NUMBER \
-            --flavor prod \
-            --export-options-plist=$HOME/export_options.plist \
-            $PROVENANCE_ARGS
+          if [[ "${OMI_SHOREBIRD_IOS:-false}" == true ]]; then
+            bash scripts/shorebird_release.sh ios "$BUILD_NAME" "$BUILD_NUMBER" $PROVENANCE_ARGS || exit 1
+          else
+            flutter build ipa \
+              --release \
+              --build-name=$BUILD_NAME \
+              --build-number=$BUILD_NUMBER \
+              --flavor prod \
+              --export-options-plist=$HOME/export_options.plist \
+              $PROVENANCE_ARGS
+          fi
 
     artifacts:
       - build/ios/ipa/*.ipa
@@ -812,7 +824,7 @@ workflows:
         - app_env
         - firebase
         - google_play
-        - shorebird
+        - omi_mobile_ota
         - mobile_release_admission  # GITHUB_TOKEN (read-only) for collect_mobile_release_admission.py
       vars:
         PACKAGE_NAME: "com.friend.ios"
@@ -968,12 +980,16 @@ workflows:
             echo "Build provenance validation failed; refusing to build." >&2
             exit 1
           fi
-          flutter build appbundle \
-            --release \
-            --build-name=$BUILD_NAME \
-            --build-number=$BUILD_NUMBER \
-            --flavor prod \
-            $PROVENANCE_ARGS
+          if [[ "${OMI_SHOREBIRD_ANDROID:-false}" == true ]]; then
+            bash scripts/shorebird_release.sh android "$BUILD_NAME" "$BUILD_NUMBER" $PROVENANCE_ARGS || exit 1
+          else
+            flutter build appbundle \
+              --release \
+              --build-name=$BUILD_NAME \
+              --build-number=$BUILD_NUMBER \
+              --flavor prod \
+              $PROVENANCE_ARGS
+          fi
 
           # Post-publish scripts also run after a failed build. Persist the exact
           # identity only after Flutter has completed successfully.
@@ -1031,7 +1047,7 @@ workflows:
               --build-id "${PROMOTE_BUILD_ID:?missing Codemagic build ID}"
 
   ios-prod-patch:
-    name: Patch iOS to Production
+    name: Stage iOS production patch
     instance_type: mac_mini_m2
     max_build_duration: 120
     integrations:
@@ -1047,7 +1063,8 @@ workflows:
       groups:
         - app_env
         - firebase
-        - shorebird
+        - omi_mobile_ota
+        - mobile_release_admission
       vars:
         APP_ID: 6502156163
       flutter: 3.44.5
@@ -1064,16 +1081,12 @@ workflows:
       tag_patterns:
         - pattern: "v*-ios-patch-cm"
           include: true
-        - pattern: "v*-mobile-patch-cm"
-          include: true
     working_directory: app
     scripts:
       - name: Installing Shorebird
         script: |
-          # Install the Shorebird CLI
-          curl --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/shorebirdtech/install/main/install.sh -sSf | bash
-          # Set Shorebird PATH
-          echo PATH="/Users/builder/.shorebird/bin:$PATH" >> $CM_ENV
+          bash scripts/install_shorebird.sh
+          echo "PATH=$HOME/.shorebird/bin:$PATH" >> "$CM_ENV"
 
       - name: Installing Opus
         script: |
@@ -1102,8 +1115,11 @@ workflows:
 
       - name: Set up Google Service Info
         script: |
-          # TODO: check why we need this ?
           echo "$GOOGLE_INFO_PLIST_KEY" > "$(pwd)/ios/Runner/GoogleService-Info.plist"
+
+      - name: Generate iOS Custom Config (Custom.xcconfig)
+        script: |
+          sh scripts/generate_ios_custom_config.sh ios/Config/Prod/GoogleService-Info.plist ios/Flutter/
 
       - name: Get Flutter packages
         script: |
@@ -1123,19 +1139,21 @@ workflows:
 
       - name: Patch iOS app with Shorebird
         script: |
-          # Set up code signing settings on Xcode project
-          # -> $HOME/export_options.plist
+          set -euo pipefail
+          CHECKED_OUT_SHA="$(git rev-parse HEAD)"
+          ADMISSION_PROOF="$(mktemp)"
+          trap 'rm -f "$ADMISSION_PROOF"' EXIT
+          python3 ../.github/scripts/collect_mobile_release_admission.py \
+            --platform ios --sha "$CHECKED_OUT_SHA" --repository "${GITHUB_REPOSITORY:-BasedHardware/omi}" \
+            --token "${GITHUB_TOKEN:-}" --output "$ADMISSION_PROOF"
+          python3 ../.github/scripts/verify_mobile_release_admission.py \
+            --platform ios --sha "$CHECKED_OUT_SHA" --repository "${GITHUB_REPOSITORY:-BasedHardware/omi}" \
+            --proof "$ADMISSION_PROOF"
           xcode-project use-profiles
-
-          # Build
-          if ! PROVENANCE_ARGS="$(scripts/build_provenance_dart_defines.sh)"; then
-            echo "Build provenance validation failed; refusing to patch." >&2
-            exit 1
-          fi
-          shorebird patch ios \
-            --flavor prod -- \
-            --export-options-plist=$HOME/export_options.plist \
-            $PROVENANCE_ARGS
+          scripts/build_provenance_dart_defines.sh
+          PATCH_ARGS="$(bash scripts/shorebird_patch_args.sh ios)"
+          shorebird patch ios --flavor prod --track staging $PATCH_ARGS \
+            --export-options-plist="$HOME/export_options.plist"
     artifacts:
       - build/ios/ipa/*.ipa
       - /tmp/xcodebuild_logs/*.log
@@ -1666,7 +1684,7 @@ workflows:
           failure: false
 
   android-prod-patch:
-    name: Patch Android to Production
+    name: Stage Android production patch
     instance_type: mac_mini_m2
     max_build_duration: 120
     environment:
@@ -1675,12 +1693,12 @@ workflows:
       groups:
         - app_env
         - firebase
-        - shorebird
+        - omi_mobile_ota
         - mobile_release_admission  # Read-only GitHub source and emulator proof
       vars:
         PACKAGE_NAME: "com.friend.ios"
       flutter: 3.44.5
-      xcode: 16.4
+      xcode: 27.0
       cocoapods: 1.16.2
       java: 21
     cache:
@@ -1694,16 +1712,12 @@ workflows:
       tag_patterns:
         - pattern: "v*-android-patch-cm"
           include: true
-        - pattern: "v*-mobile-patch-cm"
-          include: true
     working_directory: app
     scripts:
       - name: Installing Shorebird
         script: |
-          # Install the Shorebird CLI
-          curl --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/shorebirdtech/install/main/install.sh -sSf | bash
-          # Set Shorebird PATH
-          echo PATH="/Users/builder/.shorebird/bin:$PATH" >> $CM_ENV
+          bash scripts/install_shorebird.sh
+          echo "PATH=$HOME/.shorebird/bin:$PATH" >> "$CM_ENV"
 
       - name: Installing Android SDK
         script: |
@@ -1791,18 +1805,9 @@ workflows:
           fi
           bash scripts/admit_android_source.sh "$CHECKED_OUT_SHA"
 
-          # TODO: Don't tricky
-          # Tricky Opus > build.gradle, force use NDK 27 to deal with "ERROR: Unknown host CPU architecture: arm64"
-          # echo "Z3JvdXAgJ2V1LmVwbncub3B1c19mbHV0dGVyX2FuZHJvaWQnDQp2ZXJzaW9uICcxLjAnDQoNCmJ1aWxkc2NyaXB0IHsNCiAgICByZXBvc2l0b3JpZXMgew0KICAgICAgICBnb29nbGUoKQ0KICAgICAgICBtYXZlbkNlbnRyYWwoKQ0KICAgIH0NCg0KICAgIGRlcGVuZGVuY2llcyB7DQogICAgICAgIGNsYXNzcGF0aCAnY29tLmFuZHJvaWQudG9vbHMuYnVpbGQ6Z3JhZGxlOjcuMy4wJw0KICAgIH0NCn0NCg0Kcm9vdFByb2plY3QuYWxscHJvamVjdHMgew0KICAgIHJlcG9zaXRvcmllcyB7DQogICAgICAgIGdvb2dsZSgpDQogICAgICAgIG1hdmVuQ2VudHJhbCgpDQogICAgfQ0KfQ0KDQphcHBseSBwbHVnaW46ICdjb20uYW5kcm9pZC5saWJyYXJ5Jw0KDQphbmRyb2lkIHsNCiAgICBpZiAocHJvamVjdC5hbmRyb2lkLmhhc1Byb3BlcnR5KCJuYW1lc3BhY2UiKSkgew0KICAgICAgICBuYW1lc3BhY2UgJ2V1LmVwbncub3B1c19mbHV0dGVyX2FuZHJvaWQnDQogICAgfQ0KDQogICAgY29tcGlsZVNka1ZlcnNpb24gMzMNCg0KICAgIGNvbXBpbGVPcHRpb25zIHsNCiAgICAgICAgc291cmNlQ29tcGF0aWJpbGl0eSBKYXZhVmVyc2lvbi5WRVJTSU9OXzFfOA0KICAgICAgICB0YXJnZXRDb21wYXRpYmlsaXR5IEphdmFWZXJzaW9uLlZFUlNJT05fMV84DQogICAgfQ0KDQogICAgZGVmYXVsdENvbmZpZyB7DQogICAgICAgIG1pblNka1ZlcnNpb24gMTkNCiAgICB9DQogICAgZXh0ZXJuYWxOYXRpdmVCdWlsZCB7DQogICAgICAgIG5ka0J1aWxkew0KICAgICAgICAgICAgcGF0aCAiQW5kcm9pZC5tayINCiAgICAgICAgfQ0KICAgIH0NCg0KICAgIGRlcGVuZGVuY2llcyB7DQogICAgICAgIHRlc3RJbXBsZW1lbnRhdGlvbiAnanVuaXQ6anVuaXQ6NC4xMy4yJw0KICAgICAgICB0ZXN0SW1wbGVtZW50YXRpb24gJ29yZy5tb2NraXRvOm1vY2tpdG8tY29yZTo1LjAuMCcNCiAgICB9DQoNCiAgICB0ZXN0T3B0aW9ucyB7DQogICAgICAgIHVuaXRUZXN0cy5hbGwgew0KICAgICAgICAgICAgdGVzdExvZ2dpbmcgew0KICAgICAgICAgICAgICAgZXZlbnRzICJwYXNzZWQiLCAic2tpcHBlZCIsICJmYWlsZWQiLCAic3RhbmRhcmRPdXQiLCAic3RhbmRhcmRFcnJvciINCiAgICAgICAgICAgICAgIG91dHB1dHMudXBUb0RhdGVXaGVuIHtmYWxzZX0NCiAgICAgICAgICAgICAgIHNob3dTdGFuZGFyZFN0cmVhbXMgPSB0cnVlDQogICAgICAgICAgICB9DQogICAgICAgIH0NCiAgICB9DQogICAgbmRrVmVyc2lvbiAnMjcuMC4xMjA3Nzk3MycNCn0NCg==" | base64 -d > "$HOME/.pub-cache/hosted/pub.dev/opus_flutter_android-3.0.1/android/build.gradle"
-
-          # Should use bump version automatically by CI
-          if ! PROVENANCE_ARGS="$(scripts/build_provenance_dart_defines.sh)"; then
-            echo "Build provenance validation failed; refusing to patch." >&2
-            exit 1
-          fi
-          shorebird patch android \
-            --flavor prod -- \
-            $PROVENANCE_ARGS
+          scripts/build_provenance_dart_defines.sh
+          PATCH_ARGS="$(bash scripts/shorebird_patch_args.sh android)"
+          shorebird patch android --flavor prod --track staging $PATCH_ARGS
     artifacts:
       - build/**/outputs/**/*.aab
       - build/**/outputs/**/mapping.txt
@@ -3101,7 +3106,7 @@ workflows:
           # Dispatched by .github/workflows/mobile_daily_train.yml:
           # - Daily (TRAIN_PROMOTE_BETA=true): auto-promote newest processed iOS internal
           #   build to TestFlight external group `Everyone` + sync PostHog canaryBuilds.
-          # - Tue/Thu (TRAIN_PROMOTE_BETA=false): run unified health gate (Play Vitals +
+          # - Twice daily (TRAIN_PROMOTE_BETA=false): run unified health gate (Play Vitals +
           #   Crashlytics BQ + reweighted capture health) and release clean candidates
           #   independently on iOS (AFTER_APPROVAL + phased) and Android (1% staged rollout).
           DRY_RUN_FLAG=""
