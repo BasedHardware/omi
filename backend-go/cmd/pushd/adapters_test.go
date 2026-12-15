@@ -69,15 +69,15 @@ func TestServeIsRefusedUntilEveryPortHasAProductionAdapter(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "pod memory limit") {
 		t.Fatalf("serve at 1000 sockets: %v", err)
 	}
+	// With every port ported (unported() is empty), every adapter live and sockets the pod
+	// can hold, serve is accepted; the custody gates still refuse it without the producer
+	// proof coverage key (TestLiveCustodyIsRefusedUntilProducerProofCoversPushd).
 	base["PUSHD_MAX_SESSIONS"] = "13"
-	_, err = readConfig(liveEnv(base))
-	if err == nil {
-		t.Fatal("serve started with unported adapters")
+	if missing := unported(); len(missing) != 0 {
+		t.Fatalf("unported = %q, want none", missing)
 	}
-	for _, port := range unported() {
-		if !strings.Contains(err.Error(), port) {
-			t.Errorf("refusal does not name %q: %v", port, err)
-		}
+	if _, err = readConfig(liveEnv(base)); err != nil {
+		t.Fatalf("serve with every adapter live: %v", err)
 	}
 }
 
@@ -132,10 +132,11 @@ func TestServeMemoryBudgetReadsThePodLimitAndNeverRefusesShadow(t *testing.T) {
 		"PUSHD_SPEAKER_LEARNING_READBACK":    "approved",
 		"PUSHD_MAX_SESSIONS":                 "13",
 	})
-	for limit, memory := range map[string]bool{"": false, "536870912": false, "268435456": true} {
+	// 13 sockets fit the default and a 512 MiB limit, so serve starts; 256 MiB refuses them.
+	for limit, refused := range map[string]bool{"": false, "536870912": false, "268435456": true} {
 		base["PUSHD_POD_MEMORY_LIMIT_BYTES"] = limit
 		_, err := readConfig(liveEnv(base))
-		if err == nil || strings.Contains(err.Error(), "pod memory limit") != memory {
+		if refused != (err != nil) || (refused && !strings.Contains(err.Error(), "pod memory limit")) {
 			t.Errorf("serve with pod limit %q: %v", limit, err)
 		}
 	}
@@ -162,8 +163,7 @@ func TestLiveCustodyNeedsServeLiveSettingsABucketAndAKey(t *testing.T) {
 	if cfg, err := readConfig(env(nil)); err != nil || cfg.adapters.custody != adapterOff {
 		t.Fatalf("custody must default off: %+v, %v", cfg.adapters, err)
 	}
-	// serve itself stays refused while ports are unported, so only the custody checks that
-	// run before that refusal can be told apart here.
+	// Each case is refused by its own custody check.
 	for name, extra := range map[string]map[string]string{
 		"custody in shadow mode":    {},
 		"custody on fixed settings": {"PUSHD_MODE": "serve", "PUSHD_SETTINGS": "fixed"},

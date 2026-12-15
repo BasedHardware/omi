@@ -16,7 +16,7 @@ type lookupEnv func(string) (string, bool)
 type config struct {
 	addr string
 	// mode is "shadow" or "serve". serve starts only when every port has a production
-	// adapter (adapters.go, unported); README.md has the gate.
+	// adapter and its gates pass (adapters.go checkServe); README.md has the gate.
 	mode string
 	// maxSessions bounds concurrent sockets; excess sockets are accepted and closed 1013.
 	maxSessions int

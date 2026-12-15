@@ -9,8 +9,7 @@ import (
 
 // The custody session drives four ports: the contract the SCA-8610 lanes build against
 // (KB projects/backend-target-architecture/pushd-custody-session-2026-12-15.md, section 2).
-// This build wires none of them, so live custody stays in the serve refusal (adapters.go
-// unported) until the integrated change does:
+// openCustody (custody.go) wires all four:
 //
 //   - writer (custodian, custody.go): pushdcustody behind the pushdowner fence. Lane L1
 //     makes it take a pushd.SealedWindow.

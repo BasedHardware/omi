@@ -29,9 +29,7 @@ const (
 // start while it is non-empty, the way Python's _validate_static_capabilities refuses a
 // revision that cannot finalize. README.md says what each one needs.
 func unported() []string {
-	return []string{
-		"private-cloud custody windows (until the L1 seal #28663 and the L3 debt marker #28664 are merged)",
-	}
+	return nil
 }
 
 // adapterConfig selects the production adapters and says how to reach their stores.
