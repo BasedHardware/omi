@@ -48,9 +48,9 @@ func TestInvalidate(t *testing.T) {
 		done(200)
 	}
 	read := func() string {
-		raw, _, err := redis.Get(t.Context(), key)
-		if err != nil {
-			t.Fatal(err)
+		raw, _, gerr := redis.Get(t.Context(), key)
+		if gerr != nil {
+			t.Fatal(gerr)
 		}
 		return raw
 	}
@@ -60,30 +60,30 @@ func TestInvalidate(t *testing.T) {
 	if got := read(); got != "[1765771234123456789, null, null]" {
 		t.Fatalf("marker %q", got)
 	}
-	if ttl, err := redis.Do(t.Context(), "TTL", key); err != nil || ttl.Int <= 300 || ttl.Int > 330 {
-		t.Fatalf("ttl %d %v", ttl.Int, err)
+	if ttl, terr := redis.Do(t.Context(), "TTL", key); terr != nil || ttl.Int <= 300 || ttl.Int > 330 {
+		t.Fatalf("ttl %d %v", ttl.Int, terr)
 	}
 	// Same revision, an older one, or a longer (newer) number: kept.
 	invalidate(commit)
 	invalidate(commit.Add(-time.Nanosecond))
-	if err := redis.SetEX(t.Context(), key, "[99999999999999999999,[1],\"sig\"]", time.Minute); err != nil {
-		t.Fatal(err)
+	if serr := redis.SetEX(t.Context(), key, "[99999999999999999999,[1],\"sig\"]", time.Minute); serr != nil {
+		t.Fatal(serr)
 	}
 	invalidate(commit.Add(time.Hour))
 	if got := read(); got != "[99999999999999999999,[1],\"sig\"]" {
 		t.Fatalf("replaced a newer cell: %q", got)
 	}
 	// A newer commit replaces a decision written before it.
-	if err := redis.SetEX(t.Context(), key, "[1765771234123456789,[1],\"sig\"]", time.Minute); err != nil {
-		t.Fatal(err)
+	if serr := redis.SetEX(t.Context(), key, "[1765771234123456789,[1],\"sig\"]", time.Minute); serr != nil {
+		t.Fatal(serr)
 	}
 	invalidate(commit.Add(time.Nanosecond))
 	if got := read(); got != "[1765771234123456790, null, null]" {
 		t.Fatalf("newer commit: %q", got)
 	}
 	// An unreadable cell is left alone.
-	if err := redis.SetEX(t.Context(), key, "garbage", time.Minute); err != nil {
-		t.Fatal(err)
+	if serr := redis.SetEX(t.Context(), key, "garbage", time.Minute); serr != nil {
+		t.Fatal(serr)
 	}
 	invalidate(commit.Add(2 * time.Hour))
 	if got := read(); got != "garbage" {
@@ -164,18 +164,26 @@ func (s *silentRedis) count() int {
 // A stalled Redis costs one bounded call, then is skipped for the backoff; the commit
 // already happened, so the request is never held for the client's 5 s call timeout.
 func TestInvalidateBoundedWithBackoff(t *testing.T) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = l.Close() })
+	t.Cleanup(func() {
+		if cerr := l.Close(); cerr != nil {
+			t.Error(cerr)
+		}
+	})
 	server := &silentRedis{}
 	go server.serve(l)
 	client, err := redisx.New(redisx.Config{Addr: l.Addr().String()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = client.Close() })
+	t.Cleanup(func() {
+		if cerr := client.Close(); cerr != nil {
+			t.Error(cerr)
+		}
+	})
 	now := &stepClock{t: time.Unix(1_765_771_234, 0)}
 	w := privacywindow.New(client, now, "p", "")
 	token := strings.Repeat("cd", 32)

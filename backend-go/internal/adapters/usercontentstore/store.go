@@ -173,16 +173,7 @@ func (s *Store) Usage(ctx context.Context, c apix.Call, u usercontent.Usage) err
 		}
 		return createScheduledOwner(tx, parent, owner, schedule)
 	})
-	writeacct.Record(ctx, writeacct.UsageRow, writeacct.Result(err))
-	switch {
-	case scheduleKnown || err == nil && !seeding:
-		writeacct.Record(ctx, writeacct.TZSeed, writeacct.SkippedKnown)
-	case seeding:
-		writeacct.Record(ctx, writeacct.TZSeed, writeacct.Result(err))
-	}
-	if scheduleKnown {
-		writeacct.Record(ctx, writeacct.TZHint, writeacct.SkippedKnown)
-	}
+	countUsage(ctx, err, scheduleKnown, seeding)
 	if err == nil && !scheduleKnown && s.cache != nil && c.Err() == nil {
 		cacheErr := s.cache.SetEX(ctx, hint, "{\"time_zone\":"+strconv.Quote(u.Zone)+"}", 6*time.Hour)
 		writeacct.Record(ctx, writeacct.TZHint, writeacct.Result(cacheErr))
@@ -191,6 +182,21 @@ func (s *Store) Usage(ctx context.Context, c apix.Call, u usercontent.Usage) err
 		}
 	}
 	return err
+}
+
+// countUsage records the usage row, the time-zone seed and, when the hint made both
+// unnecessary, the hint itself. The hint write is counted where it happens.
+func countUsage(ctx context.Context, err error, scheduleKnown, seeding bool) {
+	writeacct.Record(ctx, writeacct.UsageRow, writeacct.Result(err))
+	switch {
+	case scheduleKnown:
+		writeacct.Record(ctx, writeacct.TZSeed, writeacct.SkippedKnown)
+		writeacct.Record(ctx, writeacct.TZHint, writeacct.SkippedKnown)
+	case seeding:
+		writeacct.Record(ctx, writeacct.TZSeed, writeacct.Result(err))
+	case err == nil:
+		writeacct.Record(ctx, writeacct.TZSeed, writeacct.SkippedKnown)
+	}
 }
 
 func usageCounters(tx *docstore.Tx, ref docstore.Ref, u usercontent.Usage, now time.Time) (record, error) {

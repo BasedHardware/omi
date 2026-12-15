@@ -122,7 +122,8 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 		return nil, err
 	}
 	b.metrics = prometheus.NewRegistry()
-	scope, err := b.writeScope(opt)
+	// Only listed routes are counted; every other request passes through unscoped.
+	meter, err := writeacct.New(b.metrics, writeEffects(opt.writes))
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +131,7 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	if _, err = rand.Read(salt); err != nil {
 		return nil, err
 	}
-	server, err := apix.New(apix.Config{ActivityHook: b.activityHook(opt.mode), RequestScope: scope, Addr: opt.addr, OpsAddr: opt.ops, MetricsAddr: opt.metrics, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
+	server, err := apix.New(apix.Config{ActivityHook: b.activityHook(opt.mode), RequestScope: meter.Scope, Addr: opt.addr, OpsAddr: opt.ops, MetricsAddr: opt.metrics, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
 		LogSalt: salt, ShutdownTimeout: shutdown}, auth, b, b, b.metrics, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err
@@ -160,7 +161,7 @@ func (b *batch) activityHook(mode SelectionMode) apix.ActivityHook {
 		activity := usernotificationstore.NewActivity(usernotificationstore.New(b.docs), b.redis, clock.System{}, slog.Default())
 		return func(ctx context.Context, a apix.Activity) {
 			if client, ok := telemetrystore.ClientActivity(a.AppPlatform, a.DeviceIDHash, a.AppVersion); ok {
-				activity.Record(ctx, admitted{ctx, a.Tenant}, client)
+				activity.Record(ctx, admitted{ctx.Err, a.Tenant}, client)
 			}
 		}
 	case mode == ModeFull && os.Getenv("FIRESTORE_EMULATOR_HOST") != "":
@@ -169,19 +170,6 @@ func (b *batch) activityHook(mode SelectionMode) apix.ActivityHook {
 		return func(context.Context, apix.Activity) { counter.Inc() }
 	}
 	return nil
-}
-
-// writeScope counts the listed routes' writes in omi_apid_write_total (route-scoped
-// serving only), every series created at 0.
-func (b *batch) writeScope(opt options) (func(context.Context, string, string) (context.Context, func(int)), error) {
-	if opt.mode != ModeRoutes {
-		return nil, nil
-	}
-	meter, err := writeacct.New(b.metrics, writeEffects(opt.writes))
-	if err != nil {
-		return nil, err
-	}
-	return meter.Scope, nil
 }
 
 // writeEffects lists what each listed route writes, primary effect first. Every route
@@ -202,13 +190,13 @@ func writeEffects(routes map[RouteKey]bool) map[string][]writeacct.Effect {
 }
 
 // admitted is an admitted request's liveness for the activity hook, which runs before
-// the handler and so has no apix.Call.
+// the handler and so has no apix.Call. err is the request context's Err.
 type admitted struct {
-	ctx    context.Context
+	err    func() error
 	tenant string
 }
 
-func (a admitted) Err() error     { return a.ctx.Err() }
+func (a admitted) Err() error     { return a.err() }
 func (a admitted) Tenant() string { return a.tenant }
 
 func (b *batch) configure(opts options) error {
@@ -335,11 +323,7 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 	if err != nil {
 		return errors.New("cannot open Firestore")
 	}
-	if b.redis != nil {
-		// Python's writers invalidate the batch privacy decision cache after every commit
-		// that rotates an owner's token; apid's writes do the same on the same Redis.
-		docs.OnPrivacyCommits(privacywindow.New(b.redis, clock.System{}, project, primary.Database).Invalidate)
-	}
+	docs.OnPrivacyCommits(privacyCommits(b.redis, project, primary.Database))
 	b.docs = docs
 	receipts := slices.Contains(names, synchttp.ReceiptsWaitName)
 	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || receipts {
@@ -363,6 +347,15 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 		b.flags = edgestore.NewFlags(cfg, clock.System{}, slog.Default())
 	}
 	return b.configureAuth(auth, project)
+}
+
+// privacyCommits invalidates Python's batch privacy decision cache after every commit that
+// rotates an owner's token, as Python's writers do, on the same Redis. None without Redis.
+func privacyCommits(redis *redisx.Client, project, database string) docstore.PrivacyCommits {
+	if redis == nil {
+		return nil
+	}
+	return privacywindow.New(redis, clock.System{}, project, database).Invalidate
 }
 
 func (b *batch) configureAuth(auth apix.Authenticators, project string) error {

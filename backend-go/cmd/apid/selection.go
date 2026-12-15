@@ -170,21 +170,12 @@ func (reg registry) resolveRoutes(mode SelectionMode, names []string, writes map
 			return nil, errors.New("unknown or repeated unit in allowlist")
 		}
 		delete(byName, name)
-		check := mode
-		if mode == ModeRoutes {
-			var n int
-			var err error
-			if d, n, err = d.narrow(writes); err != nil {
-				return nil, err
-			}
-			listed += n
-			if check = ModeReadOnly; n > 0 {
-				check = ModeFull
-			}
-		} else if mode == ModeReadOnly && d.Reads != nil {
-			d = *d.Reads
+		d, check, n, err := d.selectFor(mode, writes)
+		if err != nil {
+			return nil, err
 		}
-		if err := d.validate(check, routes); err != nil {
+		listed += n
+		if err = d.validate(check, routes); err != nil {
 			return nil, err
 		}
 		selected = append(selected, d)
@@ -193,6 +184,23 @@ func (reg registry) resolveRoutes(mode SelectionMode, names []string, writes map
 		return nil, errors.New("a listed route is not declared by an allowlisted unit")
 	}
 	return selected, nil
+}
+
+// selectFor is the descriptor mode serves, the mode it is validated in, and how many
+// listed routes it owns. In ModeRoutes an owner is validated as full, any other unit as
+// read-only.
+func (d UnitDescriptor) selectFor(mode SelectionMode, writes map[RouteKey]bool) (UnitDescriptor, SelectionMode, int, error) {
+	switch {
+	case mode == ModeRoutes:
+		n, listed, err := d.narrow(writes)
+		if listed > 0 {
+			return n, ModeFull, listed, err
+		}
+		return n, ModeReadOnly, 0, err
+	case mode == ModeReadOnly && d.Reads != nil:
+		return *d.Reads, mode, 0, nil
+	}
+	return d, mode, 0, nil
 }
 
 // narrow selects a unit for ModeRoutes. A unit owning no listed route is the read-only

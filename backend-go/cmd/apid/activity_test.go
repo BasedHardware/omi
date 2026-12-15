@@ -68,9 +68,14 @@ func TestRouteScopedActivityHook(t *testing.T) {
 		t.Fatal("fenced account gained a user document")
 	}
 	// Creating users/{uid} rotated its batch privacy token; the device document did not.
-	b.want(route, map[writeacct.Effect]map[writeacct.Outcome]float64{
-		writeacct.ActivityUser:   {writeacct.Committed: 1, writeacct.SkippedThrottle: 1, writeacct.Fenced: 1},
-		writeacct.ActivityDevice: {writeacct.Committed: 1, writeacct.SkippedThrottle: 1, writeacct.Fenced: 1},
-		writeacct.PrivacyToken:   {writeacct.Committed: 1}, writeacct.PrivacyWindow: {writeacct.Committed: 1},
-	})
+	b.want(route,
+		wantCount{writeacct.ActivityUser, writeacct.Committed, 1},
+		wantCount{writeacct.ActivityUser, writeacct.SkippedThrottle, 1},
+		wantCount{writeacct.ActivityUser, writeacct.Fenced, 1},
+		wantCount{writeacct.ActivityDevice, writeacct.Committed, 1},
+		wantCount{writeacct.ActivityDevice, writeacct.SkippedThrottle, 1},
+		wantCount{writeacct.ActivityDevice, writeacct.Fenced, 1},
+		wantCount{writeacct.PrivacyToken, writeacct.Committed, 1},
+		wantCount{writeacct.PrivacyWindow, writeacct.Committed, 1},
+	)
 }
