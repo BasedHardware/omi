@@ -301,18 +301,20 @@ void main() {
         expect(tester.takeException(), isNull);
       });
 
-      testWidgets('a late answer read for the previous account is ignored', (tester) async {
-        // An owner-unknown legacy file is listed for every account, so only the account check stops
-        // the previous account's answer.
-        final legacy = _phone(0, owner: null);
+      testWidgets('a late answer from an earlier sign-in is ignored', (tester) async {
+        // Signed out and back in while the first read was still out: only the new read counts.
+        final hold = _phone(0);
         final first = Completer<int>(), second = Completer<int>();
-        _Disk.of([legacy]).queued[legacy.filePath!] = [first, second];
-        final sync = _Sync([legacy]);
+        _Disk.of([hold]).queued[hold.filePath!] = [first, second];
+        final sync = _Sync([hold]);
         await _pump(tester, page(), sync);
-        SharedPreferencesUtil().uid = 'owner-b';
+        SharedPreferencesUtil().uid = '';
         sync.changed();
         await tester.pump();
-        first.complete(16384); // read for owner-a, before the file went away
+        SharedPreferencesUtil().uid = 'owner-a';
+        sync.changed();
+        await tester.pump();
+        first.complete(16384); // read before the file went away
         await tester.pump();
         await tester.pump();
         expect(find.textContaining('audio saved locally'), findsNothing);
@@ -320,6 +322,16 @@ void main() {
         second.complete(0);
         await tester.pump();
         await tester.pump();
+        expect(find.textContaining('audio saved locally'), findsNothing);
+        expect(find.text(saved), findsNothing);
+        expect(find.text(allSynced), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('an owner-unknown held file is never claimed for the signed-in account', (tester) async {
+        final legacy = _phone(0, owner: null);
+        _Disk.of([legacy]);
+        await _pump(tester, page(), _Sync([legacy]));
         expect(find.textContaining('audio saved locally'), findsNothing);
         expect(find.text(saved), findsNothing);
         expect(tester.takeException(), isNull);

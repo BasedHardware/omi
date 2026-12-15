@@ -14,16 +14,6 @@ import 'package:omi/utils/conversation_sync_utils.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/waveform_utils.dart';
 
-/// Whether [wal] is a file of the signed-in account [uid]: its own, or an owner-unknown legacy
-/// file that is not a deferred batch. Shared with Offline Sync's held-audio check.
-bool walVisibleToAccount(Wal wal, String uid) {
-  final file = wal.filePath;
-  if (file == null || uid.isEmpty) return false;
-  final owner = wal.ownerUid;
-  if (owner == null || owner == 'legacy') return !file.split('/').last.startsWith('audio_omibatch');
-  return owner == uid;
-}
-
 enum LocalUploadOutcome { started, fairUseLimited, backendBusy, failed, busy }
 
 /// Home's view of explicit Transcribe Later custody. No queue, scanner or uploader.
@@ -158,7 +148,12 @@ class LocalRecordingsProvider extends ChangeNotifier {
     final rows = <String, Wal>{};
     final recordings = <LocalRecording>[];
     for (final wal in wals) {
-      if (!walVisibleToAccount(wal, currentUid)) continue;
+      if (wal.filePath == null) continue;
+      final isDeferredBatch = wal.filePath!.split('/').last.startsWith('audio_omibatch');
+      if ((wal.ownerUid == null || wal.ownerUid == 'legacy') && isDeferredBatch) continue;
+      if (wal.ownerUid != null && wal.ownerUid != 'legacy' && wal.ownerUid != currentUid) {
+        continue;
+      }
       rows[wal.filePath!] = wal;
       if (!wal.holdForUser || wal.status == WalStatus.synced) continue;
       final path = await Wal.getFilePath(wal.filePath);

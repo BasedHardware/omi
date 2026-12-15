@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
-import 'package:omi/providers/local_recordings_provider.dart' show walVisibleToAccount;
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/services/wals/wal_derived_views.dart';
@@ -33,7 +32,8 @@ String heldOnPhoneTitle(int seconds, AppLocalizations l) =>
 enum HeldFile { unknown, available, missing }
 
 /// Offline Sync's read-only check that the signed-in account's held files
-/// ([walIsUserHeldCandidate]) are still on this phone. One per page; each file is read once per
+/// ([walIsUserHeldCandidate]) are still on this phone. Only files recorded for this account count;
+/// owner-unknown files are never claimed for whoever is signed in. One per page; each file is read once per
 /// page and account, and only when the held set changes ([WalDerivedViews.heldRevision]), never
 /// on progress. No native intake, ledger write or upload. Display only.
 class HeldOnPhone extends ChangeNotifier {
@@ -56,6 +56,7 @@ class HeldOnPhone extends ChangeNotifier {
 
   Object? _key;
   String _uid = '';
+  int _session = 0;
   final _files = <String, HeldFile>{};
   List<Wal> _held = const [];
   int? _seconds;
@@ -68,8 +69,9 @@ class HeldOnPhone extends ChangeNotifier {
   /// Length of the confirmed held files, or null when none is confirmed.
   int? get availableSeconds => _seconds;
 
-  HeldFile? fileOf(Wal w) =>
-      walIsUserHeldCandidate(w) && walVisibleToAccount(w, _uid) ? _files[w.filePath] ?? HeldFile.unknown : null;
+  HeldFile? fileOf(Wal w) => walIsUserHeldCandidate(w) && _ours(w) ? _files[w.filePath] ?? HeldFile.unknown : null;
+
+  bool _ours(Wal w) => _uid.isNotEmpty && w.ownerUid == _uid;
 
   /// Call from build. Constant time unless the held set or the account changed.
   void watch(WalDerivedViews views) {
@@ -78,15 +80,19 @@ class HeldOnPhone extends ChangeNotifier {
     if (key == _key) return;
     _key = key;
     recomputes++;
-    if (uid != _uid) _files.clear();
+    if (uid != _uid) {
+      _files.clear();
+      _session++;
+    }
     _uid = uid;
-    _held = views.userHeldCandidates.where((w) => walVisibleToAccount(w, uid)).toList(growable: false);
+    final session = _session;
+    _held = views.userHeldCandidates.where(_ours).toList(growable: false);
     for (final w in _held) {
       final file = w.filePath!;
       if (_files.containsKey(file)) continue;
       _files[file] = HeldFile.unknown;
       fileBytes(file).catchError((Object _) => 0).then((bytes) {
-        if (_disposed || uid != _uid || _files[file] != HeldFile.unknown) return;
+        if (_disposed || session != _session || _files[file] != HeldFile.unknown) return;
         _files[file] = bytes > 0 ? HeldFile.available : HeldFile.missing;
         _summarize();
         notifyListeners();
