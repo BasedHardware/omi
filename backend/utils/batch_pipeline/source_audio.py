@@ -33,6 +33,12 @@ logger = logging.getLogger(__name__)
 MAGIC = b'OMIRECORD1\n'
 MAX_SOURCE_BYTES = 256 * 1024 * 1024
 MAX_REFERENCES = 4096
+_HEX_DIGITS = frozenset('0123456789abcdef')
+
+
+def _is_sha256_hex(value: object) -> bool:
+    """Return True only for a strict 64-character lowercase hexadecimal SHA-256 string."""
+    return isinstance(value, str) and len(value) == 64 and all(ch in _HEX_DIGITS for ch in value)
 
 
 def batch_timing_store(references: list[dict]) -> str | None:
@@ -116,6 +122,8 @@ def _verify_opus_chunk_pcm_length(raw: bytes, pcm: bytes, metadata: dict) -> Non
 
 def decode_source(raw: bytes, ref: dict, owner_key: bytes, *, frames: list[dict] | None = None) -> bytes:
     ref.pop('_retained_opus_verified', None)
+    ref.pop('_raw_sha256', None)
+    want_raw_sha256 = ref.pop('_want_raw_sha256', None) is True
     if not raw or len(raw) > MAX_SOURCE_BYTES:
         raise ValueError('invalid retained audio size')
     metadata = ref.get('metadata') or {}
@@ -158,17 +166,25 @@ def decode_source(raw: bytes, ref: dict, owner_key: bytes, *, frames: list[dict]
             return pcm
         return leaf_timings.call('decode', decode_capture, raw, metadata, 16000)
     if '.opus' in path:
-        expected_sha256 = metadata.get('sha256')
-        if 'sha256' in metadata and (
-            not isinstance(expected_sha256, str)
-            or not expected_sha256
-            or hashlib.sha256(raw).hexdigest() != expected_sha256
-        ):
-            raise ValueError('retained capture checksum mismatch')
+        has_meta_sha256 = 'sha256' in metadata
+        has_ref_raw_sha256 = 'raw_sha256' in ref
+        actual_sha256 = (
+            hashlib.sha256(raw).hexdigest() if (has_meta_sha256 or has_ref_raw_sha256 or want_raw_sha256) else None
+        )
+        if has_meta_sha256:
+            expected_sha256 = metadata['sha256']
+            if not _is_sha256_hex(expected_sha256) or expected_sha256 != actual_sha256:
+                raise ValueError('retained capture checksum mismatch')
+        if has_ref_raw_sha256:
+            expected_raw_sha256 = ref['raw_sha256']
+            if not _is_sha256_hex(expected_raw_sha256) or expected_raw_sha256 != actual_sha256:
+                raise ValueError('retained capture checksum mismatch')
         pcm = leaf_timings.call('decode', decode_opus_to_pcm, raw, sample_rate=16000)
-        if isinstance(expected_sha256, str) and expected_sha256:
+        if has_meta_sha256 or has_ref_raw_sha256:
             _verify_opus_chunk_pcm_length(raw, pcm, metadata)
             ref['_retained_opus_verified'] = {'source_kind': 'opus_chunk', 'pcm_bytes': len(pcm)}
+        if want_raw_sha256:
+            ref['_raw_sha256'] = actual_sha256
         return pcm
     rate = int(ref.get('sample_rate', 16000))
     if len(raw) % 2 or not 8000 <= rate <= 48000:
@@ -206,6 +222,7 @@ def read_reference(
     listed_source=None,
     frames=None,
     record_source_proof=False,
+    record_raw_sha256=False,
     report_payload_bytes=False,
     retry_stale_metadata=False,
     memo=None,
@@ -301,10 +318,17 @@ def read_reference(
             and int(metadata.get('gap_count') or 0) != 0
         ):
             frames, _ = gapped_frames(client.bucket(ref['bucket']), blob, uid, metadata=metadata, memo=memo)
-    want_opus_verified = bool(ref.pop('_want_opus_verified', False))
+    want_opus_verified = ref.pop('_want_opus_verified', None) is True
+    ref.pop('_raw_sha256', None)
+    ref.pop('_want_raw_sha256', None)
+    if record_raw_sha256 and '.opus' in ref['path'] and not ref['path'].startswith('raw-live/'):
+        ref['_want_raw_sha256'] = True
     pcm = decode_source(raw, ref, key, frames=frames)
     if not want_opus_verified:
         ref.pop('_retained_opus_verified', None)
+    raw_sha256 = ref.pop('_raw_sha256', None)
+    if record_raw_sha256 and _is_sha256_hex(raw_sha256):
+        ref['raw_sha256'] = raw_sha256
     return pcm
 
 
@@ -450,7 +474,13 @@ def materialize(
         raise InvalidRetainedManifest('retained audio manifest binding mismatch')
     pcm = bytearray(round(item.duration_seconds * 16000) * 2)
     previous = 0
-    previous_key, previous_memo_key, previous_source_frames, previous_source = None, None, None, b''
+    previous_key, previous_memo_key, previous_source_frames, previous_raw_sha256, previous_source = (
+        None,
+        None,
+        None,
+        None,
+        b'',
+    )
     memo = ReadMemo() if default_on('PRIVATE_SYNC_REQUEST_READ_MEMO_ENABLED') else None
     for ref in references:
         source_key = tuple(ref.get(name) for name in ('bucket', 'path', 'generation', 'pcm_sha256'))
@@ -468,6 +498,7 @@ def materialize(
                     ref.get('sample_rate'),
                     ref.get('source_frames'),
                     ref.get('metadata'),
+                    ref.get('raw_sha256'),
                 ],
                 sort_keys=True,
             )
@@ -479,12 +510,18 @@ def materialize(
         elif pinned and (
             memo_key == previous_memo_key
             if memo is not None
-            else (source_key == previous_key and ref.get('source_frames') == previous_source_frames)
+            else (
+                source_key == previous_key
+                and ref.get('source_frames') == previous_source_frames
+                and ref.get('raw_sha256') == previous_raw_sha256
+            )
         ):
             source = previous_source
         else:
             loaded = dict(ref)
             loaded.pop('_retained_opus_verified', None)
+            loaded.pop('_want_raw_sha256', None)
+            loaded.pop('_raw_sha256', None)
             loaded['_want_opus_verified'] = True
             source = fetch(loaded)
             loaded.pop('_want_opus_verified', None)
@@ -499,6 +536,8 @@ def materialize(
                     # is a repeatable disagreement, not a transient read.
                     loaded = dict(ref)
                     loaded.pop('_retained_opus_verified', None)
+                    loaded.pop('_want_raw_sha256', None)
+                    loaded.pop('_raw_sha256', None)
                     loaded['_want_opus_verified'] = True
                     source = confirm_mismatch(loaded)
                     loaded.pop('_want_opus_verified', None)
@@ -510,10 +549,11 @@ def materialize(
                             raise RetainedPcmDigestChanged('retained PCM digest changed')
             if memo is not None and memo_key is not None:
                 memo.put(memo_key, (source, loaded.get('_gcs_payload_bytes', 0)), len(source) + len(memo_key))
-        previous_key, previous_memo_key, previous_source_frames, previous_source = (
+        previous_key, previous_memo_key, previous_source_frames, previous_raw_sha256, previous_source = (
             source_key if pinned else None,
             memo_key,
             ref.get('source_frames') if pinned else None,
+            ref.get('raw_sha256') if pinned else None,
             source,
         )
         start, offset, frames = ref.get('start_frame'), ref.get('offset_frame'), ref.get('frames')

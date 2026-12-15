@@ -8,13 +8,14 @@ from unittest.mock import Mock
 import urllib.request
 
 import numpy as np
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from prometheus_client import CollectorRegistry
 import pytest
 
 from diarizer import batch_pipeline_runtime
 from diarizer.batch_pipeline import PipelineWorker
 from tests.unit.test_batch_pipeline_worker import Words, setup_worker
-from utils.batch_pipeline import source_audio, worker_metrics
+from utils.batch_pipeline import live, source_audio, worker_metrics
 from utils.batch_pipeline.contracts import FailedWork, Priority, ValidationFailureWork, WorkItem
 from utils.batch_pipeline.source_audio import (
     InvalidRetainedManifest,
@@ -817,3 +818,389 @@ def test_artifact_store_fetch_audio_accepts_verified_opus_digest_mismatch():
     wav = store.fetch_audio(item)
     assert wav[:4] == b'RIFF' and wav[8:12] == b'WAVE'
     assert _counter_value(worker_metrics.RETAINED_OPUS_DIGEST_ACCEPTED, 'raw_live_wal') == before + 1
+
+
+def _encrypt_chunk(plaintext: bytes, key: bytes) -> bytes:
+    nonce = b'n' * 12
+    frame = nonce + AESGCM(key).encrypt(nonce, plaintext, None)
+    return struct.pack('>I', len(frame)) + frame
+
+
+@pytest.mark.skipif(not _HAS_LIBOPUS, reason='libopus not available')
+@pytest.mark.parametrize('encrypted', [False, True])
+def test_retained_record_units_stamps_raw_sha256_on_opus_chunks_without_metadata_sha256(monkeypatch, encrypted):
+    from utils.batch_pipeline.artifacts import ArtifactStore, ProtectionContext
+
+    owner_key = b'\x12' * 32
+    pcm = (np.sin(np.arange(16000) * 0.1) * 4000).astype('<i2').tobytes()
+    plaintext_opus = encode_pcm_to_opus(pcm, sample_rate=16000, channels=1)
+    stored_bytes = _encrypt_chunk(plaintext_opus, owner_key) if encrypted else plaintext_opus
+    expected_raw_sha256 = hashlib.sha256(plaintext_opus).hexdigest()
+
+    suffix = '.opus.enc' if encrypted else '.opus'
+    chunk_path = f'chunks/uid-1/conv-1/100.000{suffix}'
+    # Legacy GCS metadata without 'sha256'.
+    legacy_meta = {'v2_samples': '16000', **({'encrypted': 'true'} if encrypted else {})}
+
+    blob = Mock(size=len(stored_bytes), metageneration=1, metadata=legacy_meta)
+    blob.download_as_bytes.return_value = stored_bytes
+    bucket = Mock()
+    bucket.blob.return_value = blob
+    client = Mock()
+    client.bucket.return_value = bucket
+
+    monkeypatch.setattr(live, 'private_cloud_sync_bucket', 'omi-private-cloud-sync')
+    chunks = [
+        {
+            'path': chunk_path,
+            'bucket': 'omi-private-cloud-sync',
+            'generation': 7,
+            'metageneration': 1,
+            'size': len(stored_bytes),
+            'timestamp': 100.0,
+            'metadata': legacy_meta,
+        }
+    ]
+    units = list(live.retained_record_units('uid-1', 'conv-1', chunks, client, owner_key, record_source_proof=True))
+    assert len(units) == 1
+    start, duration, refs = units[0]
+    assert len(refs) == 1
+    ref = refs[0]
+    assert ref['raw_sha256'] == expected_raw_sha256
+    assert 'sha256' not in ref['metadata']
+    assert not any(k.startswith('_') for k in ref)
+
+    # Simulate Bookworm worker materializing an OMIRECORD1 manifest whose pcm_sha256
+    # was computed on Forky (different libopus PCM digest) against this legacy object.
+    manifest_ref = {**ref, 'pcm_sha256': '9' * 64}
+    manifest = {
+        'owner_id': 'uid-1',
+        'conversation_id': 'conv-1',
+        'capture_at': start,
+        'context': {},
+        'references': [manifest_ref],
+    }
+    body = MAGIC + json.dumps(manifest).encode('utf-8')
+    item = WorkItem(
+        segment_id='seg-legacy-opus-1',
+        owner_id='uid-1',
+        capture_at=start,
+        audio_uri='gs://bucket/staged.wav',
+        duration_seconds=duration,
+        priority=Priority.FRESH,
+        conversation_id='conv-1',
+    )
+    store = ArtifactStore(
+        client,
+        bucket='synthetic',
+        namespace='batch_pipeline_prod',
+        authorize=lambda _: ProtectionContext('enhanced' if encrypted else 'standard', 0),
+        key_for_owner=lambda _: owner_key,
+        register_artifact=lambda *args: None,
+    )
+    store._read = Mock(return_value=body)
+
+    before = _counter_value(worker_metrics.RETAINED_OPUS_DIGEST_ACCEPTED, 'opus_chunk')
+    wav = store.fetch_audio(item, confirm_retained_digest=True)
+    assert wav[:4] == b'RIFF' and wav[8:12] == b'WAVE'
+    assert _counter_value(worker_metrics.RETAINED_OPUS_DIGEST_ACCEPTED, 'opus_chunk') == before + 1
+
+
+@pytest.mark.skipif(not _HAS_LIBOPUS, reason='libopus not available')
+def test_retained_record_units_does_not_stamp_raw_sha256_on_non_opus_or_raw_live(monkeypatch):
+    pcm = b'\x01\x00' * 16000
+    packets = _opus_packets_from_pcm(pcm, sample_rate=16000, channels=1)
+    wal_raw = _wal_pack(packets)
+    wal_meta = {
+        'format': WAL_FORMAT,
+        'sample_rate': '16000',
+        'channels': '1',
+        'sequence_count': str(len(packets)),
+        'sha256': hashlib.sha256(wal_raw).hexdigest(),
+    }
+
+    blobs = {
+        'chunks/uid-1/conv-1/100.000.batch.bin': Mock(size=len(pcm), metageneration=1, metadata={}),
+        'raw-live/uid-1/conv-1/102.wal': Mock(size=len(wal_raw), metageneration=1, metadata=wal_meta),
+    }
+    blobs['chunks/uid-1/conv-1/100.000.batch.bin'].download_as_bytes.return_value = pcm
+    blobs['raw-live/uid-1/conv-1/102.wal'].download_as_bytes.return_value = wal_raw
+
+    bucket = Mock()
+    bucket.blob.side_effect = lambda path, **kw: blobs[path]
+    client = Mock()
+    client.bucket.return_value = bucket
+    monkeypatch.setattr(live, 'private_cloud_sync_bucket', 'omi-private-cloud-sync')
+
+    chunks = [
+        {
+            'path': 'chunks/uid-1/conv-1/100.000.batch.bin',
+            'bucket': 'omi-private-cloud-sync',
+            'generation': 1,
+            'metageneration': 1,
+            'size': len(pcm),
+            'timestamp': 100.0,
+            'metadata': {},
+        },
+        {
+            'path': 'raw-live/uid-1/conv-1/102.wal',
+            'bucket': 'omi-private-cloud-sync',
+            'generation': 2,
+            'metageneration': 1,
+            'size': len(wal_raw),
+            'timestamp': 102.0,
+            'metadata': wal_meta,
+        },
+    ]
+    units = list(live.retained_record_units('uid-1', 'conv-1', chunks, client, b'\x00' * 32))
+    refs = [ref for _, _, unit_refs in units for ref in unit_refs]
+    assert len(refs) == 2
+    assert all('raw_sha256' not in ref for ref in refs)
+    assert all(not any(k.startswith('_') for k in ref) for ref in refs)
+
+
+@pytest.mark.skipif(not _HAS_LIBOPUS, reason='libopus not available')
+@pytest.mark.parametrize('encrypted', [False, True])
+def test_opus_chunk_with_ref_raw_sha256_and_absent_metadata_sha256_tolerates_pcm_digest_mismatch(encrypted):
+    owner_key = b'\x22' * 32
+    pcm_orig = (np.sin(np.arange(500) * 0.1) * 5000).astype('<i2').tobytes()
+    raw_plain = encode_pcm_to_opus(pcm_orig, sample_rate=16000, channels=1)
+    wire = _encrypt_chunk(raw_plain, owner_key) if encrypted else raw_plain
+    raw_sha = hashlib.sha256(raw_plain).hexdigest()
+    meta = {'v2_samples': '500'}
+    suffix = '.opus.enc' if encrypted else '.opus'
+    body = _build_manifest(
+        path=f'chunks/uid-1/conv-1/001{suffix}',
+        pcm_sha256='d' * 64,
+        frames=500,
+        extra_ref={'metadata': meta, 'raw_sha256': raw_sha, 'source_frames': 500},
+    )
+    confirm = Mock(side_effect=AssertionError('confirm_mismatch should not be called'))
+    before = _counter_value(worker_metrics.RETAINED_OPUS_DIGEST_ACCEPTED, 'opus_chunk')
+
+    wav = materialize(
+        body,
+        _work_item(duration_seconds=500 / 16000),
+        lambda loaded: decode_source(wire, loaded, owner_key),
+        confirm_mismatch=confirm,
+    )
+
+    assert len(wav) > 44
+    assert confirm.call_count == 0
+    assert _counter_value(worker_metrics.RETAINED_OPUS_DIGEST_ACCEPTED, 'opus_chunk') == before + 1
+
+
+@pytest.mark.skipif(not _HAS_LIBOPUS, reason='libopus not available')
+def test_opus_chunk_with_both_metadata_sha256_and_ref_raw_sha256_matching_accepted():
+    pcm_orig = (np.sin(np.arange(500) * 0.1) * 5000).astype('<i2').tobytes()
+    raw = encode_pcm_to_opus(pcm_orig, sample_rate=16000, channels=1)
+    raw_sha = hashlib.sha256(raw).hexdigest()
+    body = _build_manifest(
+        path='chunks/uid-1/conv-1/001.opus',
+        pcm_sha256='e' * 64,
+        frames=500,
+        extra_ref={'metadata': {'sha256': raw_sha, 'v2_samples': '500'}, 'raw_sha256': raw_sha},
+    )
+    before = _counter_value(worker_metrics.RETAINED_OPUS_DIGEST_ACCEPTED, 'opus_chunk')
+    wav = materialize(
+        body,
+        _work_item(duration_seconds=500 / 16000),
+        lambda loaded: decode_source(raw, loaded, b'\x00' * 32),
+    )
+    assert len(wav) > 44
+    assert _counter_value(worker_metrics.RETAINED_OPUS_DIGEST_ACCEPTED, 'opus_chunk') == before + 1
+
+
+@pytest.mark.skipif(not _HAS_LIBOPUS, reason='libopus not available')
+@pytest.mark.parametrize(
+    'bad_digest',
+    ['0' * 64, '', None, 'a' * 63, 'a' * 65, 'A' * 64, 'g' * 64, 12345],
+)
+def test_opus_chunk_invalid_or_mismatched_sha256_or_raw_sha256_fails_closed(bad_digest):
+    pcm_orig = b'\x10\x00' * 320
+    raw = encode_pcm_to_opus(pcm_orig, sample_rate=16000, channels=1)
+    good_sha = hashlib.sha256(raw).hexdigest()
+    before = _counter_value(worker_metrics.RETAINED_OPUS_DIGEST_ACCEPTED, 'opus_chunk')
+
+    bad_refs = [
+        {'path': 'chunks/u/c/1.opus', 'raw_sha256': bad_digest},
+        {'path': 'chunks/u/c/1.opus', 'metadata': {'sha256': bad_digest}},
+        {'path': 'chunks/u/c/1.opus', 'metadata': {'sha256': good_sha}, 'raw_sha256': bad_digest},
+        {'path': 'chunks/u/c/1.opus', 'metadata': {'sha256': bad_digest}, 'raw_sha256': good_sha},
+    ]
+    for ref in bad_refs:
+        with pytest.raises(ValueError, match='retained capture checksum mismatch') as exc_info:
+            decode_source(raw, ref, b'\x00' * 32)
+        assert (
+            fetch_decode_failure_reason(exc_info.value)
+            == FetchDecodeFailureReason.RETAINED_CAPTURE_CHECKSUM_MISMATCH.value
+        )
+    assert _counter_value(worker_metrics.RETAINED_OPUS_DIGEST_ACCEPTED, 'opus_chunk') == before
+
+
+@pytest.mark.skipif(not _HAS_LIBOPUS, reason='libopus not available')
+def test_opus_chunk_without_sha256_or_raw_sha256_fails_closed_on_confirm_mismatch():
+    pcm_orig = b'\x20\x00' * 320
+    raw = encode_pcm_to_opus(pcm_orig, sample_rate=16000, channels=1)
+    body = _build_manifest(path='chunks/uid-1/conv-1/001.opus', pcm_sha256='e' * 64, frames=320)
+    before = _counter_value(worker_metrics.RETAINED_OPUS_DIGEST_ACCEPTED, 'opus_chunk')
+
+    with pytest.raises(RetainedPcmDigestChanged, match='retained PCM digest changed'):
+        materialize(
+            body,
+            _work_item(duration_seconds=320 / 16000),
+            lambda loaded: decode_source(raw, loaded, b'\x00' * 32),
+            confirm_mismatch=lambda loaded: decode_source(raw, loaded, b'\x00' * 32),
+        )
+    assert _counter_value(worker_metrics.RETAINED_OPUS_DIGEST_ACCEPTED, 'opus_chunk') == before
+
+
+@pytest.mark.skipif(not _HAS_LIBOPUS, reason='libopus not available')
+def test_opus_chunk_with_valid_raw_sha256_fails_closed_when_pcm_length_disagrees():
+    pcm_orig = b'\x10\x00' * 320
+    raw_trailing = encode_pcm_to_opus(pcm_orig, sample_rate=16000, channels=1) + b'\xff\xff'
+    before = _counter_value(worker_metrics.RETAINED_OPUS_DIGEST_ACCEPTED, 'opus_chunk')
+
+    with pytest.raises(ValueError, match='retained decoded PCM length mismatch'):
+        decode_source(
+            raw_trailing,
+            {'path': 'chunks/u/c/1.opus', 'raw_sha256': hashlib.sha256(raw_trailing).hexdigest()},
+            b'\x00' * 32,
+        )
+
+    raw_ok = encode_pcm_to_opus(pcm_orig, sample_rate=16000, channels=1)
+    with pytest.raises(ValueError, match='retained decoded PCM length mismatch'):
+        decode_source(
+            raw_ok,
+            {
+                'path': 'chunks/u/c/1.opus',
+                'raw_sha256': hashlib.sha256(raw_ok).hexdigest(),
+                'metadata': {'v2_samples': '999'},
+            },
+            b'\x00' * 32,
+        )
+    assert _counter_value(worker_metrics.RETAINED_OPUS_DIGEST_ACCEPTED, 'opus_chunk') == before
+
+
+@pytest.mark.skipif(not _HAS_LIBOPUS, reason='libopus not available')
+@pytest.mark.parametrize('memo_enabled', ['true', 'false'])
+def test_materialize_memo_key_does_not_conflate_differing_raw_sha256(monkeypatch, memo_enabled):
+    monkeypatch.setenv('PRIVATE_SYNC_REQUEST_READ_MEMO_ENABLED', memo_enabled)
+    pcm = (np.sin(np.arange(320) * 0.1) * 4000).astype('<i2').tobytes()
+    raw = encode_pcm_to_opus(pcm, sample_rate=16000, channels=1)
+    good_sha = hashlib.sha256(raw).hexdigest()
+    item = _work_item(duration_seconds=640 / 16000)
+
+    def build_manifest(second_ref_override: dict) -> bytes:
+        base_ref = {
+            'bucket': 'omi-sync',
+            'path': 'chunks/uid-1/conv-1/chunk-1.opus',
+            'generation': 1,
+            'source_metageneration': 1,
+            'pcm_sha256': '9' * 64,
+            'raw_sha256': good_sha,
+            'start_frame': 0,
+            'offset_frame': 0,
+            'frames': 320,
+            'metadata': {'v2_samples': '320'},
+        }
+        second_ref = {**base_ref, 'start_frame': 320}
+        second_ref.update(second_ref_override)
+        return MAGIC + json.dumps(
+            {
+                'owner_id': item.owner_id,
+                'conversation_id': item.conversation_id,
+                'capture_at': item.capture_at,
+                'context': {},
+                'references': [base_ref, second_ref],
+            }
+        ).encode('utf-8')
+
+    # Adjacent/memo entry with a mismatched raw_sha256 must fail checksum validation.
+    with pytest.raises(ValueError, match='retained capture checksum mismatch'):
+        materialize(
+            build_manifest({'raw_sha256': '0' * 64}),
+            item,
+            lambda loaded: decode_source(raw, loaded, b'\x00' * 32),
+        )
+
+    # Adjacent/memo entry that omits raw_sha256 (with no metadata['sha256']) must fail closed.
+    second_no_sha = {
+        'bucket': 'omi-sync',
+        'path': 'chunks/uid-1/conv-1/chunk-1.opus',
+        'generation': 1,
+        'source_metageneration': 1,
+        'pcm_sha256': '9' * 64,
+        'start_frame': 320,
+        'offset_frame': 0,
+        'frames': 320,
+        'metadata': {'v2_samples': '320'},
+    }
+    manifest_missing = MAGIC + json.dumps(
+        {
+            'owner_id': item.owner_id,
+            'conversation_id': item.conversation_id,
+            'capture_at': item.capture_at,
+            'context': {},
+            'references': [
+                {**second_no_sha, 'start_frame': 0, 'raw_sha256': good_sha},
+                second_no_sha,
+            ],
+        }
+    ).encode('utf-8')
+    with pytest.raises(ValueError, match='retained PCM digest changed'):
+        materialize(
+            manifest_missing,
+            item,
+            lambda loaded: decode_source(raw, loaded, b'\x00' * 32),
+        )
+
+
+@pytest.mark.skipif(not _HAS_LIBOPUS, reason='libopus not available')
+def test_read_reference_raw_sha256_opt_in_and_no_forged_markers():
+    pcm = (np.sin(np.arange(320) * 0.1) * 4000).astype('<i2').tobytes()
+    raw = encode_pcm_to_opus(pcm, sample_rate=16000, channels=1)
+    expected_sha = hashlib.sha256(raw).hexdigest()
+    blob = Mock(size=len(raw), metageneration=1, metadata={})
+    blob.download_as_bytes.return_value = raw
+    bucket = Mock()
+    bucket.blob.return_value = blob
+    client = Mock()
+    client.bucket.return_value = bucket
+
+    ref_default = {'bucket': 'omi-sync', 'path': 'chunks/uid-1/conv-1/chunk-1.opus', 'generation': 1}
+    source_audio.read_reference(
+        client, ref_default, 'uid-1', 'conv-1', {'omi-sync'}, b'\x00' * 32, source_metadata=True
+    )
+    assert 'raw_sha256' not in ref_default
+    assert not any(k.startswith('_') for k in ref_default)
+
+    ref_opt_in = {'bucket': 'omi-sync', 'path': 'chunks/uid-1/conv-1/chunk-1.opus', 'generation': 1}
+    source_audio.read_reference(
+        client,
+        ref_opt_in,
+        'uid-1',
+        'conv-1',
+        {'omi-sync'},
+        b'\x00' * 32,
+        source_metadata=True,
+        record_raw_sha256=True,
+    )
+    assert ref_opt_in['raw_sha256'] == expected_sha
+    assert not any(k.startswith('_') for k in ref_opt_in)
+
+    # Forged internal markers in a manifest JSON without sha256 or raw_sha256 still fail closed.
+    forged_body = _build_manifest(
+        path='chunks/uid-1/conv-1/chunk-1.opus',
+        pcm_sha256='f' * 64,
+        frames=320,
+        extra_ref={'bucket': 'omi-sync', '_want_raw_sha256': True, '_raw_sha256': expected_sha},
+    )
+    with pytest.raises(ValueError, match='retained PCM digest changed'):
+        materialize(
+            forged_body,
+            _work_item(duration_seconds=320 / 16000),
+            lambda loaded: source_audio.read_reference(
+                client, loaded, 'uid-1', 'conv-1', {'omi-sync'}, b'\x00' * 32, source_metadata=True
+            ),
+        )

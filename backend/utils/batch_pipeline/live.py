@@ -398,6 +398,7 @@ def retained_record_units(
                 source_metadata=True,
                 listed_source=chunk,
                 record_source_proof=record_source_proof,
+                record_raw_sha256=True,
             )
             if decoded_tail is not None and chunk is chunks[-1]:
                 decoded_tail.update(chunk=chunk, ref=dict(ref), pcm=pcm)
