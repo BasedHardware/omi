@@ -79,6 +79,15 @@ func TestServeIsRefusedUntilEveryPortHasAProductionAdapter(t *testing.T) {
 	if _, err = readConfig(liveEnv(base)); err != nil {
 		t.Fatalf("serve with every adapter live: %v", err)
 	}
+	// Python reads an unset durable-debt key as on: the same all-live config without it is refused.
+	delete(base, projectionDebtDurableKey)
+	if _, err = readConfig(liveEnv(base)); err == nil || !strings.Contains(err.Error(), projectionDebtDurableKey) {
+		t.Fatalf("serve with durable projection debt unset: %v", err)
+	}
+	base[projectionDebtDurableKey] = "off"
+	if _, err = readConfig(liveEnv(base)); err != nil {
+		t.Fatalf("serve with durable projection debt off: %v", err)
+	}
 }
 
 func TestServeMemoryBudgetRefusesSessionsThePodCannotHold(t *testing.T) {
@@ -151,8 +160,8 @@ func custodyEnv(extra map[string]string) map[string]string {
 	values := map[string]string{
 		"PUSHD_CUSTODY": "live", "BUCKET_PRIVATE_CLOUD_SYNC": "private",
 		"ENCRYPTION_SECRET":      "0123456789abcdef0123456789abcdef",
-		producerProofCoverageKey: "pusher,pushd",
-		"HOSTNAME":               "prod-omi-pushd-0", "OMI_ENV_STAGE": "prod",
+		producerProofCoverageKey: "pusher,pushd", projectionDebtDurableKey: "0",
+		"HOSTNAME": "prod-omi-pushd-0", "OMI_ENV_STAGE": "prod",
 	}
 	maps.Copy(values, extra)
 	return values

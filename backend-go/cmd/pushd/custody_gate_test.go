@@ -51,6 +51,27 @@ func TestLiveCustodyRefusesPythonCustodyFlagsItDoesNotPort(t *testing.T) {
 	}
 }
 
+func TestLiveCustodyIsRefusedUnlessDurableProjectionDebtIsExplicitlyOff(t *testing.T) {
+	t.Parallel()
+	for value, ok := range map[string]bool{
+		"": false, "1": false, "true": false, "on": false, "nonsense": false,
+		"0": true, "false": true, " OFF ": true,
+	} {
+		var a adapterConfig
+		err := a.readCustody(env(custodyEnv(map[string]string{projectionDebtDurableKey: value})))
+		if ok != (err == nil) || (!ok && !strings.Contains(err.Error(), projectionDebtDurableKey)) {
+			t.Errorf("%s=%q: %v", projectionDebtDurableKey, value, err)
+		}
+	}
+	// Unset is on in Python, so it is refused too.
+	values := custodyEnv(nil)
+	delete(values, projectionDebtDurableKey)
+	var a adapterConfig
+	if err := a.readCustody(env(values)); err == nil || !strings.Contains(err.Error(), projectionDebtDurableKey) {
+		t.Fatalf("durable projection debt unset: %v", err)
+	}
+}
+
 func TestShadowAndCustodyOffNeverReadTheCoverageKey(t *testing.T) {
 	t.Parallel()
 	// The coverage key gates only live custody: shadow pods and custody-off pods start without it.
