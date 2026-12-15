@@ -300,7 +300,7 @@ func collectionRoutes(reader collectionReader, policy apix.Policy, clk clock.Clo
 				now := clk.Now()
 				rows := make([]map[string]any, 0, len(page.Rows))
 				for _, row := range page.Rows {
-					rows = append(rows, renderPage(row, now))
+					rows = append(rows, RenderPage(row, now))
 				}
 				header := map[string]string{
 					"X-Omi-Conversation-Page-Size": strconv.Itoa(page.Scanned),

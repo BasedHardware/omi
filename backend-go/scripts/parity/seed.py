@@ -313,7 +313,7 @@ def capture_cases():
 
     base = datetime(2026, 3, 1, 9, 30, 15, 123456, tzinfo=timezone.utc)
 
-    def capture(ident, at, **overrides):
+    def capture(ident, at, level, **overrides):
         segments = [
             TranscriptSegment(id=f'{ident}-s{n}', text=f'Synthetic line {n}.', speaker=f'SPEAKER_0{n % 2}',
                               is_user=n % 2 == 0, start=n * 2.5, end=n * 2.5 + 2.0).model_dump(mode='json')
@@ -327,6 +327,7 @@ def capture_cases():
         )
         payload = omit_null_processing_state(row.model_dump())
         payload['transcript_segments'] = segments
+        payload['data_protection_level'] = level
         payload.update(overrides)
         return payload
 
@@ -366,7 +367,7 @@ def capture_cases():
         user.set(dict(uid=uid, language='en', name='Fixture'))
         level = 'enhanced' if name == 'enhanced' else 'standard'
         for ident, overrides in rows:
-            payload = capture(ident, base, **overrides)
+            payload = capture(ident, base, level, **overrides)
             user.collection('conversations').document(ident).set(
                 encode_conversation_for_write(uid, payload, level, allow_offload=False)
             )

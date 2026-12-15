@@ -140,17 +140,23 @@ func (s *Store) fillPage(tx docstore.TenantReadTx, owner string, scan docstore.G
 		if err != nil {
 			return err
 		}
-		missing := limit - len(page.Rows)
-		next := max(2*scan.Limit, missing)
-		if !opts.folder {
-			// Python's _PageFill: refill the missing slots first, then double, within the hidden cap.
-			if refills++; refills == 1 {
-				next = missing
-			}
-			next = min(next, missing+hiddenLimit-(page.Scanned-len(page.Rows)))
-		}
-		scan.Limit = min(500, next)
+		refills++
+		scan.Limit = opts.refill(scan.Limit, limit, refills, page)
 	}
+}
+
+// refill sizes the next window. List pages follow Python's _PageFill: the missing slots
+// first, then doubling, within the hidden-row cap.
+func (opts pageOptions) refill(previous, limit, refills int, page *conversations.Page) int {
+	missing := limit - len(page.Rows)
+	next := max(2*previous, missing)
+	if !opts.folder {
+		if refills == 1 {
+			next = missing
+		}
+		next = min(next, missing+hiddenLimit-(page.Scanned-len(page.Rows)))
+	}
+	return min(500, next)
 }
 
 func (s *Store) consumeWindow(tx docstore.TenantReadTx, owner string, rows []docstore.ScanRow, opts pageOptions, check bool, skip *int, page *conversations.Page, limit int) (bool, error) {
@@ -293,7 +299,7 @@ func (s *Store) listCandidate(tx docstore.TenantReadTx, owner string, candidate 
 			return Detail{}, err
 		}
 	}
-	enhanced, compressed := row.Protection == "enhanced" && !row.Locked, row.Compressed
+	enhanced, compressed, locked := row.Protection == "enhanced" && !row.Locked, row.Compressed, row.Locked
 	if enhanced {
 		row.Transcript, row.Compressed, row.Protection = s.openEnhanced(owner, row), false, ""
 	}
@@ -305,7 +311,11 @@ func (s *Store) listCandidate(tx docstore.TenantReadTx, owner string, candidate 
 		err = emptyCaptureNoise(&detail, fields, row, opts.now)
 	}
 	if enhanced {
-		detail.Protection, detail.Compressed = "enhanced", compressed
+		detail.Protection = "enhanced"
+	}
+	if enhanced || locked {
+		// Python's list keeps the stored flag, even over a redacted transcript.
+		detail.Compressed = compressed
 	}
 	if err == nil {
 		detail.Stored, err = storedWire(fields)

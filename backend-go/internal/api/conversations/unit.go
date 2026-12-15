@@ -32,22 +32,22 @@ type DetailQuery struct {
 
 // Segment is a supported transcript turn.
 type Segment struct {
-	ID                     *string `json:"id"`
-	Text                   string  `json:"text"`
-	OriginalText           *string `json:"original_text,omitempty"`
-	Start                  float64 `json:"start"`
-	End                    float64 `json:"end"`
-	IsUser                 bool    `json:"is_user"`
-	Speaker                string  `json:"speaker"`
-	SpeakerID              int     `json:"speaker_id"`
-	PersonID               *string `json:"person_id"`
-	IdentityStatus         string  `json:"speaker_identity_status"`
-	LabelSource            *string `json:"speaker_label_source"`
-	MatchSource            *string `json:"speaker_match_source"`
-	IDScope                *string `json:"speaker_id_scope"`
-	Provider               *string `json:"stt_provider"`
-	Translations           []any   `json:"translations"`
-	SpeechProfileProcessed bool    `json:"speech_profile_processed"`
+	ID                     *string    `json:"id"`
+	Text                   string     `json:"text"`
+	OriginalText           *string    `json:"original_text,omitempty"`
+	Start                  apix.Float `json:"start"` // Python TranscriptSegment floats
+	End                    apix.Float `json:"end"`
+	IsUser                 bool       `json:"is_user"`
+	Speaker                string     `json:"speaker"`
+	SpeakerID              int        `json:"speaker_id"`
+	PersonID               *string    `json:"person_id"`
+	IdentityStatus         string     `json:"speaker_identity_status"`
+	LabelSource            *string    `json:"speaker_label_source"`
+	MatchSource            *string    `json:"speaker_match_source"`
+	IDScope                *string    `json:"speaker_id_scope"`
+	Provider               *string    `json:"stt_provider"`
+	Translations           []any      `json:"translations"`
+	SpeechProfileProcessed bool       `json:"speech_profile_processed"`
 }
 
 // AppResult is a rendered app result.

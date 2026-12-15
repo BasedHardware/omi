@@ -11,6 +11,20 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
 
+// listWire renders one list page as the route does, for shapes the route leaves to Python.
+func listWire(t *testing.T, s *Store, owner string, f conversations.Filter) []map[string]any {
+	t.Helper()
+	page, err := s.List(t.Context(), apitest.CallForTest(t, owner), f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := make([]map[string]any, 0, len(page.Rows))
+	for _, row := range page.Rows {
+		rows = append(rows, wireObject(t, conversations.RenderPage(row, f.Now)))
+	}
+	return rows
+}
+
 func capturePoll(now time.Time) conversations.Filter {
 	return conversations.Filter{Now: now, Limit: 1, Statuses: []string{"in_progress"}}
 }
@@ -44,7 +58,10 @@ func TestCapturePollRow(t *testing.T) {
 		t.Fatalf("page %+v, %v", page, err)
 	}
 	wire := wireObject(t, conversations.Render(page.Rows[0]))
-	external, _ := json.Marshal(wire["external_data"])
+	external, err := json.Marshal(wire["external_data"])
+	if err != nil {
+		t.Fatal(err)
+	}
 	segments, ok := wire["transcript_segments"].([]any)
 	if !ok || len(segments) != 1 || wire["data_protection_level"] != "enhanced" || wire["transcript_segments_compressed"] != true ||
 		wire["client_device_id"] != "device-hash" || wire["client_platform"] != "ios" || wire["private_cloud_sync_enabled"] != true ||

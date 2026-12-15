@@ -76,9 +76,9 @@ def dynamic(case, difference):
 def python_bug(case, observation):
     # Match only the malformed fixture and the documented error signature.
     bugs = {
-        (268, '/v2/chat-sessions/item0'): (200, "('response', 'updated_at')"),
-        (286, '/v1/goals/item0/detail'): (200, '2 validation errors for GoalResponse'),
-        (302, '/v1/staged-tasks'): (200, "('response', 'items', 0, 'created_at')"),
+        (273, '/v2/chat-sessions/item0'): (200, "('response', 'updated_at')"),
+        (292, '/v1/goals/item0/detail'): (200, '2 validation errors for GoalResponse'),
+        (308, '/v1/staged-tasks'): (200, "('response', 'items', 0, 'created_at')"),
         (300, '/v1/frame-requests/status/malformed0'): (
             503,
             'MalformedDocError: malformed Firestore document path=users/parity-malformed/frame_requests/malformed0',

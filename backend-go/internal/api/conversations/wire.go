@@ -1,6 +1,7 @@
 package conversations
 
 import (
+	"maps"
 	"math"
 	"time"
 )
@@ -28,9 +29,7 @@ func Render(row Detail) map[string]any {
 	for _, key := range []string{"deferred", "imported", "meeting_treatment_eligible", "private_cloud_sync_enabled", "uses_custom_stt"} {
 		body[key] = false
 	}
-	for key, value := range row.Stored {
-		body[key] = value
-	}
+	maps.Copy(body, row.Stored)
 	body["id"] = row.ID
 	body["created_at"], body["updated_at"], body["arrival_at"] = row.CreatedAt, nil, row.CreatedAt
 	if !row.UpdatedAt.IsZero() {
@@ -91,10 +90,11 @@ func recordedSpan(row Detail) (any, any) {
 	start, end := *row.StartedAt, *row.StartedAt
 	minOffset, maxOffset := math.Inf(1), 0.0
 	for _, segment := range row.Segments {
-		if segment.Start < 0 || segment.End < segment.Start || segment.End >= float64(math.MaxInt64)/float64(time.Second) {
+		start, end := float64(segment.Start), float64(segment.End)
+		if start < 0 || end < start || end >= float64(math.MaxInt64)/float64(time.Second) {
 			continue
 		}
-		minOffset, maxOffset = min(minOffset, segment.Start), max(maxOffset, segment.End)
+		minOffset, maxOffset = min(minOffset, start), max(maxOffset, end)
 	}
 	switch {
 	case !math.IsInf(minOffset, 1):

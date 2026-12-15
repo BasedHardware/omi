@@ -13,20 +13,8 @@ var placeholderTitle = regexp.MustCompile(`(?i)^(?:[-—–….*\s]+|(?:new|unkn
 // zero-content batch_live_v1 placeholder reads as noise. unsure reports a row that qualifies
 // except for a title Python's fuller title check might still reject.
 func staleEmptyCapture(fields map[string]any, row storedDetail, segments int, now time.Time) (noise, unsure bool) {
-	if fields["status"] != "in_progress" || fields["record_lane_owner"] != "batch_live_v1" || fields["has_content"] != false ||
-		row.curated() || segments != 0 || row.Structured != nil && row.Structured.present() ||
-		fields["summary_due_at"] != nil && !truthy(fields["summary_completed_at"]) && !truthy(fields["summary_output_present"]) ||
-		fields["server_batch_audio_start"] != nil || fields["server_batch_audio_end"] != nil || fields["finalization_status"] == "dead_letter" {
+	if !emptyPlaceholder(fields, row, segments) {
 		return false, false
-	}
-	for _, key := range []string{
-		"record_projection_revision", "record_audio_partial", "record_upload_failed", "record_upload_sessions",
-		"record_admitted_at", "home_transcription_queue_observed_at", "deleted", "discarded", "is_locked",
-		"sync_merged_into", "summary_output_present", "summary_completed_at", "sync_content_revision",
-	} {
-		if truthy(fields[key]) {
-			return false, false
-		}
 	}
 	for _, key := range []string{"home_transcription_deadline_at", "episode_transcription_deadline_at"} {
 		if deadline, ok := fields[key].(time.Time); ok && deadline.After(now) {
@@ -56,6 +44,26 @@ func staleEmptyCapture(fields map[string]any, row storedDetail, segments int, no
 		}
 	}
 	return true, false
+}
+
+// emptyPlaceholder is applies()'s content and lifecycle test, before its clock.
+func emptyPlaceholder(fields map[string]any, row storedDetail, segments int) bool {
+	if fields["status"] != "in_progress" || fields["record_lane_owner"] != "batch_live_v1" || fields["has_content"] != false ||
+		row.curated() || segments != 0 || row.Structured != nil && row.Structured.present() ||
+		fields["summary_due_at"] != nil && !truthy(fields["summary_completed_at"]) && !truthy(fields["summary_output_present"]) ||
+		fields["server_batch_audio_start"] != nil || fields["server_batch_audio_end"] != nil || fields["finalization_status"] == "dead_letter" {
+		return false
+	}
+	for _, key := range []string{
+		"record_projection_revision", "record_audio_partial", "record_upload_failed", "record_upload_sessions",
+		"record_admitted_at", "home_transcription_queue_observed_at", "deleted", "discarded", "is_locked",
+		"sync_merged_into", "summary_output_present", "summary_completed_at", "sync_content_revision",
+	} {
+		if truthy(fields[key]) {
+			return false
+		}
+	}
+	return true
 }
 
 // present is backend/utils/conversations/summary_delivery.py present().
