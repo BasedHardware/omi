@@ -82,10 +82,11 @@ func TestBatchRejectsBeforeBoot(t *testing.T) {
 	}
 	for _, effect := range []apix.Effect{apix.EffectMutation, apix.EffectReadWithCache} {
 		reg := registeredUnits()
-		r := &reg[0].Declaration.Routes[0]
+		i := slices.IndexFunc(reg, func(d UnitDescriptor) bool { return d.Declaration.Name == "edge" })
+		r := &reg[i].Declaration.Routes[0]
 		r.Policy.Effect = effect
 		if effect == apix.EffectMutation {
-			reg[0].CacheReads[RouteKey{r.Method, r.Pattern}] = true
+			reg[i].CacheReads[RouteKey{r.Method, r.Pattern}] = true
 		}
 		if _, err := reg.resolve(ModeReadOnly, []string{"edge"}); err == nil {
 			t.Fatalf("accepted effect %v", effect)

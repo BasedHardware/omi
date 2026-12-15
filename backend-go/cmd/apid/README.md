@@ -1,5 +1,11 @@
 # Candidate control proof
 
+**Adding or changing a unit** (keeps unit PRs from conflicting with each other):
+1. Register it in `registeredUnits` (`selection.go`) in unit-name order, and in `requiresRedis` (`registry.go`), one name per line, sorted, if it needs no Redis.
+2. Run `go test ./cmd/apid -run TestCombinedInventory -update` to rewrite `testdata/routes.jsonl`.
+3. Add or change the unit's one row in the [unit table](#local-registry-and-docker-proof), in name order; the test prints the expected row.
+4. Never hand-edit a route count anywhere: totals are not written down, and the smoke script derives its allowlist.
+
 Run from `backend-go` with a loopback Firestore emulator and an RSA public JWKS
 for test Firebase tokens. Only the `apidfixture` build reads the fixture key set;
 the production binary (no build tag) verifies against Google's published keys
@@ -48,21 +54,20 @@ go run ./cmd/apid --dump-routes --mode=read-only
 ./scripts/smoke-apid.sh
 ```
 
-The registry includes the 23 D4 units and the nine first-party GETs from
-integrations plus two full-mode userstail routes, the receipt long poll
-([synchttp-receipts-wait](#synchttp-receipts-wait)), the Go Batch status poll
-([synchttp-status-poll](#synchttp-status-poll)) and the task-presence POST. Its 272 routes include 147 read handlers (117 pure and 30 with
-cache access). By HTTP method these are **134 GETs**, 12 POSTs and one HEAD.
-The other 125 handlers declare mutations, including 21 GETs.
+[`testdata/routes.jsonl`](testdata/routes.jsonl) pins every registered route, one
+read-only dump row per line: unit, method, path, effect, `auth_activity` and
+`mountable_in_mode`. `TestCombinedInventory` compares it with the registry and checks the
+unit table below against the same rows. After adding or changing a route, run
+`go test ./cmd/apid -run TestCombinedInventory -update` and add the unit's table row; a unit
+added on another branch then touches other lines. Totals are not written down: count them
+from the file.
 
-Of the 134 read GETs, 33 declare `auth_activity=with_activity_hooks`.
-They require full mode because admission can write. The emulator hook counts
-admissions without storing device hints or recovering content. The four
-developer-key integrations routes remain outside this proof.
+Read GETs that declare `auth_activity=with_activity_hooks` require full mode because
+admission can write. The emulator hook counts admissions without storing device hints or
+recovering content. The four developer-key integrations routes remain outside this proof.
 
-Read-only serving admits 114 routes, including 101 GETs. It permits 88 pure
-reads and 26 cache reads approved by exact unit, method and path. The dump
-marks excluded routes with `mountable_in_mode=false`. Mixed units bind only
+Read-only serving admits pure reads and the cache reads approved by exact unit, method and
+path. The dump marks excluded routes with `mountable_in_mode=false`. Mixed units bind only
 the eligible subset. Selecting a full-only unit rejects the entire read-only
 allowlist before any client opens.
 
@@ -96,10 +101,10 @@ allowlist before any client opens.
 | users | 18 | 9 | 9 | 9 | 9 |
 | userstail | 2 | 0 | 0 | 0 | 0 |
 | workstreams | 15 | 5 | 5 | 0 | 0 |
-| **Total** | 272 | 147 | 134 | 114 | 101 |
 
 The smoke script builds Dockerfile.apid and compares the host and container
-JSON byte for byte for both inventories and the 20-unit read allowlist.
+JSON byte for byte for both inventories and the read allowlist (every unit with a
+mountable route in `testdata/routes.jsonl`), and requires the read-only dump to equal that file.
 It runs the image as 65532:65532 with networking disabled and a read-only
 root filesystem. To include HTTP admission checks against disposable stores, run
 
