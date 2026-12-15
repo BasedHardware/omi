@@ -689,7 +689,7 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
         if go_accepted is not None and isinstance(finished, datetime) and finished.timestamp() <= current:
             go_batch_latency = max(0, current - max(go_accepted, finished.timestamp()))
         batch_source = batch_rollout.SUMMARY_SOURCE.get()
-        batch_closed = _batch_close_clock(existing, current, batch_source) if rich and batch_source else None
+        batch_closed = _batch_close_clock(existing, finished, current, batch_source) if rich and batch_source else None
         ordinary_sync = (
             closed_latency is not None
             and not existing.get('sync_batch_session_id')
@@ -715,18 +715,23 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
 
 
 def _batch_close_clock(
-    row: Mapping[str, Any], current: float, source: tuple[str, float]
+    row: Mapping[str, Any], finish: Any, current: float, source: tuple[str, float]
 ) -> tuple[str, str, float | None]:
     engine, accepted = source
-    speech = _timestamp(row.get('last_speech_at'))
-    finished = _timestamp(row.get('finished_at'))
-    if speech is None or finished is None:
+    # Both assignment engines persist the canonical recorded end for uploaded
+    # audio. A row with only finished_at cannot prove where the capture ended.
+    close = row.get('sync_recorded_end_at')
+    if close is None:
+        close = row.get('last_speech_at')
+    closed = _timestamp(close)
+    finished = _timestamp(finish)
+    if closed is None or finished is None:
         return engine, 'missing_clock', None
-    if max(speech, finished, accepted) > current:
+    if row.get('capture_time_trust') == 'untrusted' or max(closed, finished, accepted) > current:
         return engine, 'invalid_clock', None
-    if speech != finished:
+    if closed != finished:
         return engine, 'finish_mismatch', None
-    return engine, 'observed', current - speech
+    return engine, 'observed', current - closed
 
 
 def python_ordinary_sync_source(row: Mapping[str, Any], *, status: str) -> bool:
@@ -788,7 +793,9 @@ def emit(receipt: Row | None) -> None:
     if receipt['present'] and receipt.get('go_batch_latency') is not None:
         CLOSED_LATENCY.labels(receipt['lane'], 'go', 'batch_session').observe(receipt['go_batch_latency'])
     if receipt.get('batch_rollout_closed') is not None:
-        batch_rollout.observe_closed_to_summary(*receipt['batch_rollout_closed'])
+        engine, outcome, seconds = receipt['batch_rollout_closed']
+        batch_rollout.observe_session(engine, 'ok')
+        batch_rollout.observe_closed_to_summary(engine, outcome, seconds)
     if receipt['present']:
         observe_processed(receipt['lane'], receipt.get('processed'))
     elif receipt.get('unsummarized'):
