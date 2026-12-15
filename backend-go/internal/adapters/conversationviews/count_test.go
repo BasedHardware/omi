@@ -120,6 +120,9 @@ func TestCountAndNoiseAnswerAsPython(t *testing.T) {
 		// n1 and n2; n3 (deleted: 1) and n4 (user_kept "yes") are excluded by truthiness.
 		{"noise with tombstones", "/v1/conversations/hidden-noise-counts?start_date=2026-01-01T00:00:00Z&end_date=2026-01-31T00:00:00Z", seedNoise, 200,
 			`{"days":[{"date":"2026-01-02","count":2}],"end_date":"2026-01-31T00:00:00Z","start_date":"2026-01-01T00:00:00Z","total":2,"truncated":false,"tz":"UTC"}`, 4},
+		// Pydantic echoes a fractional bound with six digits.
+		{"noise fractional bounds", "/v1/conversations/hidden-noise-counts?start_date=2026-01-01T00:00:00.12Z&end_date=2026-01-31T00:00:00Z", seedNoise, 200,
+			`{"days":[{"date":"2026-01-02","count":2}],"end_date":"2026-01-31T00:00:00Z","start_date":"2026-01-01T00:00:00.120000Z","total":2,"truncated":false,"tz":"UTC"}`, 4},
 		// 1,001 noise rows: Python reads 1,001, counts the first 1,000, truncated.
 		{"noise truncated", "/v1/conversations/hidden-noise-counts?start_date=2026-02-01T00:00:00Z&end_date=2026-03-01T12:00:00Z", func(t *testing.T, b docstoretest.Bench) {
 			t.Helper()

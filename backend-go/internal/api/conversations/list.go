@@ -338,7 +338,7 @@ func collectionRoutes(reader collectionReader, policy apix.Policy, clk clock.Clo
 			func(ctx context.Context, call apix.Call, q NoiseQuery) (map[string]any, error) {
 				counts, err := reader.NoiseCounts(ctx, call, q)
 				return map[string]any{"days": counts.Days, "total": counts.Total, "truncated": counts.Truncated,
-					"start_date": q.Start, "end_date": q.End, "tz": q.Zone.String()}, responseError(err)
+					"start_date": wireTime(q.Start), "end_date": wireTime(q.End), "tz": q.Zone.String()}, responseError(err)
 			}, jsonOutput)},
 	}
 }
