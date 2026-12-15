@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Exercise candidate construction against disposable Git histories."""
+
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from prepare_mobile_patch import git, prepare
+
+
+class CandidateTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(tmp.name)
+        identity = patch.dict(
+            os.environ,
+            GIT_AUTHOR_NAME="fixture",
+            GIT_AUTHOR_EMAIL="fixture@example.org",
+            GIT_COMMITTER_NAME="fixture",
+            GIT_COMMITTER_EMAIL="fixture@example.org",
+        )
+        identity.start()
+        self.addCleanup(identity.stop)
+        git("init", "-q", "-b", "main")
+        self.base = self.commit("app/lib/start.dart", "original")
+        self.native = self.commit("app/ios/Runner/AppDelegate.swift")
+        self.fix = self.commit("app/lib/start.dart", "fixed")
+
+    def commit(self, name, text="added"):
+        path = Path(name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text + "\n")
+        git("add", "--", name)
+        git("commit", "-qm", "test")
+        git("update-ref", "refs/remotes/origin/main", "HEAD")
+        return git("rev-parse", "HEAD").decode().strip()
+
+    def test_omits_intervening_native_code_and_preserves_user_index(self):
+        extra = self.commit("app/lib/more.dart")
+        Path("app/lib/start.dart").write_text("in progress")
+        git("add", "app/lib/start.dart")
+        before = git("write-tree")
+        result = prepare(self.base, [self.fix, extra])
+        self.assertEqual(result, prepare(self.base, [self.fix, extra]))
+        self.assertEqual(git("write-tree"), before)
+        self.assertEqual(Path("app/lib/start.dart").read_text(), "in progress")
+        self.assertEqual(git("show", result["tree"] + ":app/lib/start.dart"), b"fixed\n")
+        self.assertEqual(
+            git("diff", "--name-only", self.base, result["tree"]).splitlines(),
+            [b"app/lib/more.dart", b"app/lib/start.dart"],
+        )
+
+    def test_rejects_invalid_sources_and_mixed_changes(self):
+        Path("app/lib/start.dart").write_text("mixed")
+        git("add", "app/lib/start.dart")
+        mixed = self.commit("app/pubspec.yaml")
+        link = Path("app/lib/external.dart")
+        link.symlink_to("start.dart")
+        git("add", str(link))
+        symlink = self.commit("app/lib/other.dart")
+        for fixes in (
+            [],
+            [self.fix[:8]],
+            ["a" * 40],
+            [self.fix, self.fix],
+            [self.native],
+            [self.fix, self.native],
+            [mixed],
+            [symlink],
+            [self.base],
+        ):
+            with self.subTest(fixes=fixes), self.assertRaises(ValueError):
+                prepare(self.base, fixes)
+
+    def test_rejects_conflicting_or_cancelled_fixes(self):
+        revert = self.commit("app/lib/start.dart", "original")
+        with self.assertRaises(subprocess.CalledProcessError):
+            prepare(self.base, [revert])
+        with self.assertRaises(ValueError):
+            prepare(self.base, [self.fix, revert])
+
+    def test_branch_has_exact_parent_and_never_moves(self):
+        result = prepare(self.base, [self.fix], create_branch=True)
+        branch = result["branch"]
+        self.assertEqual(git("rev-parse", branch + "^").decode().strip(), self.base)
+        self.assertEqual(git("rev-parse", branch + "^{tree}").decode().strip(), result["tree"])
+        with self.assertRaises(subprocess.CalledProcessError):
+            prepare(self.base, [self.fix], create_branch=True)
+        self.assertEqual(git("rev-parse", branch).decode().strip(), result["commit"])
+        self.assertEqual(git("branch", "--show-current"), b"main\n")
+
+
+if __name__ == "__main__":
+    unittest.main()
