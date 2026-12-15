@@ -43,7 +43,7 @@ type sidecarReveal struct {
 
 // revealSegments is reveal_segments(segments, uid). Python reveals a multipart transcript one
 // part at a time; readmodel.Transcript carries no part boundaries, so a multipart transcript
-// is revealed here as one part (see the package README).
+// is revealed here as one part: its per-part caps apply to the whole list (a known gap).
 func revealSegments(segments []any, owner string, c crypt.Codec, now time.Time) {
 	r := sidecarReveal{owner: owner, codec: c, now: float64(now.UnixNano()) / 1e9, scopes: map[string]bool{}}
 	for index, item := range segments {

@@ -199,24 +199,24 @@ func truncateOnWordBoundary(text string) string {
 }
 
 // zoneName is home_titles._zone: a failed zone read renders in UTC; only a spent read budget
-// fails the row.
-func zoneName(timeZone func() (*string, error)) (*string, error) {
+// fails the row. No zone is "", which fallback_title also reads as none.
+func zoneName(timeZone func() (*string, error)) (string, error) {
 	if timeZone == nil {
-		return nil, nil
+		return "", nil
 	}
 	zone, err := timeZone()
 	if isBudget(err) {
-		return nil, fmt.Errorf("rowprep: time zone: %w", err)
+		return "", fmt.Errorf("rowprep: time zone: %w", err)
 	}
-	if err != nil {
-		return nil, nil
+	if err != nil || zone == nil {
+		return "", nil
 	}
-	return zone, nil
+	return *zone, nil
 }
 
 // fallbackTitle is deterministic_minimum.fallback_title: "Recording · 3:14 PM" in the zone, or
 // in UTC when the zone is absent or unknown; "Recording" with no time.
-func fallbackTitle(started any, zone *string) (string, error) {
+func fallbackTitle(started any, zone string) (string, error) {
 	const label = "Recording"
 	if started == nil {
 		return label, nil
@@ -226,8 +226,8 @@ func fallbackTitle(started any, zone *string) (string, error) {
 		return "", fmt.Errorf("rowprep: title time is a %T: %w", started, errPython)
 	}
 	moment = moment.UTC()
-	if zone != nil && *zone != "" && *zone != "Local" {
-		if loc, err := time.LoadLocation(*zone); err == nil {
+	if zone != "" && zone != "Local" {
+		if loc, err := time.LoadLocation(zone); err == nil {
 			moment = moment.In(loc)
 		}
 	}

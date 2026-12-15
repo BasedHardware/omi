@@ -104,7 +104,7 @@ func applyManualAssignments(segments []any, receipt map[string]any) ([]any, erro
 		if err != nil {
 			return nil, err
 		}
-		if labels == nil {
+		if len(labels) == 0 {
 			continue
 		}
 		if result == nil {
@@ -120,12 +120,12 @@ func applyManualAssignments(segments []any, receipt map[string]any) ([]any, erro
 	return result, nil
 }
 
-// manualLabels returns the five fields the winning decision writes, or nil when there is no
+// manualLabels returns the five fields the winning decision writes, or none when there is no
 // decision, an excerpt "not me" spares another person, or the segment already carries them.
 func manualLabels(segment, receipt map[string]any, rejected map[int64]map[string]any) (map[string]any, error) {
 	decision, err := assignmentDecision(segment, receipt, rejected)
-	if decision == nil || err != nil {
-		return nil, err
+	if len(decision) == 0 || err != nil {
+		return map[string]any{}, err
 	}
 	if truthy(decision["segment_only"]) {
 		rejection, err := mapping(decision["rejection"])
@@ -133,7 +133,7 @@ func manualLabels(segment, receipt map[string]any, rejected map[int64]map[string
 			return nil, err
 		}
 		if equal(rejection["kind"], "not_me") && !truthy(segment["is_user"]) && truthy(segment["person_id"]) {
-			return nil, nil
+			return map[string]any{}, nil
 		}
 	}
 	isUser, personID := truthy(decision["is_user"]), decision["person_id"]
@@ -153,7 +153,7 @@ func manualLabels(segment, receipt map[string]any, rejected map[int64]map[string
 	if equal(segment["is_user"], isUser) && equal(segment["person_id"], personID) &&
 		equal(segment["speaker_identity_status"], status) && segment["speaker_match_source"] == nil &&
 		equal(segment["speaker_label_source"], source) {
-		return nil, nil
+		return map[string]any{}, nil
 	}
 	return map[string]any{
 		"is_user": isUser, "person_id": personID, "speaker_identity_status": status,
@@ -223,7 +223,7 @@ func generation(entry map[string]any) any {
 func recordingVoiceDecision(segment, receipt map[string]any) (map[string]any, error) {
 	scope, label := segment["speaker_id_scope"], segment["speaker"]
 	if !truthy(scope) || !truthy(label) {
-		return nil, nil
+		return map[string]any{}, nil
 	}
 	scopeJSON, err := compactJSON(scope)
 	if err != nil {
@@ -282,7 +282,7 @@ func rejectedSpeakers(receipt map[string]any) (map[int64]map[string]any, error) 
 		if err != nil {
 			return nil, err
 		}
-		if rejection != nil {
+		if len(rejection) > 0 {
 			rejected[id] = rejection
 		}
 	}
@@ -317,7 +317,7 @@ func standingRejection(entries []map[string]any) (map[string]any, error) {
 		}
 	}
 	if rejection == nil {
-		return nil, nil
+		return map[string]any{}, nil
 	}
 	order, err := compare(positive, generation(rejection))
 	if err != nil || !order.le() {

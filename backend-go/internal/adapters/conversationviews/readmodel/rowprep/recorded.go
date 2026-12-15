@@ -16,14 +16,14 @@ import (
 // hydrate is {**data, **span_fields(data)}.
 func hydrate(data map[string]any) error {
 	span, err := conversationSpan(data)
-	if err != nil || span == nil {
+	if err != nil {
 		return err
 	}
 	maps.Copy(data, span)
 	return nil
 }
 
-// conversationSpan is conversation_span(row).model_dump(), or nil where it returns None.
+// conversationSpan is conversation_span(row).model_dump(), or no fields where it returns None.
 func conversationSpan(row map[string]any) (map[string]any, error) {
 	start, end := utcTime(row["recorded_start"]), utcTime(row["recorded_end"])
 	arrival := utcTime(row["arrival_at"])
@@ -41,13 +41,13 @@ func conversationSpan(row map[string]any) (map[string]any, error) {
 		return spanFields(*start, *end, arrival, clock), nil
 	}
 	if row["recorded_start"] != nil || row["recorded_end"] != nil {
-		return nil, nil
+		return map[string]any{}, nil
 	}
 	origin := utcTime(row["started_at"])
 	segments := normalizedSegments(row)
 	placed := recordedSpan(origin, segments)
 	if origin == nil {
-		return nil, nil
+		return map[string]any{}, nil
 	}
 	live, err := liveRecording(row)
 	if err != nil {

@@ -434,7 +434,9 @@ func intOrBool(v any) (int64, bool) {
 func parseInt(s string) (int64, bool) {
 	s = strip(s)
 	negative := strings.HasPrefix(s, "-")
-	s = strings.TrimLeft(s, "+-")
+	if negative || strings.HasPrefix(s, "+") {
+		s = s[1:]
+	}
 	if strings.HasPrefix(s, "_") || strings.HasSuffix(s, "_") || strings.Contains(s, "__") {
 		return 0, false
 	}
@@ -464,7 +466,7 @@ func decimalDigits(s string) (string, bool) {
 		if !ok {
 			return "", false
 		}
-		b.WriteByte(byte('0' + d))
+		b.WriteString(strconv.Itoa(d))
 	}
 	out := strings.TrimLeft(b.String(), "0")
 	if out == "" {

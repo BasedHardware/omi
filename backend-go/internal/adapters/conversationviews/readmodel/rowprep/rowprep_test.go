@@ -57,10 +57,11 @@ type budgetError struct{}
 func (budgetError) Error() string         { return "list read budget exhausted" }
 func (budgetError) BudgetExhausted() bool { return true }
 
-func (f oracleFact) answer() (any, error) {
+func (f oracleFact) answer(t *testing.T) (any, error) {
+	t.Helper()
 	switch f.Error {
 	case "":
-		return decodeValue(f.Value)
+		return decodeValue(t, f.Value), nil
 	case "budget":
 		return nil, budgetError{}
 	default:
@@ -88,7 +89,7 @@ func runCase(t *testing.T, codec crypt.Codec, tc oracleCase) {
 	t.Helper()
 	stored, transcript, now := caseInput(t, tc)
 	calls := map[string]int{}
-	facts := caseFacts(tc, calls)
+	facts := caseFacts(t, tc, calls)
 	row, present, err := Prepare(stored, transcript, tc.Owner, codec, pythonReveal(codec, tc.Owner), facts, now)
 	switch {
 	case tc.Want.Error == "budget":
@@ -102,10 +103,7 @@ func runCase(t *testing.T, codec crypt.Codec, tc oracleCase) {
 	case err != nil:
 		t.Fatalf("Python answered a row; Go failed: %v", err)
 	default:
-		want, err := decodeValue(tc.Want.Row)
-		if err != nil {
-			t.Fatal(err)
-		}
+		want := decodeValue(t, tc.Want.Row)
 		if want == nil {
 			if present {
 				t.Fatalf("Python read the row as None; Go served it")
@@ -128,22 +126,14 @@ func runCase(t *testing.T, codec crypt.Codec, tc oracleCase) {
 
 func caseInput(t *testing.T, tc oracleCase) (readmodel.Stored, readmodel.Transcript, time.Time) {
 	t.Helper()
-	fieldsValue, err := decodeValue(tc.Fields)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fields, _ := fieldsValue.(map[string]any)
+	fields, _ := decodeValue(t, tc.Fields).(map[string]any)
 	id, _ := fields["id"].(string)
 	transcript := readmodel.Transcript{
 		Form:    readmodel.TranscriptForm(tc.Transcript.Form),
 		Outcome: readmodel.TranscriptOutcome(tc.Transcript.Outcome),
 	}
 	if len(tc.Transcript.Segments) > 0 && string(tc.Transcript.Segments) != "null" {
-		segments, err := decodeValue(tc.Transcript.Segments)
-		if err != nil {
-			t.Fatal(err)
-		}
-		transcript.Segments, _ = segments.([]any)
+		transcript.Segments, _ = decodeValue(t, tc.Transcript.Segments).([]any)
 	}
 	now, err := time.Parse(time.RFC3339Nano, tc.Now)
 	if err != nil {
@@ -152,11 +142,12 @@ func caseInput(t *testing.T, tc oracleCase) (readmodel.Stored, readmodel.Transcr
 	return readmodel.Stored{ID: id, Fields: fields}, transcript, now
 }
 
-func caseFacts(tc oracleCase, calls map[string]int) readmodel.OwnerFacts {
+func caseFacts(t *testing.T, tc oracleCase, calls map[string]int) readmodel.OwnerFacts {
+	t.Helper()
 	return readmodel.OwnerFacts{
 		TimeZone: func() (*string, error) {
 			calls["time_zone"]++
-			v, err := tc.TimeZone.answer()
+			v, err := tc.TimeZone.answer(t)
 			if err != nil || v == nil {
 				return nil, err
 			}
@@ -165,7 +156,7 @@ func caseFacts(tc oracleCase, calls map[string]int) readmodel.OwnerFacts {
 		},
 		SuggestableVoices: func() (map[string]bool, error) {
 			calls["suggestable"]++
-			v, err := tc.Suggestable.answer()
+			v, err := tc.Suggestable.answer(t)
 			if err != nil {
 				return nil, err
 			}
@@ -179,7 +170,7 @@ func caseFacts(tc oracleCase, calls map[string]int) readmodel.OwnerFacts {
 		},
 		Overlay: func(string, any) ([]any, error) {
 			calls["overlay"]++
-			v, err := tc.Overlay.answer()
+			v, err := tc.Overlay.answer(t)
 			if err != nil {
 				return nil, err
 			}
@@ -231,108 +222,97 @@ func inflateJSON(blob []byte) (any, error) {
 }
 
 // decodeValue reads the Firestore REST Value encoding the oracle (and the parity taps) write.
-func decodeValue(raw json.RawMessage) (any, error) {
+func decodeValue(t *testing.T, raw json.RawMessage) any {
+	t.Helper()
 	if len(raw) == 0 || string(raw) == "null" {
-		return nil, nil
+		return nil
 	}
 	var tagged map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &tagged); err != nil {
-		return nil, err
-	}
+	must(t, json.Unmarshal(raw, &tagged))
 	for kind, body := range tagged {
-		return decodeTagged(kind, body)
+		return decodeTagged(t, kind, body)
 	}
-	return nil, errors.New("empty value")
+	t.Fatalf("empty value %s", raw)
+	return nil
 }
 
-func decodeTagged(kind string, body json.RawMessage) (any, error) {
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func decodeTagged(t *testing.T, kind string, body json.RawMessage) any {
+	t.Helper()
+	var s string
 	switch kind {
 	case "nullValue":
-		return nil, nil
+		return nil
 	case "booleanValue":
 		var b bool
-		return b, json.Unmarshal(body, &b)
-	case "integerValue":
-		var s string
-		if err := json.Unmarshal(body, &s); err != nil {
-			return nil, err
-		}
-		return strconv.ParseInt(s, 10, 64)
+		must(t, json.Unmarshal(body, &b))
+		return b
 	case "doubleValue":
-		return decodeDouble(body)
-	case "timestampValue":
-		var s string
-		if err := json.Unmarshal(body, &s); err != nil {
-			return nil, err
-		}
-		return time.Parse(time.RFC3339Nano, s)
-	case "stringValue":
-		var s string
-		return s, json.Unmarshal(body, &s)
-	case "bytesValue":
-		var s string
-		if err := json.Unmarshal(body, &s); err != nil {
-			return nil, err
-		}
-		return base64.StdEncoding.DecodeString(s)
+		return decodeDouble(t, body)
 	case "arrayValue":
-		return decodeArray(body)
+		var a struct {
+			Values []json.RawMessage `json:"values"`
+		}
+		must(t, json.Unmarshal(body, &a))
+		out := make([]any, len(a.Values))
+		for i, item := range a.Values {
+			out[i] = decodeValue(t, item)
+		}
+		return out
 	case "mapValue":
-		return decodeMap(body)
+		var m struct {
+			Fields map[string]json.RawMessage `json:"fields"`
+		}
+		must(t, json.Unmarshal(body, &m))
+		out := make(map[string]any, len(m.Fields))
+		for k, item := range m.Fields {
+			out[k] = decodeValue(t, item)
+		}
+		return out
 	}
-	return nil, fmt.Errorf("unknown value kind %q", kind)
+	must(t, json.Unmarshal(body, &s))
+	switch kind {
+	case "integerValue":
+		n, err := strconv.ParseInt(s, 10, 64)
+		must(t, err)
+		return n
+	case "timestampValue":
+		ts, err := time.Parse(time.RFC3339Nano, s)
+		must(t, err)
+		return ts
+	case "stringValue":
+		return s
+	case "bytesValue":
+		b, err := base64.StdEncoding.DecodeString(s)
+		must(t, err)
+		return b
+	}
+	t.Fatalf("unknown value kind %q", kind)
+	return nil
 }
 
-func decodeDouble(body json.RawMessage) (any, error) {
+func decodeDouble(t *testing.T, body json.RawMessage) float64 {
+	t.Helper()
 	var s string
 	if json.Unmarshal(body, &s) == nil {
 		switch s {
 		case "NaN":
-			return math.NaN(), nil
+			return math.NaN()
 		case "Infinity":
-			return math.Inf(1), nil
+			return math.Inf(1)
 		case "-Infinity":
-			return math.Inf(-1), nil
+			return math.Inf(-1)
 		}
 	}
 	var f float64
-	return f, json.Unmarshal(body, &f)
-}
-
-func decodeArray(body json.RawMessage) (any, error) {
-	var a struct {
-		Values []json.RawMessage `json:"values"`
-	}
-	if err := json.Unmarshal(body, &a); err != nil {
-		return nil, err
-	}
-	out := make([]any, len(a.Values))
-	for i, item := range a.Values {
-		v, err := decodeValue(item)
-		if err != nil {
-			return nil, err
-		}
-		out[i] = v
-	}
-	return out, nil
-}
-
-func decodeMap(body json.RawMessage) (any, error) {
-	var m struct {
-		Fields map[string]json.RawMessage `json:"fields"`
-	}
-	if err := json.Unmarshal(body, &m); err != nil {
-		return nil, err
-	}
-	out := make(map[string]any, len(m.Fields))
-	for k, item := range m.Fields {
-		v, err := decodeValue(item)
-		if err != nil {
-			return nil, err
-		}
-		out[k] = v
-	}
-	return out, nil
+	must(t, json.Unmarshal(body, &f))
+	return f
 }
 
 // difference reports the first place got differs from want, with types compared strictly
