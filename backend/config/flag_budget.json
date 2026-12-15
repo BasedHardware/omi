@@ -26,6 +26,11 @@
   "seed_review_by": "2026-11-15",
   "budget": 147,
   "names": {
+    "K_SERVICE": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-15",
+      "reason": "Cloud Run service identity gates long Finish provider telemetry to Integration (SCA-4434)"
+    },
     "BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED": {
       "owner": "Goal: Churn",
       "review_by": "2027-01-15",
