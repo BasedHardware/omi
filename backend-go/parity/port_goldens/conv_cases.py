@@ -592,6 +592,139 @@ def hidden_run_cases(recorded: dict) -> list[dict]:
     return cases
 
 
+def budget_owner() -> Owner:
+    """Twelve plain rows, then a multipart row (two parts) and three more plain rows."""
+    owner = Owner('uid-test-conv-budget')
+    for n in range(12):
+        owner.row(f'b{n:02d}', BASE - timedelta(minutes=n))
+    return owner
+
+
+def budget_cases(recorded: dict) -> list[dict]:
+    """Request budgets cut mid-page: the document limit on plain rows (and the page after it, on the
+    cursor Python returns), the limit inside a multipart row's parts, and a zero read budget."""
+    plain = budget_owner()
+    parts = Owner('uid-test-conv-budget-parts')
+    for n in range(3):
+        parts.row(f'p{n}', BASE - timedelta(minutes=n))
+    parts.multipart('p-multipart', BASE - timedelta(minutes=3))
+    for n in range(4, 7):
+        parts.row(f'p{n}', BASE - timedelta(minutes=n))
+    legacy = [['X-Omi-Home-Page-Mode', 'legacy']]
+    docs = lambda n: {'OMI_LIST_READ_MAX_DOCUMENTS': str(n)}  # noqa: E731
+    cases = [
+        case(
+            'budget-docs-home-page1',
+            plain,
+            HOME,
+            headers=legacy,
+            env=docs(5),
+            note='the document limit runs out mid-page on plain rows',
+        ),
+        case(
+            'budget-docs-scripts-parts-last',
+            parts,
+            SCRIPTS,
+            env=docs(5),
+            note='the part loader takes the last document; the next row cuts the page',
+        ),
+        case(
+            'budget-docs-scripts-parts-loader',
+            parts,
+            SCRIPTS,
+            env=docs(4),
+            note="the part loader's reservation exceeds the documents left",
+        ),
+        case(
+            'budget-deadline-zero',
+            plain,
+            HOME,
+            headers=legacy,
+            env={'OMI_LIST_READ_BUDGET_SECONDS': '0'},
+            note='a zero read budget: the deadline refuses the first read',
+        ),
+    ]
+    previous = recorded.get(f'{UNIT}-budget-docs-home-page1') or {}
+    token = (previous.get('then') or {}).get('headers', {}).get('x-omi-next-cursor')
+    if token:
+        cases.append(
+            case(
+                'budget-docs-home-page2',
+                plain,
+                HOME + [['cursor', token]],
+                headers=legacy,
+                env=docs(5),
+                note='the page after a truncated page, on the cursor Python returned',
+            )
+        )
+    return cases
+
+
+def sidecar_owner() -> Owner:
+    """Speaker-grouping sidecars as the write encoder seals them (protect_segments)."""
+    import zlib
+
+    owner = Owner('uid-test-conv-sidecar')
+    later = (CLOCK + timedelta(days=7)).timestamp()
+    earlier = (CLOCK - timedelta(hours=1)).timestamp()
+
+    def segment(ident: str, n: int, **grouping) -> dict:
+        return dict(
+            id=ident,
+            text=f'Synthetic line {n}.',
+            speaker=f'SPEAKER_0{n % 2}',
+            speaker_id=n % 2,
+            is_user=n % 2 == 0,
+            start=n * 2.5,
+            end=n * 2.5 + 2.0,
+            **grouping,
+        )
+
+    def provider(n: int) -> dict:
+        return {'id': n % 2, 'scope': 'provider', 'provider': 'deepgram'}
+
+    segments = [
+        # accepted: provider speaker and a live shadow
+        segment(
+            'sc-s0',
+            0,
+            provider_speaker=provider(0),
+            speaker_grouping_shadow={'v1': 'same'},
+            speaker_grouping_shadow_expires_at=later,
+        ),
+        # accepted, but the shadow is past its expiry: only provider_speaker is restored
+        segment(
+            'sc-s1',
+            1,
+            provider_speaker=provider(1),
+            speaker_grouping_shadow={'v1': 'split'},
+            speaker_grouping_shadow_expires_at=earlier,
+        ),
+        segment('sc-s2', 2),
+    ]
+    owner.row('sc-sealed', BASE, transcript_segments=segments)
+    # A rejected record: the same sealed sidecars, swapped between their segments (a binding failure).
+    owner.row('sc-swapped', BASE - timedelta(minutes=1), transcript_segments=copy.deepcopy(segments))
+    path = f'users/{owner.uid}/conversations/sc-swapped'
+    stored = owner.docs[path]
+    raw = json.loads(zlib.decompress(stored['transcript_segments']))
+    raw[0]['speaker_grouping_internal'], raw[1]['speaker_grouping_internal'] = (
+        raw[1]['speaker_grouping_internal'],
+        raw[0]['speaker_grouping_internal'],
+    )
+    owner.docs[path] = dict(stored, transcript_segments=zlib.compress(json.dumps(raw).encode('utf-8')))
+    return owner
+
+
+def sidecar_cases() -> list[dict]:
+    owner = sidecar_owner()
+    return [
+        case('scripts-sidecar', owner, SCRIPTS, note='speaker-grouping sidecars: sealed, expired shadow, swapped'),
+        detail('detail-sidecar-sealed', owner, 'sc-sealed'),
+        detail('detail-sidecar-swapped', owner, 'sc-swapped'),
+    ]
+
+
 def detail_cases() -> list[dict]:
     owner = Owner('uid-test-conv-detail')
     live = dict(status='in_progress', private_cloud_sync_enabled=True)
@@ -671,6 +804,8 @@ def main(argv: list[str]) -> int:
         + detail_cases()
         + hold_cases()
         + hidden_run_cases(recorded)
+        + budget_cases(recorded)
+        + sidecar_cases()
     )
     seen = set()
     written = 0
