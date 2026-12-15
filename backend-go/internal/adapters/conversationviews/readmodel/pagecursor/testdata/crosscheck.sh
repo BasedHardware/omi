@@ -18,5 +18,5 @@ trap 'rm -f "$tmp"' EXIT
 "$py" -I "$here/oracle.py" mint --backend "$root/backend" > "$here/python_minted.json"
 (cd "$root/backend-go" && PAGECURSOR_EMIT="$tmp" go test "$pkg" -run '^TestEmitGoMinted$' -count=1)
 "$py" -I "$here/oracle.py" decode --backend "$root/backend" < "$tmp" > "$here/go_minted.json"
-(cd "$root/backend-go" && go test "$pkg" -count=1 -v | grep -E '^(--- FAIL|FAIL|ok|PASS)' || true)
+(cd "$root/backend-go" && go test "$pkg" -count=1)
 echo "crosscheck: origin/main $(git -C "$root" rev-parse --short=12 origin/main)"
