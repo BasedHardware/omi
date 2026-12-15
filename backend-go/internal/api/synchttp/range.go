@@ -9,9 +9,9 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
-// byteRange returns a half-open interval. Python clamps the requested
+// ByteRange returns a half-open interval. Python clamps the requested
 // end, accepts suffix ranges and rejects a list of ranges.
-func byteRange(spec string, size int) (int, int, bool) {
+func ByteRange(spec string, size int) (int, int, bool) {
 	raw, ok := strings.CutPrefix(spec, "bytes=")
 	left, right, split := strings.Cut(raw, "-")
 	if !ok || !split || strings.Contains(right, "-") {
@@ -39,6 +39,9 @@ func download(req PlaybackRequest, r Playback) output {
 		}
 		return output{Status: 307, Header: headers{"Location": r.Location}}
 	}
+	if r.State == "unavailable" && r.Poll == nil {
+		return detail(404, "Audio is unavailable")
+	}
 	if r.Missing {
 		return detail(404, "Audio chunks not found in storage")
 	}
@@ -50,20 +53,28 @@ func download(req PlaybackRequest, r Playback) output {
 		ext = req.Format
 	}
 	size := len(r.Audio)
+	if r.ObjectSize > 0 {
+		size = r.ObjectSize
+	}
 	o := reply(200, nil)
 	o.Header = headers{"Accept-Ranges": "bytes", "Cache-Control": "public, max-age=3600",
 		"Content-Disposition": fmt.Sprintf("attachment; filename=conversation_%s_audio_%s.%s", req.Conversation, req.FileID, ext)}
 	data := r.Audio
 	if req.Range != "" {
-		start, end, valid := byteRange(req.Range, size)
+		start, end, valid := ByteRange(req.Range, size)
 		if !valid {
 			o.Status = 416
+			o.Header["Content-Length"] = "0"
 			o.Header["Content-Range"] = fmt.Sprintf("bytes */%d", size)
 			return o
 		}
 		o.Status = 206
 		o.Header["Content-Range"] = fmt.Sprintf("bytes %d-%d/%d", start, end-1, size)
-		data = data[start:end]
+		if r.ObjectSize == 0 {
+			data = data[start:end]
+		} else if len(data) != end-start {
+			return unavailable()
+		}
 	}
 	o.Header["Content-Type"] = r.ContentType
 	if ext == "pcm" && len(data) > 32<<20 {

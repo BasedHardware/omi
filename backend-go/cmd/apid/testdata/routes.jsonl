@@ -179,6 +179,9 @@
 {"unit":"staged-tasks","method":"POST","path":"/v1/candidates/{candidate_id}/reject","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
 {"unit":"staged-tasks","method":"POST","path":"/v1/staged-tasks/migrate","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
 {"unit":"staged-tasks","method":"POST","path":"/v1/staged-tasks/migrate-conversation-items","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
+{"unit":"synchttp-audio","method":"GET","path":"/v1/sync/audio/{conversation_id}/urls","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
+{"unit":"synchttp-audio","method":"GET","path":"/v1/sync/audio/{conversation_id}/{audio_file_id}","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
+{"unit":"synchttp-audio","method":"POST","path":"/v1/sync/audio/{conversation_id}/precache","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"synchttp-receipts-wait","method":"POST","path":"/v2/sync-local-files/receipts/wait","effect":"read_with_cache","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
 {"unit":"synchttp-status-poll","method":"GET","path":"/v2/sync-local-files/{job_id}","effect":"read_with_cache","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
 {"unit":"synchttp-upload","method":"POST","path":"/v2/sync-local-files","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}

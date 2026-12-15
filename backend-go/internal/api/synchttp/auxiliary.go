@@ -3,6 +3,7 @@ package synchttp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,6 +27,10 @@ func fileID(files []map[string]any, id string) (string, bool) {
 }
 
 func (p Ports) play(ctx context.Context, c apix.Call, in apix.Input, path string) output {
+	return (audioHandler{p.Store, p.Aux}).play(ctx, c, in, path)
+}
+
+func (p audioHandler) play(ctx context.Context, c apix.Call, in apix.Input, path string) output {
 	r := PlaybackRequest{Action: strings.TrimPrefix(path, audio), Conversation: in.Path("conversation_id"), Range: in.Header("Range"), Format: "wav"}
 	if r.Action == "{audio_file_id}" && len(in.Query("format")) != 0 {
 		r.Format = query(in, "format")
@@ -33,15 +38,10 @@ func (p Ports) play(ctx context.Context, c apix.Call, in apix.Input, path string
 			return reply(422, fields{"detail": []fields{{"loc": []string{"query", "format"}, "type": "string_pattern_mismatch", "msg": "String should match pattern '^(wav|pcm)$'", "input": r.Format, "ctx": fields{"pattern": "^(wav|pcm)$"}}}})
 		}
 	}
-	var row struct {
-		Deleted bool             `firestore:"deleted"`
-		Locked  bool             `firestore:"is_locked"`
-		Files   []map[string]any `firestore:"audio_files"`
-		Epoch   any              `firestore:"playback_eager_epoch"`
-	}
+	var row AudioConversation
 	ok, err := p.Store.Load(ctx, c, "conversations", r.Conversation, &row)
 	if err != nil {
-		return unavailable()
+		return retryAfter(detail(503, "Audio playback temporarily unavailable"), 10)
 	}
 	if !ok || row.Deleted {
 		return detail(404, "Conversation not found")
@@ -50,6 +50,7 @@ func (p Ports) play(ctx context.Context, c apix.Call, in apix.Input, path string
 		return detail(402, "A paid plan is required to access this conversation.")
 	}
 	r.Files, r.Epoch = row.Files, row.Epoch
+	r.Snapshot = row
 	if r.Action == "{audio_file_id}" {
 		r.Action = "download"
 		var ready bool
@@ -64,16 +65,19 @@ func (p Ports) play(ctx context.Context, c apix.Call, in apix.Input, path string
 	return p.resolvePlayback(ctx, c, r)
 }
 
-func (p Ports) resolvePlayback(ctx context.Context, c apix.Call, r PlaybackRequest) output {
+func (p audioHandler) resolvePlayback(ctx context.Context, c apix.Call, r PlaybackRequest) output {
 	if r.Action == "precache" && len(r.Files) == 0 {
 		return playback(r, Playback{State: "no_audio", Message: "No audio files in conversation"})
 	}
 	result, err := p.Aux.Play(ctx, c, r)
+	if errors.Is(err, ErrUnavailable) || errors.Is(err, ErrDeleting) {
+		return retryAfter(detail(503, "Audio playback temporarily unavailable"), 10)
+	}
 	if err != nil && r.Action == "download" {
 		return detail(500, "Failed to download audio file")
 	}
 	if err != nil {
-		return unavailable()
+		return retryAfter(detail(503, "Audio playback temporarily unavailable"), 10)
 	}
 	return playback(r, result)
 }

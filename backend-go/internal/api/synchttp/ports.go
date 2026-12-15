@@ -120,6 +120,7 @@ type Experiments interface {
 
 // PlaybackRequest includes only owner-checked files.
 type PlaybackRequest struct {
+	Snapshot                                    AudioConversation
 	Action, Conversation, FileID, Format, Range string
 	Files                                       []map[string]any
 	Epoch                                       any
@@ -127,6 +128,9 @@ type PlaybackRequest struct {
 
 // Playback holds either cached metadata, pending state or a byte range.
 type Playback struct {
+	// ObjectSize is set only for a generation-pinned storage range. Audio already
+	// contains exactly the selected interval, or is empty for a 416.
+	ObjectSize                       int
 	State, Message                   string
 	Count                            *int
 	Files                            []AudioURL

@@ -86,6 +86,7 @@ func registeredUnits() registry {
 		mixed((*batch).frames, "/v1/conversations/{conversation_id}/shared/screenshots"),
 		readUnit(transcribehttp.AvailabilityDeclaration(), (*batch).sttAvailability),
 		mixed((*batch).tasks, "/v1/staged-tasks"),
+		full((*batch).syncAudio),
 		receiptsWait(),
 		statusPoll(),
 		full((*batch).syncUpload),

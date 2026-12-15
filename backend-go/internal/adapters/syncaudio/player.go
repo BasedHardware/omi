@@ -1,0 +1,225 @@
+package syncaudio
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+
+	gcs "google.golang.org/api/storage/v1"
+
+	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+)
+
+// Player binds private sync and derived storage. Artifacts selects Python's
+// cloud_tasks read contract. This reader never dispatches work to Python.
+type Player struct {
+	Objects    *gcs.ObjectsService
+	Sources    []string
+	Cache      string
+	Artifacts  bool
+	Clock      clock.Clock
+	Codec      crypt.Codec
+	NewDecoder func(int) (Decoder, error)
+	Sign       func(context.Context, string, time.Duration) (string, error)
+	CheckWrite func(context.Context, string, string) error
+	Store      synchttp.AudioReader
+}
+
+func segment(s string) bool {
+	return s != "" && s != "." && s != ".." && !strings.ContainsAny(s, "/\\\r\n\x00")
+}
+
+// Re-read the same projection under the deletion fence. A change of permissions,
+// pieces or source identity during a merge discards its result.
+func (s *Player) current(ctx context.Context, c apix.Call, r synchttp.PlaybackRequest) bool {
+	var now synchttp.AudioConversation
+	found, err := s.Store.Load(ctx, c, "conversations", r.Conversation, &now)
+	if err != nil || !found || now.Deleted || now.Locked || c.Err() != nil {
+		return false
+	}
+	before, err := json.Marshal(r.Snapshot)
+	if err != nil {
+		return false
+	}
+	after, err := json.Marshal(now)
+	return err == nil && bytes.Equal(before, after)
+}
+
+// Play never resolves a recording alias as an entire covering file: that could
+// expose deleted or out-of-window audio. Only the v3 window builder can do that.
+func (s *Player) Play(ctx context.Context, c apix.Call, r synchttp.PlaybackRequest) (synchttp.Playback, error) {
+	var out synchttp.Playback
+	if c.Err() != nil || !segment(c.Tenant()) || !segment(r.Conversation) || r.Snapshot.Pieces != nil || len(r.Snapshot.DeletedSpans) > 0 {
+		return out, synchttp.ErrUnavailable
+	}
+	if len(r.Files) == 0 && (r.Snapshot.Owner == "batch_sync_v1" || r.Snapshot.Owner == "batch_live_v1") {
+		return out, synchttp.ErrUnavailable
+	}
+	for _, f := range r.Files {
+		id, _ := f["id"].(string)
+		if !segment(id) || f["recording_id"] != nil {
+			return out, synchttp.ErrUnavailable
+		}
+	}
+	prefix := c.Tenant() + "/" + r.Conversation + "/"
+	var err error
+	if r.Action == "download" {
+		out, err = s.download(ctx, c, r, prefix)
+	} else {
+		out, err = s.warm(ctx, c, r, prefix)
+	}
+	if err != nil {
+		return synchttp.Playback{}, err
+	}
+	if !s.current(ctx, c, r) {
+		return synchttp.Playback{}, synchttp.ErrUnavailable
+	}
+	return out, nil
+}
+
+func (s *Player) download(ctx context.Context, c apix.Call, r synchttp.PlaybackRequest, prefix string) (synchttp.Playback, error) {
+	var out synchttp.Playback
+	for _, f := range r.Files {
+		if f["id"] != r.FileID {
+			continue
+		}
+		if r.Format == "pcm" {
+			pcm, err := s.merge(ctx, c.Tenant(), prefix, f)
+			if errors.Is(err, errMissing) {
+				return synchttp.Playback{Missing: true}, nil
+			}
+			return synchttp.Playback{Audio: pcm, Extension: "pcm", ContentType: "application/octet-stream"}, err
+		}
+		obj, generation, err := s.cached(ctx, prefix, r.FileID, !s.Artifacts)
+		if err != nil {
+			return out, err
+		}
+		if obj != nil {
+			return s.media(ctx, obj, r.Range)
+		}
+		if s.Artifacts {
+			terminal, err := s.terminal(ctx, prefix, r.FileID)
+			if err == nil && terminal {
+				return synchttp.Playback{State: "unavailable"}, nil
+			}
+			return out, synchttp.ErrUnavailable
+		}
+		data, err := s.build(ctx, c, r, prefix, f, generation)
+		if errors.Is(err, errMissing) {
+			return synchttp.Playback{Missing: true}, nil
+		}
+		return synchttp.Playback{Audio: data, ContentType: "audio/wav", Extension: "wav"}, err
+	}
+	return out, synchttp.ErrUnavailable
+}
+
+func (s *Player) build(ctx context.Context, c apix.Call, r synchttp.PlaybackRequest, prefix string, f map[string]any, generation int64) ([]byte, error) {
+	pcm, err := s.merge(ctx, c.Tenant(), prefix, f)
+	if err != nil {
+		return nil, err
+	}
+	data := wav(pcm)
+	id, _ := f["id"].(string)
+	if !s.current(ctx, c, r) || s.CheckWrite(ctx, c.Tenant(), r.Conversation) != nil || c.Err() != nil {
+		return nil, synchttp.ErrUnavailable
+	}
+	if err = s.publish(ctx, "merged/"+prefix+id+".wav", id, generation, data); err != nil {
+		return nil, err
+	}
+	if s.CheckWrite(ctx, c.Tenant(), r.Conversation) != nil {
+		return nil, synchttp.ErrUnavailable
+	}
+	return data, nil
+}
+
+func (s *Player) terminal(ctx context.Context, prefix, id string) (bool, error) {
+	obj, err := s.lookup(ctx, "playback/"+prefix+id+".unavailable")
+	if errors.Is(err, errMissing) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if obj.Size > 128 {
+		return false, synchttp.ErrUnavailable
+	}
+	data, err := s.read(ctx, s.Cache, obj, 0, int(obj.Size), false)
+	if err != nil {
+		return false, err
+	}
+	switch string(data) {
+	case "chunks_missing", "empty_audio", "source_changed":
+		return true, nil
+	default:
+		// merge_failed is retryable by the merge worker, never a permanent 404.
+		return false, synchttp.ErrUnavailable
+	}
+}
+
+func (s *Player) fileURL(ctx context.Context, c apix.Call, r synchttp.PlaybackRequest, prefix string, f map[string]any) (synchttp.AudioURL, error) {
+	id, _ := f["id"].(string)
+	obj, generation, err := s.cached(ctx, prefix, id, !s.Artifacts && r.Action == "precache")
+	if err != nil {
+		return synchttp.AudioURL{}, err
+	}
+	if obj == nil && !s.Artifacts {
+		if _, err = s.build(ctx, c, r, prefix, f, generation); err != nil {
+			return synchttp.AudioURL{}, err
+		}
+		obj, _, err = s.cached(ctx, prefix, id, !s.Artifacts && r.Action == "precache")
+		if err != nil || obj == nil {
+			return synchttp.AudioURL{}, synchttp.ErrUnavailable
+		}
+	}
+	duration, _ := number(f["duration"])
+	row := synchttp.AudioURL{ID: id, Duration: duration}
+	if obj == nil {
+		terminal, markerErr := s.terminal(ctx, prefix, id)
+		if markerErr != nil || !terminal || r.Action == "precache" {
+			return synchttp.AudioURL{}, synchttp.ErrUnavailable
+		}
+		row.Status = "unavailable"
+	} else if r.Action == "urls" {
+		link, signErr := s.Sign(ctx, obj.Name, time.Hour)
+		if signErr != nil {
+			return synchttp.AudioURL{}, synchttp.ErrUnavailable
+		}
+		row.URL, row.Status = &link, "cached"
+		if s.Artifacts {
+			content := "audio/wav"
+			if strings.HasSuffix(obj.Name, ".mp3") {
+				content = "audio/mpeg"
+			}
+			row.ContentType = &content
+		}
+	}
+	return row, nil
+}
+
+func (s *Player) warm(ctx context.Context, c apix.Call, r synchttp.PlaybackRequest, prefix string) (synchttp.Playback, error) {
+	var out synchttp.Playback
+	for _, f := range r.Files {
+		row, err := s.fileURL(ctx, c, r, prefix, f)
+		if err != nil {
+			return out, err
+		}
+		out.Files = append(out.Files, row)
+	}
+	if r.Action == "precache" {
+		n := len(r.Files)
+		out.State, out.Count = "started", &n
+	} else if s.Artifacts && len(r.Files) > 0 {
+		entry, err := s.conversation(ctx, r, prefix)
+		if err != nil {
+			return out, err
+		}
+		out.Conversation = entry
+	}
+	return out, nil
+}
