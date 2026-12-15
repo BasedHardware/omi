@@ -156,6 +156,7 @@ void main() {
   Future<PendingWorkStore> pump(WidgetTester tester, _Sync sync,
       {List<PendingWorkItem> pending = const [],
       List<ServerConversation> conversations = const [],
+      Brightness brightness = Brightness.dark,
       Map<String, Object> prefs = const {}}) async {
     SharedPreferences.setMockInitialValues(prefs);
     await SharedPreferencesUtil.init();
@@ -186,7 +187,7 @@ void main() {
           ChangeNotifierProvider<HomeProvider>.value(value: home),
         ],
         child: MaterialApp(
-            theme: buildOmiTheme(),
+            theme: buildOmiTheme(brightness: brightness),
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
             home: DeviceSettings(pendingWork: store))));
@@ -388,19 +389,30 @@ void main() {
     final uploading = find.byKey(const Key('device_stat_uploading'));
     const paused = 'Uploads paused for now';
 
+    void expectReadable(WidgetTester tester, String text) {
+      final color = tester.widget<Text>(find.text(text)).style!.color!;
+      final surface = OmiPalette.light.surface0;
+      final ink = Color.alphaBlend(color, surface);
+      expect((surface.computeLuminance() + 0.05) / (ink.computeLuminance() + 0.05), greaterThanOrEqualTo(4.5),
+          reason: text);
+    }
+
     testWidgets('phone audio reads paused with its amount, On the Way agrees, and expiry restores Uploading',
         (tester) async {
       final sync = _Sync(wals: [_phone(minutes: 2)], pausedFor: RateLimitReason.backendBusy);
-      await pump(tester, sync);
+      await pump(tester, sync, brightness: Brightness.light);
       // The amount is recordings, labelled as such; the pause is its own caption, not the amount's label.
       expect(find.descendant(of: uploading, matching: find.text('Recordings')), findsOneWidget);
       expect(find.descendant(of: uploading, matching: find.text(paused)), findsOneWidget);
       expect(valueOf(tester, uploading), '2m');
+      expectReadable(tester, 'Recordings');
+      expectReadable(tester, paused);
       expect(find.text('Uploading'), findsNothing);
       await tester.tap(uploading);
       await tester.pumpAndSettle();
       expect(find.byType(OnTheWayPage), findsOneWidget);
       expect(find.text(paused), findsOneWidget);
+      expectReadable(tester, paused);
       expect(find.textContaining('Uploads by itself'), findsNothing);
       // The cooldown ends: the limiter's expiry notify flips both screens back.
       sync.pause(null);
@@ -419,10 +431,12 @@ void main() {
           tester,
           _Sync(
               wals: [_wal(minutes: 180), _phone(minutes: 20)..timerStart += 4 * 3600],
-              pausedFor: RateLimitReason.backendBusy));
+              pausedFor: RateLimitReason.backendBusy),
+          brightness: Brightness.light);
       expect(valueOf(tester, onDevice), '3h');
       expect(find.descendant(of: onDevice, matching: find.text('Recordings 20m · $paused')), findsOneWidget);
       expect(find.text('20m uploading'), findsNothing);
+      expectReadable(tester, 'Recordings 20m · $paused');
       await tester.pumpWidget(const SizedBox.shrink());
     });
 

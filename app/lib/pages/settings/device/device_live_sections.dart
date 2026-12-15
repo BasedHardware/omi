@@ -51,6 +51,9 @@ class DeviceStatsRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    // The light secondary label blends into the page at only 3.3:1.
+    final pauseColor =
+        uploadsPausedTitle != null && Theme.of(context).brightness == Brightness.light ? OmiColors.textTertiary : null;
     final tiles = <Widget>[
       if (batteryLevel >= 0 || showUnknownBattery)
         _StatTile(
@@ -108,6 +111,7 @@ class DeviceStatsRow extends StatelessWidget {
             value: OmiDuration.compact(_minutes(pipeline.phoneSeconds), l10n),
             semanticValue: uploadsPausedTitle != null ? OmiDuration.long(_minutes(pipeline.phoneSeconds), l10n) : null,
             caption: uploadsPausedTitle,
+            captionColor: pauseColor,
             onTap: onOpenCatchUp,
           ),
         AudioPipelineState.uploading || AudioPipelineState.onDevice || AudioPipelineState.calm => _StatTile(
@@ -120,6 +124,7 @@ class DeviceStatsRow extends StatelessWidget {
                 : uploadsPausedTitle != null
                     ? '${l10n.recordings} ${OmiDuration.compact(_minutes(pipeline.phoneSeconds), l10n)} · $uploadsPausedTitle'
                     : l10n.deviceUploadingQueue(OmiDuration.compact(_minutes(pipeline.phoneSeconds), l10n)),
+            secondCaptionColor: pipeline.state == AudioPipelineState.uploading ? pauseColor : null,
             secondCaptionSemantics: pipeline.state == AudioPipelineState.uploading && uploadsPausedTitle != null
                 ? '${l10n.recordings}, ${OmiDuration.long(_minutes(pipeline.phoneSeconds), l10n)}, $uploadsPausedTitle'
                 : null,
@@ -153,6 +158,8 @@ class _StatTile extends StatelessWidget {
     this.caption,
     this.secondCaption,
     this.secondCaptionSemantics,
+    this.captionColor,
+    this.secondCaptionColor,
     this.onTap,
   });
 
@@ -166,13 +173,15 @@ class _StatTile extends StatelessWidget {
 
   /// What a screen reader says for [secondCaption] when it holds a compact amount.
   final String? secondCaptionSemantics;
+  final Color? captionColor;
+  final Color? secondCaptionColor;
 
   /// A tappable tile ends its caption with a chevron; the whole line is the target.
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final captionStyle = OmiType.subhead.copyWith(color: OmiColors.textSecondary);
+    final captionStyle = OmiType.subhead.copyWith(color: captionColor ?? OmiColors.textSecondary);
     // Wraps rather than overflows when a caption is long or the text size is large.
     final content = Wrap(
       crossAxisAlignment: WrapCrossAlignment.center,
@@ -181,7 +190,7 @@ class _StatTile extends StatelessWidget {
         Text(label, style: captionStyle),
         Text(value, style: OmiType.subhead.copyWith(fontWeight: FontWeight.w600)),
         if (caption != null) Text(caption!, style: captionStyle),
-        if (secondCaption != null) Text(secondCaption!, style: captionStyle),
+        if (secondCaption != null) Text(secondCaption!, style: captionStyle.copyWith(color: secondCaptionColor)),
         if (onTap != null)
           Icon(
             Icons.chevron_right,

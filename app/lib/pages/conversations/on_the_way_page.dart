@@ -141,7 +141,13 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
                     pipeline.transferring
                         ? l.onTheWayMovingFromOmi
                         : pausedTitle ?? (online ? l.onTheWayUploadsByItself : l.onTheWayUploadsWhenOnline),
-                    style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
+                    style: OmiType.subhead.copyWith(
+                      color: pausedTitle != null &&
+                              !pipeline.transferring &&
+                              Theme.of(context).brightness == Brightness.light
+                          ? OmiColors.textTertiary
+                          : OmiColors.textSecondary,
+                    ),
                   ),
                 ),
               PhoneRecordings(p),
