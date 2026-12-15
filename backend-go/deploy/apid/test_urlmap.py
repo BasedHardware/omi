@@ -584,8 +584,9 @@ def test_path_rules_never_read_the_query_or_headers():
 
 
 def poll_wave(monkeypatch, name="poll-test"):
+    # A neutral path: the real poll paths carry the conversation-reads backend precondition.
     base = deepcopy(wave_plan.wave("2A"))
-    w = {**base, "name": name, "routes": [{**base["routes"][0], "method": "GET", "pattern": "/v1/conversations", **POLL}]}
+    w = {**base, "name": name, "routes": [{**base["routes"][0], "method": "GET", "pattern": "/v1/poll-test", **POLL}]}
     monkeypatch.setitem(wave_plan.WAVES, name, w)
     return w
 
@@ -608,13 +609,13 @@ def test_a_predicated_wave_walks_every_stage_on_route_rules(monkeypatch):
         assert_tests_hold(snap)
         assert apply(snap, wave_plan.plan(snap, "poll-test", after, 0))["pathMatchers"] == start["pathMatchers"]
     (rule,) = [r for r in api(snap)["routeRules"] if r.get("description") == "apid wave poll-test"]
-    assert rule["matchRules"] == [{"fullPathMatch": "/v1/conversations",
+    assert rule["matchRules"] == [{"fullPathMatch": "/v1/poll-test",
                                    "headerMatches": [{"headerName": ":method", "exactMatch": "GET"}], **POLL}]
     m = api(snap)
-    assert urlmap.resolve(m, "GET", "/v1/conversations?statuses=in_progress&limit=1") == APID
-    for url in ("/v1/conversations", "/v1/conversations?limit=25&offset=0", "/v1/conversations?statuses=in_progress"):
+    assert urlmap.resolve(m, "GET", "/v1/poll-test?statuses=in_progress&limit=1") == APID
+    for url in ("/v1/poll-test", "/v1/poll-test?limit=25&offset=0", "/v1/poll-test?statuses=in_progress"):
         assert urlmap.resolve(m, "GET", url) == PY
-    assert urlmap.resolve(m, "POST", "/v1/conversations?statuses=in_progress&limit=1") == PY
+    assert urlmap.resolve(m, "POST", "/v1/poll-test?statuses=in_progress&limit=1") == PY
     # No URL-map test asserts the predicated request (a test holds a path, no query).
     assert not [t for t in snap["tests"] if "?" in t["path"]]
     assert urlmap.counts(m)["predicates"] == urlmap.counts(api(start))["predicates"] + 4
@@ -630,7 +631,7 @@ def test_dry_diff_shows_the_predicated_request_and_its_unverified_shapes(monkeyp
     result = wave_plan.dry_diff(before, after)
     apid = canary.TARGET.rsplit("/", 1)[-1]
     moved = [c for c in result["changed"] if "unverified" not in c]
-    assert moved == [f"GET /v1/conversations?statuses=in_progress&limit=1: {canary.INCUMBENT.rsplit('/', 1)[-1]} -> {apid}"]
+    assert moved == [f"GET /v1/poll-test?statuses=in_progress&limit=1: {canary.INCUMBENT.rsplit('/', 1)[-1]} -> {apid}"]
     assert result["problems"] == [] and not result["equivalent"]
     unverified = result["unverified"]
     assert set(c.split(":")[0] for c in result["changed"]) - {moved[0].split(":")[0]} == set(u.split(":")[0] for u in unverified)
