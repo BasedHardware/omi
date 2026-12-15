@@ -171,7 +171,7 @@ async def oauth_token(
     csrf_token: str = Form(...),
     oauth_csrf_cookie: Optional[str] = Cookie(default=None, alias=OAUTH_CSRF_COOKIE_NAME),
 ):
-    if not oauth_csrf_cookie or not hmac.compare_digest(csrf_token, oauth_csrf_cookie):
+    if not oauth_csrf_cookie or not hmac.compare_digest(csrf_token.encode('utf-8'), oauth_csrf_cookie.encode('utf-8')):
         raise HTTPException(
             status_code=403,
             detail='This authorization request is invalid or expired. Please restart the connection from the app.',
