@@ -236,25 +236,29 @@ PROM_QUERY = f'https://monitoring.googleapis.com/v1/projects/{PROJECT}/location/
 PROM_JOB = 'prod-omi-apid'
 
 
-def refusal_queries(counter: str, minutes: int) -> tuple[str, str, str]:
-    """(coverage, series, counts) PromQL for one window ending at the query time. Coverage is the
-    fewest apid /metrics targets up at any minute; series counts the counter's exported series
-    (apid pre-initializes them, so none means the image does not export it); counts are the
-    window's refusals. All per revision."""
+def refusal_queries(counter: str, minutes: int) -> tuple[str, str, str, str]:
+    """(coverage, series, sampled, counts) PromQL for one window ending at the query time, all per
+    revision. Coverage is the fewest apid /metrics targets up at any minute; series counts the
+    counter's exported series (apid pre-initializes them, so none means the image does not export
+    it); sampled counts the series with at least two samples, the least increase() needs to report
+    one (a series with fewer is unknown, not zero); counts are the window's refusals."""
     sel = f'job="{PROM_JOB}",namespace="{NAMESPACE}"'
     return (f'min_over_time((count by (revision) (up{{{sel}}} == 1))[{minutes}m:1m])',
             f'count by (revision) (last_over_time({counter}{{{sel}}}[{minutes}m]))',
+            f'count by (revision) (count_over_time({counter}{{{sel}}}[{minutes}m]) >= 2)',
             f'sum by (revision, route, reason) (increase({counter}{{{sel}}}[{minutes}m]))')
 
 
-def refusals(counter: str, coverage: list, series: list, counts: list) -> dict:
-    """The gate's `refusals` from three PromQL vector results. A revision with no coverage or
+def refusals(counter: str, coverage: list, series: list, sampled: list, counts: list) -> dict:
+    """The gate's `refusals` from four PromQL vector results. A revision with no coverage or
     series sample is absent (unknown); increase() extrapolates, so any positive count rounds up."""
-    out = {'counter': counter, 'scraped_targets': {}, 'series': {}, 'counts': {}}
+    out = {'counter': counter, 'scraped_targets': {}, 'series': {}, 'sampled': {}, 'counts': {}}
     for s in coverage:
         out['scraped_targets'][s['metric'].get('revision', '')] = int(float(s['value'][1]))
     for s in series:
         out['series'][s['metric'].get('revision', '')] = int(float(s['value'][1]))
+    for s in sampled:
+        out['sampled'][s['metric'].get('revision', '')] = int(float(s['value'][1]))
     for s in counts:
         m, n = s['metric'], math.ceil(float(s['value'][1]))
         out['counts'].setdefault(m.get('revision', ''), {})[f'{m.get("route", "")} {m.get("reason", "")}'] = n

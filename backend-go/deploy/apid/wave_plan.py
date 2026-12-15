@@ -499,7 +499,7 @@ def gate(observation: dict, name: str, revision: str, weight: int, accept_unobse
         if not counter:
             continue
         if not (isinstance(seen, dict) and seen.get('counter') == counter
-                and all(isinstance(seen.get(k), dict) for k in ('scraped_targets', 'series', 'counts'))):
+                and all(isinstance(seen.get(k), dict) for k in ('scraped_targets', 'series', 'sampled', 'counts'))):
             raise ValueError(f'wave {name} serves {pname}: the observation must carry `refusals` for {counter} '
                              f'(wave_observe.py reads it from Managed Prometheus)')
         if canary._count(seen['scraped_targets'].get(revision, 0)) < 1:
@@ -507,6 +507,10 @@ def gate(observation: dict, name: str, revision: str, weight: int, accept_unobse
                         f'throughout the window)')
         elif canary._count(seen['series'].get(revision, 0)) < 1:
             thin.append(f'refusals-unexported:{pname} ({counter}: {revision} exports no series)')
+        elif canary._count(seen['sampled'].get(revision, 0)) < canary._count(seen['series'][revision]):
+            # increase() reports nothing for a series with one sample: its count is unknown, not 0.
+            thin.append(f'refusals-unsampled:{pname} ({counter}: {revision} has series with fewer than '
+                        f'two samples in the window)')
         counts = seen['counts'].get(revision, {})
         thin += [f'refused:{k} ({counter} {canary._count(v)})' for k, v in sorted(counts.items()) if canary._count(v)]
     if 'maxPodRestarts' in limits:

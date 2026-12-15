@@ -902,10 +902,11 @@ def test_the_backend_read_carries_only_plain_drift_list_names(monkeypatch):
         wave_plan.plan(snapshot(), "C1", 0, 10, backend_env=two)
 
 
-def seen(counts=None, targets=2, series=4, revision=REVISION):
+def seen(counts=None, targets=2, series=4, revision=REVISION, sampled=None):
     """wave_observe.py's `refusals`: Managed Prometheus coverage, exported series and counts."""
     return {"counter": "omi_apid_conversation_read_refused_total", "scraped_targets": {revision: targets},
-            "series": {revision: series}, "counts": {revision: counts or {}}}
+            "series": {revision: series}, "sampled": {revision: series if sampled is None else sampled},
+            "counts": {revision: counts or {}}}
 
 
 def test_any_counted_refusal_stops_the_conversation_ramp(monkeypatch):
@@ -931,7 +932,8 @@ def test_unscraped_or_unexported_refusals_hold_and_no_flag_accepts_them(monkeypa
     conv_wave(monkeypatch)
     for refusals, reason in ((seen(targets=0), "refusals-unscraped:conversation-reads"),
                              (seen(revision="b" * 40), "refusals-unscraped:conversation-reads"),
-                             (seen(series=0), "refusals-unexported:conversation-reads")):
+                             (seen(series=0), "refusals-unexported:conversation-reads"),
+                             (seen(sampled=3), "refusals-unsampled:conversation-reads")):
         result = wave_plan.gate(observation("C1", refusals=refusals), "C1", REVISION, 10, accept_unobserved=(LIST,))
         assert result["decision"] == "HOLD" and [r.split(" ")[0] for r in result["reasons"]] == [reason]
 
