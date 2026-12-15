@@ -6,6 +6,7 @@ package readmodel
 
 import (
 	"encoding/json"
+	"errors"
 	"time"
 )
 
@@ -32,6 +33,10 @@ type Transcript struct {
 	Form     TranscriptForm
 	Outcome  TranscriptOutcome
 	Segments []any
+	// PartEnds is Python's MultipartSegments.part_ends: the cumulative, exclusive end index
+	// in Segments of each stored part, in manifest order. Only the multipart form sets it;
+	// speaker_grouping_storage.reveal_segments applies its sidecar limits per part.
+	PartEnds []int
 }
 
 // Row is the dict prepare_conversation_for_read returns.
@@ -59,6 +64,7 @@ type ListRequest struct {
 	Owner                  string
 	Limit, Offset          int
 	Statuses, Sources      []string // after Python's defaulting and splitting
+	SourcesSent            bool     // raw sources parameter non-empty: Python's reveal reads the raw string, so "," is not the default Home
 	IncludeDiscarded       bool
 	Start, End             *time.Time
 	StartNaive, EndNaive   bool // str(datetime) in the scope differs for naive input
@@ -115,11 +121,20 @@ type Source interface {
 	Window(q Query) ([]Stored, error)
 	Hydrate(ids []string, fields []string) (map[string]Stored, error)
 	Get(id string) (Stored, bool, error)
+	// Tombstoned reports whether the owner's deleted_conversations/{id} marker exists, which
+	// decides whether a soft-deleted row's sync bridge may be followed.
+	Tombstoned(id string) (bool, error)
 	Photos(id string) ([]any, error)
 	// Subscription reports the owner's subscription at now: a paid plan whose
 	// current_period_end is missing or before now reads as free, as Python's does.
 	Subscription(now time.Time) (active, paid bool, err error)
 }
+
+// ErrBudgetExhausted means a read stopped because the request's Budget ran out: its
+// documents or its ReadDeadline. Python truncates the page on it, unlike any other read
+// error. rowfacts, pagefill, convstore and voicefacts return it, wrapped or bare, so callers
+// test it with errors.Is without importing each other.
+var ErrBudgetExhausted = errors.New("list read budget exhausted")
 
 // Budget is a request's read budget. One *Budget is shared by every read of a request,
 // as Python shares one ListReadBudget.

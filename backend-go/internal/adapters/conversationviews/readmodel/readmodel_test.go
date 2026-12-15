@@ -2,6 +2,8 @@ package readmodel
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -14,6 +16,7 @@ func (stubSource) Hydrate([]string, []string) (map[string]Stored, error) {
 	return map[string]Stored{}, nil
 }
 func (stubSource) Get(string) (Stored, bool, error)                      { return Stored{}, false, nil }
+func (stubSource) Tombstoned(string) (bool, error)                       { return false, nil }
 func (stubSource) Photos(string) ([]any, error)                          { return nil, nil }
 func (stubSource) Subscription(time.Time) (active, paid bool, err error) { return false, false, nil }
 
@@ -30,7 +33,7 @@ func TestShapes(t *testing.T) {
 
 	shapes := []any{
 		Stored{ID: "c1", Fields: map[string]any{"created_at": at}, UpdateTime: at},
-		Transcript{Form: TranscriptForm("inline"), Outcome: TranscriptOutcome("ok"), Segments: []any{}},
+		Transcript{Form: TranscriptForm("inline"), Outcome: TranscriptOutcome("ok"), Segments: []any{}, PartEnds: []int{0}},
 		Row{"id": "c1"},
 		Served{"id": "c1"},
 		OwnerFacts{
@@ -40,7 +43,7 @@ func TestShapes(t *testing.T) {
 		},
 		Visibility{IncludeDiscarded: true, Presentation: true, IncludeRecordings: true, HideHome: true,
 			CaptureOnly: true, ShowHeld: true, Now: at},
-		ListRequest{Owner: owner, Limit: 1, Offset: 0, Statuses: []string{"in_progress"}, Sources: nil,
+		ListRequest{Owner: owner, Limit: 1, Offset: 0, Statuses: []string{"in_progress"}, Sources: nil, SourcesSent: true,
 			IncludeDiscarded: false, Start: &at, End: &at, StartNaive: true, EndNaive: false, FolderID: &owner,
 			Starred: &starred, Cursor: &mode, HomeModeHeader: &mode, Now: at},
 		HomeMode{DefaultHome: true, V3Home: true, ShowHeld: false, Arm: "indexed", Echo: true, Cutoff: &at, Restart: false},
@@ -55,6 +58,9 @@ func TestShapes(t *testing.T) {
 		DetailQuery{ID: "c1", Source: &owner, IncludeDiscarded: &discarded, StatusPoll: true},
 		Tap{Case: "capture-empty", Component: "rowvisible", Oracle: "is_visible_conversation",
 			Input: json.RawMessage(`{}`), Output: json.RawMessage(`true`), Error: ""},
+	}
+	if !errors.Is(fmt.Errorf("window: %w", ErrBudgetExhausted), ErrBudgetExhausted) {
+		t.Fatal("a wrapped ErrBudgetExhausted must match errors.Is")
 	}
 	if len(shapes) != 17 {
 		t.Fatalf("constructed %d shapes, want 17", len(shapes))
