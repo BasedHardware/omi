@@ -1,0 +1,226 @@
+// Package convstore is the read-only Firestore snapshot a conversation read goes through
+// (SCA-9191, component C7). It builds the queries of Python's get_conversations_without_photos,
+// the document and photo reads of _get_conversation_with_photos, and the subscription read
+// of the paid-lock check, all inside one docstore.TenantReadTx.
+//
+// Every list window is ordered created_at DESC, then document id DESC: the order Python's
+// queries get from order_by('created_at', DESCENDING) and Firestore's implicit tie break.
+package convstore
+
+import (
+	"errors"
+	"math"
+	"strings"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+)
+
+const (
+	collection = "conversations"
+	// page is docstore's largest scan. Python sends one query of up to limit + 512 rows;
+	// a longer window is read as consecutive pages in the same snapshot.
+	page = 500
+)
+
+// ErrSubscription reports a stored subscription Python's strict Subscription parse refuses.
+var ErrSubscription = errors.New("convstore: stored subscription does not parse")
+
+type store struct {
+	tx     docstore.TenantReadTx
+	owner  string
+	budget *readmodel.Budget
+}
+
+// New returns the Source for owner's reads in tx. Window and Hydrate charge nothing: page
+// fill charges their rows one at a time, as Python's budgeted_stream_iter does. Get, Photos
+// and Subscription charge b one document for each document that exists, as
+// budgeted_document_get does. The deadline reaches Firestore through the context the caller
+// gave ReadTenant.
+func New(tx docstore.TenantReadTx, owner string, b *readmodel.Budget) readmodel.Source {
+	return store{tx: tx, owner: owner, budget: b}
+}
+
+// Window reads one query window. Filters apply in the order given, which is Python's.
+func (s store) Window(q readmodel.Query) ([]readmodel.Stored, error) {
+	scan := docstore.GroupScan{
+		Collection:           collection,
+		Orders:               []docstore.ScanOrder{{Field: "created_at", Descending: true}},
+		DocumentIDDescending: true,
+		Fields:               q.Fields,
+		FullDocument:         q.Fields == nil,
+		Offset:               q.Offset,
+	}
+	for _, f := range q.Filters {
+		scan.Filters = append(scan.Filters, docstore.Filter{Field: f.Field, Operator: f.Op, Value: f.Value})
+	}
+	if q.After != nil {
+		scan.After = []any{q.After.CreatedAt}
+		scan.AfterPath = "users/" + s.owner + "/" + collection + "/" + q.After.ID
+	}
+	// A Home tail window starts at the cutoff, inclusive; its later pages resume after a row.
+	children := func(scan docstore.GroupScan) ([]docstore.ScanRow, error) { return s.tx.ScanChildren(nil, scan) }
+	first := children
+	if q.At != nil {
+		at := *q.At
+		first = func(scan docstore.GroupScan) ([]docstore.ScanRow, error) { return s.tx.ScanAt(nil, scan, at) }
+	}
+	rows, err := scanAll(scan, q.Limit, first, children)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]readmodel.Stored, len(rows))
+	for i, row := range rows {
+		out[i] = stored(row)
+	}
+	return out, nil
+}
+
+// scanAll reads up to limit rows as pages of at most 500: first, then each later page after
+// the last row read, in the same snapshot. A page shorter than asked ends the read.
+func scanAll(scan docstore.GroupScan, limit int, first, next func(docstore.GroupScan) ([]docstore.ScanRow, error)) ([]docstore.ScanRow, error) {
+	var rows []docstore.ScanRow
+	for read := first; ; read = next {
+		scan.Limit = min(page, limit-len(rows))
+		got, err := read(scan)
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, got...)
+		if len(got) < scan.Limit || len(rows) == limit {
+			return rows, nil
+		}
+		if scan, err = scan.AfterRow(got[len(got)-1]); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// Hydrate reads ids in one batch. A missing id is absent from the result. fields, when
+// set, is the field mask Python's get_all applies, applied here to the read document.
+func (s store) Hydrate(ids []string, fields []string) (map[string]readmodel.Stored, error) {
+	snaps, err := s.tx.GetMany(collection, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]readmodel.Stored, len(ids))
+	for i, snap := range snaps {
+		if !snap.Exists {
+			continue
+		}
+		if fields != nil {
+			snap.Fields = project(snap.Fields, fields)
+		}
+		out[ids[i]] = readmodel.Stored{ID: ids[i], Fields: snap.Fields, UpdateTime: snap.UpdateTime}
+	}
+	return out, nil
+}
+
+// project keeps the field paths of a Firestore field mask; a dotted path keeps one nested key.
+func project(fields map[string]any, paths []string) map[string]any {
+	out := map[string]any{}
+	for _, path := range paths {
+		src, dst := fields, out
+		parts := strings.Split(path, ".")
+		for i, part := range parts {
+			value, ok := src[part]
+			if !ok {
+				break
+			}
+			if i == len(parts)-1 {
+				dst[part] = value
+				break
+			}
+			child, ok := value.(map[string]any)
+			if !ok {
+				break
+			}
+			sub, _ := dst[part].(map[string]any)
+			if sub == nil {
+				sub = map[string]any{}
+				dst[part] = sub
+			}
+			src, dst = child, sub
+		}
+	}
+	return out
+}
+
+// Get reads one conversation document; false means it does not exist.
+func (s store) Get(id string) (readmodel.Stored, bool, error) {
+	snaps, err := s.tx.GetMany(collection, []string{id})
+	if err != nil || !snaps[0].Exists {
+		return readmodel.Stored{}, false, err
+	}
+	s.budget.Charged++
+	return readmodel.Stored{ID: id, Fields: snaps[0].Fields, UpdateTime: snaps[0].UpdateTime}, true, nil
+}
+
+// Photos reads every document of the conversation's photos subcollection in document id
+// order, as Python's unordered photos_ref.stream() returns them. id is the conversation's
+// stored id field, which Python's with_photos uses. Each photo read is one document.
+func (s store) Photos(id string) ([]any, error) {
+	read := func(scan docstore.GroupScan) ([]docstore.ScanRow, error) {
+		return s.tx.ScanChildren([]string{collection, id}, scan)
+	}
+	rows, err := scanAll(docstore.GroupScan{Collection: "photos", FullDocument: true}, math.MaxInt, read, read)
+	if err != nil {
+		return nil, err
+	}
+	s.budget.Charged += len(rows)
+	out := make([]any, len(rows))
+	for i, row := range rows {
+		out[i] = row.Fields
+	}
+	return out, nil
+}
+
+// Subscription reads the owner's stored subscription status and plan as Python's Subscription
+// model parses them: an absent document or field is the default active basic plan, 'free' is
+// basic, 'pro' is architect (LADDER_V1_RETIRE_PRO_ALIAS_ENABLED unset), and any other value
+// fails the parse.
+func (s store) Subscription() (active, isPaid bool, err error) {
+	var user map[string]any
+	found, err := s.tx.Get(nil, &user)
+	if err != nil {
+		return false, false, err
+	}
+	if found {
+		s.budget.Charged++
+	}
+	raw, ok := user["subscription"]
+	if !found || !ok {
+		return true, false, nil
+	}
+	sub, ok := raw.(map[string]any)
+	if !ok {
+		return false, false, ErrSubscription
+	}
+	plan, status := "basic", "active"
+	if value, ok := sub["plan"]; ok {
+		if plan, ok = value.(string); !ok {
+			return false, false, ErrSubscription
+		}
+	}
+	if value, ok := sub["status"]; ok {
+		if status, ok = value.(string); !ok {
+			return false, false, ErrSubscription
+		}
+	}
+	if status != "active" && status != "inactive" {
+		return false, false, ErrSubscription
+	}
+	switch plan {
+	case "basic", "free":
+		return status == "active", false, nil
+	case "unlimited", "architect", "operator", "plus", "unlimited_v2", "pro":
+		// PAID_PLAN_TYPES; 'pro' is the architect alias.
+		return status == "active", true, nil
+	default:
+		return false, false, ErrSubscription
+	}
+}
+
+func stored(row docstore.ScanRow) readmodel.Stored {
+	return readmodel.Stored{ID: row.Path[strings.LastIndex(row.Path, "/")+1:], Fields: row.Fields, UpdateTime: row.UpdateTime}
+}
