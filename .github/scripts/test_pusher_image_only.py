@@ -299,7 +299,8 @@ class ImageOnlyTest(unittest.TestCase):
                     "image": image,
                     "pod_template_hash": "candidate" if image == CANDIDATE else "incumbent",
                     "deployment_template_sha256": control.template_sha256(deployment),
-                    "pods": [{"name": pod, "created_at": OLD_RECEIPT_TIME} for pod in sorted(SERVING_PODS)],
+                    "pods": [{"name": pod} for pod in sorted(SERVING_PODS)],
+                    "pod_created_at": dict.fromkeys(SERVING_PODS, OLD_RECEIPT_TIME),
                 },
             )
         )
@@ -533,10 +534,8 @@ class ImageOnlyTest(unittest.TestCase):
                 candidate_added_at = self.wall_time + 300
             created_at = candidate_added_at if image == CANDIDATE else incumbent_added_at
             if created_at is not None and self.wall_time >= created_at:
-                identity["pods"].append({
-                    "name": "pusher-added",
-                    "created_at": datetime.fromtimestamp(created_at, timezone.utc).isoformat(),
-                })
+                identity["pods"].append({"name": "pusher-added"})
+                identity["pod_created_at"]["pusher-added"] = datetime.fromtimestamp(created_at, timezone.utc).isoformat()
                 identity["ready_replicas"] += 1
             return identity
 

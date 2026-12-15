@@ -48,7 +48,7 @@ def window_pods(identity, start):
     pods = set()
     for pod in identity["pods"]:
         try:
-            created_at = datetime.fromisoformat(pod["created_at"])
+            created_at = datetime.fromisoformat(identity["pod_created_at"][pod["name"]])
             if created_at.tzinfo is None:
                 raise ValueError("Missing time zone")
         except (KeyError, TypeError, ValueError) as error:
