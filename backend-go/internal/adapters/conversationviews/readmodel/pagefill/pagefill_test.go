@@ -235,7 +235,7 @@ func TestRestartServesPageOne(t *testing.T) {
 		hidden[id] = true
 	}
 	got, err := Fill(src, r, m, nil, &readmodel.Position{CreatedAt: epoch, ID: "c0001"},
-		func(f map[string]any) bool { return !hidden[idOf(f)] }, scoutHidden(false, true),
+		func(f map[string]any) (bool, error) { return !hidden[idOf(f)], nil }, scoutHidden(false, true),
 		func(s readmodel.Stored) (readmodel.Row, bool, error) { return readmodel.Row(s.Fields), true, nil },
 		mint, &readmodel.Budget{MaxDocuments: 25_000, ReadDeadline: epoch.Add(time.Hour)}, &ticks{base: epoch})
 	if err != nil {
@@ -247,8 +247,8 @@ func TestRestartServesPageOne(t *testing.T) {
 	}
 }
 
-// TestPrepareErrors: a preparation error propagates, unless the budget is overspent or the read
-// is past its deadline, where Python returns the truncated prefix.
+// TestPrepareErrors: a preparation error propagates, unless it is readmodel.ErrBudgetExhausted or
+// the read is past its deadline, where Python returns the truncated prefix.
 func TestPrepareErrors(t *testing.T) {
 	o := loadOracle(t)
 	i := slices.IndexFunc(o.Cases, func(c oracleCase) bool { return c.Name == "home-page-one" })
@@ -271,7 +271,7 @@ func TestPrepareErrors(t *testing.T) {
 			clk := &ticks{base: epoch}
 			calls := 0
 			got, err := Fill(newSource(o.Datasets[c.Data]), r, m, nil, cur,
-				func(map[string]any) bool { return true }, nil,
+				func(map[string]any) (bool, error) { return true, nil }, nil,
 				func(s readmodel.Stored) (readmodel.Row, bool, error) {
 					calls++
 					if calls < 2 {
@@ -279,6 +279,7 @@ func TestPrepareErrors(t *testing.T) {
 					}
 					if tc.overrun {
 						b.Charged = b.MaxDocuments + 1
+						return nil, false, fmt.Errorf("overlay read: %w", readmodel.ErrBudgetExhausted)
 					}
 					if tc.left >= 0 {
 						b.ReadDeadline = epoch.Add(time.Duration(clk.n)*time.Second + tc.left)
@@ -293,6 +294,46 @@ func TestPrepareErrors(t *testing.T) {
 			}
 			if err != nil || !got.Truncated || len(got.Rows) != 1 {
 				t.Fatalf("got %v, truncated %v, %d rows; want a one-row truncated prefix", err, got.Truncated, len(got.Rows))
+			}
+		})
+	}
+}
+
+// TestVisibleErrors: a visibility error propagates; a budget error from it truncates the page.
+func TestVisibleErrors(t *testing.T) {
+	o := loadOracle(t)
+	i := slices.IndexFunc(o.Cases, func(c oracleCase) bool { return c.Name == "home-page-one" })
+	c := o.Cases[i]
+	broken := errors.New("visibility read failed")
+	for _, tc := range []struct {
+		name    string
+		err     error
+		wantErr bool
+	}{
+		{"plain error", broken, true},
+		{"budget", readmodel.ErrBudgetExhausted, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, m, cur := request(c)
+			calls := 0
+			got, err := Fill(newSource(o.Datasets[c.Data]), r, m, nil, cur,
+				func(map[string]any) (bool, error) {
+					calls++
+					if calls < 3 {
+						return true, nil
+					}
+					return false, tc.err
+				}, nil,
+				func(s readmodel.Stored) (readmodel.Row, bool, error) { return readmodel.Row(s.Fields), true, nil },
+				mint, &readmodel.Budget{MaxDocuments: 25_000, ReadDeadline: epoch.Add(time.Hour)}, &ticks{base: epoch})
+			if tc.wantErr {
+				if !errors.Is(err, broken) {
+					t.Fatalf("got %v, want the visibility error", err)
+				}
+				return
+			}
+			if err != nil || !got.Truncated || len(got.Rows) != 2 || !got.HasMore || got.StorageRows != 2 {
+				t.Fatalf("got %v, %+v with %d rows; want a two-row truncated page", err, got.Checkpoint, len(got.Rows))
 			}
 		})
 	}

@@ -68,16 +68,9 @@ func (f *filler) consume(s readmodel.Stored, storageRows, hidden int, branch str
 	}
 	row, ok, err := f.prepare(s)
 	if err != nil {
-		// A fact read inside preparation (C3, C13) charges this budget, and Python raises
-		// ListReadBudgetExhausted at the read that overspends it. Past the read deadline the route
-		// serves the prefix whatever the read raised. Every other error propagates.
-		if f.b.Charged > f.b.MaxDocuments {
-			return f.exhaust("documents")
-		}
-		if !f.clk.Now().Before(f.b.ReadDeadline) {
-			return f.exhaust("deadline")
-		}
-		return err
+		// A fact read inside preparation (C3, C13) returns readmodel.ErrBudgetExhausted when it
+		// overspends this budget, where Python raises ListReadBudgetExhausted.
+		return f.raised(err)
 	}
 	if err := f.check(); err != nil {
 		return err
@@ -168,7 +161,11 @@ func (a *archiveScan) row(s *readmodel.Stored) (bool, error) {
 	if err := f.charge(1); err != nil {
 		return false, err
 	}
-	shown := f.visible(data(*s))
+	shown, err := f.shown(data(*s))
+	if err != nil {
+		a.pending = a.pending || isExhausted(err)
+		return false, err
+	}
 	if err := f.check(); err != nil {
 		a.pending = true
 		return false, err
@@ -276,7 +273,10 @@ func (p *pageFill) row(s *readmodel.Stored) (bool, error) {
 		return false, err
 	}
 	fields := data(*s)
-	shown := f.visible(fields)
+	shown, err := f.shown(fields)
+	if err != nil {
+		return false, err
+	}
 	if err := f.check(); err != nil {
 		p.pending = true
 		return false, err
@@ -422,7 +422,13 @@ func (p *pageFill) hydrated(c candidate, docs map[string]readmodel.Stored) error
 		return err
 	}
 	s, found := docs[c.doc.ID]
-	shown := found && f.visible(data(s))
+	shown := false
+	if found {
+		var err error
+		if shown, err = f.shown(data(s)); err != nil {
+			return err
+		}
+	}
 	if err := f.check(); err != nil {
 		return err
 	}

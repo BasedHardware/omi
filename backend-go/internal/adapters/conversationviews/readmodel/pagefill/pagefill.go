@@ -119,7 +119,8 @@ func base(r readmodel.ListRequest, branch string, cutoff *time.Time) readmodel.Q
 }
 
 // Fill reads one page. visible is is_visible_conversation with the route's options, called on
-// the stored fields plus updated_at; scout is _Scout.hidden, or nil when OMI_LIST_LEAN_SKIP_ENABLED
+// the stored fields plus updated_at (an error it returns propagates unless it is
+// readmodel.ErrBudgetExhausted, which ends the page truncated as in Python); scout is _Scout.hidden, or nil when OMI_LIST_LEAN_SKIP_ENABLED
 // is off; prepare is prepare_conversation_for_read (false = None); mint encodes a cursor for a
 // position and branch ("", "recent" or "tail") and returns "" when Python would send none.
 //
@@ -131,7 +132,7 @@ func Fill(
 	m readmodel.HomeMode,
 	a *readmodel.Anchor,
 	cur *readmodel.Position,
-	visible func(map[string]any) bool,
+	visible func(map[string]any) (bool, error),
 	scout func(map[string]any) bool,
 	prepare func(readmodel.Stored) (readmodel.Row, bool, error),
 	mint func(readmodel.Position, string) string,
@@ -214,7 +215,7 @@ func (f *filler) hybrid(limit int, cur *readmodel.Position, cutoff *time.Time) (
 type filler struct {
 	src     readmodel.Source
 	r       readmodel.ListRequest
-	visible func(map[string]any) bool
+	visible func(map[string]any) (bool, error)
 	scout   func(map[string]any) bool
 	prepare func(readmodel.Stored) (readmodel.Row, bool, error)
 	mint    func(readmodel.Position, string) string

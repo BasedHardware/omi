@@ -254,9 +254,12 @@ func (s *fakeSource) Hydrate(ids []string, fields []string) (map[string]readmode
 	return out, nil
 }
 
-func (*fakeSource) Get(string) (readmodel.Stored, bool, error)   { return readmodel.Stored{}, false, nil }
-func (*fakeSource) Photos(string) ([]any, error)                 { return nil, nil }
-func (*fakeSource) Subscription() (active, paid bool, err error) { return false, false, nil }
+func (*fakeSource) Get(string) (readmodel.Stored, bool, error) { return readmodel.Stored{}, false, nil }
+func (*fakeSource) Tombstoned(string) (bool, error)            { return false, nil }
+func (*fakeSource) Photos(string) ([]any, error)               { return nil, nil }
+func (*fakeSource) Subscription(time.Time) (active, paid bool, err error) {
+	return false, false, nil
+}
 
 // ticks reads like the recorder's budget clock: one second per read, from zero.
 type ticks struct {
@@ -332,7 +335,7 @@ func fillCase(o oracle, c oracleCase) run {
 	x := run{src: newSource(o.Datasets[c.Data]), clk: &ticks{base: epoch}}
 	x.budget = &readmodel.Budget{MaxDocuments: c.Params.MaxDocs, ReadDeadline: epoch.Add(time.Duration(c.Params.Deadline) * time.Second)}
 	x.result, x.err = Fill(x.src, r, m, nil, cur,
-		func(f map[string]any) bool { return !hidden[idOf(f)] },
+		func(f map[string]any) (bool, error) { return !hidden[idOf(f)], nil },
 		scout,
 		func(s readmodel.Stored) (readmodel.Row, bool, error) {
 			return readmodel.Row(s.Fields), s.Fields["prep_none"] != true, nil
