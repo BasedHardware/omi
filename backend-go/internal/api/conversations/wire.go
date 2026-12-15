@@ -90,11 +90,11 @@ func recordedSpan(row Detail) (any, any) {
 	start, end := *row.StartedAt, *row.StartedAt
 	minOffset, maxOffset := math.Inf(1), 0.0
 	for _, segment := range row.Segments {
-		start, end := float64(segment.Start), float64(segment.End)
-		if start < 0 || end < start || end >= float64(math.MaxInt64)/float64(time.Second) {
+		from, to := float64(segment.Start), float64(segment.End)
+		if from < 0 || to < from || to >= float64(math.MaxInt64)/float64(time.Second) {
 			continue
 		}
-		minOffset, maxOffset = min(minOffset, start), max(maxOffset, end)
+		minOffset, maxOffset = min(minOffset, from), max(maxOffset, to)
 	}
 	switch {
 	case !math.IsInf(minOffset, 1):
