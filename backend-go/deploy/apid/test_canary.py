@@ -144,10 +144,28 @@ PROD = ["-f", str(HERE / "values-prod.yaml")]
 INSTALL = [*PROD, "--set-string", f"image.digest={DIGEST}", "--set", "canary.weight=0", "--set", "trafficEnabled=false"]
 
 
+def test_pod_monitoring_scrapes_the_ops_port_from_the_pod():
+    objects = render(*ENABLED, "--set", "podMonitoring.enabled=true")
+    (container,) = objects["Deployment"]["spec"]["template"]["spec"]["containers"]
+    assert "--ops-listen=0.0.0.0:9090" in container["args"]
+    assert {"name": "ops", "containerPort": 9090} in container["ports"]
+    # The Service publishes only the API port; the ops port is reachable only from the pod address.
+    assert objects["Service"]["spec"]["ports"] == [{"name": "http", "port": 8080, "targetPort": 8080}]
+    monitor = objects["PodMonitoring"]
+    assert monitor["apiVersion"] == "monitoring.googleapis.com/v1" and monitor["metadata"]["name"] == "dark"
+    assert monitor["spec"] == {
+        "targetLabels": {"fromPod": [{"from": "service_name", "to": "service_name"},
+                                     {"from": "omi_image_revision", "to": "revision"}]},
+        "selector": {"matchLabels": objects["Deployment"]["spec"]["selector"]["matchLabels"]},
+        "endpoints": [{"port": "ops", "path": "/metrics", "interval": "15s"}],
+    }
+    assert refuses(*ENABLED, "--set-string", "podMonitoring.enabled=true")
+
+
 def test_prod_values_render_the_weight_zero_release():
     subprocess.run(["helm", "lint", HERE, *INSTALL], check=True)
     objects = render(*INSTALL)
-    assert set(objects) == {"Deployment", "Service", "PodDisruptionBudget", "ConfigMap"}
+    assert set(objects) == {"Deployment", "Service", "PodDisruptionBudget", "ConfigMap", "PodMonitoring"}
     deployment = objects["Deployment"]
     pod = deployment["spec"]["template"]["spec"]
     (container,) = pod["containers"]

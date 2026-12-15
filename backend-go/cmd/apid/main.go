@@ -73,9 +73,9 @@ func (opt *options) setMode(value string) error {
 	return nil
 }
 
-// podListener is the one non-loopback API address: the IPv4 wildcard on a fixed port,
-// for the dark apid canary's NEG. Only read-only serving may bind it; probes and
-// metrics stay on loopback.
+// podListener is the one non-loopback address: the IPv4 wildcard on a fixed port, for the
+// dark apid canary's NEG (--listen) and for Managed Prometheus to scrape /metrics (--ops-listen;
+// the ops mux serves only /healthz, /readyz and /metrics). Only read-only serving may bind it.
 func podListener(addr string) bool {
 	endpoint, err := netip.ParseAddrPort(addr)
 	return err == nil && endpoint.Addr() == netip.IPv4Unspecified() && endpoint.Port() != 0
@@ -112,7 +112,7 @@ func parseArgs(args []string) (options, error) {
 		return nil
 	})
 	flags.Func("listen", "loopback host:port, or 0.0.0.0:port in read-only mode", listenerFlag(&opt.addr, true))
-	flags.Func("ops-listen", "loopback host:port for probes and metrics", listenerFlag(&opt.ops, false))
+	flags.Func("ops-listen", "loopback host:port for probes and metrics, or 0.0.0.0:port in read-only mode", listenerFlag(&opt.ops, true))
 	// Only the boost's own refusal is reported: it names a parsed number, never argv text.
 	var boostErr error
 	setBoost := boostFlag(&opt.boost)
@@ -145,7 +145,7 @@ func validateOptions(opt options) (options, error) {
 	if opt.mode == 0 && (len(opt.names) != 1 || opt.names[0] != candidateUnit) {
 		return options{}, errors.New("specify --mode and --allowlist, or --allowlist candidatescontrol")
 	}
-	if podListener(opt.addr) && opt.mode != ModeReadOnly {
+	if (podListener(opt.addr) || podListener(opt.ops)) && opt.mode != ModeReadOnly {
 		return options{}, errors.New("only read-only serving may listen beyond loopback")
 	}
 	if opt.mode == 0 && opt.ops != "" {

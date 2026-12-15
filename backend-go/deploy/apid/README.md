@@ -8,7 +8,11 @@ read-only desktop unit's readiness check (`redisHost`, default placeholder
 enabled canary admits `canary.allowlist` (below). The tag is only for zero-replica renders.
 
 The API and ops listeners bind to loopback ports 8080 and 9090. Kubelet runs
-the binary's own `--probe` command inside the container. The 35-second grace
+the binary's own `--probe` command inside the container. With
+`podMonitoring.enabled` (prod), ops binds `0.0.0.0:9090` instead (read-only mode only; it serves
+`/healthz`, `/readyz` and `/metrics`, and the Service never publishes it), and a Managed Prometheus
+`PodMonitoring` scrapes `/metrics` every 15 s, labelled `service_name` and `revision` like
+workerd and pushd: two pods, one target each. The 35-second grace
 covers HTTP shutdown and the final ops shutdown. `trafficEnabled` stays false:
 the only traffic admission is the canary below. To return to dark idle, set
 `replicaCount=0`.
@@ -31,7 +35,7 @@ notice in the parity cohort. It also requires a real Redis: the chart refuses th
 unless `redisHostConfigMap` (or another `redisHost`) is set. It then:
 
 - serves `--mode=read-only --allowlist=<canary.allowlist>` on `0.0.0.0:8080`
-  (default `desktop,updates`; only read-only mode may leave loopback; ops stays on loopback);
+  (default `desktop,updates`; only read-only mode may leave loopback, for the API or ops listener);
 - gives the Service a selector and a standalone NEG annotation;
 - renders `<release>-canary-route`, the declared stage and revision.
 
