@@ -286,6 +286,23 @@ builds and checks it (`urlmap.py`, `test_urlmap.py`).
     header predicate. Another owner's predicated rule stays, and the fall-through check refuses it
     if it intercepts the wave's requests.
   - **Limits.** Query matches count as predicates, like header matches.
+- **Guards.** A wave may declare `guards`: requests on its paths that stay on Python at every
+  weight. A guard is written like a route: `{method, pattern}` plus `queryParameterMatches` or
+  `headerMatches`, with `exactMatch` or `presentMatch` only (no regex).
+  - **The rule.** A wave's guards become one route rule, `apid wave <name> guards`. It sits at
+    the wave's priority minus 5, which is above the wave rule, and sends the requests it matches
+    to `backend` at 100%. `wave_plan.py` emits it; nothing else may.
+  - **Order is the safety property.**
+    - Guards ride in the same URL-map patch as the wave rule. The plan that first gives the rule
+      weight puts them above it, and the inverse to 0 removes both together. Google applies a
+      patch as one map, so no request ever meets a weighted wave rule without its guards.
+    - `managed_weight` and `managed_plan` refuse any matcher whose wave rule holds weight
+      without its guards in their reviewed form above it, and so does the dry diff.
+    - They also prove that each guard, joined with each wave route on the same method and
+      path, reaches `backend`.
+    - Guards are not live rules of the wave: `managed_weight` still reads one wave rule. A
+      guard left at weight 0 is allowed, and the next plan clears it.
+  - **Rollback** is unchanged: the inverse takes the wave rule to 0, and its guards go with it.
 
 **Live map, 2026-12-14** (`custom-domains-49a4`, fingerprint `IMW9xmyB20M=`, read at `ro-prod`):
 
