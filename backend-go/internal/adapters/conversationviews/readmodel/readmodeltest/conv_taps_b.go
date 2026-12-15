@@ -75,6 +75,7 @@ func Output(tb testing.TB, tap Tap) map[string]any {
 func Refusals() map[string]string {
 	return map[string]string{
 		"conversations-read-detail-poll-unprovable-utf16/u-utf16": reasonUTF16,
+		"conversations-read-detail-open-unprovable-utf16/u-utf16": reasonUTF16,
 		"conversations-read-scripts-unprovable/u-utf16":           reasonUTF16,
 	}
 }

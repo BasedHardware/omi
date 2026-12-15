@@ -20,7 +20,7 @@ const (
 
 // Reasons ShapeReason adds for what the store decides further on. ReasonUnsupportedShape is
 // pagefill's refusal of an offset page, and decodeDetail's of a detail read other than the
-// status poll. The other two depend on the owner's stored state as well, so on
+// status poll or the plain read. The other two depend on the owner's stored state as well, so on
 // shape alone they are what Go may answer 503 for: ReasonCutoffMissing on a negotiated Home
 // read whose owner has no stored cutoff, ReasonPendingAudioCard on the phone app's first v3
 // Home page and on the pending-audio card's id.
@@ -60,8 +60,8 @@ func ListRefusal(f Filter, levers ShapeLevers) string {
 // the 400 or 422 Python gives too; only the owner's stored rows can still refuse it.
 //
 // The reasons: query_invalid, date_offset, cursor_lever_partial, compact_rows and, on the
-// detail route, unsupported_shape (anything but status_poll=1 once, without translation
-// parameters) always answer 503. unsupported_shape on the list (offset above 0) answers 503
+// detail route, unsupported_shape (a translation parameter, status_poll other than absent or
+// 1 once, or X-Omi-Recording-Detail: 1 on a read without status_poll) always answer 503. unsupported_shape on the list (offset above 0) answers 503
 // except where Python restarts a negotiated Home continuation at page one. cutoff_missing and
 // pending_audio_card answer 503 only for an owner whose stored state calls for them. Not
 // decidable here: the detail read of the owner's pending-audio card id (a UUIDv5 of the uid)

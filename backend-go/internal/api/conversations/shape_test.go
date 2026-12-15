@@ -47,7 +47,14 @@ func TestShapeReason(t *testing.T) {
 		// Detail: the status poll only.
 		{"/v1/conversations/c1", "status_poll=1", nil, ShapeLevers{}, ""},
 		{"/v1/conversations/c1", "status_poll=1&include_discarded=maybe", nil, ShapeLevers{}, ""},
-		{"/v1/conversations/c1", "", nil, ShapeLevers{}, ReasonUnsupportedShape},
+		{"/v1/conversations/c1", "", nil, ShapeLevers{}, ""},
+		{"/v1/conversations/c1", "include_discarded=true&source=omi", nil, ShapeLevers{}, ""},
+		{"/v1/conversations/c1", "", http.Header{"X-Omi-Recording-Detail": {"0"}}, ShapeLevers{}, ""},
+		{"/v1/conversations/c1", "", http.Header{"X-Omi-Recording-Detail": {"1"}}, ShapeLevers{}, ReasonUnsupportedShape},
+		{"/v1/conversations/c1", "status_poll=1", http.Header{"X-Omi-Recording-Detail": {"1"}}, ShapeLevers{}, ""},
+		{"/v1/conversations/c1", "status_poll=0", nil, ShapeLevers{}, ReasonUnsupportedShape},
+		{"/v1/conversations/c1", "include_translations=true", nil, ShapeLevers{}, ReasonUnsupportedShape},
+		{"/v1/conversations/c1", "translation_cursor=x", nil, ShapeLevers{}, ReasonUnsupportedShape},
 		{"/v1/conversations/c1", "status_poll=1&status_poll=1", nil, ShapeLevers{}, ReasonUnsupportedShape},
 		{"/v1/conversations/c1", "status_poll=1&include_translations=false", nil, ShapeLevers{}, ReasonUnsupportedShape},
 		// Paths these routes do not serve.

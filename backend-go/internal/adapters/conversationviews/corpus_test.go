@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -161,7 +161,7 @@ func corpusCursorLever(env map[string]string) bool {
 
 // serveCase seeds a case's given.firestore in a project of its own and answers its request
 // with the Go unit, counting every read Firestore bills for it.
-func serveCase(t *testing.T, c corpusCase, adapter bool) corpusReply {
+func serveCase(t *testing.T, c corpusCase) corpusReply {
 	t.Helper()
 	bench := docstoretest.Open(t) // skips without FIRESTORE_EMULATOR_HOST; never a real project
 	docs := c.Given.Firestore
@@ -215,9 +215,6 @@ func serveCase(t *testing.T, c corpusCase, adapter bool) corpusReply {
 	if stage := c.Given.Env["OMI_ENV_STAGE"]; stage != "" {
 		// read_admissions reads batch jobs only on the prod and dev stages, as Python ran.
 		store = store.WithBatchStage(stage, slog.Default())
-	}
-	if adapter {
-		return adapterDetail(t, c, store, reads)
 	}
 	kit, err := apitest.Mount(conversations.Unit(store, clk), apitest.Deps{
 		Gate: corpusGate{metered}, Limiter: apitest.Unlimited{}, Clock: clk,
@@ -339,71 +336,23 @@ func corpusMismatch(t *testing.T, c corpusCase, got corpusReply, window [2]time.
 	return strings.Join(diffs, "; ")
 }
 
-// adapterDetail answers a detail case at the adapter (DetailBody, the unit's gate bypassed): a
-// component proof for a shape the route leaves on Python. Errors become the status Python
-// answers for them; only a served row carries a body.
-func adapterDetail(t *testing.T, c corpusCase, store *Store, reads *int) corpusReply {
-	t.Helper()
-	var auth string
-	q := conversations.DetailRead{ID: strings.TrimPrefix(c.When.Path, "/v1/conversations/")}
+// servedDetail is a detail case of a shape the route serves (conversations.ShapeReason ""):
+// the status poll and the plain read without translation or the explicit-open header.
+func servedDetail(c corpusCase) bool {
+	query := url.Values{}
+	for _, pair := range c.When.Query {
+		query.Add(pair[0], pair[1])
+	}
+	header := http.Header{}
 	for _, pair := range c.When.Headers {
-		if strings.EqualFold(pair[0], "Authorization") {
-			auth = pair[1]
-		}
+		header.Add(pair[0], pair[1])
 	}
-	for _, pair := range c.When.Query {
-		switch pair[0] {
-		case "source":
-			q.Source = &pair[1]
-		case "include_discarded":
-			q.IncludeDiscarded = new(pair[1] == "true")
-		case "status_poll":
-			q.StatusPoll = pair[1] == "1"
-		default:
-			t.Fatalf("query %s is not replayed at the adapter", pair[0])
-		}
-	}
-	body, err := store.DetailBody(t.Context(), apitest.CallForTest(t, strings.TrimPrefix(auth, apitest.Bearer(""))), q)
-	status := http.StatusOK
-	var refused refusal
-	switch {
-	case err == nil:
-	case errors.As(err, &refused) && errors.Is(err, conversations.ErrRefused):
-		status = http.StatusServiceUnavailable
-		return corpusReply{status: status, body: body, reads: *reads, refused: refused.reason}
-	case errors.Is(err, conversations.ErrMissing):
-		status = http.StatusNotFound
-	case errors.Is(err, conversations.ErrLocked):
-		status = http.StatusPaymentRequired
-	case errors.Is(err, conversations.ErrSource):
-		status = http.StatusBadRequest
-	case errors.Is(err, conversations.ErrPythonRaises):
-		status = http.StatusInternalServerError
-	default:
-		t.Logf("adapter answered %v", err)
-		status = http.StatusServiceUnavailable
-	}
-	return corpusReply{status: status, body: body, reads: *reads}
+	return conversations.ShapeReason(c.When.Path, query, header.Get, conversations.ShapeLevers{}) == ""
 }
 
-// pollShape is the detail shape the route serves: status_poll=1, once.
-func pollShape(c corpusCase) bool {
-	polls := 0
-	for _, pair := range c.When.Query {
-		if pair[0] == "status_poll" {
-			if pair[1] != "1" {
-				return false
-			}
-			polls++
-		}
-	}
-	return polls == 1
-}
-
-// replayCorpus replays recorded cases on the Firestore emulator, through the handler or, with
-// adapter, at DetailBody. Score 1.00 is every case equal. Go never bills more reads than Python's
+// replayCorpus replays recorded cases on the Firestore emulator through the handler. Score 1.00 is every case equal. Go never bills more reads than Python's
 // recorded cost; the log carries both. The set comes from the corpus, never a fixed count.
-func replayCorpus(t *testing.T, cases []corpusCase, adapter bool) {
+func replayCorpus(t *testing.T, cases []corpusCase) {
 	t.Helper()
 	if len(cases) == 0 {
 		t.Fatal("no corpus cases of this shape")
@@ -413,15 +362,9 @@ func replayCorpus(t *testing.T, cases []corpusCase, adapter bool) {
 	for _, c := range cases {
 		t.Run(strings.TrimPrefix(c.ID, "conversations-read-"), func(t *testing.T) {
 			start := clock.System{}.Now().Add(-time.Second)
-			got := serveCase(t, c, adapter)
+			got := serveCase(t, c)
 			window := [2]time.Time{start, clock.System{}.Now().Add(time.Second)}
-			diff := ""
-			if adapter {
-				diff = adapterMismatch(t, c, got, window)
-			} else {
-				diff = corpusMismatch(t, c, got, window)
-			}
-			if diff != "" {
+			if diff := corpusMismatch(t, c, got, window); diff != "" {
 				t.Errorf("%s", diff)
 			} else {
 				pass++
@@ -434,26 +377,6 @@ func replayCorpus(t *testing.T, cases []corpusCase, adapter bool) {
 		})
 	}
 	t.Logf("corpus score %d/%d\n%s", pass, len(cases), strings.Join(table, "\n"))
-}
-
-// adapterMismatch compares an adapter answer with Python's: the status, and the canonical body
-// of a served row.
-
-func adapterMismatch(t *testing.T, c corpusCase, got corpusReply, window [2]time.Time) string {
-	t.Helper()
-	if diff, pinned := acceptedRefusal(c, got); pinned {
-		return diff
-	}
-	if got.status != c.Then.Status {
-		return "status " + strconv.Itoa(got.status)
-	}
-	if got.status != http.StatusOK {
-		return ""
-	}
-	if want, have := canonicalJSON(t, c.Then.Body, window), canonicalJSON(t, got.body, window); want != have {
-		return "body\n  want " + want + "\n  have " + have
-	}
-	return ""
 }
 
 func casesWhere(t *testing.T, pattern string, keep func(corpusCase) bool) []corpusCase {
@@ -469,18 +392,60 @@ func casesWhere(t *testing.T, pattern string, keep func(corpusCase) bool) []corp
 
 // TestCorpusCapturePoll replays every recorded capture-poll case (conversations-read-capture-*).
 func TestCorpusCapturePoll(t *testing.T) {
-	replayCorpus(t, loadCases(t, "conversations-read-capture-*.json"), false)
+	replayCorpus(t, loadCases(t, "conversations-read-capture-*.json"))
 }
 
-// TestCorpusDetail replays every recorded detail case of the served shape (status_poll=1)
-// through the handler, exactly as Python answered it.
+// TestCorpusDetail replays every recorded detail case of a served shape (the status poll and
+// the plain read) through the handler, exactly as Python answered it.
 func TestCorpusDetail(t *testing.T) {
-	replayCorpus(t, casesWhere(t, "conversations-read-detail-*.json", pollShape), false)
+	replayCorpus(t, casesWhere(t, "conversations-read-detail-*.json", servedDetail))
 }
 
-// TestCorpusDetailAdapter replays every other recorded detail case (the source-constrained
-// reads, the speaker-grouping sidecars) at DetailBody with the gate bypassed: these stay on
-// Python by route rule, and the replay proves the components answer them as Python does.
-func TestCorpusDetailAdapter(t *testing.T) {
-	replayCorpus(t, casesWhere(t, "conversations-read-detail-*.json", func(c corpusCase) bool { return !pollShape(c) }), true)
+// TestCorpusDetailExplicitOpen replays the explicit open (X-Omi-Recording-Detail: 1), which
+// stays on Python by route rule, through the handler: the decode answers 503 without
+// Retry-After before any row is read (the shell's deletion gate reads at admission, as on
+// every route).
+func TestCorpusDetailExplicitOpen(t *testing.T) {
+	cases := casesWhere(t, "conversations-read-detail-*.json", func(c corpusCase) bool { return !servedDetail(c) })
+	if len(cases) == 0 {
+		t.Fatal("no explicit-open case")
+	}
+	for _, c := range cases {
+		t.Run(strings.TrimPrefix(c.ID, "conversations-read-"), func(t *testing.T) {
+			got := serveCase(t, c)
+			if got.status != http.StatusServiceUnavailable || got.header.Get("Retry-After") != "" ||
+				!strings.Contains(string(got.body), "Conversation projection unavailable") {
+				t.Errorf("want 503 without Retry-After, got %d %q %s", got.status, got.header.Get("Retry-After"), got.body)
+			}
+			if got.reads > c.Then.Cost.FirestoreReads {
+				t.Errorf("Go billed %d reads, Python %d", got.reads, c.Then.Cost.FirestoreReads)
+			}
+		})
+	}
+}
+
+// TestDetailOpenEnrichmentOwed is the plain read of a deferred row Python enriches on open (a
+// lease write and an LLM pass, which the recorder cannot run hermetically): the recorded
+// idle-backlog row without idle_backlog. Go refuses it before the body, counted as
+// enrichment_owed, with a 503 that keeps the request on Python's side of the contract.
+func TestDetailOpenEnrichmentOwed(t *testing.T) {
+	cases := loadCases(t, "conversations-read-detail-open-deferred-idle.json")
+	c := cases[0]
+	path := "users/uid-test-conv-detail-open/conversations/o-deferred-idle"
+	row, ok := c.Given.Firestore[path]
+	if _, idle := row.Fields["idle_backlog"]; !ok || !idle {
+		t.Fatalf("%s: no idle_backlog row at %s", c.ID, path)
+	}
+	fields := maps.Clone(row.Fields)
+	delete(fields, "idle_backlog")
+	c.Given.Firestore = maps.Clone(c.Given.Firestore)
+	c.Given.Firestore[path] = corpusDoc{Fields: fields}
+	c.ID = enrichmentOwedCase
+	got := serveCase(t, c)
+	if got.status != http.StatusServiceUnavailable || got.refused != reasonEnrichmentOwed || got.header.Get("Retry-After") != "" {
+		t.Errorf("want 503 enrichment_owed without Retry-After, got %d %q %q", got.status, got.refused, got.header.Get("Retry-After"))
+	}
+	if got.reads > c.Then.Cost.FirestoreReads {
+		t.Errorf("Go billed %d reads, more than Python's plain read of the same row (%d)", got.reads, c.Then.Cost.FirestoreReads)
+	}
 }
