@@ -145,10 +145,11 @@ func (b *batch) conversations() (apix.Unit, error) {
 	return conversations.Unit(views, clock.System{}), nil
 }
 
-// taskPresence serves the one pure-read route of pipelinehttp. Presence reads only the
-// document store, so the store needs no clock, cursor key or Redis.
+// taskPresence serves the one pure-read route of pipelinehttp. Presence reads the document
+// store and, when Redis is configured, Python's 15-second result cache; it needs no clock or
+// cursor key.
 func (b *batch) taskPresence() (apix.Unit, error) {
-	u := pipelinehttp.Unit(pipelinehttp.Ports{Store: pipelinehttpstore.Store{DB: b.docs}})
+	u := pipelinehttp.Unit(pipelinehttp.Ports{Store: pipelinehttpstore.Store{DB: b.docs, Redis: b.redis}})
 	u.Name = "task-presence"
 	u.Routes = slices.DeleteFunc(u.Routes, func(r apix.Route) bool { return r.Pattern != "/v1/conversations/task-presence" })
 	return u, nil
