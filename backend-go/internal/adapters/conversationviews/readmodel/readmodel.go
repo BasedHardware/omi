@@ -136,6 +136,12 @@ type Source interface {
 // test it with errors.Is without importing each other.
 var ErrBudgetExhausted = errors.New("list read budget exhausted")
 
+// ErrUnprovable means Python's result for a stored value cannot be reproduced exactly: Python
+// may decode it, or raise, where Go would decode it differently. No component may serve the row
+// or swallow the error as a decode failure; the request answers a typed error with a counted
+// reason. storedcodec returns it; rowprep and the integration test it with errors.Is.
+var ErrUnprovable = errors.New("stored value outside what Go reproduces exactly")
+
 // Budget is a request's read budget. One *Budget is shared by every read of a request,
 // as Python shares one ListReadBudget.
 //
