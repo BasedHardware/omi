@@ -82,6 +82,7 @@ import 'package:omi/services/capture/home_row_telemetry.dart';
 import 'package:omi/services/capture/live_finalize_gate.dart';
 import 'package:omi/services/capture/locked_uplink_park.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
+import 'package:omi/services/capture/pendant_button_haptics.dart';
 import 'package:omi/services/capture/speaker_suggestions.dart';
 import 'package:omi/services/capture/manual_live_labels.dart';
 import 'package:omi/services/services.dart';
@@ -210,6 +211,7 @@ class CaptureController extends ChangeNotifier
   final CaptureSessionOwner? _sessionOwner;
   final SharedPreferencesUtil _preferences;
   final Future<bool> Function(String deviceId, int level)? _speakerHaptic;
+  late final PendantButtonHaptics _pendantHaptics = PendantButtonHaptics(scheduling: lifetime);
   final Future<CreateConversationResponse?> Function()? _processInProgressConversationOverride;
   final Future<InProgressProcessOutcome> Function()? _processInProgressOutcomeOverride;
   final InProgressConversationRequestSender? _processRequestSender;
@@ -2287,6 +2289,7 @@ class CaptureController extends ChangeNotifier
     _voiceCommandStartedDuringOnboarding = false;
     var data = List<List<int>>.from(_commandBytes);
     _commandBytes = [];
+    if (data.isNotEmpty) _confirmButtonHaptic(deviceId, pendantHapticShortLevel);
     unawaited(
       DebugLogManager.logEvent('pendant_voice_question', {
         'phase': 'submitted',
@@ -2403,23 +2406,20 @@ class CaptureController extends ChangeNotifier
         // Pause/resume recording
         Logger.debug("Double tap: toggling pause/mute");
         _isProcessingButtonEvent = true;
-        if (isPaused) {
-          PlatformManager.instance.analytics.omiDoubleTap(feature: 'unmute');
-          resumeDeviceRecording(source: CaptureMuteSource.pendantDoubleTap).then((_) {
-            _isProcessingButtonEvent = false;
-          }).catchError((e) {
-            Logger.debug("Error resuming device recording: $e");
-            _isProcessingButtonEvent = false;
-          });
-        } else {
-          PlatformManager.instance.analytics.omiDoubleTap(feature: 'mute');
-          pauseDeviceRecording(source: CaptureMuteSource.pendantDoubleTap).then((_) {
-            _isProcessingButtonEvent = false;
-          }).catchError((e) {
-            Logger.debug("Error pausing device recording: $e");
-            _isProcessingButtonEvent = false;
-          });
-        }
+        final wasPaused = isPaused;
+        PlatformManager.instance.analytics.omiDoubleTap(feature: wasPaused ? 'unmute' : 'mute');
+        final toggle = wasPaused
+            ? resumeDeviceRecording(source: CaptureMuteSource.pendantDoubleTap)
+            : pauseDeviceRecording(source: CaptureMuteSource.pendantDoubleTap);
+        toggle.then((_) {
+          _isProcessingButtonEvent = false;
+          if (isPaused != wasPaused) {
+            _confirmButtonHaptic(deviceId, isPaused ? pendantHapticShortLevel : pendantHapticMediumLevel);
+          }
+        }).catchError((e) {
+          Logger.debug("Error ${wasPaused ? 'resuming' : 'pausing'} device recording: $e");
+          _isProcessingButtonEvent = false;
+        });
       } else if (doubleTapAction == 2) {
         // Star ongoing conversation (doesn't end it)
         Logger.debug("Double tap: marking conversation for starring");
@@ -2427,11 +2427,13 @@ class CaptureController extends ChangeNotifier
           markConversationForStarring();
           PlatformManager.instance.analytics.omiDoubleTap(feature: 'star_conversation');
           HapticFeedback.mediumImpact();
+          _confirmButtonHaptic(deviceId, pendantHapticMediumLevel);
         } else {
           // Toggle off if already marked
           unmarkConversationForStarring();
           PlatformManager.instance.analytics.omiDoubleTap(feature: 'unstar_conversation');
           HapticFeedback.lightImpact();
+          _confirmButtonHaptic(deviceId, pendantHapticShortLevel);
         }
       } else {
         // End conversation and process (default)
@@ -2439,6 +2441,7 @@ class CaptureController extends ChangeNotifier
         Logger.debug("Double tap: processing conversation");
         PlatformManager.instance.analytics.omiDoubleTap(feature: 'process_conversation');
         HapticFeedback.lightImpact(); // The tap's only feedback on the phone until the processing row.
+        _confirmButtonHaptic(deviceId, pendantHapticShortLevel);
         unawaited(
           forceProcessingCurrentConversation(manualFinish: true, pendantEndPacket: pendantEndPacket).catchError(
             (Object error, StackTrace stack) => _reportDetachedCaptureError(
@@ -2477,7 +2480,7 @@ class CaptureController extends ChangeNotifier
         if (_voiceCommandStartedDuringOnboarding) deviceOnboardingProvider!.onVoiceQuestionStarted();
 
         _startVoiceCommandTimeout(deviceId);
-        _playSpeakerHaptic(deviceId, 1);
+        _confirmButtonHaptic(deviceId, pendantHapticShortLevel);
         unawaited(DebugLogManager.logEvent('pendant_voice_question', {'phase': 'started'}));
       } else {
         debugPrint("Ending voice question session (toggle mode)");
@@ -2495,7 +2498,7 @@ class CaptureController extends ChangeNotifier
       _voiceCommandStartedDuringOnboarding = deviceOnboardingProvider?.isOnboardingActive == true;
 
       _startVoiceCommandTimeout(deviceId);
-      _playSpeakerHaptic(deviceId, 1);
+      _confirmButtonHaptic(deviceId, pendantHapticShortLevel);
     }
 
     // Legacy support: release (end voice command) - older firmware
@@ -2796,10 +2799,28 @@ class CaptureController extends ChangeNotifier
   Future<bool> _playSpeakerHaptic(String deviceId, int level) async {
     if (_speakerHaptic != null) return _speakerHaptic!(deviceId, level);
     var connection = await _ensureDeviceConnection(deviceId);
-    if (connection == null) {
-      return false;
-    }
+    if (connection == null) return false;
     return connection.performPlayToSpeakerHaptic(level);
+  }
+
+  bool _buttonHapticStillCurrent(String deviceId, int deviceRevision) =>
+      !_captureControllerDisposed && _deviceIdentityRevision == deviceRevision && _recordingDevice?.id == deviceId;
+
+  void _confirmButtonHaptic(String deviceId, int level) {
+    final revision = _deviceIdentityRevision;
+    unawaited(_pendantHaptics.playPulse(
+      write: (lvl) => _playSpeakerHaptic(deviceId, lvl),
+      level: level,
+      shouldContinue: () => _buttonHapticStillCurrent(deviceId, revision),
+    ));
+  }
+
+  void _confirmButtonFailureHaptic(String deviceId) {
+    final revision = _deviceIdentityRevision;
+    unawaited(_pendantHaptics.playFailureDoublePulse(
+      write: (lvl) => _playSpeakerHaptic(deviceId, lvl),
+      shouldContinue: () => _buttonHapticStillCurrent(deviceId, revision),
+    ));
   }
 
   Future<StreamSubscription?> _getBleAudioBytesListener(
@@ -3344,6 +3365,7 @@ class CaptureController extends ChangeNotifier
     }
     PhoneResourceObservations.instance.modeChanged(this, 'idle');
     _captureControllerDisposed = true;
+    _pendantHaptics.dispose();
     _retireConversationClosures(accountChanged: false);
     _reconnectGraceTimer?.cancel();
     _reconnectGraceTimer = null;

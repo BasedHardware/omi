@@ -1,4 +1,5 @@
 import 'package:omi/services/capture/scenarios/native_event_vector.dart';
+
 import 'dart:async';
 
 import 'package:omi/services/devices/connectors/device_connection.dart';
@@ -25,6 +26,22 @@ class ScriptedDeviceConnection implements DeviceConnection {
 
   /// Audio subscriptions the controller currently holds.
   int get openAudioSubscriptions => _open;
+
+  /// Pendant haptic levels requested on this connection, in call order.
+  final hapticLevels = <int>[];
+
+  /// Optional test hook: return false for the first N haptic writes to simulate transient BLE drops.
+  int failNextHapticWrites = 0;
+
+  @override
+  Future<bool> performPlayToSpeakerHaptic(int mode) async {
+    hapticLevels.add(mode);
+    if (failNextHapticWrites > 0) {
+      failNextHapticWrites--;
+      return false;
+    }
+    return true;
+  }
 
   /// Deterministic byte fixtures with distinct BLE packet ids for WAL matching.
   List<List<int>> emitFixtureFrames(int count, {required int firstFrameIndex}) {
