@@ -199,7 +199,9 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now tim
 			results.Close()
 			return queryErr
 		}
-		handles = append(handles, ids...)
+		if c.Kind == session.ExternalUpload {
+			handles = append(handles, ids...)
+		}
 		chunks = append(chunks, rules.Captured[session.Chunk]{Key: string(c.Key), Start: c.CaptureStart, Value: c})
 	}
 	if queryErr := results.Err(); queryErr != nil {
@@ -223,7 +225,7 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now tim
 	if err != nil {
 		return err
 	}
-	if err = tx.Commit(ctx); err == nil && s.ReceiptCandidates != nil {
+	if err = tx.Commit(ctx); err == nil && len(handles) > 0 && s.ReceiptCandidates != nil {
 		s.ReceiptCandidates(ctx, a.Tenant(), handles)
 	}
 	return err

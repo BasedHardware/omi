@@ -85,7 +85,7 @@ func (s *Store) Settle(ctx context.Context, a queue.Admitting, key session.Idemp
 		return err
 	})
 	// A transcript is not terminal until its revision has been published.
-	if changed && err == nil && (result.Failed || result.Payload == nil) && s.ReceiptCandidates != nil {
+	if changed && err == nil && len(handles) > 0 && (result.Failed || result.Payload == nil) && s.ReceiptCandidates != nil {
 		s.ReceiptCandidates(ctx, uid, handles)
 	}
 	if changed && err == nil && !result.Failed && s.ObserveCompleted != nil {
@@ -106,7 +106,7 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
         lease_until=NULL,settled_at=clock_timestamp()
 		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND authorized_at IS NOT NULL
 		  AND $6 <= capture_end_s-capture_start_s+0.0000625
-		RETURNING session_id,upload_ids,`+byokChunk, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText).Scan(&sid, handles, &byok)
+		RETURNING session_id,CASE WHEN c.kind='external_upload' THEN c.upload_ids END,`+byokChunk, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText).Scan(&sid, handles, &byok)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var same bool
 		readErr := tx.QueryRow(ctx, `SELECT COALESCE(reservation=$3 AND settled_at IS NOT NULL,false) FROM session_chunks

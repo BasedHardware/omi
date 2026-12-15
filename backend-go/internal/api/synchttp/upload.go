@@ -108,8 +108,10 @@ func (r receipt) status() Status {
 	return Status{JobID: r.JobID, State: r.State, Files: r.Files, Segments: r.Segments, Lane: r.Lane, Poll: &r.Poll}
 }
 
-func busy(id string) output {
-	o := reply(409, fields{"code": "sync_content_in_progress", "detail": "The same audio is already processing", "job_id": id, "poll_after_ms": 10000})
+// A staging lease has no public job yet. The phone adopts any job_id in a
+// 409 as queued, so it must retry the upload until the worker has committed.
+func busy() output {
+	o := reply(409, fields{"code": "sync_content_in_progress", "detail": "The same audio is already processing", "poll_after_ms": 10000})
 	o.Header = headers{"Retry-After": "10"}
 	return o
 }
@@ -146,7 +148,7 @@ func (p Ports) claim(ctx context.Context, c apix.Call, b Batch, files []clip, re
 			return p.replay(ctx, c, r)
 		}
 		if b.Received.Before(r.Expires) {
-			return busy(b.JobID)
+			return busy()
 		}
 	}
 	token := c.Operation("stage") + "-" + fmt.Sprint(b.Received.UnixNano())
@@ -157,7 +159,7 @@ func (p Ports) claim(ctx context.Context, c apix.Call, b Batch, files []clip, re
 			return uploadError()
 		}
 		if !won {
-			return busy(b.JobID)
+			return busy()
 		}
 	} else {
 		token = r.Token
