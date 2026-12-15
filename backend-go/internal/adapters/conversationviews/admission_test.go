@@ -48,20 +48,25 @@ func TestAllowanceAdmissionOnHomeAndDetail(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, suffix := range []string{"", "/clip"} {
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/conversations"+suffix, nil)
-			req.Header.Set("Authorization", apitest.Bearer(ownerID))
-			res := httptest.NewRecorder()
-			kit.Handler().ServeHTTP(res, req)
-			if res.Code != http.StatusOK {
-				t.Fatalf("%s: %d %s", suffix, res.Code, res.Body.String())
-			}
-			body := res.Body.Bytes()
-			if suffix != "" {
-				body = []byte("[" + string(body) + "]")
-			}
 			var rows []map[string]any
-			if err := json.Unmarshal(body, &rows); err != nil || len(rows) != 1 {
-				t.Fatalf("rows %s, %v", body, err)
+			if suffix == "" {
+				// The default Home list stays on Python; render it as the route would.
+				rows = listWire(t, s, ownerID, conversations.Filter{Now: now, Limit: 100, Statuses: []string{"processing", "completed"}, HideHome: true})
+			} else {
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/conversations"+suffix, nil)
+				req.Header.Set("Authorization", apitest.Bearer(ownerID))
+				res := httptest.NewRecorder()
+				kit.Handler().ServeHTTP(res, req)
+				if res.Code != http.StatusOK {
+					t.Fatalf("%s: %d %s", suffix, res.Code, res.Body.String())
+				}
+				body := []byte("[" + res.Body.String() + "]")
+				if err := json.Unmarshal(body, &rows); err != nil {
+					t.Fatalf("rows %s, %v", body, err)
+				}
+			}
+			if len(rows) != 1 {
+				t.Fatalf("%s rows %v", suffix, rows)
 			}
 			row := rows[0]
 			if row["transcription_admission"] != tc.admission || row["transcription_wait"] != tc.wait || row["summary_retryable"] != false {

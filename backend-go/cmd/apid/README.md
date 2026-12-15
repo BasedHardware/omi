@@ -77,7 +77,7 @@ allowlist before any client opens.
 | appscatalog | 15 | 15 | 15 | 15 | 15 |
 | authsession | 5 | 0 | 0 | 0 | 0 |
 | chat-sessions | 9 | 5 | 5 | 5 | 5 |
-| conversations | 8 | 2 | 2 | 2 | 2 |
+| conversations | 8 | 3 | 3 | 3 | 3 |
 | desktop | 7 | 7 | 5 | 7 | 5 |
 | edge | 16 | 16 | 11 | 16 | 11 |
 | entitlements | 6 | 6 | 6 | 6 | 6 |
