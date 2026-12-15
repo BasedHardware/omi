@@ -1,5 +1,7 @@
 package apix
 
+import "slices"
+
 // admissionOnly lists the routes whose account-deletion check is the shell's gate at
 // admission only, as Python's: Python checks the marker once in its auth dependency and
 // reads the data without a second check (SCA-9236; goal owner's ruling on SCA-9191,
@@ -9,11 +11,9 @@ package apix
 // A route may be listed only if it is a side-effect-free read behind the gate: Mount
 // refuses a listed route that is not EffectPureRead, AuthReadOnly and GateEnforced.
 func admissionOnly(method, pattern string) bool {
-	switch method + " " + pattern {
-	case "GET /v1/conversations": // the capture poll: Go serves only statuses=in_progress&limit=1
-		return true
-	}
-	return false
+	return slices.Contains([]string{
+		"GET /v1/conversations", // the capture poll: Go serves only statuses=in_progress&limit=1
+	}, method+" "+pattern)
 }
 
 // admissionOnlyProblem refuses a listed route that could do more than read behind the gate.
