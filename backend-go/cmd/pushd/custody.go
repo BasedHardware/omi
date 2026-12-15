@@ -24,7 +24,7 @@ type ownerSource interface {
 
 // custodian commits one private-cloud window and returns its opcode-203 receipt.
 type custodian interface {
-	Commit(ctx context.Context, uid string, encrypted bool, w pushd.Window) (pushd.Receipt, error)
+	Commit(ctx context.Context, uid string, encrypted bool, w pushd.SealedWindow) (pushd.Receipt, error)
 }
 
 // openCustody opens PUSHD_CUSTODY=live: the Firestore owner fence, the GCS custody writer,

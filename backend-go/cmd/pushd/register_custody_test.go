@@ -13,7 +13,7 @@ type nopPort struct{}
 func (nopPort) Append(pushd.CustodyRun) ([]pushd.SealedWindow, error) { return nil, nil }
 func (nopPort) Cut() (pushd.SealedWindow, bool, error)                { return pushd.SealedWindow{}, false, nil }
 func (nopPort) Bytes() int                                            { return 0 }
-func (nopPort) Commit(context.Context, string, bool, pushd.Window) (pushd.Receipt, error) {
+func (nopPort) Commit(context.Context, string, bool, pushd.SealedWindow) (pushd.Receipt, error) {
 	return pushd.Receipt{}, nil
 }
 func (nopPort) Begin(context.Context, string, string, string) (bool, bool, error) {
