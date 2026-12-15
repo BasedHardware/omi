@@ -24,7 +24,9 @@ const (
 // Python's own recorded answers: a multipart transcript is the storedcodec tap of the same
 // case and conversation, and the owner facts are the case's rowfacts taps. The other stored
 // forms are decoded as prepare_conversation_for_read does, by the pythonReveal stand-in.
-// Where Python returns None, Go answers false; where Python raises, Go answers an error.
+// Where Python returns None, Go answers false; where Python raises, Go answers an error. The
+// rows in readmodeltest.Refusals are the one exception: storedcodec refuses their transcript,
+// and Prepare must pass that refusal on as readmodel.ErrUnprovable.
 func TestRecordedTaps(t *testing.T) {
 	t.Parallel()
 	c := crypt.New(readmodeltest.RecorderSecret)
@@ -39,7 +41,14 @@ func TestRecordedTaps(t *testing.T) {
 	}
 	givens := map[string]readmodeltest.Given{}
 	taps := readmodeltest.Load(t, "testdata/goldens", oraclePrepare)
+	refusals := readmodeltest.Refusals()
+	reached := map[string]bool{}
 	for i, tap := range taps {
+		key := tap.Case + "/" + asString(asMap(readmodeltest.Input(t, tap)["conversation_data"])["id"])
+		refused, isRefused := refusals[key]
+		if isRefused {
+			reached[key] = true
+		}
 		g, ok := givens[tap.Case]
 		if !ok {
 			g = readmodeltest.LoadGiven(t, tap.Case)
@@ -52,10 +61,22 @@ func TestRecordedTaps(t *testing.T) {
 			fields := asMap(in["conversation_data"]) // nil for Python's None
 			stored := readmodel.Stored{ID: asString(fields["id"]), Fields: fields}
 			transcript := recordedTranscript(t, c, uid, fields, multipart[tap.Case+"/"+asString(fields["id"])])
+			if isRefused {
+				transcript = readmodel.Transcript{Form: "multipart", Outcome: "unprovable"} // storedcodec's required answer
+			}
 			row, present, err := Prepare(stored, transcript, uid, c, pythonReveal(c, uid),
 				recordedFacts(t, facts[tap.Case]), g.Clock)
 			want := readmodeltest.Return(t, tap)
 			switch {
+			case isRefused:
+				if _, isMultipart := fields["transcript_segments"].(map[string]any); tap.Error != "" || want == nil || !isMultipart {
+					t.Fatalf("listed refusal (%s), but Python no longer serves this multipart row: drop the entry", refused)
+				}
+				if !errors.Is(err, readmodel.ErrUnprovable) || present {
+					t.Fatalf("listed refusal (%s): Go answered present=%v err=%v, want ErrUnprovable", refused, present, err)
+				}
+			case errors.Is(err, readmodel.ErrUnprovable):
+				t.Fatalf("Go refused as unprovable a row not in readmodeltest.Refusals: %v", err)
 			case tap.Error != "":
 				if err == nil {
 					t.Fatalf("Python raised %s; Go answered present=%v", tap.Error, present)
@@ -73,7 +94,12 @@ func TestRecordedTaps(t *testing.T) {
 			}
 		})
 	}
-	t.Logf("%d rowprep taps replayed", len(taps))
+	for key := range refusals {
+		if !reached[key] {
+			t.Errorf("refusal %s matches no tap: drop it", key)
+		}
+	}
+	t.Logf("%d rowprep taps replayed, %d refusals", len(taps), len(refusals))
 }
 
 // recordedTranscript is the transcript storedcodec hands Prepare for this stored row. A

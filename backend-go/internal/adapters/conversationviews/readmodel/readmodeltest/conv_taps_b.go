@@ -65,3 +65,18 @@ func Output(tb testing.TB, tap Tap) map[string]any {
 	}
 	return mapOf(tb, tap, tap.Output)
 }
+
+// Refusals is the closed list of recorded transcripts Python serves where Go's required answer
+// is unprovable (readmodel.ErrUnprovable): Go cannot prove the bytes, so it refuses, counted,
+// and never guesses. Key: tap case/conversation id; value: why Go cannot prove it.
+// storedcodec's TestRecordedTaps holds it to Go's own decode: a listed tap that comes out equal,
+// an unlisted tap that comes out unprovable and an entry no tap reaches each fail. rowprep feeds
+// the listed rows an unprovable transcript and requires ErrUnprovable.
+func Refusals() map[string]string {
+	return map[string]string{
+		"conversations-read-detail-poll-unprovable-utf16/u-utf16": reasonUTF16,
+		"conversations-read-scripts-unprovable/u-utf16":           reasonUTF16,
+	}
+}
+
+const reasonUTF16 = "a UTF-16 multipart part: Python's json.loads(bytes) detects and transcodes it; Go does not transcode"
