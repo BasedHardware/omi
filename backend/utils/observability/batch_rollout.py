@@ -1,8 +1,10 @@
 # LIFECYCLE: permanent
 """Application telemetry for the Go Batch rollback guard."""
 
+import math
 import os
 from contextvars import ContextVar
+from typing import Any, Mapping
 
 from prometheus_client import Counter, Histogram
 
@@ -20,13 +22,13 @@ FAILURES = Counter(
 )
 SESSION = Counter(
     'omi_batch_rollout_session_total',
-    'Claimed Batch first-summary attempts processed or failed at the shared enrichment consumer',
+    'Durable Batch first-summary deliveries and fenced terminal first-summary failures',
     ('engine', 'outcome', 'serving_revision'),
 )
 CLOSED_BUCKETS = (30, 60, 120, 180, 300, 600, 1800, 3600, 14400, 43200, 86400, 172800, 345600, 604800)
 CLOSED_TO_SUMMARY = Histogram(
     'omi_batch_rollout_closed_to_summary_seconds',
-    'First usable durable Batch summary after the verified last-speech clock',
+    'First usable durable Batch summary after the verified capture close clock',
     ('engine', 'serving_revision'),
     buckets=CLOSED_BUCKETS,
 )
@@ -52,6 +54,21 @@ for _engine in ('go', 'python'):
         CLOSE_CLOCK.labels(_engine, _outcome, _REVISION)
     for _outcome in ('ok', 'error'):
         SESSION.labels(_engine, _outcome, _REVISION)
+
+
+def summary_source(payload: Mapping[str, Any]) -> tuple[str, float] | None:
+    engine = payload.get('batch_rollout_engine')
+    accepted = payload.get('batch_rollout_accepted_at')
+    if (
+        engine not in ('python', 'go')
+        or type(accepted) not in (float, int)
+        or not math.isfinite(accepted)
+        or accepted <= 0
+        or payload.get('effects_only')
+        or payload.get('summary_seen')
+    ):
+        return None
+    return engine, accepted
 
 
 def observe_session(engine: str, outcome: str) -> None:
