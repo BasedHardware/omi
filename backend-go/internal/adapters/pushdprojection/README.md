@@ -4,8 +4,8 @@
 (`backend/database/record_projection_rebuild.py` `mark_many`): after a committed custody
 window it leaves one content-free marker per conversation at
 `record_projection_rebuild_jobs/{sha256(json.dumps([uid, cid], separators=(',', ':')))}`,
-and Python's rebuild job projects `audio_files` from the raw custody objects. `cmd/pushd`
-binds it as `projectionDebt`.
+and Python's rebuild job projects `audio_files` from the raw custody objects. It implements
+`cmd/pushd`'s `projectionDebt` port; nothing binds it yet (lane L2 does).
 
 Per `Mark`: one read (the owner's deletion marker, `docstore.Fenced`) and one commit of one
 `set` per distinct conversation, all with one clock timestamp.
