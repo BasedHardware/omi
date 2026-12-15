@@ -33,9 +33,10 @@ env TEST_FIRESTORE_REQUIRED=1 ./scripts/with-firestore.sh go test -race -count=1
 
 Only exact GET paths are served. Both addresses require literal loopback IPs
 and numeric ports. The one exception: `--mode=read-only` may bind the API
-listener to `0.0.0.0:<port>` for the dark canary NEG
-([deploy/apid](../../deploy/apid/README.md)); ops stays on loopback.
-Port zero is allowed only for the loopback listener. Each flag may
+listener to `0.0.0.0:<port>` for the dark canary NEG, and the ops listener to
+`0.0.0.0:<port>` for the Managed Prometheus scrape
+([deploy/apid](../../deploy/apid/README.md)).
+Port zero is allowed only for a loopback listener. Each flag may
 appear once. Startup validates and snapshots the public JWKS (64 KiB maximum,
 unique key IDs, RSA keys of at least 2048 bits). Restart to pick up key changes.
 The bound address is printed on stdout and JSON logs go to stderr. An unavailable
@@ -159,7 +160,7 @@ go run ./cmd/apid --mode=read-only --allowlist=edge,updates,appscatalog,desktop
 
 The API defaults to `127.0.0.1:8080`. Operations probes (`/healthz`, `/readyz`)
 and metrics use `127.0.0.1:9090`. Both `--listen` and `--ops-listen` require
-loopback addresses, including inside the container. No production traffic
+loopback addresses, except `0.0.0.0:<port>` in `--mode=read-only`. No production traffic
 is routed here.
 
 For the local parity cohort, use `scripts/parity/run.sh` as described in
