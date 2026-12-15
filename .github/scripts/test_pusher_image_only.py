@@ -2,6 +2,7 @@
 """Check the live-admission image-only control path against a guarded cluster fake."""
 
 import copy
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -38,17 +39,18 @@ SERVING_PODS = {"pusher-one", "pusher-two"}
 def prometheus_result(query, end, *, errors=0, p95=0.1, empty=False, missing_pod=None, missing_latency=None):
     guard = control.request_guard
     pods = sorted(SERVING_PODS)
-    if query == guard.http_query(guard.SELECTOR):
+    selector = guard.selector_for(SERVING_PODS)
+    if query == guard.http_query(selector):
         values = [] if empty else [
             ({"pod": pod, "status_class": status}, {"1xx": 1500, "5xx": errors / 2}.get(status, 0))
             for pod in pods if pod != missing_pod
             for status in sorted(guard.STATUS_CLASSES)
         ]
-    elif query == guard.scrape_query(guard.SELECTOR):
+    elif query == guard.scrape_query(selector):
         values = [({"pod": pod}, 5) for pod in pods]
-    elif query == guard.success_count_query(guard.SELECTOR):
+    elif query == guard.success_count_query(selector):
         values = [({"pod": pod}, 1500) for pod in pods if pod != missing_latency]
-    elif query == guard.p95_query(guard.selector_for(SERVING_PODS)):
+    elif query == guard.p95_query(selector):
         values = [({}, p95)]
     else:
         raise AssertionError(f"Unexpected query: {query}")
@@ -290,7 +292,15 @@ class ImageOnlyTest(unittest.TestCase):
             patch.object(
                 control,
                 "verify_ready",
-                side_effect=lambda _live, deployment, image, **_kwargs: {"deployment_uid": "deploy-uid", "generation": deployment["metadata"]["generation"], "ready_replicas": len(SERVING_PODS), "image": image, "pods": [{"name": pod} for pod in sorted(SERVING_PODS)]},
+                side_effect=lambda _live, deployment, image, **_kwargs: {
+                    "deployment_uid": "deploy-uid",
+                    "generation": deployment["metadata"]["generation"],
+                    "ready_replicas": len(SERVING_PODS),
+                    "image": image,
+                    "pod_template_hash": "candidate" if image == CANDIDATE else "incumbent",
+                    "deployment_template_sha256": control.template_sha256(deployment),
+                    "pods": [{"name": pod, "created_at": OLD_RECEIPT_TIME} for pod in sorted(SERVING_PODS)],
+                },
             )
         )
         self.status_report = self.enterContext(patch.object(control, "deploy_status_report"))
@@ -510,6 +520,52 @@ class ImageOnlyTest(unittest.TestCase):
         self.assertEqual((code, receipt["status"], receipt["stage"]), (1, "REFUSED", "verify_incumbent_request_metrics"))
         self.assertEqual(receipt["reason"], "production_request_guard_no_rows")
         self.assertEqual(live_patches(self.fake), [])
+
+    def test_pods_added_mid_window_do_not_block_automatic_promotion(self):
+        original_ready = self.ready.side_effect
+        incumbent_added_at = self.wall_time - control.request_guard.SETTLE_SECONDS - 300
+        candidate_added_at = None
+
+        def add_pod(live, deployment, image, **kwargs):
+            nonlocal candidate_added_at
+            identity = original_ready(live, deployment, image, **kwargs)
+            if image == CANDIDATE and kwargs.get("require_drained") and candidate_added_at is None:
+                candidate_added_at = self.wall_time + 300
+            created_at = candidate_added_at if image == CANDIDATE else incumbent_added_at
+            if created_at is not None and self.wall_time >= created_at:
+                identity["pods"].append({
+                    "name": "pusher-added",
+                    "created_at": datetime.fromtimestamp(created_at, timezone.utc).isoformat(),
+                })
+                identity["ready_replicas"] += 1
+            return identity
+
+        self.ready.side_effect = add_pod
+        code, receipt = self.automatic_main()
+        self.assertEqual((code, receipt["status"]), (0, "PASS"))
+        for side, created_at in (("incumbent", incumbent_added_at), ("candidate", candidate_added_at)):
+            window = receipt["request_guard"][side]
+            self.assertLess(window["start"], created_at)
+            self.assertLess(created_at, window["end"])
+
+    def test_candidate_template_mismatch_is_distinct_from_missing_metrics(self):
+        original_ready = self.ready.side_effect
+        candidate_seen_at = None
+
+        def change_template(live, deployment, image, **kwargs):
+            nonlocal candidate_seen_at
+            identity = original_ready(live, deployment, image, **kwargs)
+            if image == CANDIDATE and kwargs.get("require_drained"):
+                if candidate_seen_at is None:
+                    candidate_seen_at = self.wall_time
+                elif self.wall_time > candidate_seen_at:
+                    identity["pod_template_hash"] = "changed"
+            return identity
+
+        self.ready.side_effect = change_template
+        code, receipt = self.automatic_main()
+        self.assertEqual((code, receipt["status"]), (1, "REVERSED"))
+        self.assertEqual(receipt["post_write_failure"], "production_request_guard_cohort_or_template_mismatch")
 
     def test_failed_incumbent_query_refuses_with_unavailable_reason(self):
         self.prometheus_query.side_effect = OSError("query failed")

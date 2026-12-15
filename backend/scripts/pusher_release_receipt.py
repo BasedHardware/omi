@@ -381,6 +381,7 @@ def validate_live_identity(
 
     items = pods.get("items") if isinstance(pods.get("items"), list) else []
     identities: list[dict[str, Any]] = []
+    template_hashes = set()
     for pod in items:
         if not isinstance(pod, dict):
             continue
@@ -415,7 +416,15 @@ def validate_live_identity(
             raise ReceiptError("a live Pusher pod identity is incomplete")
         if not isinstance(image_id, str) or not image_id.endswith(f"@{digest}") or statuses[0].get("ready") is not True:
             raise ReceiptError("a live Pusher pod has not started the exact candidate digest as Ready")
-        identities.append({"name": pod_name, "uid": pod_uid, "image_id": image_id})
+        template_hashes.add((pod_metadata.get("labels") or {}).get("pod-template-hash"))
+        identities.append(
+            {
+                "name": pod_name,
+                "uid": pod_uid,
+                "image_id": image_id,
+                "created_at": pod_metadata.get("creationTimestamp"),
+            }
+        )
     if len(identities) != replicas:
         raise ReceiptError("live Pusher pod identities do not cover every ready replica")
     identities.sort(key=lambda item: str(item["name"]))
@@ -427,6 +436,8 @@ def validate_live_identity(
         "namespace": namespace,
         "ready_replicas": ready_replicas,
         "replicas": replicas,
+        "pod_template_hash": next(iter(template_hashes)) if len(template_hashes) == 1 else None,
+        "deployment_template_sha256": _canonical_sha256(template),
         "pods": identities,
     }
 
