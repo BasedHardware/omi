@@ -1,6 +1,7 @@
 {
   "stages": [0, 10, 100],
   "inverseWeight": 0,
+  "incumbentRateLimitBoost": 100,
   "sloOverrides": {"requiredHeaders": {}},
   "waves": [
     {
@@ -49,7 +50,7 @@
         {"unit": "edge", "method": "GET", "pattern": "/v1/jit/knowledge-ledger/mirror-snapshot"},
         {"unit": "edge", "method": "GET", "pattern": "/v1/jit/rollout-decision"},
         {"unit": "edge", "method": "GET", "pattern": "/v1/jit/trigger-snapshot"},
-        {"unit": "edge", "method": "GET", "pattern": "/v1/proactivity/feed"},
+        {"unit": "edge", "method": "GET", "pattern": "/v1/proactivity/feed", "boostedRateLimit": "proactivity:api"},
         {"unit": "edge", "method": "GET", "pattern": "/v1/flags"},
         {"unit": "edge", "method": "GET", "pattern": "/v1/trends"},
         {"unit": "edge", "method": "GET", "pattern": "/v1/frame-requests/temporary/{request_id}/image", "urlPath": "/v1/frame-requests/temporary/*"},
@@ -63,7 +64,7 @@
         {"unit": "goals", "method": "GET", "pattern": "/v1/goals/canonical/list"},
         {"unit": "goals", "method": "GET", "pattern": "/v1/daily-score"},
         {"unit": "goals", "method": "GET", "pattern": "/v1/scores"},
-        {"unit": "insights", "method": "GET", "pattern": "/v1/knowledge-graph/canonical"},
+        {"unit": "insights", "method": "GET", "pattern": "/v1/knowledge-graph/canonical", "boostedRateLimit": "knowledge_graph:canonical"},
         {"unit": "staged-tasks", "method": "GET", "pattern": "/v1/candidates/control"},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/profile"},
         {"unit": "users", "method": "GET", "pattern": "/v1/users/available-languages"},
@@ -96,9 +97,9 @@
         "datastore.databases.get on projects/based-hardware/databases/omi-uc1 (apidFirestoreGet, added 2026-12-15T03:25Z: tenant reads run in a Firestore transaction)"
       ],
       "routes": [
-        {"unit": "review", "method": "GET", "pattern": "/v1/entities"},
-        {"unit": "review", "method": "GET", "pattern": "/v1/review/open-loops"},
-        {"unit": "review", "method": "GET", "pattern": "/v1/review/changes"},
+        {"unit": "review", "method": "GET", "pattern": "/v1/entities", "boostedRateLimit": "review:read"},
+        {"unit": "review", "method": "GET", "pattern": "/v1/review/open-loops", "boostedRateLimit": "review:read"},
+        {"unit": "review", "method": "GET", "pattern": "/v1/review/changes", "boostedRateLimit": "review:read"},
         {"unit": "chat-sessions", "method": "GET", "pattern": "/v2/desktop/messages/reconcile"},
         {"unit": "chat-sessions", "method": "GET", "pattern": "/v1/users/stats/chat-messages"},
         {"unit": "conversations", "method": "GET", "pattern": "/v1/conversations/count"},
@@ -129,7 +130,7 @@
         {"unit": "desktop", "method": "POST", "pattern": "/v2/agent/vm/stop-self"},
         {"unit": "edge", "method": "POST", "pattern": "/v1/jit/trigger-feedback"},
         {"unit": "edge", "method": "POST", "pattern": "/v1/jit/proactivity/reservations"},
-        {"unit": "edge", "method": "POST", "pattern": "/v1/proactivity/items/{item_id}/outcomes", "urlPath": "/v1/proactivity/items/*"},
+        {"unit": "edge", "method": "POST", "pattern": "/v1/proactivity/items/{item_id}/outcomes", "urlPath": "/v1/proactivity/items/*", "boostedRateLimit": "proactivity:api"},
         {"unit": "staged-tasks", "method": "POST", "pattern": "/v1/staged-tasks/migrate"},
         {"unit": "staged-tasks", "method": "POST", "pattern": "/v1/staged-tasks/migrate-conversation-items"},
         {"unit": "staged-tasks", "method": "POST", "pattern": "/v1/action-items/restore-legacy-conversation-items"},

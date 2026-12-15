@@ -206,6 +206,18 @@ or (`migrate-staged`) a dry-run inventory, and apid serves the same answers read
 `POST /v3/memories/{memory_id}/use` stays out: its only path rule, `/v3/memories/*`, would
 also take Python's other memories routes. It needs route rules.
 
+No wave 2E on path rules. The burn-down's "wave-ready" routes (KB
+`projects/backend-target-architecture/flip-readiness-2026-12-15/apid.md`) all fail `audit` as
+path rules (2026-12-15, the read-only dump of #28610's build against the FastAPI routes of
+`main`). Python serves a write on the same path, or a template under the only `/*` prefix,
+for `users` (`transcription-preferences`, `private-cloud-sync`, `training-data-opt-in`,
+`language`, `assistant-settings`, `location-context-consent`, `store-recording-permission`),
+`staged-tasks` (`/v1/candidates`, `/v1/candidates/{candidate_id}`, `/v1/staged-tasks`), `goals`
+(5), `insights` (3), `folders` (2), `chat-sessions` (3), `appscatalog` (`/v1/apps`, `/v1/apps/{app_id}`
+and its reviews), `telemetry` (2), `updates` (2), `entitlements`, `memories`, `review`,
+`screen-frames` and `synchttp-status-poll`. They need route rules (#28604). The other 12
+`appscatalog` GETs pass on paths but stay held on `ErrPluginTransportSet`.
+
 receipts-wait moves exactly `/v2/sync-local-files/receipts/wait`. The live matcher sends the
 exact `/v2/sync-local-files` (with `/v1/sync-local-files`, `/v1/users/migration/batch-requests`
 and `/v1/sync/audio/*`) to the sync service. No rule covers `/v2/sync-local-files/*`, so every
@@ -332,6 +344,64 @@ incumbent); memory between samples (`kubectl top` reads the moment of collection
 entries not yet ingested. Restarts are cumulative per pod, so a pod from before the window
 counts its old restarts too. Reads use `ro-prod`; only `gcloud compute url-maps validate` and
 the patch itself use the `human` tier.
+
+### One stage, step by step
+
+Reads use `ro-prod`; only `validate` and the write use the `human` tier. Never use
+`gcloud compute url-maps import`: it substitutes the live fingerprint, so its write is not
+fenced (Cloud SDK 578). `gcloud compute operations wait` does not exist in Cloud SDK 578.
+Writes go through this function, the same one the route-rule runbook uses (#28604):
+
+```sh
+# write_map PUT|PATCH FILE: send FILE as is; stop on any HTTP error (412 = the map changed
+# since FILE was built: read it again and start over), then wait until the operation is DONE.
+write_map() {
+  base=https://compute.googleapis.com/compute/v1/projects/based-hardware/global
+  token="$(gcloud auth print-access-token)" || return 1
+  curl -sS --fail-with-body -X "$1" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+    --data-binary @"$2" "$base/urlMaps/custom-domains-49a4" > op.json || return 1
+  op="$(python3 -c 'import json; print(json.load(open("op.json"))["name"])')" || return 1
+  while :; do  # each wait call returns DONE or gives up after about 2 minutes
+    curl -sS --fail-with-body -X POST -H "Authorization: Bearer $token" --data '' \
+      "$base/operations/$op/wait" > done.json || return 1
+    python3 -c 'import json, sys; sys.exit(json.load(open("done.json"))["status"] != "DONE")' && break
+  done
+  python3 -c 'import json, sys; o = json.load(open("done.json")); print(o["status"], o.get("error", "")); sys.exit("error" in o)'
+}
+```
+
+1. `ro-prod`: confirm the running pods load the wave's units:
+   `kubectl --context=gke_based-hardware_us-central1_prod-omi-gke -n prod-omi-backend get pods -l app.kubernetes.io/name=apid -o json`.
+   Every pod's `--allowlist=` must include them (`python3 wave_plan.py values --wave W`).
+   For a wave with a `boostedRateLimit` route (2B, 2C, 2D), also read `RATE_LIMIT_BOOST`,
+   `RATE_LIMIT_BOOST_EXEMPT` and `RATE_LIMIT_SHADOW_MODE` on the serving Cloud Run `backend`
+   revision named in `status.traffic`. Print only those three variables, never the whole env:
+   `gcloud run revisions describe REV --region us-central1 --format=json | jq '[.spec.containers[0].env[] | select(.name | startswith("RATE_LIMIT_"))]'`.
+   Refuse the stage unless the boost equals `rateLimitBoost`
+   in `values-prod.yaml` and the other two are unset. apid applies the boost and Python's
+   default exempt list. Without the boost, apid answers 429 at 1/100 of Python's limit.
+   `wave_plan.py plan` refuses a forward stage of such a wave until `values-prod.yaml` and the
+   chart carry `rateLimitBoost` (`incumbentRateLimitBoost` in `waves.json`).
+2. `ro-prod`: `gcloud compute url-maps describe custom-domains-49a4 --global --format=json > MAP.json`,
+   then `python3 wave_plan.py current MAP.json --wave W` must print the stage you expect.
+3. `python3 wave_plan.py plan MAP.json --wave W --from-weight F --to-weight T > patch.json`. The
+   body carries MAP.json's fingerprint unchanged.
+4. `human` tier: validate the whole planned map:
+   `python3 -c 'import json,sys; m=json.load(open("MAP.json")); m.update(json.load(open("patch.json"))); [m.pop(k, None) for k in ("kind","id","creationTimestamp","selfLink")]; json.dump(m, sys.stdout)' > planned.json`,
+   then `gcloud compute url-maps validate --source=planned.json --global --load-balancing-scheme=EXTERNAL_MANAGED`.
+5. `human` tier: `write_map PATCH patch.json`. A 412 means the map changed since step 2: start
+   again from step 2. Keep `done.json`.
+6. `ro-prod`: describe again; `current` must print `T`.
+7. `ro-prod`, early read: about 5 minutes after the write ended (plus the 5-minute log lag),
+   `wave_observe.py` over that short window and `gate`. `ROLLBACK` here acts at once (step 9).
+8. `ro-prod`, decision: after at least 60 minutes, `wave_observe.py` over the stage's window
+   (`--baseline` the previous stage's OBS.json at 100%) and `gate`. `ADVANCE` means step 2 for
+   the next stage; `HOLD` means wait and observe again; `SERVING` closes the wave.
+9. On `ROLLBACK`: `plan --from-weight T --to-weight 0 > inverse.json` from a fresh describe, and
+   `write_map PATCH inverse.json`.
+
+The stage receipt keeps the fingerprints before and after, `done.json`, OBS.json and the gate
+result, with its `routes` levels and `accepted_unobserved`.
 
 Installs and rollbacks roll under live traffic (Prod wiring, above). They refuse only a release
 that would drop a unit a live route still needs.

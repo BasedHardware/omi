@@ -17,6 +17,12 @@ sys.path.insert(0, str(HERE))
 import canary  # noqa: E402
 import wave_plan  # noqa: E402
 
+@pytest.fixture(autouse=True)
+def boost_installed(monkeypatch):
+    """Plans below assume the prod chart passes the incumbent's boost; one test removes it."""
+    monkeypatch.setattr(wave_plan, "boost_installed", lambda: True)
+
+
 DIGEST = "sha256:" + "a" * 64
 REVISION = "a" * 40
 NAMES = [w["name"] for w in wave_plan.CONTRACT["waves"]]
@@ -361,6 +367,41 @@ def test_receipts_wait_refuses_a_sync_wildcard_over_its_path():
     # Had /v2/sync-local-files/* gone to the sync service, the wave would take its traffic: refuse.
     with pytest.raises(ValueError, match="does not fall through"):
         wave_plan.plan(live_shaped({"paths": ["/v2/sync-local-files/*"], "service": SYNC}), "receipts-wait", 0, 10)
+
+
+def test_a_boosted_wave_cannot_take_weight_until_apid_carries_the_boost(monkeypatch):
+    # Go serves a policy's base limit unless the chart passes RATE_LIMIT_BOOST (100 in prod):
+    # 1/100 of Python's. The inverse stays open.
+    monkeypatch.setattr(wave_plan, "boost_installed", lambda: False)
+    live = snapshot()
+    for name in ("2B", "2C", "2D"):
+        with pytest.raises(ValueError, match="RATE_LIMIT_BOOST_EXEMPT and RATE_LIMIT_SHADOW_MODE"):
+            wave_plan.plan(live, name, 0, 10)
+    staged = snapshot(wave_plan.rule(wave_plan.wave("2B"), 10))
+    assert wave_plan.current_weight(apply(staged, wave_plan.plan(staged, "2B", 10, 0)), "2B") == 0
+    for name in ("2A", "receipts-wait"):  # no boosted policy
+        assert wave_plan.current_weight(apply(live, wave_plan.plan(live, name, 0, 10)), name) == 10
+
+
+def test_boosted_rate_limits_match_python():
+    """Each wave route names its Python policy exactly when RATE_LIMIT_BOOST multiplies it
+    (backend/route_policy_manifest.yaml, backend/utils/rate_limit_config.py)."""
+    import importlib.util
+    import os
+
+    backend = HERE.parents[2] / "backend"
+    os.environ.pop("RATE_LIMIT_BOOST_EXEMPT", None)
+    spec = importlib.util.spec_from_file_location("rate_limit_config", backend / "utils" / "rate_limit_config.py")
+    config = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(config)
+    manifest = {(r.get("method"), r["path"]): r.get("policy", {})
+                for r in yaml.safe_load((backend / "route_policy_manifest.yaml").read_text())["routes"]}
+    for w in wave_plan.CONTRACT["waves"]:
+        for r in w["routes"]:
+            name = manifest.get((r["method"], r["pattern"]), {}).get("rate_limit", {}).get("policy_name")
+            boosted = name if name in config.RATE_POLICIES and name not in config.BOOST_EXEMPT_POLICIES else None
+            assert r.get("boostedRateLimit") == boosted, f"{w['name']} {r['method']} {r['pattern']}"
+    assert wave_plan.CONTRACT["incumbentRateLimitBoost"] == 100
 
 
 def test_plan_keeps_other_services_rules_untouched():

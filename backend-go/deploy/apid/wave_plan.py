@@ -104,6 +104,23 @@ def current_weight(snapshot: dict, name: str) -> int:
     raise ValueError(f'the live rules for wave {name} differ from every reviewed stage')
 
 
+BOOST_CHECK = (
+    'Before the stage, read RATE_LIMIT_BOOST, RATE_LIMIT_BOOST_EXEMPT and RATE_LIMIT_SHADOW_MODE on the serving '
+    'Cloud Run backend revision at ro-prod: refuse the stage unless the boost equals the chart\'s rateLimitBoost '
+    'and the other two are unset.'
+)
+
+
+def boost_installed() -> bool:
+    """values-prod.yaml carries the incumbent's RATE_LIMIT_BOOST and the chart passes it to apid."""
+    import yaml
+
+    here = Path(__file__).parent
+    values = yaml.safe_load((here / 'values-prod.yaml').read_text())
+    return (values.get('rateLimitBoost') == CONTRACT['incumbentRateLimitBoost']
+            and '--rate-limit-boost=' in (here / 'templates' / 'apid.yaml').read_text())
+
+
 def plan(snapshot: dict, name: str, from_weight: int, to_weight: int) -> dict:
     """A fingerprint-fenced patch: forward one stage at a time, or straight back to weight 0."""
     w = wave(name)
@@ -116,6 +133,11 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int) -> dict:
         raise ValueError('a backward change must return to weight 0')
     if current_weight(snapshot, name) != from_weight:
         raise ValueError('the live wave differs from the expected stage')
+    boosted = sorted({r['boostedRateLimit'] for r in w['routes'] if 'boostedRateLimit' in r})
+    if to_weight > from_weight and boosted and not boost_installed():
+        # Without the boost apid answers 429 at 1/100 of Python's limit.
+        raise ValueError(f'wave {name} spends boosted rate limits {boosted}: values-prod.yaml must carry '
+                         f'rateLimitBoost={CONTRACT["incumbentRateLimitBoost"]} and the chart must pass it. ' + BOOST_CHECK)
     own = set(paths(w))
     matchers = deepcopy(snapshot['pathMatchers'])
     matcher = canary._matcher({**snapshot, 'pathMatchers': matchers})
