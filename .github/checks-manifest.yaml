@@ -997,12 +997,18 @@ checks:
     lanes: ["local", "ci"]
     platforms: ["linux", "macos"]
     reason: "Ray-Ban DAT launch collision requires the Meta and mcumgr SwiftProtobuf copies to remain in mutually exclusive iOS pod graphs"
+  - id: ios-push-registration-channel
+    command: ["ruby", "app/ios/test/push_registration_channel_test.rb"]
+    triggers: ["app/ios/Runner/AppDelegate.swift", "app/lib/services/notifications/notification_service_fcm.dart", "app/ios/test/push_registration_channel_test.rb", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    platforms: ["linux", "macos"]
+    reason: "Production iOS logs: APNs token stayed unavailable through every retry under UIScene; Dart re-requests registerForRemoteNotifications over com.omi/push_registration"
   - id: ios-bgtask-launch-registration
     command: ["ruby", "app/ios/test/bgtask_launch_registration_test.rb"]
     triggers: ["app/ios/Runner/AppDelegate.swift", "app/ios/Runner/OnDeviceOverflowPlugin.swift", "app/ios/Runner.xcodeproj/project.pbxproj", "app/packages/flutter_background_service_ios/**", "app/pubspec.yaml", "app/ios/test/bgtask_launch_registration_test.rb", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     platforms: ["linux", "macos"]
-    reason: "Crashlytics 6c17570d/84b41824/3f625542: every BGTask launch handler is registered once, from didFinishLaunching, even when the UIScene fallback resends didFinishLaunching to plugins, and the after-launch OnDeviceParakeet framework carries no second copy of the pods"
+    reason: "Crashlytics 6c17570d/84b41824/3f625542: every BGTask launch handler is registered once, from didFinishLaunching, even when the UIScene fallback resends didFinishLaunching to plugins, and the OnDeviceParakeet framework and BatteryWidget extension carry no second copy of the pods"
   - id: ios-voice-note-audio-session
     command: ["ruby", "app/ios/test/omi_voice_note_audio_session_test.rb"]
     triggers: ["app/ios/Runner/PhoneCalls/OmiVoiceNoteAudioSession.swift", "app/ios/Runner/PhoneCalls/OmiPhoneCallsPlugin.swift", "app/ios/Runner/AppDelegate.swift", "app/ios/Runner.xcodeproj/project.pbxproj", "app/ios/test/omi_voice_note_audio_session_test.rb", "app/ios/test/omi_voice_note_audio_session_test.swift", ".github/checks-manifest.yaml"]

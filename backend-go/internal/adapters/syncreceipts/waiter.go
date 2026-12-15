@@ -14,32 +14,32 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
-// The Python waiter's bounds (routers/sync.py).
-const (
-	// AckTimeout bounds the subscription confirmation.
-	AckTimeout = 3 * time.Second
-	// Window bounds the wait for a published completion.
-	Window = 20 * time.Second
-)
+// Window is the Python bound (routers/sync.py) on the wait for a published completion.
+const Window = 20 * time.Second
 
 // Waiter reads and waits for the completion notes the worker leaves for each job
 // (database/sync_jobs.py leave_receipt_note, then publish on the owner's channel).
 type Waiter struct {
+	// Redis reads the notes; Hub holds the instance's one subscription for the wakes.
 	Redis *redisx.Client
+	Hub   *Hub
 	Clock clock.Clock
 	// Stage prefixes keys outside prod, as Python's sync_stage.redis_key does.
 	Stage string
 	// Drain closes when the instance starts shutting down: an open wait then answers at once
-	// so it ends before Cloud Run's shutdown deadline, and the phone waits on another replica.
+	// so it ends before the shutdown deadline, and the phone waits on another replica.
 	// Nil never drains.
 	Drain <-chan struct{}
 	// Window overrides the published-completion window; zero is the Python bound.
 	Window time.Duration
+	// Sessions, when set, also wakes the wait when a named Go Batch session handle finishes:
+	// workerd leaves no Redis note or wake for those. Its Run must be running.
+	Sessions *Poller
 }
 
 var _ api.ReceiptWaiter = Waiter{}
 
-// errUnavailable answers 503: the waiter is misconfigured or cannot confirm its subscription.
+// errUnavailable answers 503: the waiter is misconfigured or Redis refused the note read.
 var errUnavailable = errors.New("syncreceipts: receipt waiter unavailable")
 
 func (w Waiter) key(name string) string {
@@ -49,22 +49,22 @@ func (w Waiter) key(name string) string {
 	return name
 }
 
-// Wait subscribes to the owner's channel before reading notes, so a job that finishes in
-// between is seen either as a note or as a message. It returns the jobs with a note, or else
-// the first job published within the window, or nothing when the window ends, the instance
-// drains or the request ends. A Redis transport failure is api.ErrTransportDown.
+// Wait registers with the hub before reading notes, so a job that finishes in between is
+// seen either as a note or as a wake. It returns the jobs with a note, or else the first job
+// published within the window or the Go Batch session handles the poller finds finished, or
+// nothing when the window ends, the instance drains or the request ends. A Redis transport
+// failure, including a hub that is not subscribed or loses its connection, is
+// api.ErrTransportDown.
 func (w Waiter) Wait(ctx context.Context, c apix.Call, ids []string) ([]string, error) {
-	if w.Redis == nil || w.Clock == nil {
+	if w.Redis == nil || w.Hub == nil || w.Clock == nil {
 		return nil, errUnavailable
 	}
 	owner := c.Tenant()
-	ack, cancel := context.WithTimeout(ctx, AckTimeout)
-	sub, err := w.Redis.Subscribe(ack, w.key("sync_receipt_ready:"+owner))
-	cancel()
-	if err != nil {
-		return w.failed(ctx, err)
+	wake, ok := w.Hub.watch(owner, ids)
+	if !ok {
+		return w.failed(ctx, api.ErrTransportDown)
 	}
-	defer sub.Close()
+	defer w.Hub.leave(owner, wake)
 
 	args := make([]string, 0, len(ids)+1)
 	args = append(args, "MGET")
@@ -88,40 +88,47 @@ func (w Waiter) Wait(ctx context.Context, c apix.Call, ids []string) ([]string, 
 		return ready, nil
 	}
 
+	var sessions <-chan []string
+	if handles := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !SessionHandle(id) }); w.Sessions != nil && len(handles) > 0 {
+		finished, stop := w.Sessions.watch(owner, handles)
+		defer stop()
+		sessions = finished
+	}
 	window := w.Window
 	if window <= 0 {
 		window = Window
 	}
 	timeout := w.Clock.After(window)
-	for {
-		select {
-		case id := <-sub.Messages():
-			if slices.Contains(ids, id) {
-				return []string{id}, nil
-			}
-		case <-sub.Done():
-			return w.failed(ctx, sub.Err())
-		case <-timeout:
-			return []string{}, nil
-		case <-w.Drain:
-			return []string{}, nil
-		case <-ctx.Done():
-			return []string{}, nil
-		}
+	select {
+	case finished := <-sessions:
+		return finished, nil
+	case id := <-wake.woke:
+		return []string{id}, nil
+	case <-wake.down:
+		return w.failed(ctx, api.ErrTransportDown)
+	case <-timeout:
+		return []string{}, nil
+	case <-w.Drain:
+		return []string{}, nil
+	case <-ctx.Done():
+		return []string{}, nil
 	}
 }
 
-// failed maps a Redis failure. An ended request answers nothing; a missing subscription
-// confirmation or a refused command is the waiter being unavailable (503); any other transport
-// failure hands every job to the status poll.
+// failed maps a Redis failure. An ended request answers nothing; a lost or missing hub
+// subscription or a transient transport failure hands every job to the status poll; a
+// refused command is the waiter being unavailable (503).
 func (w Waiter) failed(ctx context.Context, err error) ([]string, error) {
 	select {
 	case <-ctx.Done():
 		return []string{}, nil
 	default:
 	}
+	if errors.Is(err, api.ErrTransportDown) {
+		return nil, err
+	}
 	callErr, ok := errors.AsType[*redisx.CallError](err)
-	if !ok || callErr.Kind != redisx.KindTransient || callErr.Code == "subscribe_ack" {
+	if !ok || callErr.Kind != redisx.KindTransient {
 		return nil, errUnavailable
 	}
 	return nil, api.ErrTransportDown

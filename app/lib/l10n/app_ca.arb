@@ -4933,6 +4933,8 @@
     "peopleDeletePartial": "No s'ha pogut eliminar tothom: se n'han eliminat {deleted}/{total}. Torna-ho a provar amb la resta.",
     "voiceProfileEndToTeach": "Omi està enregistrant una conversa. Acaba-la i Omi la desarà com sempre; després escoltarà la teva veu.",
     "voiceProfileEndAndTeach": "Acaba la conversa i ensenya",
+    "voiceProfileOmiPaused": "El teu Omi està en pausa. Reprèn la gravació per ensenyar la teva veu a Omi.",
+    "voiceProfileCouldNotResume": "No s'ha pogut reprendre la gravació. Torna-ho a provar.",
     "voiceProfileCouldNotEnd": "No s’ha pogut acabar la conversa. Torna-ho a provar.",
     "voiceSetupReadyEmpty": "Digues el nom d'algú en una conversa i Omi n'aprendrà la veu",
     "storageOnThisPhone": "En aquest telèfon",
@@ -5219,5 +5221,7 @@
     "projectUseTask": "Utilitza aquesta tasca",
     "projectChooseTitle": "Tria una tasca",
     "projectCreatedFeedback": "Projecte creat",
-    "taskProjectPickerTitle": "Projecte"
+    "taskProjectPickerTitle": "Projecte",
+    "syncDetailsWaitingToUpload": "Pendent de pujar",
+    "syncDetailsOnDeviceOnly": "Només al dispositiu"
 }

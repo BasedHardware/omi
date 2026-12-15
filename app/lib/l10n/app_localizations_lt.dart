@@ -16432,6 +16432,12 @@ class AppLocalizationsLt extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Baigti pokalbį ir mokyti';
 
   @override
+  String get voiceProfileOmiPaused => 'Jūsų Omi pristabdytas. Tęskite įrašymą, kad išmokytumėte Omi savo balso.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Nepavyko tęsti įrašymo. Bandykite dar kartą.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Nepavyko užbaigti pokalbio. Bandykite dar kartą.';
 
   @override
@@ -17511,4 +17517,10 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projektas';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Laukia įkėlimo';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Tik įrenginyje';
 }

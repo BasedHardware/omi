@@ -3,8 +3,10 @@ package syncreceipts_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -27,10 +29,31 @@ type fixture struct {
 
 func open(t *testing.T, stage string) fixture {
 	t.Helper()
-	redis := redistest.Open(t, os.Getenv)
+	return openWith(t, redistest.Open(t, os.Getenv), stage)
+}
+
+// openWith runs a hub on redis until the test ends and waits for its subscription.
+func openWith(t *testing.T, redis *redisx.Client, stage string) fixture {
+	t.Helper()
 	owner := redistest.Unique(t, "owner")
 	c := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Tenant: owner}})
-	return fixture{redis, owner, c, syncreceipts.Waiter{Redis: redis, Clock: clock.System{}, Stage: stage, Window: 2 * time.Second}}
+	hub := runHub(t, redis, stage)
+	return fixture{redis, owner, c, syncreceipts.Waiter{Redis: redis, Hub: hub, Clock: clock.System{}, Stage: stage, Window: 2 * time.Second}}
+}
+
+func runHub(t *testing.T, redis *redisx.Client, stage string) *syncreceipts.Hub {
+	t.Helper()
+	hub := syncreceipts.NewHub(redis, stage, clock.System{})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { hub.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	for deadline := time.Now().Add(5 * time.Second); !hub.Subscribed(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("hub never subscribed")
+		}
+	}
+	return hub
 }
 
 // note is Python's leave_receipt_note.
@@ -118,7 +141,7 @@ func TestNothingFinishedAnswersEmptyAtTheWindowDrainOrDisconnect(t *testing.T) {
 
 func TestAnIncompleteWaiterIsUnavailableNotAPanic(t *testing.T) {
 	c := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Tenant: "owner"}})
-	for _, w := range []syncreceipts.Waiter{{}, {Clock: clock.System{}}} {
+	for _, w := range []syncreceipts.Waiter{{}, {Clock: clock.System{}}, {Clock: clock.System{}, Redis: redistest.Open(t, os.Getenv)}} {
 		if _, err := w.Wait(t.Context(), c, []string{"bp_a"}); err == nil || errors.Is(err, api.ErrTransportDown) {
 			t.Fatal(err)
 		}
@@ -126,28 +149,115 @@ func TestAnIncompleteWaiterIsUnavailableNotAPanic(t *testing.T) {
 }
 
 func TestRedisDownIsTheTransportFallback(t *testing.T) {
-	redis, err := redisx.New(redisx.Config{Addr: closedAddr(t)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Tenant: "owner"}})
-	w := syncreceipts.Waiter{Redis: redis, Clock: clock.System{}}
-	if _, err := w.Wait(t.Context(), c, []string{"bp_a"}); !errors.Is(err, api.ErrTransportDown) {
-		t.Fatal(err)
+	for name, addr := range map[string]string{"closed": closedAddr(t), "silent": silentAddr(t)} {
+		redis, err := redisx.New(redisx.Config{Addr: addr, CallTimeout: 200 * time.Millisecond})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Tenant: "owner"}})
+		// The hub never subscribes, so no wait can be sure to see a wake.
+		hub := syncreceipts.NewHub(redis, "", clock.System{})
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() { hub.Run(ctx); close(done) }()
+		w := syncreceipts.Waiter{Redis: redis, Hub: hub, Clock: clock.System{}}
+		if _, err := w.Wait(t.Context(), c, []string{"bp_a"}); !errors.Is(err, api.ErrTransportDown) {
+			t.Fatal(name, err)
+		}
+		cancel()
+		<-done
 	}
 }
 
-func TestAMissingSubscriptionConfirmationIsUnavailable(t *testing.T) {
-	redis, err := redisx.New(redisx.Config{Addr: silentAddr(t)})
+// A wait open when the hub loses its subscription goes to the status poll: a wake may
+// have been published while nothing listened.
+func TestALostHubSubscriptionSendsOpenWaitsToThePoll(t *testing.T) {
+	redis := redistest.Open(t, os.Getenv)
+	hub := syncreceipts.NewHub(redis, "", clock.System{})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { hub.Run(ctx); close(done) }()
+	for !hub.Subscribed() {
+		time.Sleep(10 * time.Millisecond)
+	}
+	c := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Tenant: redistest.Unique(t, "owner")}})
+	w := syncreceipts.Waiter{Redis: redis, Hub: hub, Clock: clock.System{}, Window: 10 * time.Second}
+	answered := make(chan error, 1)
+	go func() {
+		_, err := w.Wait(t.Context(), c, []string{"bp_a"})
+		answered <- err
+	}()
+	time.Sleep(200 * time.Millisecond)
+	cancel()
+	<-done
+	select {
+	case err := <-answered:
+		if !errors.Is(err, api.ErrTransportDown) {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("open wait outlived the lost subscription")
+	}
+	if hub.Subscribed() {
+		t.Fatal("hub still reports a subscription")
+	}
+}
+
+// Hundreds of open waits share the hub's one subscription connection. The client allows a
+// single subscription and four call connections, so a wait that needed its own connection
+// would fall back instead of waking; no owner channel is subscribed on the server either.
+func TestOpenWaitsShareOneSubscriptionConnection(t *testing.T) {
+	cfg := redistest.Config(t, os.Getenv)
+	cfg.MaxSubscriptions, cfg.MaxActive = 1, 4
+	redis, err := redisx.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Tenant: "owner"}})
-	w := syncreceipts.Waiter{Redis: redis, Clock: clock.System{}}
-	start := time.Now()
-	_, err = w.Wait(t.Context(), c, []string{"bp_a"})
-	if err == nil || errors.Is(err, api.ErrTransportDown) || time.Since(start) > syncreceipts.AckTimeout+time.Second {
-		t.Fatal(err, time.Since(start))
+	t.Cleanup(func() {
+		if closeErr := redis.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	f := openWith(t, redis, "")
+	f.waiter.Window = 30 * time.Second
+	const waits = 300
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	owners := make([]string, waits)
+	answers := make(chan []string, waits)
+	for i := range waits {
+		owners[i] = fmt.Sprintf("%s-%d", f.owner, i)
+		c := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Tenant: owners[i]}})
+		go func() {
+			got, waitErr := f.waiter.Wait(t.Context(), c, []string{"bp_a", "bp_b"})
+			if waitErr != nil {
+				t.Error(waitErr)
+			}
+			answers <- got
+		}()
+	}
+	time.Sleep(time.Second) // Every wait has read its notes and is parked on the hub.
+	runtime.ReadMemStats(&after)
+	t.Logf("%d open waits: %.1f KiB heap each", waits, float64(after.HeapAlloc-before.HeapAlloc)/waits/1024)
+	numsub, err := redis.Do(t.Context(), "PUBSUB", "NUMSUB", "sync_receipt_ready:"+owners[0], "sync_receipt_ready:"+owners[waits-1])
+	if err != nil || len(numsub.Items) != 4 || numsub.Items[1].Int != 0 || numsub.Items[3].Int != 0 {
+		t.Fatalf("owner channels subscribed: %+v %v", numsub, err)
+	}
+	for _, owner := range owners {
+		if _, err := redis.Do(t.Context(), "PUBLISH", "sync_receipt_ready:"+owner, "bp_b"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range waits {
+		select {
+		case got := <-answers:
+			if !slices.Equal(got, []string{"bp_b"}) {
+				t.Fatal(got)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("a wait missed its wake")
+		}
 	}
 }
 

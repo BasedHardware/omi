@@ -16410,6 +16410,12 @@ class AppLocalizationsNo extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Avslutt samtalen og lær opp Omi';
 
   @override
+  String get voiceProfileOmiPaused => 'Omi-en din er satt på pause. Gjenoppta opptaket for å lære Omi stemmen din.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Kunne ikke gjenoppta opptaket. Prøv igjen.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Kunne ikke avslutte samtalen. Prøv igjen.';
 
   @override
@@ -17483,4 +17489,10 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Prosjekt';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Venter på opplasting';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Kun på enheten';
 }

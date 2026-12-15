@@ -4968,6 +4968,8 @@
     "peopleDeletePartial": "Herkes silinemedi: {deleted}/{total} kişi silindi. Kalanlar için tekrar deneyin.",
     "voiceProfileEndToTeach": "Omi şu anda bir konuşmayı kaydediyor. Konuşmayı bitirin; Omi her zamanki gibi kaydedecek, ardından sesinizi dinleyecek.",
     "voiceProfileEndAndTeach": "Konuşmayı Bitir ve Öğret",
+    "voiceProfileOmiPaused": "Omi cihazınız duraklatıldı. Omi'ye sesinizi öğretmek için kaydı sürdürün.",
+    "voiceProfileCouldNotResume": "Kayıt sürdürülemedi. Tekrar deneyin.",
     "voiceProfileCouldNotEnd": "Konuşma bitirilemedi. Tekrar deneyin.",
     "voiceSetupReadyEmpty": "Bir konuşmada birinin adını söyleyin, Omi sesini öğrenir",
     "storageOnThisPhone": "Bu telefonda",
@@ -5254,5 +5256,7 @@
     "projectUseTask": "Bu görevi kullan",
     "projectChooseTitle": "Görev Seçin",
     "projectCreatedFeedback": "Proje oluşturuldu",
-    "taskProjectPickerTitle": "Proje"
+    "taskProjectPickerTitle": "Proje",
+    "syncDetailsWaitingToUpload": "Yükleme bekleniyor",
+    "syncDetailsOnDeviceOnly": "Yalnızca cihazda"
 }

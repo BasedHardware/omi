@@ -16424,6 +16424,12 @@ class AppLocalizationsId extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Akhiri Percakapan dan Ajari';
 
   @override
+  String get voiceProfileOmiPaused => 'Omi Anda dijeda. Lanjutkan perekaman untuk mengajarkan suara Anda kepada Omi.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Perekaman tidak dapat dilanjutkan. Coba lagi.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Percakapan tidak dapat diakhiri. Coba lagi.';
 
   @override
@@ -17507,4 +17513,10 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Proyek';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Menunggu untuk diunggah';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Hanya di perangkat';
 }

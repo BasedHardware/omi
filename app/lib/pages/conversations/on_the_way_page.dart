@@ -107,6 +107,7 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
         final cloudHeldDescribed = context.select<UsageProvider?, bool>((u) => u?.cloudHeldAudio != null);
         // Held audio is not pending work (a kept recording waits for the phone, cloud-held audio may
         // have no recording here), but its cards must show even when nothing else is on its way.
+        // Backup copies of saved conversations are not on their way (ruling David 2026-12-14).
         final phonePending = p.hasPhoneOnlyPending || p.derivedWals.hasPhoneKeptWaiting;
 
         final Widget body;
@@ -356,7 +357,7 @@ class _PendingWork {
                 step: 2);
       } else if (block.state != WalSyncDisplayState.syncing && block.wals.every(walIsConversationCopy)) {
         // Backup copies of a conversation the server already has are not on their way to anything
-        // (ruling David 2026-11-29): only the Offline Sync inventory lists them. They still upload.
+        // (ruling David 2026-12-14): only Sync details' support export counts them. They still upload.
         continue;
       } else {
         item = _PendingItem.block(block,

@@ -1338,6 +1338,13 @@ def list_user_grants(uid: str) -> List[Dict[str, Any]]:
         current = deduped[existing_index]
         if _grant_is_revoked(current) and not _grant_is_revoked(grant):
             deduped[existing_index] = grant
+    for grant in deduped:
+        # A live grant's next token carries its client's implied read floor
+        # (``rotate_refresh_token``), so list it that way: a stored grant that
+        # predates a wider floor is not "missing" access a reconnect must add.
+        implied = implied_client_scopes(grant.get("client_id"))
+        if implied and not _grant_is_revoked(grant):
+            grant["scopes"] = sorted(set(grant.get("scopes") or []) | implied)
     deduped.sort(key=_grant_recency_key, reverse=True)
     return deduped
 

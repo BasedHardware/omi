@@ -823,6 +823,22 @@ def batch_live_rec(*lines, rid='live', scope='final:batch:live-seg-1', **extra):
     return rec(rid, *(seg(a, b, text, scope, i) for i, (a, b, text) in enumerate(lines)), **defaults)
 
 
+@pytest.mark.parametrize('malformed_shape', ['string-element', 'mapping-field'])
+def test_present_in_skips_malformed_recording_transcript_segments(malformed_shape):
+    sync_row = batch_sync_rec((0.0, 6.0, LIVE_LINE))
+    segment = sync_row['transcript_segments'][0]
+    recordings = {sync_row['id']: sync_row}
+    if malformed_shape == 'string-element':
+        sync_row['transcript_segments'].insert(0, 'invalid segment')
+    else:
+        recordings['malformed'] = {'transcript_segments': {'segment': segment}}
+
+    already_present = planner.present_in([segment], recordings=recordings)
+
+    # A changed span avoids the exact-match path. The batch scope needs recording context to count as sync.
+    assert already_present(dict(segment, end=5.0), compare_text=False)
+
+
 def test_batch_lane_device_sync_upload_is_hidden_against_socket_and_batch_live():
     covered = 'We should move the planning meeting to Thursday because the venue is booked on Wednesday.'
     continued = f'{covered} Remember to bring the signed contract tomorrow.'

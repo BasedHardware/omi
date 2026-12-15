@@ -412,13 +412,13 @@ jobs:
           echo "checked_out_sha=$CHECKED_OUT_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Checkout trusted overlay evidence controls
-        if: ${{ inputs.mode == 'evidence' }}
+        if: ${{ inputs.mode == 'evidence' || inputs.mode == 'image-only' }}
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:
           ref: ${{ github.workflow_sha }}
           path: .github/listen-evidence-control
           persist-credentials: false
-          # Only the files evidence mode runs or hashes. Python puts .github/scripts first on sys.path, so
+          # Only the files the protected routes run or hash. The producer loads sibling modules, so
           # nothing else from that directory may reach the runner (the guard below checks the listing).
           sparse-checkout: |
             /.github/scripts/listen_helm_env_overrides.py
@@ -429,30 +429,27 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Verify staged evidence scripts before Python
-        if: ${{ inputs.mode == 'evidence' }}
+        if: ${{ inputs.mode == 'evidence' || inputs.mode == 'image-only' }}
         working-directory: .github/listen-evidence-control
         shell: bash
         run: |
           set -euo pipefail
           # Pin: git ls-tree HEAD -- $listen_scripts | git hash-object --stdin. Re-pin only when one of these changes.
-          reviewed_listen_scripts=d71d41acd56112856db3e73fa02b437005edcb6b
-          listen_scripts='.github/scripts/listen_helm_env_overrides.py .github/scripts/listen_overlay_evidence.py .github/scripts/listen_runtime.py .github/scripts/listen_runtime_manifest.json'
+          reviewed_listen_scripts=9d9c3af96747c26cf1aed059c9748c77feed9c60
+          listen_scripts=(.github/scripts/{listen_helm_env_overrides.py,listen_overlay_evidence.py,listen_runtime.py,listen_runtime_manifest.json})
           test "$(git rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
-          test "$(git ls-tree HEAD -- $listen_scripts | git hash-object --stdin)" = "$reviewed_listen_scripts"
-          test "$(LC_ALL=C ls -A .github/scripts | tr '\n' ' ')" = 'listen_helm_env_overrides.py listen_overlay_evidence.py listen_runtime.py listen_runtime_manifest.json '
+          test "$(git ls-tree HEAD -- "${listen_scripts[@]}" | git hash-object --stdin)" = "$reviewed_listen_scripts"
+          export LC_ALL=C
+          shopt -s dotglob nullglob
+          staged=(.github/scripts/*)
+          test "${staged[*]}" = "${listen_scripts[*]}"
           changed=$(git status --porcelain=v1 --untracked-files=all --ignored -- .github/scripts)
           test -z "$changed"
 
       - name: Reconstruct evidence runtime before credentials
-        if: ${{ inputs.mode == 'evidence' }}
+        if: ${{ inputs.mode == 'evidence' || inputs.mode == 'image-only' }}
         run: |
-          python3 .github/listen-evidence-control/.github/scripts/listen_runtime.py reconstruct --root "$RUNNER_TEMP/listen-runtime"
-          echo "$RUNNER_TEMP/listen-runtime/helm/linux-amd64" >> "$GITHUB_PATH"
-
-      - name: Reconstruct image-only runtime before credentials
-        if: ${{ inputs.mode != 'evidence' && inputs.mode == 'image-only' }}
-        run: |
-          python3 .github/scripts/listen_runtime.py reconstruct --root "$RUNNER_TEMP/listen-runtime"
+          python3 -I -B .github/listen-evidence-control/.github/scripts/listen_runtime.py reconstruct --root "$RUNNER_TEMP/listen-runtime"
           echo "$RUNNER_TEMP/listen-runtime/helm/linux-amd64" >> "$GITHUB_PATH"
 
       - name: Install Helm
@@ -1039,7 +1036,7 @@ jobs:
           set -euo pipefail
           export LD_LIBRARY_PATH="$RUNNER_TEMP/listen-runtime/python/lib"
           unset LD_PRELOAD PYTHONHOME PYTHONPATH
-          "$RUNNER_TEMP/listen-runtime/python/bin/python3.12" -I -B .github/scripts/listen_overlay_evidence.py apply-image-only
+          "$RUNNER_TEMP/listen-runtime/python/bin/python3.12" -I -B .github/listen-evidence-control/.github/scripts/listen_overlay_evidence.py apply-image-only
 
       - name: Verify rollout
         if: ${{ inputs.mode != 'evidence' && inputs.mode != 'private-env-migrate' && inputs.mode != 'weighted' && env.LISTEN_WEIGHTED_RECOVERED != 'true' }}
@@ -1065,7 +1062,7 @@ jobs:
           set -euo pipefail
           export LD_LIBRARY_PATH="$RUNNER_TEMP/listen-runtime/python/lib"
           unset LD_PRELOAD PYTHONHOME PYTHONPATH
-          "$RUNNER_TEMP/listen-runtime/python/bin/python3.12" -I -B .github/scripts/listen_overlay_evidence.py verify-image-only
+          "$RUNNER_TEMP/listen-runtime/python/bin/python3.12" -I -B .github/listen-evidence-control/.github/scripts/listen_overlay_evidence.py verify-image-only
 
       # GKE creates standalone NEGs from the Service annotation but does not
       # attach every newly appearing zone to this manually managed LB backend.

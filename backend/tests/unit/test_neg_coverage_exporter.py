@@ -33,7 +33,7 @@ def test_exporter_identifies_only_slots_receiving_upgrades():
     route.update(plan(route, INCUMBENT, 0, 10))
     assert routed_backend(route, BACKEND)
     assert routed_backend(route, slot_b)
-    route.update(plan(route, SECOND_SLOT, 90, 0))
+    route.update(plan(route, INCUMBENT, 10, 100))
     assert not routed_backend(route, BACKEND)
     assert routed_backend(route, slot_b)
 
