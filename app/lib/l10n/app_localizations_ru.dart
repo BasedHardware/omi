@@ -17725,4 +17725,10 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'Вы сказали';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Ожидает загрузки';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Только на устройстве';
 }

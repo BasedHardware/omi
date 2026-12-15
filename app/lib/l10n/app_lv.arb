@@ -5275,5 +5275,7 @@
     "guidedFirstMemoryStillBody": "Omi vēl raksta tavas atmiņas. Tas var aizņemt minūti.",
     "guidedFirstMemoryStillEyebrow": "Saglabāju no tavām atbildēm",
     "guidedFirstMemoryStillNote": "Vari turpināt. Kad atmiņas būs gatavas, tās būs sadaļā “Atmiņas”. Ja tās pienāks tagad, tās parādīsies šeit.",
-    "guidedFirstMemoryYouSaid": "Tu teici"
+    "guidedFirstMemoryYouSaid": "Tu teici",
+    "syncDetailsWaitingToUpload": "Gaida augšupielādi",
+    "syncDetailsOnDeviceOnly": "Tikai ierīcē"
 }

@@ -17670,4 +17670,10 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'Du sa';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Venter på opplasting';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Kun på enheten';
 }

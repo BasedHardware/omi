@@ -5275,5 +5275,7 @@
     "guidedFirstMemoryStillBody": "Omiはまだ記憶を書いています。1分ほどかかることがあります。",
     "guidedFirstMemoryStillEyebrow": "回答から保存しています",
     "guidedFirstMemoryStillNote": "このまま進んで大丈夫です。準備ができると記憶は「記憶」に入ります。今届いた場合はここに表示されます。",
-    "guidedFirstMemoryYouSaid": "あなたの言葉"
+    "guidedFirstMemoryYouSaid": "あなたの言葉",
+    "syncDetailsWaitingToUpload": "アップロード待ち",
+    "syncDetailsOnDeviceOnly": "デバイス内のみ"
 }

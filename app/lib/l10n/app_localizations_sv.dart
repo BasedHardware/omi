@@ -17686,4 +17686,10 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'Du sa';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Väntar på uppladdning';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Endast på enheten';
 }

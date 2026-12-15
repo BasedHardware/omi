@@ -17734,4 +17734,10 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'Ezt mondtad';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Feltöltésre vár';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Csak az eszközön';
 }

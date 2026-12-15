@@ -5275,5 +5275,7 @@
     "guidedFirstMemoryStillBody": "Το Omi γράφει ακόμα τις αναμνήσεις σου. Μπορεί να πάρει ένα λεπτό.",
     "guidedFirstMemoryStillEyebrow": "Αποθήκευση από τις απαντήσεις σου",
     "guidedFirstMemoryStillNote": "Μπορείς να συνεχίσεις. Οι αναμνήσεις σου θα είναι στις «Αναμνήσεις» μόλις ετοιμαστούν. Αν έρθουν τώρα, θα εμφανιστούν εδώ.",
-    "guidedFirstMemoryYouSaid": "Είπες"
+    "guidedFirstMemoryYouSaid": "Είπες",
+    "syncDetailsWaitingToUpload": "Αναμονή για μεταφόρτωση",
+    "syncDetailsOnDeviceOnly": "Μόνο στη συσκευή"
 }

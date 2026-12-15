@@ -17717,4 +17717,10 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'Rekao/la si';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Čeka prijenos';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Samo na uređaju';
 }

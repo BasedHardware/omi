@@ -12749,5 +12749,7 @@
     "guidedFirstMemoryStillBody": "Omi сè уште ги пишува твоите спомени. Ова може да трае една минута.",
     "guidedFirstMemoryStillEyebrow": "Зачувуваме од твоите одговори",
     "guidedFirstMemoryStillNote": "Можеш да продолжиш. Твоите спомени ќе бидат во „Спомени“ кога ќе бидат готови. Ако стигнат сега, ќе се појават тука.",
-    "guidedFirstMemoryYouSaid": "Кажа"
+    "guidedFirstMemoryYouSaid": "Кажа",
+    "syncDetailsWaitingToUpload": "Се чека подигнување",
+    "syncDetailsOnDeviceOnly": "Само на уред"
 }

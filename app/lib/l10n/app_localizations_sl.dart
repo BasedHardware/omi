@@ -17697,4 +17697,10 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'Povedal(a) si';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Čaka na nalaganje';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Le na napravi';
 }

@@ -17725,4 +17725,10 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'Powiedziałeś(-aś)';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Oczekuje na przesłanie';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Tylko na urządzeniu';
 }

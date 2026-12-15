@@ -17659,4 +17659,10 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'আপনি বলেছেন';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'আপলোডের অপেক্ষায়';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'শুধু ডিভাইসে';
 }

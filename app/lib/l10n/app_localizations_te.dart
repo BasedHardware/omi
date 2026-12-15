@@ -17743,4 +17743,10 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'మీరు చెప్పింది';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'అప్‌లోడ్ కోసం వేచి ఉంది';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'డివైస్‌లో మాత్రమే';
 }

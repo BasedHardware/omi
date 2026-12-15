@@ -22045,5 +22045,13 @@
     "guidedFirstMemoryYouSaid": "You said",
     "@guidedFirstMemoryYouSaid": {
         "description": "Small label above the words the person said, on the Saving screen"
+    },
+    "syncDetailsWaitingToUpload": "Waiting to upload",
+    "@syncDetailsWaitingToUpload": {
+        "description": "Row label in the Sync details sheet ('Right now' list): audio already on this phone that has not uploaded to the cloud yet. Its value is a duration like '20m'."
+    },
+    "syncDetailsOnDeviceOnly": "On-device only",
+    "@syncDetailsOnDeviceOnly": {
+        "description": "Row label in the Sync details sheet ('Right now' list), shown only when some audio exists only on this phone and has no confirmed transcription yet. Its value is a duration like '20m'."
     }
 }

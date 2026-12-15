@@ -17696,4 +17696,10 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'Kamu bilang';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Menunggu untuk diunggah';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Hanya di perangkat';
 }

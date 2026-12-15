@@ -17402,4 +17402,10 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'あなたの言葉';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'アップロード待ち';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'デバイス内のみ';
 }

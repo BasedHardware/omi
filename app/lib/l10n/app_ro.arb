@@ -5275,5 +5275,7 @@
     "guidedFirstMemoryStillBody": "Omi încă îți scrie amintirile. Poate dura un minut.",
     "guidedFirstMemoryStillEyebrow": "Salvez din răspunsurile tale",
     "guidedFirstMemoryStillNote": "Poți continua. Amintirile tale vor fi în „Amintiri” când sunt gata. Dacă sosesc acum, vor apărea aici.",
-    "guidedFirstMemoryYouSaid": "Ai spus"
+    "guidedFirstMemoryYouSaid": "Ai spus",
+    "syncDetailsWaitingToUpload": "În așteptarea încărcării",
+    "syncDetailsOnDeviceOnly": "Doar pe dispozitiv"
 }

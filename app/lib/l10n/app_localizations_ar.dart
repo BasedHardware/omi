@@ -17566,4 +17566,10 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'قلت';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'في انتظار الرفع';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'على الجهاز فقط';
 }

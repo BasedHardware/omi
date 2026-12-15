@@ -17678,4 +17678,10 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'Рекао/ла си';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Чека на отпремање';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Само на уређају';
 }

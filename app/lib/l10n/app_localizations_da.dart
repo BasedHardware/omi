@@ -17668,4 +17668,10 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'Du sagde';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Venter på at uploade';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Kun på enheden';
 }

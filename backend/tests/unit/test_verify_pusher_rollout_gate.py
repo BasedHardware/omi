@@ -107,12 +107,12 @@ def test_preflight_fails_when_metric_removed(gate: SimpleNamespace, rollout_fixt
 
 def test_preflight_fails_when_draining_exceeds_grace(gate: SimpleNamespace, rollout_fixture: Path) -> None:
     values = rollout_fixture / "backend/charts/pusher/prod_omi_pusher_values.yaml"
-    replace_once(values, "drainingTimeoutSec: 60", "drainingTimeoutSec: 130")
+    replace_once(values, "drainingTimeoutSec: 240", "drainingTimeoutSec: 370")
 
     errors = gate.validate_preflight(rollout_fixture)
 
     assert any(
-        "drainingTimeoutSec=130s must not exceed terminationGracePeriodSeconds=120s" in error for error in errors
+        "drainingTimeoutSec=370s must not exceed terminationGracePeriodSeconds=360s" in error for error in errors
     )
 
 

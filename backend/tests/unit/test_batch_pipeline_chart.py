@@ -284,7 +284,7 @@ def test_environment_values_render_worker_identity_and_gpu_pool(
     else:
         assert len(deployments) == 1 and deployment['spec']['replicas'] == 1
     assert pod['serviceAccountName'] == 'batch-pipeline-worker'
-    assert pod['terminationGracePeriodSeconds'] == 1500 and 'priorityClassName' not in pod
+    assert pod['terminationGracePeriodSeconds'] == 480 and 'priorityClassName' not in pod
     expected_selector = {'service': 'batch-pipeline', 'env': stage}
     if environment in ('dev', 'prod'):  # prod pins OD-first (f05065); dev keeps its pool pin
         expected_selector['cloud.google.com/gke-nodepool'] = 'batch-pipeline-pool'
@@ -382,12 +382,13 @@ def test_balanced_pools_have_distinct_ownership_and_shared_fresh_queue_scope():
         assert pod['metadata']['labels'] == {
             **d['spec']['selector']['matchLabels'],
             'service_name': 'batch-pipeline-worker',
+            'omi_image_revision': 'a' * 40,
         }
         assert pod['metadata']['labels']['app.kubernetes.io/instance'] == name
         assert pod['spec']['nodeSelector']['cloud.google.com/gke-nodepool'] == pool
         assert 'topologySpreadConstraints' not in pod['spec']
         assert d['spec']['strategy'] == NO_SURGE_ROLL
-        assert pod['spec']['terminationGracePeriodSeconds'] == 1500
+        assert pod['spec']['terminationGracePeriodSeconds'] == 480
         env = {v['name']: v.get('value') for v in pod['spec']['containers'][0]['env']}
         assert env['BATCH_PIPELINE_WORKER_RELEASE'] == 'synthetic-worker'
         assert env['BATCH_PIPELINE_STAGE_PROFILING_ENABLED'] == 'true'
@@ -523,7 +524,7 @@ def test_production_cutover_preserves_single_od_hpa_min6_max12():
     assert not [name for name in hpas if name.endswith('-spot')]
     pod = by_name(docs, 'Deployment')['synthetic-worker']['spec']['template']['spec']
     assert pod['nodeSelector']['cloud.google.com/gke-nodepool'] == 'batch-pipeline-pool'
-    assert pod['terminationGracePeriodSeconds'] == 1500
+    assert pod['terminationGracePeriodSeconds'] == 480
     assert 'affinity' not in pod and 'priorityClassName' not in pod
     # The T4 stockout fallback ships at zero replicas with no HPA.
     assert by_name(docs, 'Deployment')['synthetic-worker-t4']['spec']['replicas'] == 0
@@ -629,7 +630,7 @@ PROD_BORROWED = ['parakeet-pool', 'parakeet-pool-b', 'parakeet-pool-v2']
 def test_prod_borrower_runs_only_on_parakeet_nodes_and_yields_fast():
     # L4 stockout (l4capacity 2026-11-01): nodes Parakeet frees go to borrower
     # workers instead of back to GCE. Parakeet (no class, priority 0) preempts a
-    # borrower, which must release the GPU in minutes, not the OD 1500s drain.
+    # borrower, which must release the GPU in minutes, not the OD 480s drain.
     result = render_prod()
     assert result.returncode == 0, result.stderr
     docs = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
@@ -1011,6 +1012,7 @@ def test_t4_fallback_is_a_zero_replica_t4_sibling_without_hpa():
     assert pod['metadata']['labels'] == {
         **t4['spec']['selector']['matchLabels'],
         'service_name': 'batch-pipeline-worker',
+        'omi_image_revision': 'a' * 40,
     }
     assert pod['spec']['nodeSelector'] == {
         **primary['spec']['template']['spec']['nodeSelector'],

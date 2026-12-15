@@ -12749,5 +12749,7 @@
     "guidedFirstMemoryStillBody": "Omi яшчэ піша вашы ўспаміны. Гэта можа заняць хвіліну.",
     "guidedFirstMemoryStillEyebrow": "Захоўваем з вашых адказаў",
     "guidedFirstMemoryStillNote": "Можаце працягваць. Вашы ўспаміны з’явяцца ў раздзеле «Ўспаміны», калі будуць гатовыя. Калі яны прыйдуць зараз, вы ўбачыце іх тут.",
-    "guidedFirstMemoryYouSaid": "Вы сказалі"
+    "guidedFirstMemoryYouSaid": "Вы сказалі",
+    "syncDetailsWaitingToUpload": "Чакае загрузкі",
+    "syncDetailsOnDeviceOnly": "Толькі на прыладзе"
 }

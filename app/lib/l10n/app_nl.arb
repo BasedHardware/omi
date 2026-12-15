@@ -5275,5 +5275,7 @@
     "guidedFirstMemoryStillBody": "Omi schrijft je herinneringen nog. Dit kan een minuut duren.",
     "guidedFirstMemoryStillEyebrow": "Opslaan uit je antwoorden",
     "guidedFirstMemoryStillNote": "Je kunt verder. Je herinneringen staan in ‘Herinneringen’ zodra ze klaar zijn. Komen ze nu binnen, dan verschijnen ze hier.",
-    "guidedFirstMemoryYouSaid": "Je zei"
+    "guidedFirstMemoryYouSaid": "Je zei",
+    "syncDetailsWaitingToUpload": "Wacht op upload",
+    "syncDetailsOnDeviceOnly": "Alleen op apparaat"
 }

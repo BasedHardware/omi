@@ -17646,4 +17646,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'You said';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'On-device only';
 }

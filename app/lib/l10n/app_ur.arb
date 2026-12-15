@@ -12749,5 +12749,7 @@
     "guidedFirstMemoryStillBody": "Omi ابھی بھی آپ کی یادیں لکھ رہا ہے۔ اس میں ایک منٹ لگ سکتا ہے۔",
     "guidedFirstMemoryStillEyebrow": "آپ کے جوابات سے محفوظ ہو رہا ہے",
     "guidedFirstMemoryStillNote": "آپ آگے بڑھ سکتے ہیں۔ تیار ہونے پر آپ کی یادیں “یادیں” میں ہوں گی۔ اگر ابھی آ گئیں تو یہیں دکھائی دیں گی۔",
-    "guidedFirstMemoryYouSaid": "آپ نے کہا"
+    "guidedFirstMemoryYouSaid": "آپ نے کہا",
+    "syncDetailsWaitingToUpload": "اپ لوڈ کا انتظار",
+    "syncDetailsOnDeviceOnly": "صرف ڈیوائس پر"
 }

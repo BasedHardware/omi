@@ -12749,5 +12749,7 @@
     "guidedFirstMemoryStillBody": "Omi עדיין כותב את הזיכרונות שלך. זה יכול לקחת דקה.",
     "guidedFirstMemoryStillEyebrow": "שומר מהתשובות שלך",
     "guidedFirstMemoryStillNote": "אפשר להמשיך. הזיכרונות שלך יופיעו ב„זיכרונות” כשיהיו מוכנים. אם הם יגיעו עכשיו, הם יופיעו כאן.",
-    "guidedFirstMemoryYouSaid": "אמרת"
+    "guidedFirstMemoryYouSaid": "אמרת",
+    "syncDetailsWaitingToUpload": "ממתין להעלאה",
+    "syncDetailsOnDeviceOnly": "במכשיר בלבד"
 }

@@ -5310,5 +5310,7 @@
     "guidedFirstMemoryStillBody": "Omi est encore en train d’écrire vos souvenirs. Cela peut prendre une minute.",
     "guidedFirstMemoryStillEyebrow": "Enregistrement à partir de vos réponses",
     "guidedFirstMemoryStillNote": "Vous pouvez continuer. Vos souvenirs seront dans « Souvenirs » dès qu’ils seront prêts. S’ils arrivent maintenant, ils s’afficheront ici.",
-    "guidedFirstMemoryYouSaid": "Vous avez dit"
+    "guidedFirstMemoryYouSaid": "Vous avez dit",
+    "syncDetailsWaitingToUpload": "En attente d'envoi",
+    "syncDetailsOnDeviceOnly": "Sur l'appareil uniquement"
 }

@@ -12749,5 +12749,7 @@
     "guidedFirstMemoryStillBody": "Omi هنوز در حال نوشتن یادداشت‌های شماست. ممکن است یک دقیقه طول بکشد.",
     "guidedFirstMemoryStillEyebrow": "در حال ذخیره از پاسخ‌های شما",
     "guidedFirstMemoryStillNote": "می‌توانید ادامه دهید. وقتی آماده شوند، یادداشت‌هایتان در «یادداشت‌ها» خواهند بود. اگر همین حالا برسند، اینجا نمایش داده می‌شوند.",
-    "guidedFirstMemoryYouSaid": "شما گفتید"
+    "guidedFirstMemoryYouSaid": "شما گفتید",
+    "syncDetailsWaitingToUpload": "در انتظار آپلود",
+    "syncDetailsOnDeviceOnly": "فقط روی دستگاه"
 }

@@ -12749,5 +12749,7 @@
     "guidedFirstMemoryStillBody": "Isinusulat pa ni Omi ang mga alaala mo. Puwedeng umabot ito ng isang minuto.",
     "guidedFirstMemoryStillEyebrow": "Sine-save mula sa mga sagot mo",
     "guidedFirstMemoryStillNote": "Puwede ka nang magpatuloy. Nasa “Alaala” ang mga alaala mo kapag handa na. Kung dumating ngayon, lalabas sila rito.",
-    "guidedFirstMemoryYouSaid": "Sinabi mo"
+    "guidedFirstMemoryYouSaid": "Sinabi mo",
+    "syncDetailsWaitingToUpload": "Naghihintay na i-upload",
+    "syncDetailsOnDeviceOnly": "Sa device lamang"
 }

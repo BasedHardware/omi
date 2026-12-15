@@ -17840,4 +17840,10 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'Vous avez dit';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'En attente d\'envoi';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Sur l\'appareil uniquement';
 }

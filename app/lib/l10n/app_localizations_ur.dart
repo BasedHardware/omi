@@ -17687,4 +17687,10 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'آپ نے کہا';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'اپ لوڈ کا انتظار';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'صرف ڈیوائس پر';
 }

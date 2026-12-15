@@ -17724,4 +17724,10 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'Je zei';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Wacht op upload';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Alleen op apparaat';
 }

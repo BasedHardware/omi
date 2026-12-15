@@ -17696,4 +17696,10 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'Rekao/la si';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Čeka otpremanje';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Samo na uređaju';
 }

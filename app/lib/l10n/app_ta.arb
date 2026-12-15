@@ -12749,5 +12749,7 @@
     "guidedFirstMemoryStillBody": "Omi இன்னும் உங்கள் நினைவுகளை எழுதுகிறது. இதற்கு ஒரு நிமிடம் ஆகலாம்.",
     "guidedFirstMemoryStillEyebrow": "உங்கள் பதில்களிலிருந்து சேமிக்கிறது",
     "guidedFirstMemoryStillNote": "நீங்கள் தொடரலாம். தயாரானதும் உங்கள் நினைவுகள் “நினைவுகள்” இல் இருக்கும். இப்போதே வந்தால், இங்கே தோன்றும்.",
-    "guidedFirstMemoryYouSaid": "நீங்கள் சொன்னது"
+    "guidedFirstMemoryYouSaid": "நீங்கள் சொன்னது",
+    "syncDetailsWaitingToUpload": "பதிவேற்றுவதற்காக காத்திருக்கிறது",
+    "syncDetailsOnDeviceOnly": "சாதனத்தில் மட்டுமே"
 }

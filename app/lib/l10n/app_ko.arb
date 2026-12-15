@@ -5275,5 +5275,7 @@
     "guidedFirstMemoryStillBody": "Omi가 아직 추억을 쓰고 있어요. 1분 정도 걸릴 수 있어요.",
     "guidedFirstMemoryStillEyebrow": "답변에서 저장하는 중",
     "guidedFirstMemoryStillNote": "계속 진행하셔도 돼요. 준비되면 추억은 “추억”에 있어요. 지금 도착하면 여기에 표시돼요.",
-    "guidedFirstMemoryYouSaid": "말씀하신 내용"
+    "guidedFirstMemoryYouSaid": "말씀하신 내용",
+    "syncDetailsWaitingToUpload": "업로드 대기 중",
+    "syncDetailsOnDeviceOnly": "기기에만 저장됨"
 }

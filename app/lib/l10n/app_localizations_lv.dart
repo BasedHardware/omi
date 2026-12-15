@@ -17705,4 +17705,10 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'Tu teici';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Gaida augšupielādi';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Tikai ierīcē';
 }

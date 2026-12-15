@@ -5310,5 +5310,7 @@
     "guidedFirstMemoryStillBody": "Omi ещё записывает ваши воспоминания. Это может занять минуту.",
     "guidedFirstMemoryStillEyebrow": "Сохраняем из ваших ответов",
     "guidedFirstMemoryStillNote": "Можно продолжать. Ваши воспоминания появятся в разделе «Воспоминания», когда будут готовы. Если они придут сейчас, вы увидите их здесь.",
-    "guidedFirstMemoryYouSaid": "Вы сказали"
+    "guidedFirstMemoryYouSaid": "Вы сказали",
+    "syncDetailsWaitingToUpload": "Ожидает загрузки",
+    "syncDetailsOnDeviceOnly": "Только на устройстве"
 }

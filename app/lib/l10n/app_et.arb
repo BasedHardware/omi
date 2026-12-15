@@ -5275,5 +5275,7 @@
     "guidedFirstMemoryStillBody": "Omi kirjutab veel sinu mälestusi. See võib võtta minuti.",
     "guidedFirstMemoryStillEyebrow": "Salvestan sinu vastustest",
     "guidedFirstMemoryStillNote": "Võid jätkata. Sinu mälestused on valmis saades jaotises „Mälestused“. Kui need saabuvad kohe, ilmuvad need siia.",
-    "guidedFirstMemoryYouSaid": "Sa ütlesid"
+    "guidedFirstMemoryYouSaid": "Sa ütlesid",
+    "syncDetailsWaitingToUpload": "Ootab üleslaadimist",
+    "syncDetailsOnDeviceOnly": "Ainult seadmes"
 }

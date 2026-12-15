@@ -17743,4 +17743,10 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'Кажа';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Се чека подигнување';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Само на уред';
 }

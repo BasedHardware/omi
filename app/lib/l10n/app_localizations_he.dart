@@ -17536,4 +17536,10 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'אמרת';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'ממתין להעלאה';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'במכשיר בלבד';
 }

@@ -5275,5 +5275,7 @@
     "guidedFirstMemoryStillBody": "Omi dar rašo jūsų prisiminimus. Tai gali užtrukti minutę.",
     "guidedFirstMemoryStillEyebrow": "Išsaugoma iš jūsų atsakymų",
     "guidedFirstMemoryStillNote": "Galite tęsti. Kai prisiminimai bus paruošti, juos rasite skiltyje „Prisiminimai“. Jei jie ateis dabar, pasirodys čia.",
-    "guidedFirstMemoryYouSaid": "Jūs pasakėte"
+    "guidedFirstMemoryYouSaid": "Jūs pasakėte",
+    "syncDetailsWaitingToUpload": "Laukia įkėlimo",
+    "syncDetailsOnDeviceOnly": "Tik įrenginyje"
 }

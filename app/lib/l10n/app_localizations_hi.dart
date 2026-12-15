@@ -17655,4 +17655,10 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'आपने कहा';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'अपलोड होने की प्रतीक्षा में';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'केवल डिवाइस पर';
 }

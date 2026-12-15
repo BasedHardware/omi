@@ -5275,5 +5275,7 @@
     "guidedFirstMemoryStillBody": "Omi kirjoittaa vielä muistojasi. Tämä voi kestää minuutin.",
     "guidedFirstMemoryStillEyebrow": "Tallennetaan vastauksistasi",
     "guidedFirstMemoryStillNote": "Voit jatkaa. Muistosi löytyvät kohdasta ”Muistot”, kun ne ovat valmiita. Jos ne saapuvat nyt, ne näkyvät tässä.",
-    "guidedFirstMemoryYouSaid": "Sanoit"
+    "guidedFirstMemoryYouSaid": "Sanoit",
+    "syncDetailsWaitingToUpload": "Odottaa lataamista",
+    "syncDetailsOnDeviceOnly": "Vain laitteella"
 }

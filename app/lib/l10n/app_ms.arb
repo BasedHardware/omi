@@ -5275,5 +5275,7 @@
     "guidedFirstMemoryStillBody": "Omi masih menulis kenangan anda. Ini mungkin mengambil masa seminit.",
     "guidedFirstMemoryStillEyebrow": "Menyimpan daripada jawapan anda",
     "guidedFirstMemoryStillNote": "Anda boleh teruskan. Kenangan anda akan berada dalam “Kenangan” apabila sedia. Jika ia tiba sekarang, ia akan muncul di sini.",
-    "guidedFirstMemoryYouSaid": "Anda berkata"
+    "guidedFirstMemoryYouSaid": "Anda berkata",
+    "syncDetailsWaitingToUpload": "Menunggu untuk dimuat naik",
+    "syncDetailsOnDeviceOnly": "Pada peranti sahaja"
 }

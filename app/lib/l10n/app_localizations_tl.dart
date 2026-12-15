@@ -17825,4 +17825,10 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'Sinabi mo';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Naghihintay na i-upload';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Sa device lamang';
 }

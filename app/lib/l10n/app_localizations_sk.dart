@@ -17668,4 +17668,10 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'Povedal(a) si';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Čaká na nahranie';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Iba v zariadení';
 }

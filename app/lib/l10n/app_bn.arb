@@ -12749,5 +12749,7 @@
     "guidedFirstMemoryStillBody": "Omi এখনও আপনার স্মৃতি লিখছে। এতে এক মিনিট লাগতে পারে।",
     "guidedFirstMemoryStillEyebrow": "আপনার উত্তর থেকে সংরক্ষণ করা হচ্ছে",
     "guidedFirstMemoryStillNote": "আপনি এগিয়ে যেতে পারেন। প্রস্তুত হলে আপনার স্মৃতি “স্মৃতি” এ থাকবে। এখন এলে সেগুলো এখানেই দেখা যাবে।",
-    "guidedFirstMemoryYouSaid": "আপনি বলেছেন"
+    "guidedFirstMemoryYouSaid": "আপনি বলেছেন",
+    "syncDetailsWaitingToUpload": "আপলোডের অপেক্ষায়",
+    "syncDetailsOnDeviceOnly": "শুধু ডিভাইসে"
 }

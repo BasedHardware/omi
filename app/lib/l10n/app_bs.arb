@@ -12749,5 +12749,7 @@
     "guidedFirstMemoryStillBody": "Omi još piše tvoje uspomene. Ovo može potrajati minutu.",
     "guidedFirstMemoryStillEyebrow": "Čuvamo iz tvojih odgovora",
     "guidedFirstMemoryStillNote": "Možeš nastaviti. Tvoje uspomene bit će u „Uspomene“ kad budu spremne. Ako stignu sada, pojavit će se ovdje.",
-    "guidedFirstMemoryYouSaid": "Rekao/la si"
+    "guidedFirstMemoryYouSaid": "Rekao/la si",
+    "syncDetailsWaitingToUpload": "Čeka otpremanje",
+    "syncDetailsOnDeviceOnly": "Samo na uređaju"
 }

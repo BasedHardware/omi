@@ -17733,4 +17733,10 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'ನೀವು ಹೇಳಿದ್ದು';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'ಅಪ್‌ಲೋಡ್ ಆಗಲು ಕಾಯುತ್ತಿದೆ';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'ಸಾಧನದಲ್ಲಿ ಮಾತ್ರ';
 }

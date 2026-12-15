@@ -397,9 +397,10 @@ EXPERIMENTS = {
         'itself is released.'
     ),
     HELD_BACKLOG_SUMMARIES_FLAG_KEY: (
-        'Nominate new held legacy conversations for a paid first-summary pilot. Each age-gate exception requires '
-        'a privacy-fenced budget reservation including retries under the shared $20 lifetime cap. Off by default. '
-        'Never unpark history or include appends or v3 recordings.'
+        'Give new held legacy conversations of paid owners one bounded, first-party, summary-only summary past '
+        'the 72 h age gate. Each attempt needs a privacy-fenced claim that commits a prepaid charge against the '
+        'held_summary_credits campaign ceiling, at most two per revision. Off stops new charges at once. Never '
+        'unparks history, appends or v3 recordings.'
     ),
 }
 

@@ -5275,5 +5275,7 @@
     "guidedFirstMemoryStillBody": "لا يزال Omi يكتب ذكرياتك. قد يستغرق هذا دقيقة.",
     "guidedFirstMemoryStillEyebrow": "جارٍ الحفظ من إجاباتك",
     "guidedFirstMemoryStillNote": "يمكنك المتابعة. ستجد ذكرياتك في «الذكريات» عندما تصبح جاهزة. وإذا وصلت الآن، ستظهر هنا.",
-    "guidedFirstMemoryYouSaid": "قلت"
+    "guidedFirstMemoryYouSaid": "قلت",
+    "syncDetailsWaitingToUpload": "في انتظار الرفع",
+    "syncDetailsOnDeviceOnly": "على الجهاز فقط"
 }

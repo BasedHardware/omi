@@ -17732,4 +17732,10 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'Ти каза';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'В очакване на качване';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Само на устройството';
 }

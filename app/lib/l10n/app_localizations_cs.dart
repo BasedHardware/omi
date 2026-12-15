@@ -17666,4 +17666,10 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'Řekl(a) jsi';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Čeká na nahrání';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Pouze v zařízení';
 }

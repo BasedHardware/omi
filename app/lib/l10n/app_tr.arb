@@ -5310,5 +5310,7 @@
     "guidedFirstMemoryStillBody": "Omi hâlâ anılarını yazıyor. Bu bir dakika sürebilir.",
     "guidedFirstMemoryStillEyebrow": "Cevaplarından kaydediliyor",
     "guidedFirstMemoryStillNote": "Devam edebilirsin. Anıların hazır olduğunda “Anılar” bölümünde olacak. Şimdi gelirlerse burada görünecekler.",
-    "guidedFirstMemoryYouSaid": "Şunu söyledin"
+    "guidedFirstMemoryYouSaid": "Şunu söyledin",
+    "syncDetailsWaitingToUpload": "Yükleme bekleniyor",
+    "syncDetailsOnDeviceOnly": "Yalnızca cihazda"
 }

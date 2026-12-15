@@ -5310,5 +5310,7 @@
     "guidedFirstMemoryStillBody": "O Omi ainda está escrevendo suas memórias. Isso pode levar um minuto.",
     "guidedFirstMemoryStillEyebrow": "Salvando a partir das suas respostas",
     "guidedFirstMemoryStillNote": "Você pode continuar. Suas memórias estarão em “Memórias” quando ficarem prontas. Se chegarem agora, aparecerão aqui.",
-    "guidedFirstMemoryYouSaid": "Você disse"
+    "guidedFirstMemoryYouSaid": "Você disse",
+    "syncDetailsWaitingToUpload": "Aguardando envio",
+    "syncDetailsOnDeviceOnly": "Somente no dispositivo"
 }

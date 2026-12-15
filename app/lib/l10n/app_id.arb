@@ -5310,5 +5310,7 @@
     "guidedFirstMemoryStillBody": "Omi masih menulis kenanganmu. Ini bisa memakan waktu semenit.",
     "guidedFirstMemoryStillEyebrow": "Menyimpan dari jawabanmu",
     "guidedFirstMemoryStillNote": "Kamu bisa lanjut. Kenanganmu akan ada di “Kenangan” saat sudah siap. Kalau datang sekarang, akan muncul di sini.",
-    "guidedFirstMemoryYouSaid": "Kamu bilang"
+    "guidedFirstMemoryYouSaid": "Kamu bilang",
+    "syncDetailsWaitingToUpload": "Menunggu untuk diunggah",
+    "syncDetailsOnDeviceOnly": "Hanya di perangkat"
 }

@@ -17688,4 +17688,10 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'Şunu söyledin';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Yükleme bekleniyor';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Yalnızca cihazda';
 }

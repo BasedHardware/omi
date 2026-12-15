@@ -5275,5 +5275,7 @@
     "guidedFirstMemoryStillBody": "Omi vẫn đang viết kỷ niệm của bạn. Việc này có thể mất một phút.",
     "guidedFirstMemoryStillEyebrow": "Đang lưu từ câu trả lời của bạn",
     "guidedFirstMemoryStillNote": "Bạn có thể tiếp tục. Kỷ niệm của bạn sẽ có trong “Kỷ niệm” khi sẵn sàng. Nếu đến ngay bây giờ, chúng sẽ hiện ở đây.",
-    "guidedFirstMemoryYouSaid": "Bạn đã nói"
+    "guidedFirstMemoryYouSaid": "Bạn đã nói",
+    "syncDetailsWaitingToUpload": "Đang chờ tải lên",
+    "syncDetailsOnDeviceOnly": "Chỉ trên thiết bị"
 }

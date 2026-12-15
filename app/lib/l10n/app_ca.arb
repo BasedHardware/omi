@@ -5275,5 +5275,7 @@
     "guidedFirstMemoryStillBody": "Omi encara està escrivint els teus records. Pot trigar un minut.",
     "guidedFirstMemoryStillEyebrow": "Desant de les teves respostes",
     "guidedFirstMemoryStillNote": "Pots continuar. Els teus records seran a «Records» quan estiguin llestos. Si arriben ara, apareixeran aquí.",
-    "guidedFirstMemoryYouSaid": "Has dit"
+    "guidedFirstMemoryYouSaid": "Has dit",
+    "syncDetailsWaitingToUpload": "Pendent de pujar",
+    "syncDetailsOnDeviceOnly": "Només al dispositiu"
 }

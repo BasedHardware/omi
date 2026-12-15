@@ -5368,5 +5368,7 @@
     "guidedFirstMemoryStillBody": "Az Omi még írja az emlékeidet. Ez egy percig is eltarthat.",
     "guidedFirstMemoryStillEyebrow": "Mentés a válaszaidból",
     "guidedFirstMemoryStillNote": "Nyugodtan folytathatod. Az emlékeidet a(z) „Emlékek” részben találod, amint elkészülnek. Ha most érkeznek, itt jelennek meg.",
-    "guidedFirstMemoryYouSaid": "Ezt mondtad"
+    "guidedFirstMemoryYouSaid": "Ezt mondtad",
+    "syncDetailsWaitingToUpload": "Feltöltésre vár",
+    "syncDetailsOnDeviceOnly": "Csak az eszközön"
 }

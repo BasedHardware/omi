@@ -17767,4 +17767,10 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'Has dit';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Pendent de pujar';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Només al dispositiu';
 }

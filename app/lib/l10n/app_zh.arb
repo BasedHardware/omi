@@ -5275,5 +5275,7 @@
     "guidedFirstMemoryStillBody": "Omi 还在写你的回忆，可能需要一分钟。",
     "guidedFirstMemoryStillEyebrow": "正在从你的回答中保存",
     "guidedFirstMemoryStillNote": "你可以继续。回忆准备好后会出现在“回忆”中。如果现在就到，会显示在这里。",
-    "guidedFirstMemoryYouSaid": "你说的"
+    "guidedFirstMemoryYouSaid": "你说的",
+    "syncDetailsWaitingToUpload": "等待上传",
+    "syncDetailsOnDeviceOnly": "仅在设备上"
 }

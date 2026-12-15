@@ -17709,4 +17709,10 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'Ви сказали';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Очікує на завантаження';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Лише на пристрої';
 }

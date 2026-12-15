@@ -17420,4 +17420,10 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => '말씀하신 내용';
+
+  @override
+  String get syncDetailsWaitingToUpload => '업로드 대기 중';
+
+  @override
+  String get syncDetailsOnDeviceOnly => '기기에만 저장됨';
 }

@@ -12749,5 +12749,7 @@
     "guidedFirstMemoryStillBody": "Omi še piše tvoje spomine. To lahko traja minuto.",
     "guidedFirstMemoryStillEyebrow": "Shranjujem iz tvojih odgovorov",
     "guidedFirstMemoryStillNote": "Lahko nadaljuješ. Ko bodo spomini pripravljeni, bodo v razdelku »Spomin«. Če prispejo zdaj, se prikažejo tukaj.",
-    "guidedFirstMemoryYouSaid": "Povedal(a) si"
+    "guidedFirstMemoryYouSaid": "Povedal(a) si",
+    "syncDetailsWaitingToUpload": "Čaka na nalaganje",
+    "syncDetailsOnDeviceOnly": "Le na napravi"
 }

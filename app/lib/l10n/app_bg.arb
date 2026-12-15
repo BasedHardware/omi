@@ -5275,5 +5275,7 @@
     "guidedFirstMemoryStillBody": "Omi още записва спомените ти. Може да отнеме минута.",
     "guidedFirstMemoryStillEyebrow": "Запазваме от отговорите ти",
     "guidedFirstMemoryStillNote": "Можеш да продължиш. Спомените ти ще са в „Спомени“, когато са готови. Ако пристигнат сега, ще се появят тук.",
-    "guidedFirstMemoryYouSaid": "Ти каза"
+    "guidedFirstMemoryYouSaid": "Ти каза",
+    "syncDetailsWaitingToUpload": "В очакване на качване",
+    "syncDetailsOnDeviceOnly": "Само на устройството"
 }

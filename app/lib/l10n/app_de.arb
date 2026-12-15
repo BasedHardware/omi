@@ -5275,5 +5275,7 @@
     "guidedFirstMemoryStillBody": "Omi schreibt deine Erinnerungen noch. Das kann eine Minute dauern.",
     "guidedFirstMemoryStillEyebrow": "Speichere aus deinen Antworten",
     "guidedFirstMemoryStillNote": "Du kannst weitermachen. Deine Erinnerungen findest du unter „Erinnerungen“, sobald sie fertig sind. Kommen sie jetzt an, erscheinen sie hier.",
-    "guidedFirstMemoryYouSaid": "Du hast gesagt"
+    "guidedFirstMemoryYouSaid": "Du hast gesagt",
+    "syncDetailsWaitingToUpload": "Wartet auf Upload",
+    "syncDetailsOnDeviceOnly": "Nur auf dem Gerät"
 }

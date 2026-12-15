@@ -17382,4 +17382,10 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => '你说的';
+
+  @override
+  String get syncDetailsWaitingToUpload => '等待上传';
+
+  @override
+  String get syncDetailsOnDeviceOnly => '仅在设备上';
 }

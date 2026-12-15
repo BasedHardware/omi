@@ -17685,4 +17685,10 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'Sanoit';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Odottaa lataamista';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Vain laitteella';
 }

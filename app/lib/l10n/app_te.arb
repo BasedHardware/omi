@@ -12749,5 +12749,7 @@
     "guidedFirstMemoryStillBody": "Omi ఇంకా మీ జ్ఞాపకాలను రాస్తోంది. దీనికి ఒక నిమిషం పట్టవచ్చు.",
     "guidedFirstMemoryStillEyebrow": "మీ సమాధానాల నుండి సేవ్ అవుతోంది",
     "guidedFirstMemoryStillNote": "మీరు కొనసాగవచ్చు. సిద్ధమైనప్పుడు మీ జ్ఞాపకాలు “జ్ఞాపకాలు”లో ఉంటాయి. ఇప్పుడే వస్తే, అవి ఇక్కడే కనిపిస్తాయి.",
-    "guidedFirstMemoryYouSaid": "మీరు చెప్పింది"
+    "guidedFirstMemoryYouSaid": "మీరు చెప్పింది",
+    "syncDetailsWaitingToUpload": "అప్‌లోడ్ కోసం వేచి ఉంది",
+    "syncDetailsOnDeviceOnly": "డివైస్‌లో మాత్రమే"
 }

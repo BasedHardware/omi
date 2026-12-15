@@ -5310,5 +5310,7 @@
     "guidedFirstMemoryStillBody": "Omi wciąż zapisuje twoje wspomnienia. Może to potrwać minutę.",
     "guidedFirstMemoryStillEyebrow": "Zapisuję z twoich odpowiedzi",
     "guidedFirstMemoryStillNote": "Możesz iść dalej. Gdy wspomnienia będą gotowe, znajdziesz je w „Wspomnienia”. Jeśli dotrą teraz, pojawią się tutaj.",
-    "guidedFirstMemoryYouSaid": "Powiedziałeś(-aś)"
+    "guidedFirstMemoryYouSaid": "Powiedziałeś(-aś)",
+    "syncDetailsWaitingToUpload": "Oczekuje na przesłanie",
+    "syncDetailsOnDeviceOnly": "Tylko na urządzeniu"
 }

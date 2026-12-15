@@ -5275,5 +5275,7 @@
     "guidedFirstMemoryStillBody": "Omi ще записує ваші спогади. Це може зайняти хвилину.",
     "guidedFirstMemoryStillEyebrow": "Зберігаємо з ваших відповідей",
     "guidedFirstMemoryStillNote": "Можна продовжувати. Ваші спогади з’являться в розділі «Спогади», коли будуть готові. Якщо вони надійдуть зараз, ви побачите їх тут.",
-    "guidedFirstMemoryYouSaid": "Ви сказали"
+    "guidedFirstMemoryYouSaid": "Ви сказали",
+    "syncDetailsWaitingToUpload": "Очікує на завантаження",
+    "syncDetailsOnDeviceOnly": "Лише на пристрої"
 }

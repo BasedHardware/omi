@@ -5317,5 +5317,7 @@
     "guidedFirstMemoryStillBody": "Omi skriver stadig dine minder. Det kan tage et minut.",
     "guidedFirstMemoryStillEyebrow": "Gemmer fra dine svar",
     "guidedFirstMemoryStillNote": "Du kan godt fortsætte. Dine minder ligger i “Minder”, når de er klar. Kommer de nu, vises de her.",
-    "guidedFirstMemoryYouSaid": "Du sagde"
+    "guidedFirstMemoryYouSaid": "Du sagde",
+    "syncDetailsWaitingToUpload": "Venter på at uploade",
+    "syncDetailsOnDeviceOnly": "Kun på enheden"
 }

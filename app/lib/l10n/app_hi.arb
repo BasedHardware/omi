@@ -5275,5 +5275,7 @@
     "guidedFirstMemoryStillBody": "Omi अभी भी आपकी यादें लिख रहा है। इसमें एक मिनट लग सकता है।",
     "guidedFirstMemoryStillEyebrow": "आपके जवाबों से सेव हो रहा है",
     "guidedFirstMemoryStillNote": "आप आगे बढ़ सकते हैं। तैयार होने पर आपकी यादें “यादें” में होंगी। अगर वे अभी आ गईं, तो यहीं दिखेंगी।",
-    "guidedFirstMemoryYouSaid": "आपने कहा"
+    "guidedFirstMemoryYouSaid": "आपने कहा",
+    "syncDetailsWaitingToUpload": "अपलोड होने की प्रतीक्षा में",
+    "syncDetailsOnDeviceOnly": "केवल डिवाइस पर"
 }

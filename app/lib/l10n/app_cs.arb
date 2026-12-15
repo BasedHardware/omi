@@ -5275,5 +5275,7 @@
     "guidedFirstMemoryStillBody": "Omi ještě zapisuje tvé vzpomínky. Může to trvat minutu.",
     "guidedFirstMemoryStillEyebrow": "Ukládám z tvých odpovědí",
     "guidedFirstMemoryStillNote": "Můžeš pokračovat. Až budou vzpomínky hotové, najdeš je v sekci „Vzpomínky“. Pokud dorazí teď, objeví se tady.",
-    "guidedFirstMemoryYouSaid": "Řekl(a) jsi"
+    "guidedFirstMemoryYouSaid": "Řekl(a) jsi",
+    "syncDetailsWaitingToUpload": "Čeká na nahrání",
+    "syncDetailsOnDeviceOnly": "Pouze v zařízení"
 }

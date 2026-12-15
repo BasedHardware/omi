@@ -17671,4 +17671,10 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get guidedFirstMemoryYouSaid => 'Bạn đã nói';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Đang chờ tải lên';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Chỉ trên thiết bị';
 }

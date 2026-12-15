@@ -5275,5 +5275,7 @@
     "guidedFirstMemoryStillBody": "Omi aún está escribiendo tus recuerdos. Puede tardar un minuto.",
     "guidedFirstMemoryStillEyebrow": "Guardando de tus respuestas",
     "guidedFirstMemoryStillNote": "Puedes continuar. Tus recuerdos estarán en «Recuerdos» cuando estén listos. Si llegan ahora, aparecerán aquí.",
-    "guidedFirstMemoryYouSaid": "Dijiste"
+    "guidedFirstMemoryYouSaid": "Dijiste",
+    "syncDetailsWaitingToUpload": "Pendiente de subir",
+    "syncDetailsOnDeviceOnly": "Solo en el dispositivo"
 }
