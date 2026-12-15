@@ -50,7 +50,7 @@ go run ./cmd/apid --dump-routes --mode=read-only
 
 The registry includes the 23 D4 units and the nine first-party GETs from
 integrations plus two full-mode userstail routes, the receipt long poll
-([synchttp-receipts-wait](#synchttp-receipts-wait)) and the task-presence POST. Its 271 routes include 145 read handlers (117 pure and 28 with
+([synchttp-receipts-wait](#synchttp-receipts-wait)) and the task-presence POST. Its 271 routes include 145 read handlers (116 pure and 29 with
 cache access). By HTTP method these are **132 GETs**, 12 POSTs and one HEAD.
 The other 126 handlers declare mutations, including 22 GETs.
 
@@ -59,8 +59,8 @@ They require full mode because admission can write. The emulator hook counts
 admissions without storing device hints or recovering content. The four
 developer-key integrations routes remain outside this proof.
 
-Read-only serving admits 112 routes, including 99 GETs. It permits 88 pure
-reads and 24 cache reads approved by exact unit, method and path. The dump
+Read-only serving admits 112 routes, including 99 GETs. It permits 87 pure
+reads and 25 cache reads approved by exact unit, method and path. The dump
 marks excluded routes with `mountable_in_mode=false`. Mixed units bind only
 the eligible subset. Selecting a full-only unit rejects the entire read-only
 allowlist before any client opens.

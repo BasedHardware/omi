@@ -91,7 +91,7 @@ func TestCombinedInventory(t *testing.T) {
 			}
 		}
 	}
-	if len(names) != 27 || len(effects) != 3 || effects[apix.EffectPureRead] != 117 || effects[apix.EffectReadWithCache] != 28 || effects[apix.EffectMutation] != 126 {
+	if len(names) != 27 || len(effects) != 3 || effects[apix.EffectPureRead] != 116 || effects[apix.EffectReadWithCache] != 29 || effects[apix.EffectMutation] != 126 {
 		t.Fatalf("units %v effects %v", names, effects)
 	}
 	for _, mode := range []SelectionMode{ModeFull, ModeReadOnly} {
