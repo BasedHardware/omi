@@ -12,6 +12,7 @@ from typing import Any, Mapping
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 from config.plan_catalog import resolve_subscription_entitlements
+from config.subscription_promo import PROMO_FIELD, effective_promo_subscription_payload
 from config.ladder_v1 import enabled
 from config.rate_card import (
     budget_units,
@@ -566,8 +567,9 @@ def get_usage_units(
     client = firestore_client or get_customer_firestore_client()
     user = client.collection('users').document(uid)
     if entitlements is None:
-        snap = user.get(['subscription'])
-        subscription = (snap.to_dict() or {}).get('subscription') or {}
+        snap = user.get(['subscription', PROMO_FIELD])
+        data = snap.to_dict() or {}
+        subscription = effective_promo_subscription_payload(data.get('subscription') or {}, data.get(PROMO_FIELD))
         entitlements = resolve_subscription_entitlements(subscription)
     hourly, days = read_usage_month(uid, period, client, entitlements)
     summary = summarize_usage(
