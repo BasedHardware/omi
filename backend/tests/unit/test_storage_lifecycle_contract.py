@@ -5,6 +5,9 @@ import pytest
 
 from scripts.validate_storage_lifecycle import (
     LEGACY_DELETE_RULES,
+    PROTECTED_AUDIO_PREFIXES,
+    RAW_CAPTURE_PREFIXES,
+    RAW_COLDLINE_RULE,
     validate_against_live,
     validate_desired_document,
     validate_notifications,
@@ -37,7 +40,7 @@ def test_checked_in_documents_pass_the_source_contract():
         assert validate_desired_document(_load(name)) == [], name
 
 
-def test_no_delete_rule_can_reach_chunks():
+def test_no_delete_rule_can_reach_protected_audio_prefixes():
     for name in APPLY_FILES + ROLLBACK_FILES:
         for rule in _rules(_load(name)):
             if rule["action"]["type"] != "Delete":
@@ -45,28 +48,41 @@ def test_no_delete_rule_can_reach_chunks():
             prefixes = rule["condition"].get("matchesPrefix")
             assert prefixes, f"{name}: unscoped Delete rule"
             for prefix in prefixes:
-                assert not prefix.startswith("chunks/"), f"{name}: {prefix}"
-                assert not "chunks/".startswith(prefix), f"{name}: {prefix}"
+                for protected in PROTECTED_AUDIO_PREFIXES:
+                    assert not prefix.startswith(protected), f"{name}: {prefix} overlaps {protected}"
+                    assert not protected.startswith(prefix), f"{name}: {prefix} overlaps {protected}"
 
 
-def test_apply_files_declare_exactly_one_coldline_rule_scoped_to_chunks():
+def test_apply_files_declare_expected_coldline_rules():
     for name in APPLY_FILES:
         set_class = [
             r
             for r in _rules(_load(name))
             if r["action"]["type"] == "SetStorageClass" and r["action"]["storageClass"] == "COLDLINE"
         ]
-        assert len(set_class) == 1, name
-        rule = set_class[0]
-        assert rule["condition"]["age"] == 30
-        assert rule["condition"]["matchesPrefix"] == ["chunks/"]
+        if name == "prod-regional.json":
+            # omi-audio-derived-uc1 holds derived renditions only (canonical_regional_bucket()
+            # rejects BUCKET_AUDIO_DERIVED and raw-* stays in omi-private-cloud-sync).
+            assert len(set_class) == 1, name
+            assert set_class[0]["condition"]["age"] == 30
+            assert set_class[0]["condition"]["matchesPrefix"] == ["chunks/"]
+        else:
+            assert len(set_class) == 2, name
+            assert [r["condition"]["matchesPrefix"] for r in set_class] == [
+                ["chunks/"],
+                list(RAW_CAPTURE_PREFIXES),
+            ], name
+            assert all(r["condition"]["age"] == 30 for r in set_class), name
+            assert set_class[1] == RAW_COLDLINE_RULE, name
 
 
 def test_prod_coldline_rule_is_pinned_to_batch_suffixes():
     set_class = [
         r
         for r in _rules(_load("prod.json"))
-        if r["action"]["type"] == "SetStorageClass" and r["action"]["storageClass"] == "COLDLINE"
+        if r["action"]["type"] == "SetStorageClass"
+        and r["action"]["storageClass"] == "COLDLINE"
+        and r["condition"].get("matchesPrefix") == ["chunks/"]
     ]
     assert len(set_class) == 1
     rule = set_class[0]
@@ -109,14 +125,18 @@ def test_prod_re_declares_the_two_legacy_delete_rules_verbatim():
             assert legacy in rules, name
 
 
-def test_prod_rollback_only_removes_the_size_floor():
+def test_prod_rollback_reverts_size_floor_and_drops_only_raw_coldline():
     desired = _load("prod.json")
     before = _load("prod.rollback.json")
     desired_rules, before_rules = _rules(desired), _rules(before)
     assert RETIRED_CHUNKS_DELETE not in desired_rules
     assert RETIRED_CHUNKS_DELETE not in before_rules
     assert desired_rules[1]["condition"].pop("sizeAboveBytes") == 131072
-    assert desired_rules == before_rules
+    dropped = [rule for rule in desired_rules if rule not in before_rules]
+    assert dropped == [RAW_COLDLINE_RULE]
+    assert [rule["action"]["type"] for rule in dropped] == ["SetStorageClass"]
+    remaining = [rule for rule in desired_rules if rule != RAW_COLDLINE_RULE]
+    assert remaining == before_rules
 
 
 def test_prod_live_check_rejects_retention_drift_and_accepts_only_size_floor():
@@ -181,7 +201,7 @@ def test_dev_rollback_only_drops_coldline():
     assert all(rule["action"]["type"] == "Delete" for rule in rollback_rules)
     assert all(rule in apply_rules for rule in rollback_rules)
     dropped = [rule for rule in apply_rules if rule not in rollback_rules]
-    assert [rule["action"]["type"] for rule in dropped] == ["SetStorageClass"]
+    assert [rule["action"]["type"] for rule in dropped] == ["SetStorageClass", "SetStorageClass"]
 
 
 def test_bucket_wide_set_storage_class_rule_is_rejected():
@@ -224,6 +244,27 @@ def test_delete_rule_on_chunks_is_rejected():
         }
     )
     assert any("can match 'chunks/'" in error for error in errors)
+
+
+@pytest.mark.parametrize("prefix", ("raw-live/", "raw-sync/", "raw-mobile-batch/", "raw-"))
+def test_delete_rule_on_raw_capture_prefixes_is_rejected(prefix):
+    errors = validate_desired_document(
+        {
+            "bucket": "omi-dev-private-cloud-sync",
+            "project": "based-hardware-dev",
+            "lifecycle": {
+                "rule": [{"action": {"type": "Delete"}, "condition": {"age": 365, "matchesPrefix": [prefix]}}]
+            },
+        }
+    )
+    assert any("can match 'raw-" in error for error in errors), errors
+
+
+def test_duplicate_coldline_prefix_scope_is_rejected():
+    document = _load("development.json")
+    document["lifecycle"]["rule"].append(RAW_COLDLINE_RULE)
+    errors = validate_desired_document(document)
+    assert any("duplicates SetStorageClass prefix scope" in error for error in errors), errors
 
 
 def test_noncurrent_version_rule_is_rejected():

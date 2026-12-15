@@ -2,20 +2,30 @@
 
 Checked-in lifecycle configuration for `omi-private-cloud-sync` (prod) and
 `omi-dev-private-cloud-sync` (dev). Applied only by
-`.github/workflows/gcp_storage_lifecycle.yml` — never by hand.
+`.github/workflows/gcp_storage_lifecycle.yml` — never by hand. Pushing changes
+under `backend/deploy/storage-lifecycle/**` to `main` automatically applies
+`development.json` to `omi-dev-private-cloud-sync` via the workflow's `push`
+trigger (`.github/workflows/gcp_storage_lifecycle.yml:10-15`); `prod` and
+`prod-regional` remain `workflow_dispatch`-only with typed confirmation and
+`prod` environment reviewer approval.
 
 `gcloud storage buckets update --lifecycle-file` **replaces the whole lifecycle
 config**, so the declarations include the full rule set. For prod, the
 workflow compares the ordered rules against live, permits only the reviewed
-Coldline size-floor change, and uses a metageneration-conditional Cloud
-Storage JSON API patch. A concurrent bucket change blocks the patch.
+Coldline size-floor change and the reviewed `raw-*` Coldline rule, and uses a
+metageneration-conditional Cloud Storage JSON API patch. A concurrent bucket
+change blocks the patch.
 
-The prod age-30 transition matches `STANDARD` and `MULTI_REGIONAL`
-`chunks/` objects ending in `.batch.enc` or `.batch.bin` above 128 KiB.
-The rollback variant restores the previous size eligibility and preserves the
-live playback/merged cache rules. It can trigger catch-up transitions for
-small objects that aged past 30 days. Release should estimate the backlog
-and cost before dispatching rollback.
+The prod age-30 Coldline rules transition (1) `STANDARD` and `MULTI_REGIONAL`
+`chunks/` objects ending in `.batch.enc` or `.batch.bin` above 128 KiB, and
+(2) `STANDARD` and `MULTI_REGIONAL` objects under `raw-live/`, `raw-sync/`,
+and `raw-mobile-batch/`. `backend/scripts/validate_storage_lifecycle.py`
+refuses any `Delete` rule that can match `chunks/` or those canonical `raw-*`
+prefixes. The rollback variant restores the previous `chunks/` size eligibility,
+drops the `raw-*` Coldline rule, and preserves the live `playback/`/`merged/`
+cache rules. It can trigger catch-up transitions for small `chunks/` objects
+that aged past 30 days. Release should estimate the backlog and cost before
+dispatching apply or rollback.
 
 A Nov 24 read-only GCS describe at metageneration 34 confirmed that
 `merged/` Delete at day 3, `playback/` Delete at day 30, and their shared
