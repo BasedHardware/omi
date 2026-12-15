@@ -1045,6 +1045,7 @@ overlay:
           POSTHOG_BILLING_API_KEY:
             value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y
             category: telemetry
+          POSTHOG_EXPERIMENT_CAPTURE_TOKEN: {value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y, category: telemetry}
           POSTHOG_CAPTURE_MARK_TOKEN:
             value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y
             category: telemetry
