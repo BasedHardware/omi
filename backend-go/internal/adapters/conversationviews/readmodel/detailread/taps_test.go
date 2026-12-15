@@ -24,11 +24,9 @@ const (
 	oracleLive       = "database.conversations_v3_processing:read_live_summary"
 	oracleRedact     = "utils.conversations.render:redact_legacy_live_recap_sections"
 	oracleNotes      = "routers.conversations:present_generated_note_sections"
+	oracleRepair     = "utils.llm.meeting_notes_validation:repair_note_citations"
 	// corpusDir holds the HTTP cases the taps were split from; Resolve's store is their given.firestore.
 	corpusDir = "../../../../../parity/corpus/conversations-read"
-	// tapSecret is the backend test suite's encryption secret (backend/tests/conftest.py), which
-	// the recorder ran under.
-	tapSecret = "omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv"
 )
 
 var (
@@ -41,7 +39,7 @@ var (
 // refusal (status and detail), or which stored row is served (its id) with its photos. The rest
 // of Python's returned row is row preparation (C1, C2), which detailread does not do.
 func TestRecordedTaps(t *testing.T) {
-	codec := crypt.New(tapSecret)
+	codec := crypt.New(readmodeltest.RecorderSecret)
 	taps := readmodeltest.Load(t, "testdata/goldens")
 	count := map[string]int{}
 	stores := map[string]*tapStore{}
@@ -92,6 +90,22 @@ func TestRecordedTaps(t *testing.T) {
 		case oracleNotes:
 			got := PresentNoteSections(readmodel.Row(of[map[string]any](t, in["conversation"])))
 			readmodeltest.Equal(t, tap, maskTaps(map[string]any(got)), readmodeltest.Return(t, tap))
+		case oracleRepair:
+			// PresentNoteSections calls it with uuid_parentheticals_only=True, the only form Go ports.
+			if !of[bool](t, in["uuid_parentheticals_only"]) {
+				t.Errorf("%s: repair_note_citations without uuid_parentheticals_only is not ported", tap.Case)
+				continue
+			}
+			valid := map[string]bool{}
+			for _, id := range of[[]any](t, in["valid_ids"]) {
+				valid[of[string](t, id)] = true
+			}
+			text, ids := repairNoteCitations(of[string](t, in["text"]), valid)
+			recovered := make([]any, len(ids))
+			for i, id := range ids {
+				recovered[i] = id
+			}
+			readmodeltest.Equal(t, tap, []any{text, recovered}, readmodeltest.Return(t, tap))
 		default:
 			t.Errorf("%s: oracle %s has no Go step", tap.Case, tap.Oracle)
 		}
@@ -103,7 +117,7 @@ func TestRecordedTaps(t *testing.T) {
 // Python redacted (or read the live preview for), with live_recap_enabled's answer, it must
 // give Python's result with live_summary and v3_live_summary dropped.
 func TestRecordedLiveSummary(t *testing.T) {
-	codec := crypt.New(tapSecret)
+	codec := crypt.New(readmodeltest.RecorderSecret)
 	taps := readmodeltest.Load(t, "testdata/goldens", oracleRecapOn, oracleLive, oracleRedact)
 	composed := 0
 	for i, tap := range taps {

@@ -185,7 +185,10 @@ func replayPage(t *testing.T, tap readmodeltest.Tap, in map[string]any, nb neigh
 		if !ok {
 			return false, fmt.Errorf("row %s: Python never judged its visibility with %s", id, opts)
 		}
-		return answer, nil
+		if answer.raised != "" {
+			return false, fmt.Errorf("row %s: %w: %s", id, errPythonRaises, answer.raised)
+		}
+		return answer.visible, nil
 	}
 	b := &readmodel.Budget{MaxDocuments: maxDocuments(t, tap.Case), ReadDeadline: recordedNow.Add(time.Hour)}
 	parts := 0 // what the stubbed part loader charged, outside the page's own charge
@@ -390,6 +393,14 @@ func comparePage(t *testing.T, tap readmodeltest.Tap, got page, w want) {
 	if w.err != "" {
 		if got.err == nil || !strings.Contains(got.err.Error(), strings.SplitN(w.err, ":", 2)[0]) {
 			t.Errorf("%s: Python raises %s; Go answers %v", tap.Case, w.err, got.err)
+		}
+		// A TypeError in these pages is is_visible_conversation's: it must reach Fill as the raise.
+		if strings.HasPrefix(w.err, "TypeError") && !errors.Is(got.err, errPythonRaises) {
+			t.Errorf("%s: Python raises %s; Go's error %v is not the visibility raise", tap.Case, w.err, got.err)
+		}
+		// Python's whole page raises: Go serves no partial page either.
+		if len(got.ids) > 0 {
+			t.Errorf("%s: Python raises %s; Go still serves %v", tap.Case, w.err, got.ids)
 		}
 		return
 	}
