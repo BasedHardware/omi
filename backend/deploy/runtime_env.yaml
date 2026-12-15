@@ -7172,6 +7172,9 @@ environments:
             FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'on', category: rollout}
             SKIP_DAY_SILENCE_PUSH_MODE: {value: dry_run, category: rollout}
             TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
+            DAILY_SUMMARY_COHORT_MAX_AGE_SECONDS:
+              value: '64800'
+              category: config
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
               category: service_discovery
