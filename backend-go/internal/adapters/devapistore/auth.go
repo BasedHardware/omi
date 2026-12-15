@@ -130,7 +130,7 @@ func (a *Authenticator) lookup(ctx context.Context, hash string, useCache bool) 
 func (a *Authenticator) lookupDocument(ctx context.Context, hash string, useCache bool) (credential, *apix.Error) {
 	rows, err := a.scan(ctx, hash)
 	if err != nil {
-		return credential{}, unavailable()
+		return credential{}, internalError()
 	}
 	if len(rows) == 0 {
 		return credential{}, unknownKey()
@@ -152,12 +152,15 @@ func (a *Authenticator) lookupDocument(ctx context.Context, hash string, useCach
 	case errors.Is(err, docstore.ErrMissing):
 		return credential{}, unknownKey()
 	case err != nil:
-		return credential{}, unavailable()
+		return credential{}, internalError()
 	}
 	if useCache {
-		// The Lua fill never writes over a marker. Its outcome only decides the write
-		// metric: a refused fill is refused again by the marker read below.
-		a.cache.fill(ctx, hash, key)
+		// The Lua fill never writes over a marker, and as in Python its outcome does not
+		// decide the answer: the marker read below does. A Redis error is raised, as
+		// fill_if_active raises.
+		if _, err := a.cache.fill(ctx, hash, key); err != nil {
+			return credential{}, internalError()
+		}
 	}
 	switch a.cache.marker(ctx, hash) {
 	case revoked:
@@ -214,6 +217,12 @@ func unknownKey() *apix.Error {
 	return unauthenticated("Unknown or revoked Developer API key. Check the full secret or create a new key.")
 }
 
-func unavailable() *apix.Error {
-	return &apix.Error{Status: 503, Reason: apix.ReasonAuthUnavailable, Detail: "Authentication temporarily unavailable"}
+// internalError is FastAPI's answer to an exception nothing handles, which is what Python's
+// key check raises on a Firestore or Redis failure in the lookup, the fill or the stamp:
+// 500, text/plain "Internal Server Error" (Starlette's ServerErrorMiddleware).
+func internalError() *apix.Error {
+	return &apix.Error{
+		Status: 500, Reason: apix.ReasonAuthUnavailable, Raw: []byte("Internal Server Error"),
+		Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"},
+	}
 }

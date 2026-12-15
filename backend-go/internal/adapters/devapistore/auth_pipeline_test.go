@@ -3,9 +3,11 @@ package devapistore
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
@@ -86,4 +88,38 @@ func TestDeletingOwnerOnACacheMissGetsPythonsForbidden(t *testing.T) {
 	// The next request is a cache hit and still meets the gate.
 	expectResponse(t, b.serve(t), 403,
 		`{"detail":{"code":"account_deletion_in_progress","status":"pending","retryable":false}}`)
+}
+
+// D4. Python's key check handles no Firestore or Redis exception in the lookup, the fill or
+// the stamp, so FastAPI answers 500 text/plain "Internal Server Error". The stamp's NotFound
+// is the one handled case (401).
+func TestStoreFailureInTheKeyCheckAnswersPythonsUnhandled500(t *testing.T) {
+	t.Parallel()
+	failure := errors.New("rpc error: code = Unavailable")
+	for _, c := range []struct {
+		name  string
+		fault func(b *authBench)
+	}{
+		{"firestore lookup", func(b *authBench) {
+			b.auth.scan = func(context.Context, string) ([]docstore.ScanRow, error) { return nil, failure }
+		}},
+		{"stamp", func(b *authBench) {
+			b.auth.touch = func(context.Context, string, string, time.Time, []string) error { return failure }
+		}},
+		{"redis fill", func(b *authBench) {
+			b.probe.fault = func(args []string) bool { return args[0] == "EVAL" }
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			b := openAuth(t)
+			b.seed(t, false, nil)
+			c.fault(b)
+			got := b.serve(t)
+			if got.Code != 500 || got.Body.String() != "Internal Server Error" ||
+				got.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
+				t.Fatalf("got %d %v %q", got.Code, got.Header(), got.Body)
+			}
+		})
+	}
 }
