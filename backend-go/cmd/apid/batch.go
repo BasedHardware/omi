@@ -161,11 +161,7 @@ func (b *batch) configure(opts options) error {
 				return err
 			}
 			if name == "conversations" {
-				cfg, err := conversationListConfig(b.secret)
-				if err != nil {
-					return err
-				}
-				b.conversationList = cfg
+				b.conversationList = conversationListConfig(b.secret)
 			}
 		case "insights":
 			b.cursorKey = rand.Text()

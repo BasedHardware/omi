@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"maps"
-	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
@@ -29,6 +28,9 @@ type ListConfig struct {
 	// Cursor mints X-Omi-Next-Cursor; CursorEnabled is the conversation_list_cursor lever at 100.
 	Cursor        pagecursor.Codec
 	CursorEnabled bool
+	// CursorPartial is that lever between 1 and 99: Python mints cursors for a uid cohort Go
+	// does not compute, so the list stays on Python.
+	CursorPartial bool
 	// MaxDocuments and ReadBudget are the request's ListReadBudget (25,000 and 24 s by default).
 	MaxDocuments int
 	ReadBudget   time.Duration
@@ -61,6 +63,7 @@ const (
 	reasonRefillNonTimestamp = "refill_nontimestamp"
 	reasonAdmissionUnread    = "admission_unread"
 	reasonUnsupported        = "unsupported_shape"
+	reasonCursorPartial      = "cursor_lever_partial"
 	reasonWireInvalid        = "wire_invalid"
 	reasonVisibleRaises      = "visible_raises"
 	reasonRowprepRaises      = "rowprep_raises"
@@ -98,8 +101,7 @@ func classify(err error) error {
 		return raise(reasonVisibleRaises)
 	case errors.As(err, &home):
 		return raise("home_" + home.Reason)
-	case strings.HasPrefix(err.Error(), "pagefill: resume after a row whose created_at is not a timestamp"):
-		// pagefill returns this unexported error where Python resumes after any value.
+	case errors.Is(err, pagefill.ErrRefillNotTimestamp):
 		return refuse(reasonRefillNonTimestamp)
 	}
 	return err
@@ -122,6 +124,9 @@ func (s *Store) CapturePage(ctx context.Context, call apix.Call, f conversations
 
 func (s *Store) capturePage(ctx context.Context, call apix.Call, f conversations.Filter) (conversations.ListPage, string, error) {
 	l := s.list
+	if l.cfg.CursorPartial {
+		return conversations.ListPage{}, "", refusal{reasonCursorPartial, conversations.ErrUnsupported}
+	}
 	owner, now := call.Tenant(), l.clk.Now()
 	req := readmodel.ListRequest{
 		Owner: owner, Limit: f.Limit, Offset: f.Offset, Statuses: f.Statuses, Sources: f.Sources,

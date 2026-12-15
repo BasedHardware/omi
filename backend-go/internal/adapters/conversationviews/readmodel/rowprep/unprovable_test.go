@@ -99,3 +99,19 @@ func TestUnprovableTranslationMaterializationsFailTheRow(t *testing.T) {
 		t.Fatalf("with no materialization an uncorrected translation stays; Go served %v", segment)
 	}
 }
+
+// TestUnprovableTranscriptFailsTheRow: storedcodec's "unprovable" outcome is ErrUnprovable, a
+// counted refusal, never errPython (a 500) and never an empty transcript.
+func TestUnprovableTranscriptFailsTheRow(t *testing.T) {
+	stored := blobRow("unused_field", nil)
+	facts := readmodel.OwnerFacts{
+		TimeZone:          func() (*string, error) { zone := "UTC"; return &zone, nil },
+		SuggestableVoices: func() (map[string]bool, error) { return map[string]bool{}, nil },
+		Overlay:           func(string, any) ([]any, error) { return []any{}, nil },
+	}
+	_, _, err := Prepare(stored, readmodel.Transcript{Form: "compressed", Outcome: "unprovable"}, "owner-synthetic-1",
+		crypt.New(testSecret), blobReveal, facts, time.Date(2026, 12, 15, 6, 0, 0, 0, time.UTC))
+	if !errors.Is(err, readmodel.ErrUnprovable) || errors.Is(err, errPython) {
+		t.Fatalf("unprovable transcript: %v; want readmodel.ErrUnprovable only", err)
+	}
+}
