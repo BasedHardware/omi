@@ -159,6 +159,15 @@ def test_recording_topic_burial_spares_named_unlocked_or_media_cards(variant):
     assert recording_topic_burial(rows, recordings) == 0
 
 
+def test_burial_requires_ten_minutes_inside_card_and_counts_a_split_recording_once():
+    rows, recordings = _burial_rows()
+    split = {**recordings[1], 'started_at': '2026-12-07T20:34:00+00:00', 'finished_at': '2026-12-07T21:05:00+00:00'}
+    rows[0]['finished_at'] = '2026-12-07T20:40:00+00:00'
+    assert recording_topic_burial(rows, [split]) == 0
+    rows, recordings = _burial_rows()
+    assert recording_topic_burial([*rows, {**rows[0], 'id': 'other'}], recordings) == 1
+
+
 def test_recording_topic_burial_skips_short_recordings_and_majority_recordings():
     rows, recordings = _burial_rows()
     short = [{**recordings[1], 'finished_at': '2026-12-07T20:38:00+00:00', 'words': 100}]

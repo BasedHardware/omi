@@ -515,7 +515,6 @@ _ENGLISH_FUNCTION_WORDS = frozenset(
     'not do did have has had so what yeah okay just like can will would there my your me'.split()
 )
 _BURIAL_MIN_SECONDS = 600
-_BURIAL_MIN_WORDS = 300
 _BURIAL_MIN_TEXT_WORDS = 50
 
 
@@ -639,16 +638,15 @@ def hidden_real_min(rows: list[Mapping[str, Any]], ground_truth: Iterable[Mappin
 
 
 def recording_topic_burial(rows: list[Mapping[str, Any]], recordings: Iterable[Mapping[str, Any]]) -> int:
-    """Recordings of 10+ min (or 300+ words) inside a title-locked non-media card whose title shares no word
-    with the recording's own speech, where the recording covers under half of the card's span (H15 20:34)."""
+    """Recordings with at least ten minutes inside a title-locked non-media card, covering less than
+    half its span and sharing no content words with its title. Count a split recording only once."""
     by_id = {str(row.get('id')): row for row in rows if row.get('id') is not None}
     count = 0
     for recording in recordings:
         if not isinstance(recording, Mapping):
             continue
         span = _span(recording)
-        words = int(recording.get('words') or 0)
-        if span is None or ((span[1] - span[0]).total_seconds() < _BURIAL_MIN_SECONDS and words < _BURIAL_MIN_WORDS):
+        if span is None:
             continue
         owners = {str(cid) for cid in recording.get('conversations') or []}
         owners |= {
@@ -661,7 +659,7 @@ def recording_topic_burial(rows: list[Mapping[str, Any]], recordings: Iterable[M
             if card is None or not v3.get('title_locked') or v3.get('kind') in _PASSIVE or v3.get('deleted'):
                 continue
             covered = _seconds(_intersect([span], [card]))
-            if covered >= 0.5 * (card[1] - card[0]).total_seconds():
+            if not _BURIAL_MIN_SECONDS <= covered < 0.5 * (card[1] - card[0]).total_seconds():
                 continue
             text = ' '.join(
                 str(segment.get('text') or '')
@@ -671,6 +669,7 @@ def recording_topic_burial(rows: list[Mapping[str, Any]], recordings: Iterable[M
             )
             if len(text.split()) >= _BURIAL_MIN_TEXT_WORDS and not _lag_words(_title(row)) & _lag_words(text):
                 count += 1
+                break
     return count
 
 
