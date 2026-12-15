@@ -5256,5 +5256,7 @@
     "projectUseTask": "Bu görevi kullan",
     "projectChooseTitle": "Görev Seçin",
     "projectCreatedFeedback": "Proje oluşturuldu",
-    "taskProjectPickerTitle": "Proje"
+    "taskProjectPickerTitle": "Proje",
+    "syncDetailsWaitingToUpload": "Yükleme bekleniyor",
+    "syncDetailsOnDeviceOnly": "Yalnızca cihazda"
 }

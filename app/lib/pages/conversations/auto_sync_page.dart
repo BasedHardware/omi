@@ -82,8 +82,17 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         // Compute the lists once per build and pass them down — the
         // SliverList.builder uses them via index, so filtering again inside
         // itemBuilder would re-sort+re-filter on every visible row.
+        // A waiting or retrying backup copy of a saved conversation is internal custody, not pending
+        // user work (ruling David 2026-12-14): it stays on disk and still uploads, but is not listed
+        // here, matching the status card's readyWals. A failed copy still lists under its attention title.
         final toSync = hasAnyRecording
-            ? syncProvider.displaySortedWals.where((w) => w.syncDisplayState != WalSyncDisplayState.synced).toList()
+            ? syncProvider.displaySortedWals
+                .where((w) =>
+                    w.syncDisplayState != WalSyncDisplayState.synced &&
+                    !((w.syncDisplayState == WalSyncDisplayState.waiting ||
+                            w.syncDisplayState == WalSyncDisplayState.retrying) &&
+                        walIsConversationCopy(w)))
+                .toList()
             : const <Wal>[];
         final filteredWals = !hasAnyRecording
             ? const <Wal>[]
@@ -156,7 +165,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         )
         .toList();
     // Backup copies of conversations the server already has are not ready to sync and never headline
-    // the card (ruling David 2026-11-29); the sync details sheet lists them.
+    // the card (ruling David 2026-12-14); only the sync details support export counts them.
     final readyWals = waitingWals.where((w) => !walIsConversationCopy(w)).toList();
     final pipeline = p.pipelineStatus(online: context.read<ConnectivityProvider?>()?.isConnected ?? true);
 
@@ -250,12 +259,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
       action = statusActionPill(l.syncDetailsTitle, OmiColors.accent,
           () => showSyncDetailsSheet(context, onHowSyncingWorks: () => _showInfoSheet(context)));
-    } else if (waitingWals.isNotEmpty) {
-      // Only backup copies of saved conversations remain: calm, but no completion claim while
-      // they have not uploaded. The sync details sheet lists them.
-      title = l.syncCardNoNewRecordings;
-      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
     } else {
+      // Backup copies of saved conversations alone are internal custody, not user work, so they
+      // never hold back the synced claim (ruling David 2026-12-14). They stay on disk and upload.
       title = idleSyncTitle(p, l);
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
     }
@@ -876,10 +882,6 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       label = phase == SyncPhase.downloadingFromDevice
           ? context.l10n.syncStatusDownloadingFromDevice
           : context.l10n.syncStatusOnDevice;
-    }
-    // A backup copy of a saved conversation is kept on the phone; it is not waiting its turn.
-    if (state == WalSyncDisplayState.waiting && (block ?? [wal]).every(walIsConversationCopy)) {
-      label = context.l10n.storageOnThisPhone;
     }
     return (color, label);
   }

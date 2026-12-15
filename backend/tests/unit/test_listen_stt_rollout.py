@@ -154,8 +154,12 @@ def test_canary_renders_only_independent_pinned_deployment(environment):
     container = pod['spec']['containers'][0]
     assert container['image'] == IMAGE
     assert container['resources'] == baseline['spec']['template']['spec']['containers'][0]['resources']
-    assert pod['spec']['terminationGracePeriodSeconds'] == 120
-    assert container['lifecycle']['preStop']['exec']['command'] == ['sh', '-c', 'sleep 15']
+    assert pod['spec']['terminationGracePeriodSeconds'] == 360
+    assert container['lifecycle']['preStop']['exec']['command'] == [
+        'sh',
+        '-c',
+        "curl -sf -m 300 -X POST 'http://127.0.0.1:8080/__internal/drain?wait=true' || sleep 15",
+    ]
     assert [e for e in container['env'] if e['name'] == 'STT_FAILOVER_RECOVERY_ENABLED'] == [
         {'name': 'STT_FAILOVER_RECOVERY_ENABLED', 'value': 'true'}
     ]

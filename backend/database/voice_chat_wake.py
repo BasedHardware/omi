@@ -44,6 +44,13 @@ class WaitUnavailable(Exception):
     pass
 
 
+def _is_closed_transport(error: RuntimeError) -> bool:
+    message = str(error)
+    return message.startswith('unable to perform operation on <TCPTransport closed=True ') and message.endswith(
+        '; the handler is closed'
+    )
+
+
 async def wait_for_voice(uid: str, after: str, seconds: int) -> tuple[str, list[str]]:
     # Reserve only a fraction of the existing shared async Redis connection pool.
     if uid in _waiting or len(_waiting) >= worker_budget(4):
@@ -53,8 +60,16 @@ async def wait_for_voice(uid: str, after: str, seconds: int) -> tuple[str, list[
         key = _stream(uid)
         redis = await get_async_redis_client()
         async with asyncio.timeout(seconds + 2):
-            await redis.eval(_OPEN, 1, key)
-            batches = await redis.xread({key: after}, count=64, block=seconds * 1000)
+            # Keep ownership until the failed transport is cleared. Closing the
+            # single-connection client then returns its slot to the shared pool.
+            async with redis.client() as client:
+                try:
+                    await client.eval(_OPEN, 1, key)
+                    batches = await client.xread({key: after}, count=64, block=seconds * 1000)
+                except RuntimeError as exc:
+                    if _is_closed_transport(exc) and client.connection is not None:
+                        await client.connection.disconnect(nowait=True)
+                    raise
         ids = []
         for _, rows in batches:
             for cursor, fields in rows:
@@ -62,6 +77,10 @@ async def wait_for_voice(uid: str, after: str, seconds: int) -> tuple[str, list[
                 if 'id' in fields:
                     ids.append(fields['id'])
         return after, ids
+    except RuntimeError as exc:
+        if not _is_closed_transport(exc):
+            raise
+        raise WaitUnavailable from exc
     except (RedisError, TimeoutError) as exc:
         raise WaitUnavailable from exc
     finally:

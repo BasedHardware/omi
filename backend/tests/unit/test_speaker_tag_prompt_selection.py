@@ -489,7 +489,7 @@ def test_recurring_uses_identify_and_only_trusted_mentions_or_voice_near_misses(
 
 
 def test_recurring_mentions_are_bounded_whole_names():
-    from utils.speaker_tag_prompts.recurring import mentioned_people
+    from utils.speakers.name_evidence import named_people
 
     conversation = {'transcript_segments': [{'text': 'Joanne talked about Alice.'}]}
     people = [
@@ -497,4 +497,95 @@ def test_recurring_mentions_are_bounded_whole_names():
         {'id': 'alice', 'name': 'Alice', 'is_user_created': True},
         {'id': 'inferred_alice', 'name': 'Alice'},
     ]
-    assert mentioned_people(conversation, people) == ['alice']
+    assert named_people(conversation, people, extended=False) == ['alice']
+    assert named_people(conversation, people) == ['alice']
+
+
+TRUSTED = [
+    {'id': 'p1', 'name': 'Sam Rivers', 'is_user_created': True},
+    {'id': 'nik', 'name': 'Nik Shevchenko', 'is_user_created': True},
+    {'id': 'aryan', 'name': 'Aryan Gupta', 'label_evidence': {'manual_labels': 1}},
+    {'id': 'leo', 'name': 'Leonard Rafferty', 'is_user_created': True},
+    {'id': 'leo2', 'name': 'Leonard Cho', 'is_user_created': True},
+    {'id': 'p4', 'name': 'Priya', 'is_user_created': True},
+]
+PEOPLE = {person['id']: person['name'] for person in TRUSTED}
+
+
+def _named_conversation(text, **extra):
+    return _conversation(
+        segments=[_segment('a', 0, 0, 3, is_user=True, text=text), _segment('b', 1, 3, 11)],
+        **extra,
+    )
+
+
+def test_spoken_names_and_calendar_attendees_lead_the_offer_but_assign_nothing():
+    recent = _conversation('c0', hours_ago=5, segments=[_segment('z', 0, 0, 2, person_id='p4')])
+    conversation = _named_conversation(
+        'Thanks Nik, and Aryan Gupta will join. Leonard said hi.',
+        calendar_event={'attendees': ['Aryan Gupta'], 'attendee_emails': []},
+    )
+    prompts = _select_with(
+        [conversation, recent], people=PEOPLE, stored_people=TRUSTED, name_evidence=True, prior_enabled=False
+    )
+    identify = next(p for p in prompts if p.kind == SpeakerTagPromptKind.identify)
+    # Invited and spoken first, then a unique spoken first name, then recency. "Leonard" is
+    # ambiguous between two people, so it suggests neither.
+    assert identify.suggested_person_ids == ['aryan', 'nik', 'p4']
+    assert all(c.match_level is None for c in identify.candidates)
+    assert identify.suggested_person_id is None
+    assert all(not s.get('person_id') for s in conversation['transcript_segments'])
+    off = _select_with(
+        [conversation, recent], people=PEOPLE, stored_people=TRUSTED, name_evidence=False, prior_enabled=False
+    )
+    assert next(p for p in off if p.kind == SpeakerTagPromptKind.identify).suggested_person_ids == ['p4']
+
+
+def test_voice_matches_stay_ahead_of_name_evidence_and_labeled_people_are_excluded():
+    voice = [{'person_id': 'p1', 'level': 2}]
+    conversation = _conversation(
+        segments=[
+            _segment('a', 0, 0, 3, is_user=True, text='Nik and Priya, meet Sam Rivers.'),
+            _segment('b', 1, 3, 11, voice_candidates=voice),
+            _segment('c', 2, 11, 12, person_id='p4'),
+        ],
+        calendar_meeting_context={'participants': [{'name': 'Nik Shevchenko', 'email': None}]},
+    )
+    prompts = _select_with([conversation], people=PEOPLE, stored_people=TRUSTED, name_evidence=True)
+    identify = next(p for p in prompts if p.kind == SpeakerTagPromptKind.identify)
+    assert identify.suggested_person_ids == ['p1', 'nik']
+
+
+def test_manually_decided_speakers_are_never_offered_name_suggestions():
+    conversation = _named_conversation('Thanks Nik.', manual_speaker_assignments={'speakers': {'1': 'p4'}})
+    prompts = _select_with([conversation], people=PEOPLE, stored_people=TRUSTED, name_evidence=True)
+    assert not [p for p in prompts if p.kind == SpeakerTagPromptKind.identify and p.speaker_id == 1]
+
+
+def test_named_people_needs_trusted_names_and_whole_words():
+    from utils.speakers.name_evidence import calendar_names, named_people
+
+    people = [*TRUSTED, {'id': 'auto', 'name': 'Tony'}]
+    conversation = {
+        'transcript_segments': [{'text': 'Tony mentioned Nikolai and the priyanka doc.'}],
+        'calendar_event': {'attendees': ['  Sam   Rivers '], 'attendee_emails': ['x@example.invalid']},
+    }
+    assert calendar_names(conversation) == {'sam rivers'}
+    assert named_people(conversation, people) == ['p1']
+
+
+def test_only_calendar_invitees_count_as_attendees():
+    from utils.speakers.name_evidence import calendar_names
+
+    stored = {
+        'participants': [{'name': 'Sam Rivers'}, {'name': 'Screen Person'}],
+        'participant_sources': {
+            'expected_calendar': [{'name': 'Sam Rivers', 'email': None}],
+            'observed_screen_listing': [{'name': 'Screen Person', 'email': None}],
+        },
+    }
+    assert calendar_names({'external_data': {'calendar_meeting_context': stored}}) == {'sam rivers'}
+    screen = {'participants': [{'name': 'Screen Person'}], 'calendar_source': 'screen_activity'}
+    assert calendar_names({'calendar_meeting_context': screen}) == set()
+    legacy = {'participants': [{'name': 'Aryan Gupta'}], 'calendar_source': 'google'}
+    assert calendar_names({'calendar_meeting_context': legacy}) == {'aryan gupta'}

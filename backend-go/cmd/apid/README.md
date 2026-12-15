@@ -49,17 +49,19 @@ go run ./cmd/apid --dump-routes --mode=read-only
 ```
 
 The registry includes the 23 D4 units and the nine first-party GETs from
-integrations plus two full-mode userstail routes. Its 269 routes include 143 read handlers (116 pure and 27 with
-cache access). By HTTP method these are **132 GETs**, 10 POSTs and one HEAD.
+integrations plus two full-mode userstail routes, the receipt long poll
+([synchttp-receipts-wait](#synchttp-receipts-wait)) and the Go Batch status poll
+([synchttp-status-poll](#synchttp-status-poll)). Its 271 routes include 145 read handlers (116 pure and 29 with
+cache access). By HTTP method these are **133 GETs**, 11 POSTs and one HEAD.
 The other 126 handlers declare mutations, including 22 GETs.
 
-Of the 132 read GETs, 33 declare `auth_activity=with_activity_hooks`.
+Of the 133 read GETs, 33 declare `auth_activity=with_activity_hooks`.
 They require full mode because admission can write. The emulator hook counts
 admissions without storing device hints or recovering content. The four
 developer-key integrations routes remain outside this proof.
 
-Read-only serving admits 110 routes, including 99 GETs. It permits 87 pure
-reads and 23 cache reads approved by exact unit, method and path. The dump
+Read-only serving admits 112 routes, including 100 GETs. It permits 87 pure
+reads and 25 cache reads approved by exact unit, method and path. The dump
 marks excluded routes with `mountable_in_mode=false`. Mixed units bind only
 the eligible subset. Selecting a full-only unit rejects the entire read-only
 allowlist before any client opens.
@@ -84,6 +86,8 @@ allowlist before any client opens.
 | review | 4 | 4 | 4 | 4 | 4 |
 | screen-frames | 17 | 6 | 6 | 1 | 1 |
 | staged-tasks | 10 | 8 | 4 | 8 | 4 |
+| synchttp-receipts-wait | 1 | 1 | 0 | 1 | 0 |
+| synchttp-status-poll | 1 | 1 | 1 | 1 | 1 |
 | telemetry | 22 | 7 | 7 | 7 | 7 |
 | updates | 12 | 12 | 12 | 12 | 12 |
 | user-content | 23 | 8 | 8 | 1 | 1 |
@@ -91,10 +95,10 @@ allowlist before any client opens.
 | users | 18 | 9 | 9 | 9 | 9 |
 | userstail | 2 | 0 | 0 | 0 | 0 |
 | workstreams | 15 | 5 | 5 | 0 | 0 |
-| **Total** | 269 | 143 | 132 | 110 | 99 |
+| **Total** | 271 | 145 | 133 | 112 | 100 |
 
 The smoke script builds Dockerfile.apid and compares the host and container
-JSON byte for byte for both inventories and the 18-unit read allowlist.
+JSON byte for byte for both inventories and the 20-unit read allowlist.
 It runs the image as 65532:65532 with networking disabled and a read-only
 root filesystem. To include HTTP admission checks against disposable stores, run
 
@@ -148,3 +152,112 @@ with `-tags apidfixture`; that build accepts `APID_FIREBASE_JWKS_FILE` only with
 loopback Firestore emulator and demo project. Review defaults off unless `REVIEW_SURFACE_MODE=on`.
 Spaces defaults off unless `SPACES_SYNC_API_ENABLED=true`. Enabling the
 flag does not connect a Spaces directory or cell database.
+
+## synchttp-receipts-wait
+
+`POST /v2/sync-local-files/receipts/wait` alone, in pure Go
+([synchttp.ReceiptsWaitUnit](../../internal/api/synchttp/receipts.go)). None of the other
+sync routes are registered. It answers as Python's `wait_for_sync_receipts` (`backend/routers/sync.py`):
+
+| Step | Store | Access |
+| --- | --- | --- |
+| `receipt_long_poll` for the account (off: 404) | Omi flag store, `edgestore.Flags`, `rules.Evaluate` with the PostHog SHA-1 bucket and no platform | read |
+| Poll counter `rl:sync_job_poll:{uid}`, 40 per 20 s, fails open | Redis | `EVAL` (the only write) |
+| Completion notes `sync_receipt_done:{uid}:{job}`, and wake channel `sync_receipt_ready:{uid}` through one shared `PSUBSCRIBE` per instance (`syncreceipts.Hub`) | Redis | `MGET`, `PSUBSCRIBE` |
+| `bp_go_<64 hex>` wake: workerd leaves no Redis note, so one poller per instance reads every waited session handle in a single `sessionstore.Finished` query every 2 s, and not at all while no wait names one | Postgres `session_chunks`, `sessions`, `queue_tenants` | read |
+| `bp_go_<64 hex>` Go Batch session status (workerd's session-status read) | Postgres `session_chunks`, `sessions`, `queue_tenants` under the shared tenant lock | read |
+| Other `bp_` handles: `users/{uid}/sync_http_jobs/{job}` | Firestore, deletion-fenced read transaction | read |
+| Deletion recheck before naming any job | Firestore `account_deletions/{uid}` | read |
+
+Legacy Python handles (Redis `sync_jobs`, durable batch jobs) are named in `fallback`, so the
+phone polls `GET /v2/sync-local-files/{job_id}` on Python; Go never finalizes a stale job or
+restarts a durable poll. Python's ledger view for other `bp_go_` handles has no writer, so it
+also ends in `fallback`.
+
+Read-only mode admits it as an approved cache read: the poll counter is a derived rate-limit
+cache, charged by the unit after the flag check (`RateLimit.Subject=custom`, so the shell does
+not charge it twice). Admission is `AuthReadOnly`: Python's `get_current_user_uid` also records
+device hints; the same phone's upload and status calls to Python keep recording them.
+
+An open wait holds no Redis or Postgres connection and no goroutine beyond its request's:
+one hub entry (about 4 KiB of heap) and, for `bp_go_` handles, a poller entry. Per instance
+the unit holds one Redis subscription connection, borrows a pooled connection for one `MGET`
+when a wait starts, and makes one Postgres poller query every 2 s while any wait names a
+`bp_go_` handle, plus one tenant-scoped status read per handle that finishes. `/readyz`
+fails until the hub holds its subscription. The route's connection deadline is its
+`default_method` timeout (2 min), so a full 20 s wait answers 200
+(`checkFullWindow` in `TestCombinedHTTP`). The 10 s `WriteTimeout` in `main.go` belongs
+only to the mode-0 candidate proof server.
+
+The Postgres login needs exactly [`deploy/apid/sql/apid-reader-grants.sql`](../../deploy/apid/sql/apid-reader-grants.sql):
+SELECT and read-only function EXECUTE, no DML. `TestReaderGrants` applies it to a fresh
+NOSUPERUSER login and runs the startup check, the status read and the poller query as that
+login, and checks that a write is refused.
+
+`omi_apid_receipt_wait_fallback_total{reason}` counts the degraded answers Python records
+with `record_fallback`: `transport` (Redis lost, every job sent to the status poll) and
+`limiter` (the poll counter failed, the request let through).
+
+Selecting it requires `APID_DATABASE_URL` (the Go Batch session database, opened in either
+mode), `OMI_FLAGS_FIRESTORE_PROJECT` (and `OMI_FLAGS_FIRESTORE_DATABASE` if not default),
+`OMI_ENV_STAGE` (`prod`, `dev`, `local` or `offline`; non-prod prefixes the Redis keys),
+Redis and `FIRESTORE_PROJECT` / `FIRESTORE_DATABASE_ID`. An open wait answers at once when
+shutdown starts.
+
+## synchttp-status-poll
+
+`GET /v2/sync-local-files/{job_id}` for Go Batch session handles only, in pure Go
+([synchttp.StatusPollUnit](../../internal/api/synchttp/statuspoll.go)). Design: omi-knowledge-base
+`projects/backend-target-architecture/sync-status-poll-go-2026-12-14.md` (revision 2, SCA-9171).
+The URL map sends it only `GET` on `^/v2/sync-local-files/bp_go_[a-f0-9]{64}$`; every other
+status id (Python `bp_…`, `bp_wh_…`, malformed `bp_go_…`, legacy) stays on Python with its
+writers. It answers as Python's `get_sync_job_status` → `read_go_sync_job_status`
+(`backend/routers/sync.py`, `backend/utils/sync/go_batch_status.py`):
+
+| Step | Store | Access | Answer |
+| --- | --- | --- | --- |
+| `surface_open` query validation | — | — | 422, FastAPI's body |
+| Id outside `bp_go_[a-f0-9]{64}` (a misroute) | — | none | 503 retrying, `Retry-After: 10`, never a durable 404 |
+| Poll counter `rl:[stage:]sync_job_poll:{uid}`, 40 per 20 s, shared with Python, fails open | Redis | `EVAL` (the only write) | 429 `Sync job polling too frequent; retry later`, `Retry-After: 20` |
+| Session status (workerd's session-status read) | Postgres `session_chunks`, `sessions`, `queue_tenants` under the shared tenant lock | read | 200 workerd's wire unchanged; 404 `Sync job not found` only when the session is absent or the tenant erased; 503 retrying on any other failure |
+
+No `sync_http_jobs` read: those receipts are `bp_` + HMAC hex and never start with `bp_go_`.
+No `held_audio`, `retry_after` or poll-hint rewrite: Python does none on this path.
+`synchttp.Result` lists its fields in the order of Python's `SyncLocalFilesResultResponse`.
+
+**Firestore: one read per poll, recorded exception (D2, design §5 and §7).** The unit reads no
+Firestore, including on a session miss. The shell's deletion gate (`GateEnforced`) reads
+`account_deletions/{uid}` uncached, so each poll costs exactly 1 read, against about 0.13 on
+Python's class-A path (its 30 s negative marker cache) and 6.1 on the Python `bp_` polls it
+replaces. The gate stays uncached: a negative cache would change the deletion fence for every
+apid route. This is a per-route exception to the harness `cost_over` rule; its ceiling is
+today's whole poll volume, about 7.03M reads a day against 42.73M. `TestStatusPollHTTP` measures
+it on the wire, through a gRPC proxy in front of the emulator that counts every RPC apid sends:
+one `account_deletions` get and nothing else per poll, for a found, settled, absent, erased, misrouted, throttled and deletion-pending poll.
+
+**Parity.** `testdata/statuspoll/record.py` runs Python's real route in-process (only the uid,
+the limiter's Redis script, workerd's reply and the class-B Firestore client are replaced) and
+records [`python.json`](testdata/statuspoll/python.json). `TestStatusPollMatchesPython` serves
+each recorded workerd reply (queued, processing, completed with and without
+`speech_detected_no_text`, partial failure, failed or owner-cancelled, `allowance_held` queued
+and processing, empty lane) through the unit and compares status, body bytes and `Retry-After`,
+plus the 404, 503, 429 and 422 answers and the Redis key. Workerd emits no `frame_outcomes_v1`,
+`batch_unit_held` or `batch_artifact_missing` for a session, so those class-A rows have no
+session form. The class-B answers (malformed `bp_go_` with no row, over 128 characters, a seeded
+ledger row with a view, privacy-blocked, authority-blocked, cancelled, without a view, two rows,
+Python engine) are recorded as Python serves them today, for the cleanup PR; Python's own pins
+are `backend/tests/unit/test_sync_go_batch_status.py`. apid answers each of them, and `bp_…`,
+`bp_wh_…` and legacy ids, with the retrying 503 and no read (`TestStatusPollGuardReadsNothing`).
+
+`omi_apid_sync_job_poll_requests_total` and `omi_apid_sync_job_poll_throttled_total` count
+what Python's `omi_sync_job_poll_requests_total` and `omi_sync_job_poll_throttled_total` count,
+for the handles it serves, and `omi_apid_sync_job_poll_limiter_fallback_total` the polls let
+through when the counter fails (Python's `record_fallback` for `redis_ratelimit`). Admission is
+`AuthReadOnly`, as for the receipt wait.
+
+**Prerequisites** are those of the receipt wait less the flag store: `APID_DATABASE_URL` with
+the same login and the same [`apid-reader-grants.sql`](../../deploy/apid/sql/apid-reader-grants.sql)
+(no new grant: `TestReaderGrants` already runs this unit's tenant-scoped status read), Redis,
+`OMI_ENV_STAGE`, and `FIRESTORE_PROJECT` / `FIRESTORE_DATABASE_ID` for the deletion gate.
+Before traffic: the unit in the `deploy/apid` allowlist and the method- and regex-scoped route
+rule (design §4, gates G0–G3), neither of which is in this change.

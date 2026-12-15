@@ -17406,4 +17406,10 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'โปรเจกต์';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'กำลังรออัปโหลด';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'อยู่ในอุปกรณ์เท่านั้น';
 }

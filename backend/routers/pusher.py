@@ -126,6 +126,7 @@ from utils.metrics import (
     PUSHER_TRIGGER_AUTH_TOTAL,
 )
 from utils.readiness import ReadinessGate
+from utils.ws_drain import DRAIN_CLOSE_CODE, PUSHER_DRAIN
 from utils.observability.fallback import record_fallback
 from utils.observability.journeys import JourneyAttempt
 from utils.speaker_learning_jobs import run_authorized_person_learning, schedule_person_voice_learning_retry
@@ -590,6 +591,7 @@ async def _run_websocket_util_trigger(
     websocket_active = True
     shutdown_event = asyncio.Event()
     websocket_close_code = 1000
+    drain_close_sent = False
     application_failed = False
 
     try:
@@ -1428,7 +1430,7 @@ async def _run_websocket_util_trigger(
         audio_bytes_event.set()
 
     async def receive_tasks() -> None:
-        nonlocal websocket_active
+        nonlocal websocket_active, drain_close_sent
         nonlocal inline_finish_conversation
         nonlocal websocket_close_code
         nonlocal application_failed
@@ -2139,6 +2141,13 @@ async def _run_websocket_util_trigger(
                     application_failed = True
                     break
                 await process_frame(data)
+                if drain_close_requested.is_set():
+                    # Jittered rolling-update close (utils/ws_drain.py), sent between frames
+                    # like uvicorn's SIGTERM close; listen reconnects and replays on 1012.
+                    websocket_close_code, drain_close_sent = DRAIN_CLOSE_CODE, True
+                    await websocket.close(code=DRAIN_CLOSE_CODE)
+                    PUSHER_DRAIN.unregister(drain_key)  # acknowledge: the drain may let SIGTERM through
+                    break
 
         except ProjectionQueueWaitTimeout:
             observation.reason = 'queue_wait_timeout'
@@ -2210,6 +2219,7 @@ async def _run_websocket_util_trigger(
             with observe_work('drain'):
                 await drain_tasks(bg_main_tasks, timeout=BG_DRAIN_TIMEOUT, label="pusher_bg", cancel=False)
 
+    drain_key, drain_close_requested = PUSHER_DRAIN.register_flag()
     try:
         PUSHER_ACTIVE_WS_CONNECTIONS.inc()
         with record_futures.scope():
@@ -2292,10 +2302,11 @@ async def _run_websocket_util_trigger(
 
         if application_failed and observation.reason == 'peer':
             observation.reason = 'application_error'
+        PUSHER_DRAIN.unregister(drain_key)
         PUSHER_ACTIVE_WS_CONNECTIONS.dec()
         journey_attempt.finish(pusher_session_outcome(websocket_close_code, application_failed=application_failed))
 
-        if websocket.client_state == WebSocketState.CONNECTED:
+        if websocket.client_state == WebSocketState.CONNECTED and not drain_close_sent:
             try:
                 await websocket.close(code=websocket_close_code)
             except Exception as e:

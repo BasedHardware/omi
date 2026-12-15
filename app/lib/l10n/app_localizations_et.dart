@@ -17487,4 +17487,10 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekt';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Ootab üleslaadimist';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Ainult seadmes';
 }

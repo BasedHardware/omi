@@ -5256,5 +5256,7 @@
     "projectUseTask": "Usar esta tarefa",
     "projectChooseTitle": "Escolher uma tarefa",
     "projectCreatedFeedback": "Projeto criado",
-    "taskProjectPickerTitle": "Projeto"
+    "taskProjectPickerTitle": "Projeto",
+    "syncDetailsWaitingToUpload": "Aguardando envio",
+    "syncDetailsOnDeviceOnly": "Somente no dispositivo"
 }

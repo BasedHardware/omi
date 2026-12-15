@@ -364,11 +364,13 @@ def test_production_first_week_flag_matches_pr1_scope():
     assert value(prod['desktop_backend']['env']) == 'false'
 
     cloud_run = prod['cloud_run']
-    # SCA-4790 PR1 may serve the guarantee on Integration and Sync only (ced87a6560e).
-    # The key stays declared there as an ops kill switch, so a rollback to 'false'
-    # is a manifest-only change; every other service stays off until census.
-    pr1 = ('backend-integration', 'backend-sync')
-    services = ('backend', 'backend-sync-backfill')
+    # SCA-4790 PR1 serves the guarantee on Integration and Sync (ced87a6560e) and, since
+    # the producer extension David approved on 2026-12-12 and confirmed on 2026-12-14
+    # (ANX ev_7e375563), on the main app server that writes `paid_since`. The key stays
+    # declared on each as an ops kill switch, so a rollback to 'false' is a manifest-only
+    # change; every other service stays off until its own census.
+    pr1 = ('backend-integration', 'backend-sync', 'backend')
+    services = ('backend-sync-backfill',)
     for service in pr1:
         assert value(cloud_run['services'][service]['env']) in {'true', 'false'}, service
     for service in services:
@@ -376,6 +378,16 @@ def test_production_first_week_flag_matches_pr1_scope():
     jobs = ('notifications-job', 'x-connector-sync-job', 'frame-request-retention-job', 'day3-reengagement-email-job')
     for job in jobs:
         assert value(cloud_run['jobs'][job]['env']) == 'false'
+
+    # Listen serves the guarantee from its own chart env, not the shared ConfigMap above:
+    # an explicit env entry overrides envFrom, which is how pusher (not approved) keeps
+    # reading the false map value while listen reads true (ev_7e375563).
+    listen_chart = yaml.load(
+        (BACKEND_DIR / 'charts/backend-listen/prod_omi_backend_listen_values.yaml').read_text(), Loader=_LOADER
+    )
+    chart_env = {entry['name']: entry.get('value') for entry in listen_chart['env']}
+    assert chart_env[key] == 'true'
+    assert chart_env['FIRST_WEEK_SUMMARY_DEADLINE_HOURS'] == '168'
 
     assert 'enrichment-first-week:' in (BACKEND_DIR / 'deploy/ops/prod.yaml').read_text()
     assert "'first_week_summary_closeout'" in (BACKEND_DIR / 'database/firestore_index_registry.py').read_text()

@@ -1,0 +1,390 @@
+"""Run with pytest from backend-go. Requires Helm and PyYAML.
+
+Domain-unit waves: whole read-only units move 0 -> 10 -> 100 with an instant inverse to 0.
+"""
+
+from copy import deepcopy
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+import yaml
+
+HERE = Path(__file__).parent
+sys.path.insert(0, str(HERE))
+import canary  # noqa: E402
+import wave_plan  # noqa: E402
+
+DIGEST = "sha256:" + "a" * 64
+REVISION = "a" * 40
+NAMES = [w["name"] for w in wave_plan.CONTRACT["waves"]]
+LISTEN = canary.ROOT + "custom-domains-api-omi-me-backend-listen-49a4-be"
+SYNC = canary.ROOT + "sync-be"
+
+
+# --- Contract --------------------------------------------------------------------------------
+
+def test_contract_stages_and_inverse():
+    assert wave_plan.STAGES == (0, 10, 100) and wave_plan.CONTRACT["inverseWeight"] == 0
+    # Same SLO limits as the update-policy canary; content types vary across a wave and parity
+    # compares them against Python instead.
+    assert wave_plan.SLO == {**canary.CONTRACT["slo"], "requiredHeaders": {}}
+
+
+def test_waves_are_disjoint_cumulative_and_leave_the_canary_path_alone():
+    seen, previous = set(), set()
+    for w in wave_plan.CONTRACT["waves"]:
+        paths = set(wave_plan.paths(w))
+        assert not paths & seen and canary.PATH not in paths
+        seen |= paths
+        allow = w["allowlist"]
+        assert allow[:2] == ["desktop", "updates"] and len(set(allow)) == len(allow)
+        assert previous <= set(allow), "a later wave keeps every unit an earlier wave loaded"
+        previous = set(allow)
+        assert {r["unit"] for r in w["routes"]} <= set(allow)
+        for r in w["routes"]:
+            assert r["method"] in ("GET", "HEAD")
+            if "{" in r["pattern"]:
+                assert r["urlPath"].endswith("/*") and r["pattern"].startswith(r["urlPath"][:-1])
+            else:
+                assert "urlPath" not in r
+
+
+def test_wave_2a_needs_no_new_unit_or_permission():
+    w = wave_plan.wave("2A")
+    assert w["allowlist"] == ["desktop", "updates"] and w["iam"] == [] and w["env"] == []
+    assert [e["name"] for e in w["secretEnv"]] == ["GITHUB_TOKEN"]
+
+
+# --- Chart -----------------------------------------------------------------------------------
+
+PROD_INSTALL = ["-f", str(HERE / "values-prod.yaml"), "--set-string", f"image.digest={DIGEST}",
+                "--set", "canary.weight=0", "--set", "trafficEnabled=false"]
+
+
+def render(*options):
+    data = subprocess.check_output(["helm", "template", "dark", HERE, *options])
+    return {o["kind"]: o for o in yaml.safe_load_all(data) if o}
+
+
+def refuses(*options):
+    return subprocess.run(["helm", "template", "dark", HERE, *options], capture_output=True).returncode != 0
+
+
+def container(objects):
+    (c,) = objects["Deployment"]["spec"]["template"]["spec"]["containers"]
+    return c
+
+
+def wave_values(tmp_path, name, **changes):
+    values = {"canary": {**wave_plan.values(name), **changes}}
+    path = tmp_path / f"{name}.yaml"
+    path.write_text(yaml.safe_dump(values))
+    return ["-f", str(path)]
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_each_wave_renders_on_the_prod_values(tmp_path, name):
+    options = [*PROD_INSTALL[:2], *wave_values(tmp_path, name), *PROD_INSTALL[2:]]
+    subprocess.run(["helm", "lint", HERE, *options], check=True)
+    objects = render(*options)
+    w = wave_plan.wave(name)
+    c = container(objects)
+    assert c["args"][1] == "--allowlist=" + ",".join(w["allowlist"])
+    env = {v["name"]: v for v in c["env"]}
+    for e in w["secretEnv"]:
+        assert env[e["name"]]["valueFrom"] == {"secretKeyRef": {"name": e["secret"], "key": e["key"]}}
+    for e in w["env"]:
+        assert env[e["name"]]["value"] == e["value"]
+    # Loading units changes nothing the release workflow pins.
+    route = json.loads(objects["ConfigMap"]["data"]["route.json"])
+    assert route["weight"] == 0 and route["path"] == canary.PATH
+
+
+def test_prod_values_still_serve_only_the_update_policy_units():
+    c = container(render(*PROD_INSTALL))
+    assert c["args"][1] == "--allowlist=desktop,updates"
+    assert not {"GITHUB_TOKEN", "ADMIN_KEY", "ENCRYPTION_SECRET"} & {v["name"] for v in c["env"]}
+
+
+def test_disabled_chart_ignores_the_wave_values(tmp_path):
+    c = container(render(*wave_values(tmp_path, "2C")))
+    assert c["args"][1] == "--allowlist=desktop"
+    assert {v["name"] for v in c["env"]} == {"OMI_ENV_STAGE", "REDIS_DB_HOST", "REDIS_DB_PORT"}
+
+
+@pytest.mark.parametrize("changes", [
+    {"allowlist": ["desktop"]},  # drops updates
+    {"allowlist": ["updates", "edge"]},  # drops desktop
+    {"allowlist": ["desktop", "updates", "updates"]},
+    {"allowlist": ["desktop", "updates", "integrations"]},  # full-only unit
+    {"allowlist": "desktop,updates"},
+    {"allowlist": ["desktop", "updates", "review"]},  # review needs ENCRYPTION_SECRET
+    {"secretEnv": [{"name": "OPENAI_API_KEY", "secret": "s", "key": "k"}]},
+    {"secretEnv": [{"name": "ADMIN_KEY", "secret": "", "key": "ADMIN_KEY"}]},
+    {"secretEnv": [{"name": "ADMIN_KEY", "secret": "s", "key": "k"}, {"name": "ADMIN_KEY", "secret": "s", "key": "k"}]},
+    {"env": [{"name": "FIRESTORE_PROJECT", "value": "other"}]},
+    {"env": [{"name": "REVIEW_SURFACE_MODE", "value": True}]},
+])
+def test_chart_refuses_unreviewed_units_or_env(tmp_path, changes):
+    assert refuses(*PROD_INSTALL[:2], *wave_values(tmp_path, "2A", **changes), *PROD_INSTALL[2:])
+
+
+# --- Audit against route dumps ---------------------------------------------------------------
+
+def dumps():
+    apid, python = [], []
+    for w in wave_plan.CONTRACT["waves"]:
+        for r in w["routes"]:
+            apid.append({"unit": r["unit"], "method": r["method"], "path": r["pattern"], "mountable_in_mode": True})
+            python.append({"method": r["method"], "path": r["pattern"]})
+    return apid, python
+
+
+def test_audit_accepts_matching_dumps():
+    assert wave_plan.audit(*dumps()) == ([], [])
+
+
+def test_audit_lists_templates_that_shadow_a_literal_wave_path():
+    apid, python = dumps()
+    python += [{"method": "DELETE", "path": "/v1/goals/{goal_id}"}, {"method": "GET", "path": "/v1/files/{rest:path}"},
+               {"method": "GET", "path": "/v1/goals/{goal_id}/detail"}]
+    problems, shadowed = wave_plan.audit(apid, python)
+    assert problems == [] and shadowed == ["2B: DELETE /v1/goals/{goal_id} matches /v1/goals/all"]
+
+
+@pytest.mark.parametrize(("mutate", "problem"), [
+    # A write on a wave path would reach read-only apid: URL-map path rules match every method.
+    (lambda a, p: p.append({"method": "PATCH", "path": "/v1/users/profile"}), "Python also serves PATCH /v1/users/profile"),
+    # A sibling under a reviewed wildcard would move too.
+    (lambda a, p: p.append({"method": "POST", "path": "/v1/daily-summaries/{id}/share"}), "Python also serves POST"),
+    (lambda a, p: p.remove({"method": "GET", "path": "/v1/trends"}), "Python does not serve GET /v1/trends"),
+    (lambda a, p: a[0].update(mountable_in_mode=False), "is not mountable read-only"),
+    (lambda a, p: a[0].update(unit="edge"), "is not mountable read-only"),
+])
+def test_audit_reports_unsafe_routes(mutate, problem):
+    apid, python = dumps()
+    mutate(apid, python)
+    assert any(problem in line for line in wave_plan.audit(apid, python)[0])
+
+
+def test_audit_refuses_a_unit_with_no_read_only_route():
+    apid, python = dumps()
+    apid = [r for r in apid if r["unit"] != "users"]
+    problems, _ = wave_plan.audit(apid, python)
+    assert "2B: unit users has no read-only route" in problems
+
+
+# --- URL-map plan ----------------------------------------------------------------------------
+
+def snapshot(*rules, default=canary.INCUMBENT):
+    fixed = [{"paths": ["/v4/listen"], "service": LISTEN}, {"paths": ["/v2/sync-local-files/*"], "service": SYNC}]
+    return {
+        "name": "custom-domains-49a4", "fingerprint": "fp",
+        "hostRules": [{"hosts": ["api.omi.me"], "pathMatcher": "api"}],
+        "pathMatchers": [{"name": "api", "defaultService": default, "pathRules": [*fixed, *rules]}],
+    }
+
+
+def apply(snap, patch):
+    assert patch["fingerprint"] == snap["fingerprint"]
+    return {**snap, "pathMatchers": patch["pathMatchers"]}
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_plan_walks_every_wave_stage_and_back_to_zero(name):
+    start = snapshot(canary.rule(100))  # the update-policy canary already serving
+    live = start
+    for before, after in zip(wave_plan.STAGES, wave_plan.STAGES[1:]):
+        live = apply(live, wave_plan.plan(live, name, before, after))
+        assert wave_plan.current_weight(live, name) == after
+        assert canary.stage(live) == 100
+        assert apply(live, wave_plan.plan(live, name, after, 0)) == start
+    assert live["pathMatchers"][0]["pathRules"][-1] == {"paths": wave_plan.paths(wave_plan.wave(name)), "service": canary.TARGET}
+
+
+def test_waves_stage_independently():
+    live = snapshot()
+    for name in NAMES:
+        live = apply(live, wave_plan.plan(live, name, 0, 10))
+    live = apply(live, wave_plan.plan(live, "2A", 10, 100))
+    assert [wave_plan.current_weight(live, n) for n in NAMES] == [100, 10, 10]
+    live = apply(live, wave_plan.plan(live, "2B", 10, 0))
+    assert [wave_plan.current_weight(live, n) for n in NAMES] == [100, 0, 10]
+
+
+def test_weighted_wave_rule_splits_between_incumbent_and_apid():
+    r = wave_plan.rule(wave_plan.wave("2A"), 10)
+    assert r["routeAction"]["weightedBackendServices"] == [
+        {"backendService": canary.INCUMBENT, "weight": 90}, {"backendService": canary.TARGET, "weight": 10}]
+    assert "/v2/firmware/latest" in r["paths"] and canary.PATH not in r["paths"]
+
+
+@pytest.mark.parametrize(("start", "frm", "to"), [
+    (0, 0, 100),  # skipping a stage
+    (0, 0, 1), (0, 0, 50),  # canary-only stages
+    (0, 10, 100),  # live stage differs from the declared one
+    (100, 100, 10),  # backward but not to the inverse
+])
+def test_plan_refuses_unreviewed_moves(start, frm, to):
+    w = wave_plan.wave("2A")
+    live = snapshot(wave_plan.rule(w, start)) if start else snapshot()
+    with pytest.raises(ValueError):
+        wave_plan.plan(live, "2A", frm, to)
+
+
+def test_plan_refuses_an_unknown_wave():
+    with pytest.raises(ValueError, match="unknown wave"):
+        wave_plan.plan(snapshot(), "2Z", 0, 10)
+
+
+@pytest.mark.parametrize(("name", "extra", "match"), [
+    # An existing exact rule for one wave path, to any service: the wave would overwrite it.
+    ("2A", {"paths": ["/v2/firmware/latest"], "service": canary.ROOT + "firmware-be"}, "differ from every reviewed stage"),
+    ("2A", {"paths": ["/v2/firmware/latest"], "service": canary.INCUMBENT}, "differ from every reviewed stage"),
+    # Part of the wave at a stage: drift.
+    ("2A", {"paths": ["/v2/firmware/latest"], "service": canary.TARGET}, "differ from every reviewed stage"),
+    # A wave path served by another backend through a wildcard (the /v4/listen, sync class).
+    ("2A", {"paths": ["/v2/firmware/*"], "service": SYNC}, "does not fall through to the backend incumbent"),
+    ("2B", {"paths": ["/v1/frame-requests/*"], "service": LISTEN}, "does not fall through to the backend incumbent"),
+    # A live rule under a wave wildcard would be split from it.
+    ("2B", {"paths": ["/v1/daily-summaries/x/shared"], "service": canary.INCUMBENT}, "would split"),
+    ("2B", {"paths": ["/v1/daily-summaries/*"], "service": canary.INCUMBENT}, "differ from every reviewed stage"),
+])
+def test_plan_refuses_collisions_with_live_rules(name, extra, match):
+    live = snapshot(extra)
+    with pytest.raises(ValueError, match=match):
+        wave_plan.current_weight(live, name)
+    with pytest.raises(ValueError):
+        wave_plan.plan(live, name, 0, 10)
+
+
+def test_plan_refuses_a_map_whose_default_is_not_backend():
+    with pytest.raises(ValueError, match="does not fall through"):
+        wave_plan.plan(snapshot(default=canary.ROOT + "other"), "2A", 0, 10)
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda s: s.update(fingerprint=""),
+    lambda s: s.update(name="other"),
+    lambda s: s["pathMatchers"][0].update(routeRules=[{}]),
+])
+def test_plan_refuses_unexpected_live_maps(mutate):
+    live = snapshot()
+    mutate(live)
+    with pytest.raises(ValueError):
+        wave_plan.plan(live, "2A", 0, 10)
+
+
+def test_plan_keeps_other_services_rules_untouched():
+    live = snapshot()
+    after = apply(live, wave_plan.plan(live, "2B", 0, 10))
+    rules = after["pathMatchers"][0]["pathRules"]
+    assert rules[:2] == live["pathMatchers"][0]["pathRules"][:2]
+
+
+# --- SLO gate --------------------------------------------------------------------------------
+
+def observation(name="2A", weight=10, **changes):
+    w = wave_plan.wave(name)
+    obs = {
+        "wave": name, "weight": weight, "revisions": [REVISION], "window_minutes": 60,
+        "canary": {"requests": 1000, "status_5xx": 0, "p99_ms": 120,
+                   "non_get": {"requests": 3, "status_405": 2, "status_404": 1, "options_status_200_or_400": 0}},
+        "incumbent": {"requests": 9000, "status_5xx": 1, "p99_ms": 150},
+        "parity": {"samples": 50, "body_mismatches": 0, "header_mismatches": 0,
+                   "canary_headers": {"Content-Type": "application/xml"},
+                   "routes_sampled": [f"{r['method']} {r['pattern']}" for r in w["routes"] if r["method"] == "GET"]},
+    }
+    for key, value in changes.items():
+        section, _, field = key.partition("__")
+        if field:
+            obs[section][field] = value
+        else:
+            obs[section] = value
+    return obs
+
+
+def test_gate_advances_10_to_100_and_serves_at_100():
+    assert wave_plan.gate(observation(), "2A", REVISION, 10) == {"decision": "ADVANCE", "to_weight": 100, "reasons": []}
+    full = observation(weight=100, incumbent={"requests": 0, "status_5xx": 0, "p99_ms": 0},
+                       baseline={"requests": 9000, "status_5xx": 1, "p99_ms": 150})
+    assert wave_plan.gate(full, "2A", REVISION, 100) == {"decision": "SERVING", "to_weight": 100, "reasons": []}
+
+
+def test_gate_holds_until_every_get_route_has_a_parity_sample():
+    obs = observation()
+    obs["parity"]["routes_sampled"].remove("GET /v2/firmware/stable")
+    assert wave_plan.gate(obs, "2A", REVISION, 10) == {
+        "decision": "HOLD", "to_weight": 10, "reasons": ["parity:GET /v2/firmware/stable"]}
+
+
+@pytest.mark.parametrize(("changes", "reason"), [
+    ({"canary__status_5xx": 2}, "5xx"),
+    ({"canary__p99_ms": 400}, "p99"),
+    ({"parity__body_mismatches": 1}, "parity"),
+    ({"canary__non_get": {"requests": 3, "status_405": 1, "status_404": 1, "options_status_200_or_400": 0}}, "method"),
+])
+def test_gate_rolls_back_the_whole_wave_on_any_breach(changes, reason):
+    result = wave_plan.gate(observation(**changes), "2A", REVISION, 10)
+    assert result["decision"] == "ROLLBACK" and result["to_weight"] == 0 and reason in result["reasons"]
+
+
+@pytest.mark.parametrize(("obs", "name", "weight"), [
+    (observation(name="2B"), "2A", 10),
+    (observation(), "2A", 1),  # a canary-only stage
+    (observation(), "2A", 0),
+    (observation(weight=100), "2A", 10),
+    (observation(revisions=["b" * 40]), "2A", 10),
+])
+def test_gate_refuses_unattributable_observations(obs, name, weight):
+    with pytest.raises(ValueError):
+        wave_plan.gate(obs, name, REVISION, weight)
+
+
+def test_cli(tmp_path):
+    (tmp_path / "map.json").write_text(json.dumps(snapshot()))
+    (tmp_path / "obs.json").write_text(json.dumps(observation()))
+    apid, python = dumps()
+    (tmp_path / "apid.json").write_text(json.dumps(apid))
+    (tmp_path / "py.json").write_text(json.dumps(python))
+    cli = [sys.executable, HERE / "wave_plan.py"]
+    run = lambda *a: json.loads(subprocess.check_output([*cli, *a]))
+    patch = run("plan", tmp_path / "map.json", "--wave", "2A", "--from-weight", "0", "--to-weight", "10")
+    assert wave_plan.current_weight(apply(snapshot(), patch), "2A") == 10
+    assert run("current", tmp_path / "map.json", "--wave", "2A") == {"wave": "2A", "weight": 0}
+    assert run("gate", tmp_path / "obs.json", "--wave", "2A", "--revision", REVISION, "--weight", "10")["decision"] == "ADVANCE"
+    assert run("values", "--wave", "2A") == wave_plan.values("2A")
+    assert run("audit", tmp_path / "apid.json", tmp_path / "py.json") == {"clean": True, "problems": [], "shadowed": []}
+    python.append({"method": "POST", "path": "/v1/scores"})
+    (tmp_path / "py.json").write_text(json.dumps(python))
+    assert subprocess.run([*cli, "audit", tmp_path / "apid.json", tmp_path / "py.json"], capture_output=True).returncode == 1
+    assert subprocess.run([*cli, "plan", tmp_path / "map.json", "--wave", "2A", "--from-weight", "0", "--to-weight", "100"],
+                          capture_output=True).returncode == 2
+
+
+# --- The apid-install guard ------------------------------------------------------------------
+
+@pytest.mark.parametrize("weight", [10, 100])
+def test_install_guard_refuses_while_any_wave_routes_to_apid(weight):
+    # gcp_backend.yml refuses apid-install and apid-rollback on canary.current_weight != 0 or an error.
+    live = snapshot()
+    live = apply(live, wave_plan.plan(live, "2A", 0, 10))
+    if weight == 100:
+        live = apply(live, wave_plan.plan(live, "2A", 10, 100))
+    with pytest.raises(ValueError, match="route traffic to apid"):
+        canary.current_weight(live)
+    # The update-policy route still steps and inverts on its own.
+    assert canary.stage(live) == 0
+    stepped = apply(live, canary.plan(live, 0, 1))
+    assert canary.stage(apply(stepped, canary.plan(stepped, 1, 0))) == 0
+    # Inverting the wave clears the guard.
+    assert canary.current_weight(apply(live, wave_plan.plan(live, "2A", weight, 0))) == 0
+
+
+def test_install_guard_ignores_rules_with_no_apid_share():
+    zero = {"paths": ["/v1/other"], "routeAction": {"weightedBackendServices": [
+        {"backendService": canary.INCUMBENT, "weight": 100}, {"backendService": canary.TARGET, "weight": 0}]}}
+    assert canary.current_weight(snapshot(zero)) == 0

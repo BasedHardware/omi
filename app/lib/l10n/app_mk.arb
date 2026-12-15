@@ -12695,5 +12695,7 @@
     "projectUseTask": "Користи ја оваа задача",
     "projectChooseTitle": "Избери задача",
     "projectCreatedFeedback": "Проектот е креиран",
-    "taskProjectPickerTitle": "Проект"
+    "taskProjectPickerTitle": "Проект",
+    "syncDetailsWaitingToUpload": "Се чека подигнување",
+    "syncDetailsOnDeviceOnly": "Само на уред"
 }

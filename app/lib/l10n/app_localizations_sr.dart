@@ -17498,4 +17498,10 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Пројекат';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Чека на отпремање';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Само на уређају';
 }
