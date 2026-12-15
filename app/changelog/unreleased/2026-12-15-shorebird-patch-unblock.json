@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Release tooling only: Shorebird patch admission, build identity and patch failure alerts. No app behavior changes."
+}
