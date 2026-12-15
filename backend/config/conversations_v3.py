@@ -281,7 +281,6 @@ def daily_synthesis_enabled() -> bool:
 # Card cohesion and junk cleanup (2026-12-14). Each is a kill switch: on unless set to a false word, read per call.
 JUNK_LOOP_GUARDS_ENV = 'CONVERSATIONS_V3_JUNK_LOOP_GUARDS'
 STALE_OVERVIEW_RESET_ENV = 'CONVERSATIONS_V3_STALE_OVERVIEW_RESET'
-MEDIA_FROM_OUTLINE_WORDS_ENV = 'CONVERSATIONS_V3_MEDIA_FROM_OUTLINE_WORDS'
 FOLLOWUPS_SKIP_DICTATION_ENV = 'CONVERSATIONS_V3_FOLLOWUPS_SKIP_DICTATION'
 
 
@@ -294,11 +293,6 @@ def junk_loop_guards_enabled() -> bool:
 def stale_overview_reset_enabled() -> bool:
     """A rebuilt card that lost most of the span its notes summarized drops those notes (``planner.build``)."""
     return default_on(STALE_OVERVIEW_RESET_ENV)
-
-
-def media_from_outline_words_enabled() -> bool:
-    """A background chapter the outline itself describes as a recording (video, ad, broadcast...) is media."""
-    return default_on(MEDIA_FROM_OUTLINE_WORDS_ENV)
 
 
 def followups_skip_dictation_enabled() -> bool:

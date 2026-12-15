@@ -1,8 +1,8 @@
 # Less junk on Home
 
 Owner feedback for December 7 to 13 found eleven minutes of "Takk." on a card, a cough between Japanese fragments
-listed on Home, short cards carrying a summary of a different talk, product videos listed as conversations, and agent
-instructions repeated as "Follow-ups mentioned". Four deterministic rules in the
+listed on Home, short cards carrying a summary of a different talk, and agent instructions repeated as "Follow-ups
+mentioned". Three deterministic rules in the
 [conversations v3](../conversations-v3.md) builder address them. Each rule is on by default and has its own kill
 switch. Every rule is read on each pass, so an env change takes effect on the next pass. None of them adds a model
 call or changes the outline prompt.
@@ -37,29 +37,6 @@ A rebuilt open card keeps its id when a re-plan shrinks or moves it. If its new 
 The card then owes fresh notes, or shows the outline's own line when it is under the notes minimum. Locked,
 ended, backfilled and user-curated cards (a user title, a star, photos) never reset. Log: `event=v3_stale_notes_reset`.
 
-## Background the outline describes as a recording is media (`CONVERSATIONS_V3_MEDIA_FROM_OUTLINE_WORDS`)
-
-A `background` chapter whose own outline title or line names a recording is passed to `visibility.project` as
-`media`. No word names one by itself. Media (audio guide or tour, museum audio, video, podcast, broadcast,
-documentary, music, film, advertisement, voice-over, narration, narrator, announcer, sign-off, lyrics, and a train,
-station, platform, subway, airport, flight, boarding or public-address announcement: `planner._MEDIA_TOPIC`) counts
-only beside a word that it is being played (audible, playing, plays, played back, in the background, on TV, on the
-radio, on screen: `_MEDIA_HEARD`). "Review", "clip", "segment" and "audio" are not cues: they also name what a talk is
-about, and a title alone never names a recording ("Foldable iPhone Review Video" and "Whitney museum audio" stay
-background without a playback word). So "They plan the product video", "Advertisement campaign brainstorm",
-"Discussing the train announcements", "Podcast review meeting" and "Review video plan", real talks the outline
-mislabels as background, stay listed conversations under the wearer-uncertain rule, while "Train announcement playing
-on the platform" is media.
-
-A card whose transcript has confirmed owner speech (`is_user`, or speaker identity `user`), or whose stored notes hold
-action items, is never made media: the owner took part. A new window has no notes yet, so only the owner-speech test
-applies to it; the action-item test applies on a rebuild. The card is hidden, kept, retrievable and out of the life
-graph. Before this rule, the wearer-uncertain rule promoted such a chapter to a listed conversation. The stored
-`outline_kind` stays as the outline said, and a card stored as such media stays media when a later pass re-plans it
-under another title, but only while its stored title or overview still names a recording by the same test, so a card
-an earlier word list made media is judged again. "Video call" is not media. The word list is English, so a
-non-English outline line keeps its kind.
-
 ## No follow-ups on dictation (`CONVERSATIONS_V3_FOLLOWUPS_SKIP_DICTATION`)
 
 David, 2026-12-14: "If I already told an agent something, it means we probably don't need a follow-up on it." A
@@ -68,5 +45,5 @@ section. The voice-work task rule (H12) is unchanged.
 
 ## Rollback
 
-Set the switch to `off` on the services that run the v3 builder and notes. Cards already collapsed, reset or made
-media stay as written. The next rebuild applies the old rule.
+Set the switch to `off` on the services that run the v3 builder and notes. Cards already collapsed or reset stay as
+written. The next rebuild applies the old rule.

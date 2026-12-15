@@ -4,7 +4,6 @@ from config.conversations_v3 import (
     SPEECH_LANDED_FIELD,
     absorb_late_speech_enabled,
     home_lists_short,
-    media_from_outline_words_enabled,
     quality_guards_enabled,
     stale_overview_reset_enabled,
     surgical_cohesion_enabled,
@@ -30,7 +29,6 @@ from utils.conversations.v3.word_floor import text_word_count
 
 import json
 import logging
-import re
 
 from collections.abc import Iterator
 from copy import deepcopy
@@ -726,62 +724,8 @@ def ending_cut(finished_at, cuts, silence_gap):
     return cut if cut is not None and cut - finished_at < silence_gap else None
 
 
-# Words with which the outline itself says a passive chapter is a recording, not people in the room. The outline's
-# own title and line, never the transcript: a background chapter that names one is media (``media_kind``).
-# Media a real talk can also discuss ("They plan the launch video", "Advertisement campaign brainstorm", "Discussing
-# the train announcements", "Whitney museum audio"): no word names a recording alone, only beside a cue that it is
-# being heard (``_MEDIA_HEARD``).
-_MEDIA_TOPIC = re.compile(
-    r'\b(?:audio (?:guide|tour)s?|museum audio|'
-    r'videos?(?! ?(?:calls?|chats?|meetings?|conferenc\w*))|commercials?|broadcasts?|podcasts?|audiobooks?|'
-    r'(?:train|station|platform|subway|airport|flight|boarding|public address) announcements?|'
-    r'documentar(?:y|ies)|trailers?|livestreams?|songs?|music|television|tv|films?|movies?|gameplay|game (?:audio|clip)s?|'
-    r'performers?|comedians?|advertisements?|voice-?overs?|narrations?|narrators?|announcers?|sign-?offs?|lyrics)\b',
-    re.IGNORECASE,
-)
-# Only words that say the media is being played: "review", "clip" or "segment" also name what a talk is about
-# ("Podcast review meeting", "Video segment planning").
-_MEDIA_HEARD = re.compile(
-    r'\b(?:audible|playing|plays|played back|in the background|on (?:tv|the radio|screen))\b', re.I
-)
 # Notes fields a rebuilt card drops with the notes it no longer matches (``_notes_lost_span``).
 _NOTES_FIELDS = ('overview', 'sections', 'participants', 'gist')
-
-
-def _names_recording(title, detail):
-    text = f'{title or ""} {detail or ""}'
-    return bool(_MEDIA_TOPIC.search(text) and _MEDIA_HEARD.search(text))
-
-
-def media_kind(window, existing=None, segments=()):
-    """The window's kind for Home: ``media`` for a ``background`` chapter whose outline title or line names a
-    recording (``CONVERSATIONS_V3_MEDIA_FROM_OUTLINE_WORDS``): media (video, audio guide, advertisement, narration, a
-    train or airport announcement, …) named beside a word that it is being played; never a talk about media, and never
-    a title alone ("Foldable iPhone Review Video" stays background without a playback word). A card with confirmed
-    owner speech among ``segments`` (the card's transcript), or whose stored notes hold action items, keeps the
-    outline's kind: the owner took part, so it is no passive recording. Wearer uncertainty then never lists a media
-    card as a conversation. Hidden like every media card, kept and retrievable. A card stored as background-made media
-    stays media when a later pass re-plans it under another title, but only while its stored title or overview still
-    names a recording by the same test. Every other kind is the outline's."""
-    kind = window.get('outline_kind', window['kind'])
-    if kind != 'background' or not media_from_outline_words_enabled():
-        return kind
-    stored = existing or {}
-    structured = stored.get('structured')
-    if any(visibility.owner_speech(segment) for segment in segments) or (
-        isinstance(structured, dict) and structured.get('action_items')
-    ):
-        return kind
-    if _names_recording(window.get('title'), window.get('line')):
-        return 'media'
-    if (
-        stored.get('kind') == 'media'
-        and stored.get('outline_kind') == 'background'
-        and isinstance(structured, dict)
-        and _names_recording(structured.get('title'), structured.get('overview'))
-    ):
-        return 'media'
-    return kind
 
 
 def _notes_lost_span(existing, start, end):
@@ -980,7 +924,7 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         # Passive, manual and wearer-recognition rules still apply to the current projection.
         words = max(words, visibility.MIN_HOME_WORDS)
     kind, hidden, reason = visibility.project(
-        media_kind(window, existing, segments),
+        outline_kind,
         recordings,
         {line['conversation_id'] for line in lines},
         words=words,

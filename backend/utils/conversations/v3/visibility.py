@@ -157,7 +157,7 @@ def _words(row):
     return sum(text_word_count(str(s.get('text') or '')) for s in row.get('transcript_segments') or [])
 
 
-def owner_speech(segment):
+def _owner_speech(segment):
     return segment.get('is_user') is True or segment.get('speaker_identity_status') == 'user'
 
 
@@ -232,7 +232,7 @@ def hide_fragments(rows, existing, reach=SHORT_BESIDE_REACH):
         key = _title_key(row)
         if _fragment_words(row) < UNCERTAIN_FRAGMENT_WORDS or (
             key
-            and not any(owner_speech(s) for s in row.get('transcript_segments') or [])
+            and not any(_owner_speech(s) for s in row.get('transcript_segments') or [])
             and any(other == key and m[0] - reach < end and start < m[1] + reach for other, m in media)
         ):
             row['home_hidden'] = True

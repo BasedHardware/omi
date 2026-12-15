@@ -1,5 +1,5 @@
-"""Card cleanup for conversations v3: short recognizer loops, sparse script noise on Home, stale inherited notes,
-media named by the outline, and no follow-ups on dictation to an agent.
+"""Card cleanup for conversations v3: short recognizer loops, sparse script noise on Home, stale inherited notes and
+no follow-ups on dictation to an agent.
 
 Synthetic rows only; no model calls or customer fixtures.
 """
@@ -270,121 +270,6 @@ def test_stale_overview_reset_off_keeps_inherited_notes(monkeypatch):
     rec['transcript_segments'] = talk([0])
     row = planner.build('uid', plan(rec, T0 + timedelta(minutes=1))[0], {'rec': rec}, existing)
     assert row['structured']['overview'] == 'A speaker recounts a DMV appointment.'
-
-
-# --- e. a background chapter the outline describes as a recording is media ------------------------------------------
-
-
-@pytest.mark.parametrize(
-    'title,line',
-    [
-        ('Foldable iPhone review video', 'A review video plays.'),
-        ('Space elevator', 'A scripted advertisement for a space elevator plays.'),
-        ('Whitney museum audio', 'Narration about colour theory plays.'),
-        ('Next stop', 'A train announcement plays over the platform speakers.'),
-        ('Train announcement playing on the platform', ''),
-        ('Shipbreaking in Bangladesh', 'A documentary about ship recycling plays.'),
-        ('Phone duo', 'A review video plays in the background.'),
-    ],
-)
-def test_background_named_as_a_recording_is_media(title, line):
-    assert planner.media_kind({'kind': 'background', 'title': title, 'line': line}) == 'media'
-
-
-@pytest.mark.parametrize(
-    'window',
-    [
-        {'kind': 'background', 'title': 'Customer requests and agent operations', 'line': 'Speakers discuss triage.'},
-        {'kind': 'background', 'title': 'Twilio event announcements', 'line': 'Event audio mentions the challenge.'},
-        # No word is proof alone: an audio guide or museum audio needs a playback word too.
-        {'kind': 'background', 'title': 'Whitney museum audio', 'line': 'Narration about colour theory.'},
-        {'kind': 'background', 'title': 'Audio guide pricing', 'line': 'They compare audio tour vendors.'},
-        # Announcements are a topic too: without a cue that one is being heard, the talk stays background.
-        {'kind': 'background', 'title': 'Discussing the train announcements', 'line': ''},
-        {'kind': 'background', 'title': 'Next stop', 'line': 'A train announcement names the next station.'},
-        {'kind': 'background', 'title': 'Video call about the launch', 'line': 'Others talk on a video call.'},
-        {'kind': 'conversation', 'title': 'Launch video plan', 'line': 'You planned the launch video.'},
-        # A real talk the outline mislabels background, about media: wearer uncertainty still lists it.
-        {'kind': 'background', 'title': 'Launch video plan', 'line': 'They plan the product video.'},
-        {'kind': 'background', 'title': 'Podcast launch plan', 'line': 'They plan the first podcast episode.'},
-        {'kind': 'background', 'title': 'Commercial terms', 'line': 'Speakers discuss the movie budget.'},
-        {'kind': 'background', 'title': 'Advertisement campaign brainstorm', 'line': 'They pitch slogans.'},
-        {'kind': 'background', 'title': 'Narrator casting', 'line': 'They pick a voice-over artist.'},
-        # "review", "clip", "segment" and "audio" name what a talk is about too; only a playback word is a cue.
-        {'kind': 'background', 'title': 'Podcast review meeting', 'line': 'They review the podcast business.'},
-        {'kind': 'background', 'title': 'Video segment planning', 'line': 'They plan a clip for the launch.'},
-        {'kind': 'background', 'title': 'Review video plan', 'line': 'They plan the review video.'},
-        # A title alone is not playback evidence, even one that names a recorded genre.
-        {'kind': 'background', 'title': 'Foldable iPhone Review Video', 'line': ''},
-        {'kind': 'background', 'title': 'Podcast audio editing', 'line': 'They fix the podcast audio levels.'},
-        # Pipeline Lab 2026-12-14 (12-08 replay): a real talk the outline titled this way became media at 7c915b73.
-        {'kind': 'background', 'title': 'iPhone Duo audio', 'line': ''},
-        {'kind': 'background', 'title': 'iPhone Duo audio', 'line': 'They compare device storage and Duo audio.'},
-        {'kind': 'voice_work', 'title': 'Video script dictation', 'line': ''},
-    ],
-)
-def test_other_chapters_keep_the_outline_kind(window):
-    assert planner.media_kind(window) == window['kind']
-
-
-def test_owner_speech_or_action_items_keep_a_played_recording_background():
-    window = {'kind': 'background', 'title': 'Phone duo', 'line': 'A review video plays in the background.'}
-    assert planner.media_kind(window, segments=[{'text': 'hm', 'is_user': False}]) == 'media'
-    assert planner.media_kind(window, segments=[{'text': 'Look at this.', 'is_user': True}]) == 'background'
-    owner = [{'text': 'Look at this.', 'speaker_identity_status': 'user'}]
-    assert planner.media_kind(window, segments=owner) == 'background'
-    tasks = {'structured': {'action_items': [{'description': 'Order the phone'}]}}
-    assert planner.media_kind(window, tasks) == 'background'
-    stored = {'kind': 'media', 'outline_kind': 'background', 'structured': {'title': 'Review video playing'}}
-    assert planner.media_kind(window, stored, [{'text': 'Look at this.', 'is_user': True}]) == 'background'
-
-
-def test_stored_media_stays_media_when_re_planned_under_another_title():
-    stored = {
-        'kind': 'media',
-        'outline_kind': 'background',
-        'structured': {'title': 'Foldable iPhone review video playing'},
-    }
-    assert planner.media_kind({'kind': 'background', 'title': 'Phone impressions', 'line': ''}, stored) == 'media'
-
-
-def test_stored_media_the_tightened_words_no_longer_name_is_re_judged():
-    # Made media by an earlier word list ("advertisement" alone): a rebuild lists it again under uncertainty.
-    stored = {
-        'kind': 'media',
-        'outline_kind': 'background',
-        'structured': {'title': 'Advertisement campaign brainstorm', 'overview': 'They pitch slogans.'},
-    }
-    window = {'kind': 'background', 'title': 'Advertisement campaign brainstorm', 'line': 'They pitch slogans.'}
-    assert planner.media_kind(window, stored) == 'background'
-    assert planner.media_kind(window, {'kind': 'media', 'outline_kind': 'background'}) == 'background'
-
-
-def test_media_from_outline_words_off_keeps_background(monkeypatch):
-    monkeypatch.setenv('CONVERSATIONS_V3_MEDIA_FROM_OUTLINE_WORDS', 'off')
-    assert planner.media_kind({'kind': 'background', 'title': 'Review video', 'line': ''}) == 'background'
-
-
-def test_review_video_card_is_hidden_as_media_not_promoted():
-    rec = recording(talk(range(0, 900, 3)))  # 300 lines: well over the uncertain-background word minimum
-    window = plan(rec, T0 + timedelta(minutes=30))[0]
-    window.update(kind='background', title='Phone duo hands-on review video', line='A review video plays.')
-    row = planner.build('uid', window, {'rec': rec})
-    assert (row['kind'], row['home_hidden'], row['home_hidden_reason']) == ('media', True, 'media')
-    assert row['outline_kind'] == 'background'  # what the outline said is kept
-    window.update(title='Phone duo impressions', line='')
-    row = planner.build('uid', window, {'rec': rec})
-    assert (row['kind'], row['home_hidden']) == ('conversation', False)  # wearer-uncertain background still shows
-
-
-def test_review_video_card_with_owner_speech_is_not_media():
-    segments = talk(range(0, 900, 3))
-    segments[0]['is_user'] = True
-    rec = recording(segments)
-    window = plan(rec, T0 + timedelta(minutes=30))[0]
-    window.update(kind='background', title='Phone duo hands-on review video', line='A review video plays.')
-    row = planner.build('uid', window, {'rec': rec})
-    assert row['kind'] == 'background' and row['home_hidden_reason'] == 'background_wearer_recognized'
 
 
 # --- f. no follow-ups on dictation to an agent ----------------------------------------------------------------------
