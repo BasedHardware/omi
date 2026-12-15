@@ -1284,8 +1284,10 @@ def test_morning_no_new_enrollment_after_conversion(world, morning_world):
 def test_morning_roster_stale_and_wrong_clock_never_activate(monkeypatch):
     from unittest.mock import MagicMock
 
+    from database import omi_flags as store
+
     client = MagicMock()
-    monkeypatch.setattr(push.morning.store, 'flags_client', lambda: client)
+    monkeypatch.setattr(store, 'flags_client', lambda: client)
     snapshot = MagicMock()
     monkeypatch.setattr(push.morning.omi_flags, 'snapshot', lambda: snapshot)
     row = client.collection.return_value.document.return_value.get.return_value

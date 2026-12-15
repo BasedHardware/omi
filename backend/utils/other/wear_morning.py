@@ -9,7 +9,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 import pytz
 
-from database import notifications, omi_flags as store, silent_device_push_claims as claims
+from database import notifications, silent_device_push_claims as claims
 from utils import omi_flags
 from utils.product_telemetry import emit_product_event
 
@@ -38,6 +38,8 @@ def roster(now: datetime) -> Mapping[str, Any]:
     if not rule or not rule.active:
         return {}
     try:
+        from database import omi_flags as store
+
         client = store.flags_client()
         if client is None:
             return {}
