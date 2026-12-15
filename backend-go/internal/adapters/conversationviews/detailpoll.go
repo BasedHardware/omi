@@ -128,7 +128,9 @@ func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner s
 	if !l.cfg.LiveRecapSet && row["id"] == any(q.ID) && cohortDecides(row, s.codec, owner) {
 		return nil, refuse(reasonLiveRecapUnset)
 	}
-	return detailTail(row, s.codec, owner, recap, func(r readmodel.Row) (readmodel.Row, error) {
+	// read_admissions reads jobs only on the prod and dev stages (utils/sync/stage.py, OMI_ENV_STAGE).
+	admissions := s.batchStage == "prod" || s.batchStage == "dev"
+	return detailTail(row, s.codec, owner, recap, admissions, func(r readmodel.Row) (readmodel.Row, error) {
 		return homeproject.DetailHold(r, nil, now, l.cfg.Home)
 	})
 }
@@ -136,11 +138,11 @@ func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner s
 // detailTail is the end of get_conversation_by_id (routers/conversations.py 1916-1928): the
 // live-summary block, the admission read, the hold and historical projection (hold), then the
 // note-citation cleanup. No single earlier or later position of the cleanup matches Python.
-func detailTail(r readmodel.Row, c crypt.Codec, owner string, recap bool,
+func detailTail(r readmodel.Row, c crypt.Codec, owner string, recap, admissions bool,
 	hold func(readmodel.Row) (readmodel.Row, error),
 ) (readmodel.Row, error) {
 	r = detailread.LiveSummary(r, c, owner, recap)
-	if admissionRead(r) {
+	if admissions && admissionRead(r) {
 		// transcribing_hold.read_admissions reads this row's batch jobs, which Go does not port.
 		return nil, refuse(reasonAdmissionUnread)
 	}

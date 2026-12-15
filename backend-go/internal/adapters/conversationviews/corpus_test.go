@@ -311,5 +311,5 @@ func TestCorpusCapturePoll(t *testing.T) {
 // TestCorpusDetail replays every recorded detail case: the status polls
 // (conversations-read-detail-poll-*) and the source-constrained reads (detail-source-*).
 func TestCorpusDetail(t *testing.T) {
-	replayCorpus(t, "conversations-read-detail-*.json", 27)
+	replayCorpus(t, "conversations-read-detail-*.json", 29)
 }

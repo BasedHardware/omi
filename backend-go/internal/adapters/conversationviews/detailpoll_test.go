@@ -32,7 +32,7 @@ func (f listFixture) detail(id, query string) *httptest.ResponseRecorder {
 }
 
 func (f listFixture) refusedDetail(reason string) float64 {
-	return f.counted("apid_conversation_read_refused_total", map[string]string{"route": routeDetail, "reason": reason})
+	return f.counted("omi_apid_conversation_read_refused_total", map[string]string{"route": routeDetail, "reason": reason})
 }
 
 func (f listFixture) seed(path string, fields map[string]any) {
@@ -169,7 +169,7 @@ func TestDetailHoldFinishOrder(t *testing.T) {
 			}
 			return readmodel.Row(maps.Clone(out)), nil
 		}
-		got, err := detailTail(readmodel.Row(oracleMap(t, c.Row)), crypt.New(o.Secret), o.Owner, false, hold)
+		got, err := detailTail(readmodel.Row(oracleMap(t, c.Row)), crypt.New(o.Secret), o.Owner, false, false, hold)
 		if have, want := canonicalRow(t, got), canonicalRow(t, oracleMap(t, c.Then)); err != nil || have != want {
 			t.Errorf("%s: %s %v\nwant %s", c.Name, have, err, want)
 		}
@@ -318,6 +318,7 @@ func TestDetailStaysOnPython(t *testing.T) {
 		t.Fatalf("card id %s", got)
 	}
 	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+	f.store.batchStage = "prod" // read_admissions reads jobs on prod and dev only
 	f.capture("deferred", listNow.Add(-time.Hour), map[string]any{"source": "omi", "deferred": true})
 	f.capture("held", listNow.Add(-time.Hour), map[string]any{"status": "completed", "record_lane_owner": "batch_live_v1", "record_audio_closed": true})
 	// _pending_admission is false for a failed capture and for one with no wait signal, so
@@ -345,6 +346,11 @@ func TestDetailStaysOnPython(t *testing.T) {
 	}
 	if got := f.refusedDetail(reasonAdmissionUnread); got != 1 {
 		t.Errorf("admission refusals %v, want 1", got)
+	}
+	// Off the prod and dev stages Python reads no admission jobs, so the held row is served.
+	f.store.batchStage = ""
+	if res := f.detail("held", poll); res.Code != http.StatusOK {
+		t.Errorf("held row off prod: %d %s", res.Code, res.Body)
 	}
 	// A status poll never enriches, so the deferred row is served.
 	if res := f.detail("deferred", poll); res.Code != http.StatusOK {
