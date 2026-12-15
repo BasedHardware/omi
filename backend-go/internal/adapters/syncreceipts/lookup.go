@@ -3,7 +3,6 @@ package syncreceipts
 import (
 	"context"
 	"errors"
-	"strings"
 
 	api "github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -36,18 +35,7 @@ type Lookup struct {
 var _ api.SyncProcessor = Lookup{}
 
 // SessionHandle reports whether id is a Go Batch session handle (go_session.is_handle).
-func SessionHandle(id string) bool {
-	key, ok := strings.CutPrefix(id, "bp_go_")
-	if !ok || len(key) != 64 {
-		return false
-	}
-	for _, r := range key {
-		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
-			return false
-		}
-	}
-	return true
-}
+func SessionHandle(id string) bool { return api.SessionHandle(id) }
 
 // Lookup returns the session status of a Go Batch handle. A read failure, or a status for
 // another handle, is api.ErrUnavailable: the wait then hands the job to the status poll.

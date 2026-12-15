@@ -197,8 +197,10 @@ func (b *batch) openSelected(startup context.Context, opt options, selected regi
 			return err
 		}
 	}
-	// receipts/wait reads Go Batch session status from the same tables as userstail, in either mode.
-	audio := opt.mode == ModeFull && slices.Contains(opt.names, "userstail") || slices.Contains(opt.names, synchttp.ReceiptsWaitName)
+	// receipts/wait and the status poll read Go Batch session status from the same tables as
+	// userstail, in either mode.
+	audio := opt.mode == ModeFull && slices.Contains(opt.names, "userstail") ||
+		slices.Contains(opt.names, synchttp.ReceiptsWaitName) || slices.Contains(opt.names, synchttp.StatusPollName)
 	if audio || opt.mode == ModeFull && slices.Contains(opt.names, "action-items") {
 		return b.openQueue(startup, audio)
 	}
@@ -209,7 +211,7 @@ func (b *batch) openQueue(startup context.Context, audio bool) error {
 	var err error
 	url := os.Getenv("APID_DATABASE_URL")
 	if url == "" {
-		return errors.New("APID_DATABASE_URL required for full action-items or userstail, or for synchttp-receipts-wait")
+		return errors.New("APID_DATABASE_URL required for full action-items or userstail, or for synchttp-receipts-wait or synchttp-status-poll")
 	}
 	cfg := queue.Config{Lease: time.Minute, Workers: 1, MaxAttempts: 3, DeterministicMax: 2, ReconcileMax: 3,
 		GateTimeout: time.Hour, GateAbandoned: "action_item_abandoned", Backoff: time.Second, BudgetDelay: time.Hour}
