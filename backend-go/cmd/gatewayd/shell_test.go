@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/gateway/gatewaytest"
 	"github.com/BasedHardware/omi/backend-go/internal/api/gateway/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
@@ -57,11 +59,11 @@ func lanes() map[string]gatewaytest.Lane {
 // start serves the gateway unit over the emulator and a scripted fake provider.
 func start(t *testing.T, table map[string]gatewaytest.Lane, script ...providertest.Reply) rig {
 	t.Helper()
-	return startAt(t, clock.System{}, table, providertest.Reply{Status: 200, Body: providertest.ChatCompletion}, script...)
+	return startAt(t, nil, clock.System{}, table, providertest.Reply{Status: 200, Body: providertest.ChatCompletion}, script...)
 }
 
 // startAt is start with the clock and the provider's fallback answer chosen by the test.
-func startAt(t *testing.T, clk clock.Clock, table map[string]gatewaytest.Lane, fallback providertest.Reply, script ...providertest.Reply) rig {
+func startAt(t *testing.T, injected *atomic.Bool, clk clock.Clock, table map[string]gatewaytest.Lane, fallback providertest.Reply, script ...providertest.Reply) rig {
 	t.Helper()
 	bench := docstoretest.Open(t)
 	provider := providertest.Start(t, fallback, script...)
@@ -86,7 +88,17 @@ func startAt(t *testing.T, clk clock.Clock, table map[string]gatewaytest.Lane, f
 		Resolver: gatewaytest.Resolver{Lanes: table, MicroUSDPerToken: 3}, Providers: providers, Operations: store,
 		Ledger: store, Entropy: entropy{}, Observer: observer, Clock: clk,
 	})
-	server := httptest.NewServer(front(t, unit))
+	handler := front(t, unit)
+	if injected != nil {
+		for i := range unit.Routes {
+			unit.Routes[i].Handle = func(context.Context, apix.Call, apix.Input) (apix.Output, error) {
+				injected.Store(true)
+				panic("injected handler fault")
+			}
+		}
+		handler = apitest.Open(t, unit, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}, Clock: clk}).Handler()
+	}
+	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	return rig{t: t, url: server.URL, provider: provider, bench: bench}
 }

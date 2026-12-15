@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,19 +38,21 @@ const (
 )
 
 type recordedCase struct {
-	Status        int               `json:"status"`
-	Headers       map[string]string `json:"headers"`
-	Body          string            `json:"body"`
-	ProviderCalls []string          `json:"provider_calls"`
-	Attempts      []map[string]any  `json:"attempts"`
-	UserDays      int               `json:"user_days"`
-	Claims        []map[string]any  `json:"claims"`
-	Results       int               `json:"results"`
+	duplicateMismatch bool
+	Status            int               `json:"status"`
+	Headers           map[string]string `json:"headers"`
+	Body              string            `json:"body"`
+	ProviderCalls     []string          `json:"provider_calls"`
+	Attempts          []map[string]any  `json:"attempts"`
+	UserDays          int               `json:"user_days"`
+	Claims            []map[string]any  `json:"claims"`
+	Results           int               `json:"results"`
 }
 
 type corpusCase struct {
 	ID    string `json:"id"`
 	Given struct {
+		Faults    []map[string]string        `json:"faults"`
 		Clock     time.Time                  `json:"clock"`
 		Firestore map[string]json.RawMessage `json:"firestore"`
 		Providers []struct {
@@ -107,7 +110,8 @@ func TestTheGoUnitAnswersTheCorpusAsThePythonGatewayDid(t *testing.T) {
 	if err := json.Unmarshal(raw, &recorded); err != nil {
 		t.Fatal(err)
 	}
-	if len(recorded.Cases) < 30 {
+	paths, err := filepath.Glob(filepath.Join(corpusDir, "*.json"))
+	if err != nil || len(paths) != len(recorded.Cases) || len(paths) < 59 {
 		t.Fatalf("only %d recorded cases", len(recorded.Cases))
 	}
 	known := differences()
@@ -118,7 +122,22 @@ func TestTheGoUnitAnswersTheCorpusAsThePythonGatewayDid(t *testing.T) {
 			if string(c.Then) != "null" || string(c.ExpectGo) != "null" {
 				t.Fatal("a corpus case carries an outcome this lane may not write")
 			}
+			if c.ID != id {
+				t.Fatalf("case id mismatch %q", c.ID)
+			}
 			got := replay(t, c)
+			// The shared runner distinguishes an incomplete observation from a mismatch.
+			t.Log("gateway observation complete")
+			if got.duplicateMismatch {
+				t.Error("duplicate key must replay the same success with one provider call")
+			}
+			if id == "gateway-injected-fault-is-unknown-500" {
+				if want.Status != 500 || want.Body != `{"detail":"internal server error"}` || got.Body != `{"detail":"Internal Server Error"}` || len(want.ProviderCalls)+len(want.Attempts) != 0 {
+					t.Fatal("unexpected panic response or side effect")
+				}
+				// FastAPI and the shared apix recovery handler differ only in detail capitalization.
+				want.Body = got.Body
+			}
 			if diff, ok := known[id]; ok {
 				assertDifference(t, diff, want, got)
 				return
@@ -162,7 +181,15 @@ func replay(t *testing.T, c corpusCase) recordedCase {
 		"omi:auto:conv-structure":    {Provider: "openai", Model: "provider-model", MaxAttempts: 1},
 		"omi:auto:openai-embeddings": {Provider: "openai", Model: "provider-embedding", MaxAttempts: 1},
 	}
-	g := startAt(t, clock.Fixed{T: c.Given.Clock}, table, providertest.Reply{Status: 599, Body: `{}`}, script...)
+	var injected *atomic.Bool
+	if len(c.Given.Faults) > 0 {
+		f := c.Given.Faults[0]
+		if len(c.Given.Faults) != 1 || len(f) != 2 || f["kind"] != "panic" || f["target"] != "handler" {
+			t.Fatal("unsupported fault")
+		}
+		injected = new(atomic.Bool)
+	}
+	g := startAt(t, injected, clock.Fixed{T: c.Given.Clock}, table, providertest.Reply{Status: 599, Body: `{}`}, script...)
 	for path, doc := range c.Given.Firestore {
 		var document struct {
 			Fields map[string]map[string]json.RawMessage `json:"fields"`
@@ -209,7 +236,28 @@ func replay(t *testing.T, c corpusCase) recordedCase {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := recordedCase{Status: response.StatusCode, Body: string(text), Headers: map[string]string{}}
+	if injected != nil && !injected.Load() {
+		t.Fatal("handler fault did not fire")
+	}
+	var duplicateMismatch bool
+	if c.ID == "gateway-keyed-first-post-commits-result-and-attempt" {
+		request.Body, err = request.GetBody()
+		if err != nil {
+			t.Fatal(err)
+		}
+		duplicate, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(duplicate.Body)
+		closeErr := duplicate.Body.Close()
+		if err != nil || closeErr != nil {
+			t.Fatalf("read duplicate: %v, close: %v", err, closeErr)
+		}
+		duplicateMismatch = response.StatusCode != 200 || duplicate.StatusCode != 200 || !bytes.Equal(text, data) || len(g.provider.Calls()) != 1
+		t.Logf("duplicate-key provider_calls=%d", len(g.provider.Calls()))
+	}
+	got := recordedCase{duplicateMismatch: duplicateMismatch, Status: response.StatusCode, Body: string(text), Headers: map[string]string{}}
 	for _, name := range []string{"x-omi-idempotency-key", "cache-control", "retry-after", "www-authenticate", "x-omi-request-id"} {
 		if value := response.Header.Get(name); value != "" {
 			got.Headers[name] = value

@@ -17,7 +17,9 @@ a loopback emulator. Every id, token and secret is synthetic.
 from __future__ import annotations
 
 import base64
+from contextlib import nullcontext
 from datetime import datetime
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -26,6 +28,7 @@ import subprocess
 import sys
 from threading import Lock, Thread
 from typing import Any
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
 for _name, _value in os.environ.items():
@@ -154,10 +157,30 @@ def record(case: dict[str, Any], index: int, stub: Stub) -> dict[str, Any]:
         if 'body_text' in when
         else json.dumps(when['json']).encode() if 'json' in when else None
     )
-    with TestClient(app, raise_server_exceptions=False) as http:
+    fault = nullcontext()
+    if case['given']['faults']:
+        if case['given']['faults'] != [{'kind': 'panic', 'target': 'handler'}]:
+            raise ValueError('unsupported gateway fault')
+        route = next(r for r in app.routes if r.path == when['path'] and when['method'] in r.methods)
+        fault = patch.object(route.dependant, 'call', side_effect=RuntimeError('injected handler fault'))
+    with TestClient(app, raise_server_exceptions=False) as http, fault as injected:
         response = http.request(
             when['method'], when['path'], headers=[tuple(pair) for pair in when['headers']], content=content
         )
+        if injected is not None:
+            injected.assert_called_once()
+        if case['id'] == 'gateway-keyed-first-post-commits-result-and-attempt':
+            replay = http.request(
+                when['method'], when['path'], headers=[tuple(pair) for pair in when['headers']], content=content
+            )
+            if (
+                response.status_code != 200
+                or replay.status_code != 200
+                or replay.content != response.content
+                or len(stub.calls) != 1
+            ):
+                raise AssertionError('duplicate key must replay the same success with one provider call')
+            print(f'duplicate-key provider_calls={len(stub.calls)}')
         assert http.portal is not None
         http.portal.call(drain_accounting_persistence_tasks)
     attempts = sorted(
@@ -188,6 +211,20 @@ def record(case: dict[str, Any], index: int, stub: Stub) -> dict[str, Any]:
     return out
 
 
+def source_digest(rel: str) -> str:
+    """Match tools/parity.sourceDigest, including the case inputs in the freshness check."""
+    root = REPO / rel
+    if root.is_file():
+        return hashlib.sha256(root.read_bytes()).hexdigest()
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob('*')):
+        if not path.is_file() or '__pycache__' in path.parts or path.suffix == '.pyc' or path.name == '.DS_Store':
+            continue
+        sha = hashlib.sha256(path.read_bytes()).hexdigest()
+        digest.update(f'{path.relative_to(REPO)}\0{sha}\n'.encode())
+    return digest.hexdigest()
+
+
 def main() -> None:
     stub = Stub()
     provider = OpenAICompatibleChatCompletionProvider(base_url=stub.url + '/v1')
@@ -196,18 +233,18 @@ def main() -> None:
     )
     commit = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True).stdout.strip()
     recorded: dict[str, Any] = {}
-    skipped: list[str] = []
+    unit = json.loads((REPO / 'backend-go/parity/units.json').read_text())['units']['gateway']
+    sources = {rel: source_digest(rel) for rel in [*unit['python_sources'], 'backend-go/parity/corpus/gateway']}
     for index, path in enumerate(sorted(CORPUS.glob('*.json'))):
         case = json.loads(path.read_text())
-        if case['given']['faults']:
-            skipped.append(case['id'])
-            continue
+        if case['id'] != path.stem:
+            raise ValueError('case id does not match file name')
         recorded[case['id']] = record(case, index, stub)
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(
-        json.dumps({'python_commit': commit, 'skipped': skipped, 'cases': recorded}, indent=1, sort_keys=True) + '\n'
+        json.dumps({'python_commit': commit, 'sources': sources, 'cases': recorded}, indent=1, sort_keys=True) + '\n'
     )
-    print(f'recorded {len(recorded)} cases, skipped {len(skipped)} -> {OUT.relative_to(REPO)}')
+    print(f'recorded {len(recorded)} cases, skipped 0 -> {OUT.relative_to(REPO)}')
 
 
 if __name__ == '__main__':
