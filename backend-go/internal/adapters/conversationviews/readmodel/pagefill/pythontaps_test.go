@@ -30,11 +30,11 @@ const (
 // hidden rows, the next cursor's position, the Home branch, the error, the documents charged).
 func TestRecordedPythonTaps(t *testing.T) {
 	taps := readmodeltest.Load(t, "testdata/goldens")
-	neighbours := loadNeighbours(t)
+	nb := loadNeighbours(t)
 	passed := 0
 	for i, tap := range taps {
 		name := fmt.Sprintf("%04d_%s_%s", i, tap.Case, tap.Oracle[strings.LastIndex(tap.Oracle, ":")+1:])
-		if t.Run(name, func(t *testing.T) { checkPageTap(t, taps, i, neighbours) }) {
+		if t.Run(name, func(t *testing.T) { checkPageTap(t, taps, i, nb) }) {
 			passed++
 		}
 	}
@@ -45,7 +45,8 @@ func checkPageTap(t *testing.T, taps []readmodeltest.Tap, i int, nb neighbours) 
 	t.Helper()
 	tap := taps[i]
 	switch tap.Oracle {
-	case "utils.other.list_budget:ListReadBudget.charge", "utils.other.list_budget:ListReadBudget.check":
+	case "utils.other.list_budget:ListReadBudget.charge", "utils.other.list_budget:ListReadBudget.check",
+		"utils.other.list_budget:ListReadBudget.mark_exhausted":
 		checkBudgetTap(t, tap)
 	case "database.conversations:get_conversations_without_photos", "database.conversations:get_home_hybrid_conversations":
 		in := readmodeltest.Input(t, tap)
@@ -104,9 +105,15 @@ func checkBudgetTap(t *testing.T, tap readmodeltest.Tap) {
 		f.reason = reason
 	}
 	var err error
-	if strings.HasSuffix(tap.Oracle, ".charge") {
+	switch {
+	case strings.HasSuffix(tap.Oracle, ".charge"):
 		err = f.charge(atoi(t, in["documents"]))
-	} else {
+	case strings.HasSuffix(tap.Oracle, ".mark_exhausted"):
+		// Python returns; the reason sticks and every later check raises it.
+		if !isExhausted(f.exhaust(as[string](in["reason"]))) {
+			t.Fatalf("%s: exhaust does not answer the sentinel", tap.Case)
+		}
+	default:
 		err = f.check()
 	}
 	if tap.Error != "" {
@@ -121,6 +128,9 @@ func checkBudgetTap(t *testing.T, tap readmodeltest.Tap) {
 	after := self
 	if m, ok := readmodeltest.Mutated(t, tap)["self"].(map[string]any); ok {
 		after = m
+	}
+	if got, want := f.reason, as[string](after["_exhaustion"]); got != want {
+		t.Errorf("%s: exhaustion %q, Python %q", tap.Case, got, want)
 	}
 	if got, want := b.Charged, atoi(t, after["docs_scanned"]); got != want {
 		t.Errorf("%s: docs_scanned %d, Python %d", tap.Case, got, want)
@@ -177,13 +187,26 @@ func replayPage(t *testing.T, tap readmodeltest.Tap, in map[string]any, nb neigh
 		}
 		return answer, nil
 	}
+	b := &readmodel.Budget{MaxDocuments: maxDocuments(t, tap.Case), ReadDeadline: recordedNow.Add(time.Hour)}
+	parts := 0 // what the stubbed part loader charged, outside the page's own charge
 	prepare := func(s readmodel.Stored) (readmodel.Row, bool, error) {
 		p, ok := nb.prepared[tap.Case][s.ID]
 		if !ok {
 			return nil, false, fmt.Errorf("row %s: Python never prepared it", s.ID)
 		}
+		if p.err == "ListReadBudgetExhausted" {
+			// The part loader's own reservation spent the budget (storedcodec charges it); the
+			// fill only needs the sentinel to end the page truncated.
+			return nil, false, fmt.Errorf("row %s: %w", s.ID, readmodel.ErrBudgetExhausted)
+		}
 		if p.err != "" {
 			return nil, false, errors.New(p.err)
+		}
+		// The multipart loader charges every manifest part to the page budget (storedcodec).
+		if manifest, ok := s.Fields["transcript_segments"].(map[string]any); ok {
+			n := len(as[[]any](manifest["fingerprints"]))
+			b.Charged += n
+			parts += n
 		}
 		return p.row, p.row != nil, nil
 	}
@@ -196,7 +219,6 @@ func replayPage(t *testing.T, tap readmodeltest.Tap, in map[string]any, nb neigh
 	hideHome := as[bool](in["hide_home"])
 	includeRecordings := as[bool](in["include_recordings"])
 	scout = scoutHidden(includeRecordings, hideHome) // OMI_LIST_LEAN_SKIP_ENABLED is unset: on
-	b := &readmodel.Budget{MaxDocuments: 25000, ReadDeadline: recordedNow.Add(time.Hour)}
 	clk := &ticks{base: recordedNow}
 	var cur *readmodel.Position
 	if token, ok := in["cursor"].(string); ok {
@@ -218,12 +240,21 @@ func replayPage(t *testing.T, tap readmodeltest.Tap, in map[string]any, nb neigh
 		}
 		result, err = Fill(src, r, m, nil, cur, visible, scout, prepare, mint, b, clk)
 	}
-	out.totals, out.err, out.charged = result.Checkpoint, err, b.Charged
+	out.totals, out.err, out.charged = result.Checkpoint, err, b.Charged-parts
 	for _, row := range result.Rows {
 		id := as[string](row["id"])
 		out.ids = append(out.ids, id)
 	}
 	return out
+}
+
+// maxDocuments is the case's page budget: OMI_LIST_READ_MAX_DOCUMENTS, else 25,000.
+func maxDocuments(t *testing.T, caseID string) int {
+	t.Helper()
+	if raw, ok := readmodeltest.LoadGiven(t, caseID).Env["OMI_LIST_READ_MAX_DOCUMENTS"]; ok {
+		return atoi(t, raw)
+	}
+	return 25000
 }
 
 // pageRequest is the list request a recorded page call carries.
@@ -430,59 +461,4 @@ func allConversations(docs []any, uid string) bool {
 		}
 	}
 	return true
-}
-
-// --- the neighbours' recorded answers ---
-
-type prepared struct {
-	row readmodel.Row
-	err string
-}
-
-type neighbours struct {
-	visible  map[string]map[string]bool     // case -> id + options -> visible
-	prepared map[string]map[string]prepared // case -> id -> prepare answer
-}
-
-func loadNeighbours(t *testing.T) neighbours {
-	t.Helper()
-	nb := neighbours{visible: map[string]map[string]bool{}, prepared: map[string]map[string]prepared{}}
-	for _, tap := range readmodeltest.Load(t, rowvisibleTaps, "database.conversations:is_visible_conversation") {
-		in := readmodeltest.Input(t, tap)
-		conv := as[map[string]any](in["conversation"])
-		id := as[string](conv["id"])
-		key := id + visibilityKey(in)
-		answer := as[bool](readmodeltest.Return(t, tap))
-		if nb.visible[tap.Case] == nil {
-			nb.visible[tap.Case] = map[string]bool{}
-		}
-		if prev, seen := nb.visible[tap.Case][key]; seen && prev != answer {
-			t.Fatalf("%s: row %s judged both ways under one option set", tap.Case, key)
-		}
-		nb.visible[tap.Case][key] = answer
-	}
-	for _, tap := range readmodeltest.Load(t, rowprepTaps, "database.conversations:prepare_conversation_for_read") {
-		in := readmodeltest.Input(t, tap)
-		conv := as[map[string]any](in["conversation_data"])
-		id := as[string](conv["id"])
-		p := prepared{err: tap.Error}
-		if row, ok := readmodeltest.Return(t, tap).(map[string]any); ok {
-			p.row = row
-		}
-		if nb.prepared[tap.Case] == nil {
-			nb.prepared[tap.Case] = map[string]prepared{}
-		}
-		nb.prepared[tap.Case][id] = p
-	}
-	return nb
-}
-
-// as is v as a T, or T's zero value when v is not one (an absent or null recorded value).
-func as[T any](v any) T {
-	x, ok := v.(T)
-	if !ok {
-		var zero T
-		return zero
-	}
-	return x
 }
