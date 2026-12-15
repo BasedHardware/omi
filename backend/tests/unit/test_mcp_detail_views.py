@@ -68,6 +68,10 @@ def read(arguments):
     return conversations.get_conversation_by_id(OWNER, {'conversation_id': 'synthetic-long', **arguments})
 
 
+def read_segments(arguments):
+    return read({'format': 'segments', **arguments})
+
+
 def test_outline_anchors_sections_to_the_segments_they_cite(stored):
     stored['structured']['sections'] = [
         {'heading': 'Budget', 'body_markdown': 'b', 'source_segment_ids': ['seg-40', 'seg-12', 'seg-30']},
@@ -85,7 +89,7 @@ def test_outline_anchors_sections_to_the_segments_they_cite(stored):
     assert loose['first_segment'] is None and loose['segment_count'] is None
     assert tool_response_serialized_chars(result) < 5_000
 
-    section = read({'offset': budget['first_segment'], 'max_segments': budget['segment_count']})
+    section = read_segments({'offset': budget['first_segment'], 'max_segments': budget['segment_count']})
     ids = [s['id'] for s in section['conversation']['transcript_segments']]
     assert ids[0] == 'seg-12' and ids[-1] == 'seg-40' and section['truncated'] is True
 
@@ -108,16 +112,16 @@ def test_transcript_reads_do_not_fetch_sections(stored):
 
 
 def test_offset_starts_a_read_that_the_cursor_then_continues(stored):
-    first = read({'offset': 1000, 'max_segments': 200})
+    first = read_segments({'offset': 1000, 'max_segments': 200})
     assert first['conversation']['transcript_segments'][0]['segment_index'] == 1000
-    last = read({'max_segments': 200, 'cursor': first['next_cursor']})
+    last = read_segments({'max_segments': 200, 'cursor': first['next_cursor']})
     assert last['conversation']['transcript_segments'][0]['segment_index'] == 1200
     assert last['conversation']['transcript_segments'][-1]['id'] == 'seg-1299'
     assert last['next_cursor'] is None and last['truncated'] is False
 
 
 def test_offset_at_the_end_is_empty_and_past_it_is_an_argument_error(stored):
-    end = read({'offset': 1300})
+    end = read_segments({'offset': 1300})
     assert end['conversation']['transcript_segments'] == [] and end['truncated'] is False
     with pytest.raises(ToolExecutionError, match='past the end') as error:
         read({'offset': 1301})
@@ -125,10 +129,12 @@ def test_offset_at_the_end_is_empty_and_past_it_is_an_argument_error(stored):
 
 
 def test_a_cursor_wins_over_a_resent_offset(stored):
-    first = read({'offset': 5, 'max_segments': 10})
-    second = read({'offset': 5, 'max_segments': 10, 'cursor': first['next_cursor']})
+    first = read_segments({'offset': 5, 'max_segments': 10})
+    second = read_segments({'offset': 5, 'max_segments': 10, 'cursor': first['next_cursor']})
     assert second['conversation']['transcript_segments'][0]['segment_index'] == 15
-    assert read({'offset': 'junk', 'max_segments': 10, 'cursor': first['next_cursor']})['total_segments'] == 1300
+    assert (
+        read_segments({'offset': 'junk', 'max_segments': 10, 'cursor': first['next_cursor']})['total_segments'] == 1300
+    )
 
 
 @pytest.mark.parametrize('offset', [-1, 2_000_000_000, 'ten', True, 1.5])
@@ -138,14 +144,52 @@ def test_out_of_range_or_malformed_offsets_are_rejected_not_clamped(stored, offs
     assert error.value.code == -32602
 
 
-def test_default_format_keeps_the_cursor_fingerprint_of_plain_paging():
-    filters = conversations._detail_filters({}, 'synthetic-long', 500, 24_000)
+def test_segments_format_keeps_the_cursor_fingerprint_of_plain_paging():
+    filters = conversations._detail_filters({'format': 'segments'}, 'synthetic-long', 500, 24_000)
     assert 'format' not in filters
-    assert conversations._detail_filters({'format': 'lines'}, 'synthetic-long', 500, 24_000)['format'] == 'lines'
+    assert conversations._detail_filters({}, 'synthetic-long', 500, 24_000)['format'] == 'lines'
+
+
+def test_hosted_reads_default_to_lines_and_segments_stay_available(stored, monkeypatch):
+    # Prod 2026-12-14: 30% of by_id and 51% of by_ids reads truncated, mostly in segments.
+    assert detail_views.FORMAT_INPUT['default'] == 'lines'
+    default = read({'max_segments': 100})
+    assert isinstance(default['conversation']['transcript'], str)
+    assert 'transcript_segments' not in default['conversation']
+    assert default['conversation']['transcript_range'] == [0, 99]
+    continued = read({'max_segments': 100, 'cursor': default['next_cursor']})
+    assert continued['conversation']['transcript_range'] == [100, 199]
+
+    explicit = read_segments({'max_segments': 100})
+    assert len(explicit['conversation']['transcript_segments']) == 100
+    assert 'transcript' not in explicit['conversation']
+
+    rows = [long_conversation(count=5)]
+    monkeypatch.setattr(conversations.conversations_db, 'get_mcp_conversations_by_id', lambda *a, **k: rows)
+    (item,) = conversations.get_conversations_by_ids(OWNER, {'conversation_ids': ['synthetic-long']})['conversations']
+    assert isinstance(item['conversation']['transcript'], str)
+    assert 'transcript_segments' not in item['conversation']
+
+
+@pytest.mark.parametrize('fields', [['transcript_segments', 'id'], 'id, transcript_segments'])
+def test_a_transcript_segments_projection_without_format_keeps_segments(stored, fields):
+    page = read({'max_segments': 3, 'fields': fields})
+    assert [s['id'] for s in page['conversation']['transcript_segments']] == ['seg-0', 'seg-1', 'seg-2']
+    continued = read({'max_segments': 3, 'cursor': page['next_cursor'], 'fields': fields})
+    assert continued['conversation']['transcript_segments'][0]['id'] == 'seg-3'
+    assert 'transcript' in read({'max_segments': 3, 'fields': ['transcript']})['conversation']
+
+
+def test_advertised_transcript_tools_default_to_lines():
+    from utils.mcp_server.registry import TOOL_SPECS
+
+    specs = {spec.name: spec for spec in TOOL_SPECS}
+    for name in ('get_conversation_by_id', 'get_conversations_by_ids', 'get_conversations'):
+        assert specs[name].input_schema['properties']['format']['default'] == 'lines'
 
 
 def test_lines_format_is_a_fraction_of_the_segment_json(stored):
-    segments = read({'max_segments': 100})
+    segments = read_segments({'max_segments': 100})
     lines = read({'max_segments': 100, 'format': 'lines'})
     assert len(segments['conversation']['transcript_segments']) == 100
     assert 'transcript_segments' not in lines['conversation']
@@ -160,7 +204,7 @@ def test_lines_pages_continue_in_lines_and_the_cursor_is_bound_to_the_format(sto
     second = read({'format': 'lines', 'max_segments': 100, 'cursor': first['next_cursor']})
     assert second['conversation']['transcript'].startswith('[0:07:10] ')
     with pytest.raises(ToolExecutionError, match='Invalid transcript cursor'):
-        read({'max_segments': 100, 'cursor': first['next_cursor']})
+        read_segments({'max_segments': 100, 'cursor': first['next_cursor']})
 
 
 def test_lines_keep_two_speakers_who_share_a_label_apart():
@@ -258,12 +302,12 @@ def test_page_counter_records_view_format_position_and_more(stored):
     before = value('get_conversation_by_id', 'transcript', 'lines', 'continuation', 'true')
     read({'format': 'lines', 'cursor': first['next_cursor']})
     assert value('get_conversation_by_id', 'transcript', 'lines', 'continuation', 'true') == before + 1
-    before = value('get_conversation_by_id', 'outline', 'segments', 'first', 'false')
+    before = value('get_conversation_by_id', 'outline', 'lines', 'first', 'false')
     read({'view': 'outline'})
-    assert value('get_conversation_by_id', 'outline', 'segments', 'first', 'false') == before + 1
+    assert value('get_conversation_by_id', 'outline', 'lines', 'first', 'false') == before + 1
     # A section read that starts at an offset is still the first page the agent asked for.
     before = value('get_conversation_by_id', 'transcript', 'segments', 'first', 'true')
-    read({'offset': 600, 'max_segments': 10})
+    read_segments({'offset': 600, 'max_segments': 10})
     assert value('get_conversation_by_id', 'transcript', 'segments', 'first', 'true') == before + 1
 
 

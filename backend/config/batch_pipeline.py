@@ -617,7 +617,7 @@ ALLOWANCE_HOLD_RETRY_DEFAULT_SECONDS = 1800
 ALLOWANCE_HOLD_RETRY_MAX_SECONDS = 86400
 
 
-def allowance_hold_retry_seconds() -> int:
+def allowance_hold_retry_seconds(*, gpu: bool = False) -> int:
     """Ship-on re-lease hold for an exhausted plan allowance or usage budget.
 
     An exhausted allowance is durable until the plan changes, so a held unit's
@@ -625,8 +625,11 @@ def allowance_hold_retry_seconds() -> int:
     waits; the scheduler escalation ladder keeps today's behaviour below this
     value. ``60`` restores the former short cycle (steady 300 s after
     escalation). Malformed or out-of-range values keep the default.
+    ``gpu`` (GPU spend admission) reads ``BATCH_ALLOWANCE_GPU_HOLD_RETRY_SECONDS``
+    first, so a host serving both lanes keeps a separate provider-STT hold.
     """
-    raw = os.getenv('BATCH_ALLOWANCE_HOLD_RETRY_SECONDS', '').strip()
+    raw = os.getenv('BATCH_ALLOWANCE_GPU_HOLD_RETRY_SECONDS', '').strip() if gpu else ''
+    raw = raw or os.getenv('BATCH_ALLOWANCE_HOLD_RETRY_SECONDS', '').strip()
     if not raw:
         return ALLOWANCE_HOLD_RETRY_DEFAULT_SECONDS
     try:

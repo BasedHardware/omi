@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
@@ -106,6 +107,10 @@ func routePolicy(method, path string) apix.Policy {
 		p.Headers = []string{"X-Omi-Custody-Repair-Protocol", "X-App-Version"}
 		if path == wait {
 			p.MaxBodyBytes = 1 << 20
+			// Only the per-account poll counter changes: a derived cache. The unit charges it
+			// after the receipt_long_poll check (Cache.Poll), so the shell does not.
+			p.Effect = apix.EffectReadWithCache
+			p.RateLimit = apix.RateLimit{Name: "sync_job_poll", Subject: apix.SubjectCustom, Max: 40, Window: 20 * time.Second, Outage: apix.OutageAllow}
 		}
 	case "/v1/sync-local-files":
 		p.Deprecated = true

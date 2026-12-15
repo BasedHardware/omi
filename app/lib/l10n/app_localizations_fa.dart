@@ -16404,6 +16404,12 @@ class AppLocalizationsFa extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'پایان گفتگو و آموزش';
 
   @override
+  String get voiceProfileOmiPaused => 'دستگاه Omi شما متوقف شده است. برای آموزش صدایتان به Omi، ضبط را ادامه دهید.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'ضبط ادامه نیافت. دوباره تلاش کنید.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'گفتگو تمام نشد. دوباره تلاش کنید.';
 
   @override
@@ -17479,4 +17485,10 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'پروژه';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'در انتظار آپلود';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'فقط روی دستگاه';
 }

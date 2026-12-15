@@ -753,6 +753,32 @@ def test_historical_title_marker_is_retired_only_when_notes_land(overview):
     assert stored.get('summary_due_at') is None
 
 
+@pytest.mark.parametrize('overview', ['', 'A real summary of held speech.'])
+def test_a_held_backlog_summary_is_delivered_not_local_only(enabled, overview):
+    from utils.conversations.processing_trigger import held_summary_authorized
+
+    existing = debt()
+    write = {
+        'status': 'completed',
+        'terminal_no_derived_effects': True,
+        'structured': {'title': 'Held speech', 'overview': overview},
+    }
+    delivery.prepare(write, 'u', now=200)
+    with held_summary_authorized():
+        assert delivery.merge_result(existing, write, 'u', now=300) is None
+    stored = _stored_after_merge(existing, write)
+    assert stored.get('summary_due_at') is None
+    assert stored.get('summary_blocked_reason') != 'local_only'
+    if overview:
+        assert stored['summary_completed_at'] == 300 and stored['summary_title_provenance'] == 'generated'
+    else:
+        assert stored.get('summary_blocked_reason') != 'historical_on_open'
+    # Without the charged lease, the same terminal write is still a local-only block.
+    unauthorized = {**write, 'structured': dict(write['structured'])}
+    delivery.merge_result(existing, unauthorized, 'u', now=300)
+    assert unauthorized['summary_blocked_reason'] == 'local_only'
+
+
 def test_minimum_empty_and_new_rows_keep_their_title_marker_untouched(enabled):
     existing = debt()
     # Another stand-in states its own marker; an empty model result is not notes.

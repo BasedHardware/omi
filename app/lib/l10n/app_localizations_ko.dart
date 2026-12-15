@@ -16173,6 +16173,12 @@ class AppLocalizationsKo extends AppLocalizations {
   String get voiceProfileEndAndTeach => '대화 종료하고 가르치기';
 
   @override
+  String get voiceProfileOmiPaused => 'Omi가 일시정지 상태예요. Omi에게 내 목소리를 가르치려면 녹음을 재개하세요.';
+
+  @override
+  String get voiceProfileCouldNotResume => '녹음을 재개하지 못했어요. 다시 시도하세요.';
+
+  @override
   String get voiceProfileCouldNotEnd => '대화를 종료하지 못했어요. 다시 시도하세요.';
 
   @override
@@ -17236,4 +17242,10 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => '프로젝트';
+
+  @override
+  String get syncDetailsWaitingToUpload => '업로드 대기 중';
+
+  @override
+  String get syncDetailsOnDeviceOnly => '기기에만 저장됨';
 }

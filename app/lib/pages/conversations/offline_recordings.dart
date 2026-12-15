@@ -91,18 +91,17 @@ class OfflineRecordingCache {
 
 /// Derived from the expiry-aware pending-work list, which can differ from
 /// the full inventory. Progress notifications reuse the same snapshot.
+/// Backup copies of saved conversations ([walIsConversationCopy]) are internal custody, never
+/// waiting user work (ruling David 2026-12-14); they still upload and are kept on disk.
 class PendingAudio {
   PendingAudio(this.source) {
     for (final w in source) {
       if (w.status == WalStatus.uploaded) {
         hasUploads = true;
         processingSeconds += max<int>(0, w.seconds);
-      } else if (w.status == WalStatus.miss) {
+      } else if (w.status == WalStatus.miss && !walIsConversationCopy(w)) {
         hasWaiting = true;
-        if (!walIsConversationCopy(w)) {
-          hasNewAudio = true;
-          waitingSeconds += max<int>(0, w.seconds);
-        }
+        waitingSeconds += max<int>(0, w.seconds);
       }
     }
   }
@@ -110,7 +109,6 @@ class PendingAudio {
   final List<Wal> source;
   bool hasUploads = false;
   bool hasWaiting = false;
-  bool hasNewAudio = false;
   int processingSeconds = 0;
   int waitingSeconds = 0;
 }

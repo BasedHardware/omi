@@ -16446,6 +16446,12 @@ class AppLocalizationsBe extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Завяршыць размову і навучыць';
 
   @override
+  String get voiceProfileOmiPaused => 'Ваш Omi прыпынены. Аднавіце запіс, каб навучыць Omi вашаму голасу.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Не ўдалося аднавіць запіс. Паспрабуйце яшчэ раз.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Не ўдалося завяршыць размову. Паспрабуйце яшчэ раз.';
 
   @override
@@ -17522,4 +17528,10 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Праект';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Чакае загрузкі';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Толькі на прыладзе';
 }

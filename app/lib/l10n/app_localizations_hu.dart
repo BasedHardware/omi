@@ -16466,6 +16466,12 @@ class AppLocalizationsHu extends AppLocalizations {
   String get voiceProfileEndAndTeach => 'Beszélgetés befejezése és tanítás';
 
   @override
+  String get voiceProfileOmiPaused => 'Az Omi szünetel. Folytasd a felvételt, hogy megtanítsd az Ominak a hangodat.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Nem sikerült folytatni a felvételt. Próbáld újra.';
+
+  @override
   String get voiceProfileCouldNotEnd => 'Nem sikerült befejezni a beszélgetést. Próbáld újra.';
 
   @override
@@ -17547,4 +17553,10 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekt';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Feltöltésre vár';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Csak az eszközön';
 }
