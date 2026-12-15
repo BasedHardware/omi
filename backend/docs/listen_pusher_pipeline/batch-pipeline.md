@@ -642,11 +642,7 @@ intent or provider budget. Dev retains its existing queue. To roll back queue
 isolation, clear `BATCH_PIPELINE_RECOVERY_TASKS_QUEUE` on integration; keep
 request-based recovery enabled. Queued wakes in either queue remain fenced.
 The maintenance leader can also hand recently admitted, still-held units to the same recovery path
-oldest first. Set `BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS` (60 seconds to six hours) and
-admit the account to `recovery_fresh_dispatch` to enable this pass. The optional
-`BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS` must exceed the fresh window and may extend to
-the seven-day held expiry. It drains older work in batches of one eighth the configured dispatch size.
-Both windows default to off. The ordinary sweep keeps serving other units.
+oldest first. Set `BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS` (60 seconds to six hours) and admit the account to `recovery_fresh_dispatch` to enable this pass. The optional `BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS` must exceed the fresh window and may extend to the seven-day held expiry, draining older work in batches of one eighth the configured dispatch size; both windows default to off while the ordinary sweep keeps serving other units. `BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED` (default off) with `_OWNERS` (`sha256(uid)[:12]` tags or `*`) or `_UNITS` and `_MAX_PER_HOUR` (default 200) returns parked, never-attempted non-language `empty_asr` holds to `quarantined`/`held`; see [parked empty_asr recovery](../runbooks/batch-language-recovery.md#parked-non-language-empty_asr-units).
 
 The target is `BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE` (integration's own HTTPS
 origin, declared separately from the worker audience in dev and prod) plus

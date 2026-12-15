@@ -190,6 +190,17 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'Retire with recovery_candidates when the due recovery inbox replaces both state scans',
         '67710a395e66d1428fca36a632a9b79b944ef189dbd716fbe5bb15b418d54db5',
     ),
+    'database.batch_pipeline_quarantine_recovery.parked_empty_asr_candidates': SelectorException(
+        'Goal: Pipeline',
+        '#28410: parked empty_asr holds have no due clock. Bounded to <= 4 projected pages of <= 64 rows '
+        'only while the parked empty_asr switch and an owner scope are set, with a durable walk cursor; '
+        'unparking moves matching rows out of the parked state',
+        64,
+        'at most 4 projected pages per recovery sweep on the recovery leader, bounded by hourly unpark cap',
+        date(2027, 2, 1),
+        'Delete with the parked empty_asr pass once the parked empty_asr stock is recovered or past day 59',
+        '441dc71c2c6eb5022dcf2c8973eec18c8b9cca24aab40fdee22b73c7cf44309c',
+    ),
     'database.batch_pipeline_quarantine_recovery.held_candidates': _legacy(
         'Legacy held candidate page lacks actionable deadline',
         64,
