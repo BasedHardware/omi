@@ -6,19 +6,21 @@ Joins four inputs and prints a Markdown table plus totals by status:
 
 - PYTHON.json: `[{"method", "path"}]` in Starlette match order (`python_routes.py`).
 - APID_ALL.json, APID_RO.json: `go run ./cmd/apid --dump-routes --mode=all` and `--mode=read-only`.
-- WAVES.json: `backend-go/deploy/apid/waves.json` (2A to 2C).
+- WAVES.json: `backend-go/deploy/apid/waves.json` (2A to 2C). Until Lane A merges it, read it from its branch:
+  `git show origin/lane/apid-rolling-waves:backend-go/deploy/apid/waves.json > waves.json`.
 - TRAFFIC.csv: `service,method,template,requests,request_seconds,...`, one aggregate row per
   collapsed path template (`traffic.sql`). Route templates and counts only; keep it out of Git.
 
 Statuses, first match wins:
-1. `decided.json` (beside this file): decided waves, parity gaps, slices, never-route paths.
+1. `decided.json` (beside this file): decided waves, parity gaps, slices, never-route paths, whole units.
 2. A waves.json route: `in wave 2A|2B|2C`.
 3. apid mounts it read-only: a non-GET is `in wave 2D`; a GET is `ported, wave-ready`, or
    `ported, not wired` when it needs the production activity hook apid does not have yet.
 4. apid has it only in full mode (a write): `ported, not at parity`, as no write has replay parity.
-5. A path literal in a Go package under `internal/api` that no binary imports: `ported, not wired`
-   (inferred from source, method not checked).
-6. Otherwise `not ported`. Traffic that matches no Python route is listed as `(no Python route)`.
+5. A path literal in a Go package under `internal/api` that no binary imports, whose source also names
+   the method: `ported, not wired` (inferred from source; method and path are not paired).
+6. Otherwise `not ported`. Traffic that matches no Python route is listed as `(no Python route)`; the
+   query's `(classes under 50)` remainder is listed as unattributed.
 """
 
 from __future__ import annotations
@@ -57,8 +59,8 @@ def template_regex(path: str) -> re.Pattern:
     )
 
 
-def unwired_literals(go_root: Path) -> dict[str, set[str]]:
-    """Path-like string literals per internal/api package that no cmd/ file imports.
+def unwired_literals(go_root: Path) -> dict[str, tuple[set[str], set[str]]]:
+    """(string literals, HTTP method literals) per internal/api package that no cmd/ file imports.
 
     A route built as `prefix + "tail"` is caught by joining two literals of the same package.
     """
@@ -69,17 +71,21 @@ def unwired_literals(go_root: Path) -> dict[str, set[str]]:
     for pkg in sorted(p for p in (go_root / 'internal' / 'api').iterdir() if p.is_dir()):
         if pkg.name in imported:
             continue
-        lits = set()
+        lits, methods = set(), set()
         for f in pkg.glob('*.go'):
             if not f.name.endswith('_test.go'):
-                lits.update(re.findall(r'"([^"\s]+)"', f.read_text()))
-        out[pkg.name] = {norm(s) for s in lits}
+                text = f.read_text()
+                lits.update(re.findall(r'"([^"\s]+)"', text))
+                methods.update(re.findall(r'"(GET|HEAD|POST|PUT|PATCH|DELETE)"', text))
+        out[pkg.name] = ({norm(s) for s in lits}, methods)
     return out
 
 
-def unwired_unit(path: str, literals: dict[str, set[str]]) -> str | None:
+def unwired_unit(method: str, path: str, literals: dict[str, tuple[set[str], set[str]]]) -> str | None:
     want = norm(path)
-    for unit, lits in literals.items():
+    for unit, (lits, methods) in literals.items():
+        if method not in methods:
+            continue
         if want in lits:
             return unit
         for lit in lits:
@@ -105,12 +111,12 @@ def classify(python, apid_all, apid_ro, waves, decided, literals):
             out[key] = (d['status'], d.get('unit', unit), d.get('note', ''), d)
         elif r['path'] in decided['never_paths']:
             out[key] = ('never', unit, '', None)
-        elif key in wave_of:
-            name, unit = wave_of[key]
-            out[key] = (f'in wave {name}', unit, '', None)
         elif go and unit in by_unit:
             d = by_unit[unit]
             out[key] = (d['status'], unit, d.get('note', ''), None)
+        elif key in wave_of:
+            name, unit = wave_of[key]
+            out[key] = (f'in wave {name}', unit, '', None)
         elif key in ro and r['method'] not in ('GET', 'HEAD'):
             out[key] = ('in wave 2D', unit, 'POST read', None)
         elif key in ro:
@@ -121,7 +127,7 @@ def classify(python, apid_all, apid_ro, waves, decided, literals):
             out[key] = ('ported, not wired', unit, 'needs production activity hook', None)
         elif go:
             out[key] = ('ported, not at parity', unit, 'not mountable read-only', None)
-        elif u := unwired_unit(r['path'], literals):
+        elif u := unwired_unit(r['method'], r['path'], literals):
             out[key] = ('ported, not wired', u, 'package not imported by apid', None)
         else:
             out[key] = ('not ported', '', '', None)
@@ -148,7 +154,11 @@ def join(python, status, traffic):
             st, unit, note, d = (
                 ('never', '', 'CORS preflight', None)
                 if t['method'] == 'OPTIONS'
-                else ('not ported', '', '(no Python route)', None)
+                else (
+                    ('not ported', '', 'unattributed: classes under 50 requests', None)
+                    if t['template'].startswith('(')
+                    else ('not ported', '', '(no Python route)', None)
+                )
             )
         else:
             seen.add(match)

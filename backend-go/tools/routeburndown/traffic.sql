@@ -26,17 +26,23 @@ WITH r AS (
         ELSE s END
       FROM UNNEST(SPLIT(path, '/')) AS s WITH OFFSET o ORDER BY o), '/'), '(none)') AS template
   FROM r
+), g AS (
+  SELECT service, method, template,
+         COUNT(*) AS requests,
+         SUM(latency) AS seconds,
+         COUNTIF(status BETWEEN 200 AND 299) AS s2xx,
+         COUNTIF(status = 404) AS s404,
+         COUNTIF(status = 409) AS s409,
+         COUNTIF(status = 429) AS s429,
+         COUNTIF(status = 503) AS s503,
+         COUNTIF(status >= 500) AS s5xx
+  FROM t
+  GROUP BY service, method, template
 )
-SELECT service, method, template,
-       COUNT(*) AS requests,
-       ROUND(SUM(latency), 1) AS request_seconds,
-       COUNTIF(status BETWEEN 200 AND 299) AS s2xx,
-       COUNTIF(status = 404) AS s404,
-       COUNTIF(status = 409) AS s409,
-       COUNTIF(status = 429) AS s429,
-       COUNTIF(status = 503) AS s503,
-       COUNTIF(status >= 500) AS s5xx
-FROM t
-GROUP BY service, method, template
-HAVING requests >= 50
+-- Classes under 50 requests are read out only as one unattributed remainder per service and method.
+SELECT service, method, IF(requests >= 50, template, '(classes under 50)') AS template,
+       SUM(requests) AS requests, ROUND(SUM(seconds), 1) AS request_seconds,
+       SUM(s2xx) AS s2xx, SUM(s404) AS s404, SUM(s409) AS s409, SUM(s429) AS s429, SUM(s503) AS s503, SUM(s5xx) AS s5xx
+FROM g
+GROUP BY service, method, 3
 ORDER BY requests DESC

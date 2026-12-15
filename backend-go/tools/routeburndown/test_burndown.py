@@ -20,6 +20,8 @@ PYTHON = [
         ('GET', '/v1/action-items'),
         ('PATCH', '/v1/action-items/{action_item_id}'),
         ('POST', '/v1/conversations-v3/reconcile'),
+        ('DELETE', '/v1/conversations-v3/reconcile'),
+        ('GET', '/v1/apps'),
         ('POST', '/v1/conversations/task-presence'),
         ('POST', '/v1/conversations/from-segments'),
     ]
@@ -33,12 +35,23 @@ APID_ALL = [
         ('conversations', 'GET', '/v1/conversations/{conversation_id}', 'pure_read', 'read_only'),
         ('edge', 'POST', '/v1/jit/trigger-feedback', 'pure_read', 'read_only'),
         ('users', 'GET', '/v1/users/profile-lite', 'pure_read', 'read_only'),
+        ('appscatalog', 'GET', '/v1/apps', 'pure_read', 'read_only'),
         ('action-items', 'GET', '/v1/action-items', 'read_with_cache', 'with_activity_hooks'),
         ('action-items', 'PATCH', '/v1/action-items/{id}', 'mutation', 'read_only'),
     ]
 ]
 APID_RO = [dict(r, mountable_in_mode=r['effect'] != 'mutation' and r['auth_activity'] == 'read_only') for r in APID_ALL]
-WAVES = {'waves': [{'name': '2A', 'routes': [{'unit': 'updates', 'method': 'GET', 'pattern': '/v2/firmware/latest'}]}]}
+WAVES = {
+    'waves': [
+        {
+            'name': '2A',
+            'routes': [
+                {'unit': 'updates', 'method': 'GET', 'pattern': '/v2/firmware/latest'},
+                {'unit': 'appscatalog', 'method': 'GET', 'pattern': '/v1/apps'},
+            ],
+        }
+    ]
+}
 DECIDED = {
     'routes': [
         {'method': 'GET', 'path': '/v2/desktop/update-policy', 'unit': 'updates', 'status': 'serving'},
@@ -57,6 +70,7 @@ DECIDED = {
             'unit': 'pipelinehttp',
             'status': 'in wave SCA-9190',
         },
+        {'unit': 'appscatalog', 'status': 'ported, not at parity', 'note': 'refuses incumbent env'},
     ],
     'never_paths': ['/health'],
 }
@@ -69,6 +83,7 @@ TRAFFIC = [
         ('backend-sync', 'POST', '/v1/{id}/reconcile', 200, 400.0),
         ('backend', 'OPTIONS', '/v1/conversations', 30, 0.0),
         ('backend', 'GET', '/favicon.ico', 20, 0.0),
+        ('backend', 'GET', '(classes under 50)', 10, 1.0),
     ]
 ]
 
@@ -78,7 +93,7 @@ def go_tree(root: Path) -> Path:
     for rel, text in {
         'cmd/apid/main.go': 'import "github.com/BasedHardware/omi/backend-go/internal/api/wired"\n',
         'internal/api/wired/unit.go': 'var p = "/v1/conversations/from-segments"\n',
-        'internal/api/pipe/unit.go': 'const v3 = "/v1/conversations-v3/"\nvar a = v3 + "reconcile"\n',
+        'internal/api/pipe/unit.go': 'const v3 = "/v1/conversations-v3/"\nvar a = route("POST", v3 + "reconcile")\n',
         'internal/api/pipe/unit_test.go': 'var t = "/v1/conversations/from-segments"\n',
     }.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -105,6 +120,10 @@ class BurndownTest(unittest.TestCase):
         self.assertEqual(self.st('PATCH', '/v1/action-items/{action_item_id}'), 'ported, not at parity')
         self.assertEqual(self.st('POST', '/v1/conversations-v3/reconcile'), 'ported, not wired')
         self.assertEqual(self.status[('POST', '/v1/conversations-v3/reconcile')][1], 'pipe')
+        # A method the unwired package never names is not ported, even when the path matches.
+        self.assertEqual(self.st('DELETE', '/v1/conversations-v3/reconcile'), 'not ported')
+        # A whole-unit decision outranks a wave entry.
+        self.assertEqual(self.st('GET', '/v1/apps'), 'ported, not at parity')
         self.assertEqual(self.st('POST', '/v1/conversations/task-presence'), 'in wave SCA-9190')
         # Wired package literals and test files never count as "not wired".
         self.assertEqual(self.st('POST', '/v1/conversations/from-segments'), 'not ported')
@@ -128,13 +147,17 @@ class BurndownTest(unittest.TestCase):
         )
         self.assertEqual(rows[('backend', 'OPTIONS', '/v1/conversations', 'never')]['note'], 'CORS preflight')
         self.assertEqual(rows[('backend', 'GET', '/favicon.ico', 'not ported')]['note'], '(no Python route)')
+        self.assertEqual(
+            rows[('backend', 'GET', '(classes under 50)', 'not ported')]['note'],
+            'unattributed: classes under 50 requests',
+        )
         # A route without traffic still has its row.
         self.assertEqual(rows[('-', 'GET', '/v1/users/profile-lite', 'ported, wave-ready')]['requests'], 0)
         self.assertEqual(sum(r['requests'] for r in rows.values()), sum(t['requests'] for t in TRAFFIC))
 
     def test_totals(self):
         out = burndown.render(burndown.join(PYTHON, self.status, TRAFFIC))
-        self.assertIn('| in wave SCA-9191 | 1 | 300 | 37.50% | 30 | 6.59% |', out)
+        self.assertIn('| in wave SCA-9191 | 1 | 300 | 37.04% | 30 | 6.58% |', out)
         self.assertIn('| **total** |', out)
 
 
