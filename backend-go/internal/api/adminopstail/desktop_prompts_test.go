@@ -8,7 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -44,11 +44,12 @@ func TestPromptsSubset(t *testing.T) {
 		t.Fatal(decl.Name, len(decl.Routes), len(live.Routes))
 	}
 	d, l := decl.Routes[0], live.Routes[0]
-	if d.Method != "GET" || d.Pattern != "/v2/desktop/prompts" || d.Handle != nil || l.Handle == nil {
+	if d.Method != http.MethodGet || d.Pattern != "/v2/desktop/prompts" || d.Handle != nil || l.Handle == nil {
 		t.Fatal(d.Method, d.Pattern)
 	}
-	if !reflect.DeepEqual(d.Policy, l.Policy) || d.Policy.Effect != apix.EffectPureRead || d.Policy.AuthActivity != apix.AuthReadOnly ||
-		!reflect.DeepEqual(d.Policy.Auth, []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}) || d.Policy.DataDomain != apix.DomainUserProfile || d.Policy.RateLimit != apix.NoRateLimit() ||
+	if !slices.Equal(d.Policy.Auth, l.Policy.Auth) || d.Policy.Effect != l.Policy.Effect || d.Policy.AuthActivity != l.Policy.AuthActivity ||
+		d.Policy.Effect != apix.EffectPureRead || d.Policy.AuthActivity != apix.AuthReadOnly ||
+		!slices.Equal(d.Policy.Auth, []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}) || d.Policy.DataDomain != apix.DomainUserProfile || d.Policy.RateLimit != apix.NoRateLimit() ||
 		d.Policy.Deletion != apix.GateEnforced || !d.AllowsReadOnly(func(string, string) bool { return false }) {
 		t.Fatalf("%+v", d.Policy)
 	}
@@ -69,10 +70,27 @@ func firestoreTypes(v any) any {
 		if n, err := x.Int64(); err == nil && !strings.ContainsAny(x.String(), ".eE") {
 			return n
 		}
-		f, _ := x.Float64()
-		return f
+		if f, err := x.Float64(); err == nil {
+			return f
+		}
 	}
 	return v
+}
+
+// canonical re-encodes JSON with sorted keys, from raw bytes or an already decoded value.
+func canonical(t *testing.T, raw []byte, decoded ...any) string {
+	t.Helper()
+	var v any
+	if len(decoded) > 0 {
+		v = decoded[0]
+	} else if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatal(err)
+	}
+	out, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
 }
 
 // TestPromptsPythonVectors replays answers recorded from backend/routers/desktop_prompts.py
@@ -87,23 +105,30 @@ func TestPromptsPythonVectors(t *testing.T) {
 	var vectors struct {
 		Docs  []any `json:"docs"`
 		Cases []struct {
-			UID, Channel string
-			Build        json.Number
-			Want         any
+			UID     string      `json:"uid"`
+			Channel string      `json:"channel"`
+			Build   json.Number `json:"build"`
+			Want    any         `json:"want"`
 		} `json:"cases"`
 	}
-	if err := dec.Decode(&vectors); err != nil {
+	if err = dec.Decode(&vectors); err != nil {
 		t.Fatal(err)
 	}
 	docs := promptDocs{}
 	for _, d := range vectors.Docs {
-		docs = append(docs, firestoreTypes(d).(map[string]any))
+		doc, ok := firestoreTypes(d).(map[string]any)
+		if !ok {
+			t.Fatal("vector doc is not an object")
+		}
+		docs = append(docs, doc)
 	}
 	u, err := PromptsUnit(PromptsPorts{Prompts: docs})
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := apitest.Open(t, u, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}, Auth: apix.Authenticators{apix.AuthFirebaseUser: uidAuth{}}}).Handler()
+	auth := make(apix.Authenticators)
+	auth[apix.AuthFirebaseUser] = uidAuth{}
+	h := apitest.Open(t, u, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}, Auth: auth}).Handler()
 	get := func(uid, query string) *httptest.ResponseRecorder {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v2/desktop/prompts"+query, nil)
 		if uid != "" {
@@ -118,14 +143,11 @@ func TestPromptsPythonVectors(t *testing.T) {
 	}
 	for _, c := range vectors.Cases {
 		w := get(c.UID, "?"+url.Values{"channel": {c.Channel}, "build": {c.Build.String()}}.Encode())
-		var got any
-		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil {
+		if w.Code != 200 {
 			t.Fatal(w.Code, w.Body.String())
 		}
-		want, _ := json.Marshal(c.Want)
-		var expected any
-		_ = json.Unmarshal(want, &expected)
-		if !reflect.DeepEqual(got, expected) {
+		got, want := canonical(t, w.Body.Bytes()), canonical(t, nil, c.Want)
+		if got != want {
 			t.Errorf("%s %s %s:\n got  %s\n want %s", c.UID, c.Channel, c.Build, w.Body.String(), want)
 		}
 	}

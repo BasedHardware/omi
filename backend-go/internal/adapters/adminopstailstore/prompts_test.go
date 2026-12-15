@@ -24,7 +24,7 @@ func TestPromptsCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.NewPrompts(nil, stepClock{&now}); err == nil {
+	if _, err = store.NewPrompts(nil, stepClock{&now}); err == nil {
 		t.Fatal("nil docs accepted")
 	}
 	put(t, b, "desktop_prompts/one", api.Object{"active": true, "type": "stars", "question": "Q", "secret": "x"})
@@ -36,11 +36,11 @@ func TestPromptsCache(t *testing.T) {
 	}
 	put(t, b, "desktop_prompts/two", api.Object{"active": true, "type": "nps", "question": "Q"})
 	now = now.Add(store.PromptsTTL - time.Millisecond)
-	if rows, _ = p.Prompts(t.Context(), c); len(rows) != 1 {
+	if rows, err = p.Prompts(t.Context(), c); err != nil || len(rows) != 1 {
 		t.Fatal("cache missed inside TTL", rows)
 	}
 	now = now.Add(time.Millisecond)
-	if rows, _ = p.Prompts(t.Context(), c); len(rows) != 2 {
+	if rows, err = p.Prompts(t.Context(), c); err != nil || len(rows) != 2 {
 		t.Fatal("cache served past TTL", rows)
 	}
 }
