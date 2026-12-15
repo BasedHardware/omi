@@ -197,18 +197,18 @@ func TestSuggestableMatchesPython(t *testing.T) {
 					t.Fatalf("allowed %v, Python %v", slices.Sorted(maps.Keys(got)), want)
 				}
 			case *c.Error == "exhausted":
-				if !errors.Is(err, ErrBudgetExhausted) {
+				if !errors.Is(err, readmodel.ErrBudgetExhausted) {
 					t.Fatalf("error %v, want budget exhaustion", err)
 				}
 			default: // Python raised; filter_segments answers set()
-				if err == nil || errors.Is(err, ErrBudgetExhausted) {
+				if err == nil || errors.Is(err, readmodel.ErrBudgetExhausted) {
 					t.Fatalf("error %v, want a non-budget error (Python: %s)", err, *c.Error)
 				}
 			}
 			if b.Charged != c.Charged {
 				t.Fatalf("charged %d reads, Python %d", b.Charged, c.Charged)
 			}
-			if err != nil && !strings.HasPrefix(err.Error(), "voicefacts: ") {
+			if err != nil && !errors.Is(err, readmodel.ErrBudgetExhausted) && !strings.HasPrefix(err.Error(), "voicefacts: ") {
 				t.Fatalf("error %q is not one of this package's", err)
 			}
 		})
@@ -237,7 +237,7 @@ func TestReadDeadlineIsExhaustion(t *testing.T) {
 		err  error
 		want error
 	}{
-		{"deadline", fmt.Errorf("get: %w", context.DeadlineExceeded), ErrBudgetExhausted},
+		{"deadline", fmt.Errorf("get: %w", context.DeadlineExceeded), readmodel.ErrBudgetExhausted},
 		{"other", errors.New("unavailable"), nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -250,7 +250,7 @@ func TestReadDeadlineIsExhaustion(t *testing.T) {
 			}
 			b := c.budget(now)
 			_, err := suggestable(failing, v.UID, crypt.New(v.Secret), clock.Fixed{T: now}, b)
-			if tc.want != nil && !errors.Is(err, tc.want) || tc.want == nil && (err == nil || errors.Is(err, ErrBudgetExhausted)) {
+			if tc.want != nil && !errors.Is(err, tc.want) || tc.want == nil && (err == nil || errors.Is(err, readmodel.ErrBudgetExhausted)) {
 				t.Fatalf("error %v", err)
 			}
 			if b.Charged != 1 {

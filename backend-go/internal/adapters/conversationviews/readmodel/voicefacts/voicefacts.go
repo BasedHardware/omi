@@ -41,11 +41,6 @@ const (
 	minRPC        = 50 * time.Millisecond // LIST_READ_MIN_RPC_SECONDS
 )
 
-// ErrBudgetExhausted is Python's ListReadBudgetExhausted: the request's document or time
-// budget ran out during these reads. filter_segments re-raises it, so the row is cut and the
-// page is truncated; every other error is one Python's filter_segments answers with set().
-var ErrBudgetExhausted = errors.New("voicefacts: list read budget exhausted")
-
 var (
 	errIndex     = errors.New("voicefacts: invalid recurring profile index")
 	errTimestamp = errors.New("voicefacts: profile timestamp out of range")
@@ -126,7 +121,9 @@ func suggestable(get getter, uid string, c crypt.Codec, clk clock.Clock, b *read
 	return allowed, nil
 }
 
-// reader is budgeted_document_get on a non-strict ListReadBudget. Python bounds each get by
+// reader is budgeted_document_get on a non-strict ListReadBudget. readmodel.ErrBudgetExhausted
+// is Python's ListReadBudgetExhausted: filter_segments re-raises it, so the row is cut and the
+// page truncated; every other error is one filter_segments answers with set(). Python bounds each get by
 // the budget's remaining time; here the read transaction's context carries that bound (the
 // integration opens ReadTenant with a context that ends at Budget.ReadDeadline), and a read
 // that hits it is budget exhaustion, as Python maps DeadlineExceeded.
@@ -138,20 +135,20 @@ type reader struct {
 
 func (r reader) doc(path []string) (map[string]any, error) {
 	if r.b != nil && r.b.ReadDeadline.Sub(r.clk.Now()) <= minRPC { // rpc_timeout
-		return nil, ErrBudgetExhausted
+		return nil, readmodel.ErrBudgetExhausted
 	}
 	var fields map[string]any
 	found, err := r.get(path, &fields)
 	if err != nil {
 		if r.b != nil && errors.Is(err, context.DeadlineExceeded) {
-			return nil, ErrBudgetExhausted
+			return nil, readmodel.ErrBudgetExhausted
 		}
 		return nil, fmt.Errorf("voicefacts: read: %w", err)
 	}
 	if found && r.b != nil { // charge(1), then check()
 		r.b.Charged++
 		if r.b.Charged > r.b.MaxDocuments || !r.clk.Now().Before(r.b.ReadDeadline) {
-			return nil, ErrBudgetExhausted
+			return nil, readmodel.ErrBudgetExhausted
 		}
 	}
 	return fields, nil
