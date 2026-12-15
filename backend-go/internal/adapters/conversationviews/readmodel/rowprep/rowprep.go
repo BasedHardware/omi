@@ -74,6 +74,9 @@ func Prepare(s readmodel.Stored, t readmodel.Transcript, owner string, c crypt.C
 	if err != nil {
 		return nil, false, err
 	}
+	if err := projectCorrections(titled, facts.Overlay, reveal); err != nil {
+		return nil, false, err
+	}
 	return readmodel.Row(titled), true, nil
 }
 

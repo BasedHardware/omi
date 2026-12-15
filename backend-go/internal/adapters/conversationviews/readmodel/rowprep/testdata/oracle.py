@@ -744,6 +744,132 @@ case(
     base_row(structured={'title': 'x'}, relevance_decision='discard', started_at=START),
 )
 
+# ---- cases: transcript corrections and translations -----------------------------------------
+
+import hashlib  # noqa: E402
+
+from models.transcript_segment import legacy_conversation_segment_id  # noqa: E402
+
+
+def fix(index, before, after, *, kind='term', segment_id=None, start=None, **extra):
+    row = {
+        'undone': False,
+        'segment_index': index,
+        'segment_id': f'seg-{index}' if segment_id is None else segment_id,
+        'start': float(index * 5) if start is None else start,
+        'before': before,
+        'after': after,
+        'kind': kind,
+        'source': 'user',
+        'change_id': 'chg-1',
+        'created_at': START,
+    }
+    row.update(extra)
+    return row
+
+
+def sha(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+SPOKEN = [
+    segment(0, 'Omis Omi_ Omi. éOmi Omi'),
+    segment(1, 'Talk to omi later.'),
+    segment(2, 'Leave this alone.'),
+]
+CORRECTED = dict(has_transcript_corrections=True, transcript_segments=SPOKEN)
+case(
+    'rowprep-corrections-inline-overlay',
+    base_row(transcript_correction_overlay={'sealed': 'doc'}, **CORRECTED),
+    overlay=[fix(0, 'Omi', 'OMI'), fix(1, 'Talk to omi later.', 'Talk to Omi later.', kind='transcript')],
+)
+case(
+    'rowprep-corrections-stored-overlay',
+    base_row(**CORRECTED),
+    overlay=[fix(0, 'Omi', 'OMI'), fix(2, 'alone', 'be', undone=True), fix(-1, 'this', 'that', start=10.0,
+                                                                           segment_id='seg-2')],
+)
+case('rowprep-corrections-anchor-changed', base_row(**CORRECTED), overlay=[fix(0, 'Omi', 'OMI', segment_id='seg-9')])
+case('rowprep-corrections-start-changed', base_row(**CORRECTED), overlay=[fix(0, 'Omi', 'OMI', start=99.0)])
+case('rowprep-corrections-index-beyond', base_row(**CORRECTED), overlay=[fix(7, 'Omi', 'OMI')])
+case(
+    'rowprep-corrections-input-changed',
+    base_row(**CORRECTED),
+    overlay=[fix(1, 'Something else.', 'x', kind='transcript')],
+)
+case('rowprep-corrections-not-a-map', base_row(**CORRECTED), overlay=['not a correction'])
+case('rowprep-corrections-overlay-failed', base_row(**CORRECTED), overlay=FAIL)
+case('rowprep-corrections-overlay-budget', base_row(**CORRECTED), overlay=BUDGET)
+case(
+    'rowprep-corrections-stored-original-restored',
+    base_row(has_transcript_corrections=True,
+             transcript_segments=[segment(0, 'Projected text.', original_text='Spoken text.')]),
+    overlay=FAIL,
+)
+case('rowprep-corrections-no-transcript', base_row(has_transcript_corrections=True), overlay=[fix(0, 'a', 'b')])
+case('rowprep-corrections-flag-off', base_row(transcript_segments=SPOKEN), overlay=[fix(0, 'Omi', 'OMI')])
+LEGACY = [{'text': 'Legacy omi row.', 'start': 0.0, 'end': 2.0}]
+case(
+    'rowprep-corrections-legacy-anchor',
+    base_row(has_transcript_corrections=True, transcript_segments=LEGACY),
+    overlay=[
+        fix(0, 'omi', 'Omi', segment_id=legacy_conversation_segment_id('conv-1', 0), start=0.0,
+            legacy_anchor=True, conversation_id='conv-1')
+    ],
+)
+case(
+    'rowprep-corrections-replacement-not-text',
+    base_row(**CORRECTED),
+    overlay=[fix(2, 'absent-term', 5), fix(0, 'Omi', 7)],
+)
+case(
+    'rowprep-corrections-replacement-not-text-unmatched',
+    base_row(**CORRECTED),
+    overlay=[fix(2, 'absent-term', 5)],
+)
+TRANSLATED = [
+    segment(0, 'Hello omi.', translations=[
+        {'lang': 'es', 'text': 'Hola Omi.'},
+        {'lang': 'fr', 'text': 'Bonjour omi.'},
+        {'lang': 'de', 'text': 'Hallo omi.'},
+    ]),
+    segment(1, 'Plain words.', translations=[{'lang': 'de', 'text': 'Schlichte Worte.'}, {'lang': 'it', 'text': 'x'}]),
+    segment(2, 'No translations.', translations=None),
+    {'text': 'Legacy translated.', 'start': 15.0, 'end': 16.0, 'translations': [{'lang': 'pt', 'text': 'Legado.'}]},
+]
+MATERIALIZED = {
+    'seg-0': {'es': {'source': sha('Hello Omi.'), 'translation': sha('Hola Omi.')},
+              'fr': {'source': sha('Hello omi.'), 'translation': sha('Bonjour omi.')}},
+    'seg-1': {'it': 'not a map'},
+    legacy_conversation_segment_id('conv-1', 3): {'pt': {'source': sha('Legacy translated.'),
+                                                         'translation': sha('Legado.')}},
+}
+for form, stored in (('inline', MATERIALIZED), ('compressed', zipped_json(MATERIALIZED)),
+                     ('encrypted', sealed_json(MATERIALIZED)), ('corrupt', b'not zlib')):
+    case(
+        f'rowprep-translations-{form}',
+        base_row(has_transcript_corrections=True, transcript_segments=TRANSLATED,
+                 translation_materializations=stored),
+        overlay=[fix(0, 'omi', 'Omi')],
+    )
+case(
+    'rowprep-translations-segment-without-text',
+    base_row(has_transcript_corrections=True,
+             transcript_segments=[{'id': 'seg-0', 'start': 0.0, 'translations': [{'lang': 'es', 'text': 'x'}]}]),
+    overlay=[],
+)
+case(
+    'rowprep-corrections-enhanced',
+    base_row(
+        data_protection_level='enhanced',
+        has_transcript_corrections=True,
+        transcript_segments=sealed_json(SPOKEN),
+        transcript_segments_compressed=True,
+    ),
+    transcript=('encrypted', 'ok', SPOKEN),
+    overlay=[fix(0, 'Omi', 'OMI')],
+)
+
 
 if __name__ == '__main__':
     json.dump([run(spec) for spec in CASES], sys.stdout, indent=1, sort_keys=True)
