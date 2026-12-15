@@ -157,7 +157,7 @@ def test_observation_feeds_the_gate(monkeypatch):
     _, health = wave_observe.pods({'items': [pod(memory='1Gi')]}, 'a 1m 100Mi')
     obs.update(revisions=[REVISION], pods=health, window={'start': '2026-12-15T16:39:10Z', 'end': '2026-12-15T17:39:10Z'})
     result = wave_plan.gate(obs, 'receipts-wait', REVISION, 10)
-    assert result['decision'] == 'ADVANCE' and result['to_weight'] == 50
+    assert result['decision'] == 'ADVANCE' and result['to_weight'] == 100
     assert result['routes'] == {'POST /v2/sync-local-files/receipts/wait': 'url'}
 
 

@@ -146,7 +146,7 @@ the canary and incumbent arms by backend service:
 | p99 latency | ≤ 1000 ms and ≤ max(1.25 × incumbent, incumbent + 50 ms) |
 | Parity (body and headers against Python, `scripts/parity`) | 0 mismatches; `Content-Type: application/json` |
 | Non-GET on the canary arm | 405, with an exception for OPTIONS at 200 or 400 |
-| Data | ≥ 60 min, ≥ 300 canary requests, ≥ 1 parity sample, else HOLD |
+| Data | ≥ 15 min (`ruling: R-20261215-01`), ≥ 300 canary requests, ≥ 1 parity sample, else HOLD |
 
 From that same load-balancer window, supply
 `canary.non_get` as `{"requests": 5, "status_405": 3, "options_status_200_or_400": 2}`.
@@ -169,7 +169,8 @@ at once. The planner verifies that destination at every stage.
 
 ### Python handler deletion readiness
 
-Once 100% has passed a full gate window and one more day without rollback,
+Once 100% has run 2 h clean (`ruling: R-20261215-01`; the gate's own window and request
+minimum are the physics clock, and the inverse stays one map write until the deletion merges),
 delete `get_desktop_update_policy_endpoint` (`@router.get("/v2/desktop/update-policy")`)
 in `backend/routers/updates.py`, with its `DesktopUpdatePolicyResponse` model
 and tests in `backend/tests/unit/test_desktop_updates.py`. Keep
@@ -180,7 +181,8 @@ Python handler is the inverse and must stay deployable.
 
 Ruling `event:ev-73f94d3ea8b259915710` (David, 2026-12-14T21:16Z): low-QPS read-only routes
 fast-track `10% for 1h, clean -> 100%`, batched by domain unit instead of one route through
-four stages. `waves.json` is the contract and `wave_plan.py` stages it (`test_wave_plan.py`).
+four stages. `ruling: R-20261215-01` (2026-12-15) cut that window to 15 minutes plus the wave's
+request minimum. `waves.json` is the contract and `wave_plan.py` stages it (`test_wave_plan.py`).
 update-policy keeps its own `canary.py` stages, and no wave may take its path.
 
 ### Where the 110 stand
@@ -370,7 +372,8 @@ an `error`. `done.json` keeps the final operation for evidence.
    `"equivalent": true`.
 5. Apply, fenced by the fingerprint in `converted.json`: `write_map PUT converted.json`. A 412
    means someone else wrote the map; start again from step 1.
-6. Soak for 24 h against the prior day:
+6. Traffic-symmetry check for 15 min (`ruling: R-20261215-01`; the rollback in step 7 is one
+   PUT), against the same window of the prior day:
    - per-backend `loadbalancing.googleapis.com/https/request_count` and its 4xx/5xx share
      within range;
    - apid still receives exactly its staged routes (update-policy at 100%);
@@ -394,7 +397,7 @@ Each wave lists its whole cumulative `canary.allowlist`, and each is one path ru
 | 2B | `edge`, `entitlements`, `goals`, `insights` (loaded; none of its routes is in 2B), `staged-tasks`, `users`, `action-items`, `user-content`, `telemetry` | 30 | edge: `/v1/health` (GET, HEAD), `/v1/static-map`, `/v1/jit/knowledge-ledger/{prompt,mirror}-snapshot`, `/v1/jit/rollout-decision`, `/v1/jit/trigger-snapshot`, `/v1/proactivity/feed`, `/v1/flags`, `/v1/trends`, `/v1/frame-requests/temporary/*`; updates: `/v2/desktop/releases/*`; entitlements: `/v1/users/me/{paywall,trial,usage}`, `/v1/users/me/llm-usage/{top-features,total}`; goals: `/v1/goals/all`, `/v1/goals/canonical/list`, `/v1/daily-score`, `/v1/scores`; staged-tasks: `/v1/candidates/control`; users: `/v1/users/profile`, `/v1/users/available-languages`; action-items: `/v1/action-items/shared/*`; user-content: `/v1/daily-summaries/*`; telemetry: `/v1/announcements/{changelogs,features,general,all}` | (`/v1/knowledge-graph/canonical` and `/v1/telemetry/client/aggregates` are out: see below)
 | 2C | `review`, `chat-sessions`, `conversations` (loaded; none of its routes is in 2C) | 3 | `/v1/entities`, `/v1/review/changes`, `/v1/users/stats/chat-messages` (`/v1/conversations/count`, `/v1/conversations/hidden-noise-counts`, `/v2/desktop/messages/reconcile` and `/v1/review/open-loops` are out: see below) |
 | 2D | none | 9 (POST) | desktop: `/v2/agent/provision`, `/v2/agent/vm/stop-self`; edge: `/v1/jit/trigger-feedback`, `/v1/jit/proactivity/reservations`, `/v1/proactivity/items/*` (`{item_id}/outcomes`); staged-tasks: `/v1/staged-tasks/migrate`, `/v1/staged-tasks/migrate-conversation-items`, `/v1/action-items/restore-legacy-conversation-items`, `/v1/candidates/migrate-staged` |
-| receipts-wait | `synchttp-receipts-wait` | 1 (POST) | `/v2/sync-local-files/receipts/wait`, stages 0, 10, 50, 100 |
+| receipts-wait | `synchttp-receipts-wait` | 1 (POST) | `/v2/sync-local-files/receipts/wait`, stages 0, 10, 100 (the default; `ruling: R-20261215-01`) |
 | P1 | none (`conversations` already loads) | 1 | route rules only: `GET /v1/conversations` with `statuses` exact `in_progress`, `limit` exact `1` and `offset` exact `0` (the capture poll) |
 | P2 | none | 1 | route rules only: `GET /v1/conversations/{conversation_id}` with `status_poll` exact `1` (the detail status poll) |
 
@@ -635,7 +638,7 @@ marker, a get.
    block the 2B/2C install too. It is loaded in its own approved install.
 3. `omi-deployer` steps the map one stage at a time:
    `python3 wave_plan.py plan MAP.json --wave 2A --from-weight 0 --to-weight 10`, then `10 -> 100`
-   (receipts-wait: `10 -> 50 -> 100`).
+   (every wave, receipts-wait included: no intermediate rung, `ruling: R-20261215-01`).
    The plan refuses a skipped stage, drift, and a live rule that already names a wave path or sits
    under a wave `/*`. It also refuses any wave path that does not fall through to `backend`.
    `/v4/listen`, the sync service's rule and other services' rules are never touched.
@@ -649,7 +652,7 @@ header parity is the pre-merge parity suite's job (`scripts/parity`); the live g
 a wrong body served with the right status.
 
 At the `ro-prod` tier (`source ~/.local/bin/gcp-agent-env.sh ro-prod`), with a window that
-ended at least 5 minutes ago (60 minutes for a stage decision):
+ended at least 5 minutes ago (15 minutes for a stage decision, `ruling: R-20261215-01`):
 
 ```
 python3 wave_observe.py --wave 2A --weight 10 --start <UTC> --end <UTC> [--baseline PREVIOUS_OBS.json] > OBS.json
@@ -728,26 +731,27 @@ paths). `dailyRequests` holds that volume, its 2xx/3xx share (`successes`) and i
 to 2026-12-15T15:00Z at `ro-prod`, one aggregate query that classifies each `backend` request by
 the waves' own rules and scanned 6.5 GB (about $0.04).
 
-**Request minimum per wave** (lead decision on SCA-9164, 2026-12-15). A stage needs
-`minCanaryRequests`: half the logged rows its first stage (10% for one hour) should show, from
-the wave's 24 h traffic as Logging keeps it (a tenth of the successes and 429s, every other error;
-`wave_plan.logged_daily`). It is at least 10 and at most 300; every other limit is unchanged.
+**Request minimum per wave** (lead decision on SCA-9164, 2026-12-15; window `ruling: R-20261215-01`).
+A stage needs `minCanaryRequests`: half the logged rows its first stage (10% for 15 minutes,
+canary.json's `minWindowMinutes`) should show, from the wave's 24 h traffic as Logging keeps it
+(a tenth of the successes and 429s, every other error; `wave_plan.logged_daily`). It is at least
+10 and at most 300; every other limit is unchanged. A stage that has not reached its minimum
+HOLDs until it does: the request count is the clock.
 
-| Wave | 24 h requests (sink) | 2xx/3xx | Logged rows a day | Expected in the 10% hour | Minimum |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 2A | 125,699 | 70,882 | 61,905 | 258 | 128 |
-| 2B | 1,717,692 | 1,714,604 | 174,548 | 727 | 300 |
-| 2C | 692 | 692 | 69 | 0.3 | refused, see below |
-| 2D | 29 | 29 | 3 | 0.01 | refused, see below |
-| receipts-wait | 2,238,272 | 2,237,942 (429s: 5) | 224,124 | 934 | 300 |
-| P1 | 2,691,485 | 2,691,464 | 269,167 | 1,122 | 300 |
-| P2 | 28,552 | 25,416 | 5,678 | 24 | 11 |
+| Wave | 24 h requests (sink) | 2xx/3xx | Logged rows a day | Expected in the 10% hour | Expected in 15 min | Minimum |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2A | 125,699 | 70,882 | 61,905 | 258 | 64 | 32 |
+| 2B | 1,717,692 | 1,714,604 | 174,548 | 727 | 182 | 90 |
+| 2C | 692 | 692 | 69 | 0.3 | 0.1 | refused, see below |
+| 2D | 29 | 29 | 3 | 0.01 | 0.003 | refused, see below |
+| receipts-wait | 2,238,272 | 2,237,942 (429s: 5) | 224,124 | 934 | 233 | 116 |
+| P1 | 2,691,485 | 2,691,464 | 269,167 | 1,122 | 280 | 140 |
+| P2 | 28,552 | 25,416 | 5,678 | 24 | 6 | 10 (floor; about 25 min) |
 
 2B's count includes `GET`/`HEAD /v1/health`, which the sink leaves out: 132,345, estimated from
-13,234 logged 200s and 5 errors. Every minimum but P2's (12 to 11) is unchanged: the earlier
-counts were themselves logged rows. A wave expecting fewer logged rows than the floor (2C, 2D)
-cannot be planned forward without `--accept-low-traffic "<who accepted>"`, which `plan` echoes on
-stderr for the stage receipt.
+13,234 logged 200s and 5 errors. A wave expecting fewer logged rows than the floor in a whole
+10% hour (2C, 2D) cannot be planned forward without `--accept-low-traffic "<who accepted>"`,
+which `plan` echoes on stderr for the stage receipt.
 
 **Latency cap per wave** (lead decision on SCA-9164, 2026-12-15). The p99 limit is
 `min(maxP99Ms, max(1.25 x incumbent, incumbent + 50 ms))` in the same window, so the ratio binds
@@ -905,7 +909,7 @@ write_map() {
 6. `ro-prod`: describe again; `current` must print `T`.
 7. `ro-prod`, early read: about 5 minutes after the write ended (plus the 5-minute log lag),
    `wave_observe.py` over that short window and `gate`. `ROLLBACK` here acts at once (step 9).
-8. `ro-prod`, decision: after at least 60 minutes, `wave_observe.py` over the stage's window
+8. `ro-prod`, decision: after at least 15 minutes (`ruling: R-20261215-01`) and the wave's request minimum, `wave_observe.py` over the stage's window
    (`--baseline` the previous stage's OBS.json at 100%) and `gate`. `ADVANCE` means step 2 for
    the next stage; `HOLD` means wait and observe again; `SERVING` closes the wave.
 9. On `ROLLBACK`: `plan --from-weight T --to-weight 0 > inverse.json` from a fresh describe, and

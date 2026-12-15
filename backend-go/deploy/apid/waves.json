@@ -217,7 +217,6 @@
     {
       "name": "receipts-wait",
       "dailyRequests": {"count": 2238272, "successes": 2237942, "throttled": 5, "source": "BigQuery sink cloud_run_logs.run_googleapis_com_requests_* (complete; Logging keeps 10% of 2xx/3xx), service backend, host api.omi.me, 2026-12-14T15:00Z to 2026-12-15T15:00Z, read 2026-12-15 at ro-prod, query in README 'Volumes'"},
-      "stages": [0, 10, 50, 100],
       "slo": {"maxP99Ms": 25000, "maxPodRestarts": 0, "maxMemoryRatio": 0.8},
       "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users",
                     "action-items", "user-content", "telemetry", "review", "chat-sessions", "conversations",

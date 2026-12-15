@@ -48,10 +48,12 @@ def test_contract_stages_and_inverse():
     # Same SLO limits as the update-policy canary; content types vary across a wave and parity
     # compares them against Python instead.
     assert wave_plan.SLO == {**canary.CONTRACT["slo"], "requiredHeaders": {}}
-    # The receipts long poll steps through 50% and holds its answers ~20 s by design (#28598).
+    # The receipts long poll holds its answers ~20 s by design (#28598); it takes the default
+    # stages like every wave (no extra 50% rung, ruling: R-20261215-01).
     w = wave_plan.wave("receipts-wait")
-    assert wave_plan.stages(w) == (0, 10, 50, 100) and wave_plan.stages(wave_plan.wave("2D")) == (0, 10, 100)
-    assert wave_plan.slo(w) == {**wave_plan.SLO, "maxP99Ms": 25000, "maxPodRestarts": 0, "maxMemoryRatio": 0.8}
+    assert wave_plan.stages(w) == (0, 10, 100) and wave_plan.stages(wave_plan.wave("2D")) == (0, 10, 100)
+    assert wave_plan.slo(w) == {**wave_plan.SLO, "minCanaryRequests": 116, "maxP99Ms": 25000, "maxPodRestarts": 0,
+                                "maxMemoryRatio": 0.8}
 
 
 def test_waves_are_disjoint_cumulative_and_leave_the_canary_path_alone():
@@ -435,7 +437,7 @@ def served_by(snap, path):
     return service
 
 
-@pytest.mark.parametrize("weight", [10, 50, 100])
+@pytest.mark.parametrize("weight", [10, 100])
 def test_receipts_wait_moves_only_its_exact_path(weight):
     live = live_shaped(canary.rule(100))
     after = live
@@ -495,13 +497,17 @@ def test_boosted_rate_limits_match_python():
 
 
 def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ceiling():
-    # Half of a 10% hour of measured 24 h traffic (lead decision, SCA-9164), floor 10, ceiling 300.
+    # Half of the 10% first window (15 min, ruling: R-20261215-01) of measured 24 h traffic
+    # (lead decision, SCA-9164), floor 10, ceiling 300.
+    assert wave_plan.SLO["minWindowMinutes"] == 15
     sized = {w["name"]: wave_plan.slo(w)["minCanaryRequests"] for w in wave_plan.CONTRACT["waves"]}
-    assert sized == {"2A": 128, "2B": 300, "2C": 10, "2D": 10, "receipts-wait": 300, "P1": 300, "P2": 11}
+    assert sized == {"2A": 32, "2B": 90, "2C": 10, "2D": 10, "receipts-wait": 116, "P1": 140, "P2": 10}
     # Sized in the rows Logging keeps: every error and a tenth of the successes.
-    assert int(((28552 - 25416) + 25416 * 0.10) / 24 * 0.10 / 2) == 11  # P2, sized
-    assert int(((125699 - 70882) + 70882 * 0.10) / 24 * 0.10 / 2) == 128  # 2A, sized
-    assert 692 * 0.10 / 24 * 0.10 < 10  # 2C: under the floor, so it plans with an acceptance like 2D
+    assert int(((125699 - 70882) + 70882 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 32  # 2A, sized
+    assert int(((28552 - 25416) + 25416 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 2  # P2: the floor binds
+    # P2 reaches its floor within the hour, so it needs no acceptance; 2C cannot.
+    assert ((28552 - 25416) + 25416 * 0.10) / 24 * 0.10 >= 10
+    assert 692 * 0.10 / 24 * 0.10 < 10  # 2C: under the floor in an hour, so it plans with an acceptance like 2D
     assert wave_plan.logged_daily(wave_plan.wave("P1")) == pytest.approx(21 + 2691464 * 0.10)
     # 429s are sampled like successes (panel F1, #28728): receipts-wait's 5 count as half a row.
     assert wave_plan.logged_daily(wave_plan.wave("receipts-wait")) == pytest.approx(325 + (2237942 + 5) * 0.10)
@@ -685,12 +691,12 @@ def test_accepting_every_route_of_an_all_unobserved_wave_covers_its_missing_pari
     assert decision(wave_plan.gate(obs, "receipts-wait", REVISION, 10))["reasons"] == [
         "parity", "unobserved:POST /v2/sync-local-files/receipts/wait (incumbent 9)"]
     result = wave_plan.gate(obs, "receipts-wait", REVISION, 10, ("POST /v2/sync-local-files/receipts/wait",))
-    assert decision(result) == {"decision": "ADVANCE", "to_weight": 50, "reasons": []}
+    assert decision(result) == {"decision": "ADVANCE", "to_weight": 100, "reasons": []}
     assert result["accepted_unobserved"] == ["POST /v2/sync-local-files/receipts/wait"]
 
 
 def test_accepting_unobserved_routes_never_overrides_other_holds_or_any_breach():
-    obs = observation(window_minutes=30)
+    obs = observation(window_minutes=14)
     obs["parity"]["routes"]["GET /v2/agent/status"] = judged("unobserved", samples=0, canary=0, incumbent=0)
     held = wave_plan.gate(obs, "2A", REVISION, 10, ("GET /v2/agent/status",))
     assert held["decision"] == "HOLD" and "window" in held["reasons"] and held["accepted_unobserved"] == []
@@ -750,9 +756,8 @@ def receipts(weight=10, **changes):
     return observation("receipts-wait", weight, **{"canary__p99_ms": 20900, "incumbent__p99_ms": 20800, **changes})
 
 
-def test_receipts_wait_steps_through_50_under_its_own_latency_limit():
-    assert decision(wave_plan.gate(receipts(), "receipts-wait", REVISION, 10))["to_weight"] == 50
-    assert decision(wave_plan.gate(receipts(50), "receipts-wait", REVISION, 50))["to_weight"] == 100
+def test_receipts_wait_steps_10_to_100_under_its_own_latency_limit():
+    assert decision(wave_plan.gate(receipts(), "receipts-wait", REVISION, 10))["to_weight"] == 100
     assert wave_plan.gate(receipts(canary__p99_ms=25100), "receipts-wait", REVISION, 10)["reasons"] == ["p99"]
 
 
