@@ -26,19 +26,48 @@ NAMES = list(wave_plan.WAVES)
 
 # Production backend-p7011d70-43692 and backend-p7233630-41874 at ro-prod 2026-12-15T14:12Z:
 # REVIEW_SURFACE_MODE=on. Walks and stage tests plan 2C (review-surface precondition) against it.
-OPEN_LOOPS_BACKEND = {"backend-prod-00001": [{"name": "REVIEW_SURFACE_MODE", "value": "on"}]}
+CONTRACT_WAVES = {w["name"]: w for w in deepcopy(wave_plan.CONTRACT["waves"])}
+
+
+def installed_manifest(env):
+    """An installed apid release (as `helm get manifest`) whose container carries `env`."""
+    import yaml
+    return yaml.safe_dump({"kind": "Deployment", "spec": {"template": {"spec": {"containers": [
+        {"name": "apid", "args": ["serve", "--allowlist=x"], "env": [{"name": e["name"], "value": e["value"]} for e in env]}]}}}})
+
+
+def matching_backend(w):
+    """A backend revision whose drift-list names hold exactly what each precondition asks."""
+    env = {}
+    for _, pre in wave_plan.route_preconditions(w):
+        rules = pre["backendEnv"]
+        apid = {e["name"]: e["value"] for e in w["env"]}
+        env.update({n: "false" for n in rules.get("off", [])})
+        env.update({n: "off" for n in rules.get("modeOff", [])})
+        env.update({n: apid[n] for n in rules.get("sameAsApid", []) if n in apid})
+        if "levers" in rules:
+            env[rules["levers"]["name"]] = apid.get(rules["levers"]["name"], "")
+    return {"backend-prod-00001": [{"name": k, "value": v} for k, v in sorted(env.items())]}
 
 
 @pytest.fixture(autouse=True)
-def open_loops_backend(monkeypatch):
+def contract_waves_read_a_matching_backend(monkeypatch):
+    # Walks and stage tests plan the contract's waves against a backend that meets their
+    # preconditions; the drift refusals themselves are tested with explicit readings.
     real = wave_plan.backend_drift
 
     def drift(w, backend_env):
-        names = set(wave_plan.backend_env_names(w))
-        if backend_env is None and names and names <= {"REVIEW_SURFACE_MODE"}:
-            backend_env = OPEN_LOOPS_BACKEND
+        if backend_env is None and CONTRACT_WAVES.get(w["name"]) == w:
+            backend_env = matching_backend(w)
         return real(w, backend_env)
     monkeypatch.setattr(wave_plan, "backend_drift", drift)
+    real_install = wave_plan.apid_install_drift
+
+    def install(w, apid_manifest):
+        if apid_manifest is None:  # the installed release carries the wave's env (tested directly below)
+            apid_manifest = installed_manifest(w["env"])
+        return real_install(w, apid_manifest)
+    monkeypatch.setattr(wave_plan, "apid_install_drift", install)
 
 
 @pytest.fixture(autouse=True)
@@ -314,6 +343,11 @@ def test_each_wave_walks_on_route_rules_with_one_match_rule_per_method(name):
     m = api(snap)
     for r in w["routes"]:
         probe = urlmap.sample(wave_plan.url_path(r))
+        if wave_plan.predicates(r):
+            # A predicated route moves only the requests its predicates select; its bare path stays.
+            assert urlmap.resolve(m, r["method"], probe) == {"service": canary.INCUMBENT}
+            (match,) = urlmap.native_matches([(r["method"], wave_plan.url_path(r), wave_plan.predicates(r))])
+            probe = urlmap.predicate_sample(urlmap.match_path(match), match)
         assert urlmap.resolve(m, r["method"], probe) == {"service": canary.TARGET}
         own = {x["method"] for x in w["routes"] if wave_plan.url_path(x) == wave_plan.url_path(r)}
         for method in {"POST", "PATCH", "DELETE", "OPTIONS"} - own:  # 2D and receipts-wait move POSTs
@@ -366,8 +400,10 @@ def test_path_mode_refuses_a_path_rules_cannot_express(monkeypatch):
     w = deepcopy(wave_plan.wave("2A"))
     w["routes"] = [{"unit": "updates", "method": "GET", "pattern": "/v2/x/{id}", "urlPath": "/v2/x/bp_*"}]
     monkeypatch.setitem(wave_plan.WAVES, "2A", w)
+    # Path rules cannot hold the wave, so it is not live there, and planning it refuses.
+    assert wave_plan.current_weight(live(), "2A") == 0
     with pytest.raises(ValueError, match="cannot express"):
-        wave_plan.current_weight(live(), "2A")
+        wave_plan.plan(live(), "2A", 0, 10)
 
 
 def test_guard_reads_route_rules():
@@ -723,6 +759,52 @@ def test_a_partial_segment_prefix_with_predicates_plans():
     assert urlmap.managed_weight(planned, routes, 300, "apid test", (0, 10, 100), canary.INCUMBENT, canary.TARGET) == 10
 
 
+# --- The poll waves (P1, P2) ---------------------------------------------------------------------
+# The Home list stays on Python until its owner closes cutoff_missing and query_invalid: every
+# default-Home page, from any client, falls through to backend at every stage.
+
+HOME_PAGES = [
+    "/v1/conversations", "/v1/conversations?limit=25&offset=0", "/v1/conversations?limit=50&offset=50",
+    "/v1/conversations?statuses=processing,completed&limit=25", "/v1/conversations?cursor=abc&limit=25",
+    "/v1/conversations?include_discarded=false&limit=1", "/v1/conversations?statuses=in_progress",
+    "/v1/conversations?limit=1", "/v1/conversations?statuses=in_progress&limit=2",
+    "/v1/conversations?statuses=in_progress,processing&limit=1",
+    # P1 takes offset exact 0: a poll with offset > 0 (Go refuses it) or none stays on Python.
+    "/v1/conversations?statuses=in_progress&limit=1&offset=20", "/v1/conversations?statuses=in_progress&limit=1",
+]
+CLIENTS = [(), (("X-App-Platform", "ios"),), (("X-App-Platform", "android"),),
+           (("X-Omi-Home-Page-Mode", "indexed"), ("X-Omi-Home-List-Transcript", "1"))]
+
+
+def walked(*names):
+    snap = converted(live(canary.rule(100)))
+    for name in names:
+        st = wave_plan.stages(wave_plan.wave(name))
+        for a, b in zip(st, st[1:]):
+            snap = apply(snap, wave_plan.plan(snap, name, a, b))
+            yield b, api(snap)
+
+
+def test_the_poll_waves_move_only_the_polls_and_never_a_home_page():
+    for weight, m in walked("P1", "P2"):
+        for url in HOME_PAGES:
+            for headers in CLIENTS:
+                assert urlmap.resolve(m, "GET", url, headers) == {"service": canary.INCUMBENT}, (weight, url, headers)
+        for url in ("/v1/conversations/abc", "/v1/conversations/abc?status_poll=0", "/v1/conversations/abc?status_poll=true",
+                    "/v1/conversations/abc?include_translations=true", "/v1/conversations/count",
+                    "/v1/conversations/abc/photos?status_poll=1", "/v1/conversations/count?status_poll=1",
+                    "/v1/conversations/hidden-noise-counts?status_poll=1"):
+            assert urlmap.resolve(m, "GET", url) == {"service": canary.INCUMBENT}, (weight, url)
+        live_waves = {r.get("description") for r in m["routeRules"]}
+        moved = [u for name, u in (("P1", "/v1/conversations?statuses=in_progress&limit=1&offset=0"),
+                                   ("P2", "/v1/conversations/abc?status_poll=1")) if f"apid wave {name}" in live_waves]
+        for url in moved:
+            target = urlmap.resolve(m, "GET", url)
+            assert target == {"service": canary.TARGET} or canary.TARGET in json.dumps(target), (weight, url)
+            for method in ("HEAD", "POST", "DELETE", "OPTIONS"):
+                assert urlmap.resolve(m, method, url) == {"service": canary.INCUMBENT}
+
+
 # --- Guards: requests on a wave's path that stay on Python at every weight ----------------------
 
 GUARD_ROUTE = {"unit": "updates", "method": "GET", "pattern": "/v1/guard-test", **POLL}
@@ -816,3 +898,35 @@ def test_guards_take_no_regex_and_path_rules_refuse_them(monkeypatch):
     guard_wave(monkeypatch)
     with pytest.raises(ValueError, match="cannot express"):
         wave_plan.plan(live(), "guard-test", 0, 10)
+
+
+# The Home list as defined (not staged; lead, SCA-9191): GET /v1/conversations with offset exact 0,
+# guarded so a request carrying X-Omi-Home-Page-Mode auto or indexed (Python's cutoff write,
+# routers/conversations.py:1537-1541) stays on Python. It is not in waves.json until its owner
+# closes cutoff_missing and query_invalid; README, Poll waves.
+HOME_LIST = {"routes": [{"unit": "conversations", "method": "GET", "pattern": "/v1/conversations",
+                         "queryParameterMatches": [{"name": "offset", "exactMatch": "0"}]}],
+             "guards": [{"method": "GET", "pattern": "/v1/conversations",
+                         "headerMatches": [{"headerName": "X-Omi-Home-Page-Mode", "exactMatch": v}]} for v in ("auto", "indexed")]}
+
+
+def test_the_home_list_definition_keeps_its_guarded_and_offset_pages_on_python(monkeypatch):
+    monkeypatch.setitem(wave_plan.WAVES, "H1", {**deepcopy(wave_plan.wave("P2")), "name": "H1", **deepcopy(HOME_LIST)})
+    CONTRACT_WAVES["H1"] = wave_plan.WAVES["H1"]  # plan it against a backend that meets its preconditions
+    try:
+        snap = converted(live(canary.rule(100)))
+        st = wave_plan.stages(wave_plan.wave("H1"))
+        for a, b in zip(st, st[1:]):
+            snap = apply(snap, wave_plan.plan(snap, "H1", a, b))
+    finally:
+        del CONTRACT_WAVES["H1"]
+    # P1's rule sits above H1's guards, which sit above H1's rule.
+    assert wave_plan.priority("P1") < wave_plan.guard_priority("H1") < wave_plan.priority("H1")
+    m = api(snap)
+    apid, py = {"service": canary.TARGET}, {"service": canary.INCUMBENT}
+    assert urlmap.resolve(m, "GET", "/v1/conversations?limit=25&offset=0") == apid
+    for url, headers in (("/v1/conversations?limit=25&offset=0", (("X-Omi-Home-Page-Mode", "auto"),)),
+                         ("/v1/conversations?limit=25&offset=0", (("X-Omi-Home-Page-Mode", "indexed"),)),
+                         ("/v1/conversations?limit=25&offset=50", ()), ("/v1/conversations?limit=25", ())):
+        assert urlmap.resolve(m, "GET", url, headers) == py, (url, headers)
+    assert urlmap.resolve(m, "GET", "/v1/conversations?limit=25&offset=0", (("X-Omi-Home-Page-Mode", "legacy"),)) == apid

@@ -58,10 +58,11 @@ def _pattern_re(pattern: str) -> re.Pattern:
 
 
 def _path_re(url_path: str) -> str:
-    """One URL-map path as a regex over the path: exact, or `prefix/*` (which excludes `prefix`)."""
+    """One URL-map path as a regex over the path: exact, a `{name}` template segment (one
+    segment), or `prefix/*` (which excludes `prefix`)."""
     if url_path.endswith('/*'):
         return re.escape(url_path[:-1]) + '.*'
-    return re.escape(url_path)
+    return re.sub(r'\\\{[^/]+?\\\}', '[^/]+', re.escape(url_path))
 
 
 def log_filter(w: dict, start: str, end: str) -> str:
@@ -215,6 +216,15 @@ def pods(pod_list: dict, top: str) -> tuple[list[str], dict]:
                        'memory_limit_bytes': limits.pop()}
 
 
+def pods_by_revision(pod_list: dict) -> dict:
+    """apid pods per revision label, what refusal coverage must match."""
+    out = {}
+    for p in pod_list['items']:
+        rev = p['metadata']['labels'].get('omi_image_revision', '')
+        out[rev] = out.get(rev, 0) + 1
+    return out
+
+
 def _run(argv: list[str]) -> str:
     return subprocess.run(argv, check=True, capture_output=True, text=True).stdout
 
@@ -238,7 +248,9 @@ PROM_JOB = 'prod-omi-apid'
 
 def refusal_queries(counter: str, minutes: int) -> tuple[str, str, str, str]:
     """(coverage, series, sampled, counts) PromQL for one window ending at the query time, all per
-    revision. Coverage is the fewest apid /metrics targets up at any minute; series counts the
+    revision. Coverage is the fewest of the revision's apid /metrics targets up at any minute; the
+    gate compares it with the revision's pods from kubectl, so a pod with no `up` series at all
+    still counts against it (panel F3, #28725); series counts the
     counter's exported series (apid pre-initializes them, so none means the image does not export
     it); sampled counts the series with at least two samples, the least increase() needs to report
     one (a series with fewer is unknown, not zero); counts are the window's refusals."""
@@ -249,10 +261,13 @@ def refusal_queries(counter: str, minutes: int) -> tuple[str, str, str, str]:
             f'sum by (revision, route, reason) (increase({counter}{{{sel}}}[{minutes}m]))')
 
 
-def refusals(counter: str, coverage: list, series: list, sampled: list, counts: list) -> dict:
-    """The gate's `refusals` from four PromQL vector results. A revision with no coverage or
-    series sample is absent (unknown); increase() extrapolates, so any positive count rounds up."""
-    out = {'counter': counter, 'scraped_targets': {}, 'series': {}, 'sampled': {}, 'counts': {}}
+def refusals(counter: str, coverage: list, series: list, sampled: list, counts: list,
+             pods_by_revision: dict | None = None) -> dict:
+    """The gate's `refusals` from four PromQL vector results and kubectl's pods per revision. A
+    revision with no coverage or series sample is absent (unknown); increase() extrapolates, so any
+    positive count rounds up."""
+    out = {'counter': counter, 'pods': dict(pods_by_revision or {}), 'scraped_targets': {}, 'series': {},
+           'sampled': {}, 'counts': {}}
     for s in coverage:
         out['scraped_targets'][s['metric'].get('revision', '')] = int(float(s['value'][1]))
     for s in series:
@@ -301,15 +316,16 @@ def main(argv: list[str]) -> int:
         obs = aggregate(w, args.weight, int((end - start).total_seconds() // 60),
                         _entries(log_filter(w, iso(start), iso(end))), baseline)
         kube = ['kubectl', f'--context={args.context}', '-n', NAMESPACE]
-        revisions, pod_health = pods(json.loads(_run([*kube, 'get', 'pods', '-l', SELECTOR, '-o', 'json'])),
-                                     _run([*kube, 'top', 'pods', '-l', SELECTOR, '--no-headers']))
+        pod_list = json.loads(_run([*kube, 'get', 'pods', '-l', SELECTOR, '-o', 'json']))
+        revisions, pod_health = pods(pod_list, _run([*kube, 'top', 'pods', '-l', SELECTOR, '--no-headers']))
         obs.update(revisions=revisions, pods=pod_health, window={'start': iso(start), 'end': iso(end)})
         counters = {pre['refusalCounter'] for _, pre in wave_plan.route_preconditions(w) if pre.get('refusalCounter')}
         if len(counters) > 1:
             raise ValueError(f'wave {args.wave} names more than one refusal counter: {sorted(counters)}')
         for counter in counters:
             minutes = int((end - start).total_seconds() // 60)
-            obs['refusals'] = refusals(counter, *(_prom(q, iso(end)) for q in refusal_queries(counter, minutes)))
+            obs['refusals'] = refusals(counter, *(_prom(q, iso(end)) for q in refusal_queries(counter, minutes)),
+                                       pods_by_revision=pods_by_revision(pod_list))
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as exc:
         print(f'error: {exc}', file=sys.stderr)
         return 2
