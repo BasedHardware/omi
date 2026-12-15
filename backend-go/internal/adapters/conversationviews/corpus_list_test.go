@@ -264,5 +264,9 @@ func serveOnce(t *testing.T, c corpusCase) corpusReply {
 	t.Helper()
 	var reply corpusReply
 	t.Run(strconv.Itoa(len(c.When.Query)), func(t *testing.T) { reply = serveCase(t, c, false) })
+	if reply.status == 0 {
+		// serveCase skipped (no Firestore emulator or Redis): so does the caller.
+		t.Skip("serveCase skipped")
+	}
 	return reply
 }
