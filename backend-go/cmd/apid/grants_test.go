@@ -40,8 +40,17 @@ func readerGrants(t *testing.T, role, database, schema string) string {
 // TestReaderGrants applies the grant file to a fresh NOSUPERUSER login and runs, as that
 // login, everything synchttp-receipts-wait does in Postgres: the startup schema check, the
 // readiness ping, the tenant-scoped bp_go_ status read and the poller's batched read. A
-// write as that login is refused.
+// write as that login is refused. The second login is named like the IAM database user
+// apid-runtime@based-hardware.iam, so the file's identifier quoting is exercised.
 func TestReaderGrants(t *testing.T) {
+	suffix := strings.ToLower(rand.Text()[:12])
+	for _, role := range []string{"apid_reader_" + suffix, "apid-reader-" + suffix + "@based-hardware.iam"} {
+		t.Run(role, func(t *testing.T) { checkReaderGrants(t, role) })
+	}
+}
+
+func checkReaderGrants(t *testing.T, role string) {
+	t.Helper()
 	admin := audioDatabase(t)
 	ctx := t.Context()
 	pool, err := pgxpool.New(ctx, admin)
@@ -49,7 +58,7 @@ func TestReaderGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	role, password := "apid_reader_"+strings.ToLower(rand.Text()[:12]), rand.Text()
+	password := rand.Text()
 	ident := pgx.Identifier{role}.Sanitize()
 	if _, err = pool.Exec(ctx, "CREATE ROLE "+ident+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION PASSWORD '"+password+"'"); err != nil {
 		t.Fatal(err)

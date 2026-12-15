@@ -49,18 +49,19 @@ go run ./cmd/apid --dump-routes --mode=read-only
 ```
 
 The registry includes the 23 D4 units and the nine first-party GETs from
-integrations plus two full-mode userstail routes, and the receipt long poll
-([synchttp-receipts-wait](#synchttp-receipts-wait)). Its 270 routes include 145 read handlers (117 pure and 28 with
-cache access). By HTTP method these are **133 GETs**, 11 POSTs and one HEAD.
+integrations plus two full-mode userstail routes, the receipt long poll
+([synchttp-receipts-wait](#synchttp-receipts-wait)), the Go Batch status poll
+([synchttp-status-poll](#synchttp-status-poll)) and the task-presence POST. Its 272 routes include 147 read handlers (117 pure and 30 with
+cache access). By HTTP method these are **134 GETs**, 12 POSTs and one HEAD.
 The other 125 handlers declare mutations, including 21 GETs.
 
-Of the 133 read GETs, 33 declare `auth_activity=with_activity_hooks`.
+Of the 134 read GETs, 33 declare `auth_activity=with_activity_hooks`.
 They require full mode because admission can write. The emulator hook counts
 admissions without storing device hints or recovering content. The four
 developer-key integrations routes remain outside this proof.
 
-Read-only serving admits 112 routes, including 100 GETs. It permits 88 pure
-reads and 24 cache reads approved by exact unit, method and path. The dump
+Read-only serving admits 114 routes, including 101 GETs. It permits 88 pure
+reads and 26 cache reads approved by exact unit, method and path. The dump
 marks excluded routes with `mountable_in_mode=false`. Mixed units bind only
 the eligible subset. Selecting a full-only unit rejects the entire read-only
 allowlist before any client opens.
@@ -86,6 +87,8 @@ allowlist before any client opens.
 | screen-frames | 17 | 6 | 6 | 1 | 1 |
 | staged-tasks | 10 | 8 | 4 | 8 | 4 |
 | synchttp-receipts-wait | 1 | 1 | 0 | 1 | 0 |
+| synchttp-status-poll | 1 | 1 | 1 | 1 | 1 |
+| task-presence | 1 | 1 | 0 | 1 | 0 |
 | telemetry | 22 | 7 | 7 | 7 | 7 |
 | updates | 12 | 12 | 12 | 12 | 12 |
 | user-content | 23 | 8 | 8 | 1 | 1 |
@@ -93,10 +96,10 @@ allowlist before any client opens.
 | users | 18 | 9 | 9 | 9 | 9 |
 | userstail | 2 | 0 | 0 | 0 | 0 |
 | workstreams | 15 | 5 | 5 | 0 | 0 |
-| **Total** | 270 | 145 | 133 | 112 | 100 |
+| **Total** | 272 | 147 | 134 | 114 | 101 |
 
 The smoke script builds Dockerfile.apid and compares the host and container
-JSON byte for byte for both inventories and the 19-unit read allowlist.
+JSON byte for byte for both inventories and the 20-unit read allowlist.
 It runs the image as 65532:65532 with networking disabled and a read-only
 root filesystem. To include HTTP admission checks against disposable stores, run
 
@@ -116,6 +119,16 @@ fail startup. Other projects use the default database. For emulation, use a loop
 `FIRESTORE_EMULATOR_HOST` and demo projects. Set `OMI_FLAGS_FIRESTORE_PROJECT`
 to enable live flags and optionally `OMI_FLAGS_FIRESTORE_DATABASE` to select
 the database. Desktop refuses provider credentials.
+
+The account-deletion gate reads `account_deletions/{uid}` through Python's
+`deletion_marker_cache` entry in that Redis: the same keys, Lua scripts and 30 s cap, with only
+an absent marker cached and Python's marker writers fencing it
+(`internal/adapters/deletionmarkercache`). `omi_apid_deletion_gate_total{result}` counts
+hits, misses, writer fences, Redis errors and `off`; `omi_apid_deletion_gate_publish_errors_total`
+counts absent answers Redis failed to store. `APID_DELETION_MARKER_CACHE=off` is the
+rollback: one Firestore read per gated request and no Redis call. `FSR_DELETION_NEGATIVE_TTL_SECONDS`
+is Python's TTL pin (default 30, 1–30): set it to the value `backend` runs, so an entry apid stores
+never outlives Python's. The chart accepts both names in `canary.env`.
 
 `SHUTDOWN_SECONDS` (5–300, default 8) bounds API and ops shutdown together.
 The default leaves two seconds for closing clients within a ten-second stop window.
@@ -190,14 +203,130 @@ only to the mode-0 candidate proof server.
 The Postgres login needs exactly [`deploy/apid/sql/apid-reader-grants.sql`](../../deploy/apid/sql/apid-reader-grants.sql):
 SELECT and read-only function EXECUTE, no DML. `TestReaderGrants` applies it to a fresh
 NOSUPERUSER login and runs the startup check, the status read and the poller query as that
-login, and checks that a write is refused.
+login, and checks that a write is refused. It does so twice, the second time for a login named
+like the IAM user (`…@based-hardware.iam`), so the file's identifier quoting is proven. In prod
+the login is the IAM user ([database login](#go-batch-database-login)).
 
 `omi_apid_receipt_wait_fallback_total{reason}` counts the degraded answers Python records
 with `record_fallback`: `transport` (Redis lost, every job sent to the status poll) and
 `limiter` (the poll counter failed, the request let through).
 
 Selecting it requires `APID_DATABASE_URL` (the Go Batch session database, opened in either
-mode), `OMI_FLAGS_FIRESTORE_PROJECT` (and `OMI_FLAGS_FIRESTORE_DATABASE` if not default),
+mode; see [database login](#go-batch-database-login)), `OMI_FLAGS_FIRESTORE_PROJECT` (and `OMI_FLAGS_FIRESTORE_DATABASE` if not default),
 `OMI_ENV_STAGE` (`prod`, `dev`, `local` or `offline`; non-prod prefixes the Redis keys),
 Redis and `FIRESTORE_PROJECT` / `FIRESTORE_DATABASE_ID`. An open wait answers at once when
 shutdown starts.
+
+## synchttp-status-poll
+
+`GET /v2/sync-local-files/{job_id}` for Go Batch session handles only, in pure Go
+([synchttp.StatusPollUnit](../../internal/api/synchttp/statuspoll.go)). Design: omi-knowledge-base
+`projects/backend-target-architecture/sync-status-poll-go-2026-12-14.md` (revision 2, SCA-9171).
+The URL map sends it only `GET` on `^/v2/sync-local-files/bp_go_[a-f0-9]{64}$`; every other
+status id (Python `bp_…`, `bp_wh_…`, malformed `bp_go_…`, legacy) stays on Python with its
+writers. It answers as Python's `get_sync_job_status` → `read_go_sync_job_status`
+(`backend/routers/sync.py`, `backend/utils/sync/go_batch_status.py`):
+
+| Step | Store | Access | Answer |
+| --- | --- | --- | --- |
+| `surface_open` query validation | — | — | 422, FastAPI's body |
+| Id outside `bp_go_[a-f0-9]{64}` (a misroute) | — | none | 503 retrying, `Retry-After: 10`, never a durable 404 |
+| Poll counter `rl:[stage:]sync_job_poll:{uid}`, 40 per 20 s, shared with Python, fails open | Redis | `EVAL` (the only write) | 429 `Sync job polling too frequent; retry later`, `Retry-After: 20` |
+| Session status (workerd's session-status read) | Postgres `session_chunks`, `sessions`, `queue_tenants` under the shared tenant lock | read | 200 workerd's wire unchanged; 404 `Sync job not found` only when the session is absent or the tenant erased; 503 retrying on any other failure |
+
+No `sync_http_jobs` read: those receipts are `bp_` + HMAC hex and never start with `bp_go_`.
+No `held_audio`, `retry_after` or poll-hint rewrite: Python does none on this path.
+`synchttp.Result` lists its fields in the order of Python's `SyncLocalFilesResultResponse`.
+
+**Firestore: one read per poll, recorded exception (D2, design §5 and §7).** The unit reads no
+Firestore, including on a session miss. The shell's deletion gate (`GateEnforced`) reads
+`account_deletions/{uid}` uncached, so each poll costs exactly 1 read, against about 0.13 on
+Python's class-A path (its 30 s negative marker cache) and 6.1 on the Python `bp_` polls it
+replaces. The gate stays uncached: a negative cache would change the deletion fence for every
+apid route. This is a per-route exception to the harness `cost_over` rule; its ceiling is
+today's whole poll volume, about 7.03M reads a day against 42.73M. `TestStatusPollHTTP` measures
+it on the wire, through a gRPC proxy in front of the emulator that counts every RPC apid sends:
+one `account_deletions` get and nothing else per poll, for a found, settled, absent, erased, misrouted, throttled and deletion-pending poll.
+
+**Parity.** `testdata/statuspoll/record.py` runs Python's real route in-process (only the uid,
+the limiter's Redis script, workerd's reply and the class-B Firestore client are replaced) and
+records [`python.json`](testdata/statuspoll/python.json). `TestStatusPollMatchesPython` serves
+each recorded workerd reply (queued, processing, completed with and without
+`speech_detected_no_text`, partial failure, failed or owner-cancelled, `allowance_held` queued
+and processing, empty lane) through the unit and compares status, body bytes and `Retry-After`,
+plus the 404, 503, 429 and 422 answers and the Redis key. Workerd emits no `frame_outcomes_v1`,
+`batch_unit_held` or `batch_artifact_missing` for a session, so those class-A rows have no
+session form. The class-B answers (malformed `bp_go_` with no row, over 128 characters, a seeded
+ledger row with a view, privacy-blocked, authority-blocked, cancelled, without a view, two rows,
+Python engine) are recorded as Python serves them today, for the cleanup PR; Python's own pins
+are `backend/tests/unit/test_sync_go_batch_status.py`. apid answers each of them, and `bp_…`,
+`bp_wh_…` and legacy ids, with the retrying 503 and no read (`TestStatusPollGuardReadsNothing`).
+
+`omi_apid_sync_job_poll_requests_total` and `omi_apid_sync_job_poll_throttled_total` count
+what Python's `omi_sync_job_poll_requests_total` and `omi_sync_job_poll_throttled_total` count,
+for the handles it serves, and `omi_apid_sync_job_poll_limiter_fallback_total` the polls let
+through when the counter fails (Python's `record_fallback` for `redis_ratelimit`). Admission is
+`AuthReadOnly`, as for the receipt wait.
+
+**Prerequisites** are those of the receipt wait less the flag store: `APID_DATABASE_URL` with
+the same [IAM login](#go-batch-database-login) and the same [`apid-reader-grants.sql`](../../deploy/apid/sql/apid-reader-grants.sql)
+(no new grant: `TestReaderGrants` already runs this unit's tenant-scoped status read), Redis,
+`OMI_ENV_STAGE`, and `FIRESTORE_PROJECT` / `FIRESTORE_DATABASE_ID` for the deletion gate.
+Before traffic: the unit in the `deploy/apid` allowlist and the method- and regex-scoped route
+rule (design §4, gates G0–G3), neither of which is in this change.
+
+## Go Batch database login
+
+In prod apid reaches the Go Batch database (Cloud SQL `prod-jobs`, database `workerd`) as an
+IAM service-account database user, `apid-runtime@based-hardware.iam`, over the instance's private
+IP: no password and no secret (David, 2026-12-15, SCA-9164). It is configured with two plain
+values, which the chart can carry as literals:
+
+| Env | Prod value |
+| --- | --- |
+| `APID_DATABASE_URL` | `postgres://apid-runtime%40based-hardware.iam@<prod-jobs private IP>:5432/workerd?sslmode=require` |
+| `APID_DATABASE_IAM_AUTH` | `true` |
+
+With `APID_DATABASE_IAM_AUTH=true`, every new connection of both pools (queue and session)
+logs in with a current OAuth2 access token of apid's own service account as the password
+([`dblogin.go`](dblogin.go), pgx `BeforeConnect`). The token comes from Application Default
+Credentials (Workload Identity) with the `https://www.googleapis.com/auth/sqlservice.login`
+scope. Only new connections authenticate, so a pooled connection outlives its token. The pool
+recycles connections hourly (`MaxConnLifetime`), and each new one gets a token that is valid at
+that moment. This mirrors Python's `database/jobstore/connection.py` `iam_connector` for the same
+instance: the same scope, the same user naming (the service account email without
+`.gserviceaccount.com`), and the same `sslmode=require`. That means TLS without checking the
+server's certificate, inside the VPC. `sslmode=verify-ca` with `sslrootcert` also works if the
+instance CA is supplied. There is no Cloud SQL connector, so `roles/cloudsql.client` is not
+needed.
+
+Accepted risk with `sslmode=require` (the same as Python's on this instance): a host inside
+the VPC that can answer on the private IP could present any certificate and receive a login
+token, which it could replay as `apid-runtime@` until the token expires (at most an hour). To
+close this, pass the instance's server CA with `sslmode=verify-ca&sslrootcert=<path>`. The startup
+check already accepts that; it is not used yet because no CA file is mounted.
+
+Startup refuses each of these:
+- a password in the URL, `PGPASSWORD` or a password file alongside the flag;
+- any `sslmode` that allows plaintext (`disable`, `allow`, `prefer`);
+- credentials that cannot mint a token.
+
+The error names the cause and never includes a token. `/readyz` adds `postgres-login`, which
+fails while no token can be minted. Without the flag, the URL is used as written; tests and
+dev use password URLs.
+
+Prod prerequisites (none are made by this code):
+- The IAM database user `apid-runtime@based-hardware.iam` on `prod-jobs` (type
+  `CLOUD_IAM_SERVICE_ACCOUNT`).
+- `roles/cloudsql.instanceUser` for `apid-runtime@based-hardware.iam.gserviceaccount.com`. Its
+  `cloudsql.instances.login` permission is what lets the token log in.
+- `apid-reader-grants.sql` applied to that login by the migrator, with
+  `-v role=apid-runtime@based-hardware.iam`.
+- Network reach from the apid pods to the private IP on port 5432.
+
+`TestIAMLoginEndToEnd` proves the wiring with a TLS proxy that, like Cloud SQL, takes the token as
+a cleartext password:
+- every login uses a distinct, freshly minted token;
+- a pooled connection keeps working after its token expires;
+- connections made after expiry log in with new tokens;
+- a stale token is refused, and the error does not carry it.

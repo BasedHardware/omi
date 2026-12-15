@@ -20,6 +20,7 @@ import 'package:omi/services/on_device/on_device_provenance.dart';
 import 'package:omi/services/on_device/on_device_settings.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/on_device/phone_power_source.dart';
+import 'package:omi/services/on_device/sherpa_decode_guard.dart';
 import 'package:omi/services/on_device/sherpa_on_device_model.dart';
 import 'package:omi/services/wals/backlog_pacing.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
@@ -80,7 +81,7 @@ void main() {
         OnDeviceEngine.whisperTiny);
   });
 
-  Future<File> recording({int frames = 6100, bool truncated = false}) async {
+  Future<File> recording({int frames = 6100, bool truncated = false, String name = 'synthetic.bin'}) async {
     final builder = BytesBuilder();
     for (var i = 0; i < frames; i++) {
       final header = ByteData(4)..setUint32(0, 320, Endian.little);
@@ -88,7 +89,7 @@ void main() {
       builder.add(Uint8List(320));
     }
     if (truncated) builder.add([5, 0]);
-    return File('${directory.path}/synthetic.bin')..writeAsBytesSync(builder.takeBytes());
+    return File('${directory.path}/$name')..writeAsBytesSync(builder.takeBytes());
   }
 
   test('WAL read is bounded at 30s and rejects truncated custody', () async {
@@ -163,6 +164,55 @@ void main() {
     expect(usage, hasLength(1));
     runner.dispose();
     controller.dispose();
+  });
+
+  test('a quarantined WAL keeps all its bytes while healthy siblings commit on both sides', () async {
+    const start = 1700000000;
+    final wals = <Wal>[];
+    for (final (name, offset, seconds) in [('before', 0, 1), ('poison', 1, 33), ('after', 34, 2)]) {
+      final filename = '$name.bin';
+      await recording(frames: seconds * 100, name: filename);
+      wals.add(Wal(
+        timerStart: start + offset,
+        device: 'pendant',
+        codec: BleAudioCodec.pcm16,
+        seconds: seconds,
+        status: WalStatus.miss,
+        storage: WalStorage.disk,
+        originalStorage: WalStorage.sdcard,
+        filePath: filename,
+        onDeviceOnly: true,
+        capturedOnDeviceOnly: true,
+      ));
+    }
+    expect(groupOnDeviceWork(wals).single, wals);
+    final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {});
+    sync.testWals = wals;
+    final controller = OnDeviceTranscriptionController(model: FakeOnDeviceModel(), power: FakePhonePowerSource());
+    controller.debugActivate(settings: const OnDeviceSettings(enabled: true, keepEverythingOnDevice: true));
+    final rows = <ServerConversation>[];
+    final runner = OnDeviceRunner(
+      sync: sync,
+      controller: controller,
+      publish: rows.add,
+      transcribeChunk: (bytes, _) async {
+        final seconds = (bytes.length - 44) / 32000;
+        if (seconds == 3) throw const SherpaDecodeQuarantined(SherpaQuarantineScope.chunk);
+        return OnDeviceBatchResult(engine: 'synthetic', text: 'window $seconds', words: []);
+      },
+    );
+    addTearDown(runner.dispose);
+    addTearDown(controller.dispose);
+
+    await runner.run(transcribeNow: true);
+    expect(rows.map((row) => row.transcriptSegments.single.text), ['window 1.0', 'window 2.0']);
+    expect(rows.map((row) => row.transcriptSegments.single.start), [0, 0]);
+    expect(rows.last.startedAt?.millisecondsSinceEpoch, (start + 34) * 1000);
+    final remaining = (await sync.getAllWals()).where((wal) => wal.onDeviceConversation == null);
+    expect(remaining.map((wal) => wal.filePath), ['poison.bin']);
+    expect(File('${directory.path}/poison.bin').existsSync(), isTrue);
+    await runner.run(transcribeNow: true);
+    expect(rows, hasLength(2));
   });
 
   test('account change during inference cannot commit or publish', () async {

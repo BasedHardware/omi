@@ -103,10 +103,12 @@ def test_each_wave_renders_on_the_prod_values(tmp_path, name):
     assert route["weight"] == 0 and route["path"] == canary.PATH
 
 
-def test_prod_values_still_serve_only_the_update_policy_units():
-    c = container(render(*PROD_INSTALL))
-    assert c["args"][1] == "--allowlist=desktop,updates"
-    assert not {"GITHUB_TOKEN", "ADMIN_KEY", "ENCRYPTION_SECRET"} & {v["name"] for v in c["env"]}
+def test_prod_values_load_every_wave_ahead_of_its_routes():
+    # Every wave afterwards needs only URL-map stages (ruling event:ev-df168545de37282ef240).
+    values = yaml.safe_load((HERE / "values-prod.yaml").read_text())["canary"]
+    assert {k: values[k] for k in ("allowlist", "secretEnv", "env")} == wave_plan.values(NAMES[-1])
+    manifest = subprocess.check_output(["helm", "template", "dark", HERE, *PROD_INSTALL], text=True)
+    assert wave_plan.manifest_allowlist(manifest) == wave_plan.wave(NAMES[-1])["allowlist"]
 
 
 def test_disabled_chart_ignores_the_wave_values(tmp_path):
@@ -200,7 +202,7 @@ def test_plan_walks_every_wave_stage_and_back_to_zero(name):
     for before, after in zip(wave_plan.STAGES, wave_plan.STAGES[1:]):
         live = apply(live, wave_plan.plan(live, name, before, after))
         assert wave_plan.current_weight(live, name) == after
-        assert canary.stage(live) == 100
+        assert canary.current_weight(live) == 100
         assert apply(live, wave_plan.plan(live, name, after, 0)) == start
     assert live["pathMatchers"][0]["pathRules"][-1] == {"paths": wave_plan.paths(wave_plan.wave(name)), "service": canary.TARGET}
 
@@ -365,26 +367,66 @@ def test_cli(tmp_path):
                           capture_output=True).returncode == 2
 
 
-# --- The apid-install guard ------------------------------------------------------------------
+# --- The apid-install and apid-rollback guard ------------------------------------------------
 
-@pytest.mark.parametrize("weight", [10, 100])
-def test_install_guard_refuses_while_any_wave_routes_to_apid(weight):
-    # gcp_backend.yml refuses apid-install and apid-rollback on canary.current_weight != 0 or an error.
+BASE = ["desktop", "updates"]
+
+
+def staged(*moves):
     live = snapshot()
-    live = apply(live, wave_plan.plan(live, "2A", 0, 10))
-    if weight == 100:
-        live = apply(live, wave_plan.plan(live, "2A", 10, 100))
-    with pytest.raises(ValueError, match="route traffic to apid"):
-        canary.current_weight(live)
-    # The update-policy route still steps and inverts on its own.
-    assert canary.stage(live) == 0
-    stepped = apply(live, canary.plan(live, 0, 1))
-    assert canary.stage(apply(stepped, canary.plan(stepped, 1, 0))) == 0
-    # Inverting the wave clears the guard.
-    assert canary.current_weight(apply(live, wave_plan.plan(live, "2A", weight, 0))) == 0
+    for name, frm, to in moves:
+        live = apply(live, (canary.plan(live, frm, to) if name == "policy" else wave_plan.plan(live, name, frm, to)))
+    return live
 
 
-def test_install_guard_ignores_rules_with_no_apid_share():
+def test_guard_allows_any_release_while_nothing_routes():
+    assert wave_plan.guard(snapshot(), ["desktop"]) == {"routed": [], "allowlist": ["desktop"]}
+
+
+def test_guard_allows_rolls_that_keep_every_routed_unit():
+    live = staged(("policy", 0, 1), ("2A", 0, 10), ("2A", 10, 100), ("2B", 0, 10))
+    allow = wave_plan.wave("2B")["allowlist"]
+    assert wave_plan.guard(live, allow)["routed"] == sorted(set(allow))
+    # A superset (loading 2C ahead of its routes) is also fine.
+    assert wave_plan.guard(live, wave_plan.wave("2C")["allowlist"])["routed"] == sorted(set(allow))
+
+
+@pytest.mark.parametrize(("moves", "allowlist", "dropped"), [
+    ([("policy", 0, 1)], ["desktop"], "updates"),  # a dark rollback while update-policy serves
+    ([("2B", 0, 10)], BASE, "action-items"),  # a 10% wave counts
+    ([("2C", 0, 10), ("2C", 10, 100)], wave_plan.wave("2B")["allowlist"], "chat-sessions"),
+])
+def test_guard_refuses_a_release_that_drops_a_routed_unit(moves, allowlist, dropped):
+    with pytest.raises(ValueError, match=f"would drop routed units .*{dropped}"):
+        wave_plan.guard(staged(*moves), allowlist)
+    # Inverting the routes first lifts the refusal.
+    live = staged(*moves)
+    for name, _, to in reversed(moves):
+        if to:
+            live = apply(live, canary.plan(live, to, 0) if name == "policy" else wave_plan.plan(live, name, to, 0))
+            break
+    assert wave_plan.guard(live, allowlist)["routed"] == []
+
+
+@pytest.mark.parametrize("live", [
+    snapshot({"paths": ["/v1/unreviewed"], "service": canary.TARGET}),
+    snapshot(default=canary.TARGET),
+])
+def test_guard_refuses_an_apid_rule_it_cannot_attribute(live):
+    with pytest.raises(ValueError):
+        wave_plan.guard(live, wave_plan.wave("2C")["allowlist"])
+
+
+def test_guard_ignores_rules_with_no_apid_share():
     zero = {"paths": ["/v1/other"], "routeAction": {"weightedBackendServices": [
         {"backendService": canary.INCUMBENT, "weight": 100}, {"backendService": canary.TARGET, "weight": 0}]}}
-    assert canary.current_weight(snapshot(zero)) == 0
+    assert wave_plan.guard(snapshot(zero), BASE)["routed"] == []
+
+
+def test_guard_cli_reads_the_rendered_manifest(tmp_path):
+    live = staged(("2B", 0, 10))
+    (tmp_path / "map.json").write_text(json.dumps(live))
+    cli = [sys.executable, HERE / "wave_plan.py", "guard", tmp_path / "map.json"]
+    for options, code in ((PROD_INSTALL, 0), ([], 2)):  # prod values load 2B; the dark default does not
+        (tmp_path / "apid.yaml").write_text(subprocess.check_output(["helm", "template", "dark", HERE, *options], text=True))
+        assert subprocess.run([*cli, tmp_path / "apid.yaml"], capture_output=True).returncode == code

@@ -31,6 +31,7 @@ from utils.executors import drain_background_tasks, log_executor_health, start_b
 from utils.readiness import ReadinessGate
 from utils.ws_drain import PUSHER_DRAIN
 from utils.env_loader import firebase_admin_options
+from utils.observability.pusher_http import PusherHTTPMetricsMiddleware
 from utils.stt.streaming import validate_streaming_stt_env
 
 if os.environ.get('SERVICE_ACCOUNT_JSON'):
@@ -104,6 +105,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 configure_rollout_runtime()
 app = FastAPI(lifespan=lifespan)
 app.add_middleware(FirestoreTierMiddleware)
+app.add_middleware(PusherHTTPMetricsMiddleware)
 app.include_router(pusher.router)
 app.include_router(metrics.router)
 

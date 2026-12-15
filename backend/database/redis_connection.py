@@ -1,6 +1,7 @@
 """Redis connection construction without product database or business imports."""
 
 import asyncio
+import math
 import os
 import time
 from random import uniform
@@ -15,8 +16,19 @@ from config.backend_sync_workers import worker_budget
 _MAXCLIENTS_REFUSAL = 'max number of clients reached'
 _PRIMARY_CONNECTIONS = 32
 _AUXILIARY_CONNECTIONS = 4
+_DEFAULT_SYNC_SOCKET_TIMEOUT_S = 2.0
 _sync_pools: dict[tuple[tuple[str, Any], ...], Any] = {}
 _sync_pools_lock = Lock()
+
+
+def _sync_socket_timeout() -> float | None:
+    try:
+        seconds = float(os.getenv('SYNC_REDIS_SOCKET_TIMEOUT_S', str(_DEFAULT_SYNC_SOCKET_TIMEOUT_S)))
+    except ValueError:
+        return _DEFAULT_SYNC_SOCKET_TIMEOUT_S
+    if not math.isfinite(seconds) or seconds < 0:
+        return _DEFAULT_SYNC_SOCKET_TIMEOUT_S
+    return seconds or None  # Zero restores blocking I/O.
 
 
 def _pool_limits(socket_timeout: float | None) -> tuple[int, float]:
@@ -34,10 +46,14 @@ def _connect_retry_delays(socket_timeout: float | None) -> tuple[float, ...]:
 
 
 class _Connection(redis.Connection):
+    def __init__(self, *, primary_pool: bool = False, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._retry_delays = _connect_retry_delays(None if primary_pool else self.socket_timeout)
+
     def connect(self) -> None:
         # Redis sends this refusal during connection setup. Retrying here leaves
         # command execution alone, including writes with an ambiguous outcome.
-        for delay in _connect_retry_delays(self.socket_timeout):
+        for delay in self._retry_delays:
             try:
                 return super().connect()
             except redis.ConnectionError as error:
@@ -83,11 +99,19 @@ def redis_connection_kwargs(*, health_check_interval: int = 30, env_prefix: str 
 
 def create_shared_redis_client(**kwargs: Any) -> Any:
     """Share connections within each endpoint, credential and deadline profile."""
+    # Only explicit deadlines select the smaller auxiliary pool and its shorter
+    # handshake retry schedule. Keep the profiles distinct even at equal timeouts.
+    explicit_timeout = kwargs.get('socket_timeout')
+    if explicit_timeout is None:
+        timeout = _sync_socket_timeout()
+        kwargs['primary_pool'] = True
+        kwargs['socket_timeout'] = timeout
+        kwargs.setdefault('socket_connect_timeout', timeout)
     key = tuple(sorted(kwargs.items()))
     with _sync_pools_lock:
         pool = _sync_pools.get(key)
         if pool is None:
-            limit, checkout_timeout = _pool_limits(kwargs.get('socket_timeout'))
+            limit, checkout_timeout = _pool_limits(explicit_timeout)
             pool = redis.BlockingConnectionPool(
                 connection_class=_Connection,
                 max_connections=limit,

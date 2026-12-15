@@ -5,6 +5,7 @@ from config.conversations_v3 import (
     absorb_late_speech_enabled,
     home_lists_short,
     quality_guards_enabled,
+    stale_overview_reset_enabled,
     surgical_cohesion_enabled,
     transcript_size_cap_enabled,
     uncertain_background_min_words,
@@ -723,6 +724,30 @@ def ending_cut(finished_at, cuts, silence_gap):
     return cut if cut is not None and cut - finished_at < silence_gap else None
 
 
+# Notes fields a rebuilt card drops with the notes it no longer matches (``_notes_lost_span``).
+_NOTES_FIELDS = ('overview', 'sections', 'participants', 'gist')
+
+
+def _notes_lost_span(existing, start, end):
+    """Whether a rebuilt card no longer holds most of the speech its notes summarized: its new span covers under
+    half of ``[started_at, summary_covers_through]`` (a split or shrink, or a card that moved off that speech).
+    Its overview and sections then describe another card's talk (``CONVERSATIONS_V3_STALE_OVERVIEW_RESET``)."""
+    began, covers = existing.get('started_at'), existing.get('summary_covers_through')
+    if (
+        not stale_overview_reset_enabled()
+        or not isinstance(began, datetime)
+        or not isinstance(covers, datetime)
+        or existing.get('manual_end')
+        or existing.get('backfilled')
+        or user_curated(existing)
+    ):
+        return False
+    summarized = covers - began
+    if summarized <= timedelta(0):
+        return False
+    return min(end, covers) - max(start, began) < summarized / 2
+
+
 def build(uid, window, recordings, existing=None, *, allocated=None):
     lines = window['lines']
     start, end = lines[0]['start'], max(line['end'] for line in lines)
@@ -846,6 +871,14 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         )
     prior = existing or {}
     structured = prior.get('structured', {})
+    # A rebuilt card that lost the speech its notes describe is written again from its own outline.
+    stale_notes = bool(existing and not retained and _notes_lost_span(existing, start, end))
+    if stale_notes:
+        logger.info('event=v3_stale_notes_reset')
+        structured = {k: v for k, v in structured.items() if k not in _NOTES_FIELDS}
+        prior = {**prior, 'structured': structured, 'title_locked': False}
+        for key in ('summary_covers_through', 'v3_notes_written'):
+            prior.pop(key, None)
     preview = bool(window.get('_title_preview') or prior.get('v3_unlocked'))
     title_locked = bool(prior.get('title_locked') and (not preview or prior.get('user_title')))
     title = (prior.get('user_title') if preview else None) or (
@@ -917,6 +950,7 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         hidden, reason = True, quality_hide
     row: dict[str, Any] = {
         **(existing or {}),
+        **({'summary_covers_through': None, 'v3_notes_written': False} if stale_notes else {}),
         'id': cid,
         'v3_derived': True,
         'manual_end': manual_end,
@@ -992,7 +1026,7 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         'recording_pieces': pieces,
         'audio_files': files,
         'structured': {
-            **(existing or {}).get('structured', {}),
+            **structured,
             'title': title or '',
             # A manual Finish publishes its name before notes. The outline's one-line
             # topic is not the summary the user is waiting for.
@@ -1029,7 +1063,7 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
             row[SIZE_EXTENDED_FIELD] = True  # kept across live rewrites: the prior's fields carry into each build
     if prior.get(policy.LIVE_TITLE_STATE) == 'published' and not keep_live_title:
         row[policy.LIVE_TITLE_STATE] = 'attempted'
-    if not (existing or {}).get('summary_covers_through'):
+    if not prior.get('summary_covers_through'):
         row['structured']['sections'] = [
             {'heading': str(s.get('title') or '')[:120], 'body_markdown': ''}
             for s in section_clip.own(window.get('sections'), lines)

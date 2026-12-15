@@ -47,7 +47,8 @@ def test_voice_work_rule_separates_tool_instructions_from_self_commitments():
 def test_voice_work_rule_reaches_only_voice_work_notes(kind):
     rules = quality_levers.notes_inputs(card(**({'kind': kind} if kind else {})))['quality_rules']
     assert (VOICE_WORK_ACTION_ITEM_RULE in rules) is (kind == 'voice_work')
-    assert (followups_section.VOICE_WORK_FOLLOWUPS_RULE.strip() in rules) is (kind == 'voice_work')
+    # Dictation to an agent gets no follow-ups section at all (CONVERSATIONS_V3_FOLLOWUPS_SKIP_DICTATION).
+    assert followups_section.VOICE_WORK_FOLLOWUPS_RULE.strip() not in rules
 
 
 def _short_tasks_prompt(monkeypatch, kind, reply):
@@ -134,7 +135,7 @@ def test_short_tasks_anchors_relative_times_and_stores_due_at_in_utc(monkeypatch
     'fields, expected',
     [
         ({'kind': 'conversation'}, True),
-        ({'kind': 'voice_work'}, True),
+        ({'kind': 'voice_work'}, False),
         ({}, True),
         ({'kind': 'media'}, False),
         ({'kind': 'background'}, False),
