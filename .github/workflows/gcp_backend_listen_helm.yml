@@ -196,14 +196,19 @@ jobs:
           service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
       - name: Set up gcloud
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
-      - name: Read Listen URL map, backend and NEG permissions
+      - name: Read Listen Compute and decision bucket permissions
         working-directory: .github/listen-canary-control/backend
+        env:
+          LISTEN_CANARY_DECISION_BUCKET: ${{ vars.LISTEN_CANARY_DECISION_BUCKET }}
         run: |
           set -euo pipefail
           code=0
           python3 -m scripts.listen_canary_permissions > "$RUNNER_TEMP/listen-canary-permissions.json" || code=$?
           {
             echo 'Production Listen canary IAM readback'
+            echo
+            echo 'The bucket-scoped row tests list and create. Unconditional grants appear there. Use the reviewed IAM bindings to assess object-prefix conditions.'
+            echo 'Overwrite requires create at bucket scope and delete at object scope. Use the operator records around the run to verify fixture existence.'
             echo
             echo '```json'
             cat "$RUNNER_TEMP/listen-canary-permissions.json"
