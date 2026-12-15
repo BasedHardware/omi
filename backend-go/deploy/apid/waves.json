@@ -10,6 +10,11 @@
     }
   },
   "routePreconditions": {
+    "review-surface": {
+      "why": "Python's review router answers 404 review_surface_disabled unless REVIEW_SURFACE_MODE is on (backend/routers/review.py:44-49); apid serves these routes under its own pinned value.",
+      "routes": ["GET /v1/entities", "GET /v1/review/changes"],
+      "backendEnv": {"sameAsApid": ["REVIEW_SURFACE_MODE"]}
+    },
     "conversation-reads": {
       "why": "The Go conversation read model (lane/apid-conv-read, LANES.md) equals Python only under this backend configuration.",
       "routes": ["GET /v1/conversations", "GET /v1/conversations/{conversation_id}"],
@@ -39,6 +44,18 @@
       },
       "refusalCounter": "omi_apid_conversation_read_refused_total",
       "byHand": ["Redis: apid's chart host (prod-omi-backend-config REDIS_DB_HOST, port 13151) is the instance Python's backend writes; read one key Python wrote from apid before the first stage."]
+    },
+    "usage-quota": {
+      "why": "usagequotastore answers as Python does only with plan_catalog.json's chat limits (no legacy overlay), the pro alias kept, and the same customer database; BYOK requests stay on Python.",
+      "routes": ["GET /v1/users/me/usage-quota"],
+      "backendEnv": {
+        "unset": ["FREE_CHAT_QUESTIONS_PER_MONTH", "NEO_CHAT_QUESTIONS_PER_MONTH", "OPERATOR_CHAT_QUESTIONS_PER_MONTH",
+                  "PLUS_CHAT_QUESTIONS_PER_MONTH", "UNLIMITED_V2_CHAT_QUESTIONS_PER_MONTH",
+                  "ARCHITECT_CHAT_COST_USD_PER_MONTH", "LADDER_V1_RETIRE_PRO_ALIAS_ENABLED"],
+        "sameAsApid": ["FIRESTORE_DATABASE_ID"]
+      },
+      "refusalCounter": "omi_apid_usage_quota_byok_refusals_total",
+      "byHand": ["URL map: a header-presence rule keeps GET /v1/users/me/usage-quota on Python for each of X-BYOK-OpenAI, X-BYOK-Anthropic, X-BYOK-Gemini, X-BYOK-OpenRouter and X-BYOK-Deepgram (backend/utils/byok.py BYOK_HEADERS); the planner has no header-present-to-Python guard rule yet (headerMatches route matches to apid only)"]
     }
   },
   "sloOverrides": {"requiredHeaders": {}},
@@ -121,7 +138,7 @@
     },
     {
       "name": "2C",
-      "dailyRequests": {"count": 2883, "source": "load-balancer logs at ro-prod (wave_observe.py), 2026-12-14T05:41Z to 2026-12-15T05:41Z: 3171, less GET /v1/conversations/count (288) and GET /v1/conversations/hidden-noise-counts (0), both taken out of 2C on 2026-12-15"},
+      "dailyRequests": {"count": 61, "source": "load-balancer logs at ro-prod (wave_observe.py), 2026-12-14T05:41Z to 2026-12-15T05:41Z: 3171, less GET /v1/conversations/count (288), GET /v1/conversations/hidden-noise-counts (0), GET /v2/desktop/messages/reconcile (245) and GET /v1/review/open-loops (2577, read 2026-12-15T15:03Z), taken out of 2C on 2026-12-15"},
       "slo": {"maxP99Ms": 10000},
       "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users",
                     "action-items", "user-content", "telemetry", "review", "chat-sessions", "conversations"],
@@ -142,9 +159,7 @@
       ],
       "routes": [
         {"unit": "review", "method": "GET", "pattern": "/v1/entities", "boostedRateLimit": "review:read"},
-        {"unit": "review", "method": "GET", "pattern": "/v1/review/open-loops", "boostedRateLimit": "review:read"},
         {"unit": "review", "method": "GET", "pattern": "/v1/review/changes", "boostedRateLimit": "review:read"},
-        {"unit": "chat-sessions", "method": "GET", "pattern": "/v2/desktop/messages/reconcile"},
         {"unit": "chat-sessions", "method": "GET", "pattern": "/v1/users/stats/chat-messages"}
       ]
     },

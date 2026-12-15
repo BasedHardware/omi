@@ -247,12 +247,62 @@ builds and checks it (`urlmap.py`, `test_urlmap.py`).
   path. It fails if any request changes backend, if the maps differ outside `api-omi-me` and its
   tests, or if an api.omi.me test disagrees with the converted matcher for any method. Both modes
   match the path without its query string or fragment, as the load balancer does. It prints rule and predicate
-  counts against the limits: 1,000 rules, 1,000 predicates (header matches count),
+  counts against the limits: 1,000 rules, 1,000 predicates (header and query matches count),
   100 `pathTemplateMatch` per matcher and 100 tests per map.
 - **URL-map tests and methods.** The URL-map reference (2026-12-14) gives `tests[]` a `headers`
   list of `{name, value}`. It does not say whether a pseudo-header such as `:method` is honoured
   there, while `headerMatches[].headerName` documents `:method` explicitly. The generated tests
   therefore assert host and path only, and the dry diff is the proof for method cases.
+- **Query and header predicates (route rules only; no wave uses them yet).** A wave route may
+  carry `queryParameterMatches` and `headerMatches` in the URL-map form, each with exactly one of
+  `exactMatch`, `regexMatch` (RE2) or `presentMatch: true`. Its matchRule ANDs them with the path
+  and `:method`. From the reference: route rules apply "in order of priority, from the lowest to
+  highest number", "The first rule that matches the request is applied", matchRules "has OR
+  semantics", "predicates within a given matchRule have AND semantics", and a missing parameter
+  fails the match ("The query parameter must exist in the request"). A path-rule matcher refuses a
+  predicated wave. `resolve` takes a URL with its query and optional headers; path rules never
+  read either.
+  - **Unverified, kept on Python.** The reference does not say:
+    - whether a query value is matched raw or decoded (`+` as a space, `%2B`, `%31`);
+    - which value of a repeated parameter or header is matched;
+    - whether `regexMatch` must cover the whole value.
+
+    Its only encoding sentence is about paths ("Requests are not percent-encoding normalized").
+    The resolver tries every reading, and a request whose readings disagree resolves to
+    `unverified`. For `statuses=in_progress&limit=1`:
+    - `limit=1&limit=50` and `statuses=in%5Fprogress` are unverified.
+    - `in+progress`, `in_progress%2B` and `limit=1+` reach Python under every reading.
+
+    The dry diff adds these shapes for each predicated rule and lists every unverified request
+    under `unverified`. A wave that uses predicates must show, by a replay of real traffic, that
+    no request of such a shape arrives that Go would answer differently.
+  - **Tests and samples.** A URL-map test holds a path with no query, so a predicated request gets
+    no test; the bare path's test still asserts `backend`. Samples percent-encode names and values.
+  - **Regex is read, not emitted.** `resolve` reads a `regexMatch` already in the map. A wave route
+    takes only `exactMatch` or `presentMatch`, and a map holding a `regexMatch` refuses to be
+    sampled, so its dry diff and plans stop: no sampler can produce the requests a regex selects,
+    and an unsampled rule would pass the checks unseen.
+  - **Ownership.** A plan claims a rule on its own paths only when that rule holds no query or
+    header predicate. Another owner's predicated rule stays, and the fall-through check refuses it
+    if it intercepts the wave's requests.
+  - **Limits.** Query matches count as predicates, like header matches.
+- **Guards.** A wave may declare `guards`: requests on its paths that stay on Python at every
+  weight. A guard is written like a route: `{method, pattern}` plus `queryParameterMatches` or
+  `headerMatches`, with `exactMatch` or `presentMatch` only (no regex).
+  - **The rule.** A wave's guards become one route rule, `apid wave <name> guards`. It sits at
+    the wave's priority minus 5, which is above the wave rule, and sends the requests it matches
+    to `backend` at 100%. `wave_plan.py` emits it; nothing else may.
+  - **Order is the safety property.**
+    - Guards ride in the same URL-map patch as the wave rule. The plan that first gives the rule
+      weight puts them above it, and the inverse to 0 removes both together. Google applies a
+      patch as one map, so no request ever meets a weighted wave rule without its guards.
+    - `managed_weight` and `managed_plan` refuse any matcher whose wave rule holds weight
+      without its guards in their reviewed form above it, and so does the dry diff.
+    - They also prove that each guard, joined with each wave route on the same method and
+      path, reaches `backend`.
+    - Guards are not live rules of the wave: `managed_weight` still reads one wave rule. A
+      guard left at weight 0 is allowed, and the next plan clears it.
+  - **Rollback** is unchanged: the inverse takes the wave rule to 0, and its guards go with it.
 
 **Live map, 2026-12-14** (`custom-domains-49a4`, fingerprint `IMW9xmyB20M=`, read at `ro-prod`):
 
@@ -341,7 +391,7 @@ Each wave lists its whole cumulative `canary.allowlist`, and each is one path ru
 | --- | --- | ---: | --- |
 | 2A | none (`desktop`, `updates` already load) | 10 | `/v2/firmware/{latest,stable,version}`, `/v2/desktop/appcast.xml`, `/v2/desktop/download/{latest,beta,windows}`, `/v2/desktop/update-feed/windows`, `/.well-known/apple-developer-domain-association.txt`, `/v2/agent/status` |
 | 2B | `edge`, `entitlements`, `goals`, `insights` (loaded; none of its routes is in 2B), `staged-tasks`, `users`, `action-items`, `user-content`, `telemetry` | 31 | edge: `/v1/health` (GET, HEAD), `/v1/static-map`, `/v1/jit/knowledge-ledger/{prompt,mirror}-snapshot`, `/v1/jit/rollout-decision`, `/v1/jit/trigger-snapshot`, `/v1/proactivity/feed`, `/v1/flags`, `/v1/trends`, `/v1/frame-requests/temporary/*`; updates: `/v2/desktop/releases/*`; entitlements: `/v1/users/me/{paywall,trial,usage}`, `/v1/users/me/llm-usage/{top-features,total}`; goals: `/v1/goals/all`, `/v1/goals/canonical/list`, `/v1/daily-score`, `/v1/scores`; staged-tasks: `/v1/candidates/control`; users: `/v1/users/profile`, `/v1/users/available-languages`; action-items: `/v1/action-items/shared/*`; user-content: `/v1/daily-summaries/*`; telemetry: `/v1/announcements/{changelogs,features,general,all}`, `/v1/telemetry/client/aggregates` | (`/v1/knowledge-graph/canonical` is out: see below)
-| 2C | `review`, `chat-sessions`, `conversations` (loaded; none of its routes is in 2C) | 5 | `/v1/entities`, `/v1/review/open-loops`, `/v1/review/changes`, `/v2/desktop/messages/reconcile`, `/v1/users/stats/chat-messages` (`/v1/conversations/count` and `/v1/conversations/hidden-noise-counts` are out: see below) |
+| 2C | `review`, `chat-sessions`, `conversations` (loaded; none of its routes is in 2C) | 3 | `/v1/entities`, `/v1/review/changes`, `/v1/users/stats/chat-messages` (`/v1/conversations/count`, `/v1/conversations/hidden-noise-counts`, `/v2/desktop/messages/reconcile` and `/v1/review/open-loops` are out: see below) |
 | 2D | none | 9 (POST) | desktop: `/v2/agent/provision`, `/v2/agent/vm/stop-self`; edge: `/v1/jit/trigger-feedback`, `/v1/jit/proactivity/reservations`, `/v1/proactivity/items/*` (`{item_id}/outcomes`); staged-tasks: `/v1/staged-tasks/migrate`, `/v1/staged-tasks/migrate-conversation-items`, `/v1/action-items/restore-legacy-conversation-items`, `/v1/candidates/migrate-staged` |
 | receipts-wait | `synchttp-receipts-wait` | 1 (POST) | `/v2/sync-local-files/receipts/wait`, stages 0, 10, 50, 100 |
 
@@ -375,6 +425,33 @@ scanned rows and answers the visible items so far with `has_more` and a cursor. 
 follows the cursors gets the same set (both cursors resume after the last consumed row), but the
 page itself differs from Python's, which no Python contract allows, at the same status. It returns
 once Go fills the page as Python does.
+
+`GET /v2/desktop/messages/reconcile` left 2C on the same day. Go (`chatsessionstore/history.go`
+`projectMessage`) answers 503 `history_gated` for a message that has `files`, `memories`,
+`evidence`, `chart_data`, metadata thumbnails to sign, or a protection level it cannot open, and
+one such message fails the whole page. Python (`routers/chat_sessions.py` `reconcile_messages`,
+`database/chat.py` `get_messages_reconcile_page`, `utils/other/chat_file_thumbnails.py`) serves
+those messages with 200 and signs the thumbnails. The scan budget itself matches Python's.
+
+`GET /v1/review/open-loops` is out of 2C. apid dates cards by the noon split and always serves
+the route (`reviewstore/open_loops.go`; `cmd/apid/units.go:126-132` builds it on, without the
+recap-mode day). Python equals that only while backend `CALLS_RECAP_MODE` is the word `off`
+(`utils/open_loops/service.py` `cards_display_day`) and `OPEN_LOOPS_ENABLED` is not off
+(`routers/review.py:134-135`), and Python reads both on every request. A drift check runs only when
+a stage is planned. If the flag were turned off after 2C routes, Go would keep serving cards
+Python hides. The route comes back when Go reads the same flags per request.
+
+`review-surface` covers 2C's two review routes (`/v1/entities`, `/v1/review/changes`). Python's
+review router answers 404 unless `REVIEW_SURFACE_MODE` is `on` (`routers/review.py:44-49`), so the
+backend value must equal apid's pinned `on`. Read at ro-prod on 2026-12-15T14:12Z on both serving
+revisions (`backend-p7011d70-43692`, `backend-p7233630-41874`): `REVIEW_SURFACE_MODE=on`. Planning
+2C takes `--backend-env` with that name (step 1 below). 2C now expects 61 requests a day, under
+the floor, so like 2D it plans forward only with `--accept-low-traffic`.
+
+**A precondition's backend names are frozen while its wave routes.** The drift check runs when a
+stage is planned, not while traffic flows. Before changing one of a routed wave's
+`backendEnv` names on backend (`wave_plan.py backend-env-names --wave W` lists them), plan that
+wave to 0, change the flag, then walk the wave again from step 1.
 
 2D's POSTs write nothing on either side: Python answers them with 410 tombstones, inert stubs,
 or (`migrate-staged`) a dry-run inventory, and apid serves the same answers read-only.
@@ -424,6 +501,13 @@ incumbent Cloud Run `backend` also reads. The chart accepts only these names (`c
 | 2C | as 2B | 2B, plus `ENCRYPTION_SECRET` (secret ref), `REVIEW_SURFACE_MODE=on` | These units decrypt user content; the chart refuses them without the key. |
 | 2D | as 2B | as 2C | Every 2D unit already loads for 2B and 2C; `migrate-staged`'s dry-run inventory reads tenant data. |
 | receipts-wait | 2B, plus `roles/cloudsql.instanceUser` on `prod-jobs` (held, condition `prod-jobs-only`), the IAM database user `apid-runtime@based-hardware.iam` (exists), and `apid-reader-grants.sql` applied for it (not observable at `ro-prod`) | 2C, plus `APID_DATABASE_URL=postgres://apid-runtime%40based-hardware.iam@172.25.29.2:5432/workerd?sslmode=require` and `APID_DATABASE_IAM_AUTH=true` | Postgres for Go Batch session status (`prod-jobs` private IP, IAM login, #28610), Redis (the existing refs: the `rl:sync_job_poll` counter, notes and wakes), the flag store (`receipt_long_poll`; off answers 404), and Firestore `sync_http_jobs` and `account_deletions` gets. There is no database password: the chart refuses one in the URL, and it requires `sslmode=require` or stricter. |
+
+**2A is cleared to the leaf** (2026-12-15T13:50Z): every route's Python path was read to its last
+store call and compared. It keeps two recorded departures from Python: U1 (503 with `Retry-After`
+where Python answers 404, only when GitHub fails and the shared 24 h last-known-good list is gone)
+and U11 (a final newline in a closed query value is 422, Python 200).
+**2C is cleared to the leaf** (2026-12-15T13:52Z) for its three routes (open-loops is out, see
+above). The record of both is `/Volumes/Ephemeral/scratch/go-flip/conv/ROUTE-SHAPES.md`.
 
 **2B is not cleared for staging: read comparison not done.** A green gate is not enough. Before
 the first 2B stage, each 2B route's Firestore reads must be compared with Python's, with Python's
@@ -520,13 +604,13 @@ wave's measured 24 h traffic (`dailyRequests` in `waves.json`). It is at least 1
 | --- | ---: | ---: | ---: |
 | 2A | 61,644 | 257 | 128 |
 | 2B | 170,490 | 711 | 300 |
-| 2C | 2,883 | 12 | 10 (floor) |
+| 2C | 61 | 0.3 | refused, see below |
 | 2D | 3 | 0.01 | refused, see below |
 | receipts-wait | 2,023,561 | 8,432 | 300 |
 
 2A–2D were read at `ro-prod` from load-balancer logs (`wave_observe.py`), 2026-12-14T05:41Z to
 2026-12-15T05:41Z; receipts-wait comes from the Cloud Run request sink (KB, 2026-12-14). A wave
-expecting fewer requests than the floor (2D) cannot be planned forward without
+expecting fewer requests than the floor (2C, 2D) cannot be planned forward without
 `--accept-low-traffic "<who accepted>"`, which `plan` echoes on stderr for the stage receipt.
 
 **Latency cap per wave** (lead decision on SCA-9164, 2026-12-15). The p99 limit is
@@ -540,7 +624,7 @@ at `ro-prod` from load-balancer logs, 2026-12-14T05:41Z to 2026-12-15T05:41Z (ro
 | --- | ---: | --- | ---: |
 | 2A | 9,255 ms | `update-feed/windows` 11,622 ms (17); `download/latest` 10,930 ms (21); `download/windows` 10,467 ms (6) | 15,000 ms |
 | 2B | 885 ms | `jit/knowledge-ledger/prompt-snapshot` 15,965 ms (58); `scores` 2,699 ms (43); `static-map` 2,215 ms (24) | 20,000 ms |
-| 2C | 1,711 ms | `conversations/count` 7,290 ms (288, no longer in 2C); `review/changes` 1,574 ms (58); `desktop/messages/reconcile` 1,267 ms (245) | 10,000 ms |
+| 2C | 1,711 ms | `conversations/count` 7,290 ms (288, no longer in 2C); `review/changes` 1,574 ms (58); `desktop/messages/reconcile` 1,267 ms (245, no longer in 2C) | 10,000 ms |
 | 2D | 159 ms | `restore-legacy-conversation-items` 159 ms (3); no other traffic | default 1,000 ms |
 
 The limits are `canary.json`'s, except that the content type is left out (a wave mixes XML,
@@ -600,8 +684,9 @@ write_map() {
      both serving revisions; the apid check printed `false` then, before the boost install).
    apid applies the boost and Python's default exempt list; without the boost it answers 429 at
    1/100 of Python's limit.
-   For a wave that serves conversation reads (`GET /v1/conversations` or
-   `GET /v1/conversations/{conversation_id}`; `routePreconditions` in `waves.json`), read the drift
+   For a wave with a backend precondition (`routePreconditions` in `waves.json`: conversation reads,
+   `GET /v1/conversations` or `GET /v1/conversations/{conversation_id}`; and 2C's review routes),
+   read the drift
    list on every serving `backend` revision and pass it to `plan --backend-env ENV.json`. Print only
    the listed names, never the whole env:
    `names="$(python3 wave_plan.py backend-env-names --wave W)"`, then for each revision REV

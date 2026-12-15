@@ -77,7 +77,7 @@ func conversationListConfig(secret string) conversationviews.ListConfig {
 		LeanSkip: !slices.Contains([]string{"0", "false", "off", "no"}, strings.ToLower(strings.TrimSpace(os.Getenv("OMI_LIST_LEAN_SKIP_ENABLED")))),
 		// utils/other/list_budget.py indexed_list_reads_enabled: unset is off.
 		IndexedListReads: slices.Contains([]string{"1", "true", "on", "yes"}, strings.ToLower(strings.TrimSpace(os.Getenv("OMI_INDEXED_LIST_READS_ENABLED")))),
-		Caches:           homemode.NewCaches(conversationZoneOwners),
+		Caches:           homemode.NewCaches(),
 		Env:              homeEnv(os.LookupEnv),
 	}
 }

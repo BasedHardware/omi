@@ -115,3 +115,4 @@
 {"method":"GET","path":"/v3/speech-profile/stt-availability"}
 {"method":"GET","path":"/v1/task-integrations"}
 {"method":"GET","path":"/v1/task-integrations/default"}
+{"method":"GET","path":"/v1/users/me/usage-quota"}

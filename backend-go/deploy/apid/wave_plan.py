@@ -98,8 +98,27 @@ def rule(w: dict, weight: int) -> dict:
     return {'paths': paths(w), 'routeAction': {'weightedBackendServices': weights}}
 
 
-def routes(w: dict) -> list[tuple[str, str]]:
-    return [(r['method'], url_path(r)) for r in w['routes']]
+PREDICATES = ('queryParameterMatches', 'headerMatches')
+
+
+def predicates(route: dict) -> dict:
+    """A route's query and header predicates (URL-map form), ANDed with its method and path."""
+    return {k: route[k] for k in PREDICATES if route.get(k)}
+
+
+def routes(w: dict) -> list[tuple[str, str, dict]]:
+    return [(r['method'], url_path(r), predicates(r)) for r in w['routes']]
+
+
+def guards(w: dict) -> list[tuple[str, str, dict]]:
+    """A wave's guards: requests on its paths that stay on Python whatever the wave's weight
+    (`urlmap.guard_rule`), as {method, pattern, queryParameterMatches/headerMatches}."""
+    return [(g['method'], url_path(g), predicates(g)) for g in w.get('guards', [])]
+
+
+def guard_priority(name: str) -> int:
+    """Between the previous wave's slot and this wave's: above its own rule."""
+    return priority(name) - 5
 
 
 def priority(name: str) -> int:
@@ -119,6 +138,8 @@ def managed() -> list[dict]:
 
 def _path_mode(w: dict) -> None:
     bad = [p for p in paths(w) if not urlmap.path_rule_expressible(p)]
+    bad += [f"{r['method']} {url_path(r)} {sorted(predicates(r))}" for r in w['routes'] if predicates(r)]
+    bad += [f"guard {g['method']} {url_path(g)}" for g in w.get('guards', [])]
     if bad:
         raise ValueError(f'path rules cannot express {bad}; convert api.omi.me to route rules first')
 
@@ -138,7 +159,7 @@ def current_weight(snapshot: dict, name: str) -> int:
     matcher = canary._matcher(snapshot)
     if urlmap.mode(matcher) == 'route':
         return urlmap.managed_weight(matcher, routes(w), priority(name), description(name), stages(w),
-                                     canary.INCUMBENT, canary.TARGET)
+                                     canary.INCUMBENT, canary.TARGET, guards(w), guard_priority(name))
     _path_mode(w)
     rules = matcher.get('pathRules', [])
     touching = [r for r in rules if own & set(r['paths'])]
@@ -252,7 +273,7 @@ def backend_drift(w: dict, backend_env: dict | None) -> tuple[list[str], list[st
         return [], []
     names = backend_env_names(w)
     if not backend_env:
-        raise ValueError(f'wave {w["name"]} serves conversation reads: pass --backend-env with {names} read on '
+        raise ValueError(f'wave {w["name"]} has backend preconditions: pass --backend-env with {names} read on '
                          'every serving backend revision (README, One stage, step 1)')
     apid = {e['name']: e['value'] for e in w['env']}
     problems, notes = [], []
@@ -273,7 +294,7 @@ def backend_drift(w: dict, backend_env: dict | None) -> tuple[list[str], list[st
             problems += [f'{at}: {n} is non-empty' for n in rules.get('emptyOrUnset', []) if env.get(n, '').strip()]
             problems += [f'{at}: {n}={env[n]!r} is off; Go holds it on' for n in rules.get('defaultOn', [])
                          if n in env and env[n].strip().lower() in FALSE_WORDS]
-            problems += [f'{at}: {n} must be set to a false word (unset is on); Go never caches found statuses'
+            problems += [f'{at}: {n} must be set to a false word; Go runs as if it were off'
                          for n in rules.get('off', []) if env.get(n, '').strip().lower() not in FALSE_WORDS]
             problems += [f'{at}: {n} is {env.get(n)!r} on backend, {apid.get(n)!r} in apid\'s chart values'
                          for n in rules.get('sameAsApid', []) if env.get(n) != apid.get(n)]
@@ -324,7 +345,8 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffi
     matcher = canary._matcher({**snapshot, 'pathMatchers': matchers})
     if urlmap.mode(matcher) == 'route':
         planned = urlmap.managed_plan(
-            matcher, routes(w), priority(name), description(name), to_weight, canary.INCUMBENT, canary.TARGET)
+            matcher, routes(w), priority(name), description(name), to_weight, canary.INCUMBENT, canary.TARGET,
+            guards(w), guard_priority(name))
         matchers[matchers.index(matcher)] = planned
         return {'fingerprint': snapshot['fingerprint'], 'pathMatchers': matchers,
                 'tests': urlmap.with_tests(snapshot.get('tests', []), canary.CONTRACT['host'], planned)}
@@ -444,11 +466,22 @@ def dry_diff(before: dict, after: dict, apid_routes: list[dict] = (), python_rou
     if [t for t in before.get('tests', []) if t.get('host') != host] != [t for t in after.get('tests', []) if t.get('host') != host]:
         problems.append('tests for other hosts changed')
     samples = urlmap.rule_samples(a) + urlmap.rule_samples(b) + _samples(list(apid_routes), list(python_routes))
+    samples += urlmap.predicate_edges(a) + urlmap.predicate_edges(b)
     samples += [t['path'] for t in after.get('tests', []) if t.get('host') == host]
     problems += urlmap.test_failures(host, b, after.get('tests', []))
+    if urlmap.mode(b) == 'route':
+        for name in WAVES:  # a weighted wave rule stands only below all its guards
+            try:
+                current_weight(after, name)
+            except ValueError as e:
+                problems.append(f'wave {name}: {e}')
     changed = urlmap.diff(a, b, samples)
+    # Requests whose target in `after` turns on a point the reference leaves open (urlmap
+    # READINGS); shown whether or not they changed.
+    unverified = [f'{m} {urlmap.show(s)}: {urlmap._name(t)}' for s in sorted(set(samples), key=urlmap.show)
+                  for m in urlmap.METHODS if 'unverified' in (t := urlmap.resolve(b, m, *urlmap._request(s)))]
     return {'equivalent': not problems and not changed, 'problems': problems, 'changed': changed,
-            'samples': len(set(samples)) * len(urlmap.METHODS),
+            'unverified': unverified, 'samples': len(set(samples)) * len(urlmap.METHODS),
             'before': urlmap.counts(a), 'after': urlmap.check_limits(b), 'limits': urlmap.LIMITS,
             'tests': len(after.get('tests', []))}
 

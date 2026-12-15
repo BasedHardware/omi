@@ -1,6 +1,7 @@
 package homemode
 
 import (
+	"container/list"
 	"sync"
 	"time"
 )
@@ -20,6 +21,14 @@ const (
 	missingCutoffTTL = 600 * time.Second
 )
 
+// Python's bounds: the client-marker and Home-cutoff memos hold 50,000 owners
+// (beta_client_marker._MEMO_MAX, client_capability._MAX_ENTRIES, home_visibility_index._CACHE_SIZE),
+// cohort membership 4,096 (rollout_cohorts.MAX_USERS).
+const (
+	ownerMemo  = 50_000
+	memberMemo = 4096
+)
+
 // Caches are homemode's per-process memos: client markers, cohort membership and Home cutoffs,
 // keyed by owner id. They hold admission flags and timestamps, never conversation content.
 // Make one per process with NewCaches and pass it to every ReadFacts call; it is safe for
@@ -28,17 +37,23 @@ type Caches struct {
 	seen    *ttlCache[bool]
 	capable *ttlCache[bool]
 	members *ttlCache[membership]
-	cutoffs *ttlCache[cutoffEntry]
+	// cutoffs are stored cutoffs; missing are owners Python refused a cutoff for, its separate
+	// _Cutoffs.refused map.
+	cutoffs *ttlCache[time.Time]
+	missing *ttlCache[bool]
 }
 
-// NewCaches makes the caches, each holding at most size owners. Python bounds its marker and
-// cutoff memos at 50,000 owners and its membership cache at 4,096.
-func NewCaches(size int) *Caches {
+// NewCaches makes the caches at Python's bounds and eviction: the marker memos and the refused
+// cutoffs start over when full; membership and stored cutoffs evict the least recently used.
+func NewCaches() *Caches { return newCaches(ownerMemo, memberMemo, ownerMemo) }
+
+func newCaches(markers, members, cutoffs int) *Caches {
 	return &Caches{
-		seen:    newTTLCache[bool](size),
-		capable: newTTLCache[bool](size),
-		members: newTTLCache[membership](size),
-		cutoffs: newTTLCache[cutoffEntry](size),
+		seen:    newTTLCache[bool](markers, false),
+		capable: newTTLCache[bool](markers, false),
+		members: newTTLCache[membership](members, true),
+		cutoffs: newTTLCache[time.Time](cutoffs, true),
+		missing: newTTLCache[bool](cutoffs, false),
 	}
 }
 
@@ -47,39 +62,41 @@ type membership struct {
 	known bool
 }
 
-type cutoffEntry struct {
-	stored  time.Time
-	missing bool
-}
-
 func (c *Caches) cutoff(owner string, now time.Time) (stored time.Time, missing, hit bool) {
-	e, hit := c.cutoffs.get(owner, now)
-	return e.stored, e.missing, hit
+	if stored, hit = c.cutoffs.get(owner, now); hit {
+		return stored, false, true
+	}
+	_, missing = c.missing.get(owner, now)
+	return time.Time{}, missing, missing
 }
 
 func (c *Caches) putCutoff(owner string, stored time.Time) {
-	c.cutoffs.put(owner, cutoffEntry{stored: stored}, time.Time{})
+	c.cutoffs.put(owner, stored, time.Time{})
 }
 
 func (c *Caches) putCutoffMissing(owner string, now time.Time) {
-	c.cutoffs.put(owner, cutoffEntry{missing: true}, now.Add(missingCutoffTTL))
+	c.missing.put(owner, true, now.Add(missingCutoffTTL))
 }
 
 // ttlCache is a bounded map whose entries expire at a set time; a zero time never expires.
-// When full it starts over, as Python's marker memos do.
+// When full it starts over, as Python's marker memos do, or with lru evicts the entry read or
+// written longest ago, as Python's OrderedDict memos do.
 type ttlCache[V any] struct {
 	mu      sync.Mutex
 	size    int
+	lru     bool
+	order   *list.List // keys, most recent at the front; lru only
 	entries map[string]ttlEntry[V]
 }
 
 type ttlEntry[V any] struct {
 	value V
 	until time.Time
+	at    *list.Element
 }
 
-func newTTLCache[V any](size int) *ttlCache[V] {
-	return &ttlCache[V]{size: size, entries: map[string]ttlEntry[V]{}}
+func newTTLCache[V any](size int, lru bool) *ttlCache[V] {
+	return &ttlCache[V]{size: size, lru: lru, order: list.New(), entries: map[string]ttlEntry[V]{}}
 }
 
 func (c *ttlCache[V]) get(key string, now time.Time) (V, bool) {
@@ -90,14 +107,28 @@ func (c *ttlCache[V]) get(key string, now time.Time) (V, bool) {
 		var zero V
 		return zero, false
 	}
+	if c.lru {
+		c.order.MoveToFront(e.at)
+	}
 	return e.value, true
 }
 
 func (c *ttlCache[V]) put(key string, value V, until time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if _, ok := c.entries[key]; !ok && len(c.entries) >= c.size {
+	e, ok := c.entries[key]
+	switch {
+	case ok && c.lru:
+		c.order.MoveToFront(e.at)
+	case !ok && c.lru:
+		if len(c.entries) >= c.size {
+			if oldest, isKey := c.order.Remove(c.order.Back()).(string); isKey {
+				delete(c.entries, oldest)
+			}
+		}
+		e.at = c.order.PushFront(key)
+	case !ok && len(c.entries) >= c.size:
 		clear(c.entries)
 	}
-	c.entries[key] = ttlEntry[V]{value: value, until: until}
+	c.entries[key] = ttlEntry[V]{value: value, until: until, at: e.at}
 }
