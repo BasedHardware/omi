@@ -50,6 +50,7 @@ import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/coordinators/provider_capture_external_actions.dart';
 import 'package:omi/core/app_shell.dart';
+import 'package:omi/core/primary_language_sync.dart';
 import 'package:omi/env/backend_url_override.dart';
 import 'package:omi/env/dev_env.dart';
 import 'package:omi/env/env.dart';
@@ -902,11 +903,13 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
                 child: KeyedSubtree(key: ValueKey(brightness), child: child!),
               );
               final guidedContent = BluetoothGuidanceListener(child: content);
-              return ExperimentalDesignScope(
-                child: SessionReplayScope(
-                  child: PlatformService.isIOS && Env.posthogApiKey != null
-                      ? RageClickContextTracker(child: guidedContent)
-                      : guidedContent,
+              return PrimaryLanguageSync(
+                child: ExperimentalDesignScope(
+                  child: SessionReplayScope(
+                    child: PlatformService.isIOS && Env.posthogApiKey != null
+                        ? RageClickContextTracker(child: guidedContent)
+                        : guidedContent,
+                  ),
                 ),
               );
             },

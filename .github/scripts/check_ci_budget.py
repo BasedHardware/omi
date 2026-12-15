@@ -593,6 +593,10 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
         } or re.fullmatch(
             r"github\.event_name == 'merge_group' && failure\(\)(?: && needs\.[\w-]+\.result == 'failure')?",
             condition,
+        ) or (
+            # A merge_group test ANDed with further terms and no `||` can only
+            # run on merge groups (`&&` binds tighter than `||`).
+            condition.startswith("github.event_name == 'merge_group' && ") and "||" not in condition
         )
         dormant_push_only = is_push_only_job(job.get("if")) and "push" not in triggers
         if workflow in pr_names and job.get("expected_runs_per_day", 0) == 0 and not merge_group_only and not dormant_push_only:

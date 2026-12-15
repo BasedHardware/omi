@@ -1,5 +1,5 @@
 // Derived by python3 tool/perf_shell.py from main.dart. Do not hand edit.
-// Extracted shell SHA256 (imports, telemetry field, builder chain): 4d19ec331b1200162cb5d0909ab918e5b66e903ab60d51d834f845e53748fab9
+// Extracted shell SHA256 (imports, telemetry field, builder chain): 1b4b862347d2ad0ad2c551e77ef670bba04dbaefa0efa913e706942f1e746f81
 // ignore_for_file: unused_import, unnecessary_import
 import 'package:omi/services/live_preview/live_preview_setup.dart';
 import 'package:omi/services/app_update/patch_updates.dart';
@@ -43,6 +43,7 @@ import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/coordinators/provider_capture_external_actions.dart';
 import 'package:omi/core/app_shell.dart';
+import 'package:omi/core/primary_language_sync.dart';
 import 'package:omi/env/backend_url_override.dart';
 import 'package:omi/env/dev_env.dart';
 import 'package:omi/env/env.dart';
@@ -201,9 +202,11 @@ class _PerfProductionShellState extends State<PerfProductionShell> {
                   child: KeyedSubtree(key: ValueKey(brightness), child: child!),
                 );
                 final guidedContent = BluetoothGuidanceListener(child: content);
-                return ExperimentalDesignScope(
-                  child: SessionReplayScope(
-                    child: widget.iosAnalytics ? RageClickContextTracker(child: guidedContent) : guidedContent,
+                return PrimaryLanguageSync(
+                  child: ExperimentalDesignScope(
+                    child: SessionReplayScope(
+                      child: widget.iosAnalytics ? RageClickContextTracker(child: guidedContent) : guidedContent,
+                    ),
                   ),
                 );
               },

@@ -275,12 +275,17 @@ class UserProvider with ChangeNotifier {
     }
   }
 
+  int _singleLanguageModeRevision = 0;
+
   Future<void> _loadTranscriptionPreferences(int generation) async {
+    final modeRevision = _singleLanguageModeRevision;
     try {
       final prefs = await _transcriptionPreferencesFetcher();
       if (generation != _sessionGeneration) return;
       if (prefs != null) {
-        _singleLanguageMode = prefs['single_language_mode'] ?? false;
+        if (modeRevision == _singleLanguageModeRevision) {
+          _singleLanguageMode = prefs['single_language_mode'] ?? false;
+        }
         _transcriptionVocabulary = List<String>.from(prefs['vocabulary'] ?? []);
         _transcriptionVocabularyLoaded = true;
         _syncToCache();
@@ -331,6 +336,7 @@ class UserProvider with ChangeNotifier {
   /// Update local cached state without making an API call.
   /// Used when the backend has already set the value (e.g., after language change).
   void updateSingleLanguageModeLocally(bool value) {
+    _singleLanguageModeRevision++;
     _singleLanguageMode = value;
     _syncToCache();
     notifyListeners();

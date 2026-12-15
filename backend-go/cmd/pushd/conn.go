@@ -158,7 +158,7 @@ func (c *connection) peerClosed(err error) {
 func (c *connection) act(ctx context.Context, a pushd.Action) {
 	s := c.srv
 	switch a.Kind {
-	case pushd.ActNone, pushd.ActCustody:
+	case pushd.ActNone, pushd.ActCustody, pushd.ActConversation:
 	case pushd.ActProcessClose:
 		// Private-cloud sessions are refused until custody handles this close action.
 		s.m.recordFinalizationRequest(a.Close)

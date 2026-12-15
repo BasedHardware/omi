@@ -826,7 +826,10 @@ Future<http.StreamedResponse> _sendMultipartWithProgress(
     ),
   );
 
-  final streamedRequest = http.StreamedRequest(request.method, request.url);
+  final abortTrigger = request is http.Abortable ? (request as http.Abortable).abortTrigger : null;
+  final streamedRequest = abortTrigger == null
+      ? http.StreamedRequest(request.method, request.url)
+      : http.AbortableStreamedRequest(request.method, request.url, abortTrigger: abortTrigger);
   streamedRequest.headers.addAll(request.headers);
   streamedRequest.contentLength = totalBytes;
 
@@ -908,6 +911,7 @@ Future<http.Response> makeMultipartApiCall({
   String fileFieldName = 'files',
   String method = 'POST',
   UploadProgressCallback? onUploadProgress,
+  Future<void>? abortTrigger,
   Map<String, File> namedFiles = const {},
   Map<String, List<int>> wireBytes = const {},
   void Function() Function(int bytes)? onAttemptBody,
@@ -938,6 +942,7 @@ Future<http.Response> makeMultipartApiCall({
       fields: fields,
       fileFieldName: fileFieldName,
       method: method,
+      abortTrigger: abortTrigger,
       namedFiles: namedFiles,
       wireBytes: wireBytes,
     );
@@ -958,6 +963,7 @@ Future<http.Response> makeMultipartApiCall({
             fields: fields,
             fileFieldName: fileFieldName,
             method: method,
+            abortTrigger: abortTrigger,
             namedFiles: namedFiles,
             wireBytes: wireBytes,
           );

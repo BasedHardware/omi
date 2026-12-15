@@ -4875,12 +4875,13 @@ for _key, _reason in (
     _add(SkipEntry(_key, reason=_reason, body_digest=BODY_DIGEST[_key]))
 
 
-# Support operator CLI (scripts/support/ops.py): audited, ticket-scoped operator reads, never serving.
+# Support operator CLI (scripts/support/ops.py): audited, ticket-scoped operator reads; list_legal_holds also batch cleanup.
 for _key, _reason in (
     (
         'database.legal_holds.list_legal_holds',
-        'Support operator CLI `hold list` only: bounded limit() scan of the small legal_holds collection by '
-        'document id (no filter, no order); active/review state filtered in Python.',
+        'Support operator CLI `hold list`, and batch artifact cleanup at most once a minute (SCA-8001): bounded '
+        'limit() scan of the small legal_holds collection by document id (no filter, no order); active/review '
+        'state filtered in Python.',
     ),
     (
         'utils.support.holds._events',
