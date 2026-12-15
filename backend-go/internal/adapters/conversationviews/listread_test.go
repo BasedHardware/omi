@@ -115,11 +115,11 @@ func (f listFixture) counted(name string, labels map[string]string) float64 {
 }
 
 func (f listFixture) refused(reason string) float64 {
-	return f.counted("apid_conversation_read_refused_total", map[string]string{"route": routeList, "reason": reason})
+	return f.counted("omi_apid_conversation_read_refused_total", map[string]string{"route": routeList, "reason": reason})
 }
 
 func (f listFixture) truncated(cause string) float64 {
-	return f.counted("apid_conversation_read_truncated_total", map[string]string{"route": routeList, "cause": cause})
+	return f.counted("omi_apid_conversation_read_truncated_total", map[string]string{"route": routeList, "cause": cause})
 }
 
 // partKey stores one multipart transcript part of the row "row" and returns its content address.
@@ -352,7 +352,7 @@ func TestReadMetricNames(t *testing.T) {
 	for _, family := range families {
 		names[family.GetName()] = true
 	}
-	for _, name := range []string{"apid_conversation_read_refused_total", "apid_conversation_read_truncated_total", "apid_conversation_read_cutoff_missing_total"} {
+	for _, name := range []string{"omi_apid_conversation_read_refused_total", "omi_apid_conversation_read_truncated_total", "omi_apid_conversation_read_cutoff_missing_total"} {
 		if !names[name] {
 			t.Errorf("missing %s in %v", name, names)
 		}

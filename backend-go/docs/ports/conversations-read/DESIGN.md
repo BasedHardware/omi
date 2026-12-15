@@ -3,6 +3,8 @@
 This unit is the Go read model behind `GET /v1/conversations` and `GET /v1/conversations/{id}`. It is built from components under `internal/adapters/conversationviews/readmodel/`, each over the shared types in `readmodel.go`. The routes, the D4 admission, the folder embedding and the committed-view renderer are in [the conversations note](../conversations/DESIGN.md). This note does not repeat them. Python reference: the corpus `MANIFEST.json` (`python.commit`, currently `79afbb481ffd`).
 
 ## Component chain
+What serves today: nothing; integration step I1 (#28675, open) serves the capture poll (`statuses=in_progress&limit=1&offset=0`) through the list chain below, on the legacy Home arm without `homemode`. Home (I3), the detail poll (I2) and the rest are open.
+
 - **List:** `ListRequest` (with `SourcesSent`) → `homemode` (legacy or indexed Home, cutoff) → `convstore.New(tx, owner, &budget)` → `pagefill.Fill`, with:
   - visibility: `rowvisible.Visible`;
   - prepare: `storedcodec.Transcript` → `rowprep.Prepare`, given `rowfacts` and `voicefacts`;
@@ -13,7 +15,7 @@ This unit is the Go read model behind `GET /v1/conversations` and `GET /v1/conve
 - Components import only `readmodel` and allowed platform packages, never each other (archcheck roles). Only the integration in `conversationviews` composes them.
 
 ## Rules
-1. **Budget.** There is one `*readmodel.Budget` per list request. Only `pagefill` charges the rows that `Window` and `Hydrate` return, row by row as Python's `budgeted_stream_iter` does. `convstore` charges only `Get`, `Photos` and `Subscription`, +1 per existing document. The part-blob loader charges +1 per blob. Nothing on the detail path checks the budget. A spent budget truncates the page, as Python's `_PageFill` does; it is not an error.
+1. **Budget.** There is one `*readmodel.Budget` per list request. Only `pagefill` charges the rows that `Window` and `Hydrate` return, row by row as Python's `budgeted_stream_iter` does. `convstore` charges only `Get`, `Photos` and `Subscription`, +1 per existing document. The multipart part loader charges every part the manifest names, misses included, before it reads, as `transcript_multipart.load_parts` does; running out records `ErrBudgetExhausted` and the page is cut there. Nothing on the detail path checks the budget. A spent budget truncates the page, as Python's `_PageFill` does; it is not an error.
 2. **Python raises → Go does not serve the row.** Where Python raises (a 500), the component returns a typed error and the whole request fails, never a skipped row.
 3. **Go cannot prove the bytes → a typed, counted refusal**, never a guess.
 4. **Cost.** Go bills no more Firestore reads per request than Python's recorded `then.cost`. Known allowance: `int-window-500-boundary`, at most +1.
@@ -23,10 +25,10 @@ This unit is the Go read model behind `GET /v1/conversations` and `GET /v1/conve
 | --- | --- |
 | `pagefill.ErrUnsupported`, or any shape outside the served gate (for example `offset > 0`) | `conversations.ErrUnsupported`: the request stays on Python by route rule, and no user ever sees a 5xx for it |
 | Python-raises (`rowvisible.ErrPythonRaises`, `*homeproject.RaiseError`) | 500 for the whole request |
-| Go-refuses (`convwire.ErrUnproven`, `readmodel.ErrUnprovable`, non-timestamp refill, odd subscription period end, locked list `structured`) | 503 with Python's retry body and `Retry-After: 2` |
+| Go-refuses (`convwire.ErrUnproven`, `readmodel.ErrUnprovable` including storedcodec's `unprovable` transcript outcome, non-timestamp refill, odd subscription period end, locked list `structured`) | 503 `{"detail":"Conversation projection unavailable"}` with `Retry-After: 2`. Python never answers these rows this way; the body is the unit's existing 503 text, and clients act on the status. Open: the stage gate stops on any count |
 
 ## Counters
-Specified, and added by integration step I1 (open until it merges): `apid_conversation_read_refused_total{route,reason}` (reason: a fixed component string), `apid_conversation_read_truncated_total{route,cause}` (cause: `documents`, `deadline` or `loader`) and `apid_conversation_read_cutoff_missing_total`.
+Added by integration step I1 (#28675) in `conversationviews/metrics.go`, registered on apid's registry once per process, named with the `omi_` prefix `rolloutcheck` requires: `omi_apid_conversation_read_refused_total{route,reason}` (reason: a fixed component or integration string; route `list` from I1), `omi_apid_conversation_read_truncated_total{route,cause}` (cause: `documents`, `deadline` or `loader`) and `omi_apid_conversation_read_cutoff_missing_total` (registered; incremented from I3, when the indexed Home arm is served).
 
 ## Cut or deferred
 - **Cut:** C8 `listbookmark` and offset pages. `readmodel.Anchor` stays nil, so `Plan` and `Fill` keep their signatures for C8's return.
@@ -36,7 +38,7 @@ Specified, and added by integration step I1 (open until it merges): `apid_conver
 - Python creates `users/{uid}/home_list_index/cutoff` on first indexed use, a write Go does not make. With no cutoff, Go answers legacy Home, which is Python's own answer without one, and counts it.
 - The transcribing hold is derived at read time from row stamps and the clock (`transcribing_hold.deadline`: a 24 h bound from the pending, deadline or episode stamp, moved by `record_admitted_at`). No job or cache lookup is involved.
 - Python's `read_admissions` is live only on the `prod` and `dev` stages. It is not recorded; open.
-- A cursor is a stateless signed token: an HMAC under `ENCRYPTION_SECRET`, with the query scope hash and a TTL. Go and Python mint byte-equal tokens (`internal/adapters/conversationviews/readmodel/pagecursor/testdata/crosscheck.sh`).
+- A cursor is a stateless signed token: an HMAC under `ENCRYPTION_SECRET`, with the query scope hash and a TTL. Each side decodes the other's tokens (`internal/adapters/conversationviews/readmodel/pagecursor/testdata/crosscheck.sh`). Byte equality is open for a row Python deep-copies before minting, where Python writes a 6-digit stamp (`int-cursor-deepcopy-6digit-stamp`).
 - Home mode reads the Redis keys `conversations_v3:client_capable:{uid}` and `episodes:client_seen:{uid}`, and never writes them.
 
 ## Crash and race table
