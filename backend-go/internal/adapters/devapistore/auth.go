@@ -98,8 +98,8 @@ func lowerHex(value string, size int) bool {
 // checkpoint: entry, after a cache hit, after the Firestore read, in the atomic fill, and
 // after the stamp.
 func (a *Authenticator) lookup(ctx context.Context, hash string, useCache bool) (credential, *apix.Error) {
-	if key, refusal, done := a.checkpoint(ctx, hash, useCache); done {
-		return key, refusal
+	if answer, refusal, done := a.checkpoint(ctx, hash, useCache); done {
+		return answer, refusal
 	}
 	if useCache {
 		key, state, hit := a.cache.read(ctx, hash)
@@ -147,8 +147,8 @@ func (a *Authenticator) lookupDocument(ctx context.Context, hash string, useCach
 	if len(rows) == 0 {
 		return credential{}, unknownKey()
 	}
-	if key, refusal, done := a.checkpoint(ctx, hash, useCache); done {
-		return key, refusal
+	if answer, refusal, done := a.checkpoint(ctx, hash, useCache); done {
+		return answer, refusal
 	}
 	row := rows[0]
 	key, _ := decodeCredential(row.Fields, rowID(row.Path))
@@ -174,8 +174,8 @@ func (a *Authenticator) lookupDocument(ctx context.Context, hash string, useCach
 	case err != nil:
 		return credential{}, internalError()
 	}
-	if key, refusal, done := a.checkpoint(ctx, hash, useCache); done {
-		return key, refusal
+	if answer, refusal, done := a.checkpoint(ctx, hash, useCache); done {
+		return answer, refusal
 	}
 	return key, nil
 }

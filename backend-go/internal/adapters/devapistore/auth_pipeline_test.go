@@ -2,10 +2,10 @@ package devapistore
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,11 +22,18 @@ func (g markerGate) Status(ctx context.Context, uid string) (apix.Marker, error)
 	return apix.Marker{Exists: m != nil, Status: m["wipe_status"]}, err
 }
 
-// serve sends one Developer API GET through the apix shell: the authenticator under test,
-// then the deletion gate on the emulator. The route answers the admitted owner.
+// serve sends one Developer API GET through the apix shell with the bench's key.
 func (b *authBench) serve(t *testing.T) *httptest.ResponseRecorder {
 	t.Helper()
-	unit := apix.Unit{Name: "devauth", Routes: []apix.Route{{
+	return b.serveWith(t, "Bearer "+b.token)
+}
+
+// serveWith sends one Developer API GET through the apix shell: the authenticator under
+// test, then the deletion gate on the emulator. The route answers the admitted identity,
+// as the generator's FastAPI probe does.
+func (b *authBench) serveWith(t *testing.T, authorization string) *httptest.ResponseRecorder {
+	t.Helper()
+	unit := apix.Unit{Name: "devauth", Reasons: []apix.Reason{"devauth_probe"}, Routes: []apix.Route{{
 		Method: http.MethodGet, Pattern: "/v1/dev/user/goals",
 		Policy: apix.Policy{
 			Effect: apix.EffectMutation, Auth: []apix.AuthClass{apix.AuthDevAPIKey}, Deletion: apix.GateEnforced,
@@ -34,14 +41,17 @@ func (b *authBench) serve(t *testing.T) *httptest.ResponseRecorder {
 			Surface: apix.SurfaceDeveloperAPI, DataDomain: apix.DomainCredentials,
 		},
 		Handle: func(_ context.Context, call apix.Call, _ apix.Input) (apix.Output, error) {
-			return apix.Output{Body: map[string]any{"uid": call.Tenant()}}, nil
+			p := call.Principal()
+			return apix.Output{Body: map[string]any{
+				"uid": call.Tenant(), "scopes": p.Scopes, "key_id": p.RateKey[strings.LastIndexByte(p.RateKey, ':')+1:],
+			}}, nil
 		},
 	}}}
 	auth := make(apix.Authenticators)
 	auth[apix.AuthDevAPIKey] = b.auth
 	kit := apitest.Open(t, unit, apitest.Deps{Auth: auth, Gate: markerGate{b.store.Store}, Limiter: apitest.Unlimited{}})
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/dev/user/goals", nil)
-	r.Header.Set("Authorization", "Bearer "+b.token)
+	r.Header.Set("Authorization", authorization)
 	rec := httptest.NewRecorder()
 	kit.Handler().ServeHTTP(rec, r)
 	return rec
@@ -49,17 +59,8 @@ func (b *authBench) serve(t *testing.T) *httptest.ResponseRecorder {
 
 func expectResponse(t *testing.T, got *httptest.ResponseRecorder, status int, body string) {
 	t.Helper()
-	var have, want any
-	if err := json.Unmarshal(got.Body.Bytes(), &have); err != nil {
-		t.Fatalf("status %d, body %q is not JSON: %v", got.Code, got.Body, err)
-	}
-	if err := json.Unmarshal([]byte(body), &want); err != nil {
-		t.Fatal(err)
-	}
-	haveJSON, _ := json.Marshal(have)
-	wantJSON, _ := json.Marshal(want)
-	if got.Code != status || string(haveJSON) != string(wantJSON) {
-		t.Fatalf("got %d %s, want %d %s", got.Code, haveJSON, status, wantJSON)
+	if got.Code != status || !sameJSON(got.Body.Bytes(), []byte(body)) {
+		t.Fatalf("got %d %s, want %d %s", got.Code, got.Body, status, body)
 	}
 }
 
