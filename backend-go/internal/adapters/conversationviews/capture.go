@@ -2,13 +2,16 @@ package conversationviews
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/convstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/convwire"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homemode"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homeproject"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/pagecursor"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/pagefill"
@@ -21,6 +24,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
 // ListConfig is the list read's process configuration, read once by cmd/apid.
@@ -41,6 +45,17 @@ type ListConfig struct {
 	// serves a row only where the cohort cannot change the answer.
 	LiveRecapCohort string
 	LiveRecapSet    bool
+	// LeanSkip is OMI_LIST_LEAN_SKIP_ENABLED (unset, or anything but 0/false/off/no, is on):
+	// a budgeted read without include_discarded refills through pagefill.Scout.
+	LeanSkip bool
+	// IndexedListReads is OMI_INDEXED_LIST_READS_ENABLED (1/true/on/yes). With it on, Python
+	// answers compact Home rows for X-Omi-Home-List-Transcript: 1, which Go does not port.
+	IndexedListReads bool
+	// Redis holds Python's client markers that homemode reads; Caches are homemode's
+	// per-process caches; Env is homemode's environment, read once by cmd/apid.
+	Redis  *redisx.Client
+	Caches *homemode.Caches
+	Env    func(string) (string, bool)
 }
 
 // listRead is the list composition's process state.
@@ -73,6 +88,11 @@ const (
 	reasonWireInvalid        = "wire_invalid"
 	reasonVisibleRaises      = "visible_raises"
 	reasonRowprepRaises      = "rowprep_raises"
+	reasonPendingAudioList   = "pending_audio_card"
+	reasonCompactRows        = "compact_rows"
+	reasonRedisUnset         = "redis_unset"
+	reasonCutoffMissing      = "cutoff_missing"
+	reasonHomeRaises         = "home_raises" // homeproject.RaiseError: one label, whatever field raised
 	routeList                = "list"
 )
 
@@ -106,56 +126,96 @@ func classify(err error) error {
 	case errors.Is(err, rowvisible.ErrPythonRaises):
 		return raise(reasonVisibleRaises)
 	case errors.As(err, &home):
-		return raise("home_" + home.Reason)
+		return raise(reasonHomeRaises)
 	case errors.Is(err, pagefill.ErrRefillNotTimestamp):
 		return refuse(reasonRefillNonTimestamp)
 	}
 	return err
 }
 
-// CapturePage serves the capture poll (statuses=in_progress, limit=1, offset 0, no cursor)
-// through the read components, as routers/conversations.py get_conversations does.
-func (s *Store) CapturePage(ctx context.Context, call apix.Call, f conversations.Filter) (conversations.ListPage, error) {
-	page, cause, err := s.capturePage(ctx, call, f)
+// ListPage serves GET /v1/conversations at offset 0 or with a cursor through the read
+// components, as routers/conversations.py get_conversations does: the Home negotiation
+// (homemode), the page fill, the projection and the wire. An offset page stays on Python.
+func (s *Store) ListPage(ctx context.Context, call apix.Call, f conversations.Filter) (conversations.ListPage, error) {
+	page, cause, err := s.listPage(ctx, call, f)
 	err = classify(err)
 	var r refusal
 	switch {
 	case errors.As(err, &r):
-		s.list.metrics.refused(routeList, r.reason)
+		s.list.metrics.refused(routeList, r)
 	case err == nil && page.Truncated:
 		s.list.metrics.truncated(routeList, cause)
 	}
 	return page, err
 }
 
-func (s *Store) capturePage(ctx context.Context, call apix.Call, f conversations.Filter) (conversations.ListPage, string, error) {
-	l := s.list
-	if l.cfg.CursorPartial {
-		return conversations.ListPage{}, "", refusal{reasonCursorPartial, conversations.ErrUnsupported}
-	}
-	owner, now := call.Tenant(), l.clk.Now()
+// listRequest is the request after get_conversations' parameter handling.
+func listRequest(owner string, f conversations.Filter, now time.Time) readmodel.ListRequest {
 	req := readmodel.ListRequest{
-		Owner: owner, Limit: f.Limit, Offset: f.Offset, Statuses: f.Statuses, Sources: f.Sources,
-		IncludeDiscarded: f.IncludeDiscarded, Start: f.Start, End: f.End, Starred: f.Starred, Now: now,
+		Owner: owner, Limit: f.Limit, Offset: f.Offset, Statuses: f.Statuses, Sources: f.Sources, SourcesSent: f.SourcesSent,
+		IncludeDiscarded: f.IncludeDiscarded, Start: f.Start, End: f.End, StartNaive: f.StartNaive, EndNaive: f.EndNaive,
+		Starred: f.Starred, Cursor: f.Cursor, Now: now,
 	}
 	if f.Folder != "" {
 		req.FolderID = &f.Folder
 	}
+	if f.HomeMode != "" {
+		req.HomeModeHeader = &f.HomeMode
+	}
+	return req
+}
+
+// defaultHome is get_conversations' default_home: no reveal and no date range.
+func defaultHome(f conversations.Filter) bool {
+	return f.HideHome && f.Start == nil && f.End == nil
+}
+
+func (s *Store) listPage(ctx context.Context, call apix.Call, f conversations.Filter) (conversations.ListPage, string, error) {
+	l := s.list
+	switch {
+	case f.Unsupported != "":
+		return conversations.ListPage{}, "", refusal{f.Unsupported, conversations.ErrUnsupported}
+	case l.cfg.CursorPartial:
+		return conversations.ListPage{}, "", refusal{reasonCursorPartial, conversations.ErrUnsupported}
+	case f.Compact && l.cfg.IndexedListReads:
+		return conversations.ListPage{}, "", refusal{reasonCompactRows, conversations.ErrUnsupported}
+	}
+	owner, now := call.Tenant(), l.clk.Now()
+	req := listRequest(owner, f, now)
 	fresh := readmodel.Budget{MaxDocuments: l.cfg.MaxDocuments, ReadDeadline: now.Add(l.cfg.ReadBudget)}
 	// Every read of the request, the deletion fence included, ends at the read deadline.
 	ctx, cancel := context.WithTimeout(ctx, l.cfg.ReadBudget)
 	defer cancel()
+	// Without the default Home, Resolve needs no facts: it reports only the header echo.
+	mode := homemode.Resolve(req, homemode.Facts{})
+	if !now.Before(fresh.ReadDeadline) {
+		// _within_list_page_deadline: a read that would start past the deadline reads nothing
+		// and answers an empty page that may have more, truncated, on the legacy arm.
+		return listPage(readmodel.PageResult{HasMore: true, Truncated: true}, nil, mode), "deadline", nil
+	}
+	asked := mode
 	var b readmodel.Budget
 	var result readmodel.PageResult
+	var admissions map[string]readmodel.Admission
 	var loader, filled bool
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
-		b, loader = fresh, false
+		b, loader, mode = fresh, false, asked
 		var err error
-		result, err = s.fill(ctx, tx, req, &b, &loader)
-		filled = err == nil
+		if defaultHome(f) {
+			// read_page's negotiation, in the page's own fenced read.
+			if mode, err = s.homeMode(ctx, tx, f, req); err != nil {
+				return err
+			}
+		}
+		if result, mode, err = s.fill(ctx, tx, req, mode, &b, &loader); err != nil {
+			return err
+		}
+		filled = true
+		admissions, err = s.listAdmissions(tx, result.Rows, &b, &result.Truncated, now)
 		return err
 	})
-	if err != nil && pastDeadline(ctx, err, l.clk, &b) {
+	var refused refusal
+	if err != nil && !errors.As(err, &refused) && pastDeadline(ctx, err, l.clk, &b) {
 		// A read the deadline stops serves Python's prefix: the filled page, or none.
 		if !filled {
 			result = readmodel.PageResult{HasMore: true}
@@ -165,20 +225,7 @@ func (s *Store) capturePage(ctx context.Context, call apix.Call, f conversations
 	if err != nil {
 		return conversations.ListPage{}, "", err
 	}
-	served := make([]readmodel.Served, 0, len(result.Rows))
-	for _, row := range result.Rows {
-		if row["status"] == "completed" {
-			// read_admissions reads batch jobs only for completed captures; the capture poll
-			// filters status in_progress, so a completed row here is a row Go has not proven.
-			return conversations.ListPage{}, "", refuse(reasonAdmissionUnread)
-		}
-		out, rowErr := homeproject.ListRow(row, readmodel.ListRowInputs{Now: now, Config: l.cfg.Home})
-		if rowErr != nil {
-			return conversations.ListPage{}, "", rowErr
-		}
-		served = append(served, out)
-	}
-	body, err := convwire.EncodeList(served)
+	body, err := s.projectList(result.Rows, admissions, mode.ShowHeld, now)
 	if err != nil {
 		return conversations.ListPage{}, "", err
 	}
@@ -189,15 +236,74 @@ func (s *Store) capturePage(ctx context.Context, call apix.Call, f conversations
 	case b.Charged > b.MaxDocuments:
 		cause = "documents"
 	}
-	return conversations.ListPage{
-		Body: body, PageSize: result.StorageRows, HasMore: result.HasMore,
-		NextCursor: result.NextCursor, Truncated: result.Truncated,
-	}, cause, nil
+	return listPage(result, body, mode), cause, nil
 }
 
-// fill is get_conversations_without_photos on the capture shape: the page fill over one read
-// snapshot, each row prepared as prepare_conversation_for_read does.
-func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmodel.ListRequest, b *readmodel.Budget, loader *bool) (readmodel.PageResult, error) {
+// homeMode is read_page's negotiation for the default Home: homemode's facts, read in the
+// page's fenced transaction, then the arm. It refuses what Python answers with a write or an
+// experiment Go does not read.
+func (s *Store) homeMode(ctx context.Context, tx docstore.TenantReadTx, f conversations.Filter, req readmodel.ListRequest) (readmodel.HomeMode, error) {
+	l := s.list
+	if l.cfg.Redis == nil {
+		return readmodel.HomeMode{}, refuse(reasonRedisUnset)
+	}
+	facts := homemode.ReadFacts(ctx, tx, l.cfg.Redis, l.cfg.Caches, req, l.cfg.Env)
+	if facts.CutoffRead == homemode.CutoffMissing {
+		// home_visibility_index.cutoff certifies and creates the cutoff (a write Go does not
+		// make) and answers the indexed arm.
+		return readmodel.HomeMode{}, refusal{reasonCutoffMissing, conversations.ErrUnsupported}
+	}
+	mode := homemode.Resolve(req, facts)
+	platform := strings.ToLower(strings.TrimSpace(f.Platform))
+	if mode.V3Home && f.Offset == 0 && f.Cursor == nil && (platform == "ios" || platform == "android") {
+		// Experiment pending_audio_card: Python asks its flag store, which Go does not read,
+		// whether to put an unstored card first (_pending_audio_served).
+		return readmodel.HomeMode{}, refusal{reasonPendingAudioList, conversations.ErrUnsupported}
+	}
+	return mode, nil
+}
+
+// projectList is finish_page without the heal: each row through homeproject.ListRow with its
+// admission, then the wire.
+func (s *Store) projectList(rows []readmodel.Row, admissions map[string]readmodel.Admission, showHeld bool, now time.Time) (json.RawMessage, error) {
+	served := make([]readmodel.Served, 0, len(rows))
+	for _, row := range rows {
+		in := readmodel.ListRowInputs{ShowHeld: showHeld, Now: now, Config: s.list.cfg.Home}
+		if id, ok := row["id"].(string); ok {
+			if state, found := admissions[id]; found {
+				in.Admission = &state
+			}
+		}
+		out, err := homeproject.ListRow(row, in)
+		if err != nil {
+			return nil, err
+		}
+		served = append(served, out)
+	}
+	return convwire.EncodeList(served)
+}
+
+// listPage is the served page: the encoded rows, list_page_headers.apply's inputs, and the
+// X-Omi-Home-Page-Mode answer when the request sent a mode.
+func listPage(result readmodel.PageResult, body json.RawMessage, mode readmodel.HomeMode) conversations.ListPage {
+	if body == nil {
+		body = json.RawMessage("[]")
+	}
+	page := conversations.ListPage{
+		Body: body, PageSize: result.StorageRows, HasMore: result.HasMore,
+		NextCursor: result.NextCursor, Truncated: result.Truncated,
+	}
+	if mode.Echo {
+		page.HomeMode = mode.Arm
+	}
+	return page
+}
+
+// fill is get_conversations_without_photos (legacy) or get_home_hybrid_conversations (indexed)
+// over one read snapshot, each row prepared as prepare_conversation_for_read does. It returns
+// the mode that served: an indexed cursor no scope accepts restarts legacy at page one, as
+// Python's HomeCursorInvalid does.
+func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmodel.ListRequest, mode readmodel.HomeMode, b *readmodel.Budget, loader *bool) (readmodel.PageResult, readmodel.HomeMode, error) {
 	l, owner, now := s.list, req.Owner, req.Now
 	src := convstore.New(tx, owner, b)
 	if l.source != nil {
@@ -208,8 +314,22 @@ func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmode
 	reveal := func(raw any, compressed bool) (any, error) {
 		return storedcodec.RevealJSON(s.codec, owner, raw, compressed)
 	}
-	opts := readmodel.Visibility{Presentation: true, IncludeRecordings: true, CaptureOnly: true, Now: now}
+	capture := len(req.Statuses) == 1 && req.Statuses[0] == "in_progress"
+	hideHome := !req.IncludeDiscarded && !req.SourcesSent && req.FolderID == nil && req.Starred == nil &&
+		strings.Join(req.Statuses, ",") == "processing,completed"
+	cur, mode := s.position(req, mode)
+	if cur != nil || mode.Cutoff != nil {
+		req.Offset = 0 // an accepted cursor replaces the offset; the indexed read takes none
+	}
+	opts := readmodel.Visibility{
+		IncludeDiscarded: req.IncludeDiscarded, Presentation: true, IncludeRecordings: capture,
+		HideHome: hideHome, CaptureOnly: capture, ShowHeld: mode.ShowHeld, Now: now,
+	}
 	visible := func(fields map[string]any) (bool, error) { return rowvisible.Visible(fields, opts) }
+	var scout func(map[string]any) bool
+	if l.cfg.LeanSkip {
+		scout = pagefill.Scout(capture, hideHome)
+	}
 	prepare := func(st readmodel.Stored) (readmodel.Row, bool, error) {
 		var spent error
 		t := storedcodec.Transcript(s.codec, owner, st.Fields, s.parts(ctx, tx, st.ID, b, &spent))
@@ -232,19 +352,50 @@ func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmode
 		}
 		return row, ok, err
 	}
-	scope := pagecursor.Scope(pagecursor.ListScope(req, false, "", nil))
-	mint := func(p readmodel.Position, _ string) string {
+	mint := func(p readmodel.Position, branch string) string {
 		if !l.cfg.CursorEnabled {
 			return ""
 		}
-		token, err := l.cfg.Cursor.Encode(p, scope, now)
+		token, err := l.cfg.Cursor.Encode(p, s.scope(req, mode, branch), now)
 		if err != nil {
 			return "" // encode_cursor failed: Python omits the cursor
 		}
 		return token
 	}
-	mode := readmodel.HomeMode{Arm: "legacy"}
-	return pagefill.Fill(src, req, mode, nil, nil, visible, nil, prepare, mint, b, l.clk)
+	result, err := pagefill.Fill(src, req, mode, nil, cur, visible, scout, prepare, mint, b, l.clk)
+	return result, mode, err
+}
+
+// scope is the cursor scope of the arm that serves: the legacy list scope, or the indexed
+// Home scope of one branch.
+func (s *Store) scope(req readmodel.ListRequest, mode readmodel.HomeMode, branch string) string {
+	if mode.Cutoff == nil {
+		return pagecursor.Scope(pagecursor.ListScope(req, false, "", nil))
+	}
+	return pagecursor.Scope(pagecursor.ListScope(req, true, branch, mode.Cutoff))
+}
+
+// position decodes the request's cursor. The legacy read falls back to the offset on a cursor
+// it does not accept; the indexed read tries the recent scope, then the tail scope, and on
+// neither restarts legacy at page one (HomeCursorInvalid).
+func (s *Store) position(req readmodel.ListRequest, mode readmodel.HomeMode) (*readmodel.Position, readmodel.HomeMode) {
+	if req.Cursor == nil || mode.Restart {
+		return nil, mode
+	}
+	codec, now := s.list.cfg.Cursor, req.Now
+	if mode.Cutoff == nil {
+		if p, err := codec.Decode(*req.Cursor, s.scope(req, mode, ""), now); err == nil {
+			return &p, mode
+		}
+		return nil, mode
+	}
+	for _, branch := range []string{"recent", "tail"} {
+		if p, err := codec.Decode(*req.Cursor, s.scope(req, mode, branch), now); err == nil {
+			return &p, mode
+		}
+	}
+	mode.Arm, mode.Cutoff, mode.Restart = "legacy", nil, true
+	return nil, mode
 }
 
 // parts is the multipart pointer loader (transcript_multipart.Manifest.load_parts): each part's

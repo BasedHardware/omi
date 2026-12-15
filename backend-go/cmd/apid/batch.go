@@ -210,7 +210,9 @@ func (b *batch) openSelected(startup context.Context, opt options, selected regi
 	}
 	b.redisRequired = slices.ContainsFunc(selected, func(d UnitDescriptor) bool { return d.needsRedis })
 	host, port := os.Getenv("REDIS_DB_HOST"), os.Getenv("REDIS_DB_PORT")
-	if b.redisRequired || (host != "" && port != "" && slices.ContainsFunc(selected, usesRateLimiter)) {
+	// The conversation list's Home negotiation reads Python's client markers when Redis is set.
+	optional := slices.ContainsFunc(selected, usesRateLimiter) || slices.ContainsFunc(selected, func(d UnitDescriptor) bool { return d.Declaration.Name == "conversations" })
+	if b.redisRequired || (host != "" && port != "" && optional) {
 		if host == "" || port == "" {
 			return errors.New("REDIS_DB_HOST and REDIS_DB_PORT required")
 		}

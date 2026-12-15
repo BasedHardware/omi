@@ -3,6 +3,7 @@ package conversationviews
 import (
 	"bytes"
 	"compress/zlib"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -19,6 +21,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/convwire"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homemode"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homeproject"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/pagecursor"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowfacts"
@@ -28,6 +31,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
 
 const listSecret = "synthetic-list-secret-0123456789abcdef"
@@ -115,7 +119,7 @@ func (f listFixture) counted(name string, labels map[string]string) float64 {
 }
 
 func (f listFixture) refused(reason string) float64 {
-	return f.counted("omi_apid_conversation_read_refused_total", map[string]string{"route": routeList, "reason": reason})
+	return f.counted(counterName(f.t, routeList, reason), map[string]string{"route": routeList, "reason": reason})
 }
 
 func (f listFixture) truncated(cause string) float64 {
@@ -213,14 +217,14 @@ func TestListRaiseRule(t *testing.T) {
 		res.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
 		t.Fatalf("locked row without notes: %d %q %s", res.Code, res.Header().Get("Content-Type"), res.Body)
 	}
-	if f.refused("home_locked_structured_not_dict") != 1 {
+	if f.refused(reasonHomeRaises) != 1 {
 		t.Errorf("raise not counted")
 	}
 	// rowvisible raises only on completed rows, which the capture query never returns; its
 	// mapping is checked directly.
 	for err, reason := range map[error]string{
 		fmt.Errorf("wrapped: %w", rowvisible.ErrPythonRaises): reasonVisibleRaises,
-		&homeproject.RaiseError{Reason: "unhashable_status"}:  "home_unhashable_status",
+		&homeproject.RaiseError{Reason: "unhashable_status"}:  reasonHomeRaises,
 		fmt.Errorf("row 0: %w", convwire.ErrInvalid):          reasonWireInvalid,
 	} {
 		var r refusal
@@ -250,7 +254,7 @@ func TestListPagefillErrors(t *testing.T) {
 	f := newListFixture(t, clock.Fixed{T: listNow}, func(c *ListConfig) { c.MaxDocuments = 0 })
 	f.capture("row", listNow.Add(-time.Hour), nil)
 	call := apitest.CallForTest(t, ownerID)
-	_, err := f.store.CapturePage(t.Context(), call, conversations.Filter{Limit: 1, Offset: 1, Statuses: []string{"in_progress"}})
+	_, err := f.store.ListPage(t.Context(), call, conversations.Filter{Limit: 1, Offset: 1, Statuses: []string{"in_progress"}})
 	if !errors.Is(err, conversations.ErrUnsupported) || f.refused(reasonUnsupported) != 1 {
 		t.Errorf("offset page: %v, counted %v", err, f.refused(reasonUnsupported))
 	}
@@ -334,27 +338,97 @@ func TestListReadDeadlineContext(t *testing.T) {
 	}
 }
 
-// The counters every refusal and cut reports to, by their exported names.
-func TestReadMetricNames(t *testing.T) {
+// A list request Go does not answer as Python does stays on Python (503, no Retry-After),
+// counted by reason: an invalid or offset-dated query, compact Home rows under
+// OMI_INDEXED_LIST_READS_ENABLED, the default Home without Redis for its client markers, and
+// the phone app's first v3 Home page, which Python's pending_audio_card experiment may lead.
+func TestListStaysOnPython(t *testing.T) {
 	t.Parallel()
-	reg := prometheus.NewRegistry()
-	m, err := NewReadMetrics(reg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m.refused(routeList, reasonWireUnproven)
-	m.truncated(routeList, "documents")
-	families, err := reg.Gather()
-	if err != nil {
-		t.Fatal(err)
-	}
-	names := map[string]bool{}
-	for _, family := range families {
-		names[family.GetName()] = true
-	}
-	for _, name := range []string{"omi_apid_conversation_read_refused_total", "omi_apid_conversation_read_truncated_total", "omi_apid_conversation_read_cutoff_missing_total"} {
-		if !names[name] {
-			t.Errorf("missing %s in %v", name, names)
+	send := func(f listFixture, query string, header map[string]string) int {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/conversations?"+query, nil)
+		req.Header.Set("Authorization", apitest.Bearer(ownerID))
+		for k, v := range header {
+			req.Header.Set(k, v)
 		}
+		res := httptest.NewRecorder()
+		f.kit.Handler().ServeHTTP(res, req)
+		return res.Code
+	}
+	f := newListFixture(t, clock.Fixed{T: listNow}, func(c *ListConfig) { c.IndexedListReads = true })
+	for _, tc := range []struct {
+		query, reason string
+		header        map[string]string
+	}{
+		{"limit=0", "query_invalid", nil},
+		{"start_date=2026-12-05T00:00:00%2B05:30", "date_offset", nil},
+		{"statuses=completed", reasonCompactRows, map[string]string{"X-Omi-Home-List-Transcript": "1"}},
+		{"", reasonRedisUnset, nil},
+	} {
+		if code := send(f, tc.query, tc.header); code != http.StatusServiceUnavailable || f.refused(tc.reason) != 1 {
+			t.Errorf("%s: %d, counted %v", tc.reason, code, f.refused(tc.reason))
+		}
+	}
+	rc := redistest.Open(t, os.Getenv)
+	// Stage "all" admits an owner whose app has said it is v3-capable (client_capability.py).
+	marker := "conversations_v3:client_capable:" + ownerID
+	if _, err := rc.Do(t.Context(), "SET", marker, "1", "EX", "60"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := rc.Do(context.Background(), "DEL", marker); err != nil {
+			t.Log(err)
+		}
+	})
+	v3 := map[string]string{homemode.EnvV3: "on", homemode.EnvV3Stage: "all", homemode.EnvV3Holdout: "false"}
+	g := newListFixture(t, clock.Fixed{T: listNow}, func(c *ListConfig) {
+		c.Redis, c.Caches = rc, homemode.NewCaches(4)
+		c.Env = func(key string) (string, bool) { v, ok := v3[key]; return v, ok }
+	})
+	if code := send(g, "", map[string]string{"X-App-Platform": "iOS"}); code != http.StatusServiceUnavailable || g.refused(reasonPendingAudioList) != 1 {
+		t.Errorf("pending audio card: %d, counted %v", code, g.refused(reasonPendingAudioList))
+	}
+	// The desktop app and a cursor page are not led by the card.
+	if code := send(g, "", map[string]string{"X-App-Platform": "macos"}); code != http.StatusOK {
+		t.Errorf("desktop v3 Home: %d", code)
+	}
+}
+
+// The list reads batch-job admissions as read_admissions does: a pending row's current job sets
+// transcription_admission; an undecodable job, or a window back to the epoch, refuses, counted.
+func TestListAdmissionRead(t *testing.T) {
+	t.Parallel()
+	// The recorded admission rows' shape (conversations-read-home-admissions-dev): a closed batch
+	// capture inside its transcription window, no transcript or notes yet.
+	held := map[string]any{
+		"status": "completed", "record_lane_owner": "batch_live_v1", "source": "omi", "data_protection_level": "standard",
+		"summary_output_present": false, "structured": map[string]any{"title": ""},
+		"home_transcription_pending_at": listNow.Add(-time.Hour), "home_transcription_deadline_at": listNow.Add(time.Hour),
+	}
+	job := func(f listFixture, id string, fields map[string]any) {
+		fields["owner_id"], fields["conversation_id"] = ownerID, id
+		if _, err := f.bench.Raw.Doc("batch_pipeline_dev_jobs/"+id).Set(t.Context(), fields); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+	f.store.batchStage = "dev"
+	f.capture("ready", listNow.Add(-time.Hour), held)
+	job(f, "ready", map[string]any{"state": "ready", "available_at": float64(listNow.Add(-time.Minute).Unix())})
+	res := f.poll("statuses=completed&limit=10")
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"transcription_admission":"processing"`) {
+		t.Fatalf("admitted row: %d %.400s", res.Code, res.Body)
+	}
+	f.capture("bad", listNow.Add(-2*time.Hour), held)
+	job(f, "bad", map[string]any{"state": "ready", "available_at": "soon"})
+	if res := f.poll("statuses=completed&limit=10"); res.Code != http.StatusServiceUnavailable || f.refused(reasonAdmissionUnread) != 1 {
+		t.Errorf("undecodable job: %d, counted %v", res.Code, f.refused(reasonAdmissionUnread))
+	}
+	g := newListFixture(t, clock.Fixed{T: listNow}, func(c *ListConfig) {
+		c.Home = readmodel.HomeConfig{"HOME_TRANSCRIPTION_MAX_AGE_SECONDS": "99999999999"}
+	})
+	g.store.batchStage = "dev"
+	g.capture("held", listNow.Add(-time.Hour), held)
+	if res := g.poll("statuses=completed&limit=10"); res.Code != http.StatusServiceUnavailable || g.refused(reasonAdmissionUnread) != 1 {
+		t.Errorf("epoch window: %d, counted %v", res.Code, g.refused(reasonAdmissionUnread))
 	}
 }

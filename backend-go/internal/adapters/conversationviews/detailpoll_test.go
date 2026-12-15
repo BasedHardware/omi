@@ -35,7 +35,7 @@ func (f listFixture) detail(id, query string) *httptest.ResponseRecorder {
 }
 
 func (f listFixture) refusedDetail(reason string) float64 {
-	return f.counted("omi_apid_conversation_read_refused_total", map[string]string{"route": routeDetail, "reason": reason})
+	return f.counted(counterName(f.t, routeDetail, reason), map[string]string{"route": routeDetail, "reason": reason})
 }
 
 func (f listFixture) seed(path string, fields map[string]any) {

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -199,46 +200,45 @@ func TestLockedConversationPaymentDetail(t *testing.T) {
 	}
 }
 
-// Only the capture poll reaches the list reader; every other shape stays on Python.
-func TestCapturePollGate(t *testing.T) {
+// The list decode is get_conversations' parameter handling: Python's statuses default and
+// split, the raw cursor and headers, and the forms Go leaves on Python, marked for the store
+// to count.
+func TestListDecode(t *testing.T) {
 	t.Parallel()
-	poll := "include_discarded=false&limit=1&offset=0&statuses=in_progress"
 	for _, tc := range []struct {
-		query  string
-		header string
-		served bool
+		query, unsupported string
+		status             int
+		statuses           []string
+		hideHome           bool
 	}{
-		{query: poll, served: true},
-		{query: "limit=1&statuses=in_progress", served: true},
-		{query: poll + "&unknown=1", served: true},
-		{query: poll, header: homeModeHeader},
-		{query: poll, header: listTranscriptHeader},
-		{query: "include_discarded=true&limit=1&offset=0&statuses=in_progress"},
-		{query: "include_discarded=false&limit=2&offset=0&statuses=in_progress"},
-		{query: "include_discarded=false&limit=1&offset=1&statuses=in_progress"},
-		{query: "include_discarded=false&limit=1&offset=0&statuses=in_progress,processing"},
-		{query: "include_discarded=false&limit=1&offset=0&statuses="},
-		{query: "limit=1&limit=1&statuses=in_progress"},
-		{query: "limit=1"},
-		{query: poll + "&cursor=abc"},
-		{query: poll + "&sources=omi"},
-		{query: poll + "&start_date=2026-01-01"},
-		{query: poll + "&end_date=2026-01-01"},
-		{query: poll + "&folder_id=work"},
-		{query: poll + "&starred=false"},
+		{query: "", statuses: []string{"processing", "completed"}, hideHome: true},
+		{query: "statuses=", statuses: []string{"processing", "completed"}, hideHome: true},
+		{query: "statuses=completed,%20processing,", statuses: []string{"completed", " processing", ""}},
+		{query: "statuses=processing,completed&sources=,", statuses: []string{"processing", "completed"}},
+		{query: "start_date=2026-12-05T00:00:00Z", statuses: []string{"processing", "completed"}, hideHome: true},
+		{query: "limit=0", unsupported: ReasonQueryInvalid},
+		{query: "include_discarded=maybe", unsupported: ReasonQueryInvalid},
+		{query: "start_date=yesterday", unsupported: ReasonQueryInvalid},
+		{query: "start_date=2026-12-05T00:00:00%2B05:30", unsupported: ReasonDateOffset},
+		{query: "start_date=2026-12-09T00:00:00Z&end_date=2026-12-08T00:00:00Z", status: 400},
+		{query: "sources=omi,friend&statuses=processing,completed", status: 400},
 	} {
 		values, err := url.ParseQuery(tc.query)
 		if err != nil {
 			t.Fatal(err)
 		}
-		f, refused := decodeCapturePoll(apix.Input{
+		f, refused := decodeList(apix.Input{
 			Query:  func(k string) []string { return values[k] },
-			Header: func(k string) string { return map[bool]string{true: "auto"}[k == tc.header] },
+			Header: func(k string) string { return map[string]string{homeModeHeader: "auto", platformHeader: "ios"}[k] },
 		})
-		if tc.served != (refused == nil) || refused != nil && (refused.Status != 503 || refused.Reason != unavailable) {
-			t.Errorf("%s %s: refused %v", tc.query, tc.header, refused)
-		}
-		if tc.served && (f.Limit != 1 || f.Offset != 0 || f.IncludeDiscarded || f.HideHome || len(f.Statuses) != 1 || f.Statuses[0] != "in_progress") {
+		switch {
+		case tc.status != 0:
+			if refused == nil || refused.Status != tc.status {
+				t.Errorf("%s: %+v, want %d", tc.query, refused, tc.status)
+			}
+		case refused != nil || f.Unsupported != tc.unsupported:
+			t.Errorf("%s: refused %+v, unsupported %q", tc.query, refused, f.Unsupported)
+		case tc.unsupported == "" && (!slices.Equal(f.Statuses, tc.statuses) || f.HideHome != tc.hideHome || f.HomeMode != "auto" || f.Platform != "ios"):
 			t.Errorf("%s: filter %+v", tc.query, f)
 		}
 	}

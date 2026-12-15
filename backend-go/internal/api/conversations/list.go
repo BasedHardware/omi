@@ -3,6 +3,7 @@ package conversations
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,15 @@ type Filter struct {
 	Start, End                 *time.Time
 	Starred                    *bool
 	IncludeDiscarded, HideHome bool
+	// The list page's request beyond the shared predicates (get_conversations).
+	// SourcesSent: the raw sources parameter is non-empty. StartNaive/EndNaive: the date had
+	// no UTC offset. Cursor is the raw cursor parameter, nil when absent. HomeMode, Platform
+	// and Compact are the X-Omi-Home-Page-Mode, X-App-Platform and
+	// X-Omi-Home-List-Transcript: 1 headers. Unsupported names why Go does not answer this
+	// request as Python does; the store counts it and the request stays on Python.
+	SourcesSent, StartNaive, EndNaive, Compact bool
+	Cursor                                     *string
+	HomeMode, Platform, Unsupported            string
 }
 
 // Page is the result and storage progress of one scan.
@@ -37,6 +47,9 @@ type ListPage struct {
 	HasMore    bool
 	NextCursor string
 	Truncated  bool
+	// HomeMode is the X-Omi-Home-Page-Mode answer ("legacy" or "indexed"), empty when the
+	// request sent no recognised mode.
+	HomeMode string
 }
 
 // DayCount is a hidden-row count for one local day.
@@ -59,48 +72,111 @@ type NoiseQuery struct {
 }
 
 type collectionReader interface {
-	// CapturePage serves the capture poll through the conversation read components.
-	CapturePage(context.Context, apix.Call, Filter) (ListPage, error)
+	// ListPage serves a list page through the conversation read components.
+	ListPage(context.Context, apix.Call, Filter) (ListPage, error)
 	Count(context.Context, apix.Call, Filter) (int, error)
 	NoiseCounts(context.Context, apix.Call, NoiseQuery) (NoiseCounts, error)
 }
 
 const invalidFilter apix.Reason = "conversation_invalid_filter"
 
-// Request headers that change Python's answer for a list shape this unit does not serve.
+// Request headers that change Python's answer on the list.
 const (
 	homeModeHeader       = "X-Omi-Home-Page-Mode"
 	listTranscriptHeader = "X-Omi-Home-List-Transcript"
+	platformHeader       = "X-App-Platform"
 )
 
-// capturePoll admits only the capture screen's poll: statuses=in_progress and limit=1, each once;
-// offset absent or 0; include_discarded absent or false; no other filter, no cursor and no Home
-// negotiation header. Every other list shape stays on Python, so the unit refuses it instead of
-// serving a page Python would not.
-func capturePoll(in apix.Input) *apix.Error {
-	exact := func(name, value string, optional bool) bool {
-		values := in.Query(name)
-		return optional && len(values) == 0 || len(values) == 1 && values[0] == value
+// Reasons the list decode leaves a request on Python.
+const (
+	// ReasonQueryInvalid is a query FastAPI answers with a 422 listing every invalid parameter; Go does
+	// not reproduce that body.
+	ReasonQueryInvalid = "query_invalid"
+	// ReasonDateOffset is a date with a UTC offset other than zero; Python keeps the offset in the
+	// cursor scope (str(datetime)), Go does not.
+	ReasonDateOffset = "date_offset"
+)
+
+// decodeList is get_conversations' parameter handling (routers/conversations.py): Python's
+// statuses default and split, the raw sources and cursor, and the Home headers. A request Go
+// cannot answer as Python does is marked Unsupported for the store to count.
+func decodeList(in apix.Input) (Filter, *apix.Error) {
+	f := Filter{Sources: queryList(in, "sources")}
+	limit, offset, issue := queryPage(in)
+	discarded, discardedIssue := queryBool(in, "include_discarded")
+	starred, starredIssue := queryBool(in, "starred")
+	start, startNaive, startOK := listDate(in, "start_date")
+	end, endNaive, endOK := listDate(in, "end_date")
+	switch {
+	case !startOK || !endOK || slices.ContainsFunc([]*apix.Error{issue, discardedIssue, starredIssue}, invalid):
+		f.Unsupported = ReasonQueryInvalid
+		return f, nil
+	case start != nil && !startNaive && start.Location() != time.UTC, end != nil && !endNaive && end.Location() != time.UTC:
+		f.Unsupported = ReasonDateOffset
+		return f, nil
 	}
-	ok := exact("statuses", "in_progress", false) && exact("limit", "1", false) &&
-		exact("offset", "0", true) && exact("include_discarded", "false", true)
-	for _, name := range []string{"cursor", "sources", "start_date", "end_date", "folder_id", "starred"} {
-		ok = ok && len(in.Query(name)) == 0
+	f.Limit, f.Offset, f.Starred = limit, offset, starred
+	f.IncludeDiscarded = discarded != nil && *discarded
+	f.Start, f.End, f.StartNaive, f.EndNaive = start, end, startNaive, endNaive
+	f.Folder, _ = queryValue(in, "folder_id")
+	statuses, _ := queryValue(in, "statuses")
+	if statuses == "" {
+		statuses = "processing,completed"
 	}
-	for _, name := range []string{homeModeHeader, listTranscriptHeader} {
-		ok = ok && in.Header(name) == ""
+	// status_filter = statuses.split(","): no strip, empty parts kept.
+	f.Statuses = strings.Split(statuses, ",")
+	sources, _ := queryValue(in, "sources")
+	f.SourcesSent = sources != ""
+	f.HideHome = hideHome(in, f, true)
+	if cursor, sent := queryValue(in, "cursor"); sent {
+		f.Cursor = &cursor
 	}
-	if !ok {
-		return &apix.Error{Status: 503, Reason: unavailable, Detail: "Conversation projection unavailable"}
+	f.HomeMode, f.Platform = in.Header(homeModeHeader), in.Header(platformHeader)
+	f.Compact = in.Header(listTranscriptHeader) == "1"
+	if f.Start != nil && f.End != nil && f.Start.After(*f.End) {
+		return f, badFilter("start_date must be earlier than or equal to end_date")
 	}
-	return nil
+	stripped := 0
+	for _, status := range f.Statuses {
+		if strings.TrimSpace(status) != "" {
+			stripped++
+		}
+	}
+	switch {
+	case len(f.Sources) > 1 && stripped > 1:
+		return f, badFilter("multiple sources cannot be combined with multiple statuses")
+	case len(f.Statuses) > 20:
+		return f, badFilter("statuses accepts at most 20 values")
+	case len(f.Sources) > 20:
+		return f, badFilter("sources accepts at most 20 values")
+	}
+	return f, nil
 }
 
-func decodeCapturePoll(in apix.Input) (Filter, *apix.Error) {
-	if refused := capturePoll(in); refused != nil {
-		return Filter{}, refused
+// invalid reports a FastAPI validation issue; the list leaves the request on Python, where
+// FastAPI answers 422 with every invalid parameter.
+func invalid(issue *apix.Error) bool { return issue != nil }
+
+// listDate parses a list date as Pydantic does for the forms Go reproduces: RFC 3339 with a
+// UTC offset, or a naive date-time or date. The time is UTC; naive reports no offset given.
+// ok is false for any other form (Python may accept it or answer 422).
+func listDate(in apix.Input, name string) (*time.Time, bool, bool) {
+	raw, exists := queryValue(in, name)
+	if !exists {
+		return nil, false, true
 	}
-	return decodeFilter(true)(in)
+	if stamp, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		if _, offset := stamp.Zone(); offset == 0 {
+			stamp = stamp.UTC()
+		}
+		return &stamp, false, true
+	}
+	for _, layout := range []string{"2006-01-02T15:04:05", time.DateTime, time.DateOnly} {
+		if stamp, err := time.Parse(layout, raw); err == nil {
+			return &stamp, true, true
+		}
+	}
+	return nil, false, false
 }
 
 func badFilter(detail string) *apix.Error {
@@ -299,12 +375,12 @@ func collectionRoutes(reader collectionReader, policy apix.Policy, clk clock.Clo
 	counts.Effect = apix.EffectPureRead
 	// Go answers locked rows as locked and records no activity, so the list is a pure read.
 	list := counts
-	list.Headers = []string{homeModeHeader, listTranscriptHeader}
+	list.Headers = []string{homeModeHeader, listTranscriptHeader, platformHeader}
 	return []apix.Route{
-		{Method: "GET", Pattern: "/v1/conversations", Policy: list, Handle: apix.Typed(decodeCapturePoll,
+		{Method: "GET", Pattern: "/v1/conversations", Policy: list, Handle: apix.Typed(decodeList,
 			func(ctx context.Context, call apix.Call, f Filter) (ListPage, error) {
 				f.Now = clk.Now()
-				page, err := reader.CapturePage(ctx, call, f)
+				page, err := reader.ListPage(ctx, call, f)
 				return page, responseError(err)
 			}, listOutput)},
 		{Method: "GET", Pattern: "/v1/conversations/count", Policy: counts, Handle: apix.Typed(decodeFilter(false),
@@ -337,6 +413,9 @@ func listOutput(page ListPage) apix.Output {
 	}
 	if page.Truncated {
 		header["X-Omi-List-Truncated"] = "true"
+	}
+	if page.HomeMode != "" {
+		header["X-Omi-Home-Page-Mode"] = page.HomeMode
 	}
 	return apix.Output{Raw: page.Body, Header: header}
 }
