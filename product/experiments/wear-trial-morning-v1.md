@@ -24,7 +24,8 @@ Only renewing conversions on the same subscription stay for 28 days after trial.
 the experiment for missing, future or 90-minute-old data. No Stripe credentials in the job.
 Read budget is one point read per active pass, at most 96 scheduled reads per day.
 
-Test uses seven rotating practical tips during trial. A Redis claim limits this to once per local
+Test uses seven rotating practical tips during trial. All test reminders use one shared
+notification slot per account and expire in the delivery queue after one hour. A Redis claim limits this to once per local
 date, at least 20 hours apart and at most 350 daily trial attempts per UTC day. Each attempt holds
 the existing seven-day silent push cooldown. After trial, only the existing 24–72 hour window
 can qualify. Test also requires an entire missed local day and no recent upload or listen signal.

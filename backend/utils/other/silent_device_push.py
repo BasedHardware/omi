@@ -321,7 +321,7 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
             body=body,
             source='wear_morning' if treatment else 'silent_device_push',
             kind=NotificationKind.SILENT_DEVICE,
-            data=PUSH_DATA,
+            data={**PUSH_DATA, '_wear_morning': '1'} if treatment else PUSH_DATA,
             before_send=still_admitted,
         )
     )

@@ -1286,3 +1286,36 @@ def test_morning_roster_stale_and_wrong_clock_never_activate(monkeypatch):
         assert bool(push.morning.roster(NOW)) == (0 <= age < 5400)
     row.to_dict.side_effect = TimeoutError()
     assert not push.morning.roster(NOW)
+
+
+def test_morning_transport_expires_and_replaces_yesterdays_tip_only(world, morning_world, monkeypatch):
+    import json
+    import utils.notifications as transport
+
+    payloads = []
+    monkeypatch.setattr(transport, 'account_deletion_blocks_user_work', lambda uid: False)
+    monkeypatch.setattr(
+        transport, '_send_messages', lambda messages: payloads.extend(json.loads(str(m)) for m in messages)
+    )
+    monkeypatch.setattr(transport, '_collect_send_results', lambda response, tokens: (len(tokens), []))
+    world.run()
+    world.run(NOW + timedelta(days=1))
+    before = int(datetime.now(timezone.utc).timestamp())
+    for intent in world.sent:
+        transport.send_notification_result(UID, intent.title, intent.body, dict(intent.data), tokens=['token'])
+    transport.send_notification_result(UID, 'Usual reminder', push.PUSH_BODY, push.PUSH_DATA, tokens=['token'])
+    first, second, usual = payloads
+    assert first['notification']['title'] != second['notification']['title']
+    tag = first['android']['collapse_key']
+    for payload in (first, second):
+        assert payload['data'] == push.PUSH_DATA
+        assert payload['android']['ttl'] == '3600s'
+        assert payload['android']['collapse_key'] == payload['apns']['headers']['apns-collapse-id'] == tag
+        assert payload['webpush']['headers']['Topic'] == tag
+        assert payload['webpush']['headers']['TTL'] == '3600'
+        expires = int(payload['apns']['headers']['apns-expiration'])
+        assert before + 3600 <= expires <= int(datetime.now(timezone.utc).timestamp()) + 3600
+    assert usual['android']['collapse_key'] != tag
+    assert 'ttl' not in usual['android']
+    assert 'apns-expiration' not in usual['apns']['headers']
+    assert 'TTL' not in usual['webpush']['headers']
