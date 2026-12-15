@@ -110,6 +110,17 @@ def routes(w: dict) -> list[tuple[str, str, dict]]:
     return [(r['method'], url_path(r), predicates(r)) for r in w['routes']]
 
 
+def guards(w: dict) -> list[tuple[str, str, dict]]:
+    """A wave's guards: requests on its paths that stay on Python whatever the wave's weight
+    (`urlmap.guard_rule`), as {method, pattern, queryParameterMatches/headerMatches}."""
+    return [(g['method'], url_path(g), predicates(g)) for g in w.get('guards', [])]
+
+
+def guard_priority(name: str) -> int:
+    """Between the previous wave's slot and this wave's: above its own rule."""
+    return priority(name) - 5
+
+
 def priority(name: str) -> int:
     """Route-rule priority of a wave: below update-policy's, above every converted rule."""
     return 100 + 10 * list(WAVES).index(name)
@@ -128,6 +139,7 @@ def managed() -> list[dict]:
 def _path_mode(w: dict) -> None:
     bad = [p for p in paths(w) if not urlmap.path_rule_expressible(p)]
     bad += [f"{r['method']} {url_path(r)} {sorted(predicates(r))}" for r in w['routes'] if predicates(r)]
+    bad += [f"guard {g['method']} {url_path(g)}" for g in w.get('guards', [])]
     if bad:
         raise ValueError(f'path rules cannot express {bad}; convert api.omi.me to route rules first')
 
@@ -147,7 +159,7 @@ def current_weight(snapshot: dict, name: str) -> int:
     matcher = canary._matcher(snapshot)
     if urlmap.mode(matcher) == 'route':
         return urlmap.managed_weight(matcher, routes(w), priority(name), description(name), stages(w),
-                                     canary.INCUMBENT, canary.TARGET)
+                                     canary.INCUMBENT, canary.TARGET, guards(w), guard_priority(name))
     _path_mode(w)
     rules = matcher.get('pathRules', [])
     touching = [r for r in rules if own & set(r['paths'])]
@@ -333,7 +345,8 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffi
     matcher = canary._matcher({**snapshot, 'pathMatchers': matchers})
     if urlmap.mode(matcher) == 'route':
         planned = urlmap.managed_plan(
-            matcher, routes(w), priority(name), description(name), to_weight, canary.INCUMBENT, canary.TARGET)
+            matcher, routes(w), priority(name), description(name), to_weight, canary.INCUMBENT, canary.TARGET,
+            guards(w), guard_priority(name))
         matchers[matchers.index(matcher)] = planned
         return {'fingerprint': snapshot['fingerprint'], 'pathMatchers': matchers,
                 'tests': urlmap.with_tests(snapshot.get('tests', []), canary.CONTRACT['host'], planned)}
@@ -456,6 +469,12 @@ def dry_diff(before: dict, after: dict, apid_routes: list[dict] = (), python_rou
     samples += urlmap.predicate_edges(a) + urlmap.predicate_edges(b)
     samples += [t['path'] for t in after.get('tests', []) if t.get('host') == host]
     problems += urlmap.test_failures(host, b, after.get('tests', []))
+    if urlmap.mode(b) == 'route':
+        for name in WAVES:  # a weighted wave rule stands only below all its guards
+            try:
+                current_weight(after, name)
+            except ValueError as e:
+                problems.append(f'wave {name}: {e}')
     changed = urlmap.diff(a, b, samples)
     # Requests whose target in `after` turns on a point the reference leaves open (urlmap
     # READINGS); shown whether or not they changed.

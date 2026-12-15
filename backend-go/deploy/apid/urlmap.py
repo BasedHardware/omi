@@ -515,6 +515,8 @@ def managed_rules(matcher: dict, description: str, url_paths: set[str]) -> list[
         # holds query or header predicates: those select a subset of the path's requests and
         # belong to whoever described them; the fall-through check refuses any that intercept.
         on_path = preds & {next(iter(match_for(p).items())) for p in url_paths}
+        if r.get('description', '').endswith(GUARDS):
+            continue  # a wave's guards are counted by managed_guards, never as its live rule
         if r.get('description') == description or (on_path and not any(_value_predicates(m) for m in r['matchRules'])):
             mine.append(r)
     return mine
@@ -531,14 +533,72 @@ def managed_rule(routes: list[tuple[str, str]], priority: int, description: str,
     return {'priority': priority, 'description': description, 'matchRules': native_matches(routes), **t}
 
 
+GUARDS = ' guards'
+
+
+def guard_rule(guards: list[tuple], priority: int, description: str, incumbent: str) -> dict:
+    """A wave's guards: one route rule above the wave's own that sends every request a guard
+    selects to the backend incumbent at 100%. A guard is (method, path, predicates) like a wave
+    route: path, `:method`, and exactMatch/presentMatch query or header predicates (no regex)."""
+    return {'priority': priority, 'description': description + GUARDS, 'matchRules': native_matches(guards),
+            'service': incumbent}
+
+
+def managed_guards(matcher: dict, description: str) -> list[dict]:
+    return [r for r in matcher.get('routeRules', []) if r.get('description') == description + GUARDS]
+
+
+def _check_guards(matcher: dict, routes, priority: int, description: str, guards, guard_priority, incumbent: str):
+    """The order property: while the wave rule holds any weight, its guards stand above it in
+    their reviewed form, and every request a guard selects together with a wave route reaches
+    the incumbent. Without a weighted wave rule, guards may stand or be gone."""
+    live = managed_guards(matcher, description)
+    expected = [guard_rule(guards, guard_priority, description, incumbent)] if guards else []
+    if live and live != expected:
+        raise ValueError(f'{description}: the live guards differ from the reviewed guards')
+    mine = [r for r in managed_rules(matcher, description, {p for _, p, *_ in routes}) if r.get('description') == description]
+    if not mine or not guards:
+        return
+    if not live or not guard_priority < priority:
+        raise ValueError(f'{description}: the wave rule holds weight without all its guards above it')
+    for method, s in guarded_requests(routes, guards):
+        url, headers = _request(s)
+        if resolve(matcher, method, url, headers) != {'service': incumbent}:
+            raise ValueError(f'{description}: guarded request {method} {show(s)} reaches apid')
+
+
+def guarded_requests(routes, guards) -> list[tuple]:
+    """(method, request) for each guard joined with each wave route on its method and path: the
+    route's own predicate sample plus the guard's, so the request matches both rules."""
+    out = []
+    for gm, gp, *gx in guards:
+        (g,) = native_matches([(gm, gp, gx[0] if gx else {})])
+        for method, p, *extra in routes:
+            if method != gm or match_path(g) != match_path(native_matches([(method, p)])[0]):
+                continue
+            (m,) = native_matches([(method, p, extra[0] if extra else {})])
+            url, headers = _request(predicate_sample(match_path(m), m))
+            gurl, gheaders = _request(predicate_sample(match_path(g), g))
+            q = '&'.join(x for x in (url.partition('?')[2], gurl.partition('?')[2]) if x)
+            joined = url.partition('?')[0] + ('?' + q if q else '')
+            hs = tuple(headers) + tuple(gheaders)
+            out.append((method, (joined, hs) if hs else joined))
+    return out
+
+
 def managed_weight(matcher: dict, routes: list[tuple[str, str]], priority: int, description: str,
-                   stages: tuple, incumbent: str, apid: str) -> int:
+                   stages: tuple, incumbent: str, apid: str, guards: list[tuple] = (), guard_priority: int | None = None) -> int:
     """The live stage of a managed route set in route mode. Accepts the native method-scoped
     rule and the method-agnostic rule a conversion carried over. Refuses drift, a priority
-    clash, and any route that would not otherwise reach the backend incumbent."""
+    clash, and any route that would not otherwise reach the backend incumbent. Guards
+    (`guard_rule`) are not live rules of the wave; a weighted wave rule without them is refused."""
     url_paths = {p for _, p, *_ in routes}
     mine = managed_rules(matcher, description, url_paths)
-    others = {**matcher, 'routeRules': [r for r in matcher['routeRules'] if r not in mine]}
+    guard_live = managed_guards(matcher, description)
+    others = {**matcher, 'routeRules': [r for r in matcher['routeRules'] if r not in mine and r not in guard_live]}
+    if guards and any(r['priority'] == guard_priority for r in others['routeRules']):
+        raise ValueError(f'another route rule holds priority {guard_priority}')
+    _check_guards(matcher, routes, priority, description, guards, guard_priority, incumbent)
     for method, s in route_requests(routes):
         url, headers = _request(s)
         if resolve(others, method, url, headers) != {'service': incumbent}:
@@ -560,17 +620,26 @@ def managed_weight(matcher: dict, routes: list[tuple[str, str]], priority: int, 
 
 
 def managed_plan(matcher: dict, routes: list[tuple[str, str]], priority: int, description: str,
-                 to_weight: int, incumbent: str, apid: str) -> dict:
+                 to_weight: int, incumbent: str, apid: str, guards: list[tuple] = (), guard_priority: int | None = None) -> dict:
     """The route-mode matcher with the managed rule at to_weight (0 removes it). Verifies that
-    no request outside the managed routes changes target."""
+    no request outside the managed routes changes target.
+
+    Guards ride in the same patch as the wave rule, which Google applies as one map: a plan that
+    gives the rule weight puts the guards above it, and the inverse to 0 removes both together,
+    so no request ever meets a weighted wave rule without its guards (`_check_guards`)."""
     url_paths = {p for _, p, *_ in routes}
     mine = managed_rules(matcher, description, url_paths)
     out = deepcopy(matcher)
-    out['routeRules'] = [r for r in out['routeRules'] if r not in mine]
+    out['routeRules'] = [r for r in out['routeRules'] if r not in mine and r not in managed_guards(matcher, description)]
     if to_weight:
-        out['routeRules'] = sorted([*out['routeRules'], managed_rule(routes, priority, description, to_weight,
-                                                                     incumbent, apid)], key=lambda r: r['priority'])
+        added = [managed_rule(routes, priority, description, to_weight, incumbent, apid)]
+        if guards:
+            if guard_priority is None or not guard_priority < priority:
+                raise ValueError(f'{description}: guards need a priority above the wave rule ({priority})')
+            added.append(guard_rule(guards, guard_priority, description, incumbent))
+        out['routeRules'] = sorted([*out['routeRules'], *added], key=lambda r: r['priority'])
     check_limits(out)
+    _check_guards(out, routes, priority, description, guards, guard_priority, incumbent)
     # Any method of the managed paths may move (a carried method-agnostic rule moves them all);
     # nothing on another rule's paths may.
     moved = {s for _, s in route_requests(routes)}
