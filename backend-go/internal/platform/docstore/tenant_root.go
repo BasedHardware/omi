@@ -34,3 +34,42 @@ func (s *Store) ReadTenantRoot(ctx context.Context, live Live, mask []string, ds
 	}
 	return true, nil
 }
+
+// ScanTenantChildren reads one projected page of users/{live.Tenant()}/{scan.Collection},
+// ordered by document id. Like ReadTenantRoot it does not check the deletion marker, so
+// a pure read behind the shell's deletion gate costs what Python's unfenced read costs.
+// It must never authorize a write or an external effect. A cursor must name a document
+// of the scanned collection.
+func (s *Store) ScanTenantChildren(ctx context.Context, live Live, scan GroupScan) ([]ScanRow, error) {
+	owner := live.Tenant()
+	parent, err := Doc("users", owner)
+	if err != nil || scan.Limit <= 0 || scan.Limit > 500 || len(scan.Fields) == 0 || !validSegment(scan.Collection) ||
+		len(scan.Filters) != 0 || len(scan.Orders) != 0 || len(scan.After) != 0 || scan.Offset != 0 || scan.FullDocument || scan.StartPath != "" {
+		return nil, ErrPath
+	}
+	if err := live.Err(); err != nil {
+		return nil, err
+	}
+	collection := s.client.Doc(parent.path).Collection(scan.Collection)
+	query := collection.Select(scan.Fields...).OrderBy(firestore.DocumentID, firestore.Asc)
+	if scan.AfterPath != "" {
+		cursor := s.client.Doc(scan.AfterPath)
+		if cursor == nil || cursor.Parent.Path != collection.Path {
+			return nil, ErrPath
+		}
+		query = query.StartAfter(cursor)
+	}
+	rows, err := query.Limit(scan.Limit).Documents(ctx).GetAll()
+	if err != nil {
+		return nil, classify(err)
+	}
+	if err := live.Err(); err != nil {
+		return nil, err
+	}
+	result := make([]ScanRow, 0, len(rows))
+	for _, row := range rows {
+		_, path, _ := strings.Cut(row.Ref.Path, "/documents/")
+		result = append(result, ScanRow{Path: path, Fields: row.Data(), UpdateTime: row.UpdateTime})
+	}
+	return result, nil
+}
