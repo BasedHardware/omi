@@ -35,7 +35,8 @@ type plan struct {
 	overage bool
 }
 
-// catalog is plan_catalog.json revision 13's chat allocation for id.
+// catalog is plan_catalog.json revision 13's chat allocation for id (TestCatalogMatchesPython pins it;
+// the route precondition in deploy/apid/waves.json requires Python's legacy chat-limit overlays unset).
 func catalog(id string) (plan, bool) {
 	switch id {
 	case "basic":
@@ -116,7 +117,7 @@ func lastID(path string) string {
 // validPlan is get_user_valid_subscription(provision=False) with promotions: the
 // stored row (lax-parsed as Pydantic does), the promo floor, then period validity.
 func validPlan(user map[string]any, now time.Time) (string, error) {
-	sub, err := rules.ParseSubscription(user, false) // LADDER_V1_RETIRE_PRO_ALIAS_ENABLED is unset in prod: "pro" is Architect.
+	sub, err := rules.ParseSubscription(user, false) // "pro" is Architect: the usage-quota route precondition (waves.json) requires LADDER_V1_RETIRE_PRO_ALIAS_ENABLED unset.
 	if err != nil {
 		return "", errMalformed
 	}
