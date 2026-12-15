@@ -437,9 +437,10 @@ def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ce
     assert int(61644 / 24 * 0.10 / 2) == 128  # 2A, sized
     assert 3171 / 24 * 0.10 / 2 < 10 <= 3171 / 24 * 0.10  # 2C: the floor, and still plannable
     assert [w["name"] for w in wave_plan.CONTRACT["waves"] if wave_plan.low_traffic(w)] == ["2D"]
-    # Every other gate condition is canary.json's.
-    assert {k: v for k, v in wave_plan.slo(wave_plan.wave("2C")).items() if k != "minCanaryRequests"} == {
-        k: v for k, v in wave_plan.SLO.items() if k != "minCanaryRequests"}
+    # Every other gate condition is canary.json's, apart from the measured latency cap.
+    own = ("minCanaryRequests", "maxP99Ms")
+    assert {k: v for k, v in wave_plan.slo(wave_plan.wave("2C")).items() if k not in own} == {
+        k: v for k, v in wave_plan.SLO.items() if k not in own}
 
 
 def test_a_wave_below_the_request_floor_needs_a_named_acceptance(tmp_path):
@@ -461,6 +462,61 @@ def test_a_wave_below_the_request_floor_needs_a_named_acceptance(tmp_path):
     out = subprocess.run([*cli, "--accept-low-traffic", "David"], capture_output=True, text=True)
     assert out.returncode == 0 and "low traffic accepted by: David" in out.stderr
     assert wave_plan.current_weight(apply(live, json.loads(out.stdout)), "2D") == 10
+
+
+MCP_PATH = "/.well-known/oauth-authorization-server"
+
+
+def mcp_wave(monkeypatch, env=None):
+    """A wave-3 shaped entry serving one mcp-metadata route (wave 3's own entry lands with its routes)."""
+    pre = wave_plan.CONTRACT["unitPreconditions"]["mcp-metadata"]["env"]
+    w = {**deepcopy(wave_plan.wave("2A")), "name": "W3",
+         "env": [{"name": k, "value": v} for k, v in (pre if env is None else env).items()],
+         "routes": [{"unit": "mcp-metadata", "method": "GET", "pattern": MCP_PATH}]}
+    monkeypatch.setitem(wave_plan.WAVES, "W3", w)
+    return w
+
+
+def python_documents():
+    # What production Python served at 2026-12-15T06:09Z (public documents), config-derived fields.
+    root = "/.well-known/oauth-protected-resource"
+    pr = lambda resource: {"resource": resource, "authorization_servers": ["https://api.omi.me"], "scopes_supported": ["x"]}
+    return {root: pr("https://api.omi.me/v1/mcp/sse"), root + "/v1/mcp": pr("https://api.omi.me/v1/mcp"),
+            root + "/v1/mcp/sse": pr("https://api.omi.me/v1/mcp/sse"),
+            MCP_PATH: {"issuer": "https://api.omi.me", "authorization_endpoint": "https://api.omi.me/authorize",
+                       "token_endpoint": "https://api.omi.me/token", "code_challenge_methods_supported": ["S256"]}}
+
+
+def test_mcp_metadata_plans_only_when_pinned_and_equal_to_pythons_public_documents(monkeypatch):
+    live = snapshot()
+    mcp_wave(monkeypatch)
+    with pytest.raises(ValueError, match="python-documents"):
+        wave_plan.plan(live, "W3", 0, 10)
+    wrong = python_documents()
+    wrong[MCP_PATH]["issuer"] = "https://omi.example"
+    with pytest.raises(ValueError, match="Python serves"):
+        wave_plan.plan(live, "W3", 0, 10, python_documents=wrong)
+    assert wave_plan.current_weight(apply(live, wave_plan.plan(live, "W3", 0, 10, python_documents=python_documents())), "W3") == 10
+    staged = snapshot(wave_plan.rule(wave_plan.wave("W3"), 10))
+    assert wave_plan.current_weight(apply(staged, wave_plan.plan(staged, "W3", 10, 0)), "W3") == 0  # inverse open
+    mcp_wave(monkeypatch, env={"MCP_AUTHORIZATION_SERVER_URL": "https://api.omi.me"})  # resource left to Go's default
+    with pytest.raises(ValueError, match="must pin"):
+        wave_plan.plan(live, "W3", 0, 10, python_documents=python_documents())
+
+
+def test_gos_default_and_pinned_resource_serve_the_same_documents():
+    # Go, like Python's canonical_mcp_resource_url, drops /sse: the pin guards a config change.
+    assert wave_plan.mcp_documents("https://api.omi.me", "https://api.omi.me/v1/mcp") == \
+        wave_plan.mcp_documents("https://api.omi.me", "https://api.omi.me/v1/mcp/sse/")
+
+
+def test_chart_requires_the_pinned_mcp_values_when_the_unit_loads(tmp_path):
+    pre = wave_plan.CONTRACT["unitPreconditions"]["mcp-metadata"]["env"]
+    allow = [*wave_plan.wave("2A")["allowlist"], "mcp-metadata"]
+    env = [{"name": k, "value": v} for k, v in pre.items()]
+    render(*PROD_INSTALL[:2], *wave_values(tmp_path, "2A", allowlist=allow, env=env), *PROD_INSTALL[2:])
+    for broken in (env[:1], [env[0], {**env[1], "value": "https://api.omi.me/v1/mcp"}]):
+        assert refuses(*PROD_INSTALL[:2], *wave_values(tmp_path, "2A", allowlist=allow, env=broken), *PROD_INSTALL[2:])
 
 
 def test_plan_keeps_other_services_rules_untouched():
@@ -499,6 +555,23 @@ def observation(name="2A", weight=10, **changes):
 
 def decision(result):
     return {k: result[k] for k in ("decision", "to_weight", "reasons")}
+
+
+def test_2a_latency_is_bound_by_the_incumbent_not_the_absolute_cap():
+    # 2A's incumbent p99 is 9 to 12 s (load-balancer latency includes the client's transfer).
+    # The 15 s cap only backstops; the ratio rule in the same window is the binding limit.
+    assert wave_plan.slo(wave_plan.wave("2A"))["maxP99Ms"] == 15000
+    same = observation(canary__p99_ms=9000, incumbent__p99_ms=9000)
+    assert decision(wave_plan.gate(same, "2A", REVISION, 10))["decision"] == "ADVANCE"
+    slower = observation(canary__p99_ms=11300, incumbent__p99_ms=9000)  # > 1.25 x 9000, < 15000
+    assert decision(wave_plan.gate(slower, "2A", REVISION, 10)) == {"decision": "ROLLBACK", "to_weight": 0, "reasons": ["p99"]}
+    over_cap = observation(canary__p99_ms=15100, incumbent__p99_ms=14000)  # within ratio, above cap
+    assert decision(wave_plan.gate(over_cap, "2A", REVISION, 10))["reasons"] == ["p99"]
+
+
+def test_measured_latency_caps_per_wave():
+    caps = {name: wave_plan.slo(wave_plan.wave(name))["maxP99Ms"] for name in ("2A", "2B", "2C", "2D")}
+    assert caps == {"2A": 15000, "2B": 20000, "2C": 10000, "2D": wave_plan.SLO["maxP99Ms"]}
 
 
 def test_gate_advances_10_to_100_and_serves_at_100():
