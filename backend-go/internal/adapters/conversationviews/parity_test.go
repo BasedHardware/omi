@@ -128,15 +128,15 @@ func TestVisibilityReceipts(t *testing.T) {
 			t.Errorf("%s status %d want %d", tc.suffix, code, tc.status)
 			continue
 		}
-		switch {
-		case tc.suffix == "/count":
+		switch tc.suffix {
+		case "/count":
 			var body struct {
 				Count int `json:"count"`
 			}
 			if json.Unmarshal(raw, &body) != nil || body.Count != tc.size {
 				t.Errorf("count %s", raw)
 			}
-		case tc.suffix == "/noise?include_discarded=true":
+		case "/noise?include_discarded=true":
 			var row struct {
 				Discarded bool `json:"discarded"`
 			}

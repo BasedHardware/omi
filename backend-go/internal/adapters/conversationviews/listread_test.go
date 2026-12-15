@@ -74,9 +74,7 @@ func (f listFixture) capture(id string, created time.Time, fields map[string]any
 		"status": "in_progress", "discarded": false, "created_at": created,
 		"started_at": created, "finished_at": created.Add(7 * time.Second),
 	}
-	for k, v := range fields {
-		row[k] = v
-	}
+	maps.Copy(row, fields)
 	seedDetail(f.t, f.bench, id, row)
 }
 
@@ -124,12 +122,12 @@ func (f listFixture) truncated(cause string) float64 {
 	return f.counted("apid_conversation_read_truncated_total", map[string]string{"route": routeList, "cause": cause})
 }
 
-// partKey stores one multipart transcript part and returns its content address.
-func (f listFixture) partKey(id string, blob []byte) string {
+// partKey stores one multipart transcript part of the row "row" and returns its content address.
+func (f listFixture) partKey(blob []byte) string {
 	f.t.Helper()
 	digest := sha256.Sum256(blob)
 	key := hex.EncodeToString(digest[:])
-	ref := f.bench.Raw.Doc("users/" + ownerID + "/conversations/" + id).Collection("transcript_parts").Doc(key)
+	ref := f.bench.Raw.Doc("users/" + ownerID + "/conversations/row").Collection("transcript_parts").Doc(key)
 	if _, err := ref.Set(f.t.Context(), map[string]any{"blob": blob}); err != nil {
 		f.t.Fatal(err)
 	}
@@ -273,7 +271,7 @@ func TestListPagefillErrors(t *testing.T) {
 func TestListLoaderBudget(t *testing.T) {
 	t.Parallel()
 	f := newListFixture(t, clock.Fixed{T: listNow}, func(c *ListConfig) { c.MaxDocuments = 1 })
-	key := f.partKey("row", multipartBlob(t, "part"))
+	key := f.partKey(multipartBlob(t, "part"))
 	f.capture("row", listNow.Add(-time.Hour), map[string]any{"data_protection_level": "standard", "transcript_segments": map[string]any{
 		"format": multipartFormat, "conversation_id": "row", "parts": []any{key}, "tail": multipartBlob(t, "tail"),
 	}})
@@ -287,7 +285,7 @@ func TestListLoaderBudget(t *testing.T) {
 	// A manifest with more parts than the budget has left is refused before any part read, as
 	// Manifest.load_parts does; this one has two parts and one document left after the window.
 	h := newListFixture(t, clock.Fixed{T: listNow}, func(c *ListConfig) { c.MaxDocuments = 2 })
-	keys := []any{h.partKey("row", multipartBlob(t, "a")), h.partKey("row", multipartBlob(t, "b"))}
+	keys := []any{h.partKey(multipartBlob(t, "a")), h.partKey(multipartBlob(t, "b"))}
 	h.capture("row", listNow.Add(-time.Hour), map[string]any{"data_protection_level": "standard", "transcript_segments": map[string]any{
 		"format": multipartFormat, "conversation_id": "row", "parts": keys, "tail": multipartBlob(t, "tail"),
 	}})
@@ -296,7 +294,7 @@ func TestListLoaderBudget(t *testing.T) {
 	}
 	// With room for the part, the same row is served whole.
 	g := newListFixture(t, clock.Fixed{T: listNow}, nil)
-	key = g.partKey("row", multipartBlob(t, "part"))
+	key = g.partKey(multipartBlob(t, "part"))
 	g.capture("row", listNow.Add(-time.Hour), map[string]any{"data_protection_level": "standard", "transcript_segments": map[string]any{
 		"format": multipartFormat, "conversation_id": "row", "parts": []any{key}, "tail": multipartBlob(t, "tail"),
 	}})
