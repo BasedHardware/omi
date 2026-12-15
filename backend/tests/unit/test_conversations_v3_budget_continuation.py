@@ -24,6 +24,7 @@ UID = 'synthetic'
 OWNER = hashlib.sha256(UID.encode()).hexdigest()[:32]
 TASK = f'conversations-v3-{OWNER}-29953339'
 BUILDER = 'conversations-v3'
+_REAL_RECONCILE = service.reconcile
 
 
 class Tasks:
@@ -370,6 +371,28 @@ async def test_a_user_lane_yield_after_all_manual_ends_settled_hands_back_to_bui
     assert backlog.written == ['z']
     (task,) = continuations(tasks)
     assert task.queue == BUILDER and task.payload == {'uid': UID}
+
+
+@pytest.mark.asyncio
+async def test_a_user_lane_recursive_pass_yield_stays_on_user_queue(monkeypatch, tasks, backlog):
+    # Pass 0 settles a manual End (spending the 120 s budget) and finishes drain_processing (marking
+    # background_continuation=True), then recurses into _pass=1 (e.g. a mid-pass manual End arrived).
+    # Reconcile entry must reset background_continuation=False before its budget checkpoint so yielding
+    # on _pass=1 stays on conversations-v3-user instead of being misrouted to conversations-v3.
+    backlog.rows[:] = [owed('z', v3_derived=True, manual_end=True)]
+    backlog.steps.append((125, None))
+    monkeypatch.setattr(service, '_after_summaries', AsyncMock(return_value=None))
+
+    async def reconcile_with_recursion(uid, *, lane='background', _pass=0):
+        await service.drain_processing(uid, lane=lane)
+        return await _REAL_RECONCILE(uid, lane=lane, _pass=_pass + 1)
+
+    monkeypatch.setattr(service, 'reconcile', reconcile_with_recursion)
+    request = route.ReconcileRequest(uid=UID, lane='user')
+    assert await route.reconcile(request, delivery(queue=BUILDER + '-user'), _retry=0) == {'outcome': 'continued'}
+    assert backlog.written == ['z']
+    (task,) = continuations(tasks)
+    assert task.queue == BUILDER + '-user' and task.payload == {'uid': UID, 'lane': 'user'}
 
 
 @pytest.mark.asyncio

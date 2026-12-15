@@ -1670,13 +1670,13 @@ async def reconcile(
     ``lane`` is the queue lane the task arrived on (handoff.py). It changes nothing in the pass itself,
     only where the summaries it leaves owed are written: see ``drain_processing``.
 
-    A derive pass applies every live planning, visibility and notes rule; it differs only in its
-    inputs (legacy donors instead of v3_pending recordings), in stamping rows ``backfilled`` and in
-    queueing notes on its own marker, drained by the backfill task instead of the live queue.
-    ``live`` (with ``derive``) replans the owner's finished live windows from their sealed sources:
-    see rederive_store.load_live_rederive and rederive_plan.live_outcome. An explicit historical timing
-    receipt opts that repair into the serving sit-down profile.
+    A derive pass applies every live planning, visibility and notes rule; it differs only in its inputs
+    (legacy donors instead of v3_pending recordings), in stamping rows ``backfilled`` and in queueing notes
+    on its own marker, drained by the backfill task instead of the live queue. ``live`` (with ``derive``)
+    replans the owner's finished live windows from their sealed sources (rederive_store.load_live_rederive,
+    rederive_plan.live_outcome); an explicit historical timing receipt opts into the serving sit-down profile.
     """
+    pass_budget.set_background_continuation(False)
     pass_budget.checkpoint()
     report = {} if report is None else report
     key = store.BACKFILL_LEASE if derive else 'builder'
