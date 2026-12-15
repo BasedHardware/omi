@@ -1,4 +1,5 @@
 from utils.generated_compute import generated_compute_allowed, generated_compute_scope
+from config import historical_tier
 import asyncio
 from collections.abc import Mapping
 from datetime import datetime, timezone
@@ -239,7 +240,8 @@ async def trigger_external_integrations(
     retry budget is spent, so a failed delivery is dropped with telemetry
     instead of failing the conversation's fanout one final time.
     """
-    if not conversation or conversation.discarded:
+    if not conversation or conversation.discarded or historical_tier.is_historical(conversation):
+        # Historical-tier rows are never exported (config/historical_tier.py).
         return []
     if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
         return []

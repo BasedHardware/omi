@@ -461,6 +461,11 @@
       "review_by": "2026-12-19",
       "registry": "config/feature-flags.yaml"
     },
+    "BATCH_PIPELINE_RETAINED_OPUS_DIGEST_TOLERANCE_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-28",
+      "registry": "config/feature-flags.yaml"
+    },
     "BATCH_PIPELINE_REUSE_LIVE_ENABLED": {
       "seeded": "2026-10-25"
     },
@@ -510,8 +515,8 @@
     },
     "BATCH_PIPELINE_STRICT_VAD_SHADOW_PERCENT": {
       "owner": "Pipeline lead",
-      "review_by": "2026-12-06",
-      "reason": "shadow readout pending; ramp or retire decision on SCA-3850"
+      "review_by": "2026-12-28",
+      "reason": "Retired to 0 after workerSilenceDispositionEnabled shipped at 100%; retain rollback read briefly before deleting the dead shadow code path"
     },
     "BATCH_PIPELINE_SWEEP_AGE_GATE": {
       "owner": "omi-pipeline",
@@ -1345,6 +1350,11 @@
       "review_by": "2026-12-06",
       "reason": "Production-use review and keep-or-retire decision due December 3 at 16:00 UTC, tracked on SCA-3850."
     },
+    "CLOUD_ADMISSION_GATE_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-26",
+      "registry": "config/feature-flags.yaml"
+    },
     "BATCH_RESULT_PROTOCOL_GUARD_ENABLED": {
       "owner": "pipeline-driver",
       "review_by": "2026-12-17",
@@ -1396,6 +1406,21 @@
       "owner": "Goal: Margin",
       "review_by": "2026-12-24",
       "reason": "SCA-3376 PR-0 telemetry kill switch for upload-answer attribution counters"
+    },
+    "BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "Missing live-target placement for held backlog units: default off, explicit owner list; delete with the switch once the pilot's held missing-target stock is placed"
+    },
+    "BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_OWNERS": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "Missing live-target placement for held backlog units: default off, explicit owner list; delete with the switch once the pilot's held missing-target stock is placed"
+    },
+    "BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-02-01",
+      "reason": "Missing live-target placement for held backlog units: the pilot run id stamped on every conversation placement creates, one for the whole pilot; empty runs nothing; delete with the switch"
     }
   },
   "retired_history": "docs/history/retired-pipeline-flags.json",

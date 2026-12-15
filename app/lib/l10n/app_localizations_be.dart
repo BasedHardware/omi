@@ -7658,6 +7658,9 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Гэтаму падключэнню патрэбны новы ўваход.';
+
+  @override
   String get mcpConnectionFailed => 'Не ўдалося падключыцца да MCP-сервера';
 
   @override
@@ -15978,7 +15981,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi зараз запісвае размову. Спачатку завяршыце яе, а потым вярніцеся, каб навучыць Omi вашаму голасу.';
+      'Omi зараз запісвае размову. Адкрыйце яе ўверсе на старонцы «Галоўная» і націсніце «Завяршыць размову», а потым вярніцеся, каб навучыць Omi вашаму голасу.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16441,6 +16444,12 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Завяршыць размову і навучыць';
+
+  @override
+  String get voiceProfileOmiPaused => 'Ваш Omi прыпынены. Аднавіце запіс, каб навучыць Omi вашаму голасу.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Не ўдалося аднавіць запіс. Паспрабуйце яшчэ раз.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Не ўдалося завяршыць размову. Паспрабуйце яшчэ раз.';

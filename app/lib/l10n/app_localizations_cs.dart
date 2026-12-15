@@ -7635,6 +7635,9 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Toto připojení vyžaduje nové přihlášení.';
+
+  @override
   String get mcpConnectionFailed => 'Nepodařilo se připojit k MCP serveru';
 
   @override
@@ -15940,7 +15943,7 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi právě nahrává konverzaci. Nejdřív ji dokončete a pak se vraťte, abyste Omi naučili svůj hlas.';
+      'Omi právě nahrává konverzaci. Otevřete ji nahoře na obrazovce Domů a klepněte na „Ukončit konverzaci“, pak se vraťte, abyste Omi naučili svůj hlas.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16401,6 +16404,12 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Ukončit konverzaci a učit';
+
+  @override
+  String get voiceProfileOmiPaused => 'Váš Omi je pozastaven. Obnovte nahrávání, abyste Omi naučili svůj hlas.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Nahrávání se nepodařilo obnovit. Zkuste to znovu.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Konverzaci se nepodařilo ukončit. Zkuste to znovu.';

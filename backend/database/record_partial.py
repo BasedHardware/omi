@@ -15,6 +15,7 @@ from database.record_producer_marker import pushd_marker_patch
 from utils.batch_pipeline.record_producer_proof import producer_tokens_dead, leases_would_release
 from database import record_token_lease_metrics as lease_metrics
 from config import record_seal_rules as lease
+from utils.batch_pipeline.input_retention import sync_input_age_deleted
 
 PAYER_REFUSALS = Counter('omi_record_audio_partial_byok_refusals_total', 'Partial finishes refused for BYOK')
 
@@ -206,6 +207,7 @@ def update_run(store, pending, barrier, expected_run, run, *, now, applied=False
         # Attach the encrypted plan to the coordinator's normal audio outbox.
         if run.get('plan_uri'):
             job['audio_uri'] = run['plan_uri']
+        sync_input_age_deleted(job)
         tx.put('jobs', segment, job)
         tx.flush()
         raw.update(row_ref, {'record_audio_closed': False, 'record_audio_partial': mark})

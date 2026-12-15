@@ -7529,6 +7529,9 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'この接続には再度サインインが必要です。';
+
+  @override
   String get mcpConnectionFailed => 'MCPサーバーへの接続に失敗しました';
 
   @override
@@ -15698,7 +15701,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get voiceProfileNotesOnTheWay => 'メモをホームに送信しています';
 
   @override
-  String get voiceProfileRecordingInProgress => 'Omiは現在会話を録音中です。録音を終了してから、Omiに声を学習させてください。';
+  String get voiceProfileRecordingInProgress => 'Omiは現在会話を録音中です。ホームの一番上にある会話を開いて「会話を終了」をタップしてから、戻ってOmiに声を学習させてください。';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16152,6 +16155,12 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => '会話を終了して教える';
+
+  @override
+  String get voiceProfileOmiPaused => 'Omiは一時停止中です。録音を再開してOmiにあなたの声を教えましょう。';
+
+  @override
+  String get voiceProfileCouldNotResume => '録音を再開できませんでした。もう一度お試しください。';
 
   @override
   String get voiceProfileCouldNotEnd => '会話を終了できませんでした。もう一度お試しください。';

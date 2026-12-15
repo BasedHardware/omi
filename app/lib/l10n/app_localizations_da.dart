@@ -7624,6 +7624,9 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Denne forbindelse kræver et nyt login.';
+
+  @override
   String get mcpConnectionFailed => 'Kunne ikke oprette forbindelse til MCP-server';
 
   @override
@@ -15932,7 +15935,7 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi optager en samtale lige nu. Afslut den først, og kom derefter tilbage for at lære Omi din stemme.';
+      'Omi optager en samtale lige nu. Åbn den øverst på Hjem, tryk på »Afslut samtale«, og kom så tilbage for at lære Omi din stemme.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16393,6 +16396,12 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Afslut samtale og lær';
+
+  @override
+  String get voiceProfileOmiPaused => 'Din Omi er sat på pause. Genoptag optagelse for at lære Omi din stemme.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Optagelsen kunne ikke genoptages. Prøv igen.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Samtalen kunne ikke afsluttes. Prøv igen.';

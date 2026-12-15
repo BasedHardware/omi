@@ -7653,6 +7653,9 @@ class AppLocalizationsUr extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'اس کنکشن کے لیے دوبارہ سائن ان کرنا ہوگا۔';
+
+  @override
   String get mcpConnectionFailed => 'MCP سرور سے منسلک ہونا ناکام';
 
   @override
@@ -15956,7 +15959,7 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi ابھی ایک گفتگو ریکارڈ کر رہا ہے۔ پہلے اسے مکمل کریں، پھر Omi کو اپنی آواز سکھانے کے لیے واپس آئیں۔';
+      'Omi ابھی ایک گفتگو ریکارڈ کر رہا ہے۔ ہوم کے سب سے اوپر اسے کھولیں اور “بات چیت ختم کریں” پر ٹیپ کریں، پھر Omi کو اپنی آواز سکھانے کے لیے واپس آئیں۔';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16417,6 +16420,12 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'گفتگو ختم کریں اور سکھائیں';
+
+  @override
+  String get voiceProfileOmiPaused => 'آپ کا Omi رکا ہوا ہے۔ Omi کو اپنی آواز سکھانے کے لیے ریکارڈنگ دوبارہ شروع کریں۔';
+
+  @override
+  String get voiceProfileCouldNotResume => 'ریکارڈنگ دوبارہ شروع نہیں ہو سکی۔ دوبارہ کوشش کریں۔';
 
   @override
   String get voiceProfileCouldNotEnd => 'گفتگو ختم نہیں ہو سکی۔ دوبارہ کوشش کریں۔';

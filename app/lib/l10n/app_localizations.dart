@@ -14307,6 +14307,12 @@ abstract class AppLocalizations {
   /// **'{count} tools connected successfully'**
   String mcpServerConnected(int count);
 
+  /// On an MCP app's page, above a Reconnect button, when its stored sign-in stopped working
+  ///
+  /// In en, this message translates to:
+  /// **'This connection needs a new sign-in.'**
+  String get mcpSignInNeeded;
+
   /// No description provided for @mcpConnectionFailed.
   ///
   /// In en, this message translates to:
@@ -28077,10 +28083,10 @@ abstract class AppLocalizations {
   /// **'Your notes are on their way to Home'**
   String get voiceProfileNotesOnTheWay;
 
-  /// Notice on the Teach Omi your voice page (opened from Home or Settings) when the user already has a recording running, for example a meeting. The page does not start so that recording is not interrupted.
+  /// Notice on the Teach Omi your voice page (opened from Home or Settings) when the user already has a recording running, for example a meeting, and the page cannot end it for them. The page does not start so that recording is not interrupted. It tells the user where to end it: the conversation in progress is the first row on Home, and its page has the End Conversation button (same words as endConversation). Home is the name of the Home tab (same words as home).
   ///
   /// In en, this message translates to:
-  /// **'Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice.'**
+  /// **'Omi is recording a conversation right now. Open it at the top of Home and tap End Conversation, then come back to teach Omi your voice.'**
   String get voiceProfileRecordingInProgress;
 
   /// Screen-reader name and tooltip of the audio player's button that jumps back in the recording. {seconds} is a number such as 15.
@@ -28838,6 +28844,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'End Conversation and Teach'**
   String get voiceProfileEndAndTeach;
+
+  /// Notice on the Teach Omi your voice page when the reader's Omi pendant is connected and paused with no open conversation. Tapping Resume Recording unpauses it so voice setup can start.
+  ///
+  /// In en, this message translates to:
+  /// **'Your Omi is paused. Resume recording to teach Omi your voice.'**
+  String get voiceProfileOmiPaused;
+
+  /// Teach Omi your voice page: error toast when resuming a paused Omi failed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t resume recording. Try again.'**
+  String get voiceProfileCouldNotResume;
 
   /// Teach Omi your voice page: error toast when ending the running conversation failed
   ///

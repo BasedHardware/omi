@@ -213,6 +213,11 @@
     "Fact Page Created Fact",
     "Fact Searched",
     "Feedback Submitted",
+    "Firmware Update Completed",
+    "Firmware Update Failed",
+    "Firmware Update Install Requested",
+    "Firmware Update Started",
+    "Firmware Update Upload Finished",
     "First Summary Rating Prompt Answered",
     "First Summary Rating Prompt Shown",
     "Get Omi Device Clicked",
@@ -1666,23 +1671,73 @@
   },
   "Firmware Update Completed": {
    "est_events_per_day": 41,
-   "identified": true
+   "identified": true,
+   "purpose": "ops",
+   "reader": [
+    "contracts/analytics/consumers/firmware-update-funnel.hogql"
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-14",
+    "expires": "2027-03-31",
+    "reason": "Firmware rollout health: the five Firmware Update events are one attempt funnel (about 211 events/day in all) and the only measure of CV1 firmware install failures by from_version and failure_class. At the 2% default sample a 20 h window at 5% rollout had zero sampled events, so the CV1 3.0.26 ramp (SCA-7502) could not be judged. About +$1/month. Approved by David in a T3 session, 2026-12-14T04:30Z."
+   }
   },
   "Firmware Update Failed": {
    "est_events_per_day": 14,
-   "identified": true
+   "identified": true,
+   "purpose": "ops",
+   "reader": [
+    "contracts/analytics/consumers/firmware-update-funnel.hogql"
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-14",
+    "expires": "2027-03-31",
+    "reason": "Firmware rollout health: the five Firmware Update events are one attempt funnel (about 211 events/day in all) and the only measure of CV1 firmware install failures by from_version and failure_class. At the 2% default sample a 20 h window at 5% rollout had zero sampled events, so the CV1 3.0.26 ramp (SCA-7502) could not be judged. About +$1/month. Approved by David in a T3 session, 2026-12-14T04:30Z."
+   }
   },
   "Firmware Update Install Requested": {
    "est_events_per_day": 50,
-   "identified": true
+   "identified": true,
+   "purpose": "ops",
+   "reader": [
+    "contracts/analytics/consumers/firmware-update-funnel.hogql"
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-14",
+    "expires": "2027-03-31",
+    "reason": "Firmware rollout health: the five Firmware Update events are one attempt funnel (about 211 events/day in all) and the only measure of CV1 firmware install failures by from_version and failure_class. At the 2% default sample a 20 h window at 5% rollout had zero sampled events, so the CV1 3.0.26 ramp (SCA-7502) could not be judged. About +$1/month. Approved by David in a T3 session, 2026-12-14T04:30Z."
+   }
   },
   "Firmware Update Started": {
    "est_events_per_day": 56,
-   "identified": true
+   "identified": true,
+   "purpose": "ops",
+   "reader": [
+    "contracts/analytics/consumers/firmware-update-funnel.hogql"
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-14",
+    "expires": "2027-03-31",
+    "reason": "Firmware rollout health: the five Firmware Update events are one attempt funnel (about 211 events/day in all) and the only measure of CV1 firmware install failures by from_version and failure_class. At the 2% default sample a 20 h window at 5% rollout had zero sampled events, so the CV1 3.0.26 ramp (SCA-7502) could not be judged. About +$1/month. Approved by David in a T3 session, 2026-12-14T04:30Z."
+   }
   },
   "Firmware Update Upload Finished": {
    "est_events_per_day": 50,
-   "identified": true
+   "identified": true,
+   "purpose": "ops",
+   "reader": [
+    "contracts/analytics/consumers/firmware-update-funnel.hogql"
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-14",
+    "expires": "2027-03-31",
+    "reason": "Firmware rollout health: the five Firmware Update events are one attempt funnel (about 211 events/day in all) and the only measure of CV1 firmware install failures by from_version and failure_class. At the 2% default sample a 20 h window at 5% rollout had zero sampled events, so the CV1 3.0.26 ramp (SCA-7502) could not be judged. About +$1/month. Approved by David in a T3 session, 2026-12-14T04:30Z."
+   }
   },
   "First Summary Rating Prompt Answered": {
    "est_events_per_day": 166,
@@ -2350,7 +2405,7 @@
    "reader": [
     "contracts/analytics/consumers/wal-speech-retention-outcomes.sql"
    ],
-   "note": "Pre-release sizing estimate. A phone reports when a retention sweep observes flagged WALs, at most once per day within one app process unless it detects an early age removal."
+   "note": "Pre-release sizing estimate. A phone reports when a retention sweep observes flagged WALs or has removed unproven copies under storage pressure, at most once per day within one app process unless it detects an early age removal."
   },
   "WAL Index Mix": {
    "est_events_per_day": 2050,

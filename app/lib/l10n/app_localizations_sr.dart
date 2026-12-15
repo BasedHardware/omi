@@ -7643,6 +7643,9 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'За ову везу потребна је нова пријава.';
+
+  @override
   String get mcpConnectionFailed => 'Неуспело повезивање на MCP сервер';
 
   @override
@@ -15948,7 +15951,7 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Оми тренутно снима разговор. Прво га завршите, па се вратите да научите Оми свом гласу.';
+      'Оми тренутно снима разговор. Отворите га на врху екрана Почетна и додирните „Заврши разговор“, па се вратите да научите Оми свом гласу.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16412,6 +16415,12 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Завршите разговор и научите Omi';
+
+  @override
+  String get voiceProfileOmiPaused => 'Ваш Omi је паузиран. Наставите снимање да бисте научили Omi свом гласу.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Није могуће наставити снимање. Покушајте поново.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Није могуће завршити разговор. Покушајте поново.';

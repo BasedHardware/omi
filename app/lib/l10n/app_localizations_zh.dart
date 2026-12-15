@@ -7521,6 +7521,9 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => '此连接需要重新登录。';
+
+  @override
   String get mcpConnectionFailed => '连接 MCP 服务器失败';
 
   @override
@@ -15679,7 +15682,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get voiceProfileNotesOnTheWay => '您的笔记即将显示在首页';
 
   @override
-  String get voiceProfileRecordingInProgress => 'Omi 正在录制对话。请先结束录制，然后再回来教 Omi 认识您的声音。';
+  String get voiceProfileRecordingInProgress => 'Omi 正在录制对话。请在首页顶部打开这段对话并点按“结束对话”，然后再回来教 Omi 认识您的声音。';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16132,6 +16135,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => '结束对话并教学';
+
+  @override
+  String get voiceProfileOmiPaused => '你的 Omi 已暂停。请继续录音以教 Omi 认识你的声音。';
+
+  @override
+  String get voiceProfileCouldNotResume => '无法继续录音。请重试。';
 
   @override
   String get voiceProfileCouldNotEnd => '无法结束对话。请重试。';

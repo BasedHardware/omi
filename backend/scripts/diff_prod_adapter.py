@@ -14,7 +14,7 @@ API_SERVICES = {'v1beta1.custom.metrics.k8s.io', 'v1beta1.external.metrics.k8s.i
 SLOT_B_PODS = 'pod=~"prod-omi-backend-listen-slot-b-.*"'
 LISTEN_REQUEST_COUNT = 'stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count'
 SLOT_B_TARGET = 'backend_target_name="custom-domains-api-omi-me-backend-listen-slot-b-49a4-be"'
-SLOT_B_LISTEN_RULES = (
+SLOT_B_LISTEN_RULES: tuple[dict[str, Any], ...] = (
     {
         'name': {'as': 'backend_listen_active_ws_connections_per_pod_slot_b'},
         'seriesQuery': f'backend_listen_active_ws_connections{{{SLOT_B_PODS}}}',
@@ -62,7 +62,7 @@ RECORD_SEAL_RULE: dict[str, Any] = {
     '  (time() - omi_record_seal_refreshed_at_seconds < 60)\n)',
 }
 # Pin the opt-in rule independently of both renders.
-CLAIMABLE_RULE: dict[str, Any] = {
+CLAIMABLE_RULE_LIVE: dict[str, Any] = {
     'seriesQuery': 'omi_batch_pipeline_claimable_ready_units{namespace!="",worker_release!="",priority=~"fresh|recent|deep"}',
     'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
     'name': {'matches': '^omi_batch_pipeline_claimable_ready_units$', 'as': 'omi_batch_pipeline_claimable_ready_units'},
@@ -80,6 +80,74 @@ CLAIMABLE_RULE: dict[str, Any] = {
   (0 <= time() - omi_batch_pipeline_claimable_census_at_seconds{<<.LabelMatchers>>} < 480)
 )""",
 }
+# Rev 30 form: capacity freshness cutoff 60 s (superseded by CLAIMABLE_RULE).
+CLAIMABLE_RULE_60: dict[str, Any] = {
+    'seriesQuery': 'omi_batch_pipeline_admissible_ready_units{namespace!="",worker_release!="",priority=~"fresh|recent|deep"}',
+    'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
+    'name': {
+        'matches': '^omi_batch_pipeline_admissible_ready_units$',
+        'as': 'omi_batch_pipeline_claimable_ready_units',
+    },
+    'metricsQuery': """max by (namespace, worker_release) (
+  sum without (priority) (
+    omi_batch_pipeline_claimable_ready_units{priority=~"fresh|recent|deep",<<.LabelMatchers>>}
+  )
+  and
+  (count without (priority) (
+    omi_batch_pipeline_claimable_ready_units{priority=~"fresh|recent|deep",<<.LabelMatchers>>}
+  ) == 3)
+  and
+  (0 <= time() - omi_batch_pipeline_claimable_refreshed_at_seconds{<<.LabelMatchers>>} < 180)
+  and
+  (0 <= time() - omi_batch_pipeline_claimable_census_at_seconds{<<.LabelMatchers>>} < 480)
+  and
+  (0 <= time() - omi_batch_pipeline_capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 60)
+)
+or
+sum by (namespace, worker_release) (
+  max by (namespace, worker_release, priority) (
+    omi_batch_pipeline_admissible_ready_units{priority=~"fresh|recent|deep",<<.LabelMatchers>>}
+    and ignoring (priority)
+    (0 <= time() - omi_batch_pipeline_capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 60)
+  )
+)
+and on (namespace, worker_release) (
+  count by (namespace, worker_release) (
+    max by (namespace, worker_release, priority) (
+      omi_batch_pipeline_admissible_ready_units{priority=~"fresh|recent|deep",<<.LabelMatchers>>}
+      and ignoring (priority)
+      (0 <= time() - omi_batch_pipeline_capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 60)
+    )
+  ) == 3
+)""",
+}
+# A 45 s capacity refresh plus reads and scrape lands at 60-80 s, so a 60 s
+# cutoff dropped the metric (FailedGetExternalMetric); 120 s keeps it served.
+CAPACITY_GUARD_60 = 'capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 60)'
+CAPACITY_GUARD = 'capacity_refreshed_at_seconds{<<.LabelMatchers>>} < 120)'
+CLAIMABLE_RULE: dict[str, Any] = {
+    **CLAIMABLE_RULE_60,
+    'metricsQuery': CLAIMABLE_RULE_60['metricsQuery'].replace(CAPACITY_GUARD_60, CAPACITY_GUARD),
+}
+ADMISSIBLE_QUERY_60 = """sum by (namespace, worker_release) (
+  max by (namespace, worker_release, priority) (
+    omi_batch_pipeline_admissible_ready_units{<<.LabelMatchers>>}
+    and on (namespace, worker_release, pod)
+    (time() - omi_batch_pipeline_capacity_refreshed_at_seconds < 60)
+  )
+)
+and on (namespace, worker_release) (
+  count by (namespace, worker_release) (
+    max by (namespace, worker_release, priority) (
+      omi_batch_pipeline_admissible_ready_units{<<.LabelMatchers>>}
+      and on (namespace, worker_release, pod)
+      (time() - omi_batch_pipeline_capacity_refreshed_at_seconds < 60)
+    )
+  ) == 3
+)"""
+ADMISSIBLE_QUERY = ADMISSIBLE_QUERY_60.replace(
+    'capacity_refreshed_at_seconds < 60)', 'capacity_refreshed_at_seconds < 120)'
+)
 # The worker heartbeat keeps non-leader pods in the GPU busy-time HPA metric.
 BATCH_PIPELINE_CHAIN_RULE: dict[str, Any] = {
     'seriesQuery': 'omi_batch_pipeline_stage_seconds_sum{namespace!="",stage="worker_flight"}',
@@ -122,7 +190,7 @@ BATCH_PIPELINE_CHAIN_RULE_LIVE: dict[str, Any] = {
 }
 # Parakeet queue-age rules (50737e86a7), held back from prod for the Listen-only
 # render; dev serves them already.
-PARAKEET_QUEUE_RULES = [
+PARAKEET_QUEUE_RULES: list[dict[str, Any]] = [
     {
         'seriesQuery': f'parakeet_batch_lane_oldest_pending_seconds{{namespace!="",pod!="",lane="{lane}"}}',
         'resources': {'overrides': {'namespace': {'resource': 'namespace'}, 'pod': {'resource': 'pod'}}},
@@ -172,6 +240,10 @@ LISTEN_REQUESTS_QUERIES = {
 REVIEWED_TRANSITIONS = {
     'backend_listen_active_ws_connections_per_pod': ('listen', LISTEN_WS_QUERIES),
     'backend_listen_requests_per_pod': ('listen requests', LISTEN_REQUESTS_QUERIES),
+    'omi_batch_pipeline_admissible_ready_units': (
+        'batch capacity freshness',
+        {'metricsQuery': (ADMISSIBLE_QUERY_60, ADMISSIBLE_QUERY)},
+    ),
     'omi_batch_pipeline_gpu_chain_busy_seconds': (
         'batch worker GPU busy',
         {'metricsQuery': (BATCH_PIPELINE_CHAIN_RULE_LIVE['metricsQuery'], BATCH_PIPELINE_CHAIN_RULE['metricsQuery'])},
@@ -206,6 +278,8 @@ def expected_config(live):
     shadow = [r for r in expected['externalRules'] if r['name']['as'] == CLAIMABLE_RULE['name']['as']]
     if not shadow:
         expected['externalRules'].append(copy.deepcopy(CLAIMABLE_RULE))
+    elif shadow in ([CLAIMABLE_RULE_LIVE], [CLAIMABLE_RULE_60]):
+        shadow[0].update(copy.deepcopy(CLAIMABLE_RULE))
     elif shadow != [CLAIMABLE_RULE]:
         raise ValueError('Unexpected live claimable shadow rule: reconcile and review first')
     for slot_b_rule in SLOT_B_LISTEN_RULES:
@@ -330,17 +404,33 @@ def rollback_errors(target, configmap, deployment, apiservices, hpas):
     maps = [obj for obj in target if obj['kind'] == 'ConfigMap' and 'config.yaml' in obj.get('data', {})]
     if len(maps) != 1:
         return ['Rollback target has no single adapter rules ConfigMap; HOLD the rollback']
-    target_names = _rule_names(yaml.safe_load(maps[0]['data']['config.yaml']))
-    live_names = _rule_names(yaml.safe_load(configmap['data']['config.yaml']))
+    target_config = yaml.safe_load(maps[0]['data']['config.yaml'])
+    live_config = yaml.safe_load(configmap['data']['config.yaml'])
+    target_names = _rule_names(target_config)
+    live_names = _rule_names(live_config)
     missing = live_names - target_names
     missing -= ROLLBACK_REMOVABLE_RULES
     if missing:
         errors.append(f'Rollback target drops live rules {sorted(missing)}; HOLD the rollback')
     # Only metrics the live adapter serves can gate the rollback: HPAs may
     # reference reviewed held-back rules before their rollout lands them.
-    unserved = (hpa_adapter_metric_names(hpas) & live_names) - target_names
+    consumed = hpa_adapter_metric_names(hpas)
+    unserved = (consumed & live_names) - target_names
     if unserved:
         errors.append(f'Rollback target drops rules live HPAs consume {sorted(unserved)}; HOLD the rollback')
+    claimable_name = CLAIMABLE_RULE['name']['as']
+    if claimable_name in consumed:
+        live_claimable = [
+            rule for rule in live_config.get('externalRules', []) if rule.get('name', {}).get('as') == claimable_name
+        ]
+        target_claimable = [
+            rule for rule in target_config.get('externalRules', []) if rule.get('name', {}).get('as') == claimable_name
+        ]
+        if live_claimable in ([CLAIMABLE_RULE], [CLAIMABLE_RULE_60]) and target_claimable == [CLAIMABLE_RULE_LIVE]:
+            errors.append(
+                f'Rollback target downgrades live HPA metric {claimable_name} to claimable-only selector; '
+                'switch the HPA back to admissible first and HOLD the rollback'
+            )
     deployments = [obj for obj in target if obj['kind'] == 'Deployment']
     live_args = deployment['spec']['template']['spec']['containers'][0]['args']
     if len(deployments) != 1 or deployments[0]['spec']['template']['spec']['containers'][0]['args'] != live_args:

@@ -50,9 +50,11 @@ func held(m row, now float64) bool {
 }
 
 // Legacy admissions have only enqueued_at. A valid replacement clock takes precedence.
+// Only session-staging/ inputs still have an age Delete; every other staged input is kept.
 func retainedInput(m row, now float64) bool {
 	const terminalSeconds = 59 * 86400 // backend/config/batch_pipeline_retention.py
-	if !strings.HasPrefix(text(m["audio_uri"]), "gs://based-hardware-batch-pipeline-staging/") {
+	uri := text(m["audio_uri"])
+	if !strings.HasPrefix(uri, "gs://based-hardware-batch-pipeline-staging/") {
 		return false
 	}
 	for _, field := range []string{"audio_staged_at", "enqueued_at"} {
@@ -60,7 +62,7 @@ func retainedInput(m row, now float64) bool {
 		case float64, int64:
 			stamp := number(m[field])
 			if stamp > 0 && !math.IsInf(stamp, 0) {
-				return now-stamp < terminalSeconds
+				return !strings.Contains(uri, "/session-staging/") || now-stamp < terminalSeconds
 			}
 		}
 	}

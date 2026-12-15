@@ -135,6 +135,15 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'Replace with held seconds kept on the allowance owner row',
         '1f148f0ee3533f3a94ef7be85399521e2e5bc6b3ca04622f8f70de4eecc6170f',
     ),
+    'database.missing_target_placement_reads.committed_between': SelectorException(
+        'omi-pipeline',
+        'One owner\'s committed units in the 18 minutes either side of a held unit: a grouping read, not a due selector',
+        256,
+        'one per missing-target placement decision (a released unit, or one judged by the release command)',
+        date(2027, 3, 1),
+        'Retire with missing-target placement once the held backlog drains',
+        '92d4cfd97c6eda28567311e01a166a1dfd769085213e000cec1dd8d76506b99f',
+    ),
     'database.batch_pipeline_delivered_share.delivered_share_page': _legacy(
         'Fixed healthy-age audit cohort with explicit truncation',
         5000,
@@ -349,7 +358,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         20,
         'timeliness publisher refresh',
         'Publish versioned age samples',
-        'fe8a8aaa10e39fa28b10c41f042ce35790e550ebbe25e28cdc8e2f7a41b9c609',
+        '3a17153d5facacd5fbb7e4b5b2f86a9ec96f3751fea44f3b266fb2e6ef4fb9ca',
     ),
     'database.batch_pipeline_store.timeliness_sample.<locals>.committed_walk': _legacy(
         'Bounded committed cohort samples projection debt',
@@ -370,7 +379,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         1,
         'timeliness publisher refresh',
         'Publish versioned age samples',
-        '007010141499393c3a16af93bf2795c13bb252966cfdfcca5d642d8bb40508f5',
+        '30569a6b145df9e409b8a26b01396f667c6f4969c04c1ccd503a0d9b5d52b0d1',
     ),
     'database.batch_pipeline_store.timeliness_sample.<locals>.walk': _legacy(
         'Bounded cohort page examines held debt',
@@ -447,7 +456,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         500,
         'provider wake backstop tick',
         'Select only actionable due provider wakes',
-        '20d5b1983d7ab4d57b781082ac89ed7b9b6d07c04fdd885f1bfa535c1184ec8f',
+        '123871599de1f3f74d96fe990212b67add7d80a4e5a1e97336aa10f0f1444c3a',
     ),
     'database.outbox_provider_stt.FirestoreProviderSttOutbox.sweep_running': _legacy(
         'Old running jobs may lack an actionable deadline; paginate by their indexed enqueue age',

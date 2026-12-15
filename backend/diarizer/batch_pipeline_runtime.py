@@ -30,6 +30,7 @@ from prometheus_client.registry import Collector
 from config.stt_cap_dispatch import execution_admission_configured as cap_dispatch_enabled, offline_enforcement_enabled
 from utils.other.private_sync_get_metrics import CALLS, OBJECT_GETS
 from utils.observability.stt_cap_dispatch import AUDIO_SECONDS
+from utils.observability.fallback import OMI_FALLBACK_TOTAL
 from utils.observability.firestore_probe_export import register_probe_collectors
 from utils.stt.allowance_metrics import COLLECTORS as ALLOWANCE_WATCH_COLLECTORS
 from database.batch_pipeline_upload_metrics import COLLECTORS as UPLOAD_COLLECTORS
@@ -188,6 +189,7 @@ def health_server(
     registry.register(CALLS)
     registry.register(LANGUAGE_ROUTES)
     registry.register(RESULT_PROTOCOL_REFUSED)
+    registry.register(OMI_FALLBACK_TOTAL)
     for collector in WORKER_IO_COLLECTORS:
         registry.register(collector)
     for collector in SHADOW_COLLECTORS:

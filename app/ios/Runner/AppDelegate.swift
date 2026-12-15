@@ -596,6 +596,18 @@ final class QuickActionsIconPatcher: NSObject {
         result(snapshot)
     }
 
+    // Dart asks again when Firebase has no APNs token: under UIScene the launch-time
+    // delivery can precede Firebase setup or this engine's plugin, and is not repeated.
+    FlutterMethodChannel(name: "com.omi/push_registration", binaryMessenger: messenger)
+      .setMethodCallHandler { call, result in
+        guard call.method == "registerForRemoteNotifications" else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        DispatchQueue.main.async { UIApplication.shared.registerForRemoteNotifications() }
+        result(nil)
+      }
+
     // TestFlight environment detection
     let envChannel = FlutterMethodChannel(name: "com.omi/environment", binaryMessenger: messenger)
     envChannel.setMethodCallHandler { (call, result) in
@@ -609,22 +621,33 @@ final class QuickActionsIconPatcher: NSObject {
 
     // Audio session configuration for Bluetooth microphone support
     let audioSessionChannel = FlutterMethodChannel(name: "com.omi.ios/audioSession", binaryMessenger: messenger)
+    // Voice notes switch the shared session to .playAndRecord + Bluetooth and put it
+    // back on release (left active, HFP keeps the app unsuspended). Calls and Ray-Ban
+    // capture share the session; OmiVoiceNoteAudioSession keeps a release off theirs.
+    let voiceNoteSession = OmiVoiceNoteAudioSession(
+        backend: OmiSharedAudioSessionBackend(),
+        isCallActive: { OmiCallAudioOwnership.isCallActive },
+        isGlassesCaptureRunning: { [weak self] in self?.rayBanMetaHostApi?.isAudioCaptureRunning == true }
+    )
+    OmiCallAudioOwnership.onCallEnded = {
+        let outcome = voiceNoteSession.callEnded()
+        if outcome == .released { NSLog("[AudioSession] released voice-note session deferred by a call") }
+    }
     audioSessionChannel.setMethodCallHandler { (call, result) in
-        if call.method == "configureForBluetooth" {
-            let audioSession = AVAudioSession.sharedInstance()
-            do {
-                try audioSession.setCategory(
-                    .playAndRecord,
-                    mode: .default,
-                    options: [.allowBluetooth, .allowBluetoothA2DP, .defaultToSpeaker]
-                )
-                try audioSession.setActive(true)
+        do {
+            switch call.method {
+            case "configureForBluetooth":
+                try voiceNoteSession.configure()
                 result(true)
-            } catch {
-                result(FlutterError(code: "AUDIO_SESSION_ERROR", message: error.localizedDescription, details: nil))
+            case "deactivate":
+                // A deferred release is done as far as Dart is concerned: it runs when the call ends.
+                _ = try voiceNoteSession.release()
+                result(true)
+            default:
+                result(FlutterMethodNotImplemented)
             }
-        } else {
-            result(FlutterMethodNotImplemented)
+        } catch {
+            result(FlutterError(code: "AUDIO_SESSION_ERROR", message: error.localizedDescription, details: nil))
         }
     }
 
@@ -1665,4 +1688,29 @@ enum OmiBluetoothLaunchDiagnostics {
     let contents = previous.count + line.count <= 64 * 1024 ? previous + line : line
     try? contents.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
   }
+}
+
+/// `AVAudioSession.sharedInstance()` as the voice-note channel's backend.
+final class OmiSharedAudioSessionBackend: OmiVoiceNoteSessionBackend {
+    typealias Snapshot = (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)
+
+    private var session: AVAudioSession { AVAudioSession.sharedInstance() }
+
+    func snapshot() -> Snapshot { (session.category, session.mode, session.categoryOptions) }
+
+    var isPlayAndRecord: Bool { session.category == .playAndRecord }
+
+    func configureForBluetooth() throws {
+        try session.setCategory(
+            .playAndRecord,
+            mode: .default,
+            options: [.allowBluetooth, .allowBluetoothA2DP, .defaultToSpeaker]
+        )
+        try session.setActive(true)
+    }
+
+    func deactivate(restoring snapshot: Snapshot) throws {
+        try session.setActive(false, options: .notifyOthersOnDeactivation)
+        try session.setCategory(snapshot.0, mode: snapshot.1, options: snapshot.2)
+    }
 }

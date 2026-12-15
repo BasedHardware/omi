@@ -100,6 +100,7 @@ def test_default_chart_has_no_resources_or_admission():
     values = yaml.safe_load((CHART / 'values.yaml').read_text())
     assert values['enabled'] is False and values['autoscaling']['minReplicas'] == 1
     assert values['autoscaling']['enabled'] is False
+    assert values['autoscaling']['useClaimableReady'] is False
     assert values['podMonitoring']['enabled'] is True
     assert values['worker']['batchSize'] == 8
     assert values['worker']['shardSpreadEnabled'] is True
@@ -853,13 +854,24 @@ def test_gpu_efficiency_levers_ship_on_with_helm_kill_switches(value, env_name, 
 
 
 @pytest.mark.parametrize(
-    'arguments,expected', [((), 'false'), (('--set', 'worker.dispatchOverlapEnabled=true'), 'true')]
+    'arguments,expected', [((), 'true'), (('--set', 'worker.dispatchOverlapEnabled=false'), 'false')]
 )
-def test_dispatch_overlap_renders_as_an_opt_in(arguments, expected):
+def test_dispatch_overlap_ships_on_with_helm_kill_switch(arguments, expected):
     result = render(*enabled_arguments(), *arguments)
     assert result.returncode == 0, result.stderr
     deployment = next(doc for doc in yaml.safe_load_all(result.stdout) if doc and doc['kind'] == 'Deployment')
     env = {v['name']: v.get('value') for v in deployment['spec']['template']['spec']['containers'][0]['env']}
+    assert env['BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED'] == expected
+
+
+@pytest.mark.parametrize(
+    'arguments,expected', [((), 'true'), (('--set', 'worker.dispatchOverlapEnabled=false'), 'false')]
+)
+def test_production_dispatch_overlap_and_rollback(arguments, expected):
+    result = render_prod(*arguments)
+    assert result.returncode == 0, result.stderr
+    primary = by_name([doc for doc in yaml.safe_load_all(result.stdout) if doc], 'Deployment')['synthetic-worker']
+    env = {v['name']: v.get('value') for v in primary['spec']['template']['spec']['containers'][0]['env']}
     assert env['BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED'] == expected
 
 
@@ -1606,32 +1618,20 @@ def test_prod_renders_go_compute_polling_and_default_keeps_it_off():
     assert missing_aud.returncode != 0 and 'worker.goComputeAudience is required' in missing_aud.stderr
 
 
-def test_claimable_rule_is_shadow_only_on_every_rendered_worker_hpa():
-    result = render_prod()
-    assert result.returncode == 0, result.stderr
-    hpas = by_name([d for d in yaml.safe_load_all(result.stdout) if d], 'HorizontalPodAutoscaler')
-    assert 'synthetic-worker' in hpas
-    for name, hpa in hpas.items():
-        metrics = [m['external']['metric']['name'] for m in hpa['spec']['metrics'] if 'external' in m]
-        assert 'omi_batch_pipeline_claimable_ready_units' not in metrics
-        if name == 'synthetic-worker':
-            assert metrics == ['omi_batch_pipeline_admissible_ready_units', 'omi_batch_pipeline_gpu_chain_busy_seconds']
-
-
-def test_opt_in_changes_only_the_worker_queue_name():
+def test_prod_uses_claimable_ready_and_rollback_changes_only_worker_queue_names():
     def rendered(*args):
         result = render_prod(*args)
         assert result.returncode == 0, result.stderr
         return [d for d in yaml.safe_load_all(result.stdout) if d]
 
     expected = rendered()
-    changed = set()
-    for name, hpa in by_name(expected, 'HorizontalPodAutoscaler').items():
-        queue = hpa['spec']['metrics'][0]['external']['metric']
-        if queue['name'] == 'omi_batch_pipeline_admissible_ready_units':
-            queue['name'] = 'omi_batch_pipeline_claimable_ready_units'
-            changed.add(name)
-    assert changed == {'synthetic-worker', 'synthetic-worker-borrow'}
-    assert rendered('--set', 'autoscaling.useClaimableReady=true') == expected
+    hpas = by_name(expected, 'HorizontalPodAutoscaler')
+    for name in ('synthetic-worker', 'synthetic-worker-borrow'):
+        ready, chain = hpas[name]['spec']['metrics']
+        queue = ready['external']['metric']
+        assert queue['name'] == 'omi_batch_pipeline_claimable_ready_units'
+        assert chain['external']['metric']['name'] == 'omi_batch_pipeline_gpu_chain_busy_seconds'
+        queue['name'] = 'omi_batch_pipeline_admissible_ready_units'
+    assert rendered('--set', 'autoscaling.useClaimableReady=false') == expected
     invalid = render_prod('--set-string', 'autoscaling.useClaimableReady=false')
     assert invalid.returncode != 0

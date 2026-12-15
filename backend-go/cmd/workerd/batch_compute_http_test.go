@@ -24,11 +24,13 @@ import (
 
 type countedGPU struct {
 	sessionGPU
-	pulls int
+	pulls     int
+	lastStart time.Time
 }
 
 func (g *countedGPU) Pull(ctx context.Context, r batch.PullRequest) ([]batchLeaseWire, error) {
 	g.pulls++
+	g.lastStart = time.Now()
 	return g.sessionGPU.Pull(ctx, r)
 }
 
@@ -160,9 +162,53 @@ func TestBatchComputeLongPollExpiresAndRechecks(t *testing.T) {
 	before := time.Now()
 	w := computeRequest(t, h, "pull", `{"version":1,"limit":1,"backfill_slots":0,"max_item_seconds":60,"wait_ms":175}`, "token")
 	elapsed := time.Since(before)
+	// The recheck is the property, not a pass count: the empty reply must come from a pass
+	// taken within the final recheck interval of the wait or later, so a pass the wait cut
+	// short can never be the one the client hears from. A starved handler that reaches its
+	// first pass only after the wait is still correct; only an early answer is not.
+	deadline := before.Add(175 * time.Millisecond)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"leases":[]`) ||
-		elapsed < 175*time.Millisecond || elapsed > 2*time.Second || g.pulls < 2 || g.pulls > 4 {
-		t.Fatalf("poll status=%d body=%s elapsed=%v checks=%d", w.Code, w.Body, elapsed, g.pulls)
+		elapsed < 175*time.Millisecond || elapsed > 2*time.Second ||
+		g.lastStart.Before(deadline.Add(-batchComputeRecheck)) || g.pulls > 5 {
+		t.Fatalf("poll status=%d body=%s elapsed=%v last pass=%v checks=%d",
+			w.Code, w.Body, elapsed, g.lastStart.Sub(before), g.pulls)
+	}
+}
+
+// stalledPull makes its first claim pass outlast the client's wait, as a loaded database
+// does, and then serves the recheck. It returns the expired pass's error, which the poll
+// must not mistake for an answer.
+type stalledPull struct {
+	*countedGPU
+	stall  time.Duration
+	passes int
+}
+
+func (s *stalledPull) Pull(ctx context.Context, r batch.PullRequest) ([]batchLeaseWire, error) {
+	s.passes++
+	if s.stall > 0 {
+		stall := s.stall
+		s.stall = 0
+		time.Sleep(stall)
+		return nil, ctx.Err()
+	}
+	return s.countedGPU.Pull(ctx, r)
+}
+
+// TestBatchComputeLongPollRechecksAfterAPassOutlivesTheWait covers the pass that consumed
+// the whole wait: the client asked for a recheck at expiry, so the empty reply must come
+// from a pass taken after the stalled one, not from the stalled one's own error.
+func TestBatchComputeLongPollRechecksAfterAPassOutlivesTheWait(t *testing.T) {
+	t.Parallel()
+	g, _ := packedCompute(t)
+	slow := &stalledPull{countedGPU: g, stall: 150 * time.Millisecond}
+	e := batchComputeEndpoint{compute: slow, caller: func(context.Context, string) int { return http.StatusOK }}
+	before := time.Now()
+	w := computeRequest(t, e.routes(), "pull", `{"version":1,"limit":1,"backfill_slots":0,"max_item_seconds":60,"wait_ms":100}`, "token")
+	elapsed := time.Since(before)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"leases":[]`) ||
+		slow.passes != 2 || elapsed > 2*time.Second {
+		t.Fatalf("poll status=%d body=%s elapsed=%v checks=%d", w.Code, w.Body, elapsed, slow.passes)
 	}
 }
 

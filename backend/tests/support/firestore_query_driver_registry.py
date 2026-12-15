@@ -193,7 +193,7 @@ BODY_DIGEST = {
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
-    'database.conversations_v3.record_blocked': '1d9b5a48e70979fd12523eaabde6243849adc6fa359c181ebf7ce2df8fb47e8f',
+    'database.conversations_v3.record_blocked': 'c73455e69bb8ed411f8bccb7af58e914b91ebf4f452f8792be1d39916c469b1e',
     'database.conversations_v3.commit_projection': '4812e60921a4fa863efaf3d195c73b1f49e4816d2187b5d8be4cf0ea861b0e61',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
@@ -212,6 +212,9 @@ BODY_DIGEST = {
     'database.batch_pipeline_allowance_migration.candidates': '04c9beae56ec6091544a2ec69a8ba170032dbe3670697b704db2f88d513bc5cb',
     'database.conversation_batch_purge_jobs.RunProgress.pending_segments': '86b3d882fe3c575b3a540bb00d1845c941c5256d99848c4dc89917eb707ff3cc',
     'database.conversations._PageFill._run_lean': '772433aaab54cf200cccd36c08e18e260c385283e5c93ebee74b0775df961459',
+    'database.conversations.get_closest_fenced_conversation_to_timestamps': '11e1da68257e2f8aba2928086615a63e1f4cebcd77c0312aa83bc54f33e0753f',
+    'database.conversations._unbound_candidate_id': '16ec60291c8e1d97894c21cc495a588196d584fe2f2c546bf3761269bcf91630',
+    'database.conversations.assign_sync_conversation': '6fc5a9b1c608de9a213e5d07c66034e7971ff7600c531c039d214e069312e097',
     'database.conversation_batch_purge_jobs.RunProgress.segments': '8abb8d7ed330ab91cc91af8b792809121c06605ff0180e0c90da4b66d6e3ef45',
     'database.conversation_batch_purge_jobs._drop_segment_records': '2db3123e6e11d177d434326668969249a7fd4e0aade9788d045056fbdefe8c9d',
     'database.conversation_batch_purge_jobs._owes_segments': '5945da3db3e539efafe6dbc95560280683ea863b77a8e7e720ee3c2902b59c68',
@@ -326,8 +329,8 @@ BODY_DIGEST = {
     # Reviewed 2026-11-15: bounded reconcile-page operator CLI, not a serving caller.
     'database.jobstore.reconcile._primary_keys': '47158c3d453cda1ca78ea73d191f342a72e677bb2012ac67ee0c172f4e673cc8',
     'database.jobstore.reconcile.process_page': '0a7c1c343f8a0397e152558629477f9d0127e9e10a73fa829c7863d7209a0eea',
-    'database.pinecone_partition_state._uncertain_mutations_are_deletes': '6b08a953074c2ae24cc1cf503ee5ae2e32049b62d3446e11248d5f72253b162d',
-    'database.pinecone_partition_state.uncertain_mutations_are_deletes': '49b0052e3a4aeb004ae9680393cd599fe972e1716ec3089a9ac163c445c6d384',
+    'database.pinecone_partition_state._uncertain_mutations_allow_account_purge': '190362434ac85bbaadef2007c13692aaece20a2070acd1ec6e75ecc81e7382eb',
+    'database.pinecone_partition_state.uncertain_mutations_allow_account_purge': 'c37ffc7ae1271725c605d026e965aea4034837e6d12a67e978d03a02a62bc9a0',
 }
 
 # Retained application entry-point recipes. Their query bodies now belong to
@@ -736,7 +739,7 @@ _add(
         'database.processing_attention.list_items',
         base={'uid': UID},
         domains={'limit': [None, 100], 'start_after': [None, 'doc-1']},
-        neutrals={'hide_aged': (True, 'in-memory age filter after the same bounded active-item scan')},
+        neutrals={'scan_limit': (100, 'bounds consumption of the same active-item scan')},
     )
 )
 _add(
@@ -1383,6 +1386,17 @@ _add(
     )
 )
 _add(DriverEntry('database.conversation_finalization_jobs.get_finalization_job_summary'))
+for _queue_age_read, _queue_age_reason in (
+    ('_walk', 'Called by the summary; later pages only add start_after on the same created_at order.'),
+    ('queue_ages', 'Called by the summary; the walk and one COUNT over two equalities.'),
+):
+    _add(
+        CoveredByEntry(
+            f'database.finalization_queue_age.{_queue_age_read}',
+            ('database.conversation_finalization_jobs.get_finalization_job_summary',),
+            _queue_age_reason,
+        )
+    )
 _add(DriverEntry('database.transcript_part_retirement.sweep_due_parts', base={'now': T0}))
 
 _add(
@@ -1639,7 +1653,38 @@ _add(
         neutrals={
             'window_seconds': (600, 'range bound value only; same fields and order'),
             'eligible': (None, 'in-memory post-filter; not part of the query'),
+            'exclude_recording_denied': (
+                True,
+                'opt-in in-memory post-filter for fenced batch projector; same query and index',
+            ),
         },
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.conversations.get_closest_fenced_conversation_to_timestamps',
+        ('database.conversations.get_closest_conversation_to_timestamps',),
+        'Fenced projector wrapper delegating to get_closest_conversation_to_timestamps.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.conversations.get_closest_fenced_conversation_to_timestamps'],
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.conversations._unbound_candidate_id',
+        ('database.conversations.get_closest_conversation_to_timestamps',),
+        'Reassigns unbound after SyncDiscoveredTargetDenied using get_closest_fenced_conversation_to_timestamps.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.conversations._unbound_candidate_id'],
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.conversations.assign_sync_conversation',
+        ('database.conversations.get_closest_conversation_to_timestamps',),
+        'Only calls _unbound_candidate_id when SyncDiscoveredTargetDenied triggers unbound fallback.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.conversations.assign_sync_conversation'],
     )
 )
 _add(
@@ -1656,6 +1701,24 @@ _add(
             'incoming': {'started_at': T0, 'finished_at': T1, 'client_device_id': 'device-1', 'source': 'omi'},
         },
         neutrals={'diagnostics': (None, 'caller-owned diagnostic sink; no filter, order or projection effect')},
+    )
+)
+_add(
+    DriverEntry(
+        'database.missing_target_placement_reads.tombstones_created_between',
+        base={'uid': UID, 'start': T0, 'end': T1},
+    )
+)
+_add(
+    DriverEntry(
+        'database.missing_target_placement_reads.rows_created_between',
+        base={'uid': UID, 'start': T0, 'end': T1},
+    )
+)
+_add(
+    DriverEntry(
+        'database.missing_target_placement_reads.rows_touching',
+        base={'uid': UID, 'start': T0, 'end': T1},
     )
 )
 _add(
@@ -3574,6 +3637,25 @@ _add(
 )
 _add(
     DriverEntry(
+        'database.account_deletion_recheck.list_due_t7_rechecks',
+        neutrals={
+            'limit': _LIMIT,
+            'firestore_client': (None, 'injected Firestore client; uses default data-plane client'),
+            'now': _NOW,
+        },
+    )
+)
+_add(
+    DriverEntry(
+        'database.account_deletion_recheck.scan_overdue_deletions',
+        neutrals={
+            'firestore_client': (None, 'injected Firestore client; uses default data-plane client'),
+            'now': _NOW,
+        },
+    )
+)
+_add(
+    DriverEntry(
         'database.person_aliases.list_people',
         base={'uid': UID},
         domains={'limit': [None, 200]},
@@ -3820,7 +3902,8 @@ for entry in (
         'transaction and only for an attributed closure-budget park that could set its head aside, with '
         'CONVERSATIONS_V3_HEAD_SET_ASIDE on. Re-reviewed 2026-12-09 (#27655): a target_deleted park whose commit '
         'named its head takes the same run and the same check; a set-aside for it clears the backoff in the same '
-        'lease update. No new read.',
+        'lease update. Size parks also read one attention document by deterministic id per newly held source '
+        'before writing it. No additional query or index.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.record_blocked'],
     ),
@@ -3904,7 +3987,7 @@ _add(
         neutrals={'limit': (2, 'uncertain_count + 1 overflow bound; not filter-affecting')},
     )
 )
-for _name in ('_uncertain_mutations_are_deletes', 'uncertain_mutations_are_deletes'):
+for _name in ('_uncertain_mutations_allow_account_purge', 'uncertain_mutations_allow_account_purge'):
     _add(
         CoveredByEntry(
             f'database.pinecone_partition_state.{_name}',

@@ -67,7 +67,9 @@ class ActionItemsProvider extends ChangeNotifier {
     AutomaticAppleRemindersExport? automaticAppleRemindersExport,
     Future<ExportResult> Function(ActionItemWithMetadata, TaskIntegrationApp)? exportActionItem,
     void Function(ActionItemWithMetadata item)? deleteLinkedReminder,
+    TaskReminders? taskReminders,
   })  : _deleteLinkedReminder = deleteLinkedReminder,
+        _reminders = taskReminders ?? TaskReminders(),
         _getActionItems = getActionItems ?? api.tryGetActionItems,
         _deleteActionItemRequest = deleteActionItemRequest ?? api.deleteActionItem,
         _updateActionItemRequest = updateActionItemRequest ?? api.updateActionItem,
@@ -90,6 +92,7 @@ class ActionItemsProvider extends ChangeNotifier {
   /// Tests observe the linked Apple Reminder delete; production deletes it on Apple platforms.
   final void Function(ActionItemWithMetadata item)? _deleteLinkedReminder;
 
+  final TaskReminders _reminders;
   final ActionItemsFetcher _getActionItems;
   final DeleteActionItemRequest _deleteActionItemRequest;
   final UpdateActionItemRequest _updateActionItemRequest;
@@ -551,6 +554,7 @@ class ActionItemsProvider extends ChangeNotifier {
       SiriIntegration.current.queueUpsertTasks(_actionItems);
     }
 
+    _reminders.sync(_actionItems);
     _revealNewIncompleteTasks();
     if (!_showCompletedView && shouldAutoRevealCompleted(_actionItems)) {
       _showCompletedView = true;
@@ -613,6 +617,7 @@ class ActionItemsProvider extends ChangeNotifier {
             .where((item) => !_pendingDeletionIds.contains(item.id) && seenIds.add(item.id))
             .toList();
         _actionItems.addAll(filtered);
+        _reminders.sync(filtered);
         _revealNewIncompleteTasks();
         _hasMore = response.hasMore;
         if (!_hasMore &&
@@ -662,14 +667,7 @@ class ActionItemsProvider extends ChangeNotifier {
         return false;
       }
       SiriIntegration.current.queueUpsertTasks([success]);
-      // Cancel notification if the action item is marked as completed
-      if (newState == true) {
-        await ActionItemNotificationHandler.cancelNotification(item.id);
-      }
-      if (generation != _sessionGeneration) {
-        attempt.complete(ProductOutcome.cancelled);
-        return false;
-      }
+      _reminders.sync([success]);
       _pushUpdateToAppleReminder(item, completed: newState);
       attempt.complete(ProductOutcome.success);
       if (newState) {
@@ -746,6 +744,7 @@ class ActionItemsProvider extends ChangeNotifier {
         notifyListeners();
       }
       SiriIntegration.current.queueUpsertTasks([updatedItem]);
+      _reminders.sync([updatedItem]);
       _pushUpdateToAppleReminder(item, title: newDescription);
       return true;
     } catch (e) {
@@ -795,6 +794,7 @@ class ActionItemsProvider extends ChangeNotifier {
           notifyListeners();
         }
         SiriIntegration.current.queueUpsertTasks([updatedItem]);
+        _reminders.sync([updatedItem]);
         _pushUpdateToAppleReminder(item, dueDate: dueDate);
         return true;
       } else {
@@ -860,6 +860,7 @@ class ActionItemsProvider extends ChangeNotifier {
             _actionItems[index] = updatedItem;
           }
           SiriIntegration.current.queueUpsertTasks([updatedItem]);
+          _reminders.sync([updatedItem]);
           successCount++;
         } else if (index != -1) {
           final originalItem = originalItemsById[item.id];
@@ -909,6 +910,7 @@ class ActionItemsProvider extends ChangeNotifier {
         // The linked Apple Reminder goes only once the server confirmed (T4): a failed delete
         // brings the task back, and its Reminder must still be there.
         _deleteAppleReminderIfLinked(item);
+        _reminders.cancel(item.id);
         _deletionAcknowledgedAtRead[item.id] = _listReadOrdinal;
         SiriIntegration.current.queueDelete('task', item.id);
       }
@@ -982,6 +984,7 @@ class ActionItemsProvider extends ChangeNotifier {
       }
     } else {
       _deleteAppleReminderIfLinked(staged.item);
+      _reminders.cancel(id);
       _deletionAcknowledgedAtRead[id] = _listReadOrdinal;
       SiriIntegration.current.queueDelete('task', id);
     }
@@ -1185,6 +1188,7 @@ class ActionItemsProvider extends ChangeNotifier {
     if (filterTodayTasks([item], now: DateTime.now()).isNotEmpty) _homeDayItems.insert(0, item);
     _listViewState = ApiViewState(phase: ApiViewPhase.data, data: _actionItems);
     SiriIntegration.current.queueUpsertTasks([item]);
+    _reminders.sync([item]);
     notifyListeners();
   }
 
@@ -1424,6 +1428,7 @@ class ActionItemsProvider extends ChangeNotifier {
   void clearUserData() {
     _taskWriteRevision++;
     _sessionGeneration++;
+    _reminders.cancelAll(); // the next account must not get this account's reminders
     projects = const {};
     archivedProjects.clear();
     _projectRead++;
@@ -1517,7 +1522,9 @@ class ActionItemsProvider extends ChangeNotifier {
     // that come back.
     final confirmedSet = confirmed.toSet();
     for (final item in itemsToDelete) {
-      if (confirmedSet.contains(item.id)) _deleteAppleReminderIfLinked(item);
+      if (!confirmedSet.contains(item.id)) continue;
+      _deleteAppleReminderIfLinked(item);
+      _reminders.cancel(item.id);
     }
     if (generation != _sessionGeneration) return (deleted: null, stale: true);
     final List<String>? deleted = failed && confirmed.isEmpty ? null : confirmed;

@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "این اتصال به ورود دوباره نیاز دارد.",
     "mcpConnectionFailed": "اتصال به سرور MCP ناموفق بود",
     "authorizingMcpServer": "تأیید هویت…",
     "whereDidYouHearAboutOmi": "چگونه ما را پیدا کردید؟",
@@ -12297,7 +12298,7 @@
     "firstMemoryFreeTalkPhone": "فقط صحبت کنید. فعلاً Omi از طریق گوشی‌تان گوش می‌دهد.",
     "consentPromiseEncrypted": "داده‌ها هنگام انتقال و ذخیره‌سازی رمزگذاری می‌شوند.",
     "deviceUploadingQueue": "در حال بارگذاری {duration}",
-    "voiceProfileRecordingInProgress": "Omi در حال ضبط گفتگو است. ابتدا آن را تمام کنید و بعد برای آموزش صدایتان به Omi برگردید.",
+    "voiceProfileRecordingInProgress": "Omi در حال ضبط گفتگو است. آن را از بالای «خانه» باز کنید و روی «پایان‌دادن به گفتگو» بزنید، سپس برای آموزش صدایتان به Omi برگردید.",
     "speakerClipStop": "توقف کلیپ",
     "localAudioKeepAlwaysSubtitle": "همه ضبط‌ها در این گوشی می‌مانند.",
     "firstMemoryTranscriptPlaceholder": "هنگام صحبت، حرف‌هایتان اینجا نمایش داده می‌شوند.",
@@ -12406,6 +12407,8 @@
     "peopleDeletePartial": "حذف همه ممکن نشد: {deleted}/{total} حذف شدند. برای بقیه دوباره تلاش کنید.",
     "voiceProfileEndToTeach": "Omi همین حالا در حال ضبط یک گفتگو است. آن را تمام کنید تا Omi مثل همیشه ذخیره‌اش کند و بعد به صدای شما گوش دهد.",
     "voiceProfileEndAndTeach": "پایان گفتگو و آموزش",
+    "voiceProfileOmiPaused": "دستگاه Omi شما متوقف شده است. برای آموزش صدایتان به Omi، ضبط را ادامه دهید.",
+    "voiceProfileCouldNotResume": "ضبط ادامه نیافت. دوباره تلاش کنید.",
     "voiceProfileCouldNotEnd": "گفتگو تمام نشد. دوباره تلاش کنید.",
     "voiceSetupReadyEmpty": "در یک گفتگو نام کسی را بگویید تا Omi یاد بگیرد صدای او را تشخیص دهد",
     "storageOnThisPhone": "روی این گوشی",

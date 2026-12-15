@@ -7586,6 +7586,9 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'يحتاج هذا الاتصال إلى تسجيل دخول جديد.';
+
+  @override
   String get mcpConnectionFailed => 'فشل الاتصال بخادم MCP';
 
   @override
@@ -15850,7 +15853,8 @@ class AppLocalizationsAr extends AppLocalizations {
   String get voiceProfileNotesOnTheWay => 'ملاحظاتك في طريقها إلى الصفحة الرئيسية';
 
   @override
-  String get voiceProfileRecordingInProgress => 'يسجّل Omi محادثة الآن. أنهِها أولًا، ثم عُد لتعليم Omi صوتك.';
+  String get voiceProfileRecordingInProgress =>
+      'يسجّل Omi محادثة الآن. افتحها من أعلى «الرئيسية» واضغط «إنهاء المحادثة»، ثم عُد لتعليم Omi صوتك.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16308,6 +16312,12 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'إنهاء المحادثة والتعليم';
+
+  @override
+  String get voiceProfileOmiPaused => 'جهاز Omi متوقف مؤقتاً. استأنف التسجيل لتعليم Omi صوتك.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'تعذّر استئناف التسجيل. حاول مرة أخرى.';
 
   @override
   String get voiceProfileCouldNotEnd => 'تعذّر إنهاء المحادثة. حاول مرة أخرى.';

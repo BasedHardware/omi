@@ -170,7 +170,7 @@ class _Evidence:
         return True
 
 
-def present_in(old_segments):
+def present_in(old_segments, *, recordings=None):
     """The append dedupe of a retained row: whether a segment (timed from the row's start) is already in it."""
     keys = {(s.get('id'), s.get('start'), s.get('end')) for s in old_segments}
     # A line the batch final pass split is still present: by its id and span, or by its pieces' joined text.
@@ -180,12 +180,20 @@ def present_in(old_segments):
     # A device-sync line never changes once transcribed, but sync_repeats may show it whole or trimmed (its
     # stored id with other text and span), and the kill switch can flip between the two. A finished copy keeps
     # the variant it stored (sync_repeats.stored_segments may only shrink it); appending another shows it twice.
-    stored_sync_ids = {s.get('id') for s in old_segments if s.get('id') and sync_repeats.is_sync(s)}
+    sync_ids = {
+        s.get('id')
+        for rec in (recordings or {}).values()
+        for s in rec.get('transcript_segments') or ()
+        if isinstance(s, dict) and s.get('id') and sync_repeats.is_sync(s, rec)
+    }
+    stored_sync_ids = {
+        s.get('id') for s in old_segments if s.get('id') and (sync_repeats.is_sync(s) or s.get('id') in sync_ids)
+    }
 
     def already_present(segment, *, compare_text=True, fuzzy=True):
         if (segment.get('id'), segment.get('start'), segment.get('end')) in keys:
             return True
-        if segment.get('id') in stored_sync_ids and sync_repeats.is_sync(segment):
+        if segment.get('id') in stored_sync_ids and (sync_repeats.is_sync(segment) or segment.get('id') in sync_ids):
             return True
         if not compare_text:
             return False
@@ -278,10 +286,11 @@ def _capped(lines, sections=(), ownership=None, *, size_cap=False, budget=None, 
                 evidence.add(costs[i])
             size += next_size
             latest = max(latest, lines[i]['end'])
-        if cut is None and len(lines) - offset == 1 and latest <= limit:
-            break  # a source segment is atomic
         if cut is None:
-            raise ValueError('single_transcript_segment_exceeds_two_hours')
+            # A source segment is atomic, even if its own clock spans more than CAP.
+            cut = offset + 1
+            if cut == len(lines):
+                break
         parts.append(lines[offset:cut])
         if size_cap:
             remaining -= sum(sizes[offset:cut])
@@ -800,7 +809,7 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
                 old['start'] = float(old.get('start') or 0) + shift
                 if old.get('end') is not None:
                     old['end'] = float(old['end']) + shift
-        already_present = present_in(old_segments)
+        already_present = present_in(old_segments, recordings=recordings)
         # A corroborated receipt line was already trimmed to its own words; an uncorroborated one is appended
         # unless it exactly repeats a stored line, so its possible BLE-gap words are never lost to a near match.
         paired = receipt_copy.paired_sources(recordings.values()) if sync_repeats.enabled() else {}

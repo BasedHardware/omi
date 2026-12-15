@@ -512,7 +512,7 @@ next sweep asks again:
 | Owner | 5h per UTC day, summaries included | `release_day_units` on the summary |
 | Batch route | Audio only: the owner is out of legacy sync (`legacy_dark.current_mode` is not `on`). While legacy serves the owner a hold would recover on the live Parakeet pool or a vendor, which the idle gate cannot see, so nothing is released (`legacy_route`) | `backlog_release.batch_serves` |
 | Normal priority | First 2.5h of a trial grant (RECENT) | `release_priority_units` |
-| Idle (other audio, DEEP) | Of the units that came due in the last 24h, fresh + recent ready under 64 and deep ready under 32, below the 128 units that would add a replica at the 4-replica floor. Older ready units sit behind a head the privacy fence refuses (#27923), so they do not count. No sample reads as not idle | `IdleGate` |
+| Idle (other audio, DEEP) | Claimable fresh + recent ready under 64 and deep ready under 32, below the 128 units that would add a replica at the 4-replica floor. Fast-paths on capped raw `ready_for_capacity` counts; when raw counts exceed the limit, probes the 64 active scheduler rings in a bounded read-only snapshot so queues parked behind privacy- or duration-refused heads (#27923) never hold the gate shut regardless of due age. No sample or probe failure reads as not idle | `IdleGate` |
 | Fleet | 20 audio-h/h and 400 audio-h per UTC day, Redis, fails closed | `database/backlog_release_budget.py` |
 
 DEEP-only flights time as `worker_flight_deep`, so the HPA's `worker_flight` chain

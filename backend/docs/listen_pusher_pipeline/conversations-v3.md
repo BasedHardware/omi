@@ -49,6 +49,9 @@ later, the builder also updates eligible short cards already loaded in that pass
 be complete and have at least 150 of its own word units for that update. A short card keeps its
 classification reason and owes no conversation-created delivery. Media and recognized background stay hidden.
 Set `CONVERSATIONS_V3_HOME_FRAGMENT_FILTER=off` to restore the previous short-card rules on subsequent passes.
+A completed titled automatic card that Home has listed for more than 24 hours stays listed when its window is
+rebuilt, whatever these rules say, unless other listed cards show at least half of its words
+([note](changes/2026-12-14-v3-settled-cards-stay.md); off: `CONVERSATIONS_V3_KEEP_SETTLED_CARDS=off`).
 
 Late speech can join a published card under `CONVERSATIONS_V3_ABSORB_LATE_SPEECH`. Estimated times need a
 shared original WAL or an explicit relative clock run, except for a corroborated safety copy wholly inside
@@ -316,7 +319,8 @@ may go past the origin bound:
 - past `CONVERSATIONS_V3_DERIVED_BYTES` (16 MiB) by `CONVERSATIONS_V3_LOCKED_DERIVED_BYTES` (default 8 MiB).
 
 The row room never exceeds what the batch cap can commit: at most `LOCKED_MAX_BATCHES` x (449 - loaded
-sources) rows in all, so 2,694 at the defaults, and fewer as sources load. This is an upper bound from sources and the lease only: removals, absorption redirects (up to 16 writes),
+sources) rows in all, so 2,694 at the defaults, and fewer as sources load. At production's 16 batches the allowance
+is the bound: 3,072 rows. This is an upper bound from sources and the lease only: removals, absorption redirects (up to 16 writes),
 retire, retired and settle writes, and the byte and pointer splits on prepared rows are not known at load
 time. A closure that needs more batches for those reasons still parks at the commit's batch cap
 (`LockedBatchCap`, before any transaction), which stays the backstop. The load
@@ -325,7 +329,7 @@ overflow, counting a row each time a claim read or an interval query returns it.
 pass's own builder lease token; a stale pass charges nothing and gets the origin bound.
 
 Rewritable rows keep the original bound. Such a closure may commit in at most
-`CONVERSATIONS_V3_LOCKED_MAX_BATCHES` (default 6) projection batches. Otherwise the commit raises
+`CONVERSATIONS_V3_LOCKED_MAX_BATCHES` (default 6; production sets 16) projection batches. Otherwise the commit raises
 `LockedBatchCap` (`v3_derived_budget`) before any transaction and before anything is uploaded to the object
 lake, so a capped attempt leaves no uploaded copy behind. Preparation runs once with uploads deferred: a row the
 real offload test would offload carries a stand-in pointer at least as large as the real one, so the cap (and the
@@ -344,6 +348,8 @@ transcript-pointer replays alike, with each batch's pointers loaded from the lak
 listed owner's commit with pointer rows, inside the origin bound too), about 1.6M Firestore reads per listed owner per day. Lake object reads are
 separate: about one GET per decoded pointer row in the load (about 5.8k) plus at most 192 for the commit's preload,
 so about 0.12M per owner per day, and none while rows stay inline (prod admits no lake writes today).
+Those are the default's figures. At 16 batches an attempt reads at most about 166k, 3.3M per listed owner per day, or
+4.1M if every stored row is new (runbook, "Production is set to 16 batches").
 
 An empty list, or `CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE`, `CONVERSATIONS_V3_LOCKED_DERIVED_BYTES`,
 `CONVERSATIONS_V3_LOCKED_MAX_BATCHES` or `CONVERSATIONS_V3_LOCKED_DAILY_PASSES` set to `0`, restores the origin
@@ -369,11 +375,11 @@ See the [outline recovery follow-up](./changes/2026-12-10-v3-outline-recovery-re
 Its reconcile deliveries use `name_class="outline_open"` in the
 [delivery counter](./changes/2026-12-11-v3-outline-recovery-delivery-attribution.md).
 
-The `/v1/conversations-v3/reconcile` and `/v1/conversations-v3/backfill` Cloud Tasks
-routes answer retryable provider faults with HTTP 409 `dependency_warming`; Cloud Tasks
+The `/v1/conversations-v3/reconcile`, `/v1/conversations-v3/memory` and `/v1/conversations-v3/backfill`
+Cloud Tasks routes answer retryable provider faults with HTTP 409 `dependency_warming`; Cloud Tasks
 uses queue backoff and ignores `Retry-After`. A typed retryable 503 from the shared
 composition boundary is translated without a second metric. Owner-busy on native
-manual-ready reconcile and backfill answers 409 `locked`; ordinary background
+manual-ready reconcile, memory (`lock`/`claim`) and backfill answers 409 `locked`; ordinary background
 reconcile acknowledges `busy` with HTTP 200 while another pass owns the work. The
 `CONVERSATION_PROCESSING_RETRYABLE_PROVIDER_FAILURE_ENABLED` switch defaults to on;
 off restores the generic 500 provider-failure path. Synchronous mobile processing

@@ -383,7 +383,8 @@ conversation's `speaker_resolution` tells clients whether ids are people:
 open onto capture's ids; `CONVERSATION_SPEAKER_RESOLUTION_ENABLED=false` disables
 it, and `CONVERSATION_SPEAKER_RESOLUTION_BUDGET_SECONDS` (45; a ceiling of 120 on
 backend-sync, see `utils/conversations/speaker_budget.py` and
-[the change note](changes/2026-12-13-speaker-resolution-budget-cap.md)) and
+[the change note](changes/2026-12-13-speaker-resolution-budget-cap.md); a run that ran out of time can get
+one background labels-only run, see [its change note](changes/2026-12-13-speaker-label-rerun.md)) and
 `..._MAX_EMBEDDINGS` (1500) bound one run, which resumes from the cache next time.
 Every early exit retains its aggregate reason (`no_audio`, `unaligned_audio`, or
 `no_embeddings`) so a successful sync reprocess cannot conceal an unavailable
@@ -782,14 +783,14 @@ to continue after a response.
 
 The 25-second HTTP deadline bounds intake and the enrichment wait for keyed uploads.
 An admitted continuation worker keeps its existing processing claim while enrichment
-runs under a separate budget. Keyed iOS workers also use a separate budget with the
-continuation rollout off. An HTTP budget cut uses
+runs under a separate budget. Keyed iOS and macOS workers also use a separate budget with
+the continuation rollout off, each on its own executor. An HTTP budget cut uses
 `request_budget_exhausted`. A keyed replay that finds a live claim uses
 `from_segments_processing_in_flight` with the same retryable 503 body and
 headers in every rollout mode. A replay of a completed row returns the existing
 conversation response, independent of enrichment capacity. An aged claim can be retaken
 only if the lease observed at intake still matches, using the stored transcript.
-See the [SCA-4146 change note](changes/2026-11-28-keyed-ios-from-segments-budget.md). The timing event marks the
+See the [SCA-4146 change note](changes/2026-11-28-keyed-ios-from-segments-budget.md) and the [macOS note](changes/2026-12-14-keyed-macos-from-segments-budget.md). The timing event marks the
 rollout cohort with `continued` ([SCA-3846 change note](changes/2026-12-04-from-segments-continued-cohort-field.md)).
 
 ### Historical sync queue retirement

@@ -695,7 +695,10 @@ Recent activity on Twitter:\n"${enhancedDesc}" which you can use for your person
       try {
         const enableRes = await fetch('/api/enable-plugins', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
           body: JSON.stringify({ uid: uid }), // Use real UID
         });
         if (!enableRes.ok) {
@@ -709,7 +712,7 @@ Recent activity on Twitter:\n"${enhancedDesc}" which you can use for your person
 
       // Store facts into OMI then redirect
       const memories = [profileData.desc || '', ...recentTweets];
-      storeFactsAndRedirect(uid, memories.filter(Boolean)); // Use real UID
+      storeFactsAndRedirect(uid, idToken, memories.filter(Boolean)); // Use real UID
 
       toast.success('Profile saved successfully!');
 
@@ -841,7 +844,10 @@ Recent activity on Linkedin:\n"${enhancedDesc}" which you can use for your perso
         try {
           const enableRes = await fetch('/api/enable-plugins', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+            },
             body: JSON.stringify({ uid: uid }), // Use real UID
           });
           if (!enableRes.ok) {
@@ -855,7 +861,7 @@ Recent activity on Linkedin:\n"${enhancedDesc}" which you can use for your perso
 
         // Store facts then redirect
         const memories = [summary, recentPosts].filter(Boolean);
-        storeFactsAndRedirect(uid, memories); // Use real UID
+        storeFactsAndRedirect(uid, idToken, memories); // Use real UID
 
         toast.success('Profile saved successfully!');
         return true;
@@ -873,7 +879,11 @@ Recent activity on Linkedin:\n"${enhancedDesc}" which you can use for your perso
   };
 
   // Helper to store scraped memories in OMI and redirect to ChatGPT
-  const storeFactsAndRedirect = async (uid: string, memories: string[]) => {
+  const storeFactsAndRedirect = async (
+    uid: string,
+    idToken: string,
+    memories: string[],
+  ) => {
     if (!uid || memories.length === 0) {
       console.warn(
         '[storeFactsAndRedirect] No UID or no memories provided, redirecting anyway.',
@@ -889,6 +899,7 @@ Recent activity on Linkedin:\n"${enhancedDesc}" which you can use for your perso
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
         },
         body: JSON.stringify({ uid, memories }),
       })
@@ -998,9 +1009,13 @@ Recent activity on Linkedin:\n"${enhancedDesc}" which you can use for your perso
       console.log(
         `[handleIntegrationClick] Triggering background /api/enable-plugins for UID: ${uid}`,
       );
+      const idToken = await auth.currentUser?.getIdToken().catch(() => undefined);
       fetch('/api/enable-plugins', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
         body: JSON.stringify({ uid: uid }),
       })
         .then(async (response) => {

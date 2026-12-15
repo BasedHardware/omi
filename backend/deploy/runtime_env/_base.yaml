@@ -41,6 +41,7 @@ environment_shared:
         # STT_CAP_DISPATCH_ENFORCEMENT and STT_CAP_DISPATCH_COHORT are per environment:
         # dev literals (dev overlay), prod Secret Manager references (prod overlay; private
         # listen values, never in Git).
+        CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
         STT_CAP_DISPATCH_LANES: {value: 'live', category: rollout}
         UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
         UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
@@ -582,6 +583,7 @@ environment_shared:
         LISTEN_QUIET_FINALIZATION_ENABLED: {value: 'true', category: ops_kill}
         STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
         STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
+        CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
         STT_CAP_DISPATCH_LANES: {value: 'live', category: rollout}
         FIRST_SUMMARY_PRESERVE_ADMITTED_ENABLED: {value: 'false', category: rollout}
         BATCH_PIPELINE_READ_ONLY_METRICS_ENABLED: {value: 'false', category: rollout}
@@ -799,6 +801,7 @@ environment_shared:
       DELETION_MARKER_FOUND_CACHE: {value: 'false', category: ops_kill}
       STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
       STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
+      CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
       STT_CAP_DISPATCH_LANES: {value: 'live', category: rollout}
       LADDER_V1_PLUS_MONTH_PRICE_ID:
         env_var: LADDER_V1_PLUS_MONTH_PRICE_ID
@@ -971,6 +974,7 @@ environment_shared:
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_LANES: {value: 'live', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
@@ -1405,6 +1409,7 @@ environment_shared:
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_LANES: {value: 'live', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
@@ -1719,6 +1724,12 @@ environment_shared:
             category: rollout
           BUCKET_SCREEN_FRAMES:
             category: storage_retention
+          BUCKET_CHAT_FILES:
+            category: storage_retention
+          BUCKET_MEMORIES_RECORDINGS:
+            category: storage_retention
+          BUCKET_OMIGLASS:
+            category: storage_retention
           CONVERSATION_RELEVANCE_JEV_PERCENT:
             category: ops_kill
           BATCH_PIPELINE_AUTHORITATIVE_LABELS_ENABLED:
@@ -1783,6 +1794,7 @@ environment_shared:
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_LANES: {value: 'live', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
@@ -2143,6 +2155,7 @@ environment_shared:
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_LANES: {value: 'live', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}

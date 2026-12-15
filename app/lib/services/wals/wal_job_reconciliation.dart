@@ -238,6 +238,7 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                 heldChanged |= w.holdForUser;
                 if (s.result?.speechDetectedNoText == true) w.markSpeechDetectedNoText();
                 w.status = WalStatus.synced;
+                w.audioEvidence = WalAudioEvidence.serverAudio;
                 w.holdForUser = false;
                 w.jobId = null;
                 if (w.syncedAt == 0) w.syncedAt = _now().millisecondsSinceEpoch ~/ 1000;
@@ -312,7 +313,9 @@ extension _WalJobCompletion on LocalWalSyncImpl {
           missingConfirmationJobs: missingConfirmationJobs);
     }
     if (changed) {
-      await _saveWalsToFile(generation);
+      if (await _saveWalsToFile(generation)) {
+        await _refreshWatchCoverageFor(_wals);
+      }
       _notifyUpdated(generation);
     }
     if (heldChanged && _isCurrent(generation)) heldRevision.value++;

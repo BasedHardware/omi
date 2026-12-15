@@ -33,6 +33,15 @@ from database.reason_labels import (
 REASON_VALUE_MAX_LENGTH = 40
 
 
+class CloudAdmissionReason(StrEnum):
+    UNKNOWN = 'unknown'
+    ADMITTED = 'admitted'
+    UNENTITLED = 'plan_allowance_exhausted'
+    INACTIVE = 'subscription_inactive'
+    UNAVAILABLE = 'allowance_unavailable'
+    INVALID_USAGE = 'usage_invalid'
+
+
 class ServerBatchSuppressionReason(StrEnum):
     UNKNOWN = 'unknown'
     SUPPRESSED = 'suppressed'
@@ -54,6 +63,27 @@ class ServerBatchSuppressionReason(StrEnum):
 class MemoryL1Reason(StrEnum):
     NOISE = 'noise'
     SHORT_OWNER_SPEECH = 'short_owner_speech'
+    VOICE_WORK = 'voice_work'
+    UNKNOWN = 'unknown'
+
+
+class MemoryGateReason(StrEnum):
+    """Why an extracted memory candidate was dropped before persistence."""
+
+    THIRD_PARTY = 'third_party'
+    DUPLICATE = 'duplicate'
+    SPEC = 'spec'
+    UNCORROBORATED_IDENTITY = 'uncorroborated_identity'
+    CLAIM_DUPLICATE = 'claim_duplicate'
+    CLAIM_CONFLICT = 'claim_conflict'
+    UNKNOWN = 'unknown'
+
+
+class CalendarLinkReason(StrEnum):
+    """Why an overlapping calendar event was not linked to a conversation automatically."""
+
+    AMBIENT = 'ambient'
+    REMOTE_UNRELATED = 'remote_unrelated'
     UNKNOWN = 'unknown'
 
 
@@ -165,6 +195,18 @@ class PusherPcmErrorReason(StrEnum):
     ACQUIRE = 'acquire'
     RELEASE = 'release'
     LATE_STORAGE = 'late_storage'
+
+
+class PusherTriggerAuthOutcome(StrEnum):
+    """``omi_pusher_trigger_auth_total{outcome}``: one per trigger-stream handshake (SCA-8182)."""
+
+    UNKNOWN = 'unknown'
+    VERIFIED = 'verified'
+    UNVERIFIED_NO_SECRET = 'unverified_no_secret'
+    UNVERIFIED_NO_HEADER = 'unverified_no_header'
+    REJECTED_MISMATCH = 'rejected_mismatch'
+    REJECTED_NO_HEADER = 'rejected_no_header'
+    REJECTED_NO_SECRET = 'rejected_no_secret'
 
 
 class AppReviewConfigReason(StrEnum):
@@ -524,6 +566,14 @@ class BatchIntakeOutcome(StrEnum):
     BATCH = 'batch'
 
 
+class ProjectionTimingHoldReason(StrEnum):
+    """Timing refusals recorded on batch projection quarantine receipts."""
+
+    UNKNOWN = 'unknown'
+    SEGMENT_OVER_CAP = 'segment_over_cap'
+    TRANSCRIPT_CLOCK = 'transcript_clock'
+
+
 class AdmissionHoldReason(StrEnum):
     """Closed reasons a compute-admission lease was held at defer time.
 
@@ -873,6 +923,33 @@ class WorkerValidationReason(StrEnum):
     EMPTY_ASR = 'empty_asr'
     NO_OWNED_WORDS = 'no_owned_words'
     UNSUPPORTED_LANGUAGE = 'unsupported_language'
+
+
+class FetchDecodeFailureReason(StrEnum):
+    """Fetch/decode failure reasons classified for batch_worker_failed."""
+
+    UNKNOWN = 'unknown'
+    STAGED_AUDIO_INVALID = 'staged_audio_invalid'
+    RETAINED_PCM_DIGEST_CHANGED = 'retained_pcm_digest_changed'
+    RETAINED_PCM_LENGTH_MISMATCH = 'retained_pcm_length_mismatch'
+    RETAINED_CAPTURE_CHECKSUM_MISMATCH = 'retained_capture_checksum_mismatch'
+    RETAINED_AUDIO_SIZE_INVALID = 'retained_audio_size_invalid'
+    ENCRYPTED_AUDIO_TRUNCATED = 'encrypted_audio_truncated'
+    ENCRYPTED_AUDIO_FRAME_INVALID = 'encrypted_audio_frame_invalid'
+    RETAINED_PCM_INVALID = 'retained_pcm_invalid'
+    RETAINED_SOURCE_BUCKET_REJECTED = 'retained_source_bucket_rejected'
+    RETAINED_SOURCE_SIZE_BUDGET = 'retained_source_size_budget'
+    INVALID_RETAINED_MANIFEST = 'invalid_retained_manifest'
+    WAL_PACKET_INVALID = 'wal_packet_invalid'
+    CAPTURE_DECODE_INVALID = 'capture_decode_invalid'
+    OPUS_STREAM_TRUNCATED = 'opus_stream_truncated'
+    OPUS_PACKET_INVALID = 'opus_packet_invalid'
+    STAGED_ARTIFACT_SIZE_INVALID = 'staged_artifact_size_invalid'
+    STAGED_ARTIFACT_ENVELOPE_INVALID = 'staged_artifact_envelope_invalid'
+    STAGED_ARTIFACT_REFERENCE_INVALID = 'staged_artifact_reference_invalid'
+    RETAINED_CONVERSATION_MISSING = 'retained_conversation_missing'
+    DECODED_DURATION_MISMATCH = 'decoded_duration_mismatch'
+    UNCLASSIFIED = 'unclassified'
 
 
 class RecoveryFailureStage(StrEnum):
@@ -1296,6 +1373,42 @@ class BatchRealtimeWebhookOutcome(StrEnum):
     DROPPED_FULL = 'dropped_full'
     DROPPED_SHUTDOWN = 'dropped_shutdown'
     ERROR = 'error'
+
+
+class SpeakerLabelRerunOutcome(StrEnum):
+    """``omi_speaker_label_rerun_total{stage,outcome}``: closed outcomes for background labels-only speaker reruns."""
+
+    UNKNOWN = 'unknown'
+    ENQUEUED = 'enqueued'
+    WOULD_ENQUEUE = 'would_enqueue'
+    DUPLICATE = 'duplicate'
+    DUPLICATE_SLOT_KEPT = 'duplicate_slot_kept'
+    CAPPED = 'capped'
+    UNCONFIGURED = 'unconfigured'
+    SATURATED = 'saturated'
+    FAILED = 'failed'
+    ARMED = 'armed'
+    WAKE_FAILED = 'wake_failed'
+    COMMITTED = 'committed'
+    CAS_REFUSED = 'cas_refused'
+    NOT_RESOLVED = 'not_resolved'
+    RECEIPT_UNAVAILABLE = 'receipt_unavailable'
+    DROPPED_BUSY = 'dropped_busy'
+    SKIPPED_OFF = 'skipped_off'
+    SKIPPED_CAP = 'skipped_cap'
+    SKIPPED_CAP_UNAVAILABLE = 'skipped_cap_unavailable'
+    SKIPPED_ID_MISMATCH = 'skipped_id_mismatch'
+    SKIPPED_ALREADY_RESOLVED = 'skipped_already_resolved'
+    SKIPPED_TRANSCRIPT_CHANGED = 'skipped_transcript_changed'
+    SKIPPED_MISSING = 'skipped_missing'
+    SKIPPED_NOT_COMPLETED = 'skipped_not_completed'
+    SKIPPED_DELETED = 'skipped_deleted'
+    SKIPPED_DISCARDED = 'skipped_discarded'
+    SKIPPED_LOCKED = 'skipped_locked'
+    SKIPPED_CHANNEL_SOURCE = 'skipped_channel_source'
+    SKIPPED_PRIVATE_CLOUD_DISABLED = 'skipped_private_cloud_disabled'
+    SKIPPED_MISSING_REVISION = 'skipped_missing_revision'
+    SKIPPED_SPLIT_BY_FINAL_PASS = 'skipped_split_by_final_pass'
 
 
 def exception_class_name(value: object) -> str | None:

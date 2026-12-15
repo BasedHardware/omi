@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -361,7 +362,7 @@ def test_removed_test_forces_full_discovered_suite(selector_and_all_tests):
     assert reason == "backend/tests/unit/test_removed_contract.py was removed or is outside backend test discovery"
 
 
-def test_every_external_workflow_contract_source_triggers_backend_unit_workflow():
+def test_every_external_workflow_contract_source_applies_to_backend_unit_prs():
     contracts = json.loads((BACKEND_DIR / "testing/workflow_contracts.json").read_text(encoding="utf-8"))
     workflow_text = (BACKEND_DIR.parent / ".github/workflows/backend-unit-tests.yml").read_text(encoding="utf-8")
 
@@ -371,12 +372,16 @@ def test_every_external_workflow_contract_source_triggers_backend_unit_workflow(
         for source in workflow.get("sources", [])
         if not source.startswith("backend/")
     }
-    triggers = re.findall(r"^\s*-\s+['\"]([^'\"]+)['\"]\s*$", workflow_text, flags=re.MULTILINE)
+    scope = runpy.run_path(str(BACKEND_DIR.parent / ".github/actions/ci-tier/backend_unit_scope.py"))
+    triggers = scope["workflow_paths"](workflow_text, "push") + [scope["FLUTTER_BACKEND_CLIENT_PATH"]]
     missing = {
         source
         for source in external_sources
         if not any(
-            source == trigger or ("*" not in source and PurePosixPath(source).match(trigger)) for trigger in triggers
+            source == trigger
+            or (trigger.endswith("/**") and source.startswith(trigger[:-2]))
+            or ("*" not in source and PurePosixPath(source).match(trigger))
+            for trigger in triggers
         )
     }
 
@@ -2752,6 +2757,7 @@ sys.exit(1)
 
 _GCLOUD_STUB = """#!/usr/bin/env python3
 import json, os, sys
+from pathlib import Path
 args = sys.argv[1:]
 if args[:3] == ['container', 'images', 'describe']:
     ref = args[3]
@@ -2769,7 +2775,13 @@ if args[:2] == ['auth', 'print-access-token']:
     print('stub-token')
     sys.exit(0)
 if 'indexes' in args and 'composite' in args and 'list' in args:
-    sys.stdout.write(os.environ.get('STUB_GCLOUD_INDEXES', '[]'))
+    first = os.environ.get('STUB_GCLOUD_FIRST_INDEXES')
+    if first and Path(first).is_file():
+        path = Path(first)
+        sys.stdout.write(path.read_text())
+        path.unlink()
+    else:
+        sys.stdout.write(os.environ.get('STUB_GCLOUD_INDEXES', '[]'))
     sys.exit(0)
 sys.exit(1)
 """
@@ -3088,9 +3100,11 @@ def _run_composite(
     tmp_path: Path,
     *,
     live_indexes,
+    first_live_indexes=None,
     source_sha='e' * 40,
     head_sha=None,
     verify_credential_project='false',
+    creating_wait_seconds='0',
     run_validate_step=False,
     project='dev-project',
     database='(default)',
@@ -3122,14 +3136,13 @@ def _run_composite(
     _stub_bin(tmp_path)
     credentials_path = tmp_path / 'credentials.json'
     credentials_path.write_text('{}', encoding='utf-8')
-    indexes_file = tmp_path / 'live-indexes.json'
-    indexes_file.write_text(json.dumps(live_indexes), encoding='utf-8')
 
     substitutions = {
         'inputs.source_sha': source_sha,
         'inputs.project_id': project,
         'inputs.database': database,
         'inputs.verify_credential_project': verify_credential_project,
+        'inputs.creating_wait_seconds': creating_wait_seconds,
         'inputs.artifact_suffix': '',
         'runner.temp': str(runner_temp),
         'github.run_id': '1',
@@ -3147,6 +3160,10 @@ def _run_composite(
         'STUB_GCLOUD_INDEXES': json.dumps(live_indexes),
         'GITHUB_WORKSPACE': str(workspace),
     }
+    if first_live_indexes is not None:
+        first_indexes_file = tmp_path / 'first-live-indexes.json'
+        first_indexes_file.write_text(json.dumps(first_live_indexes), encoding='utf-8')
+        env['STUB_GCLOUD_FIRST_INDEXES'] = str(first_indexes_file)
 
     steps = {step['name']: step for step in _composite_run_steps()}
 
@@ -3195,6 +3212,18 @@ def test_firestore_readiness_composite_executes_hermetically(tmp_path):
     check, _ = _run_composite(tmp_path / 'ready', live_indexes=ready_live)
     assert check.returncode == 0, check.stderr
     assert 'Firestore index readiness passed' in check.stdout
+
+    creating_case = tmp_path / 'creating-then-ready'
+    check, _ = _run_composite(
+        creating_case,
+        live_indexes=ready_live,
+        first_live_indexes=[{**ready_live[0], 'state': 'CREATING'}],
+        creating_wait_seconds='2',
+    )
+    assert check.returncode == 0, check.stderr
+    assert 'Waiting for Firestore index builds' in check.stdout
+    assert 'Firestore index readiness passed' in check.stdout
+    assert not list((creating_case / 'runner-temp').glob('firestore-schema-proposal-*.json'))
 
     check, validated = _run_composite(tmp_path / 'missing', live_indexes=[], run_validate_step=True)
     assert check.returncode == 1
@@ -3395,6 +3424,35 @@ def test_detect_changes_sparse_checkout_covers_every_file_the_action_loads():
 BLOBLESS_CHECKOUT_JOBS = ("changes", "main-push-manifest", "hygiene", "formatting")
 
 
+def _blobless_workflow_documents(workflows: list[Path]) -> dict[str, dict]:
+    """Parse only the workflows whose text can declare a blobless checkout.
+
+    The sweep has to cover every workflow, but a full parse of all ~94 files
+    costs 0.84-1.99s of call-phase CPU against a 1.0s fast-unit fail limit, so
+    runner contention alone tripped the duration guard: Backend Unit Tests run
+    49323324718 attempt 1, shard 1/1, measured 1.65s in the shard and 1.22s in
+    isolation, and the same commit passed on attempt 2. Reading each workflow's
+    text first, and parsing the rest with CSafeLoader, keeps the sweep
+    exhaustive while parsing only the files that can still produce a gap.
+
+    The filter is sound, not a sample: every step
+    ``_blobless_checkout_recovery_gaps`` inspects carries the literal
+    ``blob:none`` in its parsed ``filter`` value, and that value is written in
+    the file -- an expression or matrix entry that selects it is spelled out
+    there too -- so a workflow whose text lacks the literal has no such step.
+    """
+    documents: dict[str, dict] = {}
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    for path in workflows:
+        text = path.read_text(encoding="utf-8")
+        if "blob:none" not in text:
+            continue
+        document = yaml.load(text, Loader=loader)
+        if isinstance(document, dict):
+            documents[path.name] = document
+    return documents
+
+
 def _blobless_checkout_recovery_gaps(document: dict) -> list[str]:
     """Reasons a blobless checkout's hydration retry can fail open or be absent."""
     gaps: list[str] = []
@@ -3404,11 +3462,22 @@ def _blobless_checkout_recovery_gaps(document: dict) -> list[str]:
             options = step.get("with", {})
             if not str(step.get("uses", "")).startswith("actions/checkout@"):
                 continue
-            if options.get("filter") != "blob:none":
+            # An expression can choose the filter per event (Backend Emulator
+            # Proofs checks out blobless on pull requests and merge groups
+            # only), so a literal comparison would skip exactly the checkouts
+            # whose depth and cone also vary.
+            if "blob:none" not in str(options.get("filter", "")):
                 continue
             where = f"{job_name} checkout"
-            if options.get("fetch-depth") != 0:
-                gaps.append(f"{where} does not keep the history a diff base needs")
+            depth = str(options.get("fetch-depth", ""))
+            # A depth expression can evaluate to '0' on some events, so the
+            # recovery must be able to restore the branch heads those events
+            # diff against.
+            keeps_history = depth == "0" or "${{" in depth
+            shallow_only = depth != "0" and "${{" not in depth
+            # The step's own working directory decides where its git commands
+            # bind; a recovery that inherits a package subdirectory repairs a
+            # different lock and evaluates a different tree.
             if step.get("id") != "checkout":
                 gaps.append(f"{where} has no id for the recovery to test")
             if step.get("continue-on-error") is not True:
@@ -3421,22 +3490,39 @@ def _blobless_checkout_recovery_gaps(document: dict) -> list[str]:
             env = recovery.get("env", {})
             if env.get("TARGET_SHA") != options.get("ref"):
                 gaps.append(f"{where} recovery fetches {env.get('TARGET_SHA')!r}, not the checked-out ref")
+            workdir = str(recovery.get("working-directory", ""))
+            if workdir and "${{ github.workspace }}" not in workdir:
+                gaps.append(f"{where} recovery runs in {workdir!r}, not the checkout root")
             for needed, reason in (
-                ("--filter=blob:none origin", "re-fetches without the blobless filter"),
-                ('git checkout --progress --force "$TARGET_SHA"', "does not re-checkout the SHA"),
-                ("git diff --quiet HEAD --", "keeps the tree-completeness gate"),
+                ("--filter=blob:none", "re-fetches without the blobless filter"),
+                ('git checkout --progress --force "$TARGET_SHA"', "does not re-checkout the target"),
+                ("git diff --quiet HEAD --", "drops the tree-completeness gate"),
             ):
                 if needed not in script:
                     gaps.append(f"{where} recovery {reason}")
+            # The recovery must restore the same depth the checkout promised: a
+            # full-history checkout whose retry is depth-1 loses the merge base
+            # every diff above starts from, and a shallow checkout whose retry
+            # is unbounded pays the transfer the shallow clone existed to skip.
+            if keeps_history:
+                if "'+refs/heads/*:refs/remotes/origin/*'" not in script:
+                    gaps.append(f"{where} recovery re-fetches without the branch heads its merge base needs")
+            elif shallow_only and "--depth=1" not in script:
+                gaps.append(f"{where} shallow recovery does not re-fetch at its own depth")
             if script.strip().splitlines()[-1].strip() != "exit 1":
                 gaps.append(f"{where} recovery does not fail the job when exhausted")
-            if options.get("sparse-checkout"):
-                cone = [line.strip() for line in str(options["sparse-checkout"]).splitlines() if line.strip()]
-                declared = str(env.get("SPARSE_PATTERNS", "")).split()
+            cone = [line.strip() for line in str(options.get("sparse-checkout", "")).splitlines() if line.strip()]
+            declared = str(env.get("SPARSE_PATTERNS", "")).split()
+            if cone:
                 if declared != cone:
                     gaps.append(f"{where} recovery does not re-apply the sparse cone")
-                elif "git sparse-checkout set --no-cone" not in script:
-                    gaps.append(f"{where} recovery never re-applies the sparse cone")
+                elif options.get("sparse-checkout-cone-mode") is False:
+                    if "git sparse-checkout set --no-cone" not in script:
+                        gaps.append(f"{where} recovery never re-applies the sparse cone")
+                elif "git sparse-checkout init --cone" not in script:
+                    gaps.append(f"{where} recovery never re-applies the cone-mode tree")
+            elif declared:
+                gaps.append(f"{where} recovery declares a sparse cone the checkout does not materialize")
     return gaps
 
 
@@ -3467,6 +3553,28 @@ def test_blobless_checkouts_retry_their_hydration():
     assert jobs == list(BLOBLESS_CHECKOUT_JOBS)
 
 
+def test_every_blobless_checkout_in_every_workflow_retries_its_hydration():
+    """The recovery pair must cover every blobless checkout, not one workflow.
+
+    FC-blobless-checkout-truncated-hydration was adopted workflow by workflow
+    and recurred in each one it had not reached yet: Backend Unit Tests run
+    49289423924 attempt 1 (job "Resolve CI Tier") died in its blobless
+    checkout's hydration with "fatal: protocol error: bad pack header" /
+    "could not fetch dbe2462... from promisor remote", and the same commit
+    passed on attempt 2 (Backend unit suite and its shard green on the rerun).
+    A new blobless checkout without the recovery reopens the class, so this
+    sweep fails on the first one that lacks it.
+    """
+    workflows = sorted((BACKEND_DIR.parent / ".github/workflows").glob("*.yml"))
+    assert workflows, "no workflows found to sweep"
+    documents = _blobless_workflow_documents(workflows)
+    assert documents, "no workflow declaring a blobless checkout found to sweep"
+    gaps: list[str] = []
+    for name, document in documents.items():
+        gaps.extend(f"{name}: {gap}" for gap in _blobless_checkout_recovery_gaps(document))
+    assert gaps == [], "\n".join(gaps)
+
+
 def test_adversarial_blobless_checkout_recovery_removal_detected():
     """Dropping any half of the recovery pair must fail the guard above."""
     workflow = BACKEND_DIR.parent / ".github/workflows/repo-checks.yml"
@@ -3487,6 +3595,30 @@ def test_adversarial_blobless_checkout_recovery_removal_detected():
         assert tamper in text, tamper
         with_gap = yaml.safe_load(text.replace(tamper, replacement))
         assert _blobless_checkout_recovery_gaps(with_gap), tamper
+
+
+def test_blobless_sweep_still_parses_a_workflow_that_declares_one(tmp_path):
+    """Reading before parsing must not skip the files the sweep exists to check.
+
+    The sweep counts coverage from each workflow's text and parses only the
+    files that spell out a blobless checkout, so a prefilter that also dropped
+    such a file would retire the guard silently. A workflow added with the
+    checkout but without the recovery must still be reported.
+    """
+    clean = tmp_path / "no-checkouts.yml"
+    clean.write_text(
+        "name: no checkouts\non: push\njobs:\n  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n",
+        encoding="utf-8",
+    )
+    text = (BACKEND_DIR.parent / ".github/workflows/repo-checks.yml").read_text(encoding="utf-8")
+    broken = tmp_path / "new-lane.yml"
+    broken.write_text(text.replace("continue-on-error: true", "continue-on-error: false"), encoding="utf-8")
+
+    documents = _blobless_workflow_documents(sorted(tmp_path.glob("*.yml")))
+
+    assert sorted(documents) == ["new-lane.yml"]
+    gaps = _blobless_checkout_recovery_gaps(documents["new-lane.yml"])
+    assert any("aborts the job before the recovery can run" in gap for gap in gaps), gaps
 
 
 def test_detect_changes_reads_changed_files_from_head_in_a_sparse_worktree(tmp_path):

@@ -827,6 +827,10 @@
     "policy": "both",
     "reason": "Explicit recording-layer pipeline/finalization/recovery exception. Reads persisted ownership; recording processing exits before model calls."
   },
+  "backend/utils/conversations/speaker_label_rerun.py:get_conversation": {
+    "policy": "both",
+    "reason": "Explicit recording-layer pipeline/finalization/recovery exception. Reads persisted ownership; the labels-only run never calls a model for notes, writes speaker fields and atomically arms v3_memory_pending only on unknown->known owner discovery."
+  },
   "backend/utils/conversations/speaker_resolution.py:get_conversation": {
     "policy": "both",
     "reason": "Explicit recording-layer pipeline/finalization/recovery exception. Reads persisted ownership; recording processing exits before model calls."
@@ -1106,5 +1110,25 @@
   "backend/utils/sync/held_local_replay.py:get_conversation": {
     "policy": "both",
     "reason": "Owner-authenticated local replay of allowance-held batch audio: reads one owner-scoped recording or conversation by id to rejoin live-lane held segments (including hidden recording=true docs) and perform deterministic client_session_id deduplication."
+  },
+  "backend/utils/enrichment/held_backlog.py:collection": {
+    "policy": "both",
+    "reason": "The pilot checks its own conversation by exact ID. It excludes v3 recordings, deleted, locked, redirected or non-Python rows and checks for an existing summary before reserving a lease. No transcript is read."
+  },
+  "backend/utils/batch_pipeline/missing_target_placement.py:collection": {
+    "policy": "storage",
+    "reason": "Operator release precheck: reads the owner-scoped named live target and its deletion tombstone by id, only to confirm both are absent before a held unit is reset for recorded-time placement; never returns conversation content."
+  },
+  "backend/database/missing_target_placement_reads.py:collection": {
+    "policy": "both",
+    "reason": "Placement guard: one owner's conversations of every layer (legacy rows, v3 recordings and windows) near a held unit's capture, metadata fields only, so a deletion or another conversation nearby keeps the unit held; never returns conversation content."
+  },
+  "backend/utils/batch_pipeline/missing_target_placement_guard.py:collection": {
+    "policy": "both",
+    "reason": "Placement fence: inside the assignment transaction, reads by id the owner's rows the plan would change, to refuse any row placement did not create or that carries a user edit; never returns conversation content."
+  },
+  "backend/scripts/missing_target_release.py:collection": {
+    "policy": "operator",
+    "reason": "Operator release of one account's held missing-target units: lists that owner's cards of one placement run (recovery_run_id) by state, and undo or redo sets only their Home flag; never returns conversation content."
   }
 }
