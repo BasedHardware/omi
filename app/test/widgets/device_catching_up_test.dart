@@ -392,6 +392,8 @@ void main() {
         (tester) async {
       final sync = _Sync(wals: [_phone(minutes: 2)], pausedFor: RateLimitReason.backendBusy);
       await pump(tester, sync);
+      // The amount is recordings, labelled as such; the pause is its own caption, not the amount's label.
+      expect(find.descendant(of: uploading, matching: find.text('Recordings')), findsOneWidget);
       expect(find.descendant(of: uploading, matching: find.text(paused)), findsOneWidget);
       expect(valueOf(tester, uploading), '2m');
       expect(find.text('Uploading'), findsNothing);
@@ -408,20 +410,87 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.descendant(of: uploading, matching: find.text('Uploading')), findsOneWidget);
       expect(valueOf(tester, uploading), '2m');
+      expect(find.descendant(of: uploading, matching: find.text('Recordings')), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
-    testWidgets('with pendant audio too, the phone amount reads paused', (tester) async {
+    testWidgets('with pendant audio too, the phone amount is labelled and reads paused', (tester) async {
       await pump(
           tester,
           _Sync(
               wals: [_wal(minutes: 180), _phone(minutes: 20)..timerStart += 4 * 3600],
               pausedFor: RateLimitReason.backendBusy));
       expect(valueOf(tester, onDevice), '3h');
-      expect(find.descendant(of: onDevice, matching: find.text('$paused · 20m')), findsOneWidget);
+      expect(find.descendant(of: onDevice, matching: find.text('Recordings 20m · $paused')), findsOneWidget);
       expect(find.text('20m uploading'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     });
+
+    // Recordings kept on this phone do not hide the cloud queue's pause, and never earn the promise.
+    testWidgets('a mixed queue shows the pause and the phone-only notice, then no promise once it clears',
+        (tester) async {
+      final sync = _Sync(wals: [
+        _phone(minutes: 2),
+        _phone(minutes: 5)
+          ..timerStart += 3600
+          ..onDeviceOnly = true
+      ], pausedFor: RateLimitReason.backendBusy);
+      await pump(tester, sync);
+      await tester.tap(uploading);
+      await tester.pumpAndSettle();
+      expect(find.byType(OnTheWayPage), findsOneWidget);
+      expect(find.text(paused), findsOneWidget);
+      expect(find.textContaining('5m on this phone without confirmed transcription'), findsOneWidget);
+      expect(find.textContaining('Uploads by itself'), findsNothing);
+      sync.pause(null);
+      await tester.pump();
+      expect(find.text(paused), findsNothing);
+      expect(find.textContaining('Uploads by itself'), findsNothing);
+      expect(find.textContaining('5m on this phone without confirmed transcription'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('phone-only recordings alone stay as they were during a pause', (tester) async {
+      await pump(
+          tester, _Sync(wals: [_phone(minutes: 5)..onDeviceOnly = true], pausedFor: RateLimitReason.backendBusy));
+      expect(find.text(paused), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    for (final pendant in [false, true]) {
+      testWidgets('at the largest text on a small screen the paused tile wraps and reads its amount (pendant=$pendant)',
+          (tester) async {
+        await tester.pumpWidget(MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: MediaQuery(
+              data: const MediaQueryData(size: Size(320, 844), textScaler: TextScaler.linear(3.1)),
+              child: Scaffold(
+                  body: SizedBox(
+                      width: 320,
+                      child: SingleChildScrollView(
+                          child: DeviceStatsRow(
+                        batteryLevel: 72,
+                        isCharging: false,
+                        heardTodaySeconds: 33 * 60,
+                        onDeviceSeconds: pendant ? 3 * 3600 : 0,
+                        pipeline: const AudioPipelineStatus(state: AudioPipelineState.uploading, phoneSeconds: 20 * 60),
+                        uploadsPausedTitle: paused,
+                        onOpenCatchUp: () {},
+                      )))),
+            )));
+        expect(tester.takeException(), isNull);
+        final target = pendant ? onDevice : uploading;
+        expect(find.descendant(of: target, matching: find.textContaining(paused)), findsOneWidget);
+        expect(tester.getSize(target).width, lessThanOrEqualTo(320));
+        expect(tester.getSize(target).height, greaterThanOrEqualTo(44));
+        // Spoken with the long duration and the amount named, never a bare "20m" after the pause.
+        final semantics = tester.ensureSemantics();
+        expect(tester.getSemantics(target).label,
+            pendant ? 'On Device, 3h, to sync, Recordings, 20 mins, $paused' : 'Recordings, 20 mins, $paused');
+        semantics.dispose();
+      });
+    }
 
     testWidgets('a transfer or failing uploads keep their own tiles', (tester) async {
       await pump(tester, _Sync(wals: [_wal()], state: _transferring, pausedFor: RateLimitReason.backendBusy));

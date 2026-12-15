@@ -111,6 +111,14 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
         // have no recording here), but its cards must show even when nothing else is on its way.
         // Backup copies of saved conversations are not on their way (ruling David 2026-12-14).
         final phonePending = p.hasPhoneOnlyPending || p.derivedWals.hasPhoneKeptWaiting;
+        // A server pause is not an upload: Offline Sync's cooldown title. It is a fact about the
+        // cloud queue, not a promise, so phone-only recordings never hide it.
+        final pausedTitle = online &&
+                pipeline.state == AudioPipelineState.uploading &&
+                p.isRateLimited &&
+                p.rateLimitReason != RateLimitReason.edgeThrottle
+            ? syncCooldownTitle(p.rateLimitReason, l)
+            : null;
 
         final Widget body;
         if (work.isEmpty && !quiet && stalled.isEmpty && !cloudHeldDescribed && !phonePending) {
@@ -124,20 +132,15 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
             padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, OmiSpacing.xxl),
             children: [
               // A general promise to upload would also read as applying to phone-only recordings.
-              if (pipeline.transferring || (!phonePending && (uploadOff == null || !work.waitsForManualSync)))
+              if (pipeline.transferring ||
+                  pausedTitle != null ||
+                  (!phonePending && (uploadOff == null || !work.waitsForManualSync)))
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xxs),
                   child: Text(
                     pipeline.transferring
                         ? l.onTheWayMovingFromOmi
-                        : !online
-                            ? l.onTheWayUploadsWhenOnline
-                            // A server pause is not an upload: Offline Sync's cooldown title.
-                            : pipeline.state == AudioPipelineState.uploading &&
-                                    p.isRateLimited &&
-                                    p.rateLimitReason != RateLimitReason.edgeThrottle
-                                ? syncCooldownTitle(p.rateLimitReason, l)
-                                : l.onTheWayUploadsByItself,
+                        : pausedTitle ?? (online ? l.onTheWayUploadsByItself : l.onTheWayUploadsWhenOnline),
                     style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
                   ),
                 ),

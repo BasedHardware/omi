@@ -103,8 +103,11 @@ class DeviceStatsRow extends StatelessWidget {
         // Nothing on the pendant: the phone's normal uploads are the figure, not "On Device 0s".
         AudioPipelineState.uploading when onDeviceSeconds <= 0 => _StatTile(
             key: const Key('device_stat_uploading'),
-            label: uploadsPausedTitle ?? l10n.onTheWayDayUploading,
+            // Paused, the amount is recordings, not a countdown; the pause reads after it.
+            label: uploadsPausedTitle != null ? l10n.recordings : l10n.onTheWayDayUploading,
             value: OmiDuration.compact(_minutes(pipeline.phoneSeconds), l10n),
+            semanticValue: uploadsPausedTitle != null ? OmiDuration.long(_minutes(pipeline.phoneSeconds), l10n) : null,
+            caption: uploadsPausedTitle,
             onTap: onOpenCatchUp,
           ),
         AudioPipelineState.uploading || AudioPipelineState.onDevice || AudioPipelineState.calm => _StatTile(
@@ -115,8 +118,11 @@ class DeviceStatsRow extends StatelessWidget {
             secondCaption: pipeline.state != AudioPipelineState.uploading
                 ? null
                 : uploadsPausedTitle != null
-                    ? '$uploadsPausedTitle · ${OmiDuration.compact(_minutes(pipeline.phoneSeconds), l10n)}'
+                    ? '${l10n.recordings} ${OmiDuration.compact(_minutes(pipeline.phoneSeconds), l10n)} · $uploadsPausedTitle'
                     : l10n.deviceUploadingQueue(OmiDuration.compact(_minutes(pipeline.phoneSeconds), l10n)),
+            secondCaptionSemantics: pipeline.state == AudioPipelineState.uploading && uploadsPausedTitle != null
+                ? '${l10n.recordings}, ${OmiDuration.long(_minutes(pipeline.phoneSeconds), l10n)}, $uploadsPausedTitle'
+                : null,
             onTap: onOpenCatchUp,
           ),
       },
@@ -146,6 +152,7 @@ class _StatTile extends StatelessWidget {
     this.semanticValue,
     this.caption,
     this.secondCaption,
+    this.secondCaptionSemantics,
     this.onTap,
   });
 
@@ -156,6 +163,9 @@ class _StatTile extends StatelessWidget {
 
   /// A second caption after the first, in the same style.
   final String? secondCaption;
+
+  /// What a screen reader says for [secondCaption] when it holds a compact amount.
+  final String? secondCaptionSemantics;
 
   /// A tappable tile ends its caption with a chevron; the whole line is the target.
   final VoidCallback? onTap;
@@ -181,8 +191,12 @@ class _StatTile extends StatelessWidget {
       ],
     );
     return Semantics(
-      label: [label, semanticValue ?? value, if (caption != null) caption!, if (secondCaption != null) secondCaption!]
-          .join(', '),
+      label: [
+        label,
+        semanticValue ?? value,
+        if (caption != null) caption!,
+        if (secondCaption != null) secondCaptionSemantics ?? secondCaption!
+      ].join(', '),
       button: onTap != null,
       excludeSemantics: true,
       onTap: onTap,
