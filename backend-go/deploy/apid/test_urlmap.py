@@ -109,8 +109,14 @@ def test_route_rules_ignore_the_query_string_for_every_predicate():
 
 @pytest.mark.parametrize("match", [
     {"regexMatch": "/a.*"},
-    {"prefixMatch": "/a/", "headerMatches": [{"headerName": "x-env", "exactMatch": "beta"}]},
-    {"prefixMatch": "/a/", "queryParameterMatches": [{"name": "q", "presentMatch": True}]},
+    {"prefixMatch": "/a/", "headerMatches": [{"headerName": "x-env", "prefixMatch": "be"}]},
+    {"prefixMatch": "/a/", "headerMatches": [{"headerName": "x-env", "exactMatch": "beta", "invertMatch": True}]},
+    {"prefixMatch": "/a/", "headerMatches": [{"headerName": ":authority", "exactMatch": "api.omi.me"}]},
+    {"prefixMatch": "/a/", "headerMatches": [{"headerName": ":method", "regexMatch": "GET|HEAD"}]},
+    {"prefixMatch": "/a/", "queryParameterMatches": [{"name": "q", "presentMatch": False}]},
+    {"prefixMatch": "/a/", "queryParameterMatches": [{"name": "q", "exactMatch": "1", "regexMatch": "1"}]},
+    {"prefixMatch": "/a/", "queryParameterMatches": [{"name": "q"}]},
+    {"prefixMatch": "/a/", "queryParameterMatches": [{"name": "q", "regexMatch": "(?=1)1"}]},  # not RE2
     {"prefixMatch": "/a/", "ignoreCase": True},
 ])
 def test_resolver_refuses_predicates_it_does_not_model(match):
@@ -448,3 +454,216 @@ def test_a_method_scoped_rule_gets_no_test():
         snap = apply(snap, canary.plan(snap, canary.STAGES[canary.STAGES.index(w) - 1], w))
     # GET reaches apid, POST reaches backend: no single service a methodless test could assert.
     assert canary.PATH not in {t["path"] for t in snap["tests"]}
+
+
+# --- Query and header predicates (route rules only) ----------------------------------------------
+# URL-map reference (docs.cloud.google.com/compute/docs/reference/rest/v1/urlMaps, read
+# 2026-12-15): "RouteRules are evaluated in order of priority, from the lowest to highest
+# number"; "The first rule that matches the request is applied"; matchRules "has OR semantics";
+# "predicates within a given matchRule have AND semantics"; a query parameter "must exist in the
+# request, in the absence of which the request match fails"; "Only one of presentMatch,
+# exactMatch, or regexMatch must be set". Regexes are RE2 (url-map-concepts). The reference is
+# silent on decoding query values (`+`, `%2B`), on repeated parameters and on whether a regex
+# must cover the whole value: those shapes are unverified and resolve to `unverified`.
+
+POLL = {"queryParameterMatches": [{"name": "statuses", "exactMatch": "in_progress"},
+                                  {"name": "limit", "exactMatch": "1"}]}
+APID, PY = {"service": canary.TARGET}, {"service": canary.INCUMBENT}
+
+
+def poll_matcher(*extra_rules):
+    return {"defaultService": canary.INCUMBENT, "routeRules": [
+        *extra_rules,
+        {"priority": 10, "matchRules": urlmap.native_matches([("GET", "/v1/conversations", POLL)]), "service": canary.TARGET},
+    ]}
+
+
+@pytest.mark.parametrize("url,want", [
+    ("/v1/conversations?statuses=in_progress&limit=1", APID),
+    ("/v1/conversations?limit=1&statuses=in_progress", APID),               # order does not matter
+    ("/v1/conversations?statuses=in_progress&limit=1&offset=0", APID),      # other parameters do not stop it
+    ("/v1/conversations?statuses=in_progress", PY),                         # absent parameter: no match
+    ("/v1/conversations?statuses=in_progress&limit=10", PY),
+    ("/v1/conversations?statuses=in_progress,completed&limit=1", PY),
+    ("/v1/conversations?statuses=&limit=1", PY),
+    ("/v1/conversations?limit=1", PY),
+    ("/v1/conversations", PY),                                              # the default Home page
+    ("/v1/conversations/?statuses=in_progress&limit=1", PY),                # another path
+])
+def test_query_predicates_and_with_the_path_and_method(url, want):
+    m = poll_matcher()
+    assert urlmap.resolve(m, "GET", url) == want
+    for method in ("HEAD", "POST", "OPTIONS"):
+        assert urlmap.resolve(m, method, url) == PY
+
+
+def test_header_predicates_exact_regex_and_present():
+    preds = {"headerMatches": [{"headerName": "X-App-Platform", "exactMatch": "ios"},
+                               {"headerName": "x-app-version", "regexMatch": "1\\.[0-9]+"},
+                               {"headerName": "x-poll", "presentMatch": True}]}
+    m = {"defaultService": "py", "routeRules": [
+        {"priority": 1, "matchRules": urlmap.native_matches([("GET", "/a", preds)]), "service": "go"}]}
+    ok = (("x-app-platform", "ios"), ("X-App-Version", "1.2"), ("x-poll", ""))  # present with no value
+    assert urlmap.resolve(m, "GET", "/a", ok) == {"service": "go"}
+    assert urlmap.resolve(m, "GET", "/a", ok[:2]) == {"service": "py"}                       # x-poll absent
+    assert urlmap.resolve(m, "GET", "/a", (("x-app-platform", "android"), *ok[1:])) == {"service": "py"}
+    assert urlmap.resolve(m, "GET", "/a", (ok[0], ("x-app-version", "2.0"), ok[2])) == {"service": "py"}
+    # One header twice: matched as first, last, any or joined is not stated.
+    assert urlmap.resolve(m, "GET", "/a", (*ok, ("x-app-platform", "android"))) == {"unverified": ["go", "py"]}
+    assert urlmap.counts(m)["predicates"] == 1 + 4
+
+
+def test_rules_apply_in_priority_order_and_any_match_rule_suffices():
+    home = {"priority": 5, "matchRules": [
+        {"fullPathMatch": "/v1/conversations", "queryParameterMatches": [{"name": "offset", "regexMatch": "[1-9][0-9]*"}]},
+        {"fullPathMatch": "/v1/conversations", "headerMatches": [{"headerName": "x-home", "presentMatch": True}]},
+    ], "service": canary.INCUMBENT}
+    m = poll_matcher(home)
+    assert urlmap.resolve(m, "GET", "/v1/conversations?statuses=in_progress&limit=1") == APID
+    assert urlmap.resolve(m, "GET", "/v1/conversations?statuses=in_progress&limit=1&offset=20") == PY
+    assert urlmap.resolve(m, "GET", "/v1/conversations?statuses=in_progress&limit=1", (("x-home", "1"),)) == PY
+    # The same rules in the other order: the poll rule wins.
+    home["priority"] = 50
+    assert urlmap.resolve(m, "GET", "/v1/conversations?statuses=in_progress&limit=1&offset=20") == APID
+
+
+BOTH = {"unverified": ["go", "py"]}
+
+
+@pytest.mark.parametrize("url,want", [
+    # Plain values read one way only.
+    ("/v1/conversations?statuses=in_progress&limit=1", {"service": "go"}),
+    # The same value twice agrees under every reading.
+    ("/v1/conversations?statuses=in_progress&limit=1&limit=1", {"service": "go"}),
+    # Repeated with another value: first, last or any is not stated. Unverified.
+    ("/v1/conversations?statuses=in_progress&limit=1&limit=50", BOTH),
+    ("/v1/conversations?statuses=in_progress&limit=50&limit=1", BOTH),
+    # Percent-encoding: matched raw or decoded is not stated. Unverified.
+    ("/v1/conversations?statuses=in%5Fprogress&limit=1", BOTH),
+    ("/v1/conversations?statuses=in_progress&limit=%31", BOTH),
+    # Decoded or not, `+`, `%2B` and `%20` never make `in_progress` or `1`: Python either way.
+    ("/v1/conversations?statuses=in+progress&limit=1", {"service": "py"}),
+    ("/v1/conversations?statuses=in_progress%2B&limit=1", {"service": "py"}),
+    ("/v1/conversations?statuses=in_progress&limit=1+", {"service": "py"}),
+])
+def test_repeated_and_encoded_query_values_are_unverified(url, want):
+    m = {"defaultService": "py", "routeRules": [
+        {"priority": 10, "matchRules": urlmap.native_matches([("GET", "/v1/conversations", POLL)]), "service": "go"}]}
+    assert urlmap.resolve(m, "GET", url) == want
+
+
+@pytest.mark.parametrize("value,url,want", [
+    # A value that holds `+`: raw it matches `a+b`, form-decoded it is `a b`.
+    ("a+b", "/x?q=a+b", {"unverified": ["go", "py"]}),
+    # `%2B` decodes to `+`: raw it is not `a+b`, decoded it is.
+    ("a+b", "/x?q=a%2Bb", {"unverified": ["go", "py"]}),
+    ("a b", "/x?q=a+b", {"unverified": ["go", "py"]}),
+    ("a b", "/x?q=a%20b", {"unverified": ["go", "py"]}),
+])
+def test_plus_and_percent_2b_read_both_ways(value, url, want):
+    m = {"defaultService": "py", "routeRules": [{"priority": 1, "matchRules": [
+        {"fullPathMatch": "/x", "queryParameterMatches": [{"name": "q", "exactMatch": value}]}], "service": "go"}]}
+    assert urlmap.resolve(m, "GET", url) == want
+
+
+def test_a_regex_covering_part_of_a_value_is_unverified():
+    m = {"defaultService": "py", "routeRules": [{"priority": 1, "matchRules": [
+        {"fullPathMatch": "/x", "queryParameterMatches": [{"name": "limit", "regexMatch": "1"}]}], "service": "go"}]}
+    assert urlmap.resolve(m, "GET", "/x?limit=1") == {"service": "go"}
+    assert urlmap.resolve(m, "GET", "/x?limit=10") == {"unverified": ["go", "py"]}
+    anchored = deepcopy(m)
+    anchored["routeRules"][0]["matchRules"][0]["queryParameterMatches"][0]["regexMatch"] = "^1$"
+    assert urlmap.resolve(anchored, "GET", "/x?limit=10") == {"service": "py"}
+
+
+def test_path_rules_never_read_the_query_or_headers():
+    m = api(live())
+    for url in ("/v1/conversations?statuses=in_progress&limit=1", "/v1/mcp?limit=1&limit=2", "/v1/mcp?q=a%2Bb"):
+        for method in urlmap.METHODS:
+            assert urlmap.resolve(m, method, url, (("x-a", "1"), ("x-a", "2"))) == urlmap.resolve(m, method, url.split("?")[0])
+
+
+def poll_wave(monkeypatch, name="poll-test"):
+    base = deepcopy(wave_plan.wave("2A"))
+    w = {**base, "name": name, "routes": [{**base["routes"][0], "method": "GET", "pattern": "/v1/conversations", **POLL}]}
+    monkeypatch.setitem(wave_plan.WAVES, name, w)
+    return w
+
+
+def test_path_mode_refuses_a_predicated_wave(monkeypatch):
+    poll_wave(monkeypatch)
+    st = wave_plan.stages(wave_plan.wave("poll-test"))
+    with pytest.raises(ValueError, match="queryParameterMatches"):
+        wave_plan.plan(live(), "poll-test", st[0], st[1])
+
+
+def test_a_predicated_wave_walks_every_stage_on_route_rules(monkeypatch):
+    w = poll_wave(monkeypatch)
+    start = converted(live(canary.rule(100)))
+    snap = start
+    st = wave_plan.stages(w)
+    for before, after in zip(st, st[1:]):
+        snap = apply(snap, wave_plan.plan(snap, "poll-test", before, after))
+        assert wave_plan.current_weight(snap, "poll-test") == after
+        assert_tests_hold(snap)
+        assert apply(snap, wave_plan.plan(snap, "poll-test", after, 0))["pathMatchers"] == start["pathMatchers"]
+    (rule,) = [r for r in api(snap)["routeRules"] if r.get("description") == "apid wave poll-test"]
+    assert rule["matchRules"] == [{"fullPathMatch": "/v1/conversations",
+                                   "headerMatches": [{"headerName": ":method", "exactMatch": "GET"}], **POLL}]
+    m = api(snap)
+    assert urlmap.resolve(m, "GET", "/v1/conversations?statuses=in_progress&limit=1") == APID
+    for url in ("/v1/conversations", "/v1/conversations?limit=25&offset=0", "/v1/conversations?statuses=in_progress"):
+        assert urlmap.resolve(m, "GET", url) == PY
+    assert urlmap.resolve(m, "POST", "/v1/conversations?statuses=in_progress&limit=1") == PY
+    # No URL-map test asserts the predicated request (a test holds a path, no query).
+    assert not [t for t in snap["tests"] if "?" in t["path"]]
+    assert urlmap.counts(m)["predicates"] == urlmap.counts(api(start))["predicates"] + 4
+
+
+def test_dry_diff_shows_the_predicated_request_and_its_unverified_shapes(monkeypatch):
+    poll_wave(monkeypatch)
+    before = converted(live(canary.rule(100)))
+    after = before
+    st = wave_plan.stages(wave_plan.wave("poll-test"))
+    for a, b in zip(st, st[1:]):
+        after = apply(after, wave_plan.plan(after, "poll-test", a, b))
+    result = wave_plan.dry_diff(before, after)
+    apid = canary.TARGET.rsplit("/", 1)[-1]
+    moved = [c for c in result["changed"] if "unverified" not in c]
+    assert moved == [f"GET /v1/conversations?statuses=in_progress&limit=1: {canary.INCUMBENT.rsplit('/', 1)[-1]} -> {apid}"]
+    assert result["problems"] == [] and not result["equivalent"]
+    unverified = result["unverified"]
+    assert set(c.split(":")[0] for c in result["changed"]) - {moved[0].split(":")[0]} == set(u.split(":")[0] for u in unverified)
+    assert any("limit=1&limit=other" in u for u in unverified)
+    assert any("limit=other&limit=1" in u for u in unverified)
+    assert any("limit=%31" in u for u in unverified)
+    assert not any(u.startswith(("POST", "OPTIONS")) for u in unverified)
+    # `+` and `%2B` around these values read as Python under every reading, so not listed.
+    assert not any("%2B" in u or "1+" in u for u in unverified)
+
+
+def test_a_predicated_plan_refuses_to_move_another_request(monkeypatch):
+    m = api(converted(live()))
+    other = {"priority": 400, "description": "x", "matchRules": [
+        {"fullPathMatch": "/v1/conversations", "queryParameterMatches": [{"name": "limit", "exactMatch": "1"}]}],
+        "service": SYNC}
+    m["routeRules"] = sorted([*m["routeRules"], other], key=lambda r: r["priority"])
+    # Another owner's predicated rule on the same path is not claimed, and it intercepts the poll.
+    assert urlmap.managed_rules(m, "apid test", {"/v1/conversations"}) == []
+    with pytest.raises(ValueError, match="fall through"):
+        urlmap.managed_weight(m, [("GET", "/v1/conversations", POLL)], 300, "apid test", (0, 10, 100), canary.INCUMBENT, canary.TARGET)
+    # A plan keeps that rule; the only requests it moves are its own and their unverified shapes.
+    planned = urlmap.managed_plan(m, [("GET", "/v1/conversations", POLL)], 300, "apid test", 10, canary.INCUMBENT, canary.TARGET)
+    assert other in planned["routeRules"]
+
+
+def test_native_matches_emit_query_and_header_predicates_after_the_method():
+    preds = {**POLL, "headerMatches": [{"headerName": "x-poll", "presentMatch": True}]}
+    assert urlmap.native_matches([("GET", "/v1/conversations/{id}", preds)]) == [{
+        "pathTemplateMatch": "/v1/conversations/{id=*}",
+        "headerMatches": [{"headerName": ":method", "exactMatch": "GET"}, {"headerName": "x-poll", "presentMatch": True}],
+        **POLL}]
+    with pytest.raises(ValueError):
+        urlmap.native_matches([("GET", "/a", {"pathMatch": "/b"})])
+    with pytest.raises(ValueError):
+        urlmap.native_matches([("GET", "/a", {"queryParameterMatches": [{"name": "q", "regexMatch": "\\1"}]})])
