@@ -17,8 +17,10 @@ void main() {
     switch (state) {
       case WalSyncDisplayState.synced:
         w.status = WalStatus.synced;
+      case WalSyncDisplayState.transcriptionUnavailable:
       case WalSyncDisplayState.uploaded:
         w.status = WalStatus.uploaded;
+        w.serverHeld = state == WalSyncDisplayState.transcriptionUnavailable;
         w.jobId = 'job';
       case WalSyncDisplayState.syncing:
         w.isSyncing = true;
@@ -60,7 +62,7 @@ void main() {
 
   for (final state in WalSyncDisplayState.values) {
     final expected = switch (state) {
-      WalSyncDisplayState.uploaded => processingCopy,
+      WalSyncDisplayState.uploaded || WalSyncDisplayState.transcriptionUnavailable => processingCopy,
       WalSyncDisplayState.synced => keepsConversation,
       _ => warning,
     };
@@ -74,8 +76,7 @@ void main() {
         confirm([wal(WalSyncDisplayState.uploaded), wal(WalSyncDisplayState.synced, offset: 30)]), keepsConversation);
   });
 
-  for (final other in WalSyncDisplayState.values
-      .where((s) => s != WalSyncDisplayState.uploaded && s != WalSyncDisplayState.synced)) {
+  for (final other in WalSyncDisplayState.values.where((s) => s != WalSyncDisplayState.uploaded && !isAudioSynced(s))) {
     test('uploaded mixed with a $other file keeps the warning', () {
       expect(confirm([wal(WalSyncDisplayState.uploaded), wal(other, offset: 30)]), warning);
     });

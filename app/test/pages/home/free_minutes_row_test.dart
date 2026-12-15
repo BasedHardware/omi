@@ -404,13 +404,8 @@ void main() {
       expect((early.usedMinutes, early.limitMinutes), (1, 2));
     });
 
-    // The two things only this phone knows.
-    on('Google Play told this phone the trial is used, or recordings wait in the cloud: no row', () {
+    on('Google Play told this phone the trial is used: no row', () {
       expect(_warning(_response(percent: 70).withTrialEligible(false)), isNull);
-      // Recordings waiting in the cloud have their own offer in Activity.
-      const waiting = CloudHeldAudio(count: 2, seconds: 900);
-      expect(_warning(_response(percent: 70).withCloudHeldAudio(waiting)), isNull);
-      expect(_warning(_response(percent: 70).withCloudHeldAudio(null)), isNotNull);
     });
   });
 

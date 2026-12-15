@@ -102,7 +102,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         final toSync = hasAnyRecording
             ? syncProvider.displaySortedWals
                 .where((w) =>
-                    w.syncDisplayState != WalSyncDisplayState.synced &&
+                    !isAudioSynced(w.syncDisplayState) &&
                     !((w.syncDisplayState == WalSyncDisplayState.waiting ||
                             w.syncDisplayState == WalSyncDisplayState.retrying) &&
                         walIsConversationCopy(w)))
@@ -247,8 +247,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       barStep = SyncStep.transcribe;
       barFraction = job.tracked && job.doneSeconds > 0 ? job.doneSeconds / job.totalSeconds : null;
       if (isActive) action = statusActionPill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
-    } else if (attentionWals.isNotEmpty) {
+    } else if (attentionWals.any((w) => !w.serverHeld)) {
       title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(groupRecordingBlocks(attentionWals).length)}';
+      if (attentionWals.any((w) => w.serverHeld)) subtitle = l.transcriptionUnavailable;
       // A deliberate retry re-arms spent budgets and retained request refusals.
       // Missing files and permanent audio/lookback verdicts stay excluded.
       if (p.retryableAttentionWals.isNotEmpty) {
@@ -278,6 +279,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
       action = statusActionPill(l.syncDetailsTitle, OmiColors.accent,
           () => showSyncDetailsSheet(context, onHowSyncingWorks: () => _showInfoSheet(context)));
+    } else if (attentionWals.isNotEmpty) {
+      title = l.transcriptionUnavailable;
+      subtitle = l.captureRecordingsCount(groupRecordingBlocks(attentionWals).length);
     } else {
       // Backup copies of saved conversations alone are internal custody, not user work, so they
       // never hold back the synced claim (ruling David 2026-12-14). They stay on disk and upload.
@@ -877,9 +881,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   }
 
   (Color, String) _rowLabel(Wal wal, {List<Wal>? block}) {
-    // Listed as synced, but the server produced no conversation from it.
-    if (wal.serverHeld) return (OmiColors.textTertiary, context.l10n.transcriptionUnavailable);
-    if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
+    if (wal.syncDisplayState == WalSyncDisplayState.uploaded && !wal.countsAsPendingWork()) {
       return (OmiColors.textSecondary, context.l10n.syncDetailsTranscribing);
     }
     // Kept for the owner's own upload: no automatic retry runs, so it never reads as retrying.
@@ -999,6 +1001,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   /// corrupted.
   (Color, FaIconData, String) _rowVisual(WalSyncDisplayState state, {String? rejectionReason}) {
     switch (state) {
+      case WalSyncDisplayState.transcriptionUnavailable:
+        return (OmiColors.textSecondary, FontAwesomeIcons.cloud, context.l10n.transcriptionUnavailable);
       case WalSyncDisplayState.synced:
         return (OmiColors.textTertiary, FontAwesomeIcons.cloudArrowUp, context.l10n.statusProcessed);
       case WalSyncDisplayState.syncing:

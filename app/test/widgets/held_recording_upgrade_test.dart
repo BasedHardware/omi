@@ -24,7 +24,7 @@ import 'package:omi/ui/ui.dart';
 import '../helpers/transcription_hold_wire.dart';
 
 /// #25918: a recording held by the free plan's monthly allowance is not a failure. Activity says it
-/// is waiting and offers Upgrade (or Process Now while minutes remain, SCA-6157 C), never "Couldn't
+/// is waiting and offers Upgrade when the allowance is exhausted, never "Couldn't
 /// transcribe" with a Try Again that the server can only refuse. The fixture was captured Nov 16, and
 /// the clock reads Nov 20.
 
@@ -179,14 +179,14 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('a replenished allowance offers Process Now for the held row', (tester) async {
+  testWidgets('a replenished allowance cannot release a held row by itself', (tester) async {
     await pump(
         tester, _usage(PlanType.basic, allowance: _left), _recording(homeStep: 'transcribing', title: 'Transcribing…'));
     expect(find.text('Not transcribed yet'), findsOneWidget);
     expect(find.textContaining('Waiting to process'), findsOneWidget);
     expect(find.textContaining('Processes free'), findsNothing);
     expect(find.textContaining('Dec 1'), findsNothing);
-    expect(find.text('Process Now'), findsOneWidget);
+    expect(find.text('Process Now'), findsNothing);
     expect(find.text('Try Again'), findsNothing);
     expect(find.text('Upgrade'), findsNothing);
     expect(find.text('Transcribing…'), findsNothing);
@@ -204,9 +204,9 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('once its capture month has closed the held row is processing free, with no action', (tester) async {
+  testWidgets('a new month cannot turn a server hold into processing', (tester) async {
     await pump(tester, _usage(PlanType.basic, allowance: _left), _recording(), at: DateTime.utc(2026, 12, 3));
-    expect(find.textContaining('Processing'), findsOneWidget);
+    expect(find.textContaining('Waiting to process'), findsOneWidget);
     expect(find.text('Process Now'), findsNothing);
     expect(find.text('Upgrade'), findsNothing);
     expect(find.text('Try Again'), findsNothing);
