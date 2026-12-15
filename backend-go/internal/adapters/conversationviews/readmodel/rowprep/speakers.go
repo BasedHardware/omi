@@ -325,3 +325,87 @@ func standingRejection(entries []map[string]any) (map[string]any, error) {
 	}
 	return rejection, nil
 }
+
+const (
+	fieldMatchScores    = "speaker_match_scores"
+	maxSpeakersPerStage = 16
+)
+
+// revealMatchScores is _reveal_match_scores_for_read: any failure to read or validate the
+// scores drops the field.
+func revealMatchScores(data map[string]any, reveal func(any, bool) (any, error)) {
+	raw, present := data[fieldMatchScores]
+	if !present {
+		return
+	}
+	if v, err := reveal(raw, true); err == nil {
+		if rows, err := normalizeScores(v); err == nil {
+			data[fieldMatchScores] = rows
+			return
+		}
+	}
+	delete(data, fieldMatchScores)
+}
+
+func scoreStages() []string { return []string{"capture", "sync", "resolution"} }
+
+// normalizeScores is config/speaker_match_scores.normalize: validate every row, cut each scope
+// to 128 characters, then merge.
+func normalizeScores(v any) ([]any, error) {
+	list, ok := v.([]any)
+	if !ok {
+		return nil, fmt.Errorf("rowprep: speaker scores must be a list: %w", errPython)
+	}
+	rows := make([]map[string]any, 0, len(list))
+	for _, item := range list {
+		row, ok := item.(map[string]any)
+		stage, _ := row["stage"].(string)
+		if !ok || !slices.Contains(scoreStages(), stage) {
+			return nil, fmt.Errorf("rowprep: invalid speaker score row: %w", errPython)
+		}
+		scope, present := row["speaker_id_scope"]
+		if !present {
+			scope = ""
+		}
+		text, isText := scope.(string)
+		if _, isInt := integer(row["speaker_id"]); !isInt || !isText {
+			return nil, fmt.Errorf("rowprep: invalid speaker score key: %w", errPython)
+		}
+		cut := maps.Clone(row)
+		cut["speaker_id_scope"] = prefix(text, 128)
+		rows = append(rows, cut)
+	}
+	return mergeScores(rows), nil
+}
+
+// mergeScores is merge(None, rows): the last row per (stage, scope, speaker) wins at the first
+// one's place, and each stage keeps at most 16.
+func mergeScores(rows []map[string]any) []any {
+	type key struct {
+		stage, scope string
+		speaker      int64
+	}
+	var order []key
+	latest := map[key]map[string]any{}
+	for _, row := range rows {
+		stage, _ := row["stage"].(string)
+		scope, _ := row["speaker_id_scope"].(string)
+		speaker, _ := integer(row["speaker_id"])
+		k := key{stage, scope, speaker}
+		if _, seen := latest[k]; !seen {
+			order = append(order, k)
+		}
+		latest[k] = row
+	}
+	out := []any{}
+	for _, stage := range scoreStages() {
+		kept := 0
+		for _, k := range order {
+			if k.stage == stage && kept < maxSpeakersPerStage {
+				out = append(out, latest[k])
+				kept++
+			}
+		}
+	}
+	return out
+}

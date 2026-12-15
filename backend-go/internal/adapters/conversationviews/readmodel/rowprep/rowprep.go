@@ -66,6 +66,7 @@ func Prepare(s readmodel.Stored, t readmodel.Transcript, owner string, c crypt.C
 	if err := revealManualAssignments(data, reveal); err != nil {
 		return nil, false, err
 	}
+	revealMatchScores(data, reveal)
 	return readmodel.Row(data), true, nil
 }
 

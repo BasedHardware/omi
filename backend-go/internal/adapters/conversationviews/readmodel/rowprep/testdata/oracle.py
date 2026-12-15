@@ -547,6 +547,40 @@ case(
     transcript=('encrypted', 'ok', SEALED_LABELLED),
 )
 
+# ---- cases: speaker match scores ------------------------------------------------------------
+
+
+def score(stage, speaker_id, scope=None, **extra):
+    row = {'stage': stage, 'speaker_id': speaker_id, 'owner_distance': 0.31, 'status': 'no_match', 'version': 1}
+    if scope is not None:
+        row['speaker_id_scope'] = scope
+    row.update(extra)
+    return row
+
+
+SCORES = [
+    score('resolution', 1, 'scope-r'),
+    score('capture', 1, 'scope-a'),
+    score('sync', 2),
+    score('capture', 1, 'scope-a', status='user'),
+    score('capture', 3, 'x' * 200),
+] + [score('capture', 10 + i, 'many') for i in range(17)]
+case('rowprep-match-scores-inline', base_row(speaker_match_scores=SCORES))
+case('rowprep-match-scores-compressed', base_row(speaker_match_scores=zipped_json(SCORES)))
+case('rowprep-match-scores-encrypted', base_row(speaker_match_scores=sealed_json(SCORES)))
+case('rowprep-match-scores-not-a-list', base_row(speaker_match_scores={'stage': 'capture'}))
+case('rowprep-match-scores-bad-stage', base_row(speaker_match_scores=[score('later', 1)]))
+case('rowprep-match-scores-bool-speaker', base_row(speaker_match_scores=[score('capture', True)]))
+case('rowprep-match-scores-float-speaker', base_row(speaker_match_scores=[score('capture', 1.0)]))
+case('rowprep-match-scores-scope-not-text', base_row(speaker_match_scores=[score('capture', 1, 5)]))
+case('rowprep-match-scores-null', base_row(speaker_match_scores=None))
+case('rowprep-match-scores-corrupt', base_row(speaker_match_scores=b'not zlib'))
+case('rowprep-match-scores-empty', base_row(speaker_match_scores=[]))
+case(
+    'rowprep-match-scores-enhanced',
+    base_row(data_protection_level='enhanced', speaker_match_scores=sealed_json(SCORES[:3])),
+)
+
 
 if __name__ == '__main__':
     json.dump([run(spec) for spec in CASES], sys.stdout, indent=1, sort_keys=True)
