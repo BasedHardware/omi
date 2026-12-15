@@ -902,19 +902,38 @@ def test_the_backend_read_carries_only_plain_drift_list_names(monkeypatch):
         wave_plan.plan(snapshot(), "C1", 0, 10, backend_env=two)
 
 
+def seen(counts=None, targets=2, series=4, revision=REVISION):
+    """wave_observe.py's `refusals`: Managed Prometheus coverage, exported series and counts."""
+    return {"counter": "omi_apid_conversation_read_refused_total", "scraped_targets": {revision: targets},
+            "series": {revision: series}, "counts": {revision: counts or {}}}
+
+
 def test_any_counted_refusal_stops_the_conversation_ramp(monkeypatch):
     conv_wave(monkeypatch)
     obs = observation("C1")
     with pytest.raises(ValueError, match="must carry `refusals`"):
         wave_plan.gate(obs, "C1", REVISION, 10)
-    assert decision(wave_plan.gate({**obs, "refusals": {}}, "C1", REVISION, 10))["decision"] == "ADVANCE"
-    held = wave_plan.gate({**obs, "refusals": {f"{LIST} locked_structured_list": 1, f"{LIST} other": 0}}, "C1", REVISION, 10)
+    # An operator map without scrape evidence is not an observation (panel F1: `{}` advanced).
+    for bare in ({}, {f"{LIST} x": 0}, {**seen(), "counter": "other_total"}, {k: v for k, v in seen().items() if k != "series"}):
+        with pytest.raises(ValueError, match="must carry `refusals`"):
+            wave_plan.gate({**obs, "refusals": bare}, "C1", REVISION, 10)
+    assert decision(wave_plan.gate({**obs, "refusals": seen()}, "C1", REVISION, 10))["decision"] == "ADVANCE"
+    held = wave_plan.gate({**obs, "refusals": seen({f"{LIST} locked_structured_list": 1, f"{LIST} other": 0})}, "C1", REVISION, 10)
     assert decision(held) == {"decision": "HOLD", "to_weight": 10,
                               "reasons": [f"refused:{LIST} locked_structured_list (omi_apid_conversation_read_refused_total 1)"]}
     quiet = observation("C1", parity={"level": "status", "routes": {LIST: judged(level="unobserved", samples=0, canary=0)}},
-                        refusals={f"{LIST} x": 2})
+                        refusals=seen({f"{LIST} x": 2}))
     accepted = wave_plan.gate(quiet, "C1", REVISION, 10, accept_unobserved=(LIST,))
     assert accepted["decision"] == "HOLD" and any(r.startswith("refused:") for r in accepted["reasons"])
+
+
+def test_unscraped_or_unexported_refusals_hold_and_no_flag_accepts_them(monkeypatch):
+    conv_wave(monkeypatch)
+    for refusals, reason in ((seen(targets=0), "refusals-unscraped:conversation-reads"),
+                             (seen(revision="b" * 40), "refusals-unscraped:conversation-reads"),
+                             (seen(series=0), "refusals-unexported:conversation-reads")):
+        result = wave_plan.gate(observation("C1", refusals=refusals), "C1", REVISION, 10, accept_unobserved=(LIST,))
+        assert result["decision"] == "HOLD" and [r.split(" ")[0] for r in result["reasons"]] == [reason]
 
 
 def test_backend_env_names_cli():

@@ -590,9 +590,12 @@ write_map() {
    only and the plan reports it. By hand before the first stage: apid's Redis (`prod-omi-backend-config` `REDIS_DB_HOST`, port 13151) is
    the instance Python writes; read one key Python wrote.
    The gate for such a wave needs the window's `omi_apid_conversation_read_refused_total{route,reason}`
-   (`wave_observe.py --refusals REFUSALS.json`, `{"route reason": count}`): any non-zero count
-   holds the stage, and no flag accepts it. Nothing scrapes apid's ops port yet, so that count
-   needs a metrics path before the first conversations stage.
+   for the gated revision. `wave_observe.py` reads it from Managed Prometheus (the chart's
+   `prod-omi-apid` PodMonitoring, #28714) along with scrape coverage and exported series. Any
+   non-zero count holds the stage, and so does a window where the revision was not scraped
+   throughout (`refusals-unscraped`) or exports no series of the counter (`refusals-unexported`;
+   apid must pre-initialize its route/reason series). No flag accepts any of these: an unknown
+   count is never read as zero.
 2. `ro-prod`: `gcloud compute url-maps describe custom-domains-49a4 --global --format=json > MAP.json`,
    then `python3 wave_plan.py current MAP.json --wave W` must print the stage you expect.
 3. `python3 wave_plan.py plan MAP.json --wave W --from-weight F --to-weight T > patch.json`. The

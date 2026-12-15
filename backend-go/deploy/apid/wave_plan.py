@@ -493,12 +493,22 @@ def gate(observation: dict, name: str, revision: str, weight: int, accept_unobse
     for pname, pre in route_preconditions(w):
         # Each counted refusal is a request Go declined where Python serves: any at all stops the
         # ramp (LANES.md); no flag accepts it.
-        counter, counts = pre.get('refusalCounter'), observation.get('refusals')
-        if counter and not isinstance(counts, dict):
-            raise ValueError(f'wave {name} serves {pname}: the observation must carry `refusals`, '
-                             f'{{"route reason": count}} of {counter} over the window (wave_observe.py --refusals)')
-        if counter:
-            thin += [f'refused:{k} ({counter} {canary._count(v)})' for k, v in sorted(counts.items()) if canary._count(v)]
+        # A zero counts only when apid's /metrics was scraped for the gated revision over the whole
+        # window: an absent series or scrape is unknown, never zero.
+        counter, seen = pre.get('refusalCounter'), observation.get('refusals')
+        if not counter:
+            continue
+        if not (isinstance(seen, dict) and seen.get('counter') == counter
+                and all(isinstance(seen.get(k), dict) for k in ('scraped_targets', 'series', 'counts'))):
+            raise ValueError(f'wave {name} serves {pname}: the observation must carry `refusals` for {counter} '
+                             f'(wave_observe.py reads it from Managed Prometheus)')
+        if canary._count(seen['scraped_targets'].get(revision, 0)) < 1:
+            thin.append(f'refusals-unscraped:{pname} ({counter}: no apid /metrics target for {revision} '
+                        f'throughout the window)')
+        elif canary._count(seen['series'].get(revision, 0)) < 1:
+            thin.append(f'refusals-unexported:{pname} ({counter}: {revision} exports no series)')
+        counts = seen['counts'].get(revision, {})
+        thin += [f'refused:{k} ({counter} {canary._count(v)})' for k, v in sorted(counts.items()) if canary._count(v)]
     if 'maxPodRestarts' in limits:
         pods = observation['pods']
         if canary._count(pods['restarts']) > limits['maxPodRestarts'] or (
