@@ -200,12 +200,16 @@ func (s *Store) listPage(ctx context.Context, call apix.Call, f conversations.Fi
 	}
 	var b readmodel.Budget
 	var result readmodel.PageResult
+	var admissions map[string]readmodel.Admission
 	var loader, filled bool
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		b, loader = fresh, false
 		var err error
-		result, mode, err = s.fill(ctx, tx, req, mode, &b, &loader)
-		filled = err == nil
+		if result, mode, err = s.fill(ctx, tx, req, mode, &b, &loader); err != nil {
+			return err
+		}
+		filled = true
+		admissions, err = s.listAdmissions(tx, result.Rows, &b, &result.Truncated, now)
 		return err
 	})
 	if err != nil && pastDeadline(ctx, err, l.clk, &b) {
@@ -218,7 +222,7 @@ func (s *Store) listPage(ctx context.Context, call apix.Call, f conversations.Fi
 	if err != nil {
 		return conversations.ListPage{}, "", err
 	}
-	body, err := s.projectList(result.Rows, mode.ShowHeld, now)
+	body, err := s.projectList(result.Rows, admissions, mode.ShowHeld, now)
 	if err != nil {
 		return conversations.ListPage{}, "", err
 	}
@@ -263,21 +267,20 @@ func (s *Store) homeMode(ctx context.Context, call apix.Call, f conversations.Fi
 	return mode, nil
 }
 
-// projectList is finish_page without the heal: each row through homeproject.ListRow, then the wire.
-func (s *Store) projectList(rows []readmodel.Row, showHeld bool, now time.Time) (json.RawMessage, error) {
+// projectList is finish_page without the heal: each row through homeproject.ListRow with its
+// admission, then the wire.
+func (s *Store) projectList(rows []readmodel.Row, admissions map[string]readmodel.Admission, showHeld bool, now time.Time) (json.RawMessage, error) {
 	served := make([]readmodel.Served, 0, len(rows))
 	for _, row := range rows {
 		in := readmodel.ListRowInputs{ShowHeld: showHeld, Now: now, Config: s.list.cfg.Home}
+		if id, ok := row["id"].(string); ok {
+			if state, found := admissions[id]; found {
+				in.Admission = &state
+			}
+		}
 		out, err := homeproject.ListRow(row, in)
 		if err != nil {
 			return nil, err
-		}
-		if s.batchStage == "prod" || s.batchStage == "dev" {
-			// read_admissions reads batch jobs for this page; Go does not port the list read,
-			// so a row whose answer turns on it is not proven.
-			if depends, probeErr := listAdmissionDecides(row, in, out); probeErr != nil || depends {
-				return nil, refuse(reasonAdmissionUnread)
-			}
 		}
 		served = append(served, out)
 	}
@@ -298,30 +301,6 @@ func listPage(result readmodel.PageResult, body json.RawMessage, mode readmodel.
 		page.HomeMode = mode.Arm
 	}
 	return page
-}
-
-// listAdmissionDecides reports whether a served row's projection changes under either admission
-// read_admissions can give it.
-func listAdmissionDecides(row readmodel.Row, in readmodel.ListRowInputs, plain readmodel.Served) (bool, error) {
-	want, err := json.Marshal(plain)
-	if err != nil {
-		return false, err
-	}
-	for _, state := range []readmodel.Admission{"processing", "allowance_held"} {
-		in.Admission = &state
-		admitted, err := homeproject.ListRow(row, in)
-		if err != nil {
-			return false, err
-		}
-		have, err := json.Marshal(admitted)
-		if err != nil {
-			return false, err
-		}
-		if string(have) != string(want) {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 // fill is get_conversations_without_photos (legacy) or get_home_hybrid_conversations (indexed)

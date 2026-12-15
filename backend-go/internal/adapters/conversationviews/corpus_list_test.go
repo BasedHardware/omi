@@ -7,12 +7,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
 
 // seedRedis sets the case's Redis strings, deleted again when the case ends: cases share one
@@ -87,7 +89,6 @@ func corpusReadBudget(env map[string]string) time.Duration {
 var acceptedRefusals = map[string]string{
 	"conversations-read-detail-poll-unprovable-utf16": reasonUnprovable,
 	"conversations-read-scripts-unprovable":           reasonUnprovable,
-	"conversations-read-home-admissions-dev":          reasonAdmissionUnread,
 	"conversations-read-home-cutoff-absent-auto":      reasonCutoffMissing,
 }
 
@@ -105,4 +106,97 @@ func acceptedRefusal(c corpusCase, got corpusReply) (string, bool) {
 		return "want the counted refusal " + reason + ", got status " + strconv.Itoa(got.status) + " " + got.refused, true
 	}
 	return "", true
+}
+
+// redisKey is one key's state: its serialized value (DUMP) and remaining lifetime (PTTL).
+type redisKey struct {
+	dump string
+	ttl  int64
+}
+
+// ownerKeys snapshots every Redis key that names the owner. Python's list and detail writes all
+// name the owner (clbm:{uid}:..., the credits signal, the fsr caches), and other tests' keys
+// never do, so a write by the read shows here even on a server other packages share.
+func ownerKeys(t *testing.T, rc *redisx.Client, owner string) map[string]redisKey {
+	t.Helper()
+	keys := map[string]redisKey{}
+	if owner == "" {
+		t.Fatal("no owner in the request")
+	}
+	cursor := "0"
+	for {
+		page, err := rc.Do(t.Context(), "SCAN", cursor, "MATCH", "*"+owner+"*", "COUNT", "1000")
+		if err != nil || len(page.Items) != 2 {
+			t.Fatalf("SCAN: %v", err)
+		}
+		for _, key := range page.Items[1].Items {
+			dump, err := rc.Do(t.Context(), "DUMP", key.Str)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ttl, err := rc.Do(t.Context(), "PTTL", key.Str)
+			if err != nil {
+				t.Fatal(err)
+			}
+			keys[key.Str] = redisKey{dump.Str, ttl.Int}
+		}
+		if cursor = page.Items[0].Str; cursor == "0" {
+			return keys
+		}
+	}
+}
+
+// keyChanges names a key the read created, deleted, rewrote or re-expired; "" when none.
+func keyChanges(before, after map[string]redisKey) string {
+	for key, now := range after {
+		was, existed := before[key]
+		switch {
+		case !existed:
+			return "created " + key
+		case now.dump != was.dump:
+			return "rewrote " + key
+		case (was.ttl < 0) != (now.ttl < 0) || was.ttl >= 0 && now.ttl > was.ttl:
+			return "re-expired " + key
+		}
+	}
+	for key := range before {
+		if _, kept := after[key]; !kept {
+			return "deleted " + key
+		}
+	}
+	return ""
+}
+
+// The no-write check bites: a bookmark-shaped write, a re-expiry and a delete of an owner's
+// key each show, and reads (EXISTS, GET) do not.
+func TestOwnerKeysSeeWrites(t *testing.T) {
+	rc := redistest.Open(t, os.Getenv)
+	owner := redistest.Unique(t, "uid-test-nowrite")
+	marker := "conversations_v3:client_capable:" + owner
+	seedRedis(t, rc, map[string]string{marker: "1"})
+	before := ownerKeys(t, rc, owner)
+	for _, read := range [][]string{{"EXISTS", marker}, {"GET", marker}} {
+		if _, err := rc.Do(t.Context(), read...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if diff := keyChanges(before, ownerKeys(t, rc, owner)); diff != "" {
+		t.Fatalf("a read counted as a write: %s", diff)
+	}
+	bookmark := "clbm:" + owner + ":scope"
+	seedRedis(t, rc, map[string]string{bookmark: "pages"})
+	if diff := keyChanges(before, ownerKeys(t, rc, owner)); diff != "created "+bookmark {
+		t.Errorf("SET: %q", diff)
+	}
+	before = ownerKeys(t, rc, owner)
+	for _, write := range [][]string{{"EXPIRE", marker, "900"}, {"DEL", bookmark}} {
+		if _, err := rc.Do(t.Context(), write...); err != nil {
+			t.Fatal(err)
+		}
+		after := ownerKeys(t, rc, owner)
+		if diff := keyChanges(before, after); diff == "" {
+			t.Errorf("%s went unseen", write[0])
+		}
+		before = after
+	}
 }

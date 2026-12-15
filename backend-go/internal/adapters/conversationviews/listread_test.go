@@ -417,3 +417,43 @@ func TestListStaysOnPython(t *testing.T) {
 		t.Errorf("desktop v3 Home: %d", code)
 	}
 }
+
+// The list reads batch-job admissions as read_admissions does: a pending row's current job sets
+// transcription_admission; an undecodable job, or a window back to the epoch, refuses, counted.
+func TestListAdmissionRead(t *testing.T) {
+	t.Parallel()
+	// The recorded admission rows' shape (conversations-read-home-admissions-dev): a closed batch
+	// capture inside its transcription window, no transcript or notes yet.
+	held := map[string]any{
+		"status": "completed", "record_lane_owner": "batch_live_v1", "source": "omi", "data_protection_level": "standard",
+		"summary_output_present": false, "structured": map[string]any{"title": ""},
+		"home_transcription_pending_at": listNow.Add(-time.Hour), "home_transcription_deadline_at": listNow.Add(time.Hour),
+	}
+	job := func(f listFixture, id string, fields map[string]any) {
+		fields["owner_id"], fields["conversation_id"] = ownerID, id
+		if _, err := f.bench.Raw.Doc("batch_pipeline_dev_jobs/"+id).Set(t.Context(), fields); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+	f.store.batchStage = "dev"
+	f.capture("ready", listNow.Add(-time.Hour), held)
+	job(f, "ready", map[string]any{"state": "ready", "available_at": float64(listNow.Add(-time.Minute).Unix())})
+	res := f.poll("statuses=completed&limit=10")
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"transcription_admission":"processing"`) {
+		t.Fatalf("admitted row: %d %.400s", res.Code, res.Body)
+	}
+	f.capture("bad", listNow.Add(-2*time.Hour), held)
+	job(f, "bad", map[string]any{"state": "ready", "available_at": "soon"})
+	if res := f.poll("statuses=completed&limit=10"); res.Code != http.StatusServiceUnavailable || f.refused(reasonAdmissionUnread) != 1 {
+		t.Errorf("undecodable job: %d, counted %v", res.Code, f.refused(reasonAdmissionUnread))
+	}
+	g := newListFixture(t, clock.Fixed{T: listNow}, func(c *ListConfig) {
+		c.Home = readmodel.HomeConfig{"HOME_TRANSCRIPTION_MAX_AGE_SECONDS": "99999999999"}
+	})
+	g.store.batchStage = "dev"
+	g.capture("held", listNow.Add(-time.Hour), held)
+	if res := g.poll("statuses=completed&limit=10"); res.Code != http.StatusServiceUnavailable || g.refused(reasonAdmissionUnread) != 1 {
+		t.Errorf("epoch window: %d, counted %v", res.Code, g.refused(reasonAdmissionUnread))
+	}
+}

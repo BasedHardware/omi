@@ -233,7 +233,12 @@ func serveCase(t *testing.T, c corpusCase, adapter bool) corpusReply {
 		req.Header.Add(pair[0], pair[1])
 	}
 	res := httptest.NewRecorder()
+	owner := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer "+apitest.TestAdminKey)
+	before := ownerKeys(t, rc, owner)
 	kit.Handler().ServeHTTP(res, req)
+	if diff := keyChanges(before, ownerKeys(t, rc, owner)); diff != "" {
+		t.Errorf("%s: the read wrote Redis: %s", c.ID, diff)
+	}
 	reply := corpusReply{status: res.Code, header: res.Header(), body: res.Body.Bytes(), reads: *reads}
 	if reason, ok := acceptedRefusals[c.ID]; ok {
 		var counted dto.Metric
