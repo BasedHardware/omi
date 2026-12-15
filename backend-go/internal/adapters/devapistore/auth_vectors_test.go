@@ -48,6 +48,11 @@ var unstamped = map[string]string{
 	"uid-not-a-document-id": "D7: no write for an owner no fence can guard",
 }
 
+// failClosed lists the cases where Python admits a key whose revocation marker cannot be read
+// and Go answers 503 instead (panel F1): Python would admit a key whose revocation set the
+// marker before deleting the document. Python stamps; Go writes nothing.
+var failClosed = map[string]bool{"marker-empty-unreadable": true, "redis-down": true}
+
 // Replays Python's recorded answers against Go: status, content type, body, the positive
 // cache entry left behind and whether the key was stamped. Go writes only last_used_at, so
 // Python's id, app_id and scopes rewrites are not compared (design §3).
@@ -64,13 +69,25 @@ func TestPythonDeveloperKeyVectors(t *testing.T) {
 	if err := json.Unmarshal(raw, &file); err != nil {
 		t.Fatal(err)
 	}
-	var passed atomic.Int32
+	var passed, closed atomic.Int32
 	t.Cleanup(func() {
-		t.Logf("Python %s: %d/%d developer-key vectors match", file.PythonCommit, passed.Load(), len(file.Cases))
+		t.Logf("Python %s: %d/%d developer-key vectors match, %d answered 503 by design (fail closed)",
+			file.PythonCommit, passed.Load(), len(file.Cases), closed.Load())
 	})
 	for _, v := range file.Cases {
 		t.Run(v.Name, func(t *testing.T) {
 			t.Parallel()
+			if failClosed[v.Name] {
+				if v.Then.Status != 200 {
+					t.Fatalf("Python no longer admits %s: %d", v.Name, v.Then.Status)
+				}
+				v.Then.Status, v.Then.ContentType = 503, "application/json"
+				v.Then.Body = json.RawMessage(`{"detail":"Authentication temporarily unavailable"}`)
+				v.Then.FieldsWritten = nil
+				replay(t, v)
+				closed.Add(1)
+				return
+			}
 			replay(t, v)
 			passed.Add(1)
 		})

@@ -233,8 +233,9 @@ func TestRevocationAtAtomicFillAndFinalCheckpoint(t *testing.T) {
 	}{
 		{name: "revoked before fill", atFill: true, marker: "1", expectStatus: 401},
 		{name: "revoked during update", marker: "1", expectStatus: 401},
-		// Python reloads without the cache and Firestore decides (dev_api_key.py:331-332).
-		{name: "unreadable final marker", marker: "", expectStatus: 0},
+		// Python reloads without the cache and admits on Firestore (dev_api_key.py:331-332).
+		// Go reloads too but never admits on an unreadable marker (panel F1).
+		{name: "unreadable final marker", marker: "", expectStatus: 503},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -271,8 +272,9 @@ func TestRevocationBetweenWarmCacheReadAndAdmission(t *testing.T) {
 		cost         [4]int32
 	}{
 		{"revoked", "1", 401, [4]int32{9, 1, 1, 1}},
-		// Python reads Firestore without the cache after an unreadable marker (dev_api_key.py:264).
-		{"unknown", "", 0, [4]int32{11, 1, 2, 2}},
+		// Python reads Firestore without the cache after an unreadable marker and admits
+		// (dev_api_key.py:264). Go reads it too, then refuses on the unreadable marker.
+		{"unknown", "", 503, [4]int32{10, 1, 2, 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -357,18 +359,22 @@ func TestStampWritesOnlyLastUsedAtAfterTheFill(t *testing.T) {
 	}
 }
 
-// D3. With the revocation marker unreadable, Python reloads the lookup once without the
-// positive cache and the Firestore record decides (dev_api_key.py:221-336). Go never answers
-// 503 for it. cost is GETs, fills, queries and stamps.
-func TestUnreadableMarkerLetsFirestoreDecide(t *testing.T) {
+// D3, with panel F1. Python reloads the lookup once without the positive cache after an
+// unreadable revocation marker and lets Firestore decide (dev_api_key.py:221-336). Go makes
+// the same reload, so a marker that reads again admits as Python does and an unknown key is
+// 401, but a key is never admitted while its marker stays unreadable: Python would admit a
+// key whose revocation set the marker before deleting the document. cost is GETs, fills,
+// queries and stamps.
+func TestUnreadableMarkerReloadsButNeverAdmitsUnfenced(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name string
 		// at fails the nth marker read of a cold lookup; 0 fails every Redis command.
-		at   int32
-		cost [4]int32
+		at     int32
+		status int
+		cost   [4]int32
 	}{
-		{name: "redis refusing connections", at: 0, cost: [4]int32{4, 0, 1, 1}},
+		{name: "redis refusing connections", at: 0, status: 503, cost: [4]int32{3, 0, 1, 0}},
 		{name: "at entry", at: 1, cost: [4]int32{4, 0, 1, 1}},
 		{name: "in the cache read", at: 2, cost: [4]int32{4, 0, 1, 1}},
 		{name: "after the Firestore read", at: 3, cost: [4]int32{7, 0, 2, 1}},
@@ -382,7 +388,13 @@ func TestUnreadableMarkerLetsFirestoreDecide(t *testing.T) {
 				return c.at == 0 || args[0] == "GET" && strings.HasPrefix(args[1], "api_key:revoked:") && b.probe.markers.Load() == c.at
 			}
 			principal, refusal := b.authenticate(t.Context())
-			expectScopes(t, principal.Scopes, []string{"goals:read"}, refusal)
+			if c.status != 0 {
+				if refusal == nil || refusal.Status != c.status {
+					t.Fatalf("want %d, got %v", c.status, refusal)
+				}
+			} else {
+				expectScopes(t, principal.Scopes, []string{"goals:read"}, refusal)
+			}
 			b.expectCost(t, c.cost[0], c.cost[1], c.cost[2], c.cost[3])
 		})
 	}

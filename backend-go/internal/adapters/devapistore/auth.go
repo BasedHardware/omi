@@ -92,14 +92,22 @@ func lowerHex(value string, size int) bool {
 	}) < 0
 }
 
-// lookup is Python's _get_api_key_auth_result (dev_api_key.py:221-336). useCache is its
+// lookup follows Python's _get_api_key_auth_result (dev_api_key.py:221-336). useCache is its
 // cache_available: an unreadable revocation marker reloads the lookup once without the
-// positive cache, and on that pass Firestore decides. A readable marker refuses at each
+// positive cache, and Firestore still refuses an unknown key. Unlike Python, a key is never
+// admitted while its marker is unreadable: a revocation that set the marker before deleting
+// the document would otherwise pass (panel F1, SCA-9189). A readable marker refuses at each
 // checkpoint: entry, after a cache hit, after the Firestore read, in the atomic fill, and
 // after the stamp.
 func (a *Authenticator) lookup(ctx context.Context, hash string, useCache bool) (credential, *apix.Error) {
-	if answer, refusal, done := a.checkpoint(ctx, hash, useCache); done {
-		return answer, refusal
+	switch a.cache.marker(ctx, hash) {
+	case revoked:
+		return credential{}, unknownKey()
+	case unknown:
+		if useCache {
+			return a.lookup(ctx, hash, false)
+		}
+	case active:
 	}
 	if useCache {
 		key, state, hit := a.cache.read(ctx, hash)
@@ -122,9 +130,9 @@ func (a *Authenticator) lookup(ctx context.Context, hash string, useCache bool) 
 	return a.lookupDocument(ctx, hash, useCache)
 }
 
-// checkpoint reads the revocation marker between steps and reports whether the lookup ends
-// there: 401 for a revoked key, or, while the cache is in use, Python's one reload without
-// it for an unreadable marker. Without the cache an unreadable marker lets Firestore decide.
+// checkpoint reads the revocation marker after the Firestore read and after the stamp, and
+// reports whether the lookup ends there: 401 for a revoked key; for an unreadable marker,
+// Python's one reload without the cache, or 503 once the cache is already off.
 func (a *Authenticator) checkpoint(ctx context.Context, hash string, useCache bool) (credential, *apix.Error, bool) {
 	switch a.cache.marker(ctx, hash) {
 	case revoked:
@@ -134,6 +142,7 @@ func (a *Authenticator) checkpoint(ctx context.Context, hash string, useCache bo
 			key, refusal := a.lookup(ctx, hash, false)
 			return key, refusal, true
 		}
+		return credential{}, unavailable(), true
 	case active:
 	}
 	return credential{}, nil, false
@@ -222,6 +231,11 @@ func unauthenticated(detail string) *apix.Error {
 
 func unknownKey() *apix.Error {
 	return unauthenticated("Unknown or revoked Developer API key. Check the full secret or create a new key.")
+}
+
+// unavailable refuses a key whose revocation marker cannot be read.
+func unavailable() *apix.Error {
+	return &apix.Error{Status: 503, Reason: apix.ReasonAuthUnavailable, Detail: "Authentication temporarily unavailable"}
 }
 
 // internalError is FastAPI's answer to an exception nothing handles, which is what Python's
