@@ -135,12 +135,15 @@ def test_each_wave_renders_on_the_prod_values(tmp_path, name):
     assert route["weight"] == 0 and route["path"] == canary.PATH
 
 
-def test_prod_values_load_every_wave_ahead_of_its_routes():
-    # Every wave afterwards needs only URL-map stages (ruling event:ev-df168545de37282ef240).
+def test_prod_values_load_waves_2a_to_2d_ahead_of_their_routes():
+    # Every such wave afterwards needs only URL-map stages (ruling event:ev-df168545de37282ef240).
+    # receipts-wait is not loaded: its Cloud SQL IAM login is unproven live, and a unit that cannot
+    # build keeps every pod unready, so it arrives in its own approved install.
     values = yaml.safe_load((HERE / "values-prod.yaml").read_text())["canary"]
-    assert {k: values[k] for k in ("allowlist", "secretEnv", "env")} == wave_plan.values(NAMES[-1])
+    assert {k: values[k] for k in ("allowlist", "secretEnv", "env")} == wave_plan.values("2D")
     manifest = subprocess.check_output(["helm", "template", "dark", HERE, *PROD_INSTALL], text=True)
-    assert wave_plan.manifest_allowlist(manifest) == wave_plan.wave(NAMES[-1])["allowlist"]
+    assert wave_plan.manifest_allowlist(manifest) == wave_plan.wave("2D")["allowlist"]
+    assert "synchttp-receipts-wait" not in values["allowlist"]
 
 
 def test_disabled_chart_ignores_the_wave_values(tmp_path):
