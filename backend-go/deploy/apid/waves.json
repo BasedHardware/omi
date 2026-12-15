@@ -50,7 +50,7 @@
   "waves": [
     {
       "name": "2A",
-      "dailyRequests": {"count": 125699, "successes": 70882, "source": "BigQuery sink cloud_run_logs.run_googleapis_com_requests_* (complete; Logging keeps 10% of 2xx/3xx), service backend, host api.omi.me, 2026-12-14T15:00Z to 2026-12-15T15:00Z, read 2026-12-15 at ro-prod, query in README 'Volumes'"},
+      "dailyRequests": {"count": 125699, "successes": 70882, "throttled": 0, "source": "BigQuery sink cloud_run_logs.run_googleapis_com_requests_* (complete; Logging keeps 10% of 2xx/3xx), service backend, host api.omi.me, 2026-12-14T15:00Z to 2026-12-15T15:00Z, read 2026-12-15 at ro-prod, query in README 'Volumes'"},
       "slo": {"maxP99Ms": 15000},
       "allowlist": ["desktop", "updates"],
       "secretEnv": [
@@ -73,7 +73,7 @@
     },
     {
       "name": "2B",
-      "dailyRequests": {"count": 1717692, "successes": 1714604, "source": "BigQuery sink cloud_run_logs.run_googleapis_com_requests_* (complete; Logging keeps 10% of 2xx/3xx), service backend, host api.omi.me, 2026-12-14T15:00Z to 2026-12-15T15:00Z, read 2026-12-15 at ro-prod, query in README 'Volumes': 1,585,347, plus GET/HEAD /v1/health, which the sink excludes: 13,234 logged 200s x 10 + 5 errors from load-balancer logs = 132,345 (estimated); GET /v1/telemetry/client/aggregates out of 2B on 2026-12-15 (T3)"},
+      "dailyRequests": {"count": 1717692, "successes": 1714604, "throttled": 0, "source": "BigQuery sink cloud_run_logs.run_googleapis_com_requests_* (complete; Logging keeps 10% of 2xx/3xx), service backend, host api.omi.me, 2026-12-14T15:00Z to 2026-12-15T15:00Z, read 2026-12-15 at ro-prod, query in README 'Volumes': 1,585,347, plus GET/HEAD /v1/health, which the sink excludes: 13,234 logged 200s x 10 + 5 errors from load-balancer logs = 132,345 (estimated); GET /v1/telemetry/client/aggregates out of 2B on 2026-12-15 (T3)"},
       "slo": {"maxP99Ms": 20000},
       "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users",
                     "action-items", "user-content", "telemetry"],
@@ -125,7 +125,7 @@
     },
     {
       "name": "2C",
-      "dailyRequests": {"count": 692, "successes": 692, "source": "BigQuery sink cloud_run_logs.run_googleapis_com_requests_* (complete; Logging keeps 10% of 2xx/3xx), service backend, host api.omi.me, 2026-12-14T15:00Z to 2026-12-15T15:00Z, read 2026-12-15 at ro-prod, query in README 'Volumes' (open-loops, reconcile, count and hidden-noise-counts out)"},
+      "dailyRequests": {"count": 692, "successes": 692, "throttled": 0, "source": "BigQuery sink cloud_run_logs.run_googleapis_com_requests_* (complete; Logging keeps 10% of 2xx/3xx), service backend, host api.omi.me, 2026-12-14T15:00Z to 2026-12-15T15:00Z, read 2026-12-15 at ro-prod, query in README 'Volumes' (open-loops, reconcile, count and hidden-noise-counts out)"},
       "slo": {"maxP99Ms": 10000},
       "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users",
                     "action-items", "user-content", "telemetry", "review", "chat-sessions", "conversations"],
@@ -152,7 +152,7 @@
     },
     {
       "name": "2D",
-      "dailyRequests": {"count": 29, "successes": 29, "source": "BigQuery sink cloud_run_logs.run_googleapis_com_requests_* (complete; Logging keeps 10% of 2xx/3xx), service backend, host api.omi.me, 2026-12-14T15:00Z to 2026-12-15T15:00Z, read 2026-12-15 at ro-prod, query in README 'Volumes'"},
+      "dailyRequests": {"count": 29, "successes": 29, "throttled": 0, "source": "BigQuery sink cloud_run_logs.run_googleapis_com_requests_* (complete; Logging keeps 10% of 2xx/3xx), service backend, host api.omi.me, 2026-12-14T15:00Z to 2026-12-15T15:00Z, read 2026-12-15 at ro-prod, query in README 'Volumes'"},
       "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users",
                     "action-items", "user-content", "telemetry", "review", "chat-sessions", "conversations"],
       "secretEnv": [
@@ -184,7 +184,7 @@
     },
     {
       "name": "receipts-wait",
-      "dailyRequests": {"count": 2238272, "successes": 2237942, "source": "BigQuery sink cloud_run_logs.run_googleapis_com_requests_* (complete; Logging keeps 10% of 2xx/3xx), service backend, host api.omi.me, 2026-12-14T15:00Z to 2026-12-15T15:00Z, read 2026-12-15 at ro-prod, query in README 'Volumes'"},
+      "dailyRequests": {"count": 2238272, "successes": 2237942, "throttled": 5, "source": "BigQuery sink cloud_run_logs.run_googleapis_com_requests_* (complete; Logging keeps 10% of 2xx/3xx), service backend, host api.omi.me, 2026-12-14T15:00Z to 2026-12-15T15:00Z, read 2026-12-15 at ro-prod, query in README 'Volumes'"},
       "stages": [0, 10, 50, 100],
       "slo": {"maxP99Ms": 25000, "maxPodRestarts": 0, "maxMemoryRatio": 0.8},
       "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users",
@@ -216,7 +216,7 @@
     },
     {
       "name": "P1",
-      "dailyRequests": {"count": 2691485, "successes": 2691464, "source": "BigQuery sink cloud_run_logs.run_googleapis_com_requests_* (complete; Logging keeps 10% of 2xx/3xx), service backend, host api.omi.me, 2026-12-14T15:00Z to 2026-12-15T15:00Z, read 2026-12-15 at ro-prod, query in README 'Volumes': GET /v1/conversations requests the P1 rule selects (statuses=in_progress, limit=1, offset=0, each exact)"},
+      "dailyRequests": {"count": 2691485, "successes": 2691464, "throttled": 0, "source": "BigQuery sink cloud_run_logs.run_googleapis_com_requests_* (complete; Logging keeps 10% of 2xx/3xx), service backend, host api.omi.me, 2026-12-14T15:00Z to 2026-12-15T15:00Z, read 2026-12-15 at ro-prod, query in README 'Volumes': GET /v1/conversations requests the P1 rule selects (statuses=in_progress, limit=1, offset=0, each exact)"},
       "slo": {"maxP99Ms": 10000},
       "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users", "action-items", "user-content", "telemetry", "review", "chat-sessions", "conversations", "synchttp-receipts-wait"],
       "secretEnv": [
@@ -254,7 +254,7 @@
     },
     {
       "name": "P2",
-      "dailyRequests": {"count": 28552, "successes": 25416, "source": "BigQuery sink cloud_run_logs.run_googleapis_com_requests_* (complete; Logging keeps 10% of 2xx/3xx), service backend, host api.omi.me, 2026-12-14T15:00Z to 2026-12-15T15:00Z, read 2026-12-15 at ro-prod, query in README 'Volumes': GET /v1/conversations/{id} requests the P2 rule selects (status_poll=1); the guarded /count and /hidden-noise-counts literals carried none"},
+      "dailyRequests": {"count": 28552, "successes": 25416, "throttled": 0, "source": "BigQuery sink cloud_run_logs.run_googleapis_com_requests_* (complete; Logging keeps 10% of 2xx/3xx), service backend, host api.omi.me, 2026-12-14T15:00Z to 2026-12-15T15:00Z, read 2026-12-15 at ro-prod, query in README 'Volumes': GET /v1/conversations/{id} requests the P2 rule selects (status_poll=1); the guarded /count and /hidden-noise-counts literals carried none"},
       "slo": {"maxP99Ms": 10000},
       "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users", "action-items", "user-content", "telemetry", "review", "chat-sessions", "conversations", "synchttp-receipts-wait"],
       "secretEnv": [

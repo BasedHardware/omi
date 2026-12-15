@@ -503,6 +503,8 @@ def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ce
     assert int(((125699 - 70882) + 70882 * 0.10) / 24 * 0.10 / 2) == 128  # 2A, sized
     assert 692 * 0.10 / 24 * 0.10 < 10  # 2C: under the floor, so it plans with an acceptance like 2D
     assert wave_plan.logged_daily(wave_plan.wave("P1")) == pytest.approx(21 + 2691464 * 0.10)
+    # 429s are sampled like successes (panel F1, #28728): receipts-wait's 5 count as half a row.
+    assert wave_plan.logged_daily(wave_plan.wave("receipts-wait")) == pytest.approx(325 + (2237942 + 5) * 0.10)
     assert [w["name"] for w in wave_plan.CONTRACT["waves"] if wave_plan.low_traffic(w)] == ["2C", "2D"]
     # Every other gate condition is canary.json's, apart from the measured latency cap.
     own = ("minCanaryRequests", "maxP99Ms")
