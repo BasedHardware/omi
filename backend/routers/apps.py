@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 
 import httpx
 import jwt
-from typing import List, Literal, Mapping, Optional
+from typing import Annotated, List, Literal, Mapping, Optional
 from urllib.parse import urlparse
 from redis.exceptions import RedisError
 from pydantic import BaseModel as PydanticBaseModel, ConfigDict, Field, TypeAdapter, ValidationError
@@ -2810,7 +2810,11 @@ def check_is_tester(uid: str = Depends(auth.get_current_user_uid)):
 
 
 @router.get('/v1/apps/public/unapproved', tags=['v1'], response_model=List[UnapprovedPublicAppResponse])
-def get_unapproved_public_apps(response: Response, secret_key: str = Header(...), review_versions: bool = False):
+def get_unapproved_public_apps(
+    response: Response,
+    secret_key: str = Header(...),
+    review_versions: Annotated[bool, Query(include_in_schema=False)] = False,
+):
     if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
     rows = get_unapproved_public_apps_db(review_versions=review_versions)
@@ -2858,10 +2862,14 @@ def _moderate_app(app_id: str, uid: str, approved: bool, review_version: Optiona
     return name
 
 
-@router.put('/v1/apps/{app_id}/approve', tags=['v1'], response_model=AppMutationResponse)
+@router.put('/v1/apps/{app_id}/approve', include_in_schema=False, response_model=AppMutationResponse)
 @router.post('/v1/apps/{app_id}/approve', tags=['v1'], response_model=AppMutationResponse)
 def approve_app(
-    app_id: str, uid: str, request: Request, secret_key: str = Header(...), review_version: Optional[str] = None
+    app_id: str,
+    uid: str,
+    request: Request,
+    secret_key: str = Header(...),
+    review_version: Annotated[Optional[str], Query(include_in_schema=False)] = None,
 ):
     if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
@@ -2876,15 +2884,15 @@ def approve_app(
     return {'status': 'ok'}
 
 
-@router.put('/v1/apps/{app_id}/reject', tags=['v1'], response_model=AppMutationResponse)
+@router.put('/v1/apps/{app_id}/reject', include_in_schema=False, response_model=AppMutationResponse)
 @router.post('/v1/apps/{app_id}/reject', tags=['v1'], response_model=AppMutationResponse)
 def reject_app(
     app_id: str,
     uid: str,
     request: Request,
     secret_key: str = Header(...),
-    review_version: Optional[str] = None,
-    reason: Optional[Literal['prompt', 'duplicate', 'endpoint']] = None,
+    review_version: Annotated[Optional[str], Query(include_in_schema=False)] = None,
+    reason: Annotated[Optional[Literal['prompt', 'duplicate', 'endpoint']], Query(include_in_schema=False)] = None,
 ):
     if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
