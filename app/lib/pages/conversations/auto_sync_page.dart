@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -22,6 +24,7 @@ import 'package:omi/pages/conversations/widgets/sync_details_sheet.dart';
 import 'package:omi/pages/conversations/widgets/sync_step_bar.dart';
 import 'package:omi/pages/on_device/on_device_queue_banner.dart';
 import 'package:omi/providers/device_provider.dart';
+import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/services/wals.dart';
@@ -70,6 +73,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       await deviceProvider.refreshRingStorageStatus();
       await RecordingTransferCoordinator.instance.wake(WakeTrigger.foregrounded);
     });
+    // Held recordings are read from disk: confirm they are still on this phone before saying so.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(context.read<LocalRecordingsProvider?>()?.refresh());
+    });
   }
 
   @override
@@ -77,6 +84,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     return Consumer3<SyncProvider, UserProvider, DeviceProvider>(
       builder: (context, syncProvider, userProvider, deviceProvider, _) {
         final ringFirmware = WalSyncs.isRingBufferFirmware(deviceProvider.currentFirmwareVersion);
+        _heldOnPhone = heldFilesOnPhone(context.watch<LocalRecordingsProvider?>()?.recordings);
         final syncState = syncProvider.syncState;
         final hasAnyRecording = syncProvider.allWals.isNotEmpty;
         // Compute the lists once per build and pass them down — the
@@ -149,6 +157,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   // Overall status card
   // ─────────────────────────────────────────
 
+  Set<String> _heldOnPhone = const {};
+
   /// Every amount on this card is audio length. File, upload-part and server-job
   /// counts used to leak through ("Processing 0/5914"); they are in Sync details now.
   Widget _buildOverallStatusCard(SyncProvider p, SyncState s, {required bool ringFirmware}) {
@@ -178,6 +188,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
             ? 0
             : p.readyRingSeconds;
     final bool showSpinner = ringDownloading || ((isActive || uploaded > 0) && !paused);
+    final heldSeconds = userHeldSeconds(p, _heldOnPhone);
 
     String title;
     String? subtitle;
@@ -253,6 +264,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       title = seconds > 0
           ? l.syncCardReadyAmount(dur(seconds))
           : l.syncCardReadyCount(groupRecordingBlocks(readyWals).length);
+      // Recordings kept for the owner are not in the ready amount; name them once, apart.
+      if (heldSeconds != null) subtitle = heldOnPhoneTitle(heldSeconds, l);
       action = statusActionPill(l.sync, OmiColors.accent, startSync);
     } else if (p.derivedWals.stalledUploadsAt().isNotEmpty) {
       title = l.deviceUploadsWaitingOnServer;
@@ -262,7 +275,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     } else {
       // Backup copies of saved conversations alone are internal custody, not user work, so they
       // never hold back the synced claim (ruling David 2026-12-14). They stay on disk and upload.
-      title = idleSyncTitle(p, l);
+      title = idleSyncTitle(p, l, heldSeconds: heldSeconds);
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
     }
     // Independent of the branch above: a sync that created conversations can
@@ -862,6 +875,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     if (wal.serverHeld) return (OmiColors.textTertiary, context.l10n.transcriptionUnavailable);
     if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
       return (OmiColors.textSecondary, context.l10n.syncDetailsTranscribing);
+    }
+    // Kept for the owner's own upload: no automatic retry runs, so it never reads as retrying.
+    if ((block ?? [wal]).every((w) => isUserHeldOnPhone(w, _heldOnPhone))) {
+      return (OmiColors.textTertiary, context.l10n.privateAndSecureOnDevice);
     }
     if ((block ?? [wal]).every((w) => w.processing.isPhonePending)) {
       return (OmiColors.textTertiary, context.l10n.storageOnThisPhone);
