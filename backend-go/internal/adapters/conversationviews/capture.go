@@ -155,7 +155,7 @@ func (s *Store) capturePage(ctx context.Context, call apix.Call, f conversations
 	if err != nil && pastDeadline(ctx, err, l.clk, &b) {
 		// A read the deadline stops serves Python's prefix: the filled page, or none.
 		if !filled {
-			result = readmodel.PageResult{Checkpoint: readmodel.Checkpoint{HasMore: true}}
+			result = readmodel.PageResult{HasMore: true}
 		}
 		result.Truncated, err = true, nil
 	}
@@ -169,9 +169,9 @@ func (s *Store) capturePage(ctx context.Context, call apix.Call, f conversations
 			// filters status in_progress, so a completed row here is a row Go has not proven.
 			return conversations.ListPage{}, "", refuse(reasonAdmissionUnread)
 		}
-		out, err := homeproject.ListRow(row, readmodel.ListRowInputs{Now: now, Config: l.cfg.Home})
-		if err != nil {
-			return conversations.ListPage{}, "", err
+		out, rowErr := homeproject.ListRow(row, readmodel.ListRowInputs{Now: now, Config: l.cfg.Home})
+		if rowErr != nil {
+			return conversations.ListPage{}, "", rowErr
 		}
 		served = append(served, out)
 	}
@@ -250,7 +250,10 @@ func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmode
 // every part, misses included; an exhaustion is recorded in spent so the page is cut there.
 func (s *Store) parts(ctx context.Context, tx docstore.TenantReadTx, id string, b *readmodel.Budget, spent *error) func(map[string]any) ([]any, error) {
 	return func(manifest map[string]any) ([]any, error) {
-		keys, _ := manifest["parts"].([]any)
+		var keys []any
+		if list, isList := manifest["parts"].([]any); isList {
+			keys = list
+		}
 		if len(keys) > b.MaxDocuments-b.Charged {
 			*spent = readmodel.ErrBudgetExhausted
 			return nil, *spent

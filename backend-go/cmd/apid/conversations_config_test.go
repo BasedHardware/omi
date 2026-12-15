@@ -22,7 +22,10 @@ func TestTimeZoneDatabaseEmbedded(t *testing.T) {
 	}
 	embedded := false
 	for _, spec := range file.Imports {
-		path, _ := strconv.Unquote(spec.Path.Value)
+		path, unquoteErr := strconv.Unquote(spec.Path.Value)
+		if unquoteErr != nil {
+			t.Fatal(unquoteErr)
+		}
 		embedded = embedded || path == "time/tzdata"
 	}
 	if !embedded {
