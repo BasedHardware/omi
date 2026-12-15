@@ -88,6 +88,7 @@ func registeredUnits() registry {
 		mixed((*batch).tasks, "/v1/staged-tasks"),
 		receiptsWait(),
 		statusPoll(),
+		full((*batch).syncUpload),
 		readUnit(taskintegrations.ReadsDeclaration(), (*batch).taskIntegrationReads),
 		taskPresence(),
 		mixed((*batch).telemetry),

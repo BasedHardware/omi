@@ -1,0 +1,162 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"math"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"google.golang.org/api/option"
+	gcs "google.golang.org/api/storage/v1"
+	"google.golang.org/api/transport"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/opusdec"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncintake"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncstore"
+	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+func (b *batch) openUploads(ctx context.Context) error {
+	if err := b.openQueue(ctx, true); err != nil {
+		return err
+	}
+	if b.uploadObjects == nil {
+		if err := b.openStaging(ctx); err != nil {
+			return err
+		}
+	}
+	// Privacy holds a shared transaction across storage and SQL admission.
+	// Use a separate pool, as workerd does, to avoid circular pool waits.
+	pool, err := pgxpool.NewWithConfig(ctx, b.audioPool.Config())
+	if err != nil {
+		return err
+	}
+	b.uploadPool = pool
+	return sessionprivacy.New(pool).Ready(ctx)
+}
+
+func (b *batch) openStaging(ctx context.Context) error {
+	stage, err := syncStage()
+	bucket, namespace := os.Getenv("GO_BATCH_SESSION_BUCKET"), os.Getenv("GO_BATCH_SESSION_NAMESPACE")
+	if err != nil || bucket == "" || strings.Contains(bucket, "/") || namespace != "batch_pipeline_"+stage || opusdec.Version() == "" {
+		return errors.New("sync upload requires workerd staging configuration and libopus")
+	}
+	client, err := gcs.NewService(ctx)
+	if err != nil {
+		return errors.New("cannot open sync staging bucket")
+	}
+	meta, _, err := transport.NewHTTPClient(ctx, option.WithScopes(gcs.DevstorageReadOnlyScope))
+	if err != nil {
+		return errors.New("cannot open sync bucket metadata")
+	}
+	if err = batchobjects.CheckStagingLifecycle(ctx, meta, client.BasePath, bucket, "batch-pipeline/"+namespace+"/session-staging/"); err != nil {
+		return errors.New("cannot confirm sync staging lifecycle")
+	}
+	objects := batchobjects.Store{Objects: client.Objects, Bucket: bucket, Namespace: namespace}
+	b.uploadObjects = batchobjects.SessionObjects{Store: objects, Codec: crypt.New(b.secret)}
+	return nil
+}
+
+func (b *batch) syncUpload() (apix.Unit, error) {
+	return b.uploadUnit(clock.System{})
+}
+
+func (b *batch) uploadUnit(received clock.Clock) (apix.Unit, error) {
+	if b.docs == nil {
+		return synchttp.UploadDeclaration(), nil
+	}
+	stage, err := syncStage()
+	if err != nil || b.uploadPool == nil || b.audioPool == nil || b.jobs == nil || b.uploadObjects == nil || b.redis == nil || b.secret == "" {
+		return apix.Unit{}, errors.New("missing upload dependencies")
+	}
+	secret := os.Getenv("SYNC_CONTENT_ID_SECRET")
+	if secret == "" {
+		secret = b.secret
+	}
+	store := sessionstore.New(b.audioPool, b.jobs)
+	store.Plans = &sessionstore.PlanReader{Docs: b.docs, Clock: clock.System{}}
+	intake := &syncintake.Store{
+		Stage: stage, Docs: b.docs, Clock: clock.System{}, Receipts: uploadReceipts{store},
+		Discard:   sessionprivacy.New(b.uploadPool).DiscardUncommitted,
+		Intake:    session.Intake{Queue: b.jobs, Store: store, Objects: b.uploadObjects},
+		Fence:     sessionprivacy.New(b.uploadPool).Admit,
+		Opus:      func() (syncintake.PacketDecoder, error) { return opusdec.NewOpus(16000) },
+		OverLimit: b.syncDailyLimit,
+	}
+	if err = uploadLimits(intake); err != nil {
+		return apix.Unit{}, err
+	}
+	metadata := synchttp.Fenced[*docstore.Tx]{Ops: syncstore.New[*docstore.Tx](docstore.Doc),
+		Read: func(ctx context.Context, c apix.Call, fn func(*docstore.Tx) error) error {
+			return b.docs.FencedRead(ctx, c, c.Tenant(), fn)
+		}}
+	return synchttp.UploadUnit(synchttp.Ports{Store: metadata, Clock: received, Secret: []byte(secret)}, intake)
+}
+
+func uploadLimits(s *syncintake.Store) error {
+	env := func(name string) string { return strings.ToLower(strings.TrimSpace(os.Getenv(name))) }
+	mode := env("SYNC_LEDGER_FENCE_MODE")
+	s.Standby = mode != "" && mode != "active" && mode != "legacy"
+	if _, set := os.LookupEnv("SYNC_BACKFILL_ENABLED"); set {
+		s.BackfillPaused = env("SYNC_BACKFILL_ENABLED") != "true"
+	}
+	s.FairUse = env("FAIR_USE_ENABLED") == "true" && env("FAIR_USE_KILL_SWITCH") != "true"
+	hours := func(name string, def float64) (time.Duration, error) {
+		if raw := env(name); raw != "" {
+			v, err := strconv.ParseFloat(raw, 64)
+			if err != nil || math.IsNaN(v) || v < 0 || v > 1e5 {
+				return 0, errors.New("invalid sync hours limit")
+			}
+			def = v
+		}
+		return time.Duration(def * float64(time.Hour)), nil
+	}
+	var err error
+	if s.DailyLimit, err = hours("MAX_DAILY_AUDIO_HOURS", 30); err != nil {
+		return err
+	}
+	switch env("UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED") {
+	case "1", "on", "yes", "true":
+		s.BackfillLimit, err = hours("UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS", 24)
+		if err != nil || s.BackfillLimit <= 0 {
+			return errors.New("invalid backfill cap")
+		}
+	}
+	return nil
+}
+
+func (b *batch) syncDailyLimit(ctx context.Context, c apix.Call, now time.Time, limit time.Duration) (bool, error) {
+	const sum = `local total=0
+for i=1,5,2 do
+ local fields=redis.call('ZRANGEBYSCORE',KEYS[i],ARGV[1],'+inf')
+ for _,field in ipairs(fields) do
+  total=total+tonumber(redis.call('HGET',KEYS[i+1],field) or '0')
+ end
+end
+return total`
+	uid := c.Tenant()
+	v, err := b.redis.Do(ctx, "EVAL", sum, "6", "fair_use:v2:speech:realtime:"+uid, "fair_use:v2:bucket:realtime:"+uid,
+		"fair_use:v2:speech:sync_fresh:"+uid, "fair_use:v2:bucket:sync_fresh:"+uid, "fair_use:speech:"+uid, "fair_use:bucket:"+uid,
+		strconv.FormatInt(now.Add(-24*time.Hour).Unix(), 10))
+	return v.Int >= limit.Milliseconds(), err
+}
+
+type uploadReceipts struct{ *sessionstore.Store }
+
+func (r uploadReceipts) Projection(ctx context.Context, a queue.Admitting, id string) (synchttp.Status, error) {
+	u, err := r.Status(ctx, a, id)
+	return uploadStatus(u), err
+}
