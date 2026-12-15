@@ -287,7 +287,7 @@ marker, a get.
    conversations, and for 2D GET, PATCH and DELETE action items, GET candidates and DELETE staged
    tasks, 18 lines in all. apid answers those nonsense requests 405 where Python looks up
    the id. Review them; they do not block.
-2. `values-prod.yaml` loads every wave (`python3 wave_plan.py values --wave receipts-wait`),
+2. `values-prod.yaml` loads waves 2A to 2D (`python3 wave_plan.py values --wave 2D`),
    installed like any apid release, while update-policy serves. Loading units routes nothing. On
    2026-12-14 the production build booted dark with the 14 units of 2C, exactly that env and
    placeholder secrets, against the Firestore emulator and Redis. `/readyz` answered 200. The
@@ -295,6 +295,10 @@ marker, a get.
    request at 2B is the first transaction apid begins in prod. Run an early gate then (below). 2D
    adds no unit. Before staging any wave, confirm that the running pods' `--allowlist=` argument
    includes the wave's units (`kubectl get pods -o json`, at `ro-prod`).
+   receipts-wait (`values --wave receipts-wait`, which adds `synchttp-receipts-wait` and the
+   Cloud SQL IAM login env) is not in `values-prod.yaml` yet: its live login and the network path
+   to `prod-jobs` are unproven, and a unit that cannot build keeps every pod unready, which would
+   block the 2B/2C install too. It is loaded in its own approved install.
 3. `omi-deployer` steps the map one stage at a time:
    `python3 wave_plan.py plan MAP.json --wave 2A --from-weight 0 --to-weight 10`, then `10 -> 100`
    (receipts-wait: `10 -> 50 -> 100`).
