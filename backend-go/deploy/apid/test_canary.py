@@ -169,7 +169,7 @@ def test_prod_values_render_the_weight_zero_release():
     deployment = objects["Deployment"]
     pod = deployment["spec"]["template"]["spec"]
     (container,) = pod["containers"]
-    assert deployment["spec"]["replicas"] == 2
+    assert deployment["spec"]["replicas"] == 6
     assert container["image"] == f"gcr.io/based-hardware/apid@{DIGEST}"
     assert pod["serviceAccountName"] == "prod-omi-apid"
     assert container["resources"] == {"requests": {"cpu": "250m", "memory": "256Mi"}, "limits": {"cpu": "1", "memory": "1Gi"}}
