@@ -2,11 +2,13 @@ package homemode
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -311,10 +313,12 @@ func TestBucketMatchesPython(t *testing.T) {
 	}
 }
 
-// TestReadFactsOnEmulator reads both Firestore documents and both Redis markers for real.
-// It skips without the emulator and Redis (make check provides both).
+// TestReadFactsOnEmulator reads both Firestore documents and both Redis markers for real, in
+// the request's one fenced read: the deletion marker is read first and once, and the facts and
+// the page share its snapshot. It skips without the emulator and Redis (make check provides both).
 func TestReadFactsOnEmulator(t *testing.T) {
 	b := docstoretest.Open(t)
+	store, reads := meteredReads(t, b)
 	rc := redistest.Open(t, os.Getenv)
 	uid := redistest.Unique(t, "homemode")
 	ctx := t.Context()
@@ -335,12 +339,19 @@ func TestReadFactsOnEmulator(t *testing.T) {
 	r.Owner = uid
 	env := lookup(map[string]string{EnvV3Stage: "all", EnvRolloutStage: "prod", EnvIndexStage: "beta", EnvIndexWriterSet: "2026-12-02T05:15:00Z"})
 	var f Facts
-	err := b.Store.FencedRead(ctx, live(uid), uid, func(tx *docstore.Tx) error {
+	*reads = nil
+	err := store.ReadTenant(ctx, live(uid), func(tx docstore.TenantReadTx) error {
 		f = ReadFacts(ctx, tx, rc, NewCaches(10), r, env)
-		return nil
+		var row map[string]any
+		_, err := tx.Get([]string{"conversations", "c1"}, &row) // the page's reads, same snapshot
+		return err
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Accounting names rollout_cohorts/{owner} and the cutoff document "other".
+	if want := []string{docstore.MarkerCollection, "other", "other", "users/conversations"}; !slices.Equal(*reads, want) {
+		t.Fatalf("reads in order %v, want %v: the marker first and once, then the facts and the page", *reads, want)
 	}
 	if !f.V3 || f.HeldOut || !f.Indexed || f.CutoffRead != CutoffStored || !equalTime(f.Cutoff, &oracleCutoff) || len(f.Faults) > 0 {
 		t.Fatalf("facts %+v", f)
@@ -348,6 +359,34 @@ func TestReadFactsOnEmulator(t *testing.T) {
 	if m := Resolve(r, f); m.Arm != "indexed" {
 		t.Fatalf("mode %+v", m)
 	}
+}
+
+// meteredReads is a store on b's emulator project that records each billed read's collection,
+// in order.
+func meteredReads(t *testing.T, b docstoretest.Bench) (*docstore.Store, *[]string) {
+	t.Helper()
+	host := os.Getenv(docstoretest.HostEnv)
+	t.Setenv(docstoretest.HostEnv, "") // the client then dials Config.Emulator, through the accounting
+	project := strings.Split(b.Raw.Doc("users/owner").Path, "/")[1]
+	reads := new([]string)
+	store, err := docstore.Open(t.Context(), docstore.Config{Project: project, Emulator: host}, docstore.Accounting{
+		Enabled: func(context.Context) bool { return true },
+		Read: func(collection, _, _ string, n int) {
+			for range n {
+				*reads = append(*reads, collection)
+			}
+		},
+		Write: func(string, string, string) { t.Error("ReadFacts wrote to Firestore") },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return store, reads
 }
 
 type live string
