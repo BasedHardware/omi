@@ -78,6 +78,7 @@ def lane(monkeypatch):
     monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription', lambda uid: state.current)
     monkeypatch.setattr(payment.users_db, 'get_user_valid_subscription', lambda uid: state.current)
     monkeypatch.setattr(payment.users_db, 'get_user_subscription', lambda uid: state.current)
+    monkeypatch.setattr(payment.users_db, 'get_user_subscription_promo', lambda uid: None)
     monkeypatch.setattr(payment.users_db, 'update_user_subscription', write)
     monkeypatch.setattr(payment.users_db, 'clear_stripe_renewal_state', lambda uid, subscription_id: False)
     monkeypatch.setattr(payment.users_db, 'set_stripe_customer_id', effect('customer'))

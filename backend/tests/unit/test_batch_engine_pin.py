@@ -12,6 +12,33 @@ from database.batch_engine_pin import (
     require_go_cohort,
     require_python_admission,
 )
+from utils.observability import batch_rollout
+
+
+def test_admission_and_custody_counters_distinguish_zero_from_missing():
+    metric = batch_rollout.FAILURES
+
+    def count(reason):
+        return next(
+            sample.value
+            for family in metric.collect()
+            for sample in family.samples
+            if sample.name == 'omi_batch_rollout_failures_total' and sample.labels['reason'] == reason
+        )
+
+    redirected = count('go_admission_required')
+    invalid = count('invalid_engine_pin')
+    custody_conflict = count('custody_conflict')
+    handback_error = count('handback_error')
+    require_python_admission({})
+    with pytest.raises(GoAdmissionRequired):
+        require_python_admission({'batch_engine': 'go', 'batch_engine_epoch': 4})
+    with pytest.raises(InvalidEnginePin):
+        require_python_admission({'batch_engine': 'go'})
+    assert count('go_admission_required') == redirected + 1
+    assert count('invalid_engine_pin') == invalid + 1
+    assert count('custody_conflict') == custody_conflict
+    assert count('handback_error') == handback_error
 
 
 @pytest.mark.parametrize(

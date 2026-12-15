@@ -10,8 +10,23 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
+// The degraded answers Ports.Fallback counts (Python record_fallback reasons).
+const (
+	FallbackTransport = "transport"
+	FallbackLimiter   = "limiter"
+)
+
+func (p Ports) degraded(reason string) {
+	if p.Fallback != nil {
+		p.Fallback(reason)
+	}
+}
+
 func (p Ports) throttle(ctx context.Context, c apix.Call, message string, header bool) output {
 	ok, err := p.Cache.Poll(ctx, c)
+	if err != nil {
+		p.degraded(FallbackLimiter)
+	}
 	if err != nil || ok {
 		return output{}
 	}
@@ -125,12 +140,15 @@ func backstop(version string) bool {
 	return err == nil && (a > 1 || a == 1 && (b > 0 || d >= 601))
 }
 
+// ReceiptLongPoll is the flag-store rule that opens receipts/wait for an account.
+const ReceiptLongPoll = "receipt_long_poll"
+
 func (p Ports) wait(ctx context.Context, c apix.Call, in apix.Input) output {
 	requested, polls, o := waitFields(in.Body)
 	if o.Status != 0 {
 		return o
 	}
-	if !p.ReceiptWait {
+	if !p.ReceiptWait || p.Gate != nil && !p.Gate.Enabled(ctx, c, ReceiptLongPoll) {
 		return detail(404, "Not Found")
 	}
 	if o := p.throttle(ctx, c, "Receipt requests too frequent", true); o.Status != 0 {
@@ -144,6 +162,7 @@ func (p Ports) wait(ctx context.Context, c apix.Call, in apix.Input) output {
 func (p Ports) collect(ctx context.Context, c apix.Call, ids []string, all bool) output {
 	ready, err := p.Receipts.Wait(ctx, c, ids)
 	if errors.Is(err, ErrTransportDown) {
+		p.degraded(FallbackTransport)
 		return p.receipts(ctx, c, []Status{}, ids)
 	}
 	if err != nil {

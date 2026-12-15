@@ -1395,13 +1395,109 @@ jobs:
       - name: Run Flutter tests under Pacific/Pago_Pago
         run: TZ=Pacific/Pago_Pago bash app/test.sh
 
-  # Queue-only variants resolve the merge-group diff after checkout. Their
-  # independent jobs replace the detector-to-work runner dependency.
+  # One slim runner resolves the merge-group scope for all seven queue-only
+  # lanes. In 2026-12-13/15 merge groups 96 of 120 selected no mobile lane, yet
+  # each lane still started its own runner (six ubuntu-latest, one macos-26)
+  # and spent ~3 min in a full-history base fetch only to skip every step,
+  # while those runners queued ahead of the required backend shards
+  # (omi-workspace data/reports/2026-12-15-merge-queue-throughput.md, SCA-9202).
+  # A lane is skipped only when this job resolved the scope and returned
+  # `false` for it. Any failure here leaves the lane outputs empty, so every
+  # lane runs and self-scopes exactly as before (fail open to more coverage);
+  # Mobile Release Eligibility accepts a skip only for an excluded lane.
+  merge-group-scope:
+    name: Resolve Mobile Merge-Group Scope
+    runs-on: ${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}
+    if: github.event_name == 'merge_group'
+    # Bounds the 5-minute checkout, its 5-minute hydration recovery and the
+    # depth-one base fetch plus detection below.
+    timeout-minutes: 15
+    outputs:
+      run_generated: ${{ steps.scope.outcome == 'success' && steps.scope.outputs.diff_base != '' && steps.scope.outputs.run_generated || '' }}
+      run_dart: ${{ steps.scope.outcome == 'success' && steps.scope.outputs.diff_base != '' && steps.scope.outputs.run_dart || '' }}
+      run_journeys: ${{ steps.scope.outcome == 'success' && steps.scope.outputs.diff_base != '' && steps.scope.outputs.run_journeys || '' }}
+      run_android: ${{ steps.scope.outcome == 'success' && steps.scope.outputs.diff_base != '' && steps.scope.outputs.run_android || '' }}
+      run_ios: ${{ steps.scope.outcome == 'success' && steps.scope.outputs.diff_base != '' && steps.scope.outputs.run_ios || '' }}
+    steps:
+      - name: Checkout code
+        id: checkout
+        uses: actions/checkout@v7
+        # Retried by the recovery step below: the lazy blob hydration inside
+        # this action has no retry of its own.
+        continue-on-error: true
+        timeout-minutes: 5
+        with:
+          ref: ${{ inputs.nightly_main_sha || github.sha }}
+          # Detection reads the commit trees, the detect-changes and ci-tier
+          # actions, and the predictor scripts below. A depth-one blobless
+          # cone keeps the transfer at a few MB.
+          filter: blob:none
+          sparse-checkout: |
+            .github
+            scripts
+            desktop/macos/scripts
+
+      - name: Recover checkout after a truncated blob fetch
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 5
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+          SPARSE_PATTERNS: .github scripts desktop/macos/scripts
+        run: |
+          read -r -a sparse_paths <<< "$SPARSE_PATTERNS"
+          for attempt in 1 2 3; do
+            echo "::notice::checkout hydration attempt ${attempt}/3"
+            # A failed checkout can leave its index lock behind; no git process
+            # holds it once the checkout step has ended.
+            rm -f .git/index.lock
+            if git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules \
+                 --filter=blob:none --depth=1 origin "$TARGET_SHA" \
+               && git sparse-checkout init --cone \
+               && git sparse-checkout set "${sparse_paths[@]}" \
+               && git checkout --progress --force "$TARGET_SHA"; then
+              # --quiet exits 0 only for a clean tree; 1 (differences) and >1
+              # (errors) both retry rather than reading as complete.
+              if git diff --quiet HEAD --; then
+                exit 0
+              fi
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep 20
+            fi
+          done
+          echo "::error::checkout still fails after three attempts; see the git error above"
+          exit 1
+
+      # detect-changes fetches the base SHA without a depth, which pulls its
+      # whole history into a shallow clone (~150 s per lane before this job).
+      # With the base commit already present at depth one, that fetch is a
+      # no-op and the two-dot diff reads the same two trees.
+      - name: Fetch merge-group base commit
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: git -c protocol.version=2 fetch --no-tags --filter=blob:none --depth=1 origin "$MERGE_GROUP_BASE_SHA"
+
+      # Same action, diff and selection every lane runs for itself; one call
+      # yields all five lane decisions (run_*), whichever selector is named.
+      - name: Resolve merge-group mobile scope
+        id: scope
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/detect-changes
+        with:
+          selector: dart
+
+  # Queue-only variants resolve the merge-group diff after checkout. They run
+  # only when merge-group-scope selected their lane or could not decide.
   generated-files-merge-group:
     name: Generated Files (merge group)
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    if: github.event_name == 'merge_group'
+    needs: merge-group-scope
+    if: ${{ github.event_name == 'merge_group' && !cancelled() && needs.merge-group-scope.outputs.run_generated != 'false' }}
     outputs:
       scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.selected == 'true' || steps.merge_group_scope.outputs.selected == 'false') && 'true' || 'false' }}
       selected: ${{ steps.merge_group_scope.outputs.selected }}
@@ -1411,7 +1507,8 @@ jobs:
     name: Dart Analyze & Tests (merge group)
     runs-on: ubuntu-latest
     timeout-minutes: 50
-    if: github.event_name == 'merge_group'
+    needs: merge-group-scope
+    if: ${{ github.event_name == 'merge_group' && !cancelled() && needs.merge-group-scope.outputs.run_dart != 'false' }}
     outputs:
       scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.selected == 'true' || steps.merge_group_scope.outputs.selected == 'false') && 'true' || 'false' }}
       selected: ${{ steps.merge_group_scope.outputs.selected }}
@@ -1421,7 +1518,8 @@ jobs:
     name: Seeded Journeys (hermetic) (merge group)
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    if: github.event_name == 'merge_group'
+    needs: merge-group-scope
+    if: ${{ github.event_name == 'merge_group' && !cancelled() && needs.merge-group-scope.outputs.run_journeys != 'false' }}
     outputs:
       scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.selected == 'true' || steps.merge_group_scope.outputs.selected == 'false') && 'true' || 'false' }}
       selected: ${{ steps.merge_group_scope.outputs.selected }}
@@ -1436,7 +1534,8 @@ jobs:
       # step below; test_mobile_ci_infra_guards.py keeps it equal to
       # build.gradle's fallback pin.
       NDK_VERSION: "28.2.13676358"
-    if: github.event_name == 'merge_group'
+    needs: merge-group-scope
+    if: ${{ github.event_name == 'merge_group' && !cancelled() && needs.merge-group-scope.outputs.run_android != 'false' }}
     outputs:
       scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.selected == 'true' || steps.merge_group_scope.outputs.selected == 'false') && 'true' || 'false' }}
       selected: ${{ steps.merge_group_scope.outputs.selected }}
@@ -1451,7 +1550,8 @@ jobs:
       # step below; test_mobile_ci_infra_guards.py keeps it equal to
       # build.gradle's fallback pin.
       NDK_VERSION: "28.2.13676358"
-    if: github.event_name == 'merge_group'
+    needs: merge-group-scope
+    if: ${{ github.event_name == 'merge_group' && !cancelled() && needs.merge-group-scope.outputs.run_android != 'false' }}
     outputs:
       scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.selected == 'true' || steps.merge_group_scope.outputs.selected == 'false') && 'true' || 'false' }}
       selected: ${{ steps.merge_group_scope.outputs.selected }}
@@ -1466,7 +1566,8 @@ jobs:
       # step below; test_mobile_ci_infra_guards.py keeps it equal to
       # build.gradle's fallback pin.
       NDK_VERSION: "28.2.13676358"
-    if: github.event_name == 'merge_group'
+    needs: merge-group-scope
+    if: ${{ github.event_name == 'merge_group' && !cancelled() && needs.merge-group-scope.outputs.run_android != 'false' }}
     outputs:
       scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.selected == 'true' || steps.merge_group_scope.outputs.selected == 'false') && 'true' || 'false' }}
       selected: ${{ steps.merge_group_scope.outputs.selected }}
@@ -1476,7 +1577,8 @@ jobs:
     name: iOS Compile Check (merge group)
     runs-on: macos-26
     timeout-minutes: 50
-    if: github.event_name == 'merge_group'
+    needs: merge-group-scope
+    if: ${{ github.event_name == 'merge_group' && !cancelled() && needs.merge-group-scope.outputs.run_ios != 'false' }}
     outputs:
       scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.selected == 'true' || steps.merge_group_scope.outputs.selected == 'false') && 'true' || 'false' }}
       selected: ${{ steps.merge_group_scope.outputs.selected }}
@@ -1516,6 +1618,7 @@ jobs:
       - ios-compile-check
       - dart-tests-kiritimati
       - dart-tests-pago-pago
+      - merge-group-scope
       - generated-files-merge-group
       - analyze-and-test-merge-group
       - journeys-hermetic-merge-group
@@ -1533,6 +1636,13 @@ jobs:
         id: aggregate
         env:
           EVENT_NAME: ${{ github.event_name }}
+          # Lane decisions from merge-group-scope: `false` only when it resolved
+          # the scope and excluded that lane; empty when the lane self-scoped.
+          MG_SCOPE_RUN_GENERATED: ${{ needs.merge-group-scope.outputs.run_generated }}
+          MG_SCOPE_RUN_DART: ${{ needs.merge-group-scope.outputs.run_dart }}
+          MG_SCOPE_RUN_JOURNEYS: ${{ needs.merge-group-scope.outputs.run_journeys }}
+          MG_SCOPE_RUN_ANDROID: ${{ needs.merge-group-scope.outputs.run_android }}
+          MG_SCOPE_RUN_IOS: ${{ needs.merge-group-scope.outputs.run_ios }}
           MG_GENERATED_FILES_RESULT: ${{ needs.generated-files-merge-group.result }}
           MG_GENERATED_FILES_SCOPE_READY: ${{ needs.generated-files-merge-group.outputs.scope_ready }}
           MG_GENERATED_FILES_SELECTED: ${{ needs.generated-files-merge-group.outputs.selected }}
@@ -1588,16 +1698,24 @@ jobs:
               exit 1
             fi
             specs=(
-              "$MG_GENERATED_FILES_SCOPE_READY:$MG_GENERATED_FILES_SELECTED:$MG_GENERATED_FILES_RESULT:generated-files"
-              "$MG_ANALYZE_AND_TEST_SCOPE_READY:$MG_ANALYZE_AND_TEST_SELECTED:$MG_ANALYZE_AND_TEST_RESULT:analyze-and-test"
-              "$MG_JOURNEYS_HERMETIC_SCOPE_READY:$MG_JOURNEYS_HERMETIC_SELECTED:$MG_JOURNEYS_HERMETIC_RESULT:journeys-hermetic"
-              "$MG_ANDROID_COMPILE_SMOKE_SCOPE_READY:$MG_ANDROID_COMPILE_SMOKE_SELECTED:$MG_ANDROID_COMPILE_SMOKE_RESULT:android-compile-smoke"
-              "$MG_ANDROID_UNIT_TESTS_SCOPE_READY:$MG_ANDROID_UNIT_TESTS_SELECTED:$MG_ANDROID_UNIT_TESTS_RESULT:android-unit-tests"
-              "$MG_ANDROID_EMULATOR_CHECKS_SCOPE_READY:$MG_ANDROID_EMULATOR_CHECKS_SELECTED:$MG_ANDROID_EMULATOR_CHECKS_RESULT:android-emulator-checks"
-              "$MG_IOS_COMPILE_CHECK_SCOPE_READY:$MG_IOS_COMPILE_CHECK_SELECTED:$MG_IOS_COMPILE_CHECK_RESULT:ios-compile-check"
+              "$MG_SCOPE_RUN_GENERATED:$MG_GENERATED_FILES_SCOPE_READY:$MG_GENERATED_FILES_SELECTED:$MG_GENERATED_FILES_RESULT:generated-files"
+              "$MG_SCOPE_RUN_DART:$MG_ANALYZE_AND_TEST_SCOPE_READY:$MG_ANALYZE_AND_TEST_SELECTED:$MG_ANALYZE_AND_TEST_RESULT:analyze-and-test"
+              "$MG_SCOPE_RUN_JOURNEYS:$MG_JOURNEYS_HERMETIC_SCOPE_READY:$MG_JOURNEYS_HERMETIC_SELECTED:$MG_JOURNEYS_HERMETIC_RESULT:journeys-hermetic"
+              "$MG_SCOPE_RUN_ANDROID:$MG_ANDROID_COMPILE_SMOKE_SCOPE_READY:$MG_ANDROID_COMPILE_SMOKE_SELECTED:$MG_ANDROID_COMPILE_SMOKE_RESULT:android-compile-smoke"
+              "$MG_SCOPE_RUN_ANDROID:$MG_ANDROID_UNIT_TESTS_SCOPE_READY:$MG_ANDROID_UNIT_TESTS_SELECTED:$MG_ANDROID_UNIT_TESTS_RESULT:android-unit-tests"
+              "$MG_SCOPE_RUN_ANDROID:$MG_ANDROID_EMULATOR_CHECKS_SCOPE_READY:$MG_ANDROID_EMULATOR_CHECKS_SELECTED:$MG_ANDROID_EMULATOR_CHECKS_RESULT:android-emulator-checks"
+              "$MG_SCOPE_RUN_IOS:$MG_IOS_COMPILE_CHECK_SCOPE_READY:$MG_IOS_COMPILE_CHECK_SELECTED:$MG_IOS_COMPILE_CHECK_RESULT:ios-compile-check"
             )
             for spec in "${specs[@]}"; do
-              IFS=: read -r scope_ready selected result job_name <<< "$spec"
+              IFS=: read -r lane_selected scope_ready selected result job_name <<< "$spec"
+              if [[ "$lane_selected" == false ]]; then
+                # merge-group-scope resolved the diff and excluded this lane.
+                if [[ "$result" != skipped ]]; then
+                  echo "$job_name was excluded by merge-group-scope but reported: $result" >&2
+                  exit 1
+                fi
+                continue
+              fi
               if [[ "$scope_ready" != true ]]; then
                 echo "$job_name merge-group scope did not complete successfully" >&2
                 exit 1

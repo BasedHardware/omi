@@ -156,6 +156,7 @@ class StrictFirestoreDocument:
                 ['deleted'],
                 ['subscription'],
                 ['subscription', 'stripe_renewal_state'],
+                ['subscription', 'stripe_renewal_state', 'subscription_promo'],
                 ['v3_recording_ids'],
                 ['claims', 'deleted_spans', 'deleted', 'is_locked'],
                 ['v3_manual_end', 'deleted', 'v3_finish_requested', 'v3_finalization_finish_observed_at'],

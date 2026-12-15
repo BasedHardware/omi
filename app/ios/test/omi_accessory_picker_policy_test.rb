@@ -205,8 +205,7 @@ class OmiAccessoryPickerPolicyTest < Minitest::Test
     assert_includes plugin, 'result["bluetoothName"] = name', 'Dart maps a picked accessory with its name'
     core = plugin[plugin.index('private final class OmiAccessorySessionCore')..]
     pick = core[/func pick\(preferKnownExcluding exclude: \[String\]\?.*?\n    }\n/m]
-    assert_includes pick, 'OmiAccessoryCatalog.offered(filtering: filtering)'
-    refute_includes pick, 'OmiAccessoryCatalog.entries.map', 'every pick goes through `offered`'
+    assert_includes pick, 'OmiAccessoryCatalog.entries.map'
     discovered = plugin[/private func discovered\(_ accessory: ASDiscoveredAccessory\) \{.*?\n    }\n/m]
     refute_nil discovered
     assert_includes discovered, 'OmiAccessoryCatalog.entry(advertisedBy: accessory.bluetoothAdvertisementData)'
@@ -243,6 +242,7 @@ class OmiAccessoryPickerPolicyTest < Minitest::Test
       'func pick(preferKnownExcluding', 'private func showPicker(_ items', 'private func finishOperation(error',
       'private func diagnostics(stage', 'private static func errorCode(',
     ]).gsub('private ', '').gsub('Date()', 'SessionHarness.now')
+      .gsub('#available(iOS 26.1, *)', 'supportsFiltering')
       .gsub('CBManager.authorization', 'TestBluetooth.authorization')
     constants = %w[supersedeWindow pickerRestricted restrictedWait].map do |name|
       plugin[/^    private static let #{name}\b.*$/] or raise "missing production constant #{name}"

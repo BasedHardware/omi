@@ -258,6 +258,18 @@ def version(doc):
     return {k: m.get(k) for k in ('uid', 'generation', 'resourceVersion')}
 
 
+def image_only_version(doc):
+    if doc is None or doc['kind'] != 'HorizontalPodAutoscaler':
+        return version(doc)
+    meta = doc['metadata']
+    require(doc['apiVersion'] == 'autoscaling/v2'
+            and isinstance(meta.get('uid'), str) and re.fullmatch('[A-Za-z0-9-]+', meta['uid'])
+            and not meta.get('deletionTimestamp') and isinstance(doc.get('spec'), dict) and doc['spec'],
+            'live_identity_missing')
+    # Status writes advance resourceVersion. HPA generation tracking is feature gated.
+    return {'uid': meta['uid'], 'spec_sha256': sha(canonical(doc['spec']))}
+
+
 def release_revision(reader):
     rows = json_read(reader.run(['helm', '-n', NS, 'history', TARGET, '--max', '1', '--output', 'json']))
     require(isinstance(rows, list) and len(rows) == 1 and rows[0].get('status') == 'deployed'
@@ -313,7 +325,7 @@ def body(doc):
                      if k not in {'uid', 'resourceVersion', 'generation', 'creationTimestamp', 'managedFields'}}}
 
 
-def compare(desired, live, baseline, private_names, *, references=False):
+def compare(desired, live, baseline, private_names, *, references=False, image_only=False):
     """No raw value crosses the comparison boundary, including public-looking data."""
     require(set(desired) == set(baseline), 'overlay_document_set')
     deployments = [k for k in desired if k[1] == 'Deployment']
@@ -355,7 +367,8 @@ def compare(desired, live, baseline, private_names, *, references=False):
         if key != ident:
             require(d == baseline.get(key), 'overlay_non_env_effect')
         docs.append({'apiVersion': key[0], 'kind': key[1], 'namespace': key[2], 'name': key[3],
-                     'effect': effect(without_env(old), without_env(d)), 'live_version': version(old),
+                     'effect': effect(without_env(old), without_env(d)),
+                     'live_version': image_only_version(old) if image_only else version(old),
                      'changes': changed_paths(without_env(old), without_env(d))})
     # Full deployment/HPA bodies are compared in memory, not an env-only projection.
     return {'documents': docs, 'containers': sorted(want), 'env': rows,
@@ -500,7 +513,7 @@ def image_only_plan(reader, revision, old_image, new_image, *, attestation=None,
 
     def other_workloads():
         return [body(reader.obj('ConfigMap', 'prod-omi-backend-config', NS)),
-                body(reader.obj('Deployment', 'prod-omi-neg-coverage-exporter', 'prod-omi-monitoring'))]
+                body(reader.obj('Deployment', 'neg-coverage-exporter', 'prod-omi-monitoring'))]
 
     outside = other_workloads()
     require(all(doc is not None for doc in outside), 'image_only_scope_missing')
@@ -509,8 +522,8 @@ def image_only_plan(reader, revision, old_image, new_image, *, attestation=None,
         preview(attestation['inverse'])
         serving_pods(reader, deployment, 'backend-listen', attestation['baseline'], check_endpoints=True)
     require(other_workloads() == outside, 'image_only_scope_moved')
-    require({k: version(v) for k, v in reader.reference_objects(sorted(desired)).items()} ==
-            {k: version(v) for k, v in live.items()}, 'live_moved')
+    require({k: image_only_version(v) for k, v in reader.reference_objects(sorted(desired)).items()} ==
+            {k: image_only_version(v) for k, v in live.items()}, 'live_moved')
     require(release_revision(reader) == revision, 'release_revision_moved')
     proof = {'path': IMAGE_PATH, 'before': old_image, 'after': new_image,
              'before_manifest_sha256': sha(previous.encode()), 'after_manifest_sha256': sha(rendered.encode())}
@@ -1157,7 +1170,7 @@ def produce(request, reader, environ, root, private_file, overrides, now):
                     and (BACKEND_IMAGE_TAG.fullmatch(request['image_only_from'])
                          or request['image_only_from'].endswith('@' + prior_digest)), 'image_digest_mismatch')
             serving_pods(reader, deployment, 'backend-listen', 'gcr.io/based-hardware/backend@' + prior_digest)
-        coverage = compare(desired, live, desired, set(private_spec['keys']), references=True)
+        coverage = compare(desired, live, desired, set(private_spec['keys']), references=True, image_only=True)
         for doc in coverage['documents']:
             changed = doc['kind'] == 'Deployment' and doc['name'] == TARGET
             doc.update(effect='changed' if changed else 'same', changes=[IMAGE_PATH] if changed else [])
