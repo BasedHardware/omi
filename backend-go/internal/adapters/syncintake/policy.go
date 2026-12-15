@@ -57,6 +57,9 @@ func field[T any](m row, key string) T {
 }
 
 func inCohort(ramp row, uid, stage string) bool {
+	if stage != "prod" {
+		return false
+	}
 	const salt = "go-batch-bucket-percent"
 	envs := field[row](ramp, "envs")
 	env := field[row](envs, stage)
@@ -90,11 +93,7 @@ func (s *Store) authorize(ctx context.Context, c docstore.Live, b api.Batch, pol
 		if err != nil {
 			return err
 		}
-		ledger := "sync_content_ledger"
-		if s.Stage != "prod" {
-			ledger += "_" + s.Stage
-		}
-		prior, err := read(tx, "users", uid, ledger, b.ContentID)
+		prior, err := read(tx, "users", uid, "sync_content_ledger", b.ContentID)
 		if err != nil || prior != nil {
 			return api.ErrUnavailable
 		}

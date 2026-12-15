@@ -269,7 +269,7 @@ func TestSyncUploadRefusals(t *testing.T) {
 			case "byok":
 				f.put(t, "users/"+uploadOwner, map[string]any{"private_cloud_sync_enabled": true, "data_protection_level": "standard", "byok": map[string]any{"active": true}})
 			case "privacy":
-				if err := sessionprivacy.New(f.b.audioPool).Apply(t.Context(), sessionprivacy.Notice{UID: uploadOwner, Revision: time.Now(), Refused: true}); err != nil {
+				if err := sessionprivacy.New(f.b.audioPool).Apply(t.Context(), sessionprivacy.Notice{UID: uploadOwner, Revision: time.Unix(1800000100, 0), Refused: true}); err != nil {
 					t.Fatal(err)
 				}
 			case "sealed":
