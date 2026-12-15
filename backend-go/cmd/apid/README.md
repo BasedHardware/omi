@@ -117,6 +117,14 @@ fail startup. Other projects use the default database. For emulation, use a loop
 to enable live flags and optionally `OMI_FLAGS_FIRESTORE_DATABASE` to select
 the database. Desktop refuses provider credentials.
 
+The account-deletion gate reads `account_deletions/{uid}` through Python's
+`deletion_marker_cache` entry in that Redis: the same keys, Lua scripts and 30 s cap, with only
+an absent marker cached and Python's marker writers fencing it
+(`internal/adapters/deletionmarkercache`). `omi_apid_deletion_gate_total{result}` counts
+hits, misses, writer fences, Redis errors and `off`; `omi_apid_deletion_gate_publish_errors_total`
+counts absent answers Redis failed to store. `APID_DELETION_MARKER_CACHE=off` is the
+rollback: one Firestore read per gated request and no Redis call.
+
 `SHUTDOWN_SECONDS` (5–300, default 8) bounds API and ops shutdown together.
 The default leaves two seconds for closing clients within a ten-second stop window.
 Readiness turns unavailable first. The ops listener stays up while API requests
