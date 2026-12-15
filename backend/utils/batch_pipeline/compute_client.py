@@ -8,6 +8,7 @@ import queue
 import ssl
 import threading
 import time
+from typing import cast
 from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import Request
@@ -181,9 +182,9 @@ class ComputeClient:
                 if time.monotonic() >= self._refresh_at:
                     self._token = self._token_source()
                     self._refresh_at = time.monotonic() + 300
-                return self._token
+                return cast(str, self._token)
             if time.monotonic() >= self._admission_refresh_at:
-                self._admission_token = self._admission_source()
+                self._admission_token = cast(str, self._admission_source())
                 self._admission_refresh_at = time.monotonic() + 300
             return self._admission_token
 
