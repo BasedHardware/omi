@@ -127,6 +127,9 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 		}
 		return err
 	})
+	if err == nil && out.silent > 0 && s.ReceiptCandidates != nil {
+		s.ReceiptCandidates(ctx, uid, []string{handle})
+	}
 	if err == nil && out.silent > 0 && s.ObserveCompleted != nil {
 		s.ObserveCompleted("silent", out.silent)
 	}

@@ -73,6 +73,16 @@ spec:
             - {name: ERASE_FIRESTORE_DATABASE, value: {{ .Values.firestoreDatabaseId | quote }}}
             {{- end }}
             {{- if .Values.intake.enabled }}
+            # Same completion notes, channel and per-account gate as apid.
+            - name: REDIS_DB_HOST
+              valueFrom:
+                configMapKeyRef: {name: prod-omi-backend-config, key: REDIS_DB_HOST}
+            - {name: REDIS_DB_PORT, value: "13151"}
+            - name: REDIS_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: prod-omi-backend-secrets, key: REDIS_DB_PASSWORD}
+            - {name: OMI_FLAGS_FIRESTORE_PROJECT, value: {{ include "workerd.project" . | quote }}}
+            - {name: OMI_FLAGS_FIRESTORE_DATABASE, value: "omi-flags"}
             - {name: INTAKE_PORT, value: "10443"}
             - {name: INTAKE_TLS_CERT, value: /var/run/workerd-intake/tls.crt}
             - {name: INTAKE_TLS_KEY, value: /var/run/workerd-intake/tls.key}

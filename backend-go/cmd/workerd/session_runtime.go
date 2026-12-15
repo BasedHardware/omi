@@ -122,9 +122,14 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		closeRuntime()
 		return nil, err
 	}
+	closeWakes, err := openReceiptWakes(ctx, cfg, store, registry, logger)
+	if err != nil {
+		closeRuntime()
+		return nil, err
+	}
 	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
 	return &sessionRuntime{handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, writer: writer, records: records,
-		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, outbox: outbox, close: closeRuntime}, nil
+		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, outbox: outbox, close: func() { closeWakes(); closeRuntime() }}, nil
 }
 
 func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.Store) (operations, intakes, steps *prometheus.CounterVec) {

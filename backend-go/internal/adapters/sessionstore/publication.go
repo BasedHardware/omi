@@ -182,7 +182,7 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now tim
 		return err
 	}
 	// The session interval also includes admitted chunks without a transcript result.
-	results, err := tx.Query(ctx, `SELECT `+chunkColumns+`,
+	results, err := tx.Query(ctx, `SELECT `+chunkColumns+`,c.upload_ids,
 		EXISTS (SELECT 1 FROM session_chunks
 		    WHERE uid=$1 AND session_id=$2 AND metadata @> '{"untrusted_capture": true}')
 		FROM session_chunks c
@@ -191,12 +191,15 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now tim
 		return err
 	}
 	var chunks []rules.Captured[session.Chunk]
+	var handles []string
 	for results.Next() {
 		var c session.Chunk
-		if queryErr := results.Scan(append(chunkFields(&c), &row.Metadata.UntrustedCapture)...); queryErr != nil {
+		var ids []string
+		if queryErr := results.Scan(append(chunkFields(&c), &ids, &row.Metadata.UntrustedCapture)...); queryErr != nil {
 			results.Close()
 			return queryErr
 		}
+		handles = append(handles, ids...)
 		chunks = append(chunks, rules.Captured[session.Chunk]{Key: string(c.Key), Start: c.CaptureStart, Value: c})
 	}
 	if queryErr := results.Err(); queryErr != nil {
@@ -220,7 +223,10 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now tim
 	if err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err = tx.Commit(ctx); err == nil && s.ReceiptCandidates != nil {
+		s.ReceiptCandidates(ctx, a.Tenant(), handles)
+	}
+	return err
 }
 
 type emptyDiscarder interface {

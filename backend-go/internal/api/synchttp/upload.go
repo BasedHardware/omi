@@ -140,6 +140,9 @@ func (p Ports) claim(ctx context.Context, c apix.Call, b Batch, files []clip, re
 	}
 	if found && !repair {
 		if r.State != "staging" {
+			if r.JobID != b.JobID && !SessionHandle(r.JobID) {
+				return workerError(ErrUnavailable)
+			}
 			return p.replay(ctx, c, r)
 		}
 		if b.Received.Before(r.Expires) {
@@ -179,15 +182,17 @@ func (p Ports) stage(ctx context.Context, c apix.Call, b Batch, files []clip, to
 	if err := p.Store.Check(ctx, c); err != nil {
 		return uploadError()
 	}
-	s, err := p.Processor.Admit(ctx, c, b)
+	accepted, err := p.Processor.Admit(ctx, c, b)
 	if err != nil {
 		return workerError(err)
 	}
-	if s.State == "" || s.JobID != b.JobID || s.Poll == nil {
-		return uploadError()
+	s := accepted.Status
+	if accepted.ContentID != b.ContentID || (s.JobID != b.JobID && !SessionHandle(s.JobID)) ||
+		(b.Repair != "" && s.JobID != b.Repair) || s.State == "" || s.Poll == nil {
+		return workerError(ErrUnavailable)
 	}
 	s.Files, s.Lane = len(files), b.Lane
-	done := fields{"job_id": b.JobID, "token": token + "-accepted", "state": s.State, "total_files": s.Files,
+	done := fields{"job_id": s.JobID, "token": token + "-accepted", "state": s.State, "total_files": s.Files,
 		"total_segments": s.Segments, "poll_after_ms": *s.Poll, "lane": s.Lane, "objects": b.Objects, "received_at": b.Received}
 	won, err := p.Store.Claim(ctx, c, b.JobID, token, done)
 	if err != nil || !won {
@@ -204,6 +209,9 @@ func (p Ports) replay(ctx context.Context, c apix.Call, r receipt) output {
 		return workerError(err)
 	}
 	if !found {
+		if SessionHandle(r.JobID) {
+			return workerError(ErrUnavailable)
+		}
 		return start(r.status(), false)
 	}
 	if s.JobID != r.JobID || s.Poll == nil {
