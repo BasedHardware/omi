@@ -171,3 +171,48 @@ func TestLockedConversationPaymentDetail(t *testing.T) {
 		t.Fatalf("locked response = %+v", got)
 	}
 }
+
+// Only the capture poll reaches the list reader; every other shape stays on Python.
+func TestCapturePollGate(t *testing.T) {
+	t.Parallel()
+	poll := "include_discarded=false&limit=1&offset=0&statuses=in_progress"
+	for _, tc := range []struct {
+		query  string
+		header string
+		served bool
+	}{
+		{query: poll, served: true},
+		{query: "limit=1&statuses=in_progress", served: true},
+		{query: poll + "&unknown=1", served: true},
+		{query: poll, header: homeModeHeader},
+		{query: poll, header: listTranscriptHeader},
+		{query: "include_discarded=true&limit=1&offset=0&statuses=in_progress"},
+		{query: "include_discarded=false&limit=2&offset=0&statuses=in_progress"},
+		{query: "include_discarded=false&limit=1&offset=1&statuses=in_progress"},
+		{query: "include_discarded=false&limit=1&offset=0&statuses=in_progress,processing"},
+		{query: "include_discarded=false&limit=1&offset=0&statuses="},
+		{query: "limit=1&limit=1&statuses=in_progress"},
+		{query: "limit=1"},
+		{query: poll + "&cursor=abc"},
+		{query: poll + "&sources=omi"},
+		{query: poll + "&start_date=2026-01-01"},
+		{query: poll + "&end_date=2026-01-01"},
+		{query: poll + "&folder_id=work"},
+		{query: poll + "&starred=false"},
+	} {
+		values, err := url.ParseQuery(tc.query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, refused := decodeCapturePoll(apix.Input{
+			Query:  func(k string) []string { return values[k] },
+			Header: func(k string) string { return map[bool]string{true: "auto"}[k == tc.header] },
+		})
+		if tc.served != (refused == nil) || refused != nil && (refused.Status != 503 || refused.Reason != unavailable) {
+			t.Errorf("%s %s: refused %v", tc.query, tc.header, refused)
+		}
+		if tc.served && (f.Limit != 1 || f.Offset != 0 || f.IncludeDiscarded || f.HideHome || len(f.Statuses) != 1 || f.Statuses[0] != "in_progress") {
+			t.Errorf("%s: filter %+v", tc.query, f)
+		}
+	}
+}

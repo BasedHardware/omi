@@ -11,6 +11,10 @@ func renderPage(row Detail, now time.Time) map[string]any {
 	if row.FinishedAt != nil {
 		anchor = *row.FinishedAt
 	}
+	if row.Noise {
+		body["home_step"] = "noise"
+		return body
+	}
 	switch row.Status {
 	case "completed":
 		body["home_step"] = "ready"

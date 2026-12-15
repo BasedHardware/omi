@@ -49,16 +49,16 @@ go run ./cmd/apid --dump-routes --mode=read-only
 ```
 
 The registry includes the 23 D4 units and the nine first-party GETs from
-integrations plus two full-mode userstail routes. Its 269 routes include 143 read handlers (116 pure and 27 with
-cache access). By HTTP method these are **132 GETs**, 10 POSTs and one HEAD.
-The other 126 handlers declare mutations, including 22 GETs.
+integrations plus two full-mode userstail routes. Its 269 routes include 144 read handlers (117 pure and 27 with
+cache access). By HTTP method these are **133 GETs**, 10 POSTs and one HEAD.
+The other 125 handlers declare mutations, including 21 GETs.
 
-Of the 132 read GETs, 33 declare `auth_activity=with_activity_hooks`.
+Of the 133 read GETs, 33 declare `auth_activity=with_activity_hooks`.
 They require full mode because admission can write. The emulator hook counts
 admissions without storing device hints or recovering content. The four
 developer-key integrations routes remain outside this proof.
 
-Read-only serving admits 110 routes, including 99 GETs. It permits 87 pure
+Read-only serving admits 111 routes, including 100 GETs. It permits 88 pure
 reads and 23 cache reads approved by exact unit, method and path. The dump
 marks excluded routes with `mountable_in_mode=false`. Mixed units bind only
 the eligible subset. Selecting a full-only unit rejects the entire read-only
@@ -70,7 +70,7 @@ allowlist before any client opens.
 | appscatalog | 15 | 15 | 15 | 15 | 15 |
 | authsession | 5 | 0 | 0 | 0 | 0 |
 | chat-sessions | 9 | 5 | 5 | 5 | 5 |
-| conversations | 8 | 2 | 2 | 2 | 2 |
+| conversations | 8 | 3 | 3 | 3 | 3 |
 | desktop | 7 | 7 | 5 | 7 | 5 |
 | edge | 16 | 16 | 11 | 16 | 11 |
 | entitlements | 6 | 6 | 6 | 6 | 6 |
@@ -91,7 +91,7 @@ allowlist before any client opens.
 | users | 18 | 9 | 9 | 9 | 9 |
 | userstail | 2 | 0 | 0 | 0 | 0 |
 | workstreams | 15 | 5 | 5 | 0 | 0 |
-| **Total** | 269 | 143 | 132 | 110 | 99 |
+| **Total** | 269 | 144 | 133 | 111 | 100 |
 
 The smoke script builds Dockerfile.apid and compares the host and container
 JSON byte for byte for both inventories and the 18-unit read allowlist.

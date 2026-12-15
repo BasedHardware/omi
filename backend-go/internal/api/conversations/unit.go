@@ -78,7 +78,7 @@ type Detail struct {
 	CaptureCoverage                        string
 	ClientProcessing                       map[string]any
 	Admission                              Admission
-	Overdue, Transcribing                  bool
+	Overdue, Transcribing, Noise           bool
 	Recording, HomeHidden, Derived         *bool
 	Language, Emoji, Category              *string
 	Photos                                 []Photo
@@ -92,6 +92,8 @@ type Detail struct {
 	FolderID                               *string
 	Discarded, Starred, Locked, Compressed bool
 	Segments                               []Segment
+	// Stored holds wire fields copied from the document as Python serializes them.
+	Stored map[string]any
 }
 
 // Reader supplies the conversation read projections.

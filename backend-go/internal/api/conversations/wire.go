@@ -28,6 +28,9 @@ func Render(row Detail) map[string]any {
 	for _, key := range []string{"deferred", "imported", "meeting_treatment_eligible", "private_cloud_sync_enabled", "uses_custom_stt"} {
 		body[key] = false
 	}
+	for key, value := range row.Stored {
+		body[key] = value
+	}
 	body["id"] = row.ID
 	body["created_at"], body["updated_at"], body["arrival_at"] = row.CreatedAt, nil, row.CreatedAt
 	if !row.UpdatedAt.IsZero() {

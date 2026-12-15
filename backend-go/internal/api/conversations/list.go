@@ -23,9 +23,11 @@ type Filter struct {
 
 // Page is the result and storage progress of one scan.
 type Page struct {
-	Rows    []Detail
-	Scanned int
-	More    bool
+	Rows []Detail
+	// NextCursor is Python's signed X-Omi-Next-Cursor for the page's last scanned row.
+	NextCursor string
+	Scanned    int
+	More       bool
 }
 
 // DayCount is a hidden-row count for one local day.
@@ -54,6 +56,42 @@ type collectionReader interface {
 }
 
 const invalidFilter apix.Reason = "conversation_invalid_filter"
+
+// Request headers that change Python's answer for a list shape this unit does not serve.
+const (
+	homeModeHeader       = "X-Omi-Home-Page-Mode"
+	listTranscriptHeader = "X-Omi-Home-List-Transcript"
+)
+
+// capturePoll admits only the capture screen's poll: statuses=in_progress and limit=1, each once;
+// offset absent or 0; include_discarded absent or false; no other filter, no cursor and no Home
+// negotiation header. Every other list shape stays on Python, so the unit refuses it instead of
+// serving a page Python would not.
+func capturePoll(in apix.Input) *apix.Error {
+	exact := func(name, value string, optional bool) bool {
+		values := in.Query(name)
+		return optional && len(values) == 0 || len(values) == 1 && values[0] == value
+	}
+	ok := exact("statuses", "in_progress", false) && exact("limit", "1", false) &&
+		exact("offset", "0", true) && exact("include_discarded", "false", true)
+	for _, name := range []string{"cursor", "sources", "start_date", "end_date", "folder_id", "starred"} {
+		ok = ok && len(in.Query(name)) == 0
+	}
+	for _, name := range []string{homeModeHeader, listTranscriptHeader} {
+		ok = ok && in.Header(name) == ""
+	}
+	if !ok {
+		return &apix.Error{Status: 503, Reason: unavailable, Detail: "Conversation projection unavailable"}
+	}
+	return nil
+}
+
+func decodeCapturePoll(in apix.Input) (Filter, *apix.Error) {
+	if refused := capturePoll(in); refused != nil {
+		return Filter{}, refused
+	}
+	return decodeFilter(true)(in)
+}
 
 func badFilter(detail string) *apix.Error {
 	return &apix.Error{Status: 400, Reason: invalidFilter, Detail: detail}
@@ -249,8 +287,11 @@ func decodeNoise(in apix.Input) (NoiseQuery, *apix.Error) {
 func collectionRoutes(reader collectionReader, policy apix.Policy, clk clock.Clock) []apix.Route {
 	counts := policy
 	counts.Effect = apix.EffectPureRead
+	// Go answers locked rows as locked and records no activity, so the list is a pure read.
+	list := counts
+	list.Headers = []string{homeModeHeader, listTranscriptHeader}
 	return []apix.Route{
-		{Method: "GET", Pattern: "/v1/conversations", Policy: policy, Handle: apix.Typed(decodeFilter(true),
+		{Method: "GET", Pattern: "/v1/conversations", Policy: list, Handle: apix.Typed(decodeCapturePoll,
 			func(ctx context.Context, call apix.Call, f Filter) (Page, error) {
 				f.Now = clk.Now()
 				page, err := reader.List(ctx, call, f)
@@ -261,10 +302,14 @@ func collectionRoutes(reader collectionReader, policy apix.Policy, clk clock.Clo
 				for _, row := range page.Rows {
 					rows = append(rows, renderPage(row, now))
 				}
-				return apix.Output{Body: rows, Header: map[string]string{
+				header := map[string]string{
 					"X-Omi-Conversation-Page-Size": strconv.Itoa(page.Scanned),
 					"X-Omi-Has-More":               strconv.FormatBool(page.More),
-				}}
+				}
+				if page.More && page.NextCursor != "" {
+					header["X-Omi-Next-Cursor"] = page.NextCursor
+				}
+				return apix.Output{Body: rows, Header: header}
 			})},
 		{Method: "GET", Pattern: "/v1/conversations/count", Policy: counts, Handle: apix.Typed(decodeFilter(false),
 			func(ctx context.Context, call apix.Call, f Filter) (map[string]any, error) {
