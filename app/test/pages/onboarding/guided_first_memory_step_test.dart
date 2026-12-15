@@ -22,6 +22,7 @@ import 'package:omi/utils/analytics/registry/events.g.dart';
 import '../../helpers/render_shells.dart';
 import 'package:omi/ui/components/omi_button.dart';
 import 'package:omi/ui/components/omi_filter_chip.dart';
+import 'package:omi/ui/components/omi_spinner.dart';
 
 class _Capture implements ActivationCapture {
   _Capture({this.result = ActivationStart.listening, this.conversationId, this.discarded = false});
@@ -82,13 +83,20 @@ class _TimedCapture extends _Capture implements TimedLiveText {
   }
 
   @override
-  String liveTextSince(DateTime since) => _words.where((w) => !w.$1.isBefore(since)).map((w) => w.$2).join(' ');
+  LiveTextMark markLiveText() => LiveTextMark(at: DateTime.now());
+
+  @override
+  String liveTextSince(LiveTextMark mark) => _words.where((w) => !w.$1.isBefore(mark.at)).map((w) => w.$2).join(' ');
 }
 
 /// A capture that counts its audio, as the real one does: [arrive] is one piece of audio coming in.
 class _CountingCapture extends _Capture implements CountsAudioArrival {
   @override
   int audioArrivals = 0;
+
+  /// The Omi is connected and recording; false once it disconnects or is paused.
+  @override
+  bool streaming = true;
 
   void arrive() => audioArrivals++;
 }
@@ -800,6 +808,56 @@ void main() {
       await _leave(tester);
     });
 
+    testWidgets('audio that arrived while listening was starting counts: a quiet pause after it is normal',
+        (tester) async {
+      final capture = _CountingCapture()..audioArrivals = 3; // arrived during start, then silence
+      await tester.pumpWidget(_app(GuidedFirstMemoryStep(
+        deviceConnected: true,
+        capture: capture,
+        onDone: ({required bool made}) {},
+      )));
+      final l10n = AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
+      await tester.tap(find.text(l10n.guidedFirstMemoryLetsGo));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 30));
+      expect(find.text(cantHear(tester)), findsNothing);
+      await _leave(tester);
+    });
+
+    testWidgets('after audio has flowed, a long quiet pause is normal: never "can\'t hear"', (tester) async {
+      // A real Omi sends nothing at all in silence (its microphone sleeps): reading the next question
+      // or thinking after Back used to flip the box to "can't hear" after 15 s.
+      final capture = await listen(tester);
+      capture.arrive();
+      await tester.pump(const Duration(seconds: 60));
+      expect(find.text(cantHear(tester)), findsNothing);
+      expect(find.text(listening(tester)), findsOneWidget);
+      await _leave(tester);
+    });
+
+    testWidgets('once audio has flowed, an Omi no longer recording for 5 s says it can\'t hear; a blip never does',
+        (tester) async {
+      final capture = await listen(tester);
+      capture.arrive();
+      await tester.pump(const Duration(seconds: 1));
+      // A short Bluetooth blip.
+      capture.streaming = false;
+      await tester.pump(const Duration(seconds: 3));
+      capture.streaming = true;
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.text(cantHear(tester)), findsNothing);
+      // Disconnected (or paused) for good.
+      capture.streaming = false;
+      await tester.pump(GuidedFirstMemoryStep.lostAfter + const Duration(seconds: 1));
+      expect(find.text(cantHear(tester)), findsOneWidget);
+      // Back and recording: Listening again.
+      capture.streaming = true;
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text(listening(tester)), findsOneWidget);
+      expect(find.text(cantHear(tester)), findsNothing);
+      await _leave(tester);
+    });
+
     testWidgets('a capture that cannot count its audio keeps saying Listening', (tester) async {
       await tester.pumpWidget(_app(GuidedFirstMemoryStep(
         deviceConnected: true,
@@ -838,6 +896,32 @@ void main() {
     // A real sentence still turns Next on.
     capture.audio.value = 0.6;
     await tester.pump(const Duration(milliseconds: 1100));
+    expect(next().onPressed, isNotNull);
+    await _leave(tester);
+  });
+
+  testWidgets('a meter held at a loud level with no new audio never turns Next on', (tester) async {
+    // On a real Omi the meter stayed at the last loud packet once the pendant went quiet, and Done
+    // turned on in silence before anyone spoke.
+    final capture = _CountingCapture();
+    await tester.pumpWidget(_app(GuidedFirstMemoryStep(
+      deviceConnected: true,
+      capture: capture,
+      onDone: ({required bool made}) {},
+    )));
+    final l10n = AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
+    await tester.tap(find.text(l10n.guidedFirstMemoryLetsGo));
+    await tester.pump();
+    OmiButton next() => tester.widget<OmiButton>(find.byKey(const Key('guided_first_memory_next')));
+    capture.arrive();
+    capture.audio.value = 0.6; // the last loud packet, then nothing
+    await tester.pump(const Duration(seconds: 3));
+    expect(next().onPressed, isNull, reason: 'a held level with no audio arriving is silence, not speech');
+    // Real speech: loud, and audio keeps arriving.
+    for (var i = 0; i < 12; i++) {
+      capture.arrive();
+      await tester.pump(const Duration(milliseconds: 100));
+    }
     expect(next().onPressed, isNotNull);
     await _leave(tester);
   });
@@ -1006,6 +1090,19 @@ void main() {
       ready = true;
       await tester.pump(const Duration(seconds: 10));
       expect(find.text('You like to be called Sam'), findsOneWidget);
+      await _leave(tester);
+    });
+
+    testWidgets('once checking stops, nothing spins: the spinner goes with the "show up here" note', (tester) async {
+      await pumpStep(tester, [_none]);
+      final l10n = l10nOf(tester);
+      await tester.pump(GuidedFirstMemoryStep.saveWindow);
+      expect(find.byType(OmiSpinner), findsOneWidget);
+      expect(find.text(l10n.guidedFirstMemoryStillNote), findsOneWidget);
+      await tester.pump(const Duration(minutes: 3));
+      expect(find.byType(OmiSpinner), findsNothing, reason: 'a spinner after checking stopped would spin forever');
+      expect(find.text(l10n.guidedFirstMemoryStillNote), findsNothing);
+      expect(find.byKey(const Key('guided_first_memory_primary')), findsOneWidget, reason: 'Continue is still there');
       await _leave(tester);
     });
 

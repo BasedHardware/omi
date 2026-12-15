@@ -86,8 +86,18 @@ class GuidedFirstMemoryStep extends StatefulWidget {
   /// How long Saving waits for memories before it says "still writing" (or "couldn't load").
   static const saveWindow = Duration(seconds: 45);
 
-  /// How long with no audio arriving before the box says Omi can't hear yet.
+  /// How long with no live audio at all since listening began before the box says Omi can't hear
+  /// yet (the Omi is off, far away, or still sending older recordings).
   static const noAudioAfter = Duration(seconds: 15);
+
+  /// Once audio has flowed, silence is normal (an Omi sends nothing in silence); the box says Omi
+  /// can't hear only after it has stopped recording through this phone (disconnected or paused)
+  /// for this long, so a short Bluetooth blip never shows it.
+  static const lostAfter = Duration(seconds: 5);
+
+  /// Meter samples count as voice only while new audio keeps arriving within this long: an Omi
+  /// stops sending in silence, and a capture's meter can hold the last loud level until it notices.
+  static const audioFresh = Duration(milliseconds: 300);
 
   /// When Saving also offers Continue, so nobody is stuck watching it.
   static const continueAfter = Duration(seconds: 15);
@@ -120,9 +130,9 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
   /// Where the live words stood when the current question opened: each question shows only its own.
   int _questionStart = 0;
 
-  /// True after [GuidedFirstMemoryStep.noAudioAfter] with no audio arriving at all: the box says Omi
-  /// can't hear yet instead of "Listening" (a quiet room still sends quiet audio, so it never shows
-  /// for silence alone).
+  /// True after [GuidedFirstMemoryStep.noAudioAfter] with no live audio since listening began, or
+  /// after [GuidedFirstMemoryStep.lostAfter] with the Omi no longer recording: the box says Omi can't
+  /// hear yet instead of "Listening". Silence after audio has flowed never shows it.
   final ValueNotifier<bool> _noAudio = ValueNotifier(false);
   Timer? _audioWatch;
 
@@ -131,8 +141,9 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
   /// has a voice profile or the capture cannot say.
   ValueListenable<double>? _voiceGoal;
 
-  /// When the open question appeared: its words are the ones spoken after this.
-  DateTime? _questionOpenedAt;
+  /// Where the live words stood when the open question appeared: its words are the ones said after
+  /// it (see [LiveTextMark]).
+  LiveTextMark? _questionMark;
   final ValueNotifier<String> _questionWords = ValueNotifier('');
 
   /// Each spoken question's last answer, so coming back to it shows that answer (and Next) until the
@@ -214,10 +225,10 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
   /// otherwise by length, from where the text stood when the question opened.
   void _onWords() {
     final capture = _capture;
-    final opened = _questionOpenedAt;
+    final mark = _questionMark;
     final String fresh;
-    if (capture is TimedLiveText && opened != null) {
-      fresh = (capture as TimedLiveText).liveTextSince(opened).trim();
+    if (capture is TimedLiveText && mark != null) {
+      fresh = (capture as TimedLiveText).liveTextSince(mark).trim();
     } else {
       final text = capture.liveText.value;
       fresh = text.length <= _questionStart ? '' : text.substring(_questionStart).trimLeft();
@@ -232,7 +243,8 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
     final leaving = _questionWords.value.trim();
     if (leaving.isNotEmpty && _screen != _Screen.welcome) _lastAnswer[_current] = leaving;
     _questionStart = _capture.liveText.value.length;
-    _questionOpenedAt = DateTime.now();
+    final capture = _capture;
+    _questionMark = capture is TimedLiveText ? (capture as TimedLiveText).markLiveText() : null;
     final next = switch (screen) {
       _Screen.name => GuidedQuestion.name,
       _Screen.help => GuidedQuestion.help,
@@ -259,8 +271,21 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
     const tick = GuidedFirstMemoryStep.voiceTick;
     final windowTicks = GuidedFirstMemoryStep.voiceWindow.inMilliseconds ~/ tick.inMilliseconds;
     final neededTicks = GuidedFirstMemoryStep.voiceToGo.inMilliseconds ~/ tick.inMilliseconds;
+    final capture = _capture;
+    final counter = capture is CountsAudioArrival ? capture as CountsAudioArrival : null;
+    final freshTicks = GuidedFirstMemoryStep.audioFresh.inMilliseconds ~/ tick.inMilliseconds;
+    var arrivals = counter?.audioArrivals ?? 0;
+    var sinceAudio = freshTicks + 1;
     _voiceTimer = Timer.periodic(tick, (timer) {
-      _recentTicks.add(_capture.level.value >= GuidedFirstMemoryStep.speechLevel);
+      // A meter can hold the last loud level once an Omi stops sending in silence: only a tick with
+      // audio arriving lately can be voice.
+      if (counter != null) {
+        final now = counter.audioArrivals;
+        sinceAudio = now == arrivals ? sinceAudio + 1 : 0;
+        arrivals = now;
+      }
+      final audioLately = counter == null || sinceAudio <= freshTicks;
+      _recentTicks.add(audioLately && _capture.level.value >= GuidedFirstMemoryStep.speechLevel);
       if (_recentTicks.length > windowTicks) _recentTicks.removeAt(0);
       if (_recentTicks.where((voiced) => voiced).length < neededTicks) return;
       timer.cancel();
@@ -373,21 +398,25 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
     }
   }
 
-  /// Checks once a second whether any audio arrived; only a capture that counts its audio
-  /// ([CountsAudioArrival]) can tell, so any other keeps saying "Listening".
+  /// Checks once a second whether Omi can hear; only a capture that counts its audio
+  /// ([CountsAudioArrival]) can tell, so any other keeps saying "Listening". Before any live audio,
+  /// [GuidedFirstMemoryStep.noAudioAfter] of nothing means the Omi is off, far away or still sending
+  /// older recordings. After it, silence is normal (an Omi sends nothing in silence): only the Omi no
+  /// longer recording for [GuidedFirstMemoryStep.lostAfter] says so.
   void _watchAudio() {
     final capture = _capture;
     if (capture is! CountsAudioArrival) return;
     final counter = capture as CountsAudioArrival;
-    var seen = counter.audioArrivals;
-    var quiet = Duration.zero;
+    var waiting = Duration.zero;
+    var lost = Duration.zero;
     const every = Duration(seconds: 1);
     _audioWatch?.cancel();
     _audioWatch = Timer.periodic(every, (_) {
-      final now = counter.audioArrivals;
-      quiet = now == seen ? quiet + every : Duration.zero;
-      seen = now;
-      _noAudio.value = quiet >= GuidedFirstMemoryStep.noAudioAfter;
+      // Any live audio since the capture started counts, also what came while it was starting.
+      final flowed = counter.audioArrivals > 0;
+      waiting = flowed ? Duration.zero : waiting + every;
+      lost = flowed && !counter.streaming ? lost + every : Duration.zero;
+      _noAudio.value = waiting >= GuidedFirstMemoryStep.noAudioAfter || lost >= GuidedFirstMemoryStep.lostAfter;
     });
   }
 

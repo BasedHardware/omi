@@ -128,21 +128,61 @@ abstract class VoiceEnrollProgress {
   ValueListenable<double> get enrollProgress;
 }
 
-/// A capture that can say when each of its words was spoken, so a step that asks several questions
-/// in one recording shows each question only its own words. Cutting [ActivationCapture.liveText] by
-/// length is not safe: the server's words replace the phone's, so the text can shrink or grow.
-abstract class TimedLiveText {
-  /// The words of [ActivationCapture.liveText] that started at or after [since], in the same order.
-  String liveTextSince(DateTime since);
+/// Where the live words stood at one moment (a question opening), so the words said after it can be
+/// told apart later. The server's words are placed on the server's own timeline, never the phone's
+/// clock: an Omi stops sending audio in silence, so the server's times skip pauses and fall behind
+/// the clock.
+class LiveTextMark {
+  LiveTextMark({
+    required this.at,
+    this.conversationStartedAt,
+    this.textBySegment = const {},
+    this.end = 0,
+  });
+
+  /// The phone's clock at the mark: the phone's own recogniser words are placed by it.
+  final DateTime at;
+
+  /// The server conversation open at the mark. Another one later means the server rolled over (a
+  /// long quiet ends a conversation), so every word in it came after the mark.
+  final DateTime? conversationStartedAt;
+
+  /// Each server segment's text at the mark. The server can add later speech to the end of an
+  /// earlier segment (same speaker within a few seconds of audio, or an unfinished sentence), so only
+  /// what was added after the mark counts.
+  final Map<String, String> textBySegment;
+
+  /// Where the server's timeline stood at the mark: the latest segment end, or later where the audio
+  /// that arrived since shows it (see [PipelineActivationCapture.markLiveText]). A segment first
+  /// seen later that starts before it is older speech: re-sent, split, or still being written when
+  /// the question opened (say, words spoken just before a quick Back), not a new answer.
+  final double end;
 }
 
-/// A capture that counts the live audio coming in, so a step can tell "nothing arrives" (the Omi is
-/// off, far away, or busy sending older recordings) from a quiet room, which still sends quiet audio.
+/// A capture that can say which of its words came after a moment, so a step that asks several
+/// questions in one recording shows each question only its own words. Cutting
+/// [ActivationCapture.liveText] by length is not safe: the server's words replace the phone's, so the
+/// text can shrink or grow.
+abstract class TimedLiveText {
+  /// Where the live words stand now.
+  LiveTextMark markLiveText();
+
+  /// The words of [ActivationCapture.liveText] said after [mark], in the same order.
+  String liveTextSince(LiveTextMark mark);
+}
+
+/// A capture that counts the live audio coming in, so a step can tell "no live audio yet" (the Omi is
+/// off, far away, or busy sending older recordings) from a quiet room. An Omi sends nothing at all
+/// in silence (its microphone sleeps), so a pause after audio has flowed is normal, not a fault.
 abstract class CountsAudioArrival {
   /// How many pieces of live audio have arrived since [ActivationCapture.start]; it only grows. Only
   /// the live audio stream counts: older recordings come over the separate storage stream
   /// (`getBleStorageBytesListener`), never through the device audio tap.
   int get audioArrivals;
+
+  /// Whether the Omi is still connected and recording through this phone. False once it
+  /// disconnects or is paused: then silence is no longer just a quiet room.
+  bool get streaming;
 }
 
 /// A capture that can end the recording that made [ActivationCapture.start] return
@@ -337,11 +377,52 @@ class PipelineActivationCapture
     return (seconds > said ? seconds : said).clamp(0.0, 0.99);
   }
 
-  /// The server's words heard so far, counted once each time they change (not on every packet).
+  /// The server's words heard so far, counted once each time they change (not on every packet). It
+  /// never goes down: it keeps the words of a conversation the server rolled over mid-dictation (a
+  /// long quiet ends one), and the most ever counted while the server rewrites its words, so a bar
+  /// that said "Got your voice" stays full and the voice is still saved on Done.
   int _heardWords = 0;
+
+  /// The words the voice sample is judged on: [_heardWords].
+  @visibleForTesting
+  int get voiceWords => _heardWords;
+
+  /// The dictation's words by server segment, and the conversation each segment was first seen in.
+  /// A segment is counted once whatever order a roll's updates arrive in; one gone from its own
+  /// conversation was merged or rewritten away (its words live on elsewhere), while one gone because
+  /// the server rolled over keeps its words.
+  final Map<String, int> _segmentWords = {};
+  final Map<String, DateTime?> _segmentConversation = {};
+
+  /// The conversation the words are being counted in, to notice a roll.
+  DateTime? _countedConversation;
+
+  /// Seconds of the Omi's audio decoded since listening began. The server's timeline advances by the
+  /// same audio (it gets every packet this phone gets, and nothing in silence), so the two differ by
+  /// a fixed amount within a conversation.
+  double _audioSeconds = 0;
+
+  /// How far the server's timeline leads [_audioSeconds] in the current conversation, measured when
+  /// its newest written audio last moved: that end is audio the server already had, so the measure is
+  /// never more than the true lead. Taken from the newest end only, so if the server ever falls
+  /// behind (audio it never got) the next segment brings it down. Null until a segment says, and
+  /// again after a roll.
+  double? _streamLead;
+  double _streamLeadEnd = double.negativeInfinity;
+
+  /// How far past the mark (seconds on the server's timeline) a segment must reach to hold speech from
+  /// after it, beyond the second or so the server's timeline can be ahead of what the mark knew.
+  @visibleForTesting
+  static const spansPastMark = 1.5;
+
+  /// The most the audio since the last written words can move the mark past them: speech still being
+  /// written is a few seconds at most, and a wrong lead can never hide more than this of new words.
+  @visibleForTesting
+  static const maxUnwritten = 8.0;
 
   /// The bar's next value: it only moves forward while filling, so it never shrinks as the server's
   /// words settle, but it leaves "full" if the sample would no longer be saved, so "done" stays true.
+  /// (Every input only grows, so in practice a full bar stays full.)
   @visibleForTesting
   static double nextEnrollProgress(double current, double computed) {
     if (computed >= 1) return 1;
@@ -404,6 +485,17 @@ class PipelineActivationCapture
   int get audioArrivals => _audioArrivals;
   int _audioArrivals = 0;
 
+  @override
+  bool get streaming => _listening && _isDeviceRecording;
+
+  /// An Omi sends nothing in silence, so the meter would stay at the last loud packet: with no new
+  /// audio between two checks it drops to zero.
+  Timer? _meterWatch;
+  int _meterSeen = 0;
+
+  @visibleForTesting
+  static const meterQuietAfter = Duration(milliseconds: 250);
+
   /// Eases toward [target] so the meter moves with speech without flickering.
   void _meter(double target) {
     final next = _level.value * 0.6 + target.clamp(0.0, 1.0) * 0.4;
@@ -445,36 +537,138 @@ class PipelineActivationCapture
   void _onCapture() {
     if (!_listening) return;
     final segments = _capture.segments;
+    final conversation = _capture.liveTranscriptStartedAt;
+    // Another conversation means the server rolled over (a long quiet ends one): its words are all new,
+    // and the words already counted stay counted.
+    final rolled = conversation != null && _countedConversation != null && conversation != _countedConversation;
+    if (conversation != null) _countedConversation = conversation;
+    if (rolled) {
+      _startIndex = 0;
+      _streamLead = null;
+      _streamLeadEnd = double.negativeInfinity;
+    }
     // Fewer segments than when we started means the conversation was reset: all of them are new.
     if (segments.length < _startIndex) _startIndex = 0;
     final start = _startIndex;
-    _heardText.value = segments.skip(start).map((s) => s.text.trim()).where((t) => t.isNotEmpty).join(' ');
+    final current = segments.skip(start).toList();
+    _heardText.value = current.map((s) => s.text.trim()).where((t) => t.isNotEmpty).join(' ');
     _live.value = [_heard, _phoneWords(segments)].where((t) => t.isNotEmpty).join(' ');
-    _heardWords = _wordsOf(_heard).length;
+    _countWords(current);
+    _learnStreamLead(current);
     _moveEnroll();
   }
 
+  static final _space = RegExp(r'\s+');
+
+  static List<String> _tokens(String text) {
+    final trimmed = text.trim();
+    return trimmed.isEmpty ? const [] : trimmed.split(_space);
+  }
+
+  void _countWords(List<TranscriptSegment> current) {
+    final present = <String>{};
+    for (final s in current) {
+      present.add(s.id);
+      // A segment keeps the conversation it was first seen in, so old segments still on screen when
+      // a roll is announced are never counted again under the new conversation.
+      _segmentConversation.putIfAbsent(s.id, () => _countedConversation);
+      _segmentWords[s.id] = _wordsOf(s.text).length;
+    }
+    _segmentWords.removeWhere((id, _) => !present.contains(id) && _segmentConversation[id] == _countedConversation);
+    final total = _segmentWords.values.fold<int>(0, (sum, n) => sum + n);
+    if (total > _heardWords) _heardWords = total;
+  }
+
+  void _learnStreamLead(List<TranscriptSegment> current) {
+    if (_audioSeconds <= 0) return;
+    var newest = double.negativeInfinity;
+    for (final s in current) {
+      if (s.end.isFinite && s.end > newest) newest = s.end;
+    }
+    // Only when the newest written audio moves: between segments the audio keeps coming while the
+    // words stay put, which says nothing new about the lead.
+    if (newest <= _streamLeadEnd) return;
+    _streamLeadEnd = newest;
+    _streamLead = newest - _audioSeconds;
+  }
+
   @override
-  String liveTextSince(DateTime since) {
+  LiveTextMark markLiveText() {
+    final texts = <String, String>{};
+    var end = 0.0;
+    if (_listening) {
+      for (final s in _capture.segments) {
+        texts[s.id] = s.text;
+        if (s.end.isFinite && s.end > end) end = s.end;
+      }
+      // Speech the server has heard but not written yet (it lags by a second or two) still belongs
+      // before the mark. The audio since the last segment says how far its timeline has got; the
+      // estimate is never ahead of it, so words said after the mark are never left out.
+      final lead = _streamLead;
+      if (lead != null) {
+        final heardUpTo = math.min(_audioSeconds + lead, end + maxUnwritten);
+        if (heardUpTo > end) end = heardUpTo;
+      }
+    }
+    return LiveTextMark(
+      at: DateTime.now(),
+      // Between conversations (a long quiet just closed one, the next has not begun) the mark keeps
+      // the last one seen, so the next conversation still reads as new and all its words show.
+      conversationStartedAt: _capture.liveTranscriptStartedAt ?? _countedConversation,
+      textBySegment: texts,
+      end: end,
+    );
+  }
+
+  @override
+  String liveTextSince(LiveTextMark mark) {
     if (!_listening) return '';
     final segments = _capture.segments;
-    final start = segments.length < _startIndex ? 0 : _startIndex;
-    final origin = _capture.liveTranscriptStartedAt;
-    // The server's words are timed from the conversation's start; untimed ones (no start known
-    // yet, or a broken time, as LivePreviewCoverage skips) cannot be placed, so they stay out
-    // rather than show under the wrong question.
-    final server = origin == null
-        ? ''
-        : segments
-            .skip(start)
-            .where(
-                (s) => s.start.isFinite && !origin.add(Duration(microseconds: (s.start * 1e6).round())).isBefore(since))
-            .map((s) => s.text.trim())
-            .where((t) => t.isNotEmpty)
-            .join(' ');
+    final conversation = _capture.liveTranscriptStartedAt;
+    // A conversation that began after the mark (the server rolled over) holds only later words. A mark
+    // taken before the server named any conversation is not a roll: the segments there are placed
+    // one by one below, and the audio from before the dictation stays out.
+    final marked = mark.conversationStartedAt;
+    final rolled = conversation != null && marked != null && conversation != marked;
+    final start = rolled || segments.length < _startIndex ? 0 : _startIndex;
+    final server = <String>[];
+    for (final s in segments.skip(start)) {
+      final tokens = _tokens(s.text);
+      if (tokens.isEmpty) continue;
+      if (rolled) {
+        server.add(tokens.join(' '));
+        continue;
+      }
+      // Reaching well past the mark on the server's timeline, a segment holds speech from after it.
+      final reachesPast = s.end.isFinite && s.end >= mark.end + spansPastMark;
+      final before = mark.textBySegment[s.id];
+      if (before != null) {
+        final old = _tokens(before);
+        if (tokens.length > old.length) {
+          // Speech the server added to the end of a segment that was already there.
+          server.add(tokens.skip(old.length).join(' '));
+        } else if (reachesPast) {
+          // Rewritten as new speech joined it (no longer than before): what differs from the start of
+          // the earlier text is new.
+          var same = 0;
+          while (same < old.length && same < tokens.length && old[same] == tokens[same]) {
+            same++;
+          }
+          if (same < tokens.length) server.add(tokens.skip(same).join(' '));
+        }
+        continue;
+      }
+      // A segment first seen after the mark: new, unless the server's own times place it wholly
+      // before the mark (older speech re-sent, split, or still being written when the question
+      // opened). One that began before but reaches well past it holds new speech too, so it shows
+      // rather than hide those words. One with a broken time cannot be placed and stays out.
+      if (!s.start.isFinite) continue;
+      if (s.start >= mark.end || reachesPast) server.add(tokens.join(' '));
+    }
     final listening = _listeningSince;
+    final since = mark.at;
     final phone = _phoneWords(segments, since: listening == null || since.isAfter(listening) ? since : listening);
-    return [server, phone].where((t) => t.isNotEmpty).join(' ');
+    return [...server, phone].where((t) => t.isNotEmpty).join(' ');
   }
 
   /// The phone recogniser's words since the dictation began (or since [since], when untimed words
@@ -531,10 +725,19 @@ class PipelineActivationCapture
         _capture.deviceAudioTap = (packet) {
           _audioArrivals++;
           _meter(_packetLevel(packet));
-          if (!keepVoice) return;
+          // Decoded for every reader, also one whose voice Omi already knows: the seconds of audio
+          // place each guided question on the server's timeline. Only a new voice is kept.
           final pcm = _pendantPcm(packet);
-          if (pcm != null) _keepVoice(pcm);
+          if (pcm == null) return;
+          _audioSeconds += pcm.length / _bytesPerSecond;
+          if (keepVoice) _keepVoice(pcm);
         };
+        _meterWatch?.cancel();
+        _meterSeen = _audioArrivals;
+        _meterWatch = Timer.periodic(meterQuietAfter, (_) {
+          if (_audioArrivals == _meterSeen) _level.value = 0;
+          _meterSeen = _audioArrivals;
+        });
         // First run: the Omi has been listening since it connected (unboxing, the screens before
         // this one). Close that first, so the dictation is a conversation of its own. A standalone
         // page never closes a conversation here: one with words in it made [_busy] true above.
@@ -548,6 +751,7 @@ class PipelineActivationCapture
       if (_cancelled) return ActivationStart.failed;
       _capture.suppressShortCaptureNotice = true;
       _startIndex = _capture.segments.length;
+      _countedConversation = _capture.liveTranscriptStartedAt;
       _listeningSince = DateTime.now();
       _listening = true;
       // omi-perf-allow: unselected-provider-listener -- Follow capture edges and in-place transcript updates.
@@ -558,6 +762,12 @@ class PipelineActivationCapture
       return ActivationStart.listening;
     } catch (e) {
       Logger.debug('Activation capture could not start: $e');
+      // Nothing listens after a failed start: the meter's timer and the audio tap go with it.
+      if (!_listening) {
+        _meterWatch?.cancel();
+        _meterWatch = null;
+        if (_device) _capture.deviceAudioTap = null;
+      }
       return ActivationStart.failed;
     }
   }
@@ -685,6 +895,8 @@ class PipelineActivationCapture
     _preview?.setScreenCapture(false, language: _language);
     _preview = null;
     _capture.deviceAudioTap = null;
+    _meterWatch?.cancel();
+    _meterWatch = null;
     _capture.suppressShortCaptureNotice = false;
     _level.value = 0;
     _opus?.destroy();
@@ -701,9 +913,9 @@ class PipelineActivationCapture
 
   /// Uploads the dictation as the reader's voice profile, in the background: it never holds up the
   /// notes, and a failure only means the Home card or Settings asks for it later.
-  Future<void> _enrollVoice(Uint8List pcm, String heard) async {
+  Future<void> _enrollVoice(Uint8List pcm, int words) async {
     if (!_learnsVoice) return;
-    if (!worthEnrolling(pcmBytes: pcm.length, voicedSeconds: _voicedSeconds, words: _wordsOf(heard).length)) return;
+    if (!worthEnrolling(pcmBytes: pcm.length, voicedSeconds: _voicedSeconds, words: words)) return;
     File? file;
     try {
       final directory = await getTemporaryDirectory();
@@ -761,7 +973,9 @@ class PipelineActivationCapture
         _handBack();
         return ActivationResult(transcript: transcript);
       }
-      unawaited(_enrollVoice(_voice.takeBytes(), transcript));
+      // Every word of the dictation counts, also those of a conversation the server rolled over: the
+      // same count that filled the bar.
+      unawaited(_enrollVoice(_voice.takeBytes(), _heardWords));
       // Ends the conversation now instead of after the usual silence, and adds it to Home.
       await _capture.forceProcessingCurrentConversation();
       _handBack();

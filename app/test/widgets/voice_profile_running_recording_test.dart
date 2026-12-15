@@ -121,6 +121,15 @@ class _Capture extends CaptureProvider {
   @override
   Future<void> restoreBatchModeAfterOnboarding() async => calls.add('restoreBatch');
 
+  /// The codec the Omi's audio arrives in, when a test needs one (raw PCM keeps the voice sample).
+  BleAudioCodec? tapCodec;
+
+  @override
+  BleAudioCodec get pendantTapCodec => tapCodec ?? super.pendantTapCodec;
+
+  /// Closing the conversation before the dictation throws, as a network failure would.
+  bool forceProcessingFails = false;
+
   /// End clears the conversation the way the real close does once the audio is handed over.
   bool endClears = false;
 
@@ -162,6 +171,7 @@ class _Capture extends CaptureProvider {
   Future<void> forceProcessingCurrentConversation(
       {bool manualFinish = false, String? liveConversationId, int? pendantEndPacket, DateTime? tappedAt}) async {
     calls.add(manualFinish ? 'forceProcessing(manual)' : 'forceProcessing');
+    if (forceProcessingFails) throw StateError('could not close the conversation');
     if (endClears) {
       segments = [];
       conversationStartedAt = null;
@@ -411,49 +421,385 @@ void main() {
       await page.cancel();
     });
 
-    test('words since a moment: each guided question gets only what was said after it opened', () async {
+    test('words since a mark: each guided question gets only what was said after it opened', () async {
       final conversations = ConversationProvider(isSignedIn: () => false);
       final page = PipelineActivationCapture.withProviders(capture, conversations, HomeProvider(),
           expectDevice: true, standalone: true);
       expect(await page.start(), ActivationStart.listening);
       await pumpEventQueue();
-      final began = DateTime.now();
+      // The first answer was ten seconds ago.
+      final began = DateTime.now().subtract(const Duration(seconds: 10));
       capture.conversationStartedAt = began;
-      TranscriptSegment said(String id, String text, double start) => TranscriptSegment(
-            id: id,
-            text: text,
-            speaker: 'SPEAKER_00',
-            isUser: true,
-            personId: null,
-            translations: [],
-            start: start,
-            end: start + 2,
-          );
-      // The first answer at 0 s; the third question opened at 8 s and its answer began at 10 s.
-      capture.segments = [said('s1', 'Love pizza and anything spicy.', 0), said('s2', 'Call the plumber.', 10)];
-      // The phone's words for the first answer, not yet replaced, and new ones for the third.
+      capture.segments = [_said('s1', 'Love pizza and anything spicy.', 0)];
       engine.emit('p1', 'Uh pizza and anything spicy', false,
           startedAt: began.add(const Duration(seconds: 1)), endedAt: began.add(const Duration(seconds: 3)));
-      engine.emit('p2', 'on Monday', false,
-          startedAt: began.add(const Duration(seconds: 13)), endedAt: began.add(const Duration(seconds: 14)));
+      capture.notifyListeners();
       await pumpEventQueue();
-      final third = began.add(const Duration(seconds: 8));
+      final first = LiveTextMark(at: began, conversationStartedAt: began);
+      // The third question opens; the phone's words for the first answer are still on screen.
+      final third = page.markLiveText();
+      capture.segments = [...capture.segments, _said('s2', 'Call the plumber.', 10)];
+      engine.emit('p2', 'on Monday', false,
+          startedAt: DateTime.now().add(const Duration(seconds: 1)),
+          endedAt: DateTime.now().add(const Duration(seconds: 2)));
+      capture.notifyListeners();
+      await pumpEventQueue();
       expect(page.liveTextSince(third), 'Call the plumber. on Monday',
           reason: 'the first answer, repeated while the server catches up, stays with the first question');
-      expect(page.liveTextSince(began), contains('Love pizza'));
-      // Rewritten text: the server's words replace the phone's and the full text shrinks; still by time.
-      capture.segments = [said('s1', 'Love pizza.', 0), said('s2', 'Call the plumber on Monday.', 10)];
+      expect(page.liveTextSince(first), contains('Love pizza'));
+      // Rewritten text: the server's words replace the phone's and the full text shrinks.
+      capture.segments = [_said('s1', 'Love pizza.', 0), _said('s2', 'Call the plumber on Monday.', 10)];
       capture.notifyListeners();
       await pumpEventQueue();
       expect(page.liveTextSince(third), startsWith('Call the plumber on Monday.'));
       expect(page.liveTextSince(third), isNot(contains('pizza')));
-      // A segment with a broken time cannot be placed: left out, never a crash.
-      capture.segments = [...capture.segments, said('s3', 'Lost in time.', double.nan)];
+      // A new segment with a broken time cannot be placed: left out, never a crash.
+      capture.segments = [...capture.segments, _said('s3', 'Lost in time.', double.nan)];
       capture.notifyListeners();
       await pumpEventQueue();
       expect(page.liveTextSince(third), isNot(contains('Lost in time')));
       await page.cancel();
       expect(page.liveTextSince(third), '', reason: 'nothing once it stopped listening');
+    });
+
+    group('a real Omi pendant, which sends nothing in silence', () {
+      late PipelineActivationCapture page;
+      late DateTime began;
+
+      setUp(() async {
+        page = PipelineActivationCapture.withProviders(
+            capture, ConversationProvider(isSignedIn: () => false), HomeProvider(),
+            expectDevice: true, standalone: true);
+        expect(await page.start(), ActivationStart.listening);
+        await pumpEventQueue();
+        // The recording opened a minute before any audio arrived (the Omi was still handing over
+        // older recordings), so the server's times run far behind the phone's clock.
+        began = DateTime.now().subtract(const Duration(minutes: 3));
+        capture.conversationStartedAt = began;
+      });
+
+      tearDown(() => page.cancel());
+
+      test("words after a long quiet pause still show: the server's times skip silence", () async {
+        capture.segments = [_said('s1', 'You can call me Sam.', 2)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        // Minutes of real time pass on the help question and in thought; the Omi sent nothing, so
+        // the server's next words are only seconds later on its own timeline.
+        final third = page.markLiveText();
+        capture.segments = [...capture.segments, _said('s2', 'Send Maya the plan by Friday.', 6)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        expect(page.liveTextSince(third), 'Send Maya the plan by Friday.');
+      });
+
+      test("speech the server adds to the end of an earlier segment counts, the segment's earlier words do not",
+          () async {
+        capture.segments = [_said('s1', 'You can call me Sam', 2)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        final third = page.markLiveText();
+        // Same speaker within the server's few seconds of audio, sentence unfinished: it merges.
+        capture.segments = [_said('s1', 'You can call me Sam and send Maya the plan.', 2)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        expect(page.liveTextSince(third), 'and send Maya the plan.');
+      });
+
+      test('a segment first seen later but placed before the mark is older speech, not the new answer', () async {
+        capture.segments = [_said('s1', 'You can call me Sam.', 2)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        final third = page.markLiveText();
+        // The server split the earlier segment under a new id: the same old speech.
+        capture.segments = [_said('s1', 'You can call', 2), _said('s1b', 'me Sam.', 3), _said('s2', 'Hi.', 9)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        expect(page.liveTextSince(third), 'Hi.');
+      });
+
+      test('a server roll (a long quiet ends the conversation) starts fresh: every word in it is new', () async {
+        capture.segments = [_said('s1', 'You can call me Sam.', 2), _said('s2', 'And more.', 5)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        final third = page.markLiveText();
+        capture.conversationStartedAt = DateTime.now();
+        capture.segments = [_said('n1', 'Send Maya the plan.', 0)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        expect(page.liveTextSince(third), 'Send Maya the plan.');
+        // The roll grows past where the dictation began counting: still all of it.
+        capture.segments = [...capture.segments, _said('n2', 'By Friday.', 3), _said('n3', 'Thanks.', 5)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        expect(page.liveTextSince(third), 'Send Maya the plan. By Friday. Thanks.');
+      });
+
+      test('a question opened in the gap between two conversations still shows every word of the next', () async {
+        capture.tapCodec = BleAudioCodec.pcm16;
+        for (var i = 0; i < 70; i++) {
+          capture.deviceAudioTap!([0, 0, 0, ...List<int>.filled(3200, 0)]); // 7 s of speech, 0.1 s each
+        }
+        capture.segments = [_said('s1', 'You can call me Sam.', 2), _said('s2', 'And more.', 5)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        // A long quiet: the server closes the conversation and the screen empties before the next begins.
+        capture.conversationStartedAt = null;
+        capture.segments = [];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        final third = page.markLiveText();
+        capture.conversationStartedAt = DateTime.now();
+        capture.segments = [_said('n1', 'Buy milk.', 0)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        expect(page.liveTextSince(third), 'Buy milk.', reason: 'a short answer in the new conversation is not hidden');
+        expect(page.voiceWords, 7, reason: 'words before the gap stay counted, the new ones add once');
+      });
+
+      test('words spoken just before a quick Back, written by the server after it, stay with their question', () async {
+        capture.tapCodec = BleAudioCodec.pcm16;
+        void audio(double seconds) {
+          for (var i = 0; i < (seconds * 10).round(); i++) {
+            capture.deviceAudioTap!([0, 0, 0, ...List<int>.filled(3200, 0)]); // 0.1 s each
+          }
+        }
+
+        // Q1 answered: ten seconds of audio, written by the server up to 12 s on its timeline.
+        audio(10);
+        capture.segments = [_said('s1', 'You can call me Sam.', 10)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        // Q3 answered for three seconds, then two quick Backs before the server writes it.
+        audio(3);
+        final first = page.markLiveText();
+        capture.segments = [...capture.segments, _said('s2', 'Send Maya the plan.', 12.5)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        expect(page.liveTextSince(first), '', reason: 'Q3\'s late words never land on Q1');
+        // The reader answers Q1 again: new speech after the mark shows.
+        audio(2);
+        capture.segments = [...capture.segments, _said('s3', 'Call me Sammy.', 15.2)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        expect(page.liveTextSince(first), 'Call me Sammy.');
+      });
+
+      test('a reader whose voice Omi already knows gets the same protection; the voice is not kept again', () async {
+        await page.cancel();
+        SharedPreferencesUtil().hasSpeakerProfile = true;
+        page = PipelineActivationCapture.withProviders(
+            capture, ConversationProvider(isSignedIn: () => false), HomeProvider(),
+            expectDevice: true); // first run, voice already known: nothing kept
+        expect(await page.start(), ActivationStart.listening);
+        capture.conversationStartedAt = began;
+        capture.tapCodec = BleAudioCodec.pcm16;
+        void audio(double seconds) {
+          for (var i = 0; i < (seconds * 10).round(); i++) {
+            capture.deviceAudioTap!([0, 0, 0, ...List<int>.filled(3200, 0)]);
+          }
+        }
+
+        audio(10);
+        capture.segments = [_said('s1', 'You can call me Sam.', 10)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        audio(3);
+        final first = page.markLiveText();
+        capture.segments = [...capture.segments, _said('s2', 'Send Maya the plan.', 12.5)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        expect(page.liveTextSince(first), '', reason: 'late words from the last question stay there');
+        expect(page.voiceProgress.value, 0, reason: 'a known voice is not kept or learned again');
+      });
+
+      test('if the server misses audio, the next words correct the estimate: new speech is never hidden', () async {
+        capture.tapCodec = BleAudioCodec.pcm16;
+        void audio(double seconds) {
+          for (var i = 0; i < (seconds * 10).round(); i++) {
+            capture.deviceAudioTap!([0, 0, 0, ...List<int>.filled(3200, 0)]);
+          }
+        }
+
+        audio(10);
+        capture.segments = [_said('s1', 'You can call me Sam.', 10)]; // lead 2 s
+        capture.notifyListeners();
+        await pumpEventQueue();
+        // Twenty seconds of audio the server never got (a network gap), then more words: its
+        // timeline is now behind the phone's count, and the newest words say so.
+        audio(25);
+        capture.segments = [...capture.segments, _said('s2', 'Tasks please.', 15)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        final next = page.markLiveText();
+        audio(2);
+        capture.segments = [...capture.segments, _said('s3', 'Send Maya the plan.', 17.5)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        expect(page.liveTextSince(next), 'Send Maya the plan.');
+      });
+
+      test('a late segment that began before the mark but runs well past it shows: new words are never hidden',
+          () async {
+        capture.segments = [_said('s1', 'You can call me Sam.', 2)]; // ends at 4 s
+        capture.notifyListeners();
+        await pumpEventQueue();
+        final next = page.markLiveText();
+        // The reader started speaking as the question opened; the server wrote one segment for it.
+        capture.segments = [
+          ...capture.segments,
+          TranscriptSegment(
+              id: 's2',
+              text: 'Send Maya the plan by Friday.',
+              speaker: 'SPEAKER_00',
+              isUser: true,
+              personId: null,
+              translations: [],
+              start: 3.8,
+              end: 9)
+        ];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        expect(page.liveTextSince(next), 'Send Maya the plan by Friday.');
+      });
+
+      test('a segment the server rewrites as new speech joins it shows what changed, even at the same length',
+          () async {
+        capture.segments = [_said('s1', 'I need help', 2)]; // ends at 4 s
+        capture.notifyListeners();
+        await pumpEventQueue();
+        final next = page.markLiveText();
+        capture.segments = [
+          TranscriptSegment(
+              id: 's1',
+              text: 'I need Alex',
+              speaker: 'SPEAKER_00',
+              isUser: true,
+              personId: null,
+              translations: [],
+              start: 2,
+              end: 9)
+        ];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        expect(page.liveTextSince(next), 'Alex');
+        // A correction of the old words alone (nothing past the mark) is not new speech.
+        final again = page.markLiveText();
+        capture.segments = [
+          TranscriptSegment(
+              id: 's1',
+              text: 'I need Alice',
+              speaker: 'SPEAKER_00',
+              isUser: true,
+              personId: null,
+              translations: [],
+              start: 2,
+              end: 9)
+        ];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        expect(page.liveTextSince(again), '');
+      });
+
+      test('a mark taken before the server named the conversation never shows audio from before the dictation',
+          () async {
+        // First run: the unboxing talk is still on screen and the server has not named a conversation.
+        final unboxing = _Capture(state: RecordingState.deviceRecord, source: 'omi', heard: true);
+        final firstRun = PipelineActivationCapture.withProviders(
+            unboxing, ConversationProvider(isSignedIn: () => false), HomeProvider(),
+            expectDevice: true);
+        expect(await firstRun.start(), ActivationStart.listening);
+        final mark = firstRun.markLiveText();
+        expect(mark.conversationStartedAt, isNull);
+        unboxing.conversationStartedAt = DateTime.now();
+        unboxing.segments = [...unboxing.segments, _said('s2', 'Call me Sam.', 5)];
+        unboxing.notifyListeners();
+        await pumpEventQueue();
+        expect(firstRun.liveTextSince(mark), 'Call me Sam.', reason: 'the quarterly numbers were before the step');
+        await firstRun.cancel();
+      });
+
+      test('a start that fails part way leaves no audio tap or meter timer behind', () async {
+        final failing = _Capture(state: RecordingState.deviceRecord, source: 'omi', heard: true)
+          ..forceProcessingFails = true;
+        final firstRun = PipelineActivationCapture.withProviders(
+            failing, ConversationProvider(isSignedIn: () => false), HomeProvider(),
+            expectDevice: true);
+        expect(await firstRun.start(), ActivationStart.failed);
+        expect(failing.deviceAudioTap, isNull);
+      });
+
+      test('the meter drops to zero once no audio arrives, instead of holding the last loud packet', () async {
+        for (var i = 0; i < 5; i++) {
+          capture.deviceAudioTap!(List<int>.filled(140, 7)); // loud speech
+        }
+        expect(page.level.value, greaterThan(0.15));
+        // The Omi goes quiet: no packets at all.
+        await Future<void>.delayed(PipelineActivationCapture.meterQuietAfter * 3);
+        expect(page.level.value, 0, reason: 'a held loud level would read as speech in silence');
+        capture.deviceAudioTap!(List<int>.filled(140, 7));
+        expect(page.level.value, greaterThan(0), reason: 'new audio moves it again');
+      });
+
+      test('streaming says whether the Omi still records through this phone', () async {
+        expect(page.streaming, isTrue);
+        capture.recordingState = RecordingState.pause;
+        expect(page.streaming, isFalse);
+        capture.recordingState = RecordingState.deviceRecord;
+        expect(page.streaming, isTrue);
+      });
+
+      test('a roll announced before its new words arrive never counts the old words twice', () async {
+        capture.segments = [_said('s1', 'one two three four five six', 2)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        expect(page.voiceWords, 6);
+        // The new conversation's start arrives first; the old words are still on screen.
+        capture.conversationStartedAt = DateTime.now();
+        capture.notifyListeners();
+        await pumpEventQueue();
+        expect(page.voiceWords, 6, reason: 'six words said, six counted: not enough to save a voice on their own');
+        capture.segments = [_said('n1', 'seven eight', 0)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        expect(page.voiceWords, 8);
+      });
+
+      test('a segment the server merges into another within the conversation is not counted twice', () async {
+        capture.segments = [_said('s1', 'You can call', 2), _said('s2', 'me Sam', 3)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        capture.segments = [_said('s1', 'You can call me Sam', 2)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        expect(page.voiceWords, 5);
+      });
+
+      test('"Got your voice" stays after a server roll, and the voice is judged on every word said', () async {
+        capture.tapCodec = BleAudioCodec.pcm16;
+        // Six seconds of audio, quiet enough that only words can fill the bar.
+        for (var i = 0; i < 60; i++) {
+          capture.deviceAudioTap!([0, 0, 0, ...List<int>.filled(3200, 0)]);
+        }
+        capture.segments = [_said('s1', 'You can call me Sam and I need to send Maya the plan by Friday.', 2)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        expect(page.enrollProgress.value, 1);
+        // A long quiet: the server rolls over and the new conversation has one word so far.
+        capture.conversationStartedAt = DateTime.now();
+        capture.segments = [_said('n1', 'Done.', 0)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        expect(page.enrollProgress.value, 1, reason: 'the bar never goes back once it said "Got your voice"');
+        expect(page.voiceWords, greaterThanOrEqualTo(10), reason: 'the words before the roll still count for Done');
+        // The roll is announced before the old words leave the screen: they are not counted twice.
+        expect(page.voiceWords, 16, reason: "15 words before the roll and 1 after, each counted once");
+        // The server rewrites its words shorter: the count never goes down either.
+        capture.segments = [_said('n1', 'Ok.', 0)];
+        capture.notifyListeners();
+        await pumpEventQueue();
+        expect(page.enrollProgress.value, 1);
+      });
     });
 
     test("the server's words lead; the dictation is matched on them alone", () async {
@@ -643,3 +989,15 @@ class _BusyCapture implements ActivationCapture {
   @override
   Future<void> cancel() async {}
 }
+
+/// A server segment from the reader, [start] seconds into its conversation on the server's timeline.
+TranscriptSegment _said(String id, String text, double start) => TranscriptSegment(
+      id: id,
+      text: text,
+      speaker: 'SPEAKER_00',
+      isUser: true,
+      personId: null,
+      translations: [],
+      start: start,
+      end: start + 2,
+    );

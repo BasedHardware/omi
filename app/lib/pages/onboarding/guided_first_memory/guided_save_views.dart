@@ -101,10 +101,11 @@ class GuidedSaveCard extends StatelessWidget {
           named ? l10n.guidedFirstMemoryAlmostName(accountName) : l10n.guidedFirstMemoryAlmost,
           [
             _hint(l10n.guidedFirstMemoryStillBody),
-            const SizedBox(height: OmiSpacing.md),
-            OmiSpinner(size: OmiSpinnerSize.small, label: l10n.saving),
-            // "If they arrive now, they'll show up here" only while that is true.
+            // The spinner and "If they arrive now, they'll show up here" only while still checking:
+            // once it stops, nothing spins forever.
             if (watcher!.stillChecking) ...[
+              const SizedBox(height: OmiSpacing.md),
+              OmiSpinner(size: OmiSpinnerSize.small, label: l10n.saving),
               const SizedBox(height: OmiSpacing.md),
               _hint(l10n.guidedFirstMemoryStillNote),
             ],
