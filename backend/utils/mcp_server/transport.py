@@ -484,23 +484,25 @@ def _envelope_error(message: Dict[str, Any]) -> Optional[Tuple[int, str, Any]]:
     return None
 
 
-def handle_mcp_message(
-    auth_context: MCPAuthContext,
+def _preflight(
     message: Dict[str, Any],
-    request: Optional[McpRequestContext] = None,
-) -> Optional[Dict[str, Any]]:
-    """Process one MCP JSON-RPC message and return its response, or None."""
+    request: McpRequestContext,
+) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """Shared envelope, version and Mcp-* header checks.
+
+    Returns (response, None) when the message is already answered (or is a
+    notification, response None), else (None, effective_version).
+    """
     method = message.get("method")
-    request = request or McpRequestContext(auth_context=auth_context)
 
     envelope_error = _envelope_error(message)
     if envelope_error is not None:
         code, text, response_id = envelope_error
-        return create_mcp_error(response_id, code, text)
+        return create_mcp_error(response_id, code, text), None
 
     if isinstance(method, str) and method.startswith("notifications/"):
         # Notifications never produce a response.
-        return None
+        return None, None
 
     msg_id = message.get("id")
     params: Dict[str, Any] = cast(Dict[str, Any], message.get("params") or {})
@@ -508,23 +510,66 @@ def handle_mcp_message(
     try:
         effective_version = resolve_effective_version(message, request.header_version)
     except JsonRpcProtocolError as exc:
-        return _protocol_error_response(msg_id, exc)
+        return _protocol_error_response(msg_id, exc), None
 
     # Mcp-* integrity headers, when sent, must describe this exact message.
     if request.mcp_method is not None and request.mcp_method != method:
-        return create_mcp_error(
-            msg_id,
-            -32020,
-            f"Mcp-Method header '{request.mcp_method}' does not match message method '{method}'.",
+        return (
+            create_mcp_error(
+                msg_id,
+                -32020,
+                f"Mcp-Method header '{request.mcp_method}' does not match message method '{method}'.",
+            ),
+            None,
         )
     if request.mcp_name is not None:
         expected_name = params.get("name") if method == "tools/call" else None
         if expected_name != request.mcp_name:
-            return create_mcp_error(
-                msg_id,
-                -32020,
-                "Mcp-Name header does not match the tools/call params.name for this message.",
+            return (
+                create_mcp_error(
+                    msg_id,
+                    -32020,
+                    "Mcp-Name header does not match the tools/call params.name for this message.",
+                ),
+                None,
             )
+    return None, effective_version
+
+
+def handle_mcp_message(
+    auth_context: MCPAuthContext,
+    message: Dict[str, Any],
+    request: Optional[McpRequestContext] = None,
+) -> Optional[Dict[str, Any]]:
+    """Process one MCP JSON-RPC message and return its response, or None."""
+    request = request or McpRequestContext(auth_context=auth_context)
+    if message.get("method") != "tools/call":
+        return _handle_control_message(auth_context, message, request)
+    early, effective_version = _preflight(message, request)
+    if effective_version is None:
+        return early
+    return _handle_tool_call(
+        auth_context,
+        request,
+        message.get("id"),
+        cast(Dict[str, Any], message.get("params") or {}),
+        effective_version,
+        marker_client_name=normalize_client_name(client_info_name(message), None),
+    )
+
+
+def _handle_control_message(
+    auth_context: MCPAuthContext,
+    message: Dict[str, Any],
+    request: McpRequestContext,
+) -> Optional[Dict[str, Any]]:
+    """Answer a non-tools/call message. Pure: no I/O, never runs a tool."""
+    early, effective_version = _preflight(message, request)
+    if effective_version is None:
+        return early
+    method = message.get("method")
+    msg_id = message.get("id")
+    params: Dict[str, Any] = cast(Dict[str, Any], message.get("params") or {})
 
     if method == "initialize":
         return create_mcp_response(
@@ -570,16 +615,6 @@ def handle_mcp_message(
                 },
                 effective_version,
             ),
-        )
-
-    if method == "tools/call":
-        return _handle_tool_call(
-            auth_context,
-            request,
-            msg_id,
-            params,
-            effective_version,
-            marker_client_name=normalize_client_name(client_info_name(message), None),
         )
 
     if method == "ping":
@@ -687,7 +722,7 @@ async def dispatch_message(
 ) -> Optional[Dict[str, Any]]:
     """Handle control messages inline and send tool calls to the DB executor."""
     if message.get("method") != "tools/call":
-        return handle_mcp_message(auth_context, message, request)
+        return _handle_control_message(auth_context, message, request)
     policy = _write_rate_policy(auth_context, message, request)
     if policy is not None:
         try:
