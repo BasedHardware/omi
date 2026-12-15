@@ -174,8 +174,9 @@ def _script_islands(
     segments: Sequence[Any], is_owner: Callable[[Any], bool], language: Any, owner_compared: bool = False
 ) -> set[int]:
     """Positions of the sparse script segments ``collapse_segments`` leaves out of a Latin-script card."""
-    if str(language or '').lower().replace('_', '-').split('-')[0] in UNSPACED_LANGUAGES:
-        return set()
+    base = str(language or '').lower().replace('_', '-').split('-')[0]
+    if not base or base == 'multi' or base in UNSPACED_LANGUAGES:
+        return set()  # an unlabelled or code-switched card may be real CJK speech: never drop it from the transcript
     texts = [str(segment_field(segment, 'text', '') or '') for segment in segments]
     if not any(map(has_unspaced_script, texts)):  # an island holds script letters; skip counting a card without
         return set()

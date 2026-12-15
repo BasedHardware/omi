@@ -278,7 +278,7 @@ def test_stale_overview_reset_off_keeps_inherited_notes(monkeypatch):
 @pytest.mark.parametrize(
     'title,line',
     [
-        ('Foldable iPhone Review Video', ''),
+        ('Foldable iPhone review video', 'A review video plays.'),
         ('Space elevator', 'A scripted advertisement for a space elevator plays.'),
         ('Whitney museum audio', 'Narration about colour theory.'),
         ('Next stop', 'A train announcement plays over the platform speakers.'),
@@ -311,6 +311,8 @@ def test_background_named_as_a_recording_is_media(title, line):
         {'kind': 'background', 'title': 'Podcast review meeting', 'line': 'They review the podcast business.'},
         {'kind': 'background', 'title': 'Video segment planning', 'line': 'They plan a clip for the launch.'},
         {'kind': 'background', 'title': 'Review video plan', 'line': 'They plan the review video.'},
+        # A title alone is not playback evidence, even one that names a recorded genre.
+        {'kind': 'background', 'title': 'Foldable iPhone Review Video', 'line': ''},
         {'kind': 'background', 'title': 'Podcast audio editing', 'line': 'They fix the podcast audio levels.'},
         {'kind': 'voice_work', 'title': 'Video script dictation', 'line': ''},
     ],
@@ -320,7 +322,11 @@ def test_other_chapters_keep_the_outline_kind(window):
 
 
 def test_stored_media_stays_media_when_re_planned_under_another_title():
-    stored = {'kind': 'media', 'outline_kind': 'background', 'structured': {'title': 'Foldable iPhone Review Video'}}
+    stored = {
+        'kind': 'media',
+        'outline_kind': 'background',
+        'structured': {'title': 'Foldable iPhone review video playing'},
+    }
     assert planner.media_kind({'kind': 'background', 'title': 'Phone impressions', 'line': ''}, stored) == 'media'
 
 
@@ -344,11 +350,11 @@ def test_media_from_outline_words_off_keeps_background(monkeypatch):
 def test_review_video_card_is_hidden_as_media_not_promoted():
     rec = recording(talk(range(0, 900, 3)))  # 300 lines: well over the uncertain-background word minimum
     window = plan(rec, T0 + timedelta(minutes=30))[0]
-    window.update(kind='background', title='Phone duo hands-on review video', line='')
+    window.update(kind='background', title='Phone duo hands-on review video', line='A review video plays.')
     row = planner.build('uid', window, {'rec': rec})
     assert (row['kind'], row['home_hidden'], row['home_hidden_reason']) == ('media', True, 'media')
     assert row['outline_kind'] == 'background'  # what the outline said is kept
-    window.update(title='Phone duo impressions')
+    window.update(title='Phone duo impressions', line='')
     row = planner.build('uid', window, {'rec': rec})
     assert (row['kind'], row['home_hidden']) == ('conversation', False)  # wearer-uncertain background still shows
 

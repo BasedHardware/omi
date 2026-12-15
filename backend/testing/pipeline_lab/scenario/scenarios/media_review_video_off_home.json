@@ -1,6 +1,6 @@
 {
   "name": "media_review_video_off_home",
-  "description": "Passive media, synthetic (incident shape 03-media-as-conversation: a phone review video and a space-elevator advertisement listed as conversations). The wearer says nothing while a review video plays for five minutes. The outline calls the chapter background and its own title names a video; with nobody recognised as the wearer, the uncertain-background rule used to list it as a conversation. It is media now (planner.media_kind, CONVERSATIONS_V3_MEDIA_FROM_OUTLINE_WORDS): hidden from Home, kept and retrievable.",
+  "description": "Passive media, synthetic (incident shape 03-media-as-conversation: a phone review video and a space-elevator advertisement listed as conversations). The wearer says nothing while a review video plays for five minutes. The outline calls the chapter background and its own title names a video being played; with nobody recognised as the wearer, the uncertain-background rule used to list it as a conversation. It is media now (planner.media_kind, CONVERSATIONS_V3_MEDIA_FROM_OUTLINE_WORDS): hidden from Home, kept and retrievable.",
   "origins": [
     {
       "id": "O",
@@ -21,7 +21,7 @@
         {
           "at": 0.5,
           "end": 4.5,
-          "text": "tundra tundra lantern review video",
+          "text": "tundra tundra lantern video playing",
           "speaker": "SPEAKER_01",
           "is_user": false
         },

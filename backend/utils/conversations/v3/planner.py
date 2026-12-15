@@ -746,27 +746,20 @@ _MEDIA_TOPIC = re.compile(
 _MEDIA_HEARD = re.compile(
     r'\b(?:audible|playing|plays|played back|in the background|on (?:tv|the radio|screen))\b', re.I
 )
-# A title whose head noun is a recorded genre of video ("Foldable iPhone Review Video"), never one where the video is
-# only a modifier ("Review video plan").
-_MEDIA_GENRE_TITLE = re.compile(r'\b(?:review|unboxing|hands-on) videos?\W*$', re.IGNORECASE)
 # Notes fields a rebuilt card drops with the notes it no longer matches (``_notes_lost_span``).
 _NOTES_FIELDS = ('overview', 'sections', 'participants', 'gist')
 
 
 def _names_recording(title, detail):
     text = f'{title or ""} {detail or ""}'
-    return bool(
-        _MEDIA_SOURCE.search(text)
-        or (_MEDIA_TOPIC.search(text) and _MEDIA_HEARD.search(text))
-        or _MEDIA_GENRE_TITLE.search(str(title or '').strip())
-    )
+    return bool(_MEDIA_SOURCE.search(text) or (_MEDIA_TOPIC.search(text) and _MEDIA_HEARD.search(text)))
 
 
 def media_kind(window, existing=None):
     """The window's kind for Home: ``media`` for a ``background`` chapter whose outline title or line names a
     recording (``CONVERSATIONS_V3_MEDIA_FROM_OUTLINE_WORDS``): an audio guide or museum audio, or media (video,
-    advertisement, narration, a train or airport announcement, …) named beside a word that it is being played, or a
-    title naming a review, unboxing or hands-on video; never a talk about media.
+    advertisement, narration, a train or airport announcement, …) named beside a word that it is being played; never a
+    talk about media, and never a title alone ("Foldable iPhone Review Video" stays background without a playback word).
     Wearer uncertainty then never lists it as a conversation. Hidden like every media card, kept and retrievable.
     A card stored as background-made media stays media when a later pass re-plans it under another title, but only
     while its stored title or overview still names a recording by the same test. Every other kind is the outline's."""

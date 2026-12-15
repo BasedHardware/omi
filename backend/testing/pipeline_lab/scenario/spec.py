@@ -210,7 +210,7 @@ FILL_WORDS = (
 )  # fmt: skip
 # The only other words a scripted line may carry: the fake outline titles a chapter with its line's first five words,
 # so a scenario on the outline's own words (``planner.media_kind``) names a recording being heard.
-MEDIA_TITLE_WORDS = ('video', 'review')
+MEDIA_TITLE_WORDS = ('video', 'review', 'playing')
 # Neutral, obviously synthetic unspaced CJK placeholder tokens (mirroring FILL_WORDS)
 # for unspaced-script scenario tests without committing prose.
 CJK_FILL_WORDS = (
