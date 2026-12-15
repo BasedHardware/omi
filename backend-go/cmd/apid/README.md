@@ -102,7 +102,7 @@ allowlist before any client opens.
 | appscatalog | 15 | 15 | 15 | 15 | 15 |
 | authsession | 5 | 0 | 0 | 0 | 0 |
 | chat-sessions | 9 | 5 | 5 | 5 | 5 |
-| conversations | 8 | 3 | 3 | 3 | 3 |
+| conversations | 8 | 4 | 4 | 4 | 4 |
 | desktop | 7 | 7 | 5 | 7 | 5 |
 | desktop-prompts | 1 | 1 | 1 | 1 | 1 |
 | edge | 16 | 16 | 11 | 16 | 11 |

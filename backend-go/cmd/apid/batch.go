@@ -20,6 +20,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/deletionmarkercache"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth"
@@ -42,29 +43,32 @@ const registrySeriesBudget = 10_000
 
 // batch owns the shared clients for one server lifetime, including partial boot.
 type batch struct {
-	jobs           *queue.Store
-	audioPool      *pgxpool.Pool
-	mode           SelectionMode
-	secret         string
-	cursorKey      string
-	unsubscribe    []byte
-	docs, flagDocs *docstore.Store
-	primary        docstore.Config            // the plane docs reads, for the marker cache's key
-	markers        *deletionmarkercache.Cache // the shell gate's reads of docs' deletion marker
-	redis          *redisx.Client
-	redisRequired  bool
-	metrics        *prometheus.Registry
-	flags          *edgestore.Flags
-	github         *githubreleases.Client
-	githubConfig   githubreleases.Config
-	jwks           http.RoundTripper // Firebase key transport (see localAuth)
-	namespace      string
-	boost          float64 // RATE_LIMIT_BOOST of the incumbent (--rate-limit-boost); zero is 1.0
-	drain          <-chan struct{}
-	loops          []func(context.Context)
-	probes         map[string]func(context.Context) error // readiness of mounted units
-	loginTokens    oauth2.TokenSource                     // IAM database login; nil until opened (tests preset it)
-	iamLogin       bool
+	jobs      *queue.Store
+	audioPool *pgxpool.Pool
+	mode      SelectionMode
+	secret    string
+	cursorKey string
+	// conversationList and conversationReads are the conversation list's config and counters.
+	conversationList  conversationviews.ListConfig
+	conversationReads *conversationviews.ReadMetrics
+	unsubscribe       []byte
+	docs, flagDocs    *docstore.Store
+	primary           docstore.Config            // the plane docs reads, for the marker cache's key
+	markers           *deletionmarkercache.Cache // the shell gate's reads of docs' deletion marker
+	redis             *redisx.Client
+	redisRequired     bool
+	metrics           *prometheus.Registry
+	flags             *edgestore.Flags
+	github            *githubreleases.Client
+	githubConfig      githubreleases.Config
+	jwks              http.RoundTripper // Firebase key transport (see localAuth)
+	namespace         string
+	boost             float64 // RATE_LIMIT_BOOST of the incumbent (--rate-limit-boost); zero is 1.0
+	drain             <-chan struct{}
+	loops             []func(context.Context)
+	probes            map[string]func(context.Context) error // readiness of mounted units
+	loginTokens       oauth2.TokenSource                     // IAM database login; nil until opened (tests preset it)
+	iamLogin          bool
 }
 
 func (b *batch) close() error {
@@ -227,6 +231,9 @@ func (b *batch) configure(opts options) error {
 			if err := crypt.Check(b.secret); err != nil {
 				return err
 			}
+			if name == "conversations" {
+				b.conversationList = conversationListConfig(b.secret)
+			}
 		case "insights":
 			b.cursorKey = rand.Text()
 		case "telemetry":
@@ -254,7 +261,9 @@ func (b *batch) openSelected(startup context.Context, opt options, selected regi
 	}
 	b.redisRequired = slices.ContainsFunc(selected, func(d UnitDescriptor) bool { return d.needsRedis })
 	host, port := os.Getenv("REDIS_DB_HOST"), os.Getenv("REDIS_DB_PORT")
-	if b.redisRequired || (host != "" && port != "" && slices.ContainsFunc(selected, usesRateLimiter)) {
+	// The conversation list's Home negotiation reads Python's client markers when Redis is set.
+	optional := slices.ContainsFunc(selected, usesRateLimiter) || slices.ContainsFunc(selected, func(d UnitDescriptor) bool { return d.Declaration.Name == "conversations" })
+	if b.redisRequired || (host != "" && port != "" && optional) {
 		if host == "" || port == "" {
 			return errors.New("REDIS_DB_HOST and REDIS_DB_PORT required")
 		}

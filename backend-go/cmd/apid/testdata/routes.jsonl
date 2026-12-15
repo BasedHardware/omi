@@ -50,7 +50,7 @@
 {"unit":"conversations","method":"GET","path":"/v1/conversations","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"conversations","method":"GET","path":"/v1/conversations/count","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"conversations","method":"GET","path":"/v1/conversations/hidden-noise-counts","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
-{"unit":"conversations","method":"GET","path":"/v1/conversations/{conversation_id}","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
+{"unit":"conversations","method":"GET","path":"/v1/conversations/{conversation_id}","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}
 {"unit":"conversations","method":"GET","path":"/v1/conversations/{conversation_id}/photos","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
 {"unit":"conversations","method":"GET","path":"/v1/conversations/{conversation_id}/recording","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
 {"unit":"conversations","method":"GET","path":"/v1/conversations/{conversation_id}/shared","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false}
