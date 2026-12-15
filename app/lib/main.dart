@@ -734,6 +734,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       }
       unawaited(_refreshAccountCutoverThenWakeUploads());
     } else if (state == AppLifecycleState.inactive || state == AppLifecycleState.hidden) {
+      _patchUpdates?.pause();
       // Dart timers are throttled before `paused` arrives, so the lag
       // watchdog must already be stopped here or the background gap reads as
       // UI stalls on the last visible surface.
