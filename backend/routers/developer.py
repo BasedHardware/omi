@@ -19,6 +19,7 @@ from routers.developer_segments_models import (
 import asyncio
 import hashlib
 import json
+import math
 import uuid
 from datetime import datetime, timezone, timedelta
 from functools import partial
@@ -533,17 +534,44 @@ def search_memories_vector(
         )
 
     matches = MemoryService(db_client=db).search(uid, query, limit=min(limit, 20))
-    items = [
-        {
-            'id': match.memory.id,
-            'content': match.memory.content,
-            'category': (
-                match.memory.category.value if hasattr(match.memory.category, 'value') else match.memory.category
-            ),
-            'relevance_score': round(match.score, 4),
-        }
-        for match in matches
-    ]
+    items = []
+    for match in matches or []:
+        if match is None or getattr(match, 'memory', None) is None:
+            continue
+        memory = match.memory
+        memory_id = ''
+        for attr in ('id', 'memory_id'):
+            raw_id = getattr(memory, attr, None)
+            if raw_id is not None and not isinstance(raw_id, bool):
+                candidate = str(raw_id).strip()
+                if candidate:
+                    memory_id = candidate
+                    break
+        if not memory_id:
+            continue
+        raw_score = getattr(match, 'score', 0.0)
+        if raw_score is None or isinstance(raw_score, bool):
+            score = 0.0
+        else:
+            try:
+                val = float(raw_score)
+                if math.isnan(val) or math.isinf(val):
+                    score = 0.0
+                else:
+                    score = round(val, 4)
+            except (TypeError, ValueError):
+                score = 0.0
+        category_attr = getattr(memory, 'category', 'other')
+        raw_cat = getattr(category_attr, 'value', category_attr)
+        category_val = str(raw_cat if raw_cat is not None else 'other').strip() or 'other'
+        items.append(
+            {
+                'id': memory_id,
+                'content': str(getattr(memory, 'content', '') or ''),
+                'category': category_val,
+                'relevance_score': score,
+            }
+        )
     return {
         'items': items,
         'effective_limit': min(limit, 20),
