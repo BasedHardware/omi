@@ -22,7 +22,7 @@
    "body": "{\"detail\":\"service caller is not allowed\"}",
    "claims": [],
    "headers": {
-    "x-omi-request-id": "97973fc7-5653-4742-b124-3677257c2fd6"
+    "x-omi-request-id": "74737978-598f-43db-87aa-015834609b4d"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -35,7 +35,7 @@
    "body": "{\"detail\":\"missing service caller\"}",
    "claims": [],
    "headers": {
-    "x-omi-request-id": "a57b79b6-be4a-4016-b209-412141bae668"
+    "x-omi-request-id": "1f18af71-c9af-4290-a4be-e41ca48fca5c"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -49,7 +49,7 @@
    "claims": [],
    "headers": {
     "www-authenticate": "Bearer",
-    "x-omi-request-id": "ec1dc438-9c33-45c1-b185-108878752b88"
+    "x-omi-request-id": "93d6ab49-a96d-4242-85e9-01928cac39f6"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -62,7 +62,7 @@
    "body": "{\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,\"message\":{\"content\":\"synthetic answer\",\"role\":\"assistant\"}}],\"created\":1,\"id\":\"chatcmpl-fake\",\"model\":\"omi:auto:conv-structure\",\"object\":\"chat.completion\",\"usage\":{\"completion_tokens\":7,\"prompt_tokens\":11,\"total_tokens\":18}}",
    "claims": [],
    "headers": {
-    "x-omi-request-id": "2db383ef-f07b-4a10-8ef8-b3271a20f23c"
+    "x-omi-request-id": "47e46eaf-edc2-477c-9043-ef368289c533"
    },
    "provider_authorization": [
     "Bearer test-provider-key"
@@ -80,7 +80,7 @@
    "claims": [],
    "headers": {
     "www-authenticate": "Bearer",
-    "x-omi-request-id": "39921965-63fa-43b1-b35a-03457e787dfc"
+    "x-omi-request-id": "ddab056c-3f83-4250-8687-1ba6dcf9a80a"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -93,7 +93,7 @@
    "body": "{\"error\":{\"message\":\"request body must be an object\",\"type\":\"invalid_request_error\",\"param\":null,\"code\":\"invalid_request\"}}",
    "claims": [],
    "headers": {
-    "x-omi-request-id": "2621d7ae-5829-49c1-b7a6-4b6f75eecc65"
+    "x-omi-request-id": "350acb87-3584-4dac-b51b-c46da75b159d"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -111,7 +111,7 @@
      "outcome": "success",
      "payer": "byok",
      "provider": "openai",
-     "request_id": "fbf06c7b-e663-4c7f-bf6e-1d3ba733bd19",
+     "request_id": "d010f0da-f349-4d83-85c3-355f32706737",
      "retry_ordinal": 1,
      "total_tokens": 18,
      "usage_status": "confirmed",
@@ -121,7 +121,7 @@
    "body": "{\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,\"message\":{\"content\":\"synthetic answer\",\"role\":\"assistant\"}}],\"created\":1,\"id\":\"chatcmpl-fake\",\"model\":\"omi:auto:conv-structure\",\"object\":\"chat.completion\",\"usage\":{\"completion_tokens\":7,\"prompt_tokens\":11,\"total_tokens\":18}}",
    "claims": [],
    "headers": {
-    "x-omi-request-id": "fbf06c7b-e663-4c7f-bf6e-1d3ba733bd19"
+    "x-omi-request-id": "d010f0da-f349-4d83-85c3-355f32706737"
    },
    "provider_authorization": [
     "Bearer byok-test-key"
@@ -143,7 +143,7 @@
      "outcome": "error",
      "payer": "byok",
      "provider": "openai",
-     "request_id": "e811dbbf-7980-476b-a2d8-23a74aceaa51",
+     "request_id": "48b95c7b-5c4e-4a98-8c0d-07f2594802a8",
      "retry_ordinal": 1,
      "total_tokens": 0,
      "usage_status": "indeterminate",
@@ -153,7 +153,7 @@
    "body": "{\"error\":{\"message\":\"provider request failed: byok_rate_limit\",\"type\":\"rate_limit_error\",\"param\":\"provider\",\"code\":\"credential_failure\",\"failure_class\":\"byok_rate_limit\"}}",
    "claims": [],
    "headers": {
-    "x-omi-request-id": "e811dbbf-7980-476b-a2d8-23a74aceaa51"
+    "x-omi-request-id": "48b95c7b-5c4e-4a98-8c0d-07f2594802a8"
    },
    "provider_authorization": [
     "Bearer byok-test-key"
@@ -171,7 +171,7 @@
    "claims": [],
    "headers": {
     "cache-control": "no-store",
-    "x-omi-request-id": "2e583d65-7ae4-4ded-a1f7-ca1faeaab434"
+    "x-omi-request-id": "5c55b1ee-dd99-4c9e-889c-d1225dc81ec8"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -184,7 +184,7 @@
    "body": "{\"error\":{\"message\":\"request body must be valid JSON\",\"type\":\"invalid_request_error\",\"param\":null,\"code\":\"invalid_request\"}}",
    "claims": [],
    "headers": {
-    "x-omi-request-id": "e6d6b0bd-56b9-4460-9f6a-61b55fd524fb"
+    "x-omi-request-id": "32c98e38-e9fe-48ab-a8e2-db0f7856b4e2"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -202,7 +202,7 @@
      "outcome": "success",
      "payer": "omi",
      "provider": "openai",
-     "request_id": "25e7feae-0280-4875-bce7-aa6edb70f9e4",
+     "request_id": "c98ea798-da25-4c88-9521-1b96dd97d409",
      "retry_ordinal": 1,
      "total_tokens": 18,
      "usage_status": "confirmed",
@@ -212,7 +212,7 @@
    "body": "{\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,\"message\":{\"content\":\"synthetic answer\",\"role\":\"assistant\"}}],\"created\":1,\"id\":\"chatcmpl-fake\",\"model\":\"omi:auto:conv-structure\",\"object\":\"chat.completion\",\"usage\":{\"completion_tokens\":7,\"prompt_tokens\":11,\"total_tokens\":18}}",
    "claims": [],
    "headers": {
-    "x-omi-request-id": "25e7feae-0280-4875-bce7-aa6edb70f9e4"
+    "x-omi-request-id": "c98ea798-da25-4c88-9521-1b96dd97d409"
    },
    "provider_authorization": [
     "Bearer test-provider-key"
@@ -234,7 +234,7 @@
      "outcome": "error",
      "payer": "omi",
      "provider": "openai",
-     "request_id": "6a4745c0-7000-4147-a4b1-58df96207903",
+     "request_id": "a0bd16a6-cd6f-497d-b859-cd4dde12ae18",
      "retry_ordinal": 1,
      "total_tokens": 0,
      "usage_status": "indeterminate",
@@ -244,7 +244,7 @@
    "body": "{\"error\":{\"message\":\"provider request failed: provider_5xx_omi_paid\",\"type\":\"api_error\",\"param\":\"provider\",\"code\":\"provider_failure\",\"failure_class\":\"provider_5xx_omi_paid\"}}",
    "claims": [],
    "headers": {
-    "x-omi-request-id": "6a4745c0-7000-4147-a4b1-58df96207903"
+    "x-omi-request-id": "a0bd16a6-cd6f-497d-b859-cd4dde12ae18"
    },
    "provider_authorization": [
     "Bearer test-provider-key"
@@ -266,7 +266,7 @@
      "outcome": "error",
      "payer": "omi",
      "provider": "openai",
-     "request_id": "03271186-c81d-476f-9dd3-a8027c4875c6",
+     "request_id": "c05ab794-a2c1-4e0d-8045-44f71c3e8f42",
      "retry_ordinal": 1,
      "total_tokens": 0,
      "usage_status": "indeterminate",
@@ -276,7 +276,7 @@
    "body": "{\"error\":{\"message\":\"provider request failed: invalid_config\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"invalid_route_config\",\"failure_class\":\"invalid_config\"}}",
    "claims": [],
    "headers": {
-    "x-omi-request-id": "03271186-c81d-476f-9dd3-a8027c4875c6"
+    "x-omi-request-id": "c05ab794-a2c1-4e0d-8045-44f71c3e8f42"
    },
    "provider_authorization": [
     "Bearer test-provider-key"
@@ -298,7 +298,7 @@
      "outcome": "error",
      "payer": "omi",
      "provider": "openai",
-     "request_id": "6ce3edc2-5bac-4e71-90df-16108f46c4a0",
+     "request_id": "e16062dc-054a-4c08-8f2c-ecc64840f7f8",
      "retry_ordinal": 1,
      "total_tokens": 0,
      "usage_status": "indeterminate",
@@ -308,7 +308,7 @@
    "body": "{\"error\":{\"message\":\"provider request failed: provider_5xx_omi_paid\",\"type\":\"api_error\",\"param\":\"provider\",\"code\":\"provider_failure\",\"failure_class\":\"provider_5xx_omi_paid\"}}",
    "claims": [],
    "headers": {
-    "x-omi-request-id": "6ce3edc2-5bac-4e71-90df-16108f46c4a0"
+    "x-omi-request-id": "e16062dc-054a-4c08-8f2c-ecc64840f7f8"
    },
    "provider_authorization": [
     "Bearer test-provider-key"
@@ -362,7 +362,7 @@
      "outcome": "success",
      "payer": "omi",
      "provider": "openai",
-     "request_id": "6617e359-a604-46ac-a6e8-4a1c7c7f41df",
+     "request_id": "270db662-82f0-4846-a66f-67d2ca23a445",
      "retry_ordinal": 1,
      "total_tokens": 18,
      "usage_status": "confirmed",
@@ -372,7 +372,7 @@
    "body": "{\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,\"message\":{\"content\":\"synthetic answer\",\"role\":\"assistant\"}}],\"created\":1,\"id\":\"chatcmpl-fake\",\"model\":\"omi:auto:conv-structure\",\"object\":\"chat.completion\",\"usage\":{\"completion_tokens\":7,\"prompt_tokens\":11,\"total_tokens\":18}}",
    "claims": [],
    "headers": {
-    "x-omi-request-id": "6617e359-a604-46ac-a6e8-4a1c7c7f41df"
+    "x-omi-request-id": "270db662-82f0-4846-a66f-67d2ca23a445"
    },
    "provider_authorization": [
     "Bearer test-provider-key"
@@ -453,7 +453,7 @@
    "body": "{\"error\":{\"message\":\"auto lane not found: omi:auto:none\",\"type\":\"api_error\",\"param\":\"model\",\"code\":\"model_not_found\"}}",
    "claims": [],
    "headers": {
-    "x-omi-request-id": "540c3ab4-3ed8-4cfc-a3a2-42c1b9dc321d"
+    "x-omi-request-id": "82181ec2-1971-40d9-8a3c-8a7610e4acc6"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -466,7 +466,7 @@
    "body": "{\"error\":{\"message\":\"input must be a string or a list of strings\",\"type\":\"invalid_request_error\",\"param\":\"input\",\"code\":\"invalid_request\"}}",
    "claims": [],
    "headers": {
-    "x-omi-request-id": "5f5266f0-322f-442f-9049-6a3147e83350"
+    "x-omi-request-id": "6a0db4f3-0a87-47ef-af1c-ec20f48f844d"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -484,7 +484,7 @@
      "outcome": "error",
      "payer": "omi",
      "provider": "openai",
-     "request_id": "bcf44fca-461a-414c-a48d-eca524ed331e",
+     "request_id": "02aef6e8-d83b-41b9-90bc-36f23ccc1aca",
      "retry_ordinal": 1,
      "total_tokens": 0,
      "usage_status": "indeterminate",
@@ -494,7 +494,7 @@
    "body": "{\"error\":{\"message\":\"provider request failed: provider_429_omi_paid\",\"type\":\"api_error\",\"param\":\"provider\",\"code\":\"provider_failure\",\"failure_class\":\"provider_429_omi_paid\"}}",
    "claims": [],
    "headers": {
-    "x-omi-request-id": "bcf44fca-461a-414c-a48d-eca524ed331e"
+    "x-omi-request-id": "02aef6e8-d83b-41b9-90bc-36f23ccc1aca"
    },
    "provider_authorization": [
     "Bearer test-provider-key"
@@ -516,7 +516,7 @@
      "outcome": "success",
      "payer": "omi",
      "provider": "openai",
-     "request_id": "7916f2dd-f4be-4df5-921d-3a6b1c795955",
+     "request_id": "396595b0-f4cd-4964-9515-24f01aeece47",
      "retry_ordinal": 1,
      "total_tokens": 3,
      "usage_status": "confirmed",
@@ -526,7 +526,7 @@
    "body": "{\"data\":[{\"embedding\":[0.25,-0.5],\"index\":0,\"object\":\"embedding\"}],\"model\":\"provider-embedding\",\"object\":\"list\",\"usage\":{\"prompt_tokens\":3,\"total_tokens\":3}}",
    "claims": [],
    "headers": {
-    "x-omi-request-id": "7916f2dd-f4be-4df5-921d-3a6b1c795955"
+    "x-omi-request-id": "396595b0-f4cd-4964-9515-24f01aeece47"
    },
    "provider_authorization": [
     "Bearer test-provider-key"
@@ -543,12 +543,25 @@
    "body": "{\"status\":\"healthy\"}",
    "claims": [],
    "headers": {
-    "x-omi-request-id": "d7664ec0-07a1-44cb-910b-724bd0bdf450"
+    "x-omi-request-id": "9d712425-5d32-42a2-9dbf-0ae9fa94e178"
    },
    "provider_authorization": [],
    "provider_calls": [],
    "results": 0,
    "status": 200,
+   "user_days": 0
+  },
+  "gateway-injected-fault-is-unknown-500": {
+   "attempts": [],
+   "body": "{\"detail\":\"internal server error\"}",
+   "claims": [],
+   "headers": {
+    "x-omi-request-id": "06f66d7f-de50-4ad9-aef0-6eb31e78a47e"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 500,
    "user_days": 0
   },
   "gateway-keyed-body-not-object": {
@@ -557,7 +570,7 @@
    "claims": [],
    "headers": {
     "cache-control": "no-store",
-    "x-omi-request-id": "d39180dd-4cf7-4163-8736-8637a25439ed"
+    "x-omi-request-id": "e71b6a62-8ba9-44b0-ac1d-ce9a9294fecb"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -575,7 +588,7 @@
    ],
    "headers": {
     "cache-control": "no-store",
-    "x-omi-request-id": "e0f5a57e-0ce0-4cde-8fd1-ba86d9bac753"
+    "x-omi-request-id": "7a6deafa-e39a-41a7-b349-53466ca86bcd"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -593,7 +606,7 @@
    ],
    "headers": {
     "cache-control": "no-store",
-    "x-omi-request-id": "d694c63a-5661-4551-a844-93bd61bc673f"
+    "x-omi-request-id": "76668f1b-6499-4d2b-a8c0-ae4c79cbfe0e"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -612,7 +625,7 @@
    "headers": {
     "cache-control": "no-store",
     "retry-after": "2",
-    "x-omi-request-id": "d6b3c393-b1ae-46be-9010-5e189885f396"
+    "x-omi-request-id": "e7d28529-1b29-403e-9146-752f6d25fd30"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -630,7 +643,7 @@
    ],
    "headers": {
     "cache-control": "no-store",
-    "x-omi-request-id": "ef85e0b5-e923-4fea-aaab-da8734b1c4c3"
+    "x-omi-request-id": "7f25d89c-aa50-4e31-90d2-beb5b741be4c"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -648,7 +661,7 @@
    ],
    "headers": {
     "cache-control": "no-store",
-    "x-omi-request-id": "bb12207f-a531-46d5-b70a-dc86d9a9f208"
+    "x-omi-request-id": "276aaee1-94f1-4718-889f-8872f55388d2"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -682,7 +695,7 @@
    "headers": {
     "cache-control": "no-store",
     "x-omi-idempotency-key": "0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7b",
-    "x-omi-request-id": "a464649a-39fa-4d6b-9a0f-3954f4d7d9f5"
+    "x-omi-request-id": "9c222595-dda0-4e0e-b0fc-db8c8bf023d5"
    },
    "provider_authorization": [
     "Bearer test-provider-key"
@@ -704,7 +717,7 @@
    ],
    "headers": {
     "cache-control": "no-store",
-    "x-omi-request-id": "94415449-a891-42af-aecd-663481d0b874"
+    "x-omi-request-id": "ad4029bb-fb61-4ce7-8beb-a6e157915ce3"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -718,7 +731,7 @@
    "claims": [],
    "headers": {
     "cache-control": "no-store",
-    "x-omi-request-id": "5a5f5027-1dcd-4648-9250-121a48cc9af8"
+    "x-omi-request-id": "4980ca62-df45-4a8d-8a4b-70d43c63a1a1"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -732,7 +745,7 @@
    "claims": [],
    "headers": {
     "cache-control": "no-store",
-    "x-omi-request-id": "a7f0e409-ad2f-4311-98cd-94d7a5e9dbd6"
+    "x-omi-request-id": "5d68400a-686a-4271-8499-50c86d09531c"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -751,7 +764,7 @@
    "headers": {
     "cache-control": "no-store",
     "x-omi-idempotency-key": "0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7b",
-    "x-omi-request-id": "49842f8b-3b9f-429c-9e8d-ebfa840164c7"
+    "x-omi-request-id": "53187e80-14cb-40d7-9aa5-a1e0b9b52f64"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -765,7 +778,7 @@
    "claims": [],
    "headers": {
     "cache-control": "no-store",
-    "x-omi-request-id": "e0f06ef0-08c7-4752-a717-a7f7ed9883a7"
+    "x-omi-request-id": "c4af06d5-f380-4ef1-ac6c-cbe92af0be24"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -779,7 +792,7 @@
    "claims": [],
    "headers": {
     "cache-control": "no-store",
-    "x-omi-request-id": "751df58a-54b0-446b-a5dd-945e9b0abc66"
+    "x-omi-request-id": "d4c8aca8-97fb-4c6a-84ae-70816152eb6e"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -793,7 +806,7 @@
    "claims": [],
    "headers": {
     "cache-control": "no-store",
-    "x-omi-request-id": "2e72ed81-7454-41b9-b48f-fd175ddce31c"
+    "x-omi-request-id": "cd7927dd-d5ab-473b-bc7d-0085fc5d48e0"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -811,7 +824,7 @@
    ],
    "headers": {
     "cache-control": "no-store",
-    "x-omi-request-id": "b8fd87d7-ac35-4e7c-8364-01684309ed5c"
+    "x-omi-request-id": "3f4febee-cf5d-40f9-914f-fd343a4a64db"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -830,7 +843,7 @@
    "headers": {
     "cache-control": "no-store",
     "retry-after": "2",
-    "x-omi-request-id": "78885587-dbba-48b2-ba45-97c0ef6d3fdd"
+    "x-omi-request-id": "baa840b0-3514-4c2e-92bd-1e3e7cdbf34e"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -848,7 +861,7 @@
    ],
    "headers": {
     "cache-control": "no-store",
-    "x-omi-request-id": "ab427cd5-3cb6-4844-ade0-1f7832dd7aa5"
+    "x-omi-request-id": "729e870c-b262-43a9-a2e5-d2c98fc694eb"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -881,7 +894,7 @@
    ],
    "headers": {
     "cache-control": "no-store",
-    "x-omi-request-id": "35f96a51-11bb-474b-8b59-eac3731088c0"
+    "x-omi-request-id": "dee2f628-322e-4cbb-b4a5-1dd0b9f09b5a"
    },
    "provider_authorization": [
     "Bearer test-provider-key"
@@ -899,7 +912,7 @@
    "claims": [],
    "headers": {
     "cache-control": "no-store",
-    "x-omi-request-id": "35124097-f7fa-4927-b48b-93b099c52522"
+    "x-omi-request-id": "e7a76ba1-d476-4267-bf56-3fa151d2cd53"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -913,7 +926,7 @@
    "claims": [],
    "headers": {
     "cache-control": "no-store",
-    "x-omi-request-id": "a37e67db-6898-417f-ae6a-7034564d9bb4"
+    "x-omi-request-id": "fcf0c6f3-2703-4d6f-a4db-2334146e9acd"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -927,7 +940,7 @@
    "claims": [],
    "headers": {
     "cache-control": "no-store",
-    "x-omi-request-id": "c6fe4b28-fd51-4354-a8b2-c39e43af36f0"
+    "x-omi-request-id": "e9d251c1-1632-47fd-add1-ceaf0563f3a3"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -945,7 +958,7 @@
    ],
    "headers": {
     "cache-control": "no-store",
-    "x-omi-request-id": "74f8af96-bd15-48a7-a58f-0934300f3be9"
+    "x-omi-request-id": "e4af8be9-01c7-4f63-a5b8-72eb26821428"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -959,7 +972,7 @@
    "claims": [],
    "headers": {
     "cache-control": "no-store",
-    "x-omi-request-id": "045e65f0-fe4b-4fef-8577-c51af14774f0"
+    "x-omi-request-id": "e9d11775-2c9c-4927-8816-e1cc531a0423"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -973,7 +986,7 @@
    "claims": [],
    "headers": {
     "cache-control": "no-store",
-    "x-omi-request-id": "91edc28f-1177-408c-93f1-0e03e3f20b2b"
+    "x-omi-request-id": "d328228a-21ac-4680-9ab1-55d7ebf6c00c"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -1007,7 +1020,7 @@
    "headers": {
     "cache-control": "no-store",
     "x-omi-idempotency-key": "0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7b",
-    "x-omi-request-id": "e4797ab5-91cf-44db-8148-2d866ea3112d"
+    "x-omi-request-id": "e58d8bde-328f-4bbe-9316-93c8c72b8f75"
    },
    "provider_authorization": [
     "Bearer test-provider-key"
@@ -1044,7 +1057,7 @@
    ],
    "headers": {
     "cache-control": "no-store",
-    "x-omi-request-id": "b57b7c46-4cb4-465a-8f6f-f7ecc1bbd8a1"
+    "x-omi-request-id": "84219b45-d535-47fe-aff2-37608ecda40d"
    },
    "provider_authorization": [
     "Bearer test-provider-key"
@@ -1067,7 +1080,7 @@
    "headers": {
     "cache-control": "no-store",
     "x-omi-idempotency-key": "0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7b",
-    "x-omi-request-id": "823f95e4-c155-435e-84ad-b3acc6be694a"
+    "x-omi-request-id": "38719642-b982-48e4-9530-9878a78561b0"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -1085,7 +1098,7 @@
    ],
    "headers": {
     "cache-control": "no-store",
-    "x-omi-request-id": "723c899e-c2e5-44f4-80a2-49e274297c86"
+    "x-omi-request-id": "5a49a042-0987-4825-9308-5381f068b0c2"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -1104,7 +1117,7 @@
    "headers": {
     "cache-control": "no-store",
     "x-omi-idempotency-key": "0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7b",
-    "x-omi-request-id": "aef1b4de-dc7d-4663-bb1b-1c699b724c07"
+    "x-omi-request-id": "30060149-a614-4afb-81e9-53007cc3d471"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -1118,7 +1131,7 @@
    "claims": [],
    "headers": {
     "cache-control": "no-store",
-    "x-omi-request-id": "1fb9d8a2-4b08-45ce-a0c8-1fca2a02de73"
+    "x-omi-request-id": "8c203733-7d8a-48a9-b245-c86e6b831d32"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -1132,7 +1145,7 @@
    "claims": [],
    "headers": {
     "cache-control": "no-store",
-    "x-omi-request-id": "5d10ed96-a180-4060-af4c-bac91389251a"
+    "x-omi-request-id": "daa5c9a5-ce43-441e-a41f-dd528889df84"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -1150,7 +1163,7 @@
    ],
    "headers": {
     "cache-control": "no-store",
-    "x-omi-request-id": "a6f07ef8-17a2-4942-b5d3-50476f515f68"
+    "x-omi-request-id": "ff9280fe-5c63-4788-947d-de7b0c83e100"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -1168,7 +1181,7 @@
      "outcome": "error",
      "payer": "omi",
      "provider": "openai",
-     "request_id": "1795abf5-b44f-4ac9-a765-72a34a7c31f1",
+     "request_id": "7778a117-b2c3-4038-ba56-ff95bf1a527d",
      "retry_ordinal": 1,
      "total_tokens": 0,
      "usage_status": "indeterminate",
@@ -1178,7 +1191,7 @@
    "body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
    "claims": [],
    "headers": {
-    "x-omi-request-id": "1795abf5-b44f-4ac9-a765-72a34a7c31f1"
+    "x-omi-request-id": "7778a117-b2c3-4038-ba56-ff95bf1a527d"
    },
    "provider_authorization": [
     "Bearer test-provider-key"
@@ -1195,7 +1208,7 @@
    "body": "{\"detail\":\"llm gateway managed web search provider is not configured\"}",
    "claims": [],
    "headers": {
-    "x-omi-request-id": "aa60e7cf-6b43-4206-86e9-d5f11abdd9b7"
+    "x-omi-request-id": "0b4575df-bf80-4115-96fa-83f131644b79"
    },
    "provider_authorization": [],
    "provider_calls": [],
@@ -1204,8 +1217,11 @@
    "user_days": 0
   }
  },
- "python_commit": "6ff0370b9a918a48f12e4b855e7235198c97b501",
- "skipped": [
-  "gateway-injected-fault-is-unknown-500"
- ]
+ "python_commit": "4eea163ae93f5d84aabd7a75c7ad367708a26f55",
+ "sources": {
+  "backend-go/parity/corpus/gateway": "f0bab1934080e96f337c8b0d5abc23ccf21ff14ddc66112695f563bc0d254010",
+  "backend/llm_gateway/gateway": "3bba2a9a42c5fe1bca8181cb51cd7bcc3c912ec631909418cd166951bd1de7b7",
+  "backend/llm_gateway/main.py": "f474a85d494a0f0dd9e7c8fb9e8c51728c2d1de6f4553bd312c237c047889450",
+  "backend/llm_gateway/routers": "3e61442f03e8c0d88e2572426fc8f8cd77d774aafd5eda5a25beac5a5549f937"
+ }
 }

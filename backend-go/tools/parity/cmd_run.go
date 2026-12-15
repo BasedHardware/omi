@@ -88,6 +88,15 @@ func runUnit(ctx context.Context, t tree, reg registry, opts runOptions) *unitRe
 		return fail(err)
 	}
 	report.Harness = short(digest)
+	if opts.unit == "gateway" {
+		if err := runGateway(ctx, t, u, opts, report); err != nil {
+			return fail(err)
+		}
+		if err := report.write(t); err != nil {
+			return fail(err)
+		}
+		return report
+	}
 	corp, err := loadCorpus(t.corpusDir(opts.unit))
 	if err != nil {
 		return fail(err)
