@@ -468,6 +468,11 @@ def test_prod_http_guard_uses_managed_prometheus_after_rollout() -> None:
     assert "success()" in step["if"]
     assert "pusher_helm_attempted" in step["if"]
     assert "verify_pusher_http_guard.py" in command
+    deploy = steps["Deploy Pusher to GKE cluster using Helm"]["run"]
+    assert deploy.index("rollout status") < deploy.index("pusher_rollout_completed_at=")
+    assert step["env"]["PUSHER_ROLLOUT_COMPLETED_AT"] == "${{ steps.deploy-gke.outputs.pusher_rollout_completed_at }}"
+    assert '--rollout-completed-at "$PUSHER_ROLLOUT_COMPLETED_AT"' in command
+    assert "--deployment-receipt pusher-prod-deployment-receipt.json" in command
     assert '--project "${{ vars.GCP_PROJECT_ID }}"' in command
     assert "--max-5xx-rate 0.01" in command
     assert MANUAL.count("verify_pusher_http_guard.py") == 1

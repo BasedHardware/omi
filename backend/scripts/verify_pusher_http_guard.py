@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read the production Pusher HTTP rollout guard, with a bootstrap fallback."""
+"""Read the production Pusher HTTP rollout guard, with readiness and container diagnostics."""
 
 from __future__ import annotations
 
@@ -17,27 +17,35 @@ if __package__ in (None, ''):
 
 from pusher_request_guard import (
     CLUSTER,
-    HTTP_QUERY,
-    METRIC,
+    IncompletePodTelemetry,
     NAMESPACE,
     PROJECT,
     REGION,
-    SELECTOR,
     SETTLE_SECONDS,
     WINDOW_MINUTES,
+    WINDOW_SECONDS,
     WORKLOAD,
     Prometheus,
+    http_query,
+    pod_matcher,
     scalar,
+    scrape_age,
+    selector_for,
     status_counts,
     vector,
 )
 
-FRESHNESS_QUERY = f'max(timestamp({METRIC}{{{SELECTOR}}}))'
-RESTARTS_QUERY = (
-    'sum(increase(kubernetes_io:container_restart_count'
-    f'{{project_id="{PROJECT}",cluster_name="{CLUSTER}",namespace_name="{NAMESPACE}",'
-    f'container_name="pusher",pod_name=~"{WORKLOAD}-.*"}}[{WINDOW_MINUTES}m]))'
-)
+from pusher_release_receipt import validate_live_identity
+
+
+def restarts_query(pods):
+    return (
+        'sum(increase(kubernetes_io:container_restart_count'
+        f'{{project_id="{PROJECT}",cluster_name="{CLUSTER}",namespace_name="{NAMESPACE}",'
+        f'container_name="pusher",{pod_matcher(pods, "pod_name")}}}[{WINDOW_MINUTES}m]))'
+    )
+
+
 READ_ERRORS = (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError)
 
 
@@ -48,7 +56,7 @@ class GuardResult:
     requests: float | None = None
     errors_5xx: float | None = None
     error_rate: float | None = None
-    latest_sample_age_seconds: float | None = None
+    oldest_scrape_age_seconds: float | None = None
     ready_replicas: int | None = None
     desired_replicas: int | None = None
     container_restarts: float | None = None
@@ -56,64 +64,60 @@ class GuardResult:
     findings: tuple[str, ...] = ()
 
 
-def evaluate_http(query, *, end, max_5xx_rate, max_sample_age_seconds):
+def evaluate_http(query, pods, *, max_5xx_rate):
+    selector = selector_for(pods)
     try:
-        rows = vector(query(HTTP_QUERY))
+        rows = vector(query(http_query(selector)))
         if not rows:
             return GuardResult('UNAVAILABLE', findings=('Pusher HTTP request series are missing',))
     except READ_ERRORS:
         return GuardResult('UNAVAILABLE', findings=('Managed Prometheus HTTP query failed',))
 
     try:
-        by_class = status_counts(rows)
+        by_class = status_counts(rows, pods)
+    except IncompletePodTelemetry as error:
+        return GuardResult('UNAVAILABLE', findings=(str(error),))
     except READ_ERRORS:
         return GuardResult('FAIL', findings=('Pusher HTTP request telemetry is malformed',))
     requests = sum(by_class.values())
-    if requests <= 0 or '5xx' not in by_class:
-        return GuardResult(
-            'UNAVAILABLE', requests=requests, findings=('Pusher HTTP request denominator is zero or incomplete',)
-        )
+    if requests <= 0:
+        return GuardResult('UNAVAILABLE', requests=requests, findings=('Pusher HTTP request denominator is zero',))
+
+    errors = by_class['5xx']
+    error_rate = errors / requests
+    result = GuardResult('PASS', requests=requests, errors_5xx=errors, error_rate=error_rate)
+    if error_rate > max_5xx_rate:
+        return replace(result, verdict='FAIL', findings=('Pusher HTTP 5xx rate exceeds the rollout cap',))
 
     try:
-        age = end - scalar(vector(query(FRESHNESS_QUERY)))
+        return replace(result, oldest_scrape_age_seconds=scrape_age(query, selector, pods))
     except READ_ERRORS:
-        return GuardResult('UNAVAILABLE', requests=requests, findings=('Pusher HTTP sample freshness is missing',))
-    if age < 0:
-        return GuardResult('FAIL', requests=requests, findings=('Pusher HTTP sample is from the future',))
-    errors = by_class['5xx']
-    result = GuardResult(
-        'PASS', requests=requests, errors_5xx=errors, error_rate=errors / requests, latest_sample_age_seconds=age
-    )
-    if age > max_sample_age_seconds:
-        return replace(result, verdict='UNAVAILABLE', findings=('Pusher HTTP telemetry is stale',))
-    if result.error_rate > max_5xx_rate:
-        return replace(result, verdict='FAIL', findings=('Pusher HTTP 5xx rate exceeds the rollout cap',))
-    return result
+        return replace(result, verdict='UNAVAILABLE', findings=('Pusher scrape coverage is incomplete or stale',))
 
 
-def run_guard(query, readiness, container_error_count, *, end, max_5xx_rate=0.01, max_sample_age_seconds=120):
-    primary = evaluate_http(query, end=end, max_5xx_rate=max_5xx_rate, max_sample_age_seconds=max_sample_age_seconds)
+def run_guard(query, pods, readiness, container_error_count, *, max_5xx_rate=0.01):
+    primary = evaluate_http(query, pods, max_5xx_rate=max_5xx_rate)
     if primary.verdict != 'UNAVAILABLE':
         return primary
 
-    fallback = replace(primary, verdict='FAIL', source='container-readiness-fallback')
+    fallback = replace(primary, source='http-with-container-readiness-diagnostics')
     try:
         ready, desired = readiness()
-        restarts = scalar(vector(query(RESTARTS_QUERY)))
+        restarts = scalar(vector(query(restarts_query(pods))))
         errors = container_error_count()
     except READ_ERRORS:
-        return replace(fallback, findings=(*fallback.findings, 'Pusher fallback telemetry is missing'))
+        return replace(fallback, findings=(*fallback.findings, 'Pusher readiness or container diagnostics are missing'))
 
     findings = []
     if desired <= 0 or ready != desired:
         findings.append('Pusher Ready replicas do not match desired replicas')
     if restarts != 0:
-        findings.append('Pusher containers restarted during the fallback window')
+        findings.append('Pusher containers restarted during the HTTP evidence window')
     if errors != 0:
-        findings.append('Pusher container ERROR logs were observed during the fallback window')
+        findings.append('Pusher container ERROR logs were observed during the HTTP evidence window')
     return replace(
         fallback,
-        verdict='FAIL' if findings else 'PASS',
+        verdict='FAIL' if findings else 'UNAVAILABLE',
         ready_replicas=ready,
         desired_replicas=desired,
         container_restarts=restarts,
@@ -126,37 +130,31 @@ def command_json(args):
     return json.loads(subprocess.run(args, check=True, capture_output=True, text=True, timeout=30).stdout)
 
 
-def deployment_readiness():
-    deployment = command_json(
-        [
-            'kubectl',
-            '--context',
-            f'gke_{PROJECT}_{REGION}_{CLUSTER}',
-            '-n',
-            NAMESPACE,
-            'get',
-            'deployment',
-            WORKLOAD,
-            '-o',
-            'json',
-        ]
-    )
-    status = deployment['status']
-    if status['observedGeneration'] != deployment['metadata']['generation']:
-        raise ValueError('Pusher readiness has not caught up to the current generation')
-    return status.get('readyReplicas', 0), deployment['spec']['replicas']
+def read_live_identity(image=None):
+    kubectl = ['kubectl', '--context', f'gke_{PROJECT}_{REGION}_{CLUSTER}', '-n', NAMESPACE]
+    deployment = command_json([*kubectl, 'get', 'deployment', WORKLOAD, '-o', 'json'])
+    pods = command_json([*kubectl, 'get', 'pods', '-l', f'app.kubernetes.io/instance={WORKLOAD}', '-o', 'json'])
+    if image is None:
+        image = next(
+            container['image']
+            for container in deployment['spec']['template']['spec']['containers']
+            if container['name'] == 'pusher'
+        )
+    repository, digest = image.split('@')
+    return validate_live_identity(deployment, pods, namespace=NAMESPACE, repository=repository, digest=digest)
 
 
-def container_error_count(project, end):
-    started = datetime.fromtimestamp(end - WINDOW_MINUTES * 60, timezone.utc).isoformat()
+def container_error_count(project, end, pods):
+    started = datetime.fromtimestamp(end - WINDOW_SECONDS, timezone.utc).isoformat()
     finished = datetime.fromtimestamp(end, timezone.utc).isoformat()
+    pod_pattern = '|'.join(sorted(pods))
     log_filter = (
         'resource.type="k8s_container" '
         f'resource.labels.project_id="{PROJECT}" '
         f'resource.labels.cluster_name="{CLUSTER}" '
         f'resource.labels.namespace_name="{NAMESPACE}" '
         'resource.labels.container_name="pusher" '
-        f'resource.labels.pod_name=~"^{WORKLOAD}-" '
+        f'resource.labels.pod_name=~"^({pod_pattern})$" '
         f'timestamp>="{started}" timestamp<="{finished}" severity>=ERROR'
     )
     entries = command_json(
@@ -167,23 +165,47 @@ def container_error_count(project, end):
     return len(entries)
 
 
+def window_end(rollout_completed_at, receipt_recorded_at=None):
+    now = time.time()
+    if rollout_completed_at is None:
+        return int(now) - SETTLE_SECONDS
+    # Start after rollout completion and after the verified cohort was recorded.
+    recorded = datetime.fromisoformat(receipt_recorded_at).timestamp() if receipt_recorded_at else rollout_completed_at
+    end = int(max(rollout_completed_at, recorded)) + 1 + WINDOW_SECONDS
+    time.sleep(max(0, end + SETTLE_SECONDS - now))
+    return end
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--project', default=PROJECT)
     parser.add_argument('--max-5xx-rate', type=float, default=0.01)
+    parser.add_argument('--rollout-completed-at', type=int)
+    parser.add_argument('--deployment-receipt', type=Path)
     args = parser.parse_args()
     if not 0 <= args.max_5xx_rate <= 1:
         parser.error('5xx cap must be in [0,1]')
+    if (args.rollout_completed_at is None) != (args.deployment_receipt is None):
+        parser.error('rollout completion and the deployment receipt must be provided together')
 
-    end = int(time.time()) - SETTLE_SECONDS
-    prometheus = Prometheus(args.project)
-    result = run_guard(
-        lambda expression: prometheus.query(expression, end),
-        deployment_readiness,
-        lambda: container_error_count(args.project, end),
-        end=end,
-        max_5xx_rate=args.max_5xx_rate,
-    )
+    try:
+        receipt = json.loads(args.deployment_receipt.read_text()) if args.deployment_receipt else None
+        image = '{repository}@{digest}'.format(**receipt['image']) if receipt else None
+        end = window_end(args.rollout_completed_at, receipt and receipt["recorded_at"])
+        identity = read_live_identity(image)
+        if receipt and identity != receipt['live_identity']:
+            raise ValueError('Pusher serving cohort changed during the rollout evidence window')
+        pods = {pod['name'] for pod in identity['pods']}
+        prometheus = Prometheus(args.project)
+        result = run_guard(
+            lambda expression: prometheus.query(expression, end),
+            pods,
+            lambda: (identity['ready_replicas'], identity['replicas']),
+            lambda: container_error_count(args.project, end, pods),
+            max_5xx_rate=args.max_5xx_rate,
+        )
+    except READ_ERRORS:
+        result = GuardResult('UNAVAILABLE', findings=('Pusher serving cohort or rollout evidence is unavailable',))
     print(json.dumps(asdict(result), indent=2, sort_keys=True))
     return 0 if result.verdict == 'PASS' else 1
 

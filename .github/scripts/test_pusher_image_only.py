@@ -32,16 +32,23 @@ REAL_STATUS_REPORT = control.deploy_status_report
 OLD_RECEIPT_TIME = "2020-01-01T00:00:00Z"
 
 
-def prometheus_result(query, end, *, errors=0, p95=0.1, empty=False):
+SERVING_PODS = {"pusher-one", "pusher-two"}
+
+
+def prometheus_result(query, end, *, errors=0, p95=0.1, empty=False, missing_pod=None, missing_latency=None):
     guard = control.request_guard
-    if query == guard.HTTP_QUERY:
+    pods = sorted(SERVING_PODS)
+    if query == guard.http_query(guard.SELECTOR):
         values = [] if empty else [
-            ({"status_class": "1xx"}, 3000),
-            ({"status_class": "5xx"}, errors),
+            ({"pod": pod, "status_class": status}, {"1xx": 1500, "5xx": errors / 2}.get(status, 0))
+            for pod in pods if pod != missing_pod
+            for status in sorted(guard.STATUS_CLASSES)
         ]
-    elif query == guard.SUCCESS_COUNT_QUERY:
-        values = [({}, 3000)]
-    elif query == guard.P95_QUERY:
+    elif query == guard.scrape_query(guard.SELECTOR):
+        values = [({"pod": pod}, 5) for pod in pods]
+    elif query == guard.success_count_query(guard.SELECTOR):
+        values = [({"pod": pod}, 1500) for pod in pods if pod != missing_latency]
+    elif query == guard.p95_query(guard.selector_for(SERVING_PODS)):
         values = [({}, p95)]
     else:
         raise AssertionError(f"Unexpected query: {query}")
@@ -283,7 +290,7 @@ class ImageOnlyTest(unittest.TestCase):
             patch.object(
                 control,
                 "verify_ready",
-                side_effect=lambda _live, deployment, image, **_kwargs: {"deployment_uid": "deploy-uid", "generation": deployment["metadata"]["generation"], "ready_replicas": 3, "image": image},
+                side_effect=lambda _live, deployment, image, **_kwargs: {"deployment_uid": "deploy-uid", "generation": deployment["metadata"]["generation"], "ready_replicas": len(SERVING_PODS), "image": image, "pods": [{"name": pod} for pod in sorted(SERVING_PODS)]},
             )
         )
         self.status_report = self.enterContext(patch.object(control, "deploy_status_report"))
@@ -509,6 +516,27 @@ class ImageOnlyTest(unittest.TestCase):
         code, receipt = self.automatic_main()
         self.assertEqual((code, receipt["reason"]), (1, "production_request_guard_telemetry_unavailable"))
         self.assertEqual(live_patches(self.fake), [])
+
+    def test_partial_incumbent_coverage_refuses_before_a_live_write(self):
+        self.prometheus_query.side_effect = lambda query, end: prometheus_result(query, end, missing_pod="pusher-two")
+        code, receipt = self.automatic_main()
+        self.assertEqual((code, receipt["reason"]), (1, "production_request_guard_telemetry_unavailable"))
+        self.assertEqual(live_patches(self.fake), [])
+
+    def test_partial_candidate_coverage_restores_incumbent(self):
+        for missing in ({"missing_pod": "pusher-two"}, {"missing_latency": "pusher-two"}):
+            with self.subTest(missing=missing):
+                self.fake.requests.clear()
+
+                def monitor(query, end):
+                    candidate = control.image_of(self.fake.deployment(), control.TARGET) == CANDIDATE
+                    return prometheus_result(query, end, **(missing if candidate else {}))
+
+                self.prometheus_query.side_effect = monitor
+                code, receipt = self.automatic_main()
+                self.assertEqual((code, receipt["status"]), (1, "REVERSED"))
+                self.assertEqual(receipt["post_write_failure"], "production_request_guard_telemetry_unavailable")
+                self.assertEqual(receipt["serving_image"], BASELINE)
 
     def test_missing_candidate_telemetry_restores_incumbent(self):
         def monitor(query, end):

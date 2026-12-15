@@ -1,6 +1,7 @@
 """Compare settled Managed Prometheus windows for production Pusher promotion."""
 
 from dataclasses import asdict, dataclass
+import re
 import subprocess
 import time
 
@@ -21,9 +22,47 @@ SETTLE_SECONDS = 120
 MAX_5XX_PER_SECOND = 1  # Existing production Pusher 5xx alert limit.
 P95_RELATIVE_INCREASE = 0.25
 P95_ABSOLUTE_INCREASE_MS = 50
-HTTP_QUERY = f"sum by (status_class) (increase({METRIC}{{{SELECTOR}}}[{WINDOW_MINUTES}m]))"
-P95_QUERY = f"histogram_quantile(0.95, sum by (le) (increase({LATENCY}_bucket{{{SELECTOR}}}[{WINDOW_MINUTES}m])))"
-SUCCESS_COUNT_QUERY = f"sum(increase({LATENCY}_count{{{SELECTOR}}}[{WINDOW_MINUTES}m]))"
+# The primary PodMonitoring scrapes every 15s. Allow two boundary samples
+# for scrape jitter while requiring the rest of the window to be represented.
+MIN_WINDOW_SAMPLES = WINDOW_SECONDS // 15 - 2
+MAX_SAMPLE_AGE_SECONDS = 45
+
+
+def pod_matcher(pods, label="pod"):
+    if not pods or any(not re.fullmatch("[a-z0-9-]+", pod) for pod in pods):
+        raise ValueError("Invalid Pusher serving pod names")
+    return f'{label}=~"{"|".join(sorted(pods))}"'
+
+
+def selector_for(pods):
+    return f"{SELECTOR},{pod_matcher(pods)}"
+
+
+def covered_increase(metric, selector):
+    window = f"{metric}{{{selector}}}[{WINDOW_MINUTES}m]"
+    return f"increase({window}) and (count_over_time({window}) >= {MIN_WINDOW_SAMPLES})"
+
+
+def http_query(selector):
+    return f"sum by (pod, status_class) ({covered_increase(METRIC, selector)})"
+
+
+def scrape_query(selector):
+    target = f"up{{{selector}}}"
+    window = f"{target}[{WINDOW_MINUTES}m]"
+    return (
+        f"max by (pod) (time() - timestamp({target})) "
+        f"and on (pod) (min by (pod) (min_over_time({window})) == 1) "
+        f"and on (pod) (min by (pod) (count_over_time({window})) >= {MIN_WINDOW_SAMPLES})"
+    )
+
+
+def success_count_query(selector):
+    return f"sum by (pod) ({covered_increase(f'{LATENCY}_count', selector)})"
+
+
+def p95_query(selector):
+    return f"histogram_quantile(0.95, sum by (le) (increase({LATENCY}_bucket{{{selector}}}[{WINDOW_MINUTES}m])))"
 
 
 class NoRequestRows(ValueError):
@@ -73,14 +112,42 @@ def vector(payload):
     return data["result"]
 
 
-def status_counts(rows):
-    by_class = {}
+class IncompletePodTelemetry(ValueError):
+    """A serving pod is absent or has incomplete telemetry for the window."""
+
+
+def pod_values(rows, pods):
+    values = {}
     for row in rows:
+        pod = row["metric"]["pod"]
+        if pod in values:
+            raise ValueError("Duplicate Pusher pod telemetry")
+        values[pod] = count(row["value"][1])
+    if values.keys() != pods:
+        raise IncompletePodTelemetry("Pusher telemetry does not cover the serving pods")
+    return values
+
+
+def status_counts(rows, pods):
+    by_pod = {}
+    for row in rows:
+        pod = row["metric"]["pod"]
         status_class = row["metric"]["status_class"]
-        if status_class not in STATUS_CLASSES or status_class in by_class:
+        counts = by_pod.setdefault(pod, {})
+        if status_class not in STATUS_CLASSES or status_class in counts:
             raise ValueError("Unexpected Pusher response status class")
-        by_class[status_class] = count(row["value"][1])
-    return by_class
+        counts[status_class] = count(row["value"][1])
+    if by_pod.keys() != pods or any(counts.keys() != STATUS_CLASSES for counts in by_pod.values()):
+        raise IncompletePodTelemetry("Pusher HTTP counters do not cover the serving pods and status classes")
+    return {status: sum(counts[status] for counts in by_pod.values()) for status in STATUS_CLASSES}
+
+
+def scrape_age(query, selector, pods, max_age=MAX_SAMPLE_AGE_SECONDS):
+    ages = pod_values(vector(query(scrape_query(selector))), pods)
+    oldest = max(ages.values())
+    if oldest > max_age:
+        raise IncompletePodTelemetry("Pusher scrape telemetry is stale")
+    return oldest
 
 
 def scalar(rows):
@@ -100,23 +167,25 @@ class Observation:
     p95_ms: float
 
 
-def observe(start):
-    """Read a settled production window from the primary Pusher scrape job."""
+def observe(start, pods):
+    """Read a settled production window from every serving Pusher pod."""
     end = start + WINDOW_SECONDS
     prometheus = Prometheus()
-    rows = vector(prometheus.query(HTTP_QUERY, end))
+    rows = vector(prometheus.query(http_query(SELECTOR), end))
     if not rows:
         raise NoRequestRows("No production Pusher request series in Managed Prometheus")
-    by_class = status_counts(rows)
+    by_class = status_counts(rows, pods)
     requests = sum(by_class.values())
     minimum = policy_for("backend")["minimum_requests"]
-    if requests < minimum or "5xx" not in by_class:
+    if requests < minimum:
         raise ValueError("Insufficient production Pusher request telemetry")
-    latency_samples = scalar(vector(prometheus.query(SUCCESS_COUNT_QUERY, end)))
+
+    scrape_age(lambda expression: prometheus.query(expression, end), SELECTOR, pods)
+    latency_samples = sum(pod_values(vector(prometheus.query(success_count_query(SELECTOR), end)), pods).values())
     if latency_samples < minimum:
         raise ValueError("Insufficient production Pusher latency telemetry")
-    p95_ms = 1000 * scalar(vector(prometheus.query(P95_QUERY, end)))
-    return Observation(start, end, requests, by_class["5xx"], by_class.get("4xx", 0), latency_samples, p95_ms)
+    p95_ms = 1000 * scalar(vector(prometheus.query(p95_query(selector_for(pods)), end)))
+    return Observation(start, end, requests, by_class["5xx"], by_class["4xx"], latency_samples, p95_ms)
 
 
 def score(incumbent, candidate):

@@ -31,14 +31,14 @@ that job. The histogram measures time to successful response headers or
 upgrade, including 1xx–3xx responses.
 
 Release's `infra/rollout/bin/train.sh` invokes the full-chart Pusher workflow.
-Its postrollout guard (`backend/scripts/verify_pusher_http_guard.py`) queries
-Managed Prometheus directly for a settled 15-minute window. Fresh HTTP
-telemetry passes with a nonzero denominator and at most 1% 5xx. A measured
-rate over 1% fails. If the HTTP evidence is unavailable, the bootstrap
-fallback requires the current Deployment generation to have all desired
-replicas Ready, zero native GKE container restarts, and zero Pusher container
-ERROR logs during the window. The JSON receipt records `source=http` or
-`source=container-readiness-fallback`.
+Its postrollout guard (`backend/scripts/verify_pusher_http_guard.py`) starts
+a 15-minute evidence window after rollout completion and after recording the
+candidate's Ready pod identities. It then allows two minutes for ingestion.
+The guard queries only those pods and requires healthy scrapes and request
+counters for each pod before accepting a nonzero denominator with at most 1%
+5xx. If evidence is missing, stale, or has zero requests, the guard exits
+nonzero. It reports readiness, GKE restarts, and Pusher container ERROR logs
+for the same candidate pods and window as diagnostics.
 
 After merging, use the authorized full-chart rollout to introduce both the
 PodMonitoring allowlist and a qualified image with the exporter. The image-only
@@ -57,7 +57,8 @@ Record the request denominator and 5xx rate. A measured 5xx rate of zero is a
 valid result. Verify separately that the next eligible automatic Pusher run
 passes `verify_incumbent_request_metrics` (SCA-8005). Automatic promotion
 compares settled 15-minute incumbent and candidate windows after enforcing
-digest custody and draining old pods. It keeps the existing 5xx sample and
+digest custody and draining old pods. It requires HTTP counters, healthy
+scrapes, and latency samples for each serving pod. It keeps the existing 5xx sample and
 regression rules, the absolute 5xx-per-second cap, and the p95 regression
 thresholds of 25% and 50 ms. Empty GMP vectors produce
 `production_request_guard_no_rows`; failed queries and other unproven windows

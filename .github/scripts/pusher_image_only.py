@@ -627,7 +627,7 @@ def verify_incumbent(live, before, receipt, *, require_drained=False):
             and receipt["serving_template_sha256"] == before["template_sha256"],
             "serving_receipt_live_mismatch",
         )
-    verify_ready(live, deployment, before["image"], require_drained=require_drained)
+    return verify_ready(live, deployment, before["image"], require_drained=require_drained)
 
 
 def wait_for_release_eligibility(source):
@@ -1038,16 +1038,16 @@ def verify_serving(live, before, changed, image, result):
     return identity
 
 
-def observe_requests(start):
+def observe_requests(start, identity):
     try:
-        return request_guard.observe(start)
+        return request_guard.observe(start, {pod["name"] for pod in identity["pods"]})
     except request_guard.NoRequestRows as error:
         raise Refused("production_request_guard_no_rows") from error
-    except (KeyError, TypeError, ValueError, OSError, OverflowError, subprocess.SubprocessError) as error:
+    except (IndexError, KeyError, TypeError, ValueError, OSError, OverflowError, subprocess.SubprocessError) as error:
         raise Refused("production_request_guard_telemetry_unavailable") from error
 
 
-def incumbent_requests(receipt):
+def incumbent_requests(receipt, identity):
     end = int(time.time() - request_guard.SETTLE_SECONDS) // 60 * 60
     start = end - request_guard.WINDOW_SECONDS
     first_proven = datetime.fromisoformat(receipt["artifact_created_at"].replace("Z", "+00:00")).timestamp()
@@ -1057,7 +1057,7 @@ def incumbent_requests(receipt):
         # served this digest. The artifact is uploaded after that window ends.
         first_proven = previous_guard["candidate"]["start"]
     require(start >= first_proven, "production_request_guard_incumbent_window_not_ready")
-    observed = observe_requests(start)
+    observed = observe_requests(start, identity)
     require(
         observed.errors <= request_guard.WINDOW_SECONDS * request_guard.MAX_5XX_PER_SECOND,
         "production_request_guard_incumbent_unhealthy",
@@ -1075,8 +1075,7 @@ def wait_for_request_drain(live, changed, candidate):
             "production_request_guard_deployment_changed",
         )
         try:
-            verify_ready(live, current, candidate, require_drained=True)
-            return
+            return verify_ready(live, current, candidate, require_drained=True)
         except Refused as error:
             if str(error) != OLD_PODS_DRAINING or time.monotonic() >= deadline:
                 raise
@@ -1084,12 +1083,11 @@ def wait_for_request_drain(live, changed, candidate):
 
 
 def verify_candidate_requests(live, before, changed, candidate, incumbent, result):
-    wait_for_request_drain(live, changed, candidate)
+    initial = wait_for_request_drain(live, changed, candidate)
     # Start on the next minute so no terminating incumbent connection can
     # complete inside the candidate's measured intervals.
     start = math.floor(time.time() / 60) * 60 + 60
     time.sleep(max(0, start + request_guard.WINDOW_SECONDS + request_guard.SETTLE_SECONDS - time.time()))
-    observation = observe_requests(start)
     current = live.deployment()
     after = state(live)
     require(
@@ -1100,7 +1098,10 @@ def verify_candidate_requests(live, before, changed, candidate, incumbent, resul
         and after["dependencies"] == before["dependencies"],
         "production_request_guard_deployment_changed",
     )
-    verify_ready(live, current, candidate, require_drained=True)
+    identity = verify_ready(live, current, candidate, require_drained=True)
+    require(initial["pods"] == identity["pods"], "production_request_guard_telemetry_unavailable")
+    observation = observe_requests(start, identity)
+    require_unchanged(live, after, candidate)
     result["request_guard"] = request_guard.score(incumbent, observation)
     require(result["request_guard"]["verdict"] == "PASS", "production_request_guard_trip")
 
@@ -1114,7 +1115,7 @@ def execute(mode, packet, live, result, *, writer=None):
     before = state(live)
     candidate, prior = packet["candidate_image"], packet["prior_image"]
     require(before["image"] == (candidate if mode == "rollback" else prior), "observed_image_changed")
-    verify_incumbent(live, before, receipt, require_drained=automatic)
+    incumbent_identity = verify_incumbent(live, before, receipt, require_drained=automatic)
     result.update(
         summary(before),
         deployment_uid_before=before["deployment"][0],
@@ -1169,7 +1170,7 @@ def execute(mode, packet, live, result, *, writer=None):
     check_capacity(live, baseline, admitted)
     if automatic:
         result["stage"] = "verify_incumbent_request_metrics"
-        incumbent = incumbent_requests(receipt)
+        incumbent = incumbent_requests(receipt, incumbent_identity)
         result["request_guard_metric"] = request_guard.METRIC
     require_unchanged(live, before, prior)
 
