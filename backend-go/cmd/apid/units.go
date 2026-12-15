@@ -12,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/authsessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/chatsessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homemode"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/entitlementstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/folderstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/goalstore"
@@ -141,7 +142,17 @@ func (b *batch) chats() (apix.Unit, error) {
 }
 
 func (b *batch) conversations() (apix.Unit, error) {
-	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithBatchStage(strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE"))), slog.Default())
+	if b.metrics != nil && b.conversationReads == nil {
+		m, err := conversationviews.NewReadMetrics(b.metrics)
+		if err != nil {
+			return apix.Unit{}, err
+		}
+		b.conversationReads = m
+	}
+	list := b.conversationList
+	list.Redis = homemode.RedisExists(b.redis)
+	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithBatchStage(strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE"))), slog.Default()).
+		WithList(list, clock.System{}, b.conversationReads)
 	return conversations.Unit(views, clock.System{}), nil
 }
 

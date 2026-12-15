@@ -1,0 +1,76 @@
+{
+ "utc_title": "Recording \u00b7 9:05 PM",
+ "control_differs": true,
+ "vectors": [
+  {
+   "name": "int",
+   "value": 5,
+   "tz_name": "5",
+   "same_as_utc": true
+  },
+  {
+   "name": "int-zero",
+   "value": 0,
+   "tz_name": "",
+   "same_as_utc": true
+  },
+  {
+   "name": "int-negative",
+   "value": -8,
+   "tz_name": "-8",
+   "same_as_utc": true
+  },
+  {
+   "name": "float",
+   "value": 1.5,
+   "tz_name": "1.5",
+   "same_as_utc": true
+  },
+  {
+   "name": "float-zero",
+   "value": 0.0,
+   "tz_name": "",
+   "same_as_utc": true
+  },
+  {
+   "name": "bool-true",
+   "value": true,
+   "tz_name": "True",
+   "same_as_utc": true
+  },
+  {
+   "name": "bool-false",
+   "value": false,
+   "tz_name": "",
+   "same_as_utc": true
+  },
+  {
+   "name": "dict",
+   "value": {
+    "name": "America/New_York"
+   },
+   "tz_name": "{'name': 'America/New_York'}",
+   "same_as_utc": true
+  },
+  {
+   "name": "dict-empty",
+   "value": {},
+   "tz_name": "",
+   "same_as_utc": true
+  },
+  {
+   "name": "list",
+   "value": [
+    "America/New_York"
+   ],
+   "tz_name": "['America/New_York']",
+   "same_as_utc": true
+  },
+  {
+   "name": "list-empty",
+   "value": [],
+   "tz_name": "",
+   "same_as_utc": true
+  }
+ ]
+}

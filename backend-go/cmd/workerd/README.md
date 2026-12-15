@@ -40,6 +40,7 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 | `HEALTH_PORT` | 8080 | 1–65535 |
 | `METRICS_PORT` | 9090 | 1–65535, distinct from health |
 | `SHUTDOWN_SECONDS` | 25 | 5–300 seconds |
+| `GO_BATCH_FAULT_POST_FENCE_STALL` | unset | Staging fault drill only: a duration in (0, 5m] that holds each upload admission after it passes the acceptance fence and before `COMMIT`. Startup refuses it unless `FIRESTORE_PROJECT=based-hardware-dev`, so production cannot set it. |
 | `WORKERS` | 4 | 1–64 per replica |
 | `LEASE_SECONDS` | 60 | 3–86400 seconds |
 | `BACKOFF_BASE_MS` | 1000 | 1–86400000 milliseconds |

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"time"
 
@@ -33,6 +32,7 @@ type Store struct {
 	codec      crypt.Codec
 	shares     ShareIndex
 	recordings RecordingObjects
+	list       *listRead
 }
 
 // New constructs a read adapter with the configured transcript codec.
@@ -60,15 +60,6 @@ type ShareIndex interface {
 func (s *Store) WithMedia(shares ShareIndex, recordings RecordingObjects) *Store {
 	s.shares, s.recordings = shares, recordings
 	return s
-}
-
-// Detail reads one owner view with an optional provenance constraint.
-func (s *Store) Detail(ctx context.Context, call apix.Call, query conversations.DetailQuery) (Detail, error) {
-	detail, err := s.readDetail(ctx, call, query)
-	if errors.Is(err, crypt.ErrUnreadable) {
-		return Detail{}, ErrUnsupported
-	}
-	return detail, err
 }
 
 type storedDetail struct {

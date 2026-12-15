@@ -227,14 +227,12 @@ LISTEN_WS_QUERIES = {
         'pod!~"prod-omi-backend-listen-slot-b-.*"})',
     ),
 }
-# Reviewed listen HPA change (BasedHardware/omi#27963): count only 101 upgrades
-# and keep the metric present at zero so the HPA can still scale down.
-LISTEN_REQUESTS_QUERIES = {
-    'metricsQuery': (
-        'avg_over_time((sum(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name="custom-domains-api-omi-me-backend-listen-49a4-be"})/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen"}))[5m:])',
-        'avg_over_time((sum(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name="custom-domains-api-omi-me-backend-listen-49a4-be",response_code="101"})/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen"}))[5m:]) or vector(0)',
-    ),
-}
+# Listen HPA request guard: the 101-only form (BasedHardware/omi#27963) served from
+# 2026-12-13, and the SCA-8045 revert restores the all-codes form. Either may be
+# live; the last entry is the reviewed target.
+LISTEN_REQUESTS_ALL_CODES = 'avg_over_time((sum(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name="custom-domains-api-omi-me-backend-listen-49a4-be"})/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen"}))[5m:])'
+LISTEN_REQUESTS_UPGRADES_ONLY = 'avg_over_time((sum(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name="custom-domains-api-omi-me-backend-listen-49a4-be",response_code="101"})/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen"}))[5m:]) or vector(0)'
+LISTEN_REQUESTS_QUERIES = {'metricsQuery': (LISTEN_REQUESTS_UPGRADES_ONLY, LISTEN_REQUESTS_ALL_CODES)}
 # Only these changes to existing rules and the pinned shadow addition above
 # may differ from the captured live rules.
 REVIEWED_TRANSITIONS = {
