@@ -9,10 +9,6 @@
         [
           "GET",
           "/v2/desktop/prompts"
-        ],
-        [
-          "GET",
-          "/v1/dream/runs"
         ]
       ]
     },
@@ -60,17 +56,9 @@
     },
     {
       "lane": "apid-w3-small-units",
-      "unit": "chatread, transcribehttp, taskintegrations",
-      "share": 0.0032,
+      "unit": "speech-stt-availability, task-integrations-reads",
+      "share": 0.001,
       "routes": [
-        [
-          "GET",
-          "/v2/messages"
-        ],
-        [
-          "GET",
-          "/v3/speech-profile"
-        ],
         [
           "GET",
           "/v3/speech-profile/stt-availability"
@@ -96,6 +84,38 @@
       "lane": "apid-w3-review-reads",
       "share": 0.0028,
       "why": "review item GETs write review_answers state offered; pending-work writes resolved_at; entities GET can enqueue speaker_learning"
+    },
+    {
+      "lane": "apid-w3-small-units",
+      "routes": [
+        [
+          "GET",
+          "/v2/messages"
+        ]
+      ],
+      "share": 0.0012,
+      "why": "signs thumbnail URLs through IAM signBlob and writes a 6-day Redis cache; write-wave candidate"
+    }
+  ],
+  "left_on_python": [
+    {
+      "routes": [
+        [
+          "GET",
+          "/v3/speech-profile"
+        ]
+      ],
+      "share": 0.001,
+      "why": "checks a Cloud Storage object; apid has no storage permission"
+    },
+    {
+      "routes": [
+        [
+          "GET",
+          "/v1/dream/runs"
+        ]
+      ],
+      "why": "no Go adapter; lead dropped it from wave 3"
     }
   ]
 }
