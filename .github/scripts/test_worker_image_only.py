@@ -201,6 +201,25 @@ class PreservationTests(unittest.TestCase):
         self.assertEqual(self.cluster.writes, 2)
         self.assertEqual(self.cluster.target["spec"], before)
 
+    def test_forward_and_rollback_track_digest_with_a_stale_prior_revision(self):
+        labels = self.cluster.target["spec"]["template"]["metadata"]["labels"]
+        labels[worker.REVISION_LABEL] = "stale"
+        baseline = worker.snapshot(self.cluster)[1]
+        with mock.patch.dict(os.environ, {worker.DRY_RUN_ENV: "1"}), contextlib.redirect_stdout(io.StringIO()):
+            preview = worker.dry_run(baseline, NEW, self.receipt_path, self.cluster)
+        self.assertTrue(preview["forward"]["inverse_restores_before"])
+        self.assertEqual(self.cluster.writes, 0)
+        with contextlib.redirect_stdout(io.StringIO()):
+            receipt = worker.deploy(baseline, NEW, self.receipt_path, self.cluster)
+        labels = self.cluster.target["spec"]["template"]["metadata"]["labels"]
+        self.assertEqual(labels, {"app": worker.TARGET, worker.REVISION_LABEL: NEW.rsplit(":", 1)[1][:40]})
+        baseline = worker.snapshot(self.cluster)[1]
+        with contextlib.redirect_stdout(io.StringIO()):
+            rollback = worker.deploy(baseline, OLD, self.receipt_path, self.cluster, rollback_receipt=receipt)
+        self.assertEqual(rollback["after"], receipt["rollback_target"])
+        labels = self.cluster.target["spec"]["template"]["metadata"]["labels"]
+        self.assertEqual(labels, {"app": worker.TARGET, worker.REVISION_LABEL: OLD.rsplit(":", 1)[1][:40]})
+
     def test_target_spec_drift_refuses_before_write(self):
         self.cluster.target["spec"]["template"]["spec"]["terminationGracePeriodSeconds"] = 30
         with self.assertRaisesRegex(ValueError, "drift"):
