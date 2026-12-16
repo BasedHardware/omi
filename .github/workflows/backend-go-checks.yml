@@ -299,7 +299,7 @@ jobs:
         working-directory: backend-go
     services:
       postgres:
-        image: postgres:16
+        image: mirror.gcr.io/library/postgres:16@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811
         env:
           POSTGRES_PASSWORD: test
         ports:
@@ -311,7 +311,7 @@ jobs:
           --health-retries 12
       # Without it, every Redis test (the apid deletion-marker cache among them) skips.
       redis:
-        image: redis:7
+        image: mirror.gcr.io/library/redis:7@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
         ports:
           - 6379:6379
         options: >-

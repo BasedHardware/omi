@@ -9,6 +9,7 @@ report a healthy zero).
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -79,12 +80,18 @@ class FakeQuery:
         class _Aggregation:
             def get(self, timeout=None):
                 query.store.calls.append(('count', query.name, query.scope, query.filters, timeout))
+                error = query.store.count_errors.get(query.name)
+                if error is not None:
+                    raise error
                 return [[SimpleNamespace(value=query.store.counts.get(query.name, 0))]]
 
         return _Aggregation()
 
     def stream(self, timeout=None):
         self.store.calls.append(('stream', self.name, self.scope, self.filters, self.order, self.projection, timeout))
+        error = self.store.clock_errors.get(self.name)
+        if error is not None:
+            raise error
         row = self.store.oldest.get(self.name)
         if row is None:
             return iter([])
@@ -94,9 +101,11 @@ class FakeQuery:
 
 
 class FakeClient:
-    def __init__(self, counts=None, oldest=None):
+    def __init__(self, counts=None, oldest=None, *, count_errors=None, clock_errors=None):
         self.counts = counts or {}
         self.oldest = oldest or {}
+        self.count_errors = count_errors or {}
+        self.clock_errors = clock_errors or {}
         self.calls = []
 
     def collection(self, name):
@@ -170,6 +179,41 @@ def test_one_failing_stock_does_not_blind_the_others(monkeypatch):
     assert result['status'] == sweep.OUTCOME_PARTIAL
     assert result['failed'] == 1
     assert result['stocks'] == len(ENTRIES) - 1
+
+
+def test_count_failure_logs_operation_and_unwrapped_status_without_error_details(caplog):
+    from google.api_core.exceptions import FailedPrecondition, RetryError
+    from utils.sync.batch_census import _sample
+
+    client = FakeClient(
+        count_errors={
+            'batch_pipeline_prod_jobs': RetryError('private retry detail', FailedPrecondition('private query detail'))
+        }
+    )
+    with caplog.at_level(logging.WARNING, logger='utils.sync.batch_census'):
+        assert _sample(client, BY_KEY['batch:ready_runnable'], 1000.0, 5.0) is None
+
+    message = caplog.records[-1].getMessage()
+    assert message == (
+        'event=batch_census_sample outcome=error operation=count_aggregation '
+        'key=batch:ready_runnable status=FAILED_PRECONDITION'
+    )
+    assert 'private' not in message
+
+
+def test_clock_projection_failure_logs_safe_exception_class(caplog):
+    from utils.sync.batch_census import _sample
+
+    client = FakeClient(clock_errors={'batch_pipeline_prod_jobs': RuntimeError('private document details')})
+    with caplog.at_level(logging.WARNING, logger='utils.sync.batch_census'):
+        assert _sample(client, BY_KEY['batch:ready_runnable'], 1000.0, 5.0) is None
+
+    message = caplog.records[-1].getMessage()
+    assert message == (
+        'event=batch_census_sample outcome=error operation=oldest_clock_projection '
+        'key=batch:ready_runnable exception_type=RuntimeError'
+    )
+    assert 'private' not in message
 
 
 def test_disabled_census_reports_disabled_without_sampling(monkeypatch):
@@ -459,6 +503,20 @@ def test_checked_in_alert_export_matches_the_registry():
     by_uid = {rule['uid']: rule for rule in combined}
     for rule in split:
         assert by_uid[rule['uid']] == rule
+
+
+def test_snapshot_blind_alert_uses_the_15_minute_freshness_threshold():
+    module = _rendered_rules()
+    by_uid = {item['uid']: item for item in module.rules()}
+    rule = by_uid[module.SNAPSHOT_BLIND_UID]
+
+    assert rule['for'] == '0s'
+    assert by_uid[module.BLIND_UID]['for'] == '15m'
+    assert module.SNAPSHOT_FRESH_SECONDS == 900
+    assert rule['data'][0]['model']['expr'] == (
+        '(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds)) or vector(1e9)'
+    )
+    assert rule['data'][1]['model']['expression'] == '$A > 900'
 
 
 def test_queue_rules_retire_the_blanket_age_alarms():
