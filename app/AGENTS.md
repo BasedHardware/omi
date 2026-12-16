@@ -32,6 +32,9 @@ This handles: pub get, build_runner, gen-l10n, and flavor configuration.
 For physical-device builds, use the wrapper: it owns `dev + local_dev` and `prod + mobile_beta` pairing plus auth env setup. Direct builds must first run
 `scripts/validate_mobile_build_config.sh --flavor <dev|prod> --profile <profile>`
 with the matching `OMI_APP_PROFILE`; release/profile helpers do this too.
+Never copy another lane's `.env` for a physical-device `prod` build: run `setup_app_env mobile_beta`,
+`dart run build_runner clean && dart run build_runner build --delete-conflicting-outputs` (envied ignores `.env` edits otherwise),
+then `scripts/validate_mobile_build_config.sh --flavor prod --profile mobile_beta --check-generated` before `flutter build ios --flavor prod`.
 `OMI_MOBILE_BUILD_MODE=profile` installs an AOT build that opens untethered
 (debug builds need `flutter run` attached on a physical iPhone; see README).
 
