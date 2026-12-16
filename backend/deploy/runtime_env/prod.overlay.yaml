@@ -2758,11 +2758,11 @@ overlay:
             category: rollout
           BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
-          # #28715 + #28809 (#28410) Stage 1b zero-scan 10-unit stratified re-canary (4 over-cap basic >=1.5s VAD + 2 over-cap basic <1.0s VAD + 1 funded <1.0s VAD + 3 funded >=1.5s VAD from hex 9; zero raw UIDs); rollback: set ENABLED='false' or MAX_PER_HOUR='0'.
+          # #28715 + #28809 (#28410) Stage 2 24h soak after clean 10/10 Stage 1b proof (#28891): bounded all-owners scan at 50/hr on backend-integration only (300-min monthly cap untouched); rollback: set ENABLED='false', OWNERS='', UNITS='', MAX_PER_HOUR='0'.
           BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED: {value: 'true', category: rollout}
-          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_OWNERS: {value: '', category: rollout}
-          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_UNITS: {value: '900198281ca436d1052ea7b1a34dab9606fe83bd431ff806fdcb34445a2e833e,9001bf4e15e592e1aa169faeaef5a9fc05d1f70f99751e06ca26a335113375e5,900c4152d4d6ef41b456f9d90b41b5205f8766979b27c20fcbfe593cf4d0e431,9012cea9b5eb25e0088dbce6c38aeacf3b05da75202dbb428e96f5ae3a7df4f5,901ae6af09391b89c2e8bdd09f920ca42702d99e6476e8c83441e973f6ed84ea,901c51ff20300542ccf0c52ec122d6168657e28ff27a70630b8a1627dffc0602,9003e38e59b6dbcf2761f872258372345162a6ec641334f2ad29ca19bd36e381,9000800dd3721c8864377d9e6efed9fb29ecea0bcfdea288912ecc24abb8342d,90022a3b8e140356e41c7d5837d6ae81acc68d57d86a908b1e54423b5f3e12f0,9004430d6361576285956235e884397c9e50c48d933152e44f67576b63c1d1d9', category: rollout}
-          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '20', category: rollout}
+          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_OWNERS: {value: '*', category: rollout}
+          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_UNITS: {value: '', category: rollout}
+          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '50', category: rollout}
           # Declined first charge after a trial: on since 2026-12-09 after a day of dry run (about 11 a
           # day) and a Stripe sandbox check that a paid invoice is never pushed. Night declines leave a
           # marker for the notifications job (10:00 local). Rollback: 'dry_run' or 'off'.
