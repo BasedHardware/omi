@@ -87,15 +87,20 @@ def repair_user_segment_vectors(uid, conversation_id, *, firestore_client=None):
         return True
 
 
-async def retry_user_segment_vectors(uid, conversation_id):
-    """Retry after the HTTP response, retaining only the owner and conversation IDs."""
+def defer_user_segment_vectors(reason: str) -> str:
+    """Record the cause before the route hands off only the owner and conversation IDs."""
     record_fallback(
         component='other',
         from_mode='transcript_vectors',
         to_mode='deferred',
-        reason='gate_unavailable',
+        reason=reason,
         outcome='degraded',
     )
+    return 'vectors_pending'
+
+
+async def retry_user_segment_vectors(uid, conversation_id):
+    """Retry after the HTTP response, retaining only the owner and conversation IDs."""
     # Cover the observed five-minute gate hold without parking a worker between attempts.
     for delay in (2, 4, 8, 16, 30, 60, 120, 120):
         await sleep(delay)

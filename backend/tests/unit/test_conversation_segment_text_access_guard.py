@@ -7,6 +7,7 @@ from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -18,6 +19,7 @@ from database import (
     conversation_tombstones,
     conversations as conversations_db,
     legal_holds,
+    review_store,
     review_transcript_changes,
     users as users_db,
     vector_db,
@@ -176,6 +178,40 @@ def _assert_one_edit(database):
     assert read(database, UID, CONV_VALID)["transcript_segments"][0]["text"] == "Updated text"
     for collection in ("review_changes", "memory_commits"):
         assert sum(path[:3] == ("users", UID, collection) for path in database.rows) == 1
+    overlay = database.rows[("users", UID, "transcript_corrections", CONV_VALID)]
+    corrections = review_store.require_doc(UID, overlay)["source"]
+    assert len(corrections) == 1
+    assert corrections[0]["after"] == "Updated text"
+
+
+def _embedding_error():
+    request = httpx.Request("POST", "https://gateway.test/v1/embeddings")
+    return httpx.HTTPStatusError("Bad Gateway", request=request, response=httpx.Response(502, request=request))
+
+
+@pytest.mark.parametrize("error", [_embedding_error(), RuntimeError("index unavailable")])
+def test_search_failure_after_commit_returns_vectors_pending(monkeypatch, edit_store, caplog, error):
+    monkeypatch.setattr(review_transcript_changes, "_sync_search", Mock(side_effect=error))
+
+    result = review_transcript_changes.edit_user_segment(UID, CONV_VALID, "seg-3", "Updated text")
+
+    assert result == "vectors_pending"
+    _assert_one_edit(edit_store)
+    assert type(error).__name__ in caplog.text
+    assert str(error) not in caplog.text
+
+
+def test_commit_failure_propagates_without_repair(monkeypatch, edit_store, client):
+    before = deepcopy(edit_store.rows)
+    monkeypatch.setattr(review_transcript_changes, "record_change", Mock(side_effect=RuntimeError("commit failed")))
+    retry = AsyncMock()
+    monkeypatch.setattr(routes, "retry_user_segment_vectors", retry)
+
+    with pytest.raises(RuntimeError, match="commit failed"):
+        _patch_text(client)
+
+    assert edit_store.rows == before
+    retry.assert_not_called()
 
 
 def test_segment_edit_during_destructive_operation_is_retryable_without_duplicate_writes(edit_store, client):
@@ -210,7 +246,29 @@ def vectors(monkeypatch, edit_store):
     return provider, embed
 
 
-def test_gate_between_vector_delete_and_upsert_repairs_current_projection(monkeypatch, edit_store, vectors, client):
+def test_embedding_502_after_commit_schedules_vector_repair(monkeypatch, edit_store, vectors, client, caplog):
+    provider, embed = vectors
+    embed.side_effect = [_embedding_error(), [[0.1]]]
+    retry = AsyncMock(wraps=review_projection.retry_user_segment_vectors)
+    monkeypatch.setattr(routes, "retry_user_segment_vectors", retry)
+    monkeypatch.setattr(review_projection, "sleep", AsyncMock())
+
+    response = _patch_text(client)
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "Ok"}
+    retry.assert_awaited_once_with(UID, CONV_VALID)
+    assert "from=transcript_vectors to=deferred reason=unavailable" in caplog.text
+    assert "reason=gate_unavailable" not in caplog.text
+    _assert_one_edit(edit_store)
+    assert embed.call_count == 2
+    assert "Updated text" in embed.call_args.args[0][0]
+    provider.upsert.assert_called_once()
+
+
+def test_gate_between_vector_delete_and_upsert_repairs_current_projection(
+    monkeypatch, edit_store, vectors, client, caplog
+):
     provider, embed = vectors
     gate = dict(kind="explicit_memory_deletion", token="peer", firestore_client=edit_store)
     provider.delete.side_effect = lambda **kwargs: legal_holds.acquire_destructive_operation(UID, **gate)
@@ -231,6 +289,7 @@ def test_gate_between_vector_delete_and_upsert_repairs_current_projection(monkey
     assert response.status_code == 200
     assert response.json() == {"status": "Ok"}
     assert "Retry-After" not in response.headers
+    assert "from=transcript_vectors to=deferred reason=gate_unavailable" in caplog.text
     _assert_one_edit(edit_store)
     provider.upsert.assert_called_once()
     embed.assert_called_once()
