@@ -116,3 +116,32 @@ def test_subset_runs_do_not_compare_and_notes_failures_count_as_errors(tmp_path)
     conversation = days[0].conversations[0]
     row = score_conversation(days[0], conversation, {**gold[conversation.id], 'notes_error': 'RuntimeError: 503'})
     assert row['error'] == 'RuntimeError: 503'
+
+
+def test_gateway_http_chat_wire_format_and_usage(monkeypatch):
+    seen = {}
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                'choices': [{'message': {'content': '{"items": []}'}}],
+                'usage': {'prompt_tokens': 420, 'completion_tokens': 35},
+            }
+
+    def fake_post(url, *, headers, json, timeout):
+        seen.update(url=url, headers=headers, json=json, timeout=timeout)
+        return FakeResponse()
+
+    monkeypatch.setattr(gateway.httpx, 'post', fake_post)
+    endpoint = gateway.Endpoint('gateway', 'http://gateway.local:9080/v1', 'tok', {'X-Omi-Service-Caller': 'backend'})
+    client = gateway._GatewayHttpChat(endpoint, 'gpt-6-luna', timeout=30.0)
+    resp = client.invoke([SimpleNamespace(type='system', content='sys'), SimpleNamespace(type='human', content='hi')])
+    assert seen['url'] == 'http://gateway.local:9080/v1/chat/completions'
+    assert seen['headers']['Authorization'] == 'Bearer tok'
+    assert seen['headers']['X-Omi-Service-Caller'] == 'backend'
+    assert seen['json']['messages'] == [{'role': 'system', 'content': 'sys'}, {'role': 'user', 'content': 'hi'}]
+    assert resp.content == '{"items": []}'
+    assert resp.usage_metadata == {'input_tokens': 420, 'output_tokens': 35}

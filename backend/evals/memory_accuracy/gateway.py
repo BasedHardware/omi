@@ -24,8 +24,10 @@ import stat
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Sequence
 
+import httpx
 import yaml
 
 BACKEND = Path(__file__).resolve().parents[2]
@@ -173,9 +175,12 @@ def resolve_endpoint(
         raise ClientConfigError('--provider vertex serves Gemini model ids only; use --provider gateway')
     if provider == 'openai':
         key = read_token_file(token_file) if token_file else os.environ.get('OPENAI_API_KEY', '')
-        if not key:
-            raise ClientConfigError('--provider openai needs OPENAI_API_KEY or --token-file')
-        return Endpoint(provider, base_url or os.environ.get('OPENAI_BASE_URL') or None, key, {})
+        url = (base_url or os.environ.get('OPENAI_BASE_URL') or '').rstrip('/')
+        if not key or not url:
+            raise ClientConfigError(
+                '--provider openai needs OPENAI_API_KEY (or --token-file) and --base-url / OPENAI_BASE_URL'
+            )
+        return Endpoint(provider, url, key, {})
     url = base_url or os.environ.get('OMI_LLM_GATEWAY_URL', '')
     if not url:
         raise ClientConfigError(f'--provider {provider} needs --base-url or OMI_LLM_GATEWAY_URL')
@@ -186,25 +191,62 @@ def resolve_endpoint(
     return Endpoint(provider, url if url.endswith('/v1') else url + '/v1', token, {'X-Omi-Service-Caller': 'backend'})
 
 
+_ROLE_MAP = {'human': 'user', 'ai': 'assistant', 'system': 'system', 'user': 'user', 'assistant': 'assistant'}
+
+
+def _wire_messages(messages: Sequence[Any]) -> list[dict[str, Any]]:
+    wire: list[dict[str, Any]] = []
+    for message in messages:
+        raw_role = message.get('role') if isinstance(message, dict) else getattr(message, 'type', 'user')
+        content = message.get('content') if isinstance(message, dict) else getattr(message, 'content', '')
+        wire.append({'role': _ROLE_MAP.get(str(raw_role), 'user'), 'content': content})
+    return wire
+
+
+class _GatewayHttpChat:
+    """Single-attempt OpenAI-compatible HTTP client targeting the configured Omi LLM gateway."""
+
+    def __init__(self, endpoint: Endpoint, model: str, *, timeout: float = 180.0):
+        if not endpoint.base_url:
+            raise ClientConfigError('gateway base URL is required')
+        self.url = endpoint.base_url.rstrip('/') + '/chat/completions'
+        self.model = model
+        self.timeout = timeout
+        self.headers = {
+            'Authorization': f'Bearer {endpoint.api_key}',
+            'Content-Type': 'application/json',
+            **endpoint.headers,
+        }
+
+    def invoke(self, messages: Sequence[Any]) -> SimpleNamespace:
+        # Single attempt: retries would spend past the budget reservation (run.py retries through the budget).
+        response = httpx.post(
+            self.url,
+            headers=self.headers,
+            json={'model': self.model, 'messages': _wire_messages(messages), 'max_tokens': MAX_OUTPUT_TOKENS},
+            timeout=self.timeout,
+        )
+        response.raise_for_status()
+        body = response.json()
+        choices = body.get('choices') or []
+        content = ((choices[0].get('message') or {}).get('content') if choices else '') or ''
+        raw_usage = body.get('usage') or {}
+        usage = None
+        if raw_usage.get('prompt_tokens') is not None or raw_usage.get('completion_tokens') is not None:
+            usage = {
+                'input_tokens': int(raw_usage.get('prompt_tokens') or 0),
+                'output_tokens': int(raw_usage.get('completion_tokens') or 0),
+            }
+        return SimpleNamespace(content=content, usage_metadata=usage)
+
+
 class BudgetedChat:
     """An `Invoker` (``.invoke(messages)``) over one endpoint and model, charged to a shared `Budget`."""
 
     def __init__(self, endpoint: Endpoint, model: str, budget: Budget, *, timeout: float = 180.0, chat: Any = None):
         self.model = model
         self.budget = budget
-        if chat is None:
-            from langchain_openai import ChatOpenAI
-
-            chat = ChatOpenAI(
-                model=model,
-                api_key=endpoint.api_key,
-                base_url=endpoint.base_url,
-                default_headers=endpoint.headers or None,
-                max_tokens=MAX_OUTPUT_TOKENS,
-                max_retries=0,  # a retry would spend past the reservation; run.py retries through the budget
-                timeout=timeout,
-            )
-        self.chat = chat
+        self.chat = chat if chat is not None else _GatewayHttpChat(endpoint, model, timeout=timeout)
 
     def invoke(self, messages: Sequence[Any]) -> Any:
         system, user = split_messages(messages)
