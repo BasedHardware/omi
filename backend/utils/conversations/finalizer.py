@@ -34,6 +34,7 @@ from database.redis_db import get_cached_user_geolocation
 from models.conversation_enums import ConversationStatus
 from models.geolocation import Geolocation
 from utils.app_integrations import trigger_external_integrations
+from utils.conversations import speaker_budget
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.call_metadata import apply_call_metadata
 from utils.conversations.duplicate_capture import link_duplicate_captures
@@ -313,25 +314,18 @@ async def _finalize_admitted_conversation(
             return ConversationFinalizationDisposition.discarded
         if wait_for_archive and server_batch_live_audio_uncommitted(conversation_data):
             # Yield the lease without spending an attempt; the job and the held audio stay untouched.
-            try:
-                yielded = await run_blocking(
-                    db_executor,
-                    finalization_jobs_db.mark_finalization_retryable,
-                    finalization_job_id,
-                    dispatch_generation,
-                    lease_epoch,
-                    finalization_jobs_db.LIVE_ARCHIVE_UNCOMMITTED,
-                    count_attempt=False,
-                )
-            except finalization_jobs_db.LiveArchiveWaitExpired:
-                # Bounded: fall through to the counted not-closed retry below.
-                logger.warning('event=live_archive_wait outcome=expired')
-            else:
-                return (
-                    ConversationFinalizationDisposition.deferred
-                    if yielded
-                    else ConversationFinalizationDisposition.fenced
-                )
+            yielded = await run_blocking(
+                db_executor,
+                finalization_jobs_db.mark_finalization_retryable,
+                finalization_job_id,
+                dispatch_generation,
+                lease_epoch,
+                finalization_jobs_db.LIVE_ARCHIVE_UNCOMMITTED,
+                count_attempt=False,
+            )
+            return (
+                ConversationFinalizationDisposition.deferred if yielded else ConversationFinalizationDisposition.fenced
+            )
         if not server_batch_has_audio(conversation_data):
             if not conversation_data.get('server_batch_audio_closed'):
                 raise ServerBatchArchiveNotClosed('server batch archive is not closed')
@@ -470,7 +464,7 @@ async def _finalize_admitted_conversation(
         ):
             with background_flex(
                 conversation.finished_at if background_flex_eligible else None, features=frozenset({'conv_structure'})
-            ):
+            ), speaker_budget.path('end' if trigger is ProcessingTrigger.CLIENT_FINALIZE else 'finalization'):
                 conversation = await run_blocking(
                     lifecycle_executor(uid),
                     process_conversation,

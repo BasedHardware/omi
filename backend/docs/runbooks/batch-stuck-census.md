@@ -127,9 +127,10 @@ the oldest held item the redrive examined for an eligible **paid** owner in its
 latest sweep, and 0 when that sweep examined none. It is a rotating sample over
 the owners the redrive can serve, never the parked or free stock, so read it with
 `max_over_time` and gate it on `omi_held_content_paid_observed_at_seconds`; a
-replica that stopped sweeping must not page for a hold it has since drained. A
-seven-day reading means a paid owner's audio is waiting on its own choice or
-allowance, not on discovery. The fleet-wide `omi_held_content_oldest_age_seconds`
+replica that stopped sweeping must not page for a hold it has since drained. The queue
+pager routes a paid sample above 24 hours for ten minutes to `cap_hold`.
+Check the release decision and the paid redrive before intervening. Preserve
+the owner's processing choice. The fleet-wide `omi_held_content_oldest_age_seconds`
 is a different number: it includes parked earlier-month stock and Free holds, so
 it is not evidence of a paid owner waiting.
 

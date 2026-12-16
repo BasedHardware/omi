@@ -37,7 +37,7 @@ func TestMountReadOnlyEffects(t *testing.T) {
 	for _, r := range u.Routes {
 		want := apix.EffectMutation
 		switch r.Pattern {
-		case "/v1/conversations/count", "/v1/conversations/hidden-noise-counts":
+		case "/v1/conversations", "/v1/conversations/count", "/v1/conversations/hidden-noise-counts", "/v1/conversations/{conversation_id}":
 			want = apix.EffectPureRead
 			reads.Routes = append(reads.Routes, r)
 		}
@@ -47,8 +47,8 @@ func TestMountReadOnlyEffects(t *testing.T) {
 	}
 	err = server.MountReadOnly(u, func(string, string) bool { return true })
 	refused, ok := errors.AsType[*apix.MountError](err)
-	if !ok || len(refused.Problems) != 6 || len(reads.Routes) != 2 {
-		t.Fatalf("expected six lock recovery refusals, got %v", err)
+	if !ok || len(refused.Problems) != 4 || len(reads.Routes) != 4 {
+		t.Fatalf("expected four lock recovery refusals, got %v", err)
 	}
 	if err := server.MountReadOnly(reads, nil); err != nil {
 		t.Fatal(err)

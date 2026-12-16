@@ -93,7 +93,20 @@ func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in
 	if err != nil {
 		return Transcript{}, unbilledSendError{failure(CauseInvalidReply)}
 	}
-	defer s.remove(ctx, "/files/"+fileID.String())
+	filePath := "/files/" + fileID.String()
+	var path string
+	release := func() {
+		if path != "" {
+			s.remove(ctx, path)
+		}
+		s.remove(ctx, filePath)
+	}
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			release()
+		}
+	}()
 	payload, err := json.Marshal(map[string]any{
 		"model": "stt-async-v6", "file_id": fileID.String(), "enable_speaker_diarization": !in.DisableDiarization,
 		"enable_language_identification": true,
@@ -109,8 +122,17 @@ func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in
 	if err != nil {
 		return Transcript{}, failure(CauseInvalidReply)
 	}
-	path := "/transcriptions/" + id.String()
-	defer s.remove(ctx, path)
+	path = "/transcriptions/" + id.String()
+	out, err := s.readTranscript(call, path, transcription, in.Language)
+	if err != nil {
+		return Transcript{}, err
+	}
+	out.Release = release
+	handedOff = true
+	return out, nil
+}
+
+func (s *ReservedSoniox) readTranscript(call context.Context, path string, transcription sonioxState, language string) (Transcript, error) {
 	for transcription.Status != "completed" {
 		if transcription.Status != "queued" && transcription.Status != "processing" {
 			return Transcript{}, failure(CauseInvalidReply)
@@ -128,7 +150,7 @@ func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in
 	if err := s.call(call, http.MethodGet, path+"/transcript", "", nil, &result); err != nil {
 		return Transcript{}, err
 	}
-	return sonioxTranscript(result, in.Language)
+	return sonioxTranscript(result, language)
 }
 
 func (s *ReservedSoniox) call(ctx context.Context, method, path, contentType string, body io.Reader, dst any) error {

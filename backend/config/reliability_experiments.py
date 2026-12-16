@@ -57,6 +57,7 @@ TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY = 'tombstone_check_written_rows'
 PENDING_AUDIO_CARD_FLAG_KEY = 'pending_audio_card'
 SPEECH_FIRST_LID_FLAG_KEY = 'speech_first_lid'
 GPU_PAST_HELD_HEAD_FLAG_KEY = 'gpu_past_held_head'
+HELD_BACKLOG_SUMMARIES_FLAG_KEY = 'held_backlog_summaries'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
@@ -394,6 +395,12 @@ EXPERIMENTS = {
         'depth hold, record siblings, the engine pin and the privacy fence still decide. The passed rows keep '
         'their places and append later as late_capture. Off, GPU results wait behind a held head until the head '
         'itself is released.'
+    ),
+    HELD_BACKLOG_SUMMARIES_FLAG_KEY: (
+        'Give new held legacy conversations of paid owners one bounded, first-party, summary-only summary past '
+        'the 72 h age gate. Each attempt needs a privacy-fenced claim that commits a prepaid charge against the '
+        'held_summary_credits campaign ceiling, at most two per revision. Off stops new charges at once. Never '
+        'unparks history, appends or v3 recordings.'
     ),
 }
 

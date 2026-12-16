@@ -236,8 +236,8 @@ ASR, diarization, persistence or publication. The shadow counter records
 `evaluated`, `strict_silent`, `strict_silent_pyannote_nonempty`, and `unavailable`
 (including a missing pyannote comparison); synthetic shadow traffic is excluded.
 Units are sampled deterministically by segment hash at
-`BATCH_PIPELINE_STRICT_VAD_SHADOW_PERCENT` (default 10; 0 disables the shadow,
-100 restores full sampling), so a re-leased unit samples identically and
+`BATCH_PIPELINE_STRICT_VAD_SHADOW_PERCENT` (default 0; 10 or 100 restores
+shadow sampling), so a re-leased unit samples identically and
 unsampled units emit no shadow counters or stage timings.
 Thread CPU seconds and the optional `strict_vad_shadow` wall stage measure its
 cost. Local Apple Silicon synthetic silence/tone measurements at 60 seconds
@@ -310,10 +310,10 @@ defers also export their bounded hold reason
 `AdmissionHoldReason` enum; anything unrecognized folds to `unknown`), so the
 cycling-hold population can be split by spend class without reading job rows.
 
-Capacity uses `omi_batch_pipeline_admissible_ready_units`, an indexed aggregate
-over ready, merge-pending, currently available work whose compute status is
-`unattempted` or `allowed`. New admission records `unattempted`; it does not
-authorize a paid call. Existing workers already replace that status with
+The chart default and rollback use `omi_batch_pipeline_admissible_ready_units`,
+an indexed aggregate over ready, merge-pending, currently available work whose
+compute status is `unattempted` or `allowed`. New admission records `unattempted`.
+It does not authorize a paid call. Existing workers replace that status with
 allowed/held or clear it on an unevaluated refusal, so mixed worker versions
 cannot leave a separate eligibility bit true. Held/parked/unevaluated and
 unmarked legacy debt do not request new GPUs; warm workers still drain them
@@ -321,10 +321,11 @@ under the existing funding/privacy checks. No historical backfill is required.
 
 The count is a limited `count()` (SCA-6363): Firestore bills one read per 1,000
 matched entries, so each caller caps it strictly above its own threshold, and the
-worker caps the HPA series at `BATCH_READY_COUNT_HPA_CAP`, which the chart renders
-as 2 x maxReplicas x the ready target (1968 in prod). Every count at or above it
-already drives every HPA on the release to maxReplicas, past any controller
-tolerance below 1. `omi_batch_pipeline_admissible_ready_units_capped{priority}`
+worker caps the admissible series at `BATCH_READY_COUNT_HPA_CAP`, which the chart renders
+as 2 x maxReplicas x the ready target (984 for 12 workers at 41 units each).
+When scaling on admissible demand, a count at or above the cap drives the HPA
+to maxReplicas even with controller tolerance just below 1.
+`omi_batch_pipeline_admissible_ready_units_capped{priority}`
 is 1 while a class sits at the cap; the queue leader exports the true backlog as
 `omi_batch_pipeline_admissible_ready_units_uncapped` every 300 s.
 `BATCH_READY_COUNT_CAP_ENABLED=false` restores uncapped counts everywhere.
@@ -333,12 +334,13 @@ The three priority counts publish atomically with a separate capacity freshness
 clock. Only the dedicated worker's supervised sampler runs these aggregates;
 serving requests keep their existing gauges without scanning GPU capacity.
 A capacity-query failure leaves its clock unchanged and cannot fail recovery
-or projection. The adapter requires all three classes younger than60seconds, takes the
+or projection. The adapter requires all three classes younger than 60 seconds, takes the
 maximum per class across identical worker samplers, then sums the classes.
 Absent/stale/partial data stays unavailable; never replace it with zero or sum
 the same global queue once per replica.
 
-The opt-in metric `omi_batch_pipeline_claimable_ready_units{priority}`
+Production values select `autoscaling.useClaimableReady=true`. The metric
+`omi_batch_pipeline_claimable_ready_units{priority}`
 estimates units reachable through the batch queue, without reserving
 a slot or authorizing compute. Compare it with the uncapped counts above.
 `omi_batch_pipeline_claimable_excluded_units{priority,reason}` counts distinct
@@ -363,22 +365,31 @@ add at most 19 billed index reads per capped refresh. The original admissible
 gauge retains its cap. New blocked arrivals can temporarily overstate demand.
 An unblock or replacement without net growth can wait until the next census.
 
-The adapter needs fresh, recent and deep from one source, with
-`omi_batch_pipeline_claimable_refreshed_at_seconds` younger than 180 seconds
-and `omi_batch_pipeline_claimable_census_at_seconds` younger than 480 seconds.
-The former dates the capacity estimate and the latter dates its gate evidence.
-Same-token renewal keeps the previous complete census until replacement.
-A broken chain, exceeded read budget, failed walk or lost lease removes the
-signal. An incomplete capacity refresh never advances its clock. With a missing
-metric the HPA blocks scale-down and can still scale up on GPU-chain demand.
+The adapter serves exact `omi_batch_pipeline_claimable_ready_units` (preserving `0`
+when every due row is excluded) whenever all three priorities are present from one
+source with `omi_batch_pipeline_claimable_refreshed_at_seconds` younger than 180
+seconds and `omi_batch_pipeline_claimable_census_at_seconds` younger than 480
+seconds. The former dates the capacity estimate and the latter dates its gate
+evidence. Same-token renewal keeps the previous complete census until replacement.
+When an exceeded read budget (>16,384 due rows), failed walk, or lost lease causes
+the claimable clocks to expire, the adapter falls back (`or`) to fresh three-priority
+`omi_batch_pipeline_admissible_ready_units` (`omi_batch_pipeline_capacity_refreshed_at_seconds < 120`;
+a 45 s refresh plus reads and scrape lands at 60–80 s),
+matching the prior admissible HPA baseline during backlog surges rather than dropping
+the metric. An incomplete capacity refresh never advances its clock; if capacity
+refreshes themselves become stale (`>= 120s`), both branches return empty so the HPA
+still fails closed (blocking scale-down while allowing GPU-chain scale-up).
 
-Keep `autoscaling.useClaimableReady=false` until Release verifies the sampler,
-the adapter ConfigMap and external API, and seven days of continuous shadow
-coverage including peaks. Compare queue waits and fresh p50/p90 with the
-admissible baseline. Reject a regression or gaps at peak. Enable with
-`autoscaling.useClaimableReady=true` only after qualification. Revert the
-switch first if coverage drops or waits regress. The GPU-chain signal, targets,
-rate limits and replica bounds stay unchanged.
+Before applying the production values, verify the sampler, adapter ConfigMap
+(including the Rev 30 surge fallback), and continuous freshness on
+`external.metrics.k8s.io` across sampler handovers, plus divergence evidence
+comparing `omi_batch_pipeline_claimable_excluded_units` against the served
+value (not merely absence of gaps, since the admissible fallback covers census
+overflow). Compare queue waits and fresh p50/p90 with the admissible baseline
+and reject any regression. If coverage drops or waits regress, set
+`autoscaling.useClaimableReady=false` in an HPA-only Helm update (zero pod
+restarts) first before rolling the adapter back to a pre-fallback revision. The
+GPU-chain signal, targets, rate limits and replica bounds stay unchanged.
 
 Production values hold a six-worker on-demand GPU floor (David, 2026-11-20;
 four from 11-01, three before) so batch keeps GPUs through vendor outages and
@@ -401,7 +412,7 @@ maximum (3 -> 16) in the same reviewed
 qualification window, using a real scale-up during the 25% soak as the
 scheduling proof.
 
-The scaler sizes on the **higher of two signals**: admissible-ready backlog
+The production HPA takes the higher recommendation from claimable-ready backlog
 (`targetQueuedUnitsPerWorker=41`) and fleet `worker_flight` wall seconds per
 second (`targetChainBusyPerWorker=0.56`). The adapter deduplicates the two scrape
 jobs per pod and sums their 10m rates. Ready backlog protects claim-bound work;

@@ -40,6 +40,7 @@ from database.apps import (
     get_omi_personas_by_uid_db,
     get_api_key_by_hash_db,
     get_popular_apps_db,
+    is_listable_popular_app,
 )
 from database.auth import get_user_name
 from database.account_deletion_marker import account_deletion_blocks_user_work
@@ -401,7 +402,8 @@ def get_popular_apps() -> List[App]:
         usable_apps = [
             app
             for app in _records_with_ids(popular_apps)
-            if not has_mcp_integration(app) or (app.get('approved') and not app.get('private'))
+            # Cached entries predate later visibility changes, so recheck them here.
+            if is_listable_popular_app(app) and (not has_mcp_integration(app) or app.get('approved'))
         ]
 
         # Process apps (add installs, reviews, ratings)

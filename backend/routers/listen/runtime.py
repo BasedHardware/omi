@@ -45,7 +45,7 @@ from utils.async_tasks import WebSocketTaskSupervisor, drain_tasks, wait_for_eve
 from utils.byok import get_byok_keys
 from utils.client_device import resolve_client_device_from_headers
 from utils.journey_metrics_contract import resolve_client_kind_from_headers
-from config.listen_finalization import pushd_endpoint
+from config.listen_finalization import pushd_endpoint, pushd_mirror_endpoint
 from utils.cloud_tasks import is_listen_finalization_dispatch_enabled
 from utils.executors import db_executor, run_blocking, start_background_task, storage_executor
 from utils.fair_use import (
@@ -1137,6 +1137,7 @@ class ListenSessionRuntime:
                 # persistence admission AND a pusher capability acknowledgment.
                 audio_timeline_v2=bool(getattr(self.state, 'capture_timeline_v2', False)),
                 audio_timeline_spans=bool(getattr(self.state, 'capture_timeline_spans', False)),
+                mirror_url=pushd_mirror_endpoint(self.request.uid, private_cloud=self.private_cloud_sync_enabled),
                 pushd_url=pushd_endpoint(
                     self.request.uid,
                     cloud_tasks=is_listen_finalization_dispatch_enabled(),

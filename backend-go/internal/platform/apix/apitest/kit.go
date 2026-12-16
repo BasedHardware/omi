@@ -48,6 +48,8 @@ type Deps struct {
 	Limiter apix.Limiter
 	// ActivityHook must be supplied explicitly for units with activity on admission.
 	ActivityHook apix.ActivityHook
+	// RecordsActivity names the read-only routes that run ActivityHook (apix.Config).
+	RecordsActivity func(method, pattern string) bool
 	// Auth adds or replaces authenticators, for a unit with its own mechanism (Developer
 	// API keys, MCP, support).
 	Auth apix.Authenticators
@@ -159,8 +161,8 @@ func Mount(unit apix.Unit, deps Deps) (*Kit, error) {
 		auth[class] = recording{inner: authenticator, watch: watch}
 	}
 	cfg := apix.Config{
-		ActivityHook: deps.ActivityHook,
-		Timeouts:     deps.Timeouts, MaxSeries: deps.MaxSeries, Fences: deps.Fences,
+		ActivityHook: deps.ActivityHook, RecordsActivity: deps.RecordsActivity,
+		Timeouts: deps.Timeouts, MaxSeries: deps.MaxSeries, Fences: deps.Fences,
 		LogSalt: []byte("apitest-log-salt-0123456789abcdef"),
 	}
 	if cfg.Timeouts == nil {

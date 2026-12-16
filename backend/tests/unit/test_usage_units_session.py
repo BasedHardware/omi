@@ -10,7 +10,8 @@ import pytest
 from database import usage_units as units
 from database.usage_units_session import UsageUnitsSession
 from tests.unit.fixtures.shadow_usage_firestore import Store
-from utils import ladder_v1 as ladder, stt_cap_dispatch as cap
+from database import usage_units_session
+from utils import ladder_v1 as ladder
 
 
 @pytest.fixture
@@ -32,7 +33,7 @@ def clock(monkeypatch, billing):
 
     monkeypatch.setattr(units, 'datetime', Clock)
     monkeypatch.setattr(ladder, 'datetime', Clock)
-    monkeypatch.setattr(cap.time, 'monotonic', lambda: value[1])
+    monkeypatch.setattr(usage_units_session.time, 'monotonic', lambda: value[1])
     monkeypatch.setenv('LADDER_V1_BUDGET_ENFORCEMENT_ENABLED', 'true')
 
     def advance(seconds):

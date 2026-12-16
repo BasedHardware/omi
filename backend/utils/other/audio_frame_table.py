@@ -5,6 +5,7 @@ PCM concatenation, never elapsed wall time. A media upload alone is not proof.
 """
 
 import hashlib
+from importlib import import_module
 import json
 import math
 import os
@@ -18,7 +19,6 @@ from google.api_core.exceptions import NotFound, PreconditionFailed
 from prometheus_client import Counter
 
 from config.record_wal_storage import canonical_regional_bucket, private_archive_bucket
-from utils import encryption
 from config.refactor_modes import default_off, default_on
 from utils.other.audio_raw_read_metrics import CoverageMismatch
 from utils.other.gcs_read_reuse import REPLACEMENT_CALLS, avoided
@@ -156,6 +156,13 @@ def _listed_manifest_bytes(
         memo_hit = cached_body is not None
     try:
         if cached_body is not None:
+            # list_packs already completed this operation's unique manifest
+            # lookup. Revalidate the encoded bytes against that exact snapshot
+            # below. A remembered key from a request memo still needs a GET.
+            if reuse_inventory_body and default_on('PRIVATE_SYNC_LISTED_BODY_REUSE_ENABLED'):
+                io_timeout(deadline)
+                avoided('listed_inventory_manifest', 'payload', payload_bytes=len(cached_body))
+                return cached_body, metadata, None, None
             # Read the live object's metadata without selecting an older generation.
             if reuse_inventory_body:
                 REPLACEMENT_CALLS.labels('pusher_inventory_manifest', 'metadata').inc()
@@ -271,7 +278,7 @@ def _manifest(
     if len(raw) > MAX_MANIFEST_BYTES:
         raise ValueError('frame manifest exceeds read bound')
     if manifest_metadata.get('encrypted') == 'true':
-        raw = encryption.decrypt_audio_file(raw, uid)
+        raw = import_module('utils.encryption').decrypt_audio_file(raw, uid)
     if hashlib.sha256(raw).hexdigest() != (digest or manifest_metadata.get('sha256')):
         raise ValueError('frame manifest checksum mismatch')
     manifest = json.loads(raw)

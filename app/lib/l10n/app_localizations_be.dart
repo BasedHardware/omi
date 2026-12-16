@@ -290,7 +290,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Гэта аб\'яднае $count размоў у адну. Усё змесціва будзе аб\'яднана і перагенеравана.';
+    return 'Гэта аб\'яднае $count размоў у адну. Арыгінальныя размовы будуць выдалены, і іх нельга будзе аднавіць.';
   }
 
   @override
@@ -7656,6 +7656,9 @@ class AppLocalizationsBe extends AppLocalizations {
   String mcpServerConnected(int count) {
     return 'Усё $count інструментаў успяшна падключаны';
   }
+
+  @override
+  String get mcpSignInNeeded => 'Гэтаму падключэнню патрэбны новы ўваход.';
 
   @override
   String get mcpConnectionFailed => 'Не ўдалося падключыцца да MCP-сервера';
@@ -15263,6 +15266,19 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Ваш гадавы плацеж $yearly не прайшоў. $date ці пазней мы пераведзём вас на месячны тарыф за $monthly у месяц. Абнавіце картку, каб застацца на гадавым, або скасуйце ў $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Цяпер у вас месячны тарыф';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date спісана $price, падпіска працягваецца штомесяц. Скасаваць можна ў $settings. Каб вярнуць грошы, напішыце на $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Ваш план Omi не пачаўся. Абнавіце картку, каб уключыць яго.';
 
   @override
@@ -15965,7 +15981,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi зараз запісвае размову. Спачатку завяршыце яе, а потым вярніцеся, каб навучыць Omi вашаму голасу.';
+      'Omi зараз запісвае размову. Адкрыйце яе ўверсе на старонцы «Галоўная» і націсніце «Завяршыць размову», а потым вярніцеся, каб навучыць Omi вашаму голасу.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16428,6 +16444,12 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Завяршыць размову і навучыць';
+
+  @override
+  String get voiceProfileOmiPaused => 'Ваш Omi прыпынены. Аднавіце запіс, каб навучыць Omi вашаму голасу.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Не ўдалося аднавіць запіс. Паспрабуйце яшчэ раз.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Не ўдалося завяршыць размову. Паспрабуйце яшчэ раз.';
@@ -17210,6 +17232,58 @@ class AppLocalizationsBe extends AppLocalizations {
       'Добра. У пятніцу а 10 ёсць час. Патэлефануйце да серады, і мы яго пакінем.';
 
   @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Падрыхтоўка $doneString з $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'Захавана: $savedString з $totalString файлаў. Не ўдалося прачытаць: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Недастаткова вольнага месца. Каб захаваць гэта аўдыя, патрэбна каля $gigabytesString ГБ.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Запісы, якія немагчыма звязаць з вашым акаўнтам: $count',
+      one: '1 запіс немагчыма звязаць з вашым акаўнтам',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Яны могуць быць з іншага акаўнта, які выкарыстоўваўся на гэтым тэлефоне.',
+      one: 'Ён можа быць з іншага акаўнта, які выкарыстоўваўся на гэтым тэлефоне.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Загрузіць усё';
 
   @override
@@ -17454,4 +17528,10 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Праект';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Чакае загрузкі';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Толькі на прыладзе';
 }

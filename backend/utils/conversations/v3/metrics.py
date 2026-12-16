@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from threading import Lock
 
+from utils.observability import ambient as ambient_metrics
 from prometheus_client import Counter, Histogram, Gauge
 
 from config import reliability_experiments
@@ -102,6 +103,10 @@ WINDOW_CAP_CUTS = Counter(
     'omi_conversations_v3_window_cap_cuts_total', 'Cap boundaries that created a successor in a live projection'
 )
 ADOPTED = Counter('omi_conversations_v3_adopted_total', 'Existing derived rows adopted as a replanned prior')
+QUARANTINED_PENDING = Counter(
+    'omi_conversations_v3_quarantined_pending_total',
+    'Stale pending recordings set aside at each sweep, including owners with other runnable work',
+)
 PENDING_AGE = Histogram(
     'omi_conversations_v3_pending_age_seconds', 'Pending recording age', buckets=(60, 300, 600, 1800, 3600, 86400)
 )
@@ -148,7 +153,7 @@ def observe_projection_rows(rows, existing, now):
             and (prior.get('home_hidden') or prior.get('home_hidden_reason') != 'wearer_recognition_uncertain')
         ):
             safe_metric(lambda: UNCERTAIN_SHOWN.inc())
-        if row['id'] not in existing:
+        if not row.get('home_hidden') and (row['id'] not in existing or prior.get('home_hidden')):
             safe_metric(lambda: VISIBLE_LATENCY.observe(max(0, (now - row['started_at']).total_seconds())))
 
 
@@ -437,6 +442,9 @@ def _end_clock(row):
 def observe_server_to_summary(row, now):
     end, ended_at = _end_clock(row)
     landed_at = row.get(SPEECH_LANDED_FIELD)
+    seconds = ambient_metrics.summary_seconds(row, now.timestamp())
+    if seconds is not None:
+        ambient_metrics.END_TO_SUMMARY.observe(seconds)
     # A source transcript transaction stamps this clock, and the builder carries the latest stamp from
     # the sources used by this window. Pending/admission stamps on the summary row can be written after
     # grouping and would hide that time. Older projections without a landing stamp do not enter this series.

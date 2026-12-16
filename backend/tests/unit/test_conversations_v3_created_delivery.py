@@ -91,6 +91,7 @@ def test_notes_settle_arms_one_delivery_for_a_visible_completed_row(strict):
         {'status': 'processing'},
         {'v3_created_delivered_at': AT},
         {'data_protection_level': 'private'},
+        {'processing_tier': 'historical'},
     ],
 )
 def test_notes_settle_never_arms_hidden_suppressed_or_delivered_rows(strict, updates):

@@ -7,14 +7,15 @@ sealed class RegisteredEvent {
 }
 
 final class WalSpeechRetentionObserved extends RegisteredEvent {
-  const WalSpeechRetentionObserved({required this.flaggedCount, required this.flaggedEstimatedBytes, required this.flaggedEarlyAgeRemovals});
+  const WalSpeechRetentionObserved({required this.flaggedCount, required this.flaggedEstimatedBytes, required this.flaggedEarlyAgeRemovals, this.transcriptOnlyEarlyRemovals});
   final int flaggedCount;
   final int flaggedEstimatedBytes;
   final int flaggedEarlyAgeRemovals;
+  final int? transcriptOnlyEarlyRemovals;
   @override
   String get wireName => "WAL Speech Retention Observed";
   @override
-  Map<String, Object> get properties => {"flagged_count": flaggedCount, "flagged_estimated_bytes": flaggedEstimatedBytes, "flagged_early_age_removals": flaggedEarlyAgeRemovals};
+  Map<String, Object> get properties => {"flagged_count": flaggedCount, "flagged_estimated_bytes": flaggedEstimatedBytes, "flagged_early_age_removals": flaggedEarlyAgeRemovals, if (transcriptOnlyEarlyRemovals != null) "transcript_only_early_removals": transcriptOnlyEarlyRemovals!};
 }
 
 enum OnDeviceTranscriptionUsedRoute {
@@ -3943,19 +3944,21 @@ final class SubscriptionPaymentIssueMonthlyFailed extends RegisteredEvent {
 }
 
 final class SubscriptionQuietRowShown extends RegisteredEvent {
-  const SubscriptionQuietRowShown();
+  const SubscriptionQuietRowShown({this.ownerAudience});
+  final int? ownerAudience;
   @override
   String get wireName => "Subscription Quiet Row Shown";
   @override
-  Map<String, Object> get properties => {};
+  Map<String, Object> get properties => {if (ownerAudience != null) "owner_audience": ownerAudience!};
 }
 
 final class SubscriptionQuietRowTapped extends RegisteredEvent {
-  const SubscriptionQuietRowTapped();
+  const SubscriptionQuietRowTapped({this.ownerAudience});
+  final int? ownerAudience;
   @override
   String get wireName => "Subscription Quiet Row Tapped";
   @override
-  Map<String, Object> get properties => {};
+  Map<String, Object> get properties => {if (ownerAudience != null) "owner_audience": ownerAudience!};
 }
 
 final class PlanMinutesWarningShown extends RegisteredEvent {

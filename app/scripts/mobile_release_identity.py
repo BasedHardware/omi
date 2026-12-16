@@ -3,7 +3,11 @@
 
 This module has no provider or network dependencies.  A platform-specific tag
 is authoritative for its marketing version and build number; the historical
-``-mobile-cm`` form remains valid for both mobile platforms.
+``-mobile-cm`` form remains valid for both mobile platforms unless the build is
+a Shorebird release.  One Shorebird app serves both platforms, so a shared tag
+would give iOS and Android the same version+build on different Flutter engine
+revisions (FC-mobile-shared-ota-release-identity): Shorebird releases need a
+platform tag, and iOS keeps the even half of the build-number space.
 """
 
 from __future__ import annotations
@@ -11,6 +15,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import asdict, dataclass
 import json
+import os
 import re
 
 MAX_BUILD_NUMBER = 2_100_000_000
@@ -78,6 +83,7 @@ def resolve_release_identity(
     *,
     source_sha: str | None = None,
     tag_source_sha: str | None = None,
+    shorebird: bool = False,
 ) -> ReleaseIdentity:
     """Resolve a tag for a target platform and optionally bind its source.
 
@@ -92,6 +98,13 @@ def resolve_release_identity(
         raise ReleaseIdentityError(
             f"tag platform {tag_platform} does not match requested platform {platform}"
         )
+    if shorebird and tag_platform == "mobile":
+        raise ReleaseIdentityError(
+            f"Shorebird releases need a -{platform}-cm tag; a shared -mobile-cm tag gives both "
+            "platforms one Shorebird release version"
+        )
+    if shorebird and platform == "ios" and build_number % 2:
+        raise ReleaseIdentityError("Shorebird iOS releases use even build numbers; Android owns the odd ones")
 
     if source_sha is not None:
         source_sha = require_sha("source_sha", source_sha)
@@ -117,6 +130,11 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--source-sha")
     parser.add_argument("--tag-source-sha")
     parser.add_argument("--format", choices=("json", "shell"), default="json")
+    parser.add_argument(
+        "--shorebird",
+        action="store_true",
+        help="Validate a Shorebird release (implied by OMI_SHOREBIRD_<PLATFORM>=true).",
+    )
     return parser
 
 
@@ -129,6 +147,7 @@ def main(argv: list[str] | None = None) -> int:
             args.platform,
             source_sha=args.source_sha,
             tag_source_sha=args.tag_source_sha,
+            shorebird=args.shorebird or os.environ.get(f"OMI_SHOREBIRD_{args.platform.upper()}") == "true",
         )
     except ReleaseIdentityError as error:
         parser.error(str(error))

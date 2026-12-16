@@ -229,6 +229,11 @@ class DirectBackendProductionAdmissionTests(unittest.TestCase):
                 '.github/listen-evidence-control/.github/scripts/listen_overlay_evidence.py job',
                 '.github/scripts/listen_overlay_evidence.py job',
             ),
+            *(
+                (f'.github/listen-evidence-control/.github/scripts/listen_overlay_evidence.py {operation}',
+                 f'.github/scripts/listen_overlay_evidence.py {operation}')
+                for operation in ('apply-image-only', 'verify-image-only')
+            ),
             (
                 '      - name: Reconstruct evidence runtime before credentials',
                 '      - working-directory: candidate\n        name: Reconstruct evidence runtime before credentials',
@@ -345,6 +350,7 @@ class DirectBackendProductionAdmissionTests(unittest.TestCase):
             (step, step.replace("        shell: bash", "        continue-on-error: true\n        shell: bash")),
             (step, step.replace(' || "$CONTROL_SHA" != "$(git rev-parse HEAD)"', "")),
             (step, step.replace('"$CONTROL_SHA" != "$GITHUB_SHA" || ', "")),
+            (step, step.replace('"$DEPLOY_MODE" != weighted', '"$DEPLOY_MODE" != rollback')),
             (step, "name: Authenticate before guard\n        run: true\n      - " + step),
         )
         for old, new in mutations:

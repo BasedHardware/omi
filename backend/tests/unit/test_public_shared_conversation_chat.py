@@ -4,6 +4,8 @@ from collections.abc import Sequence
 import inspect
 import json
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 import tracemalloc
 import zlib
 
@@ -11,6 +13,8 @@ import httpx
 import fakeredis
 import pytest
 import yaml
+from google.auth.credentials import AnonymousCredentials
+from google.cloud.firestore import Client
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -298,36 +302,46 @@ def test_public_transcript_decoder_bounds_then_decrypts_enhanced_storage(monkeyp
     assert segments == [{'text': 'bounded encrypted text', 'is_user': False}]
 
 
-class _PublicConversationSnapshot:
-    exists = True
+def _public_chat_store(data, marker=None):
+    client = Mock(wraps=Client(project='demo-public-chat', credentials=AnonymousCredentials()))
 
-    def __init__(self, data: dict[str, object]) -> None:
-        self._data = data
+    def get_batch(refs, *, field_paths):
+        conversation_ref, marker_ref = refs
+        assert marker_ref.path == 'account_deletions/owner-1'
+        assert conversation_ref.path == 'users/owner-1/conversations/conversation-1'
+        return [
+            SimpleNamespace(reference=marker_ref, exists=marker is not None, to_dict=lambda: marker),
+            SimpleNamespace(reference=conversation_ref, exists=True, to_dict=lambda: data),
+        ]
 
-    def to_dict(self):
-        return self._data
-
-
-class _PublicConversationFirestore:
-    def __init__(self, data: dict[str, object]) -> None:
-        self.snapshot = _PublicConversationSnapshot(data)
-        self.path: list[str] = []
-        self.field_paths: list[str] | None = None
-
-    def collection(self, name: str):
-        self.path.append(name)
-        return self
-
-    def document(self, name: str):
-        self.path.append(name)
-        return self
-
-    def get(self, *, field_paths: list[str]):
-        self.field_paths = field_paths
-        return self.snapshot
+    client.get_all.side_effect = get_batch
+    return client
 
 
-def test_public_conversation_read_uses_a_field_mask_and_returns_only_bounded_safe_segments():
+@pytest.mark.parametrize('marker', [{}, {'wipe_status': 'pending_deletion'}, {'wipe_status': 'unknown'}])
+def test_public_chat_deletion_fence_precedes_transcript_decode(marker, monkeypatch):
+    store = _public_chat_store({'visibility': 'shared'}, marker=marker)
+    decode = Mock()
+    monkeypatch.setattr(conversations_db, '_decode_public_transcript_segments_bounded', decode)
+    assert (
+        conversations_db.get_public_shared_conversation_bounded('owner-1', 'conversation-1', firestore_client=store)
+        is None
+    )
+    store.get_all.assert_called_once()
+    decode.assert_not_called()
+
+
+def test_public_chat_missing_batch_result_fails_closed():
+    store = _public_chat_store({'visibility': 'shared'})
+    store.get_all.side_effect = lambda refs, **kwargs: [
+        SimpleNamespace(reference=refs[0], exists=True, to_dict=lambda: {'visibility': 'shared'})
+    ]
+    with pytest.raises(KeyError):
+        conversations_db.get_public_shared_conversation_bounded('owner-1', 'conversation-1', firestore_client=store)
+
+
+@pytest.mark.parametrize('marker', [None, {'wipe_status': 'cancelled'}, {'wipe_status': 'billing_failed'}])
+def test_public_conversation_read_uses_a_field_mask_and_returns_only_bounded_safe_segments(marker):
     raw_segments = zlib.compress(
         json.dumps(
             [
@@ -340,14 +354,15 @@ def test_public_conversation_read_uses_a_field_mask_and_returns_only_bounded_saf
             ]
         ).encode('utf-8')
     )
-    firestore = _PublicConversationFirestore(
+    firestore = _public_chat_store(
         {
             'visibility': 'shared',
             'is_locked': False,
             'transcript_segments_compressed': True,
             'transcript_segments': raw_segments,
             'structured': {'overview': 'must not be loaded by the field mask'},
-        }
+        },
+        marker=marker,
     )
 
     conversation = conversations_db.get_public_shared_conversation_bounded(
@@ -356,14 +371,15 @@ def test_public_conversation_read_uses_a_field_mask_and_returns_only_bounded_saf
         firestore_client=firestore,
     )
 
-    assert firestore.path == ['users', 'owner-1', 'conversations', 'conversation-1']
-    assert firestore.field_paths == [
+    firestore.get_all.assert_called_once()
+    assert firestore.get_all.call_args.kwargs['field_paths'] == [
         'visibility',
         'deleted',
         'is_locked',
         'transcript_segments_compressed',
         'transcript_segments',
         'has_transcript_corrections',
+        'wipe_status',
     ]
     assert conversation == {
         'visibility': 'shared',

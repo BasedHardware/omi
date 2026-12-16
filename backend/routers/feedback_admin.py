@@ -1,30 +1,21 @@
-"""Admin endpoints for the daily thumbs-down report.
+"""Admin endpoint for thumbs-down event context.
 
-Access is deliberately narrow. Every route here requires the `X-Admin-Key`
-header to match the backend `ADMIN_KEY`, the same gate `fair_use_admin` uses.
-The only caller is admin.omi.me, whose route handlers add the key server-side
-after checking the browser's Firebase token against `adminData/{uid}` — so
-reaching this data needs both an admin account on admin.omi.me and a key that
-lives only in Cloud Run's runtime secrets. Nothing here is reachable with a
-user's Firebase token.
+The `X-Admin-Key` header must match the backend `ADMIN_KEY`, the same gate
+`fair_use_admin` uses.
 
-The context route is the one place negative-feedback conversation text is
-decrypted. It decrypts one event's window per request and returns it without
-persisting it, which is why the stored report holds pointers only.
+The endpoint decrypts one event's context window per request without persisting
+it. Historical reports contain pointer windows that this endpoint can reuse.
 """
 
 import hashlib
 import logging
 from datetime import date as date_cls, datetime
-from typing import List, Optional
+from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from pydantic import BaseModel
 
 import database.feedback as feedback_db
-from database.firestore_read_origin import read_origin
-from jobs.feedback_daily_report import previous_utc_day, run as run_daily_report
-from models.feedback import FeedbackContextHydrated, FeedbackReport
+from models.feedback import FeedbackContextHydrated
 from utils.admin_key import has_valid_admin_key
 from utils.feedback_context import hydrate_context
 
@@ -68,82 +59,6 @@ def _parse_date(value: str) -> date_cls:
         return datetime.strptime(value, '%Y-%m-%d').date()
     except ValueError:
         raise HTTPException(status_code=400, detail='date must be YYYY-MM-DD')
-
-
-class FeedbackReportDatesResponse(BaseModel):
-    dates: List[str]
-
-
-class FeedbackReportGenerateResponse(BaseModel):
-    date: str
-    total_negative: int
-    truncated: bool
-
-
-@router.get('/v1/admin/feedback/reports', tags=['admin'], response_model=FeedbackReportDatesResponse)
-def list_feedback_reports(
-    admin_id: str = Depends(_verify_admin_key),
-    limit: int = Query(default=30, ge=1, le=90),
-):
-    """Dates that have a materialized report, newest first."""
-    return FeedbackReportDatesResponse(dates=feedback_db.list_report_dates(min(limit, 90)))
-
-
-@router.get('/v1/admin/feedback/reports/{report_date}', tags=['admin'], response_model=FeedbackReport)
-def get_feedback_report(
-    report_date: str,
-    admin_id: str = Depends(_verify_admin_key),
-):
-    """One day's report: counts plus pointer windows. Carries no message text."""
-    day = _parse_date(report_date).isoformat()
-    report = feedback_db.get_report(day)
-    if report is None:
-        raise HTTPException(status_code=404, detail=f'No feedback report for {day}')
-    return report
-
-
-@router.post(
-    '/v1/admin/feedback/reports/{report_date}/generate',
-    tags=['admin'],
-    response_model=FeedbackReportGenerateResponse,
-)
-@read_origin('job:feedback_report_generate')
-def generate_feedback_report(
-    report_date: str,
-    admin_id: str = Depends(_verify_admin_key),
-):
-    """Build (or rebuild) one day's report.
-
-    This is the scheduler's entry point and also the manual backfill path: a
-    day whose nightly run failed can be regenerated as long as its events are
-    still in the ledger.
-    """
-    day = _parse_date(report_date)
-    logger.info(f'{admin_id} generating feedback report for {day.isoformat()}')
-    report = run_daily_report(day)
-    return FeedbackReportGenerateResponse(
-        date=report.date,
-        total_negative=report.total_negative,
-        truncated=report.truncated,
-    )
-
-
-@router.post(
-    '/v1/admin/feedback/reports/generate-yesterday',
-    tags=['admin'],
-    response_model=FeedbackReportGenerateResponse,
-)
-@read_origin('job:feedback_report_yesterday')
-def generate_yesterdays_feedback_report(admin_id: str = Depends(_verify_admin_key)):
-    """Nightly cron target — no date arithmetic in the scheduler config."""
-    day = previous_utc_day()
-    logger.info(f'{admin_id} generating nightly feedback report for {day.isoformat()}')
-    report = run_daily_report(day)
-    return FeedbackReportGenerateResponse(
-        date=report.date,
-        total_negative=report.total_negative,
-        truncated=report.truncated,
-    )
 
 
 @router.get(

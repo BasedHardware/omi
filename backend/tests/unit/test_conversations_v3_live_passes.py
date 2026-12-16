@@ -165,6 +165,7 @@ async def test_silent_finish_commits_one_visible_card_across_retry(strict, monke
 @pytest.mark.asyncio
 async def test_post_commit_latency_metric_failure_keeps_reconcile_successful(strict, monkeypatch):
     put_recording(strict, speech(8), status='completed', landed=T0)
+    strict.rows[path('r')]['v3_manual_end'] = True
     committed_at_observe = []
 
     def fail_after_commit(*_args):
@@ -175,7 +176,7 @@ async def test_post_commit_latency_metric_failure_keeps_reconcile_successful(str
     outcome = await reconcile_at(strict, monkeypatch, T0 + timedelta(minutes=30))
 
     assert committed_at_observe == [True]
-    assert derived(strict)
+    assert derived(strict)[0]['home_hidden'] is False
     assert outcome == 'committed'
 
 
@@ -342,8 +343,8 @@ def test_live_title_write_checks_transactional_deletion_marker(strict, wipe_stat
     if title:
         row[policy.LIVE_TITLE_STATE] = 'attempted'
     strict.rows[path(cid)] = deepcopy(row)
-    strict.rows[(ACCOUNT_DELETION_COLLECTION, UID)] = {'wipe_status': wipe_status}
     token = store.leases.acquire(UID, 'builder', firestore_client=strict)
+    strict.rows[(ACCOUNT_DELETION_COLLECTION, UID)] = {'wipe_status': wipe_status}
 
     written = store.write_live_title_preview(UID, token, cid, 1, title=title, firestore_client=strict)
     actual = strict.rows[path(cid)]
@@ -2283,3 +2284,14 @@ async def test_a_large_stored_card_compares_equal_and_unchanged_rearms_write_not
     rows = derived(strict)
     changed = [row for row in rows if any(line['id'] == 's600' for line in decoded(row))]
     assert len(changed) == 1 and writes == [changed[0]['id']]  # it is written; the unchanged cards are not
+
+
+def test_first_speech_clock_waits_for_visible_projection(monkeypatch):
+    observations = []
+    monkeypatch.setattr(metrics.VISIBLE_LATENCY, 'observe', observations.append)
+    hidden = {'id': 'a', 'started_at': T0, 'home_hidden': True}
+    visible = {**hidden, 'home_hidden': False}
+    metrics.observe_projection_rows([hidden], {}, T0 + timedelta(seconds=90))
+    metrics.observe_projection_rows([visible], {'a': hidden}, T0 + timedelta(seconds=180))
+    metrics.observe_projection_rows([visible], {'a': visible}, T0 + timedelta(seconds=240))
+    assert observations == [180]

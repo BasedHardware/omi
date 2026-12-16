@@ -39,6 +39,7 @@ async def test_accepted_upload_drains_after_rollback_with_encrypted_context_and_
     from utils.sync import reprocess
 
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
     monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_PERCENT', '100')
     client = firestore.Client(project=f'demo-pr1-a-intake-{uuid4().hex[:8]}', credentials=AnonymousCredentials())

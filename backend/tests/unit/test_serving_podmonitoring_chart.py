@@ -125,6 +125,15 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
         for name in names:
             copies = retained(fast, name) + retained(bulk_endpoint['metricRelabeling'], name)
             assert copies == int(name not in excluded), name
+        if chart == 'pusher':
+            for name in (
+                'omi_pusher_http_requests_total',
+                'omi_pusher_http_response_seconds_bucket',
+                'omi_pusher_http_response_seconds_count',
+                'omi_pusher_http_response_seconds_sum',
+            ):
+                assert retained(fast, name)
+                assert not retained(bulk_endpoint['metricRelabeling'], name)
         for name in (
             'backend_listen_active_ws_connections',
             'pusher_active_ws_connections',
@@ -166,6 +175,9 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
             'omi_conversations_v3_group_max_speech_gap_seconds_count',
             'omi_conversations_v3_summary_wait_total',
             'omi_conversations_v3_fast_finish_skipped_total',
+            'omi_batch_pipeline_fresh_ambient_admitted_to_text_seconds_bucket',
+            'omi_batch_pipeline_fresh_ambient_ready_to_commit_seconds_bucket',
+            'omi_batch_pipeline_fresh_ambient_end_to_summary_seconds_bucket',
             'omi_batch_pipeline_admitted_to_text_by_priority_seconds_count',
             'omi_batch_pipeline_sync_priority_assigned_total',
             'omi_batch_pipeline_sync_tail_priority_candidates_total',

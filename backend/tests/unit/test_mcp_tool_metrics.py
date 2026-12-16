@@ -211,14 +211,27 @@ async def test_dispatch_only_offloads_tools_call(method):
     with (
         patch.object(mcp_transport, 'run_blocking', new_callable=AsyncMock, return_value={}) as worker,
         patch.object(mcp_transport, 'handle_mcp_message', return_value={}) as handler,
+        patch.object(mcp_transport, '_handle_control_message', return_value={}) as control,
     ):
         assert await mcp_transport.dispatch_message(auth, message, request) == {}
     if method == 'tools/call':
         worker.assert_awaited_once_with(mcp_transport.db_executor, handler, auth, message, request)
         handler.assert_not_called()
+        control.assert_not_called()
     else:
         worker.assert_not_awaited()
-        handler.assert_called_once_with(auth, message, request)
+        handler.assert_not_called()
+        control.assert_called_once_with(auth, message, request)
+
+
+def test_control_messages_never_reach_tool_call():
+    auth = _auth()
+    request = mcp_transport.McpRequestContext(auth_context=auth, header_version=None)
+    message = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'get_memories'}}
+    with patch.object(mcp_transport, '_handle_tool_call') as tool_call:
+        response = mcp_transport._handle_control_message(auth, message, request)
+    tool_call.assert_not_called()
+    assert response['error']['code'] == -32601
 
 
 @pytest.mark.asyncio

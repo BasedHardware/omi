@@ -20,7 +20,7 @@ from config.batch_pipeline import (
     provider_merge_membership_enabled,
     recovered_merge_release_enabled,
 )
-from config import reliability_experiments
+from config import batch_pipeline_ambient as ambient, reliability_experiments
 from config.policy.kill_switches import kill_switch
 from config.record_drain import capture_age_priority
 from config.record_latency import record_fresh_merge_enabled
@@ -182,7 +182,7 @@ def _fresh_pick(
     # settle instant on its intent. Reading only ready_at left such rows behind an unready
     # earlier fresh row until ready_at was restored.
     waited = max((now - since for row in ready if (since := _ready_since(row)) is not None), default=None)
-    if timed and wait > 0 and waited is not None and waited >= wait:
+    if timed and wait > 0 and waited is not None and waited >= _ambient_wait(ready[0], wait):
         earlier = [row['segment_id'] for row in rows[: rows.index(ready[0])]]
         return ready[0], {'segment_ids': earlier, 'state': rows[0].get('state'), 'waited': waited}
     if skip_gone and wait > 0 and ready:
@@ -332,9 +332,17 @@ def _awaiting_projection(tx, owner: dict) -> int:
     return sequence - done if done else 0
 
 
+def _ambient_wait(row: dict, wait: float) -> float:
+    # Older unbound jobs retain the original wait. The strict-order kill
+    # switch (zero) also closes the accelerated path.
+    if row.get('projection_binding') and ambient.fresh_job(row) and ambient.fast_merge():
+        return min(wait, ambient.HEAD_WAIT_SECONDS)
+    return wait
+
+
 def _record_sibling_pending(tx, job: dict) -> bool:
     """Every merge route preserves the immutable native recording's unit order."""
-    if not record_fresh_merge_enabled():
+    if not record_fresh_merge_enabled() and not ambient.fresh_job(job):
         return False
     return _native_sibling_pending(tx, job)
 
@@ -415,9 +423,9 @@ class OrderedMerge:
             return 0.0
         return self.head_wait_seconds if self.head_wait_seconds is not None else merge_head_wait_seconds()
 
-    def _note_wait(self, owner_id: str, due_at: float | None) -> None:
+    def _note_wait(self, owner_id: str, due_at: float | None, *, accelerated: bool = False) -> None:
         """Remember (or forget) when the owner's longest-waiting ready row has waited out the head wait."""
-        timed = due_at is not None and merge_wait.timer_on(owner_id)
+        timed = due_at is not None and (accelerated or merge_wait.timer_on(owner_id))
         kept = due_at if timed else None
         with self._wait_lock:
             self._wait_due.pop(owner_id, None)
@@ -431,7 +439,7 @@ class OrderedMerge:
         """Epoch seconds at which the owner's refused commit is worth trying again, taken once.
 
         Set only when the last ``commit_next`` for the owner committed nothing because a ready row
-        was still inside the head wait, and only for owners rule commit_wake admits."""
+        was still inside the head wait, and either accelerated or admitted by commit_wake."""
         with self._wait_lock:
             return self._wait_due.pop(owner_id, None)
 
@@ -646,7 +654,11 @@ class OrderedMerge:
             waiting = {}
             # By class, not through the instance: a caller's wrapper around this method has no ``waiting``.
             entry = OrderedMerge.commit_next(self, owner_id, now, release=release, waiting=waiting)
-            self._note_wait(owner_id, None if entry is not None else waiting.get('due_at'))
+            self._note_wait(
+                owner_id,
+                None if entry is not None else waiting.get('due_at'),
+                accelerated=bool(waiting.get('accelerated')),
+            )
             return entry
         key = owner_key(owner_id)
         started = time.monotonic()
@@ -659,8 +671,10 @@ class OrderedMerge:
                 rule['gone'] = wait > 0 and merge_wait.skip_on(owner_id)
             return rule['gone']
 
-        def wait_until(since: float) -> None:
-            waiting['due_at'] = min(waiting.get('due_at', math.inf), since + wait)
+        def wait_until(since: float, delay: float = wait) -> None:
+            if delay < wait:
+                waiting['accelerated'] = True
+            waiting['due_at'] = min(waiting.get('due_at', math.inf), since + delay)
 
         depth = self._catch_up_depth()
         # False while the fresh query is backing off: then nothing probes, and a held
@@ -707,7 +721,9 @@ class OrderedMerge:
             gate['fresh_check_clear'] = False
             gate['gone_first'] = False
             owner = tx.get('owners', key)
-            gate['engine_fenced'] = not read_pin(owner).merges_python
+            pin = read_pin(owner)
+            records_only = pin.engine in ('go', 'to_python') and pin.permits_reserved_recording(owner)
+            gate['engine_fenced'] = not pin.merges_python and not records_only
             if gate['engine_fenced']:
                 return None
             # Terminal quarantine atomically removes merge_pending; it never
@@ -720,6 +736,9 @@ class OrderedMerge:
             if candidate and candidate['state'] == 'retry':
                 stale[candidate['segment_id']] = candidate
             if candidate and candidate.get('source_alias_fallback') and candidate.get('state') == 'result_ready':
+                if records_only:
+                    gate['engine_fenced'] = True
+                    return None
                 from database.batch_pipeline_source_fallback import merge_ready
 
                 return merge_ready(tx, candidate, now)
@@ -729,6 +748,45 @@ class OrderedMerge:
             if candidate:
                 head['catch_up'] = _catch_up(candidate)
                 head['backlog'] = _backlog_held(candidate)
+            # When the ordinary GPU backlog head is already ready, the
+            # depth hold alone would let it take the next log position.
+            # Give a ready foreground head the same transactional selection
+            # as a held head. Never open or debit the provider gate here.
+            if (
+                candidate
+                and candidate.get('projection_binding')
+                and candidate['state'] == 'result_ready'
+                and _catch_up(candidate)
+                and not _backlog_held(candidate)
+                and wait > 0
+                and depth > 0
+                and ambient.late(candidate)
+                and ambient.fast_merge()
+                and not (tx_fresh or waiter or exact or gpu_behind_held or fresh)
+                and fresh_query
+                and time.monotonic() >= self._fresh_tx_retry_at
+                and kill_switch('BATCH_PIPELINE_MERGE_TX_FRESH_GATE_ENABLED', log=False)
+            ):
+                try:
+                    foreground = tx.fresh_first_pending(key)
+                except FailedPrecondition:
+                    self._fresh_tx_retry_at = time.monotonic() + HEAD_WAIT_UNAVAILABLE_RETRY_SECONDS
+                    record_fallback(
+                        component='firestore_read',
+                        from_mode='fresh_tx_gate',
+                        to_mode='capture_order',
+                        reason='unavailable',
+                        outcome='degraded',
+                        log=logger,
+                    )
+                    foreground = None
+                if (
+                    foreground
+                    and foreground['state'] == 'result_ready'
+                    and ambient.fresh_job(foreground)
+                    and not _native_sibling_pending(tx, foreground)
+                ):
+                    fresh = foreground
             if tx_fresh:
                 if not candidate or not (
                     _catch_up(candidate) or _backlog_held(candidate) or candidate['state'] != 'result_ready'
@@ -759,11 +817,12 @@ class OrderedMerge:
                         # The probe can measure a later ready row's wait and pick this row.
                         gate['determined'] = False
                         return None
-                    if wait <= 0 or now - since < wait:
+                    delay = _ambient_wait(fresh, wait)
+                    if delay <= 0 or now - since < delay:
                         # No committable fresh row; a held backlog head may use its own lane.
                         if not (metered and _backlog_held(candidate)):
                             if wait > 0:
-                                wait_until(since)
+                                wait_until(since, delay)
                                 if first is not None and _gone(first, now, wait):
                                     # Gone-head skip: decided after this transaction, where the rule
                                     # is read with no transaction open.
@@ -898,6 +957,11 @@ class OrderedMerge:
                     candidate = tx.first_ready_pending(key)
                 except FailedPrecondition as error:
                     raise HeadWaitUnavailable from error
+                if not skip_wait and now - since < wait:
+                    # A short wait belongs to this ready result only. A
+                    # different head may have settled since discovery.
+                    if not candidate or now - since < max(_ambient_wait(current, wait), _ambient_wait(candidate, wait)):
+                        return None
                 if skip_wait and skip_gone is not None:
                     # The rows ahead were read outside this transaction (no lock on the owner's
                     # other pending rows). Here: the same earliest ready row, the head this
@@ -924,6 +988,18 @@ class OrderedMerge:
                     return None
             if not candidate or candidate['state'] != 'result_ready':
                 return None
+            # Check the final selection, including fresh-first and recovery
+            # bypasses. The Go session log never appends to this Python log.
+            if records_only:
+                binding = candidate.get('projection_binding') or {}
+                if not (
+                    binding.get('native_record') is True
+                    and binding.get('record_origin') is True
+                    and candidate.get('record_lane_owner') in ('batch_live_v1', 'batch_sync_v1')
+                    and binding.get('target_conversation_id') == candidate.get('conversation_id')
+                ):
+                    gate['engine_fenced'] = True
+                    return None
             head['visited_ready'] = result_queue(candidate)
             # These two bypasses preserve native sibling order even with the fresh-merge rollout off.
             sibling_pending = (
@@ -946,14 +1022,16 @@ class OrderedMerge:
                 # Sample after the gate read on every attempt: its latency, earlier transactions
                 # and retries all count toward heartbeat age and reach, using the injected clock.
                 read_clock = lambda: now + (time.monotonic() - started)
-                token, reason = backlog_release.read(tx, candidate, read_clock, self.commit_source)
+                open_gate, reason = backlog_release.read(
+                    tx, candidate, read_clock, self.commit_source, store=self.store
+                )
                 if reason:
                     backlog['refusal'] = reason
                     return None
                 if backlog_release.projection_refusal(tx, owner, depth, owner_key=key, owner_id=owner_id):
                     backlog['refusal'] = 'projection'
                     return None
-                backlog['token'] = token
+                backlog['gate'] = open_gate
             aged_gpu_release = False
             if over_cap and not fresh_first and not released.get('recovered') and _catch_up(candidate):
                 # Keep the owner's unprojected log short so a fresh row lands
@@ -1045,9 +1123,11 @@ class OrderedMerge:
                 entry['fresh_first'] = True
             if released:
                 entry['recovered_release'] = True
-            if backlog.get('token') is not None:
+            if (open_gate := backlog.get('gate')) is not None:
+                backlog['refusal'] = backlog_release.spend(tx, open_gate)
+                if backlog['refusal']:
+                    return None
                 entry['backlog_release'] = True
-                tx.put('backlog_release', 'gate', backlog['token'])
             if aged_gpu_release:
                 entry['aged_gpu_release'] = True
             tx.put('results', job['segment_id'], entry)
@@ -1239,7 +1319,8 @@ class OrderedMerge:
                     if row.get('state') == 'result_ready' and (since := _ready_since(row)) is not None
                 ]
                 if waits:
-                    wait_until(min(waits))
+                    earliest = next(row for row in pending if row.get('state') == 'result_ready')
+                    wait_until(min(waits), _ambient_wait(earliest, wait))
             fresh_probe_succeeded = (
                 probe_completed
                 and len(pending) < FRESH_PROBE_ROWS
@@ -1348,17 +1429,17 @@ class OrderedMerge:
                         type(error).__name__,
                     )
                     return None
-            since = _ready_since(waiter) if waiter else None
-            if since is None:
+            if not waiter or (since := _ready_since(waiter)) is None:
                 return None
             waited = now - since
-            skip_wait = waited < wait
+            delay = _ambient_wait(waiter, wait)
+            skip_wait = waited < delay
             canary = bool(strict_blocked.get('starved') and merge_stale_head_skip(owner_id))
             skip_gone = None
             if skip_wait and not canary and strict_blocked.get('gone') and gone_rule():
                 skip_gone = self._probe_gone_ahead(key, now, wait)
             if skip_wait:
-                wait_until(since)
+                wait_until(since, delay)
                 if not canary and skip_gone is None:
                     return None
             try:
@@ -1453,9 +1534,7 @@ class OrderedMerge:
         if entry and entry.get('backlog_release'):
             backlog_release.COMMITTED.inc()
             backlog_release.TOKENS_GRANTED.inc()
-            backlog_release.TOKENS_USED.set(backlog['token']['tokens_used'])
-            backlog_release.WINDOW.set(backlog['token']['window'])
-            if key in backlog['token'].get('owner_keys', ()):
+            if key in backlog['gate'].owner_keys:
                 backlog_release.ALLOWLIST_HITS.inc()
         if entry:
             record_correctness('committed', source=self.commit_source)

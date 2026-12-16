@@ -1,3 +1,4 @@
+import asyncio
 from config import directory_routing
 import logging
 from typing import Awaitable, Callable, List, Optional
@@ -28,6 +29,7 @@ from utils.mcp_memories import (
     build_mcp_default_memory_write_context,
 )
 from utils.other import endpoints as auth_endpoints
+from utils.other.list_budget import list_read_budget_for_request
 from utils.scopes import Scopes, has_scope
 
 logger = logging.getLogger(__name__)
@@ -178,8 +180,8 @@ async def get_mcp_api_key_auth(
     )
 
 
-def require_mcp_scope(required_scope: str) -> Callable[..., Awaitable[str]]:
-    """Build a UID dependency using the hosted registry's scope requirement.
+def require_mcp_scope_auth(required_scope: str) -> Callable[..., Awaitable["ApiKeyAuth"]]:
+    """Build an ApiKeyAuth dependency using the hosted registry's scope requirement.
 
     Validate the verified credential context without normalizing its scopes here.
     Raw-key full-access normalization remains the authentication layer's policy.
@@ -187,7 +189,35 @@ def require_mcp_scope(required_scope: str) -> Callable[..., Awaitable[str]]:
     write budgets still compose after this dependency succeeds.
     """
 
-    async def dependency(auth: "ApiKeyAuth" = Depends(get_mcp_api_key_auth)) -> str:
+    async def dependency(auth: "ApiKeyAuth" = Depends(get_mcp_api_key_auth)) -> "ApiKeyAuth":
+        if not has_scope(auth.scopes, required_scope):
+            raise HTTPException(status_code=403, detail=f"Insufficient permissions. Required scope: {required_scope}")
+        await _check_api_key_rate_limit_async(
+            prefix="mcp",
+            uid=auth.uid,
+            app_id=auth.app_id,
+            key_id=auth.key_id,
+            policy_name="mcp:read",
+        )
+        return auth
+
+    dependency.__name__ = f"get_auth_with_mcp_{required_scope.replace('.', '_')}"
+    return dependency
+
+
+def require_mcp_scope(
+    required_scope: str, *, auth_timeout_route: Optional[str] = None
+) -> Callable[..., Awaitable[str]]:
+    """Build a UID dependency using the hosted registry's scope requirement.
+
+    Validate the verified credential context without normalizing its scopes here.
+    Raw-key full-access normalization remains the authentication layer's policy.
+    Keep the existing aggregate MCP read budget on reads and writes; route-level
+    write budgets still compose after this dependency succeeds. ``auth_timeout_route``
+    bounds the complete auth and scope phase against that route's request deadline.
+    """
+
+    async def authorize(auth: "ApiKeyAuth") -> str:
         if not has_scope(auth.scopes, required_scope):
             raise HTTPException(status_code=403, detail=f"Insufficient permissions. Required scope: {required_scope}")
         await _check_api_key_rate_limit_async(
@@ -199,7 +229,36 @@ def require_mcp_scope(required_scope: str) -> Callable[..., Awaitable[str]]:
         )
         return auth.uid
 
-    dependency.__name__ = f"get_uid_with_mcp_{required_scope.replace('.', '_')}"
+    if auth_timeout_route is None:
+
+        async def dependency(auth: "ApiKeyAuth" = Depends(get_mcp_api_key_auth)) -> str:
+            return await authorize(auth)
+
+    else:
+
+        async def dependency(
+            request: Request,
+            response: Response,
+            api_key: str = Security(api_key_header),
+        ) -> str:
+            budget = list_read_budget_for_request(request, route=auth_timeout_route)
+
+            async def authenticate_and_authorize() -> str:
+                auth = await get_mcp_api_key_auth(api_key=api_key, request=request, response=response)
+                return await authorize(auth)
+
+            try:
+                return await asyncio.wait_for(authenticate_and_authorize(), timeout=budget.remaining_seconds)
+            except asyncio.TimeoutError as error:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Authentication temporarily unavailable. Try again shortly.",
+                    headers={"Retry-After": "1"},
+                ) from error
+
+    suffix = f"_{auth_timeout_route}" if auth_timeout_route else ""
+    dependency.__name__ = f"get_uid_with_mcp_{required_scope.replace('.', '_')}{suffix}"
+    dependency.required_scope = required_scope
     return dependency
 
 
@@ -634,6 +693,22 @@ def _memory_memory_scopes_from_developer_scopes(scopes: Optional[List[str]]) -> 
         memory_scope
         for developer_scope, memory_scope in DEVELOPER_TO_MEMORY_SCOPES.items()
         if has_scope(scopes, developer_scope)
+    )
+
+
+def build_developer_default_memory_read_context(auth: ApiKeyAuth) -> Optional[ProductAuthorizationContext]:
+    """Build a default-read memory authorization context when the key carries memories:read and app/key identity."""
+    if not has_scope(auth.scopes, Scopes.MEMORIES_READ):
+        return None
+    if not auth.app_id or not auth.key_id:
+        return None
+    return ProductAuthorizationContext(
+        uid=auth.uid,
+        consumer='developer_api',
+        surface='developer_default_memory_read',
+        app_id=auth.app_id,
+        key_id=auth.key_id,
+        scopes=_memory_memory_scopes_from_developer_scopes(auth.scopes),
     )
 
 

@@ -14,14 +14,14 @@ import time
 
 from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_enabled
 from config.sync_telemetry import bounded_exception_class
-from config.batch_pipeline import allowance_hold_retry_seconds
+from config.batch_pipeline import allowance_hold_retry_seconds, batched_recheck_enabled
 from utils.stt_cap_dispatch import sync_admission
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, legacy_period, stamped_period
 from utils.batch_pipeline.scheduler import owns_lease
-from utils.fair_use import get_hard_restriction_status, is_daily_audio_ceiling_exceeded
+from utils.fair_use import RestrictionWriteRequired, get_hard_restriction_status, is_daily_audio_ceiling_exceeded
 from utils.executors import db_executor, run_blocking
-from utils.sync.backfill import reserve_backfill_speech, retry_after_next_utc_day
+from utils.sync.backfill import backfill_speech_reserved, reserve_backfill_speech, retry_after_next_utc_day
 
 logger = logging.getLogger(__name__)
 # Leave transport/serialization headroom under the running worker's 5s timeout.
@@ -29,6 +29,8 @@ AUTHORIZE_SECONDS = 4.0
 # A worker that advertises a longer client timeout (X-Omi-Admission-Seconds)
 # gets up to this deadline; workers that send nothing keep AUTHORIZE_SECONDS.
 MAX_AUTHORIZE_SECONDS = 8.0
+# Match the worker's capped call size even for older clients that send larger flights.
+_ADMISSION_WIDTH = 4
 # A unit whose upload intake is gone and that carries no positive duration of
 # its own can never be priced; it parks for the longest retry a receipt allows
 # instead of re-leasing every 300 s as an unevaluated decision.
@@ -93,7 +95,9 @@ def deadline_seconds(requested: str | float | None) -> float:
     return min(MAX_AUTHORIZE_SECONDS, max(AUTHORIZE_SECONDS, value))
 
 
-def batch_admission(job: dict, seconds: float, provider: str, *, path: DispatchPath) -> tuple[bool, str]:
+def batch_admission(
+    job: dict, seconds: float, provider: str, *, path: DispatchPath, ready_usage_only: bool = False
+) -> tuple[bool, str]:
     """Spend gate with its bounded DispatchReason surfaced for the durable per-unit record."""
     if admitted_as_byok(job):
         return record_decision(path, True, DispatchReason.BYOK), DispatchReason.BYOK.value
@@ -101,14 +105,66 @@ def batch_admission(job: dict, seconds: float, provider: str, *, path: DispatchP
         # Pre-rollover stock is billed to its (already closed) capture month, so the
         # current month's allowance is not the budget it spends (SCA-6157).
         return record_decision(path, True, DispatchReason.LEGACY_PERIOD), DispatchReason.LEGACY_PERIOD.value
+    if ready_usage_only:
+        return sync_admission(job['owner_id'], seconds, provider, lane='batch', path=path, ready_usage_only=True)
     return sync_admission(job['owner_id'], seconds, provider, lane='batch', path=path)
 
 
-async def authorize(store, leases: list[dict], *, now: float | None = None, budget: str | float | None = None) -> dict:
+def _privacy_identity(job):
+    sources = (job.get('conversation_id'), job.get('capture_source_conversation_id'))
+    return job['owner_id'], tuple(value for value in sources if value), job.get('privacy_generation')
+
+
+def _read_batch(tx, leases, current):
+    """One snapshot. Only read intakes for active leases that passed their own privacy fence."""
+    prefetch = getattr(tx, '_prefetch', None)
+    if prefetch:
+        prefetch('jobs', [lease['segment_id'] for lease in leases])
+    checked, ready, blocked = {}, [], []
+    for lease in leases:
+        job = tx.get('jobs', lease['segment_id'])
+        if not owns_lease(job, lease['token'], current):
+            continue
+        identity = _privacy_identity(job)
+        if identity not in checked:
+            try:
+                tx.check_privacy(*identity)
+            except BatchPrivacyBlocked:
+                checked[identity] = False
+            else:
+                checked[identity] = True
+        if not checked[identity]:
+            blocked.append(lease['segment_id'])
+            continue
+        binding = job.get('projection_binding') or {}
+        ready.append((lease, job, binding, legacy_period(job), stamped_period(job)))
+
+    if prefetch:
+        prefetch('intakes', [binding.get('job_id', 'missing') for _, _, binding, _, _ in ready])
+    groups = {}
+    for lease, job, binding, legacy, stamped in ready:
+        intake = tx.get('intakes', binding.get('job_id', 'missing'))
+        groups.setdefault(job['owner_id'], []).append((lease, job, binding, intake, legacy, stamped))
+    return groups, blocked
+
+
+async def authorize(
+    store,
+    leases: list[dict],
+    *,
+    now: float | None = None,
+    budget: str | float | None = None,
+    speculative: bool = False,
+) -> dict:
     """Return completed decisions within the call's deadline; unfinished work never gets an allow.
 
-    Keep leases serial: fresh funding/fair-use is check-then-act, not an atomic
-    reservation. Parallel evaluation would widen the existing overshoot risk.
+    speculative (SCA-5987 PR B) never writes: no seal, no subscription provisioning, no
+    fair-use transition, no new backfill charge and no allowance observation. Every lease
+    it cannot allow write-free, for any reason, is returned in ``sync_required`` for the
+    worker's synchronous call, which alone decides holds.
+
+    Keep each owner's leases serial: fresh funding/fair-use is check-then-act,
+    not an atomic reservation. Only disjoint owners may overlap.
     Cancelling an executor await cannot stop an in-flight Redis/Firestore RPC
     (including transaction retries/commit). It can finish conservatively, but
     cannot schedule another stage or mutate this receipt after the deadline.
@@ -135,39 +191,40 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                 raise TimeoutError('admission deadline')
             return result
 
-    for lease in leases:
-        if time.monotonic() >= deadline:
-            break
+    read_only = getattr(store, 'run_read_only', None)
+    # SCA-5987 PR A: an owner's already-sealed leases that passed policy wait here for one
+    # shared read-only fence when that owner's serial pass ends, instead of one transaction
+    # each. Owners stay independent, so a slow owner never delays another's receipt.
+    # None keeps the per-lease path.
+    pending = {} if read_only is not None and batched_recheck_enabled() else None
+
+    def settle(segment, approved, idle, observed):
+        if approved and time.monotonic() < deadline:
+            allowed.append(segment)
+            retries.pop(segment, None)
+            if not idle and not speculative:
+                observations.append(observed())
+        else:
+            retries[segment] = 30
+
+    async def snapshot_stage(body):
+        if read_only is None:
+            return await stage('read', store.run, body)
+        return await stage('read', read_only, body, deadline=deadline)
+
+    def in_scope(uid):
+        with BATCH_ADMISSION_STAGE_SECONDS.labels(stage='scope').time():
+            if time.monotonic() >= deadline:
+                raise TimeoutError('admission deadline')
+            enabled = cap_dispatch_enabled(uid, 'batch')
+            if time.monotonic() >= deadline:
+                raise TimeoutError('admission deadline')
+            return enabled
+
+    async def evaluate(lease, job, binding, intake, legacy, stamped):
         segment, token = lease['segment_id'], lease['token']
-        # Bounded ``reason=`` of the unevaluated warning: intake_missing,
-        # no_content_id, zero_duration or other. Never an identifier.
         unevaluated = 'other'
         try:
-
-            def read(tx):
-                job = tx.get('jobs', segment)
-                if not owns_lease(job, token, current):
-                    return None
-                tx.check_privacy(
-                    job['owner_id'],
-                    tuple(
-                        value
-                        for value in (job.get('conversation_id'), job.get('capture_source_conversation_id'))
-                        if value
-                    ),
-                    job.get('privacy_generation'),
-                )
-                binding = job.get('projection_binding') or {}
-                intake = tx.get('intakes', binding.get('job_id', 'missing'))
-                # Clock check plus a switch read, off the event loop; the seal records it
-                # so projection bills the same month. A recorded month bills the reservation.
-                return job, binding, intake, legacy_period(job), stamped_period(job)
-
-            snapshot = await stage('read', store.run, read)
-            if snapshot is None:
-                retries[segment] = 30
-                continue
-            job, binding, intake, legacy, stamped = snapshot
             # A capture_span upload shares one intake across units of several
             # conversations; a partial erasure or TTL can leave a unit without
             # it. Projection already copes with a missing intake; admission
@@ -186,7 +243,7 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                 if duration <= 0:
                     retries[segment] = INTAKE_MISSING_HOLD_SECONDS
                     held_reason[segment] = INTAKE_MISSING
-                    continue
+                    return
             # Latest admission decision, not a sticky last denial: the same
             # transaction that seals (or defers) the unit records {reason,
             # outcome, at} so an outside reader can tell an exhausted-owner
@@ -196,7 +253,7 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
             # admission, so a batch unit never parks on it in staging.
             if idle:
                 allow_reason = 'idle_backlog'
-            elif await stage('scope', cap_dispatch_enabled, job['owner_id'], 'batch'):
+            elif in_scope(job['owner_id']):
                 permitted, reason = await stage(
                     'funding',
                     batch_admission,
@@ -204,6 +261,7 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                     float(job.get('duration_seconds', 0)),
                     'parakeet',
                     path=DispatchPath.BATCH_GPU,
+                    **({'ready_usage_only': True} if speculative else {}),
                 )
                 if not permitted:
                     # An exhausted allowance/budget is durable until the plan
@@ -211,7 +269,7 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                     # re-charging the lease cycle at every escalation step.
                     # Transient denials keep the short retry.
                     retries[segment] = (
-                        allowance_hold_retry_seconds()
+                        allowance_hold_retry_seconds(gpu=True)
                         if reason
                         in {
                             DispatchReason.ALLOWANCE_EXHAUSTED.value,
@@ -220,7 +278,7 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                         else 60
                     )
                     held_reason[segment] = reason
-                    continue
+                    return
                 allow_reason = reason
             # The recorded sync lane picks the spend policy, not the GPU
             # priority: fresh-lane catch-up leases at RECENT after fresh
@@ -238,7 +296,12 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                 # Overlap the independent Redis meter read with the restriction
                 # check for this lease only. Preserve restriction precedence.
                 restriction, ceiling = await asyncio.gather(
-                    stage('restriction', get_hard_restriction_status, job['owner_id']),
+                    stage(
+                        'restriction',
+                        get_hard_restriction_status,
+                        job['owner_id'],
+                        **({'write_free': True} if speculative else {}),
+                    ),
                     stage('daily_ceiling', is_daily_audio_ceiling_exceeded, job['owner_id']),
                     return_exceptions=True,
                 )
@@ -248,13 +311,13 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                 if restricted:
                     retries[segment] = max(1, min(86400, retry_after or 3600))
                     held_reason[segment] = 'fair_use_restricted'
-                    continue
+                    return
                 if isinstance(ceiling, BaseException):
                     raise ceiling
                 if ceiling:
                     retries[segment] = await stage('retry_day', retry_after_next_utc_day)
                     held_reason[segment] = 'daily_audio_ceiling'
-                    continue
+                    return
             if not idle and not fresh_lane:
                 # Speech is unknown before GPU VAD. Reserve an upper bound
                 # once per content key using the exact existing Redis guard.
@@ -266,20 +329,32 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                 if not math.isfinite(duration) or duration <= 0:
                     unevaluated = 'zero_duration'
                     raise ValueError('durable content duration required for spend admission')
-                reservation = await stage(
-                    'backfill_reservation',
-                    reserve_backfill_speech,
-                    job['owner_id'],
-                    # The guard charges a key once. With the intake, one charge
-                    # covers the whole upload; without it each unit carries
-                    # only its own length, so each charges its own key.
-                    f"{binding['content_id']}:unit:{segment}" if intake_missing else binding['content_id'],
-                    math.ceil(duration * 1000),
+                if speculative:
+                    reserved = await stage(
+                        'backfill_reservation',
+                        backfill_speech_reserved,
+                        f"{binding['content_id']}:unit:{segment}" if intake_missing else binding['content_id'],
+                    )
+                    if not reserved:
+                        return
+                reservation = (
+                    None
+                    if speculative
+                    else await stage(
+                        'backfill_reservation',
+                        reserve_backfill_speech,
+                        job['owner_id'],
+                        # The guard charges a key once. With the intake, one charge
+                        # covers the whole upload; without it each unit carries
+                        # only its own length, so each charges its own key.
+                        f"{binding['content_id']}:unit:{segment}" if intake_missing else binding['content_id'],
+                        math.ceil(duration * 1000),
+                    )
                 )
-                if not reservation.allowed:
+                if reservation is not None and not reservation.allowed:
                     retries[segment] = max(1, min(86400, reservation.retry_after or 3600))
                     held_reason[segment] = 'backfill_reservation'
-                    continue
+                    return
 
             def seal(tx):
                 if time.monotonic() >= deadline:
@@ -298,21 +373,61 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                 tx.put('jobs', segment, latest)
                 return True
 
-            if await stage('seal', store.run, seal):
-                allowed.append(segment)
-                retries.pop(segment, None)
-                if idle:
-                    continue
-                observations.append(
-                    (
-                        job['owner_id'],
-                        segment,
-                        job.get('duration_seconds', 0),
-                        stamped or legacy or intake.get('usage_period'),
-                    )
+            def already_sealed(row):
+                decision = row.get('compute_decision')
+                return (
+                    row.get('compute_admission_token') == token
+                    and isinstance(decision, dict)
+                    and decision.get('outcome') == 'allowed'
+                    and decision.get('reason') == allow_reason
+                    and 'last_policy_hold' not in row
+                    and (idle or legacy is None or stamped_period(row) is not None)
+                    # flush() stamps missing generations and checks a separate journal fence.
+                    and row.get('privacy_generation') is not None
+                    and row.get('journal_generation') is None
                 )
-            else:
-                retries[segment] = 30
+
+            def recheck(tx, checked=None):
+                # Policy can take seconds. Revalidate both the lease and the authority
+                # that flush() would check, in a new snapshot after policy has passed.
+                latest = tx.get('jobs', segment)
+                if not owns_lease(latest, token, time.time() if now is None else current):
+                    return False
+                if not already_sealed(latest) or _privacy_identity(latest) != _privacy_identity(job):
+                    return False
+                identity = _privacy_identity(latest)
+                if checked is None:
+                    tx.check_privacy(*identity)
+                else:
+                    # Shared snapshot: one authority walk per identity, a refusal isolated to it.
+                    if identity not in checked:
+                        try:
+                            tx.check_privacy(*identity)
+                        except BatchPrivacyBlocked as error:
+                            checked[identity] = error
+                        else:
+                            checked[identity] = None
+                    if checked[identity] is not None:
+                        raise checked[identity]
+                return owns_lease(latest, token, time.time() if now is None else current)
+
+            def observed():
+                return (
+                    job['owner_id'],
+                    segment,
+                    job.get('duration_seconds', 0),
+                    stamped or legacy or intake.get('usage_period'),
+                )
+
+            if pending is not None and already_sealed(job):
+                pending.setdefault(job['owner_id'], []).append((segment, recheck, idle, observed))
+                return
+            if speculative and not already_sealed(job):
+                return
+            approved = await snapshot_stage(recheck) if already_sealed(job) else await stage('seal', store.run, seal)
+            settle(segment, approved, idle, observed)
+        except RestrictionWriteRequired:
+            pass  # speculative only: the synchronous call persists the transition.
         except BatchPrivacyBlocked:
             retries[segment] = 30
             held_reason[segment] = 'privacy_blocked'
@@ -326,14 +441,95 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                 bounded_exception_class(error),
                 unevaluated,
             )
+
+    async def evaluate_owner(rows):
+        for row in rows:
+            if time.monotonic() >= deadline:
+                break
+            await evaluate(*row)
+        entries = pending.pop(rows[0][1]['owner_id'], None) if pending is not None and rows else None
+        if entries:
+            await recheck_pending(entries)
+
+    async def evaluate_batch(batch):
+        def read(tx):
+            return _read_batch(tx, batch, current)
+
+        try:
+            groups, blocked = await snapshot_stage(read)
+        except Exception as error:
+            logger.warning(
+                'event=batch_compute_admission_unevaluated exception_class=%s reason=other',
+                bounded_exception_class(error),
+            )
+            return
+        for segment in blocked:
+            held_reason[segment] = 'privacy_blocked'
+        await asyncio.gather(*(evaluate_owner(rows) for rows in groups.values()))
+
+    async def recheck_pending(entries):
+        checked = {}
+
+        def recheck_batch(tx):
+            prefetch = getattr(tx, '_prefetch', None)
+            if prefetch:
+                prefetch('jobs', [entry[0] for entry in entries])
+            outcome = {}
+            for segment, recheck, _, _ in entries:
+                try:
+                    outcome[segment] = recheck(tx, checked)
+                except BatchPrivacyBlocked:
+                    outcome[segment] = None
+            return outcome
+
+        try:
+            outcome = await stage('recheck_batch', read_only, recheck_batch, deadline=deadline)
+        except Exception as error:
+            # A shared read failure withholds every pending allow; never a durable decision.
+            for segment, *_ in entries:
+                retries[segment] = 30
+            logger.warning(
+                'event=batch_compute_admission_unevaluated exception_class=%s reason=other',
+                bounded_exception_class(error),
+            )
+            return
+        for segment, _, idle, observed in entries:
+            if outcome.get(segment, False) is None:
+                retries[segment] = 30
+                held_reason[segment] = 'privacy_blocked'
+            else:
+                settle(segment, outcome.get(segment, False), idle, observed)
+
+    # Workers send four. Bound older callers too, and leave stores without
+    # snapshot support on their original read -> policy -> seal sequence.
+    width = _ADMISSION_WIDTH if read_only is not None else 1
+    for start in range(0, len(leases), width):
+        if time.monotonic() >= deadline:
+            break
+        await evaluate_batch(leases[start : start + width])
+
     # Finish every authorization before spending any remaining budget on telemetry.
     # An observation cannot make another unit miss its policy/transaction deadline.
     from utils.stt.allowance_session import Operation
 
-    for uid, segment, seconds, period in observations:
+    async def observe(uid, segment, seconds, period):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            break
+            return
         scope = Operation(uid, 'batch_gpu', operation=f'batch-unit:{segment}', seconds=seconds, billing_period=period)
         await scope.reserve_async('parakeet', timeout=min(0.1, remaining))
+
+    for start in range(0, len(observations), _ADMISSION_WIDTH):
+        await asyncio.gather(*(observe(*row) for row in observations[start : start + _ADMISSION_WIDTH]))
+    order = {lease['segment_id']: index for index, lease in enumerate(leases)}
+    allowed.sort(key=order.__getitem__)
+    if speculative:
+        granted = set(allowed)
+        return {
+            'speculative': True,
+            'allowed': allowed,
+            'sync_required': [lease['segment_id'] for lease in leases if lease['segment_id'] not in granted],
+            'retry_after': {},
+            'held_reason': {},
+        }
     return {'allowed': allowed, 'retry_after': retries, 'held_reason': held_reason}

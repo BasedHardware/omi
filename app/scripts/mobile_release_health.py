@@ -10,7 +10,9 @@ Three layers, evaluated deterministically with zero third-party dependencies:
      by versionCode using GCLOUD_SERVICE_ACCOUNT_CREDENTIALS (or GOOGLE_APPLICATION_CREDENTIALS).
    - Hard-breaches (`action="halt"`) when distinctUsers >= 20 and crash rate exceeds
      max(2x baseline, 2.5%) or ANR rate exceeds max(2x baseline, 1.5%), attaching
-     top Play Vitals errorIssues signatures.
+     top Play Vitals errorIssues signatures. Independently check all recent
+     issues for the candidate and veto native crashes even on a thin sample.
+   - Require Firebase Android fatal and ANR reads, including NDK signals.
    - Thin-sample admission (`stage="admit"`): allows initial production admission when
      Play Vitals has <20 users yet (upstream CI smoke in `mobile-app-checks.yml`
      gates the build before upload). Clean thin hops can advance at the train deadline.
@@ -29,6 +31,7 @@ Three layers, evaluated deterministically with zero third-party dependencies:
      does not stop a hop. PostHog errors hold until the train's shared deadline.
 
 Overrides:
+- Android store and Crashlytics failures cannot be overridden.
 - `TRAIN_CAPTURE_HEALTH_OVERRIDE` applies to capture admission only.
 - Neither override bypasses a hop capture breach or its unreadable-data wait.
 
@@ -86,11 +89,12 @@ CAPTURE_MIN_WEDGE_USERS = 3.0
 CAPTURE_RATE_MULTIPLE = 2.0
 CAPTURE_USERS_PER_DAY_CAP = 50.0
 
-# Override env vars: TRAIN_HEALTH_OVERRIDE overrides all checks;
+# Overrides never bypass Android store or Crashlytics checks.
 # TRAIN_CAPTURE_HEALTH_OVERRIDE only overrides capture_health (never Play Vitals/Crashlytics).
 UNIFIED_OVERRIDE_ENV = "TRAIN_HEALTH_OVERRIDE"
 CAPTURE_OVERRIDE_ENV = capture_health.OVERRIDE_ENV
 VITALS_MAX_PAGES = 10
+SHERPA_DECODE_ISSUE = "94919e2bb34fa4c41345e3a2f0120cd3"
 CRASHLYTICS_MIN_SESSIONS = 20
 CRASHLYTICS_CRASH_RATE_FLOOR = 0.025  # 2.5%
 CRASHLYTICS_CRASH_RATE_MULTIPLE = 2.0
@@ -260,6 +264,18 @@ class VitalsErrorIssue:
     distinct_users: int
     location: str
     cause: str
+    issue_id: str = ""
+
+    @property
+    def native_crash(self) -> bool:
+        signature = f"{self.cause} {self.location}".lower()
+        return self.issue_id == SHERPA_DECODE_ISSUE or (
+            self.issue_type == "CRASH" and (
+                "sherpaonnxdecodeofflinestream" in signature
+                or "libsherpa-onnx-c-api.so" in signature
+                or re.search(r"\bsig(?:abrt|segv|ill|bus|fpe|trap)\b", signature) is not None
+            )
+        )
 
 
 class PlayVitalsClient:
@@ -277,15 +293,23 @@ class PlayVitalsClient:
         if body is not None:
             headers["Content-Type"] = "application/json"
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                raw = resp.read().decode()
-                return json.loads(raw) if raw else {}
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")[:300]
-            raise ReleaseHealthError(f"Play Vitals HTTP {exc.code} on {path}: {detail}") from exc
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-            raise ReleaseHealthError(f"Play Vitals request failed on {path}: {exc}") from exc
+        retry = method == "GET" or (method == "POST" and path.endswith(":query"))
+        while True:
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    raw = resp.read().decode()
+                    return json.loads(raw) if raw else {}
+            except urllib.error.HTTPError as exc:
+                if retry and exc.code in (502, 503, 504) and not (exc.headers or {}).get("Retry-After"):
+                    retry = False
+                    exc.close()
+                    LOGGER.warning("Play Vitals HTTP %s, retrying the read once", exc.code)
+                    time.sleep(2)
+                    continue
+                detail = exc.read().decode("utf-8", errors="replace")[:300]
+                raise ReleaseHealthError(f"Play Vitals HTTP {exc.code} on {path}: {detail}") from exc
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+                raise ReleaseHealthError(f"Play Vitals request failed on {path}: {exc}") from exc
 
     def metric_set(self, name: str) -> dict[str, Any]:
         return self._request("GET", f"/{name}")
@@ -293,34 +317,37 @@ class PlayVitalsClient:
     def query_metric_set(self, name: str, body: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", f"/{name}:query", body)
 
-    def search_error_issues(self, version_code: str, start_date: date, end_date: date, *, limit: int = 3) -> list[VitalsErrorIssue]:
-        params = urllib.parse.urlencode(
-            {
-                "pageSize": str(limit),
-                "interval.startTime.year": str(start_date.year),
-                "interval.startTime.month": str(start_date.month),
-                "interval.startTime.day": str(start_date.day),
-                "interval.endTime.year": str(end_date.year),
-                "interval.endTime.month": str(end_date.month),
-                "interval.endTime.day": str(end_date.day),
-                "filter": f"versionCode = {int(version_code)}",
-            }
-        )
-        payload = self._request("GET", f"/errorIssues:search?{params}")
-        issues: list[VitalsErrorIssue] = []
-        for row in payload.get("errorIssues") or []:
-            if not isinstance(row, dict):
-                continue
-            issues.append(
-                VitalsErrorIssue(
-                    issue_type=str(row.get("type") or "UNKNOWN"),
-                    error_count=int(row.get("errorReportCount") or 0),
-                    distinct_users=int(row.get("distinctUsers") or 0),
+    def search_error_issues(self, version_code: str, start_date: date, end_date: date) -> list[VitalsErrorIssue]:
+        params = {"pageSize": "100", "filter": f"versionCode = {int(version_code)}"}
+        for key, stamp in (("start", start_date), ("end", end_date)):
+            prefix = f"interval.{key}Time."
+            for field in ("year", "month", "day"):
+                params[prefix + field] = str(getattr(stamp, field))
+            params[prefix + "timeZone.id"] = "UTC"
+        issues = []
+        for _ in range(VITALS_MAX_PAGES):
+            payload = self._request("GET", "/errorIssues:search?" + urllib.parse.urlencode(params))
+            rows = payload.get("errorIssues", [])
+            if not isinstance(rows, list) or ("errorIssues" not in payload and payload):
+                raise ReleaseHealthError("Invalid Play errorIssues response")
+            for row in rows:
+                issue_id = row["name"].rsplit("/", 1)[-1]
+                if not issue_id or not row["type"] or not (row.get("cause") or row.get("location") or issue_id == SHERPA_DECODE_ISSUE):
+                    raise ReleaseHealthError("Incomplete Play error issue")
+                issues.append(VitalsErrorIssue(
+                    issue_type=row["type"],
+                    error_count=int(row["errorReportCount"]),
+                    distinct_users=int(row["distinctUsers"]),
                     location=str(row.get("location") or ""),
                     cause=str(row.get("cause") or ""),
-                )
-            )
-        return issues
+                    issue_id=issue_id,
+                ))
+            # Once a veto is established, a later page failure must not downgrade it.
+            token = payload.get("nextPageToken")
+            if not token or any(issue.native_crash for issue in issues):
+                return issues
+            params["pageToken"] = token
+        raise ReleaseHealthError("Play errorIssues pagination incomplete")
 
 
 def _freshness_end(meta: Mapping[str, Any], period: str) -> dict[str, Any] | None:
@@ -725,24 +752,145 @@ def check_play_vitals(
                 )
             token = mint_gcp_access_token(sa, [PLAY_REPORTING_SCOPE])
             client = PlayVitalsClient(token)
-        daily_stats, hourly_stats, latest_day = fetch_play_vitals_stats(client)
-        return judge_play_vitals(
-            daily_stats,
-            hourly_stats,
-            build,
-            stage=stage,
-            baseline_build=baseline_build,
-            issues_fetcher=lambda vc: client.search_error_issues(vc, latest_day - timedelta(days=3), latest_day + timedelta(days=1)),
+    except Exception as exc:
+        return CheckResult("play_vitals", "hold", f"Play authentication failed ({type(exc).__name__})")
+
+    # Rate sets may lag a release. Query through today even if yesterday is
+    # the latest DAILY bucket. A broken feed must not hide the other feed's halt.
+    today = datetime.now(timezone.utc).date()
+    try:
+        issues = client.search_error_issues(build, today - timedelta(days=6), today + timedelta(days=1))
+        native = [i for i in issues if i.native_crash]
+    except Exception as exc:
+        issues, native = [], []
+        issue_error = f"Play errorIssues unreadable ({type(exc).__name__})"
+    else:
+        issue_error = ""
+    try:
+        daily_stats, hourly_stats, _ = fetch_play_vitals_stats(client)
+        rates = judge_play_vitals(
+            daily_stats, hourly_stats, build, stage=stage, baseline_build=baseline_build,
+            issues_fetcher=lambda _: issues[:3],
         )
-    except Exception as exc:  # noqa: BLE001 - fail closed as HOLD, never crash or false-halt
+    except Exception as exc:
+        rates = CheckResult("play_vitals", "hold", f"Play Vitals read error ({exc})")
+    if native:
+        hit = native[0]
         return CheckResult(
-            name="play_vitals",
-            action="hold",
-            reason=f"Play Vitals read error ({exc}); holding without halting live rollout",
+            "play_vitals", "halt",
+            f"Android {build} native crash in Play errorIssues ({hit.issue_id}, "
+            f"reports={hit.error_count}, users={hit.distinct_users}). {rates.reason}",
+            {**rates.details, "thin_only": False, "native_issue_ids": [i.issue_id for i in native]},
         )
+    if issue_error:
+        return CheckResult("play_vitals", "halt" if rates.action == "halt" else "hold",
+                           f"{issue_error}. {rates.reason}", {"thin_only": False})
+    return CheckResult("play_vitals", rates.action, f"{rates.reason} (errorIssues: {len(issues)}, native: 0)",
+                       {**rates.details, "issues_checked": len(issues)})
 
 
-# --------------------------------------------------- iOS Crashlytics BQ Hook
+# -------------------------------------------------------- Crashlytics exports
+
+
+def _query_crashlytics(proj: str, sql: str, env: Mapping[str, str]) -> list[dict[str, Any]]:
+    sa = load_gcp_service_account(env)
+    if sa is None:
+        raise ReleaseHealthError("no GCP service account credentials found for Crashlytics BigQuery")
+    token = mint_gcp_access_token(sa, [BQ_READONLY_SCOPE])
+    url = f"https://bigquery.googleapis.com/bigquery/v2/projects/{urllib.parse.quote(proj)}/queries"
+    req = urllib.request.Request(
+        url,
+        data=json.dumps({"query": sql, "useLegacySql": False, "timeoutMs": 20000}).encode(),
+        method="POST",
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            payload = json.loads(resp.read().decode())
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:250]
+        raise ReleaseHealthError(f"BigQuery HTTP {exc.code}: {detail}") from exc
+    if not payload.get("jobComplete") or payload.get("pageToken"):
+        raise ReleaseHealthError("BigQuery Crashlytics query did not finish within timeout")
+    fields = [f["name"] for f in ((payload.get("schema") or {}).get("fields") or [])]
+    out: list[dict[str, Any]] = []
+    for row in payload.get("rows") or []:
+        vals = [cell.get("v") for cell in (row.get("f") or [])]
+        out.append(dict(zip(fields, vals)))
+    return out
+
+
+def check_android_crashlytics(
+    build: str, *, stage: str, baseline_build: str | None, env: Mapping[str, str],
+    bq_query: Callable[[str, str], list[dict[str, Any]]] | None = None,
+) -> CheckResult:
+    """Check native signals directly, even if the candidate has no session row yet."""
+    project = env.get("CRASHLYTICS_BQ_PROJECT") or "based-hardware"
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", project) or not BUILD_RE.fullmatch(build):
+        return CheckResult("crashlytics_bq", "hold", "Invalid Android project or build")
+    # Keep the incident comparison stable until 1783 has cleared the ladder.
+    baseline = baseline_build or ("1727" if build in {"1776", "1783"} else None)
+    # Play pre-launch emulators must not supply a hop denominator. Keep all
+    # native errors, including on test devices, in the veto.
+    test_device = """IFNULL((device.model IN ('OnePlus8Pro', 'Pixel 8 Pro') AND operating_system.display_version='11')
+                     OR (device.model='sdk_gphone16k_arm64' AND operating_system.display_version='16'), FALSE)"""
+    sql = f"""
+        WITH sessions AS (
+          SELECT application.build_version AS build, COUNT(DISTINCT IF({test_device}, NULL, instance_id)) AS installs,
+                 MAX(event_timestamp) AS latest
+          FROM `{project}.firebase_sessions.com_friend_ios_ANDROID_REALTIME`
+          WHERE event_timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 24 HOUR)
+          GROUP BY build
+        ), errors AS (
+          SELECT application.build_version AS build,
+                 MAX(event_timestamp) AS last_event,
+                 COUNTIF((is_fatal OR error_type='FATAL') AND (
+                   REGEXP_CONTAINS(CONCAT(IFNULL(issue_title,''), ' ', IFNULL(blame_frame.library,'')),
+                                   r'(?i)SherpaOnnx|libsherpa-onnx|SIGABRT')
+                   OR EXISTS (SELECT 1 FROM UNNEST(threads) t WHERE t.crashed AND STARTS_WITH(t.signal_name, 'SIG'))
+                 )) AS native_fatals,
+                 COUNT(DISTINCT IF((is_fatal OR error_type='FATAL') AND NOT {test_device}, installation_uuid, NULL)) AS fatal_installs,
+                 COUNT(DISTINCT IF(error_type='ANR' AND NOT {test_device}, installation_uuid, NULL)) AS anr_installs
+          FROM `{project}.firebase_crashlytics.com_friend_ios_ANDROID_REALTIME`
+          WHERE event_timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 24 HOUR)
+          GROUP BY build
+        )
+        SELECT build, COALESCE(installs,0) AS installs, COALESCE(native_fatals,0) AS native_fatals,
+               COALESCE(fatal_installs,0) AS fatal_installs, COALESCE(anr_installs,0) AS anr_installs,
+               TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), LEAST(MAX(latest) OVER (), MAX(last_event) OVER ()), MINUTE) AS age_minutes
+        FROM sessions FULL JOIN errors USING (build)
+    """
+    try:
+        rows = bq_query(project, sql) if bq_query else _query_crashlytics(project, sql, env)
+        stats = {str(r["build"]): r for r in rows}
+        candidate = stats.get(build)
+        if candidate and int(candidate["native_fatals"]):
+            return CheckResult("crashlytics_bq", "halt", f"Android {build}: Crashlytics NDK fatal")
+        if not rows or int(rows[0]["age_minutes"]) > 120:
+            return CheckResult("crashlytics_bq", "hold", "Android Firebase exports unavailable or stale")
+        n = int(candidate["installs"]) if candidate else 0
+        if not n:
+            if stage == "hop" or (candidate and (int(candidate["fatal_installs"]) or int(candidate["anr_installs"]))):
+                return CheckResult("crashlytics_bq", "hold", f"Android {build}: no Firebase sessions")
+            return CheckResult("crashlytics_bq", "proceed", f"Android {build}: no non-test Firebase sessions before initial exposure")
+        if not baseline:
+            baseline = max((k for k in stats if k.isdigit() and int(k) < int(build)
+                            and int(stats[k]["installs"]) >= VITALS_BASELINE_MIN_USERS), key=int, default=None)
+        base = stats.get(baseline) if baseline else None
+        details = {"installs": n, "baseline": baseline}
+        breaches = []
+        for metric, floor in (("anr_installs", ANR_RATE_FLOOR), ("fatal_installs", CRASH_RATE_FLOOR)):
+            count = int(candidate[metric])
+            details[metric] = count
+            base_rate = int(base[metric]) / int(base["installs"]) if base and int(base["installs"]) else 0
+            if count / n > max(floor, 2 * base_rate):
+                breaches.append(f"{metric}={count}/{n}")
+        if breaches:
+            return CheckResult("crashlytics_bq", "halt" if n >= CRASHLYTICS_MIN_SESSIONS else "hold",
+                               f"Android {build} Firebase breach: {', '.join(breaches)}", details)
+        return CheckResult("crashlytics_bq", "proceed", f"Android {build}: no NDK or ANR breach ({n} installs)", details)
+    except Exception as exc:
+        return CheckResult("crashlytics_bq", "hold", f"Android Firebase unavailable ({type(exc).__name__})")
 
 
 def check_crashlytics_bq(
@@ -785,33 +933,6 @@ def check_crashlytics_bq(
                 details={"enabled": True, "project": project},
             )
 
-    def _default_bq_query(proj: str, sql: str) -> list[dict[str, Any]]:
-        sa = load_gcp_service_account(env)
-        if sa is None:
-            raise ReleaseHealthError("no GCP service account credentials found for Crashlytics BigQuery")
-        token = mint_gcp_access_token(sa, [BQ_READONLY_SCOPE])
-        url = f"https://bigquery.googleapis.com/bigquery/v2/projects/{urllib.parse.quote(proj)}/queries"
-        req = urllib.request.Request(
-            url,
-            data=json.dumps({"query": sql, "useLegacySql": False, "timeoutMs": 20000}).encode(),
-            method="POST",
-            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=25) as resp:
-                payload = json.loads(resp.read().decode())
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")[:250]
-            raise ReleaseHealthError(f"BigQuery HTTP {exc.code}: {detail}") from exc
-        if not payload.get("jobComplete"):
-            raise ReleaseHealthError("BigQuery Crashlytics query did not finish within timeout")
-        fields = [f["name"] for f in ((payload.get("schema") or {}).get("fields") or [])]
-        out: list[dict[str, Any]] = []
-        for row in payload.get("rows") or []:
-            vals = [cell.get("v") for cell in (row.get("f") or [])]
-            out.append(dict(zip(fields, vals)))
-        return out
-
     # Join firebase_sessions (all active installations denominator, documented schema:
     # application.build_version + instance_id) LEFT JOIN firebase_crashlytics
     # (fatal crashes: application.build_version + installation_uuid).
@@ -831,7 +952,7 @@ def check_crashlytics_bq(
         f"FROM sessions s LEFT JOIN crashes c ON s.build_version = c.build_version"
     )
     try:
-        rows = (bq_query or _default_bq_query)(project, sql)
+        rows = bq_query(project, sql) if bq_query else _query_crashlytics(project, sql, env)
     except Exception as exc:  # noqa: BLE001
         return CheckResult(
             name="crashlytics_bq",
@@ -1200,6 +1321,9 @@ def evaluate_build(
 
     checks: list[CheckResult] = []
     if platform_norm == "android":
+        if build_str == "1771":
+            checks.append(CheckResult("withdrawn_build", "halt", "Android 1771 must not be re-promoted"))
+        checks.append(check_android_crashlytics(build_str, stage=stage, baseline_build=baseline_build, env=env, bq_query=bq_query))
         checks.append(check_play_vitals(build_str, stage=stage, baseline_build=baseline_build, env=env, client=vitals_client))
     else:
         checks.append(
@@ -1222,7 +1346,10 @@ def evaluate_build(
     worst = max((c.action for c in checks), key=lambda a: ACTION_ORDER[a])
     summary = " | ".join(f"[{c.name}:{c.action}] {c.reason}" for c in checks)
     unified_override = (env.get(UNIFIED_OVERRIDE_ENV) or "").strip()
-    if worst != "proceed" and unified_override and not (stage == "hop" and cap_result.action != "proceed"):
+    android_block = platform_norm == "android" and any(
+        c.name != "capture_health" and c.action != "proceed" for c in checks
+    )
+    if worst != "proceed" and unified_override and not android_block and not (stage == "hop" and cap_result.action != "proceed"):
         override_tag = f"{UNIFIED_OVERRIDE_ENV}={unified_override!r}"
         return HealthVerdict(
             platform=platform_norm,

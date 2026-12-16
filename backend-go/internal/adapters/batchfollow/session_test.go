@@ -1,9 +1,12 @@
 package batchfollow
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -89,13 +92,20 @@ func TestSummaryDispatchRequiresConfirmedWake(t *testing.T) {
 		t.Fatal(err)
 	}
 	active := snap.Data()
-	for _, flag := range []string{"age_gate_parked", "dormant"} {
+	for _, fields := range []document{
+		{"age_gate_parked": true},
+		{"deferred_reason": "age_gate_72h"},
+		{"summary_blocked_reason": "empty_output_exhausted"},
+		{"summary_blocked_reason": "empty_output_lifetime_exhausted"},
+		{"dormant": true},
+		{"dormant": true, "finalization_owner_parked": true, "go_session_summary": "other"},
+	} {
 		data := maps.Clone(active)
-		data[flag] = true
+		maps.Copy(data, fields)
 		if _, err := ref.Set(ctx, data); err != nil {
 			t.Fatal(err)
 		}
-		check(session.SummaryDeferred, false)
+		check(session.SummaryParked, false)
 	}
 	if _, err := ref.Set(ctx, document{"go_session_summary": row.ID, "dormant": true, "summary_seen": true}); err != nil {
 		t.Fatal(err)
@@ -171,5 +181,86 @@ func TestSummaryReopensPythonSettlement(t *testing.T) {
 	data := snap.Data()
 	if data["go_session_summary"] != row.ID || data["dormant"] != false || data["expires_at"] != nil {
 		t.Fatalf("reopened: %v", data)
+	}
+}
+
+func TestSummaryWakeRepairKeepsSessionToken(t *testing.T) {
+	rowID := digest("owner\x00cid")
+	token := digest("session\x00sid\x00" + rowID)[:32]
+	row := document{"task_token": token, "due_at": 900}
+	first, err := summaryWake(row, rowID)
+	if err != nil || first.Name != "sr-"+rowID+"-"+token {
+		t.Fatalf("original wake: %v %v", first, err)
+	}
+	row["wake_generation"] = int64(1)
+	repair, err := summaryWake(row, rowID)
+	if err != nil || repair.Token != first.Token || repair.Name != first.Name+"-repair-1" {
+		t.Fatalf("repair wake: %v %v", repair, err)
+	}
+}
+
+func TestSummaryReplayConfirmsRotatedWake(t *testing.T) {
+	db := docstoretest.Open(t)
+	ctx := t.Context()
+	row := session.Session{UID: "rotated", ID: "sid", ConversationID: "cid"}
+	a := queuetest.Admitting(t, row.UID)
+	if _, err := db.Raw.Doc("users/rotated/conversations/cid").Set(ctx, document{"language": "en"}); err != nil {
+		t.Fatal(err)
+	}
+	rowID := digest(row.UID + "\x00" + row.ConversationID)
+	ref := db.Raw.Collection(outboxCollection).Doc(rowID)
+	const handler = "https://example.org/v2/sync-jobs/run"
+	binding := Dispatch{Queue: "queue", Handler: handler, Audience: handler, InvokerSA: "tasks@example.org"}
+	data := document{"go_session_summary": row.ID, "dispatch": binding.fields(), "due_at": 900, "wake_generation": 2}
+	if _, err := ref.Set(ctx, data); err != nil {
+		t.Fatal(err)
+	}
+	out := SessionOutbox{Docs: db.Store}
+	now := time.Unix(900, 0)
+	if got, err := out.EnqueueSession(ctx, a, row, now); err == nil || got != session.SummaryDeferred {
+		t.Fatalf("missing token: %v %v", got, err)
+	}
+	data["task_token"] = "rotated"
+	written, writeErr := ref.Set(ctx, data)
+	if writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	if got, err := out.EnqueueSession(ctx, a, row, now); err != nil || got != session.SummaryUnconfigured {
+		t.Fatalf("unconfigured: %v %v", got, err)
+	}
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request cloudtasks.CreateTaskRequest
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Task == nil || request.Task.HttpRequest == nil {
+			t.Errorf("bad wake: %v", err)
+			return
+		}
+		body, err := base64.StdEncoding.DecodeString(request.Task.HttpRequest.Body)
+		var payload taskPayload
+		if err != nil || json.Unmarshal(body, &payload) != nil || payload.Token != "rotated" ||
+			!strings.HasSuffix(request.Task.Name, "/tasks/sr-"+rowID+"-rotated-repair-2") {
+			t.Errorf("wrong wake: %s %s", request.Task.Name, body)
+		}
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusConflict)
+	}))
+	defer server.Close()
+	client, clientErr := cloudtasks.NewService(ctx, option.WithEndpoint(server.URL+"/"), option.WithoutAuthentication())
+	if clientErr != nil {
+		t.Fatal(clientErr)
+	}
+	out.Tasks = &NamedTasks{Client: client, Project: "test", Location: "region"}
+	if got, err := out.EnqueueSession(ctx, a, row, now); err == nil || got != session.SummaryDeferred {
+		t.Fatalf("failed wake: %v %v", got, err)
+	}
+	if got, err := out.EnqueueSession(ctx, a, row, now); err != nil || got != session.SummaryAlreadyAccepted {
+		t.Fatalf("confirmed wake: %v %v", got, err)
+	}
+	snap, err := ref.Get(ctx)
+	if err != nil || !snap.UpdateTime.Equal(written.UpdateTime) || calls.Load() != 2 {
+		t.Fatalf("replay mutated outbox or wrong call count: calls=%d err=%v", calls.Load(), err)
 	}
 }

@@ -100,13 +100,13 @@ def test_atomic_projection_and_claim(strict, monkeypatch, mode, wipe_status):
     monkeypatch.delenv('CONVERSATIONS_V3_BATCH_COMMIT_READS', raising=False)
     if mode == 'off':
         monkeypatch.setenv('CONVERSATIONS_V3_BATCH_COMMIT_READS', 'off')
-    batch_get = Mock(wraps=strict.get_all)
-    monkeypatch.setattr(strict, 'get_all', batch_get)
     recording = {'recording': True, 'v3_pending': True}
     strict.rows[R] = recording.copy()
+    token = leases.acquire('synthetic', 'builder', firestore_client=strict)
+    batch_get = Mock(wraps=strict.get_all)
+    monkeypatch.setattr(strict, 'get_all', batch_get)
     if wipe_status is not None:
         strict.rows[(ACCOUNT_DELETION_COLLECTION, 'synthetic')] = {'wipe_status': wipe_status}
-    token = leases.acquire('synthetic', 'builder', firestore_client=strict)
     source = {'id': 'r', 'recording': True, '_v3_revision': 1}
     row = {
         'id': 'c',
@@ -1312,8 +1312,8 @@ def test_summary_commit_respects_account_deletion_marker(strict, wipe_status):
     card = R[:-1] + ('card',)
     original = {'id': 'card', 'status': 'processing', 'v3_derived': True}
     strict.rows[card] = original.copy()
-    strict.rows[(ACCOUNT_DELETION_COLLECTION, 'synthetic')] = {'wipe_status': wipe_status}
     token = leases.acquire('synthetic', 'summary-card', firestore_client=strict)
+    strict.rows[(ACCOUNT_DELETION_COLLECTION, 'synthetic')] = {'wipe_status': wipe_status}
     structured = {'title': 'Synthetic'}
 
     if wipe_status == 'pending':

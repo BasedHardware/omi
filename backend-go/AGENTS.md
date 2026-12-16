@@ -43,6 +43,9 @@ New backend runtime code is written here, in Go. This file is a map. The rules a
 - **Tests ship with the code** and run against real Postgres and the Firestore emulator. There
   is no fake queue and no database fake. A fix ships with a test that fails without it.
 - **Nothing silences a check.** Fix the code, or change the rule in its own reviewed change.
+- **Rollout gates are physics, not hours** (`ruling: R-20261215-01`). No bare-hour hold over 15 min
+  (Tier 1) or 60 min (Tier 2), no extra intermediate rung, no gate on a staging env that does not exist,
+  unless it names a `PHYSICS:` clock or a David ruling ID; an unannotated hold is non-binding.
 
 ## Commands
 

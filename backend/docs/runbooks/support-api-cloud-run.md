@@ -44,7 +44,7 @@ with `action_id` and `apply` added.
 | `POST /credits/{uid}/revoke` | `transcription-credit revoke` | Body `{"grant_id", "apply", "approval_id"}` |
 | `GET /held-uploads/{uid}` | `held_uploads.status` | The account's legacy (cap-hold) held uploads: job id, holds, remaining held seconds; at most 200 ledger rows |
 | `POST /held-uploads/{uid}/cancel` | `held_uploads.cancel` | Body `{"job_ids": [...]}` or `{"all_legacy": true, "expected_count": N}`, plus `apply`, `approval_id`. Approver-gated exception (David Zhang, 2026-12-09): support admins approve; refused while the account has an active legal hold; runs the owner's own cancel (`owner_cancel.cancel_owner_upload`, legacy store) under the account destructive-operation gate and the `SYNC_JOB_OWNER_CANCEL_ENABLED` kill switch |
-| `POST /dsar/{uid}/export` | `dsar export` | Body `{"approval_note_id", "audio", "url_days", "apply", "approval_id"}`; applied, it returns the object, `zip_sha256` and a V4 signed URL valid for `url_days` (at most 7). The bot wraps that URL in a self-expiring secret link. Refused (409) unless the default, customer and data-plane Firestore clients all target `based-hardware` / `omi-uc1` |
+| `POST /dsar/{uid}/export` | `dsar export` | Body `{"approval_note_id", "audio", "url_days", "apply", "approval_id"}`; applied, it returns the object, `zip_sha256` and a V4 signed URL valid for `url_days` (at most 7). The bot wraps that URL in a self-expiring secret link. Refused (409) unless the default, customer and data-plane Firestore clients target `based-hardware` / `omi-uc1` and `REDIS_DB_HOST` / `REDIS_DB_PORT` target production shared Redis |
 
 Errors: 401 bad token, 403 caller not allowed or no consent, 422 missing operator
 context, approval or bad input, 409 the shared handler refused (its message is
@@ -57,8 +57,10 @@ carries only `action_id`; the audit document has the error type).
 at day 60: since 2026-12-09 objects move to COLDLINE at day 60 (STANDARD/REGIONAL,
 at least 128 KiB), but `session-staging/` keeps its 7-day Delete, and pipeline
 cleanup and erasure still delete objects
-(`deploy/storage-lifecycle/retention_contract.json`). A Firestore hold alone
-stops none of those object deletes. `hold place` therefore sets `temporary_hold` and
+(`deploy/storage-lifecycle/retention_contract.json`). Batch cleanup reads the
+active holds and skips a held account's objects and receipts (SCA-8001, re-dated a
+day at a time, `cleanup_hold=legal_hold`), but the lifecycle rules and other
+deleters do not read Firestore holds. `hold place` therefore also sets `temporary_hold` and
 `legal_hold_owner=support_legal_hold`, `legal_hold_uid`, `legal_hold_ticket`,
 `legal_hold_placed_at`, `legal_hold_prior_temporary_hold` on every live object
 under the account's owner prefixes (`batch-pipeline/<ns>/owners/<sha256(uid)>/`

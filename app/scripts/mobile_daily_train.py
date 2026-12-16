@@ -9,8 +9,8 @@ Android: the newest build on the Play internal/alpha tracks that is newer than t
 production release is written to production as a staged rollout at 10% (haltable in Play
 Console). Advancement moves at most one ladder hop per run (10% -> 50% -> full). Every advancing action stamps a
 minute-precision gate receipt into the release name so a retry inside the observation
-window cannot hop twice. Automatic Android review requires a matching TRAIN_PIN_ANDROID
-and checks Play publication before starting each observation window. If Play requires a held
+window cannot hop twice. Scoped Android submissions require a matching TRAIN_PIN_ANDROID. Automatic
+review checks Play publication before starting each observation window. If Play requires a held
 edit, a fresh 10% submission can fall back to held mode and any blocked hop parks.
 TRAIN_ANDROID_AUTO_SUBMIT=false restores the legacy held train, including its guarded
 same-fraction supersede for a strictly newer gate-pinned candidate.
@@ -101,9 +101,7 @@ def _hours(name: str, default: int) -> int:
 
 IOS_PHASED_JUMP_HOURS = _hours("IOS_PHASED_JUMP_HOURS", 6)
 ANDROID_THIN_LIMIT_HOURS = _hours("ANDROID_THIN_LIMIT_HOURS", 12)
-# Minimum gap between two advancing actions on the same staged rollout (the
-# observation window between exposure steps; the operator gate audits every
-# ~4 hours, so each step is audited before the next one fires).
+# Exposure changes still require four hours of observation even with more frequent checks.
 ROLLOUT_HOP_MIN_HOURS = 4.0
 # Gate receipts: once Play publishes a fraction, the automatic train stamps
 # the observed time into the Play release name. The legacy train stamps each
@@ -2293,7 +2291,7 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             )
         remaining = (receipt + timedelta(hours=ROLLOUT_HOP_MIN_HOURS) - now).total_seconds()
         if automatic_review and not dry_run and 0 < remaining <= PLAY_WINDOW_WAIT_SECONDS:
-            # The four-hour watch can start just before the previous run's
+            # The rollout watch can start just before the previous run's
             # publication receipt is due. Wait briefly without widening early.
             time.sleep(remaining)
             now = datetime.now(timezone.utc)

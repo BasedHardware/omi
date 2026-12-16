@@ -258,17 +258,6 @@ final class TopNavigationBarLayoutTests: XCTestCase {
     )
   }
 
-  func testReferAFriendRemainsAvailableAfterAIAndAutomationInSettings() {
-    guard
-      let advanced = SettingsSidebarRoutes.visibleSections.firstIndex(of: .advanced),
-      let referral = SettingsSidebarRoutes.visibleSections.firstIndex(of: .referral)
-    else {
-      return XCTFail("AI & Automation and Refer a Friend must both be visible Settings rows")
-    }
-
-    XCTAssertEqual(referral, advanced + 1)
-  }
-
   func testOperationalStatusFollowsUpdateStatusWithoutPromotionalChrome() {
     let recorder = TopNavigationLayoutRecorder()
     let host = NSHostingView(

@@ -1791,7 +1791,7 @@ def test_long_card_reaches_resolved_inside_the_same_budget_when_longest_speech_g
         f"calls={len(before.calls)}; longest-first coverage={after.coverage:.3f} "
         f"outcome={after.outcome} calls={len(after.calls)}"
     )
-    assert stage._budget_seconds() == BUDGET_SECONDS  # pyright: ignore[reportPrivateUsage]
+    assert stage.speaker_budget.configured_seconds() == BUDGET_SECONDS
     assert stage.MIN_RESOLVED_COVERAGE == 0.9
     assert before.stop == 'budget' and before.outcome == 'partial_budget' and before.coverage < 0.6
     assert after.outcome == 'resolved' and after.coverage >= 0.9
