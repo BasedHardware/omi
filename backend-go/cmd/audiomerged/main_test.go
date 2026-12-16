@@ -69,3 +69,19 @@ func TestSelectedInternalListener(t *testing.T) {
 		t.Fatal("aliased regional bucket")
 	}
 }
+
+func TestLegacyWriteFence(t *testing.T) {
+	for _, tc := range []struct {
+		state      string
+		generation int64
+		deny       bool
+	}{
+		{"legacy", 0, false}, {"rolled_back_stranded", 0, false}, {"legacy", 1, true}, {"rolled_back_stranded", 2, true},
+		{"migrated", 0, true}, {"migrating", 0, true}, {"new", 0, true}, {"unknown", 0, true}, {"legacy", -1, true},
+	} {
+		row := map[string]any{"uid": "u", "state": tc.state, "account_generation": tc.generation}
+		if blocked("u", row) != tc.deny || !blocked("another", row) {
+			t.Fatal(tc)
+		}
+	}
+}
