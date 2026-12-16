@@ -211,7 +211,9 @@ always loads every row. `wal_working_set.dart` owns it.
   unlinked.
 - **Sign-out.** Ownerless cold rows are stamped with the signing-out account in SQLite, as the
   ledger stamps the rows it holds (native batch receipts excepted, as at load). The next load and
-  every cold read wait for that write, so the next account never lists them.
+  every cold read wait for that write, so the next account never lists them. A row it cannot stamp
+  (its stamped identity is taken) sets a store fence, and a failed write a process flag: cold
+  reads then list no ownerless row to anyone. The row stays stored and keeps its file.
 - **Source-frame ordinals.** A capture root is one process's UUID, so cold rows from earlier
   launches never share it; an evicted row's high-water mark is kept in RAM so a root never reuses
   an ordinal in-process.

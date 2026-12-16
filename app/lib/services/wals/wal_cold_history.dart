@@ -120,14 +120,18 @@ class WalColdQuery {
 typedef WalColdRead = ({List<(String, Wal)> rows, int scanned, WalColdCursor? last});
 
 /// Runs [query] against the store at [path]. Rows whose key is in [exclude]
-/// (rows the ledger already holds) are left out.
-WalColdRead walColdRowsSync(String path, int coldBefore, WalColdQuery query, Set<String> exclude) =>
+/// (rows the ledger already holds) are left out, and so are ownerless rows once a
+/// sign-out could not stamp one ([dropOwnerless] or [WalSqliteStore.ownerlessColdFenced]):
+/// such a row may be another account's, so no account lists it.
+WalColdRead walColdRowsSync(String path, int coldBefore, WalColdQuery query, Set<String> exclude,
+        {bool dropOwnerless = false}) =>
     withWalSqliteStore(path, (store) {
       final (where, args) = query.sql();
       final raw = store.coldRows(coldBefore, where: where, args: args, limit: query.limit);
+      final fenced = dropOwnerless || store.ownerlessColdFenced;
       final rows = <(String, Wal)>[];
       for (final (key, row) in raw) {
-        if (exclude.contains(key)) continue;
+        if (exclude.contains(key) || (fenced && row['owner_uid'] == null)) continue;
         try {
           rows.add((key, decodeWalIndexRow(row)));
         } catch (_) {

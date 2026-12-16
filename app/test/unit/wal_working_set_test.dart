@@ -405,6 +405,28 @@ void main() {
       expect(File('${dir.path}/$shared').existsSync(), isTrue, reason: 'the cold row still names it');
     });
 
+    test('an ownerless cold row sign-out cannot stamp is listed to no account (F4 fix-check)', () async {
+      // The same file under no owner and under A: stamping the first would collide with the second.
+      final twin = _row(0, owner: null, file: 'audio_twin.bin');
+      final mine = _row(1, file: 'audio_twin.bin');
+      await seed(
+          [twin, mine, for (var i = 2; i < 20; i++) _row(i, owner: null), for (var i = 30; i < 45; i++) _row(i)]);
+      final sync = await startLedger();
+      sync.clearUserData();
+      SharedPreferencesUtil().uid = 'owner-b';
+      await sync.rehydrateForCurrentUser();
+      expect((await sync.coldHistoryPage(limit: 1000)).rows, isEmpty);
+      expect(store((s) => s.ownerlessColdFenced), isTrue);
+      expect(store((s) => s.byFilePath(twin.filePath!)).map((r) => r['owner_uid']).toSet(), {null, _owner},
+          reason: 'kept, never deleted');
+
+      SharedPreferencesUtil().uid = _owner;
+      await sync.rehydrateForCurrentUser();
+      final asA = (await sync.coldHistoryPage(limit: 1000)).rows;
+      expect(asA.where((w) => w.filePath == twin.filePath).map((w) => w.ownerUid), [_owner]);
+      expect(asA.any((w) => w.ownerUid == null), isFalse);
+    });
+
     test('sign-out stamps ownerless cold rows, so the next account never lists them (F4)', () async {
       final legacy = [for (var i = 0; i < 20; i++) _row(i, owner: null)];
       final batch = _row(20, owner: null, file: 'audio_omibatch_20.bin');

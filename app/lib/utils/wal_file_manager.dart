@@ -94,6 +94,7 @@ class WalFileManager {
   /// Forgets the resolved store so the next init resolves it again.
   @visibleForTesting
   static void resetIndexStoreForTesting() {
+    _ownerStampFailed = false;
     _indexStoreResolvedFor = null;
     _sqlitePath = null;
     _sqliteStoreAllowed = null;
@@ -568,6 +569,8 @@ class WalFileManager {
 
   // A sign-out's stamp of ownerless cold rows; loads and cold reads wait for it.
   static Future<void>? _ownerStamp;
+  // The stamp failed: this process lists no ownerless cold row (see walColdRowsSync).
+  static bool _ownerStampFailed = false;
 
   /// Stamps [uid] on ownerless cold rows outside [exclude] (the ledger's own rows),
   /// as sign-out stamps the rows the ledger holds ([WalSqliteStore.stampOwnerlessCold]).
@@ -591,6 +594,7 @@ class WalFileManager {
           Logger.debug('WalFileManager: stamped $stamped ownerless cold rows at sign-out');
         });
       } catch (e) {
+        _ownerStampFailed = true;
         Logger.debug('WalFileManager: ownerless cold rows not stamped: $e');
       } finally {
         if (identical(_ownerStamp, stamp)) _ownerStamp = null;
@@ -604,7 +608,9 @@ class WalFileManager {
     await _ownerStamp;
     final path = _sqlitePath, before = _coldBefore;
     if (path == null || before == null) return (rows: const <(String, Wal)>[], scanned: 0, last: null);
-    return _sqliteIsolate(() => walColdRowsSync(path, before, query, exclude), 'wal_sqlite_cold_rows');
+    final dropOwnerless = _ownerStampFailed;
+    return _sqliteIsolate(
+        () => walColdRowsSync(path, before, query, exclude, dropOwnerless: dropOwnerless), 'wal_sqlite_cold_rows');
   }
 
   /// Runs after each cold reference read, before its caller sees it (tests change the cold set mid-read).
@@ -632,8 +638,9 @@ class WalFileManager {
     await _ownerStamp;
     final path = _sqlitePath, before = _coldBefore;
     if (path == null || before == null) return null;
+    final dropOwnerless = _ownerStampFailed;
     return _sqliteIsolate(() {
-      final read = walColdRowsSync(path, before, query, exclude);
+      final read = walColdRowsSync(path, before, query, exclude, dropOwnerless: dropOwnerless);
       return summarize([for (final (_, wal) in read.rows) wal]);
     }, 'wal_sqlite_cold_summary');
   }
