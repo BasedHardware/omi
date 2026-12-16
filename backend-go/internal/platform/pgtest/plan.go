@@ -2,6 +2,7 @@ package pgtest
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -64,13 +65,17 @@ func CheckPlan(t *testing.T, pool *pgxpool.Pool, name, query string, args ...any
 	})
 }
 
+func (p planNode) isSeqScan() bool {
+	return strings.Contains(p.Type, "Seq Scan")
+}
+
 func (p planNode) check(t *testing.T, tx pgx.Tx) {
 	t.Helper()
 	t.Log(p.Type, p.Relation, p.Index, p.Space)
 	if p.Space == "Disk" || p.Full.Disk != nil || p.Presorted.Disk != nil {
 		t.Error("disk sort")
 	}
-	if p.Type == "Seq Scan" {
+	if p.isSeqScan() {
 		var rows int
 		if err := tx.QueryRow(t.Context(), "SELECT count(*) FROM "+pgx.Identifier{p.Relation}.Sanitize()).Scan(&rows); err != nil {
 			t.Fatal(err)
@@ -78,7 +83,7 @@ func (p planNode) check(t *testing.T, tx pgx.Tx) {
 		// Exceptions must name one poll and relation and justify the scan.
 		allowed := map[string]string{}
 		if rows > 10000 && allowed[t.Name()+"/"+p.Relation] == "" {
-			t.Errorf("Seq Scan on %s (%d rows)", p.Relation, rows)
+			t.Errorf("%s on %s (%d rows)", p.Type, p.Relation, rows)
 		}
 	}
 	for _, child := range p.Plans {

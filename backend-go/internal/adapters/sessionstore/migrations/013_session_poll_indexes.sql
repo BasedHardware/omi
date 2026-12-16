@@ -1,3 +1,8 @@
+-- Migrate runs the file in one transaction. Bound each lock wait and
+-- index build so a busy database can roll back and retry migrate-only.
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '120s';
+
 -- Match PromotionTargets and SummaryTargets before probing active chunks.
 CREATE INDEX session_promotion_ready ON sessions (last_chunk_at, uid, session_id)
     WHERE kind='native_record' AND finish IS NOT NULL AND finished_at IS NULL
