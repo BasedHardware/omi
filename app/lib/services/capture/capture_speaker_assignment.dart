@@ -59,11 +59,18 @@ mixin CaptureSpeakerAssignment on ChangeNotifier {
     final identity = speakerAssignmentIdentity;
     final anchor = segments.where((line) => line.id == segmentIds.first).firstOrNull;
     if (anchor == null) return false;
-    final selected = segments
+    final tapped = applyToSpeaker ? segments.where((line) => line.id == tappedSegmentId).firstOrNull : null;
+    final voiceLines = segments
         .where((line) => applyToSpeaker
             ? (voice == null ? anchor.sameRecordingVoice(line) : line.recordingVoice == voice)
             : segmentIds.contains(line.id))
         .toList();
+    // With a tapped line the server keeps lines named to someone else, so neither are they relabeled here.
+    final selected = [
+      for (final line in voiceLines)
+        if (tapped == null || line.wholeVoiceRelabels(tapped, personId)) line
+    ];
+    final keptSome = selected.length != voiceLines.length;
     if (selected.isEmpty) return false;
     final targets = selected.map((line) => line.id).toList();
     final previous = _speakerAssignmentTail;
@@ -105,7 +112,7 @@ mixin CaptureSpeakerAssignment on ChangeNotifier {
           finalPersonId,
           speakerId: applyToSpeaker ? speakerId : null,
           voice: applyToSpeaker ? (voice ?? anchor.recordingVoice) : null,
-          tappedSegmentId: tappedSegmentId,
+          tappedSegmentId: tapped?.id,
         );
       } on PartialSpeakerAssignmentException catch (error) {
         partialFailure = true;
@@ -133,7 +140,8 @@ mixin CaptureSpeakerAssignment on ChangeNotifier {
         segment.speakerLabelSource = 'manual';
       }
       speakerLabelsChanged();
-      publishSpeakerAssignment(speakerId, finalPersonId, personName, targets, applyToSpeaker, generation);
+      // The server writes no voice default when it kept a line, so later lines are not named here either.
+      publishSpeakerAssignment(speakerId, finalPersonId, personName, targets, applyToSpeaker && !keptSome, generation);
       return true;
     } catch (error) {
       staleFailure = error is StaleSpeakerException;

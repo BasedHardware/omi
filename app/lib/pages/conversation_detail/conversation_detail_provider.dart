@@ -343,12 +343,14 @@ class ConversationDetailProvider extends ChangeNotifier
     final anchor = recordingSegments.where((line) => selectedIds.contains(line.id)).firstOrNull;
     final voice = recordingVoiceFor(anchor?.id);
     final anchorOwner = recordingLine(anchor?.id)?.conversationId ?? target.id;
+    final tapped = speakerId == null ? null : recordingSegments.where((line) => line.id == tappedSegmentId).firstOrNull;
     final selected = recordingSegments
         .where((line) => speakerId == null
             ? selectedIds.contains(line.id)
             : voice != null
                 ? (recordingLine(line.id)?.voice ?? line.recordingVoice) == voice
                 : line.speakerId == speakerId && (recordingLine(line.id)?.conversationId ?? target.id) == anchorOwner)
+        .where((line) => tapped == null || line.wholeVoiceRelabels(tapped, personId))
         .toList();
     if (selected.isEmpty) return null;
     // A new edit extends the labeling session even if its save is still in

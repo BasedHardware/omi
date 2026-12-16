@@ -309,4 +309,21 @@ void main() {
     ]);
     p.dispose();
   });
+  test('a whole-voice save from a tapped line keeps a sibling named to someone else on screen too', () async {
+    final p = ConversationDetailProvider(
+      fetchRecording: (_) async => RecordingTranscript([
+        RecordingLine('c1', line('a'), scope: 's', label: 'SPEAKER_1'),
+        RecordingLine('c2', line('b')..personId = 'sam', scope: 's', label: 'SPEAKER_1'),
+        RecordingLine('c2', line('c'), scope: 's', label: 'SPEAKER_1'),
+      ]),
+      assignRecording: (_, __, {required personId, required wholeRecording, episodeId, tappedLine}) async =>
+          const ApiSuccess(2),
+    );
+    select(p);
+    await p.loadRecordingTranscript();
+    p.beginSpeakerLabelingSession();
+    expect(await p.startSpeakerAssignment(['a', 'c'], 'maya', speakerId: 1, tappedSegmentId: 'a')!, isTrue);
+    expect(p.recordingSegments.map((s) => s.personId), ['maya', 'sam', 'maya']);
+    p.dispose();
+  });
 }
