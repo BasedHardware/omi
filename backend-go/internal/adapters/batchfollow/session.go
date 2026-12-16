@@ -71,7 +71,7 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 		if patchErr != nil {
 			return patchErr
 		}
-		task, patchErr = summaryWake(patch, rowID, token)
+		task, patchErr = summaryWake(patch, rowID)
 		return patchErr
 	})
 	if errors.Is(err, docstore.ErrOwnerDeleting) {
@@ -89,15 +89,15 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 
 // Repair can rotate the token before the SQL receipt commits. Confirm the
 // current named wake without changing the outbox or reusing an obsolete token.
-func summaryWake(patch document, rowID, sessionToken string) (*EnrichmentTask, error) {
+func summaryWake(patch document, rowID string) (*EnrichmentTask, error) {
 	token := field[string](patch, "task_token")
 	if token == "" {
 		return nil, session.ErrInvalid
 	}
 	name := "sr-" + rowID + "-" + token
-	// Keep the original Go task name on retries, even if a new session
-	// inherited a previous repair generation.
-	if generation := field[int64](patch, "wake_generation"); token != sessionToken && generation > 0 {
+	// Repair can advance the generation without rotating the token. An old
+	// task name can still return a conflict after that task was deleted.
+	if generation := field[int64](patch, "wake_generation"); generation > 0 {
 		name += "-repair-" + strconv.FormatInt(generation, 10)
 	}
 	due := time.Unix(int64(math.Ceil(number(patch["due_at"]))), 0).UTC()

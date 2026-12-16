@@ -184,6 +184,21 @@ func TestSummaryReopensPythonSettlement(t *testing.T) {
 	}
 }
 
+func TestSummaryWakeRepairKeepsSessionToken(t *testing.T) {
+	rowID := digest("owner\x00cid")
+	token := digest("session\x00sid\x00" + rowID)[:32]
+	row := document{"task_token": token, "due_at": 900}
+	first, err := summaryWake(row, rowID)
+	if err != nil || first.Name != "sr-"+rowID+"-"+token {
+		t.Fatalf("original wake: %v %v", first, err)
+	}
+	row["wake_generation"] = int64(1)
+	repair, err := summaryWake(row, rowID)
+	if err != nil || repair.Token != first.Token || repair.Name != first.Name+"-repair-1" {
+		t.Fatalf("repair wake: %v %v", repair, err)
+	}
+}
+
 func TestSummaryReplayConfirmsRotatedWake(t *testing.T) {
 	db := docstoretest.Open(t)
 	ctx := t.Context()
