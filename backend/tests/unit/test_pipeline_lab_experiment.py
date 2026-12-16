@@ -252,6 +252,30 @@ def test_experiment_metrics_reads_a_run_directory(tmp_path):
 # ---- runner: sanitizing, fail-fast, cache-preserving retry ---------------------------------------------------
 
 
+def test_simulated_task_ids_repeat_by_day_and_leave_other_writes_alone(monkeypatch):
+    from contextlib import ExitStack
+
+    from google.cloud.firestore_v1.collection import CollectionReference
+    from testing.pipeline_lab.v3.product import install_action_item_ids
+
+    monkeypatch.setattr(CollectionReference, 'document', lambda self, document_id=None: document_id)
+    tasks = CollectionReference('action_items')
+    others = CollectionReference('conversations')
+
+    def sample(day):
+        with ExitStack() as stack:
+            install_action_item_ids(stack, day)
+            assert others.document() is None
+            assert tasks.document('imported') == 'imported'
+            return tasks.document(), tasks.document()
+
+    first, second = sample('2026-12-12')
+    assert first != second and len(first) == len(second) == 20
+    assert (first, second) == sample('2026-12-12')
+    assert first != sample('2026-12-13')[0]
+    assert tasks.document() is None
+
+
 def test_slug_and_project_id_are_valid_and_distinct():
     assert experiment.slug('H15_On') == 'h15-on'
     assert experiment.project_id('2026-12-07-h15-on') == 'demo-omi-2026-12-07-h15-on'

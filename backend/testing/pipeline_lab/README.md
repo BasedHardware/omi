@@ -203,6 +203,8 @@ topic overlap with the title. The scorecard also shows task, duplicate, loop and
 reports distinct linked episodes per day and separately counts duration bullets in the overview when
 highlight slots fill. These are coverage proxies. They do not judge the quality of the generated text.
 
+Simulated v3 day runs generate repeatable action-item document IDs per day and creation order.
+Explicit IDs stay intact. This keeps a newly created task from changing later notes cache keys.
 Replay mode records zero incremental upstream spend, while recorded latencies and token counts
 remain available.
 
