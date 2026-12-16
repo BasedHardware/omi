@@ -69,6 +69,7 @@ synthetic uid `local-dev-user`.
 | `ideal/` | Ideal days: `packet.py` (numbered lines), `schema.py` (validator), `score.py` (structure scoring), `runs.py` (score table and per-card diff across runs, no text), drafting passes. |
 | `speakers/` | Speaker identity: `peer.py` (loopback stand-in for the hosted diarizer, speaker cassettes), `scenario.py` (speakers in scenarios: peer, gallery, staged units, scorecard), `score.py` (scorecards on truth), `corpus.py` + `fixtures/` (committed public corpus, cassettes), `bench.py`, `silver.py`, `owner_export.py`, `compare_metrics.py` (metric `speakers`). |
 | `sample.py` | Minimal synthetic run, used only when the inspector plugin is absent. |
+| `quality_eval.py` | Golden quality evals in one entrypoint, numbers-only receipts: `ci` ($0, seconds: public-libri speaker floors, `evals/memory_accuracy` gold self-check, `evals/stt_wer` scorer self-check) and `ab --suite memory\|wer` (budgeted Luna vs Vertex PT memory A/B; Soniox vs Parakeet WER on public audio). |
 
 ## Store
 
