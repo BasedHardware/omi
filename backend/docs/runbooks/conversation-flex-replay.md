@@ -45,7 +45,10 @@ summaries on Standard. The backend still sends the summary budget while
 `LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX` is on in the backend; only the gateway
 summary switch spends it on Flex. The paired replay turns both gateway switches on.
 Release enables the summary switch separately, after Margin GO and a clean summary
-timeout-recovery readback. Only eligible
+timeout-recovery readback. Prod turned it on with the plan David approved on 2026-12-15
+(SCA-6906 cost wave), together with `LLM_GATEWAY_FLEX_FIRST_LANES=omi:auto:memory-l1`, which keeps
+conv-structure Standard-only (Margin, 2026-12-10). The v3 memory stage now opens the `memory_l1`
+budget when its pass can wait the full 57 seconds. Only eligible
 finished background summaries in bounded Cloud Tasks deliveries can send a
 Flex budget. They have up to 57 seconds, including a 42-second Standard reserve.
 An explicit recording detail open can take over the model lease and use the
