@@ -128,16 +128,17 @@ RecordingInventoryRow _row(Map row) {
       : seconds is num && seconds.isFinite && seconds >= 0
           ? seconds.toDouble()
           : null;
+  final reclaimed = _reclaimed(row);
   return RecordingInventoryRow(
     status: _string(row['status']) ?? 'unknown',
     captureSeconds: _integer(row['timer_start']),
     audioSeconds: duration,
     indexBytes: (_integer(row['storage_total_bytes']) ?? 0).clamp(0, 1 << 62),
-    disk: row['storage'] == 'disk' && !_reclaimed(row),
+    disk: row['storage'] == 'disk' && !reclaimed,
     filePath: _string(row['file_path']),
     owner: _string(row['owner_uid']),
-    onDeviceOnly: row['on_device_only'] != null && row['on_device_only'] != false,
-    holdForUser: row['hold_for_user'] != null && row['hold_for_user'] != false,
+    onDeviceOnly: !reclaimed && row['on_device_only'] != null && row['on_device_only'] != false,
+    holdForUser: !reclaimed && row['hold_for_user'] != null && row['hold_for_user'] != false,
   );
 }
 

@@ -2841,6 +2841,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         _isCurrent(generation) &&
         prefs.uid == uid &&
         !_headlessIndexLoad &&
+        !_initialIndexAdmissionPending &&
+        _walReady.isCompleted &&
         !_appBackground &&
         _audioExportHolds == 0 &&
         !prefs.unlimitedLocalStorageEnabled &&
@@ -2875,7 +2877,12 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           await Future<void>.delayed(Duration.zero);
           if (!allowed() || revision != _retentionRevision) return 0;
         }
-        final stored = Wal.fromJson(row);
+        final Wal stored;
+        try {
+          stored = Wal.fromJson(row);
+        } catch (_) {
+          continue;
+        }
         if (!eligible(stored)) continue;
         final name = _walBasename(stored.filePath!).toLowerCase();
         if (!memory.containsKey(name)) {
@@ -3705,8 +3712,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
                 filePath:
                     wal.filePath ?? (wal.storage == WalStorage.disk && !wal.audioReclaimed ? wal.getFileName() : null),
                 owner: wal.ownerUid,
-                onDeviceOnly: wal.onDeviceOnly,
-                holdForUser: wal.holdForUser,
+                onDeviceOnly: wal.onDeviceOnly && !wal.audioReclaimed,
+                holdForUser: wal.holdForUser && !wal.audioReclaimed,
               ),
           ],
       };

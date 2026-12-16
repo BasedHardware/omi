@@ -27,6 +27,7 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
     final passStopwatch = Stopwatch()..start();
     final generation = _sessionGeneration, uid = SharedPreferencesUtil().uid;
     var result = 'completed', deleted = 0, bytes = 0;
+    var cappedPass = false;
     RecordingOrphanCensus? census;
     RandomAccessFile? lease;
     final cancellation = _beginOrphanCensus();
@@ -186,6 +187,7 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
         }
       }
       skips['pass_cap'] = overCap;
+      cappedPass = overCap > 0;
       final bounded = candidates.toList().reversed.toList();
 
       // Flushed intent is prepared off the capture queue. It grants no authority:
@@ -281,7 +283,7 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
           await Future<void>.delayed(const Duration(milliseconds: 16));
         }
       }
-      if (overCap > 0 && deleted > 0) {
+      if (cappedPass && deleted > 0 && _isCurrent(generation)) {
         _orphanReclaimDue = _now().add(const Duration(minutes: 1));
       }
     } on RecordingCensusCancelled {
@@ -291,6 +293,9 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
       // A concurrent lifecycle fence must not hide an actual I/O/transaction failure.
       result = 'failed';
     } finally {
+      if (cappedPass && deleted > 0 && _isCurrent(generation)) {
+        _orphanReclaimDue ??= _now().add(const Duration(minutes: 1));
+      }
       _endOrphanCensus(cancellation);
       await lease?.close();
       final fields = <String, Object?>{

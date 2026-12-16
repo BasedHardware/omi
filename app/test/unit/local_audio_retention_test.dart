@@ -325,8 +325,13 @@ void main() {
       final file = await File('${documents.path}/$name').writeAsBytes([7]);
       final receipts = await LiveWalReceipt.directory(documents).create();
       final pending = await File('${receipts.path}/$name.json').writeAsString('{}');
-      final ledger = LocalWalSyncImpl(_Listener(), persistWals: (_) async {}, existingRetentionOff: () async => false)
-        ..testWals = [row];
+      final ledger = LocalWalSyncImpl(_Listener(),
+          loadWals: () async => [row], persistWals: (_) async {}, existingRetentionOff: () async => false);
+      addTearDown(ledger.stop);
+      // F1: before startup admission completes (walReady), existing-install retention must not run.
+      expect(await ledger.applySyncedCopyRetention(), 0);
+      ledger.start();
+      await ledger.walReady;
       expect(await ledger.applySyncedCopyRetention(), 0);
       expect(await file.exists(), isTrue);
       await pending.delete();
@@ -342,13 +347,17 @@ void main() {
         final file = await File('${documents.path}/${row.filePath}').writeAsBytes([1, 2, 3]);
         final ledger = LocalWalSyncImpl(_Listener(),
             now: () => DateTime.fromMillisecondsSinceEpoch(_now * 1000),
+            loadWals: () async => [row],
             persistWals: (_) async {},
             existingRetentionOff: () async => switch (flag) {
                   'absent' => null,
                   'unreadable' => throw StateError('flag offline'),
                   _ => flag == 'true',
-                })
-          ..testWals = [row];
+                });
+        addTearDown(ledger.stop);
+        expect(await ledger.applySyncedCopyRetention(), 0, reason: 'F1: gated until walReady');
+        ledger.start();
+        await ledger.walReady;
         ledger.leasePlayback([row.id]);
         expect(await ledger.applySyncedCopyRetention(), 0);
         ledger.releasePlayback([row.id]);
@@ -362,6 +371,25 @@ void main() {
         expect(ledger.testWals, [row]);
       });
     }
+
+    test('reclaimed confirmed onDeviceOnly row clears local-only flags in inventory (F2)', () async {
+      SharedPreferencesUtil().autoRemoveSyncedCopies = false;
+      final row = _wal(8)..onDeviceOnly = true;
+      await File('${documents.path}/${row.filePath}').writeAsBytes([1, 2, 3]);
+      final ledger = LocalWalSyncImpl(_Listener(),
+          now: () => DateTime.fromMillisecondsSinceEpoch(_now * 1000),
+          loadWals: () async => [row],
+          persistWals: (_) async {},
+          existingRetentionOff: () async => false);
+      addTearDown(ledger.stop);
+      ledger.start();
+      await ledger.walReady;
+      expect(ledger.recordingInventorySnapshot['active']!.single.onDeviceOnly, isTrue);
+      expect(await ledger.applySyncedCopyRetention(), 1);
+      expect(row.audioReclaimed, isTrue);
+      expect(ledger.recordingInventorySnapshot['active']!.single.onDeviceOnly, isFalse);
+      expect(ledger.recordingInventorySnapshot['active']!.single.holdForUser, isFalse);
+    });
 
     test('upgraded installs keep the legacy sweep, which now never deletes a sole copy', () async {
       SharedPreferencesUtil().autoRemoveSyncedCopies = true;
