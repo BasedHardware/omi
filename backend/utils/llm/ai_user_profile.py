@@ -17,6 +17,7 @@ from utils.llm.byok_errors import classify_byok_llm_error
 from utils.llm.usage_tracker import Features, track_usage
 from utils.observability.ai_profile import INSUFFICIENT_CREDITS
 from .clients import get_llm
+from .model_config import FOREGROUND_REQUEST_TIMEOUT_SECONDS
 import logging
 
 logger = logging.getLogger(__name__)
@@ -228,7 +229,9 @@ def _invoke(uid: str, system_prompt: str, user_prompt: str) -> str:
     bounded_prompt = _bounded(user_prompt, MAX_PROMPT_CHARS - len(system_prompt))
     try:
         with track_usage(uid, Features.MEMORIES):
-            model = get_llm('memories').bind(max_tokens=MAX_OUTPUT_TOKENS)
+            model = get_llm('memories', request_timeout=FOREGROUND_REQUEST_TIMEOUT_SECONDS).bind(
+                max_tokens=MAX_OUTPUT_TOKENS
+            )
             response = model.invoke([("system", system_prompt), ("human", bounded_prompt)])
     except Exception as error:
         if _is_insufficient_credits_error(error):
