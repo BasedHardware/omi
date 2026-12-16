@@ -73,6 +73,7 @@ type build struct {
 	job
 	snapshot
 	plan                                pb.Plan
+	destination                         string
 	fingerprint, artifact, scope, token string
 	strict                              bool
 }
@@ -106,6 +107,7 @@ type Sources interface {
 // Worker holds only shared clients. Each Merge owns a fresh build.
 type Worker struct {
 	auth     authority
+	bucket   func(context.Context, string) (string, error)
 	blobs    artifacts
 	sources  Sources
 	encoder  Encoder
@@ -257,6 +259,10 @@ func (w *Worker) run(ctx context.Context, c apix.Call, b *build) (int, api.Outco
 	if err = b.prepare(w.onDemand); err != nil {
 		return disposition(err)
 	}
+	b.destination, err = w.bucket(ctx, b.UID)
+	if err != nil || b.destination == "" {
+		return disposition(err)
+	}
 	spans, found, err := w.blobs.cached(ctx, b)
 	if err != nil {
 		return disposition(err)
@@ -369,12 +375,28 @@ func (w *Worker) failure(ctx context.Context, c apix.Call, b *build, err error) 
 		state, reason, marker = "unavailable", "source_manifest_changed", "source_changed"
 	case errors.Is(err, pb.ErrMissing):
 		state, reason, marker = "dropped", "chunks_missing", "chunks_missing"
-	case errors.Is(err, ErrDestructive), errors.Is(err, docstore.ErrOwnerDeleting), errors.Is(err, errRetry), errors.Is(err, pb.ErrDeleted), errors.Is(err, errStale), errors.Is(err, errCutover):
+	case errors.Is(err, ErrDestructive):
+		if b.Destructive < 6 && w.deferTask(ctx, c, b, false) {
+			return result(200, "deferred", "destructive_operation")
+		}
+		if b.Retry < w.attempts-1 {
+			return result(500, "retry", "")
+		}
+	case errors.Is(err, docstore.ErrOwnerDeleting), errors.Is(err, errRetry), errors.Is(err, pb.ErrDeleted), errors.Is(err, errStale), errors.Is(err, errCutover):
 		return w.guardFailure(ctx, c, b, err)
 	case b.Retry < w.attempts-1:
 		return result(500, "retry", "")
 	}
+	return w.markFailure(ctx, c, b, err, state, reason, marker)
+}
+func (w *Worker) markFailure(ctx context.Context, c apix.Call, b *build, cause error, state, reason, marker string) (int, api.Outcome) {
 	if err := w.blobs.mark(ctx, c, b, marker, func(call apix.Call) error { return w.auth.check(ctx, call, b, nil) }); err != nil {
+		if errors.Is(err, ErrDestructive) && !errors.Is(cause, ErrChanged) && !errors.Is(cause, pb.ErrPending) && b.Retry >= w.attempts-1 {
+			if b.Destructive < 6 && w.deferTask(ctx, c, b, false) {
+				return result(200, "deferred", "destructive_operation")
+			}
+			return result(200, state, reason)
+		}
 		return w.guardFailure(ctx, c, b, err)
 	}
 	return result(200, state, reason)

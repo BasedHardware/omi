@@ -1,24 +1,33 @@
 # Audio merge worker
 
-This package has no default mount. A dedicated binary can pass an explicit
-`Config` to `New`, pass the worker to `synchttp.AudioMergeUnit`, and mount that unit with `apix.NewInternalOIDC`
-bound to the audio merge audience and invoker. Use the existing Cloud Tasks
-dispatcher with that same destination, queue attempts, stage-prefixed Redis
-and regional playback bucket. Supply the owner's cutover policy and
-`pushdowner.Store.CheckWrite` with typed deletion and destructive errors.
-The route replaces the sync stub on this listener. It handles no public traffic.
+The dedicated `cmd/audiomerged` listener requires `AUDIO_MERGE_WORKER_ENABLED=true`.
+It mounts only `POST /v2/audio-merge-jobs/run` under internal OIDC. Both the
+validator and the Cloud Tasks dispatcher use `AUDIO_MERGE_HANDLER_URL` and
+`SYNC_TASKS_INVOKER_SA`. Configure the existing sync project, location,
+attempt limit, audio queue, Redis, Firestore, encryption and stage bindings.
+The task body cannot select a destination. Keep Python authoritative until
+a separate runtime and routing change. Roll back by routing to Python.
 
 The runtime must provide a pinned FFmpeg executable with libmp3lame on PATH,
 seekable `/dev/fd/1` and writable private temporary storage. The encoder
 unlinks the temporary file before receiving audio. Seeking allows FFmpeg
 to write delay and padding metadata for sample-aligned playback.
 Neither distroless image includes it today. The probe encodes synthetic PCM
-before registration. No Go dependency, cgo setting or image changes here.
-`Chunks` takes a private-cloud codec, an Opus decoder factory and owner routing.
-It supports PCM, encrypted and length-prefixed Opus chunks and unframed
-16 kHz mono PCM raw packs. Keep framed, gapped, compressed raw packs and
-regional raw receipts on Python pending a custody reader. A refused layout
-returns retry. The PCM budget is 256 MiB per timeline.
+before registration. Build with cgo and `-tags libopus`. A stub build refuses startup.
+
+The reader validates private raw-live PCM16, PCM8, FLAC and Opus WAL objects
+against their plaintext SHA-256 after decryption. Python excludes AAC. The
+separate `AUDIO_MERGE_AAC_ADTS_ENABLED` option accepts explicit `aac-adts`
+only. Framed projections and raw packs use the custody manifest. Gapped
+unframed packs require a unique matching outbox manifest unless disabled by
+`RAW_LIVE_GAPPED_PACKS_ENABLED=false`. A zero-sample packet is verified but
+contributes no PCM. The PCM budget is 256 MiB per timeline.
+
+With `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED=true` the worker also reads
+published owner routes for the recording. It validates the bucket against
+`BUCKET_AUDIO_CANONICAL_REGIONAL`, the owner paths, both generations, both
+digests and the sample count. It never lists that bucket. Playback output
+uses the private or derived bucket according to the regional cache cohort.
 
 ## Implicit state
 
@@ -40,6 +49,9 @@ The absent case removes the claim. The pending case removes chunk timestamps.
 | Stale chunk identity | Reject a replaced generation | `TestPinnedSources` |
 | Raw and encoded coverage intersect | Clip to disjoint sample ranges | `TestRawFragment` |
 | Claim missing or pending | Preserve Python hash and render only authorized windows | `TestPythonFingerprints` |
+| Missing or ambiguous outbox | Retry without inventing a continuous span | `TestManifestAmbiguity` |
+| Unpublished regional reservation | Ignore until publication | `TestRegionalDiscovery` |
+| Generation or marker race | Withhold acknowledgement until a fenced verdict | `TestSchemaRetries` |
 | FFmpeg unavailable | Fail registration when the encoder probe fails | `TestEncoder` |
 
 `TestLockOwnership` verifies the Redis compare-delete lease. `TestVersionFence`
