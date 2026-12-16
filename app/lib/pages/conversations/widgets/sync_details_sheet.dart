@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/sync_state.dart';
+import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/wals/wal_syncs.dart';
@@ -45,6 +46,8 @@ class SyncDetailsSheet extends StatefulWidget {
 
 class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
   Timer? _freshness;
+  // Progress, device updates and the 15 s tick reuse the count while uploads, holds and account are unchanged.
+  late final _stalledRecordings = stalledRecordingCount(() => widget.sync.displaySortedWals);
 
   @override
   void initState() {
@@ -68,6 +71,9 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
     final backupSeconds = amounts.checkingSeconds + sync.derivedWals.phoneBackupSeconds;
     final state = sync.syncState;
     final uploadedFiles = uploadsAwaitingResults(sync.uploadedWals);
+    final views = sync.derivedWals;
+    final stalledCount =
+        _stalledRecordings.of(views, (uid: SharedPreferencesUtil().uid, heldRevision: views.heldRevision));
     String dur(int seconds) => OmiDuration.compact(seconds, l);
 
     final firmware = WalSyncs.resolveDiscoveryFirmware(
@@ -96,6 +102,8 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
     // Backup copies of saved conversations are internal custody (ruling David 2026-12-14): they
     // are never shown as waiting, only exported for support. A server or account error is named
     // as one instead of reading as audio waiting to upload.
+    final stalledLine =
+        stalledCount > 0 ? (l.deviceUploadsWaitingOnServer, l.captureRecordingsCount(stalledCount)) : null;
     final rightNow = <(String, String)>[
       (l.syncDetailsYourOmi, device.isConnected ? l.connected : l.disconnected),
       (l.storageOnYourOmi, onDevice),
@@ -106,6 +114,9 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
         dur(amounts.waitingOnPhoneSeconds)
       ),
       (l.syncDetailsTranscribing, dur(amounts.processingSeconds)),
+      // Uploads past their confirmation window are out of every amount above; count them apart, as
+      // the list's rows do. The file count stays in the support lines below.
+      if (stalledLine != null) stalledLine,
       if (sync.hasPhoneOnlyPending)
         (l.syncDetailsOnDeviceOnly, sync.phoneOnlyPendingSeconds > 0 ? dur(sync.phoneOnlyPendingSeconds) : l.unknown),
     ];
@@ -124,7 +135,13 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
         children: [
           OmiSettingsGroup(
             header: l.syncDetailsRightNow,
-            children: [for (final (k, v) in rightNow) OmiSettingsRow(title: k, value: v, showChevron: false)],
+            children: [
+              for (final (k, v) in rightNow)
+                // The longer status stacks its count beneath it, so neither is cut off at large text sizes.
+                (k, v) == stalledLine
+                    ? OmiSettingsRow(title: k, subtitle: v, showChevron: false)
+                    : OmiSettingsRow(title: k, value: v, showChevron: false),
+            ],
           ),
           const SizedBox(height: OmiSpacing.xl),
           OmiButton(

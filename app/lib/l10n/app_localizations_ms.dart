@@ -15468,6 +15468,9 @@ class AppLocalizationsMs extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Fail yang dimuat naik sedang menunggu pada pelayan';
 
   @override
+  String get syncSectionUploaded => 'Dimuat naik';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Audio anda selamat pada peranti atau telefon anda';
 
   @override

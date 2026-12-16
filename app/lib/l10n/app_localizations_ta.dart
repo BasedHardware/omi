@@ -15535,6 +15535,9 @@ class AppLocalizationsTa extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'சேவையகத்தில் காத்திருக்கும் பதிவேற்றங்கள்';
 
   @override
+  String get syncSectionUploaded => 'பதிவேற்றப்பட்டது';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle =>
       'உங்கள் ஆடியோ உங்கள் சாதனத்தில் அல்லது தொலைபேசியில் பாதுகாப்பாக உள்ளது';
 

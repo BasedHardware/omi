@@ -27183,6 +27183,12 @@ abstract class AppLocalizations {
   /// **'Uploads waiting on the server'**
   String get deviceUploadsWaitingOnServer;
 
+  /// Offline Sync classic list heading over uploaded recordings when some are still being transcribed and some are waiting on the server. Neutral: does not claim either.
+  ///
+  /// In en, this message translates to:
+  /// **'Uploaded'**
+  String get syncSectionUploaded;
+
   /// Subtitle under 'Uploads waiting on the server' in Device Settings: reassures that the recorded audio is still stored on the Omi device or the phone, so nothing is lost while the server catches up.
   ///
   /// In en, this message translates to:

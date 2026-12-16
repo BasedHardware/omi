@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:http/http.dart' as http;
 
+import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/http/api_result.dart' show ApiExecutionSeams;
 import 'package:omi/backend/preferences.dart';
@@ -779,11 +780,13 @@ Future<bool> setTranscriptionPreferences({bool? singleLanguageMode, List<String>
 }
 
 Future<UserSubscriptionResponse?> getUserSubscription() async {
+  final owner = PhoneFirst.captureAllowanceOwner();
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/me/subscription',
     headers: PhoneFirst.subscriptionHeaders(),
     method: 'GET',
     body: '',
+    canSend: owner == null ? null : () => owner == PhoneFirst.captureAllowanceOwner(),
   );
   if (response == null) return null;
   Logger.debug('getUserSubscription response: ${response.body}');
@@ -1195,4 +1198,125 @@ Future<Map<String, dynamic>?> getFairUseStatus() async {
     return wire.GeneratedFairUseStatusResponse.fromJson(decoded).toJson();
   }
   return null;
+}
+
+class DevicePairingState {
+  const DevicePairingState({
+    required this.previouslyPaired,
+    this.firstPairedAt,
+    this.firstDevicePairedAt,
+    this.accountCreatedAt,
+  });
+
+  final bool previouslyPaired;
+  final String? firstPairedAt;
+  final String? firstDevicePairedAt;
+  final String? accountCreatedAt;
+
+  factory DevicePairingState.fromJson(Map<String, dynamic> json) {
+    final previouslyPaired = json['previously_paired'];
+    if (previouslyPaired is! bool) {
+      throw const FormatException('Missing boolean previously_paired field');
+    }
+    return DevicePairingState(
+      previouslyPaired: previouslyPaired,
+      firstPairedAt: json['first_paired_at'] as String?,
+      firstDevicePairedAt: json['first_device_paired_at'] as String?,
+      accountCreatedAt: json['account_created_at'] as String?,
+    );
+  }
+}
+
+/// Normalizes a hardware serial or device identifier into a stable pairing key.
+String? normalizeDevicePairingKey(String? raw) {
+  if (raw == null) return null;
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty || trimmed.toLowerCase() == 'unknown') return null;
+  final normalized = trimmed.replaceAll(':', '').replaceAll('-', '').toUpperCase();
+  return normalized.isEmpty ? null : normalized;
+}
+
+String _safeCurrentUserId() {
+  try {
+    return SharedPreferencesUtil().uid;
+  } catch (_) {
+    return '';
+  }
+}
+
+/// Queries or records server-side device pairing state for [deviceKey].
+///
+/// Fails safe by returning `null` when unconfigured, offline, timed out, or
+/// when the server returns non-200 / invalid JSON.
+Future<DevicePairingState?> checkOrMarkDevicePairingState({
+  required String deviceKey,
+  String? firmwareVersion,
+  required bool markPaired,
+  ApiExecutionSeams? execution,
+  String? uid,
+  void Function(ApiFallbackEvent)? fallback,
+}) async {
+  final normalizedKey = normalizeDevicePairingKey(deviceKey);
+  if (normalizedKey == null) return null;
+
+  String? baseUrl;
+  try {
+    baseUrl = Env.apiBaseUrl;
+  } catch (_) {
+    baseUrl = null;
+  }
+  if ((baseUrl == null || baseUrl.isEmpty) && execution == null) {
+    return null;
+  }
+
+  final currentUid = uid ?? _safeCurrentUserId();
+  if (currentUid.isEmpty && execution == null) {
+    return null;
+  }
+
+  final effectiveBase = (baseUrl != null && baseUrl.isNotEmpty) ? baseUrl : 'https://api.omi.me/';
+  final normalizedBase = effectiveBase.endsWith('/') ? effectiveBase : '$effectiveBase/';
+  final body = <String, dynamic>{
+    'device_key': normalizedKey,
+    if (firmwareVersion != null && firmwareVersion.isNotEmpty && firmwareVersion != 'Unknown')
+      'firmware_version': firmwareVersion,
+    'mark_paired': markPaired,
+  };
+
+  void emitFallback(ApiFallbackReason reason) {
+    (fallback ?? recordFallback)(ApiFallbackEvent(reason: reason, outcome: ApiFallbackOutcome.degraded));
+  }
+
+  try {
+    final response = await makeApiCall(
+      url: '${normalizedBase}v1/users/devices/pairing-state',
+      headers: const {},
+      method: 'POST',
+      body: jsonEncode(body),
+      timeout: const Duration(seconds: 10),
+      retries: 0,
+      retryServerErrors: false,
+      signOutOn401: false,
+      execution: execution,
+      canSend: currentUid.isEmpty ? null : () => _safeCurrentUserId() == currentUid,
+    );
+    if (response == null) {
+      emitFallback(ApiFallbackReason.offline);
+      return null;
+    }
+    if (response.statusCode != 200) {
+      emitFallback(ApiFallbackReason.error);
+      return null;
+    }
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map<String, dynamic>) {
+      emitFallback(ApiFallbackReason.partialDecode);
+      return null;
+    }
+    return DevicePairingState.fromJson(decoded);
+  } catch (e) {
+    Logger.debug('checkOrMarkDevicePairingState failed: $e');
+    emitFallback(ApiFallbackReason.error);
+    return null;
+  }
 }

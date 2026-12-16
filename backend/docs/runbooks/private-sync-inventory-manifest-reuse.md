@@ -6,28 +6,35 @@ manifest. A raw-pack commit invalidates the conversation's inventory, so the
 next listing can read the same existing manifest bodies again before encoded
 coverage removes entries from the playback projection.
 
-The optimization applies to ordinary Pusher playback inventory. On a hit,
-a live metadata lookup requires the listed generation and metageneration
-before using the previously verified body. On a miss, the guarded body GET
-from PR #25779 can seed the cache. Fresh
-and strict inventory requests, source audio and durable receipt readback use
-the live proof path. The switch `PRIVATE_SYNC_INVENTORY_MANIFEST_BODY_CACHE_ENABLED`
-defaults on. Set it to `false` to restore a body GET for each manifest lookup.
-Disabling the listed-manifest fast path also uses the ordinary live proof.
+### SCA-6215 listed reads
+
+The [runtime contract](../listen_pusher_pipeline/audio-custody-and-playback.md#pusher-playback-inventory-manifest-reuse)
+covers the default-on controls. `PRIVATE_SYNC_LISTED_BODY_REUSE_ENABLED=false`
+restores the ordinary Pusher conditional metadata GET and the original bypass
+elsewhere. `PRIVATE_SYNC_INVENTORY_MANIFEST_BODY_CACHE_ENABLED=false`
+disables inventory body reuse entirely. Missing or ambiguous listings never
+supply a cache key. Request-local remembered keys still require live proof.
+The new path skips both GETs on a warm lookup after a fresh LIST.
+
+Set `BATCH_COLDLINE_DECODE_REUSE_ENABLED=false` to download every retained
+source again. `BATCH_SOURCE_VERIFIED_METADATA_REUSE_ENABLED=false` disables
+both decode reuse and source metadata reuse. Neither switch changes storage.
+Compare `omi_private_sync_call_total` by caller, kind and storage class on
+matched serving windows. Check `omi_gcs_read_calls_avoided_total` for
+`coldline_decode`, `source_metadata` and `listed_inventory_manifest`, plus
+custody exclusions, admission failures and playback coverage. These are
+logical skips. Use settled billing to credit savings.
 
 For SCA-3882, Release can set `PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED=true`
 on Pusher after custody review. This extends the lifetime from 120 to 900
 seconds under the same process-local 8 MiB budget. Set it to `false` for the
 120-second control. Entries expire from insertion and enter the cache only
-after media binding and gap-count validation. Fresh, strict and deadline-bound
-reads bypass manifest body reuse.
+after media binding and gap-count validation. The lifetime applies to encoded bodies only.
 
 Compare native private-sync `ReadObject` requests and `network_sent_bytes_count`
 for the `ReadObject` method over matching workload windows. Use the
 `playback_inventory` payload counter from PR #25779 to isolate the change once
-it is serving. The counter covers shared inventory helpers. Each cache hit
-avoids one payload GET and that response's bytes, with the live metadata GET
-still required. Compare billed SKU `3C8A-99C5-F47B` across complete UTC days.
+it is serving. The counter covers shared inventory helpers. Each cache hit avoids one payload GET and its response bytes. Compare billed SKU `3C8A-99C5-F47B` across complete UTC days.
 
 For the TTL comparison, match full UTC days, serving code and workload between
 flag settings. Measure `omi_pusher_inventory_manifest_cache_events_total`

@@ -109,6 +109,7 @@ async def prepare_run(store, pending, current, barrier, client, artifacts, units
         pending['conversation_id'],
         max_count=config.MAX_SOURCES,
         require_archive=True,
+        source_metadata=True,
     )
     fingerprint = inventory_digest(chunks)
     refusal = await run_blocking(db_executor, continuation_refusal, store, pending)

@@ -4656,6 +4656,7 @@
     "finishBackToHome": "Torna alla Home",
     "conversationSummaryWhenItEnds": "Riepilogo al termine di questa conversazione",
     "deviceUploadsWaitingOnServer": "Caricamenti in attesa sul server",
+    "syncSectionUploaded": "Caricate",
     "deviceUploadsWaitingOnServerSubtitle": "Il tuo audio è al sicuro sul dispositivo o sul telefono",
     "conversationSummaryThrough": "Riepilogo fino alle {time}",
     "conversationRecentTranscript": "Trascrizione recente",

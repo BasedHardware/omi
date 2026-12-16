@@ -15493,6 +15493,9 @@ class AppLocalizationsRo extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Încărcări în așteptare pe server';
 
   @override
+  String get syncSectionUploaded => 'Încărcate';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Audioul tău este în siguranță pe dispozitiv sau pe telefon';
 
   @override

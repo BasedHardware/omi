@@ -390,7 +390,7 @@ class WalDerivedViews {
       }
     }
     _entries[w] = next;
-    // These three lists also key the Offline Sync recording cache. Progress
+    // These lists also key the Offline Sync recording cache. Progress
     // (bytes, speed, ETA) changes neither membership nor recording boundaries.
     final changed = old == null ||
         old.recording != next.recording ||
@@ -400,6 +400,7 @@ class WalDerivedViews {
     if (changed && old != null) {
       if (next.membership[1]) _buckets[1].invalidate();
       if (next.membership[2]) _buckets[2].invalidate();
+      if (next.membership[6]) _buckets[6].invalidate();
     }
     // Byte progress must not rebuild the status card's pending totals either.
     // A renewed server handle still moves its expiry even if the row looks identical.

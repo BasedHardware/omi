@@ -15203,6 +15203,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'サーバーで待機中のアップロード';
 
   @override
+  String get syncSectionUploaded => 'アップロード済み';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => '音声はデバイスまたはスマートフォンに安全に保存されています';
 
   @override

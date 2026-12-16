@@ -5,6 +5,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from utils.sync import processing_hold, bridge_pending
+from config import batch_pipeline_ambient as ambient
 from config.record_wal_duplicate import has_retained_custody
 from config.recorded_time import late_audio_intake_enabled
 from config.conversations_v3 import SPEECH_LANDED_FIELD
@@ -1062,6 +1063,10 @@ def assign_in_transaction(
         result['has_content'] = bool(segments)
         result['sync_content_revision'] = max([row.get('sync_content_revision') or 0 for row in records] + [0]) + 1
         apply_idle_contribution(result, incoming, records, survivors)
+        if survivors and ambient.CLOCK in incoming:
+            # A late append must not replace the admission clock for newer speech.
+            clocks = [ambient.source_clock(r) for r in [incoming, *records]]
+            result[ambient.CLOCK] = max((c for c in clocks if c), key=lambda clock: clock['end'], default=None)
         if processing_hold.enabled():
             result[processing_hold.FIELD] = processing_hold.activity_patch(
                 result,

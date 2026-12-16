@@ -15444,6 +15444,9 @@ class AppLocalizationsId extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Unggahan menunggu di server';
 
   @override
+  String get syncSectionUploaded => 'Terunggah';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Audio Anda aman di perangkat atau ponsel Anda';
 
   @override

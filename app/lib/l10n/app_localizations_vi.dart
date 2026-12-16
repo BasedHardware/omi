@@ -15430,6 +15430,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Các bản tải lên đang chờ trên máy chủ';
 
   @override
+  String get syncSectionUploaded => 'Đã tải lên';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle =>
       'Âm thanh của bạn vẫn an toàn trên thiết bị hoặc điện thoại của bạn';
 

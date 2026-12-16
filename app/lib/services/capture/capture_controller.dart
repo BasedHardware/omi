@@ -6,6 +6,7 @@
 // device/account switches were the recurring capture-corruption incidents. The
 // ownership reducer lives in capture_coordinator.dart; this controller executes
 // (OWNERSHIP.md).
+import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'package:omi/services/capture/capture_speaker_assignment.dart';
 import 'package:omi/models/voice_question_result.dart';
@@ -29,8 +30,12 @@ import 'dart:io';
 import 'package:omi/utils/analytics/analytics_manager.dart' show AnalyticsManager;
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
+import 'package:omi/services/experiments/native_locked_bg_park.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
+import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/services/experiments/phone_microphone_gate.dart';
 import 'package:omi/utils/reliability_experiments.dart';
+import 'package:omi/utils/id_token_claims.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -1544,6 +1549,7 @@ class CaptureController extends ChangeNotifier
   bool _deviceIdentityStale(int? revision) => revision != null && _deviceIdentityRevision != revision;
 
   void _rollCaptureSession(String identity) {
+    if (!_captureControllerDisposed) _lockedPark.unpark('session_changed');
     _retireEndBarrier();
     _unansweredEndAt = null;
     _unansweredEndCheckpoint = null;
@@ -2500,6 +2506,8 @@ class CaptureController extends ChangeNotifier
         final snapshot = BleDeviceSource.ownPacket(value);
         if (snapshot.length < BleDeviceSource.headerSize) return;
         final packetIndex = snapshot[0] | (snapshot[1] << 8);
+        // Native returns the original packet on an I/O or policy failure.
+        if (_lockedPark.nativeActive) _lockedPark.unpark('native_fallback');
         _noteLivePendantPacket(packetIndex);
         // Home recording has no device-audio tap. Skip the empty listener copy.
         if (deviceAudioTap != null || _deviceAudioListenerRegistry.isNotEmpty) {
@@ -2545,6 +2553,9 @@ class CaptureController extends ChangeNotifier
           _commandBytes.add(routedPayload);
         }
 
+        if (snapshot.length > BleDeviceSource.headerSize && snapshot[2] == 0) {
+          CaptureIntervals.active?.receivedFrame(_preferences.uid);
+        }
         if (blePayload != null &&
             codec == BleAudioCodec.opusFS320 &&
             _journalPacket(packetIndex, snapshot[2], blePayload)) {
@@ -2575,6 +2586,7 @@ class CaptureController extends ChangeNotifier
     if (subscription == null) return false;
     _startMetricsTracking();
     _bleBytesStream = lifetime.takeSubscription(_bleBytesStream, subscription);
+    _observePendantSubscription();
     notifyListeners();
     return true;
   }
@@ -2867,6 +2879,7 @@ class CaptureController extends ChangeNotifier
       final installed = _bleBytesStream;
       if (installed != null && !identical(installed, priorBytesStream)) {
         _bleBytesStream = null;
+        CaptureIntervals.active?.listen(_preferences.uid, false);
         await installed.cancel();
       }
       return note(changed);
@@ -3306,6 +3319,7 @@ class CaptureController extends ChangeNotifier
       unawaited(_drainMicrophone().catchError(
           (Object error, StackTrace stack) => _reportDetachedCaptureError('microphone disposal', error, stack)));
     }
+    CaptureIntervals.active?.listen(_preferences.uid, false);
     PhoneResourceObservations.instance.modeChanged(this, 'idle');
     PendantJournal.instance.disconnect(this);
     _captureControllerDisposed = true;
@@ -3443,6 +3457,7 @@ class CaptureController extends ChangeNotifier
 
   void _onOmiCallStateChanged() {
     if (!_captureControllerDisposed && _omiCallActive) {
+      _lockedPark.unpark('call');
       _callCaptureEpoch++;
       _micIntent++;
     }

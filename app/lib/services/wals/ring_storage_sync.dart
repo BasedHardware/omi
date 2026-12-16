@@ -9,7 +9,9 @@ import 'package:flutter/foundation.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/logger.dart';
 
+import 'package:omi/backend/http/api/users.dart' show DevicePairingState;
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/devices/device_pairing_state.dart';
 import 'package:omi/services/experiments/wal_source_positions.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -30,6 +32,7 @@ import 'package:omi/services/wals/ring_drain_policy.dart' show waitForRingRead, 
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/device_capture_clock.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/utils/wal_file_manager.dart';
 
 /// Ring-buffer storage sync for firmware 3.0.20+ (omi PR #7216).
 ///
@@ -110,7 +113,15 @@ class _RingPass {
     required this.legacyNoCaptureMute,
     required this.legacyAppReclaim,
     required this.manual,
+    required this.custodyCapable,
+    required this.isStableHardwareSerial,
+    required this.wasLocallyPaired,
+    required this.nowUtc,
+    this.pairingState,
+    this.pairingCheckAttempted = false,
   });
+
+  static const Duration _newAccountSkipWindow = Duration(hours: 24);
 
   final Wal wal;
   final IWalSyncProgressListener? progress;
@@ -128,6 +139,32 @@ class _RingPass {
   final bool legacyNoCaptureMute;
   final bool legacyAppReclaim;
   final bool manual;
+  final bool custodyCapable;
+  final bool isStableHardwareSerial;
+  final bool wasLocallyPaired;
+  final DateTime nowUtc;
+  DevicePairingState? pairingState;
+  bool pairingCheckAttempted;
+  bool prePairingPrefixEnded = false;
+  int recordsSkippedPrePairing = 0;
+  bool sawNonSkippedUptimeRecord = false;
+
+  bool? get shouldSkipLeadingPrePairing {
+    if (!custodyCapable || prePairingPrefixEnded) return false;
+    if (!isStableHardwareSerial || wasLocallyPaired) return false;
+    final state = pairingState;
+    if (state == null) return null;
+    if (state.previouslyPaired) return false;
+    final firstDevicePairedAt = state.firstDevicePairedAt;
+    if (firstDevicePairedAt != null && firstDevicePairedAt.isNotEmpty) {
+      return true;
+    }
+    final accountCreatedRaw = state.accountCreatedAt;
+    if (accountCreatedRaw == null || accountCreatedRaw.isEmpty) return false;
+    final accountCreatedAt = DateTime.tryParse(accountCreatedRaw)?.toUtc();
+    if (accountCreatedAt == null) return false;
+    return nowUtc.difference(accountCreatedAt) <= _newAccountSkipWindow;
+  }
 
   /// The unread range as it stood when the pass began. The pass does not chase
   /// records written after that.
@@ -264,6 +301,7 @@ class RingStorageSyncImpl implements RingStorageSync {
   final Timer Function(Duration, void Function()) _persistenceDeadlineTimer;
   final Future<DeviceConnection?> Function(String)? _connectionResolver;
   final DateTime Function() _clock;
+  final DevicePairingStateTracker _pairingState;
 
   RingStorageSyncImpl(
     this.listener, {
@@ -271,10 +309,123 @@ class RingStorageSyncImpl implements RingStorageSync {
     Timer Function(Duration, void Function())? persistenceTimer,
     Future<DeviceConnection?> Function(String)? connectionResolver,
     DateTime Function()? clock,
+    DevicePairingStateTracker? pairingState,
   })  : _transferTimer = transferTimer ?? Timer.new,
         _persistenceDeadlineTimer = persistenceTimer ?? Timer.new,
         _connectionResolver = connectionResolver,
-        _clock = clock ?? DateTime.now;
+        _clock = clock ?? DateTime.now,
+        _pairingState = pairingState ?? DevicePairingStateTracker.shared;
+
+  static bool _isCustodyCapable(int effectiveCaps, int? ringId) =>
+      ringId != null && (effectiveCaps & RingProtocol.capAppAckReclaim) != 0;
+
+  bool? _rtcValidAtConnectOf(DeviceConnection connection) {
+    try {
+      return connection.rtcValidAtConnect;
+    } on NoSuchMethodError {
+      return null;
+    }
+  }
+
+  bool? _wasLocallyPairedOf(DeviceConnection connection) {
+    try {
+      return connection.wasLocallyPairedBeforeConnect;
+    } on NoSuchMethodError {
+      return null;
+    }
+  }
+
+  BtDevice? _connectionDeviceOf(DeviceConnection connection) {
+    try {
+      return connection.device;
+    } on NoSuchMethodError {
+      return null;
+    }
+  }
+
+  int _ringEffectiveCapsOf(DeviceConnection connection) {
+    try {
+      return connection.ringEffectiveCaps;
+    } on NoSuchMethodError {
+      return 0;
+    }
+  }
+
+  RingInfo? _lastRingInfoOf(DeviceConnection connection) {
+    try {
+      return connection.lastRingInfo;
+    } on NoSuchMethodError {
+      return null;
+    }
+  }
+
+  Future<void> _ringCustodyReadyOf(DeviceConnection connection) async {
+    try {
+      await connection.ringCustodyReady;
+    } on NoSuchMethodError {
+      // Test fakes using noSuchMethod may omit ringCustodyReady.
+    }
+  }
+
+  ResolvedDevicePairingKey? _pairingDeviceKeyInfo(DeviceConnection connection) {
+    return resolveDevicePairingKeyInfo(
+      _connectionDeviceOf(connection),
+      secondary: _device,
+      fallbackId: _device?.id,
+    );
+  }
+
+  Future<bool> _wasLocallyPairedBeforeConnect(DeviceConnection connection, String deviceId) async {
+    if (_wasLocallyPairedOf(connection) == true) return true;
+    if (_pairingState.wasLocallyPairedBeforeConnect(deviceId)) return true;
+    if (_custody.hasPersistedHistory(deviceId)) return true;
+    try {
+      final indexed = await WalFileManager.loadIndexedWals();
+      if (indexed.any((w) =>
+          w.device.toUpperCase() == deviceId.toUpperCase() &&
+          (w.originalStorage == WalStorage.sdcard || w.downloadRingId != null))) {
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  String? _pairingFirmwareVersion(DeviceConnection connection) {
+    final deviceFw = _device?.firmwareRevision;
+    if (RingProtocol.storageProtocolForFirmware(deviceFw) != null) return deviceFw;
+    final connFw = _connectionDeviceOf(connection)?.firmwareRevision;
+    if (connFw != null && connFw.isNotEmpty && connFw != 'Unknown') return connFw;
+    if (deviceFw != null && deviceFw.isNotEmpty && deviceFw != 'Unknown') return deviceFw;
+    return null;
+  }
+
+  Future<DevicePairingState?> _checkPairingState(DeviceConnection connection, {required bool markPaired}) {
+    final keyInfo = _pairingDeviceKeyInfo(connection);
+    if (keyInfo == null || !keyInfo.isStableHardwareSerial) return Future.value(null);
+    return _pairingState.getOrMark(
+      deviceKey: keyInfo.deviceKey,
+      firmwareVersion: _pairingFirmwareVersion(connection),
+      markPaired: markPaired,
+    );
+  }
+
+  Future<void> _markPairedIfNewEmptyRing(
+    DeviceConnection connection, {
+    RingInfo? info,
+    bool Function()? stillValid,
+  }) async {
+    final effectiveCaps = _ringEffectiveCapsOf(connection);
+    final ringInfo = info ?? _lastRingInfoOf(connection);
+    final ringId = (effectiveCaps & RingProtocol.capRingId) != 0 ? ringInfo?.ringId : null;
+    if (!_isCustodyCapable(effectiveCaps, ringId)) return;
+    final keyInfo = _pairingDeviceKeyInfo(connection);
+    if (keyInfo == null || !keyInfo.isStableHardwareSerial) return;
+    final state = await _checkPairingState(connection, markPaired: false);
+    if (stillValid != null && !stillValid()) return;
+    if (state != null && !state.previouslyPaired) {
+      await _checkPairingState(connection, markPaired: true);
+    }
+  }
 
   @visibleForTesting
   set testWals(List<Wal> wals) => _wals = wals;
@@ -437,11 +588,23 @@ class RingStorageSyncImpl implements RingStorageSync {
           if (!current()) return;
         }
         unread = _packetsOutsideLiveTail(connection, device.id, info);
+        if (unread == 0) {
+          await _markPairedIfNewEmptyRing(connection, info: info, stillValid: current);
+          if (!current()) return;
+          final hadInventory = _wals.isNotEmpty;
+          _wals = [];
+          if (hadInventory) listener.onWalUpdated();
+          return;
+        }
       } else {
         final status = await connection.getRingStatus();
         if (!current()) return;
         unread = status?.unreadPackets ?? 0;
         if (unread == 0 || await _unreadIsLiveTail(connection)) {
+          if (!current()) return;
+          await _ringCustodyReadyOf(connection);
+          if (!current()) return;
+          await _markPairedIfNewEmptyRing(connection, stillValid: current);
           if (current()) _wals = [];
           return;
         }
@@ -472,6 +635,10 @@ class RingStorageSyncImpl implements RingStorageSync {
       // Skip very small rings (<10s of audio) — same threshold as the file-based path.
       if (estimatedSecs < minimumDownloadSeconds) {
         Logger.debug('RingStorageSync.refreshWalsFromDevice: ring too small ($estimatedSecs s), skipping');
+        if (_rtcValidAtConnectOf(connection) != false) {
+          await _markPairedIfNewEmptyRing(connection, info: info, stillValid: current);
+          if (!current()) return;
+        }
         final hadInventory = _wals.isNotEmpty;
         _wals = [];
         if (independent && hadInventory) listener.onWalUpdated();
@@ -777,9 +944,13 @@ class RingStorageSyncImpl implements RingStorageSync {
       return false;
     }
     var ringInfo = initialInfo;
+    final effectiveCaps = connection.ringEffectiveCaps;
+    final ringId = (effectiveCaps & RingProtocol.capRingId) != 0 ? ringInfo.ringId : null;
     if (ringInfo.unreadPackets <= 0) {
       _droppedBaselines.observeAndLog('$deviceId:${ringInfo.ringId}', ringInfo.droppedPackets,
           ringInfoSummary: ringInfo.toString(), prefs: SharedPreferencesUtil.rawPreferences);
+      await _markPairedIfNewEmptyRing(connection, info: ringInfo, stillValid: stillEpoch);
+      if (!stillEpoch()) return false;
       Logger.debug('RingStorageSync._syncRing: nothing to read');
       return true;
     }
@@ -788,8 +959,6 @@ class RingStorageSyncImpl implements RingStorageSync {
     final rtcValid = status?.isRtcValid ?? false;
     final phoneNow = _clock().millisecondsSinceEpoch ~/ 1000;
     final custodyDeviceId = deviceId;
-    final effectiveCaps = connection.ringEffectiveCaps;
-    final ringId = (effectiveCaps & RingProtocol.capRingId) != 0 ? ringInfo.ringId : null;
     if (ringId != null && !_custody.hasConnection(custodyDeviceId, epoch)) {
       if (!stillEpoch()) return false;
       await _custody.beginConnection(
@@ -835,11 +1004,28 @@ class RingStorageSyncImpl implements RingStorageSync {
       if (!stillEpoch() || fresh == null || fresh.ringId != ringId) return false;
       ringInfo = fresh;
       _custody.noteInfo(custodyDeviceId, epoch, fresh);
-      if (fresh.unreadPackets <= 0) return true;
+      if (fresh.unreadPackets <= 0) {
+        await _markPairedIfNewEmptyRing(connection, info: fresh, stillValid: stillEpoch);
+        if (!stillEpoch()) return false;
+        return true;
+      }
     }
     if (!stillEpoch()) return false;
     final droppedDelta = _droppedBaselines.observeAndLog('$custodyDeviceId:${ringInfo.ringId}', ringInfo.droppedPackets,
         ringInfoSummary: ringInfo.toString(), prefs: SharedPreferencesUtil.rawPreferences);
+
+    final custodyCapable = _isCustodyCapable(effectiveCaps, ringId);
+    final keyInfo = _pairingDeviceKeyInfo(connection);
+    final isStableHardwareSerial = keyInfo != null && keyInfo.isStableHardwareSerial;
+    final wasLocallyPaired = custodyCapable && await _wasLocallyPairedBeforeConnect(connection, custodyDeviceId);
+    if (!stillEpoch()) return false;
+    DevicePairingState? initialPairingState;
+    var pairingCheckAttempted = false;
+    if (custodyCapable && isStableHardwareSerial && _rtcValidAtConnectOf(connection) == false) {
+      pairingCheckAttempted = true;
+      initialPairingState = await _checkPairingState(connection, markPaired: false);
+      if (!stillEpoch()) return false;
+    }
 
     final firmware = _device?.firmwareRevision;
     final usesLegacyFraming = (firmware == '3.0.20' || firmware == '3.0.21') &&
@@ -867,6 +1053,12 @@ class RingStorageSyncImpl implements RingStorageSync {
       legacyNoCaptureMute: legacyNoCaptureMute,
       legacyAppReclaim: usesLegacyFraming && firmware == '3.0.20',
       manual: manual,
+      custodyCapable: custodyCapable,
+      isStableHardwareSerial: isStableHardwareSerial,
+      wasLocallyPaired: wasLocallyPaired,
+      nowUtc: _clock().toUtc(),
+      pairingState: initialPairingState,
+      pairingCheckAttempted: pairingCheckAttempted,
     );
 
     // Firmware that frees ring space by itself keeps the single read to the
@@ -910,6 +1102,10 @@ class RingStorageSyncImpl implements RingStorageSync {
     }
     if (_custody.liveRunCoversUnread(custodyDeviceId, epoch, ringInfo)) {
       Logger.debug('RingStorageSync._syncRing: unread records are the live tail, nothing to fetch');
+      if (custodyCapable && isStableHardwareSerial) {
+        await _checkPairingState(connection, markPaired: true);
+        if (!stillEpoch()) return false;
+      }
       return true;
     }
     final passStartedAt = DateTime.now();
@@ -985,6 +1181,7 @@ class RingStorageSyncImpl implements RingStorageSync {
         'records_downloaded': pass.recordsDownloaded,
         'records_credited': pass.recordsCredited,
         'records_deduped': pass.recordsDeduped,
+        'records_skipped_pre_pairing': pass.recordsSkippedPrePairing,
         'records_released_unread': recordsReleasedUnread,
         'records_left_to_live_proof': recordsLeftToLiveProof,
         'duration_ms': DateTime.now().difference(passStartedAt).inMilliseconds,
@@ -996,7 +1193,32 @@ class RingStorageSyncImpl implements RingStorageSync {
             .legacyFramedRecords(custodyDeviceId, accepted: _legacyFramed.accepted, refused: _legacyFramed.refused);
       }
     }
+    if (complete && stillEpoch() && custodyCapable && isStableHardwareSerial) {
+      final deferMarkPaired = pass.sawNonSkippedUptimeRecord && pass.recordsSkippedPrePairing == 0;
+      if (!deferMarkPaired) {
+        await _checkPairingState(connection, markPaired: true);
+      }
+    }
     return complete;
+  }
+
+  Future<bool> _advancePrePairingPrefix(_RingPass pass, int targetSeq) async {
+    final ringId = pass.ringId;
+    if (ringId == null || (pass.effectiveCaps & RingProtocol.capAppAckReclaim) == 0) return false;
+    if (pass.connection.ringCustodyEpoch != pass.epoch ||
+        (_localSync?.sessionGeneration ?? -1) != pass.admittedGeneration) {
+      return false;
+    }
+    final acked = _custody.acknowledgedReadSeqFor(pass.deviceId, pass.epoch, ringId);
+    if (acked != null && acked >= targetSeq) return true;
+    return _custodyAdvance(
+      pass.connection,
+      pass.deviceId,
+      pass.epoch,
+      targetSeq,
+      ringId,
+      reason: 'pre_pairing_skip',
+    );
   }
 
   /// Reads [readStart, readStart + packetCount), or to the write head when
@@ -1119,6 +1341,7 @@ class RingStorageSyncImpl implements RingStorageSync {
     int? lastRawRecordTs = pass.lastRawRecordTs;
     String? currentRun = pass.clockRun;
     int provenSeq = readStart;
+    int? skippedPrePairingEndSeq;
     int skippedDuplicates = 0;
     bool skippedProofGap = false;
     int recordsConsumed = 0;
@@ -1431,6 +1654,41 @@ class RingStorageSyncImpl implements RingStorageSync {
       for (var i = 0; i < records.length; i++) {
         final record = records[i];
         final seq = readStart + recordsConsumed;
+        if (pass.custodyCapable && !pass.prePairingPrefixEnded) {
+          final isUptimeRecord = RingProtocol.hasUptimeFlag(record);
+          if (isUptimeRecord) {
+            if (!pass.pairingCheckAttempted && pass.isStableHardwareSerial && !pass.wasLocallyPaired) {
+              pass.pairingCheckAttempted = true;
+              pass.pairingState ??= await _checkPairingState(connection, markPaired: false);
+              if (!stillEpoch()) {
+                if (!completer.isCompleted) completer.complete(false);
+                return;
+              }
+            }
+            if (pass.shouldSkipLeadingPrePairing == true) {
+              recordsConsumed += 1;
+              pass.recordsSkippedPrePairing += 1;
+              skippedPrePairingEndSeq = seq + 1;
+              continue;
+            }
+            pass.sawNonSkippedUptimeRecord = true;
+          }
+          pass.prePairingPrefixEnded = true;
+          if (skippedPrePairingEndSeq != null) {
+            final skipTarget = skippedPrePairingEndSeq!;
+            skippedPrePairingEndSeq = null;
+            final advanced = await _advancePrePairingPrefix(pass, skipTarget);
+            if (advanced) {
+              if (skipTarget > provenSeq) provenSeq = skipTarget;
+              pass.breakContinuity();
+            } else {
+              if (!completer.isCompleted) completer.complete(false);
+              return;
+            }
+          }
+        } else if (pass.custodyCapable && RingProtocol.hasUptimeFlag(record)) {
+          pass.sawNonSkippedUptimeRecord = true;
+        }
         final audio = record.sublist(RingProtocol.timestampBytes);
         List<List<int>> frames;
         var old = legacyFramed == null;
@@ -1779,6 +2037,25 @@ class RingStorageSyncImpl implements RingStorageSync {
       }
     }
 
+    final recordsReceived = recordsConsumed + waiting.length;
+    final beginConsistent = !beginAborted &&
+        (beginStartSeq == null ||
+            (beginStartSeq == readStart && (beginPacketCount == null || beginPacketCount == recordsReceived)));
+    // After realignment the record count can still match even if a spliced
+    // record replaced an original. On 3.0.20 ADVANCE would free that original.
+    final doneConsistent = doneNextSeq != null &&
+        doneNextSeq == readStart + recordsReceived &&
+        (legacyGuard?.pendingBytes ?? reassembler.pendingBytes) == 0 &&
+        (!pass.legacyAppReclaim || legacyGuard?.clean != false) &&
+        beginConsistent;
+    if (skippedPrePairingEndSeq != null && reachedDone && doneOk && !_isCancelled && doneConsistent) {
+      final skipTarget = skippedPrePairingEndSeq!;
+      skippedPrePairingEndSeq = null;
+      if (await _advancePrePairingPrefix(pass, skipTarget)) {
+        if (skipTarget > provenSeq) provenSeq = skipTarget;
+      }
+    }
+
     // Flush whatever frames are buffered, even on partial failure — those frames
     // are safe to upload to cloud regardless. ADVANCE is gated separately.
     persistenceProgress(startOnly: true);
@@ -1824,17 +2101,6 @@ class RingStorageSyncImpl implements RingStorageSync {
       });
     }
 
-    final recordsReceived = recordsConsumed + waiting.length;
-    final beginConsistent = !beginAborted &&
-        (beginStartSeq == null ||
-            (beginStartSeq == readStart && (beginPacketCount == null || beginPacketCount == recordsReceived)));
-    // After realignment the record count can still match even if a spliced
-    // record replaced an original. On 3.0.20 ADVANCE would free that original.
-    final doneConsistent = doneNextSeq != null &&
-        doneNextSeq == readStart + recordsReceived &&
-        (legacyGuard?.pendingBytes ?? reassembler.pendingBytes) == 0 &&
-        (!pass.legacyAppReclaim || legacyGuard?.clean != false) &&
-        beginConsistent;
     final endSeq = readStart + recordsConsumed;
     final readConsistent = reachedDone && doneOk && doneConsistent && !flushError && !_isCancelled;
     if (readConsistent && waiting.isNotEmpty) {
@@ -1856,6 +2122,8 @@ class RingStorageSyncImpl implements RingStorageSync {
       final bool ok;
       if (ringDrainRecoveryEnabled && ringId != null && (effectiveCaps & RingProtocol.capAppAckReclaim) != 0) {
         ok = await _confirmWindowReclaim(pass, ringId, endSeq);
+      } else if (ringId != null && (_custody.acknowledgedReadSeqFor(custodyDeviceId, epoch, ringId) ?? -1) >= endSeq) {
+        ok = true;
       } else {
         ok = await _custodyAdvance(connection, custodyDeviceId, epoch, endSeq, ringId);
       }

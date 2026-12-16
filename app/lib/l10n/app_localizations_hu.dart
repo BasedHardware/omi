@@ -15486,6 +15486,9 @@ class AppLocalizationsHu extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Feltöltések várakoznak a szerveren';
 
   @override
+  String get syncSectionUploaded => 'Feltöltve';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'A hanganyagod biztonságban van az eszközödön vagy telefonodon';
 
   @override

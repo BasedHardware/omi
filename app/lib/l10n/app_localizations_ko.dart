@@ -15216,6 +15216,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => '서버에서 대기 중인 업로드';
 
   @override
+  String get syncSectionUploaded => '업로드됨';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => '오디오는 기기 또는 휴대전화에 안전하게 저장되어 있습니다';
 
   @override

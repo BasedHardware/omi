@@ -5,10 +5,33 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'leaf.dart';
 import 'store.dart';
 
 typedef JournalSend = Future<dynamic> Function(Map<String, dynamic> envelope, bool socket);
+
+/// Login recovery and the reconnect pump may wake together. Only one may
+/// select a page until its Offer/Put and local receipt commit have settled.
+/// A busy caller will recheck outstanding work on its existing retry tick.
+class JournalReplay {
+  bool _busy = false;
+
+  Future<bool> sendNext(PendantJournalStore store, String owner, int generation,
+      {required bool live,
+      required JournalSend send,
+      required bool Function() authorized,
+      required bool socket}) async {
+    if (_busy || !authorized()) return false;
+    _busy = true;
+    try {
+      final leaves = store.nextPage(owner, generation, live: live);
+      return await sendJournalPage(store, leaves, send: send, authorized: authorized, socket: socket);
+    } finally {
+      _busy = false;
+    }
+  }
+}
 
 /// A lost Put reply always comes back through Offer, including when switching
 /// transports. No mutable transport cursor, no retirement on a successful send.
@@ -28,12 +51,18 @@ Future<bool> sendJournalPage(
   for (var i = 0; i < offered.length; i++) {
     (offered[i] == 'missing' ? missing : stored).add(leaves[i]);
   }
-  store.markStored(stored);
+  final owner = leaves.first.key.owner;
+  if (stored.isNotEmpty) {
+    store.markStored(stored);
+    CaptureIntervals.active?.transfer(owner, receipts: stored.length);
+  }
   if (missing.isEmpty) return true;
   final put = envelope(missing, put: true);
+  CaptureIntervals.active?.transfer(owner, attempts: 1);
   final result = receiptStates(missing, put, await send(put, socket));
   if (!authorized() || result.any((state) => state != 'stored')) return false;
   store.markStored(missing);
+  CaptureIntervals.active?.transfer(owner, receipts: missing.length);
   return true;
 }
 

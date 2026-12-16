@@ -12130,6 +12130,7 @@
     "finishBackToHome": "חזרה למסך הבית",
     "conversationSummaryWhenItEnds": "סיכום כשהשיחה הזו תסתיים",
     "deviceUploadsWaitingOnServer": "העלאות שממתינות בשרת",
+    "syncSectionUploaded": "הועלו",
     "deviceUploadsWaitingOnServerSubtitle": "האודיו שלך נשמר בבטחה במכשיר או בטלפון שלך",
     "conversationSummaryThrough": "סיכום עד {time}",
     "conversationRecentTranscript": "תמלול אחרון",
