@@ -194,9 +194,19 @@ def assign(uid, conversation_id, body: RecordingSpeakerRequest, background_tasks
     # Whole-voice expansion never sweeps in a line already named to someone else or marked as the
     # wearer: a voice can hold two people. A line keeps its label unless the request selected it,
     # names it the same, or selected another line with that label (correcting a named voice).
+    # With a tapped line, only that line counts as selected: released clients list the whole voice.
+    overwritable = selected_ids_by_conversation
+    if body.tapped_line:
+        tapped_cid = next(
+            remapped.conversation_id
+            for sent, remapped in zip(body.selections, selections)
+            if sent.conversation_id == body.tapped_line.conversation_id
+            and body.tapped_line.segment_id in sent.segment_ids
+        )
+        overwritable = {tapped_cid: {body.tapped_line.segment_id}}
     kept_labels = {_line_label(body.is_user, body.person_id), None} | {
         _line_label(s.get('is_user'), s.get('person_id'))
-        for cid, selected_ids in selected_ids_by_conversation.items()
+        for cid, selected_ids in overwritable.items()
         for s in (by_id.get(cid) or {}).get('transcript_segments') or []
         if s.get('id') in selected_ids
     }
@@ -204,7 +214,7 @@ def assign(uid, conversation_id, body: RecordingSpeakerRequest, background_tasks
 
     def keeps_label(member_id, line):
         nonlocal protected
-        if line['id'] in selected_ids_by_conversation.get(member_id, ()):
+        if line['id'] in overwritable.get(member_id, ()):
             return False
         if _line_label(line.get('is_user'), line.get('person_id')) in kept_labels:
             return False

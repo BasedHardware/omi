@@ -512,7 +512,8 @@ to the old explicit-ID single-conversation assignment routes on disabled or 404.
 previous-member rollover carry. `manual_speaker_assignments.voices` stores
 scoped voice defaults with `decided_at`; selected-line decisions remain segment receipts.
 Whole-voice expansion skips lines named to another person or the wearer unless the request selected
-them or a line with that label; it then writes no voice default.
+them or a line with that label; it then writes no voice default. An optional `tapped_line`
+(`conversation_id`, `segment_id`, one of the selected lines) narrows "selected" to that line alone.
 Unscoped rows retain conversation-local behavior, including deterministic legacy segment IDs.
 An encrypted UID-owned scope decision map supplies the latest voice decision at rollover,
 including when that voice is absent from the preceding member. An unavailable or malformed

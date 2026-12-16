@@ -434,6 +434,7 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
           personName,
           segmentIds,
           applyToSpeaker,
+          tappedSegmentId: segmentId,
         );
       },
       onSpeakerRejected: (kind) async {
@@ -497,8 +498,9 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
     String personId,
     String personName,
     List<String> segmentIds,
-    bool applyToSpeaker,
-  ) {
+    bool applyToSpeaker, {
+    String? tappedSegmentId,
+  }) {
     final peopleProvider = context.read<PeopleProvider>();
     if (provider.conversationOrNull?.id != conversationId) return false;
     // Every label joins a labeling pass, so the summary updates once at Done, not after each pause.
@@ -516,6 +518,7 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
       temporaryId ?? personId,
       speakerId: applyToSpeaker ? speakerId : null,
       expectedConversationId: conversationId,
+      tappedSegmentId: tappedSegmentId,
       createPerson: newPerson ? () async => (await peopleProvider.createPersonProvider(personName))?.id : null,
       onReconciled: (id) {
         resolvedId = id;
@@ -548,6 +551,7 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
             personName,
             segmentIds,
             applyToSpeaker,
+            tappedSegmentId: tappedSegmentId,
           ),
         );
       },

@@ -3,12 +3,12 @@
 
 import pytest
 
-from models.recording_speakers import RecordingSelection, RecordingSpeakerRequest, RecordingVoice
+from models.recording_speakers import RecordingSelection, RecordingSpeakerRequest, RecordingTappedLine, RecordingVoice
 from testing.pipeline_lab.speakers import tapsim
 from utils import recording_speakers as service
 
 
-def _server_targets(monkeypatch, rows, row_id, segment):
+def _server_targets(monkeypatch, rows, row_id, segment, tapped=False):
     """What the real ``assign`` writes for one selected line with ``whole_recording``; Firestore stubbed out."""
     written = {}
 
@@ -30,7 +30,11 @@ def _server_targets(monkeypatch, rows, row_id, segment):
         voice=RecordingVoice(speaker_id_scope=scope, stream_speaker=segment['speaker']) if scope else None,
     )
     body = RecordingSpeakerRequest(
-        person_id='p-x', whole_recording=True, use_for_speech_training=False, selections=[selection]
+        person_id='p-x',
+        whole_recording=True,
+        use_for_speech_training=False,
+        selections=[selection],
+        tapped_line=RecordingTappedLine(conversation_id=row_id, segment_id=segment['id']) if tapped else None,
     )
     service.assign('u', row_id, body, None)
     return {(cid, sid) for cid, ids in written.items() for sid in ids}
@@ -44,12 +48,15 @@ CASES = [
 ]
 
 
+@pytest.mark.parametrize('tapped', [False, True], ids=['released', 'tapped_line'])
 @pytest.mark.parametrize('key,row_id,segment_id', CASES)
-def test_expansion_matches_the_real_server_edit(monkeypatch, key, row_id, segment_id):
+def test_expansion_matches_the_real_server_edit(monkeypatch, key, row_id, segment_id, tapped):
     recording = next(r for r in tapsim.fixtures() if r['key'] == key)
     rows = recording['rows']
     segment = next(s for r in rows if r['id'] == row_id for s in r['transcript_segments'] if s['id'] == segment_id)
-    assert set(tapsim.expand(rows, row_id, segment_id, 'p-x')) == _server_targets(monkeypatch, rows, row_id, segment)
+    assert set(tapsim.expand(rows, row_id, segment_id, 'p-x')) == _server_targets(
+        monkeypatch, rows, row_id, segment, tapped
+    )
 
 
 def _card(key, policy):

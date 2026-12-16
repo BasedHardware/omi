@@ -35,6 +35,9 @@ export class GoAffProError extends Error {
 export const GOAFFPRO_PERMISSION_MESSAGE =
   "GoAffPro API token lacks permission for affiliate payouts. Check token scopes in GoAffPro.";
 
+export const GOAFFPRO_ROSTER_PERMISSION_MESSAGE =
+  "GoAffPro API token lacks permission for the affiliate roster. Check token scopes in GoAffPro.";
+
 // Safe log text: a provider envelope message or our own error message, never
 // request headers or tokens.
 export function errorSummary(error: unknown) {
@@ -57,6 +60,23 @@ export function usdCents(value: unknown) {
   return Number.isSafeInteger(cents) ? cents : null;
 }
 
+// GoAffPro reports commissions and balances with up to 4 decimals. Parse the
+// decimal text exactly into integer micro-dollars (1e-6) without float math.
+// Exponent forms (String(1e-7) === "1e-7"), more than 6 significant decimals,
+// NaN and unsafe integers are invalid. Signed values are kept for adjustments.
+export function usdMicros(value: unknown) {
+  if (typeof value !== "number" && typeof value !== "string") return null;
+  const parts = /^(-?\d+)(?:\.(\d{1,6})0*)?$/.exec(String(value));
+  if (!parts) return null;
+  const micros = Number(parts[1] + (parts[2] || "").padEnd(6, "0"));
+  return Number.isSafeInteger(micros) ? micros : null;
+}
+
+// The cents Stripe can send for an exact balance: always round down.
+export function payableCents(micros: number) {
+  return (micros - (((micros % 10_000) + 10_000) % 10_000)) / 10_000;
+}
+
 // The store integration uses "pending" while the public GoAffPro schema
 // names this field "amount". Normalize once for reads AND transfer preflight.
 export function pendingRows(rows: unknown) {
@@ -74,19 +94,24 @@ export function pendingRows(rows: unknown) {
       throw new Error("Invalid affiliate in pending payouts");
     }
     ids.add(id);
-    const cents = usdCents(row.pending ?? row.amount);
+    const micros = usdMicros(row.pending ?? row.amount);
     if (
-      cents === null ||
-      usdCents(cents / 100) !== cents ||
+      micros === null ||
+      usdMicros(micros / 1_000_000) !== micros ||
       (row.pending != null &&
         row.amount != null &&
-        usdCents(row.amount) !== cents)
+        usdMicros(row.amount) !== micros)
     ) {
       throw new Error("Ambiguous pending balance");
     }
+    const cents = payableCents(micros);
     return {
       affiliate_id: id,
+      // What Stripe will send (rounded down to whole cents), shown to operators.
       pending: cents / 100,
+      payable_cents: cents,
+      // GoAffPro's exact balance, for the unpaid-transaction preflight and receipt.
+      pending_micros: micros,
       total_earned: money(row.total_earned),
       total_paid: money(row.total_paid),
       name: row.name || `Affiliate #${id}`,

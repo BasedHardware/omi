@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from database import conversations as db, recording_speakers as decisions_db
-from models.recording_speakers import RecordingSelection, RecordingSpeakerRequest, RecordingVoice
+from models.recording_speakers import RecordingSelection, RecordingSpeakerRequest, RecordingTappedLine, RecordingVoice
 from routers.recording_speakers import edit
 from tests.unit.test_manual_speaker_assignments import world
 from utils import recording_speakers as service
@@ -880,3 +880,59 @@ def test_whole_voice_still_names_an_explicitly_selected_named_line(recording):
     edit('u', 'c1', body, None)
 
     assert decode(recording, 'c0')['transcript_segments'][0]['person_id'] == 'new'
+
+
+def _whole_voice_listed(recording, *, tapped):
+    # A released client's whole-voice save lists every line of the voice; c1-s is the line tapped.
+    voice = RecordingVoice(speaker_id_scope='stream:1', stream_speaker='SPEAKER_0')
+    body = request(
+        selections=[
+            RecordingSelection(conversation_id=cid, segment_ids=[f'{cid}-s'], speaker_id=4, voice=voice)
+            for cid in ('c1', 'c0', 'c2')
+        ]
+    )
+    if tapped:
+        body = body.model_copy(update={'tapped_line': RecordingTappedLine(conversation_id='c1', segment_id='c1-s')})
+    return edit('u', 'c1', body, None)
+
+
+def test_tapped_line_keeps_a_listed_named_sibling_and_writes_its_own_label(recording):
+    # c1-s (tapped) and c2-s share the label 'old'; c0-s is named to alice and listed by the client.
+    _label(recording, 'c0', person_id='alice')
+
+    result = _whole_voice_listed(recording, tapped=True)
+
+    assert result['applied_count'] == 2
+    assert decode(recording, 'c1')['transcript_segments'][0]['person_id'] == 'new'
+    assert decode(recording, 'c2')['transcript_segments'][0]['person_id'] == 'new'
+    assert decode(recording, 'c0')['transcript_segments'][0]['person_id'] == 'alice'
+    assert 'voices' not in decode(recording, 'c1')['manual_speaker_assignments']
+
+
+def test_tapped_line_keeps_a_listed_wearer_sibling(recording):
+    _label(recording, 'c1', person_id=None)
+    _label(recording, 'c2', person_id=None, is_user=True)
+
+    _whole_voice_listed(recording, tapped=True)
+
+    assert decode(recording, 'c1')['transcript_segments'][0]['person_id'] == 'new'
+    wearer = decode(recording, 'c2')['transcript_segments'][0]
+    assert wearer['is_user'] and wearer['person_id'] is None
+
+
+def test_without_tapped_line_every_listed_line_is_still_written(recording):
+    # Released clients: unchanged, the listed named sibling is renamed.
+    _label(recording, 'c0', person_id='alice')
+
+    result = _whole_voice_listed(recording, tapped=False)
+
+    assert result['applied_count'] == 3
+    assert {decode(recording, cid)['transcript_segments'][0]['person_id'] for cid in ('c0', 'c1', 'c2')} == {'new'}
+
+
+def test_tapped_line_must_be_a_selected_line():
+    selection = RecordingSelection(conversation_id='c1', segment_ids=['c1-s'])
+    with pytest.raises(ValueError):
+        RecordingSpeakerRequest(
+            selections=[selection], tapped_line=RecordingTappedLine(conversation_id='c1', segment_id='c1-other')
+        )

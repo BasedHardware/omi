@@ -104,8 +104,12 @@ func TestCreateOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	o := objects{client.Objects, func(string) string { return "test" }}
-	b := &build{Version: 2, UID: "u", Conversation: "c", FileID: "conversation", artifact: "hash", fingerprint: "hash"}
+	o := objects{client.Objects}
+	j, parseErr := parse(task(t, v2, 0))
+	if parseErr != nil {
+		t.Fatal(parseErr)
+	}
+	b := &build{job: j, destination: "test", artifact: "hash", fingerprint: "hash"}
 	spans := []pb.Span{{File: "f", Length: 1}}
 	c := apitest.CallForTest(t, "")
 	allow := func(apix.Call) error { return nil }
