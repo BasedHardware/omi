@@ -66,9 +66,15 @@ func Rows(v any) ([]Doc, error) {
 	return out, nil
 }
 
-// Active explicitly rejects locked or deleted owners.
+// Quarantined matches models.pre_pairing_quarantine.is_pre_pairing_quarantined.
+// Either marker alone excludes a conversation or recording from product reads.
+func Quarantined(d Doc) bool {
+	return d["pre_pairing_quarantined"] == true || d["home_hidden_reason"] == "pre_account_untrusted_capture"
+}
+
+// Active rejects locked, deleted or quarantined owners.
 func Active(d Doc) bool {
-	return d != nil && (d["deleted"] == nil || d["deleted"] == false) && (d["is_locked"] == nil || d["is_locked"] == false)
+	return d != nil && !Quarantined(d) && (d["deleted"] == nil || d["deleted"] == false) && (d["is_locked"] == nil || d["is_locked"] == false)
 }
 
 // Resolve takes recordings from the owner's tenant snapshot only. Missing claims
