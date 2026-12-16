@@ -197,9 +197,10 @@ No broad exception grants expiry coverage to another surface or percentage.
 
 Current source supersedes the 2026-11-14 privacy comparison pins: prod Cloud
 Run backend, sync and integration use owner enforcement 100/shadow 0/decision
-cache 0 under the API admission below. During the [SCA-3508 certificate window](../../docs/listen_pusher_pipeline/changes/2026-12-15-bpp-cert-shadow.md),
-backfill uses enforcement 0/shadow 0 with decision cache 0. Revert to checks
-shadow 10 when it closes and renew the two partial-value expiry records.
+cache 0 under the API admission below. The [SCA-3508 certificate window](../../docs/listen_pusher_pipeline/changes/2026-12-15-bpp-cert-shadow.md)
+closed unqualified on 2026-12-16 (SCA-9237): `BPP_CERT_MODE` is off on the four
+Cloud Run roles, and backfill is back to enforcement 0/shadow 10/decision cache 0,
+with its two partial-value expiry records renewed through 2026-12-19.
 The prod worker remains at enforcement 0/shadow 0/decision cache 0. Staging retains its prior enforcement 0/shadow 10/decision cache 100
 on all four Cloud Run services. Its explicit maps preserve that independent
 scope; `staging-mirrors-prod` checks those exact three retained values and strict
@@ -237,10 +238,9 @@ prod/staging runtime overlays so full deploys cannot reintroduce the inverse;
 Release still owns application and separate runtime admission.
 
 Backfill stays excluded from owner enforcement. Its O4 decision cache
-stays off. The certificate window above temporarily supersedes shadow 10. The worker chart, GKE, jobs, desktop and dev
+stays off, with checks shadow 10. The worker chart, GKE, jobs, desktop and dev
 source remain unchanged. This supersedes the older shadow/negative-cache values
 in the historical SCA-2173 paragraph above, without widening its monthly readers.
-The window removes the two obsolete backfill shadow-10 expiry entries.
 The 04:56 privacy incident supersedes the earlier source GO. Enforcement
 still requires explicit Release admission.
 
