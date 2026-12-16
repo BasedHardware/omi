@@ -2,14 +2,14 @@ name: Mobile daily train
 run-name: "Mobile train mode=${{ github.event.schedule == '17,47 * * * *' && 'ios-cycle' || github.event.schedule == '0 14 * * *' && 'promote-beta' || (inputs.mode || 'train') }} scope=${{ inputs.platform || 'both' }} dry-run=${{ inputs.dry_run && 'true' || 'false' }}${{ inputs.pin_ios && format(' ios-pin={0}', inputs.pin_ios) || '' }}"
 
 # The iOS cycle submits processed builds for MANUAL review and releases
-# approved builds after soak and health. Evaluate the regular train every 12 hours.
+# approved builds after soak and health. Evaluate the regular train every six hours.
 on:
   schedule:
     # Check processed builds and approved manual releases independently of Android.
     - cron: "17,47 * * * *"
-    # Check for a qualifying store build every 12 hours. Keep the 13:30 UTC
+    # Check for a qualifying store build every six hours. Keep the 13:30 UTC
     # window ahead of the daily 14:00 TestFlight promotion.
-    - cron: "30 1,13 * * *"
+    - cron: "30 1,7,13,19 * * *"
     # Daily public beta promotion (iOS TestFlight Everyone)
     - cron: "0 14 * * *"
   workflow_dispatch:

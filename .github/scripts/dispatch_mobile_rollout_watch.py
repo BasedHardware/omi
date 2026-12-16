@@ -11,7 +11,7 @@ for any live rollout on iOS and Android independently:
 - Healthy & observation window elapsed -> advance one ladder hop (Android 10%->50%->100%
   every 4h; iOS phased -> 100% after 6h).
 
-Each advance tick runs the health gate independently of the twice-daily
+Each advance tick runs the health gate independently of the regular
 production train. There is no global 26-hour cross-platform ladder freeze.
 """
 
