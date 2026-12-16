@@ -13,6 +13,8 @@ import 'package:path/path.dart' as path;
 import 'package:crypto/crypto.dart';
 import 'package:omi/backend/schema/capture_committed_event.dart';
 import 'package:omi/services/wals/capture_committed_journal.dart';
+import 'package:omi/services/wals/wal_sqlite_index.dart';
+import 'package:omi/services/wals/wal_sqlite_store.dart';
 import 'package:omi/utils/batch_recording.dart';
 
 import 'package:omi/utils/off_ui_isolate.dart';
@@ -556,6 +558,13 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
           receiptScanErrors++;
         }
         result = _Decoded([], null);
+      } else if (meta.kind == 'sqlite_index') {
+        // One source, two reference sets: index rows here, pendant checkpoints with the other ring custody.
+        final file = meta.filePath;
+        final decoded = await compute(() => (_decodeSqlite(file, 'rows'), _decodeSqlite(file, 'ring_custody')),
+            size: 1, threshold: 0, debugName: 'recording_inventory_sqlite');
+        buckets.putIfAbsent('ring_custody', () => []).addAll(decoded.$2.rows);
+        result = decoded.$2.error == null ? decoded.$1 : _Decoded(decoded.$1.rows, decoded.$2.error);
       } else if (meta.bytes > 128 * 1024 * 1024) {
         result = _Decoded([], 'size_limit');
       } else {
@@ -681,6 +690,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
         'quarantined_legacy_jobs',
         'ring_custody',
         'capture_committed',
+        'sqlite_index',
       };
       for (final entry in buckets.entries) {
         if (!allowedBuckets.contains(entry.key)) continue;
@@ -815,7 +825,8 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
                 'backup_index',
                 'temporary_index',
                 'quarantine_index',
-                'index_journal'
+                'index_journal',
+                'sqlite_index'
               }.contains(e.key))
           .expand((e) => e.value)
           .any((r) => _ownerEvidence(r.owner, currentOwner) == _OwnerEvidence.same);
