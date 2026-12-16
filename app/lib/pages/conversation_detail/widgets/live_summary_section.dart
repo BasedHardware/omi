@@ -477,13 +477,13 @@ class _LiveSummarySectionState extends State<LiveSummarySection> with WidgetsBin
   Widget build(BuildContext context) {
     if (_isLive(widget.conversation)) return _buildLive(context);
     if (_awaitsSummary(widget.conversation)) {
+      // The same centred loader the Summary tab shows for any processing conversation: the page's one
+      // progress surface, so the activity strip above the tabs stays out (summaryShowsProcessingState).
       return SliverToBoxAdapter(
         child: Padding(
-          padding: const EdgeInsets.only(top: 4, bottom: 12),
-          child: Semantics(
-            liveRegion: true,
-            child: Text(context.l10n.transcribing, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
-          ),
+          key: const Key('summary_processing_state'),
+          padding: const EdgeInsets.only(top: 18.0),
+          child: OmiLoadingState(label: context.l10n.homeStepTranscribing),
         ),
       );
     }
