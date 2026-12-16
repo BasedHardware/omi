@@ -696,6 +696,31 @@ void main() {
         expect(WalFileManager.pendingOwnerStamp, isEmpty);
       });
 
+      test(
+          'a failed sign-out stamp, then B in the same process: hidden from B, stamped with A at the next launch (full round F3)',
+          () async {
+        await seedAsB(pending: null);
+        SharedPreferencesUtil().uid = _owner;
+        WalFileManager.failOwnerStampForTesting = true;
+        final sync = await startLedger();
+        await pumpEventQueue(times: 50);
+        sync.clearUserData();
+        await pumpEventQueue(times: 50);
+        expect(WalFileManager.pendingOwnerStamp, _owner, reason: 'the stamp failed');
+        WalFileManager.failOwnerStampForTesting = false;
+        SharedPreferencesUtil().uid = 'owner-b';
+        await sync.rehydrateForCurrentUser();
+        await pumpEventQueue(times: 50);
+        await expectHiddenFromB(sync);
+        expect(legacy.map((w) => store((s) => s.byFilePath(w.filePath!).single['owner_uid'])).toSet(), {null},
+            reason: 'never B\'s');
+        await relaunch();
+        await expectHiddenFromB(await startLedger());
+        await pumpEventQueue(times: 50);
+        expect(legacy.map((w) => store((s) => s.byFilePath(w.filePath!).single['owner_uid'])).toSet(), {_owner});
+        expect(WalFileManager.pendingOwnerStamp, isEmpty);
+      });
+
       test('sign-out records the outgoing uid before its stamp and clears it once the stamp commits', () async {
         await seedAsB(pending: null);
         SharedPreferencesUtil().uid = _owner;
