@@ -38,6 +38,7 @@ def deliberate(row: dict) -> bool:
             'v3_native_manual_input_revision',
             'v3_finish_requested',
             'deliberate_finish',
+            'direct_finish',
         )
     )
 

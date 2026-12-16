@@ -54,6 +54,15 @@ scraper live. Evaluate both quantiles for each histogram separately, also
 split by job to check source coverage. Both medians must be below 60 seconds
 and both p95s below 180 seconds. An empty cohort or a missing source cannot pass.
 
+These histograms pool both arms of the mobile silence trial. The app evaluates
+`mobile-batch-silence-release` while holding WALs. `X-Omi-Upload-Hold` describes
+the foreground or background policy. Both arms can send the same value and
+release early. Neither that header nor hold duration identifies exposure.
+An arm comparison needs the decision at release and its reason bound to the
+uploaded audio, preserved on retry, and joined to the admitted Python segment
+or Go chunk and the tail source of the first summary. Keep mixed and unknown
+exposures separate. The current aggregate buckets cannot recover this split.
+
 ```promql
 histogram_quantile(0.50, sum by (le) (increase(omi_batch_pipeline_fresh_ambient_admitted_to_text_seconds_bucket[24h])))
 histogram_quantile(0.95, sum by (le) (increase(omi_batch_pipeline_fresh_ambient_admitted_to_text_seconds_bucket[24h])))

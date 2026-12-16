@@ -126,7 +126,13 @@ def test_ambient_observations_keep_upload_delay_and_count_only_first_text(monkey
     observations.observe_text(job, {'projection_parts': {'0': {'conversation_id': 'first'}}}, row, NOW + 28)
     now = datetime.fromtimestamp(NOW + 45, timezone.utc)
     metrics.observe_server_to_summary(row, now)
-    for marker in ('v3_native_manual_stop', 'manual_end', 'v3_manual_end_requested', 'v3_finish_requested'):
+    for marker in (
+        'v3_native_manual_stop',
+        'manual_end',
+        'v3_manual_end_requested',
+        'v3_finish_requested',
+        'direct_finish',
+    ):
         observations.observe_text({**job, marker: True}, entry, row, NOW + 25)
         metrics.observe_server_to_summary({**row, marker: True}, now)
     for extra in ({'capture_time_trust': 'untrusted'}, {'capture_at': NOW - 911}, {'enqueued_at': NOW + 100}):
