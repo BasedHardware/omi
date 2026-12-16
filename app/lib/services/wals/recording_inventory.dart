@@ -415,10 +415,6 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
         // called missing merely because it predates today's audio prefix.
         audio[value.filePath] = value;
         if (value is _SourceMetadata) metadata.add(value);
-        // wal_index.sqlite holds two sources: index rows and pendant ring checkpoints.
-        if (kind == 'sqlite_index') {
-          metadata.add(_SourceMetadata(key, stat.size, modified, changed, 'sqlite_ring_custody'));
-        }
       }
     }
 
@@ -562,10 +558,13 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
           receiptScanErrors++;
         }
         result = _Decoded([], null);
-      } else if (meta.kind == 'sqlite_index' || meta.kind == 'sqlite_ring_custody') {
-        final file = meta.filePath, kind = meta.kind;
-        result = await compute(() => _decodeSqlite(file, kind),
+      } else if (meta.kind == 'sqlite_index') {
+        // One source, two reference sets: index rows here, pendant checkpoints with the other ring custody.
+        final file = meta.filePath;
+        final decoded = await compute(() => (_decodeSqlite(file, 'rows'), _decodeSqlite(file, 'ring_custody')),
             size: 1, threshold: 0, debugName: 'recording_inventory_sqlite');
+        buckets.putIfAbsent('ring_custody', () => []).addAll(decoded.$2.rows);
+        result = decoded.$2.error == null ? decoded.$1 : _Decoded(decoded.$1.rows, decoded.$2.error);
       } else if (meta.bytes > 128 * 1024 * 1024) {
         result = _Decoded([], 'size_limit');
       } else {
@@ -692,7 +691,6 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
         'ring_custody',
         'capture_committed',
         'sqlite_index',
-        'sqlite_ring_custody',
       };
       for (final entry in buckets.entries) {
         if (!allowedBuckets.contains(entry.key)) continue;

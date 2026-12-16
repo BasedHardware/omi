@@ -122,7 +122,7 @@ _Decoded _decodeSqlite(String file, String kind) {
   try {
     return withWalSqliteStore(file, (store) {
       return store.snapshot(() {
-        if (kind == 'sqlite_ring_custody') {
+        if (kind == 'ring_custody') {
           final rows = <RecordingInventoryRow>[];
           for (final checkpoint in store.allCustodyCheckpoints().values) {
             final decoded = _decodeRingReferences(checkpoint);

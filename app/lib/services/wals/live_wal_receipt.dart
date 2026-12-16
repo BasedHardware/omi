@@ -659,20 +659,14 @@ class LiveWalReceipt {
     _writerProofs[wal] = _LiveWalMemoryProof(basename, length, binding);
   }
 
-  /// [includeCanonical] false skips the two snapshot generations and their
-  /// journal (superseded by the SQLite index) but still reads the temporary and
-  /// quarantined copies.
   static Future<Set<String>> indexedBasenames(
     File primary,
     File backup, {
     Set<String> exceptOwners = const <String>{},
-    bool includeCanonical = true,
   }) async {
     final names = <String>{};
     final journal = File(walIndexJournalPath(primary.path));
-    final journalType = includeCanonical
-        ? await FileSystemEntity.type(journal.path, followLinks: false)
-        : FileSystemEntityType.notFound;
+    final journalType = await FileSystemEntity.type(journal.path, followLinks: false);
     WalJournalScan? scan;
     if (journalType != FileSystemEntityType.notFound) {
       if (journalType != FileSystemEntityType.file) {
@@ -697,7 +691,6 @@ class LiveWalReceipt {
       File('${backup.path}.tmp'),
     ];
     final quarantinePrefixes = indexes.map((index) => walIndexQuarantinePrefix(index.path)).toList();
-    if (!includeCanonical) indexes.removeRange(0, 2);
     var directoryEntries = 0;
     var quarantineCount = 0;
     await for (final entry in primary.parent.list(followLinks: false)) {

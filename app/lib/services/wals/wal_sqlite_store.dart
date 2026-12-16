@@ -59,9 +59,10 @@ class WalSqliteStore {
   static WalSqliteStore open(String path, {bool create = true}) {
     final db = sqlite3.open(path, mode: create ? OpenMode.readWriteCreate : OpenMode.readWrite);
     try {
+      // First: every later statement, even switching to WAL, waits for another engine's transaction.
+      db.execute('PRAGMA busy_timeout=5000');
       db.execute('PRAGMA journal_mode=WAL');
       db.execute('PRAGMA synchronous=FULL');
-      db.execute('PRAGMA busy_timeout=5000');
       db.execute('PRAGMA foreign_keys=ON');
       db.execute('''CREATE TABLE IF NOT EXISTS wals(
         row_key TEXT PRIMARY KEY NOT NULL,
@@ -81,7 +82,10 @@ class WalSqliteStore {
         storage_total_bytes INTEGER NOT NULL,
         resident INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
+        seq INTEGER NOT NULL,
         payload_json TEXT NOT NULL) WITHOUT ROWID''');
+      // Insertion order, as rows sat in wals.json: custody proofs take the first or last of duplicate names.
+      db.execute('CREATE INDEX IF NOT EXISTS wals_seq ON wals(seq)');
       db.execute('CREATE INDEX IF NOT EXISTS wals_working_set ON wals(owner_uid, resident, timer_start DESC)');
       db.execute('CREATE INDEX IF NOT EXISTS wals_file_path ON wals(file_path)');
       db.execute('CREATE INDEX IF NOT EXISTS wals_wal_id ON wals(wal_id)');
@@ -192,14 +196,21 @@ class WalSqliteStore {
       if (requireAuthority && !authoritative) throw WalSqliteNotAuthoritative();
       final direct = !rebased && expectedGeneration != null && expectedGeneration == generation;
       final select = _db.prepare('SELECT payload_json FROM wals WHERE row_key=?');
+      final selectSeq = _db.prepare('SELECT seq FROM wals WHERE row_key=?');
       final upsert = _db.prepare(_upsertSql);
       final delete = _db.prepare('DELETE FROM wals WHERE row_key=?');
       final upserted = <String, Map<String, dynamic>>{};
       final removed = <String>[];
+      var nextSeq = _nextSeq();
       try {
         Map<String, dynamic>? stored(String key) {
           final rows = select.select([key]);
           return rows.isEmpty ? null : jsonDecode(rows.single['payload_json'] as String) as Map<String, dynamic>;
+        }
+
+        int? seqOf(String key) {
+          final rows = selectSeq.select([key]);
+          return rows.isEmpty ? null : rows.single['seq'] as int;
         }
 
         void drop(String key) {
@@ -224,6 +235,7 @@ class WalSqliteStore {
           final after = change.row;
           final original = change.original;
           Map<String, dynamic> next = after;
+          int? seq;
           if (original != null) {
             final oldKey = rowKey(original);
             if (!direct) {
@@ -234,6 +246,7 @@ class WalSqliteStore {
             final key = rowKey(next);
             if (key != oldKey) {
               if (!direct && stored(key) != null) throw WalSqliteConflict(key);
+              seq = seqOf(oldKey); // a moved identity keeps its place
               drop(oldKey);
             }
           } else if (!direct) {
@@ -242,12 +255,14 @@ class WalSqliteStore {
           }
           final key = rowKey(next);
           final payload = jsonEncode(next);
-          upsert.execute(_columns(key, next, payload, now));
+          seq ??= seqOf(key) ?? nextSeq++;
+          upsert.execute(_columns(key, next, payload, now, seq));
           removed.remove(key);
           upserted[key] = next;
         }
       } finally {
         select.dispose();
+        selectSeq.dispose();
         upsert.dispose();
         delete.dispose();
       }
@@ -279,8 +294,10 @@ class WalSqliteStore {
 
   static const _upsertSql = '''INSERT OR REPLACE INTO wals(row_key, wal_id, status, storage, owner_uid,
       file_path, timer_start, seconds, synced_at, hold_for_user, audio_evidence, sync_job_id, conversation_id,
-      capture_root, storage_total_bytes, resident, updated_at, payload_json)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''';
+      capture_root, storage_total_bytes, resident, updated_at, seq, payload_json)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''';
+
+  int _nextSeq() => (_db.select('SELECT MAX(seq) m FROM wals').single['m'] as int? ?? 0) + 1;
 
   /// Replaces every row (full-snapshot writers such as legacy migrations).
   int replaceAll(Iterable<Map<String, dynamic>> rows, {bool requireAuthority = false, int? nowMs}) {
@@ -296,15 +313,16 @@ class WalSqliteStore {
   void _insertAll(Iterable<Map<String, dynamic>> rows, int now) {
     final insert = _db.prepare(_upsertSql);
     try {
+      var seq = _nextSeq();
       for (final row in rows) {
-        insert.execute(_columns(rowKey(row), row, jsonEncode(row), now));
+        insert.execute(_columns(rowKey(row), row, jsonEncode(row), now, seq++));
       }
     } finally {
       insert.dispose();
     }
   }
 
-  static List<Object?> _columns(String key, Map<String, dynamic> row, String payload, int now) => [
+  static List<Object?> _columns(String key, Map<String, dynamic> row, String payload, int now, int seq) => [
         key,
         '${row['device'] ?? 'phone'}_${row['timer_start']}',
         row['status'] ?? 'inProgress',
@@ -322,6 +340,7 @@ class WalSqliteStore {
         row['storage_total_bytes'] ?? 0,
         residentRow(row) ? 1 : 0,
         now,
+        seq,
         payload,
       ];
 
@@ -417,13 +436,12 @@ class WalSqliteStore {
     }
   }
 
-  /// Every row, oldest capture first (the order the JSON index appended them).
-  List<Map<String, dynamic>> allRows() =>
-      _payloads(_db.select('SELECT payload_json FROM wals ORDER BY timer_start, row_key'));
+  /// Every row in insertion order, as the JSON index held them.
+  List<Map<String, dynamic>> allRows() => _payloads(_db.select('SELECT payload_json FROM wals ORDER BY seq'));
 
   /// Every row with its key, in [allRows] order.
   List<(String, Map<String, dynamic>)> allKeyedRows() => [
-        for (final row in _db.select('SELECT row_key, payload_json FROM wals ORDER BY timer_start, row_key'))
+        for (final row in _db.select('SELECT row_key, payload_json FROM wals ORDER BY seq'))
           (row['row_key'] as String, jsonDecode(row['payload_json'] as String) as Map<String, dynamic>),
       ];
 

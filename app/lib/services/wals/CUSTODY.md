@@ -162,11 +162,15 @@ checkpoints (`pendant_custody_checkpoints`, SCA-7213). `wals.json`, `wals_backup
   whose row count is verified before the authority marker commits. The JSON files are left as
   they were. A pendant checkpoint is imported from its JSON file on its first read; a stored
   row always wins over the file.
-- **Readers.** Every reader uses the store: ledger load and persistence, receipt retirement
-  (one FULL-sync store stands for both JSON generations), the purge snapshot and batch-journal
-  purge (store rows plus temporary and quarantined JSON copies, never the superseded snapshots),
-  the custody index for pendant and legacy ring proofs (a projection mirror advanced by each
-  commit), and the orphan census (store rows and checkpoints, plus every JSON file as before).
+- **Readers.** Every reader that grants authority uses the store alone: ledger load and
+  persistence, receipt retirement (one FULL-sync store stands for both JSON generations), and the
+  custody index for pendant and legacy ring proofs (a projection mirror advanced by each commit,
+  rows in their JSON insertion order). Readers that only withhold deletion read the store and
+  every JSON file: the purge snapshot, the batch-journal purge and the orphan census (store rows
+  and checkpoints). A name only a stale JSON copy holds can keep a file, never release one.
+- **Duplicates.** Rows that share an identity collapse to one stored row (import keeps the
+  last). A custody proof whose file had duplicate rows can therefore fail where the JSON index
+  passed it; failing keeps the pendant's audio.
 - **Kill switch `wal_sqlite_store_off`.** Read once per foreground launch; false, absent or
   unreadable keeps the store. The headless engine never reads it: it uses the store exactly
   when the on-disk authority marker says so. True on the next foreground launch writes every row

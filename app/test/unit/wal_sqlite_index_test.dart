@@ -170,6 +170,34 @@ void main() {
       await sync.stop();
     });
 
+    test('rows keep the JSON index order: imports, updates and moved identities keep their place', () async {
+      writeIndex('wals.json', [_row(3), _row(1), _row(2)]);
+      await boot();
+      final loaded = await WalFileManager.loadWals();
+      expect(loaded.map((w) => w.timerStart - 1700000000), [3, 1, 2]);
+      final inventory = WalIndexInventory()..primeLoaded(loaded);
+      final tracked = inventory.track(loaded);
+      loaded[0].retryCount = 1;
+      loaded[1].filePath = 'audio_moved.bin';
+      tracked.add(_row(0));
+      await WalFileManager.commitSqliteDelta(inventory.takeDelta(), inventory.seedRow, null);
+      expect((await WalFileManager.loadWals()).map((w) => (w.timerStart - 1700000000, w.filePath)), [
+        (3, 'audio_device_opus_16000_1_fs160_3.bin'),
+        (1, 'audio_moved.bin'),
+        (2, 'audio_device_opus_16000_1_fs160_2.bin'),
+        (0, 'audio_device_opus_16000_1_fs160_0.bin'),
+      ]);
+    });
+
+    test('a fresh install (empty load) still takes the single-writer path', () async {
+      await boot();
+      expect(await WalFileManager.loadWals(), isEmpty);
+      final inventory = WalIndexInventory()..primeLoaded(const []);
+      inventory.track([_row(1)]);
+      final state = await WalFileManager.commitSqliteDelta(inventory.takeDelta(), inventory.seedRow, null);
+      expect(state?.rebased, isFalse);
+    });
+
     test('a loaded ledger adopts the stored rows without rewriting any of them', () async {
       writeIndex('wals.json', [for (var i = 0; i < 30; i++) _row(i)]);
       await boot();
@@ -331,26 +359,27 @@ void main() {
       expect(await receipt.exists(), isTrue, reason: 'not in SQLite: the receipt keeps its authority');
     });
 
-    test('purge snapshot and batch-journal purge protect SQLite rows and quarantined copies, not stale JSON', () async {
+    test('purge snapshot and batch-journal purge protect SQLite rows as well as every JSON copy', () async {
       const device = 'omimobilebatchaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
       String batch(int n) => 'audio_${device}_opus_16000_1_fs320_$n.bin';
       await boot();
-      await WalFileManager.saveWals([_row(1, file: batch(1))]);
-      writeIndex('wals.json', [_row(2, file: batch(2))]); // stale JSON names only batch 2
+      await WalFileManager.saveWals([_row(1, file: batch(1))]); // only SQLite names batch 1
+      writeIndex('wals_backup.json', [_row(2, file: batch(2))]); // a pre-import backup row
       writeIndex('wals.json.corrupt-1', [_row(3, file: 'audio_quarantined.bin')]);
 
       final snapshot = (await WalFileManager.captureLiveWalPurgeSnapshot())!;
-      expect(snapshot.basenames, containsAll([batch(1).toLowerCase(), 'audio_quarantined.bin']));
-      expect(snapshot.basenames, isNot(contains(batch(2).toLowerCase())));
+      expect(
+          snapshot.basenames, containsAll([batch(1).toLowerCase(), batch(2).toLowerCase(), 'audio_quarantined.bin']));
 
-      for (final n in [1, 2]) {
+      for (final n in [1, 2, 3]) {
         file(batch(n)).writeAsBytesSync([1]);
         file('${batch(n)}.batch-journal')
             .writeAsStringSync(jsonEncode({'file_path': batch(n), 'owner_uid': 'deleted', 'device': device}));
       }
       expect(await WalFileManager.purgeDeletedBatchJournals({'deleted'}, mayDelete: (_) => true), 1);
       expect(file(batch(1)).existsSync(), isTrue, reason: 'a SQLite row names it');
-      expect(file(batch(2)).existsSync(), isFalse, reason: 'only the superseded wals.json named it');
+      expect(file(batch(2)).existsSync(), isTrue, reason: 'a JSON copy still names it: kept, never released');
+      expect(file(batch(3)).existsSync(), isFalse, reason: 'unindexed audio of the deleted account');
     });
 
     test('orphan census counts SQLite rows and checkpoints as references', () async {

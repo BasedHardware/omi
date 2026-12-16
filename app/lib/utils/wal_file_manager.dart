@@ -91,6 +91,7 @@ class WalFileManager {
     _walFile = null;
     _walBackupFile = null;
     _observedVersion = null;
+    _sqliteLastLoadGeneration = null;
     _dropMirror();
     _invalidateIndex();
   }
@@ -103,6 +104,8 @@ class WalFileManager {
   static var _mirrorNextToken = 0;
   static int? _mirrorGeneration;
   static final _sqliteLoadGenerations = Expando<int>('walSqliteLoadGeneration');
+  // The last load's generation, for a ledger whose load held no row to carry it (a fresh install).
+  static int? _sqliteLastLoadGeneration;
 
   static void _dropMirror() {
     _mirror = null;
@@ -173,6 +176,7 @@ class WalFileManager {
     if (_indexStoreResolvedFor != directory.path) {
       _indexStoreResolvedFor = directory.path;
       _sqlitePath = null;
+      _sqliteLastLoadGeneration = null;
       _dropMirror();
       await _resolveIndexStore(directory.path);
     }
@@ -507,21 +511,21 @@ class WalFileManager {
     return LiveWalPurgeSnapshot(await _indexedBasenamesLocked(primary, backup), revision, primary.parent.path);
   }
 
-  /// Every basename an index row names. With the SQLite index the superseded
-  /// JSON generations are not read; temporary and quarantined JSON copies
-  /// still protect the files they name.
+  /// Every basename an index row names. Only deletion paths read this, so with
+  /// the SQLite index the JSON files still count too: a name only they hold
+  /// (a backup row from before the import, a quarantined copy) can keep a file,
+  /// never release one.
   static Future<Set<String>> _indexedBasenamesLocked(
     File primary,
     File backup, {
     Set<String> exceptOwners = const <String>{},
   }) async {
+    final names = await LiveWalReceipt.indexedBasenames(primary, backup, exceptOwners: exceptOwners);
     final sqlite = _sqlitePath;
-    if (sqlite == null) return LiveWalReceipt.indexedBasenames(primary, backup, exceptOwners: exceptOwners);
-    final names = await _sqliteIsolate(
-        () => walSqliteReferencedBasenamesSync(sqlite, exceptOwners: exceptOwners), 'wal_sqlite_basenames');
+    if (sqlite == null) return names;
     return names
-      ..addAll(
-          await LiveWalReceipt.indexedBasenames(primary, backup, exceptOwners: exceptOwners, includeCanonical: false));
+      ..addAll(await _sqliteIsolate(
+          () => walSqliteReferencedBasenamesSync(sqlite, exceptOwners: exceptOwners), 'wal_sqlite_basenames'));
   }
 
   static Future<List<Wal>> _loadWals() async {
@@ -606,7 +610,8 @@ class WalFileManager {
             if (delta.original[token] case final original?) original,
         ];
         if (changes.isEmpty && removals.isEmpty) return previous;
-        final expected = previous?.generation ?? (seed == null ? null : _sqliteLoadGenerations[seed]);
+        final expected =
+            previous?.generation ?? (seed == null ? _sqliteLastLoadGeneration : _sqliteLoadGenerations[seed]);
         final rebased = previous?.rebased ?? false;
         _invalidateIndex();
         final revision = _indexRevision;
@@ -792,6 +797,7 @@ class WalFileManager {
     if (read.skipped > 0) Logger.debug('WalFileManager: ${read.skipped} undecodable SQLite index rows left in place');
     final value = read.value;
     if (value is List<Wal>) {
+      _sqliteLastLoadGeneration = read.generation;
       final source = (stamp: 'sqlite:${read.generation}', version: _observedVersion);
       for (final wal in value) {
         _loadStamps[wal] = source;
