@@ -193,7 +193,7 @@ void main() {
     expect(find.text('36h'), findsNWidgets(2));
     expect(find.text('2h'), findsNWidgets(2), reason: 'Not uploaded yet counts only the 2 h never transcribed');
     expect(find.text('Free up space'), findsNothing, reason: 'backups never read as already uploaded');
-    await writeFrame(tester, '006-mobile-ios-manage-storage-saved-backups');
+    await writeFrame(tester, '003-mobile-ios-manage-storage-saved-backups');
     await tester.tap(find.text('Delete backups from this phone'));
     expect(deleted, ['savedBackups']);
     debugDefaultTargetPlatformOverride = null;

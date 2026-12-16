@@ -1,3 +1,6 @@
+// Owns the manual cloud handoff of never-transcribed on-device recordings: the user browses,
+// searches and picks recordings one by one. Nothing is preselected, and each send confirms its
+// exact duration before the ledger's single-use review commits exactly the picked rows.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
