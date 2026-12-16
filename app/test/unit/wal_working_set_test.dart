@@ -871,6 +871,34 @@ void main() {
           reason: 'the exclude keys plus a fixed query: no rows, no ledger, no closure');
     });
 
+    test('a sign-out stamp sends its 5,000-key exclude as plain data, not rows or a closure', () async {
+      final rows = [for (var i = 0; i < 6000; i++) _row(i)];
+      await seed(rows);
+      await startLedger();
+      final cold = (await WalFileManager.readColdRows(const WalColdQuery())).rows;
+      expect(cold.length, greaterThan(5000));
+      final exclude = {for (final (key, _) in cold.take(5000)) key};
+
+      final sent = <Object?>[];
+      final worker = WalFileManager.sqliteWorkerForTesting;
+      worker.onRequestForTesting = sent.add;
+      addTearDown(() => worker.onRequestForTesting = null);
+      await WalFileManager.stampOwnerlessCold(_owner, exclude: exclude);
+      worker.onRequestForTesting = null;
+
+      final message = sent.whereType<List<Object?>>().singleWhere((m) => m.first == WalSqliteOp.ownerStamp.index);
+      void expectPlainData(Object? value) {
+        if (value == null || value is String || value is num || value is bool) return;
+        if (value is List) return value.forEach(expectPlainData);
+        fail('not plain data: ${value.runtimeType}');
+      }
+
+      expectPlainData(message);
+      final keyBytes = exclude.fold<int>(0, (sum, key) => sum + utf8.encode(jsonEncode(key)).length + 1);
+      expect(utf8.encode(jsonEncode(message)).length, lessThan(keyBytes + 1024),
+          reason: 'the exclude keys plus the owner and boundary: no rows, no ledger, no closure');
+    });
+
     test('a commit during a history summary over 20,000 cold rows does not wait for it', () async {
       final rows = [for (var i = 0; i < 20000; i++) _row(i)];
       await seed(rows);
