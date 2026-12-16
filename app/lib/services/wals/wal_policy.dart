@@ -712,6 +712,17 @@ extension NativeCustodyInventory on LocalWalSyncImpl {
     return cached.byPath[name];
   }
 
+  /// Reads every cold row naming one of [names], any owner, into the ledger, so
+  /// [nativeWalForFileName] answers for history as it does for the working set.
+  Future<void> readNativeFilesFromHistory(Iterable<String> names) async {
+    if (_coldBefore == null) return;
+    final paths = names.toSet().toList();
+    // Bound each IN list well under SQLite's variable limit.
+    for (var i = 0; i < paths.length; i += 500) {
+      await _hydrateCold(WalColdQuery(filePaths: paths.sublist(i, min(i + 500, paths.length))));
+    }
+  }
+
   Future<bool> nativeWalIsDurable(Wal wal, int generation) async =>
       _isCurrent(generation) && _confirmedDurableWalKeys.contains(_durableKey(wal));
 }

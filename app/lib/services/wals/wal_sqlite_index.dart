@@ -224,6 +224,8 @@ WalSqliteCommit walSqliteCommitSync(String path, List<Object?> changePairs, List
             final wal = decodeWalIndexRow(row)
               ..loadedIndexToken = wals.length
               ..loadedIndexSource = path;
+            // The working set's row keys are built here, off the UI isolate (cold-read shadows).
+            if (warmTerminal != null) walRowKey(wal);
             wals.add(wal);
           } catch (_) {
             // Never written by this store's writers; the row stays stored.

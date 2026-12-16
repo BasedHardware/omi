@@ -33,6 +33,8 @@ Future<Directory> nativeRecordingDirectory() async {
 
 const _parkPrefix = 'audio_omibatchpark';
 
+String _finalName(String name) => name.endsWith('.part') ? name.substring(0, name.length - 5) : name;
+
 /// A crash can leave a complete prefix and a torn final frame. Only inspect
 /// parts after native has released them. Never replace a finalized recording.
 Future<void> _recoverParkPart(File part, File target) async {
@@ -129,11 +131,23 @@ class NativeRecordingIntake {
     }
     final files = <String, File>{};
     final parked = <String, File>{};
-    await for (final entry in dir.list()) {
-      if (entry is! File) continue;
+    final listed = await dir.list().where((entry) => entry is File).cast<File>().toList();
+    // A file whose row is cold history (any owner) keeps that row's ownership:
+    // read those rows in before anything below resolves an owner (SCA-6336).
+    await ledger.readNativeFilesFromHistory([
+      for (final name in [
+        for (final entry in listed)
+          if (path.basename(entry.path).startsWith('audio_omibatch')) _finalName(path.basename(entry.path)),
+        ...jobs.keys,
+      ])
+        if (ledger.nativeWalForFileName(name) == null) name,
+    ]);
+    if (generation != ledger.sessionGeneration || uid != SharedPreferencesUtil().uid) return;
+    var historyRead = ledger.coldHistoryRevision;
+    for (final entry in listed) {
       final name = entry.path.split('/').last;
       if (name.startsWith(_parkPrefix) && (name.endsWith('.bin') || name.endsWith('.bin.part'))) {
-        final finalName = name.endsWith('.part') ? name.substring(0, name.length - 5) : name;
+        final finalName = _finalName(name);
         if (ledger.nativeWalForFileName(finalName) == null) {
           parked[finalName] = entry;
         } else if (name == finalName) {
@@ -183,7 +197,14 @@ class NativeRecordingIntake {
         }
         continue;
       }
-      final existing = ledger.nativeWalForFileName(name);
+      var existing = ledger.nativeWalForFileName(name);
+      if (existing == null && ledger.coldHistoryRevision != historyRead) {
+        // Rows may have left RAM since the read above.
+        await ledger.readNativeFilesFromHistory([name]);
+        if (generation != ledger.sessionGeneration || uid != SharedPreferencesUtil().uid) return;
+        historyRead = ledger.coldHistoryRevision;
+        existing = ledger.nativeWalForFileName(name);
+      }
       if (existing != null) {
         var needsPersist = false;
         if (existing.ownerUid == null || existing.ownerUid!.isEmpty || existing.ownerUid == 'legacy') {

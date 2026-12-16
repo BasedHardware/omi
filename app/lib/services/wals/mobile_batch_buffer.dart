@@ -307,11 +307,13 @@ class MobileBatchBuffer {
   /// scan/refresh may come from counts external deletions have since shrunk:
   /// start one worker re-scan (at most once per interval), never an inline one.
   /// This frame is refused; later frames see the corrected counts.
-  void _refreshIfRefused(bool Function() refused, DateTime timestamp) {
+  void _refreshIfRefused(bool Function() refused) {
     if (!_scanned || _pendingRescans > 0) return;
+    // Cheap (cached usage) and false for an admitted frame, which so reads no clock.
+    if (!refused()) return;
+    final timestamp = _now();
     final elapsed = _lastRefusalRefreshAt == null ? null : timestamp.difference(_lastRefusalRefreshAt!);
     if (elapsed != null && !elapsed.isNegative && elapsed < rescanMinInterval) return;
-    if (!refused()) return;
     _lastRefusalRefreshAt = timestamp;
     _pendingPublishedAt = null;
     unawaited(_runCoalescedRescan(timestamp).catchError((Object _) {
@@ -383,7 +385,7 @@ class MobileBatchBuffer {
     if (enforceBudget) {
       bool overBudget() =>
           (_writer == null && fileLimitReached()) || _bytes + _publishedAt(clock).bytes + payload.length + 4 > maxBytes;
-      _refreshIfRefused(overBudget, clock);
+      _refreshIfRefused(overBudget);
       if (overBudget()) return false;
     }
     if (failed || uid.isEmpty || _deletedOwners.contains(uid) || !codec.isOpusSupported()) return false;
@@ -405,7 +407,7 @@ class MobileBatchBuffer {
       if (_writer == null) {
         // A codec/origin change can seal an existing writer above.
         if (enforceBudget) {
-          _refreshIfRefused(fileLimitReached, clock);
+          _refreshIfRefused(fileLimitReached);
           if (fileLimitReached()) return false;
         }
         final token = const Uuid().v4().replaceAll('-', '');

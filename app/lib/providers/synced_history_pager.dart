@@ -90,7 +90,17 @@ class SyncedHistoryPager {
 
   /// Whether [wal] is one of the loaded history rows (this object, not a copy).
   bool holds(Wal wal) => _older.any((w) => identical(w, wal));
-  ColdHistorySummary? get summary => active ? _summary : null;
+
+  /// Totals over every cold row. Read lazily: the first read after a cold-set
+  /// change starts one summary pass, so only a screen that shows totals pays for
+  /// it, and nothing reads SQLite while the app is in the background.
+  ColdHistorySummary? get summary {
+    if (!active) return null;
+    if (_summary == null && _summaryGeneration != _generation && !summaryFailed) _loadSummary();
+    return _summary;
+  }
+
+  int _summaryGeneration = -1;
 
   /// Called on every provider refresh. A new source or a changed cold set
   /// (rows read in, evicted, deleted, another account) drops what was loaded.
@@ -109,12 +119,12 @@ class SyncedHistoryPager {
     summaryFailed = false;
     _merged.clear();
     revision++;
-    if (active) _loadSummary();
   }
 
   Future<void> _loadSummary() async {
     final source = _source, generation = _generation;
     if (source == null) return;
+    _summaryGeneration = generation;
     try {
       final summary = await source.coldHistorySummary(summarizeColdHistory);
       if (generation != _generation) return;

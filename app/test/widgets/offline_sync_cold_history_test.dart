@@ -1,6 +1,7 @@
 // SCA-6336 PR 2: Offline Sync's Synced list looks and scrolls the same when
 // older history lives in wal_index.sqlite instead of RAM. Render evidence
 // (R-20261028-01): --dart-define=OMI_RENDER_OUTPUT=<dir> writes the PNGs.
+import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -88,6 +89,17 @@ class _Failing extends _Cold {
   }
 }
 
+/// Serves the first page at once and later ones when [gate] opens.
+class _Slow extends _Cold {
+  _Slow(super.rows);
+  final gate = Completer<void>();
+  @override
+  Future<WalColdPage> coldHistoryPage({WalColdCursor? after, int limit = walColdHistoryPageSize}) async {
+    if (after != null) await gate.future;
+    return super.coldHistoryPage(after: after, limit: limit);
+  }
+}
+
 /// One synced 4-minute recording every 3 hours, newest first, ending an hour ago.
 List<Wal> _history(int count) {
   final newest = DateTime.now().subtract(const Duration(hours: 1)).millisecondsSinceEpoch ~/ 1000;
@@ -120,6 +132,7 @@ class _Syncs {
   bool get isStorageSyncing => false;
   bool get isSdCardSyncing => false;
   void cancelSync() {}
+  void clearUserData() {}
 }
 
 class _WalService implements IWalService {
@@ -306,6 +319,25 @@ void main() {
     expect((await provider.deleteRecordingFiles([RecordingDeleteTarget(stray)])).complete, isFalse,
         reason: 'a row neither listed nor loaded is never deleted');
     expect(syncs.deleted, hasLength(1));
+    provider.dispose();
+  });
+
+  test('sign-out drops loaded history at once, and a late page never lands (F7)', () async {
+    final provider = SyncProvider(walService: _WalService(_Syncs()), startBackgroundSync: false);
+    await provider.initialized;
+    final cold = _Slow(rows.skip(warm).toList());
+    final pager = SyncedHistoryPager(() {})..observe(cold);
+    provider.syncedHistory = pager;
+    await pager.loadMore();
+    final loaded = pager.older.first;
+    final late = pager.loadMore();
+
+    provider.clearUserData();
+    expect(pager.older, isEmpty);
+    expect((pager.hasRows, pager.holds(loaded), pager.summary), (false, false, null));
+    cold.gate.complete();
+    await late;
+    expect(pager.older, isEmpty, reason: 'the signed-out account\'s page arrived after sign-out');
     provider.dispose();
   });
 

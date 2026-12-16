@@ -120,12 +120,18 @@ void main() {
     world.controller.installMobileStandardBatch(lane);
     await world.controller.streamDeviceRecording(device: pendant);
     await world.settle();
-    emit(20, 0); // Ordinary WAL support is established before the Standard batch grant.
-    await world.settle();
+  });
+
+  /// The Standard batch grant, after ordinary WAL frames ([walFirst]) or before the first frame.
+  Future<void> grant({bool walFirst = true}) async {
+    if (walFirst) {
+      emit(20, 0);
+      await world.settle();
+    }
     world.socket!.emitServerMessage(_batchOnly);
     await world.settle();
     await lane.pendingInitialization;
-  });
+  }
 
   tearDown(() async {
     CaptureController.nativeParkForTesting = false;
@@ -184,14 +190,29 @@ void main() {
   }
 
   test('native park entry ends the open Standard batch file; later audio never joins it', () async {
+    await grant();
     await parkNativelyThenUnlock();
     expect(nativeCalls.where((c) => c == 'enterLockedPark'), hasLength(1));
     expectNoFileSpansNative();
   });
 
   test('a native entry retried on proof also ends the open Standard batch file', () async {
+    await grant();
     await parkNativelyThenUnlock(proofLags: true);
     expect(nativeCalls.where((c) => c == 'enterLockedPark'), hasLength(1));
     expectNoFileSpansNative();
+  });
+
+  // #28907 proxy finding: a grant before the first frame left WAL support unset for the whole lock.
+  test('a Standard batch grant before the first frame does not block the park', () async {
+    await grant(walFirst: false);
+    emit(20, 1);
+    await world.settle();
+    expect(lane.eligible, isTrue, reason: 'the batch owns every frame from the first');
+    world.controller.onAppLifecycleChanged(AppLifecycleState.paused);
+    await world.elapse(LockedUplinkPark.debounce);
+    final park = world.controller.lockedUplinkParkForTesting;
+    expect(park.blocker, isNull);
+    expect(park.parked, isTrue);
   });
 }
