@@ -430,6 +430,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
         ? OpusToWavTranscoder(sampleRate: wal.sampleRate, channels: wal.channel)
         : PcmToWavTranscoder(sampleRate: wal.sampleRate, channels: wal.channel);
     final decoded = <({List<Wal> members, List<TranscriptSegment> segments, String engine, double end})>[];
+    Exception? skippedChunk;
     var firstHealthy = 0;
     var segments = <TranscriptSegment>[];
     var end = 0.0;
@@ -485,8 +486,10 @@ class OnDeviceRunner with WidgetsBindingObserver {
           }
           engine = memberEngine;
           end = offset;
-        } on SherpaDecodeQuarantined catch (error) {
-          if (error.scope != SherpaQuarantineScope.chunk) rethrow;
+        } on Exception catch (error) {
+          final quarantined = error is SherpaDecodeQuarantined && error.scope == SherpaQuarantineScope.chunk;
+          if (!quarantined && error is! SherpaShortWindow) rethrow;
+          skippedChunk ??= error;
           // WAL custody is atomic. Leave this entire WAL pending, including any decoded prefix.
           segments.removeRange(segmentStart, segments.length);
           finishHealthyRun(index);
@@ -498,7 +501,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
       await sherpa?.close();
     }
     if (decoded.isEmpty) {
-      if (firstHealthy != 0) throw const SherpaDecodeQuarantined(SherpaQuarantineScope.chunk);
+      if (skippedChunk != null) throw skippedChunk;
       throw const OnDeviceNoSpeech();
     }
     for (final run in decoded) {

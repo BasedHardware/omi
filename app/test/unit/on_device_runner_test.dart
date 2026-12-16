@@ -20,6 +20,7 @@ import 'package:omi/services/on_device/on_device_provenance.dart';
 import 'package:omi/services/on_device/on_device_settings.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/on_device/phone_power_source.dart';
+import 'package:omi/services/on_device/sherpa_batch_engine.dart';
 import 'package:omi/services/on_device/sherpa_decode_guard.dart';
 import 'package:omi/services/on_device/sherpa_on_device_model.dart';
 import 'package:omi/services/wals/backlog_pacing.dart';
@@ -166,12 +167,17 @@ void main() {
     controller.dispose();
   });
 
-  test('a quarantined WAL keeps all its bytes while healthy siblings commit on both sides', () async {
+  Future<void> verifyIsolatedTail({required bool shortTail}) async {
     const start = 1700000000;
     final wals = <Wal>[];
     for (final (name, offset, seconds) in [('before', 0, 1), ('poison', 1, 33), ('after', 34, 2)]) {
       final filename = '$name.bin';
-      await recording(frames: seconds * 100, name: filename);
+      if (shortTail && name == 'poison') {
+        final file = await recording(frames: 3000, name: filename);
+        await file.writeAsBytes([80, 0, 0, 0, ...Uint8List(80)], mode: FileMode.append);
+      } else {
+        await recording(frames: seconds * 100, name: filename);
+      }
       wals.add(Wal(
         timerStart: start + offset,
         device: 'pendant',
@@ -185,6 +191,8 @@ void main() {
         capturedOnDeviceOnly: true,
       ));
     }
+    final pending = File('${directory.path}/poison.bin');
+    final original = await pending.readAsBytes();
     expect(groupOnDeviceWork(wals).single, wals);
     final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {});
     sync.testWals = wals;
@@ -197,6 +205,7 @@ void main() {
       publish: rows.add,
       transcribeChunk: (bytes, _) async {
         final seconds = (bytes.length - 44) / 32000;
+        if (shortTail) decodePcm16Wav(bytes);
         if (seconds == 3) throw const SherpaDecodeQuarantined(SherpaQuarantineScope.chunk);
         return OnDeviceBatchResult(engine: 'synthetic', text: 'window $seconds', words: []);
       },
@@ -210,10 +219,16 @@ void main() {
     expect(rows.last.startedAt?.millisecondsSinceEpoch, (start + 34) * 1000);
     final remaining = (await sync.getAllWals()).where((wal) => wal.onDeviceConversation == null);
     expect(remaining.map((wal) => wal.filePath), ['poison.bin']);
-    expect(File('${directory.path}/poison.bin').existsSync(), isTrue);
+    expect(await pending.readAsBytes(), original);
+    expect(wals[1].onDeviceOnly, isTrue);
     await runner.run(transcribeNow: true);
     expect(rows, hasLength(2));
-  });
+  }
+
+  test('a quarantined WAL keeps all its bytes while healthy siblings commit on both sides',
+      () => verifyIsolatedTail(shortTail: false));
+  test('a short tail keeps its WAL while healthy siblings commit on both sides',
+      () => verifyIsolatedTail(shortTail: true));
 
   test('account change during inference cannot commit or publish', () async {
     await recording(frames: 100);
