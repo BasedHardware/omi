@@ -102,15 +102,17 @@ def unit_coverage(units):
 
 async def prepare_run(store, pending, current, barrier, client, artifacts, units_reader, now):
     previous = pending.get('partial_run')
-    chunks = await run_blocking(
-        storage_executor,
-        list_audio_chunks,
-        pending['owner_id'],
-        pending['conversation_id'],
-        max_count=config.MAX_SOURCES,
-        require_archive=True,
-        source_metadata=True,
-    )
+
+    def list_partial_chunks():
+        return list_audio_chunks(
+            pending['owner_id'],
+            pending['conversation_id'],
+            max_count=config.MAX_SOURCES,
+            require_archive=True,
+            source_metadata=True,
+        )
+
+    chunks = await run_blocking(storage_executor, list_partial_chunks)
     fingerprint = inventory_digest(chunks)
     refusal = await run_blocking(db_executor, continuation_refusal, store, pending)
     if refusal:

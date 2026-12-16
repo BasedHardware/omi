@@ -433,6 +433,20 @@
       "kind": "start_background_task",
       "count": 1,
       "why": "Strictly counting-only shadow packet diff (SCA-5807 / #27622): runs read-only Firestore authority and bounded parallel GCS manifest checks on storage_executor after _covered() completes so backend-sync HTTP latency is unaffected. Bounded to one concurrent task via _slot with a 5 s deadline, tracked in _SHADOW_TASKS, and never alters HTTP answers, custody, or billing; losing an in-flight task at SIGKILL only drops one diagnostic metric sample."
+    },
+    {
+      "path": "utils/other/daily_summary_paged.py",
+      "function": "PagedTick._dispatch",
+      "kind": "asyncio.ensure_future",
+      "count": 1,
+      "why": "Paged daily-recap tick (SCA-6618): one task per in-flight recipient, at most CONCURRENCY (8). PagedTick.run awaits every one (_settle every=True) before the job returns, so none outlives the tick. Losing them at SIGKILL equals losing a legacy barrier batch: the saved frontier is at or below every in-flight uid, so the next tick re-serves them under the per-day recap lock."
+    },
+    {
+      "path": "utils/other/daily_summary_paged.py",
+      "function": "PagedTick._read",
+      "kind": "asyncio.ensure_future",
+      "count": 1,
+      "why": "Paged daily-recap tick (SCA-6618): at most one background recipient read per cohort, so a slow page or retry lookup yields its turn instead of holding other cohorts' dispatches. Each read is bounded by the tick deadline (asyncio.wait_for in PagedTick._query) and PagedTick.run awaits every one (_settle every=True) before the job returns. A read lost at SIGKILL moved no state: the frontier only advances when a finished read is saved."
     }
   ]
 }

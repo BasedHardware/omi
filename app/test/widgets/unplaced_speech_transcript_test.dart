@@ -118,11 +118,13 @@ class _Ble implements CaptureBleListeners {
 
 class _Saves extends NoopCaptureExternalActions {
   final named = <(List<String>, String, (String, String)?)>[];
+  final tapped = <String?>[];
   Completer<void>? held;
   @override
   Future<bool> assignSpeaker(String conversationId, List<String> segmentIds, String personId,
-      {int? speakerId, (String, String)? voice}) async {
+      {int? speakerId, (String, String)? voice, String? tappedSegmentId}) async {
     named.add((segmentIds, personId, voice));
+    tapped.add(tappedSegmentId);
     await held?.future;
     return true;
   }
@@ -182,7 +184,9 @@ void main() {
 
   group('the transcript tab', () {
     Future<ConversationDetailProvider> pump(WidgetTester tester, ServerConversation conversation,
-        {List<Map<String, dynamic>>? saves, List<RecordingLine> otherRecordings = const []}) async {
+        {List<Map<String, dynamic>>? saves,
+        List<Map<String, String>?>? tapped,
+        List<RecordingLine> otherRecordings = const []}) async {
       final detail = ConversationDetailProvider(
         fetchConversation: (_) async => conversation,
         fetchRecording: (_) async => RecordingTranscript([
@@ -190,8 +194,9 @@ void main() {
             RecordingLine('c1', row, scope: row.speakerIdScope, label: row.speaker),
           ...otherRecordings,
         ]),
-        assignRecording: (_, selections, {required personId, required wholeRecording, episodeId}) async {
+        assignRecording: (_, selections, {required personId, required wholeRecording, episodeId, tappedLine}) async {
           saves?.addAll(selections);
+          tapped?.add(tappedLine);
           return const ApiSuccess(1);
         },
       )
@@ -254,6 +259,27 @@ void main() {
         expect(_names(tester), expected, reason: 'and the same after the recording loads');
         await tester.pumpWidget(const SizedBox());
       }
+    });
+
+    testWidgets('a whole-voice save from the naming sheet tells the server which line was tapped', (tester) async {
+      final tapped = <Map<String, String>?>[];
+      final conversation = _conversation([voice('a', 5, 0), voice('b', 6, 10), voice('a2', 5, 20)], speakerIds: [5, 6]);
+      await pump(tester, conversation, tapped: tapped);
+      await tester.tapAt(_namesAt(tester)[2].$2);
+      await tester.pumpAndSettle();
+      // This recording's coverage is unproven, so whole voice starts off; choose it.
+      expect(tester.widget<CheckboxListTile>(find.byType(CheckboxListTile).first).value, isFalse);
+      await tester.tap(find.byType(CheckboxListTile).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('tag_speaker_person_maya')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(tapped, [
+        {'conversation_id': 'c1', 'segment_id': 'a2'}
+      ]);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 5));
     });
 
     testWidgets('naming an unplaced line before the recording loads names only that line', (tester) async {
@@ -499,6 +525,7 @@ void main() {
       expect(people(capture), {'a': null, 'g': 'maya', 'h': null, 'i': null, 'b': null});
       final (ids, person, named) = saves.named.single;
       expect((ids.single, person, named), ('g', 'maya', ('scope', 'BATCH_UNASSIGNED_unit_g')));
+      expect(saves.tapped.single, 'g');
       // The next stretch is somebody else's until told otherwise, the voice's own next line too.
       capture.onSegmentReceived([gap('j', 5, 50), voice('a2', 5, 60)]);
       await tester.pumpAndSettle();

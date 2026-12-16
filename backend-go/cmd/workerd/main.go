@@ -15,6 +15,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/api/idtoken"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncjobs"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
@@ -142,6 +143,9 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 			mux.Handle("POST "+finalizationStatusPath, status)
 		}
 		maintenance.registerSyncFinalizationControls(mux, cfg, idtoken.Validate)
+		if cfg.syncJobs != nil {
+			mux.Handle("POST "+syncjobs.Path, cfg.syncJobs)
+		}
 	}, tlsListener{server: eraseServer, name: "queue erase", cert: cfg.erase.cert, key: cfg.erase.key}, intake)
 }
 

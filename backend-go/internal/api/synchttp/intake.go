@@ -16,6 +16,8 @@ const probeMethod = "PUT"
 // UploadIntake owns custody from the original bytes through the committed
 // session manifest. The slices are borrowed only for the duration of Submit.
 type UploadIntake interface {
+	retrySource
+	PacketEnforced(uid string) bool
 	Preflight(context.Context, apix.Call, Batch) (Admission, error)
 	Submit(context.Context, apix.Call, Batch, [][]byte) (Status, error)
 	LookupUpload(context.Context, apix.Call, string) (Status, error)
@@ -38,7 +40,7 @@ func UploadUnit(p Ports, intake UploadIntake, byokHeaders []string) (apix.Unit, 
 				}
 				switch {
 				case route.Method == probeMethod:
-					return p.uploadProbe(ctx, c, in, intake), nil
+					return p.uploadProbe(ctx, c, in, intake)
 				case route.Pattern == local:
 					return p.receive(ctx, c, in, false, intake), nil
 				default:
@@ -67,35 +69,40 @@ func UploadDeclaration(byokHeaders []string) apix.Unit {
 }
 
 // A 204 asks for the multipart upload. Only an exact committed receipt
-// can answer 202. No probe enrolls, issues a recovery grant or parks an owner.
-func (p Ports) uploadProbe(ctx context.Context, c apix.Call, in apix.Input, intake UploadIntake) output {
+// can answer 202. A retry hint never enrolls or parks an owner.
+func (p Ports) uploadProbe(ctx context.Context, c apix.Call, in apix.Input, intake UploadIntake) (output, error) {
 	q, o := parseProbe(in)
 	if o.Status != 0 {
-		return o
+		return o, nil
 	}
 	if in.Header("X-Omi-Wal-Receipt") != "lookup" {
-		if q.Recovery != "" || q.Session != "" || p.ticketTTL(c.Tenant(), q) > 0 || p.validHandle(c.Tenant(), q) {
-			return workerError(ErrUnavailable)
+		if q.Recovery != "" && q.Recovery != "prepare" {
+			return workerError(ErrUnavailable), nil
 		}
-		return reply(204, nil)
+		// Even an empty coverage header takes precedence over a retry handle.
+		if len(in.HeaderValues("X-Omi-Wal-Coverage")) != 0 {
+			q.Handle = ""
+		}
+		p.PacketDiff = intake.PacketEnforced(c.Tenant())
+		return p.retryProbe(ctx, c, q, intake)
 	}
 	if o := p.throttle(ctx, c, "Receipt lookup throttled", true); o.Status != 0 {
-		return o
+		return o, nil
 	}
 	for i, f := range q.Files {
 		if strings.ContainsAny(f.Name, "/\n") || i > 0 && q.Files[i-1].Name == f.Name {
-			return detail(422, "Invalid receipt lookup")
+			return detail(422, "Invalid receipt lookup"), nil
 		}
 	}
 	status, err := intake.LookupUpload(ctx, c, p.identity(c.Tenant(), q.Files))
 	if err != nil {
-		return workerError(err)
+		return workerError(err), nil
 	}
 	if !SessionHandle(status.JobID) || status.Reason == "batch_artifact_missing" ||
 		(status.State != "queued" && status.State != "processing" && status.State != "completed") {
-		return reply(204, nil)
+		return reply(204, nil), nil
 	}
-	return start(status, true)
+	return start(status, true), nil
 }
 
 // OrdinaryWAL excludes shapes whose custody needs a different authority.

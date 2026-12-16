@@ -282,6 +282,13 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
     | _BATCH_PIPELINE_LISTEN_ONLY,
     "prod": frozenset(
         {
+            # Listen admits listend peers on its WebSocket receiver.
+            "LISTEN_EDGE_ENABLED",
+            "LISTEN_EDGE_TRUSTED_CIDRS",
+            # Listen selects the pushd destination and shadow cohort at session start.
+            "LISTEN_PUSHD_ROUTE_MODE",
+            "LISTEN_PUSHD_MIRROR_PERCENT",
+            "HOSTED_PUSHD_API_URL",
             # SCA-6184 preserves the epoch on Listen during A4. Pusher does not run the late-sweep reconciler.
             "FIRESTORE_MIGRATION_EPOCH",
             # SCA-4790: the first-week summary guarantee serves the listen server only.

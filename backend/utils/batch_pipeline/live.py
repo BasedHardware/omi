@@ -404,6 +404,7 @@ def retained_record_units(
     allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
     references, start, end, previous_pcm = [], None, None, b''
     capture_origin = None
+    fragment_memo = None
     for index, chunk in enumerate(chunks):
         ref = {
             'path': chunk['path'],
@@ -445,6 +446,14 @@ def retained_record_units(
             if decoded_tail is not None and decoded_tail.get('chunk') is chunk:
                 ref, pcm = dict(decoded_tail['ref']), decoded_tail['pcm']
             else:
+                if (
+                    fragment_memo is None
+                    and chunk.get('storage_class') == 'COLDLINE'
+                    and chunk.get('raw_offset_samples') is not None
+                    and default_on('BATCH_COLDLINE_FRAGMENT_REUSE_ENABLED')
+                    and default_on('BATCH_COLDLINE_DECODE_REUSE_ENABLED')
+                ):
+                    fragment_memo = ReadMemo(max_bytes=4 * 1024 * 1024)
                 pcm = read_reference(
                     client,
                     ref,
@@ -454,6 +463,7 @@ def retained_record_units(
                     key,
                     source_metadata=True,
                     listed_source=chunk,
+                    fragment_memo=fragment_memo,
                     record_source_proof=record_source_proof,
                     record_raw_sha256=True,
                 )
@@ -789,15 +799,12 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     # A failed raw-archive listing raises (drain retries in 60 s) rather than
     # admitting a recording whose later packs are silently missing.
     _admission_stage.set('discovery')
-    chunks = await run_blocking(
-        storage_executor,
-        list_audio_chunks,
-        uid,
-        conversation_id,
-        max_count=4096,
-        require_archive=True,
-        source_metadata=True,
-    )
+
+    # Keep the workload on the worker stack for HTTP read attribution.
+    def list_admission_chunks():
+        return list_audio_chunks(uid, conversation_id, max_count=4096, require_archive=True, source_metadata=True)
+
+    chunks = await run_blocking(storage_executor, list_admission_chunks)
     if not chunks:
         raise ValueError('retained capture not durable yet')
     seed = WorkItem(
@@ -828,11 +835,15 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         record_source_proof=True,
         unit_seconds=300 if finish_route is not None else 3600,
     )
+
+    def next_admission_unit():
+        return next(iterator, None)
+
     units = []
     try:
         # Advancing the generator downloads retained objects. Keep that leaf
         # I/O off the smaller sync pool used by serving and sync coordinators.
-        while unit := await run_blocking(storage_executor, next, iterator, None):
+        while unit := await run_blocking(storage_executor, next_admission_unit):
             units.append(unit)
             if len(units) > 128:
                 raise ValueError('retained capture unit budget exceeded')

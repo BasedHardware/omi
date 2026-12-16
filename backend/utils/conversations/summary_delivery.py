@@ -704,6 +704,11 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
             closed_latency=closed_latency,
             go_batch_latency=go_batch_latency,
             **({'batch_rollout_closed': batch_closed} if batch_closed is not None else {}),
+            **(
+                {'batch_rollout_session_ok': batch_source[0]}
+                if rich and batch_source and not existing.get(batch_rollout.SESSION_ERROR_RECEIPT)
+                else {}
+            ),
             population='ordinary_sync' if ordinary_sync else 'other',
             # v3 rows publish a preview first; their notes commit owns the observation.
             processed=(
@@ -798,9 +803,9 @@ def emit(receipt: Row | None) -> None:
     if receipt['present'] and receipt.get('go_batch_latency') is not None:
         CLOSED_LATENCY.labels(receipt['lane'], 'go', 'batch_session').observe(receipt['go_batch_latency'])
     if receipt.get('batch_rollout_closed') is not None:
-        engine, outcome, seconds = receipt['batch_rollout_closed']
-        batch_rollout.observe_session(engine, 'ok')
-        batch_rollout.observe_closed_to_summary(engine, outcome, seconds)
+        batch_rollout.observe_closed_to_summary(*receipt['batch_rollout_closed'])
+    if receipt.get('batch_rollout_session_ok') is not None:
+        batch_rollout.observe_session(receipt['batch_rollout_session_ok'], 'ok')
     if receipt['present']:
         observe_processed(receipt['lane'], receipt.get('processed'))
         if receipt.get('ambient_seconds') is not None:

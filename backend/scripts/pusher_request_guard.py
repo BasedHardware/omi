@@ -227,20 +227,39 @@ def candidate_selector(pod_hash):
     return f'{SELECTOR},pod=~"{WORKLOAD}-{pod_hash}-[a-z0-9]+"'
 
 
-def candidate_scrapes(rows, start, initial, survivors):
+def candidate_counters(prometheus, window, end):
+    """Keep sample timestamps so a startup offset cannot hide an interior gap."""
+    counters = {}
+    buckets = {"+Inf"}
+    for metric, label in ((METRIC, "status_class"), (f"{LATENCY}_count", None), (f"{LATENCY}_bucket", "le")):
+        for row in query_rows(prometheus.query(metric + window, end), "matrix"):
+            pod = row["metric"]["pod"]
+            key = row["metric"][label] if label else None
+            if label == "le":
+                buckets.add(key)
+            series = counters.setdefault(pod, {})
+            if (label, key) in series:
+                raise IncompletePodTelemetry("Duplicate candidate counter series")
+            series[label, key] = [count(t) for t, _ in row["values"]]
+    expected = {(None, None)} | {("status_class", status) for status in STATUS_CLASSES} | {("le", le) for le in buckets}
+    for series in counters.values():
+        if series.keys() != expected or any(ts != series[None, None] for ts in series.values()):
+            raise IncompletePodTelemetry("Candidate status and histogram series do not align")
+    return {pod: series[None, None] for pod, series in counters.items()}
+
+
+def candidate_scrapes(rows, start, initial, survivors, counters):
     """Keep departed targets in the cohort, even when their last scrape is stale."""
     end = start + WINDOW_SECONDS
     stable = initial & survivors
-    samples = {}
+    pods = set()
     times = set()
     for row in rows:
         pod = row["metric"]["pod"]
         successful = [count(t) for t, value in row["values"] if count(value) == 1]
-        # increase() cannot measure a single scrape. A stable pod with
-        # fewer than two samples still fails the coverage check below.
-        if len(successful) < 2:
+        if not successful:
             continue
-        if pod in samples:
+        if pod in pods:
             raise IncompletePodTelemetry("Duplicate candidate scrape series")
         if pod in stable and (
             len(successful) < MIN_WINDOW_SAMPLES
@@ -248,20 +267,19 @@ def candidate_scrapes(rows, start, initial, survivors):
             or end - successful[-1] > MAX_SAMPLE_AGE_SECONDS
         ):
             raise IncompletePodTelemetry("Incomplete full-window candidate scrapes")
-        samples[pod] = len(successful)
-        times.update(successful)
-    # Even complete turnover must leave continuous evidence through the window.
+        # Managed Prometheus can emit up before the first counter sample on
+        # a new target. Only that first successful scrape may be absent.
+        measured = counters.get(pod, [])
+        if len(measured) < 2:  # increase() would silently omit this pod.
+            raise IncompletePodTelemetry("Insufficient candidate counter samples")
+        if measured != successful and (pod in initial or measured != successful[1:]):
+            raise IncompletePodTelemetry("Candidate counters do not cover successful scrapes")
+        pods.add(pod)
+        times.update(measured)
     boundaries = [start, *sorted(times), end]
-    if not stable.issubset(samples) or any(b - a > MAX_SAMPLE_AGE_SECONDS for a, b in zip(boundaries, boundaries[1:])):
+    if not stable.issubset(pods) or any(b - a > MAX_SAMPLE_AGE_SECONDS for a, b in zip(boundaries, boundaries[1:])):
         raise IncompletePodTelemetry("Missing candidate cohort scrapes")
-    return samples
-
-
-def coverage_query(selector):
-    # These three families have distinct label sets (status_class, none, le).
-    families = (METRIC, f"{LATENCY}_count", f"{LATENCY}_bucket")
-    counts = " or ".join(f"count_over_time({metric}{{{selector}}}[{WINDOW_MINUTES}m])" for metric in families)
-    return f"min by (pod, le) ({counts})"
+    return pods
 
 
 def observe_candidate(start, pod_hash, initial, survivors):
@@ -273,17 +291,8 @@ def observe_candidate(start, pod_hash, initial, survivors):
     scrapes = query_rows(prometheus.query(f"up{window}", end), "matrix")
     if not scrapes:
         raise NoRequestRows("No candidate scrapes")
-    samples = candidate_scrapes(scrapes, start, initial, survivors)
-    pods = set(samples)
-    # Check each bucket across pods so a missing histogram cannot silently
-    # exclude an evicted pod from the cohort p95.
-    coverage = {}
-    for row in vector(prometheus.query(coverage_query(selector), end)):
-        # count_over_time also returns single-scrape targets omitted by increase().
-        if row["metric"]["pod"] in pods:
-            coverage.setdefault(row["metric"].get("le"), []).append(row)
-    if not {None, "+Inf"}.issubset(coverage) or any(pod_values(rows, pods) != samples for rows in coverage.values()):
-        raise IncompletePodTelemetry("Candidate metrics do not cover successful scrapes")
+    counters = candidate_counters(prometheus, window, end)
+    pods = candidate_scrapes(scrapes, start, initial, survivors, counters)
     http = f"sum by (pod, status_class) (increase({METRIC}{window}))"
     latency = f"sum by (pod) (increase({LATENCY}_count{window}))"
     observation = summarize(prometheus, start, selector, pods, vector(prometheus.query(http, end)), latency)

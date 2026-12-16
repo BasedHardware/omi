@@ -103,6 +103,7 @@ func (b *batch) uploadUnit(received clock.Clock) (apix.Unit, error) {
 		ProtectedUID: protected, AccountWriterEnabled: os.Getenv("BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED") == "true"}
 	batchEnabled := os.Getenv("BATCH_PIPELINE_ENABLED") == "true"
 	intake := &syncintake.Store{
+		Waits:        syncintake.NewWaitPolicy(b.redis, os.LookupEnv),
 		ProtectedUID: protected, Enabled: b.uploadReady && batchEnabled && owners.AccountWriterEnabled,
 		CheckRamp: sessionstore.CheckExternalRamp, Handback: owners.Handback,
 		Enroll: func(ctx context.Context, a docstore.Live, upload synchttp.Batch) (int64, error) {

@@ -862,10 +862,11 @@ def ios_review_sampling_builds(rest_call) -> list[str]:
 def ios_beta_group_sampling_builds(rest_call, group_id: str) -> list[str]:
     """Exact build numbers still installable in the external beta group.
 
-    Promoting build N+1 does not remove build N from the group, so testers on
-    N keep sending telemetry; keep every installable group build in the iOS
-    canaryBuilds list instead of dropping it to 2% sampling. A truncated or
-    unreadable listing fails closed (the caller holds).
+    Beta membership only. Never pass this list to PostHog canaryBuilds: it keeps
+    every unexpired build for 90 days, including builds already at 100% on the
+    App Store, and once exempted the whole installed iOS base from the 2%
+    sampler (SCA-3665). A truncated or unreadable listing fails closed (the
+    caller holds).
     """
     # Expired builds stay listed in the group (the public group has hundreds),
     # so follow pagination up to a hard cap; an unfinished listing holds.
@@ -960,17 +961,12 @@ def promote_ios_beta(
     except BETA_READBACK_ERRORS as exc:
         return f"ios-beta=hold (cannot reconcile iOS sampling: {exc})"
     if candidate is None:
-        try:
-            canary_set.extend(ios_beta_group_sampling_builds(rest_call, ios_external_beta_group(rest_call, target_group)))
-        except BETA_READBACK_ERRORS as exc:
-            return f"ios-beta=hold (cannot reconcile iOS beta group sampling: {exc})"
         if not _sync_canary_builds(canary_set, platform="ios", dry_run=dry_run):
             return "ios-beta=hold (PostHog sampling reconciliation failed)"
         return f"ios-beta=nothing (no processed TestFlight build newer than live {live_ver or 'none'})"
 
     try:
         group_id = ios_external_beta_group(rest_call, target_group)
-        canary_set.extend(ios_beta_group_sampling_builds(rest_call, group_id))
         already, installable, reason, _ = ios_beta_readback(rest_call, candidate.build_id, group_id)
     except BETA_READBACK_ERRORS as exc:
         return f"ios-beta=hold (beta readback unavailable: {exc})"
@@ -1568,21 +1564,13 @@ def run_ios(
             else:
                 _complete_phased_release(live_id)
                 review_builds = [ios_version_build_number(v.id) for v in (*state.in_flight, *state.pending)]
-                try:
-                    # Keep every installable external beta (Everyone) build sampled while
-                    # pruning the completed rollout (same rule as promote-beta).
-                    beta_builds = ios_beta_group_sampling_builds(
-                        _asc_rest_json, ios_external_beta_group(_asc_rest_json, IOS_PUBLIC_BETA_GROUP)
-                    )
-                except BETA_READBACK_ERRORS as exc:
-                    beta_builds = None
-                    log(f"PostHog pruning deferred: external beta group builds are unreadable ({exc})")
-                if beta_builds is not None and all(review_builds):
-                    review_builds.extend(beta_builds)
+                # Prune the completed rollout: only builds still in review or the next
+                # candidate keep the canary exemption, never the TestFlight beta group.
+                if all(review_builds):
                     if state.candidate:
                         review_builds.append(str(state.candidate.build_number))
                     _sync_canary_builds(review_builds, platform="ios", dry_run=False)
-                elif beta_builds is not None:
+                else:
                     log("PostHog pruning deferred: a production review build is unreadable")
                 log("released the live phased rollout to everyone (jump to 100%)")
                 jump_note = "released to everyone (jump to 100%)"

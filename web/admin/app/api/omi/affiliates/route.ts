@@ -5,7 +5,7 @@ import {
   pendingRows,
   GoAffProRateLimit,
   GoAffProError,
-  GOAFFPRO_PERMISSION_MESSAGE,
+  GOAFFPRO_ROSTER_PERMISSION_MESSAGE,
   errorSummary,
   rateLimitResponse,
 } from "@/lib/goaffpro";
@@ -186,7 +186,7 @@ export async function GET(request: NextRequest) {
     return authResult.json(
       {
         error: permissionDenied
-          ? GOAFFPRO_PERMISSION_MESSAGE
+          ? GOAFFPRO_ROSTER_PERMISSION_MESSAGE
           : "Unable to load affiliates. Try refreshing.",
         ...(permissionDenied ? { permission_denied: true } : {}),
       },

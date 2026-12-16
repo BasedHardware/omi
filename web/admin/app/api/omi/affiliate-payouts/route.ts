@@ -4,7 +4,7 @@ import { requireScope } from "@/lib/auth";
 import {
   goaffproGet,
   pendingRows,
-  usdCents,
+  usdMicros,
   goaffproPost,
   GoAffProRateLimit,
   GoAffProError,
@@ -139,7 +139,9 @@ export async function GET(request: NextRequest) {
       // Keep the pending list to a single GoAffPro request.
       const enriched = await Promise.all(
         pending
-          .filter((p) => p.pending >= 10 && !blocked.has(p.affiliate_id))
+          .filter(
+            (p) => p.payable_cents >= 1000 && !blocked.has(p.affiliate_id)
+          )
           .map(async (p) => {
             let stripeAccountId = destination(p.payment_details_data);
             if (stripeAccountId) {
@@ -230,7 +232,7 @@ export async function POST(request: NextRequest) {
       const pendingEntry = pendingRows(pendingRes.pending).find(
         (entry) => entry.affiliate_id === affiliate_id
       );
-      if (!pendingEntry || pendingEntry.pending < 10) {
+      if (!pendingEntry || pendingEntry.payable_cents < 1000) {
         return authResult.json(
           { error: "No pending amount above minimum threshold" },
           { status: 400 }
@@ -238,6 +240,7 @@ export async function POST(request: NextRequest) {
       }
 
       const amount = pendingEntry.pending;
+      const cents = pendingEntry.payable_cents;
       const stripeAccountId = destination(pendingEntry.payment_details_data);
       if (!stripeAccountId) {
         return authResult.json(
@@ -288,11 +291,11 @@ export async function POST(request: NextRequest) {
       if (!Array.isArray(unpaid.transactions))
         throw new Error("Missing unpaid transactions");
       const txIds = new Set<number>();
-      let unpaidCents = 0;
-      const cents = usdCents(amount);
+      // Sum GoAffPro's exact amounts; Stripe receives the total rounded down.
+      let unpaidMicros = 0;
       for (const tx of unpaid.transactions) {
         const txId = Number(tx.tx_id);
-        const txCents = usdCents(tx.amount);
+        const txMicros = usdMicros(tx.amount);
         if (
           !["number", "string"].includes(typeof tx.tx_id) ||
           !/^\d+$/.test(String(tx.tx_id)) ||
@@ -303,8 +306,8 @@ export async function POST(request: NextRequest) {
           !/^\d+$/.test(String(tx.affiliate_id)) ||
           Number(tx.affiliate_id) !== affiliate_id ||
           tx.currency !== "USD" ||
-          txCents === null ||
-          !Number.isSafeInteger(unpaidCents + txCents)
+          txMicros === null ||
+          !Number.isSafeInteger(unpaidMicros + txMicros)
         ) {
           return authResult.json(
             {
@@ -315,9 +318,9 @@ export async function POST(request: NextRequest) {
           );
         }
         txIds.add(txId);
-        unpaidCents += txCents;
+        unpaidMicros += txMicros;
       }
-      if (!txIds.size || cents === null || unpaidCents !== cents) {
+      if (!txIds.size || unpaidMicros !== pendingEntry.pending_micros) {
         return authResult.json(
           {
             error: "Payout transactions changed. Refresh and review again.",
@@ -359,7 +362,8 @@ export async function POST(request: NextRequest) {
           items: [
             {
               affiliate_id: Number(affiliate_id),
-              amount,
+              // GoAffPro's own exact balance, not the rounded-down transfer.
+              amount: pendingEntry.pending_micros / 1_000_000,
               tx_ids: Array.from(txIds),
               payment_method: "stripe",
               payment_note: `Stripe transfer ${transfer.id}`,

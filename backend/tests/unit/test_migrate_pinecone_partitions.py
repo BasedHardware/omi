@@ -46,7 +46,7 @@ def test_inventory_does_not_register_missing_owner(args, key, monkeypatch):
 
 
 @pytest.fixture
-def receipts(args, tmp_path):
+def receipts(args, tmp_path, monkeypatch):
     def artifact(name, content):
         path = tmp_path / name
         cli.atomic_json(path, content)
@@ -98,6 +98,7 @@ def receipts(args, tmp_path):
         cli.atomic_json(args.test_user_proof, proof)
 
     persist()
+    monkeypatch.setattr(cli, '_running_operator_commit', lambda: fleet['implementation_commit'])
     return fleet, proof, persist
 
 
@@ -153,6 +154,40 @@ def test_pilot_proof_commit_must_match_proof(args, receipts, pilot_commit):
     fleet['pilot_proof_commit'] = pilot_commit
     persist()
     with pytest.raises(cli.OperatorGateError):
+        cli.production_gate(args, ['owner'])
+
+
+@pytest.mark.parametrize('running', ['c' * 40, ''])
+def test_running_operator_commit_must_equal_reviewed_commit(args, receipts, monkeypatch, running):
+    monkeypatch.setattr(cli, '_running_operator_commit', lambda: running)
+    with pytest.raises(cli.OperatorGateError, match='running operator must be a clean checkout'):
+        cli.production_gate(args, ['owner'])
+
+
+def test_running_operator_commit_requires_clean_checkout(tmp_path):
+    def git(*argv):
+        return subprocess.run(['git', *argv], cwd=tmp_path, check=True, capture_output=True, text=True).stdout.strip()
+
+    assert cli._running_operator_commit(tmp_path) == ''
+    git('init', '-q')
+    (tmp_path / 'op.py').write_text('x = 1\n')
+    git('add', 'op.py')
+    git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'op')
+    assert cli._running_operator_commit(tmp_path) == git('rev-parse', 'HEAD')
+    (tmp_path / 'op.py').write_text('x = 2\n')
+    assert cli._running_operator_commit(tmp_path) == ''
+    git('checkout', '-q', 'op.py')
+    (tmp_path / 'shadow.py').write_text('')
+    assert cli._running_operator_commit(tmp_path) == ''
+
+
+@pytest.mark.parametrize('pilot', [True, False])
+def test_proof_must_name_target_index(args, receipts, pilot):
+    fleet, proof, persist = receipts
+    proof['index_name'] = 'other-index'
+    persist()
+    args.pilot = pilot
+    with pytest.raises(cli.OperatorGateError, match='target index'):
         cli.production_gate(args, ['owner'])
 
 

@@ -7,6 +7,10 @@
          before any PATCH. Reconcile differing Hog source, inputs, names and warehouse
          should_sync. Execution order and untracked functions require manual repair.
 
+canaryBuilds is written by the mobile release train. A legal live value (at most
+2 ios:<build> and 2 android:<build> entries, on the keep-list function only) is left
+alone; anything else is drift and is cleared to "" (SCA-3665).
+
 Stdlib only. The key comes from POSTHOG_PERSONAL_API_KEY and is never printed.
 Hog function inputs are read from the detail endpoint; the list endpoint omits them.
 """
@@ -15,6 +19,7 @@ import datetime as dt
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -22,6 +27,9 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'contracts/analytics/posthog.json'
 DEFAULT_HOST = 'https://us.posthog.com'
+CANARY_KEY = 'canaryBuilds'
+CANARY_CAP = 2
+CANARY_ENTRY = re.compile(r'^(ios|android):[1-9][0-9]*$')
 
 
 class Client:
@@ -80,6 +88,27 @@ def same_number(a, b):
         return a == b
 
 
+def canary_legal(value, allowed):
+    """True when a live canaryBuilds value is one the Hog would honour, or empty."""
+    entries = [e.strip().lower() for e in str(value or '').split(',') if e.strip()]
+    if not entries:
+        return True
+    if not allowed or not all(CANARY_ENTRY.fullmatch(e) for e in entries):
+        return False
+    return all(sum(e.startswith(f'{p}:') for e in entries) <= CANARY_CAP for p in ('ios', 'android'))
+
+
+def canary_change(fn, live):
+    """A change clearing an illegal live canaryBuilds, or None."""
+    if CANARY_KEY not in (live.get('inputs') or {}):
+        return None
+    have = live_value(live, CANARY_KEY)
+    allowed = fn['kind'] == 'keep_list' and fn.get('hog_canary_exempt') is True
+    if canary_legal(have, allowed):
+        return None
+    return {'target': fn['id'], 'field': f'inputs.{CANARY_KEY}', 'live': have, 'desired': ''}
+
+
 def diff(config, live_functions, live_list, live_schemas):
     """Return [{target, field, live, desired}] between config and fetched live state."""
     changes = []
@@ -110,6 +139,9 @@ def diff(config, live_functions, live_list, live_schemas):
                 equal = same_number(have, want) if key == 'percentage' else have == want
             if not equal:
                 changes.append({'target': fn['id'], 'field': f'inputs.{key}', 'live': have, 'desired': want})
+        canary = canary_change(fn, live)
+        if canary:
+            changes.append(canary)
     for live in live_list:
         if live.get('type', 'transformation') == 'transformation' and live['id'] not in managed and not live.get('deleted'):
             changes.append({'target': live['id'], 'field': 'untracked', 'live': live.get('name'), 'desired': None})
@@ -228,7 +260,12 @@ def main(argv=None):
                 # The inputs PATCH replaces the entire object. Read the dynamic
                 # canaryBuilds value again immediately before writing.
                 latest = client.get(path)
-                fn_changes = [change for change in changes if change['target'] == target]
+                fn_changes = [change for change in changes
+                              if change['target'] == target and change['field'] != f'inputs.{CANARY_KEY}']
+                canary = canary_change(next(f for f in config['functions'] if f['id'] == target), latest)
+                fn_changes += [canary] if canary else []
+                if not fn_changes:
+                    continue
                 body = patch_bodies(config, {target: latest}, fn_changes)[(kind, target)]
         else:
             path = f'/api/projects/{project}/external_data_schemas/{target}/'

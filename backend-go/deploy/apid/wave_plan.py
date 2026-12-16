@@ -116,6 +116,10 @@ def paths(w: dict) -> list[str]:
     return sorted({url_path(r) for r in w['routes']})
 
 
+def incumbent(w: dict) -> str:
+    return canary.ROOT + w.get('incumbentBackendService', canary.CONTRACT['incumbentBackendService'])
+
+
 def rule(w: dict, weight: int) -> dict:
     """One path rule carries the whole wave, so a stage is a single rule and so is its inverse."""
     if weight == 100:
@@ -160,10 +164,12 @@ def description(name: str) -> str:
 def managed() -> list[dict]:
     """apid's rules for `urlmap.convert`: update-policy and every wave, with their route-rule slots."""
     return [{'paths': [canary.PATH], 'priority': canary.PRIORITY, 'description': canary.DESCRIPTION},
-            *({'paths': paths(w), 'priority': priority(n), 'description': description(n)} for n, w in WAVES.items())]
+            *({'paths': paths(w), 'priority': priority(n), 'description': description(n)} for n, w in WAVES.items() if 'incumbentBackendService' not in w)]
 
 
 def _path_mode(w: dict) -> None:
+    if 'incumbentBackendService' in w:
+        raise ValueError('path rules cannot express a method-only split over an incumbent rule')
     bad = [p for p in paths(w) if not urlmap.path_rule_expressible(p)]
     bad += [f"{r['method']} {url_path(r)} {sorted(predicates(r))}" for r in w['routes'] if predicates(r)]
     bad += [f"guard {g['method']} {url_path(g)}" for g in w.get('guards', [])]
@@ -180,19 +186,20 @@ def _under(path: str, prefix_rule: str) -> bool:
 
 
 def current_weight(snapshot: dict, name: str) -> int:
-    """The wave's live stage. Refuses drift, collisions and paths that do not reach `backend`."""
+    """The wave's live stage. Refuses drift, collisions and paths that do not reach their incumbent."""
     w = wave(name)
     own = set(paths(w))
     matcher = canary._matcher(snapshot)
     if urlmap.mode(matcher) == 'route':
         return urlmap.managed_weight(matcher, routes(w), priority(name), description(name), stages(w),
-                                     canary.INCUMBENT, canary.TARGET, guards(w), guard_priority(name))
+                                     incumbent(w), canary.TARGET, guards(w), guard_priority(name),
+                                     method_only='incumbentBackendService' in w)
     rules = matcher.get('pathRules', [])
     touching = [r for r in rules if own & set(r['paths'])]
     try:
         _path_mode(w)
     except ValueError:
-        if touching:
+        if touching and ('incumbentBackendService' not in w or any(r.get('service') != incumbent(w) for r in touching)):
             raise
         return 0  # path rules cannot hold this wave, so it is not live; planning it still refuses
     others = [r for r in rules if r not in touching]
@@ -449,8 +456,8 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffi
     matcher = canary._matcher({**snapshot, 'pathMatchers': matchers})
     if urlmap.mode(matcher) == 'route':
         planned = urlmap.managed_plan(
-            matcher, routes(w), priority(name), description(name), to_weight, canary.INCUMBENT, canary.TARGET,
-            guards(w), guard_priority(name))
+            matcher, routes(w), priority(name), description(name), to_weight, incumbent(w), canary.TARGET,
+            guards(w), guard_priority(name), method_only='incumbentBackendService' in w)
         matchers[matchers.index(matcher)] = planned
         if name == 'status-poll' and to_weight:
             # The regex quota is shared across every path matcher on this URL map.
@@ -734,16 +741,19 @@ def _captures(template: str, prefix: str) -> bool:
 def audit(apid_routes: list[dict], python_routes: list[dict]) -> tuple[list[str], list[str]]:
     """Static checks against fresh dumps from the admitted SHA: (problems, path_rule_unsafe).
 
-    apid_routes: `go run ./cmd/apid --dump-routes --mode=read-only` (backend-go).
+    apid_routes: the production --mode=routes dump (see README).
     python_routes: [{"method", "path"}] for every route of the FastAPI app behind `backend`.
 
-    Problems block the wave on route rules: every (method, path) must be mounted read-only in
+    Problems block the wave on route rules: every (method, path) must be mounted in
     apid and served by Python, and a prefix may capture no other Python route of the same
     method. path_rule_unsafe lists Python routes of another method on a wave path (or under its
     prefix); a path rule would move them, so such a wave waits for route rules.
     """
     problems, unsafe = [], []
     mountable = {(r['method'], r['path']): r for r in apid_routes if r['mountable_in_mode']}
+    writable = {(r['unit'], r['method'], r['path']) for r in apid_routes if r.get('writable')}
+    if writable != {('user-migration', 'POST', '/v1/users/migration/batch-requests')}:
+        problems.append('expected only POST /v1/users/migration/batch-requests writable in user-migration')
     readable_units = {r['unit'] for r in mountable.values()}
     served = {(r['method'], _norm(r['path'])) for r in python_routes}
     seen: dict[str, str] = {}

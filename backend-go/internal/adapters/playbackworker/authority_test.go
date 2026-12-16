@@ -14,7 +14,8 @@ import (
 
 func TestLockOwnership(t *testing.T) {
 	s := store{Config{Redis: redistest.Open(t, os.Getenv), Stage: "dev"}}
-	j := job{Conversation: redistest.Unique(t, "conv"), FileID: "conversation"}
+	var j job
+	j.Conversation, j.FileID = redistest.Unique(t, "conv"), "conversation"
 	ctx := t.Context()
 	token, err := s.acquire(ctx, j)
 	if err != nil {
@@ -37,7 +38,7 @@ func TestLockOwnership(t *testing.T) {
 func TestVersionFence(t *testing.T) {
 	bench := docstoretest.Open(t)
 	s := store{Config{Docs: bench.Store, Redis: redistest.Open(t, os.Getenv), Stage: redistest.Unique(t, "dev"),
-		CheckWrite: func(context.Context, string, string) error { return nil }, Cutover: func(context.Context, string) (bool, error) { return false, nil }}}
+		CheckWrite: func(context.Context, string, string) error { return nil }, Cutover: func(*docstore.Tx, string) (bool, error) { return false, nil }}}
 	data, _ := fixture(t)
 	ctx := t.Context()
 	for id, d := range map[string]doc{"c": data.owner, "r": data.recordings["r"]} {

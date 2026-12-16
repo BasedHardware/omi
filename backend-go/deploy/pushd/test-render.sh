@@ -42,6 +42,33 @@ if grep -qE '^kind: (Service|Ingress)$|secretKeyRef|iam[.]gke[.]io|FIRESTORE_|RE
   exit 1
 fi
 
+grep -qF '{name: PUSHD_MAX_SESSIONS, value: "1000"}' <<<"$shadow"
+
+# Upgrades reusing pre-Service values must preserve the exact dark Deployment.
+upgrade="$(render --is-upgrade --set enabled=true --set-string "image.digest=$digest" --set service=null)"
+test "$upgrade" = "$shadow"
+
+# Mirror routing and trigger authentication are independent opt-ins.
+test -z "$(render --set service.enabled=true --set sharedSecretName=mirror)"
+fails "service.enabled: expected a boolean" --set-string service.enabled=false
+mirror=(--set enabled=true --set-string "image.digest=$digest" --set service.enabled=true)
+service="$(render "${mirror[@]}" --show-only templates/service.yaml)"
+grep -Fxq 'kind: Service' <<<"$service"
+grep -Fxq '  name: prod-omi-pushd' <<<"$service"
+grep -Fxq '  type: ClusterIP' <<<"$service"
+grep -A2 -Fx '  selector:' <<<"$service" | grep -Fxq '    app.kubernetes.io/name: pushd'
+grep -A2 -Fx '  selector:' <<<"$service" | grep -Fxq '    app.kubernetes.io/instance: prod-omi-pushd'
+grep -Fxq '      port: 8080' <<<"$service"
+grep -Fxq '      targetPort: http' <<<"$service"
+if grep -Eq 'annotations:|[nN]odePort|LoadBalancer|secretKeyRef|PUSHER_SHARED_SECRET' <<<"$(render "${mirror[@]}")"; then
+  echo "mirror routing must stay internal and credential-free by default" >&2
+  exit 1
+fi
+authenticated="$(render "${mirror[@]}" --set sharedSecretName=mirror)"
+test "$(grep -cF 'secretKeyRef:' <<<"$authenticated")" = 1
+grep -A2 -Fx '            - name: PUSHER_SHARED_SECRET' <<<"$authenticated" |
+  grep -Fq 'secretKeyRef: {name: "mirror", key: PUSHER_SHARED_SECRET}'
+
 # Live settings: Redis from one Secret, read-only Firestore identity, prod database.
 live="$(render --set enabled=true --set-string "image.digest=$digest" --set settings=live \
   --set redisSecret=prod-omi-pushd-redis --set firestoreServiceAccount=omi-pushd@based-hardware.iam.gserviceaccount.com)"
@@ -59,8 +86,18 @@ fi
 runtime=pushd-runtime@based-hardware.iam.gserviceaccount.com
 serve=(--set enabled=true --set-string "image.digest=$digest" --set mode=serve --set settings=live
   --set redisSecret=prod-omi-pushd-redis --set custody=live)
+fails "512Mi fits 13 sessions" "${serve[@]}"
+fails "512Mi fits 13 sessions" "${serve[@]}" --set maxSessions=14
+fails "positive integer maxSessions" "${serve[@]}" --set maxSessions=0
+fails "positive integer maxSessions" "${serve[@]}" --set maxSessions=1.5
+fails "whole Mi or Gi" "${serve[@]}" --set resources.limits.memory=512M
+fails "1Gi fits 32 sessions" "${serve[@]}" --set resources.limits.memory=1Gi --set maxSessions=33
+render "${serve[@]}" --set resources.limits.memory=1Gi --set maxSessions=32 >/dev/null
+serve+=(--set maxSessions=13)
 custody="$(render "${serve[@]}" --set firestoreServiceAccount=reader@example.com)"
 grep -qF '{name: PUSHD_CUSTODY, value: "live"}' <<<"$custody"
+grep -qE 'terminationGracePeriodSeconds: 90$' <<<"$custody"
+grep -qE 'terminationGracePeriodSeconds: 65$' <<<"$(render "${serve[@]}" --set shutdownGraceSeconds=0 --set drainTimeoutSeconds=15)"
 grep -qFx '      serviceAccountName: prod-omi-pushd' <<<"$custody"
 grep -qFx "    iam.gke.io/gcp-service-account: \"$runtime\"" <<<"$custody"
 test "$(grep -cF 'iam.gke.io/gcp-service-account:' <<<"$custody")" = 1
