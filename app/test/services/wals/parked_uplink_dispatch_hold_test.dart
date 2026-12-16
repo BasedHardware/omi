@@ -15,6 +15,18 @@ import 'package:omi/utils/reliability_experiments.dart';
 // SCA-9445 review F8: the park was checked before the drain, not at the request. A pass already queued on
 // the upload mutex when the phone parked still sent, and so did its later batches and receipt reads.
 
+/// A file whose size read waits for the test (the gate's async sizing before dispatch).
+class _SlowFile implements File {
+  _SlowFile(this.path, this.size);
+  @override
+  final String path;
+  final Future<int> size;
+  @override
+  Future<int> length() => size;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class _Env implements EnvFields {
   @override
   String get apiBaseUrl => 'https://api.omi.me/';
@@ -170,5 +182,71 @@ void main() {
     await tester.pump();
     await pass;
     expect(reads, readsBeforePark, reason: 'nor after the drain');
+  });
+
+  // Astra pre-release review of #28889, finding 3: the windows left after the mutex check.
+  test('a park that begins while the gate sizes the request sends nothing', () async {
+    final sent = <String>[];
+    var parked = false;
+    final gate = SyncUploadGate(
+      limiter: SyncRateLimiter.instance,
+      fairUseStatusLoader: () async => null,
+      telemetryEmitter: (_, __) {},
+      dispatchHeld: () => parked,
+      uploader: (files,
+          {onUploadProgress,
+          conversationId,
+          captureEvidence,
+          recordingSessionId,
+          audioStartSeconds,
+          audioEndSeconds,
+          claimLiveCapture = false,
+          geolocation}) async {
+        sent.add(files.single.path);
+        return UploadFilesResult.queued('job');
+      },
+    );
+    final size = Completer<int>();
+    final upload = gate.upload([_SlowFile('/wals/batch.bin', size.future)]);
+    await pumpEventQueue();
+    parked = true; // The pass held the mutex unparked; the park begins during the size read.
+    size.complete(80);
+    await expectLater(upload, throwsA(isA<SyncParkedUplinkHeldException>()));
+    expect(sent, isEmpty);
+  });
+
+  test('a park that begins during the post-drain refresh reads no receipts', () async {
+    var parked = false, drained = false, inRefresh = false, reads = 0, readsAtPark = -1;
+    final refreshing = Completer<void>();
+    Future<RecordingTransferDrainResult> drain() async {
+      drained = true;
+      return const RecordingTransferDrainResult(attempted: true, failed: false, needsReconciliation: true);
+    }
+
+    coordinator = RecordingTransferCoordinator(
+      reconcile: () async => reads++,
+      discover: () async {},
+      refreshPending: () {
+        if (!drained || inRefresh) return Future.value();
+        parked = true; // The park begins during the post-drain refresh.
+        inRefresh = true;
+        readsAtPark = reads;
+        return refreshing.future;
+      },
+      drain: drain,
+      drainLiveCapture: drain,
+      autoUploadEnabled: () => true,
+      scheduleCooldown: (_, __) => fail('a held pass is not a retry'),
+    );
+    addTearDown(coordinator.dispose);
+    coordinator.setForeground(false);
+    coordinator.holdsBacklogForParkedUplink = () => parked;
+    final pass = coordinator.wake(WakeTrigger.mobileBatchReady);
+    await pumpEventQueue();
+    expect(inRefresh, isTrue, reason: 'the pass is in its post-drain refresh');
+    refreshing.complete();
+    await pass;
+    expect(reads, readsAtPark, reason: 'no receipt read once the park began');
+    expect(coordinator.heldDispatches, 1);
   });
 }
