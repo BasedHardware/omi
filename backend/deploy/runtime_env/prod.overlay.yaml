@@ -2769,8 +2769,8 @@ overlay:
             secret: REDIS_DB_PASSWORD
             version: latest
         env:
-          # Rollback: set explicitly to '7200' because job deploys merge env vars.
-          DAILY_SUMMARY_COHORT_MAX_AGE_SECONDS: {value: '64800', category: config}
+          # SCA-9328 stop bound 2026-12-16: 64800 stalled the 03:00Z cohort and starved later cohorts; 7200 until the recap throughput fix lands.
+          DAILY_SUMMARY_COHORT_MAX_AGE_SECONDS: {value: '7200', category: config}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
