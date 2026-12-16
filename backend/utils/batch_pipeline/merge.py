@@ -708,7 +708,7 @@ class OrderedMerge:
             gate['gone_first'] = False
             owner = tx.get('owners', key)
             pin = read_pin(owner)
-            records_only = pin.engine == 'go' and pin.permits_reserved_recording(owner)
+            records_only = pin.engine in ('go', 'to_python') and pin.permits_reserved_recording(owner)
             gate['engine_fenced'] = not pin.merges_python and not records_only
             if gate['engine_fenced']:
                 return None

@@ -149,7 +149,7 @@ def _reserve_record(monkeypatch, store, uid, during_stage=None):
 
 
 @pytest.mark.parametrize('engine', ['to_go', 'go'])
-@pytest.mark.parametrize('rollback', [False, True])
+@pytest.mark.parametrize('rollback', ['open', 'closed', 'parked', 'parking_during_stage'])
 async def test_external_go_sync_and_reserved_live_record_finish_independently(monkeypatch, caplog, engine, rollback):
     uid = 'synthetic'
     store: Any = MemoryStore()
@@ -160,12 +160,20 @@ async def test_external_go_sync_and_reserved_live_record_finish_independently(mo
     failures = (batch_rollout.go_admission_required, batch_rollout.custody_conflict)
     before = [counter._value.get() for counter in failures]
     sync_content, posts, handle = await _sync_upload(monkeypatch, uid, store, owner)
-    if rollback:
-        # No further sync upload to initiate handback. The durable pin is still Go.
+    if rollback != 'open':
+        # No further sync upload to finish handback.
         monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 0)
         assert go_batch.external_batch_rollback_active()
 
-    content, segment, pending, staged, target = _reserve_record(monkeypatch, store, uid)
+    def park():
+        pin.update(batch_engine='to_python', go_batch_handback_cursor='b' * 64)
+        store.rows[owner].update(pin)
+
+    if rollback == 'parked':
+        park()
+    content, segment, pending, staged, target = _reserve_record(
+        monkeypatch, store, uid, park if rollback == 'parking_during_stage' else None
+    )
     await live.drain_recordings(store)
     assert 'event=batch_live_admission outcome=retry' not in caplog.text
     assert store.rows['jobs', segment]['state'] == 'ready'
@@ -189,7 +197,7 @@ async def test_external_go_sync_and_reserved_live_record_finish_independently(mo
     assert [counter._value.get() for counter in failures] == before
 
 
-@pytest.mark.parametrize('race', ['reseal', 'handback', 'ambiguous'])
+@pytest.mark.parametrize('race', ['reseal', 'malformed', 'ambiguous'])
 async def test_external_pin_rechecks_custody_after_staging(monkeypatch, race):
     uid = 'synthetic'
     store: Any = MemoryStore()
@@ -201,8 +209,8 @@ async def test_external_pin_rechecks_custody_after_staging(monkeypatch, race):
     def race_with_staging():
         if race == 'reseal':
             store.rows['conversations', 'synthetic/record']['record_upload_revision'] += 1
-        elif race == 'handback':
-            store.rows[owner]['batch_engine'] = 'to_python'
+        elif race == 'malformed':
+            store.rows[owner].update(batch_engine='to_python', go_batch_external=1)
         else:
             store.rows[ledger] = {
                 'engine': 'go',
@@ -217,8 +225,10 @@ async def test_external_pin_rechecks_custody_after_staging(monkeypatch, race):
         assert await live.admit_recording(store, pending) == {'outcome': 'busy', 'job_id': 'held'}
         assert store.rows[ledger]['submit_state'] == 'ambiguous'
     else:
-        refusal = GoAdmissionRequired if race == 'handback' else ValueError
-        with pytest.raises(refusal, match='owner admission belongs to Go' if race == 'handback' else 'barrier changed'):
+        refusal = GoAdmissionRequired if race == 'malformed' else ValueError
+        with pytest.raises(
+            refusal, match='owner admission belongs to Go' if race == 'malformed' else 'barrier changed'
+        ):
             await live.admit_recording(store, pending)
         assert ledger not in store.rows
     assert store.rows['jobs', segment]['state'] == 'record_pending'

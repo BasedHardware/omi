@@ -1097,6 +1097,7 @@ async def test_custody_fence_old_partial_pass_then_bytes_land_is_rerun(source, a
         {'batch_engine': 'go', 'batch_engine_epoch': 3},
         {'batch_engine': 'to_go', 'batch_engine_epoch': 3, 'go_batch_external': True},
         {'batch_engine': 'go', 'batch_engine_epoch': 3, 'go_batch_external': True},
+        {'batch_engine': 'to_python', 'batch_engine_epoch': 3, 'go_batch_external': True},
     ],
 )
 async def test_frames_fill_interior_gap_after_complete_seal_and_schedule_real_work(
@@ -1272,7 +1273,9 @@ async def test_record_probe_keeps_each_windows_speech(monkeypatch, speech_first,
 
 
 @pytest.mark.parametrize('marker', [{}, {'go_batch_external': True}])
-async def test_partial_page_cannot_cross_go_parent_custody(source, audio, marker):
+@pytest.mark.parametrize('engine', ['to_go', 'go', 'to_python'])
+@pytest.mark.parametrize('claim', [{'engine': 'go'}, {'batch_go': {}}])
+async def test_partial_page_cannot_cross_go_parent_custody(source, audio, marker, engine, claim):
     store, client, _ = source
     audio.add(100)
     assert finish(source) == 'partial_finished'
@@ -1280,9 +1283,9 @@ async def test_partial_page_cannot_cross_go_parent_custody(source, audio, marker
     parent = pending(source)
     page = record_partial.page_content(parent['partial_run'])
     owner = record_partial.owner_key('synthetic')
-    client.rows[('batch_pipeline_dev_owners', owner)] = {'batch_engine': 'go', 'batch_engine_epoch': 3, **marker}
+    client.rows[('batch_pipeline_dev_owners', owner)] = {'batch_engine': engine, 'batch_engine_epoch': 3, **marker}
     key = 'synthetic/' + parent['record_content_id']
-    store.run(lambda tx: tx.put('content', key, {'engine': 'go', 'kind': 'native_record', 'job_id': 'held'}))
+    store.run(lambda tx: tx.put('content', key, {**claim, 'kind': 'native_record', 'job_id': 'held'}))
     await audio.drain()
     assert not store.run(lambda tx: tx.get('content', 'synthetic/' + page))
     assert pending(source)['state'] == 'record_pending'
