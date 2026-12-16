@@ -594,6 +594,10 @@ abstract class DeviceConnection {
   /// `null` when unknown, unsupported, or not yet probed.
   bool? get rtcValidAtConnect => null;
 
+  /// Whether this device was already locally paired on this phone before this
+  /// connection ran `_markDevicePaired`. `null` when unknown.
+  bool? get wasLocallyPairedBeforeConnect => null;
+
   int get ringEffectiveCaps => lastRingInfo?.effectiveCaps ?? 0;
 
   bool get ringLivePersistEnabled => false;

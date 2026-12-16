@@ -220,8 +220,10 @@ class _PendantRingDevice implements DeviceConnection {
     required this.writeSeq,
     required this.recordTimestamp,
     this.firmware = '3.0.24',
+    this.serialNumber = 'A1B2C3D4E5F60708',
     this.caps = 0x0F,
     this.rtcValidAtConnectValue = false,
+    this.wasLocallyPairedBeforeConnectValue = false,
     this.rtcValidNow = true,
     this.ringId = 0x1122334455667788,
     this.dropOnReadCall,
@@ -232,9 +234,10 @@ class _PendantRingDevice implements DeviceConnection {
   int writeSeq;
   final int Function(int seq) recordTimestamp;
   final String firmware;
-  final String serialNumber = 'A1B2C3D4E5F60708';
+  final String? serialNumber;
   final int caps;
   final bool? rtcValidAtConnectValue;
+  final bool? wasLocallyPairedBeforeConnectValue;
   final bool rtcValidNow;
   final int ringId;
   int? dropOnReadCall;
@@ -260,6 +263,9 @@ class _PendantRingDevice implements DeviceConnection {
 
   @override
   bool? get rtcValidAtConnect => rtcValidAtConnectValue;
+
+  @override
+  bool? get wasLocallyPairedBeforeConnect => wasLocallyPairedBeforeConnectValue;
 
   @override
   Future<BleAudioCodec> getAudioCodec() async => BleAudioCodec.opus;
@@ -501,6 +507,39 @@ void main() {
       await conn.disconnect();
       await PendantRingCustody.shared.flush();
     });
+
+    test('captures wasLocallyPairedBeforeConnect from pre-existing pairedDeviceIds before connect', () async {
+      // Fresh pairing: pairedDeviceIds is empty
+      final freshTransport = _FakeConnectTransport(
+        infoPayload: _v1InfoPayload(readSeq: 0, writeSeq: 0),
+        statusPayload: _statusPayload(unread: 0, rtcValid: 0),
+      );
+      final freshConn = OmiDeviceConnection(
+        BtDevice(id: 'conn-dev-1', name: 'Omi', type: DeviceType.omi, rssi: -45, firmwareRevision: '3.0.24'),
+        freshTransport,
+      );
+      await freshConn.connect();
+      await PendantRingCustody.shared.flush();
+      expect(freshConn.wasLocallyPairedBeforeConnect, isFalse);
+      await freshConn.disconnect();
+      await PendantRingCustody.shared.flush();
+
+      // Upgrading user: pairedDeviceIds already contains this device id
+      await SharedPreferencesUtil().saveStringList('pairedDeviceIds:test-user-1', ['conn-dev-1']);
+      final existingTransport = _FakeConnectTransport(
+        infoPayload: _v1InfoPayload(readSeq: 0, writeSeq: 0),
+        statusPayload: _statusPayload(unread: 0, rtcValid: 0),
+      );
+      final existingConn = OmiDeviceConnection(
+        BtDevice(id: 'conn-dev-1', name: 'Omi', type: DeviceType.omi, rssi: -45, firmwareRevision: '3.0.24'),
+        existingTransport,
+      );
+      await existingConn.connect();
+      await PendantRingCustody.shared.flush();
+      expect(existingConn.wasLocallyPairedBeforeConnect, isTrue);
+      await existingConn.disconnect();
+      await PendantRingCustody.shared.flush();
+    });
   });
 
   group('pairing-state HTTP helper and session cache', () {
@@ -606,6 +645,8 @@ void main() {
     test(
         'Scenario 1: brand-new 3.0.24 full of 0x80000000 records skips all WALs, reclaims via ADVANCE_ID, then marks paired',
         () async {
+      const fixedNowMs = 1796100060000;
+      const recentCreatedIso = '2026-11-30T23:00:00Z';
       final calls = <({String deviceKey, bool markPaired, int readSeqAtCall})>[];
       final ring = _PendantRingDevice(
         readSeq: 0,
@@ -616,16 +657,26 @@ void main() {
       final tracker = DevicePairingStateTracker(
         fetcher: ({required deviceKey, firmwareVersion, required markPaired}) async {
           calls.add((deviceKey: deviceKey, markPaired: markPaired, readSeqAtCall: ring.readSeq));
-          return DevicePairingState(previouslyPaired: markPaired);
+          return DevicePairingState(
+            previouslyPaired: markPaired,
+            accountCreatedAt: DateTime.fromMillisecondsSinceEpoch(fixedNowMs, isUtc: true)
+                .subtract(const Duration(hours: 1))
+                .toIso8601String(),
+          );
         },
       );
       final local = _TestLocalSync();
       final wal = makeRingWal(ring);
-      final sync = RingStorageSyncImpl(_TestListener(), pairingState: tracker)
+      final sync = RingStorageSyncImpl(
+        _TestListener(),
+        pairingState: tracker,
+        clock: () => DateTime.fromMillisecondsSinceEpoch(fixedNowMs),
+      )
         ..testConnection = ring
         ..testCustody = newCustody()
         ..testWindowRecords = 5
         ..testLiveMarkSettle = Duration.zero;
+      expect(recentCreatedIso, isNotEmpty);
       sync.setLocalSync(local);
       sync.setDevice(ring.device);
       sync.testWals = [wal];
@@ -646,6 +697,7 @@ void main() {
     });
 
     test('Scenario 1b: mid-pass BLE drop never calls mark_paired: true prematurely', () async {
+      const fixedNowMs = 1796100060000;
       final calls = <bool>[];
       final ring = _PendantRingDevice(
         readSeq: 0,
@@ -658,12 +710,21 @@ void main() {
       final tracker = DevicePairingStateTracker(
         fetcher: ({required deviceKey, firmwareVersion, required markPaired}) async {
           calls.add(markPaired);
-          return DevicePairingState(previouslyPaired: markPaired);
+          return DevicePairingState(
+            previouslyPaired: markPaired,
+            accountCreatedAt: DateTime.fromMillisecondsSinceEpoch(fixedNowMs, isUtc: true)
+                .subtract(const Duration(hours: 1))
+                .toIso8601String(),
+          );
         },
       );
       final local = _TestLocalSync();
       final wal = makeRingWal(ring);
-      final sync = RingStorageSyncImpl(_TestListener(), pairingState: tracker)
+      final sync = RingStorageSyncImpl(
+        _TestListener(),
+        pairingState: tracker,
+        clock: () => DateTime.fromMillisecondsSinceEpoch(fixedNowMs),
+      )
         ..testConnection = ring
         ..testCustody = newCustody()
         ..testWindowRecords = 5
@@ -719,6 +780,7 @@ void main() {
         () async {
       final calls = <bool>[];
       const validTsBase = 1796100000;
+      final now = DateTime.fromMillisecondsSinceEpoch(validTsBase * 1000 + 60000, isUtc: true);
       final ring = _PendantRingDevice(
         readSeq: 100,
         writeSeq: 112,
@@ -729,7 +791,10 @@ void main() {
       final tracker = DevicePairingStateTracker(
         fetcher: ({required deviceKey, firmwareVersion, required markPaired}) async {
           calls.add(markPaired);
-          return DevicePairingState(previouslyPaired: markPaired);
+          return DevicePairingState(
+            previouslyPaired: markPaired,
+            accountCreatedAt: now.subtract(const Duration(hours: 2)).toIso8601String(),
+          );
         },
       );
       final local = _TestLocalSync();
@@ -766,6 +831,7 @@ void main() {
     test('Scenario 2b: lazy record-level 0x80000000 detection works even when rtcValidAtConnect is true', () async {
       final calls = <bool>[];
       const validTsBase = 1796100000;
+      final now = DateTime.fromMillisecondsSinceEpoch(validTsBase * 1000 + 60000, isUtc: true);
       final ring = _PendantRingDevice(
         readSeq: 0,
         writeSeq: 6,
@@ -776,7 +842,10 @@ void main() {
       final tracker = DevicePairingStateTracker(
         fetcher: ({required deviceKey, firmwareVersion, required markPaired}) async {
           calls.add(markPaired);
-          return DevicePairingState(previouslyPaired: markPaired);
+          return DevicePairingState(
+            previouslyPaired: markPaired,
+            accountCreatedAt: now.subtract(const Duration(hours: 2)).toIso8601String(),
+          );
         },
       );
       final local = _TestLocalSync();
@@ -971,6 +1040,334 @@ void main() {
       expect(localValid.added.fold<int>(0, (s, w) => s + w.totalFrames), 40);
       expect(validRing.readSeq, 4);
       expect(calls, [false, true]);
+    });
+
+    test(
+        'Guard 1: previously_paired==false with first_device_paired_at==null and >24h (or null) account_created_at fails safe (preserves all records, defers mark_paired)',
+        () async {
+      const nowMs = 1796100060000;
+      final nowUtc = DateTime.fromMillisecondsSinceEpoch(nowMs, isUtc: true);
+      final cases = <String?>[
+        nowUtc.subtract(const Duration(hours: 25)).toIso8601String(),
+        null,
+      ];
+      for (var idx = 0; idx < cases.length; idx++) {
+        final createdAt = cases[idx];
+        final calls = <bool>[];
+        final ring = _PendantRingDevice(
+          readSeq: 0,
+          writeSeq: 6,
+          ringId: 0x2233445566778800 + idx,
+          rtcValidAtConnectValue: false,
+          rtcValidNow: false,
+          recordTimestamp: (seq) => RingProtocol.recordTimestampUptimeFlag | (seq + 1),
+        );
+        final tracker = DevicePairingStateTracker(
+          fetcher: ({required deviceKey, firmwareVersion, required markPaired}) async {
+            calls.add(markPaired);
+            return DevicePairingState(
+              previouslyPaired: false,
+              firstDevicePairedAt: null,
+              accountCreatedAt: createdAt,
+            );
+          },
+        );
+        final local = _TestLocalSync();
+        final wal = makeRingWal(ring);
+        final sync = RingStorageSyncImpl(
+          _TestListener(),
+          pairingState: tracker,
+          clock: () => nowUtc,
+        )
+          ..testConnection = ring
+          ..testCustody = newCustody()
+          ..testLiveMarkSettle = Duration.zero;
+        sync.setLocalSync(local);
+        sync.setDevice(ring.device);
+        sync.testWals = [wal];
+
+        await sync.syncAll();
+
+        expect(local.added.fold<int>(0, (s, w) => s + w.totalFrames), 60);
+        expect(ring.readSeq, 6);
+        expect(ring.advances.any((a) => a.$1 == 6), isTrue);
+        // mark_paired: true is deferred because 0x80000000 records were preserved.
+        expect(calls, [false]);
+      }
+    });
+
+    test(
+        'Guard 2: previously_paired==false with first_device_paired_at!=null (replacement pendant on existing account) skips & ADVANCE_IDs leading 0x80000000 prefix and marks paired',
+        () async {
+      const validTsBase = 1796100000;
+      final nowUtc = DateTime.fromMillisecondsSinceEpoch(validTsBase * 1000 + 60000, isUtc: true);
+      final calls = <bool>[];
+      final ring = _PendantRingDevice(
+        readSeq: 0,
+        writeSeq: 8,
+        rtcValidAtConnectValue: false,
+        recordTimestamp: (seq) =>
+            seq < 4 ? (RingProtocol.recordTimestampUptimeFlag | (seq + 1)) : (validTsBase + (seq - 4) * 10),
+      );
+      final tracker = DevicePairingStateTracker(
+        fetcher: ({required deviceKey, firmwareVersion, required markPaired}) async {
+          calls.add(markPaired);
+          return DevicePairingState(
+            previouslyPaired: markPaired,
+            firstDevicePairedAt: '2026-10-01T00:00:00Z',
+            accountCreatedAt: '2025-01-01T00:00:00Z',
+          );
+        },
+      );
+      final local = _TestLocalSync();
+      final wal = makeRingWal(ring);
+      final sync = RingStorageSyncImpl(
+        _TestListener(),
+        pairingState: tracker,
+        clock: () => nowUtc,
+      )
+        ..testConnection = ring
+        ..testCustody = newCustody()
+        ..testLiveMarkSettle = Duration.zero;
+      sync.setLocalSync(local);
+      sync.setDevice(ring.device);
+      sync.testWals = [wal];
+
+      await sync.syncAll();
+
+      expect(ring.advances.any((a) => a.$1 == 4 && a.$2 == ring.ringId), isTrue);
+      expect(ring.readSeq, 8);
+      expect(local.added.fold<int>(0, (s, w) => s + w.totalFrames), 40);
+      expect(local.added.first.downloadSeqStart, 4);
+      expect(calls, [false, true]);
+    });
+
+    test(
+        'Guard 3: wasLocallyPairedBeforeConnect==true with previously_paired==false preserves all 0x80000000 records and defers mark_paired until next clean pass',
+        () async {
+      const validTsBase = 1796100000;
+      final nowUtc = DateTime.fromMillisecondsSinceEpoch(validTsBase * 1000 + 60000, isUtc: true);
+      final calls = <bool>[];
+      final ring = _PendantRingDevice(
+        readSeq: 0,
+        writeSeq: 6,
+        rtcValidAtConnectValue: false,
+        wasLocallyPairedBeforeConnectValue: true,
+        rtcValidNow: false,
+        recordTimestamp: (seq) => RingProtocol.recordTimestampUptimeFlag | (seq + 1),
+      );
+      final tracker = DevicePairingStateTracker(
+        fetcher: ({required deviceKey, firmwareVersion, required markPaired}) async {
+          calls.add(markPaired);
+          return DevicePairingState(
+            previouslyPaired: markPaired,
+            firstDevicePairedAt: '2026-10-01T00:00:00Z',
+            accountCreatedAt: nowUtc.subtract(const Duration(hours: 1)).toIso8601String(),
+          );
+        },
+      );
+      final local = _TestLocalSync();
+      final wal = makeRingWal(ring);
+      final sync = RingStorageSyncImpl(
+        _TestListener(),
+        pairingState: tracker,
+        clock: () => nowUtc,
+      )
+        ..testConnection = ring
+        ..testCustody = newCustody()
+        ..testLiveMarkSettle = Duration.zero;
+      sync.setLocalSync(local);
+      sync.setDevice(ring.device);
+      sync.testWals = [wal];
+
+      await sync.syncAll();
+
+      // Zero skip: all 60 frames preserved and mark_paired: true deferred.
+      expect(local.added.fold<int>(0, (s, w) => s + w.totalFrames), 60);
+      expect(ring.readSeq, 6);
+      expect(calls, [false]);
+
+      // Subsequent clean valid-UTC pass populates paired_pendants on server.
+      final cleanRing = _PendantRingDevice(
+        readSeq: 6,
+        writeSeq: 10,
+        rtcValidAtConnectValue: true,
+        wasLocallyPairedBeforeConnectValue: true,
+        recordTimestamp: (seq) => validTsBase + seq * 10,
+      );
+      sync.testConnection = cleanRing;
+      sync.testWals = [makeRingWal(cleanRing)];
+      await sync.syncAll();
+      expect(local.added.fold<int>(0, (s, w) => s + w.totalFrames), 100);
+      expect(cleanRing.readSeq, 10);
+      expect(calls, [false, true]);
+    });
+
+    test('Guard 4: missing serialNumber (ephemeral UUID fallback only) fails safe without skipping or marking paired',
+        () async {
+      var calls = 0;
+      final ring = _PendantRingDevice(
+        readSeq: 0,
+        writeSeq: 6,
+        serialNumber: null,
+        rtcValidAtConnectValue: false,
+        rtcValidNow: false,
+        recordTimestamp: (seq) => RingProtocol.recordTimestampUptimeFlag | (seq + 1),
+      );
+      final tracker = DevicePairingStateTracker(
+        fetcher: ({required deviceKey, firmwareVersion, required markPaired}) async {
+          calls++;
+          return const DevicePairingState(
+            previouslyPaired: false,
+            firstDevicePairedAt: '2026-10-01T00:00:00Z',
+          );
+        },
+      );
+      final local = _TestLocalSync();
+      final wal = makeRingWal(ring);
+      final sync = RingStorageSyncImpl(
+        _TestListener(),
+        pairingState: tracker,
+        clock: () => DateTime.fromMillisecondsSinceEpoch(1796100060000),
+      )
+        ..testConnection = ring
+        ..testCustody = newCustody()
+        ..testLiveMarkSettle = Duration.zero;
+      sync.setLocalSync(local);
+      sync.setDevice(ring.device);
+      sync.testWals = [wal];
+
+      await sync.syncAll();
+
+      expect(calls, 0);
+      expect(local.added.fold<int>(0, (s, w) => s + w.totalFrames), 60);
+      expect(ring.readSeq, 6);
+    });
+
+    test(
+        'Guard 5: mixed 0x80000000 prefix -> valid UTC -> trailing 0x80000000 skips ONLY leading prefix and preserves valid UTC + trailing 0x80000000',
+        () async {
+      const validTsBase = 1796100000;
+      final nowUtc = DateTime.fromMillisecondsSinceEpoch(validTsBase * 1000 + 60000, isUtc: true);
+      final calls = <bool>[];
+      final ring = _PendantRingDevice(
+        readSeq: 100,
+        writeSeq: 112,
+        rtcValidAtConnectValue: false,
+        recordTimestamp: (seq) {
+          if (seq < 104) return RingProtocol.recordTimestampUptimeFlag | (seq - 100 + 1);
+          if (seq < 108) return validTsBase + (seq - 104) * 10;
+          return RingProtocol.recordTimestampUptimeFlag | (seq - 108 + 50);
+        },
+      );
+      final tracker = DevicePairingStateTracker(
+        fetcher: ({required deviceKey, firmwareVersion, required markPaired}) async {
+          calls.add(markPaired);
+          return DevicePairingState(
+            previouslyPaired: markPaired,
+            accountCreatedAt: nowUtc.subtract(const Duration(hours: 1)).toIso8601String(),
+          );
+        },
+      );
+      final local = _TestLocalSync();
+      final wal = makeRingWal(ring);
+      final sync = RingStorageSyncImpl(
+        _TestListener(),
+        pairingState: tracker,
+        clock: () => nowUtc,
+      )
+        ..testConnection = ring
+        ..testCustody = newCustody()
+        ..testLiveMarkSettle = Duration.zero;
+      sync.setLocalSync(local);
+      sync.setDevice(ring.device);
+      sync.testWals = [wal];
+
+      await sync.syncAll();
+
+      // Only [100, 104) skipped; [104, 108) valid-UTC and [108, 112) trailing 0x80000000 preserved (80 frames).
+      expect(ring.advances.any((a) => a.$1 == 104 && a.$2 == ring.ringId), isTrue);
+      expect(ring.advances.any((a) => a.$1 == 112 && a.$2 == ring.ringId), isTrue);
+      expect(ring.readSeq, 112);
+      expect(local.added.length, 2);
+      expect(local.added.fold<int>(0, (s, w) => s + w.totalFrames), 80);
+      expect(local.added[0].downloadSeqStart, 104);
+      expect(local.added[0].downloadSeqEnd, 108);
+      expect(local.added[1].downloadSeqStart, 108);
+      expect(local.added[1].downloadSeqEnd, 112);
+      expect(calls, [false, true]);
+    });
+
+    test('Guard 6: normal valid-UTC pass and <10s ring discovery mark device paired once per session', () async {
+      const validTsBase = 1796100000;
+      final nowUtc = DateTime.fromMillisecondsSinceEpoch(validTsBase * 1000 + 60000, isUtc: true);
+      final calls = <bool>[];
+      final tracker = DevicePairingStateTracker(
+        fetcher: ({required deviceKey, firmwareVersion, required markPaired}) async {
+          calls.add(markPaired);
+          return const DevicePairingState(previouslyPaired: true);
+        },
+      );
+
+      // 6a: Normal valid-UTC pass with rtcValidAtConnect == true marks paired once and caches across reconnects.
+      final ring = _PendantRingDevice(
+        readSeq: 0,
+        writeSeq: 4,
+        rtcValidAtConnectValue: true,
+        recordTimestamp: (seq) => validTsBase + seq * 10,
+      );
+      final local = _TestLocalSync();
+      final sync = RingStorageSyncImpl(
+        _TestListener(),
+        pairingState: tracker,
+        clock: () => nowUtc,
+      )
+        ..testConnection = ring
+        ..testCustody = newCustody()
+        ..testLiveMarkSettle = Duration.zero;
+      sync.setLocalSync(local);
+      sync.setDevice(ring.device);
+      sync.testWals = [makeRingWal(ring)];
+
+      await sync.syncAll();
+      expect(local.added.fold<int>(0, (s, w) => s + w.totalFrames), 40);
+      expect(calls, [true]);
+
+      // Second pass in same session uses cache (0 additional HTTP calls).
+      ring.writeSeq = 8;
+      sync.testWals = [makeRingWal(ring)];
+      await sync.syncAll();
+      expect(local.added.fold<int>(0, (s, w) => s + w.totalFrames), 80);
+      expect(calls, [true]);
+
+      // 6b: <10s ring in refreshWalsFromDevice() with rtcValidAtConnect == true marks paired for new session.
+      tracker.clearCache();
+      final smallCalls = <bool>[];
+      final smallTracker = DevicePairingStateTracker(
+        fetcher: ({required deviceKey, firmwareVersion, required markPaired}) async {
+          smallCalls.add(markPaired);
+          return DevicePairingState(previouslyPaired: markPaired);
+        },
+      );
+      final smallRing = _PendantRingDevice(
+        readSeq: 0,
+        writeSeq: 5, // ~2.5s (<10s)
+        rtcValidAtConnectValue: true,
+        recordTimestamp: (seq) => validTsBase + seq * 10,
+      );
+      final smallSync = RingStorageSyncImpl(
+        _TestListener(),
+        pairingState: smallTracker,
+        clock: () => nowUtc,
+      )
+        ..testConnection = smallRing
+        ..testCustody = newCustody()
+        ..testLiveMarkSettle = Duration.zero;
+      smallSync.setLocalSync(_TestLocalSync());
+      smallSync.setDevice(smallRing.device);
+
+      await smallSync.refreshWalsFromDevice();
+      expect(smallCalls, [false, true]);
     });
   });
 }

@@ -13,19 +13,46 @@ typedef DevicePairingStateFetcher = Future<DevicePairingState?> Function({
   required bool markPaired,
 });
 
+/// Resolved pairing key together with whether it comes from the stable
+/// hardware serial number (DIS `0x2A25`) rather than an ephemeral local ID.
+class ResolvedDevicePairingKey {
+  const ResolvedDevicePairingKey({
+    required this.deviceKey,
+    required this.isStableHardwareSerial,
+  });
+
+  final String deviceKey;
+  final bool isStableHardwareSerial;
+}
+
+/// Resolves the canonical pairing key for a device, distinguishing stable
+/// hardware serial numbers from ephemeral fallback identifiers (e.g. iOS BLE UUIDs).
+ResolvedDevicePairingKey? resolveDevicePairingKeyInfo(
+  BtDevice? primary, {
+  BtDevice? secondary,
+  String? fallbackId,
+}) {
+  final stable = normalizeDevicePairingKey(primary?.serialNumber) ?? normalizeDevicePairingKey(secondary?.serialNumber);
+  if (stable != null) {
+    return ResolvedDevicePairingKey(deviceKey: stable, isStableHardwareSerial: true);
+  }
+  final fallback = normalizeDevicePairingKey(primary?.id) ??
+      normalizeDevicePairingKey(secondary?.id) ??
+      normalizeDevicePairingKey(fallbackId);
+  if (fallback != null) {
+    return ResolvedDevicePairingKey(deviceKey: fallback, isStableHardwareSerial: false);
+  }
+  return null;
+}
+
 /// Resolves the canonical pairing key for a device, preferring the hardware
 /// serial number when available so reinstalls and cross-phone switches match.
 String? resolveDevicePairingKey(
   BtDevice? primary, {
   BtDevice? secondary,
   String? fallbackId,
-}) {
-  return normalizeDevicePairingKey(primary?.serialNumber) ??
-      normalizeDevicePairingKey(secondary?.serialNumber) ??
-      normalizeDevicePairingKey(primary?.id) ??
-      normalizeDevicePairingKey(secondary?.id) ??
-      normalizeDevicePairingKey(fallbackId);
-}
+}) =>
+    resolveDevicePairingKeyInfo(primary, secondary: secondary, fallbackId: fallbackId)?.deviceKey;
 
 /// Session-scoped in-memory cache around [checkOrMarkDevicePairingState].
 ///
@@ -47,6 +74,20 @@ class DevicePairingStateTracker {
 
   final Map<({String uid, String deviceKey}), DevicePairingState> _pairedCache = {};
   final Map<({String uid, String deviceKey}), Future<DevicePairingState?>> _inFlight = {};
+  final Set<({String uid, String deviceId})> _locallyPairedBeforeConnect = {};
+
+  void noteLocallyPairedBeforeConnect({required String uid, required String deviceId}) {
+    final normalizedId = normalizeDevicePairingKey(deviceId);
+    if (uid.isEmpty || normalizedId == null) return;
+    _locallyPairedBeforeConnect.add((uid: uid, deviceId: normalizedId));
+  }
+
+  bool wasLocallyPairedBeforeConnect(String deviceId) {
+    final normalizedId = normalizeDevicePairingKey(deviceId);
+    final uid = _currentUid();
+    if (uid.isEmpty || normalizedId == null) return false;
+    return _locallyPairedBeforeConnect.contains((uid: uid, deviceId: normalizedId));
+  }
 
   static Future<DevicePairingState?> _defaultFetcher({
     required String deviceKey,
@@ -121,5 +162,6 @@ class DevicePairingStateTracker {
   void clearCache() {
     _pairedCache.clear();
     _inFlight.clear();
+    _locallyPairedBeforeConnect.clear();
   }
 }
