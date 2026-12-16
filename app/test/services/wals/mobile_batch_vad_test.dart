@@ -363,6 +363,21 @@ void main() {
       expect(native.events, ['write', 'returned', 'release']);
     });
 
+    test('a timed-out VAD frees its native resources when the late run returns, without waiting for close', () async {
+      final native = _NativeStep();
+      final vad = SileroMobileBatchVad.forTesting(
+          decode: _decoder(), step: native.run, release: native.release, runTimeout: const Duration(milliseconds: 20));
+      await expectLater(vad.probability(_packet(1, 512, 0)), throwsA(isA<TimeoutException>()));
+      await pumpEventQueue();
+      expect(native.events, ['write']);
+      native.late.complete(0.5);
+      await pumpEventQueue();
+      expect(native.events, ['write', 'returned', 'release']);
+      // The owner's later close finds it already closed and releases nothing more.
+      await vad.close();
+      expect(native.events, ['write', 'returned', 'release']);
+    });
+
     test('F1: through the lane, a timeout hands capture back to live and defers release to the late return', () async {
       final native = _NativeStep();
       final dir = await directory.createTemp();

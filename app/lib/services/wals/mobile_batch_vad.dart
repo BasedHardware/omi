@@ -125,8 +125,10 @@ class SileroMobileBatchVad implements MobileBatchVad {
       return probability;
     } on TimeoutException {
       // Native inference may still be reading the input and writing the state.
-      // Retire the step; [close] releases them once that run returns.
+      // Retire the step and close now: [close] releases them once that run
+      // returns, even if the owner keeps this VAD until it re-initializes.
       _step = null;
+      unawaited(close());
       rethrow;
     } catch (_) {
       _running = null;
