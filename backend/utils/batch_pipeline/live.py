@@ -823,9 +823,13 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     finish_route = await run_blocking(
         db_executor, native_finish_route, uid, {**current, 'language': row.get('language')}
     )
-    priority_finish = finish_route is not None and priority_finish_enabled()
-    path = socket_path() if priority_finish else ''
-    direct = priority_finish and finish_dispatch is not None and (bool(path) or finish_route.stt_route == 'provider')
+    priority_route = finish_route if priority_finish_enabled() else None
+    path = socket_path() if priority_route is not None else ''
+    direct = (
+        priority_route is not None
+        and finish_dispatch is not None
+        and (bool(path) or priority_route.stt_route == 'provider')
+    )
     _admission_stage.set('sources')
     iterator = retained_record_units(
         uid,
@@ -853,7 +857,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     validate_record_tail(units, current.get('finished_at'))
     # A new Finish needs the sealed batch ledger even when apid is absent. Always
     # honor existing Go ownership and its verified handback before a new claim.
-    if (not priority_finish or go_terminal) and go_native_record.native_record_cohort_contains(uid):
+    if (priority_route is None or go_terminal) and go_native_record.native_record_cohort_contains(uid):
         allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
         owner_key_bytes = artifacts.key_for_owner(uid)
         _admission_stage.set('native')
@@ -999,7 +1003,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             # The durable units already exist. A lost claim, disconnect or process death
             # cannot lose custody. Never run the provisional fast writer for these units.
             try:
-                await finish_dispatch(store, artifacts, staged, current, languages, finish_route, path)
+                await finish_dispatch(store, artifacts, staged, current, languages, priority_route, path)
             except Exception as error:
                 logger.warning('event=direct_finish outcome=deferred exception_type=%s', type(error).__name__)
             return admitted
