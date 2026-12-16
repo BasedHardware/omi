@@ -62,7 +62,7 @@ def test_budget_exceeded_stops_the_run_instead_of_scoring_an_empty_conversation(
 
 
 def test_endpoints(tmp_path, monkeypatch):
-    for name in ('OMI_LLM_GATEWAY_URL', 'OMI_LLM_GATEWAY_SERVICE_TOKEN', 'OPENAI_API_KEY', 'OPENAI_BASE_URL'):
+    for name in ('OMI_LLM_GATEWAY_URL', 'OMI_LLM_GATEWAY_SERVICE_TOKEN'):
         monkeypatch.delenv(name, raising=False)
     with pytest.raises(gateway.ClientConfigError):
         gateway.resolve_endpoint('gateway', 'gpt-6-luna')
@@ -86,7 +86,7 @@ def test_endpoints(tmp_path, monkeypatch):
     with pytest.raises(gateway.ClientConfigError):
         gateway.read_token_file(link)
     with pytest.raises(gateway.ClientConfigError):
-        gateway.resolve_endpoint('openai', 'gpt-6-luna')
+        gateway.resolve_endpoint('unknown', 'gpt-6-luna')
 
 
 def test_run_cli_refuses_misuse_before_any_call(tmp_path, monkeypatch):

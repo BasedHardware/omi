@@ -5,7 +5,6 @@ Providers (all OpenAI-compatible chat completions):
            (an owner-only 0600 file) or OMI_LLM_GATEWAY_SERVICE_TOKEN. The model id picks the route, so
            `gpt-6-luna` is the production baseline and a Gemini id is the Vertex PT candidate.
   vertex   the same gateway transport, for a Gemini (Vertex PT) model id; it refuses any other model.
-  openai   OpenAI directly: OPENAI_API_KEY, optional OPENAI_BASE_URL.
 
 Secrets are read from the environment or a 0600 file at the moment of use, never from argv.
 
@@ -35,7 +34,7 @@ RATE_CARDS = BACKEND / 'llm_gateway' / 'config' / 'cost_rate_cards.yaml'
 DEFAULT_MODEL = os.environ.get('OMI_LUNA_MODEL', 'gpt-6-luna')
 DEFAULT_BUDGET_USD = 2.0
 MAX_OUTPUT_TOKENS = 8192
-PROVIDERS = ('gateway', 'vertex', 'openai')
+PROVIDERS = ('gateway', 'vertex')
 
 
 class BudgetExceeded(RuntimeError):
@@ -173,14 +172,6 @@ def resolve_endpoint(
         raise ClientConfigError(f'unknown provider {provider!r}')
     if provider == 'vertex' and not model.startswith('gemini'):
         raise ClientConfigError('--provider vertex serves Gemini model ids only; use --provider gateway')
-    if provider == 'openai':
-        key = read_token_file(token_file) if token_file else os.environ.get('OPENAI_API_KEY', '')
-        url = (base_url or os.environ.get('OPENAI_BASE_URL') or '').rstrip('/')
-        if not key or not url:
-            raise ClientConfigError(
-                '--provider openai needs OPENAI_API_KEY (or --token-file) and --base-url / OPENAI_BASE_URL'
-            )
-        return Endpoint(provider, url, key, {})
     url = base_url or os.environ.get('OMI_LLM_GATEWAY_URL', '')
     if not url:
         raise ClientConfigError(f'--provider {provider} needs --base-url or OMI_LLM_GATEWAY_URL')

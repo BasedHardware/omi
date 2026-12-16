@@ -107,21 +107,21 @@ def test_transcribe_blocks_resumes_and_stops_at_the_budget(tmp_path):
         return 'text', 'en'
 
     out = tmp_path / 'hyp.jsonl'
-    # $0.12 per hour, half-hour blocks: $0.06 each; a $0.13 cap admits two and refuses the third before sending it.
-    summary = run.transcribe_blocks(BLOCKS, 'soniox', engine, out, rate_usd_per_hour=0.12, budget_usd=0.13, workers=1)
+    # $1.20 per hour, half-hour blocks: $0.60 each; a $1.30 cap admits two and refuses the third before sending it.
+    summary = run.transcribe_blocks(BLOCKS, 'soniox', engine, out, rate_usd_per_hour=1.2, budget_usd=1.3, workers=1)
     assert summary == {
         'engine': 'soniox',
         'ran': 2,
         'errors': 1,
         'refused_over_budget': 1,
-        'spent_usd_rate_card': 0.12,
-        'budget_usd': 0.13,
+        'spent_usd_rate_card': 1.2,
+        'budget_usd': 1.3,
     }
     assert calls == ['en-00', 'en-01'] and oct(os.stat(out).st_mode & 0o777) == '0o600'
     rows = score.load_jsonl(out)
     assert [row.get('error') for row in rows] == [None, 'RuntimeError']
     # A rerun skips what is done and counts its spend against the same cap.
-    again = run.transcribe_blocks(BLOCKS, 'soniox', engine, out, rate_usd_per_hour=0.12, budget_usd=0.15, workers=1)
+    again = run.transcribe_blocks(BLOCKS, 'soniox', engine, out, rate_usd_per_hour=1.2, budget_usd=1.5, workers=1)
     assert again['ran'] == 0 and again['refused_over_budget'] == 1 and calls == ['en-00', 'en-01']
     free = run.transcribe_blocks(
         BLOCKS, 'parakeet', lambda b: ('x', None), tmp_path / 'p.jsonl', rate_usd_per_hour=0.0, budget_usd=0.0

@@ -126,8 +126,8 @@ python -m testing.pipeline_lab.quality_eval ab --suite memory --work /tmp/ab --o
   --token-file ~/.omi/gateway-token --candidate-model gemini-3.8-flash --budget-usd 2
 ```
 
-`--model` defaults to `OMI_LUNA_MODEL` or `gpt-6-luna`; `--provider openai` calls OpenAI directly with
-`OPENAI_API_KEY`. The spend cap prices every call from the gateway's rate cards
+`--model` defaults to `OMI_LUNA_MODEL` or `gpt-6-luna`; all live calls route through the Omi LLM gateway
+(`--provider gateway` or `--provider vertex`). The spend cap prices every call from the gateway's rate cards
 (`llm_gateway/config/cost_rate_cards.yaml`, the dearest band) and reserves its worst case before sending it: a call
 that could pass `--budget-usd` (default $2.00) is never sent, and the run exits 3 with nothing scored. A model with no
 rate card needs `--price-in` and `--price-out`. Each result's `meta.budget` records calls and spend.
