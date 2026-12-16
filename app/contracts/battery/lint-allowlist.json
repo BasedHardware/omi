@@ -118,8 +118,8 @@
     {
       "rule": "isolate-closure",
       "path": "app/lib/services/wals/mobile_batch_buffer.dart",
-      "count": 1,
-      "reason": "Background usage rescan; captures the directory path string only. At most once per rescanMinInterval (2 min)."
+      "count": 2,
+      "reason": "Launch scan and background rescan of retained batch audio; each closure captures only the directory path string. The launch scan moved off the UI isolate after the M7 1.8 s freeze; rescans run at most once per rescanMinInterval (2 min)."
     },
     {
       "rule": "isolate-closure",
