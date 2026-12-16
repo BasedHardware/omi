@@ -49,7 +49,7 @@ def test_expansion_matches_the_real_server_edit(monkeypatch, key, row_id, segmen
     recording = next(r for r in tapsim.fixtures() if r['key'] == key)
     rows = recording['rows']
     segment = next(s for r in rows if r['id'] == row_id for s in r['transcript_segments'] if s['id'] == segment_id)
-    assert set(tapsim.expand(rows, row_id, segment_id)) == _server_targets(monkeypatch, rows, row_id, segment)
+    assert set(tapsim.expand(rows, row_id, segment_id, 'p-x')) == _server_targets(monkeypatch, rows, row_id, segment)
 
 
 def _card(key, policy):
@@ -75,15 +75,17 @@ def test_guard_cannot_see_a_merged_cluster():
 
 
 @pytest.mark.parametrize('key', ['partially_named_voice', 'voice_mixes_wearer', 'legacy_unscoped_reused_id'])
-def test_guard_falls_back_where_voice_would_overwrite(key):
+def test_server_keeps_labels_where_whole_voice_meets_a_named_line(key):
+    # The server skips lines named to someone else or the wearer, so whole voice no longer overwrites them;
+    # the client guard still falls back to the tapped line there.
     voice, guarded, line = (_card(key, p) for p in ('voice', 'voice_guarded', 'line'))
-    assert voice['overwritten_labels'] >= 1 and voice['wrong_name_words'] > 0
+    assert voice['overwritten_labels'] == 0 and voice['overwritten_correct_labels'] == 0
     assert guarded['fallbacks'] == 1 and guarded['overwritten_labels'] == 0 and guarded['wrong_name_words'] == 0
     assert {**guarded, 'fallbacks': 0} == line
 
 
-def test_partially_named_voice_reaches_a_sibling_row_outside_the_preview():
-    assert _card('partially_named_voice', 'voice')['overwritten_correct_labels'] == 1
+def test_partially_named_voice_keeps_a_named_sibling_row_outside_the_preview():
+    assert _card('partially_named_voice', 'voice')['overwritten_correct_labels'] == 0
 
 
 def test_split_person_needs_one_tap_per_voice():
