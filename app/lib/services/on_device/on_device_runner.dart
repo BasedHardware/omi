@@ -20,6 +20,7 @@ import 'on_device_segment_upload.dart';
 
 import 'package:omi/services/experiments/on_device_runner_gate.dart';
 import 'package:omi/env/env.dart';
+import 'package:omi/services/on_device/asr_model_catalog.dart';
 import 'package:omi/services/on_device/on_device_engine.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/sherpa_batch_engine.dart';
@@ -36,8 +37,9 @@ import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/audio/audio_transcoder.dart';
 
 /// Read only complete frames. Malformed custody is an error, never a partial success.
-Stream<List<Uint8List>> readOnDeviceChunks(File file, int framesPerSecond) async* {
+Stream<List<Uint8List>> readOnDeviceChunks(File file, int framesPerSecond, {bool avoidSingleTail = false}) async* {
   if (framesPerSecond <= 0) throw const FormatException('Invalid frame rate');
+  final limit = framesPerSecond * OnDeviceTuning.decodeChunkSeconds;
   final handle = await file.open();
   final frames = <Uint8List>[];
   try {
@@ -50,12 +52,18 @@ Stream<List<Uint8List>> readOnDeviceChunks(File file, int framesPerSecond) async
       final payload = await handle.read(length);
       if (payload.length != length) throw const FormatException('Truncated WAL payload');
       frames.add(payload);
-      if (frames.length == framesPerSecond * OnDeviceTuning.decodeChunkSeconds) {
-        yield List.of(frames);
-        frames.clear();
+      // Look ahead two packets for Parakeet. A single 2.5 ms Opus packet cannot form a feature frame.
+      if (frames.length == limit + (avoidSingleTail ? 2 : 0)) {
+        yield frames.sublist(0, limit);
+        frames.removeRange(0, limit);
       }
     }
-    if (frames.isNotEmpty) yield List.of(frames);
+    if (frames.length == limit + 1) {
+      yield frames.sublist(0, limit - 1);
+      yield frames.sublist(limit - 1);
+    } else if (frames.isNotEmpty) {
+      yield frames;
+    }
   } finally {
     await handle.close();
   }
@@ -137,7 +145,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
   DateTime? _backoffUntil;
   // Per-group retry backoff (in memory) for groups that failed for any other reason.
   final _groupFailures = <String, int>{};
-  final _groupRetryAt = <String, DateTime>{};
+  final _groupRetryAt = <String, ({DateTime until, String? shortGroupLastId})>{};
 
   DateTime Function() now = DateTime.now;
   static const channel = MethodChannel('com.omi/on_device');
@@ -278,8 +286,13 @@ class OnDeviceRunner with WidgetsBindingObserver {
           break;
         }
         final key = group.first.id;
-        final retryAt = _groupRetryAt[key];
-        if (retryAt != null && now().isBefore(retryAt)) continue;
+        final retry = _groupRetryAt[key];
+        // New contiguous audio must not inherit a short recording's backoff.
+        if (retry != null &&
+            now().isBefore(retry.until) &&
+            (retry.shortGroupLastId == null || retry.shortGroupLastId == group.last.id)) {
+          continue;
+        }
         // File/model/thermal checks yield. A confirmed handoff can win in between.
         if (generation != sync.sessionGeneration ||
             group.any((w) => !w.processing.canRunLocally(overflowEnabled: controller.settings.enabled))) {
@@ -303,7 +316,10 @@ class OnDeviceRunner with WidgetsBindingObserver {
           }
           final failures = (_groupFailures[key] ?? 0) + 1;
           _groupFailures[key] = failures;
-          _groupRetryAt[key] = now().add(Duration(minutes: (30 << (failures - 1).clamp(0, 6)).clamp(30, 1440)));
+          _groupRetryAt[key] = (
+            until: now().add(Duration(minutes: (30 << (failures - 1).clamp(0, 6)).clamp(30, 1440))),
+            shortGroupLastId: error is SherpaShortWindow ? group.last.id : null,
+          );
           groupError = error.runtimeType.toString();
         } finally {
           sync.unclaimForOnDevice(group);
@@ -430,6 +446,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
         ? OpusToWavTranscoder(sampleRate: wal.sampleRate, channels: wal.channel)
         : PcmToWavTranscoder(sampleRate: wal.sampleRate, channels: wal.channel);
     final decoded = <({List<Wal> members, List<TranscriptSegment> segments, String engine, double end})>[];
+    Exception? skippedChunk;
     var firstHealthy = 0;
     var segments = <TranscriptSegment>[];
     var end = 0.0;
@@ -449,7 +466,8 @@ class OnDeviceRunner with WidgetsBindingObserver {
         // Rebase each healthy run on its first recording and preserve capture gaps.
         var offset = (group[index].timerStart - group[firstHealthy].timerStart).toDouble();
         try {
-          await for (final frames in readOnDeviceChunks(File(paths[index]), wal.codec.getFramesPerSecond())) {
+          await for (final frames in readOnDeviceChunks(File(paths[index]), wal.codec.getFramesPerSecond(),
+              avoidSingleTail: sherpa?.spec.id == AsrModelId.parakeetV3)) {
             if (_cancelled || generation != sync.sessionGeneration) return;
             final wav = transcoder.transcodeFrames(frames);
             final duration = frames.length / wal.codec.getFramesPerSecond();
@@ -485,8 +503,10 @@ class OnDeviceRunner with WidgetsBindingObserver {
           }
           engine = memberEngine;
           end = offset;
-        } on SherpaDecodeQuarantined catch (error) {
-          if (error.scope != SherpaQuarantineScope.chunk) rethrow;
+        } on Exception catch (error) {
+          final quarantined = error is SherpaDecodeQuarantined && error.scope == SherpaQuarantineScope.chunk;
+          if (!quarantined && error is! SherpaShortWindow) rethrow;
+          skippedChunk ??= error;
           // WAL custody is atomic. Leave this entire WAL pending, including any decoded prefix.
           segments.removeRange(segmentStart, segments.length);
           finishHealthyRun(index);
@@ -498,7 +518,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
       await sherpa?.close();
     }
     if (decoded.isEmpty) {
-      if (firstHealthy != 0) throw const SherpaDecodeQuarantined(SherpaQuarantineScope.chunk);
+      if (skippedChunk != null) throw skippedChunk;
       throw const OnDeviceNoSpeech();
     }
     for (final run in decoded) {
