@@ -7,14 +7,29 @@ recorded language, never the current env or a learned primary-language hint.
 from dataclasses import replace
 import logging
 
+from config.batch_pipeline_finish import priority_finish_enabled
 from config.server_batch import UNSUPPORTED
 from config.stt_provider_policy import normalized_stt_language, soniox_accepts_language_hint
 from config.record_drain import record_intake_priority
 from database.batch_pipeline_intake import admit
+from database import native_finish_transcript
 from utils.batch_pipeline.language_metrics import record_route
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue, resolve_route
 
 logger = logging.getLogger(__name__)
+
+
+def eligible(row):
+    return (
+        native_finish_transcript.identity(row) is not None
+        and native_finish_transcript.matches_seal(row, [])
+        and row.get('status') == 'completed'
+        and row.get('finished_at')
+        and row.get('recording') is True
+        and row.get('private_cloud_sync_enabled') is True
+        and row.get('data_protection_level', 'enhanced') in ('standard', 'enhanced')
+        and not any(row.get(key) for key in ('discarded', 'is_locked', 'uses_custom_stt'))
+    )
 
 
 def native_finish_route(uid, row):
@@ -22,8 +37,21 @@ def native_finish_route(uid, row):
     if not row.get('v3_native_manual_stop') or row.get('record_audio_partial'):
         return None
     language = normalized_stt_language(row.get('language'))
+    # A missing dispatcher leaves supported audio on the durable GPU queue.
+    # Only an explicit rollback may consult the old Soniox rollout.
+    if priority_finish_enabled():
+        if not eligible(row):
+            return None
+        route = resolve_route('multi' if language == 'auto' else language)
+        if route.stt_route == 'parakeet':
+            return route
+        if language in UNSUPPORTED and soniox_accepts_language_hint(language):
+            return replace(route, provider_service='soniox')
+        return None
+
     if language not in {'', 'multi'} and not soniox_accepts_language_hint(language):
         return None
+
     from utils.conversations.v3 import fast_finish, fast_finish_soniox
 
     if not fast_finish.enabled(uid) or not fast_finish_soniox.first(uid):
@@ -41,11 +69,11 @@ def native_finish_route(uid, row):
 
 
 def admit_record_units(
-    store, items, binding, now, *, policy, provider_outbox_factory=None, finish_route=None, **kwargs
+    store, items, binding, now, *, policy, provider_outbox_factory=None, finish_route=None, direct=False, **kwargs
 ):
     language = normalized_stt_language(binding.language)
     route = finish_route if finish_route is not None and binding.native_record and not binding.partial_record else None
-    gpu = route is None and language not in UNSUPPORTED
+    gpu = route.stt_route == 'parakeet' if route else language not in UNSUPPORTED
     if getattr(binding, 'native_record', False):
         # Both full captures and partial pages pass the canonical barrier.
         # Admission rechecks that exact finish snapshot transactionally.
@@ -75,7 +103,7 @@ def admit_record_units(
         binding,
         now,
         policy=policy,
-        enqueue=provider_enqueue(route, outbox, wakes, native_record=True),
+        enqueue=provider_enqueue(route, outbox, wakes, native_record=True, **({'rescue_after': 60} if direct else {})),
         **kwargs,
     )
     # The outbox row commits atomically with the job and binding. A failed wake

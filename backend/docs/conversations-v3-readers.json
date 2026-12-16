@@ -875,6 +875,10 @@
     "policy": "operator",
     "reason": "Scheduled memory redrive projects only pending-work and finalization ownership metadata. The owner-scoped memory claim checks current eligibility before reading content."
   },
+  "backend/utils/conversations/v3/finish_stream.py:user_conversations": {
+    "policy": "both",
+    "reason": "Before forwarding a section, verify the authenticated owner's visible derived conversation, writer lease, content fingerprint and sealed native source."
+  },
   "backend/utils/conversations/v3/service.py:collection_group": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."

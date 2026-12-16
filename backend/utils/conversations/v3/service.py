@@ -78,6 +78,7 @@ from utils.conversations.v3 import (
     visibility,
     context,
 )
+from utils.conversations.v3 import finish_delivery, finish_stream
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers, wake_coalesce
 from utils.conversations.v3 import end_priority, end_record, end_requests, live_tail, locked_append, size_check
@@ -1970,7 +1971,9 @@ async def reconcile(
                 record_fallback(component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded')
         if not (derive or on_open):
             held = next((row for row in eligible if row.get(outline.HELD_TRANSCRIPTS)), None)
-            if held:
+            if held and finish_stream.enabled() and held.get(policy.NATIVE_MANUAL_STOP):
+                await run_blocking(db_executor, finish_delivery.mark_route, uid, held['id'], 'held')
+            elif held:
                 await run_blocking(
                     db_executor,
                     finish_landing.arm,
@@ -2646,9 +2649,6 @@ NOT_BEGUN = 'not_begun'
 
 
 def _process(uid, row, token, lane=handoff.BACKGROUND):
-    from utils.conversations import lifecycle
-    from utils.conversations.process_conversation import process_conversation
-
     if not row or not python_owns_finalization(row):
         return
     if row.get('deleted') or row.get('is_locked') or pre_pairing_quarantine.is_pre_pairing_quarantined(row):
@@ -2670,11 +2670,28 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         # TERMINAL settled the row as failed. False is "not now" (not due yet, or its source is being
         # repaired): the row still owes its summary, which a task of the summary stage must not swallow.
         return None if began is writers.TERMINAL else NOT_BEGUN
+    manual = policy.manual_intent(row)
+    publisher = (
+        finish_stream.Publisher(uid, row, token)
+        if manual and finish_stream.enabled() and not row.get('backfilled')
+        else None
+    )
+    try:
+        return _process_started(uid, row, token, lane, backfill_prior, manual, publisher)
+    except Exception:
+        if publisher:
+            publisher.send('failed')
+        raise
+
+
+def _process_started(uid, row, token, lane, backfill_prior, manual, publisher):
+    from utils.conversations import lifecycle
+    from utils.conversations.process_conversation import process_conversation
+
     texts = [s.get('text') or '' for s in row.get('transcript_segments') or []]
     words = sum(map(text_word_count, texts))
     below_minimum = words < MIN_TASK_WORDS
     passive = row.get('kind') in {'media', 'background'}
-    manual = policy.manual_intent(row)
     notes = False
     result, stored_at = None, []
     tail_words = None
@@ -2696,10 +2713,12 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
             persisted.append(current)
             if current and not stored_at:
                 stored_at.append(datetime.now(timezone.utc))
-            if current and reliability_experiments.enabled('fast_end_feedback', uid):
+            if current and (publisher or reliability_experiments.enabled('fast_end_feedback', uid)):
                 try:
                     if writers.show_summary_stored(uid, row['id'], token):
                         logger.info('event=v3_summary_shown_early outcome=shown')
+                        if publisher:
+                            publisher.send('stored')
                         summary_wake.publish(uid, row['id'])
                 except Exception as error:
                     logger.warning('event=v3_summary_shown_early outcome=error exception_type=%s', type(error).__name__)
@@ -2723,7 +2742,12 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         try:
             with (
                 fence.writer(uid, row['id'], token, native_binding=row.get(policy.NATIVE_MANUAL_BINDING)),
-                models.notes_mode(uid, backfilled=bool(row.get('backfilled')), background_lease=summary_lease),
+                models.notes_mode(
+                    uid,
+                    backfilled=bool(row.get('backfilled')),
+                    background_lease=summary_lease,
+                    emit=publisher,
+                ),
                 live_tail.summarising(tail_text),
                 speaker_budget.path('end' if manual else 'backfill' if row.get('backfilled') else 'summary'),
             ):
@@ -2759,11 +2783,15 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
             writers.settle_processing(
                 uid, row['id'], token, row.get('sync_content_revision'), None, skipped=True, decline=decline
             )
+            if publisher:
+                publisher.send('failed')
             return
         if getattr(result.status, 'value', result.status) == 'failed':
             writers.fail_processing(
                 uid, row['id'], token, row.get('sync_content_revision'), content_hash=writers.processing_hash(row)
             )
+            if publisher:
+                publisher.send('failed')
             return
         if not persisted or not persisted[-1] or getattr(result.status, 'value', result.status) != 'completed':
             raise RuntimeError('v3_processing_not_completed')
@@ -2798,6 +2826,8 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
     # Experiment fast_end_feedback: a client waiting on this row (GET .../summary/wait) is woken again at
     # the end of the pass, for the passes that had no early summary write. Off, nothing is published.
     summary_wake.publish(uid, row['id'])
+    if publisher:
+        publisher.send('settled')
     # True tells the caller that this pass armed the memory marker (None, as before, in every other case).
     return True if memory_owed else None
 

@@ -3590,14 +3590,14 @@ FIELD_SITES = {
             "'retry'",
             ('available_at', 'failure', 'lease_until', 'retry_started_at', 'state', 'token'),
         ),
-        # Shared by Scheduler.recover and the merge's stale-head promotion.
-        ('requeue_due_retry', 'state', "'ready'", ('state',)),
         (
-            'stage_ready_lease',
+            'lease_job',
             'state',
             "'leased'",
             ('attempt', 'lease_until', 'state', 'token'),
         ),
+        # Shared by Scheduler.recover and the merge's stale-head promotion.
+        ('requeue_due_retry', 'state', "'ready'", ('state',)),
     ],
     'utils/batch_pipeline/shadow_projection.py': [
         ('plan', 'status', "'empty'", ('parts', 'planned_writes', 'reads', 'status')),

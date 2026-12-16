@@ -2416,7 +2416,8 @@ class CaptureController extends ChangeNotifier
         PlatformManager.instance.analytics.omiDoubleTap(feature: 'process_conversation');
         HapticFeedback.lightImpact(); // The tap's only feedback on the phone until the processing row.
         unawaited(
-          forceProcessingCurrentConversation(manualFinish: true, pendantEndPacket: pendantEndPacket).catchError(
+          forceProcessingCurrentConversation(manualFinish: true, pendant: true, pendantEndPacket: pendantEndPacket)
+              .catchError(
             (Object error, StackTrace stack) => _reportDetachedCaptureError(
               'capture_process_now',
               error,
@@ -2684,6 +2685,10 @@ class CaptureController extends ChangeNotifier
   /// conversation's audio.
   void _sendEndCheckpointFrame(EndCheckpoint end, [WalFrame? positioned]) {
     if (identical(_pendingEnd, end)) _pendingEnd = null;
+    if (finishStreamEnabled) {
+      _completeEndBoundary(end, EndLane.live);
+      return;
+    }
     final socket = _socket;
     if (socket == null || socket.state != SocketServiceState.connected) {
       _completeEndBoundary(end, _unconfirmedEndLane(end));
@@ -2703,7 +2708,8 @@ class CaptureController extends ChangeNotifier
   void _closeEndInBatch(EndCheckpoint end) {
     if (identical(_pendingEnd, end)) _pendingEnd = null;
     final session = activeRecordingId;
-    final tagged = _mobileStandardBatch?.sealForEnd(endId: end.endId, recordingId: session) ?? false;
+    final tagged =
+        _mobileStandardBatch?.sealForEnd(endId: finishStreamEnabled ? null : end.endId, recordingId: session) ?? false;
     if (session != null) onMobileBatchCaptureEnded?.call(session);
     _completeEndBoundary(end, tagged ? EndLane.batch : EndLane.pending);
   }
@@ -4256,7 +4262,11 @@ class CaptureController extends ChangeNotifier
   }
 
   Future<void> forceProcessingCurrentConversation(
-      {bool manualFinish = false, String? liveConversationId, int? pendantEndPacket, DateTime? tappedAt}) async {
+      {bool manualFinish = false,
+      bool pendant = false,
+      String? liveConversationId,
+      int? pendantEndPacket,
+      DateTime? tappedAt}) async {
     // Every End, whatever the experiments: the instant it was asked for, taken before any wait below (a
     // finish that came through the coordinator brings its own, from before it queued). It goes with the
     // request for measurement only (X-Omi-End-Tapped-At); nothing on this phone reads it.
@@ -4271,7 +4281,15 @@ class CaptureController extends ChangeNotifier
     // Reliability experiment end_checkpoint: the End is a barrier in the audio. Wait (bounded) until
     // its closing pendant packet has left this phone, then name the End and its lane so the server
     // finalizes only once that audio is transcribed. It also stamps the End time below.
-    final checkpoint = ReliabilityExperiments.enabled('end_checkpoint');
+    final source = pendant
+        ? 'pendant'
+        : _microphone != null
+            ? 'phone'
+            : 'app';
+    // Preserve the local packet boundary and WAL seal. No checkpoint frames, upload tags or waits on the server.
+    final checkpoint = finishStreamEnabled
+        ? (pendantEndPacket != null || _livePendantPacket != null || _mobileBatchOwnsSocketAudio)
+        : ReliabilityExperiments.enabled('end_checkpoint');
     // Reliability experiment end_open_conversation: the End happened now, not when the request leaves
     // (it waits for the disk below). Seal the speech file still being written so the audio up to this
     // moment is published, and send the moment with the request. Off: neither happens.
@@ -4317,12 +4335,14 @@ class CaptureController extends ChangeNotifier
         return;
       }
       // One line per End in the shared debug log: which barrier, which lane, how long the phone waited.
-      unawaited(DebugLogManager.logEvent('end_checkpoint', {
-        'end_id': end.endId,
-        'barrier': end.barrier.wire,
-        'lane': endLane.wire,
-        'wait_ms': _now().difference(barrierStarted).inMilliseconds,
-      }));
+      if (!finishStreamEnabled) {
+        unawaited(DebugLogManager.logEvent('end_checkpoint', {
+          'end_id': end.endId,
+          'barrier': end.barrier.wire,
+          'lane': endLane.wire,
+          'wait_ms': _now().difference(barrierStarted).inMilliseconds,
+        }));
+      }
     } else if (endedAt != null) {
       _mobileStandardBatch?.sealForEnd();
     }
@@ -4393,7 +4413,8 @@ class CaptureController extends ChangeNotifier
                   endedAt: endedAt,
                   endTappedAt: endTappedAt,
                   liveTail: liveTail,
-                  endId: end?.endId,
+                  finishSource: finishStreamEnabled ? source : null,
+                  endId: finishStreamEnabled ? null : end?.endId,
                   endLane: endLane,
                   endBarrier: end?.barrier,
                   sendRequest: _processRequestSender);
@@ -4424,7 +4445,10 @@ class CaptureController extends ChangeNotifier
         }
         if (showManualFinish) actions.onManualFinishSettled(placeholder, outcome, showFailure: !confirmedProcessing);
         // After the manual-finish bookkeeping, so the provider already knows which window this End closed.
-        if (saved != null) actions.onEndAccepted(saved, liveConversationId: liveConversationId);
+        if (saved != null) {
+          actions.onEndAccepted(saved,
+              liveConversationId: liveConversationId, finishTap: finishStreamEnabled ? endTappedAt : null);
+        }
         await OptimisticProcessingPlaceholder.applyProcessResult(
           result: outcome.response,
           absence: outcome.absence,

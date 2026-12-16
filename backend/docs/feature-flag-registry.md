@@ -734,6 +734,7 @@ and an explicit empty literal renders as `''`.
 | `OMI_LIST_PAGE_WALL_BUDGET_ENABLED` | Default on; bound the conversations list read phase by wall clock and return its prepared prefix before the edge deadline. | backend | env | open | — | — | — | — | keep | keep | — | Goal: Pipeline |
 | `OMI_MCP_MEMORY_LIST_BUDGET_ENABLED` | Default on unless false; Single mixed-view MCP REST memory scan with shared request deadline and document budget | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
 | `OMI_MEMORY_INCREMENTAL_INDEX_WINDOWS_ENABLED` | Default on unless false; historical memory metadata expansions seek after snapshots instead of rereading prefixes | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
+| `OMI_PRIORITY_FINISH_ENABLED` | Default on. Route sealed native Finish to Parakeet for supported languages, synchronous Soniox for declared unsupported languages. | backend | env | open | — | — | — | — | keep | keep | — | Goal: Pipeline |
 | `OMI_STAGED_PROMOTE_LONG_TTL_ENABLED` | Default on unless false; one-hour write-invalidated promote empty TTL; false restores 90 seconds | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
 | `OMI_STAGED_TASK_PROMOTE_EMPTY_CACHE_ENABLED` | Default on unless false; Cache empty staged promote projections for one hour (90 seconds with long-TTL kill switch disabled) with UID generation and write-version fences | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
 | `OMI_SUPPORT_CORRECT_PLAN_ENABLED` | Default on for manual support plan correction applies. Set false, off, 0 or no in the operator command environment to block plan writes while keeping dry runs available. | backend | env | open | — | — | — | — | keep | keep | — | support-ops / SCA-3359 |
@@ -1073,6 +1074,8 @@ and an explicit empty literal renders as `''`.
 | `OBJECT_LAKE_READ_ENABLED` | Default on; C2 pointer-resolution kill switch; disabled resolution fails closed | backend | env | closed | true | true (backend-listen (chart), cloud_run/backend, cloud_run/backend-sync, gke/backend-listen, gke/pusher, pusher (chart)) | true (backend-listen (chart), cloud_run/backend, cloud_run/backend-sync, gke/backend-listen, gke/pusher, pusher (chart)); {value: 'true', category: rollout} (cloud_run/backend-sync-backfill) | — | keep | keep | — | auditfix |
 | `OMI_BACKGROUND_FLEX_CAPABLE` | Allow background gateway Flex work | backend | env | closed | true | true | true | — | keep | keep | — | unowned |
 | `OMI_CHAT_PROMPT_CACHE_TTL` | Shaped GPT-5.6 explicit cache TTL; default and currently only supported value 30m. | backend | env | closed | — | — | — | — | keep | keep | — | auditfix |
+| `OMI_FINISH_SOCKET` | Empty by default. Private apid Unix socket on native Finish intake and finalizers. | backend | env | closed | — | — | — | — | keep | keep | — | Goal: Pipeline |
+| `OMI_FINISH_STREAM` | Default off. Set to 1 on the API and summary workers to stream deliberate Finish sections over authenticated SSE. | backend | env | closed | — | — | — | — | keep | keep | — | Goal: Pipeline |
 | `OMI_IMESSAGE_CONTACT_CARD` | Default-off sharing of a preconfigured Linq contact card. | backend | env | closed | — | — | — | — | keep | keep | — | auditfix |
 | `OMI_IMESSAGE_ENABLED` | Default-off registration of the iMessage provider adapter. | backend | env | closed | — | — | on | — | keep | keep | — | auditfix |
 | `OMI_IMESSAGE_MAX_SEND_RECEIVE_RATIO` | Durable iMessage send/receive ratio ceiling; default 3, bounded 1 through 5. | backend | env | closed | — | — | 3 | — | keep | keep | — | auditfix |
@@ -1791,6 +1794,8 @@ their code default (`fail` tells you which way a missing value resolves).
 - `OMI_EXTERNAL_LIST_CACHE_ENABLED` — Default on unless false; Encrypted authorized external list responses; ten seconds unless collection write coverage admits a versioned cache; expiry anchored before the origin query (fail: open)
 - `OMI_EXTERNAL_LIST_METRICS_ENABLED` — Default on unless false; Count four external list GETs and staged promote POST including auth rate-limit validation and server errors (fail: open)
 - `OMI_EXTERNAL_LIST_SINGLE_FLIGHT_ENABLED` — Default on; coalesce simultaneous identical external-list cache misses after each request passes authorization (fail: open)
+- `OMI_FINISH_SOCKET` — Empty by default. Private apid Unix socket on native Finish intake and finalizers. (fail: closed)
+- `OMI_FINISH_STREAM` — Default off. Set to 1 on the API and summary workers to stream deliberate Finish sections over authenticated SSE. (fail: closed)
 - `OMI_GEMINI_OVERFLOW_ENABLED` — Enable overflow routing to Gemini (fail: open)
 - `OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS` — Default empty. Admit only explicitly certified owner digests to the v1 Home transcript projection. (fail: closed)
 - `OMI_HOME_VISIBILITY_INDEX_ENABLED` — Default on; kill switch for the hybrid indexed default v3 Home read and its bit audit. false/off/0/no serves every owner from the legacy scan. (fail: open)
@@ -1807,6 +1812,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `OMI_MESSAGING_CHANNEL_POLICY` — Per-channel JSON admission; absent retains legacy switch/cohort. iMessage defaults Operator/Architect and 180 distinct linked users; explicit seat_cap off preserves the legacy all-paid cohort without capacity IO. Prod Telegram is all-paid; iMessage remains David-only. Malformed JSON denies. (fail: closed)
 - `OMI_MESSAGING_KILL_SWITCH_DOC` — Optional Firestore channel switch document, cached at most 60 seconds; missing/read failure denies. Unset uses env admission only. (fail: closed)
 - `OMI_MESSAGING_RETENTION_DAYS` — Hourly messaging maintenance retains done inbox markers and unknown identities for 30 days by default; minimum seven; does not send. (fail: closed)
+- `OMI_PRIORITY_FINISH_ENABLED` — Default on. Route sealed native Finish to Parakeet for supported languages, synchronous Soniox for declared unsupported languages. (fail: open)
 - `OMI_READ_CACHE_SHADOW_RATE` — Default 0.01; sample episode-members cache hits for fresh-read correctness comparison; 0 disables (fail: open)
 - `OMI_ROLLOUT_MEMBERSHIP_SHARED_CACHE_ENABLED` — Default on; share encrypted cohort observations across replicas within the existing sixty-second source lease (fail: closed)
 - `OMI_STAGED_PROMOTE_LONG_TTL_ENABLED` — Default on unless false; one-hour write-invalidated promote empty TTL; false restores 90 seconds (fail: open)

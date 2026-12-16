@@ -257,6 +257,7 @@ def transcribe(
     failover=False,
     diarize=True,
     retry_rate_limits=True,
+    mark_fallback=False,
     takeover_max_seconds=None,
     until=None,
     poll_seconds=2.0,
@@ -328,7 +329,11 @@ def transcribe(
                     )
                     long_finish_metrics.observe('soniox', seconds, 'billable')
                     billing_resolved = True
-                    return transcript_words(request('GET', f'/transcriptions/{transcription_id}/transcript'), duration)
+                    return transcript_words(
+                        request('GET', f'/transcriptions/{transcription_id}/transcript'),
+                        duration,
+                        mark_fallback=mark_fallback,
+                    )
                 if status not in {'queued', 'processing'}:
                     billing_resolved = status in {'error', 'failed'}
                     raise SonioxBatchError('error_5xx' if status == 'error' else 'invalid_response')

@@ -220,7 +220,7 @@ from utils.conversations import beta_client_marker
 from models.conversation import ConversationsLiveResponse
 from utils.conversations.v3 import audio as v3_audio, client_capability as v3_client_capability, summary as v3_summary
 from utils.conversations.v3 import live as v3_live, manual_cuts as v3_manual_cuts, policy as v3_policy
-from utils.conversations.v3 import end_requests as v3_end_requests
+from utils.conversations.v3 import end_requests as v3_end_requests, finish_stream as v3_finish_stream
 from utils.conversations.v3 import end_title as v3_end_title
 from utils.conversations.v3 import metrics as v3_metrics, summary_wake as v3_summary_wake
 from utils.conversations.v3 import end_answer as v3_end_answer
@@ -750,9 +750,13 @@ async def end_conversation_with_checkpoint(
     barrier: Optional[str] = Header(None, alias='X-Omi-End-Barrier', include_in_schema=False),
     response: Response = None,  # type: ignore[assignment]
     tapped_at: Optional[str] = Header(None, alias=v3_end_requests.TAPPED_AT_HEADER, include_in_schema=False),
+    finish_source: Optional[str] = Header(None, alias='X-Omi-Finish-Source', include_in_schema=False),
 ):
     arrived_at = datetime.now(timezone.utc)  # before any wait below: the End request series start here
     checkpoint = None
+    if isinstance(finish_source, str) and v3_finish_stream.enabled():
+        tapped, _ = v3_end_requests.read_tap(tapped_at, arrived_at)
+        await run_blocking(db_executor, v3_finish_stream.tap, uid, finish_source, tapped)
     checkpoint_id = end_checkpoint.identifier(end_id)
     if checkpoint_id:
         logger.info(
@@ -3725,6 +3729,20 @@ async def conversation_summary_stream(
     uid: str = Depends(auth.get_current_user_uid),
     request: Request = cast(Request, None),
 ):
+    if request is not None and request.headers.get('X-Omi-Finish-Stream') == '1':
+        if not v3_finish_stream.enabled():
+            raise HTTPException(404, 'finish_unavailable')
+        tap, _ = v3_end_requests.read_tap(
+            request.headers.get(v3_end_requests.TAPPED_AT_HEADER), datetime.now(timezone.utc)
+        )
+        return StreamingResponse(
+            v3_finish_stream.stream(
+                uid, conversation_id, _get_valid_conversation_by_id, round(tap.timestamp() * 1000) if tap else None
+            ),
+            media_type='text/event-stream',
+            headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'},
+        )
+
     def reject_live_target(conversation):
         if v3_policy.live_summary_target(conversation) and not conversation.get('v3_unlocked'):
             detail = 'use_live_recap_stream' if live_recap_enabled(uid) else 'live_recap_unavailable'

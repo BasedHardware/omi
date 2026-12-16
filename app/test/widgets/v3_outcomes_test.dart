@@ -284,6 +284,7 @@ void main() {
         fetchLive: () async => const ApiFailure(ApiProblem(ApiProblemKind.transport)),
         uid: () => 'u1',
         cached: 'u1:1',
+        streamFinish: false,
         summaryWaitEnabled: () => true,
         summaryWait: (id, {untilOutline = false}) async =>
             (result: (item: id == 'made' ? made : other, ok: true, inaccessible: false), settled: true),

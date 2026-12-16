@@ -1,5 +1,7 @@
 // The streamed summary of a conversation (v3): `GET /v1/conversations/{id}/summary/stream` mapped to
 // [SummaryStreamEvent]s. A 409 means another writer holds the summary; the caller polls instead.
+import 'dart:async';
+
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/http/streaming_error.dart';
 import 'package:omi/backend/schema/conversation_v3_wire.dart';
@@ -16,16 +18,80 @@ enum LiveRecapTrigger {
 
 typedef LiveRecapRequest = ({LiveRecapTrigger trigger, String requestId, String intervalId});
 
+/// The page can enter writing after the Finish subscription has already received sections.
+/// Share only the active account's stream and forget the previews at its terminal frame.
+/// Leaving the page detaches that reader without cancelling the Home subscription.
+class FinishFeed {
+  FinishFeed(this.active);
+  final bool Function() active;
+  static final _feeds = <String, FinishFeed>{};
+  final _sections = <SummarySection>[];
+  final _events = StreamController<SummaryStreamEvent>.broadcast();
+  String? _id;
+
+  void bind(String id) {
+    if (_id == id) return;
+    if (_feeds[_id] == this) _feeds.remove(_id);
+    _id = id;
+    _feeds[id] = this;
+  }
+
+  static Stream<SummaryStreamEvent>? follow(String id) {
+    final feed = _feeds[id];
+    if (feed == null || !feed.active()) return null;
+    return Stream.multi((reader) {
+      if (_feeds[id] != feed || !feed.active()) {
+        reader.add(const SummaryFailed('stream_ended'));
+        reader.close();
+        return;
+      }
+      for (final section in feed._sections) {
+        reader.add(section);
+      }
+      final sub = feed._events.stream.listen((event) {
+        if (feed._id == id && feed.active()) {
+          reader.add(event);
+        } else {
+          reader.add(const SummaryFailed('stream_ended'));
+          reader.close();
+        }
+      }, onDone: reader.close);
+      reader.onCancel = sub.cancel;
+    });
+  }
+
+  void section(SummarySection event) {
+    _sections.add(event);
+    _events.add(event);
+  }
+
+  void close([SummaryStreamEvent terminal = const SummaryFailed('stream_ended')]) {
+    if (_events.isClosed) return;
+    if (_feeds[_id] == this) _feeds.remove(_id);
+    _sections.clear();
+    _events.add(terminal);
+    unawaited(_events.close());
+  }
+}
+
 /// Streams final notes, or a live catch-up after an explicit tap. Ends after [SummaryDone], [SummaryInProgress] or
 /// [SummaryFailed]; never throws.
 Stream<SummaryStreamEvent> streamConversationSummary(
   String conversationId, {
+  DateTime? finishTap,
   ApiStreamingSeams? seams,
   LiveRecapRequest? recap,
   Future<void>? cancelSignal,
   bool Function()? canDispatch,
 }) async* {
   final liveCatchup = recap != null;
+  if (!liveCatchup && finishTap == null && seams == null) {
+    final shared = FinishFeed.follow(conversationId);
+    if (shared != null) {
+      yield* shared;
+      return;
+    }
+  }
   if (liveCatchup && canDispatch == null) {
     yield const SummaryFailed('missing_live_dispatch_guard');
     return;
@@ -44,7 +110,13 @@ Stream<SummaryStreamEvent> streamConversationSummary(
               'X-Omi-Recap-Foreground': 'true',
               'X-Omi-Recap-Speech-Eligible': 'true',
             }
-          : const {'X-Omi-Recording-Detail': '1'},
+          : finishTap != null
+              ? {
+                  'X-Omi-Finish-Stream': '1',
+                  'X-Omi-Recording-Detail': '0',
+                  'X-Omi-End-Tapped-At': (finishTap.millisecondsSinceEpoch / 1000).toStringAsFixed(3)
+                }
+              : const {'X-Omi-Recording-Detail': '1'},
       seams: seams,
       cancelSignal: cancelSignal,
       canDispatch: canDispatch,

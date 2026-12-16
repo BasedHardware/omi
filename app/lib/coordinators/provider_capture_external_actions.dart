@@ -165,13 +165,17 @@ class ProviderCaptureExternalActions implements CaptureExternalActions {
   }
 
   @override
-  void onEndAccepted(ServerConversation saved, {String? liveConversationId}) {
+  void onEndAccepted(ServerConversation saved, {String? liveConversationId, DateTime? finishTap}) {
     final v3 = conversationsV3;
     if (v3 == null || saved.discarded || saved.status == ConversationStatus.in_progress) return;
     final target =
         summaryWaitTarget(saved, liveConversationId, v3.liveWindowIdFor, openConversationId: v3.openConversationId);
     v3.rememberEndTitle(saved, conversationId: target);
-    v3.awaitSummaryAfterEnd(target,
+    // A recording may still be awaiting its window. Only use a known binding or
+    // the recording's own subscription, never an unrelated open conversation.
+    final streamTarget = saved.v3?.recording == true ? (v3.liveWindowIdFor(saved.id) ?? saved.id) : saved.id;
+    v3.awaitSummaryAfterEnd(finishTap != null ? streamTarget : target,
+        finishTap: finishTap,
         refreshRows: conversationProvider.forceRefreshConversations,
         showRow: (row) => conversationProvider.upsertConversation(row, preserveHomeStep: false));
   }

@@ -57,8 +57,10 @@ def summary_eligible(row):
     )
 
 
-def done(row):
+def done(row, *, finish_id=None, route=None):
     content = {'structured': row.get('structured') or {}, 'summary_covers_through': row.get('summary_covers_through')}
+    if finish_id:
+        content.update(conversation_id=finish_id, route=route)
     return 'done: ' + base64.b64encode(json.dumps(content, default=str).encode()).decode() + '\n\n'
 
 

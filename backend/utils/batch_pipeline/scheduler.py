@@ -212,6 +212,14 @@ def _prefer_merge_head(
 
 def stage_ready_lease(tx: Transaction, queue_key: str, queue: dict, job: dict, now: float) -> str:
     """Buffer the ready-to-leased transition after the caller selects and checks the job."""
+    token = lease_job(job, now)
+    tx.put('queues', queue_key, queue)
+    tx.put('jobs', job['segment_id'], job)
+    return token
+
+
+def lease_job(job: dict, now: float) -> str:
+    """Shared lease mutation after FIFO removal by a pull or a direct Finish claim."""
     token = uuid.uuid4().hex
     if (
         (job.get('projection_binding') or {}).get('native_record')
@@ -229,8 +237,6 @@ def stage_ready_lease(tx: Transaction, queue_key: str, queue: dict, job: dict, n
         # The pump dispatches this lease without admission, so it
         # is a real commitment: a parked hold must not hide it.
         job.pop('last_policy_hold', None)
-    tx.put('queues', queue_key, queue)
-    tx.put('jobs', job['segment_id'], job)
     return token
 
 

@@ -1,6 +1,6 @@
 # Recording-derived conversations v3
 
-Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
+Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx). See [Deliberate Finish delivery and rollback](changes/2026-12-15-direct-finish.md#delivery-details).
 
 ## Correcting an early title from the first notes
 

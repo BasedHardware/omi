@@ -60,6 +60,7 @@ from config.batch_pipeline import (
     batch_held_dead_letter_enabled,
     RECORD_DEAD_LETTER_SECONDS,
 )
+from config.batch_pipeline_finish import finish_socket_path, priority_finish_enabled
 from database.conversations import claim_record_lane_owner, is_soft_deleted
 from utils.batch_pipeline import go_native_record, live_receipt_overlap
 from utils.batch_pipeline.record_provider import admit_record_units, native_finish_route
@@ -740,7 +741,7 @@ async def _manual_finish_admitted(
             pass
 
 
-async def admit_recording(store, pending, *, now=None, provider_outbox_factory=None):
+async def admit_recording(store, pending, *, now=None, provider_outbox_factory=None, finish_dispatch=None):
     from config.batch_pipeline import require_record_protocol_ready
 
     require_record_protocol_ready()
@@ -825,6 +826,13 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     finish_route = await run_blocking(
         db_executor, native_finish_route, uid, {**current, 'language': row.get('language')}
     )
+    priority_route = finish_route if priority_finish_enabled() else None
+    path = finish_socket_path() if priority_route is not None else ''
+    direct = (
+        priority_route is not None
+        and finish_dispatch is not None
+        and (bool(path) or priority_route.stt_route == 'provider')
+    )
     _admission_stage.set('sources')
     iterator = retained_record_units(
         uid,
@@ -854,7 +862,9 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     _admission_stage.set('tail')
     validate_record_tail(units, row.get('finished_at'))
     validate_record_tail(units, current.get('finished_at'))
-    if go_native_record.native_record_cohort_contains(uid):
+    # A new Finish needs the sealed batch ledger even when apid is absent. Always
+    # honor existing Go ownership and its verified handback before a new claim.
+    if (priority_route is None or go_terminal) and go_native_record.native_record_cohort_contains(uid):
         allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
         owner_key_bytes = artifacts.key_for_owner(uid)
         _admission_stage.set('native')
@@ -914,7 +924,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         record_origin=True,
         native_record=True,
     )
-    staged, language_receipts = [], {}
+    staged, language_receipts, languages = [], {}, {}
     for item, (_, _, refs) in zip(items, units):
         context = {
             'owner_id': uid,
@@ -932,16 +942,17 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             'stt_language_evidence': 'declared',
             'stt_language_confidence': 1.0,
         }
-        manifest = {
+        manifest: dict[str, Any] = {
             'owner_id': uid,
             'conversation_id': conversation_id,
             'capture_at': item.capture_at,
             'references': refs,
             'context': context,
         }
-        if untrusted_pin or row.get('server_batch_only') is True:
+        if direct or untrusted_pin or row.get('server_batch_only') is True:
             _admission_stage.set('language')
             manifest = await prove_manifest(store, artifacts, item, manifest)
+        languages[item.segment_id] = manifest['context']['stt_language']
         if item.language_receipt_enabled:
             language_receipts[item.segment_id] = language_admission_receipt(manifest['context'])
         _admission_stage.set('staging')
@@ -973,6 +984,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         policy=policy,
         provider_outbox_factory=provider_outbox_factory,
         finish_route=finish_route,
+        **({'direct': True} if direct else {}),
         require_artifacts=True,
         **({'live_receipt_proof': live_receipt_proof} if live_receipt_proof is not None else {}),
         record_barrier=record_barrier,
@@ -994,6 +1006,14 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     # Only when this call's intake owns these units: the transaction can also answer busy or
     # completed without admitting them, and a failed admission is retried.
     if _admitted_these_units(admitted, binding.job_id):
+        if direct and finish_dispatch is not None:
+            # The durable units already exist. A lost claim, disconnect or process death
+            # cannot lose custody. Never run the provisional fast writer for these units.
+            try:
+                await finish_dispatch(store, artifacts, staged, current, languages, priority_route, path)
+            except Exception as error:
+                logger.warning('event=direct_finish outcome=deferred exception_type=%s', type(error).__name__)
+            return admitted
         await _manual_finish_admitted(
             store,
             uid,
@@ -1007,7 +1027,25 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     return admitted
 
 
-async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None) -> bool:
+def claim_record(tx, segment, lease_seconds):
+    # Every replica selects the same oldest page. Without a claim, each one
+    # repeated the same listing, download and staging for a row until the
+    # first finished, multiplying admission work by the replica count. A
+    # bounded lease moves the row out of other replicas' due pages; a
+    # crashed worker's row becomes due again when the lease ends.
+    latest = tx.get('jobs', segment)
+    now = time.time()
+    if latest.get('state') != 'record_pending' or latest.get('available_at', 0) > now:
+        return None
+    lease = now + lease_seconds
+    latest['available_at'] = lease
+    latest['record_intake_claimed_at'] = now
+    latest.pop('record_intake_retry_at', None)
+    tx.put('jobs', segment, latest)
+    return lease
+
+
+async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None, finish_dispatch=None) -> bool:
     """Drain one bounded pass; return whether a full page warrants another."""
     started = time.monotonic()
     batch_size = record_drain_batch()
@@ -1035,7 +1073,7 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
         busy_owners.add(owner)
         try:
             try:
-                lease = await run_blocking(db_executor, store.run, lambda tx: claim(tx, segment))
+                lease = await run_blocking(db_executor, store.run, lambda tx: claim_record(tx, segment, lease_seconds))
             except BatchPrivacyBlocked:
                 # The claim write meets the same privacy fence as admission;
                 # erasure owns the row and this worker moves on. A fence-exempt
@@ -1071,23 +1109,6 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
             )
             return False
 
-    def claim(tx, segment):
-        # Every replica selects the same oldest page. Without a claim, each one
-        # repeated the same listing, download and staging for a row until the
-        # first finished, multiplying admission work by the replica count. A
-        # bounded lease moves the row out of other replicas' due pages; a
-        # crashed worker's row becomes due again when the lease ends.
-        latest = tx.get('jobs', segment)
-        now = time.time()
-        if latest.get('state') != 'record_pending' or latest.get('available_at', 0) > now:
-            return None
-        lease = now + lease_seconds
-        latest['available_at'] = lease
-        latest['record_intake_claimed_at'] = now
-        latest.pop('record_intake_retry_at', None)
-        tx.put('jobs', segment, latest)
-        return lease
-
     async def admit_and_defer(segment, pending, lease):
         nonlocal partial_count, privacy_blocked, admitted
         partial_count += bool(pending.get('partial_coordinator'))
@@ -1097,7 +1118,12 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
             if provider_outbox_factory is None:
                 await admit_recording(store, pending)
             else:
-                await admit_recording(store, pending, provider_outbox_factory=provider_outbox_factory)
+                await admit_recording(
+                    store,
+                    pending,
+                    provider_outbox_factory=provider_outbox_factory,
+                    **({'finish_dispatch': finish_dispatch} if finish_dispatch else {}),
+                )
         except BatchPrivacyBlocked as error:
             # Privacy cleanup owns erasure; an admission retry cannot bypass it.
             # These rows remain due, so a full page must keep the idle wait.

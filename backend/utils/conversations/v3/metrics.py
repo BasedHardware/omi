@@ -516,16 +516,17 @@ END_TAP_TO_REQUEST_BY_ARM = Histogram(
     ['end', 'experiment', 'arm'],
     buckets=TAP_TO_REQUEST_SECONDS_BUCKETS,
 )
+TAP_TO_SUMMARY_SECONDS_BUCKETS = (0.25, 0.5, 1, 2, 2.499, 2.5, 3, 4, 4.999, 5, 7.5, 9.999, *SUMMARY_SECONDS_BUCKETS[1:])
 END_TAP_TO_SUMMARY = Histogram(
     'omi_conversations_v3_end_tap_to_summary_seconds',
     'End tap on the phone to the first stored summary of a user-ended conversation',
-    buckets=SUMMARY_SECONDS_BUCKETS,
+    buckets=TAP_TO_SUMMARY_SECONDS_BUCKETS,
 )
 END_TAP_TO_SUMMARY_BY_ARM = Histogram(
     'omi_conversations_v3_end_tap_to_summary_by_arm_seconds',
     'End tap on the phone to the first stored summary of a user-ended conversation, by experiment arm',
     ['end', 'experiment', 'arm'],
-    buckets=SUMMARY_SECONDS_BUCKETS,
+    buckets=TAP_TO_SUMMARY_SECONDS_BUCKETS,
 )
 END_TAP_TO_TITLE = Histogram(
     'omi_conversations_v3_end_tap_to_title_seconds',

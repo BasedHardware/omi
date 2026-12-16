@@ -934,6 +934,9 @@ def run(
         outcome = 'error'
     OUTCOMES.labels(outcome).inc()
     if outcome == 'written':
+        from utils.conversations.v3 import finish_delivery
+
+        finish_delivery.mark_route(uid, conversation_id, 'fast')
         WALL_SECONDS.observe(time.monotonic() - (deadline - PASS_DEADLINE_SECONDS))
     logger.info('event=v3_fast_finish outcome=%s units=%s', outcome, len(units))
     return outcome

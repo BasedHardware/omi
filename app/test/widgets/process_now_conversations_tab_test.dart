@@ -86,7 +86,11 @@ class _TrackingCaptureProvider extends CaptureProvider {
 
   @override
   Future<void> forceProcessingCurrentConversation(
-      {bool manualFinish = false, String? liveConversationId, int? pendantEndPacket, DateTime? tappedAt}) async {
+      {bool manualFinish = false,
+      bool pendant = false,
+      String? liveConversationId,
+      int? pendantEndPacket,
+      DateTime? tappedAt}) async {
     forceProcessingCalls++;
   }
 }

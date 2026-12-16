@@ -62,7 +62,7 @@ abstract interface class CaptureExternalActions {
   /// The server accepted an End for [saved] (any way of ending: End Conversation, Finish, Wrap Up,
   /// the record button's stop, a pendant double-tap). Reliability experiment `fast_end_feedback`
   /// starts its waiting requests here; the baseline does nothing.
-  void onEndAccepted(ServerConversation saved, {String? liveConversationId});
+  void onEndAccepted(ServerConversation saved, {String? liveConversationId, DateTime? finishTap});
 
   Future<Person?> createPerson(String name);
 
@@ -144,7 +144,7 @@ class NoopCaptureExternalActions implements CaptureExternalActions {
   }) {}
 
   @override
-  void onEndAccepted(ServerConversation saved, {String? liveConversationId}) {}
+  void onEndAccepted(ServerConversation saved, {String? liveConversationId, DateTime? finishTap}) {}
 
   @override
   Future<Person?> createPerson(String name) async => null;
