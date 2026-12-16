@@ -9,9 +9,16 @@
       "source": "visual-audit"
     },
     {
-      "file": "002-mobile-ios-transcript-tab-keeps-strip.png",
+      "file": "002-mobile-ios-transcript-tab-single-loader.png",
       "platform": "mobile-ios",
-      "description": "Transcript tab of the same conversation: the activity strip under the tab row still shows Transcribing…",
+      "description": "Transcript tab of the same conversation before any lines arrive: one centred loader naming the step, no progress bar above the tabs",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-transcript-lines-keep-strip.png",
+      "platform": "mobile-ios",
+      "description": "Transcript tab with lines shown while the summary is still written: the activity strip under the tab row shows Writing summary…, no centred loader",
       "captured_by": "agent",
       "source": "visual-audit"
     }

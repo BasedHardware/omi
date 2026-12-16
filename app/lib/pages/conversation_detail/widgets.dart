@@ -255,6 +255,29 @@ bool summaryShowsProcessingState(ConversationDetailProvider provider) {
   return conversation.isAdmittedForTranscription || conversation.status == ConversationStatus.processing;
 }
 
+/// Whether the server is still working on the open conversation, so its transcript may yet come.
+bool transcriptStillProcessing(ConversationDetailProvider provider, ServerConversation conversation) =>
+    conversation.status == ConversationStatus.processing ||
+    conversation.status == ConversationStatus.in_progress ||
+    provider.isReprocessingOpenConversation;
+
+/// Whether the Transcript tab shows a centred loader — no lines, photos or imported text yet, while
+/// they load or while the server still works on the conversation — rather than lines, a failure or
+/// "No transcript". While it does, that loader is the page's one progress surface, so the activity
+/// strip above the tabs stays out; once lines show, the strip reports the step still running.
+bool transcriptShowsProcessingState(ConversationDetailProvider provider) {
+  final conversation = provider.conversationOrNull;
+  if (conversation == null || conversation.transcriptSegments.isNotEmpty || conversation.photos.isNotEmpty) {
+    return false;
+  }
+  if ((conversation.externalIntegration?.text ?? '').trim().isNotEmpty) return false;
+  return switch (provider.detailLoad) {
+    ConversationDetailLoad.loading => true,
+    ConversationDetailLoad.failed => false,
+    ConversationDetailLoad.idle => transcriptStillProcessing(provider, conversation),
+  };
+}
+
 /// "Summary failed" with Retry, for a row the server marked retryable: its summary pass failed on
 /// a transient error, so a reprocess can still succeed. Success replaces the conversation, which
 /// clears the marker and removes this widget.

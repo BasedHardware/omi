@@ -13,16 +13,19 @@ import 'package:omi/providers/transcription_pending_conversations.dart';
 import 'package:omi/services/experiments/summary_generation_gate.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/widgets/conversation_bottom_bar.dart' show ConversationTab;
 
 /// A server-side processing pass on the open conversation, under the tab row: a hairline progress
 /// bar and one line saying so.
 ///
 /// While the reader's own reprocess runs, the Summary tab's "Summarizing with …" state is the one
 /// progress surface, so this draws only when another tab is on screen — a request started from the
-/// Transcript tab (the ⋯ menu, the speaker refresh) still shows progress. Likewise, while the Summary
-/// tab is on screen showing the conversation's processing state (its centred loader names the step),
-/// the strip draws nothing: one loader, and nothing above it appears or disappears. It keeps polling,
-/// and "Still working on it" with Try Again still shows when the reads run out.
+/// Transcript tab (the ⋯ menu, the speaker refresh) still shows progress. Likewise, while the tab on
+/// screen shows a centred loader of its own — the Summary tab's processing state, or the Transcript
+/// tab before any lines arrive — the strip draws nothing: one loader, and nothing above it appears or
+/// disappears. It keeps polling, and "Still working on it" with Try Again still shows when the reads
+/// run out. Over content (lines shown while the summary is still written, a reprocess over an existing
+/// summary) the strip reports the step still running.
 ///
 /// While the server reports the conversation as processing, the strip re-reads it every
 /// [pollInterval] (at most [maxPolls] times) so the result replaces the strip without the reader
@@ -35,14 +38,15 @@ class ConversationActivityStrip extends StatefulWidget {
     super.key,
     this.pollInterval = const Duration(seconds: 5),
     this.maxPolls = 36,
-    this.summaryTabVisible = true,
+    this.visibleTab = ConversationTab.summary,
   });
 
   final Duration pollInterval;
   final int maxPolls;
 
-  /// Whether the Summary tab — the reprocess's primary progress surface — is on screen.
-  final bool summaryTabVisible;
+  /// The tab on screen. The Summary tab is the reprocess's primary progress surface; either tab can
+  /// show a centred loader of its own, which makes this strip step aside.
+  final ConversationTab visibleTab;
 
   @override
   State<ConversationActivityStrip> createState() => _ConversationActivityStripState();
@@ -144,7 +148,7 @@ class _ConversationActivityStripState extends State<ConversationActivityStrip> w
     if (provider.isReprocessingOpenConversation) {
       // Not on the tab that owns the primary progress surface: keep a global indicator so a
       // request started from this tab never runs invisibly.
-      label = widget.summaryTabVisible
+      label = widget.visibleTab == ConversationTab.summary
           ? null
           : l10n.summarySummarizingWith(summarySourceName(provider, provider.reprocessingAppId, l10n));
     } else {
@@ -159,8 +163,12 @@ class _ConversationActivityStripState extends State<ConversationActivityStrip> w
         onRetry: _resume,
       );
     }
-    // The Summary tab's centred loader already says this: one loader, not two.
-    if (widget.summaryTabVisible && summaryShowsProcessingState(provider)) label = null;
+    // The visible tab's centred loader already says this: one loader, not two.
+    final bodyShowsProgress = switch (widget.visibleTab) {
+      ConversationTab.summary => summaryShowsProcessingState(provider),
+      ConversationTab.transcript => transcriptShowsProcessingState(provider),
+    };
+    if (bodyShowsProgress) label = null;
 
     return AnimatedSize(
       duration: const Duration(milliseconds: 200),

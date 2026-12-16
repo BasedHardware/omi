@@ -20,6 +20,7 @@ import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/widgets/conversation_bottom_bar.dart' show ConversationTab;
 import '../helpers/reprocess_fakes.dart';
 
 TranscriptSegment _segment(String text) => TranscriptSegment(
@@ -225,6 +226,8 @@ void main() {
         id: 'detail-status',
         createdAt: DateTime(2026, 11, 19, 10),
         structured: Structured('Choosing a Table', '', emoji: '🍽️'),
+        // Lines already shown, so the Transcript tab has no loader of its own and the strip reports.
+        transcriptSegments: [_segment('Ice? No ice? Yeah.')],
         status: ConversationStatus.processing,
       );
       var fetches = 0;
@@ -233,8 +236,10 @@ void main() {
         return processing;
       });
       addTearDown(detail.dispose);
-      await tester.pumpWidget(_app(detail,
-          const ConversationActivityStrip(pollInterval: Duration(seconds: 1), maxPolls: 2, summaryTabVisible: false)));
+      await tester.pumpWidget(_app(
+          detail,
+          const ConversationActivityStrip(
+              pollInterval: Duration(seconds: 1), maxPolls: 2, visibleTab: ConversationTab.transcript)));
       final waiting = _l10n(tester).processingConversationProgress;
       expect(find.text(waiting), findsOneWidget);
 
@@ -256,7 +261,7 @@ void main() {
     testWidgets('while the server is processing, re-reads the conversation until it is done', (tester) async {
       var fetches = 0;
       final detail = _detail(
-        _conversation(status: ConversationStatus.processing),
+        _conversation(segments: [_segment('Hi')], status: ConversationStatus.processing),
         fetch: (_) async {
           fetches++;
           return _conversation(
@@ -267,8 +272,8 @@ void main() {
       );
       addTearDown(detail.dispose);
 
-      await tester.pumpWidget(
-          _app(detail, const ConversationActivityStrip(pollInterval: Duration(seconds: 1), summaryTabVisible: false)));
+      await tester.pumpWidget(_app(detail,
+          const ConversationActivityStrip(pollInterval: Duration(seconds: 1), visibleTab: ConversationTab.transcript)));
       expect(find.text(_l10n(tester).processingConversationProgress), findsOneWidget);
 
       await tester.pump(const Duration(seconds: 1));
@@ -286,20 +291,26 @@ void main() {
   });
 
   group('One loader while the server processes the conversation', () {
-    ServerConversation processing({ConversationTileState? tile}) => ServerConversation(
+    ServerConversation processing({ConversationTileState? tile, List<TranscriptSegment> segments = const []}) =>
+        ServerConversation(
           id: 'detail-status',
           createdAt: DateTime(2026, 12, 16, 12, 19),
           structured: Structured('', '', emoji: ''),
+          transcriptSegments: List.of(segments),
           status: ConversationStatus.processing,
           v3: tile == null ? null : ConversationV3Fields(kind: 'conversation', tileState: tile),
         );
 
     // The page's layout: the strip sits above the tab's scroll view.
-    Widget page(ConversationDetailProvider detail, {required bool summaryTabVisible, bool v3 = false}) {
+    Widget page(ConversationDetailProvider detail, {required ConversationTab tab, bool v3 = false}) {
       final body = Column(children: [
-        ConversationActivityStrip(
-            pollInterval: const Duration(seconds: 1), maxPolls: 2, summaryTabVisible: summaryTabVisible),
-        if (summaryTabVisible) const Expanded(child: CustomScrollView(slivers: [GetAppsWidgets()])),
+        ConversationActivityStrip(pollInterval: const Duration(seconds: 1), maxPolls: 2, visibleTab: tab),
+        Expanded(
+          child: switch (tab) {
+            ConversationTab.summary => const CustomScrollView(slivers: [GetAppsWidgets()]),
+            ConversationTab.transcript => const TranscriptWidgets(),
+          },
+        ),
       ]);
       final app = _app(detail, body);
       if (!v3) return app;
@@ -312,8 +323,8 @@ void main() {
       );
     }
 
-    void expectOneCentredLoader(String label) {
-      expect(find.byKey(const Key('summary_processing_state')), findsOneWidget);
+    void expectOneCentredLoader(String label, {Key key = const Key('summary_processing_state')}) {
+      expect(find.byKey(key), findsOneWidget);
       expect(find.byType(OmiLoadingState), findsOneWidget);
       expect(find.text(label), findsOneWidget);
       expect(find.byKey(const Key('conversation_activity_strip')), findsNothing);
@@ -323,7 +334,7 @@ void main() {
     testWidgets('Summary tab: the centred loader alone says "Processing conversation…"', (tester) async {
       final detail = _detail(processing());
       addTearDown(detail.dispose);
-      await tester.pumpWidget(page(detail, summaryTabVisible: true));
+      await tester.pumpWidget(page(detail, tab: ConversationTab.summary));
       expectOneCentredLoader(_l10n(tester).processingConversationProgress);
       await tester.pumpWidget(const SizedBox());
     });
@@ -332,7 +343,7 @@ void main() {
         (tester) async {
       final detail = _detail(processing(tile: ConversationTileState.transcribing));
       addTearDown(detail.dispose);
-      await tester.pumpWidget(page(detail, summaryTabVisible: true, v3: true));
+      await tester.pumpWidget(page(detail, tab: ConversationTab.summary, v3: true));
       expectOneCentredLoader('Transcribing…');
       final loaderTop = tester.getTopLeft(find.byType(OmiLoadingState)).dy;
 
@@ -344,13 +355,39 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('Transcript tab: the strip still shows the step', (tester) async {
+    testWidgets('Transcript tab before any lines: the centred loader alone names the step', (tester) async {
       final detail = _detail(processing(tile: ConversationTileState.transcribing));
       addTearDown(detail.dispose);
-      await tester.pumpWidget(page(detail, summaryTabVisible: false, v3: true));
+      await tester.pumpWidget(page(detail, tab: ConversationTab.transcript, v3: true));
+      expectOneCentredLoader('Transcribing…', key: const Key('transcript_processing'));
+      final loaderTop = tester.getTopLeft(find.byType(OmiLoadingState)).dy;
+
+      detail.setCachedConversation(processing(tile: ConversationTileState.writing));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expectOneCentredLoader('Writing summary…', key: const Key('transcript_processing'));
+      expect(tester.getTopLeft(find.byType(OmiLoadingState)).dy, loaderTop, reason: 'the loader does not move');
+
+      detail.setCachedConversation(processing());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expectOneCentredLoader(_l10n(tester).processingConversationProgress, key: const Key('transcript_processing'));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Transcript tab with lines while the summary is written: the strip shows the step, no centred loader',
+        (tester) async {
+      final detail =
+          _detail(processing(tile: ConversationTileState.writing, segments: [_segment('Ice? No ice? Yeah.')]));
+      addTearDown(detail.dispose);
+      await tester.pumpWidget(page(detail, tab: ConversationTab.transcript, v3: true));
+      await tester.pump(const Duration(milliseconds: 300));
       expect(find.byKey(const Key('conversation_activity_strip')), findsOneWidget);
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
-      expect(find.text('Transcribing…'), findsOneWidget);
+      expect(find.text('Writing summary…'), findsOneWidget);
+      expect(find.byType(OmiLoadingState), findsNothing);
+      expect(find.byKey(const Key('transcript_processing')), findsNothing);
+      expect(find.textContaining('Ice? No ice? Yeah.', findRichText: true), findsWidgets);
       await tester.pumpWidget(const SizedBox());
     });
 
@@ -361,7 +398,7 @@ void main() {
         return processing();
       });
       addTearDown(detail.dispose);
-      await tester.pumpWidget(page(detail, summaryTabVisible: true));
+      await tester.pumpWidget(page(detail, tab: ConversationTab.summary));
       expect(find.byKey(const Key('conversation_activity_strip')), findsNothing);
       for (var i = 0; i < 4; i++) {
         await tester.pump(const Duration(seconds: 1));

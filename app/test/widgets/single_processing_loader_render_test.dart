@@ -21,16 +21,20 @@ import 'package:omi/pages/conversation_detail/widgets.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_activity_strip.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_detail_header.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_detail_tabs.dart';
+import 'package:omi/pages/conversation_detail/widgets/transcript_tab.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/folder_provider.dart';
+import 'package:omi/providers/people_provider.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/widgets/conversation_bottom_bar.dart' show ConversationTab;
 
 import '../helpers/sfpro_font_fixtures.dart';
 import '../helpers/summary_fixtures.dart';
 
 /// A conversation the server is still processing, rendered with the real header, tab row, activity
-/// strip and Summary tab in the dark palette: the Summary tab shows one centred loader naming the
-/// step; off it, the strip under the tab row still shows progress.
+/// strip and tab bodies in the dark palette: the Summary tab, and the Transcript tab before any lines
+/// arrive, each show one centred loader naming the step; once lines show while the summary is still
+/// written, the strip under the tab row shows progress over them.
 /// `--dart-define=OMI_PROCESSING_LOADER_EVIDENCE_DIR=<dir>` writes 393×852 @3x PNGs.
 const _evidence = String.fromEnvironment('OMI_PROCESSING_LOADER_EVIDENCE_DIR');
 
@@ -41,8 +45,9 @@ void main() {
   });
 
   for (final item in const [
-    (file: '001-mobile-ios-summary-tab-single-loader.png', summaryTab: true),
-    (file: '002-mobile-ios-transcript-tab-keeps-strip.png', summaryTab: false),
+    (file: '001-mobile-ios-summary-tab-single-loader.png', tab: ConversationTab.summary, lines: false),
+    (file: '002-mobile-ios-transcript-tab-single-loader.png', tab: ConversationTab.transcript, lines: false),
+    (file: '003-mobile-ios-transcript-lines-keep-strip.png', tab: ConversationTab.transcript, lines: true),
   ]) {
     testWidgets('processing conversation renders ${item.file}', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
@@ -56,14 +61,17 @@ void main() {
       addTearDown(() => OmiColors.active = previousPalette);
       if (_evidence.isNotEmpty) await tester.runAsync(_loadEvidenceFonts);
 
-      final base = summaryConversation(title: '', segments: const []);
+      final base = summaryConversation(title: '', segments: item.lines ? null : const []);
       final conversation = ServerConversation(
         id: base.id,
         createdAt: DateTime(2026, 12, 16, 12, 19),
         startedAt: DateTime(2026, 12, 16, 12, 19),
         structured: Structured('', '', emoji: ''),
+        transcriptSegments: base.transcriptSegments,
         status: ConversationStatus.processing,
-        v3: const ConversationV3Fields(kind: 'conversation', tileState: ConversationTileState.transcribing),
+        v3: ConversationV3Fields(
+            kind: 'conversation',
+            tileState: item.lines ? ConversationTileState.writing : ConversationTileState.transcribing),
       );
       final provider = summaryProvider(conversation);
       addTearDown(provider.dispose);
@@ -73,7 +81,8 @@ void main() {
           fetchLive: () async => const ApiFailure(ApiProblem(ApiProblemKind.transport)),
           uid: () => 'u1',
           cached: 'u1:1');
-      final tabs = TabController(length: 2, vsync: const TestVSync(), initialIndex: item.summaryTab ? 0 : 1);
+      final tabs =
+          TabController(length: 2, vsync: const TestVSync(), initialIndex: item.tab == ConversationTab.summary ? 0 : 1);
       addTearDown(tabs.dispose);
 
       const boundaryKey = ValueKey('processing-loader-evidence');
@@ -85,6 +94,7 @@ void main() {
               ChangeNotifierProvider<ConversationDetailProvider>.value(value: provider),
               ChangeNotifierProvider<FolderProvider>.value(value: folders),
               ChangeNotifierProvider<ConversationsV3Provider>.value(value: v3),
+              ChangeNotifierProvider<PeopleProvider>(create: (_) => PeopleProvider()),
             ],
             child: MaterialApp(
               locale: const Locale('en'),
@@ -102,18 +112,22 @@ void main() {
                   children: [
                     ConversationDetailHeader(onOpenRecordings: (_) {}),
                     ConversationDetailTabs(controller: tabs, onTap: (_) {}),
-                    ConversationActivityStrip(summaryTabVisible: item.summaryTab),
+                    ConversationActivityStrip(visibleTab: item.tab),
                     Expanded(
-                      child: item.summaryTab
-                          ? const CustomScrollView(
-                              slivers: [
-                                SliverPadding(
-                                  padding: EdgeInsets.fromLTRB(OmiSpacing.md, 18, OmiSpacing.md, 0),
-                                  sliver: GetAppsWidgets(),
-                                ),
-                              ],
-                            )
-                          : const SizedBox.expand(),
+                      child: switch (item.tab) {
+                        ConversationTab.summary => const CustomScrollView(
+                            slivers: [
+                              SliverPadding(
+                                padding: EdgeInsets.fromLTRB(OmiSpacing.md, 18, OmiSpacing.md, 0),
+                                sliver: GetAppsWidgets(),
+                              ),
+                            ],
+                          ),
+                        ConversationTab.transcript => const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: OmiSpacing.md),
+                            child: TranscriptWidgets(),
+                          ),
+                      },
                     ),
                   ],
                 ),
@@ -127,16 +141,23 @@ void main() {
       }
       expect(tester.takeException(), isNull);
 
-      if (item.summaryTab) {
-        expect(find.byKey(const Key('summary_processing_state')), findsOneWidget);
+      if (item.lines) {
+        expect(find.byKey(const Key('conversation_activity_strip')), findsOneWidget);
+        expect(find.text('Writing summary…'), findsOneWidget);
+        expect(find.byType(OmiLoadingState), findsNothing);
+      } else {
+        expect(
+            find.byKey(Key(item.tab == ConversationTab.summary ? 'summary_processing_state' : 'transcript_processing')),
+            findsOneWidget);
+        expect(find.byType(OmiLoadingState), findsOneWidget);
         expect(find.text('Transcribing…'), findsOneWidget);
         expect(find.byType(LinearProgressIndicator), findsNothing);
-      } else {
-        expect(find.byKey(const Key('conversation_activity_strip')), findsOneWidget);
-        expect(find.text('Transcribing…'), findsOneWidget);
       }
 
       if (_evidence.isNotEmpty) {
+        // The transcript's lines are a bare RichText with no family, which the test engine draws as boxes.
+        _paintProductFont(tester.renderObject(find.byKey(boundaryKey)));
+        await tester.pump();
         await tester.runAsync(() async {
           final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(boundaryKey));
           final image = await boundary.toImage(pixelRatio: 3);
@@ -168,7 +189,10 @@ Future<void> _loadEvidenceFonts() async {
     'CupertinoSystemDisplay',
     '.SF UI Text',
     '.SF UI Display',
+    '.SF Pro Text',
+    '.SF Pro Display',
     'FlutterTest',
+    'SF Pro Display',
   ]) {
     final loader = FontLoader(family);
     for (final font in ['REGULAR', 'MEDIUM', 'BOLD']) {
@@ -176,4 +200,27 @@ Future<void> _loadEvidenceFonts() async {
     }
     await loader.load();
   }
+}
+
+/// Repaints every paragraph in the SF Pro fixture, so text styled with no family the test engine
+/// knows does not render as boxes in the evidence.
+void _paintProductFont(RenderObject object) {
+  if (object is RenderParagraph) object.text = _productFont(object.text);
+  object.visitChildren(_paintProductFont);
+  object.markNeedsPaint();
+}
+
+InlineSpan _productFont(InlineSpan span) {
+  if (span is! TextSpan) return span;
+  final style = span.style ?? const TextStyle();
+  final family = style.fontFamily;
+  if (family != null && (family.startsWith('packages/') || family.contains('Icons'))) return span;
+  return TextSpan(
+    text: span.text,
+    style: style.copyWith(fontFamily: 'SF Pro Display'),
+    children: span.children?.map(_productFont).toList(),
+    recognizer: span.recognizer,
+    semanticsLabel: span.semanticsLabel,
+    locale: span.locale,
+  );
 }

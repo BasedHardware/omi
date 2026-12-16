@@ -1985,7 +1985,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                       )
                     else
                       ConversationDetailTabs(controller: _controller!, onTap: _onDetailTabTap),
-                    ConversationActivityStrip(summaryTabVisible: selectedTab == ConversationTab.summary),
+                    ConversationActivityStrip(visibleTab: selectedTab),
                   ];
                   // Each tab owns the page's side margin, so a section can scroll edge to edge
                   // (the Summary tab's screenshot strip) instead of clipping at the margin.
