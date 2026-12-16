@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-synced-before-all-in-ram-dark.png",
+      "platform": "mobile-ios",
+      "description": "Offline Sync Synced, before: every row in RAM (dark)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-synced-after-working-set-dark.png",
+      "platform": "mobile-ios",
+      "description": "Offline Sync Synced, after: 10 warm rows + SQLite history, pixel-identical (dark)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-synced-before-all-in-ram-light.png",
+      "platform": "mobile-ios",
+      "description": "Offline Sync Synced, before: every row in RAM (light)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-synced-after-working-set-light.png",
+      "platform": "mobile-ios",
+      "description": "Offline Sync Synced, after: working set + SQLite history, pixel-identical (light)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-synced-warm-to-sqlite-boundary-dark.png",
+      "platform": "mobile-ios",
+      "description": "Scrolled past the last warm row: first SQLite page continues the list seamlessly",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-synced-first-older-page-dark.png",
+      "platform": "mobile-ios",
+      "description": "Older rows from the first SQLite page",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-ios-synced-scrolled-to-oldest-dark.png",
+      "platform": "mobile-ios",
+      "description": "Scrolled to the oldest recording, every page loaded",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
