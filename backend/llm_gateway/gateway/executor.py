@@ -591,6 +591,10 @@ BACKGROUND_FLEX_SWITCH = 'LLM_GATEWAY_BACKGROUND_FLEX_RETRY'
 OUTLINE_FLEX_SWITCH = 'LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX'
 # Summary Flex is qualified and ramped apart from outline Flex (SCA-6906, SCA-8137).
 SUMMARY_FLEX_SWITCH = 'LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX'
+# A timed-out scoped Flex attempt on these lanes spends the Standard reserve instead of stopping, so a
+# background summary is still published. The timed-out Flex call may also bill (at Flex rates); that is
+# cheaper than dropping the summary to a later retry, which pays Standard anyway.
+FLEX_TIMEOUT_STANDARD_LANES = frozenset({V3_SUMMARY_LANE})
 
 
 def _enabled(name: str) -> bool:
@@ -928,10 +932,15 @@ async def _attempt_provider(
                         lane_id=route.lane_id, outcome=FlexFirstOutcome.STOPPED_AFTER_ERROR.value
                     ).inc()
                     return None, error
+                timed_out = exc.failure_class == FailureClass.TIMEOUT_BEFORE_OUTPUT
                 # A timeout leaves usage indeterminate. Only a confirmed rejection
-                # can spend the scoped Standard reserve without paying twice.
-                if exc.failure_class == FailureClass.TIMEOUT_BEFORE_OUTPUT or (
-                    flex_deadline is not None and (exc.accounting is not None or not rejected)
+                # can spend the scoped Standard reserve without paying twice, except on
+                # lanes that accept that risk to keep publishing (FLEX_TIMEOUT_STANDARD_LANES).
+                timeout_fallback = (
+                    timed_out and flex_deadline is not None and route.lane_id in FLEX_TIMEOUT_STANDARD_LANES
+                )
+                if not timeout_fallback and (
+                    timed_out or (flex_deadline is not None and (exc.accounting is not None or not rejected))
                 ):
                     FLEX_FIRST_TOTAL.labels(
                         lane_id=route.lane_id, outcome=FlexFirstOutcome.STOPPED_AFTER_ERROR.value
@@ -950,9 +959,13 @@ async def _attempt_provider(
                             continue
                 flex_deadline = None
                 reason = (
-                    ConvStructureFlexFallbackReason.HTTP_429
-                    if exc.failure_class == FailureClass.PROVIDER_429_OMI_PAID
-                    else ConvStructureFlexFallbackReason.OTHER
+                    ConvStructureFlexFallbackReason.TIMEOUT
+                    if timed_out
+                    else (
+                        ConvStructureFlexFallbackReason.HTTP_429
+                        if exc.failure_class == FailureClass.PROVIDER_429_OMI_PAID
+                        else ConvStructureFlexFallbackReason.OTHER
+                    )
                 )
                 FLEX_FIRST_TOTAL.labels(lane_id=route.lane_id, outcome=FlexFirstOutcome.FALLBACK_STANDARD.value).inc()
                 FLEX_FALLBACK_REASON_TOTAL.labels(
