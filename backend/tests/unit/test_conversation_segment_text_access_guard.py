@@ -1,20 +1,20 @@
-"""Unit tests ensuring PATCH /v1/conversations/{conversation_id}/segments/text enforces
-
-access validation (_get_valid_conversation_by_id) against soft-deleted and paywalled conversations.
-"""
+"""Access validation and account-gate handling for user transcript edits."""
 
 from __future__ import annotations
 
 import os
+from copy import deepcopy
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
-from database import conversations as conversations_db, users as users_db
+from database import conversations as conversations_db, legal_holds, users as users_db
 from models.users import PlanType, Subscription
 from routers import conversations as routes
+from tests.support.transcript_correction_store import install_store, read
 
 UID = "test-user-segment-text-guard"
 CONV_LOCKED = "conv-locked-123"
@@ -139,3 +139,32 @@ def test_patch_conversation_segment_text_rejects_nonexistent_segment_with_404(mo
     assert response.status_code == 404
     assert response.json()["detail"] == "Segment not found"
     assert updated_calls == []
+
+
+def test_segment_edit_during_destructive_operation_is_retryable_without_duplicate_writes(monkeypatch, client):
+    database = install_store(
+        monkeypatch,
+        UID,
+        CONV_VALID,
+        {"transcript_segments": [{"id": "seg-3", "text": "Original text"}]},
+    )
+    monkeypatch.setattr(conversations_db, "get_conversation", lambda uid, cid, **kwargs: read(database, uid, cid))
+    url = f"/v1/conversations/{CONV_VALID}/segments/text"
+    payload = {"segment_id": "seg-3", "text": "Updated text"}
+
+    with legal_holds.destructive_operation_gate(UID, firestore_client=database):
+        before = deepcopy(database.rows)
+        response = client.patch(url, json=payload)
+
+        assert response.status_code == 409
+        assert response.json() == {"detail": "account_gate_busy"}
+        assert response.headers["Retry-After"] == "2"
+        assert database.rows == before
+
+    for _ in range(2):
+        response = client.patch(url, json=payload)
+        assert response.status_code == 200
+        assert response.json() == {"status": "Ok"}
+    assert read(database, UID, CONV_VALID)["transcript_segments"][0]["text"] == payload["text"]
+    for collection in ("review_changes", "memory_commits"):
+        assert sum(path[:3] == ("users", UID, collection) for path in database.rows) == 1

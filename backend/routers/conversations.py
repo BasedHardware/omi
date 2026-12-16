@@ -2145,7 +2145,10 @@ def patch_conversation_segment_text(
     conversation_id: str, data: UpdateSegmentTextRequest, uid: str = Depends(auth.get_current_user_uid)
 ):
     _get_valid_conversation_by_id(uid, conversation_id)
-    result = conversations_db.update_conversation_segment_text(uid, conversation_id, data.segment_id, data.text)
+    try:
+        result = conversations_db.update_conversation_segment_text(uid, conversation_id, data.segment_id, data.text)
+    except DestructiveOperationInProgress as error:
+        raise account_gate_busy_http_exception() from error
     if result != 'ok':
         status, detail = TRANSCRIPT_EDIT_HTTP_ERRORS.get(result, (500, 'Transcript edit failed'))
         raise HTTPException(status_code=status, detail=detail)
