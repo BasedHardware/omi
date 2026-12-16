@@ -26,7 +26,11 @@ import (
 type Store struct {
 	Docs                             *docstore.Store
 	Clock                            clock.Clock
-	Stage                            string
+	Stage, ProtectedUID              string
+	Enabled                          bool
+	CheckRamp                        func(map[string]any, string, bool) error
+	Enroll                           func(context.Context, docstore.Live, api.Batch) (int64, error)
+	Handback                         func(context.Context, docstore.Live, int64) (bool, error)
 	Standby, BackfillPaused, FairUse bool
 	BackfillLimit, DailyLimit        time.Duration
 	Exempt                           map[string]bool
@@ -126,7 +130,7 @@ func (s *Store) Submit(ctx context.Context, c apix.Call, b api.Batch, raw [][]by
 }
 
 func (s *Store) commit(ctx context.Context, a queue.Admitting, b api.Batch, raw [][]byte) (api.Status, error) {
-	auth, err := s.authorize(ctx, a, b, nil)
+	auth, err := s.claim(ctx, a, b)
 	if err != nil {
 		return api.Status{}, err
 	}
@@ -173,6 +177,20 @@ func (s *Store) commit(ctx context.Context, a queue.Admitting, b api.Batch, raw 
 		return api.Status{}, err
 	}
 	return api.Status{JobID: committed, State: "queued", Poll: new(3000), Segments: len(input), Files: len(raw), Lane: b.Lane}, nil
+}
+
+// claim runs under both SQL privacy and erasure barriers. No original can
+// be staged until the claim's exact epoch and privacy generation are visible.
+func (s *Store) claim(ctx context.Context, a queue.Admitting, b api.Batch) (authority, error) {
+	auth, err := s.authorize(ctx, a, b, nil)
+	if err != nil || auth.epoch > 0 {
+		return auth, err
+	}
+	auth.epoch, err = s.Enroll(ctx, a, b)
+	if err != nil || auth.epoch <= 0 {
+		return authority{}, api.ErrUnavailable
+	}
+	return auth, s.recheck(ctx, a, b, auth)
 }
 
 func (s *Store) recheck(ctx context.Context, a queue.Admitting, b api.Batch, auth authority) error {
@@ -244,4 +262,34 @@ func (s *staging) Stage(ctx context.Context, a queue.Admitting, k session.Idempo
 		s.created[k] = ref
 	}
 	return ref, err
+}
+
+// LookupUpload never claims an owner. Resolve only a live owner's exact
+// committed content ID and recheck the same pin before releasing the handle.
+func (s *Store) LookupUpload(ctx context.Context, c apix.Call, content string) (api.Status, error) {
+	var status api.Status
+	b := api.Batch{ContentID: content}
+	err := s.Intake.Queue.Tenant(ctx, c.Tenant(), func(sc *queue.Scope) error {
+		a := sc.Admitting()
+		auth, err := s.authorize(ctx, a, b, nil)
+		if err != nil || auth.epoch == 0 {
+			return err
+		}
+		id, err := s.Receipts.ExternalUpload(ctx, a, content, auth.epoch)
+		if err != nil || id == "" {
+			return err
+		}
+		status, err = s.Receipts.Projection(ctx, a, id)
+		if err != nil || status.JobID != id {
+			return api.ErrUnavailable
+		}
+		return s.recheck(ctx, a, b, auth)
+	})
+	if errors.Is(err, api.ErrPrivacyBlocked) || errors.Is(err, queue.ErrErased) || errors.Is(err, session.ErrDeleted) {
+		return api.Status{}, api.ErrPrivacyBlocked
+	}
+	if err != nil {
+		return api.Status{}, api.ErrUnavailable
+	}
+	return status, nil
 }

@@ -384,3 +384,21 @@ func standardJSON(value any, compressed bool) ([]byte, error) {
 	}
 	return nil, ErrUnreadable
 }
+
+// StandardJSON opens an enhanced JSON field for an explicit protection-level
+// migration. Validate the shape and decoded budget before storing standard zlib.
+func (c Codec) StandardJSON(uid, envelope string, compressed bool, prefix byte) ([]byte, error) {
+	payload, err := json.Marshal(envelope)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := c.plain(uid, Transcript{Segments: payload, Compressed: compressed})
+	if err != nil {
+		return nil, err
+	}
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || len(raw) > maxTranscript || raw[0] != prefix || !json.Valid(raw) {
+		return nil, ErrUnreadable
+	}
+	return deflate(raw)
+}
