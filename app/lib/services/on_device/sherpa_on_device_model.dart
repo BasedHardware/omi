@@ -34,20 +34,23 @@ const Duration asrDownloadRecheck = Duration(minutes: 1);
 const Duration asrDownloadPowerPoll = Duration(seconds: 15);
 
 /// Reads the phone facts model choice depends on. The ABI is this process's own (an x86_64
-/// emulator that translates arm64 still loads x86_64 libraries). Memory is cached, so a headless
-/// worker whose plugin call fails still picks the model the app installed.
+/// emulator that translates arm64 still loads x86_64 libraries). Only RAM can be reused across OS
+/// upgrades. A headless worker must also verify the current SDK before opening a model.
 Future<AsrDevice> readAsrDevice() async {
   const ramKey = 'onDeviceTranscription.deviceRamMiB';
   final arm64 = Abi.current() == Abi.androidArm64;
   final prefs = SharedPreferencesUtil();
+  int? sdk;
   try {
-    final ram = (await DeviceInfoPlugin().androidInfo).physicalRamSize;
+    final info = await DeviceInfoPlugin().androidInfo;
+    sdk = info.version.sdkInt;
+    final ram = info.physicalRamSize;
     if (ram > 0) await prefs.saveInt(ramKey, ram);
-    return AsrDevice(arm64: arm64, ramMiB: ram > 0 ? ram : null);
+    return AsrDevice(androidSdk: sdk, arm64: arm64, ramMiB: ram > 0 ? ram : null);
   } catch (e) {
     Logger.debug('[SherpaModel] device info unavailable: $e');
     final ram = prefs.getInt(ramKey);
-    return AsrDevice(arm64: arm64, ramMiB: ram > 0 ? ram : null);
+    return AsrDevice(androidSdk: sdk, arm64: arm64, ramMiB: ram > 0 ? ram : null);
   }
 }
 
@@ -170,7 +173,8 @@ class SherpaOnDeviceModel extends OnDeviceModel {
   /// app runs; the status then follows that model's files on disk, so a model the new language
   /// needs and that is not installed shows as not downloaded, not as the old model's "installed".
   Future<AsrChoice> _resolve() async {
-    final device = _device ??= await _readDevice();
+    final device = _device?.androidSdk != null ? _device! : await _readDevice();
+    _device = device;
     final language = normalizeAsrLanguage(_readLanguage(), deviceLocale: Platform.localeName);
     final choice = _choose(language: language, picked: _readSettings().asrModel, device: device);
     if (choice != _choice) {
@@ -284,8 +288,9 @@ class SherpaOnDeviceModel extends OnDeviceModel {
     cancel();
     _stopWaiting();
     final spec = (await _resolve()).spec;
-    await _deleteAllExcept(spec?.id);
-    _status = OnDeviceModelStatus(phase: OnDeviceModelPhase.notDownloaded, sizeBytes: spec?.sizeBytes ?? 0);
+    if (spec == null) return refresh();
+    await _deleteAllExcept(spec.id);
+    _status = OnDeviceModelStatus(phase: OnDeviceModelPhase.notDownloaded, sizeBytes: spec.sizeBytes);
     await refresh();
     notifyListeners();
   }

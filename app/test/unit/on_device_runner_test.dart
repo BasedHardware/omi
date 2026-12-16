@@ -511,18 +511,20 @@ void main() {
           needsLargeRam: false,
         );
 
-    Future<({SherpaOnDeviceModel model, Directory root})> parakeetInstalled() async {
+    Future<({SherpaOnDeviceModel model, Directory root})> parakeetInstalled({int sdk = 36}) async {
       final root = Directory('${directory.path}/models');
       final dir = Directory('${root.path}/parakeetV3')..createSync(recursive: true);
       File('${dir.path}/tokens.txt').writeAsBytesSync(List.filled(8, 65));
       File('${dir.path}/$installedMarker').writeAsStringSync('1111111111111111111111111111111111111111');
       final model = SherpaOnDeviceModel(
-        readDevice: () async => const AsrDevice(arm64: true, ramMiB: 8000),
+        readDevice: () async => AsrDevice(androidSdk: sdk, arm64: true, ramMiB: 8000),
         readSettings: () => const OnDeviceSettings(),
         root: () async => root,
-        choose: ({required language, required picked, required device}) => AsrChoice(
-            spec(language == 'ja' ? AsrModelId.senseVoice : AsrModelId.parakeetV3), AsrChoiceReason.auto,
-            language: language),
+        choose: ({required language, required picked, required device}) {
+          final choice = chooseAsrModel(language: language, picked: picked, device: device);
+          if (choice.spec == null) return choice;
+          return AsrChoice(spec(choice.spec!.id), choice.reason, language: language);
+        },
       );
       return (model: model, root: root);
     }
@@ -538,6 +540,34 @@ void main() {
           filePath: 'synthetic.bin',
           onDeviceOnly: true);
     }
+
+    test('Android 17 keeps local-only audio and the installed model without opening Sherpa', () async {
+      SharedPreferencesUtil().userPrimaryLanguage = 'en';
+      final (model: blocked, :root) = await parakeetInstalled(sdk: 37);
+      final wal = await pendingWal();
+      final audio = File('${directory.path}/synthetic.bin');
+      final original = await audio.readAsBytes();
+      final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async => fail('unexpected WAL write'));
+      sync.testWals = [wal];
+      final controller = OnDeviceTranscriptionController(model: blocked, power: FakePhonePowerSource());
+      controller.debugActivate(
+          phoneFirst: true, settings: const OnDeviceSettings(enabled: true, keepEverythingOnDevice: true));
+      final runner = OnDeviceRunner(sync: sync, controller: controller, publish: (_) => fail('unexpected publish'));
+      addTearDown(runner.dispose);
+      addTearDown(controller.dispose);
+
+      await runner.run(transcribeNow: true);
+      expect(blocked.status.phase, OnDeviceModelPhase.unsupported);
+      expect(blocked.engine, isNull);
+      expect(controller.phoneFirstCapable, isFalse);
+      expect(await blocked.openEngine(language: 'en'), isNull);
+      await blocked.download(wifiOnly: false);
+      await blocked.choiceChanged();
+      expect(File('${root.path}/parakeetV3/$installedMarker').existsSync(), isTrue);
+      expect(wal.onDeviceOnly, isTrue);
+      expect(await audio.readAsBytes(), original);
+      expect(runner.lastError, isNull);
+    });
 
     test('a switch to a language whose model is missing keeps the audio and offers the download', () async {
       SharedPreferencesUtil().userPrimaryLanguage = 'en';
