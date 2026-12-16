@@ -41,7 +41,9 @@ MAX_PER_HOUR = 'BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR'
 SPENT = {'epoch': 1, 'token': 'a' * 32, 'privacy_generation': 0}
 
 
-def parked_empty_job(job, *, staged_days=12.0, uri=SESSION_URI, reason=EMPTY_ASR_FAILURE, vad_seconds=1.5):
+def parked_empty_job(
+    job, *, staged_days=12.0, uri=SESSION_URI, reason=EMPTY_ASR_FAILURE, vad_seconds: float | None = 1.5
+):
     job.update(
         audio_uri=uri,
         enqueued_at=NOW - staged_days * DAY,
@@ -614,11 +616,13 @@ def test_over_cap_basic_with_subfloor_vad_and_speech_first_lid_unparks_for_free_
     if disposition_mode == 'disposition_flag':
         monkeypatch.setenv('BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED', 'true')
         recovery = parked.recovery
+        dispatch_mock = parked.recovery.dispatch
     else:
         monkeypatch.setenv('BATCH_PIPELINE_EMPTY_ASR_DISPOSITION_ENABLED', 'false')
         monkeypatch.setenv('BATCH_PIPELINE_EMPTY_ASR_SAFETY_NET_ENABLED', 'true')
         recovery = QuarantineRecovery(parked.store, parked.artifacts, stt=module.transcribe, clock=lambda: NOW)
-        recovery.dispatch = Mock(return_value='queued')
+        dispatch_mock = Mock(return_value='queued')
+        recovery.dispatch = dispatch_mock
     job = parked_empty_job(row(parked.client), vad_seconds=0.4)
     if measured_prior is None:
         job.pop('measured_held_vad_speech_seconds', None)
@@ -632,7 +636,7 @@ def test_over_cap_basic_with_subfloor_vad_and_speech_first_lid_unparks_for_free_
     recovery.sweep()
     assert row(parked.client)['state'] == 'quarantined'
     assert row(parked.client)['recovery_state'] == 'held'
-    recovery.dispatch.assert_called_once_with('bad', parked.owner)
+    dispatch_mock.assert_called_once_with('bad', parked.owner)
     sync_mock.assert_not_called()
     assert counted('queued') - before_queued == 1
 
