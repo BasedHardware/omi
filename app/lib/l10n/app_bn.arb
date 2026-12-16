@@ -11224,7 +11224,7 @@
     "dreamReportIdle": "দেখার মতো নতুন কিছু এখনও নেই।",
     "dreamReportLoadFailed": "Dream রিপোর্ট লোড করা যায়নি।",
     "dreamReportEmptyTitle": "এখনও কোনো পাস নেই",
-    "dreamReportEmptyBody": "Dream প্রায় প্রতি ঘণ্টায় দেখে আপনার অ্যাকাউন্টে কী বদলেছে।",
+    "dreamReportEmptyBody": "নতুন কার্যকলাপ জমা হলে বা যখনই আপনি ‘এখনই চালান’ ট্যাপ করেন, Dream ব্যাকগ্রাউন্ডে একটি পাস চালায়।",
     "dreamReportScheduled": "নির্ধারিত",
     "dreamReportManual": "ম্যানুয়াল",
     "dreamReportFailed": "ব্যর্থ ({error})",
@@ -12130,6 +12130,7 @@
     "finishBackToHome": "হোমে ফিরে যান",
     "conversationSummaryWhenItEnds": "এই কথোপকথন শেষ হলে সারাংশ",
     "deviceUploadsWaitingOnServer": "সার্ভারে অপেক্ষায় থাকা আপলোড",
+    "syncSectionUploaded": "আপলোড হয়েছে",
     "deviceUploadsWaitingOnServerSubtitle": "আপনার অডিও আপনার ডিভাইস বা ফোনে নিরাপদ আছে",
     "conversationSummaryThrough": "{time} পর্যন্ত সারসংক্ষেপ",
     "conversationRecentTranscript": "সাম্প্রতিক প্রতিলিপি",
@@ -12697,5 +12698,8 @@
     "projectCreatedFeedback": "প্রজেক্ট তৈরি হয়েছে",
     "taskProjectPickerTitle": "প্রজেক্ট",
     "syncDetailsWaitingToUpload": "আপলোডের অপেক্ষায়",
-    "syncDetailsOnDeviceOnly": "শুধু ডিভাইসে"
+    "syncDetailsOnDeviceOnly": "শুধু ডিভাইসে",
+    "dreamReportExplainer": "Dream আপনার অ্যাকাউন্ট ব্যাকগ্রাউন্ডে গুছিয়ে রাখে। এটি আপনার কথোপকথনের ভুল বানান ও ভুল শোনা নাম ঠিক করে, ডুপ্লিকেটগুলি একত্রিত করে এবং আপনি যা নিয়ে কথা বলেন তা স্মৃতি ও প্রস্তাবিত কাজে রূপান্তরিত করে।",
+    "dreamReportPassExplainer": "প্রতিটি রান হলো একটি পাস: গত পাসের পর থেকে আপনার অ্যাকাউন্টে কী পরিবর্তন হয়েছে তার একটি পরীক্ষা। Dream-এর করা যেকোনো পরিবর্তন আপনি ‘সাম্প্রতিক পরিবর্তন’-এ পূর্বাবস্থায় ফিরিয়ে আনতে পারেন।",
+    "googleTasksDueDateOnly": "আপনার কাজগুলি আপনার Google Tasks অ্যাকাউন্টে সিঙ্ক হয়। Google Tasks শুধু শেষ তারিখ রাখে, সময় রাখে না, তাই Omi-র নিজস্ব রিমাইন্ডার আপনার সেট করা সময়েই আপনাকে মনে করিয়ে দেবে।"
 }

@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from fakeredis import FakeAsyncRedis
 from fastapi import WebSocketException
 
 from config import reliability_experiments
@@ -59,6 +60,7 @@ class Phone:
 
 @pytest.fixture
 def h(monkeypatch):
+    monkeypatch.setattr(module, 'get_async_redis_client', AsyncMock(return_value=FakeAsyncRedis()))
     monkeypatch.setenv(reliability_experiments.ENV, EXPERIMENT)
     monkeypatch.setattr(module, 'RECEIVE_POLL_SECONDS', 0.02)
     module._sessions.clear()
@@ -193,45 +195,116 @@ async def test_opus_frames_are_decoded_and_a_bad_frame_is_skipped(h, monkeypatch
     await asyncio.wait_for(task, timeout=1)
 
 
-async def test_a_new_connection_from_the_same_install_replaces_the_old_one(h):
-    first, second, other = Phone('abc'), Phone('abc'), Phone('other')
-    one = start(first)
-    first.audio()
-    await until(lambda: ('owner', 'ios_abc') in module._sessions)
-    three = start(other)
-    await until(lambda: ('owner', 'ios_other') in module._sessions)
-    two = start(second)
-    await asyncio.wait_for(one, timeout=1)
-    assert first.closed == (module.CLOSE_REPLACED, 'replaced')
-    assert other.closed is None and second.closed is None
-    assert set(module._sessions) == {('owner', 'ios_abc'), ('owner', 'ios_other')}
-    second.leave()
-    other.leave()
-    await asyncio.wait_for(asyncio.gather(two, three), timeout=1)
+@pytest.mark.parametrize('other_replica', [False, True])
+async def test_an_install_can_reconnect_at_the_account_limit_after_cleanup(h, monkeypatch, other_replica):
+    monkeypatch.setattr(module, 'SLOT_RENEW_SECONDS', 0.02)
+    phones = [Phone(install) for install in ('abc', 'other', 'third')]
+    tasks = [start(phone) for phone in phones]
+    finishing, cleaned = asyncio.Event(), asyncio.Event()
+
+    async def finish_provider(*args, **kwargs):
+        finishing.set()
+        await cleaned.wait()
+
+    h.aborted.side_effect = finish_provider
+    try:
+        await until(lambda: h.dial.await_count == 3)
+        if other_replica:
+            # Redis is shared, but a different replica has no local incumbent registry.
+            monkeypatch.setattr(module, '_sessions', {})
+        reconnect = Phone('abc')
+        phones.append(reconnect)
+        tasks.append(start(reconnect))
+
+        await asyncio.wait_for(finishing.wait(), timeout=1)
+        assert not reconnect.accepted and h.dial.await_count == 3
+        cleaned.set()
+        await until(lambda: reconnect.accepted)
+        assert phones[0].closed == (module.CLOSE_REPLACED, 'replaced')
+        assert all(phone.closed is None for phone in phones[1:])
+        await until(lambda: h.dial.await_count == 4)
+    finally:
+        cleaned.set()
+        for phone in phones:
+            phone.leave()
+        await asyncio.wait_for(asyncio.gather(*tasks), timeout=2)
     assert module._sessions == {}
 
 
 async def test_device_and_platform_changes_share_one_account_limit(h):
-    phones = [Phone(str(i)) for i in range(module.MAX_CONCURRENT_LIVE_WORDS_SESSIONS_PER_UID)]
+    phones = [Phone(str(i)) for i in range(module.MAX_ACCOUNT_SESSIONS)]
     tasks = [start(phone) for phone in phones]
     try:
         await until(lambda: h.dial.await_count == len(phones))
         for i in range(4):
             extra = Phone(f'new-{i}')
             extra.headers['x-app-platform'] = f'platform-{i}'
-            await asyncio.wait_for(start(extra), timeout=1)
-            assert extra.closed == (1008, 'session_limit')
+            with pytest.raises(WebSocketException, match='Session limit'):
+                await asyncio.wait_for(start(extra), timeout=1)
+            assert not extra.accepted
         assert len(module._sessions) == h.dial.await_count == len(phones)
 
         other = Phone('0')
         phones.append(other)
         tasks.append(start(other, uid='other'))
         await until(lambda: ('other', 'ios_0') in module._sessions)
+        phones[0].leave()
+        await asyncio.wait_for(tasks[0], timeout=1)
+        fourth = Phone('four')
+        phones.append(fourth)
+        tasks.append(start(fourth))
+        await until(lambda: fourth.accepted)
     finally:
         for phone in phones:
             phone.leave()
         await asyncio.wait_for(asyncio.gather(*tasks), timeout=1)
     assert module._sessions == {}
+
+
+async def test_reconnect_survives_a_missed_release_within_one_handoff(h, monkeypatch):
+    first = Phone()
+    with monkeypatch.context() as patch:
+        patch.setattr(module, '_release_account_slot', AsyncMock())
+        task = start(first)
+        try:
+            await until(lambda: first.accepted)
+        finally:
+            first.leave()
+            await asyncio.wait_for(task, timeout=1)
+
+    redis = await module.get_async_redis_client()
+    (slot,) = await redis.keys('live_words:account_slot:*')
+    owner = await redis.get(slot)
+    other = Phone('other')
+    active = start(other)
+    reconnect = Phone()
+    task = start(reconnect)
+    try:
+        await until(lambda: reconnect.accepted or task.done(), timeout=module.SLOT_HANDOFF_SECONDS + 1)
+        assert reconnect.accepted
+        assert await redis.get(slot) not in (None, owner)
+        assert other.accepted and not active.done()
+    finally:
+        other.leave()
+        reconnect.leave()
+        await asyncio.wait_for(asyncio.gather(active, task), timeout=1)
+
+
+async def test_losing_the_slot_closes_the_stream_without_removing_its_new_owner(h, monkeypatch):
+    monkeypatch.setattr(module, 'SLOT_RENEW_SECONDS', 0.02)
+    phone = Phone()
+    task = start(phone)
+    try:
+        await until(lambda: h.dial.await_count == 1)
+        redis = await module.get_async_redis_client()
+        (slot,) = await redis.keys('live_words:account_slot:*')
+        await redis.set(slot, 'new-owner')
+        await asyncio.wait_for(task, timeout=1)
+        h.aborted.assert_awaited_once()
+        assert await redis.get(slot) == b'new-owner'
+    finally:
+        phone.leave()
+        await asyncio.wait_for(task, timeout=1)
 
 
 async def test_a_connection_without_audio_for_long_is_closed(h, monkeypatch):

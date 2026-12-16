@@ -12626,7 +12626,8 @@ class AppLocalizationsRo extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Încă nu există rulări';
 
   @override
-  String get dreamReportEmptyBody => 'Dream verifică ce s-a schimbat în contul tău aproximativ o dată pe oră.';
+  String get dreamReportEmptyBody =>
+      'Dream efectuează o verificare în fundal odată ce se acumulează activitate nouă, sau ori de câte ori apeși Rulează acum.';
 
   @override
   String get dreamReportScheduled => 'Programată';
@@ -15493,6 +15494,9 @@ class AppLocalizationsRo extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Încărcări în așteptare pe server';
 
   @override
+  String get syncSectionUploaded => 'Încărcate';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Audioul tău este în siguranță pe dispozitiv sau pe telefon';
 
   @override
@@ -17573,4 +17577,16 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'Doar pe dispozitiv';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream îți pune contul la punct în fundal. Corectează greșelile de tastare și numele auzite greșit în conversațiile tale, unește duplicatele și transformă ceea ce discuți în amintiri și sarcini sugerate.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Fiecare rulare este o verificare: o singură trecere prin schimbările din contul tău de la ultima dată. Poți anula orice modificare făcută de Dream în Modificări recente.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Sarcinile tale se sincronizează cu contul tău Google Tasks. Google Tasks păstrează data scadenței, dar nu și ora, așa că memento-urile proprii ale Omi te anunță în continuare la ora pe care ai setat-o.';
 }

@@ -353,7 +353,7 @@ class BaseBatchAudioWriter {
                     do {
                         try FileManager.default.moveItem(at: part, to: finalURL)
                         NSLog("[\(tag)] finalized \(finalURL.lastPathComponent) (\(currentFrames) frames, \(currentBytes) bytes, reason=\(reason))")
-                        notifyFinalized(finalURL.lastPathComponent)
+                        onFinalizedLocked(finalURL, reason: reason)
                     } catch {
                         NSLog("[\(tag)] finalize failed: \(error)")
                     }
@@ -427,7 +427,8 @@ class BaseBatchAudioWriter {
 
     /// Notify Dart that a file finalized, so the recordings list rescans without
     /// waiting for a BLE disconnect.
-    private func notifyFinalized(_ fileName: String) {
+    func onFinalizedLocked(_ file: URL, reason: String) {
+        let fileName = file.lastPathComponent
         DispatchQueue.main.async {
             OmiBleManager.shared.flutterApi?.onBatchRecordingFinalized(fileName: fileName) { _ in }
         }

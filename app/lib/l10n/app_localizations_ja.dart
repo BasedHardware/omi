@@ -12391,7 +12391,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get dreamReportEmptyTitle => 'まだ実行履歴がありません';
 
   @override
-  String get dreamReportEmptyBody => 'Dream は約 1 時間ごとにアカウントの変更を確認します。';
+  String get dreamReportEmptyBody => '新しいアクティビティが溜まったとき、または「今すぐ実行」をタップしたときに、Dreamがバックグラウンドでパスを実行します。';
 
   @override
   String get dreamReportScheduled => 'スケジュール';
@@ -15203,6 +15203,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'サーバーで待機中のアップロード';
 
   @override
+  String get syncSectionUploaded => 'アップロード済み';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => '音声はデバイスまたはスマートフォンに安全に保存されています';
 
   @override
@@ -17230,4 +17233,14 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'デバイス内のみ';
+
+  @override
+  String get dreamReportExplainer => 'Dreamはバックグラウンドでアカウントを整理します。会話内の誤字や聞き間違えた名前を修正し、重複を統合し、話した内容を記憶や提案されたタスクに変換します。';
+
+  @override
+  String get dreamReportPassExplainer => '各実行は1回のパスで、前回以降にアカウントで変更された内容をチェックします。Dreamが行った変更は「最近の変更」で取り消せます。';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'タスクはGoogle Tasksアカウントに同期されます。Google Tasksは期日は保持しますが時刻は保持しないため、設定した時刻にはOmi自身のリマインダーが通知します。';
 }

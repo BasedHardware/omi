@@ -33,7 +33,16 @@ Both arms emit `$feature_flag_called` with the existing key, response and
 all builds to assign the analysis cohort. A first exposure without this property belongs to
 `fixed_days_v1` (quiet first day, then AI, Mac and Tasks in a three-day cycle). Report that
 group separately even after an update. The primary analysis uses only `eligible_first_v2`.
-The slot may be built off screen in either arm. Shown events measure impressions separately.
+AI and Tasks can be assigned when their slot is built off screen. For Mac, wait until the
+same insertion point enters the viewport in either arm, even with a zero-height control.
+Only then reserve the day and assign the arm. If another prompt replaces Mac before the
+slot becomes visible, neither arm records an opportunity. Shown events still measure
+impressions separately.
+
+For delivery checks, separate older builds that could assign Mac off screen from builds
+with the visibility fix. Keep all assignments in the wear analysis, including people without
+a Shown event. In the fixed-day schedule, disabling Mac leaves its days quiet. In the
+eligibility-first schedule, disabled cards never join the draw.
 
 **Primary metric:** mean pendant-connected hours per exposed account over 14 days,
 including accounts with zero hours. Connected time is our wear proxy. Use

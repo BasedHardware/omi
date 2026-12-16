@@ -49,7 +49,13 @@ from database import short_term_memories as short_term_db
 from ._client import get_firestore_client
 from models.memories import confidence_fields_for_evidence, merge_evidence_sets
 from utils import encryption
-from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, budgeted_document_get, budgeted_get_all
+from utils.other.list_budget import (
+    ListReadBudget,
+    ListReadBudgetExhausted,
+    budgeted_document_get,
+    budgeted_get_all,
+    budgeted_stream_list,
+)
 from utils.other.portability_read import current_portability_read, verified_encrypted_read
 from .helpers import set_data_protection_level, prepare_for_write, prepare_for_read
 import logging
@@ -1227,6 +1233,19 @@ def get_memory(
     raw: object = snapshot.to_dict()
     memory_data: Optional[Dict[str, Any]] = cast(Dict[str, Any], raw) if isinstance(raw, dict) else None
     return memory_data
+
+
+HISTORICAL_SEARCH_WINDOW = 32
+
+
+@prepare_for_read(decrypt_func=cast(_DecryptFunc, _prepare_memory_for_read))
+def recent_search_memories(uid: str, *, budget: Optional[ListReadBudget], firestore_client: Any = None) -> list[dict]:
+    collection = _get_db(firestore_client).collection(users_collection).document(uid).collection(memories_collection)
+    query = collection.order_by('created_at', direction=firestore.Query.DESCENDING).limit(HISTORICAL_SEARCH_WINDOW)
+    rows = budgeted_stream_list(query, budget)
+    if not rows and budget is not None and not budget.strict_documents:
+        budget.charge(1)
+    return [{**_typed_doc(row), 'id': row.id} for row in rows]
 
 
 def get_memories_by_ids(

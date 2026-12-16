@@ -268,3 +268,48 @@ it("prevents a second attempt after another operator reserved the payment", asyn
   });
   expect(fetchWithAuth).toHaveBeenCalledTimes(2);
 });
+
+it("surfaces GoAffPro permission errors in the banner without losing holds", async () => {
+  const msg =
+    "GoAffPro API token lacks permission for affiliate payouts. Check token scopes in GoAffPro.";
+  fetchWithAuth.mockResolvedValueOnce(
+    Response.json(
+      {
+        error: msg,
+        permission_denied: true,
+        payout_holds: [
+          {
+            affiliate_id: 42,
+            transfer_id: "tr_saved",
+            opened_at: "2026-12-13T02:50:00Z",
+            amount_cents: 1525,
+          },
+        ],
+      },
+      { status: 502 }
+    )
+  );
+  const { result } = renderHook(useAffiliatePayouts, { wrapper });
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  expect(result.current.error).toBe(msg);
+  expect(result.current.outcomes[42].message).toContain("tr_saved");
+  expect(result.current.affiliates).toEqual([]);
+});
+
+it("returns the GoAffPro permission message from transfer without requiring refresh", async () => {
+  const result = await loaded();
+  const msg =
+    "GoAffPro API token lacks permission for affiliate payouts. Check token scopes in GoAffPro.";
+  fetchWithAuth.mockResolvedValueOnce(
+    Response.json(
+      { error: msg, permission_denied: true, transfer_started: false },
+      { status: 502 }
+    )
+  );
+  let notice: string | undefined;
+  await act(async () => {
+    notice = await result.current.transfer(result.current.affiliates[0]);
+  });
+  expect(notice).toBe(msg);
+  expect(result.current.requiresRefresh).toBe(false);
+});

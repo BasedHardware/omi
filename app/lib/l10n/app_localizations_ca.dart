@@ -12637,7 +12637,8 @@ class AppLocalizationsCa extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Encara no hi ha execucions';
 
   @override
-  String get dreamReportEmptyBody => 'Dream revisa què ha canviat al teu compte aproximadament cada hora.';
+  String get dreamReportEmptyBody =>
+      'Dream fa una passada en segon pla quan s\'acumula activitat nova, o sempre que toqueu Executa ara.';
 
   @override
   String get dreamReportScheduled => 'Programada';
@@ -15505,6 +15506,9 @@ class AppLocalizationsCa extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Pujades pendents al servidor';
 
   @override
+  String get syncSectionUploaded => 'Pujades';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'El vostre àudio està segur al vostre dispositiu o telèfon';
 
   @override
@@ -17592,4 +17596,16 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'Només al dispositiu';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream posa en ordre el vostre compte en segon pla. Corregeix errades tipogràfiques i noms mal sentits a les vostres converses, fusiona els duplicats i converteix allò de què parleu en records i tasques suggerides.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Cada execució és una passada: una comprovació d\'allò que ha canviat al vostre compte des de l\'anterior. Podeu desfer qualsevol canvi que faci Dream a Canvis recents.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Les vostres tasques se sincronitzen amb el vostre compte de Google Tasks. Google Tasks conserva la data de venciment, però no l\'hora, de manera que els recordatoris propis d\'Omi encara us avisen a l\'hora que heu establert.';
 }

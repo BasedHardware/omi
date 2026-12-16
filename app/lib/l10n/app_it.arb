@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "Ancora niente di nuovo da esaminare.",
     "dreamReportLoadFailed": "Impossibile caricare il rapporto Dream.",
     "dreamReportEmptyTitle": "Ancora nessun passaggio",
-    "dreamReportEmptyBody": "Dream esamina ciò che è cambiato nel tuo account circa una volta all'ora.",
+    "dreamReportEmptyBody": "Dream esegue un passaggio in background quando si accumula nuova attività, oppure ogni volta che tocchi Esegui ora.",
     "dreamReportScheduled": "Pianificato",
     "dreamReportManual": "Manuale",
     "dreamReportFailed": "Non riuscito ({error})",
@@ -4656,6 +4656,7 @@
     "finishBackToHome": "Torna alla Home",
     "conversationSummaryWhenItEnds": "Riepilogo al termine di questa conversazione",
     "deviceUploadsWaitingOnServer": "Caricamenti in attesa sul server",
+    "syncSectionUploaded": "Caricate",
     "deviceUploadsWaitingOnServerSubtitle": "Il tuo audio è al sicuro sul dispositivo o sul telefono",
     "conversationSummaryThrough": "Riepilogo fino alle {time}",
     "conversationRecentTranscript": "Trascrizione recente",
@@ -5223,5 +5224,8 @@
     "projectCreatedFeedback": "Progetto creato",
     "taskProjectPickerTitle": "Progetto",
     "syncDetailsWaitingToUpload": "In attesa di caricamento",
-    "syncDetailsOnDeviceOnly": "Solo sul dispositivo"
+    "syncDetailsOnDeviceOnly": "Solo sul dispositivo",
+    "dreamReportExplainer": "Dream sistema il tuo account in background. Corregge refusi e nomi riconosciuti male nelle tue conversazioni, unisce i duplicati e trasforma gli argomenti di cui parli in ricordi e attività suggerite.",
+    "dreamReportPassExplainer": "Ogni esecuzione è un passaggio: una verifica di cosa è cambiato nel tuo account dalla precedente. Puoi annullare qualsiasi modifica fatta da Dream in Modifiche recenti.",
+    "googleTasksDueDateOnly": "Le tue attività vengono sincronizzate con il tuo account Google Tasks. Google Tasks conserva la data di scadenza ma non l'orario, quindi i promemoria di Omi ti avvisano comunque all'orario che hai impostato."
 }

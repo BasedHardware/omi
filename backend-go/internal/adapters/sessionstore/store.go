@@ -25,8 +25,13 @@ type Store struct {
 	pool  *pgxpool.Pool
 	queue *queue.Store
 	Plans *PlanReader
+	// DisableAmbientIdleOnly restores the legacy lane-only claim order.
+	DisableAmbientIdleOnly bool
 	// ObserveCompleted receives newly committed successful units.
 	ObserveCompleted func(outcome string, count int)
+	// ReceiptCandidates runs after commit. A chunk can belong to several uploads,
+	// each of which may still have outstanding work in other sessions.
+	ReceiptCandidates func(context.Context, string, []string)
 	// AfterFence is a staging-only fault hook (SCA-9064): it runs after an upload
 	// admission passes its acceptance fence and before COMMIT. workerd sets it only
 	// from GO_BATCH_FAULT_POST_FENCE_STALL, which it refuses outside the dev

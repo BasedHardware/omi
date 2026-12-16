@@ -68,6 +68,9 @@ func TestGateEvaluatesTheAccountsRule(t *testing.T) {
 		// A server read carries no platform, so a platform-limited rule admits nobody.
 		{"platform limited", Gate{Snapshot: snapshot(rule(func(r *rules.FlagRule) { r.Platforms = []string{"ios"} }))}, false},
 	} {
+		if tc.gate.Snapshot != nil && LongPollEnabled(tc.gate.Snapshot(t.Context(), c), uid) != tc.want {
+			t.Errorf("%s: worker and apid disagree on receipt_long_poll", tc.name)
+		}
 		if got := tc.gate.Enabled(t.Context(), c, api.ReceiptLongPoll); got != tc.want {
 			t.Errorf("%s: %v", tc.name, got)
 		}

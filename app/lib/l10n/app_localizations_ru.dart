@@ -12613,7 +12613,8 @@ class AppLocalizationsRu extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Запусков пока нет';
 
   @override
-  String get dreamReportEmptyBody => 'Dream проверяет изменения в вашем аккаунте примерно раз в час.';
+  String get dreamReportEmptyBody =>
+      'Dream выполняет проход в фоновом режиме, когда накопится достаточно новой активности, или каждый раз, когда вы нажимаете Запустить сейчас.';
 
   @override
   String get dreamReportScheduled => 'По расписанию';
@@ -15475,6 +15476,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Загрузки, ожидающие на сервере';
 
   @override
+  String get syncSectionUploaded => 'Загружено';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Ваше аудио в безопасности на устройстве или телефоне';
 
   @override
@@ -17548,4 +17552,16 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'Только на устройстве';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream в фоновом режиме приводит ваш аккаунт в порядок. Он исправляет опечатки и неверно расслышанные имена в ваших разговорах, объединяет дубликаты и превращает то, о чём вы говорите, в воспоминания и предлагаемые задачи.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Каждый запуск — это проход: одна проверка того, что изменилось в вашем аккаунте с прошлого раза. Любое изменение, сделанное Dream, можно отменить в разделе Недавние изменения.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Ваши задачи синхронизируются с вашим аккаунтом Google Tasks. Google Tasks сохраняет срок выполнения, но не время, поэтому собственные напоминания Omi по-прежнему срабатывают в назначенное вами время.';
 }

@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "Chưa có gì mới để xem.",
     "dreamReportLoadFailed": "Không thể tải báo cáo Dream.",
     "dreamReportEmptyTitle": "Chưa có lượt nào",
-    "dreamReportEmptyBody": "Dream xem những gì đã thay đổi trong tài khoản của bạn khoảng mỗi giờ một lần.",
+    "dreamReportEmptyBody": "Dream chạy một lượt trong nền khi có đủ hoạt động mới tích lũy, hoặc bất cứ khi nào bạn nhấn Chạy ngay.",
     "dreamReportScheduled": "Theo lịch",
     "dreamReportManual": "Thủ công",
     "dreamReportFailed": "Thất bại ({error})",
@@ -4656,6 +4656,7 @@
     "finishBackToHome": "Về Trang chủ",
     "conversationSummaryWhenItEnds": "Bản tóm tắt khi cuộc trò chuyện này kết thúc",
     "deviceUploadsWaitingOnServer": "Các bản tải lên đang chờ trên máy chủ",
+    "syncSectionUploaded": "Đã tải lên",
     "deviceUploadsWaitingOnServerSubtitle": "Âm thanh của bạn vẫn an toàn trên thiết bị hoặc điện thoại của bạn",
     "conversationSummaryThrough": "Tóm tắt đến {time}",
     "conversationRecentTranscript": "Bản chép lời gần đây",
@@ -5223,5 +5224,8 @@
     "projectCreatedFeedback": "Đã tạo dự án",
     "taskProjectPickerTitle": "Dự án",
     "syncDetailsWaitingToUpload": "Đang chờ tải lên",
-    "syncDetailsOnDeviceOnly": "Chỉ trên thiết bị"
+    "syncDetailsOnDeviceOnly": "Chỉ trên thiết bị",
+    "dreamReportExplainer": "Dream dọn dẹp tài khoản của bạn trong nền. Nó sửa các lỗi đánh máy và tên bị nghe nhầm trong cuộc trò chuyện của bạn, gộp các mục trùng lặp, và biến những gì bạn trao đổi thành kỷ niệm và các nhiệm vụ được đề xuất.",
+    "dreamReportPassExplainer": "Mỗi lần chạy là một lượt: một lần kiểm tra những gì đã thay đổi trong tài khoản của bạn kể từ lần trước. Bạn có thể hoàn tác bất kỳ thay đổi nào mà Dream thực hiện trong phần Thay đổi gần đây.",
+    "googleTasksDueDateOnly": "Nhiệm vụ của bạn được đồng bộ với tài khoản Google Tasks của bạn. Google Tasks chỉ giữ ngày hết hạn chứ không giữ giờ, vì vậy lời nhắc riêng của Omi vẫn thông báo cho bạn vào giờ bạn đã đặt."
 }

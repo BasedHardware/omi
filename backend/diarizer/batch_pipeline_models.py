@@ -122,14 +122,22 @@ class ParakeetWords:
         """Build one owner's boosting tree off the GPU thread; a no-op without phrase boosting."""
         return self.boost is not None and self.boost[0].prepare(vocabulary)
 
-    def transcribe_batch(self, samples, biasing: Sequence[phrase_boost.Vocabulary | None] | None = None):
-        """biasing: one vocabulary (or None) per sample. Ignored without phrase boosting."""
+    def transcribe_batch(
+        self, samples, biasing: Sequence[phrase_boost.Vocabulary | None] | None = None, *, before_launch=None
+    ):
+        """biasing: one vocabulary (or None) per sample. Ignored without phrase boosting.
+
+        before_launch (SCA-5987 PR B) runs after spend setup and boost binding, as the last
+        statement before the model call; it raises to refuse the launch with no spend record.
+        """
         if self.cuda_graphs is not None:
             assert_decoding_mode(self.model, self.cuda_graphs)
         ids = self._biasing_ids(samples, biasing)
         bound = self.boost[1].bound(ids) if self.boost is not None else nullcontext()
         # NeMo accepts float32 16kHz arrays: no file write, read or second decode.
         with asr_spend.measure(torch, self.model, len(samples)) as outcomes, bound:
+            if before_launch is not None:
+                before_launch()
             hypotheses = self.model.transcribe(
                 samples,
                 batch_size=len(samples),

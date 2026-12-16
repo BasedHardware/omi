@@ -12600,7 +12600,8 @@ class AppLocalizationsLv extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Piegājienu vēl nav';
 
   @override
-  String get dreamReportEmptyBody => 'Dream aptuveni reizi stundā pārskata, kas jūsu kontā ir mainījies.';
+  String get dreamReportEmptyBody =>
+      'Dream fonā veic etapu, kad uzkrājas jauna aktivitāte, vai arī katru reizi, kad piespiežat „Izpildīt tagad“.';
 
   @override
   String get dreamReportScheduled => 'Pēc grafika';
@@ -15464,6 +15465,9 @@ class AppLocalizationsLv extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Augšupielādes gaida serverī';
 
   @override
+  String get syncSectionUploaded => 'Augšupielādēts';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Jūsu audio ir droši jūsu ierīcē vai tālrunī';
 
   @override
@@ -17531,4 +17535,16 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'Tikai ierīcē';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream sakārto jūsu kontu fonā. Tas izlabo rakstīšanas kļūdas un nepareizi sadzirdētos vārdus jūsu sarunās, apvieno dublējumus un pārvērš to, par ko jūs runājat, atmiņās un ieteiktajos uzdevumos.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Katra izpilde ir viens etaps: viena pārbaude par to, kas jūsu kontā mainījās kopš iepriekšējās reizes. Jebkuru Dream veikto izmaiņu varat atsaukt sadaļā „Pēdējās izmaiņas“.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Jūsu uzdevumi tiek sinhronizēti ar jūsu Google Tasks kontu. Google Tasks saglabā termiņa datumu, bet ne laiku, tāpēc Omi paša atgādinājumi jūs tomēr brīdinās jūsu iestatītajā laikā.';
 }

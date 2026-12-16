@@ -11224,7 +11224,7 @@
     "dreamReportIdle": "Засад нема ничег новог за преглед.",
     "dreamReportLoadFailed": "Dream извештај није могуће учитати.",
     "dreamReportEmptyTitle": "Још нема проласка",
-    "dreamReportEmptyBody": "Dream отприлике једном на сат прегледа шта се променило у вашем налогу.",
+    "dreamReportEmptyBody": "Dream извршава пролаз у позадини када се накупи довољно нових активности, или кад год додирнете Покрени сада.",
     "dreamReportScheduled": "Заказано",
     "dreamReportManual": "Ручно",
     "dreamReportFailed": "Није успело ({error})",
@@ -12130,6 +12130,7 @@
     "finishBackToHome": "Назад на почетну",
     "conversationSummaryWhenItEnds": "Резиме када се овај разговор заврши",
     "deviceUploadsWaitingOnServer": "Отпремања која чекају на серверу",
+    "syncSectionUploaded": "Отпремљено",
     "deviceUploadsWaitingOnServerSubtitle": "Ваш звук је безбедан на вашем уређају или телефону",
     "conversationSummaryThrough": "Резиме до {time}",
     "conversationRecentTranscript": "Недавни препис",
@@ -12697,5 +12698,8 @@
     "projectCreatedFeedback": "Пројекат је направљен",
     "taskProjectPickerTitle": "Пројекат",
     "syncDetailsWaitingToUpload": "Чека на отпремање",
-    "syncDetailsOnDeviceOnly": "Само на уређају"
+    "syncDetailsOnDeviceOnly": "Само на уређају",
+    "dreamReportExplainer": "Dream уређује ваш налог у позадини. Поправља куцачке грешке и погрешно чујена имена у вашим разговорима, спаја дупликате и оно о чему разговарате претвара у успомене и предложене задатке.",
+    "dreamReportPassExplainer": "Свако покретање је један пролаз: једна провера шта се променило у вашем налогу од прошлог пута. Сваку измену коју Dream направи можете опозвати у Недавним изменама.",
+    "googleTasksDueDateOnly": "Ваши задаци се синхронизују са вашим Google Tasks налогом. Google Tasks задржава датум доспећа, али не и време, тако да сопствени подсетници Omi и даље обавештавају у време које сте задали."
 }

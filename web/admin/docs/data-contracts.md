@@ -136,7 +136,7 @@ board remains an iframe, including its existing login refresh and kiosk path.
 The dashboard palette is scoped to the console and its login.
 
 [App Payouts](app-payouts.md) groups paid apps by connected account, keeps
-pagination stable across tied timestamps and pauses on incomplete reads.
+pagination stable across tied timestamps and warns when accounts are skipped.
 Program-wide totals remain out of scope.
 
 Implementation checklist

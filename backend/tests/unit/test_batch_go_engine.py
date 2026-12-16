@@ -22,6 +22,7 @@ from utils.batch_pipeline.audio import audio_unit, RATE
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
 from utils.batch_pipeline.scheduler import owner_key
+from utils.observability import batch_rollout
 from utils.sync import capture_receipt_telemetry
 
 POLICY = BatchUnitPolicy(batch_enabled=True)
@@ -511,9 +512,17 @@ def test_session_status_bounds_decoded_receipts_and_never_redirects(monkeypatch,
     assert (request.method, request.url.path) == ('GET', '/internal/batch/session-status/' + handle)
 
 
-def test_provider_admission_is_fenced_before_enqueuing_or_waking_work():
+@pytest.mark.parametrize('engine', ['go', 'to_go', 'to_python'])
+@pytest.mark.parametrize(
+    'marker,failures',
+    [({}, 1), ({'go_batch_external': False}, 1), ({'go_batch_external': 1}, 1), ({'go_batch_external': True}, 0)],
+)
+def test_provider_admission_is_fenced_before_enqueuing_or_waking_work(engine, marker, failures):
     store = MemoryStore()
-    store.rows['owners', KEY] = {'batch_engine': 'go', 'batch_engine_epoch': 4}
+    owner = {'batch_engine': engine, 'batch_engine_epoch': 4, **marker}
+    store.rows['owners', KEY] = owner.copy()
+    before = batch_rollout.go_admission_required._value.get()
+    errors = batch_rollout.python_intake_error._value.get()
     item = staged_work()[1]
     binding = ProjectionBinding(OWNER, 'bp_original', 'content', ('second',), privacy_generation=0)
     outbox = MagicMock()
@@ -529,8 +538,10 @@ def test_provider_admission_is_fenced_before_enqueuing_or_waking_work():
         policy=POLICY,
         enqueue=provider_enqueue(route, outbox, wakes),
     )
-    assert outcome == EnginePin('go', 4)
-    assert set(store.rows) == {('owners', KEY)}
+    assert outcome == EnginePin(engine, 4)
+    assert batch_rollout.go_admission_required._value.get() == before + failures
+    assert batch_rollout.python_intake_error._value.get() == errors + 1
+    assert store.rows == {('owners', KEY): owner}
     outbox.enqueue.assert_not_called()
     assert wakes == {}
 
@@ -640,11 +651,12 @@ def test_external_ramp_uses_one_point_read_for_members_and_no_step0_budget(monke
 
 
 @pytest.mark.parametrize('engine', ['to_go', 'go', 'to_python'])
-def test_ordinary_python_ring_stays_fenced(engine):
+@pytest.mark.parametrize('marker', [{}, {'go_batch_external': True}])
+def test_ordinary_python_ring_stays_fenced(engine, marker):
     from database.batch_engine_pin import GoAdmissionRequired
 
     store = MemoryStore()
-    pin = {'batch_engine': engine, 'batch_engine_epoch': 4}
+    pin = {'batch_engine': engine, 'batch_engine_epoch': 4, **marker}
     store.rows['owners', KEY] = pin
     item = staged_work()[0]
     binding = ProjectionBinding(OWNER, 'bp_first', 'content', ('first',), privacy_generation=0)
@@ -653,7 +665,9 @@ def test_ordinary_python_ring_stays_fenced(engine):
     assert store.rows == {('owners', KEY): pin}
 
 
-def test_full_go_pin_cannot_append_ordinary_python_result():
+@pytest.mark.parametrize('marker', [{}, {'go_batch_external': True}])
+@pytest.mark.parametrize('engine', ['go', 'to_python'])
+def test_sync_result_waits_for_python_handback(marker, engine):
     from utils.batch_pipeline.contracts import WorkResult
     from utils.batch_pipeline.merge import OrderedMerge
 
@@ -663,7 +677,14 @@ def test_full_go_pin_cannot_append_ordinary_python_result():
     queue.enqueue(item, 0)
     lease = queue.pull(0)[0]
     assert queue.complete(WorkResult(item.segment_id, 'gs://results/first'), lease.token, 1)
-    store.rows['owners', KEY].update(batch_engine='go', batch_engine_epoch=4)
-    assert OrderedMerge(cast(Any, store)).commit_next(OWNER, 2) is None
+    store.rows['owners', KEY].update(batch_engine=engine, batch_engine_epoch=4, **marker)
+    merger = OrderedMerge(cast(Any, store))
+    assert merger.commit_next(OWNER, 2) is None
     assert store.rows['jobs', item.segment_id]['state'] == 'result_ready'
     assert ('results', item.segment_id) not in store.rows
+    # Simulate the seal completing and reopening Python at the next epoch.
+    owner = store.rows['owners', KEY]
+    owner.update(batch_engine='python', batch_engine_epoch=5)
+    owner.pop('go_batch_external', None)
+    entry = merger.commit_next(OWNER, 3)
+    assert entry is not None and entry['segment_id'] == item.segment_id

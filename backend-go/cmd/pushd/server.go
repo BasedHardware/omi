@@ -62,6 +62,11 @@ func (s *server) routes(lifetime context.Context) http.Handler {
 		s.writeStatus(w, http.StatusOK, "draining")
 	})
 	mux.Handle("GET /metrics", s.m.handler())
+	if s.cfg.mode == modeShadow {
+		mux.HandleFunc(mirrorPath, func(w http.ResponseWriter, r *http.Request) {
+			s.listen(lifetime, w, r)
+		})
+	}
 	mux.HandleFunc("/v1/trigger/listen", func(w http.ResponseWriter, r *http.Request) {
 		s.listen(lifetime, w, r)
 	})
@@ -114,8 +119,24 @@ func (s *server) listen(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	params, err := pushd.ParseParams(r.URL.Query())
+	query := r.URL.Query()
+	if r.URL.Path == mirrorPath {
+		// Keep owner identity out of access-log URLs.
+		query.Set("uid", r.Header.Get("X-Mirror-Owner"))
+	}
+	params, err := pushd.ParseParams(query)
 	if err != nil {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	var mirror *custodyMirror
+	if r.URL.Path == mirrorPath {
+		mirror = newMirror(r, params.SampleRate)
+		if mirror == nil || params.UID == "" || s.cfg.mode != modeShadow {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+	} else if r.URL.Query().Has("mirror_id") {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
@@ -138,7 +159,7 @@ func (s *server) listen(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		s.closeSocket(ws, admission.Close, admission.Reason)
 		return
 	}
-	c := &connection{srv: s, ws: ws, params: params, timelineV2: admission.TimelineV2}
+	c := &connection{srv: s, ws: ws, mirror: mirror, params: params, timelineV2: admission.TimelineV2}
 	if code, reason, metricReason := s.register(c); code != 0 {
 		s.m.sessions.WithLabelValues("refused", metricReason).Inc()
 		s.closeSocket(ws, code, reason)

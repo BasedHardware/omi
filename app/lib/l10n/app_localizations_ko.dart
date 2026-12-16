@@ -12394,7 +12394,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get dreamReportEmptyTitle => '아직 실행 기록이 없어요';
 
   @override
-  String get dreamReportEmptyBody => 'Dream은 약 한 시간마다 계정에서 바뀐 내용을 살펴봅니다.';
+  String get dreamReportEmptyBody => '새 활동이 쌓이면 또는 지금 실행을 탭할 때마다 Dream이 백그라운드에서 패스를 실행합니다.';
 
   @override
   String get dreamReportScheduled => '예약';
@@ -15216,6 +15216,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => '서버에서 대기 중인 업로드';
 
   @override
+  String get syncSectionUploaded => '업로드됨';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => '오디오는 기기 또는 휴대전화에 안전하게 저장되어 있습니다';
 
   @override
@@ -17248,4 +17251,16 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => '기기에만 저장됨';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream이 백그라운드에서 계정을 정리합니다. 대화 속 오타와 잘못 알아들은 이름을 수정하고, 중복 항목을 병합하며, 이야기한 내용을 기억과 추천 작업으로 바꿔 줍니다.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      '각 실행은 한 번의 패스입니다. 지난 실행 이후 계정에서 변경된 내용을 점검합니다. Dream이 만든 변경은 최근 변경에서 되돌릴 수 있습니다.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      '작업은 Google Tasks 계정에 동기화됩니다. Google Tasks는 마감 날짜만 유지하고 시간은 유지하지 않으므로, 설정한 시간에는 Omi 자체 알림이 여전히 알려 줍니다.';
 }

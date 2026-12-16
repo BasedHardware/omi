@@ -12588,7 +12588,8 @@ class AppLocalizationsUr extends AppLocalizations {
   String get dreamReportEmptyTitle => 'ابھی تک کوئی رن نہیں';
 
   @override
-  String get dreamReportEmptyBody => 'Dream تقریباً ہر گھنٹے آپ کے اکاؤنٹ میں ہونے والی تبدیلیاں دیکھتا ہے۔';
+  String get dreamReportEmptyBody =>
+      'جب کافی نئی سرگرمی جمع ہو جائے یا آپ ”ابھی چلائیں“ تھپتھپائیں تو Dream پس منظر میں ایک پاس چلاتا ہے۔';
 
   @override
   String get dreamReportScheduled => 'شیڈول شدہ';
@@ -15445,6 +15446,9 @@ class AppLocalizationsUr extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'اپ لوڈز سرور پر انتظار میں ہیں';
 
   @override
+  String get syncSectionUploaded => 'اپ لوڈ ہو گئیں';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'آپ کا آڈیو آپ کی ڈیوائس یا فون پر محفوظ ہے';
 
   @override
@@ -17512,4 +17516,16 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'صرف ڈیوائس پر';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream آپ کے اکاؤنٹ کو پس منظر میں مرتب رکھتا ہے۔ یہ آپ کی گفتگوؤں میں ٹائپو کی غلطیاں اور غلط سنے گئے نام درست کرتا ہے، ڈپلیکیٹس کو یکجا کرتا ہے، اور آپ جو باتیں کرتے ہیں انہیں یادوں اور تجویز کردہ کاموں میں بدل دیتا ہے۔';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'ہر رن ایک پاس ہے: گزشتہ پاس کے بعد آپ کے اکاؤنٹ میں جو کچھ بدلا ہے، اس کی ایک جانچ۔ Dream کی جانب سے کی گئی کسی بھی تبدیلی کو آپ حالیہ تبدیلیوں میں کالعدم کر سکتے ہیں۔';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'آپ کے کام آپ کے Google Tasks اکاؤنٹ میں ہم وقت ہوتے ہیں۔ Google Tasks آخری تاریخ تو رکھتا ہے مگر وقت نہیں، اس لیے Omi کی اپنی یاد دہانیاں بھی آپ کو آپ کے مقرر کردہ وقت پر خبردار کرتی رہیں گی۔';
 }

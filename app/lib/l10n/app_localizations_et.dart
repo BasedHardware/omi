@@ -12567,7 +12567,8 @@ class AppLocalizationsEt extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Käivitusi pole veel';
 
   @override
-  String get dreamReportEmptyBody => 'Dream vaatab umbes kord tunnis üle, mis su kontol muutus.';
+  String get dreamReportEmptyBody =>
+      'Dream teeb taustal ühe läbivaatuse, kui uut tegevust on piisavalt kogunenud, või alati, kui vajutate Käivita kohe.';
 
   @override
   String get dreamReportScheduled => 'Ajastatud';
@@ -15425,6 +15426,9 @@ class AppLocalizationsEt extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Üleslaadimised ootavad serveris';
 
   @override
+  String get syncSectionUploaded => 'Üles laaditud';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Teie audio on turvaliselt teie seadmes või telefonis';
 
   @override
@@ -17493,4 +17497,16 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'Ainult seadmes';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream koristab teie kontot taustal. See parandab teie vestlustes kirjavigu ja valesti kuuldud nimesid, liidab duplikaadid ning muudab selle, millest te räägite, mälestusteks ja soovitatud ülesanneteks.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Iga käivitus on üks läbivaatus: üks kontroll selle üle, mis teie kontos on viimasest saadik muutunud. Dreami tehtud muudatusi saate tühistada jaotises Viimased muudatused.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Teie ülesanded sünkroonitakse teie Google Tasksi kontole. Google Tasks säilitab tähtaja, kuid mitte täpset kellaaega, seega Omi enda meeldetuletused teavitavad teid siiski teie määratud ajal.';
 }

@@ -3922,7 +3922,7 @@
     "dreamReportIdle": "Henüz bakılacak yeni bir şey yok.",
     "dreamReportLoadFailed": "Dream raporu yüklenemedi.",
     "dreamReportEmptyTitle": "Henüz tur yok",
-    "dreamReportEmptyBody": "Dream, hesabında nelerin değiştiğine yaklaşık saatte bir bakar.",
+    "dreamReportEmptyBody": "Yeni etkinlik biriktiğinde ya da Şimdi Çalıştır'a her dokunduğunuzda Dream arka planda bir tur gerçekleştirir.",
     "dreamReportScheduled": "Zamanlanmış",
     "dreamReportManual": "Manuel",
     "dreamReportFailed": "Başarısız ({error})",
@@ -4691,6 +4691,7 @@
     "finishBackToHome": "Ana Sayfaya Dön",
     "conversationSummaryWhenItEnds": "Bu konuşma bittiğinde özet",
     "deviceUploadsWaitingOnServer": "Sunucuda bekleyen yüklemeler",
+    "syncSectionUploaded": "Yüklendi",
     "deviceUploadsWaitingOnServerSubtitle": "Sesiniz cihazınızda veya telefonunuzda güvende",
     "conversationSummaryThrough": "{time} itibariyle özet",
     "conversationRecentTranscript": "Son transkript",
@@ -5258,5 +5259,8 @@
     "projectCreatedFeedback": "Proje oluşturuldu",
     "taskProjectPickerTitle": "Proje",
     "syncDetailsWaitingToUpload": "Yükleme bekleniyor",
-    "syncDetailsOnDeviceOnly": "Yalnızca cihazda"
+    "syncDetailsOnDeviceOnly": "Yalnızca cihazda",
+    "dreamReportExplainer": "Dream hesabınızı arka planda düzenler. Konuşmalarınızdaki yazım hatalarını ve yanlış duyulan isimleri düzeltir, kopyaları birleştirir ve konuştuğunuz konuları anılara ve önerilen görevlere dönüştürür.",
+    "dreamReportPassExplainer": "Her çalıştırma bir turdur: bir öncekinden bu yana hesabınızda değişenler üzerinde tek bir kontrol. Dream'in yaptığı herhangi bir değişikliği Son Değişiklikler'den geri alabilirsiniz.",
+    "googleTasksDueDateOnly": "Görevleriniz Google Tasks hesabınıza senkronize edilir. Google Tasks son teslim tarihini tutar ancak saati tutmaz; bu nedenle Omi'nin kendi hatırlatıcıları belirlediğiniz saatte sizi uyarmaya devam eder."
 }

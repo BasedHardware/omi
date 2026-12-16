@@ -3922,7 +3922,7 @@
     "dreamReportIdle": "Ainda não há nada novo para analisar.",
     "dreamReportLoadFailed": "Não foi possível carregar o relatório do Dream.",
     "dreamReportEmptyTitle": "Ainda sem execuções",
-    "dreamReportEmptyBody": "O Dream analisa o que mudou na sua conta cerca de uma vez por hora.",
+    "dreamReportEmptyBody": "O Dream executa uma rodada em segundo plano quando novas atividades se acumulam, ou sempre que você toca em Executar agora.",
     "dreamReportScheduled": "Agendada",
     "dreamReportManual": "Manual",
     "dreamReportFailed": "Falhou ({error})",
@@ -4691,6 +4691,7 @@
     "finishBackToHome": "Voltar ao Início",
     "conversationSummaryWhenItEnds": "Resumo quando esta conversa terminar",
     "deviceUploadsWaitingOnServer": "Uploads aguardando no servidor",
+    "syncSectionUploaded": "Enviadas",
     "deviceUploadsWaitingOnServerSubtitle": "Seu áudio está seguro no seu dispositivo ou celular",
     "conversationSummaryThrough": "Resumo até {time}",
     "conversationRecentTranscript": "Transcrição recente",
@@ -5258,5 +5259,8 @@
     "projectCreatedFeedback": "Projeto criado",
     "taskProjectPickerTitle": "Projeto",
     "syncDetailsWaitingToUpload": "Aguardando envio",
-    "syncDetailsOnDeviceOnly": "Somente no dispositivo"
+    "syncDetailsOnDeviceOnly": "Somente no dispositivo",
+    "dreamReportExplainer": "O Dream organiza a sua conta em segundo plano. Ele corrige erros de digitação e nomes entendidos incorretamente nas suas conversas, mescla duplicatas e transforma o que você fala em memórias e tarefas sugeridas.",
+    "dreamReportPassExplainer": "Cada execução é uma rodada: uma verificação do que mudou na sua conta desde a última. Você pode desfazer qualquer alteração feita pelo Dream em Alterações recentes.",
+    "googleTasksDueDateOnly": "Suas tarefas são sincronizadas com a sua conta do Google Tasks. O Google Tasks mantém a data de vencimento, mas não o horário, por isso os lembretes do próprio Omi continuam alertando você no horário que você definiu."
 }

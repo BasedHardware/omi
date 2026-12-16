@@ -12597,7 +12597,8 @@ class AppLocalizationsSl extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Še ni tekov';
 
   @override
-  String get dreamReportEmptyBody => 'Dream približno enkrat na uro pregleda, kaj se je spremenilo v vašem računu.';
+  String get dreamReportEmptyBody =>
+      'Dream izvede prehod v ozadju, ko se nabere dovolj nove dejavnosti, ali kadar se dotaknete Zaženi zdaj.';
 
   @override
   String get dreamReportScheduled => 'Načrtovano';
@@ -15455,6 +15456,9 @@ class AppLocalizationsSl extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Nalaganja, ki čakajo na strežniku';
 
   @override
+  String get syncSectionUploaded => 'Naloženo';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Vaš zvok je varen v vaši napravi ali telefonu';
 
   @override
@@ -17523,4 +17527,16 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'Le na napravi';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream pospravlja vaš račun v ozadju. Popravlja tipkarske napake in napačno slišana imena v vaših pogovorih, združuje dvojnike in to, o čem govorite, pretvarja v spomine in predlagane naloge.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Vsak zagon je en prehod: en pregled tega, kaj se je spremenilo v vašem računu od zadnjega. Vsako spremembo, ki jo naredi Dream, lahko razveljavite v Nedavnih spremembah.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Vaše naloge se sinhronizirajo z vašim računom Google Tasks. Google Tasks ohrani datum zapadlosti, ne pa časa, zato vas lastni opomniki Omi še naprej opozorijo ob času, ki ste ga nastavili.';
 }

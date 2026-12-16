@@ -3,6 +3,7 @@
 from database import batch_privacy_cert
 from database import batch_pipeline_upload_metrics as upload_metrics
 from config.request_clock import context_fields
+from config import batch_pipeline_ambient as ambient
 
 from collections import Counter
 from dataclasses import asdict, replace
@@ -17,6 +18,7 @@ from config.record_audio import record_identity, require_record_audio_barrier, r
 from config.record_seal_rules import token_lease_mode
 from config.record_drain import record_intake_extended_fresh_enabled
 from config.record_latency import recent_record_end, record_fresh_merge_enabled, record_notes_eager_enabled
+from database.batch_pipeline_record_lease_recovery import recovery_segment
 from database.batch_pipeline_store import Store
 from database.batch_engine_pin import require_python_admission
 from database import batch_pipeline_allowance_hold as allowance_hold
@@ -248,9 +250,14 @@ def admit(
         # record_origin alone also describes ordinary desktop sync uploads.
         native_reservation = False
         if binding.native_record and binding.record_origin and reserved_recording and binding.target_conversation_id:
-            parent_content = record_identity(binding.owner_id, binding.target_conversation_id)[0]
+            parent_content, parent_segment = record_identity(binding.owner_id, binding.target_conversation_id)
+            # Late frames after publication use a separate coordinator so the
+            # original unit and its projection binding stay immutable.
+            if partial_parent and pending.get('lease_recovery') is True:
+                parent_segment = recovery_segment(binding.owner_id, binding.target_conversation_id)
             native_reservation = (
-                pending.get('record_content_id') == parent_content
+                (partial_parent or binding.segment_ids[0]) == parent_segment
+                and pending.get('record_content_id') == parent_content
                 and pending.get('privacy_generation') == binding.privacy_generation
                 and all(item.conversation_id == binding.target_conversation_id for item in items)
             )
@@ -338,6 +345,12 @@ def admit(
                 else:
                     if native_reservation and enqueue is None:
                         unit_ring = {**unit_ring, 'reserved_recording': True}
+                    if binding.native_record and enqueue is None:
+                        unit_ring = {
+                            **unit_ring,
+                            'recording_end': ambient.seconds(row.get('finished_at')),
+                            'deliberate_finish': ambient.deliberate(row),
+                        }
                     created = enqueue_item(tx, item, now, policy=admission, **unit_ring)
                 if getattr(item, 'source_reuse_key', None):
                     marked = tx.get('jobs', item.segment_id)
@@ -348,17 +361,20 @@ def admit(
             if created and ranges:
                 overlap_units += 1
                 overlap_samples += sum(end - start for start, end in zip(ranges[::2], ranges[1::2]))
+            job = tx.get('jobs', item.segment_id)
             if created and sync_gpu and ring_unit:
                 rule = 'unit_end' if promoted or (by_end and not park_allowance) else 'lane_start'
-                # The class the ring serves (Scheduler.enqueue_in_transaction): an earlier service_priority
-                # (tail promotion or experiment fresh_class_for_new_audio) wins over the item's own class.
-                # A unit on the allowance-park path is counted in the class of its upload, never by its own end.
                 served_ring = ring if park_allowance else unit_ring
                 override = served_ring.get('service_priority')
                 assigned = Priority(min(int(item.priority), int(override)) if override is not None else item.priority)
+                if not park_allowance:
+                    assigned = Priority(job['priority'])
                 priority_assignments[rule, assigned.name.lower()] += 1
                 created_tail_candidate |= candidate
-            job = tx.get('jobs', item.segment_id)
+            if created and not item.shadow and intake and 'silence_arm' in intake:
+                # One immutable observation per admitted segment, never per HTTP attempt.
+                job['silence_arm'] = context_fields(intake)['silence_arm']
+                job['silence_admitted_at'] = now
             if created and candidate:
                 job[TAIL_PRIORITY_ARM] = arm
             if park_allowance and created and job.get('state') == allowance_hold.STATE:
@@ -392,8 +408,11 @@ def admit(
                 finished = row.get('finished_at')
                 if isinstance(finished, datetime):
                     finished = finished.timestamp()
-                if recent_record_end(finished, now):
+                if ambient.deliberate(row):
+                    job['deliberate_finish'] = True
+                if ambient.seconds(finished):
                     job['record_finished_at'] = finished
+                if recent_record_end(finished, now):
                     # All siblings retain this dispatch owner even if the
                     # recording ages out or the urgency switch changes later.
                     if not binding.partial_record and record_notes_eager_enabled():
@@ -415,7 +434,7 @@ def admit(
             if partial_metadata.get('release'):
                 # Readers (hard-3, the 2h alarm) split released backfill from fresh audio per row.
                 job['release'] = partial_metadata['release']
-            if overflow_language and created and ring_unit:
+            if overflow_language and created and ring_unit and not ambient.late(job):
                 job[OVERFLOW_LANGUAGE_FIELD] = overflow_language
                 job[OVERFLOW_DUE_FIELD] = float(job.get('enqueued_at') or now) + overflow_thresholds()[0]
             sync_input_age_deleted(job)

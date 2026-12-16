@@ -12578,7 +12578,8 @@ class AppLocalizationsId extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Belum ada putaran';
 
   @override
-  String get dreamReportEmptyBody => 'Dream meninjau perubahan di akunmu kira-kira setiap jam.';
+  String get dreamReportEmptyBody =>
+      'Dream menjalankan satu putaran di latar belakang begitu aktivitas baru terkumpul, atau setiap kali Anda mengetuk Jalankan Sekarang.';
 
   @override
   String get dreamReportScheduled => 'Terjadwal';
@@ -15444,6 +15445,9 @@ class AppLocalizationsId extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Unggahan menunggu di server';
 
   @override
+  String get syncSectionUploaded => 'Terunggah';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Audio Anda aman di perangkat atau ponsel Anda';
 
   @override
@@ -17519,4 +17523,16 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'Hanya di perangkat';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream merapikan akun Anda di latar belakang. Ia memperbaiki salah ketik dan nama yang salah dengar dalam percakapan Anda, menggabungkan duplikat, dan mengubah apa yang Anda bicarakan menjadi kenangan serta tugas yang disarankan.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Setiap eksekusi adalah satu putaran: satu pemeriksaan atas apa yang berubah di akun Anda sejak putaran sebelumnya. Anda dapat mengurungkan perubahan apa pun yang dilakukan Dream di Perubahan Terbaru.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Tugas Anda disinkronkan ke akun Google Tasks Anda. Google Tasks menyimpan tanggal jatuh tempo tetapi tidak waktunya, jadi pengingat bawaan Omi tetap mengingatkan Anda pada waktu yang Anda tetapkan.';
 }

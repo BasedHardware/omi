@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "Ingenting nytt å se på ennå.",
     "dreamReportLoadFailed": "Kunne ikke laste Dream-rapporten.",
     "dreamReportEmptyTitle": "Ingen kjøringer ennå",
-    "dreamReportEmptyBody": "Dream ser på hva som har endret seg i kontoen din omtrent én gang i timen.",
+    "dreamReportEmptyBody": "Dream kjører en gjennomgang i bakgrunnen når det har samlet seg nok ny aktivitet, eller når du trykker Kjør nå.",
     "dreamReportScheduled": "Planlagt",
     "dreamReportManual": "Manuell",
     "dreamReportFailed": "Mislyktes ({error})",
@@ -4656,6 +4656,7 @@
     "finishBackToHome": "Tilbake til Hjem",
     "conversationSummaryWhenItEnds": "Sammendrag når denne samtalen avsluttes",
     "deviceUploadsWaitingOnServer": "Opplastinger som venter på serveren",
+    "syncSectionUploaded": "Lastet opp",
     "deviceUploadsWaitingOnServerSubtitle": "Lyden din er trygg på enheten eller telefonen din",
     "conversationSummaryThrough": "Sammendrag til {time}",
     "conversationRecentTranscript": "Siste transkripsjon",
@@ -5223,5 +5224,8 @@
     "projectCreatedFeedback": "Prosjektet er opprettet",
     "taskProjectPickerTitle": "Prosjekt",
     "syncDetailsWaitingToUpload": "Venter på opplasting",
-    "syncDetailsOnDeviceOnly": "Kun på enheten"
+    "syncDetailsOnDeviceOnly": "Kun på enheten",
+    "dreamReportExplainer": "Dream rydder opp i kontoen din i bakgrunnen. Det retter skrivefeil og navn som ble hørt feil i samtalene dine, slår sammen duplikater, og gjør om det du snakker om til minner og foreslåtte oppgaver.",
+    "dreamReportPassExplainer": "Hver kjøring er en gjennomgang: én kontroll av det som er endret i kontoen din siden forrige gjennomgang. Du kan angre alle endringer Dream gjør i Siste endringer.",
+    "googleTasksDueDateOnly": "Oppgavene dine synkroniseres til Google Tasks-kontoen din. Google Tasks beholder forfallsdatoen, men ikke klokkeslettet, så Omis egne påminnelser varsler deg fortsatt på det tidspunktet du har angitt."
 }

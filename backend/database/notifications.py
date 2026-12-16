@@ -13,6 +13,7 @@ once a time_zone or preference write has run (and after the one-time backfill).
 Those two fields are the write-time form of the Python defaults True / 22.
 """
 
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.time_zone_admission import is_schedulable_time_zone
 
 from google.cloud.firestore_v1.base_query import FieldFilter
@@ -587,11 +588,15 @@ _CONVERSATION_MARK_FIELDS = [
     'client_platform',
     'recording_pieces',
     'v3_recording_ids',
+    'pre_pairing_quarantined',
+    'home_hidden_reason',
 ]
 
 
 def _newest_conversation(fields: Dict[str, Any]) -> Optional[NewestConversation]:
     """One conversation row as the silence pushes read it; None when it has no creation time."""
+    if is_pre_pairing_quarantined(fields):
+        return None
     created_at = fields.get('created_at')
     if not isinstance(created_at, datetime):
         return None

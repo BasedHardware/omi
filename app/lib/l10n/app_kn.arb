@@ -11224,7 +11224,7 @@
     "dreamReportIdle": "ನೋಡಲು ಇನ್ನೂ ಹೊಸದೇನೂ ಇಲ್ಲ.",
     "dreamReportLoadFailed": "Dream ವರದಿಯನ್ನು ಲೋಡ್ ಮಾಡಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ.",
     "dreamReportEmptyTitle": "ಇನ್ನೂ ಪಾಸ್‌ಗಳಿಲ್ಲ",
-    "dreamReportEmptyBody": "ನಿಮ್ಮ ಖಾತೆಯಲ್ಲಿ ಏನು ಬದಲಾಗಿದೆ ಎಂದು Dream ಸುಮಾರು ಗಂಟೆಗೊಮ್ಮೆ ನೋಡುತ್ತದೆ.",
+    "dreamReportEmptyBody": "ಹೊಸ ಚಟುವಟಿಕೆ ಸಂಗ್ರಹವಾದಾಗ ಅಥವಾ ನೀವು ಈಗ ರನ್ ಮಾಡಿ ಟ್ಯಾಪ್ ಮಾಡಿದಾಗಲೆಲ್ಲ, Dream ಹಿನ್ನೆಲೆಯಲ್ಲಿ ಒಂದು ಪಾಸ್ ಚಲಾಯಿಸುತ್ತದೆ.",
     "dreamReportScheduled": "ನಿಗದಿತ",
     "dreamReportManual": "ಹಸ್ತಚಾಲಿತ",
     "dreamReportFailed": "ವಿಫಲವಾಗಿದೆ ({error})",
@@ -12130,6 +12130,7 @@
     "finishBackToHome": "ಹೋಮ್‌ಗೆ ಹಿಂತಿರುಗಿ",
     "conversationSummaryWhenItEnds": "ಈ ಸಂಭಾಷಣೆ ಮುಗಿದಾಗ ಸಾರಾಂಶ",
     "deviceUploadsWaitingOnServer": "ಸರ್ವರ್‌ನಲ್ಲಿ ಕಾಯುತ್ತಿರುವ ಅಪ್‌ಲೋಡ್‌ಗಳು",
+    "syncSectionUploaded": "ಅಪ್‌ಲೋಡ್ ಆಗಿದೆ",
     "deviceUploadsWaitingOnServerSubtitle": "ನಿಮ್ಮ ಆಡಿಯೋ ನಿಮ್ಮ ಸಾಧನ ಅಥವಾ ಫೋನ್‌ನಲ್ಲಿ ಸುರಕ್ಷಿತವಾಗಿದೆ",
     "conversationSummaryThrough": "{time} ವರೆಗಿನ ಸಾರಾಂಶ",
     "conversationRecentTranscript": "ಇತ್ತೀಚಿನ ಪ್ರತಿಲಿಪಿ",
@@ -12697,5 +12698,8 @@
     "projectCreatedFeedback": "ಪ್ರಾಜೆಕ್ಟ್ ರಚಿಸಲಾಗಿದೆ",
     "taskProjectPickerTitle": "ಪ್ರಾಜೆಕ್ಟ್",
     "syncDetailsWaitingToUpload": "ಅಪ್‌ಲೋಡ್ ಆಗಲು ಕಾಯುತ್ತಿದೆ",
-    "syncDetailsOnDeviceOnly": "ಸಾಧನದಲ್ಲಿ ಮಾತ್ರ"
+    "syncDetailsOnDeviceOnly": "ಸಾಧನದಲ್ಲಿ ಮಾತ್ರ",
+    "dreamReportExplainer": "Dream ಹಿನ್ನೆಲೆಯಲ್ಲಿ ನಿಮ್ಮ ಖಾತೆಯನ್ನು ವ್ಯವಸ್ಥಿತಗೊಳಿಸುತ್ತದೆ. ನಿಮ್ಮ ಸಂಭಾಷಣೆಗಳಲ್ಲಿನ ಟೈಪೋ ದೋಷಗಳು ಮತ್ತು ತಪ್ಪಾಗಿ ಕೇಳಿದ ಹೆಸರುಗಳನ್ನು ಸರಿಪಡಿಸುತ್ತದೆ, ನಕಲುಗಳನ್ನು ವಿಲೀನಗೊಳಿಸುತ್ತದೆ ಮತ್ತು ನೀವು ಮಾತನಾಡುವ ವಿಷಯಗಳನ್ನು ಸ್ಮೃತಿಗಳು ಮತ್ತು ಸೂಚಿಸಲಾದ ಕಾರ್ಯಗಳಾಗಿ ಪರಿವರ್ತಿಸುತ್ತದೆ.",
+    "dreamReportPassExplainer": "ಪ್ರತಿ ರನ್ ಒಂದು ಪಾಸ್ ಆಗಿದೆ: ಕೊನೆಯ ಬಾರಿಯಿಂದ ನಿಮ್ಮ ಖಾತೆಯಲ್ಲಿ ಏನು ಬದಲಾಗಿದೆ ಎಂಬುದರ ಒಂದು ಪರಿಶೀಲನೆ. Dream ಮಾಡುವ ಯಾವುದೇ ಬದಲಾವಣೆಯನ್ನು ನೀವು ಇತ್ತೀಚಿನ ಬದಲಾವಣೆಗಳಲ್ಲಿ ರದ್ದುಗೊಳಿಸಬಹುದು.",
+    "googleTasksDueDateOnly": "ನಿಮ್ಮ ಕಾರ್ಯಗಳು ನಿಮ್ಮ Google Tasks ಖಾತೆಗೆ ಸಿಂಕ್ ಆಗುತ್ತವೆ. Google Tasks ಕೊನೆಯ ದಿನಾಂಕವನ್ನು ಮಾತ್ರ ಇಟ್ಟುಕೊಳ್ಳುತ್ತದೆ, ಸಮಯವನ್ನಲ್ಲ; ಆದ್ದರಿಂದ ನೀವು ಹೊಂದಿಸಿದ ಸಮಯದಲ್ಲಿ Omi ಯ ಸ್ವಂತ ಜ್ಞಾಪನೆಗಳು ನಿಮ್ಮನ್ನು ಇನ್ನೂ ಎಚ್ಚರಿಸುತ್ತವೆ."
 }

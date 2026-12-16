@@ -11224,7 +11224,7 @@
     "dreamReportIdle": "Засега нема ништо ново за преглед.",
     "dreamReportLoadFailed": "Извештајот на Dream не можеше да се вчита.",
     "dreamReportEmptyTitle": "Сè уште нема извршувања",
-    "dreamReportEmptyBody": "Dream отприлика еднаш на час прегледува што се променило во вашата сметка.",
+    "dreamReportEmptyBody": "Dream извршува премин во позадина кога ќе се насобере нова активност, или секогаш кога ќе го допрете Изврши сега.",
     "dreamReportScheduled": "Закажано",
     "dreamReportManual": "Рачно",
     "dreamReportFailed": "Неуспешно ({error})",
@@ -12130,6 +12130,7 @@
     "finishBackToHome": "Назад кон почетна",
     "conversationSummaryWhenItEnds": "Резиме кога ќе заврши овој разговор",
     "deviceUploadsWaitingOnServer": "Подигнувања што чекаат на серверот",
+    "syncSectionUploaded": "Прикачени",
     "deviceUploadsWaitingOnServerSubtitle": "Вашето аудио е безбедно на вашиот уред или телефон",
     "conversationSummaryThrough": "Резиме до {time}",
     "conversationRecentTranscript": "Скорешен транскрипт",
@@ -12697,5 +12698,8 @@
     "projectCreatedFeedback": "Проектот е креиран",
     "taskProjectPickerTitle": "Проект",
     "syncDetailsWaitingToUpload": "Се чека подигнување",
-    "syncDetailsOnDeviceOnly": "Само на уред"
+    "syncDetailsOnDeviceOnly": "Само на уред",
+    "dreamReportExplainer": "Dream ја средува вашата сметка во позадина. Ги поправа правописните грешки и погрешно слушнатите имиња во вашите разговори, ги спојува дупликатите и претвора она за што зборувате во спомени и предложени задачи.",
+    "dreamReportPassExplainer": "Секое извршување е еден премин: една проверка на тоа што се променило во вашата сметка од последниот пат. Сите промени на Dream можете да ги вратите во Скорешни промени.",
+    "googleTasksDueDateOnly": "Вашите задачи се синхронизираат со вашата Google Tasks сметка. Google Tasks го задржува датумот на краен рок, но не и времето, така што сопствените потсетници на Omi сепак ќе ве известат во времето што сте го поставиле."
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -88,6 +89,13 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 	if chunks[1].SessionID != sid {
 		t.Fatalf("late chunk joined %q, want %q", chunks[1].SessionID, sid)
 	}
+	var wakes []string
+	s.ReceiptCandidates = func(_ context.Context, owner string, ids []string) {
+		if owner != uid {
+			t.Fatal("wrong publication owner")
+		}
+		wakes = append(wakes, ids...)
+	}
 	leases, setupErr := s.Claim(ctx, session.GPU, 2, 2, time.Minute)
 	if setupErr != nil || len(leases) != 2 || leases[0].Chunk.CaptureStart != 100 {
 		t.Fatalf("lease order: %+v %v", leases, setupErr)
@@ -127,11 +135,14 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 		if err := s.Publish(ctx, a, sid, now, writer); err != nil {
 			return err
 		}
-		if ops["flush/write"] != 0 {
+		if ops["flush/write"] != 0 || len(wakes) != 0 {
 			t.Fatal("session flushed before debounce")
 		}
 		return s.Publish(ctx, a, sid, now.Add(time.Minute), writer)
 	})
+	if len(wakes) != 2 || !slices.Contains(wakes, chunks[0].Key.UploadID()) || !slices.Contains(wakes, chunks[1].Key.UploadID()) {
+		t.Fatalf("missing post-flush receipt candidates: %v", wakes)
+	}
 	snapshot, setupErr := doc.Get(ctx)
 	if setupErr != nil {
 		t.Fatal(setupErr)

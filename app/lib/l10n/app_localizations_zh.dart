@@ -12371,7 +12371,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dreamReportEmptyTitle => '还没有运行记录';
 
   @override
-  String get dreamReportEmptyBody => 'Dream 大约每小时查看一次你账户中的更改。';
+  String get dreamReportEmptyBody => '当新活动累积到一定程度，或您点击“立即运行”时，Dream 就会在后台运行一轮。';
 
   @override
   String get dreamReportScheduled => '定时';
@@ -15185,6 +15185,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => '上传内容正在等待服务器处理';
 
   @override
+  String get syncSectionUploaded => '已上传';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => '您的音频安全保存在您的设备或手机上';
 
   @override
@@ -17210,4 +17213,14 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => '仅在设备上';
+
+  @override
+  String get dreamReportExplainer => 'Dream 会在后台整理您的账户。它会修正对话中的错别字和听错的名字，合并重复项，并将您谈论的内容转化为记忆和建议的任务。';
+
+  @override
+  String get dreamReportPassExplainer => '每次运行就是一轮：对自上一轮以来您账户中发生的变化进行一次检查。您可以在“最近更改”中撤销 Dream 所做的任何更改。';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      '您的任务会同步到您的 Google Tasks 账户。Google Tasks 只保留截止日期而不保留时间，因此 Omi 自身的提醒仍会在您设定的时间提醒您。';
 }

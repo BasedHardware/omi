@@ -121,6 +121,8 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
   PaywallOffer? _offer;
   int _experimentId = 0;
   int _variantId = 0;
+  AppLifecycleListener? _launchLifecycle;
+  Future<void>? _catalogLoad;
   Timer? _loadTimer;
   Timer? _boughtTimer;
 
@@ -131,33 +133,53 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
     super.initState();
     SuperwallPurchases.attach(this);
     SuperwallPaywallActions.attach(_onBuyAction);
-    _loadTimer = Timer(widget.loadTimeout, () => _notShown(SuperwallPaywallFallbackReason.timeout));
-    unawaited(_prepare());
+    if (widget.source == 'home_next_launch' && widget.placement == null) {
+      // iOS can suspend SDK configuration until foreground. Do not time out the automatic
+      // Home route or accept stale preparation results while the app is away.
+      _launchLifecycle = AppLifecycleListener(onStateChange: _loadWhileResumed);
+      _loadWhileResumed(WidgetsBinding.instance.lifecycleState);
+    } else {
+      _startLoading();
+    }
+  }
+
+  void _loadWhileResumed(AppLifecycleState? state) {
+    if (_presented || _closed) return;
+    _loadTimer?.cancel();
+    if (state == AppLifecycleState.resumed) _startLoading();
+  }
+
+  void _startLoading() {
+    final timer = _loadTimer = Timer(widget.loadTimeout, () => _notShown(SuperwallPaywallFallbackReason.timeout));
+    if (_offer == null) unawaited(_prepare(timer));
   }
 
   /// The catalog offer, and Superwall ready for this account with its prices. The opener's own
   /// paywall takes over when either is missing.
-  Future<void> _prepare() async {
+  Future<void> _prepare(Timer timer) async {
     // After this frame: loading the catalog notifies listeners, which a build in progress refuses.
     await null;
-    if (!mounted) return;
+    if (!mounted || !timer.isActive) return;
     final usage = context.read<UsageProvider>();
     var offer = widget.offer ?? PaywallOffer.fromCatalog(usage.availablePlans);
     if (offer == null) {
       try {
-        await usage.loadAvailablePlans().timeout(const Duration(seconds: 4));
+        // A quick resume can overlap a catalog request. UsageProvider drops concurrent loads.
+        _catalogLoad ??= usage.loadAvailablePlans().whenComplete(() => _catalogLoad = null);
+        await _catalogLoad!.timeout(const Duration(seconds: 4));
       } catch (_) {} // omi-ux-allow: silent-catch -- no catalog means today's paywall, counted as a not_ready fallback
       offer = PaywallOffer.fromCatalog(usage.availablePlans);
     }
-    if (!mounted) return;
+    if (!mounted || !timer.isActive) return;
     final ready = offer != null && await (widget.prepare ?? SuperwallSession.readyForPaywall)(context);
-    if (!mounted || _presented || _closed) return;
+    if (!mounted || !timer.isActive || _presented || _closed) return;
     if (!ready) return _notShown(SuperwallPaywallFallbackReason.notReady);
     setState(() => _offer = offer);
   }
 
   @override
   void dispose() {
+    _launchLifecycle?.dispose();
     _loadTimer?.cancel();
     _boughtTimer?.cancel();
     SuperwallPurchases.detach(this);
@@ -184,6 +206,13 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
     if (!mounted || _presented || _closed) return;
     _loadTimer?.cancel();
     const TypedEvents().emit(SuperwallPaywallFallback(reason: reason));
+    final route = ModalRoute.of(context);
+    if (_launchLifecycle != null && route != null && !route.isCurrent) {
+      // A notification can open another page while this one is loading. Leave it on top.
+      _closed = true;
+      if (route.isActive) Navigator.of(context).removeRoute(route, SuperwallPaywallPage.notShown);
+      return;
+    }
     _pop(SuperwallPaywallPage.notShown);
   }
 

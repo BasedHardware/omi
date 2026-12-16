@@ -11224,7 +11224,7 @@
     "dreamReportIdle": "هنوز چیز تازه‌ای برای بررسی نیست.",
     "dreamReportLoadFailed": "بارگیری گزارش Dream ممکن نشد.",
     "dreamReportEmptyTitle": "هنوز اجرایی انجام نشده",
-    "dreamReportEmptyBody": "Dream تقریباً هر ساعت تغییرات حساب شما را بررسی می‌کند.",
+    "dreamReportEmptyBody": "Dream به‌محض جمع شدن فعالیت جدید در پس‌زمینه یک دور اجرا می‌کند، یا هر زمان که روی «هم‌اکنون اجرا کن» ضربه بزنید.",
     "dreamReportScheduled": "زمان‌بندی‌شده",
     "dreamReportManual": "دستی",
     "dreamReportFailed": "ناموفق ({error})",
@@ -12130,6 +12130,7 @@
     "finishBackToHome": "بازگشت به صفحه اصلی",
     "conversationSummaryWhenItEnds": "خلاصه پس از پایان این گفتگو",
     "deviceUploadsWaitingOnServer": "بارگذاری‌های در انتظار در سرور",
+    "syncSectionUploaded": "بارگذاری‌شده",
     "deviceUploadsWaitingOnServerSubtitle": "صدای شما روی دستگاه یا گوشی شما در امان است",
     "conversationSummaryThrough": "خلاصه تا {time}",
     "conversationRecentTranscript": "رونویسی اخیر",
@@ -12697,5 +12698,8 @@
     "projectCreatedFeedback": "پروژه ایجاد شد",
     "taskProjectPickerTitle": "پروژه",
     "syncDetailsWaitingToUpload": "در انتظار آپلود",
-    "syncDetailsOnDeviceOnly": "فقط روی دستگاه"
+    "syncDetailsOnDeviceOnly": "فقط روی دستگاه",
+    "dreamReportExplainer": "Dream حساب شما را در پس‌زمینه مرتب می‌کند. در گفتگوهای شما غلط‌های تایپی و نام‌های اشتباه شنیده‌شده را اصلاح می‌کند، موارد تکراری را ادغام می‌کند و آنچه درباره آن صحبت می‌کنید را به خاطرات و وظایف پیشنهادی تبدیل می‌کند.",
+    "dreamReportPassExplainer": "هر اجرا یک دور است: یک بررسی از آنچه از دور قبل در حساب شما تغییر کرده است. می‌توانید هر تغییری را که Dream اعمال می‌کند در «تغییرات اخیر» واگرد کنید.",
+    "googleTasksDueDateOnly": "وظایف شما با حساب Google Tasks شما همگام می‌شوند. Google Tasks تاریخ سررسید را نگه می‌دارد اما ساعت را نه؛ بنابراین یادآورهای خود Omi همچنان در زمانی که تعیین کرده‌اید به شما هشدار می‌دهند."
 }

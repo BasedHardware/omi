@@ -11224,7 +11224,7 @@
     "dreamReportIdle": "Zasad nema ničeg novog za pregled.",
     "dreamReportLoadFailed": "Dream izvješće nije moguće učitati.",
     "dreamReportEmptyTitle": "Još nema prolaza",
-    "dreamReportEmptyBody": "Dream otprilike jednom na sat pregledava što se promijenilo u vašem računu.",
+    "dreamReportEmptyBody": "Dream provodi prolaz u pozadini kad se nakupi dovoljno nove aktivnosti, ili svaki put kad dodirneš Pokreni sada.",
     "dreamReportScheduled": "Zakazano",
     "dreamReportManual": "Ručno",
     "dreamReportFailed": "Nije uspjelo ({error})",
@@ -12130,6 +12130,7 @@
     "finishBackToHome": "Natrag na početnu",
     "conversationSummaryWhenItEnds": "Sažetak kada ovaj razgovor završi",
     "deviceUploadsWaitingOnServer": "Prijenosi koji čekaju na serveru",
+    "syncSectionUploaded": "Preneseno",
     "deviceUploadsWaitingOnServerSubtitle": "Tvoj je audio siguran na tvom uređaju ili telefonu",
     "conversationSummaryThrough": "Sažetak do {time}",
     "conversationRecentTranscript": "Nedavna transkripcija",
@@ -12697,5 +12698,8 @@
     "projectCreatedFeedback": "Projekt je kreiran",
     "taskProjectPickerTitle": "Projekt",
     "syncDetailsWaitingToUpload": "Čeka prijenos",
-    "syncDetailsOnDeviceOnly": "Samo na uređaju"
+    "syncDetailsOnDeviceOnly": "Samo na uređaju",
+    "dreamReportExplainer": "Dream sređuje tvoj račun u pozadini. Ispravlja pogreške u kucanju i pogrešno prepoznata imena u tvojim razgovorima, spaja duplikate i pretvara ono o čemu razgovaraš u uspomene i predložene zadatke.",
+    "dreamReportPassExplainer": "Svako pokretanje je jedan prolaz: jedna provjera onoga što se u tvom računu promijenilo od prošloga. Svaku promjenu koju napravi Dream možeš poništiti u Nedavnim promjenama.",
+    "googleTasksDueDateOnly": "Tvoji zadaci sinkroniziraju se s tvojim Google Tasks računom. Google Tasks zadržava datum dospijeća, ali ne i vrijeme, pa te vlastiti podsjetnici u Omi-ju i dalje upozoravaju u vrijeme koje postaviš."
 }

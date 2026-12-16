@@ -9,11 +9,11 @@ enabled canary admits `canary.allowlist` (below). The tag is only for zero-repli
 
 The API and ops listeners bind to loopback ports 8080 and 9090. Kubelet runs
 the binary's own `--probe` command inside the container. With
-`podMonitoring.enabled` (prod), ops binds `0.0.0.0:9090` instead (read-only mode only; it serves
+`podMonitoring.enabled` (prod), ops binds `0.0.0.0:9090` instead (it serves
 `/healthz`, `/readyz` and `/metrics`, and the Service never publishes it), and a Managed Prometheus
 `PodMonitoring` scrapes `/metrics` every 15 s, labelled `service_name` and `revision` like
-workerd and pushd: two pods, one target each. The 35-second grace
-covers HTTP shutdown and the final ops shutdown. `trafficEnabled` stays false:
+workerd and pushd: six production pods, one target each. The 45-second grace
+covers the 25-second preStop, HTTP shutdown and the final ops shutdown. `trafficEnabled` stays false:
 the only traffic admission is the canary below. To return to dark idle, set
 `replicaCount=0`.
 
@@ -35,7 +35,7 @@ notice in the parity cohort. It also requires a real Redis: the chart refuses th
 unless `redisHostConfigMap` (or another `redisHost`) is set. It then:
 
 - serves `--mode=read-only --allowlist=<canary.allowlist>` on `0.0.0.0:8080`
-  (default `desktop,updates`; only read-only mode may leave loopback, for the API or ops listener);
+  (default `desktop,updates`; with `user-migration` the chart selects [route-scoped mode](#user-migration));
 - gives the Service a selector and a standalone NEG annotation;
 - renders `<release>-canary-route`, the declared stage and revision.
 
@@ -58,7 +58,7 @@ redisPasswordSecret: {name: prod-omi-backend-secrets, key: REDIS_DB_PASSWORD}
 redisPort: "13151"  # literal in every prod chart; the ConfigMap has no port key
 ```
 
-`values-prod.yaml` carries that wiring at two replicas with the canary enabled at
+`values-prod.yaml` carries that wiring at six replicas with the canary enabled at
 weight 0, and loads waves 2A to 2C (below). Release installs it only through
 `.github/workflows/gcp_backend.yml`:
 
@@ -68,7 +68,7 @@ weight 0, and loads waves 2A to 2C (below). Release installs it only through
 2. `mode=apid-install` with `apid_digest` checks that the image carries the admitted
    revision or backend-go tree and that the `prod-omi-apid` account exists, then runs
    `helm upgrade --install prod-omi-apid` with `--set canary.weight=0
-   --set trafficEnabled=false` after `values-prod.yaml`, and verifies 2/2 ready pods
+   --set trafficEnabled=false` after `values-prod.yaml`, and verifies 6/6 ready pods
    on that digest and the `prod-apid-neg` annotation. It changes no URL-map rule.
 3. `mode=apid-rollback` with `apid_helm_revision` restores an earlier weight-0 revision.
 
@@ -281,7 +281,7 @@ builds and checks it (`urlmap.py`, `test_urlmap.py`).
     no request of such a shape arrives that Go would answer differently.
   - **Tests and samples.** A URL-map test holds a path with no query, so a predicated request gets
     no test; the bare path's test still asserts `backend`. Samples percent-encode names and values.
-  - **Regex is read, not emitted.** `resolve` reads a `regexMatch` already in the map. A wave route
+  - **Query and header regexes.** `resolve` reads a `regexMatch` already in the map. A wave route
     takes only `exactMatch` or `presentMatch`, and a map holding a `regexMatch` refuses to be
     sampled, so its dry diff and plans stop: no sampler can produce the requests a regex selects,
     and an unsampled rule would pass the checks unseen.
@@ -389,7 +389,7 @@ an `error`. `done.json` keeps the final operation for evidence.
 
 ### Waves
 
-Each wave lists its whole cumulative `canary.allowlist`, and each is one path rule.
+Each wave lists its whole cumulative `canary.allowlist`, and has its own URL-map rule.
 
 | Wave | Units added to the allowlist | Routes | URL-map paths |
 | --- | --- | ---: | --- |
@@ -400,6 +400,8 @@ Each wave lists its whole cumulative `canary.allowlist`, and each is one path ru
 | receipts-wait | `synchttp-receipts-wait` | 1 (POST) | `/v2/sync-local-files/receipts/wait`, stages 0, 10, 100 (the default; `ruling: R-20261215-01`) |
 | P1 | none (`conversations` already loads) | 1 | route rules only: `GET /v1/conversations` with `statuses` exact `in_progress`, `limit` exact `1` and `offset` exact `0` (the capture poll) |
 | P2 | none | 1 | route rules only: `GET /v1/conversations/{conversation_id}` with `status_poll` exact `1` (the detail status poll) |
+| status-poll | `synchttp-status-poll` | 1 | route rules only, [GET on Go Batch handles](#status-poll) |
+| user-migration | `user-migration` | 1 | route rules only, [POST over backend-sync](#user-migration) |
 
 `GET /v1/conversations/count` left 2C on 2026-12-15 (SCA-9191). Go walks up to 2,000 candidate
 documents (`internal/adapters/conversationviews/collection.go` `Count`) and answers 503 past them
@@ -571,10 +573,11 @@ incumbent Cloud Run `backend` also reads. The chart accepts only these names (`c
 | 2D | as 2B | as 2C | Every 2D unit already loads for 2B and 2C; `migrate-staged`'s dry-run inventory reads tenant data. |
 | receipts-wait | 2B, plus `roles/cloudsql.instanceUser` on `prod-jobs` (held, condition `prod-jobs-only`), the IAM database user `apid-runtime@based-hardware.iam` (exists), and `apid-reader-grants.sql` applied for it (not observable at `ro-prod`) | 2C, plus `APID_DATABASE_URL=postgres://apid-runtime%40based-hardware.iam@172.25.29.2:5432/workerd?sslmode=require` and `APID_DATABASE_IAM_AUTH=true` | Postgres for Go Batch session status (`prod-jobs` private IP, IAM login, #28610), Redis (the existing refs: the `rl:sync_job_poll` counter, notes and wakes), the flag store (`receipt_long_poll`; off answers 404), and Firestore `sync_http_jobs` and `account_deletions` gets. There is no database password: the chart refuses one in the URL, and it requires `sslmode=require` or stricter. |
 
-**2A is cleared to the leaf** (2026-12-15T13:50Z): every route's Python path was read to its last
-store call and compared. It keeps two recorded departures from Python: U1 (503 with `Retry-After`
-where Python answers 404, only when GitHub fails and the shared 24 h last-known-good list is gone)
-and U11 (a final newline in a closed query value is 422, Python 200).
+**2A was read to the leaf** (2026-12-15T13:50Z): every route's Python path was read to its last
+store call and compared. Its clearance with U1 as a watched departure was withdrawn at 18:18Z: a
+departure that answers 5xx where Python does not is fixed before staging. U1 now matches Python (a
+failed refresh with no last-known-good list serves what it read, possibly nothing, for 60 s; SCA-9167),
+and U11 was never a departure (pydantic-core refuses a final newline too: 422 on both).
 **2C is cleared to the leaf** (2026-12-15T13:52Z) for its three routes (open-loops is out, see
 above). The record of both is `/Volumes/Ephemeral/scratch/go-flip/conv/ROUTE-SHAPES.md`.
 
@@ -626,11 +629,12 @@ marker, a get.
 ### Activating a wave
 
 1. On the admitted SHA, from `backend-go`, run
-   `go run ./cmd/apid --dump-routes --mode=read-only > apid.json`. Dump the FastAPI routes of
+   `go run ./cmd/apid --dump-routes --mode=routes --routes=deploy/apid/routes/user-migration.txt --allowlist="$(python3 -c 'import yaml; print(",".join(yaml.safe_load(open("deploy/apid/values-prod.yaml"))["canary"]["allowlist"]))')" > apid.json`.
+   Dump the FastAPI routes of
    `backend/main.py` as `[{"method", "path"}]` with `OMI_ROLE=all` under the hermetic bootstrap
    in `backend/scripts/export_openapi.py`. Then run `python3 wave_plan.py audit apid.json python.json`.
    It must say `clean`; on path rules `path_rule_unsafe` must also be empty.
-2. `values-prod.yaml` loads waves 2A to 2D (`python3 wave_plan.py values --wave 2D`),
+2. `values-prod.yaml` loads through `user-migration` (`python3 wave_plan.py values --wave user-migration`),
    installed like any apid release, while update-policy serves. Loading units routes nothing. On
    2026-12-14 the production build booted dark with the 14 units of 2C, exactly that env and
    placeholder secrets, against the Firestore emulator and Redis. `/readyz` answered 200. The
@@ -926,3 +930,36 @@ result, with its `routes` levels and `accepted_unobserved`.
 
 Installs and rollbacks roll under live traffic (Prod wiring, above). They refuse only a release
 that would drop a unit a live route still needs.
+
+### status-poll
+
+SCA-9171 uses one anchored path regex and an exact GET method match. Before sending traffic,
+verify the serving digest and allowlist, confirm Go Batch admission is producing handles,
+and validate the candidate with `gcloud compute url-maps validate --global
+--load-balancing-scheme=EXTERNAL_MANAGED --source=PLAN.yaml` before the nonce-gated probe.
+The [URL map guide](https://cloud.google.com/load-balancing/docs/url-map-concepts) includes
+global external load balancers, while the [REST reference](https://cloud.google.com/compute/docs/reference/rest/v1/urlMaps)
+lists a narrower scope for path regexes. If validation fails, keep the weight at zero.
+The URL map rejected the bounded repeat `{64}`. Match GET on `bp_go_` followed by one or
+more lowercase hex digits, with or without a query. The handler checks the exact 64-digit
+length. HEAD, DELETE, release-hold, empty or non-hex suffixes, Python jobs and receipt waits
+retain their existing targets.
+
+The measured pre-admission baseline for Go handles was zero. The historical Python volume
+does not size this wave. Record the low-traffic acceptance when planning forward and use
+the standard 0 → 10 → 100 stages with a 15-minute window and at least 10 logged requests
+(ruling: R-20261215-01). Check the deletion gate hit share and errors. On regression,
+plan directly to zero. Python retains its session handler.
+
+### user-migration
+
+At weight zero the production chart mounts [one writable route](routes/user-migration.txt)
+using `--mode=routes`. Other units keep their read-only selections. Confirm the installed
+digest, allowlist, existing encryption secret reference and separately approved Firestore
+write permissions before routing. No traffic volume has been measured for this wave, so
+forward plans require named low-traffic acceptance.
+
+Only POST on `/v1/users/migration/batch-requests` splits between backend-sync and apid.
+The original backend-sync rule remains below it for other methods and rollback. Observe
+against backend-sync at 10%, advance to 100% only after the gate passes, and plan to zero
+to remove just the POST rule.

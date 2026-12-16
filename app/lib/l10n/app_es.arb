@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "Todavía no hay nada nuevo que revisar.",
     "dreamReportLoadFailed": "No se pudo cargar el informe de Dream.",
     "dreamReportEmptyTitle": "Aún no hay ejecuciones",
-    "dreamReportEmptyBody": "Dream revisa lo que cambió en tu cuenta aproximadamente cada hora.",
+    "dreamReportEmptyBody": "Dream hace una pasada en segundo plano cuando se acumula actividad nueva, o cada vez que tocas Ejecutar ahora.",
     "dreamReportScheduled": "Programada",
     "dreamReportManual": "Manual",
     "dreamReportFailed": "Error ({error})",
@@ -4656,6 +4656,7 @@
     "finishBackToHome": "Volver a Inicio",
     "conversationSummaryWhenItEnds": "Resumen cuando termine esta conversación",
     "deviceUploadsWaitingOnServer": "Subidas pendientes en el servidor",
+    "syncSectionUploaded": "Subidas",
     "deviceUploadsWaitingOnServerSubtitle": "Tu audio está seguro en tu dispositivo o teléfono",
     "conversationSummaryThrough": "Resumen hasta las {time}",
     "conversationRecentTranscript": "Transcripción reciente",
@@ -5223,5 +5224,8 @@
     "projectCreatedFeedback": "Proyecto creado",
     "taskProjectPickerTitle": "Proyecto",
     "syncDetailsWaitingToUpload": "Pendiente de subir",
-    "syncDetailsOnDeviceOnly": "Solo en el dispositivo"
+    "syncDetailsOnDeviceOnly": "Solo en el dispositivo",
+    "dreamReportExplainer": "Dream ordena tu cuenta en segundo plano. Corrige errores de escritura y nombres mal escuchados en tus conversaciones, fusiona duplicados y convierte lo que comentas en recuerdos y tareas sugeridas.",
+    "dreamReportPassExplainer": "Cada ejecución es una pasada: una revisión de lo que cambió en tu cuenta desde la anterior. Puedes deshacer cualquier cambio que haga Dream en Cambios recientes.",
+    "googleTasksDueDateOnly": "Tus tareas se sincronizan con tu cuenta de Google Tasks. Google Tasks conserva la fecha de vencimiento, pero no la hora, así que los recordatorios propios de Omi siguen avisándote a la hora que hayas configurado."
 }

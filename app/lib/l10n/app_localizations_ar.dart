@@ -12502,7 +12502,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get dreamReportEmptyTitle => 'لا توجد جولات بعد';
 
   @override
-  String get dreamReportEmptyBody => 'يراجع Dream ما تغيّر في حسابك مرة كل ساعة تقريبًا.';
+  String get dreamReportEmptyBody => 'يشغّل Dream دورة في الخلفية عند تراكم نشاط جديد، أو كلما ضغطت على تشغيل الآن.';
 
   @override
   String get dreamReportScheduled => 'مجدول';
@@ -15347,6 +15347,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'عمليات الرفع بانتظار الخادم';
 
   @override
+  String get syncSectionUploaded => 'تم الرفع';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'الصوت الخاص بك آمن على جهازك أو هاتفك';
 
   @override
@@ -17392,4 +17395,16 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'على الجهاز فقط';
+
+  @override
+  String get dreamReportExplainer =>
+      'يعمل Dream على ترتيب حسابك في الخلفية. يصحح الأخطاء المطبعية والأسماء التي سُمعت خطأً في محادثاتك، ويدمج التكرارات، ويحوّل ما تتحدث عنه إلى ذكريات ومهام مقترحة.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'كل تشغيل هو دورة: فحص واحد لما تغيّر في حسابك منذ الدورة السابقة. يمكنك التراجع عن أي تغيير يجريه Dream في التغييرات الأخيرة.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'تتم مزامنة مهامك مع حسابك في Google Tasks. يحتفظ Google Tasks بتاريخ الاستحقاق دون الوقت، لذلك لا تزال تذكيرات Omi الخاصة تنبهك في الوقت الذي تحدده.';
 }

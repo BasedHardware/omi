@@ -91,6 +91,19 @@ func Unit(p Ports) apix.Unit {
 	return unit(p, audioRoutes{p.Billing, p.Tasks})
 }
 
+// MigrationName selects only the authenticated batch migration endpoint.
+const MigrationName = "user-migration"
+
+// MigrationUnit leaves every unrelated tail route unmounted.
+func MigrationUnit(privacy Privacy) apix.Unit {
+	u := Unit(Ports{Privacy: privacy})
+	u.Name = MigrationName
+	u.Routes = slices.DeleteFunc(u.Routes, func(r apix.Route) bool {
+		return r.Pattern != "/v1/users/migration/batch-requests"
+	})
+	return u
+}
+
 // AudioUnit exposes only the two full-mode audio routes. Other tail routes
 // have separate provider dependencies and remain unmounted.
 func AudioUnit(audio interface {

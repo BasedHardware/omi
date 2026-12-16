@@ -3922,7 +3922,7 @@
     "dreamReportIdle": "Пока нет ничего нового.",
     "dreamReportLoadFailed": "Не удалось загрузить отчёт Dream.",
     "dreamReportEmptyTitle": "Запусков пока нет",
-    "dreamReportEmptyBody": "Dream проверяет изменения в вашем аккаунте примерно раз в час.",
+    "dreamReportEmptyBody": "Dream выполняет проход в фоновом режиме, когда накопится достаточно новой активности, или каждый раз, когда вы нажимаете Запустить сейчас.",
     "dreamReportScheduled": "По расписанию",
     "dreamReportManual": "Вручную",
     "dreamReportFailed": "Ошибка ({error})",
@@ -4691,6 +4691,7 @@
     "finishBackToHome": "На главную",
     "conversationSummaryWhenItEnds": "Сводка появится, когда разговор закончится",
     "deviceUploadsWaitingOnServer": "Загрузки, ожидающие на сервере",
+    "syncSectionUploaded": "Загружено",
     "deviceUploadsWaitingOnServerSubtitle": "Ваше аудио в безопасности на устройстве или телефоне",
     "conversationSummaryThrough": "Сводка до {time}",
     "conversationRecentTranscript": "Последняя расшифровка",
@@ -5258,5 +5259,8 @@
     "projectCreatedFeedback": "Проект создан",
     "taskProjectPickerTitle": "Проект",
     "syncDetailsWaitingToUpload": "Ожидает загрузки",
-    "syncDetailsOnDeviceOnly": "Только на устройстве"
+    "syncDetailsOnDeviceOnly": "Только на устройстве",
+    "dreamReportExplainer": "Dream в фоновом режиме приводит ваш аккаунт в порядок. Он исправляет опечатки и неверно расслышанные имена в ваших разговорах, объединяет дубликаты и превращает то, о чём вы говорите, в воспоминания и предлагаемые задачи.",
+    "dreamReportPassExplainer": "Каждый запуск — это проход: одна проверка того, что изменилось в вашем аккаунте с прошлого раза. Любое изменение, сделанное Dream, можно отменить в разделе Недавние изменения.",
+    "googleTasksDueDateOnly": "Ваши задачи синхронизируются с вашим аккаунтом Google Tasks. Google Tasks сохраняет срок выполнения, но не время, поэтому собственные напоминания Omi по-прежнему срабатывают в назначенное вами время."
 }

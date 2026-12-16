@@ -22569,10 +22569,10 @@ abstract class AppLocalizations {
   /// **'No passes yet'**
   String get dreamReportEmptyTitle;
 
-  /// Empty state body.
+  /// Body of the Dream Report empty state, under the title 'No passes yet'. 'Run Now' is the label of the button above it.
   ///
   /// In en, this message translates to:
-  /// **'Dream looks at what changed in your account about once an hour.'**
+  /// **'Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.'**
   String get dreamReportEmptyBody;
 
   /// Label for a run started by the hourly schedule.
@@ -27183,6 +27183,12 @@ abstract class AppLocalizations {
   /// **'Uploads waiting on the server'**
   String get deviceUploadsWaitingOnServer;
 
+  /// Offline Sync classic list heading over uploaded recordings when some are still being transcribed and some are waiting on the server. Neutral: does not claim either.
+  ///
+  /// In en, this message translates to:
+  /// **'Uploaded'**
+  String get syncSectionUploaded;
+
   /// Subtitle under 'Uploads waiting on the server' in Device Settings: reassures that the recorded audio is still stored on the Omi device or the phone, so nothing is lost while the server catches up.
   ///
   /// In en, this message translates to:
@@ -30530,6 +30536,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'On-device only'**
   String get syncDetailsOnDeviceOnly;
+
+  /// Short explainer at the top of the Dream Report screen. 'Dream' is the product name of a background agent and is not translated.
+  ///
+  /// In en, this message translates to:
+  /// **'Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.'**
+  String get dreamReportExplainer;
+
+  /// Second line of the Dream Report explainer: defines the word 'pass' used in the list of runs below it. 'Dream' is a product name; 'Recent Changes' is the name of another screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.'**
+  String get dreamReportPassExplainer;
+
+  /// Subtitle under 'Connected to Google Tasks' in the Google Tasks integration settings: explains that Google's API drops due times. 'Google Tasks' and 'Omi' are product names.
+  ///
+  /// In en, this message translates to:
+  /// **'Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi\'s own reminders still alert you at the time you set.'**
+  String get googleTasksDueDateOnly;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

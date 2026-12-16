@@ -12558,7 +12558,8 @@ class AppLocalizationsDa extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Ingen kørsler endnu';
 
   @override
-  String get dreamReportEmptyBody => 'Dream ser på, hvad der er ændret i din konto, cirka en gang i timen.';
+  String get dreamReportEmptyBody =>
+      'Dream kører et gennemløb i baggrunden, når der har samlet sig nok ny aktivitet, eller når du trykker på Kør nu.';
 
   @override
   String get dreamReportScheduled => 'Planlagt';
@@ -15422,6 +15423,9 @@ class AppLocalizationsDa extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Uploads, der venter på serveren';
 
   @override
+  String get syncSectionUploaded => 'Uploadet';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Din lyd er i sikkerhed på din enhed eller telefon';
 
   @override
@@ -17493,4 +17497,16 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'Kun på enheden';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream rydder op i din konto i baggrunden. Den retter stavefejl og navne, der er hørt forkert, i dine samtaler, fletter dubletter sammen og omsætter det, du taler om, til minder og foreslåede opgaver.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Hver kørsel er et gennemløb: ét tjek af, hvad der har ændret sig på din konto siden sidste gennemløb. Du kan fortryde enhver ændring, som Dream foretager, under Seneste ændringer.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Dine opgaver synkroniseres til din Google Tasks-konto. Google Tasks gemmer kun forfaldsdatoen, ikke tidspunktet, så varsler Omis egne påmindelser dig stadig på det tidspunkt, du har angivet.';
 }

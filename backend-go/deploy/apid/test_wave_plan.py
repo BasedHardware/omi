@@ -36,9 +36,9 @@ REVISION = "a" * 40
 NAMES = [w["name"] for w in wave_plan.CONTRACT["waves"]]
 REAL_INSTALL = wave_plan.apid_install_drift
 # Waves path rules can hold. The poll waves select requests by query, which needs route rules.
-PATH_NAMES = [w["name"] for w in wave_plan.CONTRACT["waves"] if not any(wave_plan.predicates(r) for r in w["routes"])]
+PATH_NAMES = [w["name"] for w in wave_plan.CONTRACT["waves"] if "incumbentBackendService" not in w and not any(wave_plan.predicates(r) or r.get("urlPath", "").startswith("^") for r in w["routes"])]
 LISTEN = canary.ROOT + "custom-domains-api-omi-me-backend-listen-49a4-be"
-SYNC = canary.ROOT + "sync-be"
+SYNC = canary.ROOT + "custom-domains-api-omi-me-backend-sync-49a4-be"
 
 
 # --- Contract --------------------------------------------------------------------------------
@@ -69,7 +69,9 @@ def test_waves_are_disjoint_cumulative_and_leave_the_canary_path_alone():
         assert {r["unit"] for r in w["routes"]} <= set(allow)
         for r in w["routes"]:
             assert r["method"] in ("GET", "HEAD", "POST")
-            if "{" in r["pattern"] and wave_plan.predicates(r):
+            if w["name"] == "status-poll":
+                assert r["urlPath"] == "^/v2/sync-local-files/bp_go_[a-f0-9]+$"
+            elif "{" in r["pattern"] and wave_plan.predicates(r):
                 assert "urlPath" not in r  # route rules hold the template itself
             elif "{" in r["pattern"]:
                 assert r["urlPath"].endswith("*") and r["pattern"].startswith(r["urlPath"][:-1])
@@ -143,15 +145,23 @@ def test_each_wave_renders_on_the_prod_values(tmp_path, name):
     assert route["weight"] == 0 and route["path"] == canary.PATH
 
 
-def test_prod_values_load_waves_2a_to_2d_ahead_of_their_routes():
-    # Every such wave afterwards needs only URL-map stages (ruling event:ev-df168545de37282ef240).
-    # receipts-wait is not loaded: its Cloud SQL IAM login is unproven live, and a unit that cannot
-    # build keeps every pod unready, so it arrives in its own approved install.
+def test_prod_values_load_waves_through_user_migration_ahead_of_their_routes():
+    expected = wave_plan.values("user-migration")
     values = yaml.safe_load((HERE / "values-prod.yaml").read_text())["canary"]
-    assert {k: values[k] for k in ("allowlist", "secretEnv", "env")} == wave_plan.values("2D")
+    assert {k: values[k] for k in ("allowlist", "secretEnv", "env")} == expected
     manifest = subprocess.check_output(["helm", "template", "dark", HERE, *PROD_INSTALL], text=True)
-    assert wave_plan.manifest_allowlist(manifest) == wave_plan.wave("2D")["allowlist"]
-    assert "synchttp-receipts-wait" not in values["allowlist"]
+    assert wave_plan.manifest_allowlist(manifest) == expected["allowlist"]
+    assert values["weight"] == 0
+    objects = render(*PROD_INSTALL)
+    pod = objects["Deployment"]["spec"]["template"]["spec"]
+    c = container(objects)
+    assert c["args"][0] == "--mode=routes"
+    assert "--routes=/etc/apid/user-migration.txt" in c["args"]
+    assert c["volumeMounts"] == [{"name": "migration-routes", "mountPath": "/etc/apid", "readOnly": True}]
+    assert pod["volumes"] == [{"name": "migration-routes", "configMap": {
+        "name": objects["ConfigMap"]["metadata"]["name"],
+        "items": [{"key": "user-migration.txt", "path": "user-migration.txt"}]}}]
+    assert objects["ConfigMap"]["data"]["user-migration.txt"].splitlines() == ["POST /v1/users/migration/batch-requests"]
 
 
 def test_disabled_chart_ignores_the_wave_values(tmp_path):
@@ -172,6 +182,7 @@ def test_disabled_chart_ignores_the_wave_values(tmp_path):
     {"secretEnv": [{"name": "ADMIN_KEY", "secret": "s", "key": "k"}, {"name": "ADMIN_KEY", "secret": "s", "key": "k"}]},
     {"env": [{"name": "FIRESTORE_PROJECT", "value": "other"}]},
     {"env": [{"name": "REVIEW_SURFACE_MODE", "value": True}]},
+    {"allowlist": ["desktop", "updates", "synchttp-status-poll"], "env": []},
     # The receipts unit logs in to Cloud SQL as apid's service account: no password, TLS required.
     {"allowlist": [*wave_plan.wave("receipts-wait")["allowlist"]], "env": []},
     {"env": [{"name": "APID_DATABASE_URL", "value": "postgres://apid-runtime%40based-hardware.iam:pw@10.0.0.1:5432/workerd?sslmode=require"},
@@ -193,7 +204,8 @@ def dumps():
     apid, python = [], []
     for w in wave_plan.CONTRACT["waves"]:
         for r in w["routes"]:
-            apid.append({"unit": r["unit"], "method": r["method"], "path": r["pattern"], "mountable_in_mode": True})
+            apid.append({"unit": r["unit"], "method": r["method"], "path": r["pattern"], "mountable_in_mode": True,
+                         "writable": r["unit"] == "user-migration"})
             python.append({"method": r["method"], "path": r["pattern"]})
     # apid mounts conversations read-only though no wave routes it (count and hidden-noise-counts left 2C).
     apid.append({"unit": "conversations", "method": "GET", "path": "/v1/conversations/count", "mountable_in_mode": True})
@@ -501,7 +513,7 @@ def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ce
     # (lead decision, SCA-9164), floor 10, ceiling 300.
     assert wave_plan.SLO["minWindowMinutes"] == 15
     sized = {w["name"]: wave_plan.slo(w)["minCanaryRequests"] for w in wave_plan.CONTRACT["waves"]}
-    assert sized == {"2A": 32, "2B": 90, "2C": 10, "2D": 10, "receipts-wait": 116, "P1": 140, "P2": 10}
+    assert sized == {"2A": 32, "2B": 90, "2C": 10, "2D": 10, "receipts-wait": 116, "P1": 140, "P2": 10, "status-poll": 10, "user-migration": 10}
     # Sized in the rows Logging keeps: every error and a tenth of the successes.
     assert int(((125699 - 70882) + 70882 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 32  # 2A, sized
     assert int(((28552 - 25416) + 25416 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 2  # P2: the floor binds
@@ -511,7 +523,7 @@ def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ce
     assert wave_plan.logged_daily(wave_plan.wave("P1")) == pytest.approx(21 + 2691464 * 0.10)
     # 429s are sampled like successes (panel F1, #28728): receipts-wait's 5 count as half a row.
     assert wave_plan.logged_daily(wave_plan.wave("receipts-wait")) == pytest.approx(325 + (2237942 + 5) * 0.10)
-    assert [w["name"] for w in wave_plan.CONTRACT["waves"] if wave_plan.low_traffic(w)] == ["2C", "2D"]
+    assert [w["name"] for w in wave_plan.CONTRACT["waves"] if wave_plan.low_traffic(w)] == ["2C", "2D", "status-poll", "user-migration"]
     # Every other gate condition is canary.json's, apart from the measured latency cap.
     own = ("minCanaryRequests", "maxP99Ms")
     assert {k: v for k, v in wave_plan.slo(wave_plan.wave("2C")).items() if k not in own} == {
@@ -1166,3 +1178,12 @@ def test_a_pod_replaced_inside_the_window_holds_as_its_own_reason():
                     {"pods__created": {"apid-a": "2026-12-15T14:56:51Z"}}):
         with pytest.raises(ValueError, match="window.start` and `pods.created"):
             wave_plan.gate(observation("2A", **missing), "2A", REVISION, 10)
+
+
+@pytest.mark.parametrize("minutes,requests,expected", [(14, 10, "HOLD"), (15, 9, "HOLD"), (15, 10, "ADVANCE")])
+def test_status_poll_sample_gate(minutes, requests, expected):
+    w = wave_plan.wave("status-poll")
+    assert wave_plan.stages(w) == (0, 10, 100)
+    assert w["allowlist"] == [*wave_plan.wave("P2")["allowlist"], "synchttp-status-poll"]
+    obs = observation("status-poll", window_minutes=minutes, canary__requests=requests)
+    assert wave_plan.gate(obs, "status-poll", REVISION, 10)["decision"] == expected

@@ -12580,7 +12580,8 @@ class AppLocalizationsSr extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Још нема проласка';
 
   @override
-  String get dreamReportEmptyBody => 'Dream отприлике једном на сат прегледа шта се променило у вашем налогу.';
+  String get dreamReportEmptyBody =>
+      'Dream извршава пролаз у позадини када се накупи довољно нових активности, или кад год додирнете Покрени сада.';
 
   @override
   String get dreamReportScheduled => 'Заказано';
@@ -15437,6 +15438,9 @@ class AppLocalizationsSr extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Отпремања која чекају на серверу';
 
   @override
+  String get syncSectionUploaded => 'Отпремљено';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Ваш звук је безбедан на вашем уређају или телефону';
 
   @override
@@ -17504,4 +17508,16 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'Само на уређају';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream уређује ваш налог у позадини. Поправља куцачке грешке и погрешно чујена имена у вашим разговорима, спаја дупликате и оно о чему разговарате претвара у успомене и предложене задатке.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Свако покретање је један пролаз: једна провера шта се променило у вашем налогу од прошлог пута. Сваку измену коју Dream направи можете опозвати у Недавним изменама.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Ваши задаци се синхронизују са вашим Google Tasks налогом. Google Tasks задржава датум доспећа, али не и време, тако да сопствени подсетници Omi и даље обавештавају у време које сте задали.';
 }

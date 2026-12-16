@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "Encara no hi ha res de nou per revisar.",
     "dreamReportLoadFailed": "No s'ha pogut carregar l'informe de Dream.",
     "dreamReportEmptyTitle": "Encara no hi ha execucions",
-    "dreamReportEmptyBody": "Dream revisa què ha canviat al teu compte aproximadament cada hora.",
+    "dreamReportEmptyBody": "Dream fa una passada en segon pla quan s'acumula activitat nova, o sempre que toqueu Executa ara.",
     "dreamReportScheduled": "Programada",
     "dreamReportManual": "Manual",
     "dreamReportFailed": "Error ({error})",
@@ -4656,6 +4656,7 @@
     "finishBackToHome": "Torna a l'inici",
     "conversationSummaryWhenItEnds": "Resum quan acabi aquesta conversa",
     "deviceUploadsWaitingOnServer": "Pujades pendents al servidor",
+    "syncSectionUploaded": "Pujades",
     "deviceUploadsWaitingOnServerSubtitle": "El vostre àudio està segur al vostre dispositiu o telèfon",
     "conversationSummaryThrough": "Resum fins a {time}",
     "conversationRecentTranscript": "Transcripció recent",
@@ -5223,5 +5224,8 @@
     "projectCreatedFeedback": "Projecte creat",
     "taskProjectPickerTitle": "Projecte",
     "syncDetailsWaitingToUpload": "Pendent de pujar",
-    "syncDetailsOnDeviceOnly": "Només al dispositiu"
+    "syncDetailsOnDeviceOnly": "Només al dispositiu",
+    "dreamReportExplainer": "Dream posa en ordre el vostre compte en segon pla. Corregeix errades tipogràfiques i noms mal sentits a les vostres converses, fusiona els duplicats i converteix allò de què parleu en records i tasques suggerides.",
+    "dreamReportPassExplainer": "Cada execució és una passada: una comprovació d'allò que ha canviat al vostre compte des de l'anterior. Podeu desfer qualsevol canvi que faci Dream a Canvis recents.",
+    "googleTasksDueDateOnly": "Les vostres tasques se sincronitzen amb el vostre compte de Google Tasks. Google Tasks conserva la data de venciment, però no l'hora, de manera que els recordatoris propis d'Omi encara us avisen a l'hora que heu establert."
 }

@@ -11224,7 +11224,7 @@
     "dreamReportIdle": "Wala pang bagong titingnan.",
     "dreamReportLoadFailed": "Hindi ma-load ang ulat ng Dream.",
     "dreamReportEmptyTitle": "Wala pang pass",
-    "dreamReportEmptyBody": "Tinitingnan ng Dream ang mga nagbago sa account mo mga isang beses kada oras.",
+    "dreamReportEmptyBody": "Nagsasagawa ang Dream ng isang pass sa background kapag naiipon na ang bagong aktibidad, o tuwing tina-tap mo ang Patakbuhin Ngayon.",
     "dreamReportScheduled": "Naka-iskedyul",
     "dreamReportManual": "Manual",
     "dreamReportFailed": "Nabigo ({error})",
@@ -12130,6 +12130,7 @@
     "finishBackToHome": "Bumalik sa Home",
     "conversationSummaryWhenItEnds": "Buod kapag natapos ang usapang ito",
     "deviceUploadsWaitingOnServer": "Mga upload na naghihintay sa server",
+    "syncSectionUploaded": "Na-upload",
     "deviceUploadsWaitingOnServerSubtitle": "Ligtas ang iyong audio sa iyong device o phone",
     "conversationSummaryThrough": "Buod hanggang {time}",
     "conversationRecentTranscript": "Pinakabagong Transcript",
@@ -12697,5 +12698,8 @@
     "projectCreatedFeedback": "Nagawa ang proyekto",
     "taskProjectPickerTitle": "Proyekto",
     "syncDetailsWaitingToUpload": "Naghihintay na i-upload",
-    "syncDetailsOnDeviceOnly": "Sa device lamang"
+    "syncDetailsOnDeviceOnly": "Sa device lamang",
+    "dreamReportExplainer": "Inaayos ng Dream ang iyong account sa background. Tinatama nito ang mga typo at mga pangalang narinig nang mali sa iyong mga conversation, pinagsasama ang mga duplicate, at ginagawang mga alaala at mga mungkahing gawain ang iyong mga pinag-uusapan.",
+    "dreamReportPassExplainer": "Ang bawat run ay isang pass: isang pag-check kung ano ang nagbago sa iyong account mula noong huli. Maaari mong i-undo sa Mga Kamakailang Pagbabago ang anumang pagbabagong ginawa ng Dream.",
+    "googleTasksDueDateOnly": "Ang iyong mga gawain ay naka-sync sa iyong Google Tasks account. Pinapanatili ng Google Tasks ang due date ngunit hindi ang oras, kaya patuloy na mag-aalerto sa iyo ang mga reminder ng mismong Omi sa oras na itinakda mo."
 }

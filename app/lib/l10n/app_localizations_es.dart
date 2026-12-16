@@ -12610,7 +12610,8 @@ class AppLocalizationsEs extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Aún no hay ejecuciones';
 
   @override
-  String get dreamReportEmptyBody => 'Dream revisa lo que cambió en tu cuenta aproximadamente cada hora.';
+  String get dreamReportEmptyBody =>
+      'Dream hace una pasada en segundo plano cuando se acumula actividad nueva, o cada vez que tocas Ejecutar ahora.';
 
   @override
   String get dreamReportScheduled => 'Programada';
@@ -15474,6 +15475,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Subidas pendientes en el servidor';
 
   @override
+  String get syncSectionUploaded => 'Subidas';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Tu audio está seguro en tu dispositivo o teléfono';
 
   @override
@@ -17558,4 +17562,16 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'Solo en el dispositivo';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream ordena tu cuenta en segundo plano. Corrige errores de escritura y nombres mal escuchados en tus conversaciones, fusiona duplicados y convierte lo que comentas en recuerdos y tareas sugeridas.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Cada ejecución es una pasada: una revisión de lo que cambió en tu cuenta desde la anterior. Puedes deshacer cualquier cambio que haga Dream en Cambios recientes.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Tus tareas se sincronizan con tu cuenta de Google Tasks. Google Tasks conserva la fecha de vencimiento, pero no la hora, así que los recordatorios propios de Omi siguen avisándote a la hora que hayas configurado.';
 }

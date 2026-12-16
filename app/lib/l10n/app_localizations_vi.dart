@@ -12569,7 +12569,8 @@ class AppLocalizationsVi extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Chưa có lượt nào';
 
   @override
-  String get dreamReportEmptyBody => 'Dream xem những gì đã thay đổi trong tài khoản của bạn khoảng mỗi giờ một lần.';
+  String get dreamReportEmptyBody =>
+      'Dream chạy một lượt trong nền khi có đủ hoạt động mới tích lũy, hoặc bất cứ khi nào bạn nhấn Chạy ngay.';
 
   @override
   String get dreamReportScheduled => 'Theo lịch';
@@ -15430,6 +15431,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Các bản tải lên đang chờ trên máy chủ';
 
   @override
+  String get syncSectionUploaded => 'Đã tải lên';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle =>
       'Âm thanh của bạn vẫn an toàn trên thiết bị hoặc điện thoại của bạn';
 
@@ -17497,4 +17501,16 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'Chỉ trên thiết bị';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream dọn dẹp tài khoản của bạn trong nền. Nó sửa các lỗi đánh máy và tên bị nghe nhầm trong cuộc trò chuyện của bạn, gộp các mục trùng lặp, và biến những gì bạn trao đổi thành kỷ niệm và các nhiệm vụ được đề xuất.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Mỗi lần chạy là một lượt: một lần kiểm tra những gì đã thay đổi trong tài khoản của bạn kể từ lần trước. Bạn có thể hoàn tác bất kỳ thay đổi nào mà Dream thực hiện trong phần Thay đổi gần đây.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Nhiệm vụ của bạn được đồng bộ với tài khoản Google Tasks của bạn. Google Tasks chỉ giữ ngày hết hạn chứ không giữ giờ, vì vậy lời nhắc riêng của Omi vẫn thông báo cho bạn vào giờ bạn đã đặt.';
 }

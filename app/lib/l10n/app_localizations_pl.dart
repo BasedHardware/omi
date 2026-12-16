@@ -12609,7 +12609,8 @@ class AppLocalizationsPl extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Brak przebiegów';
 
   @override
-  String get dreamReportEmptyBody => 'Dream sprawdza zmiany na Twoim koncie mniej więcej raz na godzinę.';
+  String get dreamReportEmptyBody =>
+      'Dream wykonuje przebieg w tle, gdy nagromadzi się wystarczająco dużo nowej aktywności, albo zawsze, gdy dotkniesz Uruchom teraz.';
 
   @override
   String get dreamReportScheduled => 'Zaplanowany';
@@ -15473,6 +15474,9 @@ class AppLocalizationsPl extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Wysłane pliki oczekujące na serwerze';
 
   @override
+  String get syncSectionUploaded => 'Przesłane';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Twoje nagrania są bezpieczne na urządzeniu lub telefonie';
 
   @override
@@ -17550,4 +17554,16 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'Tylko na urządzeniu';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream porządkuje Twoje konto w tle. Poprawia literówki i źle usłyszane imiona w Twoich rozmowach, scala duplikaty i zamienia to, o czym rozmawiasz, na wspomnienia i sugerowane zadania.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Każde uruchomienie to jeden przebieg: pojedyncze sprawdzenie tego, co zmieniło się w Twoim koncie od ostatniego przebiegu. Każdą zmianę wprowadzoną przez Dream możesz cofnąć w Ostatnich zmianach.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Twoje zadania są synchronizowane z Twoim kontem Google Tasks. Google Tasks zachowuje termin, ale nie godzinę, dzięki czemu własne przypomnienia Omi nadal powiadomią Cię o ustalonej godzinie.';
 }

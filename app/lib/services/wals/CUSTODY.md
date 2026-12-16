@@ -6,7 +6,8 @@ Status: contract for the unified-custody change (David, 2026-10-22). It supersed
 ## The rule
 
 Every byte of captured audio that the server has not confirmed lives in exactly one place: the WAL
-ledger owned by `LocalWalSyncImpl` (`wals.json` + the `.bin` files beside it). Every upload goes
+ledger owned by `LocalWalSyncImpl` (its durable index, `wal_index.sqlite` or under the kill switch
+`wals.json` — see [Durable index store](#durable-index-store-sca-6336) — plus the `.bin` files beside it). Every upload goes
 through that ledger's drain (`SyncUploadGate`, `SyncJobPoller`). Nothing else on the phone uploads
 audio, polls sync jobs, or decides when audio may be deleted.
 
@@ -138,7 +139,48 @@ snapshot (`on_device_prepared_upload`) is rejected once with `continuation_disab
 dropped, the audio file stays, and no speech model or upload runs. Guard:
 `unit/on_device_runner_test.dart` prepared-snapshot test.
 
-## Synced retention policy (new installs)
+## Durable index store (SCA-6336)
+
+`wal_index.sqlite` in Documents is the durable WAL index and holds the pendant ring custody
+checkpoints (`pendant_custody_checkpoints`, SCA-7213). `wals.json`, `wals_backup.json`,
+`wals.journal` and `pendant_ring_custody/custody_*.json` are the rollback copies.
+
+- **Commit = durable.** Every ledger delta is one `BEGIN IMMEDIATE` transaction with
+  `synchronous=FULL` (WAL mode), on a short-lived connection in a background isolate. An index
+  commit licenses pendant ring ADVANCE and receipt retirement, so it must survive power loss, not
+  only an app crash. No `WalIndexWorker` runs and `wals.json` is never rewritten while the store is
+  authoritative.
+- **Identity.** Rows are keyed by `(owner_uid, file_path)`, or the device-storage coordinates for
+  rows without a file, as `WalIndexRebaser` keys them. `Wal.id` collides and is never a key.
+- **Two writers.** The foreground engine and the headless on-device engine share the store.
+  Each commit carries the generation its ledger last saw. If no other engine committed since, the delta is
+  written as is. Otherwise it is rebased field by field, with exactly `WalIndexRebaser`'s rules: a removal
+  needs the stored row to equal its original, and a field both engines changed fails the whole
+  delta (`WalSqliteConflict`), which stays pending.
+- **Import.** The first foreground launch with the store on imports the JSON index once, through
+  the normal JSON reader (journal replay, backup fallback, quarantine), inside one transaction
+  whose row count is verified before the authority marker commits. The JSON files are left as
+  they were. A pendant checkpoint is imported from its JSON file on its first read; a stored
+  row always wins over the file.
+- **Readers.** Every reader that grants authority uses the store alone: ledger load and
+  persistence, receipt retirement (one FULL-sync store stands for both JSON generations), and the
+  custody index for pendant and legacy ring proofs (a projection mirror advanced by each commit,
+  rows in their JSON insertion order). Readers that only withhold deletion read the store and
+  every JSON file: the purge snapshot, the batch-journal purge and the orphan census (store rows
+  and checkpoints). A name only a stale JSON copy holds can keep a file, never release one.
+- **Duplicates.** Rows that share an identity collapse to one stored row (import keeps the
+  last). A custody proof whose file had duplicate rows can therefore fail where the JSON index
+  passed it; failing keeps the pendant's audio.
+- **Kill switch `wal_sqlite_store_off`.** Read once per foreground launch; false, absent or
+  unreadable keeps the store. The headless engine never reads it: it uses the store exactly
+  when the on-disk authority marker says so. True on the next foreground launch writes every row
+  to `wals.json` and `wals_backup.json`, removes the stale journal and writes every checkpoint
+  back to `pendant_ring_custody/`, all inside one store transaction that then clears the marker.
+  **Runbook:** flip the flag true, let affected phones launch once, then roll code back. A code
+  rollback without the flip leaves an older build reading the pre-import `wals.json`. Turning the
+  flag back off imports the JSON index again in full.
+
+## Synced retention policy
 
 Confirmed audio stays on the phone after release so recent conversations play locally. Which
 retention applies (ruling David 2026-11-29):
@@ -150,8 +192,18 @@ retention applies (ruling David 2026-11-29):
   recording ended more than 7 days ago and it was confirmed more than 24 hours ago. Then the oldest
   go until retained audio fits 2 GB, and below 2 GB free the oldest go until 2.5 GB is free. A
   PostHog payload `local_audio_retention` (`days` 1–30, `cap_mb` 256–10240) tunes it.
-- **Upgraded installs** keep the legacy Auto-Remove sweep (`autoRemoveSyncedCopiesDays` after
-  `syncedAt`), unchanged except below.
+- **Upgraded installs** keep the legacy Auto-Remove preference and window unless
+  `synced_audio_retention_existing_off` resolves explicitly false (SCA-6336, David Zhang,
+  2026-12-16, comment `01a27caa-e962-7bfd-83f7-d0d54d787c44`). Only confirmed disk
+  `.bin` copies at least seven days past confirmation qualify. The 2 GB target and low disk
+  never override that floor or the 60-day speech and transcript protections. Transcript-only
+  copies also stay through the server recovery window. Playback leases, exports, live receipts,
+  user holds, local results and shared basenames block removal. True, absent or unreadable
+  restores legacy behavior. Neither switch restores bytes already deleted.
+  The SQLite sweep uses the confirmation index and checks the generation under the ledger
+  writer lock. It needs no directory walk. After unlink the row keeps its metadata with
+  `file_path=null` and `audio_reclaimed=true`. On interruption a later eligible sweep can
+  finish a missing file. An unexplained missing path still blocks the orphan census.
 - **Kill switch** `local_audio_retention_v2_off` (only `true`) puts new installs back on the 30-day
   sweep after confirmation. The payload's `low_disk: false` turns off low-disk eviction. Values are
   clamped, and anything malformed keeps the defaults.
@@ -175,7 +227,7 @@ Under every policy, retention never deletes:
 - the audio of an on-device result (`onDeviceConversation`). Its only copy is on the phone,
   because from-segments uploads text only.
 
-Deletion still goes through `_deleteWal`. Guard: `test/unit/local_audio_retention_test.dart`.
+Guard: `test/unit/local_audio_retention_test.dart`.
 
 ### Transcript-only releases
 
@@ -518,7 +570,7 @@ startup admission finishes; headless workers skip it. While live audio is arrivi
 its census visits every Documents file (`orphanRecoveryDue`); it
 still runs, and the delay only defers adoption, never audio retention. The shared read-only
 inventory census runs outside the capture queue and includes active, retired,
-foreign, main, backup, temporary and quarantined rows, batch journals, native
+foreign, `wal_index.sqlite` rows and checkpoints, main, backup, temporary and quarantined rows, batch journals, native
 owner receipts, `.wal-live-receipts` sidecars, legacy jobs/preferences, ring
 checkpoint/download refs and capture-committed journals (including temporary
 files). A sidecar reserves only its managed basename; missing or unreadable
@@ -720,8 +772,10 @@ there is no startup census, separate timer, uploader or UI.
 A complete #25573 census reserves every file named by every current/backup/tmp/quarantined
 index generation, live/retired/foreign/held memory row, live receipt sidecar, ring
 checkpoint/download receipt, batch journal, native owner receipt and legacy file/job
-preference. Working `.part`,
-`.torn`, `omibatch` and `omimobilebatch` files stay intact. The filename capture time
+preference. Every owner in `wal_index.sqlite` and its pendant checkpoints counts. The separate
+`omi-pendant-v1.sqlite` stores active and stored packets inline, with no external file references.
+Neither database nor its companion files can be candidates. Working `.part`,
+`.torn`, `omibatch`, `omilocked` and `omimobilebatch` files stay intact. The filename capture time
 and mtime must both be strictly older than 67 days: the 60-day server lookback plus the
 7-day `margin_days` of `backend/deploy/storage-lifecycle/retention_contract.json`, so reclaim
 never deletes audio the server would still admit or recovery could still adopt. All three
@@ -733,8 +787,11 @@ Ambiguous clocks and files outside
 Documents stay intact. The deletion predicate is independent of single-owner adoption
 proof: multiple accounts do not prohibit reclaim, but any account's reference does.
 
-The census runs off the capture queue. A pass considers at most 200 candidates, in
-five-file buffer-queue turns with a yield between turns. Each turn checks session
+The census waits for a directory stamp older than a coarse clock tick before listing it.
+A changing directory defers the pass. The scan runs off the capture queue. A pass considers
+at most 2,000 candidates in 25-file turns with a 16 ms yield off the queue. After a capped
+pass the existing foreground wake can start a fresh census after a minute of idle time.
+A source change aborts the rest of the pass. Each turn checks session
 UID/generation, admission, headless/foreground state, raw legacy preferences, every
 source/directory stamp, fresh memory references and file type/size/mtime/ctime.
 Legacy pending-file basenames remain reserved across directory/container aliases,

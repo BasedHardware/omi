@@ -18,6 +18,11 @@ from services.users.data_export_iterators import (
     PortabilityScopedIterator,
     SpooledExportIterator,
 )
+from utils.conversations.pre_pairing_quarantine import (
+    is_pre_pairing_quarantined,
+    resolve_pairing_anchor,
+    should_quarantine_derived,
+)
 from utils.memory.memory_service import MemoryService
 from utils.other.portability_read import (
     PortabilityReadContext,
@@ -254,19 +259,59 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
 
     yield '  "conversations": [\n'
     first = True
-    conversations = iter_portability_guarded(
+    raw_conversations = iter_portability_guarded(
         conversations_db.iter_all_conversations(uid, include_discarded=True, include_recordings=True)
     )
+    claim_status_cache: dict[str, str] = {}
+    anchor_loaded = False
+    anchor_value: datetime | None = None
+
+    def _recording_predates_anchor(rec: Mapping[str, Any]) -> bool:
+        nonlocal anchor_loaded, anchor_value
+        if not anchor_loaded:
+            anchor_value = resolve_pairing_anchor(uid, recordings=[rec])
+            anchor_loaded = True
+        return should_quarantine_derived({**rec, 'v3_derived': True}, [rec], anchor_value)
+
     try:
-        for conv in conversations:
-            if conv is None:
+        for conv in raw_conversations:
+            if conv is None or is_pre_pairing_quarantined(conv):
                 continue
+            conv_id = conv.get('id')
+            if conv.get('recording'):
+                if conv.get('capture_time_trust') == 'untrusted':
+                    claims = [
+                        claim_cid
+                        for c in (conv.get('claims') or ())
+                        if isinstance(c, Mapping) and isinstance((claim_cid := c.get('conversation_id')), str)
+                    ]
+                    if claims:
+                        statuses: list[str] = []
+                        has_active = False
+                        for claim_cid in claims:
+                            if claim_cid not in claim_status_cache:
+                                claim_status_cache[claim_cid] = conversations_db.get_conversation_quarantine_status(
+                                    uid, claim_cid
+                                )
+                            status = claim_status_cache[claim_cid]
+                            statuses.append(status)
+                            if status == 'active':
+                                has_active = True
+                                break
+                        if not has_active and (
+                            all(s == 'quarantined' for s in statuses) or _recording_predates_anchor(conv)
+                        ):
+                            continue
+                    elif _recording_predates_anchor(conv):
+                        continue
+            elif isinstance(conv_id, str) and conv_id:
+                claim_status_cache[conv_id] = 'active'
             if not first:
                 yield ",\n"
             first = False
             yield "    " + _dumps(conv, indent=4)
     finally:
-        conversations.close()
+        raw_conversations.close()
     yield "\n  ],\n"
 
     # Durable JIT receipts are user data too. They contain no pixels, but the

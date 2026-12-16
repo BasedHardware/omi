@@ -196,16 +196,26 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
       },
     );
     if (prompt == null) return fallback;
-    if (lastOffered[prompt] != today) unawaited(prefs.saveInt(offeredKey(prompt), today));
-    final arm = widget.assignArm?.call(prompt, uid) ??
-        switch (prompt) {
-          HomeDiscoveryPrompt.agent => HomeDiscoveryPromptGate.agentArm(uid),
-          HomeDiscoveryPrompt.mac => HomeDiscoveryPromptGate.macArm(uid),
-          HomeDiscoveryPrompt.tasks => HomeDiscoveryPromptGate.tasksArm(uid),
-        };
     final read = _flags;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!context.mounted || !_foreground || !_onHome || prefs.uid != uid || !identical(read, _flags)) return;
+    bool current() =>
+        context.mounted &&
+        _foreground &&
+        _onHome &&
+        prefs.uid == uid &&
+        identical(read, _flags) &&
+        homeDiscoveryLocalDay(clock.now()) == today;
+
+    String assign() {
+      if (lastOffered[prompt] != today) unawaited(prefs.saveInt(offeredKey(prompt), today));
+      return widget.assignArm?.call(prompt, uid) ??
+          switch (prompt) {
+            HomeDiscoveryPrompt.agent => HomeDiscoveryPromptGate.agentArm(uid),
+            HomeDiscoveryPrompt.mac => HomeDiscoveryPromptGate.macArm(uid),
+            HomeDiscoveryPrompt.tasks => HomeDiscoveryPromptGate.tasksArm(uid),
+          };
+    }
+
+    void recordArm(String arm) {
       final record = widget.recordExposure;
       if (record != null) return record(prompt, arm);
       switch (prompt) {
@@ -216,13 +226,19 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
         case HomeDiscoveryPrompt.tasks:
           HomeDiscoveryPromptGate.recordTasks(arm);
       }
-    });
-    if (arm != 'test') return widget.fallback;
-    switch (prompt) {
-      case HomeDiscoveryPrompt.agent:
-        return agent!;
-      case HomeDiscoveryPrompt.mac:
-        return _observed(
+    }
+
+    if (prompt == HomeDiscoveryPrompt.mac) {
+      return _MacOpportunity(
+        key: ValueKey((uid, today)),
+        choose: () {
+          if (!current()) return null;
+          final arm = assign();
+          recordArm(arm);
+          return arm == 'test';
+        },
+        control: widget.fallback,
+        treatment: _observed(
             uid,
             HomeDiscoveryPrompt.mac,
             now,
@@ -245,32 +261,39 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
                 unawaited(prefs.saveBool(macKey, true));
                 setState(() {});
               },
-            ));
-      case HomeDiscoveryPrompt.tasks:
-        final count = taskCount!;
-        return _observed(
-            uid,
-            HomeDiscoveryPrompt.tasks,
-            now,
-            HomeTasksCardShown(count: count),
-            HomePromptCardRow(
-              key: const ValueKey('home_tasks_card'),
-              icon: Icons.task_alt,
-              label: context.l10n.homeUnresolvedTasks(count),
-              onTap: () {
-                const TypedEvents().emit(HomeTasksCardTapped(count: count));
-                unawaited(prefs.saveInt(tasksKey, clock.now().millisecondsSinceEpoch));
-                setState(() {});
-                context.read<HomeProvider>().setIndex(HomeProvider.tasksTab);
-                unawaited(context.read<ActionItemsProvider>().forceRefreshActionItems());
-              },
-              onDismiss: () {
-                const TypedEvents().emit(const HomeTasksCardDismissed());
-                unawaited(prefs.saveInt(tasksKey, clock.now().millisecondsSinceEpoch));
-                setState(() {});
-              },
-            ));
+            )),
+      );
     }
+
+    final arm = assign();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (current()) recordArm(arm);
+    });
+    if (arm != 'test') return widget.fallback;
+    if (prompt == HomeDiscoveryPrompt.agent) return agent!;
+    final count = taskCount!;
+    return _observed(
+        uid,
+        HomeDiscoveryPrompt.tasks,
+        now,
+        HomeTasksCardShown(count: count),
+        HomePromptCardRow(
+          key: const ValueKey('home_tasks_card'),
+          icon: Icons.task_alt,
+          label: context.l10n.homeUnresolvedTasks(count),
+          onTap: () {
+            const TypedEvents().emit(HomeTasksCardTapped(count: count));
+            unawaited(prefs.saveInt(tasksKey, clock.now().millisecondsSinceEpoch));
+            setState(() {});
+            context.read<HomeProvider>().setIndex(HomeProvider.tasksTab);
+            unawaited(context.read<ActionItemsProvider>().forceRefreshActionItems());
+          },
+          onDismiss: () {
+            const TypedEvents().emit(const HomeTasksCardDismissed());
+            unawaited(prefs.saveInt(tasksKey, clock.now().millisecondsSinceEpoch));
+            setState(() {});
+          },
+        ));
   }
 
   Widget _observed(String uid, HomeDiscoveryPrompt prompt, DateTime now, RegisteredEvent shown, Widget child) {
@@ -284,6 +307,40 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
         const TypedEvents().emit(shown);
       },
       child: child,
+    );
+  }
+}
+
+/// Measure the same insertion point before choosing either arm. The control
+/// fallback can have zero height, so observing its pixels would bias enrollment.
+class _MacOpportunity extends StatefulWidget {
+  const _MacOpportunity({super.key, required this.choose, required this.control, required this.treatment});
+
+  final bool? Function() choose;
+  final Widget control;
+  final Widget treatment;
+
+  @override
+  State<_MacOpportunity> createState() => _MacOpportunityState();
+}
+
+class _MacOpportunityState extends State<_MacOpportunity> {
+  bool? _test;
+
+  @override
+  Widget build(BuildContext context) {
+    if (_test != null) return _test! ? widget.treatment : widget.control;
+    return HomeRowRenderObserver(
+      shouldObserve: () => _test == null,
+      onComposited: () {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || _test != null) return;
+          final test = widget.choose();
+          if (test != null) setState(() => _test = test);
+        });
+      },
+      // Only until the slot enters the viewport. Neither arm keeps a spacer.
+      child: const SizedBox.square(dimension: 1),
     );
   }
 }

@@ -3922,7 +3922,7 @@
     "dreamReportIdle": "Belum ada yang baru untuk ditinjau.",
     "dreamReportLoadFailed": "Tidak dapat memuat laporan Dream.",
     "dreamReportEmptyTitle": "Belum ada putaran",
-    "dreamReportEmptyBody": "Dream meninjau perubahan di akunmu kira-kira setiap jam.",
+    "dreamReportEmptyBody": "Dream menjalankan satu putaran di latar belakang begitu aktivitas baru terkumpul, atau setiap kali Anda mengetuk Jalankan Sekarang.",
     "dreamReportScheduled": "Terjadwal",
     "dreamReportManual": "Manual",
     "dreamReportFailed": "Gagal ({error})",
@@ -4691,6 +4691,7 @@
     "finishBackToHome": "Kembali ke Beranda",
     "conversationSummaryWhenItEnds": "Ringkasan saat percakapan ini berakhir",
     "deviceUploadsWaitingOnServer": "Unggahan menunggu di server",
+    "syncSectionUploaded": "Terunggah",
     "deviceUploadsWaitingOnServerSubtitle": "Audio Anda aman di perangkat atau ponsel Anda",
     "conversationSummaryThrough": "Ringkasan hingga {time}",
     "conversationRecentTranscript": "Transkrip Terbaru",
@@ -5258,5 +5259,8 @@
     "projectCreatedFeedback": "Proyek dibuat",
     "taskProjectPickerTitle": "Proyek",
     "syncDetailsWaitingToUpload": "Menunggu untuk diunggah",
-    "syncDetailsOnDeviceOnly": "Hanya di perangkat"
+    "syncDetailsOnDeviceOnly": "Hanya di perangkat",
+    "dreamReportExplainer": "Dream merapikan akun Anda di latar belakang. Ia memperbaiki salah ketik dan nama yang salah dengar dalam percakapan Anda, menggabungkan duplikat, dan mengubah apa yang Anda bicarakan menjadi kenangan serta tugas yang disarankan.",
+    "dreamReportPassExplainer": "Setiap eksekusi adalah satu putaran: satu pemeriksaan atas apa yang berubah di akun Anda sejak putaran sebelumnya. Anda dapat mengurungkan perubahan apa pun yang dilakukan Dream di Perubahan Terbaru.",
+    "googleTasksDueDateOnly": "Tugas Anda disinkronkan ke akun Google Tasks Anda. Google Tasks menyimpan tanggal jatuh tempo tetapi tidak waktunya, jadi pengingat bawaan Omi tetap mengingatkan Anda pada waktu yang Anda tetapkan."
 }

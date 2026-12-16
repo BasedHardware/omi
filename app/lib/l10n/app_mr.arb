@@ -11224,7 +11224,7 @@
     "dreamReportIdle": "पाहण्यासाठी अजून काही नवीन नाही.",
     "dreamReportLoadFailed": "Dream अहवाल लोड करता आला नाही.",
     "dreamReportEmptyTitle": "अजून एकही पास नाही",
-    "dreamReportEmptyBody": "Dream साधारण दर तासाला तुमच्या खात्यात काय बदलले ते पाहते.",
+    "dreamReportEmptyBody": "नवीन ऍक्टिव्हिटी जमा झाल्यावर, किंवा तुम्ही आता चालवा टॅप केल्यावर, Dream पार्श्वभूमीवर एक फेरी चालवते.",
     "dreamReportScheduled": "शेड्यूल केलेले",
     "dreamReportManual": "मॅन्युअल",
     "dreamReportFailed": "अयशस्वी ({error})",
@@ -12130,6 +12130,7 @@
     "finishBackToHome": "होमवर परत जा",
     "conversationSummaryWhenItEnds": "हे संभाषण संपल्यावर सारांश",
     "deviceUploadsWaitingOnServer": "सर्व्हरवर प्रतीक्षेत असलेले अपलोड",
+    "syncSectionUploaded": "अपलोड झाले",
     "deviceUploadsWaitingOnServerSubtitle": "तुमचा ऑडिओ तुमच्या डिव्हाइसवर किंवा फोनवर सुरक्षित आहे",
     "conversationSummaryThrough": "{time} पर्यंतचा सारांश",
     "conversationRecentTranscript": "अलीकडील प्रतिलेख",
@@ -12697,5 +12698,8 @@
     "projectCreatedFeedback": "प्रोजेक्ट तयार झाला",
     "taskProjectPickerTitle": "प्रोजेक्ट",
     "syncDetailsWaitingToUpload": "अपलोडसाठी प्रतीक्षेत",
-    "syncDetailsOnDeviceOnly": "फक्त डिव्हाइसवर"
+    "syncDetailsOnDeviceOnly": "फक्त डिव्हाइसवर",
+    "dreamReportExplainer": "Dream तुमचे खाते पार्श्वभूमीवर व्यवस्थित करते. तुमच्या संभाषणांमधील टायपो आणि चुकीची ऐकलेली नावे दुरुस्त करते, डुप्लिकेट विलीन करते आणि तुम्ही ज्याविषयी बोलता त्याला स्मृती आणि सुचवलेल्या कार्यांमध्ये रूपांतरित करते.",
+    "dreamReportPassExplainer": "प्रत्येक रन म्हणजे एक फेरी: मागील वेळेनंतर तुमच्या खात्यात काय बदलले याची एक तपासणी. Dream ने केलेला कोणताही बदल तुम्ही अलीकडील बदलांमध्ये पूर्ववत करू शकता.",
+    "googleTasksDueDateOnly": "तुमची कार्ये तुमच्या Google Tasks खात्याशी सिंक होतात. Google Tasks फक्त अंतिम तारीख ठेवते, वेळ नाही, त्यामुळे तुम्ही सेट केलेल्या वेळेत Omi चे स्वतःचे रिमाइंडर तुम्हाला तरीही अलर्ट करतात."
 }

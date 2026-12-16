@@ -11224,7 +11224,7 @@
     "dreamReportIdle": "Пакуль няма нічога новага.",
     "dreamReportLoadFailed": "Не ўдалося загрузіць справаздачу Dream.",
     "dreamReportEmptyTitle": "Запускаў пакуль няма",
-    "dreamReportEmptyBody": "Dream правярае змены ў вашым акаўнце прыблізна раз на гадзіну.",
+    "dreamReportEmptyBody": "Dream запускае праход у фонавым рэжыме, калі назбіраецца новая актыўнасць, або ўсякі раз, калі націснеце \"Запусціць зараз\".",
     "dreamReportScheduled": "Па раскладзе",
     "dreamReportManual": "Уручную",
     "dreamReportFailed": "Памылка ({error})",
@@ -12130,6 +12130,7 @@
     "finishBackToHome": "На галоўную",
     "conversationSummaryWhenItEnds": "Рэзюмэ, калі гэтая размова скончыцца",
     "deviceUploadsWaitingOnServer": "Загрузкі, якія чакаюць на серверы",
+    "syncSectionUploaded": "Запампавана",
     "deviceUploadsWaitingOnServerSubtitle": "Ваш аўдыё ў бяспецы на вашай прыладзе або тэлефоне",
     "conversationSummaryThrough": "Рэзюмэ да {time}",
     "conversationRecentTranscript": "Апошняя транскрыпцыя",
@@ -12697,5 +12698,8 @@
     "projectCreatedFeedback": "Праект створаны",
     "taskProjectPickerTitle": "Праект",
     "syncDetailsWaitingToUpload": "Чакае загрузкі",
-    "syncDetailsOnDeviceOnly": "Толькі на прыладзе"
+    "syncDetailsOnDeviceOnly": "Толькі на прыладзе",
+    "dreamReportExplainer": "Dream наводзіць парадак у вашым акаўнце ў фонавым рэжыме. Ён выпраўляе памылкі друку і памылкова пачутыя імёны ў размовах, аб'ядноўвае дублікаты і ператварае тое, пра што вы размаўляеце, ва ўспаміны і прапанаваныя задачы.",
+    "dreamReportPassExplainer": "Кожны запуск — гэта адзін праход: адна праверка таго, што змянілася ў акаўнце з апошняга разу. Любое змяненне, якое робіць Dream, можна скасаваць у Апошніх змяненнях.",
+    "googleTasksDueDateOnly": "Вашы задачы сінхранізуюцца з вашым акаўнтам Google Tasks. Google Tasks захоўвае дату выканання, але не час, таму ўласныя напаміны Omi ўсё роўна нагадаюць вам у зададзены час."
 }

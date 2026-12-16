@@ -12620,7 +12620,8 @@ class AppLocalizationsHu extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Még nem volt futás';
 
   @override
-  String get dreamReportEmptyBody => 'A Dream nagyjából óránként átnézi, mi változott a fiókodban.';
+  String get dreamReportEmptyBody =>
+      'A Dream a háttérben lefuttat egy ellenőrző kört, amint új tevékenység gyűlik össze, vagy akárhányszor megérinted a Futtatás most gombot.';
 
   @override
   String get dreamReportScheduled => 'Ütemezett';
@@ -15486,6 +15487,9 @@ class AppLocalizationsHu extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Feltöltések várakoznak a szerveren';
 
   @override
+  String get syncSectionUploaded => 'Feltöltve';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'A hanganyagod biztonságban van az eszközödön vagy telefonodon';
 
   @override
@@ -17559,4 +17563,16 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'Csak az eszközön';
+
+  @override
+  String get dreamReportExplainer =>
+      'A Dream rendbe teszi a fiókodat a háttérben. Kijavítja az elírásokat és a félrehallott neveket a beszélgetéseidben, összefésüli a duplikátumokat, és azokat a témákat, amelyekről beszélsz, emlékekké és javasolt feladatokká alakítja.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Minden futás egy ellenőrző kör: egyetlen áttekintés arról, mi változott a fiókodban az előző kör óta. A Dream által végrehajtott bármilyen módosítást visszavonhatsz a Legutóbbi változásokban.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'A feladataid szinkronizálódnak a Google Tasks-fiókoddal. A Google Tasks megtartja a határidőt, de az időpontot nem, ezért az Omi saját emlékeztetői így is az általad beállított időpontban figyelmeztetnek.';
 }

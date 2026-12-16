@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "Поки немає нічого нового.",
     "dreamReportLoadFailed": "Не вдалося завантажити звіт Dream.",
     "dreamReportEmptyTitle": "Запусків поки немає",
-    "dreamReportEmptyBody": "Dream перевіряє зміни у вашому обліковому записі приблизно раз на годину.",
+    "dreamReportEmptyBody": "Dream виконує прохід у фоновому режимі, коли накопичується нова активність, або щоразу, коли ви натискаєте «Запустити зараз».",
     "dreamReportScheduled": "За розкладом",
     "dreamReportManual": "Вручну",
     "dreamReportFailed": "Помилка ({error})",
@@ -4656,6 +4656,7 @@
     "finishBackToHome": "На головну",
     "conversationSummaryWhenItEnds": "Підсумок, коли ця розмова завершиться",
     "deviceUploadsWaitingOnServer": "Завантаження, що очікують на сервері",
+    "syncSectionUploaded": "Завантажено",
     "deviceUploadsWaitingOnServerSubtitle": "Ваше аудіо у безпеці на вашому пристрої або телефоні",
     "conversationSummaryThrough": "Підсумок станом на {time}",
     "conversationRecentTranscript": "Останній транскрипт",
@@ -5223,5 +5224,8 @@
     "projectCreatedFeedback": "Проєкт створено",
     "taskProjectPickerTitle": "Проєкт",
     "syncDetailsWaitingToUpload": "Очікує на завантаження",
-    "syncDetailsOnDeviceOnly": "Лише на пристрої"
+    "syncDetailsOnDeviceOnly": "Лише на пристрої",
+    "dreamReportExplainer": "Dream наводить лад у вашому обліковому записі у фоновому режимі. Він виправляє одруки та неправильно почуті імена у ваших розмовах, об'єднує дублікати та перетворює те, про що ви говорите, на спогади й запропоновані завдання.",
+    "dreamReportPassExplainer": "Кожен запуск — це прохід: одна перевірка того, що змінилося у вашому обліковому записі з моменту попереднього. Будь-яку зміну, яку вносить Dream, можна скасувати в розділі «Останні зміни».",
+    "googleTasksDueDateOnly": "Ваші завдання синхронізуються з вашим обліковим записом Google Tasks. Google Tasks зберігає дату завершення, але не час, тому власні нагадування Omi все одно сповістять вас у призначений вами час."
 }

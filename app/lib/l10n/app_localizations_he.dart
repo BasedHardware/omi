@@ -12482,7 +12482,8 @@ class AppLocalizationsHe extends AppLocalizations {
   String get dreamReportEmptyTitle => 'עדיין אין הרצות';
 
   @override
-  String get dreamReportEmptyBody => 'Dream בודק מה השתנה בחשבון שלך בערך פעם בשעה.';
+  String get dreamReportEmptyBody =>
+      'Dream מבצע מעבר ברקע ברגע שמצטברת פעילות חדשה, או בכל פעם שמקישים על \"הפעל עכשיו\".';
 
   @override
   String get dreamReportScheduled => 'מתוזמן';
@@ -15322,6 +15323,9 @@ class AppLocalizationsHe extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'העלאות שממתינות בשרת';
 
   @override
+  String get syncSectionUploaded => 'הועלו';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'האודיו שלך נשמר בבטחה במכשיר או בטלפון שלך';
 
   @override
@@ -17362,4 +17366,16 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'במכשיר בלבד';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream מסדר את החשבון שלך ברקע. הוא מתקן שגיאות הקלדה ושמות שנשמעו בטעות בשיחות שלך, ממזג כפילויות והופך את נושאי השיחות שלך לזיכרונות ולמשימות מוצעות.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'כל ריצה היא מעבר אחד: בדיקה אחת של מה שהשתנה בחשבון שלך מאז הקודם. אפשר לבטל כל שינוי ש-Dream מבצע ב\"שינויים אחרונים\".';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'המשימות שלך מסתנכרנות לחשבון Google Tasks שלך. Google Tasks שומר את תאריך היעד אך לא את השעה, ולכן התזכורות של Omi עצמו עדיין מתריעות לך בשעה שהגדרת.';
 }

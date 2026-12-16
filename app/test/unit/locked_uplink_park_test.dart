@@ -14,6 +14,7 @@ import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart' show LockedUplinkParkInterval;
 import 'package:omi/utils/reliability_experiments.dart';
 
 import '../support/capture/capture_replay_world.dart';
@@ -84,11 +85,15 @@ LockedUplinkParkInputs _with({
 
 /// The pure state machine over a manual clock, with every effect recorded in order.
 class _Harness {
-  _Harness() {
+  _Harness({Future<bool> Function()? enter, bool disabled = false}) {
     park = LockedUplinkPark(
       scheduling: scheduler,
       now: clock.now,
       inputs: () => inputs,
+      emitInterval: intervals.add,
+      enterNative: enter,
+      exitNative: () async => log.add('exit+intake'),
+      nativeDisabled: () => disabled,
       onPark: () => log.add('park'),
       onUnpark: (reason) => log.add('unpark:$reason'),
       sealAndFlush: () async => log.add('seal'),
@@ -99,6 +104,7 @@ class _Harness {
   final clock = VirtualClock(DateTime.utc(2026, 12, 6));
   late final scheduler = ManualScheduler(clock: clock);
   LockedUplinkParkInputs inputs = _clear;
+  final intervals = <LockedUplinkParkInterval>[];
   final log = <String>[];
   late final LockedUplinkPark park;
 
@@ -176,6 +182,88 @@ void main() {
   });
 
   group('park state machine', () {
+    test('only completed admissions emit, with fresh duration and burst count on re-entry', () async {
+      final h = _Harness(enter: () async => false);
+      h.park.appPaused();
+      await h.elapse(LockedUplinkPark.debounce);
+      await h.elapse(LockedUplinkPark.burstInterval * 2);
+      expect(h.intervals, isEmpty);
+      h.park.appResumed();
+      h.park.appResumed();
+      await h.park.beforeEnd();
+      expect(h.intervals.single.wireName, 'Locked Uplink Park Interval');
+      expect(h.intervals.single.properties, {
+        'duration_s': 300,
+        'unpark_reason': 'app_resumed',
+        'park_kind': 'dart',
+        'bursts': 2,
+      });
+
+      h.park.appPaused();
+      await h.elapse(LockedUplinkPark.debounce);
+      await h.elapse(const Duration(seconds: 4));
+      h.inputs = _with(retentionRisk: true);
+      h.park.evaluate();
+      expect(h.intervals, hasLength(2));
+      expect(h.intervals.last.properties, {
+        'duration_s': 4,
+        'unpark_reason': 'retention_risk',
+        'park_kind': 'dart',
+        'bursts': 0,
+      });
+      h.park.close();
+    });
+
+    test('native ownership suppresses Dart bursts and hands back before End wakes the drain', () async {
+      final h = _Harness(enter: () async => true);
+      h.park.appPaused();
+      await h.elapse(LockedUplinkPark.debounce);
+      expect(h.park.nativeActive, isTrue);
+      await h.elapse(LockedUplinkPark.burstInterval * 3);
+      expect(h.log, ['park']);
+      await h.park.beforeEnd();
+      expect(h.intervals.single.properties, {
+        'duration_s': 450,
+        'unpark_reason': 'end',
+        'park_kind': 'native',
+        'bursts': 0,
+      });
+      expect(h.log, ['park', 'unpark:end', 'exit+intake', 'seal', 'wake']);
+      expect(h.park.nativeActive, isFalse);
+    });
+
+    test('native_locked_bg_park_off and rejection keep the Dart burst timer', () async {
+      for (final disabled in [true, false]) {
+        var attempts = 0;
+        final h = _Harness(
+            disabled: disabled,
+            enter: () async {
+              attempts++;
+              return false;
+            });
+        h.park.appPaused();
+        await h.elapse(LockedUplinkPark.debounce);
+        await h.elapse(LockedUplinkPark.burstInterval);
+        expect(h.log, ['park', 'wake']);
+        expect(attempts, disabled ? 0 : 1);
+        expect(h.park.nativeActive, isFalse);
+        await h.park.beforeEnd();
+        expect(h.log, isNot(contains('exit+intake')));
+      }
+    });
+
+    test('foreground while enter is pending releases a late native acceptance once', () async {
+      final reply = Completer<bool>();
+      final h = _Harness(enter: () => reply.future);
+      h.park.appPaused();
+      await h.elapse(LockedUplinkPark.debounce);
+      h.park.appResumed();
+      reply.complete(true);
+      await h.park.beforeEnd();
+      expect(h.log, ['park', 'unpark:app_resumed', 'exit+intake', 'seal', 'wake']);
+      expect(h.park.nativeActive, isFalse);
+    });
+
     test('auto-sync turned off never parks, and unparks a parked uplink at the next check', () async {
       final h = _Harness()..inputs = _with(autoSyncOn: false);
       h.park.appPaused();

@@ -3922,7 +3922,7 @@
     "dreamReportIdle": "Rien de nouveau à examiner pour l'instant.",
     "dreamReportLoadFailed": "Impossible de charger le rapport Dream.",
     "dreamReportEmptyTitle": "Aucun passage pour l'instant",
-    "dreamReportEmptyBody": "Dream examine ce qui a changé dans votre compte environ toutes les heures.",
+    "dreamReportEmptyBody": "Dream effectue un passage en arrière-plan dès qu'une nouvelle activité s'accumule, ou chaque fois que vous appuyez sur Exécuter maintenant.",
     "dreamReportScheduled": "Planifié",
     "dreamReportManual": "Manuel",
     "dreamReportFailed": "Échec ({error})",
@@ -4691,6 +4691,7 @@
     "finishBackToHome": "Retour à l'accueil",
     "conversationSummaryWhenItEnds": "Résumé à la fin de cette conversation",
     "deviceUploadsWaitingOnServer": "Envois en attente sur le serveur",
+    "syncSectionUploaded": "Envoyés",
     "deviceUploadsWaitingOnServerSubtitle": "Votre audio est en sécurité sur votre appareil ou votre téléphone",
     "conversationSummaryThrough": "Résumé jusqu'à {time}",
     "conversationRecentTranscript": "Transcription récente",
@@ -5258,5 +5259,8 @@
     "projectCreatedFeedback": "Projet créé",
     "taskProjectPickerTitle": "Projet",
     "syncDetailsWaitingToUpload": "En attente d'envoi",
-    "syncDetailsOnDeviceOnly": "Sur l'appareil uniquement"
+    "syncDetailsOnDeviceOnly": "Sur l'appareil uniquement",
+    "dreamReportExplainer": "Dream range votre compte en arrière-plan. Il corrige les fautes de frappe et les noms mal entendus dans vos conversations, fusionne les doublons et transforme ce dont vous parlez en souvenirs et en tâches suggérées.",
+    "dreamReportPassExplainer": "Chaque exécution est un passage : une vérification de ce qui a changé dans votre compte depuis le précédent. Vous pouvez annuler toute modification apportée par Dream dans Modifications récentes.",
+    "googleTasksDueDateOnly": "Vos tâches se synchronisent avec votre compte Google Tasks. Google Tasks conserve la date d'échéance mais pas l'heure, c'est pourquoi les rappels propres à Omi vous alertent toujours à l'heure que vous avez définie."
 }

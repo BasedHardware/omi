@@ -28,6 +28,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/privacywindow"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
+	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
@@ -35,16 +36,20 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/writeacct"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 const registrySeriesBudget = 10_000
 
 // batch owns the shared clients for one server lifetime, including partial boot.
 type batch struct {
-	jobs      *queue.Store
-	audioPool *pgxpool.Pool
-	mode      SelectionMode
-	secret    string
+	jobs          *queue.Store
+	audioPool     *pgxpool.Pool
+	uploadReady   bool
+	uploadPool    *pgxpool.Pool
+	uploadObjects session.ObjectStore
+	mode          SelectionMode
+	secret        string
 	// cursorKey and cursorTTL sign the canonical graph's cursors as Python does.
 	cursorKey string
 	cursorTTL time.Duration
@@ -72,6 +77,9 @@ type batch struct {
 }
 
 func (b *batch) close() error {
+	if b.uploadPool != nil {
+		b.uploadPool.Close()
+	}
 	if b.audioPool != nil {
 		b.audioPool.Close()
 	}
@@ -213,7 +221,7 @@ func (a admitted) Tenant() string { return a.tenant }
 func (b *batch) configure(opts options) error {
 	for _, name := range opts.names {
 		switch name {
-		case "review", "chat-sessions", "conversations", "folders", "phone-calls", "screen-frames":
+		case synchttp.UploadName, userstail.MigrationName, "review", "chat-sessions", "conversations", "folders", "phone-calls", "screen-frames":
 			b.secret = os.Getenv("ENCRYPTION_SECRET")
 			if err := crypt.Check(b.secret); err != nil {
 				return err
@@ -272,6 +280,9 @@ func (b *batch) openSelected(startup context.Context, opt options, selected regi
 	}
 	audio := fullUnit("userstail") || slices.Contains(opt.names, synchttp.ReceiptsWaitName) ||
 		slices.Contains(opt.names, synchttp.StatusPollName)
+	if fullUnit(synchttp.UploadName) {
+		return b.openUploads(startup)
+	}
 	if audio || fullUnit("action-items") {
 		return b.openQueue(startup, audio)
 	}

@@ -12675,7 +12675,8 @@ class AppLocalizationsFr extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Aucun passage pour l\'instant';
 
   @override
-  String get dreamReportEmptyBody => 'Dream examine ce qui a changé dans votre compte environ toutes les heures.';
+  String get dreamReportEmptyBody =>
+      'Dream effectue un passage en arrière-plan dès qu\'une nouvelle activité s\'accumule, ou chaque fois que vous appuyez sur Exécuter maintenant.';
 
   @override
   String get dreamReportScheduled => 'Planifié';
@@ -15558,6 +15559,9 @@ class AppLocalizationsFr extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Envois en attente sur le serveur';
 
   @override
+  String get syncSectionUploaded => 'Envoyés';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle =>
       'Votre audio est en sécurité sur votre appareil ou votre téléphone';
 
@@ -17659,4 +17663,16 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'Sur l\'appareil uniquement';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream range votre compte en arrière-plan. Il corrige les fautes de frappe et les noms mal entendus dans vos conversations, fusionne les doublons et transforme ce dont vous parlez en souvenirs et en tâches suggérées.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Chaque exécution est un passage : une vérification de ce qui a changé dans votre compte depuis le précédent. Vous pouvez annuler toute modification apportée par Dream dans Modifications récentes.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Vos tâches se synchronisent avec votre compte Google Tasks. Google Tasks conserve la date d\'échéance mais pas l\'heure, c\'est pourquoi les rappels propres à Omi vous alertent toujours à l\'heure que vous avez définie.';
 }

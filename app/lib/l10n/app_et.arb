@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "Pole veel midagi uut vaadata.",
     "dreamReportLoadFailed": "Dreami aruande laadimine ebaõnnestus.",
     "dreamReportEmptyTitle": "Käivitusi pole veel",
-    "dreamReportEmptyBody": "Dream vaatab umbes kord tunnis üle, mis su kontol muutus.",
+    "dreamReportEmptyBody": "Dream teeb taustal ühe läbivaatuse, kui uut tegevust on piisavalt kogunenud, või alati, kui vajutate Käivita kohe.",
     "dreamReportScheduled": "Ajastatud",
     "dreamReportManual": "Käsitsi",
     "dreamReportFailed": "Ebaõnnestus ({error})",
@@ -4656,6 +4656,7 @@
     "finishBackToHome": "Tagasi avalehele",
     "conversationSummaryWhenItEnds": "Kokkuvõte, kui see vestlus lõpeb",
     "deviceUploadsWaitingOnServer": "Üleslaadimised ootavad serveris",
+    "syncSectionUploaded": "Üles laaditud",
     "deviceUploadsWaitingOnServerSubtitle": "Teie audio on turvaliselt teie seadmes või telefonis",
     "conversationSummaryThrough": "Kokkuvõte kuni {time}",
     "conversationRecentTranscript": "Hiljutine transkriptsioon",
@@ -5223,5 +5224,8 @@
     "projectCreatedFeedback": "Projekt loodi",
     "taskProjectPickerTitle": "Projekt",
     "syncDetailsWaitingToUpload": "Ootab üleslaadimist",
-    "syncDetailsOnDeviceOnly": "Ainult seadmes"
+    "syncDetailsOnDeviceOnly": "Ainult seadmes",
+    "dreamReportExplainer": "Dream koristab teie kontot taustal. See parandab teie vestlustes kirjavigu ja valesti kuuldud nimesid, liidab duplikaadid ning muudab selle, millest te räägite, mälestusteks ja soovitatud ülesanneteks.",
+    "dreamReportPassExplainer": "Iga käivitus on üks läbivaatus: üks kontroll selle üle, mis teie kontos on viimasest saadik muutunud. Dreami tehtud muudatusi saate tühistada jaotises Viimased muudatused.",
+    "googleTasksDueDateOnly": "Teie ülesanded sünkroonitakse teie Google Tasksi kontole. Google Tasks säilitab tähtaja, kuid mitte täpset kellaaega, seega Omi enda meeldetuletused teavitavad teid siiski teie määratud ajal."
 }

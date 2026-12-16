@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "確認する新しい項目はまだありません。",
     "dreamReportLoadFailed": "Dream レポートを読み込めませんでした。",
     "dreamReportEmptyTitle": "まだ実行履歴がありません",
-    "dreamReportEmptyBody": "Dream は約 1 時間ごとにアカウントの変更を確認します。",
+    "dreamReportEmptyBody": "新しいアクティビティが溜まったとき、または「今すぐ実行」をタップしたときに、Dreamがバックグラウンドでパスを実行します。",
     "dreamReportScheduled": "スケジュール",
     "dreamReportManual": "手動",
     "dreamReportFailed": "失敗 ({error})",
@@ -4656,6 +4656,7 @@
     "finishBackToHome": "ホームに戻る",
     "conversationSummaryWhenItEnds": "この会話が終わると要約が表示されます",
     "deviceUploadsWaitingOnServer": "サーバーで待機中のアップロード",
+    "syncSectionUploaded": "アップロード済み",
     "deviceUploadsWaitingOnServerSubtitle": "音声はデバイスまたはスマートフォンに安全に保存されています",
     "conversationSummaryThrough": "{time}までの要約",
     "conversationRecentTranscript": "最近の文字起こし",
@@ -5223,5 +5224,8 @@
     "projectCreatedFeedback": "プロジェクトを作成しました",
     "taskProjectPickerTitle": "プロジェクト",
     "syncDetailsWaitingToUpload": "アップロード待ち",
-    "syncDetailsOnDeviceOnly": "デバイス内のみ"
+    "syncDetailsOnDeviceOnly": "デバイス内のみ",
+    "dreamReportExplainer": "Dreamはバックグラウンドでアカウントを整理します。会話内の誤字や聞き間違えた名前を修正し、重複を統合し、話した内容を記憶や提案されたタスクに変換します。",
+    "dreamReportPassExplainer": "各実行は1回のパスで、前回以降にアカウントで変更された内容をチェックします。Dreamが行った変更は「最近の変更」で取り消せます。",
+    "googleTasksDueDateOnly": "タスクはGoogle Tasksアカウントに同期されます。Google Tasksは期日は保持しますが時刻は保持しないため、設定した時刻にはOmi自身のリマインダーが通知します。"
 }

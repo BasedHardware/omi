@@ -11224,7 +11224,7 @@
     "dreamReportIdle": "עדיין אין משהו חדש לבדוק.",
     "dreamReportLoadFailed": "לא ניתן לטעון את דוח Dream.",
     "dreamReportEmptyTitle": "עדיין אין הרצות",
-    "dreamReportEmptyBody": "Dream בודק מה השתנה בחשבון שלך בערך פעם בשעה.",
+    "dreamReportEmptyBody": "Dream מבצע מעבר ברקע ברגע שמצטברת פעילות חדשה, או בכל פעם שמקישים על \"הפעל עכשיו\".",
     "dreamReportScheduled": "מתוזמן",
     "dreamReportManual": "ידני",
     "dreamReportFailed": "נכשל ({error})",
@@ -12130,6 +12130,7 @@
     "finishBackToHome": "חזרה למסך הבית",
     "conversationSummaryWhenItEnds": "סיכום כשהשיחה הזו תסתיים",
     "deviceUploadsWaitingOnServer": "העלאות שממתינות בשרת",
+    "syncSectionUploaded": "הועלו",
     "deviceUploadsWaitingOnServerSubtitle": "האודיו שלך נשמר בבטחה במכשיר או בטלפון שלך",
     "conversationSummaryThrough": "סיכום עד {time}",
     "conversationRecentTranscript": "תמלול אחרון",
@@ -12697,5 +12698,8 @@
     "projectCreatedFeedback": "הפרויקט נוצר",
     "taskProjectPickerTitle": "פרויקט",
     "syncDetailsWaitingToUpload": "ממתין להעלאה",
-    "syncDetailsOnDeviceOnly": "במכשיר בלבד"
+    "syncDetailsOnDeviceOnly": "במכשיר בלבד",
+    "dreamReportExplainer": "Dream מסדר את החשבון שלך ברקע. הוא מתקן שגיאות הקלדה ושמות שנשמעו בטעות בשיחות שלך, ממזג כפילויות והופך את נושאי השיחות שלך לזיכרונות ולמשימות מוצעות.",
+    "dreamReportPassExplainer": "כל ריצה היא מעבר אחד: בדיקה אחת של מה שהשתנה בחשבון שלך מאז הקודם. אפשר לבטל כל שינוי ש-Dream מבצע ב\"שינויים אחרונים\".",
+    "googleTasksDueDateOnly": "המשימות שלך מסתנכרנות לחשבון Google Tasks שלך. Google Tasks שומר את תאריך היעד אך לא את השעה, ולכן התזכורות של Omi עצמו עדיין מתריעות לך בשעה שהגדרת."
 }

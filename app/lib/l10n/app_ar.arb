@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "لا يوجد شيء جديد للمراجعة بعد.",
     "dreamReportLoadFailed": "تعذّر تحميل تقرير Dream.",
     "dreamReportEmptyTitle": "لا توجد جولات بعد",
-    "dreamReportEmptyBody": "يراجع Dream ما تغيّر في حسابك مرة كل ساعة تقريبًا.",
+    "dreamReportEmptyBody": "يشغّل Dream دورة في الخلفية عند تراكم نشاط جديد، أو كلما ضغطت على تشغيل الآن.",
     "dreamReportScheduled": "مجدول",
     "dreamReportManual": "يدوي",
     "dreamReportFailed": "فشل ({error})",
@@ -4656,6 +4656,7 @@
     "finishBackToHome": "العودة إلى الرئيسية",
     "conversationSummaryWhenItEnds": "الملخص عند انتهاء هذه المحادثة",
     "deviceUploadsWaitingOnServer": "عمليات الرفع بانتظار الخادم",
+    "syncSectionUploaded": "تم الرفع",
     "deviceUploadsWaitingOnServerSubtitle": "الصوت الخاص بك آمن على جهازك أو هاتفك",
     "conversationSummaryThrough": "الملخص حتى {time}",
     "conversationRecentTranscript": "النص المكتوب الأخير",
@@ -5223,5 +5224,8 @@
     "projectCreatedFeedback": "تم إنشاء المشروع",
     "taskProjectPickerTitle": "المشروع",
     "syncDetailsWaitingToUpload": "في انتظار الرفع",
-    "syncDetailsOnDeviceOnly": "على الجهاز فقط"
+    "syncDetailsOnDeviceOnly": "على الجهاز فقط",
+    "dreamReportExplainer": "يعمل Dream على ترتيب حسابك في الخلفية. يصحح الأخطاء المطبعية والأسماء التي سُمعت خطأً في محادثاتك، ويدمج التكرارات، ويحوّل ما تتحدث عنه إلى ذكريات ومهام مقترحة.",
+    "dreamReportPassExplainer": "كل تشغيل هو دورة: فحص واحد لما تغيّر في حسابك منذ الدورة السابقة. يمكنك التراجع عن أي تغيير يجريه Dream في التغييرات الأخيرة.",
+    "googleTasksDueDateOnly": "تتم مزامنة مهامك مع حسابك في Google Tasks. يحتفظ Google Tasks بتاريخ الاستحقاق دون الوقت، لذلك لا تزال تذكيرات Omi الخاصة تنبهك في الوقت الذي تحدده."
 }

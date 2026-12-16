@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "Ei vielä mitään uutta tarkistettavaa.",
     "dreamReportLoadFailed": "Dream-raportin lataaminen ei onnistunut.",
     "dreamReportEmptyTitle": "Ei vielä ajoja",
-    "dreamReportEmptyBody": "Dream tarkistaa tilisi muutokset noin kerran tunnissa.",
+    "dreamReportEmptyBody": "Dream tekee taustalla kierroksen, kun uutta aktiviteettia on kertynyt tarpeeksi, tai aina, kun napautat Suorita nyt.",
     "dreamReportScheduled": "Ajastettu",
     "dreamReportManual": "Manuaalinen",
     "dreamReportFailed": "Epäonnistui ({error})",
@@ -4656,6 +4656,7 @@
     "finishBackToHome": "Takaisin kotiin",
     "conversationSummaryWhenItEnds": "Yhteenveto, kun tämä keskustelu päättyy",
     "deviceUploadsWaitingOnServer": "Palvelimelle lähetetyt tiedostot odottavat",
+    "syncSectionUploaded": "Ladattu palvelimelle",
     "deviceUploadsWaitingOnServerSubtitle": "Äänityksesi ovat turvassa laitteella tai puhelimella",
     "conversationSummaryThrough": "Yhteenveto klo {time} asti",
     "conversationRecentTranscript": "Viimeisin litterointi",
@@ -5223,5 +5224,8 @@
     "projectCreatedFeedback": "Projekti luotiin",
     "taskProjectPickerTitle": "Projekti",
     "syncDetailsWaitingToUpload": "Odottaa lataamista",
-    "syncDetailsOnDeviceOnly": "Vain laitteella"
+    "syncDetailsOnDeviceOnly": "Vain laitteella",
+    "dreamReportExplainer": "Dream siistii tiliäsi taustalla. Se korjaa keskusteluistasi kirjoitusvirheet ja väärin kuullut nimet, yhdistää kaksoiskappaleet sekä muuttaa puheenaiheesi muistoiksi ja ehdotetuiksi tehtäviksi.",
+    "dreamReportPassExplainer": "Jokainen suoritus on yksi kierros: yksi tarkistus siitä, mitä tililläsi on muuttunut edellisestä. Dreamin tekemät muutokset voit kumota kohdasta Viimeaikaiset muutokset.",
+    "googleTasksDueDateOnly": "Tehtäväsi synkronoituvat Google Tasks -tilillesi. Google Tasks säilyttää eräpäivän, mutta ei kellonaikaa, joten Omin omat muistutukset silti hälyttävät sinua asettamallasi hetkellä."
 }

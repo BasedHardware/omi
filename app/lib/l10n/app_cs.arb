@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "Zatím není co nového zkontrolovat.",
     "dreamReportLoadFailed": "Zprávu Dream se nepodařilo načíst.",
     "dreamReportEmptyTitle": "Zatím žádné průchody",
-    "dreamReportEmptyBody": "Dream zhruba jednou za hodinu zkontroluje, co se ve vašem účtu změnilo.",
+    "dreamReportEmptyBody": "Dream spustí průchod na pozadí, jakmile se nahromadí nová aktivita, nebo vždy, když klepnete na Spustit nyní.",
     "dreamReportScheduled": "Naplánováno",
     "dreamReportManual": "Ručně",
     "dreamReportFailed": "Selhalo ({error})",
@@ -4656,6 +4656,7 @@
     "finishBackToHome": "Zpět domů",
     "conversationSummaryWhenItEnds": "Shrnutí po skončení tohoto rozhovoru",
     "deviceUploadsWaitingOnServer": "Nahrávky čekající na serveru",
+    "syncSectionUploaded": "Nahráno",
     "deviceUploadsWaitingOnServerSubtitle": "Váš zvuk je v bezpečí na vašem zařízení nebo telefonu",
     "conversationSummaryThrough": "Shrnutí do {time}",
     "conversationRecentTranscript": "Nejnovější přepis",
@@ -5223,5 +5224,8 @@
     "projectCreatedFeedback": "Projekt vytvořen",
     "taskProjectPickerTitle": "Projekt",
     "syncDetailsWaitingToUpload": "Čeká na nahrání",
-    "syncDetailsOnDeviceOnly": "Pouze v zařízení"
+    "syncDetailsOnDeviceOnly": "Pouze v zařízení",
+    "dreamReportExplainer": "Dream uklízí váš účet na pozadí. Opravuje překlepy a špatně vyslechnutá jména ve vašich konverzacích, slučuje duplicity a přeměňuje to, o čem mluvíte, na vzpomínky a navrhované úkoly.",
+    "dreamReportPassExplainer": "Každé spuštění je jeden průchod: jedna kontrola toho, co se ve vašem účtu změnilo od posledního průchodu. Jakoukoli změnu, kterou Dream provede, můžete vrátit v Nedávných změnách.",
+    "googleTasksDueDateOnly": "Vaše úkoly se synchronizují s vaším účtem Google Tasks. Google Tasks uchovává datum splnění, ale ne čas, takže vás vlastní připomínky Omi i nadále upozorňují v čase, který jste nastavili."
 }

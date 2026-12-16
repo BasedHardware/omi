@@ -276,7 +276,7 @@ env:
   - name: BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED
     value: "false"
   - name: BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED
-    value: "off"
+    value: "true"
   - name: BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED
     value: "off"
   - name: BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED
@@ -754,7 +754,7 @@ env:
   - name: STT_LIVE_DEMAND_PERCENT
     value: "0"
   - name: LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT
-    value: "0"
+    value: "1"
   - name: STT_LIVE_DEMAND_UID_ALLOWLIST
     value: "vi7SA9ckQCe4ccobWNxlbdcNdC23"
   - name: STT_LIVE_DEMAND_MIN_DWELL_SECONDS

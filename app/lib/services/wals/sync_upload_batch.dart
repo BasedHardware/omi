@@ -6,6 +6,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/services/capture/end_checkpoint.dart';
 import 'package:omi/services/experiments/wal_source_positions.dart';
+import 'package:omi/services/wals/silence_arm.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/services/wals/wal_ring_position.dart';
@@ -556,6 +557,7 @@ List<Wal> nextSyncUploadBatch(List<Wal> pending, int nowSeconds, {String Functio
   final phone = _isPhoneMicrophoneUpload(first);
   final mobileBatch = isMobileStandardBatchWal(first);
   final hold = holdLabel?.call(first);
+  final arm = mobileBatch ? SilenceArm.read(first.filePath) : null;
   final recovered = first.recoveredMobileBatchHold;
   final groupIndexed = <(Wal, WalCaptureTimeClass, int)>[];
   for (var i = 0; i < pending.length; i++) {
@@ -575,6 +577,7 @@ List<Wal> nextSyncUploadBatch(List<Wal> pending, int nowSeconds, {String Functio
         isMobileStandardBatchWal(wal) != mobileBatch ||
         _isPhoneMicrophoneUpload(wal) != phone ||
         holdLabel?.call(wal) != hold ||
+        (mobileBatch && SilenceArm.read(wal.filePath) != arm) ||
         singleJob(wal)) {
       continue;
     }

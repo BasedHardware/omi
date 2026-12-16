@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "Kol kas nėra nieko naujo peržiūrėti.",
     "dreamReportLoadFailed": "Nepavyko įkelti Dream ataskaitos.",
     "dreamReportEmptyTitle": "Ciklų dar nėra",
-    "dreamReportEmptyBody": "Dream maždaug kartą per valandą peržiūri, kas pasikeitė jūsų paskyroje.",
+    "dreamReportEmptyBody": "Dream etapą atlieka fone, kai susikaupia nauja veikla, arba bet kada, kai bakstelėsite „Vykdyti dabar“.",
     "dreamReportScheduled": "Suplanuota",
     "dreamReportManual": "Rankinis",
     "dreamReportFailed": "Nepavyko ({error})",
@@ -4656,6 +4656,7 @@
     "finishBackToHome": "Grįžti į pagrindinį",
     "conversationSummaryWhenItEnds": "Santrauka, kai šis pokalbis baigsis",
     "deviceUploadsWaitingOnServer": "Įkėlimai laukia serveryje",
+    "syncSectionUploaded": "Įkelta",
     "deviceUploadsWaitingOnServerSubtitle": "Jūsų garso įrašai saugūs jūsų įrenginyje arba telefone",
     "conversationSummaryThrough": "Santrauka iki {time}",
     "conversationRecentTranscript": "Naujausia transkripcija",
@@ -5223,5 +5224,8 @@
     "projectCreatedFeedback": "Projektas sukurtas",
     "taskProjectPickerTitle": "Projektas",
     "syncDetailsWaitingToUpload": "Laukia įkėlimo",
-    "syncDetailsOnDeviceOnly": "Tik įrenginyje"
+    "syncDetailsOnDeviceOnly": "Tik įrenginyje",
+    "dreamReportExplainer": "Dream tvarko jūsų paskyrą fone. Jis ištaiso rašybos klaidas ir klaidingai išgirstus vardus jūsų pokalbiuose, sujungia dubliuotus įrašus ir tai, apie ką kalbate, paverčia prisiminimais ir siūlomomis užduotimis.",
+    "dreamReportPassExplainer": "Kiekvienas vykdymas yra vienas etapas: viena patikra, kas paskyroje pasikeitė nuo paskutiniojo. Bet kokį Dream atliktą pakeitimą galite atšaukti skiltyje „Naujausi pakeitimai“.",
+    "googleTasksDueDateOnly": "Jūsų užduotys sinchronizuojamos su jūsų Google Tasks paskyra. Google Tasks išlaiko termino datą, bet ne laiką, todėl patys Omi priminimai vis tiek perspės jus nustatytu laiku."
 }

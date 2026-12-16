@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "Noch nichts Neues zu prüfen.",
     "dreamReportLoadFailed": "Der Dream-Bericht konnte nicht geladen werden.",
     "dreamReportEmptyTitle": "Noch keine Durchläufe",
-    "dreamReportEmptyBody": "Dream prüft etwa einmal pro Stunde, was sich in deinem Konto geändert hat.",
+    "dreamReportEmptyBody": "Dream führt im Hintergrund einen Durchgang aus, sobald sich neue Aktivität angesammelt hat, oder wenn Sie auf Jetzt ausführen tippen.",
     "dreamReportScheduled": "Geplant",
     "dreamReportManual": "Manuell",
     "dreamReportFailed": "Fehlgeschlagen ({error})",
@@ -4656,6 +4656,7 @@
     "finishBackToHome": "Zur Startseite",
     "conversationSummaryWhenItEnds": "Zusammenfassung, wenn dieses Gespräch endet",
     "deviceUploadsWaitingOnServer": "Uploads, die auf dem Server warten",
+    "syncSectionUploaded": "Hochgeladen",
     "deviceUploadsWaitingOnServerSubtitle": "Ihr Audio ist auf Ihrem Gerät oder Telefon sicher",
     "conversationSummaryThrough": "Zusammenfassung bis {time}",
     "conversationRecentTranscript": "Neuestes Transkript",
@@ -5223,5 +5224,8 @@
     "projectCreatedFeedback": "Projekt erstellt",
     "taskProjectPickerTitle": "Projekt",
     "syncDetailsWaitingToUpload": "Wartet auf Upload",
-    "syncDetailsOnDeviceOnly": "Nur auf dem Gerät"
+    "syncDetailsOnDeviceOnly": "Nur auf dem Gerät",
+    "dreamReportExplainer": "Dream räumt Ihr Konto im Hintergrund auf. Dabei korrigiert es Tippfehler und falsch gehörte Namen in Ihren Unterhaltungen, führt Duplikate zusammen und wandelt das, worüber Sie sprechen, in Erinnerungen und vorgeschlagene Aufgaben um.",
+    "dreamReportPassExplainer": "Jeder Lauf ist ein Durchgang: eine Prüfung dessen, was sich seit dem letzten Durchgang in Ihrem Konto geändert hat. Jede Änderung von Dream können Sie unter Letzte Änderungen rückgängig machen.",
+    "googleTasksDueDateOnly": "Ihre Aufgaben werden mit Ihrem Google Tasks-Konto synchronisiert. Google Tasks behält zwar das Fälligkeitsdatum, aber nicht die Uhrzeit, deshalb erinnert Sie Omi mit eigenen Erinnerungen weiterhin zu der von Ihnen festgelegten Zeit."
 }

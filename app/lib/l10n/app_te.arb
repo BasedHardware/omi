@@ -11224,7 +11224,7 @@
     "dreamReportIdle": "చూడడానికి ఇంకా కొత్తవి ఏమీ లేవు.",
     "dreamReportLoadFailed": "Dream నివేదికను లోడ్ చేయడం సాధ్యం కాలేదు.",
     "dreamReportEmptyTitle": "ఇంకా పాస్‌లు లేవు",
-    "dreamReportEmptyBody": "మీ ఖాతాలో ఏమి మారిందో Dream సుమారు గంటకు ఒకసారి చూస్తుంది.",
+    "dreamReportEmptyBody": "కొత్త యాక్టివిటీ పేరుకుపోయినప్పుడు లేదా మీరు “ఇప్పుడే రన్ చేయండి” నొక్కినప్పుడు, Dream నేపథ్యంలో ఒక పాస్‌ను అమలు చేస్తుంది.",
     "dreamReportScheduled": "షెడ్యూల్ చేసినది",
     "dreamReportManual": "మాన్యువల్",
     "dreamReportFailed": "విఫలమైంది ({error})",
@@ -12130,6 +12130,7 @@
     "finishBackToHome": "హోమ్‌కు తిరిగి వెళ్లండి",
     "conversationSummaryWhenItEnds": "ఈ సంభాషణ ముగిసినప్పుడు సారాంశం",
     "deviceUploadsWaitingOnServer": "అప్‌లోడ్‌లు సర్వర్‌పై వేచి ఉన్నాయి",
+    "syncSectionUploaded": "అప్‌లోడ్ అయ్యాయి",
     "deviceUploadsWaitingOnServerSubtitle": "మీ ఆడియో మీ డివైస్ లేదా ఫోన్‌లో సురక్షితంగా ఉంది",
     "conversationSummaryThrough": "{time} వరకు సారాంశం",
     "conversationRecentTranscript": "ఇటీవలి ట్రాన్‌స్క్రిప్ట్",
@@ -12697,5 +12698,8 @@
     "projectCreatedFeedback": "ప్రాజెక్ట్ సృష్టించబడింది",
     "taskProjectPickerTitle": "ప్రాజెక్ట్",
     "syncDetailsWaitingToUpload": "అప్‌లోడ్ కోసం వేచి ఉంది",
-    "syncDetailsOnDeviceOnly": "డివైస్‌లో మాత్రమే"
+    "syncDetailsOnDeviceOnly": "డివైస్‌లో మాత్రమే",
+    "dreamReportExplainer": "Dream మీ ఖాతాను నేపథ్యంలో శుభ్రంగా ఉంచుతుంది. ఇది మీ సంభాషణల్లోని టైపోలను మరియు తప్పుగా విన్న పేర్లను సరిచేస్తుంది, నకిలీలను విలీనం చేస్తుంది, మరియు మీరు మాట్లాడే విషయాలను జ్ఞాపకాలు మరియు సూచించిన పనులుగా మారుస్తుంది.",
+    "dreamReportPassExplainer": "ప్రతి రన్ అనేది ఒక పాస్: గత పాస్ తర్వాత మీ ఖాతాలో మారిన వాటిపై ఒక తనిఖీ. Dream చేసిన ఏదైనా మార్పును మీరు ఇటీవలి మార్పుల్లో అన్‌డూ చేయవచ్చు.",
+    "googleTasksDueDateOnly": "మీ పనులు మీ Google Tasks ఖాతాలోకి సమకాలీకరించబడతాయి. Google Tasks గడువు తేదీని మాత్రమే ఉంచుతుంది, సమయాన్ని కాదు; అందుకే మీరు సెట్ చేసిన సమయంలోనే Omi స్వంత రిమైండర్‌లు మిమ్మల్ని ఇప్పటికీ గుర్తు చేస్తాయి."
 }

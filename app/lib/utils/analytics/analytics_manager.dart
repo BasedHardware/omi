@@ -666,6 +666,12 @@ class AnalyticsManager {
         return null;
       }, timeout: const Duration(seconds: 6));
 
+  bool? resolvedCachedBoolean(String key) {
+    final adapter = _adapter;
+    if (!_trackingEnabled || _settledDistinctId == null || adapter is! PostHogAnalyticsAdapter) return null;
+    return adapter.cachedBoolean(key);
+  }
+
   bool isBooleanFeatureEnabledCached(String key) {
     final adapter = _adapter;
     return _trackingEnabled &&

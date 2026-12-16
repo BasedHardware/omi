@@ -20,6 +20,7 @@ import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/wal_file_manager.dart';
+import 'package:omi/services/wals/wal_sqlite_index.dart';
 
 part 'pendant_custody_validation.dart';
 
@@ -380,6 +381,7 @@ class _DeviceCustody {
   bool connected = false;
 
   bool incarnationInvalid = false;
+  bool hadPersistedCheckpoint = false;
 
   LivePacketOrdinals ordinals = LivePacketOrdinals();
 
@@ -613,6 +615,11 @@ class PendantRingCustody {
       await _saveQueue;
       final persisted = await _store.load(deviceId);
       if (!_isSession(state, deviceId, epoch, token)) return;
+      state.hadPersistedCheckpoint = persisted != null &&
+          (persisted.ringRanges.isNotEmpty ||
+              persisted.liveRanges.isNotEmpty ||
+              persisted.lastAdvancedMarkSeq != null ||
+              persisted.lastMarkSeq != null);
       if (ringDrainRecoveryEnabled && persisted?.ringId == ringId) {
         persisted!.reportedReadSeq = info.readSeq;
         persisted.lastAdvancedSeq = info.readSeq;
@@ -1113,6 +1120,8 @@ class PendantRingCustody {
 
   bool hasConnection(String deviceId, int epoch) => _state(deviceId, epoch)?.connected ?? false;
 
+  bool hasPersistedHistory(String deviceId) => _devices[deviceId]?.hadPersistedCheckpoint ?? false;
+
   int? acknowledgedReadSeqFor(String deviceId, int epoch, int ringId) {
     final state = _state(deviceId, epoch);
     return state != null && !state.incarnationInvalid && state.checkpoint.ringId == ringId
@@ -1329,6 +1338,35 @@ class PendantRingCustody {
     if (state == null) return false;
     if (info.ringId == null || info.ringId != state.checkpoint.ringId) return false;
     return info.readSeq >= state.liveAnchorSeq! && liveMarksReach(deviceId, epoch, info.writeSeq);
+  }
+
+  /// Whether native locked-park may intercept live BLE frames without risking
+  /// ring overwrite of unproven unread audio (`INV-CAP-1`).
+  ///
+  /// Native park skips Dart live-mark proofs and ring ADVANCE while locked, so
+  /// the firmware ring can fill and overwrite oldest records. That is safe only
+  /// when no pre-connection ring record remains unread (`reportedReadSeq >= liveAnchorSeq`),
+  /// live marks cover `reportedWriteSeq`, and every record through `reportedWriteSeq`
+  /// is already contiguously proved durable on disk.
+  bool canHandLiveToNativePark(String deviceId, {bool requireProvedToWriteHead = true}) {
+    final state = _devices[deviceId];
+    if (state == null || !state.connected || !state.liveEnabled) return false;
+    if (state.evidenceBroken || state.incarnationInvalid) return false;
+    final anchor = state.liveAnchorSeq;
+    final cp = state.checkpoint;
+    if (anchor == null || cp.ringId == null || state.marks.isEmpty) return false;
+    if (cp.reportedReadSeq < anchor) return false;
+    if (!requireProvedToWriteHead) return true;
+    if (state.marks.last.ringSeq < cp.reportedWriteSeq) return false;
+    final ranges = <(int, int)>[
+      for (final r in cp.ringRanges) (r.startSeq, r.endSeq),
+      for (final r in cp.liveRanges) (r.startSeq, r.endSeq),
+    ]..sort((a, b) => a.$1.compareTo(b.$1));
+    var frontier = cp.reportedReadSeq > cp.durableSeq ? cp.reportedReadSeq : cp.durableSeq;
+    for (final r in ranges) {
+      if (r.$1 <= frontier && r.$2 > frontier) frontier = r.$2;
+    }
+    return frontier >= cp.reportedWriteSeq;
   }
 
   int? durableFrontierFor(String deviceId, int epoch) {
@@ -1635,9 +1673,6 @@ class PendantRingCustody {
 }
 
 class PendantCustodyStore {
-  static const _dirName = 'pendant_ring_custody';
-  static const _fileVersion = 1;
-
   final Future<Directory> Function()? _directoryProvider;
 
   Future<void> _ioQueue = Future.value();
@@ -1648,11 +1683,10 @@ class PendantCustodyStore {
     final provider = _directoryProvider;
     if (provider != null) return provider();
     final dir = await getApplicationDocumentsDirectory();
-    return Directory('${dir.path}/$_dirName');
+    return Directory('${dir.path}/$pendantCustodyDirectoryName');
   }
 
-  String _filePath(Directory dir, String deviceId) =>
-      '${dir.path}/custody_${deviceId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_')}.json';
+  String _filePath(Directory dir, String deviceId) => '${dir.path}/${pendantCustodyFileName(deviceId)}';
 
   /// Completes once the I/O queue is idle (every queued read or write settled,
   /// written or failed), including work queued while waiting.
@@ -1669,10 +1703,10 @@ class PendantCustodyStore {
     final task = _ioQueue.then((_) async {
       try {
         final dir = await _directory();
-        final file = File(_filePath(dir, deviceId));
-        if (!await file.exists()) return;
-        final decoded = jsonDecode(await file.readAsString());
-        if (decoded is! Map<String, dynamic> || decoded['version'] != _fileVersion) return;
+        final file = File(_filePath(dir, deviceId)), stored = await loadPendantCheckpointFromSqlite(dir, deviceId);
+        if (stored == null && !await file.exists()) return;
+        final decoded = stored != null ? stored.payload : jsonDecode(await file.readAsString());
+        if (decoded is! Map<String, dynamic> || decoded['version'] != pendantCustodyFileVersion) return;
         final cp = RingCustodyCheckpoint.fromJson(decoded);
         if (cp == null || cp.deviceId != deviceId) return;
         result = cp;
@@ -1686,11 +1720,12 @@ class PendantCustodyStore {
 
   Future<void> saveJson(String deviceId, Map<String, dynamic> payload) {
     final task = _ioQueue.then((_) async {
-      final dir = await _directory();
+      final dir = await _directory(), body = {'version': pendantCustodyFileVersion, ...payload};
+      if (await savePendantCheckpointToSqlite(dir, deviceId, body)) return;
       await dir.create(recursive: true);
       final target = File(_filePath(dir, deviceId));
       final tmp = File('${target.path}.tmp');
-      await tmp.writeAsString(jsonEncode({'version': _fileVersion, ...payload}), flush: true);
+      await tmp.writeAsString(jsonEncode(body), flush: true);
       await tmp.rename(target.path);
     });
     _ioQueue = task.catchError((_) {});
@@ -1742,6 +1777,7 @@ class PendantCustodyStore {
     final task = _ioQueue.then((_) async {
       try {
         final dir = await _directory();
+        if (await deletePendantCheckpointFromSqlite(dir, deviceId)) return;
         final file = File(_filePath(dir, deviceId));
         if (await file.exists()) await file.delete();
       } catch (e) {

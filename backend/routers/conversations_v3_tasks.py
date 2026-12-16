@@ -114,15 +114,23 @@ async def reconcile(body: ReconcileRequest, request: Request, _retry: int = Depe
             )
 
 
-async def _continue_now(body: ReconcileRequest, request: Request, retry: int) -> bool:
-    """Re-create this task, due now, on the queue that delivered it. False keeps the queue's retry."""
+async def _continue_now(
+    body: ReconcileRequest, request: Request, retry: int, *, hand_back_to_builder: bool = False
+) -> bool:
+    """Re-create this task after a short unwind delay on the delivering queue, or hand background back to
+    ``conversations-v3`` (without ``lane='user'``) when a user-queue delivery yielded after its manual Ends."""
+    queue_name = request.headers.get('x-cloudtasks-queuename')
+    payload = body.model_dump(mode='json', exclude_none=True)
+    if hand_back_to_builder and queue_name == triggers.queue(handoff.USER):
+        queue_name = triggers.queue()
+        payload.pop('lane', None)
     try:
         return await run_blocking(
             db_executor,
             triggers.enqueue_continuation,
             body.uid,
-            body.model_dump(mode='json', exclude_none=True),
-            queue_name=request.headers.get('x-cloudtasks-queuename'),
+            payload,
+            queue_name=queue_name,
             task_name=request.headers.get('x-cloudtasks-taskname'),
             retry=retry,
         )
@@ -153,9 +161,13 @@ async def _reconcile(body: ReconcileRequest, request: Request, _retry: int, seen
         # No work is detached: the next delivery starts after this pass unwound its leases.
         seen['outcome'] = 'budget_yield'
         metrics.safe_metric(lambda: metrics.RECONCILES.labels('budget_yield').inc())
-        # A pass that settled a summary made progress: the same task runs again at once instead of
-        # after the queue's backoff. A refused name or a failed create keeps the 409 retry.
-        if budget is not None and budget.progressed and await _continue_now(body, request, _retry):
+        # A pass that settled a summary made progress: re-queue after a short unwind delay instead of
+        # waiting for the queue's backoff. A refused name or a failed create keeps the 409 retry.
+        if (
+            budget is not None
+            and budget.progressed
+            and await _continue_now(body, request, _retry, hand_back_to_builder=budget.background_continuation)
+        ):
             seen['outcome'] = 'continued'
             return {'outcome': 'continued'}
         return retry_response(RetryReason.POLICY_DEFER)

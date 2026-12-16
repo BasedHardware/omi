@@ -3922,7 +3922,7 @@
     "dreamReportIdle": "Na razie nie ma nic nowego do sprawdzenia.",
     "dreamReportLoadFailed": "Nie udało się wczytać raportu Dream.",
     "dreamReportEmptyTitle": "Brak przebiegów",
-    "dreamReportEmptyBody": "Dream sprawdza zmiany na Twoim koncie mniej więcej raz na godzinę.",
+    "dreamReportEmptyBody": "Dream wykonuje przebieg w tle, gdy nagromadzi się wystarczająco dużo nowej aktywności, albo zawsze, gdy dotkniesz Uruchom teraz.",
     "dreamReportScheduled": "Zaplanowany",
     "dreamReportManual": "Ręczny",
     "dreamReportFailed": "Błąd ({error})",
@@ -4691,6 +4691,7 @@
     "finishBackToHome": "Wróć do ekranu głównego",
     "conversationSummaryWhenItEnds": "Podsumowanie po zakończeniu tej rozmowy",
     "deviceUploadsWaitingOnServer": "Wysłane pliki oczekujące na serwerze",
+    "syncSectionUploaded": "Przesłane",
     "deviceUploadsWaitingOnServerSubtitle": "Twoje nagrania są bezpieczne na urządzeniu lub telefonie",
     "conversationSummaryThrough": "Podsumowanie do {time}",
     "conversationRecentTranscript": "Najnowsza transkrypcja",
@@ -5258,5 +5259,8 @@
     "projectCreatedFeedback": "Projekt został utworzony",
     "taskProjectPickerTitle": "Projekt",
     "syncDetailsWaitingToUpload": "Oczekuje na przesłanie",
-    "syncDetailsOnDeviceOnly": "Tylko na urządzeniu"
+    "syncDetailsOnDeviceOnly": "Tylko na urządzeniu",
+    "dreamReportExplainer": "Dream porządkuje Twoje konto w tle. Poprawia literówki i źle usłyszane imiona w Twoich rozmowach, scala duplikaty i zamienia to, o czym rozmawiasz, na wspomnienia i sugerowane zadania.",
+    "dreamReportPassExplainer": "Każde uruchomienie to jeden przebieg: pojedyncze sprawdzenie tego, co zmieniło się w Twoim koncie od ostatniego przebiegu. Każdą zmianę wprowadzoną przez Dream możesz cofnąć w Ostatnich zmianach.",
+    "googleTasksDueDateOnly": "Twoje zadania są synchronizowane z Twoim kontem Google Tasks. Google Tasks zachowuje termin, ale nie godzinę, dzięki czemu własne przypomnienia Omi nadal powiadomią Cię o ustalonej godzinie."
 }
