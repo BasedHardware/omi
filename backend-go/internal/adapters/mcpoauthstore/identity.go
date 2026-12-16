@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth/rules"
 )
 
 // Identity is a verified MCP credential. Key and App identify the persisted
@@ -14,13 +16,15 @@ type Identity struct {
 }
 
 func keyScopes(d Doc) []string {
-	defaults := []string{"memories.read", "memories.write", "conversations.read", "action_items.read", "action_items.write", "goals.read", "chat.read", "screen_activity.read", "people.read", "people.rename"}
+	defaults := rules.DefaultScopes()
 	if d["explicit_scopes"] == true {
 		values := list(d["scopes"])
 		defaults = slices.DeleteFunc(defaults, func(s string) bool { return !slices.Contains(values, s) })
 	}
-	if slices.Contains(list(d["scopes"]), "people.cleanup") {
-		defaults = append(defaults, "people.cleanup")
+	for _, scope := range rules.OptInScopes() {
+		if slices.Contains(list(d["scopes"]), scope) {
+			defaults = append(defaults, scope)
+		}
 	}
 	slices.Sort(defaults)
 	return defaults

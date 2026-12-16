@@ -292,7 +292,7 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'ఇది $count సంభాషణలను ఒకటిగా కలిపిస్తుంది. అన్ని కంటెంట్ విలీనం చేయబడుతుంది మరియు పునర్నిర్మించబడుతుంది.';
+    return 'ఇది $count సంభాషణలను ఒకటిగా కలిపిస్తుంది. అసలు సంభాషణలు తొలగించబడతాయి, వాటిని పునరుద్ధరించడం సాధ్యం కాదు.';
   }
 
   @override
@@ -7682,6 +7682,9 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'ఈ కనెక్షన్ కోసం మళ్లీ సైన్ ఇన్ చేయాలి.';
+
+  @override
   String get mcpConnectionFailed => 'MCP సర్వర్‌కు కనెక్ట్ చేయడం విఫలమైంది';
 
   @override
@@ -12620,7 +12623,8 @@ class AppLocalizationsTe extends AppLocalizations {
   String get dreamReportEmptyTitle => 'ఇంకా పాస్‌లు లేవు';
 
   @override
-  String get dreamReportEmptyBody => 'మీ ఖాతాలో ఏమి మారిందో Dream సుమారు గంటకు ఒకసారి చూస్తుంది.';
+  String get dreamReportEmptyBody =>
+      'కొత్త యాక్టివిటీ పేరుకుపోయినప్పుడు లేదా మీరు “ఇప్పుడే రన్ చేయండి” నొక్కినప్పుడు, Dream నేపథ్యంలో ఒక పాస్‌ను అమలు చేస్తుంది.';
 
   @override
   String get dreamReportScheduled => 'షెడ్యూల్ చేసినది';
@@ -15288,6 +15292,19 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'మీ $yearly వార్షిక చెల్లింపు పూర్తి కాలేదు. $date న లేదా ఆ తర్వాత మిమ్మల్ని నెలకు $monthly ధర గల నెలవారీ ప్లాన్‌కు మారుస్తాము. వార్షిక ప్లాన్‌లో కొనసాగడానికి మీ కార్డ్‌ను అప్‌డేట్ చేయండి, లేదా $settings లో రద్దు చేయండి.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'మీరు ఇప్పుడు నెలవారీ ప్లాన్‌లో ఉన్నారు';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date న $price వసూలు చేయబడింది మరియు ఇది ప్రతి నెలా రెన్యూ అవుతుంది. $settings లో రద్దు చేయండి. రీఫండ్ కోసం $email కు రాయండి.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage =>
       'మీ Omi ప్లాన్ ప్రారంభం కాలేదు. దాన్ని ఆన్ చేయడానికి మీ కార్డ్‌ను అప్‌డేట్ చేయండి.';
 
@@ -15475,6 +15492,9 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get deviceUploadsWaitingOnServer => 'అప్‌లోడ్‌లు సర్వర్‌పై వేచి ఉన్నాయి';
+
+  @override
+  String get syncSectionUploaded => 'అప్‌లోడ్ అయ్యాయి';
 
   @override
   String get deviceUploadsWaitingOnServerSubtitle => 'మీ ఆడియో మీ డివైస్ లేదా ఫోన్‌లో సురక్షితంగా ఉంది';
@@ -15992,7 +16012,7 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi ప్రస్తుతం సంభాషణను రికార్డ్ చేస్తోంది. ముందుగా దాన్ని ముగించి, ఆపై మీ స్వరాన్ని Omiకి నేర్పించడానికి తిరిగి రండి.';
+      'Omi ప్రస్తుతం సంభాషణను రికార్డ్ చేస్తోంది. హోమ్ పైభాగంలో దాన్ని తెరిచి “సంభాషణను ముగించండి” నొక్కండి, ఆపై మీ స్వరాన్ని Omiకి నేర్పించడానికి తిరిగి రండి.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16454,6 +16474,13 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'సంభాషణను ముగించి Omiకి నేర్పండి';
+
+  @override
+  String get voiceProfileOmiPaused =>
+      'మీ Omi పాజ్ చేయబడింది. Omiకి మీ స్వరాన్ని నేర్పించడానికి రికార్డింగ్‌ను కొనసాగించండి.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'రికార్డింగ్‌ను మళ్లీ ప్రారంభించలేకపోయింది. మళ్లీ ప్రయత్నించండి.';
 
   @override
   String get voiceProfileCouldNotEnd => 'సంభాషణను ముగించలేకపోయింది. మళ్లీ ప్రయత్నించండి.';
@@ -17237,6 +17264,58 @@ class AppLocalizationsTe extends AppLocalizations {
       'సరే. శుక్రవారం 10 గంటలు ఖాళీగా ఉంది. బుధవారం లోపు కాల్ చేయండి, మేము దాన్ని ఉంచుతాం.';
 
   @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'సిద్ధమవుతోంది $doneString/$totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'సేవ్ చేసినవి: $savedString/$totalString ఫైళ్లు. చదవలేనివి: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'తగినంత ఖాళీ స్థలం లేదు. ఈ ఆడియోను సేవ్ చేయడానికి సుమారు $gigabytesString GB ఖాళీ స్థలం కావాలి.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count రికార్డింగ్‌లను మీ ఖాతాతో సరిపోల్చలేకపోయాం',
+      one: '1 రికార్డింగ్‌ను మీ ఖాతాతో సరిపోల్చలేకపోయాం',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'ఇవి ఈ ఫోన్‌లో ఉపయోగించిన వేరే ఖాతాకు చెందినవి కావచ్చు.',
+      one: 'ఇది ఈ ఫోన్‌లో ఉపయోగించిన వేరే ఖాతాకు చెందినది కావచ్చు.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'అన్నింటినీ డౌన్‌లోడ్ చేయండి';
 
   @override
@@ -17485,4 +17564,22 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'ప్రాజెక్ట్';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'అప్‌లోడ్ కోసం వేచి ఉంది';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'డివైస్‌లో మాత్రమే';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream మీ ఖాతాను నేపథ్యంలో శుభ్రంగా ఉంచుతుంది. ఇది మీ సంభాషణల్లోని టైపోలను మరియు తప్పుగా విన్న పేర్లను సరిచేస్తుంది, నకిలీలను విలీనం చేస్తుంది, మరియు మీరు మాట్లాడే విషయాలను జ్ఞాపకాలు మరియు సూచించిన పనులుగా మారుస్తుంది.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'ప్రతి రన్ అనేది ఒక పాస్: గత పాస్ తర్వాత మీ ఖాతాలో మారిన వాటిపై ఒక తనిఖీ. Dream చేసిన ఏదైనా మార్పును మీరు ఇటీవలి మార్పుల్లో అన్‌డూ చేయవచ్చు.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'మీ పనులు మీ Google Tasks ఖాతాలోకి సమకాలీకరించబడతాయి. Google Tasks గడువు తేదీని మాత్రమే ఉంచుతుంది, సమయాన్ని కాదు; అందుకే మీరు సెట్ చేసిన సమయంలోనే Omi స్వంత రిమైండర్‌లు మిమ్మల్ని ఇప్పటికీ గుర్తు చేస్తాయి.';
 }

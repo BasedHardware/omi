@@ -1,3 +1,5 @@
 environment: prod
 # Live settings read omi-uc1, as the Python pusher does. Unused while settings: fixed.
 firestoreDatabaseId: "omi-uc1"
+# Only used with custody=live, mode=serve and settings=live.
+custodyServiceAccount: pushd-runtime@based-hardware.iam.gserviceaccount.com

@@ -28,7 +28,7 @@ def test_no_public_ci_route_and_original_writer_dependencies():
     assert readback['if'] == "${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'canary-permissions' }}"
     assert 'needs' not in readback
     assert data['concurrency'] == {
-        'group': "${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment || 'development') }}",
+        'group': "${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-gke-backend-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment || 'development') }}",
         'cancel-in-progress': False,
     }
 
@@ -39,8 +39,10 @@ def test_verified_runtime_precedes_credentials_and_private_overlay():
     steps = {s['name']: s for s in job['steps']}
     order = list(steps)
     assert order.index('Reconstruct evidence runtime before credentials') < order.index('Google Auth (prod WIF)')
-    assert order.index('Reconstruct image-only runtime before credentials') < order.index('Google Auth (prod WIF)')
-    assert steps['Reconstruct evidence runtime before credentials']['if'] == "${{ inputs.mode == 'evidence' }}"
+    assert (
+        steps['Reconstruct evidence runtime before credentials']['if']
+        == "${{ inputs.mode == 'evidence' || inputs.mode == 'image-only' }}"
+    )
     assert steps['Install Helm']['if'] == "${{ inputs.mode != 'evidence' && inputs.mode != 'image-only' }}"
     assert '-I -B' in steps['Produce private-overlay effect receipt without mutation']['run']
     assert job['runs-on'] == (

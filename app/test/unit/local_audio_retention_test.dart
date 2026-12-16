@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/local_audio_retention.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -53,6 +54,29 @@ Wal _wal(
 }
 
 void main() {
+  test('upgrades require seven days after confirmation, even under pressure', () {
+    bool eligible(Wal wal) => LocalAudioRetention.existingInstallEligible(wal, _now);
+    for (final status in WalStatus.values.where((s) => s != WalStatus.synced)) {
+      expect(eligible(_wal(80, status: status)), isFalse, reason: status.name);
+    }
+    for (final wal in [
+      _wal(80, hold: true),
+      _wal(80, onDevice: true),
+      _wal(80, syncedAt: 0),
+      _wal(80, confirmedDaysAgo: 6.99),
+      _wal(80, confirmedDaysAgo: 0.9),
+      _wal(80)..isSyncing = true,
+      _wal(80)..filePath = 'audio.bin.part',
+      _wal(80, confirmedDaysAgo: 59)..audioEvidence = WalAudioEvidence.transcriptOnly,
+      _wal(80, confirmedDaysAgo: 59)..markSpeechDetectedNoText(),
+    ]) {
+      expect(eligible(wal), isFalse);
+    }
+    expect(eligible(_wal(80, confirmedDaysAgo: 7)), isTrue);
+    expect(eligible(_wal(80, confirmedDaysAgo: 60)..markSpeechDetectedNoText()), isTrue);
+    expect(eligible(_wal(80, confirmedDaysAgo: 60)..audioEvidence = WalAudioEvidence.transcriptOnly), isTrue);
+  });
+
   group('selection', () {
     const policy = LocalAudioRetention(capBytes: 100 * _mb);
     int size(Wal _) => 10 * _mb;
@@ -289,6 +313,82 @@ void main() {
       expect(await sync.enforceSyncedCopyRetentionForTesting(), 2);
       expect(sync.testWals, [fresh, confirmed], reason: 'Always keeps confirmed audio, never stale copies');
       expect(File('${documents.path}/pc_old.bin').existsSync(), isFalse);
+    });
+
+    test('a pending receipt protects an indexed copy until retirement', () async {
+      final row = _wal(8);
+      final id = LiveWalReceipt.newId();
+      final name = LiveWalReceipt.uniqueName('audio_device_opus_16000_1_fs160_${row.timerStart}.bin', id);
+      row
+        ..filePath = name
+        ..liveFileWriteId = id;
+      final file = await File('${documents.path}/$name').writeAsBytes([7]);
+      final receipts = await LiveWalReceipt.directory(documents).create();
+      final pending = await File('${receipts.path}/$name.json').writeAsString('{}');
+      final ledger = LocalWalSyncImpl(_Listener(),
+          loadWals: () async => [row], persistWals: (_) async {}, existingRetentionOff: () async => false);
+      addTearDown(ledger.stop);
+      // F1: before startup admission completes (walReady), existing-install retention must not run.
+      expect(await ledger.applySyncedCopyRetention(), 0);
+      ledger.start();
+      await ledger.walReady;
+      expect(await ledger.applySyncedCopyRetention(), 0);
+      expect(await file.exists(), isTrue);
+      await pending.delete();
+      expect(await ledger.applySyncedCopyRetention(), 1);
+      expect(await file.exists(), isFalse);
+      expect(row.custodyPath, isEmpty);
+    });
+
+    for (final flag in ['true', 'absent', 'unreadable', 'false']) {
+      test('existing install retention off=$flag, real file and export/playback leases', () async {
+        SharedPreferencesUtil().autoRemoveSyncedCopies = false;
+        final row = _wal(8);
+        final file = await File('${documents.path}/${row.filePath}').writeAsBytes([1, 2, 3]);
+        final ledger = LocalWalSyncImpl(_Listener(),
+            now: () => DateTime.fromMillisecondsSinceEpoch(_now * 1000),
+            loadWals: () async => [row],
+            persistWals: (_) async {},
+            existingRetentionOff: () async => switch (flag) {
+                  'absent' => null,
+                  'unreadable' => throw StateError('flag offline'),
+                  _ => flag == 'true',
+                });
+        addTearDown(ledger.stop);
+        expect(await ledger.applySyncedCopyRetention(), 0, reason: 'F1: gated until walReady');
+        ledger.start();
+        await ledger.walReady;
+        ledger.leasePlayback([row.id]);
+        expect(await ledger.applySyncedCopyRetention(), 0);
+        ledger.releasePlayback([row.id]);
+        await ledger.holdingReclaimForExport(() async {
+          expect(await ledger.applySyncedCopyRetention(), 0);
+        });
+        expect(await file.exists(), isTrue);
+        expect(await ledger.applySyncedCopyRetention(), flag == 'false' ? 1 : 0);
+        expect(await file.exists(), flag != 'false');
+        expect(row.audioReclaimed, flag == 'false');
+        expect(ledger.testWals, [row]);
+      });
+    }
+
+    test('reclaimed confirmed onDeviceOnly row clears local-only flags in inventory (F2)', () async {
+      SharedPreferencesUtil().autoRemoveSyncedCopies = false;
+      final row = _wal(8)..onDeviceOnly = true;
+      await File('${documents.path}/${row.filePath}').writeAsBytes([1, 2, 3]);
+      final ledger = LocalWalSyncImpl(_Listener(),
+          now: () => DateTime.fromMillisecondsSinceEpoch(_now * 1000),
+          loadWals: () async => [row],
+          persistWals: (_) async {},
+          existingRetentionOff: () async => false);
+      addTearDown(ledger.stop);
+      ledger.start();
+      await ledger.walReady;
+      expect(ledger.recordingInventorySnapshot['active']!.single.onDeviceOnly, isTrue);
+      expect(await ledger.applySyncedCopyRetention(), 1);
+      expect(row.audioReclaimed, isTrue);
+      expect(ledger.recordingInventorySnapshot['active']!.single.onDeviceOnly, isFalse);
+      expect(ledger.recordingInventorySnapshot['active']!.single.holdForUser, isFalse);
     });
 
     test('upgraded installs keep the legacy sweep, which now never deletes a sole copy', () async {

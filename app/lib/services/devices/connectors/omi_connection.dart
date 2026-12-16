@@ -34,6 +34,9 @@ class OmiDeviceConnection extends DeviceConnection {
   final PendantRingCustody _custody;
 
   RingInfo? _lastRingInfo;
+  bool? _rtcValidAtConnect;
+  bool? _wasLocallyPairedBeforeConnect;
+  bool _timeSyncedThisConnection = false;
   RingFleetObservations? fleetRing;
   BleAudioCodec? fleetRingCodec;
   bool _livePersistEnabled = false;
@@ -58,6 +61,12 @@ class OmiDeviceConnection extends DeviceConnection {
 
   @override
   RingInfo? get lastRingInfo => _lastRingInfo;
+
+  @override
+  bool? get rtcValidAtConnect => _rtcValidAtConnect;
+
+  @override
+  bool? get wasLocallyPairedBeforeConnect => _wasLocallyPairedBeforeConnect;
 
   @override
   int get ringEffectiveCaps => _ringEffectiveCaps;
@@ -117,6 +126,9 @@ class OmiDeviceConnection extends DeviceConnection {
   @override
   void onPhysicalConnectionEstablished() {
     _lastRingInfo = null;
+    _rtcValidAtConnect = null;
+    _wasLocallyPairedBeforeConnect = _readWasLocallyPairedBeforeConnect(device.id);
+    _timeSyncedThisConnection = false;
     lastChargingStatus = null;
     _livePersistEnabled = false;
     _ringEffectiveCaps = 0;
@@ -155,6 +167,9 @@ class OmiDeviceConnection extends DeviceConnection {
     _livePersistEnabled = false;
     _ringEffectiveCaps = 0;
     _lastRingInfo = null;
+    _rtcValidAtConnect = null;
+    _wasLocallyPairedBeforeConnect = null;
+    _timeSyncedThisConnection = false;
     _captureMuteEvidenceEpoch = null;
     lastChargingStatus = null;
     fleetRing = null;
@@ -163,6 +178,26 @@ class OmiDeviceConnection extends DeviceConnection {
     unawaited(_custodyNotifySub?.cancel());
     _custodyNotifySub = null;
     _custody.endConnection(device.id, _custodyEpoch, sessionToken: token);
+  }
+
+  static bool? _readWasLocallyPairedBeforeConnect(String deviceId) {
+    if (deviceId.isEmpty) return null;
+    try {
+      final prefs = SharedPreferencesUtil();
+      final uid = prefs.uid;
+      if (uid.isNotEmpty) {
+        final pairedIds = prefs.getStringList('pairedDeviceIds:$uid');
+        if (pairedIds.any((id) => id.toUpperCase() == deviceId.toUpperCase())) {
+          return true;
+        }
+      }
+      if (prefs.btDevices.any((d) => d.id.toUpperCase() == deviceId.toUpperCase())) {
+        return true;
+      }
+      return false;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> _probeRingCustody() {
@@ -266,6 +301,13 @@ class OmiDeviceConnection extends DeviceConnection {
     if (epoch != _custodyEpoch || token != _custodyToken || info == null) return;
     _lastRingInfo = info;
     _noteInfoDropped(info);
+
+    if (!_timeSyncedThisConnection && _rtcValidAtConnect == null) {
+      final status = await getRingStatus();
+      if (epoch == _custodyEpoch && token == _custodyToken && !_timeSyncedThisConnection && status != null) {
+        _rtcValidAtConnect = status.isRtcValid;
+      }
+    }
 
     final effective = info.effectiveCaps;
     _ringEffectiveCaps = effective;
@@ -398,6 +440,7 @@ class OmiDeviceConnection extends DeviceConnection {
   }
 
   Future<bool> performSyncTime() async {
+    _timeSyncedThisConnection = true;
     try {
       final epochSeconds = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
       final byteData = ByteData(4)..setUint32(0, epochSeconds, Endian.little);

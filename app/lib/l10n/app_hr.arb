@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "Ovo će kombinirati {count} razgovora u jedan. Sav sadržaj će biti spojen i ponovno generiran.",
+    "mergeConversationsMessage": "Ovo će kombinirati {count} razgovora u jedan. Izvorni razgovori bit će izbrisani i ne mogu se vratiti.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "Za ovu vezu potrebna je nova prijava.",
     "mcpConnectionFailed": "Nije uspjelo povezivanje s MCP serverom",
     "authorizingMcpServer": "Autorizacija…",
     "whereDidYouHearAboutOmi": "Kako ste čuli za nas?",
@@ -11223,7 +11224,7 @@
     "dreamReportIdle": "Zasad nema ničeg novog za pregled.",
     "dreamReportLoadFailed": "Dream izvješće nije moguće učitati.",
     "dreamReportEmptyTitle": "Još nema prolaza",
-    "dreamReportEmptyBody": "Dream otprilike jednom na sat pregledava što se promijenilo u vašem računu.",
+    "dreamReportEmptyBody": "Dream provodi prolaz u pozadini kad se nakupi dovoljno nove aktivnosti, ili svaki put kad dodirneš Pokreni sada.",
     "dreamReportScheduled": "Zakazano",
     "dreamReportManual": "Ručno",
     "dreamReportFailed": "Nije uspjelo ({error})",
@@ -12075,6 +12076,9 @@
     "referralClaimShort": "Preuzmi",
     "paymentDeclinedTitle": "Vaša kartica je odbijena",
     "paymentDeclinedMonthlyMessage": "Ažurirajte karticu ili vratite {plan} za {price} mjesečno",
+    "paymentDeclinedAutoMonthlyMessage": "Vaše godišnje plaćanje od {yearly} nije prošlo. {date} ili kasnije prebacit ćemo vas na mjesečni plan po cijeni od {monthly} mjesečno. Ažurirajte karticu da ostanete na godišnjem ili otkažite u {settings}.",
+    "monthlyMoveTitle": "Sada ste na mjesečnom planu",
+    "monthlyMoveMessage": "{date} naplaćeno je {price} i plan se obnavlja mjesečno. Otkažite u {settings}. Za povrat novca pišite na {email}.",
     "trialChargeDeclinedMessage": "Vaš Omi plan nije započeo. Ažurirajte karticu da ga uključite.",
     "paymentDeclinedMessage": "Ažurirajte karticu kako biste vratili {plan}",
     "hasLinkedTasksLabel": "Ima povezane zadatke",
@@ -12126,6 +12130,7 @@
     "finishBackToHome": "Natrag na početnu",
     "conversationSummaryWhenItEnds": "Sažetak kada ovaj razgovor završi",
     "deviceUploadsWaitingOnServer": "Prijenosi koji čekaju na serveru",
+    "syncSectionUploaded": "Preneseno",
     "deviceUploadsWaitingOnServerSubtitle": "Tvoj je audio siguran na tvom uređaju ili telefonu",
     "conversationSummaryThrough": "Sažetak do {time}",
     "conversationRecentTranscript": "Nedavna transkripcija",
@@ -12294,7 +12299,7 @@
     "firstMemoryFreeTalkPhone": "Samo govorite. Zasad Omi sluša putem telefona.",
     "consentPromiseEncrypted": "Podaci su šifrirani tijekom prijenosa i pohrane.",
     "deviceUploadingQueue": "{duration} prenosi se",
-    "voiceProfileRecordingInProgress": "Omi trenutačno snima razgovor. Najprije ga dovršite, a zatim se vratite i naučite Omi svom glasu.",
+    "voiceProfileRecordingInProgress": "Omi trenutačno snima razgovor. Otvorite ga na vrhu zaslona Početna i dodirnite „Završi razgovor”, a zatim se vratite i naučite Omi svom glasu.",
     "speakerClipStop": "Zaustavi isječak",
     "localAudioKeepAlwaysSubtitle": "Sve snimke ostaju na ovom telefonu.",
     "firstMemoryTranscriptPlaceholder": "Vaše će se riječi prikazivati ovdje dok govorite.",
@@ -12403,6 +12408,8 @@
     "peopleDeletePartial": "Nije moguće obrisati sve: {deleted}/{total} obrisano. Pokušajte ponovno za ostale.",
     "voiceProfileEndToTeach": "Omi upravo snima razgovor. Završi ga i Omi će ga spremiti kao i obično, a zatim poslušati tvoj glas.",
     "voiceProfileEndAndTeach": "Završi razgovor i poduči Omi",
+    "voiceProfileOmiPaused": "Vaš Omi je pauziran. Nastavite snimanje kako biste Omi naučili svoj glas.",
+    "voiceProfileCouldNotResume": "Snimanje nije moguće nastaviti. Pokušaj ponovno.",
     "voiceProfileCouldNotEnd": "Razgovor nije moguće završiti. Pokušaj ponovno.",
     "voiceSetupReadyEmpty": "Navedite ime osobe u razgovoru i Omi će naučiti prepoznavati glas",
     "storageOnThisPhone": "Na ovom telefonu",
@@ -12614,6 +12621,11 @@
     "homeSampleConversationLine1": "Dobar dan, ovdje stomatološka ordinacija. Moramo pomaknuti vaše čišćenje u četvrtak.",
     "homeSampleConversationLine2": "Petak bi mogao odgovarati. Provjerit ću i nazvati vas.",
     "homeSampleConversationLine3": "Može. Petak u 10 je slobodan. Nazovite do srijede i zadržat ćemo ga.",
+    "phoneOnlySavePreparing": "Priprema {done} od {total}",
+    "phoneOnlySavePartial": "Spremljeno: {saved} od {total} datoteka. Nije moguće pročitati: {failed}.",
+    "phoneOnlySaveNoSpace": "Nema dovoljno slobodnog prostora. Za spremanje ovog zvuka potrebno je oko {gigabytes} GB.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 snimku nije moguće povezati s vašim računom} other{Snimke koje nije moguće povezati s vašim računom: {count}}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Možda potječe s drugog računa koji se koristio na ovom telefonu.} other{Možda potječu s drugog računa koji se koristio na ovom telefonu.}}",
     "phoneOnlyDownloadAll": "Preuzmi sve",
     "captureCheckSttKey": "Provjeri API ključ",
     "captureSttAudioRefused": "Dio audia nije transkribiran",
@@ -12684,5 +12696,10 @@
     "projectUseTask": "Koristi ovaj zadatak",
     "projectChooseTitle": "Odaberi zadatak",
     "projectCreatedFeedback": "Projekt je kreiran",
-    "taskProjectPickerTitle": "Projekt"
+    "taskProjectPickerTitle": "Projekt",
+    "syncDetailsWaitingToUpload": "Čeka prijenos",
+    "syncDetailsOnDeviceOnly": "Samo na uređaju",
+    "dreamReportExplainer": "Dream sređuje tvoj račun u pozadini. Ispravlja pogreške u kucanju i pogrešno prepoznata imena u tvojim razgovorima, spaja duplikate i pretvara ono o čemu razgovaraš u uspomene i predložene zadatke.",
+    "dreamReportPassExplainer": "Svako pokretanje je jedan prolaz: jedna provjera onoga što se u tvom računu promijenilo od prošloga. Svaku promjenu koju napravi Dream možeš poništiti u Nedavnim promjenama.",
+    "googleTasksDueDateOnly": "Tvoji zadaci sinkroniziraju se s tvojim Google Tasks računom. Google Tasks zadržava datum dospijeća, ali ne i vrijeme, pa te vlastiti podsjetnici u Omi-ju i dalje upozoravaju u vrijeme koje postaviš."
 }

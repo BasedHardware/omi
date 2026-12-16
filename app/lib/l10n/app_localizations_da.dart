@@ -292,7 +292,7 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Dette vil kombinere $count samtaler til én. Alt indhold vil blive flettet og regenereret.';
+    return 'Dette vil kombinere $count samtaler til én. De oprindelige samtaler bliver slettet og kan ikke gendannes.';
   }
 
   @override
@@ -7624,6 +7624,9 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Denne forbindelse kræver et nyt login.';
+
+  @override
   String get mcpConnectionFailed => 'Kunne ikke oprette forbindelse til MCP-server';
 
   @override
@@ -12555,7 +12558,8 @@ class AppLocalizationsDa extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Ingen kørsler endnu';
 
   @override
-  String get dreamReportEmptyBody => 'Dream ser på, hvad der er ændret i din konto, cirka en gang i timen.';
+  String get dreamReportEmptyBody =>
+      'Dream kører et gennemløb i baggrunden, når der har samlet sig nok ny aktivitet, eller når du trykker på Kør nu.';
 
   @override
   String get dreamReportScheduled => 'Planlagt';
@@ -15218,6 +15222,19 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Din årlige betaling på $yearly gik ikke igennem. Den $date eller senere flytter vi dig til månedsabonnementet til $monthly om måneden. Opdater dit kort for at beholde årsabonnementet, eller opsig i $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Du har nu månedsabonnementet';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'Den $date blev $price trukket, og abonnementet fornyes hver måned. Opsig i $settings. Skriv til $email for at få pengene tilbage.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Din Omi-plan startede ikke. Opdater dit kort for at slå den til.';
 
   @override
@@ -15404,6 +15421,9 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get deviceUploadsWaitingOnServer => 'Uploads, der venter på serveren';
+
+  @override
+  String get syncSectionUploaded => 'Uploadet';
 
   @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Din lyd er i sikkerhed på din enhed eller telefon';
@@ -15919,7 +15939,7 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi optager en samtale lige nu. Afslut den først, og kom derefter tilbage for at lære Omi din stemme.';
+      'Omi optager en samtale lige nu. Åbn den øverst på Hjem, tryk på »Afslut samtale«, og kom så tilbage for at lære Omi din stemme.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16380,6 +16400,12 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Afslut samtale og lær';
+
+  @override
+  String get voiceProfileOmiPaused => 'Din Omi er sat på pause. Genoptag optagelse for at lære Omi din stemme.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Optagelsen kunne ikke genoptages. Prøv igen.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Samtalen kunne ikke afsluttes. Prøv igen.';
@@ -17168,6 +17194,58 @@ class AppLocalizationsDa extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Fint. Fredag kl. 10 er ledig. Ring inden onsdag, så holder vi den.';
 
   @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Forbereder $doneString af $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'Gemte $savedString af $totalString filer. $failedString kunne ikke læses.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Ikke nok ledig plads. Det kræver ca. $gigabytesString GB ledig plads at gemme denne lyd.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count optagelser kan ikke knyttes til din konto',
+      one: '1 optagelse kan ikke knyttes til din konto',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'De kan stamme fra en anden konto, der er brugt på denne telefon.',
+      one: 'Den kan stamme fra en anden konto, der er brugt på denne telefon.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Download alle';
 
   @override
@@ -17413,4 +17491,22 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekt';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Venter på at uploade';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Kun på enheden';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream rydder op i din konto i baggrunden. Den retter stavefejl og navne, der er hørt forkert, i dine samtaler, fletter dubletter sammen og omsætter det, du taler om, til minder og foreslåede opgaver.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Hver kørsel er et gennemløb: ét tjek af, hvad der har ændret sig på din konto siden sidste gennemløb. Du kan fortryde enhver ændring, som Dream foretager, under Seneste ændringer.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Dine opgaver synkroniseres til din Google Tasks-konto. Google Tasks gemmer kun forfaldsdatoen, ikke tidspunktet, så varsler Omis egne påmindelser dig stadig på det tidspunkt, du har angivet.';
 }

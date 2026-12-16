@@ -2059,7 +2059,7 @@ def test_held_budget_denial_never_reports_superseded_persistence(monkeypatch, la
 
                 @process_conversation._preserve_capture_on_budget_denial
                 def dispatch(*a, **kw):
-                    raise HTTPException(402, detail={'error': 'usage_budget_exhausted'})
+                    raise HTTPException(402, detail={'error': 'cloud_admission_refused'})
 
                 dispatch('uid', 'en', completed, persistence_observer=observer)
             else:
@@ -2125,7 +2125,7 @@ def test_held_raw_budget_denial_preserves_backlog_choice_authority(monkeypatch, 
 
             @process_conversation._preserve_capture_on_budget_denial
             def dispatch(*a, **kw):
-                raise HTTPException(402, detail={'error': 'usage_budget_exhausted'})
+                raise HTTPException(402, detail={'error': 'cloud_admission_refused'})
 
             result = dispatch('uid', 'en', raw, persistence_observer=observer)
         else:

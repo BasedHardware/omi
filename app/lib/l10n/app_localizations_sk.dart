@@ -292,7 +292,7 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Toto zlúči $count konverzácií do jednej. Celý obsah bude zlúčený a znovu vygenerovaný.';
+    return 'Toto zlúči $count konverzácií do jednej. Pôvodné konverzácie budú odstránené a nebude možné ich obnoviť.';
   }
 
   @override
@@ -7629,6 +7629,9 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Toto pripojenie vyžaduje nové prihlásenie.';
+
+  @override
   String get mcpConnectionFailed => 'Nepodarilo sa pripojiť k MCP serveru';
 
   @override
@@ -12563,7 +12566,8 @@ class AppLocalizationsSk extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Zatiaľ žiadne behy';
 
   @override
-  String get dreamReportEmptyBody => 'Dream približne raz za hodinu skontroluje, čo sa vo vašom účte zmenilo.';
+  String get dreamReportEmptyBody =>
+      'Dream vykoná priebeh na pozadí, keď sa nazbiera dosť novej aktivity, alebo vždy, keď ťuknete na Spustiť teraz.';
 
   @override
   String get dreamReportScheduled => 'Naplánované';
@@ -15222,6 +15226,19 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Vaša ročná platba $yearly neprešla. $date alebo neskôr vás presunieme na mesačný plán za $monthly mesačne. Aktualizujte kartu, ak chcete zostať pri ročnom, alebo predplatné zrušte v $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Teraz máte mesačný plán';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date bolo stiahnutých $price a plán sa obnovuje mesačne. Zrušiť ho môžete v $settings. O vrátenie peňazí napíšte na $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Váš plán Omi sa nezačal. Aktualizujte kartu a zapnite ho.';
 
   @override
@@ -15408,6 +15425,9 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get deviceUploadsWaitingOnServer => 'Nahrávky čakajúce na serveri';
+
+  @override
+  String get syncSectionUploaded => 'Nahrané';
 
   @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Vaše zvukové nahrávky sú v bezpečí na zariadení alebo telefóne';
@@ -15925,7 +15945,7 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi práve nahráva konverzáciu. Najprv ju dokončite a potom sa vráťte, aby ste Omi naučili svoj hlas.';
+      'Omi práve nahráva konverzáciu. Otvorte ju hore na obrazovke Domov a ťuknite na „Ukončiť konverzáciu“, potom sa vráťte, aby ste Omi naučili svoj hlas.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16388,6 +16408,12 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Ukončiť konverzáciu a naučiť Omi';
+
+  @override
+  String get voiceProfileOmiPaused => 'Váš Omi je pozastavený. Obnovte nahrávanie, aby ste Omi naučili svoj hlas.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Nahrávanie sa nepodarilo obnoviť. Skúste to znova.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Konverzáciu sa nepodarilo ukončiť. Skúste to znova.';
@@ -17169,6 +17195,58 @@ class AppLocalizationsSk extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Dobre. Piatok o 10 je voľný. Zavolajte do stredy a podržíme ho.';
 
   @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Príprava $doneString z $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'Uložené: $savedString z $totalString súborov. Nepodarilo sa prečítať: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Nedostatok voľného miesta. Na uloženie tohto zvuku treba približne $gigabytesString GB.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Nahrávky, ktoré nemožno priradiť k vášmu účtu: $count',
+      one: '1 nahrávku nemožno priradiť k vášmu účtu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Môžu pochádzať z iného účtu používaného v tomto telefóne.',
+      one: 'Môže pochádzať z iného účtu používaného v tomto telefóne.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Stiahnuť všetko';
 
   @override
@@ -17413,4 +17491,22 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekt';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Čaká na nahranie';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Iba v zariadení';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream vám na pozadí dáva účet do poriadku. Opravuje preklepy a zle počuté mená vo vašich konverzáciách, spája duplikáty a mení to, o čom hovoríte, na spomienky a navrhované úlohy.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Každé spustenie je jeden priebeh: jedna kontrola toho, čo sa vo vašom účte zmenilo od posledného priebehu. Každú zmenu, ktorú Dream vykoná, môžete vrátiť v Posledných zmenách.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Vaše úlohy sa synchronizujú s vaším účtom Google Tasks. Google Tasks uchováva dátum splatnosti, ale nie čas, takže vlastné pripomienky Omi vás aj naďalej upozornia v čase, ktorý ste nastavili.';
 }

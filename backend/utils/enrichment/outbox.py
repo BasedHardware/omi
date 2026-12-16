@@ -6,6 +6,7 @@ exhausted tasks in bounded batches, including a crash between mark and enqueue.
 """
 
 from __future__ import annotations
+from utils.observability import batch_rollout
 from utils.observability.delivery import record_delivery
 from utils.observability.sweep_age import skip_ancient
 from utils.observability.fallback import record_fallback
@@ -635,6 +636,11 @@ def mark_update(
         row['dormant'] = False
         row['summary_repair'] = False
         row['effects_only'] = effects_only
+        # A sync append coalesces into the same pending Batch obligation.
+        # Clear its source only when a dormant row starts a new obligation.
+        if old and old.get('dormant') and 'batch_rollout_engine' in row:
+            row['batch_rollout_engine'] = None
+            row['batch_rollout_accepted_at'] = None
 
         if first_summary_pending(row):
             row['summary_deadline_at'] = min(
@@ -857,6 +863,11 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
             return old, ('stale', None)
         if old.get('lease_until', 0) > current:
             return old, ('busy', None)
+        # This legacy runner has no transactional pilot budget.
+        if old.get(age_gate.held_backlog.FIELD) is True:
+            park = age_gate.expiration_patch(old, None, now=current, allow_pilot=False)
+            if park:
+                return park, ('parked', None)
         if age_gate.parked(old) or (
             old.get('deferred_reason') in age_gate.LIVE_CUSTODY_DEFERRALS and age_gate.expired(old, now=current)
         ):
@@ -941,6 +952,7 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
         accept_token = summary_delivery.ACCEPT_CONTEXT.set(row.get('first_pending_at'))
         context_token = summary_delivery.REPAIR_CONTEXT.set(row if row.get('summary_repair') else None)
         admitted_token = ADMITTED_OWNER.set(row['uid'] if preserves_admitted(row) else None)
+        batch_token = batch_rollout.SUMMARY_SOURCE.set(batch_rollout.summary_source(row))
         try:
             with _heartbeat(document_id, task_token, owner, process_context) if process_context else nullcontext():
                 output = process(row['uid'], row['conversation_id'], row['language'])
@@ -1039,6 +1051,7 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
                     logger.exception('event=first_week_attempt_receipt outcome=unavailable')
             raise
         finally:
+            batch_rollout.SUMMARY_SOURCE.reset(batch_token)
             ADMITTED_OWNER.reset(admitted_token)
             summary_delivery.REPAIR_CONTEXT.reset(context_token)
             summary_delivery.LANE_CONTEXT.reset(lane_token)
@@ -1347,7 +1360,8 @@ def sweep(
             if expired:
                 # Fence the old holder (invariant 1) and retire its delivery: its task already ran.
                 row.update(owner=None, lease_until=0, task_token=uuid.uuid4().hex, task_due_at=current)
-                row.pop('summary_seen_by', None)
+                if row.pop('summary_seen_by', None):
+                    row['summary_seen'] = True
 
             row['wake_check_after'] = current + WAKE_CHECK_SECONDS
             if not expired and not injected and not promoted and first_summary_pending(row):

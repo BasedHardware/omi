@@ -1,0 +1,30 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "task-presence",
+  "id": "task-presence-body-not-object",
+  "rules": [
+    "task-presence.validation"
+  ],
+  "python": {
+    "recorder": "none: derived from backend/routers/conversation_tasks.py and backend/database/conversation_task_links.py"
+  },
+  "given": {
+    "clock": "2026-12-15T00:00:00Z",
+    "firestore": {},
+    "redis": {}
+  },
+  "when": {
+    "method": "POST",
+    "path": "/v1/conversations/task-presence",
+    "query": [],
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "json": [
+      "c1"
+    ]
+  }
+}

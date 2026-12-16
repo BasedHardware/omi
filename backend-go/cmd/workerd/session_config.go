@@ -2,16 +2,21 @@ package main
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchfollow"
 )
 
+var summaryQueuePath = regexp.MustCompile(`^projects/([a-zA-Z0-9-]+)/locations/([a-zA-Z0-9-]+)/queues/[a-zA-Z0-9_-]+$`)
+
 type sessionConfig struct {
+	receipts                          receiptConfig
 	edgeKey, bucket, namespace        string
 	audience, subject, privacySubject string
 	modulateKey, sonioxKey            string
 	byok, nativeRecord                bool
+	disableAmbientIdleOnly            bool
 	summary                           batchfollow.Dispatch
 }
 
@@ -21,9 +26,14 @@ func (s *sessionConfig) read(lookup lookupEnv) error {
 	if err != nil {
 		return err
 	}
+	idleOnly, _ := lookup("BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED")
+	s.disableAmbientIdleOnly = strings.EqualFold(strings.TrimSpace(idleOnly), "false")
 	s.edgeKey, _ = lookup("GO_BATCH_SESSION_EDGE_KEY")
 	if s.edgeKey == "" {
 		return nil
+	}
+	if err = s.receipts.read(lookup); err != nil {
+		return err
 	}
 	s.bucket, _ = lookup("GO_BATCH_SESSION_BUCKET")
 	s.namespace, _ = lookup("GO_BATCH_SESSION_NAMESPACE")
@@ -47,7 +57,7 @@ func (s *sessionConfig) read(lookup lookupEnv) error {
 	d.Handler, _ = lookup("GO_BATCH_SESSION_SUMMARY_HANDLER")
 	d.Audience = d.Handler
 	d.InvokerSA, _ = lookup("GO_BATCH_SESSION_SUMMARY_INVOKER")
-	if *d != (batchfollow.Dispatch{}) && (!strings.HasPrefix(d.Queue, "projects/") || !strings.HasPrefix(d.Handler, "https://") || d.InvokerSA == "") {
+	if *d != (batchfollow.Dispatch{}) && (!summaryQueuePath.MatchString(d.Queue) || !strings.HasPrefix(d.Handler, "https://") || d.InvokerSA == "") {
 		return errors.New("invalid session summary dispatch configuration")
 	}
 	return nil

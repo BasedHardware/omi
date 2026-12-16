@@ -292,7 +292,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Thao tác này sẽ kết hợp $count cuộc trò chuyện thành một. Tất cả nội dung sẽ được gộp và tạo lại.';
+    return 'Thao tác này sẽ kết hợp $count cuộc trò chuyện thành một. Các cuộc trò chuyện gốc sẽ bị xóa và không thể khôi phục.';
   }
 
   @override
@@ -7640,6 +7640,9 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String get mcpSignInNeeded => 'Kết nối này cần đăng nhập lại.';
+
+  @override
   String get mcpConnectionFailed => 'Không thể kết nối đến máy chủ MCP';
 
   @override
@@ -12566,7 +12569,8 @@ class AppLocalizationsVi extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Chưa có lượt nào';
 
   @override
-  String get dreamReportEmptyBody => 'Dream xem những gì đã thay đổi trong tài khoản của bạn khoảng mỗi giờ một lần.';
+  String get dreamReportEmptyBody =>
+      'Dream chạy một lượt trong nền khi có đủ hoạt động mới tích lũy, hoặc bất cứ khi nào bạn nhấn Chạy ngay.';
 
   @override
   String get dreamReportScheduled => 'Theo lịch';
@@ -15226,6 +15230,19 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Khoản thanh toán hằng năm $yearly của bạn không thành công. Từ ngày $date trở đi, chúng tôi sẽ chuyển bạn sang gói hằng tháng với giá $monthly mỗi tháng. Hãy cập nhật thẻ để tiếp tục gói hằng năm, hoặc hủy trong $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Bạn hiện đang dùng gói hằng tháng';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'Vào ngày $date, $price đã được trừ và gói sẽ gia hạn hằng tháng. Hủy trong $settings. Để được hoàn tiền, hãy viết thư tới $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Gói Omi của bạn chưa bắt đầu. Hãy cập nhật thẻ để bật gói.';
 
   @override
@@ -15412,6 +15429,9 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get deviceUploadsWaitingOnServer => 'Các bản tải lên đang chờ trên máy chủ';
+
+  @override
+  String get syncSectionUploaded => 'Đã tải lên';
 
   @override
   String get deviceUploadsWaitingOnServerSubtitle =>
@@ -15929,7 +15949,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi đang ghi âm một cuộc trò chuyện. Hãy kết thúc trước rồi quay lại để dạy Omi giọng nói của bạn.';
+      'Omi đang ghi âm một cuộc trò chuyện. Hãy mở cuộc trò chuyện đó ở đầu Trang chủ và nhấn “Kết thúc cuộc trò chuyện”, rồi quay lại để dạy Omi giọng nói của bạn.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16391,6 +16411,12 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Kết thúc cuộc trò chuyện và dạy';
+
+  @override
+  String get voiceProfileOmiPaused => 'Omi của bạn đang tạm dừng. Hãy tiếp tục ghi âm để dạy Omi giọng nói của bạn.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Không thể tiếp tục ghi âm. Hãy thử lại.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Không thể kết thúc cuộc trò chuyện. Hãy thử lại.';
@@ -17173,6 +17199,58 @@ class AppLocalizationsVi extends AppLocalizations {
       'Được ạ. Thứ Sáu lúc 10 giờ còn trống. Bạn gọi lại trước thứ Tư thì chúng tôi giữ chỗ.';
 
   @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Đang chuẩn bị $doneString/$totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'Đã lưu $savedString/$totalString tệp. Không đọc được $failedString tệp.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Không đủ dung lượng trống. Cần khoảng $gigabytesString GB trống để lưu âm thanh này.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count bản ghi âm không thể khớp với tài khoản của bạn',
+      one: '1 bản ghi âm không thể khớp với tài khoản của bạn',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Các bản ghi âm này có thể đến từ một tài khoản khác đã dùng trên điện thoại này.',
+      one: 'Bản ghi âm này có thể đến từ một tài khoản khác đã dùng trên điện thoại này.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Tải xuống tất cả';
 
   @override
@@ -17417,4 +17495,22 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Dự án';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Đang chờ tải lên';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Chỉ trên thiết bị';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream dọn dẹp tài khoản của bạn trong nền. Nó sửa các lỗi đánh máy và tên bị nghe nhầm trong cuộc trò chuyện của bạn, gộp các mục trùng lặp, và biến những gì bạn trao đổi thành kỷ niệm và các nhiệm vụ được đề xuất.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Mỗi lần chạy là một lượt: một lần kiểm tra những gì đã thay đổi trong tài khoản của bạn kể từ lần trước. Bạn có thể hoàn tác bất kỳ thay đổi nào mà Dream thực hiện trong phần Thay đổi gần đây.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Nhiệm vụ của bạn được đồng bộ với tài khoản Google Tasks của bạn. Google Tasks chỉ giữ ngày hết hạn chứ không giữ giờ, vì vậy lời nhắc riêng của Omi vẫn thông báo cho bạn vào giờ bạn đã đặt.';
 }

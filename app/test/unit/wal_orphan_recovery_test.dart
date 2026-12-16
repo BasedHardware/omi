@@ -3192,29 +3192,32 @@ void main() {
             'wals': [row('existing.bin')],
           });
           await audio(name(now));
-          late LocalWalSyncImpl sync;
-          sync = await ledger(
+          final history = Wal.fromJson(row('memory-only.bin')..[policy] = true);
+          final events = <Map<String, Object?>>[];
+          late List<Wal> target;
+          final sync = await ledger(
+            events: events,
             scan: () async {
               final result = await census();
-              final history = Wal.fromJson(
-                row('memory-only.bin')..[policy] = true,
-              );
-              switch (bucket) {
-                case 'active':
-                  sync.testWals.add(history);
-                case 'retired':
-                  sync.testRetiredWals.add(history);
-                case 'foreign':
-                  sync.testForeignWals.add(history);
-              }
+              target.add(history);
               return result;
             },
           );
+          // walReady precedes startup native intake. Queue behind its scan so owner
+          // reconciliation cannot move the injected row and invalidate the census.
+          await sync.intakeNativeRecordings();
+          target = switch (bucket) {
+            'active' => sync.testWals,
+            'retired' => sync.testRetiredWals,
+            'foreign' => sync.testForeignWals,
+            _ => throw StateError(bucket),
+          };
           await sync.recoverOrphanAudio();
-          expect(
-            sync.testWals.singleWhere((w) => w.status == WalStatus.miss).holdForUser,
-            isTrue,
-          );
+          expect(target, contains(history));
+          final misses = sync.testWals.where((w) => w.status == WalStatus.miss);
+          expect(misses, hasLength(1), reason: 'Recovery events: $events');
+          expect(misses.single.filePath, name(now));
+          expect(misses.single.holdForUser, isTrue);
         },
       );
     }
@@ -4151,6 +4154,45 @@ void main() {
     expect(sync.testWals.where((w) => w.status == WalStatus.miss).length, 720);
     await sync.recoverOrphanAudio();
     expect(sync.testWals.length, 720);
+  });
+
+  test('uploads the server already holds and terminal rows leave the 720 threshold free', () async {
+    // Dec 2026: a phone with thousands of rows waiting on a server processing
+    // backlog adopted nothing, while its orphans aged past the upload window.
+    await json('wals.json', {
+      'wals': [
+        for (var i = 0; i < 2000; i++) {...row('uploaded$i.bin'), 'status': 'uploaded', 'job_id': 'bp_job$i'},
+        for (final status in ['corrupted', 'outsideRecoveryWindow', 'unsupportedAudio'])
+          for (var i = 0; i < 300; i++) {...row('$status$i.bin'), 'status': status},
+      ],
+    });
+    for (var i = 0; i < 5; i++) {
+      await audio(name(now - i));
+    }
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(events: events);
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan && w.status == WalStatus.miss).length, 5);
+    expect((events.single['counts'] as Map)['pressureCap'] ?? 0, 0);
+    expect(sync.testWals.where((w) => w.status == WalStatus.uploaded).length, 2000);
+  });
+
+  test('rows still waiting to upload, including refused retries, keep the 720 threshold', () async {
+    await json('wals.json', {
+      'wals': [
+        for (var i = 0; i < 700; i++) {...row('existing$i.bin'), 'status': 'miss'},
+        for (var i = 0; i < 18; i++) {...row('refused$i.bin'), 'status': 'uploadRejected'},
+        for (var i = 0; i < 500; i++) {...row('uploaded$i.bin'), 'status': 'uploaded', 'job_id': 'bp_job$i'},
+      ],
+    });
+    for (var i = 0; i < 5; i++) {
+      await audio(name(now - i));
+    }
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(events: events);
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 2);
+    expect((events.single['counts'] as Map)['pressureCap'], 3);
   });
 
   test('daily cap survives a fresh ledger instance', () async {

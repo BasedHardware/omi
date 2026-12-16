@@ -28,6 +28,11 @@ const _uid = 'owner';
 const _dismiss = ValueKey('home-setup-dismiss');
 final _today = DateTime(2026, 12, 12, 10);
 
+// Home picks its card from the local day, and the widget rebuilds after mount (late flags,
+// refresh timers), so the whole test runs on [_today]; the real clock would pick the card.
+void _testHome(String description, WidgetTesterCallback body) =>
+    testWidgets(description, (tester) => withClock(Clock.fixed(_today), () => body(tester)));
+
 ActionItemsProvider _tasks({bool partial = false}) => ActionItemsProvider(getActionItems: ({
       int limit = 100,
       int offset = 0,
@@ -84,24 +89,30 @@ void main() {
   Future<void> mount(
     WidgetTester tester, {
     String arm = 'test',
+    Widget Function(Widget)? wrap,
+    VoidCallback? onAssign,
+    Widget fallback = const Text('fallback'),
     ActionItemsProvider? tasks,
     HomeProvider? home,
     Future<HomeDiscoveryFlags?> Function()? readFlags,
     void Function(HomeDiscoveryPrompt prompt, String arm)? recordExposure,
   }) async {
+    final slot = HomeDiscoveryPrompts(
+      fallback: fallback,
+      readFlags: readFlags ?? () async => (agent: true, mac: true, tasks: true),
+      assignArm: (prompt, uid) {
+        onAssign?.call();
+        return arm;
+      },
+      recordExposure: recordExposure,
+    );
     await withClock(
         Clock.fixed(_today),
         () => pumpRenderApp(
               tester,
               Scaffold(
                 backgroundColor: OmiColors.surface0,
-                body: SafeArea(
-                    child: HomeDiscoveryPrompts(
-                  fallback: const Text('fallback'),
-                  readFlags: readFlags ?? () async => (agent: true, mac: true, tasks: true),
-                  assignArm: (prompt, uid) => arm,
-                  recordExposure: recordExposure,
-                )),
+                body: SafeArea(child: wrap?.call(slot) ?? slot),
               ),
               brightness: Brightness.light,
               providers: [
@@ -115,7 +126,118 @@ void main() {
             ));
   }
 
-  testWidgets('Mac treatment opens the share sheet and then retires the row', (tester) async {
+  for (final arm in ['control', 'test']) {
+    for (final replaced in [false, true]) {
+      _testHome('Mac $arm waits for the same visible slot, replaced before return: $replaced', (tester) async {
+        await seed(elapsed: 2);
+        final flags = Completer<HomeDiscoveryFlags?>();
+        final scroll = ScrollController();
+        final priority = ValueNotifier(false);
+        addTearDown(scroll.dispose);
+        addTearDown(priority.dispose);
+        final decisions = <String>[];
+        final exposures = <String>[];
+        await mount(tester,
+            arm: arm,
+            readFlags: () => flags.future,
+            onAssign: () => decisions.add(arm),
+            recordExposure: (prompt, value) => exposures.add(value),
+            wrap: (slot) => CustomScrollView(controller: scroll, slivers: [
+                  SliverToBoxAdapter(
+                      child: ValueListenableBuilder<bool>(
+                    valueListenable: priority,
+                    builder: (_, busy, child) => busy ? const Text('Voice') : child!,
+                    child: slot,
+                  )),
+                  const SliverToBoxAdapter(child: SizedBox(height: 2400)),
+                ]));
+        scroll.jumpTo(510);
+        flags.complete((agent: true, mac: true, tasks: true));
+        await tester.pumpAndSettle();
+        expect(exposures, isEmpty);
+        expect(decisions, isEmpty);
+        expect(scroll.offset, 510);
+        if (replaced) {
+          priority.value = true;
+          await tester.pumpAndSettle();
+        }
+        scroll.jumpTo(0);
+        await tester.pumpAndSettle();
+        expect(exposures, replaced ? isEmpty : equals([arm]));
+        expect(decisions, replaced ? isEmpty : equals([arm]));
+        expect(find.text('Get Omi for Mac'), !replaced && arm == 'test' ? findsOneWidget : findsNothing);
+        expect(
+            find.text(replaced ? 'Voice' : 'fallback'), replaced || arm == 'control' ? findsOneWidget : findsNothing);
+        expect(SharedPreferencesUtil().getInt('homeDiscovery/mac/shownDay/$_uid'),
+            !replaced && arm == 'test' ? homeDiscoveryLocalDay(_today) : 0);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
+  }
+
+  for (final arm in ['control', 'test']) {
+    _testHome('Mac $arm uses the same lower edge even with an empty fallback', (tester) async {
+      await seed(elapsed: 2);
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+      final exposures = <String>[];
+      await mount(tester,
+          arm: arm,
+          fallback: const SizedBox.shrink(),
+          recordExposure: (_, value) => exposures.add(value),
+          wrap: (slot) => CustomScrollView(controller: scroll, slivers: [
+                SliverToBoxAdapter(child: SizedBox(height: defaultRenderViewport.height + 10)),
+                SliverToBoxAdapter(child: slot),
+                const SliverToBoxAdapter(child: SizedBox(height: 2400)),
+              ]));
+      expect(exposures, isEmpty);
+      scroll.jumpTo(10);
+      await tester.pumpAndSettle();
+      expect(exposures, isEmpty);
+      scroll.jumpTo(110);
+      await tester.pumpAndSettle();
+      expect(exposures, [arm]);
+      if (arm == 'control') {
+        expect(tester.getSize(find.byType(HomeDiscoveryPrompts, skipOffstage: false)).height, 0);
+      }
+      scroll.jumpTo(0);
+      await tester.pumpAndSettle();
+      scroll.jumpTo(110);
+      await tester.pumpAndSettle();
+      expect(exposures, [arm]);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  _testHome('Mac off leaves its days quiet without shifting Tasks or Agent', (tester) async {
+    final tasks = _tasks();
+    addTearDown(tasks.dispose);
+    await tasks.ensureLoaded();
+    AgentCardGate.resetInstance(AgentCardGate(hasAnyConnection: () async => false));
+    addTearDown(AgentCardGate.resetInstance);
+    for (final elapsed in [2, 3, 4, 5]) {
+      await seed(elapsed: elapsed, agentEligible: true);
+      final exposures = <HomeDiscoveryPrompt>{};
+      await mount(tester,
+          tasks: tasks,
+          readFlags: () async => (agent: true, mac: false, tasks: true),
+          recordExposure: (prompt, arm) => exposures.add(prompt));
+      expect(
+          exposures,
+          switch (elapsed) {
+            3 => {HomeDiscoveryPrompt.tasks},
+            4 => {HomeDiscoveryPrompt.agent},
+            _ => <HomeDiscoveryPrompt>{},
+          });
+      expect(find.text('Get Omi for Mac'), findsNothing);
+      expect(find.text('You have 6 unresolved tasks'), elapsed == 3 ? findsOneWidget : findsNothing);
+      expect(find.byKey(const ValueKey('home_agent_card')), elapsed == 4 ? findsOneWidget : findsNothing);
+      expect(SharedPreferencesUtil().getInt('homeDiscovery/firstDay/$_uid'), homeDiscoveryLocalDay(_today) - elapsed);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+
+  _testHome('Mac treatment opens the share sheet and then retires the row', (tester) async {
     await seed(elapsed: 2);
     MethodCall? share;
     final messenger = tester.binding.defaultBinaryMessenger;
@@ -132,7 +254,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('dismissal retires Mac and the control arm never shows it', (tester) async {
+  _testHome('dismissal retires Mac and the control arm never shows it', (tester) async {
     await seed(elapsed: 2);
     await mount(tester, arm: 'control');
     expect(find.text('Get Omi for Mac'), findsNothing);
@@ -145,7 +267,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('Tasks shows the complete count and opens the existing tab', (tester) async {
+  _testHome('Tasks shows the complete count and opens the existing tab', (tester) async {
     await seed(elapsed: 3);
     final tasks = _tasks();
     final home = HomeProvider();
@@ -160,7 +282,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('Tasks stays hidden for a partial page', (tester) async {
+  _testHome('Tasks stays hidden for a partial page', (tester) async {
     await seed(elapsed: 3);
     final tasks = _tasks(partial: true);
     addTearDown(tasks.dispose);
@@ -170,7 +292,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('late flags do not leak the AI card to control, and a fresh off rule restores it', (tester) async {
+  _testHome('late flags do not leak the AI card to control, and a fresh off rule restores it', (tester) async {
     await seed(elapsed: 1, agentEligible: true);
     AgentCardGate.resetInstance(AgentCardGate(hasAnyConnection: () async => false));
     addTearDown(AgentCardGate.resetInstance);
@@ -207,7 +329,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('an eligible tasks control has no exposure until Home is selected', (tester) async {
+  _testHome('an eligible tasks control has no exposure until Home is selected', (tester) async {
     await seed(elapsed: 3);
     final tasks = _tasks();
     final home = HomeProvider()..setIndex(HomeProvider.tasksTab);
@@ -228,7 +350,7 @@ void main() {
   });
 
   if (const String.fromEnvironment('OMI_RENDER_OUTPUT').isNotEmpty) {
-    testWidgets('render Mac prompt in Home', (tester) async {
+    _testHome('render Mac prompt in Home', (tester) async {
       await seed(elapsed: 2);
       await withClock(Clock.fixed(_today), () => pumpHomeShell(tester, brightness: Brightness.light));
       expect(find.text('Get Omi for Mac'), findsOneWidget);
@@ -236,7 +358,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
-    testWidgets('render tasks prompt in Home', (tester) async {
+    _testHome('render tasks prompt in Home', (tester) async {
       await seed(elapsed: 3);
       final tasks = _tasks();
       addTearDown(tasks.dispose);
@@ -251,7 +373,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
-    testWidgets('render Mac row in Settings', (tester) async {
+    _testHome('render Mac row in Settings', (tester) async {
       await seed();
       await pumpRenderApp(
         tester,

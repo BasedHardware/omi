@@ -30,7 +30,7 @@ import socket
 import sys
 import textwrap
 import types
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from itertools import product
 from pathlib import Path
 from typing import Any
@@ -139,7 +139,8 @@ def test_new_batch_selector_needs_a_due_bound_even_with_a_cursor():
     reviewed = shape([state, chronology], calling_function=name, limit=1)
     assert selector_violation(reviewed, today) is None
     assert selector_violation(replace(reviewed, limit=None), today)
-    assert selector_violation(reviewed, date(2026, 12, 19))
+    assert selector_violation(reviewed, EXCEPTIONS[name].expiry) is None
+    assert selector_violation(reviewed, EXCEPTIONS[name].expiry + timedelta(days=1))
 
 
 @pytest.fixture(scope='module')

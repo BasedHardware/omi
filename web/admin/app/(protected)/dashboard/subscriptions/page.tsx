@@ -22,7 +22,6 @@ import {
 } from "@/components/ui/table";
 import {
   Search,
-  Download,
   RefreshCw,
   DollarSign,
   ChevronLeft,
@@ -42,39 +41,11 @@ import { Line, LineChart, XAxis, YAxis, CartesianGrid, Legend } from "recharts";
 import { PeriodChangeIndicator } from "@/components/dashboard/period-change-indicator";
 import { latestPeriodChange } from "@/lib/period-change";
 
-interface Subscription {
-  id: string;
-  customer: {
-    id: string;
-    email: string;
-    name?: string;
-  };
-  status: string;
-  current_period_start: number;
-  current_period_end: number;
-  created: number;
-  items: {
-    data: Array<{
-      id: string;
-      price: {
-        id: string;
-        unit_amount: number;
-        currency: string;
-        recurring: {
-          interval: string;
-        };
-      };
-      quantity: number;
-    }>;
-  };
-  metadata?: Record<string, string>;
-}
-
-interface SubscriptionsResponse {
-  subscriptions: Subscription[];
-  has_more: boolean;
-  next_page: string | null;
-}
+import {
+  matchesSubscription,
+  type SubscriptionsResponse,
+} from "@/lib/subscription-report";
+import { SubscriptionExport } from "./subscription-export";
 
 interface RevenueMetrics {
   mrr: number;
@@ -223,10 +194,15 @@ export default function SubscriptionsPage() {
   };
 
   const formatCurrency = (amount: number, currency: string) => {
-    return new Intl.NumberFormat("en-US", {
+    const formatter = new Intl.NumberFormat("en-US", {
       style: "currency",
       currency: currency.toUpperCase(),
-    }).format(amount / 100);
+    });
+    // Stripe keeps two charge decimals for ISK and UGX for compatibility.
+    const decimals = ["isk", "ugx"].includes(currency.toLowerCase())
+      ? 2
+      : formatter.resolvedOptions().maximumFractionDigits ?? 2;
+    return formatter.format(amount / 10 ** decimals);
   };
 
   const getStatusBadge = (status: string) => {
@@ -246,21 +222,11 @@ export default function SubscriptionsPage() {
     return <Badge variant={config.variant}>{config.label}</Badge>;
   };
 
-  const filteredSubscriptions = subscriptions.filter((subscription) => {
-    const matchesSearch =
-      subscription.customer.email
-        .toLowerCase()
-        .includes(searchTerm.toLowerCase()) ||
-      subscription.customer.name
-        ?.toLowerCase()
-        .includes(searchTerm.toLowerCase()) ||
-      subscription.id.toLowerCase().includes(searchTerm.toLowerCase());
-
-    const matchesStatus =
-      statusFilter === "all" || subscription.status === statusFilter;
-
-    return matchesSearch && matchesStatus;
-  });
+  const filteredSubscriptions = subscriptions.filter(
+    (row) =>
+      (statusFilter === "all" || row.status === statusFilter) &&
+      matchesSubscription(row, searchTerm)
+  );
 
   const subscriptionTrendChange = latestPeriodChange(
     subscriptionTrends,
@@ -284,14 +250,13 @@ export default function SubscriptionsPage() {
               <RefreshCw className="mr-2 h-4 w-4" />
               Refresh
             </Button>
-            <Button
-              variant="outline"
-              disabled
-              title="Subscription export is unavailable"
-            >
-              <Download className="mr-2 h-4 w-4" />
-              Export
-            </Button>
+            <SubscriptionExport
+              key={JSON.stringify([statusFilter, searchTerm, revision])}
+              status={statusFilter}
+              search={searchTerm}
+              read={fetchWithAuth}
+              disabled={!token || !page || !!error}
+            />
           </>
         }
       />
@@ -537,7 +502,8 @@ export default function SubscriptionsPage() {
         <CardHeader>
           <CardTitle>Filters</CardTitle>
           <CardDescription>
-            Status filters all pages. Search checks the current page.
+            Search filters this page. CSV export applies both filters across all
+            pages.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -560,7 +526,7 @@ export default function SubscriptionsPage() {
               onChange={(e) => navigate([], e.target.value)}
               className="h-10 rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <option value="all">All Status</option>
+              <option value="all">All statuses</option>
               <option value="active">Active</option>
               <option value="canceled">Canceled</option>
             </select>
@@ -624,7 +590,7 @@ export default function SubscriptionsPage() {
                           {subscription.customer.name || "N/A"}
                         </div>
                         <div className="text-sm text-muted-foreground">
-                          {subscription.customer.email}
+                          {subscription.customer.email || "N/A"}
                         </div>
                       </div>
                     </TableCell>
@@ -635,17 +601,25 @@ export default function SubscriptionsPage() {
                     <TableCell className="whitespace-nowrap tabular-nums">
                       {subscription.items.data.map((item) => (
                         <div key={item.id} className="text-sm">
-                          {item.quantity}x {item.price.recurring.interval}
+                          {item.quantity != null && `${item.quantity}× `}
+                          {item.price.recurring
+                            ? item.price.recurring.interval_count > 1
+                              ? `every ${item.price.recurring.interval_count} ${item.price.recurring.interval}s`
+                              : item.price.recurring.interval
+                            : "—"}
                         </div>
                       ))}
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-right tabular-nums">
                       {subscription.items.data.map((item) => (
                         <div key={item.id} className="text-sm">
-                          {formatCurrency(
-                            item.price.unit_amount * item.quantity,
-                            item.price.currency
-                          )}
+                          {item.price.unit_amount != null &&
+                          item.quantity != null
+                            ? formatCurrency(
+                                item.price.unit_amount * item.quantity,
+                                item.price.currency
+                              )
+                            : "—"}
                         </div>
                       ))}
                     </TableCell>

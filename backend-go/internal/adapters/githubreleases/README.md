@@ -15,7 +15,7 @@ replaced by hashes of synthetic ids. No test uses a token or the network.
 | --- | --- |
 | A refresh keeps the releases whose tag the feed accepts, exactly as GitHub sent them, and sends a bearer token only when one is configured. | `TestListKeepsTheReleasesOfOneFeedFromARecordedPageAndSendsNoTokenWithoutOne`, `TestListSendsTheTokenAsABearerWhenConfigured` |
 | Pages are read until one is shorter than 100; an empty page ends the list; nothing matching is `FetchEmpty`. | `TestListReadsPagesUntilAShortOne`, `TestAnEmptyPageEndsTheListAndNothingMatchingIsEmpty` |
-| Any page that fails, is rate limited, or is a 200 that is not a list makes the whole refresh `FetchFailed` and returns no releases, with a closed cause. | `TestAPageThatFailsAfterEarlierPagesFailsTheWholeRefreshAndReturnsNothing` |
+| A page that fails, is rate limited, or is a 200 that is not JSON makes the refresh `FetchFailed` with a closed cause, carrying the releases the earlier pages kept (Python serves them when it has no last good list, U1). A 200 that is JSON but not a list ends the list, as Python reads it. | `TestAPageThatFailsAfterEarlierPagesFailsTheRefreshAndCarriesWhatWasRead`, `TestA200ThatIsJSONButNotAListEndsTheListAsInPython` |
 | At most 20 pages are read; a full twentieth page is `FetchCapped`. | `TestThePageCapIsReportedAsCappedAndStopsAsking` |
 | Five failed refreshes open the breaker: GitHub is not asked again for 30 s, then one probe is let through. | `TestFiveFailedRefreshesOpenTheBreakerAndGitHubIsNotAskedUntilItRecovers` |
 | A refresh for a request that has ended asks nothing and does not count as a GitHub failure. | `TestARefreshForARequestThatEndedAsksNothingAndDoesNotCountAgainstGitHub` |

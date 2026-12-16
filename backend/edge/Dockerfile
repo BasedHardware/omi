@@ -10,7 +10,7 @@
 #
 # Keep the release stamp last so a new SHA invalidates metadata only.
 
-FROM rust:1.99.1-slim-bookworm AS builder
+FROM mirror.gcr.io/library/rust:1.99.1-slim-bookworm@sha256:f2c004e3d2d8b547e8cf7ffbc29205385f4e71d23e53e4e383065db5e9f822cd AS builder
 
 # libopus through pkg-config (the opus crate's preferred path; cmake covers its
 # bundled fallback); ort downloads its prebuilt static ONNX Runtime at build time
@@ -28,7 +28,7 @@ WORKDIR /src
 COPY backend/edge/ ./
 RUN cargo build --locked --release --bin listen-edge
 
-FROM debian:bookworm-slim AS runtime
+FROM mirror.gcr.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime
 
 RUN apt-get update && apt-get -y dist-upgrade \
     && apt-get install -y --no-install-recommends libopus0 libstdc++6 ca-certificates \

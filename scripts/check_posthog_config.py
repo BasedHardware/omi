@@ -9,16 +9,26 @@ sampling and warehouse syncs. This check fails when:
     marked preserve_coverage at the merge base;
   - a debug/ops event (by purpose or by name) is kept above 2% without an
     unexpired waiver signed by David Zhang;
-  - the estimated monthly cost exceeds the standing ceiling, budget.monthly_usd;
+  - the estimated monthly cost exceeds budget.target_monthly_usd (the $500 SCA-3665
+    target) or the standing vendor ceiling, budget.monthly_usd;
+  - an event is both kept and dropped, or a PR adds an event to the keep list without
+    est_events_per_day, a reader and a waiver signed by David Zhang (no expiry: once
+    merged the event is no longer new against the merge base);
+  - code outside the approved adapters calls the PostHog SDK capture directly;
   - a warehouse schema full-refreshes more than 1M rows per run;
   - a later sampling stage would overwrite omi_sample_pct with a looser rate
     than an earlier stage applied, so reweighting readers would read wrong.
   - a managed Hog source differs from the digest recorded with its coverage and
-    cost assessment, or a source revision reuses the previous assessment.
+    cost assessment, or a source revision reuses the previous assessment;
+  - a Hog source grants a canaryBuilds exemption outside the keep-list
+    denominators, or without the 2-per-platform cap.
 It prints `PostHog estimate: $X/mo (base $Y/mo, delta $Z)` against the
 merge-base copy of the file, so every PR's cost is visible in its CI log.
-When the diff does not touch the config or this guard, findings are printed as
-warnings: an expiring event waiver must not block unrelated mobile PRs.
+Every finding fails the check on every PR (SCA-3665): spend drift usually comes
+from emitter PRs that never touch this config. The one exception is a signed
+debug/ops waiver that has passed its expiry date: it fails only PRs that touch
+PostHog-owned paths (OWNED_PATHS) and is a warning elsewhere, so a calendar date
+cannot turn every PR in the monorepo red.
 """
 import argparse
 import datetime as dt
@@ -31,11 +41,11 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = 'contracts/analytics/posthog.json'
 EVENT_REGISTRY = 'contracts/analytics/events.json'
-OWNED_PATHS = (SOURCE, 'contracts/analytics/posthog', 'scripts/check_posthog_config.py',
-               'scripts/test_check_posthog_config.py', 'scripts/posthog')
 SAMPLE_CEILING = 2.0
 WAIVER_SIGNER = 'David Zhang'
 FULL_REFRESH_ROW_LIMIT = 1_000_000
+# An expired debug/ops waiver fails only PRs that change one of these paths.
+OWNED_PATHS = ('contracts/analytics/posthog', 'scripts/check_posthog_config.py', 'scripts/posthog/')
 PURPOSES = ('product', 'debug', 'ops')
 KINDS = ('keep_list', 'sample', 'drop', 'unmanaged')
 # Matched against whole name tokens (split on spaces, _ and -), ignoring case.
@@ -46,10 +56,22 @@ DEBUG_TOKENS = frozenset(t.lower() for t in (
     'Failed', 'Error', 'Health', 'Wedge', 'Stuck', 'Diagnostic', 'Retry',
     'Throttled', '401', 'Observation', 'Coverage', 'fallback'))
 DEBUG_SUFFIXES = frozenset(('sample', 'daily'))
-# Mirrors the keep-list function's hog source: these names pass the default
-# sample without being listed. They are not editable through inputs.
-HOG_MARKERS = ('onboard', 'paywall', 'subscri', 'purchase', 'checkout', 'trial', 'plan',
-               'pricing', 'upgrade', 'signup', 'sign up', 'sign in', 'login', 'experiment')
+# Mirrors `let systemKeep` / `let systemDrop` in the keep-list Hog source: these
+# names pass or are dropped without being listed in inputs. Nothing else is
+# kept by name shape: no $-prefix or substring auto-keep.
+HOG_SYSTEM_KEEP = ('$identify', '$set', '$feature_flag_called')
+HOG_SYSTEM_DROP = ('$autocapture', '$pageview', '$pageleave', '$rageclick')
+HOG_CANARY_CAP = 'iosCount <= 2 and androidCount <= 2'
+# Direct SDK capture calls are allowed only in these adapters (plus tests and
+# scripts), so every event passes the adapter's debug-event cap.
+RAW_CAPTURE = ('Posthog().capture', 'posthog.capture(', 'PostHogSDK.shared.capture')
+RAW_CAPTURE_PATHS = ('app/lib', 'backend', 'desktop', 'web')
+RAW_CAPTURE_ALLOWED = (
+    'app/lib/utils/analytics/adapters/posthog_adapter.dart',
+    'backend/utils/product_telemetry.py',
+    'web/app/src/lib/analytics/posthog.ts',
+    'desktop/macos/Desktop/Sources/PostHogManager.swift',
+)
 
 
 def debug_name(name):
@@ -57,13 +79,10 @@ def debug_name(name):
     return any(t in DEBUG_TOKENS for t in tokens) or bool(tokens and tokens[-1] in DEBUG_SUFFIXES)
 
 
-def parse_hog_markers(source):
-    """Parse `let markers := ['a', 'b', ...]` from a keep-list Hog file."""
-    match = re.search(r"^\s*let\s+markers\s*:=\s*\[([^\]]*)\]", source, re.MULTILINE)
-    if not match:
-        return None
-    items = re.findall(r"'([^']*)'", match.group(1))
-    return tuple(items) if items else None
+def parse_hog_list(source, var):
+    """Parse `let <var> := ['a', 'b', ...]` from a Hog file."""
+    match = re.search(rf"^\s*let\s+{var}\s*:=\s*\[([^\]]*)\]", source, re.MULTILINE)
+    return tuple(re.findall(r"'([^']*)'", match.group(1))) if match else None
 
 
 def parse_hog_canary_events(source):
@@ -77,48 +96,21 @@ def parse_hog_canary_events(source):
     return tuple(items) if items else None
 
 
-def _resolve_hog_path(fn, root=ROOT):
-    source = fn.get('hog_file')
-    if not isinstance(source, str) or not source:
-        return None
-    rel = Path(source)
-    if rel.is_absolute():
-        return None
-    path = (root / rel).resolve()
-    if not path.is_relative_to(root.resolve()) or not path.is_file():
-        return None
-    return path
-
-
-def keep_list_markers(doc, *, root=ROOT):
-    """Return markers from the active keep_list hog_file when present, else HOG_MARKERS."""
-    for fn in doc.get('functions', []):
-        if fn.get('kind') == 'keep_list' and fn.get('enabled', True) and 'hog_file' in fn:
-            path = _resolve_hog_path(fn, root)
-            if path is not None:
-                parsed = parse_hog_markers(path.read_text())
-                if parsed is not None:
-                    return parsed
-    return HOG_MARKERS
-
-
-def rule_kept(name, *, markers=HOG_MARKERS):
-    """True when the keep-list hog source keeps the name without listing it."""
-    return (name.startswith('$') and name != '$rageclick') or any(m in name.lower() for m in markers)
-
-
 def stages(doc):
     return [f for f in sorted(doc['functions'], key=lambda f: f['execution_order'])
             if f.get('enabled', True) and f['kind'] != 'unmanaged']
 
 
-def effective(doc, name, *, root=ROOT):
+def effective(doc, name):
     """(effective pct, omi_sample_pct tag a reader sees, list of (stage id, pct)) for one event."""
-    markers = keep_list_markers(doc, root=root)
     pct, tag, applied = 100.0, None, []
     for f in stages(doc):
         if f['kind'] == 'keep_list':
-            if name in f['events'] or rule_kept(name, markers=markers):
+            if name in HOG_SYSTEM_DROP:
+                applied.append((f['id'], 0.0))
+                pct = 0.0
+                continue
+            if name in f['events'] or name in HOG_SYSTEM_KEEP:
                 continue
         elif name not in f['events']:
             continue
@@ -147,7 +139,7 @@ def flag_requests_per_day(doc):
     return value if isinstance(value, (int, float)) and value > 0 else 0  # validate() reports bad values
 
 
-def estimate(doc, with_planned=False, flags_per_day=None, *, root=ROOT):
+def estimate(doc, with_planned=False, flags_per_day=None):
     """Monthly cost. with_planned applies budget.planned savings (changes not yet made);
     flags_per_day overrides feature_flags.measured_requests_per_day."""
     budget = doc['budget']
@@ -166,7 +158,7 @@ def estimate(doc, with_planned=False, flags_per_day=None, *, root=ROOT):
         est = entry.get('est_events_per_day')
         est = est if isinstance(est, (int, float)) and est > 0 else 0  # validate() reports bad values
         est = max(0, est - event_saving.get(name, 0))
-        stored = est * effective(doc, name, root=root)[0] / 100 * days
+        stored = est * effective(doc, name)[0] / 100 * days
         events += stored
         if entry.get('identified'):
             identified += stored
@@ -178,7 +170,8 @@ def estimate(doc, with_planned=False, flags_per_day=None, *, root=ROOT):
         'events': tiered(events, tiers['events']),
         'identified': tiered(identified, tiers['identified_events']),
         'flags': tiered(flags * days, tiers['feature_flag_requests']),
-        'warehouse': rows * budget['warehouse_usd_per_row'],
+        'warehouse': (tiered(rows, tiers['warehouse_rows']) if 'warehouse_rows' in tiers
+                      else rows * budget['warehouse_usd_per_row']),
         'other': sum(budget.get('other_monthly_usd', {}).values()),
     }
     parts['total'] = sum(parts.values())
@@ -189,14 +182,45 @@ def estimate(doc, with_planned=False, flags_per_day=None, *, root=ROOT):
     return parts
 
 
-def waiver_ok(waiver, today):
+def waiver_signed(waiver):
+    """Signed by David with a reason and a valid date; expiry is not checked."""
     if not isinstance(waiver, dict) or waiver.get('by') != WAIVER_SIGNER or not waiver.get('reason'):
         return False
     try:
         dt.date.fromisoformat(waiver['date'])
-        return dt.date.fromisoformat(waiver['expires']) >= today
     except (KeyError, TypeError, ValueError):
         return False
+    return True
+
+
+def waiver_expiry(waiver):
+    try:
+        return dt.date.fromisoformat(waiver['expires'])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def waiver_ok(waiver, today):
+    expires = waiver_expiry(waiver) if waiver_signed(waiver) else None
+    return expires is not None and expires >= today
+
+
+def waiver_expired(waiver, today):
+    """Signed with a valid expiry that has passed: owned-path PRs fail, others warn."""
+    expires = waiver_expiry(waiver) if waiver_signed(waiver) else None
+    return expires is not None and expires < today
+
+
+def above_ceiling_needs_waiver(doc, name, entry):
+    purpose = entry.get('purpose')
+    return effective(doc, name)[0] > SAMPLE_CEILING and (purpose != 'product' or bool(debug_name(name)))
+
+
+def expired_waiver_findings(doc, today):
+    return [f'{name}: waiver signed by {WAIVER_SIGNER} expired {entry["waiver"]["expires"]}; renew it or sample the event at {SAMPLE_CEILING:g}%'
+            for name, entry in sorted(doc['events'].items())
+            if entry.get('purpose') in PURPOSES and above_ceiling_needs_waiver(doc, name, entry)
+            and waiver_expired(entry.get('waiver'), today)]
 
 
 def validate(doc, today):
@@ -244,26 +268,73 @@ def validate(doc, today):
             errors.append(f'{name}: omi_sample_pct would read {tag:g} but the event is kept at {pct:g}% ({applied}); a later stage must not loosen an earlier one. List it in the keep-list so only its own sampler applies')
         if pct >= 100 and listed and not entry.get('reader'):
             errors.append(f'{name}: kept at 100% with no reader (insight short_id, file path or alert uid)')
-        if pct <= SAMPLE_CEILING or (rule_kept(name) and not listed):
+        if pct <= SAMPLE_CEILING:
             continue
         purpose = entry.get('purpose')
         if purpose not in PURPOSES:
             errors.append(f'{name}: kept at {pct:g}% needs purpose product | debug | ops')
-        elif (purpose != 'product' or debug_name(name)) and not waiver_ok(entry.get('waiver'), today):
+        elif (purpose != 'product' or debug_name(name)) and not waiver_ok(entry.get('waiver'), today) \
+                and not waiver_expired(entry.get('waiver'), today):
             errors.append(f'{name}: {purpose if purpose != "product" else "debug-named"} event kept at {pct:g}% (> {SAMPLE_CEILING:g}%) needs an unexpired waiver signed by {WAIVER_SIGNER}; PostHog is for product analytics only, send debugging signals to the client collector')
     for schema in doc['warehouse']['schemas']:
         if schema.get('should_sync') and schema.get('sync_type') == 'full_refresh' and schema.get('est_rows_per_run', 0) > FULL_REFRESH_ROW_LIMIT:
             errors.append(f"warehouse {schema['name']}: full_refresh re-bills {schema['est_rows_per_run']:,} rows every run; use incremental/append or a smaller view")
-    limit = doc['budget']['monthly_usd']
+    kept = set(keep[0]['events']) | set(HOG_SYSTEM_KEEP)
+    for f in doc['functions']:
+        if f['kind'] == 'drop':
+            for name in sorted(kept & set(f['events'])):
+                errors.append(f"{name}: both kept and dropped ({f['id']}); an event is in at most one of keep or drop")
+    for name in sorted(set(keep[0]['events']) & set(HOG_SYSTEM_DROP)):
+        errors.append(f'{name}: listed in the keep list but dropped by the keep-list Hog source')
     total = estimate(doc)['total']
-    if total > limit:
-        errors.append(f"budget: estimated ${total:,.2f}/mo exceeds budget.monthly_usd ${limit:,}")
+    for key in ('target_monthly_usd', 'monthly_usd'):
+        limit = doc['budget'].get(key)
+        if isinstance(limit, (int, float)) and total > limit:
+            errors.append(f"budget: estimated ${total:,.2f}/mo exceeds budget.{key} ${limit:,}")
+    return errors
+
+
+def new_keep_errors(prior, doc, today):
+    """A name added to the keep list since the merge base needs a measured est, a reader and David's signature."""
+    def listed(d):
+        return {n for f in (d or {}).get('functions', []) if f.get('kind') == 'keep_list' for n in f.get('events', [])}
+    errors = []
+    for name in sorted(listed(doc) - listed(prior)):
+        entry = doc['events'].get(name) or {}
+        if not isinstance(entry.get('est_events_per_day'), int) or not entry.get('reader') or not waiver_signed(entry.get('waiver')):
+            errors.append(f'{name}: added to the keep list (100%) needs est_events_per_day, a reader and a waiver signed by {WAIVER_SIGNER}; the default is the 2% sample')
+    return errors
+
+
+def raw_capture_errors(root=ROOT):
+    """Direct PostHog SDK capture outside the approved adapters skips the debug-event cap."""
+    patterns = [arg for text in RAW_CAPTURE for arg in ('-e', text)]
+    found = subprocess.run(['git', 'grep', '-n', '-F', *patterns, '--', *RAW_CAPTURE_PATHS],
+                           cwd=root, capture_output=True, text=True)
+    errors = []
+    for line in found.stdout.splitlines():
+        path = line.split(':', 1)[0]
+        lowered = path.lower()
+        if path in RAW_CAPTURE_ALLOWED or '/test' in lowered or 'tests/' in lowered or '.test.' in lowered \
+                or '_test.' in lowered or '/scripts/' in path or path.startswith('scripts/'):
+            continue
+        errors.append(f'{line.strip()}: call PostHog through the approved adapter ({", ".join(RAW_CAPTURE_ALLOWED)})')
     return errors
 
 
 def merge_base(base):
     found = subprocess.run(['git', 'merge-base', 'HEAD', base], cwd=ROOT, capture_output=True, text=True)
     return found.stdout.strip() if found.returncode == 0 else base
+
+
+def changed_paths(ref):
+    """Paths this branch changed since ref, or None when git cannot tell."""
+    found = subprocess.run(['git', 'diff', '--name-only', ref, 'HEAD'], cwd=ROOT, capture_output=True, text=True)
+    return found.stdout.split() if found.returncode == 0 else None
+
+
+def touches_owned_paths(paths):
+    return paths is None or any(p.startswith(OWNED_PATHS) for p in paths)
 
 
 def base_doc(ref, path=SOURCE):
@@ -326,12 +397,16 @@ def hog_source_errors(doc, prior, *, root=ROOT):
             if "tagged.properties['omi_sample_pct'] := inputs.percentage" not in text:
                 errors.append(f'{fn_id}: {source} must tag sampled events with omi_sample_pct := inputs.percentage')
         if kind == 'keep_list':
-            markers = parse_hog_markers(text)
-            if markers is None:
-                errors.append(f'{fn_id}: {source} must declare parseable `let markers := [...]`')
-            elif markers != HOG_MARKERS:
-                errors.append(f'{fn_id}: {source} markers {markers!r} differ from HOG_MARKERS in scripts/check_posthog_config.py')
+            for var, want in (('systemKeep', HOG_SYSTEM_KEEP), ('systemDrop', HOG_SYSTEM_DROP)):
+                if parse_hog_list(text, var) != want:
+                    errors.append(f'{fn_id}: {source} `let {var}` must be exactly {list(want)} (scripts/check_posthog_config.py)')
+            if "substring(name, 1, 1) == '$'" in text or 'markers' in text:
+                errors.append(f'{fn_id}: {source} must not keep events by name prefix or substring')
         has_canary = 'inputs.canaryBuilds' in text
+        if has_canary and kind != 'keep_list':
+            errors.append(f'{fn_id}: {source} uses inputs.canaryBuilds; only the keep-list denominators may have a canary exemption')
+        if has_canary and kind == 'keep_list' and HOG_CANARY_CAP not in text:
+            errors.append(f'{fn_id}: {source} must ignore canaryBuilds above 2 ios: and 2 android: entries ({HOG_CANARY_CAP})')
         if has_canary and fn.get('hog_canary_exempt') is not True:
             errors.append(f'{fn_id}: {source} uses inputs.canaryBuilds without hog_canary_exempt=true in {SOURCE}')
         if not has_canary and fn.get('hog_canary_exempt') is True:
@@ -344,13 +419,7 @@ def hog_source_errors(doc, prior, *, root=ROOT):
     return errors
 
 
-def owned_change(ref):
-    diff = subprocess.run(['git', 'diff', '--name-only', ref, '--', *OWNED_PATHS], cwd=ROOT, capture_output=True, text=True)
-    new = subprocess.run(['git', 'ls-files', '--others', '--exclude-standard', '--', *OWNED_PATHS], cwd=ROOT, capture_output=True, text=True)
-    return diff.returncode != 0 or bool(diff.stdout.strip() or new.stdout.strip())
-
-
-def run(path, base, today, enforce=None):
+def run(path, base, today):
     """Print the estimate and findings; return the findings that fail the check."""
     doc = json.loads(Path(path).read_text())
     ref = merge_base(base) if base else None
@@ -359,17 +428,24 @@ def run(path, base, today, enforce=None):
     errors.extend(hog_source_errors(doc, prior))
     if prior:
         errors.extend(protected_coverage_errors(prior, doc))
+        errors.extend(new_keep_errors(prior, doc, today))
+    errors.extend(raw_capture_errors())
+    expired = expired_waiver_findings(doc, today)
+    if expired and not touches_owned_paths(changed_paths(ref) if ref else None):
+        warnings, expired = expired, []
+    else:
+        warnings = []
+    errors.extend(expired)
     cost = estimate(doc)
     old = estimate(prior)['total'] if prior else 0.0
-    if enforce is None:
-        enforce = ref is None or owned_change(ref)
     coverage_errors = []
     if ref:
         registry = json.loads((ROOT / EVENT_REGISTRY).read_text())
         missing = missing_active_events(registry, doc) - missing_active_events(base_doc(ref, EVENT_REGISTRY), prior)
         coverage_errors = [f'{name}: active typed event needs an events row in {SOURCE}' for name in sorted(missing)]
     print(f"PostHog estimate: ${cost['total']:,.0f}/mo (base ${old:,.0f}/mo, delta ${cost['total'] - old:+,.0f})")
-    print(f"  standing budget ceiling ${doc['budget']['monthly_usd']:,}/mo")
+    print(f"  fail line ${doc['budget'].get('target_monthly_usd', doc['budget']['monthly_usd']):,}/mo (budget.target_monthly_usd); "
+          f"standing ceiling ${doc['budget']['monthly_usd']:,}/mo")
     print(f"  events {cost['events_per_month'] / 1e6:.2f}M/mo ${cost['events']:,.0f}; identified {cost['identified_per_month'] / 1e6:.2f}M/mo ${cost['identified']:,.0f}; "
           f"flags ${cost['flags']:,.0f}; warehouse {cost['warehouse_rows_per_month'] / 1e6:.2f}M rows ${cost['warehouse']:,.0f}; other ${cost['other']:,.0f}")
     print(f"  flags {flag_requests_per_day(doc):,.0f} requests/day (feature_flags.measured_requests_per_day); "
@@ -379,11 +455,11 @@ def run(path, base, today, enforce=None):
         print(f"  planned {item['id']} alone: ${estimate(alone, with_planned=True)['total']:,.0f}/mo")
     if len(doc['budget'].get('planned', [])) > 1:
         print(f"  all planned changes: ${estimate(doc, with_planned=True)['total']:,.0f}/mo")
-    for error in errors:
-        print(error if enforce else f'warning (PostHog config unchanged in this diff): {error}')
-    for error in coverage_errors:
+    for warning in warnings:
+        print(f'warning: {warning} (fails only PRs that change {", ".join(OWNED_PATHS)})')
+    for error in errors + coverage_errors:
         print(error)
-    return coverage_errors + (errors if enforce else [])
+    return coverage_errors + errors
 
 
 def main(argv=None):

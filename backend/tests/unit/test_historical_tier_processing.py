@@ -290,3 +290,50 @@ def test_idle_model_factory_budget_is_owner_feature_and_invocation_scoped(monkey
         assert not allowed('other', 'conversation_structure')
         copy = contextvars.copy_context()
     assert not copy.run(allowed, 'uid', 'conversation_structure')
+
+
+def test_a_held_backlog_summary_is_summary_only_on_an_ordinary_legacy_row(monkeypatch, pc):
+    monkeypatch.setattr(pc.funded_processing, 'enabled', lambda *_: False)
+    spies = _spy_managed_effects(monkeypatch, pc)
+    spies['get_structured'].return_value = (Structured(title='Real title', overview='A real summary'), False)
+    monkeypatch.setattr(pc, 'finish_home_salience', lambda uid, structured, conversation, **_: structured)
+    monkeypatch.setattr(pc.notification_db, 'get_user_time_zone', lambda uid: None)
+    payloads = _capture_all_persists(monkeypatch, pc)
+    monkeypatch.setattr(pc, 'submit_with_context', MagicMock(side_effect=AssertionError('no derived work')))
+    disposition = []
+
+    result = pc.process_conversation(
+        'uid',
+        'en',
+        _existing_desktop(),
+        trigger=ProcessingTrigger.HELD_BACKLOG_SUMMARY,
+        derived_effects_disposition_observer=disposition.append,
+    )
+
+    spies['get_structured'].assert_called_once()
+    assert spies['get_structured'].call_args.kwargs['summary_app_selected'] is True  # first party only
+    for key in ('extract_memories', 'extract_memories_inner', 'trigger_apps', 'assign_folder'):
+        spies[key].assert_not_called()
+    assert payloads[-1][pc.TERMINAL_NO_DERIVED_EFFECTS_FIELD] is True
+    assert payloads[-1]['structured']['overview'] == 'A real summary'
+    assert disposition[-1] is pc.DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS
+    assert result.structured.overview == 'A real summary'
+    # The persisted summary is what Home reads: the row is ready, not a stand-in to hide.
+    from utils.conversations import home_step
+
+    persisted = {**_existing_desktop().model_dump(mode='json'), **payloads[-1]}
+    assert home_step.classify(persisted) == home_step.READY
+
+
+def test_a_held_backlog_summary_refuses_an_unpriced_transcript_before_any_model_call(monkeypatch, pc):
+    from config import held_backlog
+
+    spies = _spy_managed_effects(monkeypatch, pc)
+    payloads = _capture_all_persists(monkeypatch, pc)
+    monkeypatch.setattr(held_backlog, 'MAX_TRANSCRIPT_CHARS', 10)
+    row = _historical()
+    assert sum(len(segment.text) for segment in row.transcript_segments) > 10
+    with pytest.raises(held_backlog.OverBound):
+        pc.process_conversation('uid', 'en', row, trigger=ProcessingTrigger.HELD_BACKLOG_SUMMARY)
+    spies['get_structured'].assert_not_called()
+    assert payloads == []

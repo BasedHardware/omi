@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "Ово ќе ги спои {count} разговори во еден. Сва содржина ќе биде спојена и регенерирана.",
+    "mergeConversationsMessage": "Ово ќе ги спои {count} разговори во еден. Оригиналните разговори ќе бидат избришани и нема да можат да се вратат.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "За оваа врска е потребна нова најава.",
     "mcpConnectionFailed": "Неуспешна врска со MCP сервер",
     "authorizingMcpServer": "Овластување…",
     "whereDidYouHearAboutOmi": "Како ви се натипа Omi?",
@@ -11223,7 +11224,7 @@
     "dreamReportIdle": "Засега нема ништо ново за преглед.",
     "dreamReportLoadFailed": "Извештајот на Dream не можеше да се вчита.",
     "dreamReportEmptyTitle": "Сè уште нема извршувања",
-    "dreamReportEmptyBody": "Dream отприлика еднаш на час прегледува што се променило во вашата сметка.",
+    "dreamReportEmptyBody": "Dream извршува премин во позадина кога ќе се насобере нова активност, или секогаш кога ќе го допрете Изврши сега.",
     "dreamReportScheduled": "Закажано",
     "dreamReportManual": "Рачно",
     "dreamReportFailed": "Неуспешно ({error})",
@@ -12075,6 +12076,9 @@
     "referralClaimShort": "Преземи",
     "paymentDeclinedTitle": "Вашата картичка е одбиена",
     "paymentDeclinedMonthlyMessage": "Ажурирајте ја картичката или вратете го {plan} за {price} месечно",
+    "paymentDeclinedAutoMonthlyMessage": "Вашето годишно плаќање од {yearly} не помина. На {date} или потоа ќе ве префрлиме на месечниот план за {monthly} месечно. Ажурирајте ја картичката за да останете на годишниот, или откажете во {settings}.",
+    "monthlyMoveTitle": "Сега сте на месечниот план",
+    "monthlyMoveMessage": "На {date} беа наплатени {price} и планот се обновува месечно. Откажете во {settings}. За враќање на парите, пишете на {email}.",
     "trialChargeDeclinedMessage": "Вашиот Omi план не започна. Ажурирајте ја картичката за да го вклучите.",
     "paymentDeclinedMessage": "Ажурирајте ја картичката за да го вратите {plan}",
     "hasLinkedTasksLabel": "Има поврзани задачи",
@@ -12126,6 +12130,7 @@
     "finishBackToHome": "Назад кон почетна",
     "conversationSummaryWhenItEnds": "Резиме кога ќе заврши овој разговор",
     "deviceUploadsWaitingOnServer": "Подигнувања што чекаат на серверот",
+    "syncSectionUploaded": "Прикачени",
     "deviceUploadsWaitingOnServerSubtitle": "Вашето аудио е безбедно на вашиот уред или телефон",
     "conversationSummaryThrough": "Резиме до {time}",
     "conversationRecentTranscript": "Скорешен транскрипт",
@@ -12294,7 +12299,7 @@
     "firstMemoryFreeTalkPhone": "Само зборувајте. Засега Omi слуша преку вашиот телефон.",
     "consentPromiseEncrypted": "Шифрирани при пренос и складирање.",
     "deviceUploadingQueue": "Се прикачува {duration}",
-    "voiceProfileRecordingInProgress": "Omi снима разговор во моментов. Прво завршете го, па вратете се за да го научите Omi на вашиот глас.",
+    "voiceProfileRecordingInProgress": "Omi снима разговор во моментов. Отворете го најгоре на Почетна и допрете „Крај разговор“, па вратете се за да го научите Omi на вашиот глас.",
     "speakerClipStop": "Запри го клипот",
     "localAudioKeepAlwaysSubtitle": "Секоја снимка останува на овој телефон.",
     "firstMemoryTranscriptPlaceholder": "Вашите зборови ќе се појавуваат тука додека зборувате.",
@@ -12403,6 +12408,8 @@
     "peopleDeletePartial": "Не можеа да се избришат сите: избришани се {deleted}/{total}. Обидете се повторно за останатите.",
     "voiceProfileEndToTeach": "Omi снима разговор во моментов. Завршете го, па Omi ќе го зачува како и обично и потоа ќе го слуша вашиот глас.",
     "voiceProfileEndAndTeach": "Заврши го разговорот и научи го",
+    "voiceProfileOmiPaused": "Вашиот Omi е паузиран. Продолжете со снимањето за да го научите Omi на вашиот глас.",
+    "voiceProfileCouldNotResume": "Снимањето не можеше да продолжи. Обидете се повторно.",
     "voiceProfileCouldNotEnd": "Разговорот не можеше да се заврши. Обидете се повторно.",
     "voiceSetupReadyEmpty": "Наведете нечие име во разговор и Omi ќе го научи гласот на таа личност",
     "storageOnThisPhone": "На овој телефон",
@@ -12614,6 +12621,11 @@
     "homeSampleConversationLine1": "Добар ден, од стоматолошката ординација сме. Мора да го поместиме вашето чистење во четврток.",
     "homeSampleConversationLine2": "Петок би можел да ми одговара. Ќе проверам и ќе ве повикам.",
     "homeSampleConversationLine3": "Во ред. Петок во 10 е слободно. Јавете се до среда и ќе го чуваме.",
+    "phoneOnlySavePreparing": "Подготовка {done} од {total}",
+    "phoneOnlySavePartial": "Зачувани: {saved} од {total} датотеки. Не можеа да се прочитаат: {failed}.",
+    "phoneOnlySaveNoSpace": "Нема доволно слободен простор. За зачувување на овој звук потребни се околу {gigabytes} GB.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 снимка не може да се поврзе со вашата сметка} other{{count} снимки не можат да се поврзат со вашата сметка}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{Можеби е од друга сметка користена на овој телефон.} other{Можеби се од друга сметка користена на овој телефон.}}",
     "phoneOnlyDownloadAll": "Преземи сè",
     "captureCheckSttKey": "Проверете го API клучот",
     "captureSttAudioRefused": "Дел од аудиото не е транскрибиран",
@@ -12684,5 +12696,10 @@
     "projectUseTask": "Користи ја оваа задача",
     "projectChooseTitle": "Избери задача",
     "projectCreatedFeedback": "Проектот е креиран",
-    "taskProjectPickerTitle": "Проект"
+    "taskProjectPickerTitle": "Проект",
+    "syncDetailsWaitingToUpload": "Се чека подигнување",
+    "syncDetailsOnDeviceOnly": "Само на уред",
+    "dreamReportExplainer": "Dream ја средува вашата сметка во позадина. Ги поправа правописните грешки и погрешно слушнатите имиња во вашите разговори, ги спојува дупликатите и претвора она за што зборувате во спомени и предложени задачи.",
+    "dreamReportPassExplainer": "Секое извршување е еден премин: една проверка на тоа што се променило во вашата сметка од последниот пат. Сите промени на Dream можете да ги вратите во Скорешни промени.",
+    "googleTasksDueDateOnly": "Вашите задачи се синхронизираат со вашата Google Tasks сметка. Google Tasks го задржува датумот на краен рок, но не и времето, така што сопствените потсетници на Omi сепак ќе ве известат во времето што сте го поставиле."
 }

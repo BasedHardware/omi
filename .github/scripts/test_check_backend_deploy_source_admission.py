@@ -447,6 +447,12 @@ class WorkflowContractTests(unittest.TestCase):
                 'workerd helm must retain kubectl -n "$NAMESPACE" wait --for=condition=complete "job/$job" --timeout=150s',
             ),
             (
+                'jq -e --arg sha "$manifest_sha" \'.manifest_sha256 | test("^[0-9a-f]{64}$") and . == $sha\' <<< "$RECEIPT"',
+                "true",
+                'workerd helm must retain jq -e --arg sha "$manifest_sha" '
+                '\'.manifest_sha256 | test("^[0-9a-f]{64}$") and . == $sha\' <<< "$RECEIPT"',
+            ),
+            (
                 'if [[ "$REVISION" == 0 ]]; then',
                 "if false; then",
                 'workerd helm must retain if [[ "$REVISION" == 0 ]]; then',
@@ -564,7 +570,7 @@ class WorkflowContractTests(unittest.TestCase):
           case "$*" in
             template*) cat "$RUNNER_TEMP/target" ;;
             *history*) echo '[{"revision":7,"chart":"workerd-0.1.0","status":"deployed"}]' ;;
-            *'get manifest'*) echo 'kind: Deployment' ;;
+            *'get manifest'*) cat "$RUNNER_TEMP/manifest" ;;
             *'get values'*) echo "$VALUES" ;;
             *) return 1 ;;
           esac
@@ -573,6 +579,8 @@ class WorkflowContractTests(unittest.TestCase):
           case "$*" in
             'create --dry-run=client'*) cat ;;
             *'get deployment/'*) cat "$RUNNER_TEMP/live" ;;
+            *'wait --for=condition=Ready externalsecret/prod-omi-backend-external-secret'*) return "$WAIT" ;;
+            *'get secret prod-omi-backend-secrets -o json'*) cat "$RUNNER_TEMP/keys" ;;
             *'create -f -'*) cat > "$RUNNER_TEMP/job" ;;
             *'wait --for=condition=complete'*) return "$WAIT" ;;
             *) return 1 ;;
@@ -601,9 +609,10 @@ class WorkflowContractTests(unittest.TestCase):
                        VALUES=json.dumps({"image": {"digest": digest}}))
             (root / "live").write_text(json.dumps(live))
             (root / "target").write_text(json.dumps(live).replace(digest, target))
+            (root / "manifest").write_text("kind: Deployment\n")
 
             def run(step, **extra):
-                return subprocess.run(["bash", "-c", stubs + step["run"]], capture_output=True, text=True, env={**env, **extra})
+                return subprocess.run(["bash", "-c", stubs + step["run"]], cwd=ROOT, capture_output=True, text=True, env={**env, **extra})
 
             for extra in ({"REVISION": "6"}, {"VALUES": env["VALUES"].replace(digest, target)}):
                 self.assertNotEqual(run(preflight, **extra).returncode, 0)
@@ -634,6 +643,57 @@ class WorkflowContractTests(unittest.TestCase):
                     self.assertEqual(run(preflight, LISTENER_ADMISSION="enable-intake:" + "c" * 64).returncode, 0)
                 else:
                     self.assertEqual(run(preflight).returncode, 0)
+            # A running intake can gain the exact receipt bindings, without changing queue inputs.
+            current = json.loads(json.dumps(changed).replace(target, digest))
+            (root / "live").write_text(json.dumps(current))
+            bindings = [
+                {"name": "REDIS_DB_HOST", "valueFrom": {"configMapKeyRef": {"name": "prod-omi-backend-config", "key": "REDIS_DB_HOST"}}},
+                {"name": "REDIS_DB_PORT", "value": "13151"},
+                {"name": "REDIS_DB_PASSWORD", "valueFrom": {"secretKeyRef": {"name": "prod-omi-backend-secrets", "key": "REDIS_DB_PASSWORD"}}},
+                {"name": "OMI_FLAGS_FIRESTORE_PROJECT", "value": "based-hardware"},
+                {"name": "OMI_FLAGS_FIRESTORE_DATABASE", "value": "omi-flags"},
+            ]
+            values = yaml.safe_load((ROOT / "backend/charts/backend-secrets/prod_omi_backend_secrets_values.yaml").read_text())
+            keys = {entry["secretKey"]: "" for entry in values["externalSecret"]["secretKeys"]}
+            (root / "keys").write_text(json.dumps({"data": keys}))
+            inputs = changed["spec"]["template"]["spec"]["containers"][0]["env"]
+            inputs.extend(bindings)
+            candidate = json.dumps(changed)
+            (root / "target").write_text(candidate)
+            result = run(preflight)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for invalid in (candidate.replace("prod-omi-backend-secrets", "other"), candidate.replace("13151", "6379"),
+                            candidate.replace("omi-flags", "other"), candidate.replace("prod-omi-backend-config", "other")):
+                (root / "target").write_text(invalid)
+                self.assertNotEqual(run(preflight).returncode, 0)
+            inputs.append(bindings[0])
+            (root / "target").write_text(json.dumps(changed))
+            self.assertNotEqual(run(preflight).returncode, 0)
+            inputs.pop()
+            inputs.pop()
+            (root / "target").write_text(json.dumps(changed))
+            self.assertNotEqual(run(preflight).returncode, 0)
+            (root / "target").write_text(candidate)
+            (root / "live").write_text(json.dumps(live))
+            self.assertNotEqual(run(preflight).returncode, 0)
+            self.assertEqual(run(preflight, LISTENER_ADMISSION="enable-intake:" + "c" * 64).returncode, 0)
+            (root / "live").write_text(candidate.replace(target, digest))
+            self.assertEqual(run(preflight).returncode, 0)
+            del keys["REDIS_DB_PASSWORD"]
+            (root / "keys").write_text(json.dumps({"data": keys}))
+            self.assertNotEqual(run(preflight).returncode, 0)
+            # The stored rollback manifest is re-hashed right before install (WORKERD_PREWRITE manifest_sha256).
+            (root / "live").write_text(json.dumps(live))
+            self.assertEqual(run(recheck, RECEIPT=receipt).returncode, 0)
+            for manifest in ("kind: Deployment\nmetadata: {name: changed}\n", ""):
+                (root / "manifest").write_text(manifest)
+                result = run(recheck, RECEIPT=receipt)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Rollback manifest for revision 7", result.stderr)
+            (root / "manifest").write_text("kind: Deployment\n")
+            no_sha = json.loads(receipt)
+            no_sha["manifest_sha256"] = ""
+            self.assertNotEqual(run(recheck, RECEIPT=json.dumps(no_sha)).returncode, 0)
             (root / "live").write_text(json.dumps(live).replace("uid1", "uid2"))
             self.assertNotEqual(run(recheck, RECEIPT=receipt).returncode, 0)
 
@@ -1032,8 +1092,8 @@ class WorkflowContractTests(unittest.TestCase):
         self.mutate(
             root,
             CHECKER.MANUAL_WORKFLOW_PATH,
-            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow')\n",
-            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow') || true\n",
+            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow' || github.event.inputs.mode == 'apid-image-only' || github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback')\n",
+            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow' || github.event.inputs.mode == 'apid-image-only' || github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback') || true\n",
         )
         self.assertIn("manual source admission must use exactly the main-ref deploy condition", CHECKER.validate(root))
 
@@ -1292,8 +1352,8 @@ class WorkflowContractTests(unittest.TestCase):
         self.mutate(
             root,
             CHECKER.MANUAL_WORKFLOW_PATH,
-            "github.ref == 'refs/heads/main'",
-            "github.ref == 'refs/heads/release'",
+            "github.ref == 'refs/heads/main' &&\n      github.event.inputs.mode == 'repair-traffic-only'",
+            "github.ref == 'refs/heads/release' &&\n      github.event.inputs.mode == 'repair-traffic-only'",
         )
         self.assertIn("traffic-only repair must use exactly the main-ref recovery condition", CHECKER.validate(root))
 

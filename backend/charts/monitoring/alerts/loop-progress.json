@@ -479,7 +479,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "count_over_time((sum by (namespace, job, event, exception_type) (increase(omi_log_exception_events_total{project_id=\"based-hardware\",event!=\"_other\"}[5m])) > 0)[1h:5m])",
+          "expr": "count_over_time(((sum by (namespace, job, event, exception_type) (increase(omi_log_exception_events_total{project_id=\"based-hardware\",event!=\"_other\",exception_type!~\"Aborted|BatchPrivacyBlocked|DestructiveOperationInProgress|FirestoreContentionExhausted|ProjectionBlocked|ProjectionPredecessorPending|ProjectionReplay|SyncAssignmentConflict|SyncAssignmentSuperseded\"}[5m])) > 0) unless on (event, exception_type) (omi_log_exception_events_total{project_id=\"based-hardware\",event=\"batch_allowance_intake\",exception_type=~\"TimeoutError\"} or omi_log_exception_events_total{project_id=\"based-hardware\",event=\"batch_final_pass\",exception_type=~\"ReferenceUnavailable\"} or omi_log_exception_events_total{project_id=\"based-hardware\",event=\"batch_frontier_reseed\",exception_type=~\"DeadlineExceeded|ValueError\"} or omi_log_exception_events_total{project_id=\"based-hardware\",event=\"batch_identity_evidence\",exception_type=~\"IncompleteCoverage|PermissionError|ReferenceUnavailable\"} or omi_log_exception_events_total{project_id=\"based-hardware\",event=\"batch_provider_stt\",exception_type=~\"RuntimeError\"} or omi_log_exception_events_total{project_id=\"based-hardware\",event=\"episode_context_fallback\",exception_type=~\"TimeoutError\"} or omi_log_exception_events_total{project_id=\"based-hardware\",event=\"episode_default_context\",exception_type=~\"TimeoutError\"} or omi_log_exception_events_total{project_id=\"based-hardware\",event=\"occasion_retention\",exception_type=~\"RuntimeError\"} or omi_log_exception_events_total{project_id=\"based-hardware\",event=\"owner_identity_availability\",exception_type=~\"ValueError\"} or omi_log_exception_events_total{project_id=\"based-hardware\",event=\"refactor_shadow\",exception_type=~\"ValueError\"}))[1h:5m])",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -579,11 +579,11 @@
     "keep_firing_for": "0s",
     "annotations": {
       "summary": "One service logged the same event= and exception_type= pair in at least 11 of the last 12 five-minute buckets",
-      "threshold": "count_over_time((sum by (namespace, job, event, exception_type) (increase(omi_log_exception_events_total[5m])) > 0)[1h:5m]) >= 11, for 5m",
+      "threshold": "Same pair in >= 11 of the last 12 five-minute buckets, for 5m, excluding the expected types and pairs in charts/monitoring/error-loop-expected.json",
       "user_impact": "A loop is failing the same way on every pass; whatever it maintains (cleanup, projection, admission) is not getting done while the service looks healthy.",
-      "scope": "gmp-cloud-run: processes that import utils.metrics (Cloud Run backend, backend-sync, backend-sync-backfill, backend-integration; GKE backend-listen and pusher). The batch-pipeline-worker uses its own registry and is not covered. Counts only WARNING+ lines whose format string has a literal event= and an exception_type=.",
-      "verification": "Read the service's logs for event=<event> ... exception_type=<type> (labels on the alert). Agent tier for 48 hours from deploy, then promote with an allowlist of expected contention pairs (see the SCA-7910 backtest table).",
-      "safe_next_action": "Fix the failing step or, if the pair is expected contention, add it to this rule's allowlist in source. Do not mute the rule.",
+      "scope": "gmp-cloud-run: processes that import utils.metrics (Cloud Run backend, backend-sync, backend-sync-backfill, backend-integration; GKE backend-listen and pusher) and the GKE batch-pipeline-worker (registered in its health server). Counts only WARNING+ lines whose format string has a literal event= and an exception_type=. Expected types and pairs, each with a reason, are excluded from charts/monitoring/error-loop-expected.json.",
+      "verification": "Read the service's logs for event=<event> ... exception_type=<type> (labels on the alert). Standing pairs at the SCA-8084 triage each have an open issue or an entry in charts/monitoring/error-loop-expected.json. Agent tier until a 7-day replay fires only on pairs with an open issue.",
+      "safe_next_action": "Fix the failing step or, if the pair is an expected wait, add it with a reason to charts/monitoring/error-loop-expected.json and regenerate the expression (test_loop_progress_alerts prints it). Do not mute the rule.",
       "dashboard_url": "https://monitor.omi.me/d/d2d782ef-f537-46b8-969d-f73561ec7d07",
       "runbook": "backend/charts/monitoring/loop-progress-alarms.md"
     },

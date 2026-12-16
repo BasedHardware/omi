@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "ఇది {count} సంభాషణలను ఒకటిగా కలిపిస్తుంది. అన్ని కంటెంట్ విలీనం చేయబడుతుంది మరియు పునర్నిర్మించబడుతుంది.",
+    "mergeConversationsMessage": "ఇది {count} సంభాషణలను ఒకటిగా కలిపిస్తుంది. అసలు సంభాషణలు తొలగించబడతాయి, వాటిని పునరుద్ధరించడం సాధ్యం కాదు.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "ఈ కనెక్షన్ కోసం మళ్లీ సైన్ ఇన్ చేయాలి.",
     "mcpConnectionFailed": "MCP సర్వర్‌కు కనెక్ట్ చేయడం విఫలమైంది",
     "authorizingMcpServer": "అధికారం ఇస్తోంది…",
     "whereDidYouHearAboutOmi": "మీరు amin గురించి ఎలా తెలుసుకున్నారు?",
@@ -11223,7 +11224,7 @@
     "dreamReportIdle": "చూడడానికి ఇంకా కొత్తవి ఏమీ లేవు.",
     "dreamReportLoadFailed": "Dream నివేదికను లోడ్ చేయడం సాధ్యం కాలేదు.",
     "dreamReportEmptyTitle": "ఇంకా పాస్‌లు లేవు",
-    "dreamReportEmptyBody": "మీ ఖాతాలో ఏమి మారిందో Dream సుమారు గంటకు ఒకసారి చూస్తుంది.",
+    "dreamReportEmptyBody": "కొత్త యాక్టివిటీ పేరుకుపోయినప్పుడు లేదా మీరు “ఇప్పుడే రన్ చేయండి” నొక్కినప్పుడు, Dream నేపథ్యంలో ఒక పాస్‌ను అమలు చేస్తుంది.",
     "dreamReportScheduled": "షెడ్యూల్ చేసినది",
     "dreamReportManual": "మాన్యువల్",
     "dreamReportFailed": "విఫలమైంది ({error})",
@@ -12075,6 +12076,9 @@
     "referralClaimShort": "పొందండి",
     "paymentDeclinedTitle": "మీ కార్డ్ తిరస్కరించబడింది",
     "paymentDeclinedMonthlyMessage": "కార్డును అప్‌డేట్ చేయండి, లేదా {plan}ను నెలకు {price}తో తిరిగి పొందండి",
+    "paymentDeclinedAutoMonthlyMessage": "మీ {yearly} వార్షిక చెల్లింపు పూర్తి కాలేదు. {date} న లేదా ఆ తర్వాత మిమ్మల్ని నెలకు {monthly} ధర గల నెలవారీ ప్లాన్‌కు మారుస్తాము. వార్షిక ప్లాన్‌లో కొనసాగడానికి మీ కార్డ్‌ను అప్‌డేట్ చేయండి, లేదా {settings} లో రద్దు చేయండి.",
+    "monthlyMoveTitle": "మీరు ఇప్పుడు నెలవారీ ప్లాన్‌లో ఉన్నారు",
+    "monthlyMoveMessage": "{date} న {price} వసూలు చేయబడింది మరియు ఇది ప్రతి నెలా రెన్యూ అవుతుంది. {settings} లో రద్దు చేయండి. రీఫండ్ కోసం {email} కు రాయండి.",
     "trialChargeDeclinedMessage": "మీ Omi ప్లాన్ ప్రారంభం కాలేదు. దాన్ని ఆన్ చేయడానికి మీ కార్డ్‌ను అప్‌డేట్ చేయండి.",
     "paymentDeclinedMessage": "{plan} తిరిగి పొందడానికి కార్డును అప్‌డేట్ చేయండి",
     "hasLinkedTasksLabel": "లింక్ చేసిన పనులు ఉన్నాయి",
@@ -12126,6 +12130,7 @@
     "finishBackToHome": "హోమ్‌కు తిరిగి వెళ్లండి",
     "conversationSummaryWhenItEnds": "ఈ సంభాషణ ముగిసినప్పుడు సారాంశం",
     "deviceUploadsWaitingOnServer": "అప్‌లోడ్‌లు సర్వర్‌పై వేచి ఉన్నాయి",
+    "syncSectionUploaded": "అప్‌లోడ్ అయ్యాయి",
     "deviceUploadsWaitingOnServerSubtitle": "మీ ఆడియో మీ డివైస్ లేదా ఫోన్‌లో సురక్షితంగా ఉంది",
     "conversationSummaryThrough": "{time} వరకు సారాంశం",
     "conversationRecentTranscript": "ఇటీవలి ట్రాన్‌స్క్రిప్ట్",
@@ -12294,7 +12299,7 @@
     "firstMemoryFreeTalkPhone": "మాట్లాడండి చాలు. ప్రస్తుతానికి Omi మీ ఫోన్ ద్వారా వింటోంది.",
     "consentPromiseEncrypted": "పంపేటప్పుడు, నిల్వ చేసినప్పుడు గుప్తీకరించబడతాయి.",
     "deviceUploadingQueue": "{duration} అప్‌లోడ్ అవుతోంది",
-    "voiceProfileRecordingInProgress": "Omi ప్రస్తుతం సంభాషణను రికార్డ్ చేస్తోంది. ముందుగా దాన్ని ముగించి, ఆపై మీ స్వరాన్ని Omiకి నేర్పించడానికి తిరిగి రండి.",
+    "voiceProfileRecordingInProgress": "Omi ప్రస్తుతం సంభాషణను రికార్డ్ చేస్తోంది. హోమ్ పైభాగంలో దాన్ని తెరిచి “సంభాషణను ముగించండి” నొక్కండి, ఆపై మీ స్వరాన్ని Omiకి నేర్పించడానికి తిరిగి రండి.",
     "speakerClipStop": "క్లిప్‌ను ఆపండి",
     "localAudioKeepAlwaysSubtitle": "ప్రతి రికార్డింగ్ ఈ ఫోన్‌లోనే ఉంటుంది.",
     "firstMemoryTranscriptPlaceholder": "మీరు మాట్లాడుతుండగా మీ మాటలు ఇక్కడ కనిపిస్తాయి.",
@@ -12403,6 +12408,8 @@
     "peopleDeletePartial": "అందరినీ తొలగించలేకపోయాం: {deleted}/{total} తొలగించారు. మిగిలినవారి కోసం మళ్లీ ప్రయత్నించండి.",
     "voiceProfileEndToTeach": "Omi ప్రస్తుతం ఒక సంభాషణను రికార్డ్ చేస్తోంది. దాన్ని ముగించండి; Omi ఎప్పటిలాగే సేవ్ చేసి, ఆ తర్వాత మీ స్వరం కోసం వింటుంది.",
     "voiceProfileEndAndTeach": "సంభాషణను ముగించి Omiకి నేర్పండి",
+    "voiceProfileOmiPaused": "మీ Omi పాజ్ చేయబడింది. Omiకి మీ స్వరాన్ని నేర్పించడానికి రికార్డింగ్‌ను కొనసాగించండి.",
+    "voiceProfileCouldNotResume": "రికార్డింగ్‌ను మళ్లీ ప్రారంభించలేకపోయింది. మళ్లీ ప్రయత్నించండి.",
     "voiceProfileCouldNotEnd": "సంభాషణను ముగించలేకపోయింది. మళ్లీ ప్రయత్నించండి.",
     "voiceSetupReadyEmpty": "సంభాషణలో ఎవరి పేరైనా చెప్పండి, Omi వారి స్వరాన్ని నేర్చుకుంటుంది",
     "storageOnThisPhone": "ఈ ఫోన్‌లో",
@@ -12614,6 +12621,11 @@
     "homeSampleConversationLine1": "నమస్తే, డెంటల్ క్లినిక్ నుంచి మాట్లాడుతున్నాం. మీ గురువారం శుభ్రత సమయాన్ని మార్చాల్సి ఉంది.",
     "homeSampleConversationLine2": "శుక్రవారం కుదరవచ్చు. చూసి మళ్లీ కాల్ చేస్తాను.",
     "homeSampleConversationLine3": "సరే. శుక్రవారం 10 గంటలు ఖాళీగా ఉంది. బుధవారం లోపు కాల్ చేయండి, మేము దాన్ని ఉంచుతాం.",
+    "phoneOnlySavePreparing": "సిద్ధమవుతోంది {done}/{total}",
+    "phoneOnlySavePartial": "సేవ్ చేసినవి: {saved}/{total} ఫైళ్లు. చదవలేనివి: {failed}.",
+    "phoneOnlySaveNoSpace": "తగినంత ఖాళీ స్థలం లేదు. ఈ ఆడియోను సేవ్ చేయడానికి సుమారు {gigabytes} GB ఖాళీ స్థలం కావాలి.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 రికార్డింగ్‌ను మీ ఖాతాతో సరిపోల్చలేకపోయాం} other{{count} రికార్డింగ్‌లను మీ ఖాతాతో సరిపోల్చలేకపోయాం}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{ఇది ఈ ఫోన్‌లో ఉపయోగించిన వేరే ఖాతాకు చెందినది కావచ్చు.} other{ఇవి ఈ ఫోన్‌లో ఉపయోగించిన వేరే ఖాతాకు చెందినవి కావచ్చు.}}",
     "phoneOnlyDownloadAll": "అన్నింటినీ డౌన్‌లోడ్ చేయండి",
     "captureCheckSttKey": "API కీని తనిఖీ చేయండి",
     "captureSttAudioRefused": "కొంత ఆడియో ట్రాన్స్‌క్రైబ్ కాలేదు",
@@ -12684,5 +12696,10 @@
     "projectUseTask": "ఈ పనిని ఉపయోగించండి",
     "projectChooseTitle": "పనిని ఎంచుకోండి",
     "projectCreatedFeedback": "ప్రాజెక్ట్ సృష్టించబడింది",
-    "taskProjectPickerTitle": "ప్రాజెక్ట్"
+    "taskProjectPickerTitle": "ప్రాజెక్ట్",
+    "syncDetailsWaitingToUpload": "అప్‌లోడ్ కోసం వేచి ఉంది",
+    "syncDetailsOnDeviceOnly": "డివైస్‌లో మాత్రమే",
+    "dreamReportExplainer": "Dream మీ ఖాతాను నేపథ్యంలో శుభ్రంగా ఉంచుతుంది. ఇది మీ సంభాషణల్లోని టైపోలను మరియు తప్పుగా విన్న పేర్లను సరిచేస్తుంది, నకిలీలను విలీనం చేస్తుంది, మరియు మీరు మాట్లాడే విషయాలను జ్ఞాపకాలు మరియు సూచించిన పనులుగా మారుస్తుంది.",
+    "dreamReportPassExplainer": "ప్రతి రన్ అనేది ఒక పాస్: గత పాస్ తర్వాత మీ ఖాతాలో మారిన వాటిపై ఒక తనిఖీ. Dream చేసిన ఏదైనా మార్పును మీరు ఇటీవలి మార్పుల్లో అన్‌డూ చేయవచ్చు.",
+    "googleTasksDueDateOnly": "మీ పనులు మీ Google Tasks ఖాతాలోకి సమకాలీకరించబడతాయి. Google Tasks గడువు తేదీని మాత్రమే ఉంచుతుంది, సమయాన్ని కాదు; అందుకే మీరు సెట్ చేసిన సమయంలోనే Omi స్వంత రిమైండర్‌లు మిమ్మల్ని ఇప్పటికీ గుర్తు చేస్తాయి."
 }

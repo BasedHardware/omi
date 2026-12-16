@@ -1,0 +1,229 @@
+// Synchronous `wal_index.sqlite` operations, each opening its own short-lived
+// connection. Callers run them through `offUiIsolate(..., threshold: 0)`: a
+// synchronous=FULL commit fsyncs, and that must never stall the UI isolate.
+// omi-perf-allow comments below mark file I/O that only ever runs in those isolates.
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:omi/services/wals/custody_index.dart';
+import 'package:omi/services/wals/live_wal_receipt.dart';
+import 'package:omi/services/wals/wal_sqlite_store.dart';
+import 'package:omi/utils/off_ui_isolate.dart';
+import 'package:omi/utils/wal_index_journal.dart';
+import 'package:omi/utils/wal_index_row.dart';
+
+String walSqlitePath(String documentsPath) => '$documentsPath/${WalSqliteStore.fileName}';
+
+/// The JSON file name `PendantCustodyStore` uses for a device's checkpoint.
+String pendantCustodyFileName(String deviceId) => 'custody_${deviceId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_')}.json';
+
+const pendantCustodyDirectoryName = 'pendant_ring_custody';
+const pendantCustodyFileVersion = 1;
+
+T withWalSqliteStore<T>(String path, T Function(WalSqliteStore store) use, {bool create = false}) {
+  final store = WalSqliteStore.open(path, create: create);
+  try {
+    return use(store);
+  } finally {
+    store.dispose();
+  }
+}
+
+/// True when [path] exists and holds the authoritative index.
+/// Throws when [path] exists but cannot be opened or read so callers never
+/// mistake a busy/unreadable SQLite store for a non-authoritative one.
+bool walSqliteAuthoritativeSync(String path) {
+  // omi-perf-allow: sync-file-io -- runs in a wal_sqlite isolate.
+  if (!File(path).existsSync()) return false;
+  return withWalSqliteStore(path, (store) => store.authoritative);
+}
+
+/// Three-valued authority probe used during error recovery:
+/// - `true`: store exists and is authoritative;
+/// - `false`: store does not exist, or exists and explicitly reports non-authoritative;
+/// - `null`: store exists but could not be opened/read (fail closed — never treat as non-authoritative).
+bool? walSqliteAuthorityStateSync(String path) {
+  // omi-perf-allow: sync-file-io -- runs in a wal_sqlite isolate.
+  if (!File(path).existsSync()) return false;
+  try {
+    return withWalSqliteStore(path, (store) => store.authoritative);
+  } catch (_) {
+    return null;
+  }
+}
+
+/// One-shot import (see [WalSqliteStore.migrateFromJson]); false when the store
+/// was already authoritative.
+({bool imported, int rows, int generation}) walSqliteImportSync(String path, List<Map<String, dynamic>> rows) =>
+    withWalSqliteStore(path, (store) {
+      final imported = store.migrateFromJson(rows);
+      return (imported: imported, rows: store.rowCount, generation: store.generation);
+    }, create: true);
+
+/// Writes the store back to the JSON files and hands authority back to them.
+/// Everything happens inside one IMMEDIATE transaction: no engine can commit
+/// between the export and the marker. A crash before the marker commits leaves
+/// the store authoritative, and the next kill-switch launch writes again.
+bool walSqliteRelinquishSync(String documentsPath, {int? nowMs}) {
+  final path = walSqlitePath(documentsPath);
+  // omi-perf-allow: sync-file-io -- runs in a wal_sqlite isolate.
+  if (!File(path).existsSync()) return false;
+  return withWalSqliteStore(path, (store) {
+    return store.relinquish((rows, checkpoints) {
+      final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+      final index = jsonEncode({'version': 1, 'timestamp': now, 'wals': rows});
+      // Both generations hold the same rows, as after two serial JSON saves.
+      for (final name in ['wals_backup.json', 'wals.json']) {
+        _writeDurably('$documentsPath/$name', index);
+      }
+      // The journal names the JSON snapshot it extends; that snapshot is gone.
+      final main = '$documentsPath/wals.json';
+      for (final journal in [walIndexJournalPath(main), '${walIndexJournalPath(main)}.tmp']) {
+        final file = File(journal);
+        // omi-perf-allow: sync-file-io -- runs in a wal_sqlite isolate.
+        if (file.existsSync()) file.deleteSync();
+      }
+      if (checkpoints.isEmpty) return;
+      final directory = Directory('$documentsPath/$pendantCustodyDirectoryName');
+      // omi-perf-allow: sync-file-io -- runs in a wal_sqlite isolate.
+      directory.createSync(recursive: true);
+      for (final entry in checkpoints.entries) {
+        _writeDurably('${directory.path}/${pendantCustodyFileName(entry.key)}', jsonEncode(entry.value));
+      }
+    }, nowMs: nowMs);
+  });
+}
+
+void _writeDurably(String target, String body) {
+  final tmp = File('$target.tmp');
+  // omi-perf-allow: sync-file-io -- runs in a wal_sqlite isolate.
+  tmp.writeAsStringSync(body, flush: true);
+  // omi-perf-allow: sync-file-io -- runs in a wal_sqlite isolate.
+  tmp.renameSync(target);
+}
+
+/// The custody and receipt projection of one stored row, exactly as the JSON
+/// index worker projects it.
+WalRowProjection projectWalSqliteRow(Map<String, dynamic> row) {
+  CustodyIndexRow? custody;
+  try {
+    custody = CustodyIndexRow.project(decodeWalIndexRow(row));
+  } catch (_) {
+    // An undecodable row grants no custody; its receipt binding stays unreadable.
+  }
+  return (custody: custody, receipt: LiveWalReceipt.retirementCandidate(row, readable: custody != null));
+}
+
+typedef WalSqliteProjections = ({int generation, List<String> keys, List<WalRowProjection> rows});
+
+/// Every row's projection, read in one snapshot with the generation it reflects.
+WalSqliteProjections walSqliteProjectionsSync(String path) => withWalSqliteStore(path, (store) {
+      return store.snapshot(() {
+        final keyed = store.allKeyedRows();
+        return (
+          generation: store.generation,
+          keys: [for (final (key, _) in keyed) key],
+          rows: [for (final (_, row) in keyed) projectWalSqliteRow(row)],
+        );
+      });
+    });
+
+/// Basenames every row names, as [LiveWalReceipt.indexedBasenames] reads them
+/// from the JSON generations.
+Set<String> walSqliteReferencedBasenamesSync(String path, {Set<String> exceptOwners = const {}}) =>
+    withWalSqliteStore(path, (store) => store.referencedBasenames(exceptOwners: exceptOwners));
+
+/// Result of a pendant checkpoint operation against the store: [handled] false
+/// means the store is not authoritative and the caller uses the JSON file.
+typedef WalSqliteCheckpointRead = ({bool handled, Map<String, dynamic>? payload});
+
+/// Loads a device checkpoint. The first read of a device without a row imports
+/// its JSON file (left on disk as the rollback copy); a row always wins over it.
+WalSqliteCheckpointRead walSqliteLoadCheckpointSync(String documentsPath, String deviceId) {
+  final path = walSqlitePath(documentsPath);
+  if (!walSqliteAuthoritativeSync(path)) return (handled: false, payload: null);
+  return withWalSqliteStore(path, (store) {
+    return store.transaction(() {
+      if (!store.authoritative) return (handled: false, payload: null);
+      final stored = store.custodyCheckpoint(deviceId);
+      if (stored != null) return (handled: true, payload: stored);
+      final file = File('$documentsPath/$pendantCustodyDirectoryName/${pendantCustodyFileName(deviceId)}');
+      Map<String, dynamic>? imported;
+      try {
+        // omi-perf-allow: sync-file-io -- runs in a wal_sqlite isolate.
+        if (file.existsSync()) {
+          // omi-perf-allow: sync-file-io -- runs in a wal_sqlite isolate.
+          final decoded = jsonDecode(file.readAsStringSync());
+          if (decoded is Map<String, dynamic>) imported = decoded;
+        }
+      } catch (_) {
+        // An unreadable legacy file is no checkpoint, as in the JSON store.
+      }
+      if (imported != null) {
+        final version = imported['version'];
+        store.importCustodyCheckpoint(deviceId, version is int ? version : 0, imported);
+      }
+      return (handled: true, payload: imported);
+    });
+  });
+}
+
+/// Saves a device checkpoint; false when the caller must use the JSON file.
+bool walSqliteSaveCheckpointSync(String documentsPath, String deviceId, Map<String, dynamic> payload) {
+  final path = walSqlitePath(documentsPath);
+  if (!walSqliteAuthoritativeSync(path)) return false;
+  return withWalSqliteStore(path, (store) {
+    return store.transaction(() {
+      if (!store.authoritative) return false;
+      store.putCustodyCheckpoint(deviceId, pendantCustodyFileVersion, payload);
+      return true;
+    });
+  });
+}
+
+/// Deletes a device checkpoint. The JSON copy goes too, so a later first read
+/// cannot import a checkpoint the store already deleted.
+bool walSqliteDeleteCheckpointSync(String documentsPath, String deviceId) {
+  final path = walSqlitePath(documentsPath);
+  if (!walSqliteAuthoritativeSync(path)) return false;
+  return withWalSqliteStore(path, (store) {
+    return store.transaction(() {
+      if (!store.authoritative) return false;
+      final file = File('$documentsPath/$pendantCustodyDirectoryName/${pendantCustodyFileName(deviceId)}');
+      // omi-perf-allow: sync-file-io -- runs in a wal_sqlite isolate.
+      if (file.existsSync()) file.deleteSync();
+      store.deleteCustodyCheckpoint(deviceId);
+      return true;
+    });
+  });
+}
+
+// PendantCustodyStore entry points. [directory] is its pendant_ring_custody
+// folder; the store sits in the documents folder above it. While the store is
+// authoritative a save is one FULL-sync row write off the UI isolate instead of
+// a temp-file rewrite; otherwise these answer null/false and the JSON file
+// stays the checkpoint. A missing store costs one stat, no isolate.
+Future<T?> _pendantCheckpointSqlite<T>(Directory directory, T? Function(String documents) run, String debugName) async {
+  final segments = directory.uri.pathSegments.where((s) => s.isNotEmpty);
+  if (segments.isEmpty || segments.last != pendantCustodyDirectoryName) return null;
+  final documents = directory.parent.path;
+  if (!await File(walSqlitePath(documents)).exists()) return null;
+  return offUiIsolate(() => run(documents), size: 1, threshold: 0, debugName: debugName);
+}
+
+/// Null: use the JSON file. Otherwise the stored (or just imported) payload.
+Future<({Map<String, dynamic>? payload})?> loadPendantCheckpointFromSqlite(Directory directory, String deviceId) =>
+    _pendantCheckpointSqlite(directory, (documents) {
+      final read = walSqliteLoadCheckpointSync(documents, deviceId);
+      return read.handled ? (payload: read.payload) : null;
+    }, 'pendant_custody_sqlite_load');
+
+Future<bool> savePendantCheckpointToSqlite(Directory directory, String deviceId, Map<String, dynamic> body) async =>
+    await _pendantCheckpointSqlite(directory, (documents) => walSqliteSaveCheckpointSync(documents, deviceId, body),
+        'pendant_custody_sqlite_save') ==
+    true;
+
+Future<bool> deletePendantCheckpointFromSqlite(Directory directory, String deviceId) async =>
+    await _pendantCheckpointSqlite(directory, (documents) => walSqliteDeleteCheckpointSync(documents, deviceId),
+        'pendant_custody_sqlite_delete') ==
+    true;

@@ -1,7 +1,7 @@
 name: Mobile rollout watch
 
 # The intraday half of the self-driving mobile release conveyor (SCA-6956).
-# Runs every 4 hours to evaluate active production rollouts on iOS and Android
+# Runs every 2 hours to evaluate active production rollouts on iOS and Android
 # independently through the unified deterministic health gate
 # (`app/scripts/mobile_release_health.py`: Play Vitals crash/ANR + Crashlytics
 # BQ hook + reweighted PostHog capture health):
@@ -18,7 +18,7 @@ name: Mobile rollout watch
 
 on:
   schedule:
-    - cron: "0 1,5,9,13,17,21 * * *"
+    - cron: "0 1-23/2 * * *"
   workflow_dispatch:
     inputs:
       platform:
@@ -41,6 +41,7 @@ on:
 concurrency:
   group: mobile-release-control-plane
   cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: read
