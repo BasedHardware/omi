@@ -24,6 +24,7 @@ import (
 
 // Store composes workerd's stores without introducing a second admission ledger.
 type Store struct {
+	Waits                            WaitPolicy
 	Docs                             *docstore.Store
 	Clock                            clock.Clock
 	Stage, ProtectedUID              string
