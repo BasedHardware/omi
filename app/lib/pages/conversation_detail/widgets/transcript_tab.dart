@@ -399,11 +399,12 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
     final canPlayClips = widget.playbackController != null &&
         conversation.hasAudio() &&
         conversation.v3?.tileState != ConversationTileState.live;
+    final voiceLines = provider.voiceSegmentsFor(segmentId, speakerId);
     showNameSpeakerSheet(
       context,
       speakerId: speakerId,
       segmentId: segmentId,
-      segments: provider.voiceSegmentsFor(segmentId, speakerId),
+      segments: voiceLines,
       wholeRecording: true,
       recordingCoverageComplete: () =>
           provider.recordingCoverageComplete && provider.recordingVoiceFor(segmentId) != null,
@@ -414,7 +415,8 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
       unresolvedSpeakers: provider.conversation.speakerResolution?.status == 'unavailable',
       clipPlayback: canPlayClips ? widget.playbackController : null,
       playableSegmentIds: canPlayClips ? {for (final line in conversation.transcriptSegments) line.id} : null,
-      defaultApplyToSpeaker: false,
+      // An unnamed line whose voice no one else is named on starts on the whole voice.
+      defaultApplyToSpeaker: wholeVoiceByDefault(voiceLines, segmentId),
       onSpeakerAssigned: (speakerId, personId, personName, segmentIds, applyToSpeaker) async {
         return _startSpeakerAssignment(
           provider,
