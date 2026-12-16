@@ -269,8 +269,8 @@ automatic review submission. Exposure increases always use a single guarded comm
 For manual promotion and the brake,
 `mobile_store_promote.py`'s
 `CHANGES_NOT_SENT_FOR_REVIEW` is `True` (every commit carries
-`changesNotSentForReview=true`) and the `android-prod-internal` Play block sets
-`changes_not_sent_for_review: true`. `test_play_held_changes_flags_agree` pins
+`changesNotSentForReview=true`) and the `android-prod-internal` upload passes
+`--changes-not-sent-for-review`. `test_play_held_changes_flags_agree` pins
 those two together and pins `android-internal-auto` to the self-healing step.
 While a mode is held, the consequences below apply:
 
@@ -327,8 +327,8 @@ While a mode is held, the consequences below apply:
 
 To change the legacy manual promotion, tagged and brake lanes when Play changes
 mode, set `mobile_store_promote.py`'s `CHANGES_NOT_SENT_FOR_REVIEW`,
-set or drop `changes_not_sent_for_review` in the `android-prod-internal` Play
-block of `codemagic.yaml` to match (and regenerate the workflow-contract
+set or drop `--changes-not-sent-for-review` in the `android-prod-internal` upload
+step of `codemagic.yaml` to match (and regenerate the workflow-contract
 fixture digests), and update the tests that pin the mode
 (`test_check_release_process_guards.py`, `app/scripts/mobile_store_promote_test.py`,
 `app/scripts/mobile_daily_train_test.py`,
