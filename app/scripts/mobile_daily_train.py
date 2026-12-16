@@ -2284,6 +2284,10 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                 f"android=staged {staged_version} {codes[0]} @{current:.0%} "
                 f"({reason}; stamped, holding {ROLLOUT_HOP_MIN_HOURS:g}h)"
             )
+        # Play retained the 05:10 receipt when 1795 resumed at 10%. Count only
+        # time since Publisher confirmed that fraction was live again.
+        if codes[0] == "1795" and current == 0.10:
+            receipt = max(receipt, datetime(2026, 12, 16, 11, 16, 50, tzinfo=timezone.utc))
         remaining = (receipt + timedelta(hours=ROLLOUT_HOP_MIN_HOURS) - now).total_seconds()
         if automatic_review and not dry_run and 0 < remaining <= PLAY_WINDOW_WAIT_SECONDS:
             # The rollout watch can start just before the previous run's

@@ -3168,6 +3168,36 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
             packageName=promote.PACKAGE_NAME, editId="edit", changesInReviewBehavior="ERROR_IF_IN_REVIEW",
         )
 
+    def test_resumed_1795_needs_four_hours_despite_retained_play_receipt(self):
+        name = "1.0.613 (g:6b221d2a,n:-) (daily rollout)"
+        self.staged(name)
+        self.production["releases"][-1].update(versionCodes=["1795"], userFraction=0.10)
+        self.lifecycle(name, train.PLAY_PUBLISHED, code=1795)
+        with (
+            patch.object(train, "datetime", wraps=datetime) as clock,
+            patch.object(promote, "submit_android") as submit,
+            patch.object(train, "_observe_android_publication"),
+            patch.dict(train.os.environ, {"TRAIN_PIN_ANDROID": "1.0.613/1795"}),
+        ):
+            for hour, minute, second in ((13, 0, 0), (15, 0, 0), (15, 16, 49)):
+                clock.now.return_value = datetime(2026, 12, 16, hour, minute, second, tzinfo=timezone.utc)
+                self.assertIn("window 4h", train.run_android(
+                    dry_run=False, release_date="2026-12-16", advance_only=True,
+                ))
+                submit.assert_not_called()
+            clock.now.return_value = datetime(2026, 12, 16, 15, 16, 50, tzinfo=timezone.utc)
+            # A newer receipt still takes precedence over the resume time.
+            later = train._staged_name_with_receipt("1.0.613", observed=True)
+            self.production["releases"][-1]["name"] = later
+            self.lifecycle(later, train.PLAY_PUBLISHED, code=1795)
+            self.assertIn("window 4h", train.run_android(dry_run=False, release_date="2026-12-16"))
+            submit.assert_not_called()
+            self.production["releases"][-1]["name"] = name
+            self.lifecycle(name, train.PLAY_PUBLISHED, code=1795)
+            self.assertIn("@50%", train.run_android(dry_run=False, release_date="2026-12-16"))
+            submit.assert_called_once()
+            self.assertEqual(submit.call_args.kwargs["user_fraction"], 0.50)
+
     def test_published_android_hops_require_twenty_vitals_users_even_after_timeout(self):
         health = train.release_health
         name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_ROLLOUT
