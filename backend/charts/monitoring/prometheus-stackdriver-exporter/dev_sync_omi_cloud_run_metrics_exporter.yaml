@@ -10,17 +10,20 @@ fullnameOverride: "dev-omi-cloud-run-sync-metrics-exporter"
 # <env>-omi-cloud-run-metrics-exporter imports everything else from the other
 # Cloud Run services. Both are scraped as job cloud-run-application-metrics.
 #
-# Add a family here only with the consumer that reads it from these services:
+# Add a family here only with the consumer that reads it from these services.
+# Families every in-cluster reader of which was moved to the gmp-cloud-run
+# datasource are not imported (2026-12-15, SCA-3881): the allowance,
+# finalization dead-letter, cap-recovery, conversation-duration and the held-content
+# families other than the snapshot clock. Read those from GMP (gmp-cloud-run).
+# Consumers:
 #   omi_sync_{dispatch_attempts,upload,transcription_job,intake}  backend-sync alerts, Core Features, resilience-fallbacks
 #   omi_journey_*, omi_client_journey_* journey SLO alerts, Core Features
 #   omi_owner_recognition_conversations owner-recognition alerts (surface="sync")
-#   omi_conversation_duration_seconds,
 #   omi_conversation_relevance_decision_total Core Features hourly discard share by service/trigger
 #   omi_conversation_summary_vector_upserts  Core Features
 #   omi_firestore_documents_per_operation    Firestore read-amplification alert
 #   omi_capture_finalization_*          resilience alert, Core Features
-#   omi_held_content_*                  held-content ramp gates (#22840 runbook)
-#   omi_stt_cap_recovery_reconciliation_total  cap-hold recovery outcomes
+#   omi_held_content_fleet_snapshot_timestamp_seconds  held-content snapshot freshness alert
 #   omi_queue_oldest_ready_*            resilience queue-age alert
 # A trailing slash pins one family (types are prometheus.googleapis.com/<name>/<kind>).
 # Measured 2026-10-16 with the omi_sync_ blanket prefix: 43 types, ~6.1k series
@@ -35,7 +38,6 @@ stackdriver:
       # Shared timeliness leader: batch-timeliness, held-backlog and drain alerts,
       # plus over-SLA counts and staged-input clock diagnostics.
       - 'prometheus.googleapis.com/omi_batch_timeliness_'
-      - 'prometheus.googleapis.com/omi_batch_allowance_held_units/'
       - 'prometheus.googleapis.com/omi_batch_held_oldest_age_seconds/'
       - 'prometheus.googleapis.com/omi_batch_projection_drain_oldest_age_seconds/'
       - 'prometheus.googleapis.com/omi_batch_staged_input_clock_invalid_total/'
@@ -50,9 +52,6 @@ stackdriver:
       - 'prometheus.googleapis.com/omi_batch_record_dead_letter_total/'
       - 'prometheus.googleapis.com/omi_batch_record_dead_letter_units/'
       - 'prometheus.googleapis.com/omi_batch_record_dead_letter_observed_at_seconds/'
-      # Terminal listen finalization dead-letters by bounded cause class. Consumer: the
-      # capture-reliability run (2026-11-12) dead-letter read; no dashboard tile reads it yet.
-      - 'prometheus.googleapis.com/omi_conversation_finalization_dead_letter_total/'
       # Backlog state machine alerts (charts/monitoring/alerts/backlog-state-machine.json).
       - 'prometheus.googleapis.com/omi_backlog_state_transitions_total/'
       - 'prometheus.googleapis.com/omi_capture_retry_cap_total/'
@@ -75,13 +74,11 @@ stackdriver:
       - 'prometheus.googleapis.com/omi_journey_'
       - 'prometheus.googleapis.com/omi_client_journey_'
       - 'prometheus.googleapis.com/omi_owner_recognition_conversations_total/'
-      - 'prometheus.googleapis.com/omi_conversation_duration_seconds/'
       - 'prometheus.googleapis.com/omi_conversation_relevance_decision_total/'
       - 'prometheus.googleapis.com/omi_conversation_summary_vector_upserts_total/'
       - 'prometheus.googleapis.com/omi_firestore_documents_per_operation/'
       - 'prometheus.googleapis.com/omi_capture_finalization_'
-      - 'prometheus.googleapis.com/omi_held_content_'
-      - 'prometheus.googleapis.com/omi_stt_cap_recovery_reconciliation_total/'
+      - 'prometheus.googleapis.com/omi_held_content_fleet_snapshot_timestamp_seconds/'
       - 'prometheus.googleapis.com/omi_queue_oldest_ready_'
       # Stuck-state census (SCA-2119): every registered batch stock's exact count and
       # oldest-age reading, plus the census's own snapshot and per-stock freshness
