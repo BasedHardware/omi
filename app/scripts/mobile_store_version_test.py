@@ -279,7 +279,7 @@ class MobileStoreVersionTests(unittest.TestCase):
                 plan = store.resolve_next_release("android", "1.0.543+992", values)
                 self.assertEqual((plan.version, plan.build_number), (expected, 1783))
 
-    def test_play_floor_follows_active_releases_in_numeric_order(self) -> None:
+    def test_play_floor_includes_halted_releases_and_ignores_drafts(self) -> None:
         production = store.parse_play_production_output(json.dumps({
             "track": "production",
             "releases": [
@@ -289,7 +289,23 @@ class MobileStoreVersionTests(unittest.TestCase):
                 {"name": "1.0.11", "versionCodes": ["91"], "status": "halted"},
             ],
         }))
-        self.assertEqual((production.version, production.build_number), ("1.0.10", 90))
+        self.assertEqual((production.version, production.build_number), ("1.0.11", 91))
+
+    def test_android_replacement_clears_halted_version_even_with_newer_internal_code(self) -> None:
+        values = snapshots(
+            tf=store.StoreSnapshot.available("testflight", "1.0.613", 1808),
+            app=store.StoreSnapshot.available("app_store", "1.0.612", 1792),
+            play=store.StoreSnapshot.available("play", None, 1811),
+        )
+        values["play_production"] = store.parse_play_production_output(json.dumps({
+            "track": "production",
+            "releases": [
+                {"name": "1.0.611", "versionCodes": ["1776"], "status": "completed"},
+                {"name": "1.0.613 (g:6b221d2a,n:-) (daily rollout)", "versionCodes": ["1795"], "status": "halted"},
+            ],
+        }))
+        plan = store.shorebird_plan(store.resolve_next_release("android", "1.0.543+992", values))
+        self.assertEqual((plan.version, plan.build_number), ("1.0.614", 1813))
 
     def test_play_production_lookup_fails_closed_except_empty_track(self) -> None:
         track = '{"track":"production"}'
