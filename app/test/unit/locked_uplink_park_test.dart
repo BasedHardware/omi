@@ -1342,6 +1342,29 @@ void main() {
       expect(world.processCalls, 1);
     });
 
+    for (final checkpoint in [false, true]) {
+      test(
+          'an End survives recovery reopening the same capture\'s socket while the parked tail uploads'
+          '${checkpoint ? ' (end_checkpoint)' : ''}', () async {
+        if (checkpoint) ReliabilityExperiments.overrideForTesting({LockedUplinkPark.experiment, 'end_checkpoint'});
+        await lockAndPark();
+        final upload = Completer<void>();
+        world.controller.lockedUplinkParkForTesting.wake = () => upload.future;
+        world.onProcessInProgress = () => events.add('end_forwarded');
+        final socketsBefore = world.sockets.length;
+        final end = world.controller.forceProcessingCurrentConversation(manualFinish: true);
+        // Same owner, device and recording: recovery publishes a fresh socket before the tail is up.
+        await world.elapse(const Duration(seconds: 25));
+        expect(world.sockets.length, greaterThan(socketsBefore), reason: 'recovery reopened the socket');
+        expect(world.controller.transcriptServiceReady, isTrue);
+        upload.complete();
+        await end;
+        await world.settle();
+        expect(events, ['end_forwarded']);
+        expect(world.processCalls, 1);
+      });
+    }
+
     Future<void> engageCountCap() async {
       final pending = List.generate(
         maxRetainedCaptureWalCount,

@@ -1837,7 +1837,7 @@ class CaptureController extends ChangeNotifier
             _completeWedgeSession(socket, intentional: true);
             if (identical(_socket, socket)) {
               _socket?.unsubscribe(this);
-              _retireEndBarrier();
+              _releaseEndBarrier();
               _socket = null;
               _transcriptServiceReady = false;
             }
@@ -2090,7 +2090,7 @@ class CaptureController extends ChangeNotifier
   Future<void> _releaseStaleTranscriptionSocket(TranscriptSegmentSocketService socket) async {
     if (identical(_socket, socket)) {
       _socket?.unsubscribe(this);
-      _retireEndBarrier();
+      _releaseEndBarrier();
       _socket = null;
       _transcriptServiceReady = false;
       _completeWedgeSession(socket, intentional: true);
@@ -2118,7 +2118,7 @@ class CaptureController extends ChangeNotifier
     final socketEventGeneration = ++_socketEventGeneration;
     if (!identical(_socket, socket)) {
       _socket?.unsubscribe(this);
-      _retireEndBarrier();
+      _releaseEndBarrier();
       _socket = socket;
       _liveSocketIdentity = (uid: _preferences.uid, recordingId: activeRecordingId, token: sessionToken);
       _lastPublishedSocketCustomStt = socket.customSttMode;
@@ -2662,8 +2662,15 @@ class CaptureController extends ChangeNotifier
 
   // ---- End checkpoint (experiment `end_checkpoint`) -------------------------------------------------
 
+  /// The capture ended or was replaced: an End still waiting on it must not close what follows.
   void _retireEndBarrier() {
     _endCaptureGeneration++;
+    _releaseEndBarrier();
+  }
+
+  /// Only the socket changed (renewal, stale open, close): an End waiting for its closing packet
+  /// goes on without the barrier, and stays fenced to the capture it ended.
+  void _releaseEndBarrier() {
     _pendingEnd?.complete(EndLane.none);
     _pendingEnd = null;
   }
