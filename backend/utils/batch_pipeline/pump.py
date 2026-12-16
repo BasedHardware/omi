@@ -905,8 +905,9 @@ class Pump:
                     becomes provider permission.
                     """
                     selected = [v for v in leases if v.item.segment_id in segments]
-                    if receipts is None:
-                        # Window off or not offered: every submit rechecks; grant ages are observed here.
+                    if not isinstance(receipts, GrantReceipts):
+                        # Window off or not offered (PR B receipts included): this submit rechecks, and
+                        # its grant age is observed here. With GrantReceipts the worker observes at assembly.
                         self._observe_grants(selected, grant_sent, lost)
                     receipt = {}
                     if self.authorize_compute is not None:
@@ -924,9 +925,10 @@ class Pump:
                     return {segment: (None if segment in permitted else held.get(segment, '')) for segment in segments}
 
                 dispatch_kwargs['authorize_dispatch'] = authorize_dispatch
-                receipts = self._dispatch_receipts(leases, lost) or self._grant_receipts(
+                # An open grant window takes precedence over PR B's speculative receipts.
+                receipts = self._grant_receipts(
                     leases, grant_sent, lost, eligible=grant_window_eligible
-                )
+                ) or self._dispatch_receipts(leases, lost)
                 if receipts is not None:
                     dispatch_kwargs['dispatch_receipts'] = receipts
             prepare = getattr(self.worker, 'prepare_first', None)

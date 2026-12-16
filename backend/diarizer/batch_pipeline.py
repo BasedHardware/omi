@@ -1509,23 +1509,16 @@ class PipelineWorker:
                     fail(item, exc, stage)
 
             phase.mark('chain_assemble_phase')
-            carried_fence(
-                state['item'].segment_id
-                for _, state, _, _, _, single, _ in prepared
-                if not state['silence'] and not single
-            )
-            if held:
-                kept = []
-                for entry in prepared:
-                    if entry[0].segment_id in held:
-                        results.append(HeldWork(entry[0].segment_id, reason=held_reasons.get(entry[0].segment_id, '')))
-                    else:
-                        kept.append(entry)
-                prepared = kept
             # Speaker labels never pool across units: packing shares only model
             # forwards. Missing outcomes take the serial diarize call below.
+            # The packed pass runs one model call per unit with no fence between them: carried
+            # units take the serial path, whose every model call is fenced (SCA-5987 PR C).
             flight_diarized = self._flight_diarize(
-                [state for _, state, _, _, _, single, _ in prepared if not state['silence'] and not single]
+                [
+                    state
+                    for _, state, _, _, _, single, _ in prepared
+                    if not state['silence'] and not single and state['item'].segment_id not in carried
+                ]
             )
             for item, state, words, silence, duration, single, evidence in prepared:
                 # The admitted pull bounds pending payloads/receipts to 32;
