@@ -561,6 +561,7 @@ def run_closing_fails(stack: Stack, timing: Timing) -> dict:
     cells = [('clean', True, 2), ('clean', True, 2), ('clean', False, 2), ('clean', False, 2)]
     plan = small_plan(stack.run, timing, cells, spacing=3.0)
     discovery_unit = plan['units'][0]['sid']
+    plan['units'][0]['gate'] = 'discovery'
     pace = timing.stock_interval if timing.tick else STARTING_PACE_SECONDS
     backoff = COMPRESSED_BACKOFF_SECONDS if timing.tick else BACKOFF_SECONDS
     fault = {
@@ -569,14 +570,16 @@ def run_closing_fails(stack: Stack, timing: Timing) -> dict:
         **({'backoff_base': backoff} if timing.tick else {}),
     }
     world = boot(stack, 'closingfails', timing, plan, faults=(fault,), pace_seconds=pace, serialize_transactions=True)
-    # Start just after discovery. Otherwise the first scan can fail a receipt between its write
-    # and the walk's handoff, and the late hint closes it before the expected discovery retry.
+    # Let the hintless receipt trigger the first discovery on its own. Otherwise discovery can
+    # fail another receipt between its write and the walk's handoff, and a late hint closes it
+    # before the expected discovery retry. An empty world need not run follow-up discovery.
+    started = world.go('discovery')
     wait_for(
-        lambda: world.instances[0].state()['followup_last_read_age'] is not None,
-        60 + timing.pass_period,
-        'initial follow-up discovery before the closing fault load',
+        lambda: discovery_unit in world.instances[0].state()['first_close_failures'],
+        scenario_budget(timing, plan),
+        'first discovered close to fail before admitting the walk cases',
     )
-    started = world.go()
+    world.go()
     seen = wait_units(world, plan, scenario_budget(timing, plan), every=poll_every(timing))
     return finish(
         world,
