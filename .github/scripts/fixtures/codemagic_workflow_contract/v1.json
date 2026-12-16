@@ -1,6 +1,6 @@
 {
-  "codemagic_raw_sha256": "31535f00c86c6c7341bcfdfe13ad0bf7c9c9aa0a7c04d6516c6fd7c18f3f324e",
-  "codemagic_semantic_sha256": "1781e350faea46f82ca59d991d7bfb529443e933eda56fc27f95c4e6701abbf4",
+  "codemagic_raw_sha256": "0636ac57e8309892422d20e44fc7c32a4c0135301294b66fb40cf9757ac82116",
+  "codemagic_semantic_sha256": "f6392ab2b85a454719fdae9584035d00f6e3dec0982015178b1987f2a6b1dfe9",
   "omi-desktop-swift-preview": {
     "semantic_sha256": "7efb640c0bd9e0f3dbdb4c6af1c58ea9beb0b3adf9c48f17fdab005211c90a26"
   },
