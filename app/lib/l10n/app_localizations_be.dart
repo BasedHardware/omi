@@ -15467,6 +15467,9 @@ class AppLocalizationsBe extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Загрузкі, якія чакаюць на серверы';
 
   @override
+  String get syncSectionUploaded => 'Запампавана';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Ваш аўдыё ў бяспецы на вашай прыладзе або тэлефоне';
 
   @override

@@ -15185,6 +15185,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => '上传内容正在等待服务器处理';
 
   @override
+  String get syncSectionUploaded => '已上传';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => '您的音频安全保存在您的设备或手机上';
 
   @override

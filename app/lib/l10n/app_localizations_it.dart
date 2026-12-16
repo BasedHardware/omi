@@ -15505,6 +15505,9 @@ class AppLocalizationsIt extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Caricamenti in attesa sul server';
 
   @override
+  String get syncSectionUploaded => 'Caricate';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Il tuo audio è al sicuro sul dispositivo o sul telefono';
 
   @override

@@ -1,4 +1,8 @@
+import 'package:flutter/foundation.dart';
+
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_derived_views.dart';
+import 'package:omi/utils/sync/offline_sync_amounts.dart';
 
 /// Offline Sync lists recordings, not backup files. Capture writes a file every
 /// 75 s on the phone and the device hands storage over in fixed chunks, so one
@@ -111,3 +115,55 @@ List<RecordingBlock> groupRecordingBlocks(List<Wal> newestFirst, {bool joinDevic
   }
   return [for (final wals in blocks) RecordingBlock(wals)];
 }
+
+/// The files the multi-file Pending list groups into rows: everything not synced, except a backup
+/// copy of a saved conversation that is only waiting its turn (internal custody, ruling David 2026-12-14).
+List<Wal> offlineSyncListWals(List<Wal> newestFirst) => [
+      for (final w in newestFirst)
+        if (w.syncDisplayState != WalSyncDisplayState.synced &&
+            !((w.syncDisplayState == WalSyncDisplayState.waiting ||
+                    w.syncDisplayState == WalSyncDisplayState.retrying) &&
+                walIsConversationCopy(w)))
+          w
+    ];
+
+/// The multi-file row reads "Uploads waiting on the server" when its most serious piece is an upload
+/// and every upload in it is past its confirmation window. One fresh upload keeps it transcribing.
+bool blockAwaitsServer(RecordingBlock block, {int? nowSeconds}) {
+  final rep = block.representative;
+  return rep.status == WalStatus.uploaded &&
+      !rep.serverHeld &&
+      walsAwaitServerConfirmation(block.wals, nowSeconds: nowSeconds);
+}
+
+/// Reuses a result derived from [WalDerivedViews.stalledUploadsAt]. That list keeps its identity
+/// until an upload expires, a server confirmation renews one, a row changes state or the inventory
+/// changes, so progress notifications and timer ticks return the last result without regrouping.
+class StalledSnapshotMemo<T> {
+  StalledSnapshotMemo(this._compute);
+
+  final T Function(List<Wal> stalled, Object? rows) _compute;
+  WalDerivedViews? _views;
+  List<Wal>? _stalled;
+  Object? _rows;
+  late T _value;
+
+  @visibleForTesting
+  int computes = 0;
+
+  T of(WalDerivedViews views, {Object? rows}) {
+    final stalled = views.stalledUploadsAt();
+    if (identical(views, _views) && identical(stalled, _stalled) && identical(rows, _rows)) return _value;
+    _views = views;
+    _stalled = stalled;
+    _rows = rows;
+    computes++;
+    return _value = _compute(stalled, rows);
+  }
+}
+
+/// Recordings the multi-file list labels as waiting on the server. Groups the list's own rows
+/// first, so files that are fresh still join a recording the way they do in the list.
+StalledSnapshotMemo<int> stalledRecordingCount(List<Wal> Function() listNewestFirst) => StalledSnapshotMemo((stalled,
+        _) =>
+    stalled.isEmpty ? 0 : groupRecordingBlocks(offlineSyncListWals(listNewestFirst())).where(blockAwaitsServer).length);

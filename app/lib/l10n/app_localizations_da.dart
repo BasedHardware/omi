@@ -15422,6 +15422,9 @@ class AppLocalizationsDa extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Uploads, der venter på serveren';
 
   @override
+  String get syncSectionUploaded => 'Uploadet';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Din lyd er i sikkerhed på din enhed eller telefon';
 
   @override

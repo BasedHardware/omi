@@ -15480,6 +15480,9 @@ class AppLocalizationsKn extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'ಸರ್ವರ್‌ನಲ್ಲಿ ಕಾಯುತ್ತಿರುವ ಅಪ್‌ಲೋಡ್‌ಗಳು';
 
   @override
+  String get syncSectionUploaded => 'ಅಪ್‌ಲೋಡ್ ಆಗಿದೆ';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'ನಿಮ್ಮ ಆಡಿಯೋ ನಿಮ್ಮ ಸಾಧನ ಅಥವಾ ಫೋನ್‌ನಲ್ಲಿ ಸುರಕ್ಷಿತವಾಗಿದೆ';
 
   @override

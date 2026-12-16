@@ -15451,6 +15451,9 @@ class AppLocalizationsLt extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Įkėlimai laukia serveryje';
 
   @override
+  String get syncSectionUploaded => 'Įkelta';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Jūsų garso įrašai saugūs jūsų įrenginyje arba telefone';
 
   @override

@@ -4691,6 +4691,7 @@
     "finishBackToHome": "Ana Sayfaya Dön",
     "conversationSummaryWhenItEnds": "Bu konuşma bittiğinde özet",
     "deviceUploadsWaitingOnServer": "Sunucuda bekleyen yüklemeler",
+    "syncSectionUploaded": "Yüklendi",
     "deviceUploadsWaitingOnServerSubtitle": "Sesiniz cihazınızda veya telefonunuzda güvende",
     "conversationSummaryThrough": "{time} itibariyle özet",
     "conversationRecentTranscript": "Son transkript",

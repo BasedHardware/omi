@@ -15437,6 +15437,9 @@ class AppLocalizationsSr extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Отпремања која чекају на серверу';
 
   @override
+  String get syncSectionUploaded => 'Отпремљено';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Ваш звук је безбедан на вашем уређају или телефону';
 
   @override

@@ -99,15 +99,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         // A waiting or retrying backup copy of a saved conversation is internal custody, not pending
         // user work (ruling David 2026-12-14): it stays on disk and still uploads, but is not listed
         // here, matching the status card's readyWals. A failed copy still lists under its attention title.
-        final toSync = hasAnyRecording
-            ? syncProvider.displaySortedWals
-                .where((w) =>
-                    w.syncDisplayState != WalSyncDisplayState.synced &&
-                    !((w.syncDisplayState == WalSyncDisplayState.waiting ||
-                            w.syncDisplayState == WalSyncDisplayState.retrying) &&
-                        walIsConversationCopy(w)))
-                .toList()
-            : const <Wal>[];
+        final toSync = hasAnyRecording ? offlineSyncListWals(syncProvider.displaySortedWals) : const <Wal>[];
         final filteredWals = !hasAnyRecording
             ? const <Wal>[]
             : _filter == WalDisplayFilter.synced
@@ -659,13 +651,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                       style: _rowTitleStyle(synced: state == WalSyncDisplayState.synced),
                     ),
                     const SizedBox(height: 3),
-                    Text(
-                      label,
-                      // Two lines: at the largest text size a long label lost its last word.
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: _rowSubtitleStyle(color),
-                    ),
+                    // Wraps in full: at the largest text size two lines cut off "Uploads waiting on the server".
+                    Text(label, style: _rowSubtitleStyle(color)),
                   ],
                 ),
               ),
@@ -841,13 +828,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                       style: _rowTitleStyle(synced: isSynced),
                     ),
                     const SizedBox(height: 3),
-                    Text(
-                      label,
-                      // Two lines: at the largest text size a long label lost its last word.
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: _rowSubtitleStyle(color),
-                    ),
+                    // Wraps in full: at the largest text size two lines cut off "Uploads waiting on the server".
+                    Text(label, style: _rowSubtitleStyle(color)),
                     if (_rowDownloadFraction(wal) != null) ...[
                       const SizedBox(height: 8),
                       DeviceDownloadMeter(
