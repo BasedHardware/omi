@@ -347,7 +347,9 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
     ));
     if (!mounted) return;
     if (ok) {
-      await context.read<UsageProvider>().fetchSubscription(fresh: true);
+      await context
+          .read<UsageProvider>()
+          .refreshAfterCancelOffer(priceChanged: offer.kind == CancelFlowTestOffer.switchToYearly);
       if (!mounted) return;
       OmiFeedback.confirm(context, offer.appliedMessage(context));
       _flow.exit.close(context, false);

@@ -725,32 +725,25 @@ async def test_call_mcp_tool_recovers_via_reload_tokens_when_refresh_fails(monke
     assert oauth_tokens['refresh_token'] == 'refresh-reloaded'
 
 
+def _refuse_every_bearer(monkeypatch, transport):
+    target = '_initialize_session' if transport == 'streamable_http' else '_call_tool_via_sse'
+    monkeypatch.setattr(mcp_client, target, AsyncMock(side_effect=mcp_client.McpAuthenticationRequired('401')))
+
+
+def _failed_refresh(status: int, text: str = ''):
+    request = httpx.Request('POST', _TOKEN_ENDPOINT)
+    response = httpx.Response(status, request=request, text=text)
+    return AsyncMock(side_effect=httpx.HTTPStatusError(text or str(status), request=request, response=response))
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('transport', ['streamable_http', 'sse'])
-async def test_call_mcp_tool_refresh_failure_without_newer_tokens_is_sanitized(monkeypatch, transport):
+@pytest.mark.parametrize('status', [403, 429, 503])
+async def test_call_mcp_tool_passing_refresh_failure_is_sanitized(monkeypatch, transport, status):
     secret_text = 'super_secret_token_987654321'
-    oauth_tokens = {
-        'token_endpoint': _TOKEN_ENDPOINT,
-        'client_id': 'client-1',
-        'access_token': 'access-old',
-        'refresh_token': 'refresh-old',
-    }
-    if transport == 'streamable_http':
-        monkeypatch.setattr(
-            mcp_client, '_initialize_session', AsyncMock(side_effect=mcp_client.McpAuthenticationRequired('401'))
-        )
-    else:
-        monkeypatch.setattr(
-            mcp_client, '_call_tool_via_sse', AsyncMock(side_effect=mcp_client.McpAuthenticationRequired('401'))
-        )
-
-    req = httpx.Request('POST', _TOKEN_ENDPOINT)
-    resp = httpx.Response(400, request=req, text=secret_text)
-    monkeypatch.setattr(
-        mcp_client,
-        'refresh_oauth_token',
-        AsyncMock(side_effect=httpx.HTTPStatusError(secret_text, request=req, response=resp)),
-    )
+    oauth_tokens = _make_app_doc()['external_integration']['mcp_oauth_tokens']
+    _refuse_every_bearer(monkeypatch, transport)
+    monkeypatch.setattr(mcp_client, 'refresh_oauth_token', _failed_refresh(status, secret_text))
 
     result = await mcp_client.call_mcp_tool(
         _SERVER_URL,
@@ -764,6 +757,132 @@ async def test_call_mcp_tool_refresh_failure_without_newer_tokens_is_sanitized(m
 
     assert result.startswith('Error:')
     assert secret_text not in result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('transport', ['streamable_http', 'sse'])
+@pytest.mark.parametrize('status', [400, 401, None], ids=['refused-400', 'refused-401', 'no-refresh-token'])
+async def test_call_mcp_tool_reports_a_dead_sign_in(monkeypatch, transport, status):
+    secret_text = 'super_secret_token_987654321'
+    oauth_tokens = _make_app_doc()['external_integration']['mcp_oauth_tokens']
+    if status is None:
+        oauth_tokens['refresh_token'] = None
+    _refuse_every_bearer(monkeypatch, transport)
+    monkeypatch.setattr(mcp_client, 'refresh_oauth_token', _failed_refresh(status or 500, secret_text))
+
+    with pytest.raises(mcp_client.McpSignInRequired) as refused:
+        await mcp_client.call_mcp_tool(
+            _SERVER_URL,
+            'list_events',
+            {},
+            access_token='access-old',
+            oauth_tokens=oauth_tokens,
+            transport=transport,
+            reload_tokens=AsyncMock(return_value=dict(oauth_tokens)),
+        )
+
+    assert (refused.value.access_token, refused.value.refresh_token) == ('access-old', oauth_tokens['refresh_token'])
+    for leaked in (secret_text, 'access-old', 'refresh-old'):
+        assert leaked not in str(refused.value)
+
+
+# ---------------------------------------------------------------------------
+# 5. The sign-in mark: set on a dead connection, cleared by any new credentials
+# ---------------------------------------------------------------------------
+
+
+def _sign_in_mark(database, path):
+    return database.rows[path]['external_integration'].get('mcp_sign_in_required')
+
+
+def test_mark_mcp_sign_in_required_changes_only_the_mark():
+    doc = _make_app_doc()
+    path = (apps_db.apps_collection, 'app-1')
+    database = StrictFirestore({path: copy.deepcopy(doc)}, require_begun=True)
+
+    assert apps_db.mark_mcp_sign_in_required('app-1', 'owner', 'access-old', 'refresh-old', firestore_client=database)
+
+    doc['external_integration']['mcp_sign_in_required'] = True
+    assert database.rows[path] == doc
+
+
+@pytest.mark.parametrize(
+    'uid, access, refresh',
+    [
+        ('someone-else', 'access-old', 'refresh-old'),
+        ('owner', 'stale', 'refresh-old'),
+        ('owner', 'access-old', 'stale'),
+    ],
+    ids=['other-owner', 'newer-access', 'newer-refresh'],
+)
+def test_mark_mcp_sign_in_required_skips_replaced_credentials(uid, access, refresh):
+    path = (apps_db.apps_collection, 'app-1')
+    database = StrictFirestore({path: _make_app_doc()}, require_begun=True)
+
+    assert not apps_db.mark_mcp_sign_in_required('app-1', uid, access, refresh, firestore_client=database)
+    assert _sign_in_mark(database, path) is None
+
+
+@pytest.mark.parametrize('restored_by', ['refresh', 'sign-in'])
+def test_new_credentials_clear_the_sign_in_mark(restored_by):
+    doc = _make_app_doc()
+    doc['external_integration']['mcp_sign_in_required'] = True
+    path = (apps_db.apps_collection, 'app-1')
+    database = StrictFirestore({path: doc}, require_begun=True)
+
+    if restored_by == 'refresh':
+        restored, _ = apps_db.commit_mcp_oauth_token_refresh(
+            'app-1', 'refresh-old', {'access_token': 'access-new'}, expected_uid='owner', firestore_client=database
+        )
+    else:
+        tokens = {**doc['external_integration']['mcp_oauth_tokens'], 'access_token': 'access-new'}
+        restored = apps_db.complete_mcp_oauth_authorization(
+            'app-1', 'owner', tokens, _SERVER_URL, doc['chat_tools'], firestore_client=database
+        )
+
+    assert restored
+    assert _sign_in_mark(database, path) is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('refresh_status, marked', [(400, True), (503, False)], ids=['refused', 'provider-down'])
+async def test_chat_marks_and_explains_only_a_dead_sign_in(monkeypatch, refresh_status, marked):
+    path = (apps_db.apps_collection, 'app-1')
+    database = StrictFirestore({path: _make_app_doc()}, require_begun=True)
+    recorded: list[str] = []
+
+    async def _passthrough(_executor, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(app_tools, 'run_blocking', _passthrough)
+    monkeypatch.setattr(app_tools, 'get_enabled_apps', lambda _uid: ['app-1'])
+    monkeypatch.setattr(app_tools, 'get_app_by_id_db', lambda _app_id: copy.deepcopy(database.rows[path]))
+    monkeypatch.setattr(
+        app_tools,
+        'mark_mcp_sign_in_required',
+        lambda *args: apps_db.mark_mcp_sign_in_required(*args, firestore_client=database),
+    )
+    monkeypatch.setattr(app_tools, 'delete_app_cache_by_id', lambda _app_id: recorded.append('cache cleared'))
+    monkeypatch.setattr(app_tools, 'is_app_webhook_disabled', lambda _app_id: False)
+    monkeypatch.setattr(app_tools, 'record_app_webhook_failure', lambda *_args: recorded.append('app failure') or 0)
+    monkeypatch.setattr(
+        app_tools,
+        'get_webhook_circuit_breaker',
+        lambda _url: SimpleNamespace(
+            allow_request=lambda: True,
+            record_success=lambda: None,
+            record_failure=lambda: recorded.append('server failure'),
+        ),
+    )
+    _refuse_every_bearer(monkeypatch, 'streamable_http')
+    monkeypatch.setattr(mcp_client, 'refresh_oauth_token', _failed_refresh(refresh_status))
+
+    [tool, _] = app_tools.load_app_tools('owner')
+    reply = await tool.ainvoke({})
+
+    assert bool(_sign_in_mark(database, path)) is marked
+    assert ('needs a new sign-in' in reply) is marked
+    assert recorded == (['cache cleared'] if marked else ['server failure', 'app failure'])
 
 
 @pytest.mark.asyncio
@@ -890,6 +1009,11 @@ async def test_live_app_tools_reload_fences_owner_uid_on_concurrent_refresh_erro
     monkeypatch.setattr(app_tools, '_handle_app_webhook_disable', lambda *_args: None)
     monkeypatch.setattr(
         app_tools,
+        'mark_mcp_sign_in_required',
+        lambda *args: apps_db.mark_mcp_sign_in_required(*args, firestore_client=database),
+    )
+    monkeypatch.setattr(
+        app_tools,
         'get_webhook_circuit_breaker',
         lambda _url: SimpleNamespace(
             allow_request=lambda: True, record_success=lambda: None, record_failure=lambda: None
@@ -920,4 +1044,5 @@ async def test_live_app_tools_reload_fences_owner_uid_on_concurrent_refresh_erro
     [tool2, _] = app_tools.load_app_tools('owner')
     out2 = await tool2.ainvoke({})
     assert 'other-owner-token' not in out2
-    assert 'Error:' in out2
+    assert 'needs a new sign-in' in out2
+    assert 'mcp_sign_in_required' not in database.rows[path2]['external_integration']

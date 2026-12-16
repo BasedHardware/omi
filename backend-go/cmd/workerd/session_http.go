@@ -27,14 +27,15 @@ const (
 )
 
 type sessionHTTP struct {
-	intake        session.Intake
-	store         *sessionstore.Store
-	queue         *queue.Store
-	secret        []byte
-	clock         session.Clock
-	vendor        map[session.Route]sessionVendor
-	observeIntake func(outcome string)
-	admitUpload   func(context.Context, string, []sessionprivacy.Capture, float64, func() error) error
+	intake         session.Intake
+	store          *sessionstore.Store
+	queue          *queue.Store
+	secret         []byte
+	clock          session.Clock
+	vendor         map[session.Route]sessionVendor
+	observeIntake  func(outcome string)
+	observeCustody func(reason string)
+	admitUpload    func(context.Context, string, []sessionprivacy.Capture, float64, func() error) error
 	// byok admits uploads whose owner proof claims BYOK funding. When false
 	// (the GO_BATCH_SESSION_BYOK=off kill switch) they are refused with 403.
 	byok bool
@@ -64,6 +65,9 @@ type sessionAdmissionWire struct {
 type sessionOwnerProof struct {
 	uid     string
 	funding session.Funding
+	// expires is the proof's own expiry. An admission must be accepted by then
+	// (SCA-9064): the caller anchors it to its send-time cohort check.
+	expires time.Time
 }
 
 func (s sessionHTTP) owner(r *http.Request) sessionOwnerProof {
@@ -96,7 +100,7 @@ func (s sessionHTTP) owner(r *http.Request) sessionOwnerProof {
 	if err != nil || !batchOpaqueID(string(uid), 128) || string(uid) == "." || string(uid) == ".." {
 		return sessionOwnerProof{}
 	}
-	proved := sessionOwnerProof{uid: string(uid)}
+	proved := sessionOwnerProof{uid: string(uid), expires: time.Unix(expires, 0)}
 	if funding == "byok" {
 		proved.funding = session.BYOKFunded
 	}
@@ -165,12 +169,19 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		batchComputeError(w, refusal)
 		return
 	}
+	details.AcceptBy = proof.expires
 	input, spans, validationErr := s.admissionChunks(wire.Chunks, proof.funding)
 	if validationErr != nil {
 		batchComputeError(w, http.StatusUnprocessableEntity)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	limit, open := s.admissionLimit(proof)
+	if !open {
+		s.recordIntake(session.ErrExpired)
+		batchComputeError(w, http.StatusUnauthorized)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), limit)
 	defer cancel()
 	var receipt session.UploadReceipt
 	upload := func() error {
@@ -179,21 +190,22 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		return err
 	}
 	err := s.admitUpload(ctx, uid, spans, session.CaptureGap.Seconds(), upload)
-	if s.observeIntake != nil {
+	if s.observeCustody != nil && details.Kind == session.ExternalUpload {
 		switch {
-		case err == nil:
-			s.observeIntake("ok")
-		case errors.Is(err, session.ErrDeleted), errors.Is(err, queue.ErrErased), errors.Is(err, session.ErrInvalid):
-			// Policy refusals and bad input are neither successful work nor service failures.
-		default:
-			s.observeIntake("error")
+		case errors.Is(err, sessionstore.ErrEpochSealed):
+			s.observeCustody("epoch_sealed")
+		case errors.Is(err, sessionstore.ErrReceiptConflict):
+			s.observeCustody("receipt_conflict")
 		}
 	}
+	s.recordIntake(err)
 	switch {
 	case errors.Is(err, session.ErrDeleted), errors.Is(err, queue.ErrErased):
 		batchComputeError(w, http.StatusGone)
 	case errors.Is(err, session.ErrInvalid):
 		batchComputeError(w, http.StatusUnprocessableEntity)
+	case errors.Is(err, session.ErrExpired):
+		batchComputeError(w, http.StatusUnauthorized) // the proof expired before the admission could commit
 	case err != nil:
 		batchComputeError(w, http.StatusServiceUnavailable)
 	default:
@@ -204,6 +216,33 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 			disposition = "accepted"
 		}
 		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "disposition": disposition, "upload_id": receipt.Handle})
+	}
+}
+
+// admissionLimit bounds acceptance by the proof, not only the request's start:
+// a body that arrives after the proof expires is refused, and admission stops by then.
+func (s sessionHTTP) admissionLimit(proof sessionOwnerProof) (time.Duration, bool) {
+	limit := 25 * time.Second
+	if proof.expires.IsZero() {
+		return limit, true
+	}
+	remaining := proof.expires.Sub(s.clock.Now())
+	return min(limit, remaining), remaining > 0
+}
+
+func (s sessionHTTP) recordIntake(err error) {
+	if s.observeIntake == nil {
+		return
+	}
+	switch {
+	case err == nil:
+		s.observeIntake("ok")
+	case errors.Is(err, session.ErrExpired):
+		s.observeIntake("expired")
+	case errors.Is(err, session.ErrDeleted), errors.Is(err, queue.ErrErased), errors.Is(err, session.ErrInvalid):
+		// Policy refusals and bad input are neither successful work nor service failures.
+	default:
+		s.observeIntake("error")
 	}
 }
 
@@ -328,6 +367,9 @@ func (s sessionHTTP) seal(w http.ResponseWriter, r *http.Request, uid string) {
 	defer cancel()
 	drained, err := s.store.SealEpoch(ctx, uid, request.Epoch)
 	if err != nil {
+		if s.observeCustody != nil && !errors.Is(err, queue.ErrErased) && !errors.Is(err, session.ErrDeleted) {
+			s.observeCustody("seal_error")
+		}
 		batchComputeError(w, http.StatusServiceUnavailable)
 		return
 	}
@@ -335,6 +377,9 @@ func (s sessionHTTP) seal(w http.ResponseWriter, r *http.Request, uid string) {
 	if drained {
 		page, err := s.store.SealedReceipts(ctx, uid, request.Epoch, request.After)
 		if err != nil {
+			if s.observeCustody != nil {
+				s.observeCustody("sealed_receipts_error")
+			}
 			batchComputeError(w, http.StatusServiceUnavailable)
 			return
 		}

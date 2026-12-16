@@ -8,6 +8,8 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strconv"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
@@ -50,6 +52,10 @@ type UploadDetails struct {
 	Finish       *Finish
 	// Keys lists the complete upload, including single-request native records.
 	Keys []IdempotencyKey
+	// AcceptBy, when set, is the last instant the admission may commit
+	// (SCA-9064): the store re-reads its clock inside the transaction, after
+	// every write and just before commit, and rolls back with ErrExpired after it.
+	AcceptBy time.Time
 }
 
 // ValidManifest keeps multipart receipts external-only. Staged parts carry
@@ -81,6 +87,20 @@ func (s Intake) Admit(ctx context.Context, uid string, in Audio) (Chunk, bool, e
 // AdmitUpload stages speech at deterministic, create-only keys and commits
 // all resulting chunks in one transaction under the tenant's erasure barrier.
 func (s Intake) AdmitUpload(ctx context.Context, uid string, input []Audio, details UploadDetails) (UploadReceipt, error) {
+	return s.admit(ctx, uid, input, details, nil)
+}
+
+// AdmitScoped uses the caller's tenant erasure barrier and content lock.
+// Scope.Subject permits a single lock per scope. SQL verifies the manifest
+// and owns chunk deduplication across distinct uploads with overlapping audio.
+func (s Intake) AdmitScoped(ctx context.Context, a queue.Admitting, input []Audio, details UploadDetails) (UploadReceipt, error) {
+	if a.Err() != nil || details.ContentID == "" {
+		return UploadReceipt{}, ErrInvalid
+	}
+	return s.admit(ctx, a.Tenant(), input, details, &a)
+}
+
+func (s Intake) admit(ctx context.Context, uid string, input []Audio, details UploadDetails, scoped *queue.Admitting) (UploadReceipt, error) {
 	if !details.ValidManifest() {
 		return UploadReceipt{}, ErrInvalid
 	}
@@ -96,21 +116,25 @@ func (s Intake) AdmitUpload(ctx context.Context, uid string, input []Audio, deta
 			}
 		}
 	}
-	handle := uploadHandle(keys)
+	handle := UploadHandle(keys)
 	receipt := UploadReceipt{Handle: handle}
-	err = s.Queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
-		return sc.Subject(ctx, "session.upload", handle, func() error {
-			a := sc.Admitting()
-			for i := range chunks {
-				if stageErr := s.stage(ctx, a, &chunks[i], input[i].Bytes); stageErr != nil {
-					return stageErr
-				}
+	write := func(a queue.Admitting) error {
+		for i := range chunks {
+			if stageErr := s.stage(ctx, a, &chunks[i], input[i].Bytes); stageErr != nil {
+				return stageErr
 			}
-			var admitErr error
-			receipt.Chunks, receipt.Inserted, admitErr = s.Store.AdmitUpload(ctx, a, handle, chunks, details)
-			return admitErr
+		}
+		var admitErr error
+		receipt.Chunks, receipt.Inserted, admitErr = s.Store.AdmitUpload(ctx, a, handle, chunks, details)
+		return admitErr
+	}
+	if scoped != nil {
+		err = write(*scoped)
+	} else {
+		err = s.Queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
+			return sc.Subject(ctx, "session.upload", handle, func() error { return write(sc.Admitting()) })
 		})
-	})
+	}
 	return receipt, err
 }
 
@@ -166,7 +190,8 @@ func (s Intake) stage(ctx context.Context, a queue.Admitting, chunk *Chunk, audi
 	return err
 }
 
-func uploadHandle(keys []IdempotencyKey) string {
+// UploadHandle binds a session receipt to the complete set of decoded chunk keys.
+func UploadHandle(keys []IdempotencyKey) string {
 	keys = slices.Compact(slices.Sorted(slices.Values(keys)))
 	if len(keys) == 1 {
 		return keys[0].UploadID()
@@ -176,4 +201,11 @@ func uploadHandle(keys []IdempotencyKey) string {
 		h.Write([]byte(key))
 	}
 	return IdempotencyKey(hex.EncodeToString(h.Sum(nil))).UploadID()
+}
+
+// OriginalKey separates an encrypted original bundle from every decoded
+// chunk, and from earlier admissions of the same content after handback.
+func OriginalKey(content string, epoch int64) IdempotencyKey {
+	digest := sha256.Sum256([]byte("sync-wal-v1:" + strconv.FormatInt(epoch, 10) + ":" + content))
+	return IdempotencyKey(hex.EncodeToString(digest[:]))
 }

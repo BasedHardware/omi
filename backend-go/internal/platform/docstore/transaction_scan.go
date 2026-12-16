@@ -1,9 +1,11 @@
 package docstore
 
 import (
+	"errors"
 	"strings"
 
 	"cloud.google.com/go/firestore"
+	"google.golang.org/api/iterator"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -39,6 +41,47 @@ func (t *Tx) ScanChildren(parent Ref, scan GroupScan) ([]ScanRow, error) {
 		result = append(result, ScanRow{Path: path, Fields: row.Data(), UpdateTime: row.UpdateTime})
 	}
 	return result, nil
+}
+
+// ScanChildrenEach streams the page ScanChildren reads to fn in order and stops the query at
+// the first row fn stops at or fails on. Rows past it are never received, as Python's streamed
+// query that stops there; fn's error is returned as it is.
+func (t *Tx) ScanChildrenEach(parent Ref, scan GroupScan, fn func(ScanRow) (bool, error)) error {
+	root, rest, _ := strings.Cut(parent.path, "/")
+	owner, _, _ := strings.Cut(rest, "/")
+	if root != "users" || owner == "" {
+		return ErrPath
+	}
+	if owner != t.owner {
+		return ErrOwnerMismatch
+	}
+	query, err := childScanQuery(t.store.client, parent, scan)
+	if err != nil {
+		return err
+	}
+	return t.each(query, fn)
+}
+
+// each streams query's rows to fn until fn stops, fails, or the rows end.
+func (t *Tx) each(query firestore.Query, fn func(ScanRow) (bool, error)) error {
+	it := t.tx.Documents(query)
+	defer it.Stop()
+	for {
+		row, err := it.Next()
+		if errors.Is(err, iterator.Done) {
+			return nil
+		}
+		if err != nil {
+			if status.Code(err) == codes.Aborted {
+				return scanContentionError{classify(err)}
+			}
+			return classify(err)
+		}
+		_, path, _ := strings.Cut(row.Ref.Path, "/documents/")
+		if stop, err := fn(ScanRow{Path: path, Fields: row.Data(), UpdateTime: row.UpdateTime}); stop || err != nil {
+			return err
+		}
+	}
 }
 
 func childScanQuery(client *firestore.Client, parent Ref, scan GroupScan) (firestore.Query, error) {

@@ -205,6 +205,7 @@ def fake_db(monkeypatch):
     monkeypatch.setattr(chat_db, 'db', db)
     monkeypatch.setattr(data_export, 'get_user_profile', MagicMock(return_value={'name': 'u'}))
     monkeypatch.setattr(data_export, 'get_people', MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, 'export_plugin_user_state', MagicMock(return_value={}))
     monkeypatch.setattr(data_export, 'iter_all_action_items', MagicMock(return_value=iter([])))
     _install_memory_history(monkeypatch, [])
     return db

@@ -38,9 +38,21 @@ def vendor_routing_percent(batch_percent: float) -> float:
     return min(percent, parse_percent(str(batch_percent)))
 
 
+def language_split_enabled() -> bool:
+    """Kill switch for the multilingual split (David 2026-12-14, SCA-4917); unset is on.
+
+    On, ``BATCH_VENDOR_ROUTE_TABLE`` is served (cjk-soniox-1214: CJK and code-switched audio on
+    Soniox, other languages Parakeet cannot serve on Modulate). Only ``false`` serves
+    ``BATCH_VENDOR_ROUTE_TABLE_PREVIOUS`` instead (soniox-unsupported-1127, the table it replaced),
+    when that is set.
+    """
+    return os.getenv('BATCH_VENDOR_LANGUAGE_SPLIT_ENABLED', 'true').strip().lower() != 'false'
+
+
 def route_table_raw() -> str | None:
     """The configured table text; unset or blank is ``None`` (serve the builtin table)."""
-    raw = os.getenv('BATCH_VENDOR_ROUTE_TABLE', '')
+    previous = '' if language_split_enabled() else os.getenv('BATCH_VENDOR_ROUTE_TABLE_PREVIOUS', '')
+    raw = previous if previous.strip() else os.getenv('BATCH_VENDOR_ROUTE_TABLE', '')
     return raw if raw.strip() else None
 
 

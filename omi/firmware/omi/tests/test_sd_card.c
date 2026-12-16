@@ -36,6 +36,7 @@ static int z_init_fail_remaining; /* CTRL_INIT failures before the card answers;
 static int z_init_calls;
 static bool z_rtc_valid;
 static uint32_t z_utc;
+static bool z_ever_synced_time;
 
 struct op_ent {
     char kind;
@@ -220,6 +221,10 @@ uint32_t get_utc_time(void)
 {
     return z_utc;
 }
+bool app_settings_get_ever_synced_time(void)
+{
+    return z_ever_synced_time;
+}
 
 /* sd_card.c counts storage errors for diagnostics; this suite does not assert them. */
 void omi_diagnostics_inc_storage_error(void) {}
@@ -249,6 +254,7 @@ static void disk_reset(void)
     z_pm_fail = 0;
     z_rtc_valid = false;
     z_utc = 0;
+    z_ever_synced_time = true;
     z_ops_count = 0;
     z_marks_count = 0;
     z_sector_count = FAKE_SECTORS;
@@ -1057,9 +1063,64 @@ static void test_ble_change_requests_flush(void)
     printf("ble_change_flush ok\n");
 }
 
+static void test_factory_fresh_gate_before_time_sync(void)
+{
+    disk_reset();
+    ram_reset();
+    z_ever_synced_time = false;
+    z_rtc_valid = false;
+    z_utc = 0;
+    CHECK(sd_mount() == 0);
+
+    z_stub_now_ms = 5000;
+    push_records(5, 0x11, 0, 0);
+    CHECK(current_batch_packets == 0);
+    CHECK(!current_batch_dirty);
+    CHECK(ring_state.write_seq == 0);
+    CHECK(flush_current_batch(false) == 0);
+    CHECK(ring_state.write_seq == 0);
+
+    /* Implausible UTC with ever_synced_time=false still drops frames. */
+    z_rtc_valid = true;
+    z_utc = OMI_TS_MIN_UTC - 1U;
+    push_records(3, 0x22, 0, 0);
+    CHECK(current_batch_packets == 0);
+    CHECK(ring_state.write_seq == 0);
+
+    /* First valid Time Sync allows UTC ring writes. */
+    z_ever_synced_time = true;
+    z_utc = 1750000000U;
+    push_records(1, 0x33, 0, 0);
+    CHECK(current_batch_packets == 1);
+    CHECK(flush_current_batch(false) == 0);
+    CHECK(ring_state.write_seq == 1);
+
+    uint8_t buf[RAW_AUDIO_PACKET_BYTES];
+    uint32_t bytes = 0, packets = 0;
+    CHECK(read_packets_internal(0, buf, sizeof(buf), &bytes, &packets) == 0);
+    CHECK(packets == 1 && sys_get_be32(buf) == 1750000000U && buf[4] == 0x33);
+
+    /* Post-pairing dead-battery cold reboot (!rtc_valid, ever_synced_time=true)
+     * preserves offline uptime-stamped recording. */
+    z_rtc_valid = false;
+    z_utc = 0;
+    z_stub_now_ms = 65000;
+    push_records(1, 0x44, 0, 0);
+    CHECK(flush_current_batch(false) == 0);
+    CHECK(ring_state.write_seq == 2);
+    bytes = packets = 0;
+    CHECK(read_packets_internal(1, buf, sizeof(buf), &bytes, &packets) == 0);
+    CHECK(packets == 1);
+    uint32_t ts = sys_get_be32(buf);
+    CHECK((ts & OMI_TS_FLAG_UPTIME) != 0);
+    CHECK((ts & OMI_TS_VALUE_MASK) == 65U);
+    printf("factory_fresh_gate ok\n");
+}
+
 int main(void)
 {
     test_fresh_mount();
+    test_factory_fresh_gate_before_time_sync();
     test_boot_mount_retries_with_backoff();
     test_v1_migration();
     test_clear_rotates_ids();

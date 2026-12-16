@@ -20,12 +20,12 @@ EXPECTED = [
     'Checkout trusted overlay evidence controls',
     'Verify staged evidence scripts before Python',
     'Reconstruct evidence runtime before credentials',
-    'Reconstruct image-only runtime before credentials',
     'Install Helm',
     'Google Auth (prod WIF)',
     'Google Auth',
     'Set up gcloud',
     'Get GKE credentials',
+    'Resolve the production Listen slot',
     'Authenticate digest inspection for the protected Listen route',
     'Produce private-overlay effect receipt without mutation',
     'Upload only the sanitized overlay receipt',
@@ -50,6 +50,10 @@ EXPECTED = [
     'Helm diff (dry run)',
     'Upgrade backend-secrets Helm chart',
     'Prove private listen env is unchanged',
+    'Enforce prod listen LB connection draining timeout',
+    'Load the pinned artifact action for in-job requests',
+    'Run the protected weighted Listen rollout',
+    'Upload the weighted Listen terminal receipt',
     'Upgrade backend-listen Helm chart',
     'Roll back backend-listen Helm release',
     'Replace only the admitted Listen image',
@@ -85,6 +89,7 @@ MIGRATE = {
 }
 DIGEST_READ = 'Authenticate digest inspection for the protected Listen route'
 FORWARD_SOURCE = 'Bind the forward Listen digest source for the index gate'
+FORWARD_LISTEN_MODE = "${{ (github.event.inputs.mode || 'deploy') == 'deploy' || inputs.mode == 'weighted' }}"
 
 EVIDENCE = {
     'Checkout trusted overlay evidence controls',
@@ -98,6 +103,7 @@ EVIDENCE = {
 
 def qualify(doc):
     job = doc['jobs']['helm-upgrade']
+    assert job['permissions'] == {'contents': 'read', 'id-token': 'write'}
     assert job['if'] == "${{ inputs.mode != 'canary-permissions' && !startsWith(inputs.mode, 'listend-dark-') }}"
     assert [s['name'] for s in job['steps']] == EXPECTED
     guard = job['steps'][2]
@@ -113,7 +119,7 @@ def qualify(doc):
             continue
         if step['name'] in NATIVE:
             if step['name'] == 'Resolve backend-listen image tag':
-                assert step['if'] == ("${{ (github.event.inputs.mode || 'deploy') == 'deploy' }}")
+                assert step['if'] == FORWARD_LISTEN_MODE
                 assert step['run'].count('BACKEND_LISTEN_SOURCE_SHA') == 1
             else:
                 assert step['if'] == "${{ env.BACKEND_LISTEN_SOURCE_SHA != '' }}"
@@ -152,6 +158,7 @@ def test_all_steps_and_downstream_jobs_refuse_evidence_writers():
     clean = next(s for s in doc['jobs']['helm-upgrade']['steps'] if s['name'] == 'Remove evidence private files')
     assert {step['name'] for step in doc['jobs']['helm-upgrade']['steps'] if 'always()' in step.get('if', '')} == {
         'Remove evidence private files',
+        'Upload the weighted Listen terminal receipt',
         'Show listen-edge pod status',
         'Remove private listen-edge values file',
         'Show pod status',
@@ -214,10 +221,12 @@ def test_evidence_uses_control_sha_and_exact_candidate_not_deploy_for_evidence()
     pin = subprocess.check_output(['git', 'hash-object', '--stdin'], input=tree, text=True).strip()
     guard_step = steps['Verify staged evidence scripts before Python']
     # Every evidence request, not only image-only ones, runs the pin before any staged Python.
-    assert guard_step['if'] == "${{ inputs.mode == 'evidence' }}"
+    assert guard_step['if'] == "${{ inputs.mode == 'evidence' || inputs.mode == 'image-only' }}"
     guard = guard_step['run']
     assert f'reviewed_listen_scripts={pin}' in guard.splitlines()
-    assert f"listen_scripts='{' '.join(listen_scripts)}'" in guard.splitlines()
+    assert 'test "${staged[*]}" = "${listen_scripts[*]}"' in guard.splitlines()
+    for step_name in ('Replace only the admitted Listen image', 'Verify admitted Listen digest on every serving pod'):
+        assert '.github/listen-evidence-control/.github/scripts/listen_overlay_evidence.py' in steps[step_name]['run']
     assert "inputs.expected_sha" in steps['Checkout']['with']['ref']
     assert 'LISTEN_PRIVATE_VALUES_YAML' not in steps['Reconstruct evidence runtime before credentials'].get('env', {})
     receipt = steps['Produce private-overlay effect receipt without mutation']
@@ -253,7 +262,7 @@ def test_native_index_gate_cannot_run_for_evidence_or_digest_rollback():
     steps = doc['jobs']['helm-upgrade']['steps']
     writers = {s['name']: s['if'] for s in steps if 'echo "BACKEND_LISTEN_SOURCE_SHA=' in s.get('run', '')}
     assert writers == {
-        'Resolve backend-listen image tag': ("${{ (github.event.inputs.mode || 'deploy') == 'deploy' }}"),
+        'Resolve backend-listen image tag': FORWARD_LISTEN_MODE,
         FORWARD_SOURCE: (
             "${{ inputs.mode != 'evidence' && inputs.mode == 'image-only' "
             "&& fromJSON(inputs.evidence_request).operation == 'deploy' }}"
@@ -318,6 +327,7 @@ def test_dispatch_validation_is_early_and_literal(tmp_path, updates, typed, ref,
             'DISPATCH_MODE': typed or inputs['mode'],
             'DISPATCH_ENVIRONMENT': inputs['environment'],
             'GITHUB_EVENT_PATH': str(event),
+            'GITHUB_ENV': str(tmp_path / 'github-env'),
             'GITHUB_REF': ref,
             'GITHUB_RUN_ATTEMPT': attempt,
         },
@@ -412,12 +422,18 @@ def _assert_image_reference_dispatch(tmp_path, mode, environment, updates, accep
             'DISPATCH_ENVIRONMENT': environment,
             'DISPATCH_IMAGE_REFERENCE': inputs['image_reference'],
             'GITHUB_EVENT_PATH': str(event),
+            'GITHUB_ENV': str(tmp_path / 'github-env'),
             'GITHUB_REF': 'refs/heads/main',
             'GITHUB_RUN_ATTEMPT': '1',
         },
         timeout=5,
     )
     assert (result.returncode == 0) == accepted
+    github_env = tmp_path / 'github-env'
+    if accepted and environment == 'prod' and mode in {'deploy', 'rollback'}:
+        assert re.fullmatch(r'LISTEN_JOB_DEADLINE=\d+\.\d+\n', github_env.read_text())
+    else:
+        assert not github_env.exists()
     assert not (tmp_path / 'injected').exists()
     assert result.stdout == result.stderr == b''
 

@@ -83,6 +83,7 @@ func (w sessionRecordWire) recordDetails(enabled bool, chunks []sessionAudioWire
 // recordings. A replacement that needs a rollover is parked rather than
 // retried every pass; the next phase hands it to the Python lane.
 type recordPublisher struct {
+	publicationSchedule
 	writer batchconv.RecordWriter
 	logger *slog.Logger
 	parked map[sessionprivacy.PublicationTarget]time.Time
@@ -95,10 +96,14 @@ func (p *recordPublisher) sweep(now time.Time) {
 }
 
 func (p *recordPublisher) park(target sessionprivacy.PublicationTarget, now time.Time) {
+	p.deferUntil(target, now.Add(recordHandoffPark))
+}
+
+func (p *recordPublisher) deferUntil(target sessionprivacy.PublicationTarget, until time.Time) {
 	if p.parked == nil {
 		p.parked = map[sessionprivacy.PublicationTarget]time.Time{}
 	}
-	p.parked[target] = now.Add(recordHandoffPark)
+	p.parked[target] = until
 }
 
 // promote records the promotion of every finished recording whose latest

@@ -22,6 +22,16 @@ def payment_recovery_notification_enabled() -> bool:
     }
 
 
+def creator_app_subscription_isolation_enabled() -> bool:
+    """On unless set off; a creator-app (metadata app_id) subscription event never touches the consumer plan."""
+    return os.getenv('CREATOR_APP_SUBSCRIPTION_ISOLATION_ENABLED', 'true').strip().lower() not in {
+        '0',
+        'false',
+        'off',
+        'no',
+    }
+
+
 def trial_decline_push_mode() -> TrialDeclinePushMode:
     """off (default) | dry_run | on; any other value is off. Gates only the declined-first-trial-charge push."""
     value = os.getenv('TRIAL_DECLINE_PUSH_MODE', 'off').strip().lower()

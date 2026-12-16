@@ -19,7 +19,7 @@ from database.redis_db import r as redis_client
 from config.plan_catalog import FAIR_USE_PROFILE_LIMITS, UNLIMITED_TRANSCRIPTION_PLAN_TYPES
 from models.fair_use import SoftCapTrigger
 from models.users import PlanType
-from utils.subscription import has_transcription_credits, is_paid_plan
+from utils.subscription import is_paid_plan
 from utils.executors import db_executor, postprocess_executor, run_blocking
 from utils.llm.fair_use_classifier import classify_user_purpose
 from utils.notifications import send_notification
@@ -339,13 +339,7 @@ def fair_use_caps_for_plan(plan: Optional[PlanType | str] = None) -> tuple[int, 
 def fair_use_caps_for_user(uid: str) -> tuple[int, int, int]:
     """Return the existing plan's fair-use caps without creating a subscription."""
     try:
-        from config.referral_campaign import campaign_enabled
-
-        subscription = (
-            users_db.get_user_valid_subscription(uid, provision=False)
-            if campaign_enabled()
-            else users_db.get_existing_user_subscription(uid)
-        )
+        subscription = users_db.get_existing_user_subscription(uid)
         return fair_use_caps_for_plan(subscription.plan if subscription is not None else None)
     except Exception as error:
         logger.warning('fair_use: subscription lookup failed; using metered hard caps error=%s', type(error).__name__)
@@ -457,30 +451,10 @@ def invalidate_enforcement_cache(uid: str) -> None:
         pass
 
 
-def is_free_credits_exhausted(uid: str) -> bool:
-    """Check if a user is on a free (basic) plan with exhausted transcription credits.
-
-    Returns True only for non-paid users who have used all monthly credits.
-    Paid users and users with remaining credits return False.
-    """
-    try:
-        subscription = users_db.get_user_valid_subscription(uid)
-        if subscription and is_paid_plan(subscription.plan):
-            return False
-        return not has_transcription_credits(uid)
-    except Exception as e:
-        logger.error(f'fair_use: error checking free credits for {uid}: {e}')
-        return False
-
-
 def escalate_enforcement(
     uid: str, triggered_caps: List[Dict[str, Any]], classifier_result: Optional[Dict[str, Any]] = None
 ) -> Dict[str, Any]:
     """Escalate enforcement based on violations and classifier result.
-
-    Used for both abuse detection (LLM classifier) and free-exhausted users (#6083).
-    Free-exhausted users get a synthetic score > 0.7 instead of LLM classification,
-    so they follow the same graduated escalation: none → warning → throttle → restrict.
 
     Returns dict describing the action taken.
     """
@@ -665,10 +639,16 @@ def _retry_after_seconds_from_restrict_until(restrict_until: Any) -> int | None:
     return max(seconds, 1) if seconds > 0 else None
 
 
+class RestrictionWriteRequired(Exception):
+    """A write-free read found a restriction transition that must be persisted (SCA-5987 PR B)."""
+
+
 def normalize_expired_restriction_state(
-    uid: str, state: Dict[str, Any], *, now: datetime | None = None
+    uid: str, state: Dict[str, Any], *, now: datetime | None = None, write_free: bool = False
 ) -> Dict[str, Any]:
     """Return effective state, persisting at most one expiry transition per read.
+
+    write_free raises RestrictionWriteRequired instead of persisting a transition.
 
     The kill switch preserves the original restrict-only behavior. New decay
     writes compare the complete row transactionally so concurrent escalation or
@@ -696,6 +676,8 @@ def normalize_expired_restriction_state(
             last_violation = _coerce_restrict_until(normalized_state.get('last_violation_at'))
             deadline = (last_violation or effective_now) + FAIR_USE_STAGE_QUIET_PERIOD
             if effective_now <= deadline:
+                if write_free:
+                    raise RestrictionWriteRequired(stage)
                 result, _ = fair_use_db.update_fair_use_state_if_unchanged(
                     uid, normalized_state, {'warning_until': deadline}
                 )
@@ -707,6 +689,8 @@ def normalize_expired_restriction_state(
             deadline_field: None,
             'warning_until': effective_now + FAIR_USE_STAGE_QUIET_PERIOD if new_stage == 'warning' else None,
         }
+        if write_free:
+            raise RestrictionWriteRequired(stage)
         result, changed = fair_use_db.update_fair_use_state_if_unchanged(uid, normalized_state, updates)
         # Even a lost compare may have discovered an escalation behind a cached stage.
         invalidate_enforcement_cache(uid)
@@ -745,6 +729,8 @@ def normalize_expired_restriction_state(
             log=logger,
         )
 
+    if write_free:
+        raise RestrictionWriteRequired(stage)
     updates: Dict[str, Any] = {'stage': 'throttle', 'restrict_until': None}
     if FAIR_USE_THROTTLE_DECAY_ENABLED:
         updates.update(
@@ -762,8 +748,11 @@ def normalize_expired_restriction_state(
     return normalized_state
 
 
-def get_hard_restriction_status(uid: str) -> tuple[bool, int | None]:
-    """Return whether the user is hard-restricted and, when known, the retry window in seconds."""
+def get_hard_restriction_status(uid: str, *, write_free: bool = False) -> tuple[bool, int | None]:
+    """Return whether the user is hard-restricted and, when known, the retry window in seconds.
+
+    write_free raises RestrictionWriteRequired where a read would persist a transition.
+    """
     if not FAIR_USE_ENABLED or FAIR_USE_KILL_SWITCH:
         return False, None
     if uid in FAIR_USE_EXEMPT_UIDS:
@@ -771,7 +760,7 @@ def get_hard_restriction_status(uid: str) -> tuple[bool, int | None]:
 
     # Single Firestore read — get_enforcement_stage uses cache, but we need
     # restrict_until too, so read the full state once and check stage from it.
-    state = normalize_expired_restriction_state(uid, fair_use_db.get_fair_use_state(uid))
+    state = normalize_expired_restriction_state(uid, fair_use_db.get_fair_use_state(uid), write_free=write_free)
     stage = state.get('stage', 'none')
     if stage != 'restrict':
         return False, None
@@ -950,12 +939,7 @@ async def trigger_classifier_if_needed(uid: str, triggered_caps: List[Dict[str, 
         return
 
     try:
-        # Free-exhausted users: synthetic score > 0.7, skip LLM classifier (#6083)
-        if await run_blocking(db_executor, is_free_credits_exhausted, uid):
-            classifier_result = {'misuse_score': 1.0, 'usage_type': 'free_exhausted'}
-            logger.info(f'fair_use: free-exhausted uid={uid}, using synthetic score 1.0')
-        else:
-            classifier_result = await _get_classify_user_purpose()(uid)
+        classifier_result = await _get_classify_user_purpose()(uid)
         escalation = await run_blocking(db_executor, escalate_enforcement, uid, triggered_caps, classifier_result)
 
         logger.info(

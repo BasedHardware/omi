@@ -6,16 +6,22 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/intl.dart';
+import 'package:path/path.dart' as p;
+import 'package:share_plus/share_plus.dart' show ShareResultStatus;
 
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/activity/save_phone_audio.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/services/wals/local_audio_retention.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/native_recording_intake.dart';
 import 'package:omi/services/wals/orphan_audio_export.dart';
 import 'package:omi/services/wals/recording_inventory.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/utils/audio_player_utils.dart';
 import 'package:omi/utils/batch_recording.dart';
 import '../support/custody_test_helpers.dart';
 import '../support/recording_analytics.dart';
@@ -46,6 +52,11 @@ void main() {
   });
 
   String name(int start) => 'audio_omibatchphone_pcm16_16000_1_fs160_$start.bin';
+  Future<bool> yes(int _) async => true;
+  Future<bool> Function(int) answer(List<int> asked, bool reply) => (count) async {
+        asked.add(count);
+        return reply;
+      };
   Future<void> audio(int start) => File('${dir.path}/${name(start)}').writeAsBytes([4, 0, 0, 0, 1, 1, 2, 2]);
 
   test('saving one recording or all of them leaves every WAL, file and custody state unchanged', () async {
@@ -102,7 +113,7 @@ void main() {
     await view.refresh();
     final walsBefore = [for (final wal in await ledger.getAllWals()) jsonEncode(wal.toJson())];
 
-    final result = await view.saveAllAudio(view.recordings);
+    final result = await view.saveAllAudio(view.recordings, confirmUnmatched: yes);
 
     expect(shares.map((paths) => paths.length), [2], reason: 'one recording and one owner_unknown file, one sheet');
     expect(result.saved, 2);
@@ -125,18 +136,20 @@ void main() {
 
     expect(view.hasOwnerUnknownAudio, isTrue);
     expect(view.recordings, isEmpty);
-    expect((await view.saveAllAudio(const [])).saved, 1);
+    final asked = <int>[];
+    expect((await view.saveAllAudio(const [], confirmUnmatched: answer(asked, true))).saved, 1);
+    expect(asked, [1], reason: 'no record names an owner for it, so the reader is asked once');
     expect(await orphan.readAsBytes(), bytes);
     expect(await ledger.getAllWals(), isEmpty);
 
     await orphan.delete();
-    await expectLater(view.saveAllAudio(const []), throwsStateError);
+    await expectLater(view.saveAllAudio(const [], confirmUnmatched: yes), throwsStateError);
     await view.refreshExportAvailability();
     expect(view.hasOwnerUnknownAudio, isFalse);
     expect(shares, hasLength(1));
   });
 
-  test('Save All reports a skipped file before the share sheet opens', () async {
+  test('Save All counts a skipped file and still shares the rest', () async {
     await audio(1720000000);
     final ledger = await custodyLedger();
     await NativeRecordingIntake(ledger).scan();
@@ -151,17 +164,20 @@ void main() {
             ]);
     addTearDown(view.dispose);
     await view.refresh();
-    final sharesAtPartial = <int>[];
-    final result = await view.saveAllAudio(view.recordings, onPartial: (_) => sharesAtPartial.add(shares.length));
-    expect(sharesAtPartial, [0], reason: 'the partial export is reported once, before any share sheet');
-    expect(result.skipped, 1);
-    expect(shares, hasLength(1));
+    final result = await view.saveAllAudio(view.recordings, confirmUnmatched: yes);
+    expect((result.saved, result.skipped), (1, 1));
+    expect(shares.single, hasLength(1));
   });
 
   for (final scenario in [
-    (label: 'partial export shows an error and still shares', skipFile: true, dismiss: false),
+    (
+      label: 'partial export says how many files were saved once the share sheet closes',
+      skipFile: true,
+      dismiss: false
+    ),
     (label: 'complete export shares without an error', skipFile: false, dismiss: false),
     (label: 'dismissed share sheet does not count as saved', skipFile: false, dismiss: true),
+    (label: 'dismissed partial export stays silent', skipFile: true, dismiss: true),
   ]) {
     testWidgets('Save All: ${scenario.label}', (tester) async {
       AnalyticsManager.resetForTesting();
@@ -189,6 +205,7 @@ void main() {
               OrphanAudioExportFile(
                 path: '${dir.path}/${name(1710000000)}',
                 info: BatchRecordingInfo.fromFileName(name(1710000000))!,
+                matchesAccount: true, // no confirm: these scenarios are about the share sheet
               ),
           ],
         );
@@ -199,13 +216,195 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(shares.map((paths) => paths.length), [1]);
-      expect(
-        find.text(AppLocalizations.of(context).phoneOnlySaveFailed),
-        scenario.skipFile ? findsOneWidget : findsNothing,
-      );
-      expect(AnalyticsManager.queuedEventCountForTesting, scenario.skipFile || scenario.dismiss ? 0 : 1);
+      expect(find.text("Saved 1 of 2 files. 1 couldn't be read."),
+          scenario.skipFile && !scenario.dismiss ? findsOneWidget : findsNothing);
+      expect(find.text(AppLocalizations.of(context).phoneOnlySaveFailed), findsNothing,
+          reason: 'some audio was saved, so the total-failure message never shows');
+      expect(AnalyticsManager.queuedEventCountForTesting, scenario.dismiss ? 0 : 1,
+          reason: 'a partial export that reaches the share sheet is recorded too');
+      await tester.pump(const Duration(seconds: 10));
     });
   }
+
+  String stamp(int seconds) =>
+      DateFormat('yyyy-MM-dd_HH-mm-ss').format(DateTime.fromMillisecondsSinceEpoch(seconds * 1000));
+
+  test('Download all names each file for when it was recorded, adds -2 on a clash, and counts progress', () async {
+    await audio(1720000000);
+    final ledger = await custodyLedger();
+    await NativeRecordingIntake(ledger).scan();
+    final other = Directory('${dir.path}/elsewhere')..createSync();
+    OrphanAudioExportFile orphanAt(int start, String device) {
+      final file = File('${other.path}/audio_${device}_pcm16_16000_1_fs160_$start.bin')
+        ..writeAsBytesSync([4, 0, 0, 0, 3, 3, 4, 4]);
+      return OrphanAudioExportFile(path: file.path, info: BatchRecordingInfo.fromFileName(p.basename(file.path))!);
+    }
+
+    final orphans = [orphanAt(1710000000, 'a'), orphanAt(1710000000, 'b')];
+    final view = LocalRecordingsProvider(ledger: ledger, initialize: false, ownerUnknownAudio: () async => orphans);
+    addTearDown(view.dispose);
+    await view.refresh();
+    final progress = <String>[];
+
+    await view.saveAllAudio(view.recordings,
+        confirmUnmatched: yes, onProgress: (done, total) => progress.add('$done/$total'));
+
+    expect(shares.single.map(p.basename), [
+      'omi-${stamp(1720000000)}.wav',
+      'omi-${stamp(1710000000)}.wav',
+      'omi-${stamp(1710000000)}-2.wav',
+    ]);
+    expect(progress, ['0/3', '1/3', '2/3', '3/3']);
+  });
+
+  test('Download all deletes its copies when the share sheet closes and clears copies left earlier', () async {
+    final root = Directory('${dir.path}/omi-shared-audio');
+    File('${root.path}/omi-audio-AbC123.wav').createSync(recursive: true); // an older version's copy
+    File('${root.path}/save-1-0/omi-2026-01-01_00-00-00.wav')
+      ..createSync(recursive: true)
+      ..writeAsBytesSync([1, 2, 3]); // a save the app was closed during
+    await audio(1720000000);
+    final ledger = await custodyLedger();
+    await NativeRecordingIntake(ledger).scan();
+    final view = LocalRecordingsProvider(ledger: ledger, initialize: false);
+    addTearDown(view.dispose);
+    await view.refresh();
+
+    for (final result in ['dev.fluttercommunity.plus/share/success', '']) {
+      shareResult = result; // saved, then a sheet the reader closed
+      await view.saveAllAudio(view.recordings, confirmUnmatched: yes);
+      expect(p.isWithin(root.path, shares.last.single), isTrue);
+      expect(root.listSync(), isEmpty, reason: 'no copy outlives its share sheet');
+    }
+    await view.saveAudio(view.recordings);
+    expect(root.listSync(), isEmpty, reason: "a row's Save cleans up the same way");
+    expect(File('${dir.path}/${name(1720000000)}').readAsBytesSync(), [4, 0, 0, 0, 1, 1, 2, 2]);
+  });
+
+  test('Download all stops before copying anything when the phone lacks room, and says how much it needs', () async {
+    await audio(1720000000);
+    final ledger = await custodyLedger();
+    await NativeRecordingIntake(ledger).scan();
+    final view = LocalRecordingsProvider(ledger: ledger, initialize: false);
+    addTearDown(view.dispose);
+    addTearDown(() => AudioPlayerUtils.instance.debugFreeDiskBytes = null);
+    await view.refresh();
+    final wavBytes = await AudioPlayerUtils.exportWavBytes([(await ledger.getAllWals()).single], const []);
+    // An older version's leftover copy is cleared before free space is read, so it never blocks.
+    final leftover = File('${dir.path}/omi-shared-audio/omi-audio-old.wav')..createSync(recursive: true);
+
+    AudioPlayerUtils.instance.debugFreeDiskBytes = () async => LocalAudioRetention.lowDiskFloorBytes + wavBytes - 1;
+    await expectLater(
+      view.saveAllAudio(view.recordings, confirmUnmatched: yes, onProgress: (_, __) => fail('nothing is built')),
+      throwsA(isA<AudioExportNoSpace>()
+          .having((e) => e.neededBytes, 'needed', LocalAudioRetention.lowDiskFloorBytes + wavBytes)),
+    );
+    expect(leftover.existsSync(), isFalse);
+    expect(shares, isEmpty);
+    expect(Directory('${dir.path}/omi-shared-audio').listSync(), isEmpty, reason: 'nothing was copied');
+
+    AudioPlayerUtils.instance.debugFreeDiskBytes = () async => LocalAudioRetention.lowDiskFloorBytes + wavBytes;
+    expect((await view.saveAllAudio(view.recordings, confirmUnmatched: yes)).saved, 1);
+    expect(gigabytesNeeded(14 * 1024 * 1024 * 1024 + 1), 15);
+  });
+
+  test('the size estimate matches the 2026-12-13 device check: about 1.5 MB of WAV per 47 s file', () async {
+    final opusFile = File('${dir.path}/audio_pendant_opus_16000_1_fs160_1710000000.bin')
+      ..writeAsBytesSync(List.filled(47 * 2400, 0));
+    final wal = Wal(timerStart: 1710000000, codec: BleAudioCodec.opus, seconds: 47, storage: WalStorage.disk);
+    final file =
+        OrphanAudioExportFile(path: opusFile.path, info: BatchRecordingInfo.fromFileName(p.basename(opusFile.path))!);
+
+    expect(await AudioPlayerUtils.exportWavBytes([wal], const []), 44 + 47 * 16000 * 2);
+    expect(await AudioPlayerUtils.exportWavBytes(const [], [file]), 44 + 47 * 16000 * 2);
+    expect(opusFile.lengthSync(), 47 * 2400, reason: 'estimating only reads the size');
+  });
+
+  test(
+      'audio only a damaged, set-aside index lists: this account\'s saved, another\'s never, unknown after one confirm',
+      () async {
+    String pendant(int start) => 'audio_pendant_pcm16_16000_1_fs160_$start.bin';
+    Map<String, Object?> row(String file, String? owner) => {
+          'file_path': file,
+          'timer_start': 1715000000,
+          'codec': 'pcm16',
+          'storage': 'disk',
+          'status': 'miss',
+          if (owner != null) 'owner_uid': owner,
+          'seconds': 1,
+        };
+    await audio(1720000000);
+    final ledger = await custodyLedger();
+    await NativeRecordingIntake(ledger).scan(); // a live row: never listed again here
+    final mine = File('${dir.path}/${pendant(1715000000)}')..writeAsBytesSync([4, 0, 0, 0, 5, 5, 6, 6]);
+    final theirs = File('${dir.path}/${pendant(1715000100)}')..writeAsBytesSync([4, 0, 0, 0, 7, 7, 8, 8]);
+    final unknown = File('${dir.path}/${pendant(1715000200)}')..writeAsBytesSync([4, 0, 0, 0, 9, 9, 9, 9]);
+    final quarantine = File('${dir.path}/wals.json.corrupt-1700000000000000')
+      ..writeAsStringSync(jsonEncode({
+        'wals': [
+          row(pendant(1715000000), 'owner'),
+          row(pendant(1715000100), 'someone-else'),
+          row(pendant(1715000100), 'owner'), // another account's row wins over this one's
+          row(pendant(1715000200), null), // a row from before owners were recorded
+          row(name(1720000000), 'owner'), // also live: shown as a recording, not here
+        ],
+      }));
+    final indexBefore = quarantine.readAsStringSync();
+    final walsBefore = [for (final wal in await ledger.getAllWals()) jsonEncode(wal.toJson())];
+
+    Future<RecordingOrphanCensus> census() => captureRecordingCensus(
+          documents: dir.path,
+          memoryBuckets: ledger.recordingInventorySnapshot,
+          phoneSeconds: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+          currentOwner: 'owner',
+          bounded: false,
+        );
+    final reclaimView = await census();
+    final files = await ownerUnknownAudioForExport(ledger, censusOverride: census);
+
+    expect(reclaimView.complete, isTrue);
+    expect(reclaimView.orphans.map((f) => p.basename(f.filePath)), isNot(contains(pendant(1715000000))),
+        reason: 'the quarantined index still keeps the file from adoption and reclaim');
+    expect({
+      for (final f in files) p.basename(f.path): f.matchesAccount
+    }, {
+      pendant(1715000000): true,
+      pendant(1715000200): false
+    }, reason: "another account's file is never listed");
+    expect(files.first.bytes, 8);
+
+    var listed = files;
+    final view = LocalRecordingsProvider(ledger: ledger, initialize: false, ownerUnknownAudio: () async => listed);
+    addTearDown(view.dispose);
+    await view.refresh();
+    final asked = <int>[];
+    final declined = await view.saveAllAudio(view.recordings, confirmUnmatched: answer(asked, false));
+    expect(asked, [1], reason: 'one confirm, counting the one unmatched file');
+    expect((declined.status, declined.saved), (ShareResultStatus.dismissed, 0));
+    expect(shares, isEmpty, reason: 'Cancel saves nothing, not even this account\'s audio');
+    expect(Directory('${dir.path}/omi-shared-audio').existsSync(), isFalse, reason: 'nothing was copied');
+
+    final result = await view.saveAllAudio(view.recordings, confirmUnmatched: answer(asked, true));
+    expect(asked, [1, 1]);
+    expect(result.saved, 3, reason: 'the live recording, this account\'s file and the unknown one');
+    expect(shares.single.map(p.basename).toSet(), {
+      'omi-${stamp(1720000000)}.wav',
+      'omi-${stamp(1715000000)}.wav',
+      'omi-${stamp(1715000200)}.wav',
+    });
+
+    // With only audio this account owns, Download all saves without asking.
+    unknown.deleteSync();
+    listed = await ownerUnknownAudioForExport(ledger, censusOverride: census);
+    expect([for (final f in listed) f.path], [mine.path]);
+    expect((await view.saveAllAudio(view.recordings, confirmUnmatched: (_) => fail('nothing to confirm'))).saved, 2);
+
+    expect(quarantine.readAsStringSync(), indexBefore, reason: 'the damaged index is only read');
+    expect(mine.readAsBytesSync(), [4, 0, 0, 0, 5, 5, 6, 6]);
+    expect(theirs.readAsBytesSync(), [4, 0, 0, 0, 7, 7, 8, 8]);
+    expect([for (final wal in await ledger.getAllWals()) jsonEncode(wal.toJson())], walsBefore,
+        reason: 'nothing is adopted into the WAL index');
+  });
 
   test('the real census lists a finished batch recording nothing adopted, never one still being written', () async {
     await audio(1710000000);

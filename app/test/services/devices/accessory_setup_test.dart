@@ -36,6 +36,19 @@ void main() {
       }
     });
 
+    test('only the Limitless Pendant is also found by its name, beside its company id (omi#27313)', () {
+      final named = AccessoryCatalog.entries.where((entry) => entry.bluetoothName != null).toList();
+      expect(named.map((entry) => entry.deviceType), [DeviceType.limitless]);
+      expect(named.single.bluetoothName, 'Pendant');
+      expect(named.single.companyId, 0xFFFF);
+      expect(named.single.kind, 'name');
+      expect(AccessoryCatalog.entryKeys, hasLength(AccessoryCatalog.entries.length));
+      expect(
+        AccessoryCatalog.entryKeys,
+        containsAll(['omi_service', 'limitless_service', 'limitless_name', 'plaud_service', 'plaud_company']),
+      );
+    });
+
     test('maps a picked descriptor back to its device type', () {
       expect(AccessoryCatalog.deviceTypeFor(serviceUuid: '19B10000-E8F2-537E-4F6C-D104768A1214'), DeviceType.omi);
       expect(AccessoryCatalog.deviceTypeFor(serviceUuid: limitlessServiceUuid.toUpperCase()), DeviceType.limitless);
@@ -48,6 +61,12 @@ void main() {
       expect(AccessoryCatalog.deviceTypeFor(serviceUuid: '180F'), isNull);
       expect(AccessoryCatalog.deviceTypeFor(companyId: 0x004C), isNull);
       expect(AccessoryCatalog.deviceTypeFor(), isNull);
+      // A Limitless Pendant found by its name, also when the stored descriptor comes back without it.
+      expect(AccessoryCatalog.deviceTypeFor(companyId: 0xFFFF, bluetoothName: 'Pendant'), DeviceType.limitless);
+      expect(AccessoryCatalog.deviceTypeFor(companyId: 0xFFFF), DeviceType.limitless);
+      expect(AccessoryCatalog.deviceTypeFor(companyId: 0xFFFF, bluetoothName: ''), DeviceType.limitless);
+      expect(AccessoryCatalog.deviceTypeFor(companyId: 0xFFFF, bluetoothName: 'Omi'), isNull);
+      expect(AccessoryCatalog.deviceTypeFor(companyId: 0x005D, bluetoothName: 'Pendant'), DeviceType.plaud);
     });
 
     test('both Info plists declare every descriptor and keep the iOS 17 Bluetooth prompt', () {
@@ -59,13 +78,16 @@ void main() {
         final companies = plistArray(plist, 'NSAccessorySetupBluetoothCompanyIdentifiers')
             .map((id) => int.parse(id, radix: 16))
             .toSet();
+        final names = plistArray(plist, 'NSAccessorySetupBluetoothNames').toSet();
         for (final entry in AccessoryCatalog.entries) {
           if (entry.serviceUuid != null) {
             expect(services, contains(AccessoryCatalog.normalizeUuid(entry.serviceUuid!)),
                 reason: '$path ${entry.name}');
           }
           if (entry.companyId != null) expect(companies, contains(entry.companyId), reason: '$path ${entry.name}');
+          if (entry.bluetoothName != null) expect(names, contains(entry.bluetoothName), reason: '$path ${entry.name}');
         }
+        expect(names, AccessoryCatalog.entries.map((entry) => entry.bluetoothName).nonNulls.toSet(), reason: path);
         // iOS 17 and older ignore AccessorySetupKit and still ask for Bluetooth.
         expect(plist, contains('<key>NSBluetoothAlwaysUsageDescription</key>'), reason: path);
       }
@@ -86,8 +108,11 @@ void main() {
           .map((e) => AccessoryCatalog.normalizeUuid(e.serviceUuid!))
           .toSet();
       final dartCompanies = AccessoryCatalog.entries.where((e) => e.companyId != null).map((e) => e.companyId!).toSet();
+      final nativeNames = RegExp(r'bluetoothName: "([^"]+)"').allMatches(swift).map((m) => m.group(1)!).toSet();
+      final dartNames = AccessoryCatalog.entries.map((e) => e.bluetoothName).nonNulls.toSet();
       expect(nativeServices, dartServices);
       expect(nativeCompanies, dartCompanies);
+      expect(nativeNames, dartNames);
       // Migration descriptors are keyed by the Dart DeviceType names.
       for (final entry in AccessoryCatalog.entries) {
         expect(swift, contains('deviceType: "${entry.deviceType.name}"'));
@@ -122,6 +147,29 @@ void main() {
       expect(pick.known, isTrue);
       expect(pick.device!.type, DeviceType.plaud);
       expect(pick.device!.name, isNotEmpty);
+    });
+
+    test('a Limitless Pendant picked by its name connects as a Limitless Pendant (omi#27313)', () {
+      final pick = AccessoryPick.fromNative({
+        'outcome': 'picked',
+        'bluetoothId': 'a1b2c3d4-0000-4000-8000-000000000004',
+        'name': 'Pendant',
+        'companyId': 0xFFFF,
+        'bluetoothName': 'Pendant',
+      });
+      expect(pick.outcome, AccessoryPickOutcome.picked);
+      expect(pick.device!.type, DeviceType.limitless);
+      expect(pick.device!.name, 'Pendant');
+      expect(pick.device!.locator?.kind, TransportKind.bluetooth);
+      final unnamed = AccessoryPick.fromNative({
+        'outcome': 'picked',
+        'known': true,
+        'bluetoothId': 'A1B2C3D4-0000-4000-8000-000000000004',
+        'companyId': 0xFFFF,
+        'bluetoothName': 'Pendant',
+      });
+      expect(unnamed.device!.type, DeviceType.limitless);
+      expect(unnamed.device!.name, 'Limitless Pendant');
     });
 
     test('a descriptor the catalog does not know is a failure, never a guessed type', () {
@@ -280,6 +328,72 @@ void main() {
       for (final key in ['picker_central', 'bluetooth_permission', 'picker_refusal']) {
         expect(plain.analyticsProperties.containsKey(key), isFalse);
       }
+    });
+
+    test('a sheet reports what its discovery found, as bounded counts with no identifier or name', () {
+      final empty = AccessoryPick.fromNative({
+        'outcome': 'cancelled',
+        'discovery': {'filtered': true, 'found': 0, 'rows': 0, 'byEntry': {}, 'byKind': {}},
+      });
+      expect(empty.analyticsProperties, {
+        'outcome': 'cancelled',
+        'known': false,
+        'discovery_filtered': true,
+        'found_count': 0,
+        'rows_shown': 0,
+        'picker_empty': true,
+      });
+
+      // Two pendants: one found by its name, whose advertisement lacks the Limitless service (picked),
+      // and one by its service.
+      final byName = AccessoryPick.fromNative({
+        'outcome': 'picked',
+        'bluetoothId': 'aa-bb',
+        'companyId': 0xFFFF,
+        'bluetoothName': 'Pendant',
+        'discovery': {
+          'filtered': true,
+          'found': 2,
+          'rows': 2,
+          'byEntry': {'limitless_name': 1, 'limitless_service': 1, 'AA-BB private': 3},
+          'byKind': {'name': 1, 'service': 1, 'Pendant': 1},
+          'limitlessAdService': 1,
+          'limitlessAdNoService': 1,
+        },
+      });
+      expect(byName.device!.type, DeviceType.limitless);
+      final props = byName.analyticsProperties;
+      expect(props, containsPair('discovery_filtered', true));
+      expect(props, containsPair('found_count', 2));
+      expect(props, containsPair('rows_shown', 2));
+      expect(props, containsPair('found_limitless_name', 1));
+      expect(props, containsPair('found_limitless_service', 1));
+      expect(props, containsPair('found_kind_name', 1));
+      expect(props, containsPair('found_kind_service', 1));
+      expect(props, containsPair('limitless_ad_service', 1));
+      expect(props, containsPair('limitless_ad_no_service', 1));
+      expect(props.containsKey('picker_empty'), isFalse, reason: 'only a closed sheet can be empty');
+      expect(props.toString(), isNot(contains('AA-BB')));
+      expect(props.keys.where((key) => key.contains('Pendant')), isEmpty);
+
+      // Counts are clamped; below iOS 26.1 nothing was observed, and that is all it says.
+      final clamped = AccessoryDiscovery.fromNative({'filtered': true, 'found': 9999, 'rows': -4})!;
+      expect(clamped.found, AccessoryDiscovery.cap);
+      expect(clamped.rows, 0);
+      expect(
+        AccessoryPick.fromNative({
+          'outcome': 'cancelled',
+          'discovery': {'filtered': false, 'found': 0},
+        }).analyticsProperties,
+        {'outcome': 'cancelled', 'known': false, 'discovery_filtered': false},
+      );
+      expect(AccessoryDiscovery.fromNative({'found': 3}), isNull);
+      expect(AccessoryDiscovery.fromNative('discovery'), isNull);
+      // A refused sheet carries no discovery: nothing is added.
+      expect(
+        AccessoryPick.fromNative({'outcome': 'unavailable', 'error': 'session_inactive'}).analyticsProperties.keys,
+        isNot(contains('discovery_filtered')),
+      );
     });
 
     test('other outcomes', () {

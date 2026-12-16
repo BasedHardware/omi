@@ -138,15 +138,14 @@ class AnalyticsManager {
         'handoff_failures': _handoffFailures,
       };
 
+  void setRunningPatch(int number) => _eventContext['shorebird_patch'] = number;
+
   void setSessionContext(String sessionId, {bool foreground = true}) {
     _eventContext['app_session_id'] = sessionId;
     try {
       CrashlyticsManager.instance.setUserAttribute('app_session_id', sessionId);
     } catch (_) {}
-    _eventContext['app_state'] = foreground ? 'foreground' : 'background';
-    try {
-      CrashlyticsManager.instance.setUserAttribute('app_state', foreground ? 'foreground' : 'background');
-    } catch (_) {}
+    setForeground(foreground);
   }
 
   void setForeground(bool foreground) {
@@ -666,6 +665,12 @@ class AnalyticsManager {
         }
         return null;
       }, timeout: const Duration(seconds: 6));
+
+  bool? resolvedCachedBoolean(String key) {
+    final adapter = _adapter;
+    if (!_trackingEnabled || _settledDistinctId == null || adapter is! PostHogAnalyticsAdapter) return null;
+    return adapter.cachedBoolean(key);
+  }
 
   bool isBooleanFeatureEnabledCached(String key) {
     final adapter = _adapter;
@@ -2887,9 +2892,9 @@ class AnalyticsManager {
   void phoneOnlyAlertDismissed({required String trigger, required String via}) =>
       track('Phone Only Alert Dismissed', properties: {'trigger': trigger, 'via': via});
 
-  /// A save of phone-only audio reached the share sheet. [source]: row | all.
-  void phoneOnlyAudioSaved({required int count, required String source}) =>
-      track('Phone Only Audio Saved', properties: {'count': count, 'source': source});
+  /// A save of phone-only audio reached the share sheet. [source]: row | all. [skipped]: unreadable files left out.
+  void phoneOnlyAudioSaved({required int count, required String source, int skipped = 0}) =>
+      track('Phone Only Audio Saved', properties: {'count': count, 'source': source, 'skipped': skipped});
 
   /// [source]: settings | home_toast | day_page.
   void activityLogOpened({required String source}) => track('Activity Log Opened', properties: {'source': source});

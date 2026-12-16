@@ -105,6 +105,8 @@ type Ports struct {
 	Clients                                   map[string]Client
 	BaseURL, Issuer, Resource, GoogleClientID string
 	GoogleConfigured                          bool
+	// registry is the generated tool registry, loaded by Unit.
+	registry registry
 }
 
 const rejected apix.Reason = "mcp_rejected"
@@ -197,6 +199,10 @@ func Unit(p Ports) apix.Unit {
 		p.Resource = "https://api.omi.me/v1/mcp"
 	}
 	p.Resource = strings.TrimSuffix(strings.TrimRight(p.Resource, "/"), "/sse")
+	// The embedded file is checked by TestRegistry; an unreadable one serves no tools.
+	if reg, err := loadRegistry(registryGen); err == nil {
+		p.registry = reg
+	}
 	var r routes
 	r.management(p)
 	r.discovery(p)

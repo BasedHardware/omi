@@ -266,6 +266,49 @@ def test_manual_owner_label_beats_a_resolved_owner_comparison():
     assert not admission.blocks_personal_extraction(row, 'action_items')
 
 
+def test_manual_end_short_note_keeps_personal_extraction_despite_a_voiceprint_miss():
+    # A 3 s manually finished voice note: one segment, owner compared, no_match (a short-clip false reject).
+    fields = {
+        'transcript_segments': [segment('remind me to call the exterminator tomorrow', status='no_match')],
+        'speaker_resolution': {'status': 'resolved', 'owner_profile_compared': True},
+    }
+    note = card(manual_end=True, **fields)
+    assert not any(admission.blocks_personal_extraction(note, c) for c in admission.PERSONAL_CONSUMERS)
+    assert not relevance_content.exclude_from_derived('synthetic-uid', note, consumer='action_items')
+    written = _processed(manual_end=True, **fields)
+    admission.apply_at_write(written, ProcessingTrigger.CAPTURE_END, user_kept=False)
+    assert [item.description for item in written.structured.action_items] == ['Send the draft']
+    # The same card captured automatically is still a conclusive zero-owner card.
+    automatic = card(manual_end=False, **fields)
+    for consumer in admission.PERSONAL_CONSUMERS:
+        assert admission.blocks_personal_extraction(automatic, consumer)
+
+
+def test_manual_end_keeps_the_zero_owner_guard_on_a_long_or_labelled_capture():
+    # A manual Finish over a meeting the owner never spoke in is still a conclusive zero-owner card.
+    resolved = {'status': 'resolved', 'owner_profile_compared': True}
+    meeting = [segment(' '.join(['word'] * 200), status='no_match')]
+    other = [segment('remind me to call the exterminator', status='not_user')]
+    two_voices = [segment('remind me to call', status='no_match'), segment('sure', status='no_match', sid='s2')]
+    two_voices[1]['speaker'] = 'SPEAKER_01'
+    for segments in (meeting, other, two_voices):
+        row = card(manual_end=True, transcript_segments=segments, speaker_resolution=resolved)
+        assert not admission.short_manual_self_note(row)
+        for consumer in admission.PERSONAL_CONSUMERS:
+            assert admission.blocks_personal_extraction(row, consumer)
+
+
+@pytest.mark.parametrize(
+    'passive', [{'kind': 'media'}, {'kind': 'background'}, {'content_kind': 'media'}, {'home_hidden': True}]
+)
+def test_manual_end_never_admits_a_passive_card(passive):
+    # R-20261026-02 still holds for a manual Finish over media, background or a hidden card.
+    row = card(manual_end=True, transcript_segments=[segment('broadcast words', status='not_user')], **passive)
+    assert admission.excluded_by_r20261026_02(row)
+    for consumer in (*admission.PERSONAL_CONSUMERS, 'daily_summary'):
+        assert admission.blocks_personal_extraction(row, consumer)
+
+
 @pytest.mark.parametrize('level', ['standard', 'enhanced'])
 def test_owner_comparison_receipt_round_trips_through_firestore_codec(level):
     conversation = _processed(
@@ -827,6 +870,19 @@ def test_synthesis_threads_map_validated_ids_and_cap_at_ten():
     assert all(cid in supplied for h in highlights for cid in h['conversation_ids'])
 
 
+def test_synthesis_preserves_overflow_links_and_labels_only_when_enabled(monkeypatch):
+    day = [_episode(number, minutes=number) for number in range(1, 13)]
+    reply = {**REPLY, 'threads': [dict(ids=[str(n)], title=f'Topic {n}', one_liner=f'Line {n}') for n in range(1, 13)]}
+    parsed = daily_synthesis.parse(json.dumps(reply))
+    result = daily_synthesis.to_summary_fields(parsed, day)['highlights']
+    assert len(result) == 10
+    assert result[-1]['conversation_ids'] == ['synthetic-10', 'synthetic-11', 'synthetic-12']
+    assert 'Topic 12' in result[-1]['summary']
+    monkeypatch.setenv(daily_synthesis.RECALL_ENV, 'off')
+    old = daily_synthesis.to_summary_fields(parsed, day)['highlights']
+    assert old[-1]['conversation_ids'] == ['synthetic-10']
+
+
 def test_synthesis_with_no_usable_threads_still_serves_and_unknown_shapes_fall_back():
     end = START + timedelta(hours=12)
     reply = {**REPLY, 'threads': 'not a list'}
@@ -1039,6 +1095,32 @@ def _timed_episode(number: int, start_min: int, dur_min: int, title: str, overvi
     row.structured.title = title
     row.structured.overview = overview
     return row
+
+
+def test_daily_recall_short_cluster_and_isolated_money_without_passive_content(monkeypatch):
+    day = [_timed_episode(i, i * 5, 3, f'Session {i}') for i in range(1, 4)]
+    day[0].structured.title = 'Invoice review'
+    day += [
+        _timed_episode(4, 120, 4, 'Travel', 'The budget was approved.'),
+        _timed_episode(5, 126, 2, 'Coffee', 'Spend time with family.'),
+        _timed_episode(6, 210, 2, 'Payroll'),
+    ]
+    day[-1].kind = 'media'
+    reply = {**REPLY, 'threads': []}
+
+    def run():
+        return daily_synthesis.summary_fields(
+            'u', day, tz=timezone.utc, start=START, end=START + timedelta(hours=6), invoke=lambda p: json.dumps(reply)
+        )['highlights']
+
+    highlights = run()
+    assert [h['conversation_ids'] for h in highlights] == [
+        ['synthetic-1', 'synthetic-2', 'synthetic-3'],
+        ['synthetic-4'],
+    ]
+    assert 'Invoice review' in highlights[0]['topic']
+    monkeypatch.setenv(daily_synthesis.RECALL_ENV, 'off')
+    assert run() == []
 
 
 def test_synthesis_recall_guard_rescues_omitted_major_episode_and_cluster_in_order():

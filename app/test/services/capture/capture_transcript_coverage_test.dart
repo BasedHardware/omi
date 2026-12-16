@@ -769,15 +769,18 @@ void main() {
     expect(world.coverageEvents.any((event) => event['phase'] == 'confirmation' && event['kept_count'] != 0), isFalse);
   });
 
-  test('pendant: retained-covered copies age out under auto-remove', () async {
+  test('pendant: covered copies without server proof outlive auto-remove and age out after 60 days', () async {
     SharedPreferencesUtil().autoRemoveSyncedCopies = true;
     final (_, covered, hole) = await fullyCoveredReplay();
     expect(audioFilesOnDisk(), hasLength(covered.length + hole.length));
 
     // Nothing is old yet, then jump straight past the 30-day retention window — no timers needed.
+    // Only the transcript released these copies, so they stay until the server would refuse them.
+    expect(await world.wal.syncs.phone.applySyncedCopyRetention(), 0);
+    world.clock.advanceTo(world.clock.now().add(const Duration(days: 31)));
     expect(await world.wal.syncs.phone.applySyncedCopyRetention(), 0);
     expect(audioFilesOnDisk(), hasLength(covered.length + hole.length));
-    world.clock.advanceTo(world.clock.now().add(const Duration(days: 31)));
+    world.clock.advanceTo(world.clock.now().add(const Duration(days: 30)));
     final removed = await world.wal.syncs.phone.applySyncedCopyRetention();
     await settleFiles();
 

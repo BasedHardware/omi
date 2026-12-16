@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 from typing import Any, NamedTuple
 
-from config import historical_tier
+from config import held_backlog, historical_tier
 from models.conversation import Conversation
 from utils.conversations.deterministic_minimum import build_deterministic_minimum_structured
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -30,8 +30,18 @@ SUMMARY_TRIGGERS = frozenset(
         ProcessingTrigger.USER_REPROCESS,
         ProcessingTrigger.MERGE,
         ProcessingTrigger.BACKLOG_CHOICE,
+        # Not an owner action, but authorized and paid for by a committed held-backlog claim.
+        ProcessingTrigger.HELD_BACKLOG_SUMMARY,
     }
 )
+
+
+def held_summary(conversation: Any, trigger: ProcessingTrigger) -> bool:
+    """A charged held-backlog attempt: summary-only like this tier, refused before any model call past its bound."""
+    if trigger is not ProcessingTrigger.HELD_BACKLOG_SUMMARY:
+        return False
+    held_backlog.check_transcript(conversation)
+    return True
 
 
 def short_circuits(conversation: Any, trigger: ProcessingTrigger) -> bool:
@@ -74,6 +84,8 @@ class IdlePolicy(NamedTuple):
     opened: bool = False
     claim_title: bool = False
     exempt: bool = False
+    # The marker keeps the overview the title call returns (missing-target placement's recovered rows).
+    overview: bool = False
 
 
 def idle_policy(uid, conversation, trigger, first_open_at):
@@ -103,7 +115,9 @@ def idle_policy(uid, conversation, trigger, first_open_at):
 
     exempt = first_exempt or (mode == 'full' and trigger in _FULL_IDLE_TRIGGERS)
     authorize_idle_dispatch(uid, conversation.id, full=exempt, title=claim)
-    return IdlePolicy(mode, automatic and mode != 'full', opened_at is not None, claim, exempt)
+    return IdlePolicy(
+        mode, automatic and mode != 'full', opened_at is not None, claim, exempt, marker.get('overview') is True
+    )
 
 
 def apply_idle_minimum(uid, conversation, write, policy):
@@ -112,8 +126,10 @@ def apply_idle_minimum(uid, conversation, write, policy):
         from models.conversation_emoji import fallback_emoji
 
         try:
-            title, _ = generate_title(uid, conversation.get_transcript(False))
+            title, overview = generate_title(uid, conversation.get_transcript(False))
             conversation.structured.title = title
+            if policy.overview:
+                conversation.structured.overview = overview
             conversation.structured.title_provenance = None
             conversation.structured.emoji = fallback_emoji('', conversation.structured.category)
             write['structured'] = conversation.structured.model_dump()

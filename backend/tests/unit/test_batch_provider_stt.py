@@ -365,7 +365,8 @@ def test_exhausted_allowance_parks_for_the_hold_window_not_a_minute(world, monke
 
 
 _DAY = 86400.0
-_STAGED = 'gs://based-hardware-batch-pipeline-staging/x'
+_STAGED = 'gs://based-hardware-batch-pipeline-staging/session-staging/x'
+_KEPT = 'gs://based-hardware-batch-pipeline-staging/owners/x'
 _DENIED = (False, 'allowance_exhausted')
 
 
@@ -386,6 +387,15 @@ def test_long_allowance_hold_rechecks_before_the_staged_audio_expires(monkeypatc
     now = 100 * _DAY
     row = {'audio_uri': _STAGED, 'enqueued_at': now - age_days * _DAY}
     assert provider_stt.funding_retry_seconds(_DENIED, job=row, now=now) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize('age_days', (1.0, 57.5, 58.0, 60.0, 120.0))
+def test_a_hold_on_kept_audio_keeps_the_configured_window_at_any_age(monkeypatch, age_days):
+    """Kept audio has no last day, so an old hold must not fall back to a 2 h re-check forever (#27930)."""
+    monkeypatch.setenv('BATCH_ALLOWANCE_HOLD_RETRY_SECONDS', '86400')
+    now = 200 * _DAY
+    row = {'audio_uri': _KEPT, 'enqueued_at': now - age_days * _DAY}
+    assert provider_stt.funding_retry_seconds(_DENIED, job=row, now=now) == _DAY
 
 
 def test_restaged_audio_clock_is_the_one_the_hold_respects(monkeypatch):
@@ -543,8 +553,11 @@ def test_abandoned_running_intent_settles_failed_held_without_spend(world, monke
     inspect.assert_not_called()
 
 
-@pytest.mark.parametrize('expired', [False, True])
-def test_abandoned_provider_attempt_only_fails_over_with_retained_input(world, monkeypatch, expired):
+@pytest.mark.parametrize(
+    'old, uri, expired',
+    [(False, None, False), (True, None, True), (True, _STAGED, True), (False, _STAGED, False), (True, _KEPT, False)],
+)
+def test_abandoned_provider_attempt_only_fails_over_with_retained_input(world, monkeypatch, old, uri, expired):
     from config.batch_pipeline_retention import LIFECYCLE_SECONDS
 
     _, store = world
@@ -553,7 +566,9 @@ def test_abandoned_provider_attempt_only_fails_over_with_retained_input(world, m
     artifacts, vendor = Artifacts(), Vendor()
     artifacts.fail_persist = True
     stage(store, artifacts, vendor).run('p1')
-    now = 100.0 + LIFECYCLE_SECONDS if expired else 201.0 + ABANDON_SECONDS
+    if uri is not None:
+        store.run(lambda tx: tx.put('jobs', 'p1', {**tx.get('jobs', 'p1'), 'audio_uri': uri}))
+    now = 100.0 + LIFECYCLE_SECONDS if old else 201.0 + ABANDON_SECONDS
     replay = stage(store, artifacts, vendor, now=now)
     replay.armed = lambda: True
     replay.failover_routes = lambda _: ('soniox',)
@@ -1420,6 +1435,42 @@ async def test_byok_gpu_unit_is_funded_once_at_admission_end_to_end(dark_intake,
             'retry_after': {lease.item.segment_id: allowance_hold_retry_seconds()},
             'held_reason': {lease.item.segment_id: 'allowance_exhausted'},
         }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('byok,flag', [(False, 'on'), (True, 'on'), (False, 'off')])
+async def test_admitted_upload_never_probes_or_parks_at_intake(dark_intake, monkeypatch, byok, flag):
+    monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    from database.batch_pipeline_allowance_hold import OWNERS
+    from utils import stt_cap_dispatch
+    from utils.batch_pipeline.scheduler import owner_key
+    from utils.sync.legacy_dark import LegacySyncMode
+
+    dark_intake.mode['value'] = LegacySyncMode.ON
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"usage_month_total":100}')
+    monkeypatch.setenv('BATCH_ALLOWANCE_INTAKE_PARK_ENABLED', flag)
+    monkeypatch.setenv('BATCH_ALLOWANCE_PARK_ENABLED', 'on')
+    monkeypatch.setenv('STT_CAP_OFFLINE_ENFORCEMENT', 'true')
+    probe = Mock()
+    monkeypatch.setattr(stt_cap_dispatch, 'funded_allowance', probe)
+    monkeypatch.setattr(
+        dark_intake.intake,
+        'admit',
+        lambda *a, **k: batch_pipeline_intake.admit(*a, **{**k, 'require_artifacts': False}),
+    )
+    response = await dark_intake.intake.accept_upload(**{**UPLOAD, 'byok_enabled': byok})
+    assert response.status_code == 202
+    store = dark_intake.store
+    receipt = store.get('intakes', json.loads(response.body)['job_id'])
+    (segment,) = receipt['segment_ids']
+    assert store.get('jobs', segment)['state'] == 'ready'
+    assert not store.get(OWNERS, owner_key(OWNER)).get('held_count')
+    probe.assert_not_called()
+    if flag == 'off':
+        queue = Scheduler(store)
+        (lease,) = queue.pull(200)
+        assert queue.defer(segment, lease.token, 201, held_reason='allowance_exhausted', admission_refused=True)
+        assert store.get('jobs', segment)['state'] == 'allowance_held'
 
 
 @pytest.mark.asyncio

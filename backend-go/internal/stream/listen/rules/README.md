@@ -45,4 +45,5 @@ batch goes now, or `FlushNone`; the session sends it and tags a `FlushGap` batch
 
 | Rule | Test |
 | --- | --- |
-| Python's close, empty close, dropped connection or handshake refusal is copied to the client; the client's is copied to Python after a flush; unreachable Python is 1013 `retry later`; a drain is 1012 to the client and 1001 to Python; a frame over 65535 bytes is 1009; an edge failure is 1011 both ways | `TestPlanCloseCopiesWhatEachPeerSaidAndNamesTheEdgesOwnEndings` |
+| Python's close is copied even if the [best-effort flush](../../../../docs/contracts/listen-edge-v1.md#flushing) fails. Policy and account deletion closes skip the flush. | `TestPlanCloseCopiesWhatEachPeerSaidAndNamesTheEdgesOwnEndings`, `TestEdgeTailBeforeAbort` |
+| Empty closes, drops and handshake refusals are preserved. The client's close is copied to Python after a flush. Unreachable Python is 1013 `retry later`. A drain is 1012 to the client and 1001 to Python. A frame over 65535 bytes is 1009. An edge failure is 1011 both ways. | `TestPlanCloseCopiesWhatEachPeerSaidAndNamesTheEdgesOwnEndings` |

@@ -5,9 +5,10 @@ import json
 from collections.abc import Mapping
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
-from datetime import datetime
+from datetime import datetime, timezone
 from time import monotonic
 from typing import Any, Awaitable, Callable, TypeVar
+from zoneinfo import ZoneInfo
 
 from google.cloud import firestore
 from database.account_deletion_marker import account_deletion_document, account_deletion_firestore_client
@@ -27,6 +28,7 @@ from utils.conversations.v3.outline import OUTLINE_CACHE_PREFIX
 from utils.llm.prompt_cache import EXPLICIT_CACHE_BREAKPOINT, EXPLICIT_CACHE_OPTIONS, prefix_cache_key
 from utils.summary_quality import valid_title
 from utils.conversations.admission import blocks_personal_extraction
+from utils.llm.action_item_normalization import normalize_action_item_due_dates
 
 OUTLINE_DEADLINE_SECONDS = 60
 SUMMARY_REQUEST_TIMEOUT_SECONDS = 90
@@ -352,8 +354,27 @@ def foreground():
     return bool(mode and mode[1])
 
 
-def short_tasks(uid, conversation):
-    """Keep the existing task extraction rules without buying a short summary."""
+def _user_zone(tz):
+    try:
+        return ZoneInfo(tz) if tz else timezone.utc
+    except (ValueError, KeyError):
+        return timezone.utc
+
+
+def _local_start(conversation, zone):
+    started = getattr(conversation, 'started_at', None) or getattr(conversation, 'created_at', None)
+    if not isinstance(started, datetime):
+        return ''
+    aware = started if started.tzinfo else started.replace(tzinfo=timezone.utc)
+    return aware.astimezone(zone).replace(tzinfo=None).isoformat(timespec='minutes')
+
+
+def short_tasks(uid, conversation, tz=None):
+    """Keep the existing task extraction rules without buying a short summary.
+
+    The transcript carries only offsets, so the model gets the capture's local start time and timezone to turn
+    "tomorrow at 9" into ``due_at``; the reply's due times are normalized to UTC as the full notes path does.
+    """
     from utils.llm.conversation_notes_prompts import ACTION_ITEM_EXTRACTION_RULES, VOICE_WORK_ACTION_ITEM_RULE
     from utils.llm.notes_observability import mark_notes_stage
     from models.structured_extraction import ExtractedActionItem
@@ -370,9 +391,13 @@ def short_tasks(uid, conversation):
     from utils.speakers.display import display_participants
 
     participants = display_participants(conversation.transcript_segments)
+    zone = _user_zone(tz)
     transcript = '\n'.join(
         f'{s.start:.1f} {participants.for_segment(s).label}: {s.text}' for s in conversation.transcript_segments
     )
+    if started := _local_start(conversation, zone):
+        # Segment times are seconds from this local start; due_at is local wall time in this timezone.
+        transcript = f'Conversation started at {started} local time ({getattr(zone, "key", "UTC")}).\n' + transcript
     messages = [
         (
             'system',
@@ -411,6 +436,9 @@ def short_tasks(uid, conversation):
     structured.action_items = [
         ExtractedActionItem.model_validate(item).to_action_item() for item in _action_items(response.content)
     ]
+    normalize_action_item_due_dates(
+        structured.action_items, user_tz=zone, now=datetime.now(timezone.utc), log_past_due_clears=False
+    )
     return structured
 
 

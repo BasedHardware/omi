@@ -649,6 +649,9 @@ def test_every_fenced_work_outcome_counts_capture_seconds_once(outcome):
     result = WorkResult('a', 'encrypted://result', outcome)
     assert queue.complete(result, lease.token, 1) and queue.complete(result, lease.token, 2)
     assert registry.get_sample_value('omi_batch_pipeline_completed_audio_seconds_total', {'outcome': outcome}) == 2
+    assert registry.get_sample_value('omi_batch_rollout_completed_units_total', {'engine': 'python'}) == (
+        0 if outcome == 'unknown' else 1
+    )
 
 
 def test_privacy_delete_during_persist_never_publishes(monkeypatch):
@@ -703,6 +706,7 @@ def test_closed_metric_events_and_completed_seconds_include_silence_once():
     allowed = {
         worker_metrics.DISPATCH_ADMISSION_WAIT: {'stage', 'le'},
         worker_metrics.DISPATCH_RECHECK: {'within_ttl'},
+        worker_metrics.RETAINED_OPUS_DIGEST_ACCEPTED: {'source_kind'},
     }
     for collector in worker_metrics.COLLECTORS:
         for metric in collector.collect():
@@ -811,13 +815,13 @@ def test_strict_vad_shadow_percent_parses_and_clamps(monkeypatch):
         '250': 100.0,
         '-3': 0.0,
         '12.5': 12.5,
-        'junk': 10.0,
-        '': 10.0,
+        'junk': 0.0,
+        '': 0.0,
     }.items():
         monkeypatch.setenv('BATCH_PIPELINE_STRICT_VAD_SHADOW_PERCENT', raw)
         assert strict_vad_shadow_percent() == expected, raw
     monkeypatch.delenv('BATCH_PIPELINE_STRICT_VAD_SHADOW_PERCENT')
-    assert strict_vad_shadow_percent() == 10.0
+    assert strict_vad_shadow_percent() == 0.0
 
 
 def test_strict_vad_shadow_sampling_is_deterministic_by_segment_hash(monkeypatch):
@@ -985,7 +989,7 @@ def test_release_settled_keeps_running_preparation_reserved():
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     'dispatch_switch, flight_switch, owners, expected_peak',
-    [(None, True, 8, 1), ('true', False, 8, 1), ('true', True, 1, 1), ('true', True, 8, 2)],
+    [('false', True, 8, 1), (None, True, 8, 2), ('true', False, 8, 1), ('true', True, 1, 1), ('true', True, 8, 2)],
 )
 async def test_gpu_dispatch_overlaps_only_independent_fresh_checks(
     monkeypatch, dispatch_switch, flight_switch, owners, expected_peak

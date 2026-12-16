@@ -9,8 +9,8 @@ Android: the newest build on the Play internal/alpha tracks that is newer than t
 production release is written to production as a staged rollout at 10% (haltable in Play
 Console). Advancement moves at most one ladder hop per run (10% -> 50% -> full). Every advancing action stamps a
 minute-precision gate receipt into the release name so a retry inside the observation
-window cannot hop twice. Automatic Android review requires a matching TRAIN_PIN_ANDROID
-and checks Play publication before starting each observation window. If Play requires a held
+window cannot hop twice. Scoped Android submissions require a matching TRAIN_PIN_ANDROID. Automatic
+review checks Play publication before starting each observation window. If Play requires a held
 edit, a fresh 10% submission can fall back to held mode and any blocked hop parks.
 TRAIN_ANDROID_AUTO_SUBMIT=false restores the legacy held train, including its guarded
 same-fraction supersede for a strictly newer gate-pinned candidate.
@@ -101,9 +101,7 @@ def _hours(name: str, default: int) -> int:
 
 IOS_PHASED_JUMP_HOURS = _hours("IOS_PHASED_JUMP_HOURS", 6)
 ANDROID_THIN_LIMIT_HOURS = _hours("ANDROID_THIN_LIMIT_HOURS", 12)
-# Minimum gap between two advancing actions on the same staged rollout (the
-# observation window between exposure steps; the operator gate audits every
-# ~4 hours, so each step is audited before the next one fires).
+# Exposure changes still require four hours of observation even with more frequent checks.
 ROLLOUT_HOP_MIN_HOURS = 4.0
 # Gate receipts: once Play publishes a fraction, the automatic train stamps
 # the observed time into the Play release name. The legacy train stamps each
@@ -175,24 +173,19 @@ def evaluate_rollout_health(
 
 
 def hop_held(verdict: release_health.HealthVerdict, age_hours: float) -> bool:
-    """Expire only clean thin Play data and unreadable capture at the published stage deadline."""
+    """Only unreadable capture data may time out. Store and crash holds never expire."""
     if not verdict.should_hold:
         return False
     if verdict.stage != "hop" or verdict.should_halt or age_hours < ANDROID_THIN_LIMIT_HOURS:
         return True
     holds = [check for check in verdict.checks if check.action != "proceed"]
     if not holds or any(
-        check.action != "hold" or not (
-            (check.name == "play_vitals" and check.details.get("thin_only"))
-            or (check.name == "capture_health" and check.details.get("unreadable"))
-        ) for check in holds
+        check.action != "hold" or check.name != "capture_health" or not check.details.get("unreadable")
+        for check in holds
     ):
         return True
-    if any(check.name == "capture_health" for check in holds):
-        print(f"TRAIN SUMMARY: {verdict.platform} {verdict.build} CAPTURE HEALTH UNREADABLE — "
-              f"expanding on crash data only after {ANDROID_THIN_LIMIT_HOURS}h", flush=True)
-    if any(check.name == "play_vitals" for check in holds):
-        log(f"Android thin sample limit reached at {age_hours:.1f}h without a crash or ANR breach")
+    print(f"TRAIN SUMMARY: {verdict.platform} {verdict.build} CAPTURE HEALTH UNREADABLE — "
+          f"expanding on crash data only after {ANDROID_THIN_LIMIT_HOURS}h", flush=True)
     return False
 
 
@@ -2293,7 +2286,7 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             )
         remaining = (receipt + timedelta(hours=ROLLOUT_HOP_MIN_HOURS) - now).total_seconds()
         if automatic_review and not dry_run and 0 < remaining <= PLAY_WINDOW_WAIT_SECONDS:
-            # The four-hour watch can start just before the previous run's
+            # The rollout watch can start just before the previous run's
             # publication receipt is due. Wait briefly without widening early.
             time.sleep(remaining)
             now = datetime.now(timezone.utc)
@@ -2564,7 +2557,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if os.environ.get("TRAIN_IOS_URGENT") and (selected_platform != "ios" or cycle or promote_beta or advance_only):
         parser.error("urgent declaration requires an iOS-only production train")
     log(f"policy: iOS immediate review={os.environ.get('IOS_SUBMIT_IMMEDIATELY', 'true')}, "
-        f"phase={IOS_PHASED_JUMP_HOURS}h, Android thin limit={ANDROID_THIN_LIMIT_HOURS}h")
+        f"phase={IOS_PHASED_JUMP_HOURS}h, capture read timeout={ANDROID_THIN_LIMIT_HOURS}h, "
+        f"Android hop minimum={release_health.VITALS_MIN_USERS} Play Vitals users")
     if promote_beta:
         try:
             summary = promote_ios_beta(dry_run=args.dry_run)

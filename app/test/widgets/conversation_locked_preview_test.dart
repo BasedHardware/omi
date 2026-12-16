@@ -11,6 +11,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/conversations/home/home_locked_row.dart';
 import 'package:omi/pages/conversations/home/home_model.dart';
+import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
@@ -59,6 +60,7 @@ void main() {
     bool locked = true,
     Brightness brightness = Brightness.light,
     double textScale = 1,
+    Locale locale = const Locale('en'),
     NavigatorObserver? observer,
     Widget? body,
   }) async {
@@ -83,10 +85,11 @@ void main() {
           ChangeNotifierProvider<UsageProvider>.value(value: usage),
         ],
         child: MaterialApp(
+          locale: locale,
           theme: buildOmiTheme(brightness: brightness),
           navigatorObservers: [if (observer != null) observer],
           localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: const [Locale('en')],
+          supportedLocales: AppLocalizations.supportedLocales,
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
             child: child!,
@@ -207,17 +210,51 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('the locked row gives its title and subtitle two lines next to Unlock', (tester) async {
+  testWidgets('at default text size Unlock sits trailing, and at large text stacks below subtitle without clipping',
+      (tester) async {
     usage.dispose();
     usage = _Usage(true);
-    await pumpRow(tester, textScale: 2, body: HomeLockedRowView(row: lockedDay(1)));
-    for (final text in ['1 recording waiting', 'Kept safe · unlock to read']) {
-      expect(tester.widget<Text>(find.text(text)).maxLines, 2, reason: text);
-      expect(tester.renderObject<RenderParagraph>(find.text(text)).size.height,
+    await pumpRow(tester, textScale: 1, body: HomeLockedRowView(row: lockedDay(1)));
+    expect(tester.getRect(find.text('Unlock')).left,
+        greaterThanOrEqualTo(tester.getRect(find.text('Kept safe · unlock to read')).right));
+    expect(tester.widget<Text>(find.text('1 recording waiting')).maxLines, 2);
+    expect(tester.widget<Text>(find.text('Kept safe · unlock to read')).maxLines, 2);
+
+    for (final scale in [2.0, 53 / 17]) {
+      await pumpRow(tester, textScale: scale, body: HomeLockedRowView(row: lockedDay(1)));
+      final titleRect = tester.getRect(find.text('1 recording waiting'));
+      final subRect = tester.getRect(find.text('Kept safe · unlock to read'));
+      final unlockRect = tester.getRect(find.text('Unlock'));
+      expect(subRect.top, greaterThanOrEqualTo(titleRect.bottom), reason: 'subtitle sits below title at $scale');
+      expect(unlockRect.top, greaterThanOrEqualTo(subRect.bottom), reason: 'Unlock stacks below subtitle at $scale');
+      for (final text in ['1 recording waiting', 'Kept safe · unlock to read', 'Unlock']) {
+        expect(tester.renderObject<RenderParagraph>(find.text(text)).didExceedMaxLines, isFalse,
+            reason: '$text must not truncate at textScale $scale');
+      }
+      final unlockButton = find.ancestor(of: find.text('Unlock'), matching: find.byType(HomeRowAction));
+      expect(tester.getRect(unlockButton).height, greaterThanOrEqualTo(44));
+      expect(tester.getRect(unlockButton).height,
           greaterThan(tester.renderObject<RenderParagraph>(find.text('Unlock')).size.height),
-          reason: '$text wraps to a second line instead of ending after one');
+          reason: 'Unlock pill must expand taller than its AX5 label instead of clipping at 44pt');
+      expect(tester.takeException(), isNull);
     }
-    expect(tester.takeException(), isNull);
+    for (final entry in {
+      const Locale('de'): ('1 Aufnahme wartet', 'Sicher aufbewahrt · zum Lesen freischalten', 'Freischalten'),
+      const Locale('ru'): (
+        '1 ожидающая запись',
+        'Надёжно сохранено · разблокируйте, чтобы прочитать',
+        'Разблокировать',
+      ),
+    }.entries) {
+      await pumpRow(tester, locale: entry.key, textScale: 53 / 17, body: HomeLockedRowView(row: lockedDay(1)));
+      final (titleText, subText, btnText) = entry.value;
+      expect(tester.getRect(find.text(btnText)).top, greaterThanOrEqualTo(tester.getRect(find.text(subText)).bottom));
+      for (final text in [titleText, subText, btnText]) {
+        expect(tester.renderObject<RenderParagraph>(find.text(text)).didExceedMaxLines, isFalse,
+            reason: '$text in ${entry.key.languageCode} must not truncate at AX5');
+      }
+      expect(tester.takeException(), isNull);
+    }
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

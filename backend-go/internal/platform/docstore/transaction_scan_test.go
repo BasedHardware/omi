@@ -66,7 +66,7 @@ func TestTxScanChildrenRefusesInvalidScopesAndBounds(t *testing.T) {
 	owner := ref(t, "users", "owner")
 	scan := docstore.GroupScan{Collection: "notes", Fields: []string{"rank"}, Limit: 1}
 	tooLarge, noLimit, noFields, rootName, foreignCursor := scan, scan, scan, scan, scan
-	tooLarge.Limit = 501
+	tooLarge.Limit = 502
 	noLimit.Limit = 0
 	noFields.Fields = nil
 	rootName.Collection = "users/owner/notes"

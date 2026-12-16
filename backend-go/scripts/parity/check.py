@@ -1,9 +1,12 @@
 """Independently check dynamic fields and classify strict apiddiff failures."""
 
+import base64
 from collections import Counter
+import hmac
 from datetime import datetime, timezone
 from http.client import HTTPConnection
 import json
+import os
 from pathlib import Path
 import sys
 from urllib.parse import urlencode
@@ -13,6 +16,26 @@ out = Path(sys.argv[1])
 report = json.loads((out / 'api.json').read_text())
 cases = json.loads((out / 'cases').read_text())
 totals = Counter()
+
+
+def maintenance_notice():
+    """Require the fixture banner in both arms so shared fallback cannot pass parity."""
+    expected = {'id': 'parity-maintenance-notice', 'active': True, 'severity': 'banner', 'can_dismiss': True}
+    matches = {}
+    for port, runtime in [(18080, 'python'), (18102, 'go')]:
+        conn = HTTPConnection('127.0.0.1', port, timeout=10)
+        try:
+            conn.request('GET', '/v2/desktop/update-policy')
+            reply = conn.getresponse()
+            body = json.loads(reply.read()) if reply.status == 200 else {}
+        finally:
+            conn.close()
+        matches[runtime] = isinstance(body, dict) and all(body.get(key) == value for key, value in expected.items())
+        print(
+            f'Maintenance notice /v2/desktop/update-policy {runtime}: '
+            f'HTTP {reply.status}, banner match={matches[runtime]}'
+        )
+    return all(matches.values())
 
 
 def dynamic(case, difference):
@@ -53,9 +76,9 @@ def dynamic(case, difference):
 def python_bug(case, observation):
     # Match only the malformed fixture and the documented error signature.
     bugs = {
-        (268, '/v2/chat-sessions/item0'): (200, "('response', 'updated_at')"),
-        (286, '/v1/goals/item0/detail'): (200, '2 validation errors for GoalResponse'),
-        (302, '/v1/staged-tasks'): (200, "('response', 'items', 0, 'created_at')"),
+        (273, '/v2/chat-sessions/item0'): (200, "('response', 'updated_at')"),
+        (292, '/v1/goals/item0/detail'): (200, '2 validation errors for GoalResponse'),
+        (308, '/v1/staged-tasks'): (200, "('response', 'items', 0, 'created_at')"),
         (300, '/v1/frame-requests/status/malformed0'): (
             503,
             'MalformedDocError: malformed Firestore document path=users/parity-malformed/frame_requests/malformed0',
@@ -71,6 +94,42 @@ def python_bug(case, observation):
     )
 
 
+def list_headers(case):
+    """apiddiff compares no X-Omi headers. Compare the capture poll's page headers, and require
+    Go's next cursor to carry Python's signature scheme and payload, `issued` aside."""
+    replies = {}
+    for port in (18080, 18102):
+        conn = HTTPConnection('127.0.0.1', port, timeout=10)
+        try:
+            conn.request('GET', case['path'] + '?' + urlencode(case['query']), headers=case['headers'])
+            reply = conn.getresponse()
+            reply.read()
+            replies[port] = {k.lower(): v for k, v in reply.getheaders() if k.lower().startswith('x-omi-')}
+        finally:
+            conn.close()
+    py, go = replies[18080], replies[18102]
+    cursors = [headers.pop('x-omi-next-cursor', None) for headers in (py, go)]
+    if py != go or (cursors[0] is None) != (cursors[1] is None):
+        print('Header mismatch', case['headers'].get('Authorization', '')[-12:], py, go, cursors)
+        return False
+    if cursors[0] is None:
+        return True
+    payloads = []
+    for token in cursors:
+        packed = base64.urlsafe_b64decode(token + '=' * (-len(token) % 4))
+        secret = os.environ['ENCRYPTION_SECRET'].encode()
+        if not hmac.compare_digest(packed[:32], hmac.digest(secret, b'conversation-list-cursor-v1:' + packed[32:], 'sha256')):
+            print('Cursor signature mismatch', token)
+            return False
+        payload = json.loads(packed[32:])
+        payloads.append((abs(payload.pop('issued') - datetime.now(timezone.utc).timestamp()) < 60, payload))
+    if payloads[0] != payloads[1] or not payloads[0][0]:
+        print('Cursor payload mismatch', payloads)
+        return False
+    return True
+
+
+headers_ok = all(list_headers(case) for case in cases if case['path'] == '/v1/conversations' and case.get('query'))
 for observation in report['results']:
     case = cases[observation['case'] - 1]
     diff = observation.get('differences')
@@ -88,5 +147,6 @@ print('API', dict(totals), 'uncovered', report['uncovered'])
 if (out / 'gateway.json').exists():
     gateway = json.loads((out / 'gateway.json').read_text())
     print('Gateway', {name: row['match'] for name, row in gateway.items()})
-if totals['unresolved'] or report['uncovered'] or len(report['results']) != len(cases):
+notice_ok = os.environ.get('PARITY_MAINTENANCE_NOTICE') != '1' or maintenance_notice()
+if not notice_ok or not headers_ok or totals['unresolved'] or report['uncovered'] or len(report['results']) != len(cases):
     raise SystemExit(1)

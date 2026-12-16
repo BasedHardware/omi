@@ -7,6 +7,7 @@ QUEUE_PAGE_RECEIVER = 'Omi - Queue flow phone wake'
 QUEUE_CONTACT_UID = 'omi-queue-flow-phone-wake'
 QUEUE_OWNER_RECEIVER = 'Omi - Goal Pipeline (Telegram)'
 QUEUE_PAGE_INSTANCES = {
+    'omi-flow-cap-paid-hold-age': ('cap_hold',),
     'omi-flow-no-drain-1-page': ('batch_backlog_release',),
     'omi-flow-no-drain-6-page': ('privacy_late_erasure', 'tasks-account-deletion'),
     'omi-erasure-account-deadline': ('privacy_late_erasure',),

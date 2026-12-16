@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import re
 import sys
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import subprocess
 
 import pytest
@@ -14,10 +14,58 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS = ROOT / '.github/scripts'
+# A cold producer start measures ~1.5-2.2 s wall, 0.65 s of it CPU (macOS, 2026-12-13),
+# because it boots an interpreter and imports yaml plus the listen runtime. CI's shard
+# runs one pytest process per core, so the spawn competes with the whole suite: run
+# 49126037264 attempt 1 shard 5/8 tripped a 5 s bound here and the same commit passed
+# on attempt 2. The budget only has to bound a hang, and this file spawns the producer
+# 16 times in one pytest process, so it also has to stay inside test.sh's 300 s
+# per-file wall: 16 x 15 s = 240 s. That is still 7x the measured cold start.
+SCRIPT_START_SECONDS = 15
 sys.path.insert(0, str(SCRIPTS))
 spec = importlib.util.spec_from_file_location('listen_overlay_evidence', SCRIPTS / 'listen_overlay_evidence.py')
 evidence = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(evidence)
+
+
+def test_evidence_resolves_the_live_slot_and_refuses_an_unfinished_rollout():
+    service = next(url for url, target in evidence.ROUTE_TARGETS.items() if target == evidence.SLOT_B)
+    from scripts.listen_canary_routes import RULE_PATHS
+
+    rule = {'paths': sorted(RULE_PATHS), 'service': service}
+    route = {
+        'name': 'custom-domains-49a4',
+        'fingerprint': 'test',
+        'hostRules': [{'hosts': ['api.omi.me'], 'pathMatcher': 'api'}],
+        'pathMatchers': [{'name': 'api', 'pathRules': [rule]}],
+    }
+    reader = Mock()
+    reader.run.side_effect = [b'', json.dumps(route).encode()]
+    assert evidence.active_target(reader) == evidence.SLOT_B
+    rule['routeAction'] = {'weightedBackendServices': []}
+    reader.run.side_effect = [b'', json.dumps(route).encode()]
+    with pytest.raises(evidence.Refused, match='listen_route'):
+        evidence.active_target(reader)
+    reader.run.side_effect = [b'configmap/listen-weighted-rollout']
+    with pytest.raises(evidence.Refused, match='unfinished_weighted_rollout'):
+        evidence.active_target(reader)
+
+
+def test_slot_b_deploy_argv_uses_the_slot_overlay_before_private_overrides():
+    chart = ROOT / 'backend/charts/backend-listen'
+    values = chart / 'prod_omi_backend_listen_values.yaml'
+    args = evidence.helm_args(
+        chart, values, 'a' * 7, 'based-hardware', 'based-hardware', ['-f', '<private>'], target=evidence.SLOT_B
+    )
+    assert args[5] == evidence.SLOT_B
+    assert args[-6:] == [
+        '-f',
+        str(ROOT / 'backend/deploy/listen-canary-slot-b.values.yaml'),
+        '--set',
+        'autoscaling.enabled=true',
+        '-f',
+        '<private>',
+    ]
 
 
 def deployment(secret='kept-private', *, resource_version='10'):
@@ -57,16 +105,44 @@ def indexed(doc):
     return evidence.documents(yaml.safe_dump(doc))
 
 
+@pytest.fixture(scope='module')
+def exporter_deployments():
+    chart = ROOT / 'backend/charts/monitoring/neg-coverage-exporter'
+    rendered = subprocess.check_output(
+        [
+            'helm',
+            'template',
+            'prod-omi-neg-coverage-exporter',
+            str(chart),
+            '--namespace',
+            'prod-omi-monitoring',
+            '-f',
+            str(chart / 'prod-values.yaml'),
+            '--set-string',
+            'image.digest=sha256:' + 'a' * 64,
+            '--set-string',
+            'image.tag=',
+        ],
+        text=True,
+        timeout=15,
+    )
+    return {
+        ('Deployment', doc['metadata']['name'], 'prod-omi-monitoring'): doc
+        for doc in yaml.safe_load_all(rendered)
+        if doc and doc['kind'] == 'Deployment'
+    }
+
+
 @pytest.mark.parametrize(
     ('rollback', 'fault'),
     [
         (rollback, fault)
         for rollback in (False, True)
-        for fault in (None, 'admission', 'sibling', 'reconnect', 'ambiguous')
+        for fault in (None, 'admission', 'sibling', 'reconnect', 'ambiguous', 'missing-exporter', 'hpa-spec')
     ]
     + [(True, 'reversed'), (False, 'reconnect-ancestry'), (False, 'reconnect-drift')],
 )
-def test_image_only_reference_render_and_server_dry_run(rollback, fault):
+def test_image_only_reference_render_and_server_dry_run(rollback, fault, exporter_deployments):
     old = 'gcr.io/based-hardware/backend:96f0631'
     new = 'gcr.io/based-hardware/backend:6790e95'
     before, after = (new, old) if rollback else (old, new)
@@ -80,8 +156,15 @@ def test_image_only_reference_render_and_server_dry_run(rollback, fault):
         primary['env'].append({'name': 'LISTEN_BATCH_RECONNECT_ENABLED', 'value': 'true'})
     if fault == 'ambiguous':
         installed['spec']['template']['spec']['initContainers'][0]['image'] = old
-    raw = yaml.safe_dump(installed)
     target = next(iter(indexed(installed)))
+    hpa = {
+        'apiVersion': 'autoscaling/v2',
+        'kind': 'HorizontalPodAutoscaler',
+        'metadata': {'name': evidence.TARGET, 'namespace': evidence.NS},
+        'spec': {'minReplicas': 32, 'maxReplicas': 60},
+    }
+    hpa_key = next(iter(indexed(hpa)))
+    raw = yaml.safe_dump_all([installed, hpa])
     live = copy.deepcopy(installed)
     live['spec']['template']['spec']['containers'][0]['image'] = before
     if fault == 'reconnect-drift':
@@ -107,12 +190,21 @@ def test_image_only_reference_render_and_server_dry_run(rollback, fault):
             return json.dumps(admitted).encode()
 
         def reference_objects(self, keys):
-            assert keys == [target]
-            return {target: live}
+            assert set(keys) == {target, hpa_key}
+            live_hpa = copy.deepcopy(hpa)
+            self.hpa_reads = getattr(self, 'hpa_reads', 0) + 1
+            live_hpa['metadata'].update(uid='hpa-uid', resourceVersion=str(self.hpa_reads))
+            live_hpa['status'] = {'currentReplicas': 32, 'observedGeneration': self.hpa_reads}
+            if fault == 'hpa-spec' and self.hpa_reads == 2:
+                live_hpa['spec']['maxReplicas'] = 61
+            return {target: live, hpa_key: live_hpa}
 
         def obj(self, kind, name, namespace):
-            scopes.append((kind, name, namespace))
-            return {'data': len(scopes) if fault == 'sibling' else 'unchanged'}
+            key = (kind, name, namespace)
+            scopes.append(key)
+            if key == ('ConfigMap', 'prod-omi-backend-config', 'prod-omi-backend'):
+                return {'data': len(scopes) if fault == 'sibling' else 'unchanged'}
+            return None if fault == 'missing-exporter' else exporter_deployments.get(key)
 
     with patch.object(evidence, 'release_revision', return_value=936):
         if fault:
@@ -121,11 +213,16 @@ def test_image_only_reference_render_and_server_dry_run(rollback, fault):
                 'reversed': 'image_only_predecessor',
                 'reconnect-ancestry': 'image_only_reconnect_ancestry',
                 'reconnect-drift': 'reference_live_env_drift',
+                'missing-exporter': 'image_only_scope_missing',
+                'hpa-spec': 'live_moved',
             }
             with pytest.raises(evidence.Refused, match=reasons.get(fault)):
                 evidence.image_only_plan(Reader(), 936, before, after, forward_source=forward_source)
             return
-        command, _, desired, _, proof = evidence.image_only_plan(Reader(), 936, before, after)
+        command, _, desired, observed, proof = evidence.image_only_plan(Reader(), 936, before, after)
+    coverage = evidence.compare(desired, observed, desired, set(), image_only=True)
+    hpa_doc = next(doc for doc in coverage['documents'] if doc['kind'] == hpa['kind'])
+    assert hpa_doc['live_version'] == {'uid': 'hpa-uid', 'spec_sha256': evidence.sha(evidence.canonical(hpa['spec']))}
     assert len(calls) == 2 and calls[-1] == [*command, '--dry-run=server']
     assert json.loads(command[8]) == [
         {'op': 'test', 'path': '/metadata/uid', 'value': 'uid'},
@@ -136,12 +233,12 @@ def test_image_only_reference_render_and_server_dry_run(rollback, fault):
     expected = raw.replace(old, new)
     assert proof['before_manifest_sha256'] == evidence.sha((expected if rollback else raw).encode())
     assert proof['after_manifest_sha256'] == evidence.sha((raw if rollback else expected).encode())
-    assert desired == indexed(yaml.safe_load(raw if rollback else expected))
+    assert desired == evidence.documents(raw if rollback else expected)
     assert (
         scopes
         == [
             ('ConfigMap', 'prod-omi-backend-config', 'prod-omi-backend'),
-            ('Deployment', 'prod-omi-neg-coverage-exporter', 'prod-omi-monitoring'),
+            ('Deployment', 'neg-coverage-exporter', 'prod-omi-monitoring'),
         ]
         * 2
     )
@@ -681,7 +778,7 @@ def test_real_subprocess_output_is_capped_and_private_error_is_never_echoed(tmp_
             str(tmp_path / 'receipt.json'),
         ],
         capture_output=True,
-        timeout=5,
+        timeout=SCRIPT_START_SECONDS,
         text=True,
     )
     assert result.returncode == 3
@@ -1042,7 +1139,7 @@ def test_ordinary_image_only_request_needs_no_pinned_revision():
         'dispatch_inputs': dict(evidence.DISPATCH_DEFAULTS, expected_sha='b' * 40, image_tag='b' * 7),
         'image': 'gcr.io/based-hardware/backend@sha256:' + 'e' * 64,
         'image_tag': 'b' * 7,
-        'helm_args': list(evidence.OBSERVED_HELM_ARGS),
+        'helm_args': evidence.observed_helm_args(),
         'overlay_updated_at': '',
         'overlay_state': 'references',
         'release_actor': 'release-owner',
@@ -1074,7 +1171,7 @@ def test_image_reference_argv_equals_the_pin_argv(tmp_path, reference, pin):
             [sys.executable, str(SCRIPTS / 'listen_overlay_evidence.py'), 'argv', '--output', str(out), *image],
             check=True,
             capture_output=True,
-            timeout=10,
+            timeout=SCRIPT_START_SECONDS,
         )
         return out.read_text()
 
@@ -1105,7 +1202,7 @@ def test_image_reference_refuses_anything_but_one_listen_reference(tmp_path, ref
         [sys.executable, str(SCRIPTS / 'listen_overlay_evidence.py'), 'argv', '--output', str(out)]
         + ['--image-reference', reference],
         capture_output=True,
-        timeout=10,
+        timeout=SCRIPT_START_SECONDS,
     )
     assert result.returncode != 0 and not out.exists()
 
@@ -1116,7 +1213,7 @@ def test_image_reference_and_image_tag_are_never_combined(tmp_path):
         [sys.executable, str(SCRIPTS / 'listen_overlay_evidence.py'), 'argv', '--output', str(out)]
         + ['--image-tag', 'abcdef1', '--image-reference', 'gcr.io/based-hardware/backend:abcdef1'],
         capture_output=True,
-        timeout=10,
+        timeout=SCRIPT_START_SECONDS,
     )
     assert result.returncode != 0 and not out.exists()
 
@@ -1164,7 +1261,10 @@ def test_evidence_bootstrap_refuses_added_script_before_python(tmp_path):
     git('init', '-q')
     scripts = tmp_path / '.github/scripts'
     scripts.mkdir(parents=True)
-    listen_scripts = re.search(r"^listen_scripts='([^']+)'$", guard['run'], re.M).group(1).split()
+    control = next(step for step in steps if step.get('name') == 'Checkout trusted overlay evidence controls')
+    listen_scripts = [
+        path.lstrip('/') for path in control['with']['sparse-checkout'].split() if path.startswith('/.github/scripts/')
+    ]
     for name in listen_scripts:
         (tmp_path / name).write_text(f'# reviewed fixture {name}\n')
     git('add', '.')
@@ -1187,8 +1287,6 @@ def test_evidence_bootstrap_refuses_added_script_before_python(tmp_path):
             check=False,
             env={**os.environ, 'GITHUB_WORKFLOW_SHA': git('rev-parse', 'HEAD')},
         ).returncode
-
-    control = next(step for step in steps if step.get('name') == 'Checkout trusted overlay evidence controls')
 
     def control_checkout():
         # What actions/checkout materialises: a no-cone sparse checkout of the listed files only.
