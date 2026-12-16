@@ -4,6 +4,9 @@ import 'dart:io';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/http/api/conversations.dart';
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/wals/silence_arm.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/experiments/mobile_batch_upload_hold_gate.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
@@ -39,6 +42,73 @@ void _publish(MobileBatchUploadHold hold, Wal wal) {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('sealed decisions survive flag changes, retries and restoring preferences without mixing arms', () async {
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    bool? answer;
+    final writes = <Future<void>>[];
+    final hold = MobileBatchUploadHold(
+      enabled: () => true,
+      silenceEnabled: () => answer,
+      rememberArm: (name, arm) async {
+        final write = SilenceArm.remember(name, arm);
+        writes.add(write);
+        await write;
+      },
+      wake: () {},
+      now: () => _start,
+    );
+    final unknown = _wal(101, 2);
+    final control = _wal(102, 2);
+    final treatment = _wal(103, 2);
+    _publish(hold, unknown);
+    answer = false;
+    _publish(hold, control);
+    answer = true;
+    _publish(hold, treatment);
+    hold.captureEnded('recording');
+    hold.dispose();
+    await Future.wait(writes);
+    answer = false;
+    final files = [unknown, control, treatment].map((w) => File('/documents/${w.filePath}')).toList();
+    expect(SilenceArm.headers([files.last]), {SilenceArm.header: 'treatment'});
+    await SharedPreferencesUtil.rawPreferences!.reload();
+    await SilenceArm.remember(treatment.filePath!, false);
+    expect(SilenceArm.headers([files.last]), {SilenceArm.header: 'treatment'});
+    expect(SilenceArm.headers([files[1]]), {SilenceArm.header: 'control'});
+    expect(SilenceArm.headers([files.first]), isEmpty);
+    expect(SilenceArm.headers(files), isEmpty);
+    expect(nextSyncUploadBatch([control, treatment], _start.millisecondsSinceEpoch ~/ 1000 + 110), hasLength(1));
+  });
+
+  test('later flag enable cannot shorten an earlier control or unknown hold', () {
+    fakeAsync((time) {
+      bool? answer;
+      final hold = MobileBatchUploadHold(
+        enabled: () => true,
+        silenceEnabled: () => answer,
+        wake: () {},
+        now: () => _start.add(time.elapsed),
+      );
+      final unknown = _wal(1, 2);
+      final control = _wal(2, 2);
+      final treatment = _wal(3, 2);
+      _publish(hold, unknown);
+      answer = false;
+      _publish(hold, control);
+      answer = true;
+      _publish(hold, treatment);
+      hold.silenceChanged('recording', _start);
+      time.elapse(const Duration(seconds: 15));
+      expect(hold.isHeld(treatment), isFalse);
+      expect(hold.isHeld(control), isTrue);
+      expect(hold.isHeld(unknown), isTrue);
+      hold.dispose();
+    });
+  });
+
   test('background radio proxy input for ten isolated utterances 30s apart', () {
     for (final enabled in [false, true]) {
       fakeAsync((time) {

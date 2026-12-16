@@ -15,5 +15,5 @@ abstract final class MobileBatchUploadHoldGate {
 abstract final class MobileBatchSilenceReleaseGate {
   static const enabledFlag = 'mobile-batch-silence-release';
 
-  static bool enabled() => AnalyticsManager().isBooleanFeatureEnabledCached(enabledFlag);
+  static bool? enabled() => AnalyticsManager().resolvedCachedBoolean(enabledFlag);
 }

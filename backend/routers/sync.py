@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from utils.sync.detached_tasks import consume_detached_outcome as _consume_detached_outcome
-from config.request_clock import context_fields, parse_upload_age_ms, started_at
+from config.request_clock import context_fields, parse_upload_age_ms, silence_fields, started_at
 from utils.batch_pipeline import upload_entitlement
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query, Request, Response, Header
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -804,6 +804,9 @@ async def sync_local_files_v2(
     x_omi_upload_measurement_seal_age_ms: Optional[List[str]] = Header(
         None, alias='X-Omi-Upload-Measurement-Seal-Age-Ms', include_in_schema=False
     ),
+    x_omi_batch_silence_arm: Optional[List[str]] = Header(
+        None, alias='X-Omi-Batch-Silence-Arm', include_in_schema=False
+    ),
     x_omi_upload_hold: Optional[str] = Header(None, alias='X-Omi-Upload-Hold', include_in_schema=False),
     x_omi_upload_recovered: Optional[str] = Header(None, alias='X-Omi-Upload-Recovered', include_in_schema=False),
     x_omi_upload_journal_recovery: Optional[str] = Header(
@@ -1574,6 +1577,7 @@ async def sync_local_files_v2(
                         {
                             'upload_arrived_at': upload_arrived_at,
                             'upload_entitlement': await run_blocking(db_executor, upload_entitlement.classify, uid),
+                            **silence_fields(upload_filenames, x_omi_batch_silence_arm),
                             'upload_app_platform': x_app_platform,
                             'upload_wal_seal_age_ms': seal_age,
                             'upload_fresh_journal_seal_age_ms': (

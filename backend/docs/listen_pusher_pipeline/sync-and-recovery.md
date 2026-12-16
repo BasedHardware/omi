@@ -1277,6 +1277,14 @@ for this exact value and `recovered="false"` for all other values, including
 an absent header. The label leaves `hold_state` unchanged.
 [Change note](changes/2026-11-25-mobile-upload-hold-metric.md).
 
+For Standard mobile files the optional `X-Omi-Batch-Silence-Arm` header carries
+the original hold assignment (`control` or `treatment`) across upload attempts.
+Python batch admission records `silence_arm` and `silence_admitted_at` (Unix
+seconds) once per new non-shadow job. Missing, repeated, malformed and
+conflicting merged assignments produce `unknown`. The field is observational
+and has no authority over custody, scheduling or billing.
+[Trial reconciliation](changes/2026-12-16-silence-arm.md).
+
 The older `sync_processing_hold.upload_watermark_at` slot is unchanged and still has no producer: if
 supplied it must pass `finished_at` plus the quiet window, and a lagging value waits up to the maximum hold.
 

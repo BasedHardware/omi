@@ -183,10 +183,50 @@ sum by (response_code) (increase(run_googleapis_com:request_count{monitored_reso
 ```
 
 Automatic summaries include backlog. Require a separate fresh-only readback
-(p50 <60 s, p95 <180 s). Reconcile distinct admitted units with terminal
-unrecovered units per arm over the same settled cohort. Divide lost count by
-admitted count and stop above 0.002. Missing denominators or unjoined receipts
-are inconclusive. Also require CLEAN from the existing
-`backend/scripts/rollout/batch_quality_gate.py` T2 speech-duration check,
-which measures a different denominator. Recovery label mismatches require
-investigation even if the latency histograms improve.
+(p50 <60 s, p95 <180 s). Recovery label mismatches require investigation
+even if latency improves.
+
+### Settled loss by silence arm
+
+At the hold decision each sealed file gets the cached boolean assignment.
+Only a resolved false is control. Missing identity, a missing flag and
+non-boolean variants are unknown. Enabling the flag later cannot shorten a
+control hold. Disabling can cancel a treatment deadline without changing
+its original assignment. The phone stores the answer separately from the WAL
+index in local preferences keyed by the unique file name. Retries and
+restarts reuse it. Capture initialization prunes stamps for deleted files.
+Include this extra preferences write per assigned file in paired power tests.
+
+The app separates upload batches by assignment. The only values sent in
+`X-Omi-Batch-Silence-Arm` are `control` and `treatment`. Sync identifies Standard
+uploads by file name even with no header. Missing, invalid, duplicate or
+mixed-arm evidence produces `unknown`. Python batch admission stamps
+`silence_arm` and `silence_admitted_at` on newly created non-shadow jobs in
+the original transaction. Retries and duplicate acknowledgements do not
+change those fields.
+
+After confirming that the instrumented sync and admission path serves the
+cohort, use the read-only production environment with `GCP_AGENT_TIER=ro-prod`.
+From `backend/`, set `START` to the first fully served Unix second and rerun
+the same half-open 24-hour window after outstanding recoveries settle.
+
+```bash
+.venv/bin/python -m scripts.rollout.silence_loss \
+  --project based-hardware --database omi-uc1 --namespace batch_pipeline_prod \
+  --start "${START:?set first fully served Unix second}" --end "$((START + 86400))"
+```
+
+The denominator is distinct admitted job document IDs in that interval.
+The numerator is the subset still terminally unrecovered at readback, using
+the server's terminal hold and assignment hold predicates. Measured terminal
+empty speech is settled without loss. The query joins current projection
+receipts by segment ID even after the admission window. It reads up to one
+job and one result per unit per pass and emits only aggregate counts.
+
+Stop on `TRIP` (strictly above 0.002 in any arm). `HOLD` means missing arm
+coverage, unknown assignments or pending outcomes. Incomplete arms have no
+settled fraction. Both outcomes exit nonzero. Never drop unknowns to obtain
+a pass. Legacy clients can contribute unknowns. Cross-check admission coverage
+before using this result, since uninstrumented writers have no admission
+stamp and cannot be counted. Also require CLEAN from the separate T2
+speech-duration check in `backend/scripts/rollout/batch_quality_gate.py`.
