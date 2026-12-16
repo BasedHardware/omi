@@ -204,3 +204,29 @@ func TestManifestAmbiguity(t *testing.T) {
 		}
 	}
 }
+
+func TestMultiChannelPackDoesNotBlockProjection(t *testing.T) {
+	data := bytes.Repeat([]byte{3, 0}, 160)
+	projection := archiveObject{&gcs.Object{Bucket: "private", Name: "chunks/u/r/10.bin", Generation: 9, Size: uint64(len(data))}, data}
+	part := pb.Part{Recording: "r", File: doc{"chunk_timestamps": []any{10.0}}}
+	for _, framed := range []bool{false, true} {
+		raw, _, _ := packFixture(t, "private", framed)
+		raw.object.Metadata["source_layout"] = "multi-channel"
+		// Neither gapped nor framed packs with this layout need a manifest.
+		s := archive(t, raw, projection)
+		got, err := s.PCM(t.Context(), "u", part)
+		if err != nil || !bytes.Equal(got, data) {
+			t.Errorf("framed=%t: got %d bytes from projection: %v", framed, len(got), err)
+		}
+	}
+}
+
+func TestRegionalMultiChannelPackSkipped(t *testing.T) {
+	raw, _, r := packFixture(t, "regional", true)
+	raw.object.Metadata["source_layout"] = "multi-channel"
+	s := archive(t, raw)
+	s.Regional = "regional"
+	if parts, err := s.regionalPack(t.Context(), "u", "r", r); err != nil || len(parts) != 0 {
+		t.Fatal(parts, err)
+	}
+}

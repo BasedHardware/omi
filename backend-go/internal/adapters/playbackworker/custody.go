@@ -138,15 +138,18 @@ func byCreated(a, b chunk) int {
 
 func needsManifest(o *gcs.Object) bool {
 	m := o.Metadata
-	return m["frame_schema"] == "" && m["gap_count"] != "0" && m["clock_source"] != "arrival_estimate"
+	return m["frame_schema"] == "" && m["gap_count"] != "0"
+}
+
+func (s Chunks) skipPack(o *gcs.Object) bool {
+	layout, present := o.Metadata["source_layout"]
+	return present && layout != "mono" || o.Metadata["clock_source"] == "arrival_estimate" || s.DisableGapped && needsManifest(o)
 }
 
 func (s Chunks) privatePacks(ctx context.Context, bucket, uid, rid string, rows []*gcs.Object) ([]chunk, error) {
 	prefix := "raw-live/" + uid + "/"
 	var index map[string]*gcs.Object
-	if s.DisableGapped {
-		rows = slices.DeleteFunc(rows, needsManifest)
-	}
+	rows = slices.DeleteFunc(rows, s.skipPack)
 	if slices.ContainsFunc(rows, needsManifest) {
 		var err error
 		index, err = s.manifestIndex(ctx, bucket, uid, rid)
@@ -157,9 +160,6 @@ func (s Chunks) privatePacks(ctx context.Context, bucket, uid, rid string, rows 
 	var packs []chunk
 	for _, o := range rows {
 		m := o.Metadata
-		if m["clock_source"] == "arrival_estimate" {
-			continue
-		}
 		var manifest *gcs.Object
 		if needsManifest(o) {
 			manifest = index[directory(o.Name, prefix)]
@@ -185,7 +185,7 @@ func (s Chunks) privatePacks(ctx context.Context, bucket, uid, rid string, rows 
 
 func (s Chunks) pack(ctx context.Context, uid, rid string, o *gcs.Object, r receipt, listed *gcs.Object) ([]chunk, error) {
 	m := o.Metadata
-	if m["clock_source"] == "arrival_estimate" || s.DisableGapped && needsManifest(o) {
+	if s.skipPack(o) {
 		return nil, nil
 	}
 	start, ok := parsed(m["capture_start"])
@@ -193,7 +193,7 @@ func (s Chunks) pack(ctx context.Context, uid, rid string, o *gcs.Object, r rece
 	gaps, e := strconv.Atoi(m["gap_count"])
 	rate, err := strconv.Atoi(m["sample_rate"])
 	framed := m["frame_schema"] == frameSchema
-	if !ok || !valid || end <= start || e != nil || gaps < 0 || err != nil || rate <= 0 || rate > 384000 || o.Generation <= 0 || m["channels"] != "1" || m["source_layout"] != "" && m["source_layout"] != "mono" || !framed && m["frame_schema"] != "" {
+	if !ok || !valid || end <= start || e != nil || gaps < 0 || err != nil || rate <= 0 || rate > 384000 || o.Generation <= 0 || m["channels"] != "1" || !framed && m["frame_schema"] != "" {
 		return nil, errRetry
 	}
 	switch m["codec"] {
