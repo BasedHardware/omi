@@ -194,6 +194,7 @@ extension _CaptureUplinkPolicy on CaptureController {
     _stopLimitlessCustomLiveWatch();
     final previous = _bleBytesStream;
     _bleBytesStream = null;
+    CaptureIntervals.active?.listen(_preferences.uid, false);
     await previous?.cancel();
   }
 
