@@ -23,6 +23,7 @@ from scripts.redis_pager_route import (
     QUEUE_OWNER_UIDS,
     QUEUE_OWNER_RECEIVER,
     QUEUE_PAGE_RECEIVER,
+    QUEUE_SILENT_UIDS,
     QUEUE_TARGET,
 )
 from scripts.redis_pager_route import REDIS_PAGER_RECEIVER, REDIS_PAGER_TARGET, REDIS_PAGER_UID
@@ -631,7 +632,12 @@ def test_alert_rules_use_declared_receiver_and_instatus_components():
         labels = rule.get('labels') or {}
         receiver = (rule.get('notification_settings') or {}).get('receiver')
         expected_receiver = REDIS_PAGER_RECEIVER if uid == REDIS_PAGER_UID else default_receiver
-        if uid in QUEUE_PAGE_INSTANCES:
+        if uid in QUEUE_SILENT_UIDS:
+            expected_receiver = QUEUE_OWNER_RECEIVER
+            assert labels.get('paging_target') is None
+            assert labels.get('tier') == labels.get('audience') == 'agent'
+            assert (rule.get('notification_settings') or {}).get('mute_time_intervals') == ['omi-tier-silent']
+        elif uid in QUEUE_PAGE_INSTANCES:
             expected_receiver = QUEUE_PAGE_RECEIVER
             assert labels.get('paging_target') == QUEUE_TARGET, uid
         elif uid in QUEUE_OWNER_UIDS:

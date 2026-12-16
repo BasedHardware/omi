@@ -13,6 +13,7 @@ from scripts.redis_pager_route import (
     QUEUE_OWNER_UIDS,
     QUEUE_OWNER_RECEIVER,
     QUEUE_PAGE_RECEIVER,
+    QUEUE_SILENT_UIDS,
     QUEUE_TARGET,
 )
 from scripts.redis_pager_route import REDIS_PAGER_RECEIVER, REDIS_PAGER_TARGET, REDIS_PAGER_UID, TELEGRAM_RECEIVER
@@ -59,6 +60,15 @@ def test_severity_timing_and_actionable_annotations():
                 assert severity == 'critical', uid
                 assert settings.pop('mute_time_intervals', []) == [], uid
                 receiver = REDIS_PAGER_RECEIVER
+            elif uid in QUEUE_SILENT_UIDS:
+                assert labels['owner'] == 'goal-pipeline'
+                assert labels['tier'] == labels['audience'] == 'agent'
+                assert severity == 'warning'
+                assert labels.get('paging_target') is None
+                assert rule['annotations']['owner'] == 'Pipeline'
+                assert rule['annotations']['review_by'] == '2026-12-23'
+                assert settings.pop('mute_time_intervals') == ['omi-tier-silent']
+                receiver = QUEUE_OWNER_RECEIVER
             elif uid in QUEUE_PAGE_INSTANCES or uid in QUEUE_OWNER_UIDS:
                 page = uid in QUEUE_PAGE_INSTANCES
                 assert labels['owner'] == 'goal-pipeline'

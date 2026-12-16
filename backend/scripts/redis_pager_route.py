@@ -9,6 +9,7 @@ from paging.queue_routes import (
     QUEUE_PAGE_INSTANCES,
     QUEUE_PAGE_RECEIVER,
     QUEUE_PUBLISH_PATH,
+    QUEUE_SILENT_UIDS,
     QUEUE_TARGET,
 )
 
@@ -60,13 +61,25 @@ def rule_route_error(uid: str, rule: dict) -> str | None:
     pilot = uid == REDIS_PAGER_UID
     expected = REDIS_PAGER_RECEIVER if pilot else TELEGRAM_RECEIVER
     if uid in QUEUE_PAGE_INSTANCES or uid in QUEUE_OWNER_UIDS:
-        critical = uid in QUEUE_PAGE_INSTANCES
+        critical = uid in QUEUE_PAGE_INSTANCES and uid not in QUEUE_SILENT_UIDS
+        silent = uid in QUEUE_SILENT_UIDS
         expected = QUEUE_PAGE_RECEIVER if critical else QUEUE_OWNER_RECEIVER
         if labels.get('owner') != 'goal-pipeline' or labels.get('component') != 'queue-flow':
             return f'{uid}: invalid queue owner or component'
         if critical and labels.get('paging_target') != QUEUE_TARGET:
             return f'{uid}: invalid queue paging_target'
-        if (rule.get('notification_settings') or {}).get('mute_time_intervals'):
+        if silent:
+            if (
+                labels.get('tier') != 'agent'
+                or labels.get('audience') != 'agent'
+                or labels.get('severity') != 'warning'
+            ):
+                return f'{uid}: silent queue alert must be agent-tier warning'
+            if labels.get('paging_target') is not None:
+                return f'{uid}: silent queue alert must not declare a paging_target'
+            if (rule.get('notification_settings') or {}).get('mute_time_intervals') != ['omi-tier-silent']:
+                return f'{uid}: silent queue alert must use omi-tier-silent'
+        elif (rule.get('notification_settings') or {}).get('mute_time_intervals'):
             return f'{uid}: queue receiver is muted'
     settings = rule.get('notification_settings')
     if not isinstance(settings, dict) or settings.get('receiver') != expected:
@@ -179,7 +192,9 @@ def queue_contact_error(contacts, rules, root_policy, publisher_url):
         or owner_points[0].get('disableResolveMessage') is True
     ):
         return 'Queue flow requires a dedicated Goal Pipeline Telegram contact with resolves enabled'
-    for receiver, uids in ((QUEUE_PAGE_RECEIVER, QUEUE_PAGE_INSTANCES), (QUEUE_OWNER_RECEIVER, QUEUE_OWNER_UIDS)):
+    phone_uids = QUEUE_PAGE_INSTANCES.keys() - QUEUE_SILENT_UIDS
+    owner_uids = QUEUE_OWNER_UIDS | QUEUE_SILENT_UIDS
+    for receiver, uids in ((QUEUE_PAGE_RECEIVER, phone_uids), (QUEUE_OWNER_RECEIVER, owner_uids)):
         if issue := _receiver_scope_error(rules, root_policy, receiver, uids, 'Queue flow'):
             return issue
     return None

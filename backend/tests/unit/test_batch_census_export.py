@@ -517,6 +517,11 @@ def test_snapshot_blind_alert_uses_the_15_minute_freshness_threshold():
         '(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds)) or vector(1e9)'
     )
     assert rule['data'][1]['model']['expression'] == '$A > 900'
+    assert rule['for'] == '0s' and rule['isPaused'] is False
+    assert rule['labels']['tier'] == rule['labels']['audience'] == 'agent'
+    assert rule['notification_settings']['receiver'] == 'Omi - Services Alerting (Telegram)'
+    assert rule['notification_settings']['mute_time_intervals'] == ['omi-tier-silent']
+    assert 'paging_target' not in rule['labels']
 
 
 def test_queue_rules_retire_the_blanket_age_alarms():
@@ -531,13 +536,89 @@ def test_alert_uids_fit_grafana_and_name_their_identity():
         assert rule['labels']['impact'] == 'product'
         if rule['labels']['component'] == 'queue-flow':
             receiver = (
-                'Omi - Queue flow phone wake'
-                if rule['labels']['severity'] == 'critical'
-                else 'Omi - Goal Pipeline (Telegram)'
+                'Omi - Goal Pipeline (Telegram)'
+                if rule['uid'] in module.QUEUE_SILENT_UIDS
+                else (
+                    'Omi - Queue flow phone wake'
+                    if rule['labels']['severity'] == 'critical'
+                    else 'Omi - Goal Pipeline (Telegram)'
+                )
             )
         else:
             receiver = 'Omi - Services Alerting (Telegram)'
         assert rule['notification_settings']['receiver'] == receiver
+
+
+def test_phone_wake_matcher_cannot_route_the_five_rules_or_snapshot_blindness():
+    from datetime import datetime, timezone
+
+    from paging.publisher import QUEUE_ROUTES, QUEUE_PUBLISHER, parse_events
+    from paging.queue_routes import QUEUE_PAGE_INSTANCES, QUEUE_PAGE_RECEIVER, QUEUE_SILENT_UIDS
+
+    module = _rendered_rules()
+    by_uid = {rule['uid']: rule for rule in module.rules()}
+    expected = {
+        'omi-flow-no-drain-1-page',
+        'omi-flow-no-drain-6-page',
+        'omi-erasure-account-deadline',
+        'omi-staged-transcript-deadline',
+        'omi-flow-cap-paid-hold-age',
+    }
+    assert QUEUE_SILENT_UIDS == expected
+    assert set(QUEUE_PAGE_INSTANCES) == expected
+    now = datetime.now(timezone.utc)
+
+    for uid in expected:
+        rule = by_uid[uid]
+        labels = rule['labels']
+        settings = rule['notification_settings']
+        assert rule['isPaused'] is False
+        assert labels['owner'] == 'goal-pipeline'
+        assert labels['tier'] == labels['audience'] == 'agent'
+        assert labels['severity'] == 'warning'
+        assert 'paging_target' not in labels
+        assert settings['receiver'] == 'Omi - Goal Pipeline (Telegram)'
+        assert settings['mute_time_intervals'] == ['omi-tier-silent']
+        assert rule['annotations']['owner'] == 'Pipeline'
+        assert rule['annotations']['review_by'] == module.QUEUE_SILENT_REVIEW_BY
+        assert rule['uid'] not in {route_uid for route_uid, _ in QUEUE_ROUTES}
+        assert settings['receiver'] != QUEUE_PAGE_RECEIVER
+        for queue in QUEUE_PAGE_INSTANCES[uid]:
+            payload = {
+                'alerts': [
+                    {
+                        'labels': {'alert_identity': uid, 'paging_target': 'prod-queue-flow', 'queue': queue},
+                        'status': 'firing',
+                        'startsAt': now.isoformat(),
+                        'fingerprint': '0123456789abcdef',
+                    }
+                ],
+                'truncatedAlerts': 0,
+            }
+            with pytest.raises(KeyError):
+                parse_events(payload, now, publisher=QUEUE_PUBLISHER)
+
+    blind = by_uid[module.SNAPSHOT_BLIND_UID]
+    assert blind['notification_settings']['receiver'] != QUEUE_PAGE_RECEIVER
+    assert 'paging_target' not in blind['labels']
+    assert module.SNAPSHOT_BLIND_UID not in {route_uid for route_uid, _ in QUEUE_ROUTES}
+    blind_payload = {
+        'alerts': [
+            {
+                'labels': {
+                    'alert_identity': module.SNAPSHOT_BLIND_UID,
+                    'paging_target': 'prod-queue-flow',
+                    'queue': 'batch_backlog_release',
+                },
+                'status': 'firing',
+                'startsAt': now.isoformat(),
+                'fingerprint': '0123456789abcdef',
+            }
+        ],
+        'truncatedAlerts': 0,
+    }
+    with pytest.raises(KeyError):
+        parse_events(blind_payload, now, publisher=QUEUE_PUBLISHER)
 
 
 def test_erasure_deadline_reads_age_and_freshness_from_the_same_newest_source():
