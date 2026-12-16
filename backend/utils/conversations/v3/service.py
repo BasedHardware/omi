@@ -294,17 +294,29 @@ def historical_stretches(eligible, now, *, since, until, internal_end=False):
     return groups
 
 
-def _outline_flex_budget(group, flex_owner_deadline):
-    if flex_owner_deadline is None or not group['finished'] or group['manual_end']:
-        return 0
+def _outline_route(group, flex_owner_deadline):
+    """(Flex budget in ms, route label). The label is 'flex' when the budget admits Flex, else why it does not."""
+    if flex_owner_deadline is None:
+        return 0, 'not_background'
+    if not group['finished']:
+        return 0, 'unfinished'
+    if group['manual_end']:
+        return 0, 'manual_end'
+    seconds = flex_owner_deadline - time.monotonic()
+    route = 'pass_window'
     seconds_to_publish = (group['end'] + OUTLINE_PUBLICATION_DEADLINE - datetime.now(timezone.utc)).total_seconds()
-    return int(
-        min(
-            flex_owner_deadline - time.monotonic(),
-            seconds_to_publish - OUTLINE_PUBLICATION_RESERVE_SECONDS,
-        )
-        * 1000
-    )
+    # Hold Flex back only while close + 2h can still be met. A stretch already past it (a re-outline after a
+    # preceding stretch changed, late-landing speech, a stored outline without a lines key) has no publication
+    # deadline left to protect, so only the pass window bounds its Flex attempt.
+    if seconds_to_publish > 0 and seconds_to_publish - OUTLINE_PUBLICATION_RESERVE_SECONDS < seconds:
+        seconds = seconds_to_publish - OUTLINE_PUBLICATION_RESERVE_SECONDS
+        route = 'publication_deadline'
+    budget_ms = int(seconds * 1000)
+    return budget_ms, 'flex' if budget_ms >= OUTLINE_MIN_FLEX_BUDGET_SECONDS * 1000 else route
+
+
+def _outline_flex_budget(group, flex_owner_deadline):
+    return _outline_route(group, flex_owner_deadline)[0]
 
 
 async def _derive_outline(
@@ -327,7 +339,8 @@ async def _derive_outline(
     keyed = {'key': key} if key != 'builder' else {}
     background_attempt = False
 
-    def record_attempt():
+    def record_attempt(route):
+        metrics.outline_routed(route)
         metrics.MODEL_CALLS.labels('outline').inc()
         metrics.outline_called(call_labels)
         report['outline_calls'] = report.get('outline_calls', 0) + 1
@@ -347,7 +360,7 @@ async def _derive_outline(
         budget_ms = _outline_flex_budget(group, flex_owner_deadline)
         if budget_ms < OUTLINE_MIN_FLEX_BUDGET_SECONDS * 1000:
             return 0
-        record_attempt()
+        record_attempt('flex')
         return budget_ms
 
     try:
@@ -358,7 +371,10 @@ async def _derive_outline(
                 + messages[2:]
             )
         content = None
-        if _outline_flex_budget(group, flex_owner_deadline) >= OUTLINE_MIN_FLEX_BUDGET_SECONDS * 1000:
+        route = 'flex'
+        if _outline_flex_budget(group, flex_owner_deadline) < OUTLINE_MIN_FLEX_BUDGET_SECONDS * 1000:
+            route = _outline_route(group, flex_owner_deadline)[1]
+        if route == 'flex':
             await run_blocking(
                 db_executor,
                 models.require_current_generated_compute,
@@ -372,11 +388,13 @@ async def _derive_outline(
             finally:
                 if background_attempt:
                     await run_blocking(db_executor, leases.mark_llm_preemptible, uid, key, token, False)
+            if content is None:
+                route = 'claim_refused'
         if content is None:
             await end_priority.before_model_call(end_watch)
             if not await run_blocking(db_executor, store.outline_attempt, uid, token, fingerprint, **keyed):
                 return [{**entry, '_outline_failed': True} for entry in outline.fallback(group)], {}
-            record_attempt()
+            record_attempt(route)
             content = await leased_work(uid, key, token, llm_executor, models.outline, uid, messages)
     except RuntimeError as error:
         if str(error) != 'v3_lease_lifetime_exhausted':

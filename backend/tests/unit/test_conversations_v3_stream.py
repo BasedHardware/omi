@@ -1237,7 +1237,7 @@ async def test_background_outline_sends_same_lane_and_explicit_cache_prefix(monk
         assert cache_keys[0] != cache_keys[1]
 
 
-def test_outline_only_budgets_finished_automatic_stretches_with_publication_headroom():
+def test_outline_budgets_finished_automatic_stretches_within_publication_headroom_or_overdue():
     from time import monotonic
 
     now = datetime.now(timezone.utc)
@@ -1247,7 +1247,17 @@ def test_outline_only_budgets_finished_automatic_stretches_with_publication_head
     assert service._outline_flex_budget(group, None) == 0
     assert service._outline_flex_budget({**group, 'finished': False}, budget_deadline) == 0
     assert service._outline_flex_budget({**group, 'manual_end': True}, budget_deadline) == 0
-    assert service._outline_flex_budget({**group, 'end': now - timedelta(hours=2)}, budget_deadline) < 0
+    near_deadline = {**group, 'end': now - timedelta(hours=2) + timedelta(seconds=45)}
+    assert service._outline_flex_budget(near_deadline, budget_deadline) < 45_000
+    assert service._outline_route(near_deadline, budget_deadline)[1] == 'publication_deadline'
+    # Past close + 2h nothing is left to protect: a re-outline of an older stretch gets the full pass window.
+    overdue = {**group, 'end': now - timedelta(hours=26)}
+    assert 99_000 < service._outline_flex_budget(overdue, budget_deadline) <= 100_000
+    assert service._outline_route(overdue, budget_deadline)[1] == 'flex'
+    assert service._outline_route(group, monotonic() + 30)[1] == 'pass_window'
+    assert service._outline_route(group, None)[1] == 'not_background'
+    assert service._outline_route({**group, 'finished': False}, budget_deadline)[1] == 'unfinished'
+    assert service._outline_route({**group, 'manual_end': True}, budget_deadline)[1] == 'manual_end'
 
 
 @pytest.mark.asyncio
