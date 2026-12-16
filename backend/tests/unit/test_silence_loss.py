@@ -131,3 +131,8 @@ def test_read_only_query_joins_results_by_segment(monkeypatch):
     assert report['arms']['treatment']['terminal_unrecovered'] == 1
     assert report['arms']['control']['fraction'] == 0
     assert report['decision'] == 'TRIP'
+
+    monkeypatch.setattr(silence_loss, 'PAGE_SIZE', 2)
+    monkeypatch.setattr(silence_loss, 'MAX_PAGES', 1)
+    with pytest.raises(RuntimeError, match='HOLD'):
+        silence_loss.summarize(silence_loss.cohort(db, 'trial', 100, 200))

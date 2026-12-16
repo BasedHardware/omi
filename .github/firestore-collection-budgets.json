@@ -928,6 +928,30 @@
       "reads_per_unit_budget": 1000,
       "reads_per_day_budget": 100000,
       "source": "waiting_pieces in backend/scripts/missing_target_release.py: operator-invoked CLI, never called from serving, one allowlisted account per invocation. Scans one owner's projection_state=='pending' results with projected fields (capture_at, projection_redriven_at) at start and in report(). At most --window (default 4) pieces are in flight from this command plus ordinary pending backlog for that owner (<= 1,000 reads per pass, <= 100 passes/day = 100,000 reads/day)."
+    },
+    {
+      "site": "backend/scripts/rollout/silence_loss.py",
+      "expression": "f'{namespace}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Goal: Pipeline",
+      "unit": "one operator pass over a closed admission window",
+      "basis": "planning-bound",
+      "reviewed": "2026-12-16",
+      "reads_per_unit_budget": 2000000,
+      "reads_per_day_budget": 4000000,
+      "source": "SCA-9362 readback in backend/scripts/rollout/silence_loss.py. At most 8,000 pages of 250 admissions per pass, one initial pass and one settlement recheck per day. Each page reads projected jobs by immutable admission time. A full final page aborts the report."
+    },
+    {
+      "site": "backend/scripts/rollout/silence_loss.py",
+      "expression": "f'{namespace}_results'",
+      "collection_pattern": "batch_pipeline_*_results",
+      "owner": "Goal: Pipeline",
+      "unit": "one operator pass over a closed admission window",
+      "basis": "planning-bound",
+      "reviewed": "2026-12-16",
+      "reads_per_unit_budget": 2000000,
+      "reads_per_day_budget": 4000000,
+      "source": "SCA-9362 readback in backend/scripts/rollout/silence_loss.py. At most 8,000 pages of 250 admissions per pass, one initial pass and one settlement recheck per day. At most one masked result read per committed segment. No serving-path reads."
     }
   ],
   "exempt": [

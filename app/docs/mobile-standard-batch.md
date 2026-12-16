@@ -222,6 +222,8 @@ the server's terminal hold and assignment hold predicates. Measured terminal
 empty speech is settled without loss. The query joins current projection
 receipts by segment ID even after the admission window. It reads up to one
 job and one result per unit per pass and emits only aggregate counts.
+The read budget allows two passes a day. A full 8,000th page (two million
+units) aborts the readback without a verdict. Never use a partial scan.
 
 Stop on `TRIP` (strictly above 0.002 in any arm). `HOLD` means missing arm
 coverage, unknown assignments or pending outcomes. Incomplete arms have no

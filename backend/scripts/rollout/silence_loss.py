@@ -13,6 +13,8 @@ from database.batch_pipeline_store import is_terminal_empty
 from database.firestore_target import PROD_PROJECT, resolve_database_id
 from utils.batch_pipeline.held_terminal import assignment_held_without_recovery, held_without_recovery
 
+PAGE_SIZE = 250
+MAX_PAGES = 8000
 ARMS = ('control', 'treatment', 'unknown')
 JOB_FIELDS = (
     'silence_arm',
@@ -71,7 +73,7 @@ def cohort(client, namespace, start, end):
         .order_by('silence_admitted_at')
         .order_by('__name__')
         .select(JOB_FIELDS)
-        .limit(250)
+        .limit(PAGE_SIZE)
     )
     results = client.collection(f'{namespace}_results')
 
@@ -92,13 +94,14 @@ def cohort(client, namespace, start, end):
         return jobs, receipts
 
     cursor = None
-    while True:
+    for _ in range(MAX_PAGES):
         jobs, receipts = page(client.transaction(read_only=True), cursor)
         for doc in jobs:
             yield doc.id, doc.to_dict(), receipts.get(doc.id, {})
-        if len(jobs) < 250:
+        if len(jobs) < PAGE_SIZE:
             return
         cursor = jobs[-1]
+    raise RuntimeError('HOLD: read budget reached before the end of the cohort')
 
 
 def main():
