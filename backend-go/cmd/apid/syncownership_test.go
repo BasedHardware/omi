@@ -142,3 +142,14 @@ func TestSyncUploadResumeSealedHandback(t *testing.T) {
 		t.Fatalf("handback incomplete: %v", p)
 	}
 }
+
+func TestSyncUploadTornFirstWAL(t *testing.T) {
+	f := openUpload(t)
+	f.python(t)
+	out := f.post(t, recordedUploads(t)[3], "")
+	if out.Code != 400 || !strings.Contains(out.Body.String(), "audio_decode_failed") ||
+		f.owner(t)["batch_engine"] != "python" || len(f.objects.staged) > 0 {
+		t.Fatalf("torn first upload: %d %s", out.Code, out.Body)
+	}
+	f.counts(t, 0, 0)
+}

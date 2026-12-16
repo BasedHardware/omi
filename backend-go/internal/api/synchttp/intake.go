@@ -100,8 +100,12 @@ func (p Ports) uploadProbe(ctx context.Context, c apix.Call, in apix.Input, inta
 
 // OrdinaryWAL excludes shapes whose custody needs a different authority.
 func (b Batch) OrdinaryWAL() bool {
-	return len(b.Files) > 0 && b.Session == "" && b.EndID == "" && b.Repair == "" &&
-		len(b.Headers["X-Omi-Wal-Coverage-Recovery"]) == 0 && len(b.Headers["X-Omi-Upload-Journal-Recovery"]) == 0
+	journal := b.Headers["X-Omi-Upload-Journal-Recovery"]
+	recovered := b.Headers["X-Omi-Upload-Recovered"]
+	return (len(journal) == 0 || len(journal) == 1 && journal[0] == "fresh") &&
+		(len(recovered) == 0 || len(recovered) == 1 && recovered[0] == "0") &&
+		len(b.Files) > 0 && b.Session == "" && b.EndID == "" && b.Repair == "" &&
+		len(b.Headers["X-Omi-Wal-Coverage-Recovery"]) == 0
 }
 
 func submitUpload(ctx context.Context, c apix.Call, b Batch, files []clip, intake UploadIntake, repair bool) output {

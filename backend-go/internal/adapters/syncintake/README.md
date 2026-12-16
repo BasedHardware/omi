@@ -19,7 +19,8 @@ The queue's tenant barrier, per-content subject lock and session privacy lock
 span staging and admission. Within workerd's encrypted owner prefix, the
 original key derives from the content HMAC and epoch. The WAL1 bundle contains
 sorted pairs of filename and original bytes, each prefixed by a uvarint length.
-Reopen the exact generation and compare before decoding. The SQL transaction
+Reopen the exact generation and compare before admission. Decode a first WAL
+before claiming an owner so a torn file cannot change engines. The SQL transaction
 checks capture spans, usage, the engine seal and the admission deadline.
 Replays read committed worker status. A failed upload can remove only its own
 new, unreferenced generations under the exclusive privacy lock. A lost response,

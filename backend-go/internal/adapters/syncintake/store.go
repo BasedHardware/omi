@@ -130,7 +130,7 @@ func (s *Store) Submit(ctx context.Context, c apix.Call, b api.Batch, raw [][]by
 }
 
 func (s *Store) commit(ctx context.Context, a queue.Admitting, b api.Batch, raw [][]byte) (api.Status, error) {
-	auth, err := s.claim(ctx, a, b)
+	auth, decoded, err := s.claim(ctx, a, b, raw)
 	if err != nil {
 		return api.Status{}, err
 	}
@@ -148,7 +148,7 @@ func (s *Store) commit(ctx context.Context, a queue.Admitting, b api.Batch, raw 
 		}
 		return status, nil
 	}
-	input, deadline, err := s.stageOriginal(ctx, a, b, raw, auth)
+	input, deadline, err := s.stageOriginal(ctx, a, b, raw, auth, decoded)
 	if err != nil {
 		return api.Status{}, err
 	}
@@ -181,16 +181,22 @@ func (s *Store) commit(ctx context.Context, a queue.Admitting, b api.Batch, raw 
 
 // claim runs under both SQL privacy and erasure barriers. No original can
 // be staged until the claim's exact epoch and privacy generation are visible.
-func (s *Store) claim(ctx context.Context, a queue.Admitting, b api.Batch) (authority, error) {
+func (s *Store) claim(ctx context.Context, a queue.Admitting, b api.Batch, raw [][]byte) (authority, []session.Audio, error) {
 	auth, err := s.authorize(ctx, a, b, nil)
 	if err != nil || auth.epoch > 0 {
-		return auth, err
+		return auth, nil, err
+	}
+	// A malformed first WAL must not change the owner's engine. Established
+	// owners still replay an existing receipt without decoding it again.
+	decoded, err := s.decode(ctx, b.Files, raw)
+	if err != nil {
+		return authority{}, nil, err
 	}
 	auth.epoch, err = s.Enroll(ctx, a, b)
 	if err != nil || auth.epoch <= 0 {
-		return authority{}, api.ErrUnavailable
+		return authority{}, nil, api.ErrUnavailable
 	}
-	return auth, s.recheck(ctx, a, b, auth)
+	return auth, decoded, s.recheck(ctx, a, b, auth)
 }
 
 func (s *Store) recheck(ctx context.Context, a queue.Admitting, b api.Batch, auth authority) error {
@@ -204,7 +210,7 @@ func (s *Store) recheck(ctx context.Context, a queue.Admitting, b api.Batch, aut
 	return nil
 }
 
-func (s *Store) stageOriginal(ctx context.Context, a queue.Admitting, b api.Batch, raw [][]byte, auth authority) ([]session.Audio, time.Time, error) {
+func (s *Store) stageOriginal(ctx context.Context, a queue.Admitting, b api.Batch, raw [][]byte, auth authority, input []session.Audio) ([]session.Audio, time.Time, error) {
 	key := session.OriginalKey(b.ContentID, auth.epoch)
 	bundle := pack(b.Files, raw)
 	ref, err := s.Intake.Objects.Stage(ctx, a, key, bundle)
@@ -216,7 +222,9 @@ func (s *Store) stageOriginal(ctx context.Context, a queue.Admitting, b api.Batc
 	if err != nil || !bytes.Equal(stored, bundle) {
 		return nil, time.Time{}, api.ErrUnavailable
 	}
-	input, err := s.decode(ctx, b.Files, raw)
+	if input == nil {
+		input, err = s.decode(ctx, b.Files, raw)
+	}
 	// Shift the whole decoded batch together so clock skew cannot stretch
 	// an interval or change ordering. The content HMAC covers the raw names.
 	var latest float64

@@ -189,3 +189,16 @@ func TestSyncUploadCompatibility(t *testing.T) {
 	}
 	f.counts(t, 1, len(item.Digests))
 }
+
+func TestSyncOrdinaryWAL(t *testing.T) {
+	for _, tc := range []struct {
+		journal, recovered string
+		ordinary           bool
+	}{{"fresh", "0", true}, {"recovered", "1", false}, {"mixed", "0", false}, {"fresh", "1", false}} {
+		b := synchttp.Batch{Files: []synchttp.File{{Name: "source"}}, Headers: map[string][]string{
+			"X-Omi-Upload-Journal-Recovery": {tc.journal}, "X-Omi-Upload-Recovered": {tc.recovered}}}
+		if b.OrdinaryWAL() != tc.ordinary {
+			t.Errorf("wrong classification for %v", tc)
+		}
+	}
+}
