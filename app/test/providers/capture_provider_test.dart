@@ -2171,6 +2171,84 @@ void main() {
       });
     });
 
+    // SCA-9445: a locked phone kept polling GET /v1/conversations?statuses=in_progress every 2 s for its
+    // first minute after each connect. The read only refreshes what the screen shows.
+    test('locking stops the poll: no reads while in the background, one catch-up read on resume', () {
+      fakeAsync((async) {
+        var loadCalls = 0;
+        final provider = CaptureProvider(inProgressConversationLoader: () async {
+          loadCalls++;
+        });
+        provider.updateRecordingDevice(_device(id: 'AA:BB:CC:DD:EE:FF', type: DeviceType.omi));
+        provider.updateRecordingState(RecordingState.deviceRecord);
+
+        provider.startInProgressConversationRefreshForTesting();
+        async.elapse(const Duration(seconds: 4));
+        async.flushMicrotasks();
+        expect(loadCalls, 2);
+
+        provider.onAppLifecycleChanged(AppLifecycleState.inactive);
+        provider.onAppLifecycleChanged(AppLifecycleState.paused);
+        expect(provider.inProgressConversationRefreshActiveForTesting, isFalse, reason: 'no timer while hidden');
+        async.elapse(const Duration(minutes: 10));
+        async.flushMicrotasks();
+        expect(loadCalls, 2, reason: 'zero background display reads');
+
+        provider.onAppLifecycleChanged(AppLifecycleState.resumed);
+        async.flushMicrotasks();
+        expect(loadCalls, 3, reason: 'one catch-up read on resume');
+        expect(provider.inProgressConversationRefreshActiveForTesting, isTrue);
+        async.elapse(const Duration(seconds: 2));
+        async.flushMicrotasks();
+        expect(loadCalls, 4, reason: 'then the normal foreground cadence');
+
+        provider.dispose();
+      });
+    });
+
+    test('a connect while locked defers the poll to resume instead of starting it', () {
+      fakeAsync((async) {
+        var loadCalls = 0;
+        final provider = CaptureProvider(inProgressConversationLoader: () async {
+          loadCalls++;
+        });
+        provider.updateRecordingDevice(_device(id: 'AA:BB:CC:DD:EE:FF', type: DeviceType.omi));
+        provider.updateRecordingState(RecordingState.deviceRecord);
+        provider.onAppLifecycleChanged(AppLifecycleState.paused);
+
+        provider.startInProgressConversationRefreshForTesting(); // a socket reconnect in the background
+        expect(provider.inProgressConversationRefreshActiveForTesting, isFalse);
+        async.elapse(const Duration(minutes: 5));
+        async.flushMicrotasks();
+        expect(loadCalls, 0);
+
+        provider.onAppLifecycleChanged(AppLifecycleState.resumed);
+        async.flushMicrotasks();
+        expect(loadCalls, 1);
+        provider.dispose();
+      });
+    });
+
+    test('a capture that ended while locked does not poll on resume', () {
+      fakeAsync((async) {
+        var loadCalls = 0;
+        final provider = CaptureProvider(inProgressConversationLoader: () async {
+          loadCalls++;
+        });
+        provider.updateRecordingDevice(_device(id: 'AA:BB:CC:DD:EE:FF', type: DeviceType.omi));
+        provider.updateRecordingState(RecordingState.deviceRecord);
+        provider.onAppLifecycleChanged(AppLifecycleState.paused);
+        provider.startInProgressConversationRefreshForTesting();
+        provider.updateRecordingDevice(null);
+        provider.updateRecordingState(RecordingState.stop);
+        provider.onAppLifecycleChanged(AppLifecycleState.resumed);
+        async.elapse(const Duration(minutes: 1));
+        async.flushMicrotasks();
+        expect(loadCalls, 0);
+        provider.dispose();
+      });
+    });
+
     test('the cycle self-terminates at its cap when nothing interrupts it', () {
       fakeAsync((async) {
         var loadCalls = 0;

@@ -51,6 +51,8 @@ class OmiBackgroundAudioStreamerTest {
         fun refuse(code: Int) = listener.onFailure(this, IllegalStateException("refused"),
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("refused").build())
         fun values() = frames.map { it[0].toInt() }
+        fun ids() = frames.map { (it[0].toInt() and 0xff) or ((it[1].toInt() and 0xff) shl 8) }
+        fun closeCleanly(code: Int) = listener.onClosed(this, code, "")
     }
 
     private class Harness {
@@ -60,9 +62,11 @@ class OmiBackgroundAudioStreamerTest {
         var time = 10_000L
         val sockets = mutableListOf<Socket>()
         val renewals = mutableListOf<Pair<String, (String?) -> Unit>>()
+        var jitter = 0.5
         val streamer = OmiBackgroundAudioStreamer(prefs,
             { request, listener -> Socket(request, listener).also { sockets.add(it) } },
-            { foreground }, { time }, { _, _ -> }, { uid, onResult -> renewals.add(uid to onResult) }, stateLock)
+            { foreground }, { time }, { _, _ -> }, { uid, onResult -> renewals.add(uid to onResult) }, stateLock,
+            { jitter })
         fun frame(value: Int = 1) = streamer.handleCharacteristic("device", "service", "audio", byteArrayOf(0, 0, 0, value.toByte()))
         // Like the real renewer: store the token where the streamer reads it, then report it.
         fun renewed(token: String) {
@@ -573,5 +577,109 @@ class OmiBackgroundAudioStreamerTest {
         h.frame(2)
         assertEquals(2, h.renewals.size)
         assertTrue(h.sockets.isEmpty())
+    }
+
+    // SCA-9445: a server answering 1013 (try again later) closes cleanly, which used to stamp no failure, so
+    // the very next packet reconnected: about one connect per close during an overload.
+    private fun Harness.idFrame(id: Int) =
+        streamer.handleCharacteristic("device", "service", "audio", byteArrayOf(0, 0, 0, id.toByte(), (id shr 8).toByte()))
+
+    @Test fun `a 1013 close waits out a cooldown and delivers every frame it spans in order`() {
+        val h = Harness()
+        var id = 0
+        h.idFrame(id++)
+        h.sockets.single().open()
+        h.sockets.single().closeCleanly(1013)
+        // 50 packets/s for the whole 3 s cooldown: no reconnect, nothing dropped.
+        repeat(149) { h.time += 20; h.idFrame(id++) }
+        assertEquals(1, h.sockets.size)
+        h.time += 20
+        h.idFrame(id++)
+        assertEquals(2, h.sockets.size)
+        h.sockets.last().open()
+        assertEquals((1 until id).toList(), h.sockets.last().ids())
+    }
+
+    @Test fun `repeated 1013 closes back off to a bounded connect rate`() {
+        val h = Harness()
+        var id = 0
+        val tenMinutes = h.time + 600_000L
+        while (h.time < tenMinutes) {
+            val before = h.sockets.size
+            h.idFrame(id++)
+            if (h.sockets.size > before) {
+                h.sockets.last().open()
+                h.sockets.last().closeCleanly(1013)
+            }
+            h.time += 20
+        }
+        // 3 + 6 + 12 + 24 s, then every 30 s: about 23 connects in 10 minutes, not one per close.
+        assertTrue("connects=${h.sockets.size}", h.sockets.size in 20..25)
+    }
+
+    @Test fun `a 30 s cooldown keeps all of its audio, far past the 200 frame queue`() {
+        val h = Harness()
+        var id = 0
+        h.idFrame(id++)
+        repeat(5) {
+            h.sockets.last().open()
+            h.sockets.last().closeCleanly(1013)
+            // Wait out this cooldown (doubling to 30 s), queueing at 50 packets/s.
+            val start = h.sockets.size
+            while (h.sockets.size == start) { h.time += 20; h.idFrame(id++) }
+        }
+        val last = h.sockets.last()
+        last.open()
+        val delivered = h.sockets.flatMap { it.ids() }
+        assertEquals("every frame once, in order", (0 until id).toList(), delivered)
+        assertTrue("the last cooldown spanned ${last.ids().size} frames", last.ids().size > 1000)
+    }
+
+    @Test fun `a socket that stayed open 30 s resets the overload backoff`() {
+        val h = Harness()
+        var id = 0
+        h.idFrame(id++)
+        repeat(3) {
+            h.sockets.last().open()
+            h.sockets.last().closeCleanly(1013)
+            val start = h.sockets.size
+            while (h.sockets.size == start) { h.time += 20; h.idFrame(id++) }
+        }
+        h.sockets.last().open()
+        h.time += 30_000
+        h.sockets.last().closeCleanly(1013)
+        val closedAt = h.time
+        val start = h.sockets.size
+        while (h.sockets.size == start) { h.time += 20; h.idFrame(id++) }
+        assertEquals(3_000L, h.time - closedAt)
+    }
+
+    @Test fun `ordinary clean closes and failures keep their existing timing`() {
+        val h = Harness()
+        h.frame(1)
+        h.sockets.single().open()
+        h.sockets.single().closeCleanly(1000)
+        h.frame(2)
+        assertEquals("a normal close reconnects on the next packet", 2, h.sockets.size)
+        h.sockets.last().refuse(500)
+        h.time += 2_999
+        h.frame(3)
+        assertEquals(2, h.sockets.size)
+        h.time += 1
+        h.frame(4)
+        assertEquals(3, h.sockets.size)
+    }
+
+    @Test fun `stop clears the overload cooldown and its queue`() {
+        val h = Harness()
+        h.idFrame(1)
+        h.sockets.single().open()
+        h.sockets.single().closeCleanly(1013)
+        repeat(100) { h.time += 20; h.idFrame(2) }
+        h.streamer.stop("test")
+        h.idFrame(3)
+        assertEquals("a fresh session connects at once", 2, h.sockets.size)
+        h.sockets.last().open()
+        assertEquals(listOf(3), h.sockets.last().ids())
     }
 }

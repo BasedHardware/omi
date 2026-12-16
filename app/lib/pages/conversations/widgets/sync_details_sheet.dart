@@ -44,7 +44,7 @@ class SyncDetailsSheet extends StatefulWidget {
   State<SyncDetailsSheet> createState() => _SyncDetailsSheetState();
 }
 
-class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
+class _SyncDetailsSheetState extends State<SyncDetailsSheet> with WidgetsBindingObserver {
   Timer? _freshness;
   // Progress, device updates and the 15 s tick reuse the count while uploads, holds and account are unchanged.
   late final _stalledRecordings = stalledRecordingCount(() => widget.sync.displaySortedWals);
@@ -52,11 +52,30 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
   @override
   void initState() {
     super.initState();
-    _freshness = Timer.periodic(const Duration(seconds: 15), (_) => setState(() {}));
+    WidgetsBinding.instance.addObserver(this);
+    _syncFreshness();
+  }
+
+  /// The 15 s freshness tick runs only while the app is in front; returning refreshes once.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final wasRunning = _freshness != null;
+    _syncFreshness();
+    if (!wasRunning && _freshness != null && mounted) setState(() {});
+  }
+
+  void _syncFreshness() {
+    if ((WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) != AppLifecycleState.resumed) {
+      _freshness?.cancel();
+      _freshness = null;
+      return;
+    }
+    _freshness ??= Timer.periodic(const Duration(seconds: 15), (_) => setState(() {}));
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _freshness?.cancel();
     super.dispose();
   }
