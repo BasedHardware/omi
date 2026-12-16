@@ -756,18 +756,29 @@ class ImageOnlyTest(unittest.TestCase):
         with self.assertRaisesRegex(helper.Refused, "production_request_guard_deployment_changed"):
             control.check_candidate_state(self.live, before, changed, BASELINE)
 
-    def test_candidate_window_ignores_unmeasurable_boundary_pods(self):
-        one, two = sorted(SERVING_PODS)
+    def test_candidate_window_excludes_pod_departed_before_start(self):
+        _, two = sorted(SERVING_PODS)
+        lifetimes = {two: range(60)}
+        self.prometheus_query.side_effect = lambda query, end: prometheus_result(query, end, lifetimes=lifetimes)
+        observation = control.request_guard.observe_candidate(0, "candidate", SERVING_PODS, {two})
+        self.assertEqual(observation.cohort_pods, 1)
+        self.assertEqual(observation.requests, 1500)
+
+    def test_late_candidate_with_one_counter_sample_refuses_despite_healthy_peers(self):
+        guard = control.request_guard
         late = "prod-omi-pusher-candidate-late"
-        for lifetimes in (
-            {one: range(60), two: range(60), late: range(59, 60)},
-            {two: range(60)},  # one departed before the aligned window started
-        ):
-            with self.subTest(lifetimes=lifetimes):
-                self.prometheus_query.side_effect = lambda query, end: prometheus_result(query, end, lifetimes=lifetimes)
-                observation = control.request_guard.observe_candidate(0, "candidate", SERVING_PODS, set(lifetimes))
-                self.assertEqual(observation.cohort_pods, len(SERVING_PODS.intersection(lifetimes)))
-                self.assertEqual(observation.requests, 1500 * observation.cohort_pods)
+        lifetimes = dict.fromkeys(SERVING_PODS, range(60)) | {late: range(59, 60)}
+
+        def monitor(query, end):
+            # Only the final scrape has counters. increase() omits this pod.
+            if query.startswith("up{"):
+                return prometheus_result(query, end, lifetimes=lifetimes | {late: scrapes})
+            return prometheus_result(query, end, lifetimes=lifetimes)
+
+        self.prometheus_query.side_effect = monitor
+        for scrapes in (range(59, 60), range(58, 60)):
+            with self.subTest(successes=len(scrapes)), self.assertRaises(guard.IncompletePodTelemetry):
+                guard.observe_candidate(0, "candidate", SERVING_PODS, set(lifetimes))
 
     def test_managed_prometheus_first_counter_on_second_successful_scrape(self):
         # Run 49820194051, 14:49–15:04 UTC. Pod 4t66f had one failed
@@ -819,11 +830,6 @@ class ImageOnlyTest(unittest.TestCase):
             return guard.candidate_scrapes(rows, 0, {one}, survivors, counters)
 
         self.assertEqual(cohort([departed, replacement], {two}), {one, two})
-        # Two successful scrapes can yield only one counter sample at startup.
-        stable = target(one, range(60))
-        late = target(two, range(58, 60))
-        counters = {one: [t for t, _ in stable["values"]], two: [890]}
-        self.assertEqual(guard.candidate_scrapes([stable, late], 0, {one}, {one, two}, counters), {one})
         for rows, survivors in (
             ([departed, replacement], {one, two}),
             ([target(two, range(60))], {one, two}),

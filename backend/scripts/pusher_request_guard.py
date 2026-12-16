@@ -257,7 +257,7 @@ def candidate_scrapes(rows, start, initial, survivors, counters):
     for row in rows:
         pod = row["metric"]["pod"]
         successful = [count(t) for t, value in row["values"] if count(value) == 1]
-        if len(successful) < 2:
+        if not successful:
             continue
         if pod in pods:
             raise IncompletePodTelemetry("Duplicate candidate scrape series")
@@ -270,11 +270,12 @@ def candidate_scrapes(rows, start, initial, survivors, counters):
         # Managed Prometheus can emit up before the first counter sample on
         # a new target. Only that first successful scrape may be absent.
         measured = counters.get(pod, [])
+        if len(measured) < 2:  # increase() would silently omit this pod.
+            raise IncompletePodTelemetry("Insufficient candidate counter samples")
         if measured != successful and (pod in initial or measured != successful[1:]):
             raise IncompletePodTelemetry("Candidate counters do not cover successful scrapes")
-        if len(measured) >= 2:  # increase() needs two counter samples.
-            pods.add(pod)
-            times.update(measured)
+        pods.add(pod)
+        times.update(measured)
     boundaries = [start, *sorted(times), end]
     if not stable.issubset(pods) or any(b - a > MAX_SAMPLE_AGE_SECONDS for a, b in zip(boundaries, boundaries[1:])):
         raise IncompletePodTelemetry("Missing candidate cohort scrapes")
