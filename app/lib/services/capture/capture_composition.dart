@@ -339,7 +339,7 @@ Future<void> _installMobileStandardBatch(CaptureProvider provider) async {
             ? () {
                 if (!phone.fleetInventoryReady) return null;
                 var files = 0, bytes = 0;
-                for (final wal in phone.getSessionUnsyncedWals(0)) {
+                for (final wal in phone.unacknowledgedDiskWals()) {
                   if (!MobileBatchBuffer.isBatchAudioPath(wal.filePath ?? '')) continue;
                   files++;
                   bytes += wal.storageTotalBytes;

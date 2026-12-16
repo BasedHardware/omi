@@ -943,16 +943,20 @@ class RecordingTransferCoordinator {
         if (reading != null) await reading;
       }
       if (expired()) return;
-      // The park began inside the drain: the upload gate held its requests. No receipt read either.
-      if (heldNow()) {
+      // The park began inside the drain or the refresh after it: the upload gate held its requests.
+      // No receipt read either.
+      bool heldAfterDrain() {
+        if (!heldNow()) return false;
         if (_heldDispatches == heldBeforeDrain) _heldDispatches++;
         UploadTrace.instance.noteGate('background');
-        return;
+        return true;
       }
+
+      if (heldAfterDrain()) return;
       // A receipt read during the drain can land after the drain's own refresh.
       if (!result.refreshed || receiptsReadDuringDrain) {
         await _refreshPending();
-        if (expired()) return;
+        if (expired() || heldAfterDrain()) return;
       }
 
       // Partial upload success still leaves `uploaded` WALs that need the

@@ -263,6 +263,8 @@ class SyncUploadGate {
       final attemptId = _attemptIdFactory();
       final startedAt = _clock();
       final totalBytes = await RecordingUploadTelemetry.totalBytes(files);
+      // A park can begin during the awaits above (fair-use check, sizing): nothing is sent yet.
+      if (_dispatchHeld?.call() == true) throw SyncParkedUplinkHeldException();
       _emitTelemetry(
         RecordingUploadTelemetry.startedEvent,
         RecordingUploadTelemetry.startedPayload(
