@@ -91,4 +91,22 @@ void main() {
     expect((await ledger.getAllWals()).single.totalFrames, 1);
     expect(await file.readAsBytes(), bytes);
   });
+
+  test('a burst of finalize notifications walks the directory at most twice and still sees a late arrival', () async {
+    await receipt(sha256.convert(bytes).toString());
+    final ledger = await custodyLedger();
+    final intake = NativeRecordingIntake(ledger);
+    final burst = [for (var i = 0; i < 100; i++) intake.scan()];
+    // A file that lands while the first walk runs is picked up by the trailing walk.
+    final late = File('${dir.path}/audio_omibatchpark43_opus_fs320_16000_1_fs320_1720000100.bin');
+    await late.writeAsBytes(bytes);
+    await File('${late.path}.park.json').writeAsString(jsonEncode({'uid': 'owner', 'recordingSessionId': 'session'}));
+    burst.add(intake.scan());
+    await Future.wait(burst);
+    expect(intake.walksForTesting, lessThanOrEqualTo(2));
+    expect((await ledger.getAllWals()).map((w) => w.filePath?.split('/').last).toSet(),
+        {file.path.split('/').last, late.path.split('/').last});
+    await intake.scan();
+    expect(intake.walksForTesting, lessThanOrEqualTo(3), reason: 'a later request walks again');
+  });
 }

@@ -2423,12 +2423,26 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
 
   int _admissionBlockedCount = 0;
 
-  Future<int?> _freeDiskBytes() async {
+  // Concurrent callers (admission, retention, playback copy) share one volume query: each result
+  // is only ever used against reservations accounted at the time, never cached past the query.
+  Future<int?>? _freeDiskProbe;
+  String? _freeDiskProbePath;
+
+  /// Free-space volume queries issued so far, for tests.
+  @visibleForTesting
+  int freeDiskProbesForTesting = 0;
+  @visibleForTesting
+  Future<int?> freeDiskBytesForTesting() => _freeDiskBytes();
+
+  Future<int?> _freeDiskBytes() => _freeDiskProbe ??= _queryFreeDiskBytes().whenComplete(() => _freeDiskProbe = null);
+
+  Future<int?> _queryFreeDiskBytes() async {
+    freeDiskProbesForTesting++;
     final override = _freeDiskBytesOverride;
     if (override != null) return override();
     try {
-      final dir = await getApplicationDocumentsDirectory();
-      final mb = await DiskSpace.getFreeDiskSpaceForPath(dir.path);
+      final path = _freeDiskProbePath ??= (await getApplicationDocumentsDirectory()).path;
+      final mb = await DiskSpace.getFreeDiskSpaceForPath(path);
       if (mb == null) return null;
       return (mb * 1024 * 1024).round();
     } catch (e) {

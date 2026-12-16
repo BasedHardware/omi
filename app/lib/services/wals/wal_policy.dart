@@ -202,12 +202,17 @@ class _ActiveWalSlicesCache {
   List<Wal> commitDiskWals = const [];
   List<Wal> transcriptReleasedWals = const [];
   List<Wal> autoUploadCandidates = const [];
+  List<Wal> clockRetryWals = const [];
   String? pendantDeviceId;
   int pendantMemFrames = 0;
   bool pendantValid = false;
 }
 
 final _activeWalSlices = Expando<_ActiveWalSlicesCache>();
+
+/// Times the active-WAL slices were rebuilt (one visit of every row), for tests.
+@visibleForTesting
+int walSliceBuildsForTesting = 0;
 
 extension _PendantBufferPolicy on LocalWalSyncImpl {
   bool get _hasPendantDeviceId => _deviceId != null && _deviceId!.isNotEmpty && _deviceId != 'phone';
@@ -228,6 +233,8 @@ extension _PendantBufferPolicy on LocalWalSyncImpl {
     final commitDisk = <Wal>[];
     final transcriptReleased = <Wal>[];
     final autoUpload = <Wal>[];
+    final clockRetry = <Wal>[];
+    walSliceBuildsForTesting++;
     for (final wal in active) {
       final storage = wal.storage;
       if (storage == WalStorage.mem) {
@@ -243,6 +250,12 @@ extension _PendantBufferPolicy on LocalWalSyncImpl {
           autoUpload.add(wal);
         }
       }
+      if (storage == WalStorage.disk &&
+          !wal.onDeviceOnly &&
+          !wal.holdForUser &&
+          (wal.status == WalStatus.miss || wal.status == WalStatus.uploadRejected)) {
+        clockRetry.add(wal);
+      }
     }
     cache
       ..activeWals = active
@@ -252,6 +265,7 @@ extension _PendantBufferPolicy on LocalWalSyncImpl {
       ..commitDiskWals = commitDisk
       ..transcriptReleasedWals = transcriptReleased
       ..autoUploadCandidates = autoUpload
+      ..clockRetryWals = clockRetry
       ..pendantValid = false;
     return cache;
   }
@@ -517,13 +531,12 @@ extension InvalidCaptureTimeRepair on LocalWalSyncImpl {
 
   Future<bool> reserveClockRecoveryBudget(List<Wal> batch, int generation, int nowSeconds) async {
     if (walCaptureTimeClass(batch.first, nowSeconds) == WalCaptureTimeClass.unknown) return _isCurrent(generation);
-    final waiting = _wals
-        .where((wal) =>
-            wal.storage == WalStorage.disk &&
-            !wal.onDeviceOnly &&
-            !wal.holdForUser &&
-            (wal.status == WalStatus.miss || wal.status == WalStatus.uploadRejected) &&
-            walCaptureTimeClass(wal, nowSeconds) == WalCaptureTimeClass.unknown)
+    // Only rows still waiting to upload can be unknown-clock candidates. The cached slice is rebuilt only when a
+    // tracked row changes, so a valid batch no longer visits the whole retained history (M5: 2.9% of locked CPU).
+    // The clock class depends on now, so it is evaluated here, over the slice.
+    final waiting = _walSlices()
+        .clockRetryWals
+        .where((wal) => walCaptureTimeClass(wal, nowSeconds) == WalCaptureTimeClass.unknown)
         .toList();
     if (waiting.isEmpty) return _isCurrent(generation);
     final spent = waiting.fold<int>(0, (count, wal) => max(count, wal.clockRecoveryValidBatches));

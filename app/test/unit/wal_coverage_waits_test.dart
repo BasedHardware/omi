@@ -308,5 +308,42 @@ void main() {
       expect(paths.where((p) => upgraded.isPacedFilePath(owner, p)), ['/docs/audio_a.bin', '/docs/audio_b.bin']);
       expect(WalCoverageWaits.keyHashesForTesting, 0);
     });
+
+    test('9,000 names, a failed write, an external replacement and an owner switch keep exact answers', () async {
+      final key = WalCoverageWaits.bundleKey(device, url, [a, b]);
+      var failWrites = false;
+      final waits = WalCoverageWaits(() => now, (k) => preferences[k] ?? '', (k, value) async {
+        if (failWrites) throw StateError('preferences unavailable');
+        preferences[k] = value;
+        return true;
+      });
+      await waits.remember(owner, [a], key, null, 120);
+      final many = ['/docs/audio_a.bin', for (var i = 0; i < 9000; i++) '/docs/many_$i.bin'];
+      WalCoverageWaits.keyHashesForTesting = 0;
+      for (var pass = 0; pass < 2; pass++) {
+        expect(many.where((p) => waits.isPacedFilePath(owner, p)), ['/docs/audio_a.bin']);
+      }
+      expect(WalCoverageWaits.keyHashesForTesting, 0, reason: 'past the old 8,192-name memo, still no hashing');
+
+      // A failed write keeps the pacing hint in memory, as before.
+      failWrites = true;
+      await waits.remember(owner, [b], key, null, 120);
+      expect(waits.isPacedFilePath(owner, '/docs/audio_b.bin'), isTrue);
+      failWrites = false;
+
+      // Another writer replaced the stored index: it is decoded and wins.
+      final other = WalCoverageWaits(() => now, (k) => preferences[k] ?? '', (k, value) async {
+        preferences[k] = value;
+        return true;
+      });
+      await other.clear(owner, [a], key);
+      final decodes = WalCoverageWaits.decodesForTesting;
+      expect(waits.isPacedFilePath(owner, '/docs/audio_a.bin'), isFalse);
+      expect(WalCoverageWaits.decodesForTesting, decodes + 1);
+
+      // Another account sees none of this owner's waits.
+      expect(many.where((p) => waits.isPacedFilePath(otherOwner, p)), isEmpty);
+      expect(waits.isPacedFilePath(owner, '/docs/audio_a.bin'), isFalse);
+    });
   });
 }
