@@ -15,13 +15,14 @@ it (each needs a uid), and the finops pull derives the anonymous bucket from
 the attempts themselves. ``LLM_GATEWAY_ANONYMOUS_ROLLUP_SKIP=off`` is the kill
 switch that restores the write.
 
-Every newly created attempt carries ``expires_at`` (write time + 30 days) for a
-Firestore TTL policy on ``llm_gateway_attempts.expires_at``. The ledger is an
-internal finance record: attributed spend survives in ``llm_gateway_user_days``
+Every newly created attempt carries ``ledger_expires_at`` (write time + 30 days)
+for a Firestore TTL policy on ``llm_gateway_attempts.ledger_expires_at``. The
+field is not ``expires_at``: notes v2 claim documents in the same collection
+already use ``expires_at`` as their claim deadline and must not be expired.
+The ledger is an internal finance record: attributed spend survives in ``llm_gateway_user_days``
 and the finops pulls read recent settled days. Rows written before this field
-existed have no ``expires_at`` and are never expired by the policy (forward
-only). Notes v2 claim documents in the same collection are written elsewhere
-and carry no ``expires_at``. ``LLM_GATEWAY_ATTEMPTS_TTL=off`` is the kill switch
+existed have no ``ledger_expires_at`` and are never expired by the policy
+(forward only). ``LLM_GATEWAY_ATTEMPTS_TTL=off`` is the kill switch
 that stops stamping new rows.
 """
 
@@ -54,7 +55,7 @@ _PROVIDER_COST_FIELDS = {'openai': 'cost_openai', 'gemini': 'cost_gemini'}
 _OTHER_PROVIDER_COST_FIELD = 'cost_other_provider'
 ANONYMOUS_ROLLUP_SKIP_ENV = 'LLM_GATEWAY_ANONYMOUS_ROLLUP_SKIP'
 ATTEMPTS_TTL_ENV = 'LLM_GATEWAY_ATTEMPTS_TTL'
-ATTEMPTS_TTL_FIELD = 'expires_at'
+ATTEMPTS_TTL_FIELD = 'ledger_expires_at'
 ATTEMPTS_TTL = timedelta(days=30)
 _OFF_VALUES = frozenset({'off', 'false', '0', 'no', 'disabled'})
 

@@ -539,11 +539,14 @@ def test_new_attempts_carry_a_thirty_day_ttl_that_the_rollup_never_copies(monkey
     assert record_llm_gateway_attempt(event, firestore_client=client)
     after = datetime.now(timezone.utc)
 
-    expires_at = client.collections[ATTEMPTS_COLLECTION]['invocation-ttl:1']['expires_at']
+    stored = client.collections[ATTEMPTS_COLLECTION]['invocation-ttl:1']
+    expires_at = stored['ledger_expires_at']
+    # notes v2 claim documents own expires_at in this collection; the ledger stamp must not use it.
+    assert 'expires_at' not in stored
     assert before + timedelta(days=30) <= expires_at <= after + timedelta(days=30)
     assert expires_at.tzinfo is not None
     rollup = next(iter(client.collections[USER_DAYS_COLLECTION].values()))
-    assert 'expires_at' not in rollup
+    assert 'ledger_expires_at' not in rollup and 'expires_at' not in rollup
 
 
 @pytest.mark.parametrize('value', ['off', 'false', '0', 'no', 'disabled', ' OFF '])
@@ -553,7 +556,7 @@ def test_attempts_ttl_kill_switch_stops_stamping_new_rows(monkeypatch, value: st
     event = {'attempt_id': 'invocation-ttl:2', 'provider': 'openai', 'user_uid': 'user-123'}
 
     assert record_llm_gateway_attempt(event, firestore_client=client)
-    assert 'expires_at' not in client.collections[ATTEMPTS_COLLECTION]['invocation-ttl:2']
+    assert 'ledger_expires_at' not in client.collections[ATTEMPTS_COLLECTION]['invocation-ttl:2']
 
 
 def test_user_day_rollup_hashes_uid_and_accumulates_one_document_per_user_day() -> None:
