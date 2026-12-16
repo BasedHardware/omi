@@ -24,8 +24,9 @@
 {{- if not (kindIs "slice" $allowlist) }}
 {{- fail "canary.allowlist must be a list of read-only units" }}
 {{- end }}
+{{- $migration := and $canary.enabled (has "user-migration" $allowlist) }}
 {{- range $allowlist }}
-{{- if not (has . $readOnlyUnits) }}
+{{- if not (or (eq . "user-migration") (has . $readOnlyUnits)) }}
 {{- fail (printf "canary.allowlist: %v is not a read-only apid unit" .) }}
 {{- end }}
 {{- end }}
@@ -80,7 +81,7 @@
 {{- if ne (len (uniq $extraNames)) (len $extraNames) }}
 {{- fail "canary.secretEnv and canary.env repeat a name" }}
 {{- end }}
-{{- range list "review" "chat-sessions" "conversations" "folders" "screen-frames" }}
+{{- range list "review" "chat-sessions" "conversations" "folders" "screen-frames" "user-migration" }}
 {{- if and (has . $allowlist) (not (has "ENCRYPTION_SECRET" $extraNames)) }}
 {{- fail (printf "canary.allowlist unit %s requires ENCRYPTION_SECRET in canary.secretEnv" .) }}
 {{- end }}
@@ -174,12 +175,23 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         seccompProfile: {type: RuntimeDefault}
+      {{- if $migration }}
+      volumes:
+        - name: migration-routes
+          configMap:
+            name: {{ .Release.Name }}-canary-route
+            items: [{key: user-migration.txt, path: user-migration.txt}]
+      {{- end }}
       containers:
         - name: apid
           image: {{ $image | quote }}
           {{- if $canary.enabled }}
           # /health (desktop) answers the load balancer health check without a store read.
-          args: ["--mode=read-only", {{ printf "--allowlist=%s" (join "," $allowlist) | quote }}, "--listen=0.0.0.0:8080", {{ $ops | quote }}{{ if ne (float64 $boost) 1.0 }}, {{ printf "--rate-limit-boost=%v" $boost | quote }}{{ end }}]
+          {{- if $migration }}
+          volumeMounts:
+            - {name: migration-routes, mountPath: /etc/apid, readOnly: true}
+          {{- end }}
+          args: [{{ ternary "--mode=routes" "--mode=read-only" $migration | quote }}, {{ printf "--allowlist=%s" (join "," $allowlist) | quote }}, {{ if $migration }}"--routes=/etc/apid/user-migration.txt", {{ end }}"--listen=0.0.0.0:8080", {{ $ops | quote }}{{ if ne (float64 $boost) 1.0 }}, {{ printf "--rate-limit-boost=%v" $boost | quote }}{{ end }}]
           {{- else }}
           args: ["--mode=read-only", "--allowlist=desktop", "--listen=127.0.0.1:8080", {{ $ops | quote }}]
           {{- end }}
@@ -276,6 +288,9 @@ kind: ConfigMap
 metadata:
   name: {{ .Release.Name }}-canary-route
 data:
+  {{- if $migration }}
+  user-migration.txt: {{ .Files.Get "routes/user-migration.txt" | quote }}
+  {{- end }}
   route.json: {{ dict "method" $canary.method "path" $canary.path "weight" $weight "neg" $canary.negName "revision" (.Values.image.digest | trimPrefix "sha256:" | trunc 40) "inverse" (dict "weight" 0) | toJson | quote }}
 {{- end }}
 {{- if .Values.podMonitoring.enabled }}
