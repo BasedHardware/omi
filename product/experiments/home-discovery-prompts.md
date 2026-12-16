@@ -18,9 +18,17 @@ agent row uses its previous schedule. If only Mac or Tasks is running, the agent
 the fallback. Settings has the Mac row in both Mac arms.
 
 Both variants emit `$feature_flag_called` at the same eligible opportunity on the selected
-Home tab in the foreground. The
-separate Shown events count impressions. The opportunity can include a slot built off screen
-because the assignment decision uses the same slot evaluation for both arms.
+Home tab in the foreground. The separate Shown events count impressions.
+
+On builds with the Mac visibility fix, the insertion point must enter the viewport
+before either Mac arm is chosen. This also applies when the control fallback has
+zero height. A higher-priority prompt that takes the slot before it becomes visible
+prevents both assignments. Turning Mac off leaves its days in the rotation without
+moving the other cards. AI and Tasks retain the original slot evaluation.
+
+Earlier builds could record a Mac assignment outside the viewport. Report those
+builds separately for delivery checks. Keep original assignments in the wear analysis,
+including people without a Shown event.
 
 **Primary metric:** mean pendant-connected hours per exposed account over 14 days,
 including accounts with zero hours. Connected time is our wear proxy. Use
