@@ -101,9 +101,7 @@ def _hours(name: str, default: int) -> int:
 
 IOS_PHASED_JUMP_HOURS = _hours("IOS_PHASED_JUMP_HOURS", 6)
 ANDROID_THIN_LIMIT_HOURS = _hours("ANDROID_THIN_LIMIT_HOURS", 12)
-# Minimum gap between two advancing actions on the same staged rollout (the
-# observation window between exposure steps; the operator gate audits every
-# ~4 hours, so each step is audited before the next one fires).
+# Exposure changes still require four hours of observation even with more frequent checks.
 ROLLOUT_HOP_MIN_HOURS = 4.0
 # Gate receipts: once Play publishes a fraction, the automatic train stamps
 # the observed time into the Play release name. The legacy train stamps each
@@ -2293,7 +2291,7 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             )
         remaining = (receipt + timedelta(hours=ROLLOUT_HOP_MIN_HOURS) - now).total_seconds()
         if automatic_review and not dry_run and 0 < remaining <= PLAY_WINDOW_WAIT_SECONDS:
-            # The four-hour watch can start just before the previous run's
+            # The rollout watch can start just before the previous run's
             # publication receipt is due. Wait briefly without widening early.
             time.sleep(remaining)
             now = datetime.now(timezone.utc)
