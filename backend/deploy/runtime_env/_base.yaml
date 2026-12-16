@@ -2884,7 +2884,7 @@ firestore_read_lever_policy:
       privacy_checks_shadow:
         value: 10
         # Margin-40 panel F3: retain excluded backfill/worker shadow scope; no rollout expansion.
-        expires: '2026-12-23'
+        expires: '2026-12-19'
     runtime/prod/gke/backend-listen:
       lifecycle_record_pending_head:
         value: 5
@@ -2904,7 +2904,7 @@ firestore_read_lever_policy:
       privacy_checks_shadow:
         value: 10
         # Margin-40 panel F3: retain excluded backfill/worker shadow scope; no rollout expansion.
-        expires: '2026-12-23'
+        expires: '2026-12-19'
     runtime/prod/cloud_run/jobs/notifications-job:
       lifecycle_record_pending_head:
         value: 5

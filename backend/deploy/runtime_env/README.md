@@ -200,7 +200,7 @@ Run backend, sync and integration use owner enforcement 100/shadow 0/decision
 cache 0 under the API admission below. The [SCA-3508 certificate window](../../docs/listen_pusher_pipeline/changes/2026-12-15-bpp-cert-shadow.md)
 closed unqualified on 2026-12-16 (SCA-9237): `BPP_CERT_MODE` is off on the four
 Cloud Run roles, and backfill is back to enforcement 0/shadow 10/decision cache 0,
-with its two partial-value expiry records renewed.
+with its two partial-value expiry records renewed through 2026-12-19.
 The prod worker remains at enforcement 0/shadow 0/decision cache 0. Staging retains its prior enforcement 0/shadow 10/decision cache 100
 on all four Cloud Run services. Its explicit maps preserve that independent
 scope; `staging-mirrors-prod` checks those exact three retained values and strict
