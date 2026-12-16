@@ -78,3 +78,58 @@ func TestSummaryRetryAfterFailedCommit(t *testing.T) {
 		t.Fatalf("marked=%t calls=%d err=%v", marked, calls.Load(), err)
 	}
 }
+
+func TestParkedSummaryDrainsEpochOnRetry(t *testing.T) {
+	db := docstoretest.Open(t)
+	s, _, pool, q := openSessionHTTPTestStores(t)
+	ctx := t.Context()
+	out := batchfollow.SessionOutbox{Docs: db.Store}
+	for name, parked := range map[string]map[string]any{
+		"age_flag":   {"age_gate_parked": true},
+		"age_reason": {"deferred_reason": "age_gate_72h"},
+		"empty":      {"summary_blocked_reason": "empty_output_exhausted"},
+		"lifetime":   {"summary_blocked_reason": "empty_output_lifetime_exhausted"},
+		"owner":      {"dormant": true, "finalization_owner_parked": true, "go_session_summary": "other"},
+		"replay":     {"dormant": true, "go_session_summary": "sid"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := pool.Exec(ctx, "INSERT INTO queue_tenants(uid) VALUES ($1)", name); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(ctx, `INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,flushed)
+				VALUES ($1,'sid','cid',1,2,1,1)`, name); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Raw.Doc("users/"+name+"/conversations/cid").Set(ctx, map[string]any{"language": "en"}); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().Add(time.Hour)
+			check := func(want bool) {
+				t.Helper()
+				if err := q.Tenant(ctx, name, func(sc *queue.Scope) error {
+					return s.Summarize(ctx, sc.Admitting(), "sid", now, out)
+				}); err != nil {
+					t.Fatal(err)
+				}
+				var marked, retry bool
+				if err := pool.QueryRow(ctx, "SELECT summary_at IS NOT NULL, summary_retry_at IS NOT NULL FROM sessions WHERE uid=$1", name).Scan(&marked, &retry); err != nil {
+					t.Fatal(err)
+				}
+				drained, err := s.SealEpoch(ctx, name, 1)
+				if err != nil || drained != want || marked != want || retry == want {
+					t.Fatalf("marked=%t retry=%t drained=%t want drained=%t err=%v", marked, retry, drained, want, err)
+				}
+			}
+			check(false) // Unconfigured dispatch leaves a staged row and a retry.
+			docs, err := db.Raw.Collection("sync_reprocess_outbox").Where("uid", "==", name).Documents(ctx).GetAll()
+			if err != nil || len(docs) != 1 {
+				t.Fatalf("staged docs=%d err=%v", len(docs), err)
+			}
+			if _, err := docs[0].Ref.Set(ctx, parked); err != nil {
+				t.Fatal(err)
+			}
+			now = now.Add(time.Minute)
+			check(true)
+		})
+	}
+}
