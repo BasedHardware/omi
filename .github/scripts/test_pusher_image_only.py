@@ -54,6 +54,9 @@ def prometheus_result(query, end, *, errors=0, p95=0.1, empty=False, missing_pod
                 for pod in pods
             ]
             return {"status": "success", "data": {"resultType": "matrix", "result": rows}}
+        # count_over_time sees one sample, but increase needs at least two.
+        if query != guard.coverage_query(selector):
+            pods = [pod for pod in pods if len(lifetimes[pod]) >= 2]
         http = f"sum by (pod, status_class) (increase({guard.METRIC}{window}))"
         latency = f"sum by (pod) (increase({guard.LATENCY}_count{window}))"
     if query == guard.coverage_query(selector):
@@ -752,6 +755,19 @@ class ImageOnlyTest(unittest.TestCase):
         with self.assertRaisesRegex(helper.Refused, "production_request_guard_deployment_changed"):
             control.check_candidate_state(self.live, before, changed, BASELINE)
 
+    def test_candidate_window_ignores_unmeasurable_boundary_pods(self):
+        one, two = sorted(SERVING_PODS)
+        late = "prod-omi-pusher-candidate-late"
+        for lifetimes in (
+            {one: range(60), two: range(60), late: range(59, 60)},
+            {two: range(60)},  # one departed before the aligned window started
+        ):
+            with self.subTest(lifetimes=lifetimes):
+                self.prometheus_query.side_effect = lambda query, end: prometheus_result(query, end, lifetimes=lifetimes)
+                observation = control.request_guard.observe_candidate(0, "candidate", SERVING_PODS, set(lifetimes))
+                self.assertEqual(observation.cohort_pods, len(SERVING_PODS.intersection(lifetimes)))
+                self.assertEqual(observation.requests, 1500 * observation.cohort_pods)
+
     def test_candidate_scrapes_require_stable_pods_and_continuous_cohort_coverage(self):
         guard = control.request_guard
         one, two = sorted(SERVING_PODS)
@@ -764,6 +780,8 @@ class ImageOnlyTest(unittest.TestCase):
         self.assertEqual(guard.candidate_scrapes([departed, replacement], 0, {one}, {two}), {one: 30, two: 30})
         for rows, survivors in (
             ([departed, replacement], {one, two}),
+            ([target(two, range(60))], {one, two}),
+            ([target(two, range(60)), target(one, range(59, 60))], {one, two}),
             ([replacement], {two}),
             ([departed, target(two, range(35, 60))], {two}),
             ([departed, target(two, range(30, 55))], {two}),
