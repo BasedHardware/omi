@@ -453,24 +453,12 @@ class _ConversationsPageState extends State<ConversationsPage>
           if (!mounted) return;
           await conversationProvider.getInitialConversations(checkDailySummaries: false);
           if (!mounted) return;
-          // The reader opened Home rather than pulling it: the rows stay, and one quiet line says
-          // they may be stale. (A pull reports its own failure below.)
-          if (_cachedRowsPainted &&
-              conversationProvider.conversationsLoadFailed &&
-              conversationProvider.conversations.isNotEmpty) {
-            OmiFeedback.error(
-              context,
-              context.l10n.couldNotRefreshConversations,
-              actionLabel: context.l10n.tryAgain,
-              onAction: () => unawaited(conversationProvider.getInitialConversations()),
-            );
-          }
           _scheduleDeferred(conversationProvider.checkHasDailySummaries);
         }
       } catch (error, stack) {
-        // A failed read is the list's own error state; a throw is unexpected, and still says so.
+        // An unexpected exception needs a retry only when Home has nothing saved to show.
         Logger.error('Initial Home conversations failed: $error\n$stack');
-        if (mounted) {
+        if (mounted && conversationProvider.conversations.isEmpty) {
           OmiFeedback.error(
             context,
             context.l10n.couldNotRefreshConversations,
@@ -631,15 +619,6 @@ class _ConversationsPageState extends State<ConversationsPage>
           when review.availability != ReviewAvailability.off)
         review.load(),
     ]);
-    // The reader pulled; a refresh that failed says so above the rows it kept (§17.4).
-    if (mounted && convoProvider.conversationsLoadFailed && convoProvider.conversations.isNotEmpty) {
-      OmiFeedback.error(
-        context,
-        context.l10n.couldNotRefreshConversations,
-        actionLabel: context.l10n.tryAgain,
-        onAction: () => unawaited(convoProvider.getInitialConversations()),
-      );
-    }
   }
 
   /// One day's skeleton. Without [showHeader] it continues a day already headed above it.
@@ -928,11 +907,9 @@ class _ConversationsPageState extends State<ConversationsPage>
         ));
 
     final apiPhase = convoProvider.apiViewState.phase;
-    final showTypedStatus = apiPhase == ApiViewPhase.error ||
-        apiPhase == ApiViewPhase.locked ||
+    final showAccessStatus = apiPhase == ApiViewPhase.locked ||
         apiPhase == ApiViewPhase.terminal ||
-        apiPhase == ApiViewPhase.authenticationRequired ||
-        apiPhase == ApiViewPhase.empty;
+        apiPhase == ApiViewPhase.authenticationRequired;
     final loading = convoProvider.isLoadingConversations ||
         convoProvider.isFetchingConversations ||
         convoProvider.isAwaitingInitialFetchRetry;
@@ -1048,8 +1025,7 @@ class _ConversationsPageState extends State<ConversationsPage>
     } else if (_isBootstrapping && !hasListRows) {
       body = _buildLoadingShimmer();
     } else if (!hasListRows &&
-        showTypedStatus &&
-        apiPhase != ApiViewPhase.empty &&
+        (showAccessStatus || apiPhase == ApiViewPhase.error) &&
         !convoProvider.hasActiveHomeFilter) {
       body = SliverFillRemaining(
         hasScrollBody: false,
@@ -1154,7 +1130,8 @@ class _ConversationsPageState extends State<ConversationsPage>
             // The phone mic's explicit Start, only while nothing captures: the live row replaces it.
             // A live capture (or a finish) with nothing else listed yet still opens Today.
             if (!hasListRows && model.days.isNotEmpty) SliverList(delegate: SliverChildListDelegate([...items])),
-            if (hasListRows && showTypedStatus && apiPhase != ApiViewPhase.empty)
+            // A failed refresh keeps saved rows usable. Only access changes need a notice here.
+            if (hasListRows && showAccessStatus)
               SliverToBoxAdapter(child: ConversationApiStatus(provider: convoProvider)),
             body,
             SliverToBoxAdapter(child: SizedBox(height: bottomClearance)),
