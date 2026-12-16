@@ -11,10 +11,11 @@ from datetime import datetime, timezone
 from functools import wraps
 from typing import Any, Callable, Dict, List, Optional, TypedDict, TypeVar, cast
 
-from pinecone import Pinecone
+import pinecone
 
 from database import projection_repair
 from database.pinecone_partition_index import owner_index
+from database.pinecone_provider_errors import ActionItemQueryThrottled
 from database.summary_vector_transport import SummaryVectorIndex
 from database._client import data_plane_db as default_db_client
 from database.legal_holds import external_write_fence
@@ -161,7 +162,7 @@ _pinecone_index_name: Optional[str] = os.getenv('PINECONE_INDEX_NAME')
 pc: Any = None
 index: Any = None
 if _pinecone_api_key and _pinecone_index_name:
-    pc = Pinecone(api_key=_pinecone_api_key)
+    pc = pinecone.Pinecone(api_key=_pinecone_api_key)
     index = pc.Index(_pinecone_index_name)
 
 
@@ -1215,16 +1216,8 @@ def search_action_items_by_vector(uid: str, query: str, limit: int = 10, min_sco
 
 
 def find_similar_action_items(uid: str, query: str, threshold: float = 0.6, limit: int = 10) -> List[Dict[str, Any]]:
-    """
-    Find action items semantically similar to the given query text. Used to
-    feed the conversation extraction prompt with potentially-duplicate open
-    tasks so the LLM can suppress true duplicates.
-
-    Returns matches at or above the threshold. Each result is
-    `{'action_item_id': str, 'score': float}` ordered by Pinecone relevance.
-    Pinecone or embedding failures degrade silently to an empty list — the
-    caller treats "no candidates" as "user has nothing relevant," which is
-    the same behavior as a brand-new user.
+    """Return task IDs and scores in relevance order for notes deduplication.
+    Raise ActionItemQueryThrottled on query 429. Other failures return [].
     """
     prepared_query = _prepare_action_item_query(query)
     if index is None or prepared_query is None:
@@ -1232,6 +1225,11 @@ def find_similar_action_items(uid: str, query: str, threshold: float = 0.6, limi
 
     try:
         vector = embeddings.embed_query(prepared_query)
+    except Exception:
+        logger.exception('Action item query embedding failed')
+        return []
+
+    try:
         xc = owner_index(index, uid, index_name=_pinecone_index_name).query(
             caller='find_similar_action_items',
             vector=vector,
@@ -1258,8 +1256,10 @@ def find_similar_action_items(uid: str, query: str, threshold: float = 0.6, limi
             f'top_score={top_score} threshold={threshold}'
         )
         return kept
-    except Exception as e:
-        logger.exception(f'find_similar_action_items failed uid={uid}: {e}')
+    except Exception as exc:
+        if getattr(exc, 'status', None) == 429 and isinstance(exc, pinecone.PineconeApiException):
+            raise ActionItemQueryThrottled from None
+        logger.exception('find_similar_action_items failed uid=%s', uid)
         return []
 
 

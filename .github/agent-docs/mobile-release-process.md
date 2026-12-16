@@ -26,7 +26,7 @@ rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
 3. **The regular train** checks both stores at 01:30 and 13:30 UTC daily.
    Android begins at 10% exposure. Active rollouts retain their observation
    windows. The iOS cycle and TestFlight soak still apply.
-4. **Rollout watch** checks every four hours. Both Codemagic dispatchers wait
+4. **Rollout watch** checks every two hours. Both Codemagic dispatchers wait
    up to 120 minutes including queue time and propagate terminal failures.
 
 Repository variables apply to both Actions and Codemagic. Set
@@ -428,7 +428,7 @@ Apple's native phased release runs from 1% on day 1 to 100% on day 7.
 The Android ladder takes about eight hours from first observed publication
 when Play publishes promptly, with one step per advancing run. The train advances the already-released
 rollouts between train runs via `.github/workflows/mobile_rollout_watch.yml`
-every four hours. The train runs with
+every two hours. The train runs with
 `TRAIN_ADVANCE_ROLLOUTS=true` or `--advance-rollouts` to manage exposure for
 existing releases:
 
@@ -475,6 +475,7 @@ On admission, replacement and each staged hop, query Play Developer Reporting
 `errorIssues:search` for the exact version code over seven UTC dates through today.
 This runs even when the hourly rate series is empty. A native signal, Sherpa
 decode crash, or issue `94919e2bb34fa4c41345e3a2f0120cd3` halts the build.
+For HTTP 502, 503 or 504 without Retry-After, the Play reporting client retries the failed read once after two seconds.
 A failed or incomplete issue search holds it. Build 1771 remains blocked.
 
 Android also reads the last 24 hours of the `com_friend_ios_ANDROID_REALTIME`
@@ -489,7 +490,7 @@ expire or be bypassed with a train override.
 
 ### Ladder liveness and automatic brakes (SCA-6956)
 
-`mobile_rollout_watch.yml` runs every 4 hours independently of the twice-daily
+`mobile_rollout_watch.yml` runs every 2 hours independently of the twice-daily
 production train (the legacy 26-hour cross-platform `LADDER FROZEN` coupling
 and `gate_freeze_override` input were retired under SCA-6956). On every tick,
 each active rollout is evaluated directly through `app/scripts/mobile_release_health.py`:

@@ -3,33 +3,54 @@ const {setTimeout: delay} = require('node:timers/promises');
 const ACTOR_ID = 9387252; // Git-on-my-level, stable across login renames.
 const NIK_ID = 43514161; // kodjima33
 const PETER_ID = 20745917; // Nizarius
-const EXEMPT_PR_AUTHOR_IDS = new Set([PETER_ID, NIK_ID]);
-const APPROVER_IDS = new Set([NIK_ID, ACTOR_ID]);
+const ARYAN_ID = 106255197; // aryanorastar
+const EXEMPT_PR_AUTHOR_IDS = new Set([PETER_ID, NIK_ID, ARYAN_ID]);
+const APPROVER_IDS = new Set([NIK_ID, ACTOR_ID, ARYAN_ID]);
+const APPROVER_NAMES = new Map([[NIK_ID, 'Nik'], [ACTOR_ID, 'David'], [ARYAN_ID, 'Aryan']]);
+// Path rules shared with check_ui_evidence.py.
+const UI_PATHS = require('./ui-paths.json');
 const APPROVAL_GATE_FILES = new Set([
   '.github/scripts/ui-author-approval.cjs',
+  '.github/scripts/ui-paths.json',
   '.github/workflows/ui-author-approval.yml',
 ]);
 // Exact default outputs of backend/scripts/generate_{ts,swift}_openapi_types.py.
 // Keep this bounded: other generated files can still contain UI.
-const GENERATED_API_FILES = new Set([
-  'desktop/windows/src/renderer/src/lib/omiApi.generated.ts',
-  'web/app/src/lib/omiApi.generated.ts',
-  'web/admin/lib/services/omi-api/omiApi.generated.ts',
-  'web/personas-open-source/src/lib/omiApi.generated.ts',
-  'desktop/macos/Desktop/Sources/Generated/OmiApi.generated.swift',
-]);
+const GENERATED_API_FILES = new Set(UI_PATHS.generated_api_files);
 const STATUS = 'UI author approval';
 const READY = 'Checking account-scoped UI approval';
-const MARKER = '<!-- ui-author-approval:git-on-my-level -->';
+const REQUESTING = 'Requesting UI approval evaluation';
+const BOT_LOGIN = 'github-actions[bot]';
+const MARKER_PREFIX = '<!-- ui-author-approval:git-on-my-level';
 const isActor = user => user?.id === ACTOR_ID;
 // Test sources never ship, so a change to one cannot change what a user sees.
-const TEST_SOURCE = /(^|\/)__tests__\/|\.(test|spec)\.(tsx|jsx|ts|js)$|^desktop\/macos\/Desktop\/Tests\//;
+const TEST_SOURCE = new RegExp(UI_PATHS.test_source);
+// Internal tools (admin.omi.me) are not customer UI.
+const isInternalUI = path => UI_PATHS.internal_ui_prefixes.some(prefix => path.startsWith(prefix));
+// Deleting a file that never ships (demo projects, build scripts) changes nothing a user sees.
+const NON_SHIPPED_PREFIXES = UI_PATHS.non_shipped_removal_prefixes;
+const nonShippedRemoval = f => f.status === 'removed' && !f.previous_filename
+  && NON_SHIPPED_PREFIXES.some(prefix => f.filename.startsWith(prefix));
+// String tables: app_en.arb is the source; every other locale is a translation of it.
+const L10N_EN_SOURCE = UI_PATHS.l10n.english_source;
+const L10N_LOCALE_FILE = new RegExp(UI_PATHS.l10n.locale_file);
+const nonEnglishLocale = path => {
+  const locale = path.match(L10N_LOCALE_FILE)?.[1];
+  return !!locale && locale !== 'en' && !locale.startsWith('en_');
+};
 // Strip Swift line (//) and nested block (/* ... */) comments outside string
 // literals so doc comments naming views do not trigger UI gating. Returns the
 // original source on any unclosed comment or literal (fail closed).
-function stripSwiftComments(source) {
+const stripSwiftComments = source => scanSwift(source, false) ?? source;
+// The same scan with every string-literal character (delimiters included) masked
+// as STRING_MASK, newlines kept, so line N of the result is line N of the source.
+// Null on any unclosed comment or literal.
+const STRING_MASK = '\u0001';
+const swiftCodeLines = source => scanSwift(source, true)?.split('\n') ?? null;
+function scanSwift(source, mask) {
   let out = '';
   const n = source.length;
+  const str = text => { out += mask ? text.replace(/[^\n]/g, STRING_MASK) : text; };
   // Stack of active string-interpolation contexts: {hashes, multi, parens}.
   const interp = [];
   const scanString = (i, hashes, multi) => {
@@ -37,22 +58,22 @@ function stripSwiftComments(source) {
     const interpPrefix = '\\' + '#'.repeat(hashes) + '(';
     while (i < n) {
       if (source.startsWith(close, i)) {
-        out += close;
+        str(close);
         return i + close.length;
       }
       if (source.startsWith(interpPrefix, i)) {
-        out += interpPrefix;
+        str(interpPrefix);
         interp.push({hashes, multi, parens: 1});
         return i + interpPrefix.length;
       }
       if (!multi && source[i] === '\n') return -1;
       if (hashes === 0 && source[i] === '\\') {
         if (i + 1 >= n) return -1;
-        out += source[i] + source[i + 1];
+        str(source[i] + source[i + 1]);
         i += 2;
         continue;
       }
-      out += source[i];
+      str(source[i]);
       i++;
     }
     return -1;
@@ -75,7 +96,7 @@ function stripSwiftComments(source) {
         if (top.parens === 0) {
           interp.pop();
           i = scanString(i, top.hashes, top.multi);
-          if (i < 0) return source;
+          if (i < 0) return null;
         }
         continue;
       }
@@ -87,9 +108,9 @@ function stripSwiftComments(source) {
       if (source[i + hashes] === '"') {
         const multi = source.startsWith('"""', i + hashes);
         const openLen = hashes + (multi ? 3 : 1);
-        out += source.slice(i, i + openLen);
+        str(source.slice(i, i + openLen));
         i = scanString(i + openLen, hashes, multi);
-        if (i < 0) return source;
+        if (i < 0) return null;
         continue;
       }
     }
@@ -97,9 +118,9 @@ function stripSwiftComments(source) {
     if (ch === '"') {
       const multi = source.startsWith('"""', i);
       const openLen = multi ? 3 : 1;
-      out += source.slice(i, i + openLen);
+      str(source.slice(i, i + openLen));
       i = scanString(i + openLen, 0, multi);
-      if (i < 0) return source;
+      if (i < 0) return null;
       continue;
     }
     // Line comment.
@@ -118,14 +139,14 @@ function stripSwiftComments(source) {
         else if (source[i] === '*' && source[i + 1] === '/') { depth--; i += 2; }
         else { if (source[i] === '\n') out += '\n'; i++; }
       }
-      if (depth !== 0) return source;
+      if (depth !== 0) return null;
       out += ' ';
       continue;
     }
     out += ch;
     i++;
   }
-  return interp.length === 0 ? out : source;
+  return interp.length === 0 ? out : null;
 }
 // A macOS Swift file is UI when it declares an AppKit or UIKit view type, or
 // imports a UI framework and uses anything from it that can draw. Importing
@@ -156,15 +177,57 @@ function swiftUI(source) {
   const code = stripSwiftComments(source);
   return SWIFT_UI_TYPE.test(code) || (SWIFT_UI_IMPORT.test(code) && SWIFT_UI_USE.test(code));
 }
-// Pure analytics/telemetry helpers parked under app/lib/pages/ (e.g.
-// conversation_action_analytics.dart, onboarding_step_telemetry.dart) are
+// AppState and capture/service/store files hold state that views observe, so the
+// whole-file scan sees SwiftUI in them (#28489: three non-UI lines in
+// AppState.swift). Such a file is released when it declares no view type and its
+// patch, checked line by line against both immutable sides, changes no line that
+// uses a drawing API, a @Published property or a string literal. Any unreadable
+// source, malformed or truncated patch, or rename fails closed.
+const SWIFT_STATE_FILE = /^desktop\/macos\/Desktop\/Sources\/(?:.*\/)?(?:AppState|AppState\+[^/]+|[^/]*(?:Service|Manager|Store|Monitor)|[^/]*Capture[^/]*)\.swift$/;
+const SWIFT_VIEW_CONFORMANCE = /(?::|->)\s*(?:some\s+|any\s+)?(?:[\w.]+\s*,\s*)*(?:View|ViewModifier|Shape|InsettableShape|ShapeStyle|ButtonStyle|PrimitiveButtonStyle|ToggleStyle|LabelStyle|TextFieldStyle|PickerStyle|ProgressViewStyle|MenuStyle|Scene|App|NSViewRepresentable|NSViewControllerRepresentable|UIViewRepresentable|UIViewControllerRepresentable)\b|\b(?:var|func)\s+body\s*[:(]|@ViewBuilder\b/;
+const SWIFT_STATE_LINE_UI = new RegExp(`(?:${SWIFT_UI_USE.source})|(?:${SWIFT_UI_TYPE.source})|@Published\\b|${STRING_MASK}`);
+function swiftStateHunksInert(file, baseSource, headSource) {
+  if (!SWIFT_STATE_FILE.test(file.filename) || isUI(file.filename) || file.previous_filename
+      || !['modified','added','removed'].includes(file.status) || typeof file.patch !== 'string') return false;
+  const sides = [file.status === 'added' ? '' : baseSource, file.status === 'removed' ? '' : headSource];
+  if (sides.some(source => typeof source !== 'string')) return false;
+  const raw = sides.map(source => source.split('\n'));
+  const code = sides.map(swiftCodeLines);
+  if (code.some(lines => lines === null
+      || SWIFT_UI_TYPE.test(lines.join('\n')) || SWIFT_VIEW_CONFORMANCE.test(lines.join('\n')))) return false;
+  let oldLine = 0, newLine = 0, oldLeft = 0, newLeft = 0, changed = 0;
+  for (const line of file.patch.split('\n')) {
+    const header = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
+    if (header) {
+      if (oldLeft || newLeft) return false;
+      oldLine = Number(header[1]) - 1; oldLeft = header[2] === undefined ? 1 : Number(header[2]);
+      newLine = Number(header[3]) - 1; newLeft = header[4] === undefined ? 1 : Number(header[4]);
+      continue;
+    }
+    if (line.startsWith('\\')) continue;
+    const sign = line[0], text = line.slice(1);
+    if (sign === ' ' && oldLeft > 0 && newLeft > 0
+        && raw[0][oldLine] === text && raw[1][newLine] === text) {
+      oldLine++; newLine++; oldLeft--; newLeft--;
+    } else if (sign === '-' && oldLeft > 0 && raw[0][oldLine] === text && !SWIFT_STATE_LINE_UI.test(code[0][oldLine])) {
+      oldLine++; oldLeft--; changed++;
+    } else if (sign === '+' && newLeft > 0 && raw[1][newLine] === text && !SWIFT_STATE_LINE_UI.test(code[1][newLine])) {
+      newLine++; newLeft--; changed++;
+    } else {
+      return false;
+    }
+  }
+  return oldLeft === 0 && newLeft === 0 && changed > 0;
+}
+// Pure non-UI helpers parked under app/lib/pages/ (analytics, telemetry, mixins,
+// services, controllers and helpers, e.g. conversation_action_analytics.dart) are
 // released only after reading both sides and proving neither imports Flutter UI
 // packages, UI/l10n trees, re-exports, or drawing/widget symbols.
-const DART_ANALYTICS_PATH = /^app\/lib\/pages\/.*_(?:analytics|telemetry)\.dart$/;
-const DART_UI_IMPORT = /^\s*(?:import|part|export)\s+['"](?:package:flutter\/(?:material|cupertino|widgets|rendering|painting|gestures|animation|semantics|scheduler|physics)\.dart|dart:ui|package:omi\/(?:pages|widgets|ui|l10n)\/|\.)/m;
-const DART_UI_SYMBOL = /\b(?:Widget|BuildContext|StatelessWidget|StatefulWidget|InheritedWidget|RenderObjectWidget|CustomPainter|Color|Colors|TextStyle|ThemeData|SnackBar|ScaffoldMessenger|Navigator|showDialog|showModalBottomSheet|showCupertinoDialog|showCupertinoModalPopup)\b/;
+const DART_NON_UI_HELPER_PATH = new RegExp(UI_PATHS.dart_non_ui_helper.path);
+const DART_UI_IMPORT = new RegExp(UI_PATHS.dart_non_ui_helper.ui_import, 'm');
+const DART_UI_SYMBOL = new RegExp(UI_PATHS.dart_non_ui_helper.ui_symbol);
 const dartPureAnalytics = source => !DART_UI_IMPORT.test(source) && !DART_UI_SYMBOL.test(source);
-const isUI = path => !GENERATED_API_FILES.has(path) && !TEST_SOURCE.test(path) && (/^(app\/lib\/(pages|widgets|ui|l10n)\/|desktop\/macos\/Desktop\/(Sources\/(Views|Components|Theme|UI)\/|Resources\/)|desktop\/windows\/src\/(components|pages|views|styles)\/|web\/[^/]+\/(app|src)\/.*\.(tsx|jsx|vue|css|scss|html|svg|png|jpg|webp)$|frontend\/.*\.(tsx|jsx|vue|css|scss|html|svg|png|jpg|webp)$)/.test(path)
+const isUI = path => !GENERATED_API_FILES.has(path) && !TEST_SOURCE.test(path) && !isInternalUI(path) && (/^(app\/lib\/(pages|widgets|ui|l10n)\/|desktop\/macos\/Desktop\/(Sources\/(?:.*\/)?(Views|Components|Theme|UI)\/|Resources\/)|desktop\/windows\/src\/(components|pages|views|styles)\/|web\/[^/]+\/(app|src)\/.*\.(tsx|jsx|vue|css|scss|html|svg|png|jpg|webp)$|frontend\/.*\.(tsx|jsx|vue|css|scss|html|svg|png|jpg|webp)$)/.test(path)
   || /^desktop\/macos\/Desktop\/Sources\/.*(View|ViewController|Window|Panel)\.swift$/.test(path)
   || /^desktop\/windows\/src\/renderer\/.*\.(tsx|jsx|css|scss|html|svg|png|jpg|webp)$/.test(path)
   || /\.(figma|sketch)$/.test(path));
@@ -192,53 +255,87 @@ function commentHeaderPatch(patch) {
   return lines.slice(0, lastChange + 1).every(line => /^[ +\-](?:[ \t]*|[ \t]*\/\/.*)$/.test(line));
 }
 // Changes nothing a user sees: verified Dart or Swift comment-only edits,
-// additions to the canary env inputs, and verified non-UI analytics/telemetry
-// helpers under app/lib/pages/. JSX/TSX, renames and patchless files stay UI.
+// additions to the canary env inputs, verified non-UI helpers under
+// app/lib/pages/, verified pure l10n key deletions, and removals of files that
+// never ship. JSX/TSX, renames and patchless files stay UI.
 function inertChange(f) {
   if (BUILD_CANARIES.has(f.filename)) {
     const changes = patchChanges(f);
     return changes.length > 0 && changes.every(line => /^\+\s*process\.env\.NEXT_PUBLIC_[A-Z0-9_]+,\s*$/.test(line));
   }
-  if (f.pureAnalytics === true) return true;
+  if (nonShippedRemoval(f)) return true;
+  if (f.pureAnalytics === true || f.pureL10nDeletion === true) return true;
   return f.commentsOnly === true && commentOnlyPatch(f);
 }
-const uiFiles = files => files
-  .filter(f => (f.ui || isUI(f.filename) || (f.previous_filename && isUI(f.previous_filename))) && !inertChange(f));
+// A translation fill (any locale but English) cannot change the English source
+// the approver reviews, so it needs no approval unless the PR also edits app_en.arb.
+const touchesEnglishSource = files => files.some(f => f.filename === L10N_EN_SOURCE || f.previous_filename === L10N_EN_SOURCE);
+const translationFill = (f, englishTouched) => !englishTouched && !f.previous_filename && nonEnglishLocale(f.filename);
+function uiFiles(files) {
+  const englishTouched = touchesEnglishSource(files);
+  return files.filter(f => (f.ui || isUI(f.filename) || (f.previous_filename && isUI(f.previous_filename)))
+    && !inertChange(f) && !translationFill(f, englishTouched));
+}
 const touchesUI = files => uiFiles(files).length > 0;
-const COMMAND = /^\/(approve|reject)-ui ([a-f0-9]{40})\s*$/;
-const approverCommands = comments => comments
-  .filter(c => APPROVER_IDS.has(c.user?.id) && COMMAND.test(c.body.trim()))
-  .sort((a, b) => a.id - b.id);
 
-// An approval carries to a later head only when the newest approver command on
-// the PR is an /approve-ui for an earlier head (any later /reject-ui withdraws
-// it) and nothing was said about the current head. The caller must still prove
-// the UI did not change: either no UI file in approved..head (R29, David
-// 2026-11-20), or the PR's own UI hunks are the same at both heads (David
-// 2026-11-28: approvals bind to the PR and what changed, so a rebase or merge
-// from main keeps them).
-function carryCandidate(comments, headSha) {
-  const commands = approverCommands(comments);
-  if (commands.some(c => c.body.trim().match(COMMAND)[2] === headSha)) return null;
-  const latest = commands.at(-1);
-  const [, verb, sha] = latest?.body.trim().match(COMMAND) || [];
-  if (verb !== 'approve') return null;
-  const login = latest.user.login || (latest.user.id === NIK_ID ? 'Nik' : 'David');
-  return {sha, login};
+// Approver decisions, oldest first: /approve-ui and /reject-ui comments, and
+// GitHub reviews (APPROVED approves, CHANGES_REQUESTED rejects; a dismissed review
+// counts for nothing). A command names a full SHA or a 7-39 character prefix that
+// matches exactly one of the PR head and its commits. An unresolvable prefix still
+// counts as the newest decision (so it ends any carry) but names no head, and a
+// rejection whose prefix could name the head rejects it (fail closed).
+const COMMAND = /^\/(approve|reject)-ui ([a-f0-9]{7,40})\s*$/;
+const FULL_SHA = /^[a-f0-9]{40}$/;
+function resolveSha(verb, prefix, headSha, commits) {
+  if (prefix.length === 40) return prefix;
+  const known = new Set([headSha, ...(commits || []).map(c => c?.sha)].filter(sha => typeof sha === 'string' && FULL_SHA.test(sha)));
+  const matches = [...known].filter(sha => sha.startsWith(prefix));
+  if (matches.length === 1) return matches[0];
+  return verb === 'reject' && headSha.startsWith(prefix) ? headSha : null;
+}
+const approverName = user => user?.login || APPROVER_NAMES.get(user?.id);
+function approverDecisions(comments, reviews, headSha, commits) {
+  const decisions = [];
+  for (const c of comments || []) {
+    const [, verb, prefix] = APPROVER_IDS.has(c.user?.id) && typeof c.body === 'string' && c.body.trim().match(COMMAND) || [];
+    if (!verb) continue;
+    decisions.push({verb, sha:resolveSha(verb, prefix, headSha, commits), login:approverName(c.user),
+      at:Date.parse(c.updated_at || c.created_at) || 0, kind:0, id:c.id});
+  }
+  for (const r of reviews || []) {
+    const verb = {APPROVED:'approve', CHANGES_REQUESTED:'reject'}[r.state];
+    if (!verb || !APPROVER_IDS.has(r.user?.id) || r.user?.type === 'Bot') continue;
+    decisions.push({verb, sha:FULL_SHA.test(r.commit_id || '') ? r.commit_id : null, login:approverName(r.user),
+      at:Date.parse(r.submitted_at) || 0, kind:1, id:r.id});
+  }
+  // Comment IDs order comments; a review and a comment in the same second order comment first.
+  return decisions.sort((a, b) => a.at - b.at || a.kind - b.kind || a.id - b.id);
 }
 
-function decision(pr, files, commits, comments) {
+// An approval carries to a later head only when the newest approver decision on
+// the PR approves an earlier head (any later rejection withdraws it) and nothing
+// was said about the current head. The caller must still prove the UI did not
+// change: either no UI file in approved..head (R29, David 2026-11-20), or the
+// PR's own UI hunks are the same at both heads (David 2026-11-28: approvals bind
+// to the PR and what changed, so a rebase or merge from main keeps them).
+function carryCandidate(comments, headSha, reviews = [], commits = []) {
+  const decisions = approverDecisions(comments, reviews, headSha, commits);
+  if (decisions.some(d => d.sha === headSha)) return null;
+  const latest = decisions.at(-1);
+  if (latest?.verb !== 'approve' || !latest.sha) return null;
+  return {sha:latest.sha, login:latest.login};
+}
+
+function decision(pr, files, commits, comments, reviews = []) {
   const actor = isActor(pr.user) || commits.some(c => isActor(c.author) || isActor(c.committer)
     || (c.authors || []).some(isActor));
   const ui = touchesUI(files);
   // REST caps PR commits at 250 and files at 3000. Never pass incomplete evidence.
   const incomplete = pr.commits >= 250 || pr.changed_files > 3000;
   const required = incomplete || (actor && ui);
-  const commands = comments.filter(c => APPROVER_IDS.has(c.user?.id)
-    && new RegExp(`^/(approve|reject)-ui ${pr.head.sha}\\s*$`).test(c.body.trim()));
-  commands.sort((a, b) => a.id - b.id);
-  const approved = commands.at(-1)?.body.trim().startsWith('/approve-ui ');
-  return {required, allowed: !required || (!incomplete && !!approved), incomplete};
+  const approved = approverDecisions(comments, reviews, pr.head.sha, commits)
+    .filter(d => d.sha === pr.head.sha).at(-1)?.verb === 'approve';
+  return {required, allowed: !required || (!incomplete && approved), incomplete};
 }
 
 const wellFormedFiles = files => Array.isArray(files) && !files.some(file =>
@@ -272,52 +369,88 @@ async function evidence(github, repo, pr) {
     commits.push(...next.commits);
   }
   if (commits.length !== first.total_commits) throw new Error('Incomplete commit evidence');
-  for (const commit of commits) {
-    const data = await github.graphql(`query($owner:String!,$name:String!,$oid:GitObjectID!) {
-      repository(owner:$owner,name:$name) { object(oid:$oid) { ... on Commit {
-        oid authors(first:100) { totalCount nodes { user { databaseId } } }
-      } } }
-    }`, {owner:repo.owner,name:repo.repo,oid:commit.sha});
-    const object = data.repository.object;
-    if (!object || object.oid !== commit.sha || object.authors.totalCount > 100
-      || object.authors.nodes.length !== object.authors.totalCount) {
-      throw new Error('Incomplete immutable coauthor evidence');
-    }
-    commit.authors = object.authors.nodes.map(a => ({id:a.user?.databaseId}));
-  }
+  await commitAuthors(github, repo, commits);
   const mergeBase = first.merge_base_commit?.sha || pr.base.sha;
   await classifyUIFiles(github, repo, first.files, pr.base.sha, pr.head.sha, mergeBase);
   return {files:first.files,commits,mergeBase};
 }
 
+// Every commit's co-authors, 50 commits per GraphQL query.
+const AUTHOR_BATCH = 50;
+async function commitAuthors(github, repo, commits) {
+  for (let i = 0; i < commits.length; i += AUTHOR_BATCH) {
+    const batch = commits.slice(i, i + AUTHOR_BATCH);
+    const variables = {owner:repo.owner, name:repo.repo};
+    batch.forEach((commit, j) => { variables[`o${j}`] = commit.sha; });
+    const data = await github.graphql(`query($owner:String!,$name:String!,${batch.map((_, j) => `$o${j}:GitObjectID!`).join(',')}) {
+      repository(owner:$owner,name:$name) {${batch.map((_, j) => `
+        c${j}: object(oid:$o${j}) { ... on Commit { oid authors(first:100) { totalCount nodes { user { databaseId } } } } }`).join('')}
+      }
+    }`, variables);
+    batch.forEach((commit, j) => {
+      const object = data?.repository?.[`c${j}`];
+      if (!object || object.oid !== commit.sha || !object.authors || object.authors.totalCount > 100
+        || object.authors.nodes.length !== object.authors.totalCount) {
+        throw new Error('Incomplete immutable coauthor evidence');
+      }
+      commit.authors = object.authors.nodes.map(a => ({id:a.user?.databaseId}));
+    });
+  }
+}
+
+// Runs fn over items, at most `limit` at a time.
+async function inBatches(items, limit, fn) {
+  for (let i = 0; i < items.length; i += limit) await Promise.all(items.slice(i, i + limit).map(fn));
+}
+const READ_BATCH = 10;
+// The refs a file exists at: none before an addition, none after a removal.
+const sidesOf = (file, before, after) => [file.status === 'added' ? null : before, file.status === 'removed' ? null : after];
+// Each side's source, or undefined for a side the file does not have.
+const readSides = (github, repo, path, refs) =>
+  Promise.all(refs.map(ref => ref ? immutableSource(github, repo, path, ref) : undefined));
+const presentSides = sources => sources.filter(source => source !== undefined);
+
 async function classifyUIFiles(github, repo, files, baseSha, headSha, mergeBase = baseSha) {
+  const englishTouched = touchesEnglishSource(files);
+  await inBatches(files, READ_BATCH, file => classifyUIFile(github, repo, file, baseSha, headSha, mergeBase, englishTouched));
+}
+
+async function classifyUIFile(github, repo, file, baseSha, headSha, mergeBase, englishTouched) {
+  if (nonShippedRemoval(file) || translationFill(file, englishTouched)) return;
+  const plain = !file.previous_filename && ['modified','added','removed'].includes(file.status);
   // Inspect immutable Swift source as data, so UI declarations in arbitrarily
   // named files (for example IntegrationNudgeCard.swift) cannot evade the gate.
-  for (const file of files) {
+  // A path that is already UI by name is gated without a read.
+  if (!isUI(file.filename) && !(file.previous_filename && isUI(file.previous_filename))) {
     for (const path of new Set([file.filename,file.previous_filename].filter(Boolean))) {
       if (GENERATED_API_FILES.has(path) || TEST_SOURCE.test(path) || !/^desktop\/macos\/.*\.swift$/.test(path)) continue;
-      for (const ref of [baseSha,headSha]) {
-        const source = await immutableSource(github,repo,path,ref);
-        if (source !== null) file.ui ||= swiftUI(source);
+      const sources = await readSides(github, repo, path, [baseSha, headSha]);
+      const ui = sources.some(source => source !== null && swiftUI(source));
+      if (ui && plain && SWIFT_STATE_FILE.test(path)) {
+        // The patch is relative to the merge base, so its lines are checked there.
+        const [before, after] = await readSides(github, repo, path, sidesOf(file, mergeBase, headSha));
+        if (swiftStateHunksInert(file, before, after)) continue;
       }
+      file.ui ||= ui;
     }
-    // Pure analytics/telemetry helpers under app/lib/pages/: release only after
-    // reading both sides and proving neither imports or references UI.
-    if (!file.previous_filename && ['modified','added','removed'].includes(file.status) && DART_ANALYTICS_PATH.test(file.filename)) {
-      const sides = [file.status === 'added' ? null : mergeBase, file.status === 'removed' ? null : headSha];
-      const sources = [];
-      for (const ref of sides.filter(Boolean)) sources.push(await immutableSource(github,repo,file.filename,ref));
-      file.pureAnalytics = sources.length > 0 && sources.every(source => source !== null && dartPureAnalytics(source));
-    }
-    // Read both sides before releasing a comment-only patch. A proven header
-    // edit stays outside any later multi-line string.
-    if (commentOnlyPatch(file)) {
-      const sides = [file.status === 'added' ? null : baseSha, file.status === 'removed' ? null : headSha];
-      const sources = [];
-      for (const ref of sides.filter(Boolean)) sources.push(await immutableSource(github,repo,file.filename,ref));
-      file.commentsOnly = sources.every(source => source !== null)
-        && (commentHeaderPatch(file.patch) || sources.every(source => !/'''|"""/.test(source)));
-    }
+  }
+  // Pure non-UI helpers under app/lib/pages/: release only after reading both
+  // sides and proving neither imports or references UI.
+  if (plain && DART_NON_UI_HELPER_PATH.test(file.filename)) {
+    const sources = presentSides(await readSides(github, repo, file.filename, sidesOf(file, mergeBase, headSha)));
+    file.pureAnalytics = sources.length > 0 && sources.every(source => source !== null && dartPureAnalytics(source));
+  }
+  // A string table that only loses keys or members, each unchanged until it goes.
+  if (file.status === 'modified' && !file.previous_filename && L10N_TABLE.test(file.filename) && deletionOnlyPatch(file)) {
+    const [before, after] = await readSides(github, repo, file.filename, [mergeBase, headSha]);
+    file.pureL10nDeletion = pureTableDeletion(file.filename, before, after);
+  }
+  // Read both sides before releasing a comment-only patch. A proven header
+  // edit stays outside any later multi-line string.
+  if (commentOnlyPatch(file)) {
+    const sources = presentSides(await readSides(github, repo, file.filename, sidesOf(file, baseSha, headSha)));
+    file.commentsOnly = sources.every(source => source !== null)
+      && (commentHeaderPatch(file.patch) || sources.every(source => !/'''|"""/.test(source)));
   }
 }
 
@@ -423,7 +556,7 @@ const HUNK_HEADER = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/gm;
 // comments to the member below). A line whose member the hunk does not show makes
 // the whole file fall back to the exact patch key. Dart lines keep their order
 // within a member, so reordering the registry's supportedLocales list is a change.
-const L10N_TABLE = /^app\/lib\/l10n\/[^/]+\.(?:arb|dart)$/;
+const L10N_TABLE = new RegExp(UI_PATHS.l10n.table);
 const DART_MEMBER = /^\s*(?:static\s+)?(?:const\s+)?(?:[\w<>?,.]+\s+)+(?:get\s+)?(\w+)\s*(?:=>|[=({;])/;
 function l10nMembers(f) {
   const arb = f.filename.endsWith('.arb');
@@ -526,13 +659,35 @@ function parseDartL10nEntries(source) {
 // Compare API omits `patch` on large multi-locale diffs (~90+ files). For
 // string tables, reconstruct the exact per-key / per-member diff from immutable
 // base and head sources; fail closed on any unreadable or unparseable file.
+const parseTable = path => path.endsWith('.arb') ? parseArbEntries : parseDartL10nEntries;
+// A patch that could be a pure deletion: it removes lines and adds none, except an
+// .arb line that only loses its trailing comma. Without a patch (large diffs), the
+// file's line counts must say the same before its sources are read.
+function deletionOnlyPatch(f) {
+  if (typeof f.patch !== 'string') {
+    return Number.isSafeInteger(f.deletions) && f.deletions > 0 && Number.isSafeInteger(f.additions)
+      && f.additions <= (f.filename.endsWith('.arb') ? 1 : 0);
+  }
+  const changes = patchChanges(f);
+  const withoutComma = line => line.slice(1).replace(/,?\s*$/, '');
+  const removed = new Set(changes.filter(line => line[0] === '-').map(withoutComma));
+  return removed.size > 0 && changes.every(line => line[0] === '-' || !line.slice(1).trim()
+    || (f.filename.endsWith('.arb') && removed.has(withoutComma(line))));
+}
+// Both sides parse, the head has fewer entries, and every entry it keeps is unchanged.
+function pureTableDeletion(path, before, after) {
+  if (typeof before !== 'string' || typeof after !== 'string') return false;
+  const parse = parseTable(path);
+  const [was, now] = [parse(before), parse(after)];
+  return !!was && !!now && now.size < was.size && [...now].every(([key, value]) => was.get(key) === value);
+}
 async function l10nSourceDiff(github, repo, file, mergeBase, headSha) {
   if (!file || file.previous_filename || !['modified','added','removed'].includes(file.status)
       || !L10N_TABLE.test(file.filename)) return null;
   const baseSrc = file.status === 'added' ? null : await immutableSource(github, repo, file.filename, mergeBase);
   const headSrc = file.status === 'removed' ? null : await immutableSource(github, repo, file.filename, headSha);
   if ((file.status !== 'added' && baseSrc === null) || (file.status !== 'removed' && headSrc === null)) return null;
-  const parse = file.filename.endsWith('.arb') ? parseArbEntries : parseDartL10nEntries;
+  const parse = parseTable(file.filename);
   const before = parse(baseSrc);
   const after = parse(headSrc);
   if (!before || !after) return null;
@@ -745,10 +900,10 @@ async function sameUIChange(github, repo, baseSha, approvedSha, headSha) {
   }
 }
 
-async function decisionWithCarry(github, repo, pr, baseSha, files, commits, comments) {
-  const result = decision(pr, files, commits, comments);
+async function decisionWithCarry(github, repo, pr, baseSha, files, commits, comments, reviews = []) {
+  const result = decision(pr, files, commits, comments, reviews);
   if (result.allowed || result.incomplete) return result;
-  const candidate = carryCandidate(comments, pr.head.sha);
+  const candidate = carryCandidate(comments, pr.head.sha, reviews, commits);
   const carry = candidate && await carryApproval(github, repo, baseSha, pr.head.sha, candidate);
   return carry ? {...result, allowed:true, carry} : result;
 }
@@ -878,10 +1033,24 @@ async function withStatusLock(github, context, sha, operation) {
   }
 }
 
-async function sameHeadCandidates(github, repo, sha) {
+async function sameHeadCandidates(github, repo, sha, trigger = null) {
   // A commit status is shared by head SHA. Main-target PRs take precedence.
-  // Without one, reconcile every open stack on that SHA.
-  const open = await github.paginate(github.rest.pulls.list, {...repo,state:'open',per_page:100});
+  // Without one, reconcile every open stack on that SHA. GitHub's commit-to-PR
+  // index answers with one call, but it is filled asynchronously after a push.
+  // It is trusted only when it already lists the open trigger PR on this head;
+  // otherwise (historical heads included) every open PR is listed. The merge
+  // queue lists every open main PR itself, so a same-head PR the index has not
+  // reached yet is still judged before anything merges.
+  let open = null;
+  if (trigger?.state === 'open' && trigger.head?.sha === sha) {
+    const associated = await github.paginate(github.rest.repos.listPullRequestsAssociatedWithCommit, {
+      ...repo,commit_sha:sha,per_page:100,
+    });
+    if (associated.some(pr => pr.number === trigger.number && pr.state === 'open' && pr.head?.sha === sha)) {
+      open = associated.filter(pr => pr.state === 'open');
+    }
+  }
+  open ??= await github.paginate(github.rest.pulls.list, {...repo,state:'open',per_page:100});
   const sameHead = open.filter(pr => pr.head.sha === sha);
   const mainTargets = sameHead.filter(pr => pr.base.ref === 'main');
   return mainTargets.length ? mainTargets : sameHead;
@@ -941,6 +1110,35 @@ async function mergeGroupCandidates(github, repo, group) {
   return candidates;
 }
 
+// Approver comments and reviews on one PR.
+async function approvals(github, repo, number) {
+  const [comments, reviews] = await Promise.all([
+    github.paginate(github.rest.issues.listComments, {...repo,issue_number:number,per_page:100}),
+    github.paginate(github.rest.pulls.listReviews, {...repo,pull_number:number,per_page:100}),
+  ]);
+  return {comments, reviews};
+}
+
+// One approval request per PR, edited in place for each new head (an edit sends
+// no new notification). Drafts get none: their status still fails, so they cannot
+// merge, and the request is posted once the PR is ready for review.
+async function requestApproval(github, repo, pr, comments, sha) {
+  if (pr.draft) return;
+  const marker = `${MARKER_PREFIX}:${sha} -->`;
+  const own = comments.filter(c => c.user?.type === 'Bot' && c.user?.login === BOT_LOGIN
+    && typeof c.body === 'string' && c.body.includes(MARKER_PREFIX));
+  if (own.some(c => c.body.includes(marker))) return;
+  const body = `${marker}\n@Git-on-my-level @aryanorastar @kodjima33 UI changes involving Git-on-my-level need UI approval at head \`${sha}\`. `
+    + `Review the current diff, then comment \`/approve-ui ${sha}\` (David, Aryan, or Nik; a unique prefix of at least 7 characters also works). `
+    + 'A GitHub **Approve** review on this head (David, Aryan, or Nik) also counts, from the next evaluation (a push or an approver comment). '
+    + 'A later head keeps the approval while the PR\'s own UI changes stay the same, including after a rebase '
+    + 'or a merge from main; a new or edited UI change needs a fresh one. To withdraw it, comment `/reject-ui <head SHA>` '
+    + '(a changes-requested review also withdraws it from the next evaluation). This comment is updated for each new head. Non-UI work and unrelated access are unaffected.';
+  const latest = own.sort((a, b) => a.id - b.id).at(-1);
+  if (latest) await github.rest.issues.updateComment({...repo,comment_id:latest.id,body});
+  else await github.rest.issues.createComment({...repo,issue_number:pr.number,body});
+}
+
 async function evaluateMergeGroup({github, context}) {
   const group = context.payload.merge_group || {};
   const headSha = group.head_sha;
@@ -962,22 +1160,11 @@ async function evaluateMergeGroup({github, context}) {
         }
         if (EXEMPT_PR_AUTHOR_IDS.has(pr.user?.id)) continue;
         const {files,commits} = await evidence(github,context.repo,pr);
-        const comments = await github.paginate(github.rest.issues.listComments, {
-          ...context.repo,issue_number:pr.number,per_page:100,
-        });
-        const result = await decisionWithCarry(github,context.repo,pr,pr.base.sha,files,commits,comments);
+        const {comments, reviews} = await approvals(github,context.repo,pr.number);
+        const result = await decisionWithCarry(github,context.repo,pr,pr.base.sha,files,commits,comments,reviews);
         if (result.carry) carried.push(result.carry);
         allowed &&= result.allowed;
-        const marker = `${MARKER.slice(0,-4)}:${pr.head.sha} -->`;
-        if (result.required && !result.allowed
-            && !comments.some(comment => comment.user?.type === 'Bot' && comment.body.includes(marker))) {
-          await github.rest.issues.createComment({...context.repo,issue_number:pr.number,body:
-            `${marker}\n@kodjima33 UI changes involving Git-on-my-level require your approval. `
-            + `Review the current diff, then comment \`/approve-ui ${pr.head.sha}\`. `
-            + 'A later head keeps the approval while the PR\'s own UI changes stay the same, including after a rebase '
-            + 'or a merge from main; a new or edited UI change needs a fresh one. To withdraw it, comment `/reject-ui <full head SHA>`. '
-            + 'Non-UI work and unrelated access are unaffected.'});
-        }
+        if (result.required && !result.allowed) await requestApproval(github,context.repo,pr,comments,pr.head.sha);
       }
       for (const summary of candidates) {
         const current = (await github.rest.pulls.get({...context.repo,pull_number:summary.number})).data;
@@ -995,12 +1182,57 @@ async function evaluateMergeGroup({github, context}) {
   });
 }
 
+const WAITING = 'Waiting for UI approval (David, Nik, or Aryan) on affected same-head PRs';
+// Judges every PR on one head. The request job's inline pass stops with null at
+// the first PR that needs approval: approvals, carry and the approval request
+// comment are the worker's job.
+async function judgeHead(github, repo, sha, candidates, trigger, {inline = false} = {}) {
+  // A stacked PR is judged on what it adds to its lane, like a main PR. The
+  // lane's own UI reaches main only through the lane's main-target PR, which this
+  // gate and the merge group judge against main. Comparing a stack with main
+  // charged #28081, a backend-only fix on a lane, for the lane's UI.
+  const stack = candidates[0].base.ref !== 'main';
+  let allowed = true;
+  const carried = [];
+  for (const summary of candidates) {
+    const pr = (await github.rest.pulls.get({...repo,pull_number:summary.number})).data;
+    if (pr.state !== 'open' || pr.head.sha !== sha || pr.base.ref !== summary.base.ref
+      || pr.base.sha !== summary.base.sha) {
+      throw new Error('PR snapshot changed');
+    }
+    if (EXEMPT_PR_AUTHOR_IDS.has(pr.user?.id)) continue;
+    const {files,commits} = await evidence(github,repo,pr);
+    if (inline) {
+      if (decision(pr,files,commits,[]).required) return null;
+      continue;
+    }
+    const {comments, reviews} = await approvals(github,repo,pr.number);
+    const result = await decisionWithCarry(github,repo,pr,pr.base.sha,files,commits,comments,reviews);
+    if (result.carry) carried.push(result.carry);
+    allowed &&= result.allowed;
+    if (result.required && !result.allowed) await requestApproval(github,repo,pr,comments,sha);
+  }
+  const latest = await sameHeadCandidates(github,repo,sha,trigger);
+  const signature = list => list.map(pr => JSON.stringify([pr.number,pr.base.ref,pr.base.sha])).sort().join(',');
+  if (signature(latest) !== signature(candidates)) throw new Error('PR set moved during verification');
+  if (!allowed) return {allowed, description:WAITING};
+  if (inline) {
+    return {allowed, description:stack ? 'UI approval not required for stacked PR compared with its base'
+      : 'UI approval not required on any same-head PR'};
+  }
+  return {allowed, description:carriedDescription(carried, stack
+    ? 'UI approval satisfied or not required for stacked PR compared with its base'
+    : 'UI approval satisfied or not required on all same-head PRs')};
+}
+
 async function evaluateHead({github, context, headSha, requestId}) {
   const repo = context.repo;
+  const pull_number = Number(context.payload.inputs?.pull_number
+    || context.payload.pull_request?.number || context.payload.issue?.number);
   let sha = headSha;
+  let trigger = null;
   if (!sha) {
-    const pull_number = context.payload.pull_request?.number || context.payload.issue.number;
-    const trigger = (await github.rest.pulls.get({...repo,pull_number})).data;
+    trigger = (await github.rest.pulls.get({...repo,pull_number})).data;
     if (trigger.state !== 'open' || trigger.base.ref !== 'main') return;
     sha = trigger.head.sha;
   }
@@ -1012,49 +1244,14 @@ async function evaluateHead({github, context, headSha, requestId}) {
     });
   };
   try {
-    const candidates = await sameHeadCandidates(github,repo,sha);
+    // The requesting PR only lets the same-head lookup use GitHub's commit index.
+    trigger ??= await github.rest.pulls.get({...repo,pull_number}).then(({data}) => data, () => null);
+    const candidates = await sameHeadCandidates(github,repo,sha,trigger);
     // Events can refer to historical heads that no open PR uses anymore.
     if (candidates.length === 0) return;
     if (!requestId) await status('pending','Checking account-scoped UI approval');
-    // A stacked PR is judged on what it adds to its lane, like a main PR. The
-    // lane's own UI reaches main only through the lane's main-target PR, which this
-    // gate and the merge group judge against main. Comparing a stack with main
-    // charged #28081, a backend-only fix on a lane, for the lane's UI.
-    const stack = candidates[0].base.ref !== 'main';
-    let allowed = true;
-    const carried = [];
-    for (const summary of candidates) {
-      const pr = (await github.rest.pulls.get({...repo,pull_number:summary.number})).data;
-      if (pr.state !== 'open' || pr.head.sha !== sha || pr.base.ref !== summary.base.ref
-        || pr.base.sha !== summary.base.sha) {
-        throw new Error('PR snapshot changed');
-      }
-      if (EXEMPT_PR_AUTHOR_IDS.has(pr.user?.id)) continue;
-      const {files,commits} = await evidence(github,repo,pr);
-      const comments = await github.paginate(github.rest.issues.listComments, {
-        ...repo,issue_number:pr.number,per_page:100,
-      });
-      const result = await decisionWithCarry(github,repo,pr,pr.base.sha,files,commits,comments);
-      if (result.carry) carried.push(result.carry);
-      allowed &&= result.allowed;
-      const marker = `${MARKER.slice(0,-4)}:${sha} -->`;
-      if (result.required && !result.allowed
-        && !comments.some(c => c.user?.type === 'Bot' && c.body.includes(marker))) {
-        await github.rest.issues.createComment({...repo,issue_number:pr.number,body:
-          `${marker}\n@kodjima33 UI changes involving Git-on-my-level require your approval. `
-          + `Review the current diff, then comment \`/approve-ui ${sha}\`. `
-          + 'A later head keeps the approval while the PR\'s own UI changes stay the same, including after a rebase '
-          + 'or a merge from main; a new or edited UI change needs a fresh one. To withdraw it, comment `/reject-ui <full head SHA>`. '
-          + 'Non-UI work and unrelated access are unaffected.'});
-      }
-    }
-    const latest = await sameHeadCandidates(github,repo,sha);
-    const signature = list => list.map(pr => JSON.stringify([pr.number,pr.base.ref,pr.base.sha])).sort().join(',');
-    if (signature(latest) !== signature(candidates)) throw new Error('PR set moved during verification');
-    await status(allowed ? 'success' : 'failure',allowed
-      ? carriedDescription(carried, stack ? 'UI approval satisfied or not required for stacked PR compared with its base'
-        : 'UI approval satisfied or not required on all same-head PRs')
-      : 'Waiting for Nik or David approval on affected same-head PRs');
+    const {allowed, description} = await judgeHead(github,repo,sha,candidates,trigger);
+    await status(allowed ? 'success' : 'failure',description);
   } catch (error) {
     await status('failure','Unable to verify UI approval; see workflow logs');
     throw error;
@@ -1095,42 +1292,79 @@ async function resolveCommentPR(github, context, pull_number) {
   }
 }
 
+// Budget for the request job's inline pass; a slower pass falls back to the worker.
+const FAST_PATH_MS = 40_000;
+// The request job concludes cheaply when no same-head PR needs approval (an
+// exempt author, Git-on-my-level not involved, or no gated UI file) and
+// dispatches the worker otherwise. Its pending status supersedes any earlier
+// decision at once; the inline success is published only while that status is
+// still the latest, so any later request (a /reject-ui, a new review) wins.
 async function requestHead({github, context, pr, sha}) {
-  return withStatusLock(github,context,sha,async () => {
-    // The status belongs to the SHA. An exempt opener can share it with a
-    // gated PR, and a synchronize event also reconciles the previous head.
-    const historical = pr.state !== 'open' || pr.head.sha !== sha;
-    if (historical || EXEMPT_PR_AUTHOR_IDS.has(pr.user?.id)) {
-      let candidates;
-      try {
-        candidates = await sameHeadCandidates(github,context.repo,sha);
-      } catch (error) {
-        await publishStatus(github,context.repo,sha,'failure','Unable to verify UI approval; see workflow logs');
-        throw error;
-      }
-      if (!candidates.length && historical) return false;
-      if (candidates.length && candidates.every(candidate => EXEMPT_PR_AUTHOR_IDS.has(candidate.user?.id))) {
-        await publishStatus(github,context.repo,sha,'success','UI approval skipped for exempt PR authors');
-        return true;
-      }
+  const repo = context.repo;
+  // The status belongs to the SHA. An exempt opener can share it with a
+  // gated PR, and a synchronize event also reconciles the previous head.
+  const historical = pr.state !== 'open' || pr.head.sha !== sha;
+  const trigger = historical ? null : pr;
+  const admitted = await withStatusLock(github,context,sha,async () => {
+    let candidates;
+    try {
+      candidates = await sameHeadCandidates(github,repo,sha,trigger);
+    } catch (error) {
+      await publishStatus(github,repo,sha,'failure','Unable to verify UI approval; see workflow logs');
+      throw error;
     }
-    await publishStatus(github,context.repo,sha,'pending','Requesting UI approval evaluation');
+    if (!candidates.length && historical) return null;
+    if (candidates.length && candidates.every(candidate => EXEMPT_PR_AUTHOR_IDS.has(candidate.user?.id))) {
+      await publishStatus(github,repo,sha,'success','UI approval skipped for exempt PR authors');
+      return {done:true};
+    }
+    await publishStatus(github,repo,sha,'pending',REQUESTING);
+    return {candidates,requestId:(await latestStatus(github,repo,sha))?.node_id};
+  });
+  if (!admitted) return false;
+  if (admitted.done) return true;
+  const verdict = admitted.candidates.length && admitted.requestId
+    ? await fastVerdict(github,repo,sha,admitted.candidates,trigger) : null;
+  return withStatusLock(github,context,sha,async () => {
+    if (verdict) {
+      if ((await latestStatus(github,repo,sha))?.node_id === admitted.requestId) {
+        await publishStatus(github,repo,sha,'success',verdict);
+      }
+      return true;
+    }
     try {
       await github.rest.actions.createWorkflowDispatch({
-        ...context.repo,
+        ...repo,
         workflow_id:'ui-author-approval.yml',
         ref:'main',
         inputs:{pull_number:String(pr.number),head_sha:sha},
       });
     } catch (error) {
-      await publishStatus(github,context.repo,sha,'failure','Could not dispatch UI approval evaluation; see workflow logs');
+      await publishStatus(github,repo,sha,'failure','Could not dispatch UI approval evaluation; see workflow logs');
       throw new Error(`Could not request UI approval evaluation for ${sha}: ${error.message}`,{cause:error});
     }
     // Dispatch arrival is unordered. Any surviving worker may evaluate the
     // latest successfully dispatched request, after capturing its status ID.
-    await publishStatus(github,context.repo,sha,'pending',READY);
+    await publishStatus(github,repo,sha,'pending',READY);
     return true;
   });
+}
+
+// The success description when no same-head PR needs approval, else null
+// (approval needed, evidence incomplete or unreadable, or over budget).
+async function fastVerdict(github, repo, sha, candidates, trigger) {
+  let timer;
+  const judged = judgeHead(github,repo,sha,candidates,trigger,{inline:true});
+  judged.catch(() => {});
+  try {
+    const result = await Promise.race([judged, new Promise(resolve => { timer = setTimeout(resolve, FAST_PATH_MS, null); })]);
+    return result?.allowed ? result.description : null;
+  } catch (error) {
+    console.warn(`UI approval inline check fell back to the worker: ${error.message}`);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function evaluateDispatch({github, context}) {
@@ -1157,3 +1391,8 @@ module.exports.swiftUI = swiftUI;
 module.exports.stripSwiftComments = stripSwiftComments;
 module.exports.dartPureAnalytics = dartPureAnalytics;
 module.exports.withStatusLock = withStatusLock;
+module.exports.uiFiles = uiFiles;
+module.exports.approverDecisions = approverDecisions;
+module.exports.swiftStateHunksInert = swiftStateHunksInert;
+module.exports.EXEMPT_PR_AUTHOR_IDS = EXEMPT_PR_AUTHOR_IDS;
+module.exports.APPROVER_IDS = APPROVER_IDS;

@@ -181,6 +181,7 @@
 {"method": "POST", "path": "/v1/staged-tasks/migrate-conversation-items", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v2/sync-local-files/receipts/wait", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v2/sync-local-files/{job_id}", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v2/sync-local-files", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/task-integrations", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/task-integrations/default", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/conversations/task-presence", "python": "served", "records": "get_current_user_uid"}

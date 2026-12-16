@@ -136,6 +136,7 @@ allowlist before any client opens.
 | staged-tasks | 10 | 8 | 4 | 8 | 4 |
 | synchttp-receipts-wait | 1 | 1 | 0 | 1 | 0 |
 | synchttp-status-poll | 1 | 1 | 1 | 1 | 1 |
+| synchttp-upload | 1 | 0 | 0 | 0 | 0 |
 | task-integrations-reads | 2 | 2 | 2 | 2 | 2 |
 | task-presence | 1 | 1 | 0 | 1 | 0 |
 | telemetry | 22 | 7 | 7 | 7 | 7 |
@@ -288,15 +289,11 @@ No `sync_http_jobs` read: those receipts are `bp_` + HMAC hex and never start wi
 No `held_audio`, `retry_after` or poll-hint rewrite: Python does none on this path.
 `synchttp.Result` lists its fields in the order of Python's `SyncLocalFilesResultResponse`.
 
-**Firestore: one read per poll, recorded exception (D2, design §5 and §7).** The unit reads no
-Firestore, including on a session miss. The shell's deletion gate (`GateEnforced`) reads
-`account_deletions/{uid}` uncached, so each poll costs exactly 1 read, against about 0.13 on
-Python's class-A path (its 30 s negative marker cache) and 6.1 on the Python `bp_` polls it
-replaces. The gate stays uncached: a negative cache would change the deletion fence for every
-apid route. This is a per-route exception to the harness `cost_over` rule; its ceiling is
-today's whole poll volume, about 7.03M reads a day against 42.73M. `TestStatusPollHTTP` measures
-it on the wire, through a gRPC proxy in front of the emulator that counts every RPC apid sends:
-one `account_deletions` get and nothing else per poll, for a found, settled, absent, erased, misrouted, throttled and deletion-pending poll.
+**Firestore.** The session lookup uses only Postgres. The shell shares Python's Redis
+deletion-marker cache. An absent marker costs one read on a miss and none on a hit for
+up to 30 seconds. A writer invalidates that entry before changing the marker. A Redis
+failure falls back to Firestore. `TestStatusPollHTTP` counts these RPCs through the emulator,
+including the first poll after a deletion starts.
 
 **Parity.** `testdata/statuspoll/record.py` runs Python's real route in-process (only the uid,
 the limiter's Redis script, workerd's reply and the class-B Firestore client are replaced) and
@@ -322,8 +319,8 @@ through when the counter fails (Python's `record_fallback` for `redis_ratelimit`
 the same [IAM login](#go-batch-database-login) and the same [`apid-reader-grants.sql`](../../deploy/apid/sql/apid-reader-grants.sql)
 (no new grant: `TestReaderGrants` already runs this unit's tenant-scoped status read), Redis,
 `OMI_ENV_STAGE`, and `FIRESTORE_PROJECT` / `FIRESTORE_DATABASE_ID` for the deletion gate.
-Before traffic: the unit in the `deploy/apid` allowlist and the method- and regex-scoped route
-rule (design §4, gates G0–G3), neither of which is in this change.
+Before traffic, verify the `status-poll` wave allowlist on the serving pods and probe the
+GET-only regex as described in the [deployment guide](../../deploy/apid/README.md#status-poll).
 
 ## Go Batch database login
 
@@ -380,3 +377,20 @@ a cleartext password:
 - a pooled connection keeps working after its token expires;
 - connections made after expiry log in with new tokens;
 - a stale token is refused, and the error does not carry it.
+
+## synchttp-upload
+
+To select just the write route, use `--mode=routes --allowlist=synchttp-upload`
+with a `--routes` file containing `POST /v2/sync-local-files`. The read-only
+selection excludes it. Use the libopus build and the same Firestore project,
+Redis, `OMI_ENV_STAGE`, `ENCRYPTION_SECRET`, optional `SYNC_CONTENT_ID_SECRET`,
+`GO_BATCH_SESSION_BUCKET` and `GO_BATCH_SESSION_NAMESPACE` as the serving
+sync and worker processes. `APID_DATABASE_URL` must point at the migrated
+workerd database with session admission and erasure-barrier access. The
+read-only status login alone is insufficient.
+
+[Upload intake](../../internal/adapters/syncintake/README.md) requires an
+external Go pin and active cohort. Keep enrolment, handback, legacy content
+receipts, native Record, repair, recovery and unsupported account modes out
+of this route. An uncertain upload receives no acceptance or deletion proof.
+No URL map, database grants, bucket policy or deployment changes here.

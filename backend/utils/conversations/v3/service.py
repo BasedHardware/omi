@@ -1670,13 +1670,13 @@ async def reconcile(
     ``lane`` is the queue lane the task arrived on (handoff.py). It changes nothing in the pass itself,
     only where the summaries it leaves owed are written: see ``drain_processing``.
 
-    A derive pass applies every live planning, visibility and notes rule; it differs only in its
-    inputs (legacy donors instead of v3_pending recordings), in stamping rows ``backfilled`` and in
-    queueing notes on its own marker, drained by the backfill task instead of the live queue.
-    ``live`` (with ``derive``) replans the owner's finished live windows from their sealed sources:
-    see rederive_store.load_live_rederive and rederive_plan.live_outcome. An explicit historical timing
-    receipt opts that repair into the serving sit-down profile.
+    A derive pass applies every live planning, visibility and notes rule; it differs only in its inputs
+    (legacy donors instead of v3_pending recordings), in stamping rows ``backfilled`` and in queueing notes
+    on its own marker, drained by the backfill task instead of the live queue. ``live`` (with ``derive``)
+    replans the owner's finished live windows from their sealed sources (rederive_store.load_live_rederive,
+    rederive_plan.live_outcome); an explicit historical timing receipt opts into the serving sit-down profile.
     """
+    pass_budget.set_background_continuation(False)
     pass_budget.checkpoint()
     report = {} if report is None else report
     key = store.BACKFILL_LEASE if derive else 'builder'
@@ -2447,16 +2447,15 @@ async def drain_processing(uid, lane=handoff.BACKGROUND):
     """
     pass_budget.checkpoint()
     rows = await run_blocking(db_executor, pending_processing, uid)
-    # The user is waiting for the conversations they ended: on every lane they run first. A pass that spends its
-    # budget re-queues at once (routers/conversations_v3_tasks.py), so an End that lands during a backlog is
-    # written by the next pass instead of behind the backlog.
+    # User-ended rows run first; once only background rows remain, a budget yield hands back to conversations-v3.
     rows = sorted(rows, key=lambda row: not (row is not None and policy.manual_intent(row)))
     memory_owed = False
     for row in rows:
         if row is None or not python_owns_finalization(row):
             continue
-        pass_budget.checkpoint()
         user_ended = policy.manual_intent(row)
+        pass_budget.set_background_continuation(not user_ended)
+        pass_budget.checkpoint()
         row_lane = lane if lane == handoff.USER and user_ended else handoff.BACKGROUND
         outcome = await handoff.hand_off(
             uid,
@@ -2482,6 +2481,7 @@ async def drain_processing(uid, lane=handoff.BACKGROUND):
                 at=datetime.now(timezone.utc) + timedelta(minutes=1),
             )
         memory_owed = memory_owed or outcome == 'memory_owed'
+    pass_budget.set_background_continuation(True)
     await _after_summaries(uid, lane, memory_owed=memory_owed)
 
 

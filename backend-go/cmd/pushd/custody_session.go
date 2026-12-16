@@ -76,7 +76,6 @@ type custodySession struct {
 	closeFailures   map[string]int
 	retryAt         map[string]time.Time
 	producerPending map[string]int
-	markFailures    map[string]int
 }
 
 type tokenRef struct{ cid, token string }
@@ -90,9 +89,6 @@ const (
 	shadowRenewalRetry      = 300 * time.Second
 	heldWindowRetryPause    = 50 * time.Millisecond
 	maxCloseBackoffExponent = 6
-	// closeMarkAttempts is _persist_markers' two close RPCs (pusher_audio_projection.py:427),
-	// after the window's one inline Mark in flush.
-	closeMarkAttempts = 2
 )
 
 var (
@@ -112,8 +108,7 @@ func newCustodySession(uid string, encrypted bool, p custodyPorts, buffer window
 		registered: map[string]bool{}, failed: map[string]bool{}, lateAppends: map[string]bool{},
 		renewFailed: map[string]bool{}, renewedAt: map[string]time.Time{}, deleted: map[string]bool{},
 		closeFailures: map[string]int{}, retryAt: map[string]time.Time{}, producerPending: map[string]int{},
-		markFailures: map[string]int{},
-		owed:         map[string]bool{},
+		owed: map[string]bool{},
 	}
 }
 
@@ -240,7 +235,9 @@ func (c *custodySession) refused(ctx context.Context, cid string) {
 // the lease serves stays retained: mid-session the receive loop waits for it, as Python
 // stops intake on the first refusal; at the tail it is held.
 func (c *custodySession) flush(ctx context.Context, tail bool) error {
-	defer c.markDebt(ctx)
+	if c.ack == nil {
+		defer c.markDebt(ctx)
+	}
 	for len(c.retained) > 0 && !c.latched() {
 		sealed := c.retained[0]
 		w := sealed.Window()
@@ -284,12 +281,7 @@ func (c *custodySession) commit(ctx context.Context, sealed pushd.SealedWindow) 
 			delete(c.lateAppends, w.ConversationID)
 			c.m.custodyTokens.WithLabelValues("late_append", "ok").Inc()
 		}
-		if c.ack != nil {
-			if ackErr := c.ack(ctx, receipt); ackErr != nil {
-				return ackErr
-			}
-		}
-		return nil
+		return c.ackCommitted(ctx, w.ConversationID, receipt)
 	case errors.Is(err, pushdcustody.ErrDeleted), errors.Is(err, pushdowner.ErrConversationDeleted):
 		c.retained = c.retained[1:]
 		c.deleted[w.ConversationID] = true
@@ -312,6 +304,25 @@ func (c *custodySession) commit(ctx context.Context, sealed pushd.SealedWindow) 
 	}
 }
 
+// ackCommitted persists linked audio's marker before sending 203. Both the
+// CronJob and playback-on-demand discover work by marker.
+func (c *custodySession) ackCommitted(ctx context.Context, cid string, receipt pushd.Receipt) error {
+	if c.ack == nil {
+		return nil
+	}
+	if cid != "" {
+		c.markDebt(ctx)
+		if c.fenced {
+			return errCustodyFenced
+		}
+		if c.owed[cid] {
+			c.requestClose(cid)
+			return errCustodyAck
+		}
+	}
+	return c.ack(ctx, receipt)
+}
+
 // discard drops every retained and open window of a fenced socket and releases its bytes.
 // Its tokens stay as they are: the deletion executor removes the rows.
 func (c *custodySession) discard() {
@@ -323,13 +334,9 @@ func (c *custodySession) discard() {
 	}
 }
 
-// markDebt writes the projection debt every committed conversation owes, in one Mark:
-// defer_close_refresh's durable marker without the in-process playback coordinator. A
-// failed write keeps the debt owed; the next flush, a tail that skips its flush, or the
-// drain (closeMarkAttempts, then it gives up) writes it again.
-// A fenced socket writes nothing: the deletion executor owns its rows. One Mark per flush
-// and the drain's retries are sequential, so one socket never marks one conversation twice
-// at the same instant (the marker's version is its write time).
+// markDebt persists outstanding projection debt before a 203, or once per flush
+// without ACKs. Failed markers remain owed for the drain. A fenced socket
+// writes nothing because the deletion executor owns its rows.
 func (c *custodySession) markDebt(ctx context.Context) {
 	if c.fenced || len(c.owed) == 0 {
 		return

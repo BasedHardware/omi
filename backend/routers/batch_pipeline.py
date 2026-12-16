@@ -34,7 +34,10 @@ def verify_worker(request: Request) -> int:
 
     audience = os.getenv('BATCH_PIPELINE_WORKER_AUDIENCE', '').strip()
     invoker = os.getenv('BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT', '').strip()
-    if request.url.path == '/v2/batch-pipeline/authorize-compute':
+    if request.url.path in {
+        '/v2/batch-pipeline/authorize-compute',
+        '/v2/batch-pipeline/authorize-compute-speculative',
+    }:
         # A host can serve GPU spend admission without the rest of the worker RPC (SCA-5987 Track 1A).
         audience = os.getenv('BATCH_PIPELINE_ADMISSION_AUDIENCE', '').strip() or audience
     elif request.url.path == '/v2/batch-pipeline/recover-quarantine':
@@ -297,4 +300,16 @@ async def authorize_compute(body: HeartbeatRequest, request: Request):
         body.service().store,
         [lease.model_dump() for lease in body.leases],
         budget=request.headers.get('x-omi-admission-seconds'),
+    )
+
+
+@router.post('/authorize-compute-speculative', include_in_schema=False)
+async def authorize_compute_speculative(body: HeartbeatRequest, request: Request):
+    # SCA-5987 PR B: write-free early recheck. A separate path so a server without it
+    # answers 404 and runs no policy; the worker trusts only the echoed `speculative`.
+    return await authorize(
+        body.service().store,
+        [lease.model_dump() for lease in body.leases],
+        budget=request.headers.get('x-omi-admission-seconds'),
+        speculative=True,
     )

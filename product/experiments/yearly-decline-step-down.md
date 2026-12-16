@@ -115,8 +115,11 @@ rule's state (off) and reads the open-attempt set. The subscription endpoint and
 **Unit and exposure.** One account. Exposure is `$feature_flag_called` with
 `$feature_flag = yearly-decline-step-down` and `$feature_flag_response` = the arm, sent by the app when the
 Home payment row is shown to an account the server placed in an arm (`payment_issue.auto_monthly.arm`). The
-server logs `yearly decline test assigned uid=… arm=…` at assignment for an intent-to-treat read, because the
-advance push exists only in `auto_monthly` and can bring more of that arm back to the row.
+server sends `Subscription Auto Monthly Assigned` with `experiment=yearly-decline-step-down` and
+`arm=control|auto_monthly` after first storing the arm. Count distinct accounts by arm separately from
+row impressions. Only the monthly group gets an advance push, which can bring people back to Home.
+For intent-to-treat counts across releases use `paywall_tests.yearly_decline.assigned_at` in Firestore.
+Existing assignments are not replayed. The server never emits a row impression.
 
 **Events.** Server, all unsampled by the keep-list: `Subscription Auto Monthly Notice Sent {deferred}`,
 `Subscription Auto Monthly Paid {attempt}`, `Subscription Auto Monthly Declined {decline_class}`,

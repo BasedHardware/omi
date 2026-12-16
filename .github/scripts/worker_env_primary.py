@@ -37,6 +37,12 @@ ALLOWLIST = {
         "- {name: BATCH_PIPELINE_ADMISSION_API_URL, value: {{ .Values.admissionApiUrl | quote }}}",
         re.compile(r"https://backend-(?:integration|sync)-hhibjajaja-uc\.a\.run\.app"),
     ),
+    # SCA-5987 PR B: speculative dispatch receipts; activation and rollback without an image roll.
+    "BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED": (
+        "dispatchReceiptsEnabled",
+        "- {name: BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED, value: {{ .Values.dispatchReceiptsEnabled | quote }}}",
+        re.compile(r"true"),
+    ),
 }
 # Budget left in the 115-minute workflow step after a full forward wait: the inverse is written under CAS
 # and this wait reports whether its roll finished. Kubernetes keeps rolling after the step ends.

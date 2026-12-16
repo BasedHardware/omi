@@ -107,18 +107,35 @@ class OwnerIndex:
                 raise TimeoutError('owner routing exceeded query deadline')
             kwargs['_request_timeout'] = remaining
         response: Any = None
+        error: BaseException | None = None
         succeeded = False
         try:
             response = self.index.query(namespace=routed_namespace, **kwargs)
             succeeded = True
             return response
+        except BaseException as exc:
+            error = exc
+            raise
         finally:
-            self._meter_query(namespace, routed_namespace, caller, response, succeeded=succeeded)
+            try:
+                self._meter_query(namespace, routed_namespace, caller, response, succeeded=succeeded, error=error)
+            finally:
+                error = None
 
     @staticmethod
-    def _meter_query(family: str, routed_namespace: str, caller: str, response: Any, *, succeeded: bool) -> None:
+    def _meter_query(
+        family: str,
+        routed_namespace: str,
+        caller: str,
+        response: Any,
+        *,
+        succeeded: bool,
+        error: BaseException | None = None,
+    ) -> None:
         try:
-            pinecone_query_metrics.record_query(family, routed_namespace, caller, response, succeeded=succeeded)
+            pinecone_query_metrics.record_query(
+                family, routed_namespace, caller, response, succeeded=succeeded, error=error
+            )
         except Exception:
             pinecone_query_metrics.record_metering_error()
 
@@ -282,6 +299,7 @@ class OwnerIndex:
         for target in (key.family, key.partition_namespace):
             for attempt in range(6):
                 response: Any = None
+                error: BaseException | None = None
                 succeeded = False
                 try:
                     response = self.index._query(
@@ -292,14 +310,21 @@ class OwnerIndex:
                         _return_http_data_only=False,
                     )
                     succeeded = True
+                except BaseException as exc:
+                    error = exc
+                    raise
                 finally:
-                    self._meter_query(
-                        namespace,
-                        target,
-                        'account_purge_verify',
-                        response[0] if succeeded else None,
-                        succeeded=succeeded,
-                    )
+                    try:
+                        self._meter_query(
+                            namespace,
+                            target,
+                            'account_purge_verify',
+                            response[0] if succeeded else None,
+                            succeeded=succeeded,
+                            error=error,
+                        )
+                    finally:
+                        error = None
                 result, _, headers = response
                 indexed = int(headers.get('x-pinecone-max-indexed-lsn', 0 if lsns[target] == 0 else -1))
                 if indexed >= lsns[target] and not _field(result, 'matches'):

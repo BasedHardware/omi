@@ -32,10 +32,15 @@ after those readbacks are recorded.
   `PUSHD_POD_MEMORY_LIMIT_BYTES` (downward API), and `serve` refuses a `maxSessions` whose
   worst case does not fit it.
 - **Live settings** (`settings: live`) need `redisSecret` (a Secret holding
-  `REDIS_DB_HOST`, `REDIS_DB_PORT`, `REDIS_DB_PASSWORD`, the Python pusher's values) and
-  `firestoreServiceAccount` (a read-only Firestore identity). Each socket then costs the
+  `REDIS_DB_HOST`, `REDIS_DB_PORT`, `REDIS_DB_PASSWORD`, the Python pusher's values) and,
+  with custody off, `firestoreServiceAccount` (a read-only Firestore identity). Each socket costs the
   reads listed in `internal/adapters/pushdsettings/README.md`; state the read budget on the
   issue before enabling it.
+- **Custody** defaults to `off` and must stay off for a shadow mirror. Only `mode: serve`
+  with `settings: live` accepts `custody: live`. That selects `custodyServiceAccount` for
+  the pod's Workload Identity instead of the settings reader. This selects an identity
+  only. It grants no IAM permissions, mounts no audio key and leaves the binary's
+  [serve gates](../../cmd/pushd/README.md) in place.
 
 Run `bash deploy/pushd/test-render.sh` from `backend-go` to check default disablement, zero
 replicas, shadow mode, the absent Service, credential isolation, image pinning, drain and

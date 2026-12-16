@@ -2,7 +2,7 @@
 
 Unit builds the 16 routes specified in [DESIGN.md](../../../docs/ports/synchttp/DESIGN.md); no binary mounts it.
 ReceiptsWaitUnit builds `POST /v2/sync-local-files/receipts/wait` alone, gated per account by `receipt_long_poll`; `cmd/apid` registers it as `synchttp-receipts-wait` ([apid README](../../../cmd/apid/README.md#synchttp-receipts-wait)).
-StatusPollUnit builds `GET /v2/sync-local-files/{job_id}` alone for Go Batch session handles (`bp_go_<64 hex>`): any other id is a misroute and gets the retrying 503 without a read; `cmd/apid` registers it as `synchttp-status-poll` ([apid README](../../../cmd/apid/README.md#synchttp-status-poll), including its one-read Firestore exception).
+StatusPollUnit builds `GET /v2/sync-local-files/{job_id}` alone for Go Batch session handles (`bp_go_<64 hex>`): any other id is a misroute and gets the retrying 503 without a read; `cmd/apid` registers it as `synchttp-status-poll` ([apid README](../../../cmd/apid/README.md#synchttp-status-poll), including its cached deletion gate).
 
 The upload lease uses the owner and original WAL content HMAC. Its committed
 `job_id` can be the distinct `bp_go_` handle of the decoded manifest.
@@ -23,3 +23,9 @@ reader, signing and merge scheduling. Neither surface is selected in apid.
 Run from backend-go. Include the composition fixture explicitly because Go wildcards omit testdata.
 
     TEST_FIRESTORE_REQUIRED=1 TEST_REDIS_REQUIRED=1 ./scripts/with-postgres.sh ./scripts/with-firestore.sh ./scripts/with-redis.sh go test -race -count=1 ./internal/api/synchttp ./internal/adapters/syncstore ./internal/adapters/syncreceipts ./internal/api/synchttp/testdata/wiring
+
+UploadUnit binds just the multipart POST in apid as
+[`synchttp-upload`](../../../cmd/apid/README.md#synchttp-upload).
+It shares parsing and validation with Unit, then submits the original bytes
+directly to the session intake. TestSyncUploadRecorded in cmd/apid checks
+the response against the Python decoder and upload handle.

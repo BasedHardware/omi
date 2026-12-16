@@ -930,3 +930,31 @@ def test_the_home_list_definition_keeps_its_guarded_and_offset_pages_on_python(m
                          ("/v1/conversations?limit=25&offset=50", ()), ("/v1/conversations?limit=25", ())):
         assert urlmap.resolve(m, "GET", url, headers) == py, (url, headers)
     assert urlmap.resolve(m, "GET", "/v1/conversations?limit=25&offset=0", (("X-Omi-Home-Page-Mode", "legacy"),)) == apid
+
+
+def test_status_poll_matches_only_get_on_a_complete_go_handle():
+    start = converted(live())
+    snap = apply(start, wave_plan.plan(start, "status-poll", 0, 10))
+    matcher = api(snap)
+    rule = next(r for r in matcher["routeRules"] if r.get("description") == "apid wave status-poll")
+    assert rule["matchRules"] == [{"regexMatch": "^/v2/sync-local-files/bp_go_[a-f0-9]{64}$",
+                                   "headerMatches": [{"headerName": ":method", "exactMatch": "GET"}]}]
+    base = "/v2/sync-local-files/"
+    path = base + "bp_go_" + "0a" * 32
+    for url in (path, path + "?surface_open=true"):
+        assert urlmap.resolve(matcher, "GET", url) == urlmap.target(rule)
+    for method in ("HEAD", "DELETE", "POST", "OPTIONS"):
+        assert urlmap.resolve(matcher, method, path) == {"service": canary.INCUMBENT}
+    for url in (path[:-1], path + "0", path[:-1] + "A", path + "/release-hold",
+                base + "bp_" + "0a" * 32, base + "bp_wh_x", base + "legacy", base + "held-audio"):
+        assert urlmap.resolve(matcher, "GET", url) == {"service": canary.INCUMBENT}
+    del rule["matchRules"][0]["headerMatches"]
+    with pytest.raises(ValueError, match="reviewed form"):
+        wave_plan.current_weight(snap, "status-poll")
+
+
+def test_status_poll_refuses_a_regex_in_another_matcher():
+    snap = converted(live())
+    snap["pathMatchers"].append({"name": "other", "routeRules": [{"matchRules": [{"regexMatch": "^/other$"}]}]})
+    with pytest.raises(ValueError, match="single regex slot"):
+        wave_plan.plan(snap, "status-poll", 0, 10)
