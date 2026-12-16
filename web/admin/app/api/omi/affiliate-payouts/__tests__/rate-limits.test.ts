@@ -81,6 +81,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("affiliate reads", () => {
@@ -240,6 +241,58 @@ describe("affiliate identity and missing data", () => {
   it("does not confuse a malformed listing with an empty one", async () => {
     upstream.mockResolvedValueOnce(Response.json({ error: "unavailable" }));
     expect((await read("affiliates?action=list")).status).toBe(502);
+  });
+});
+
+describe("GoAffPro permission errors", () => {
+  const denied = "You do not have permission to view pending payments";
+  const permission = /lacks permission/;
+
+  it("logs the provider error and explains a scope failure without a refresh loop", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    upstream.mockImplementation(async () =>
+      Response.json({ error: `${denied}\u0000\n`, pending: [] })
+    );
+
+    const list = await read("affiliate-payouts?action=pending");
+    expect(list.status).toBe(502);
+    const body = await list.json();
+    expect(body).toMatchObject({ payout_holds: [] });
+    expect(body.error).toMatch(permission);
+    expect(body.error).not.toMatch(/refresh/i);
+    expect(logged).toHaveBeenCalledWith(
+      `[affiliate-payouts] GET pending failed: GoAffPro reported an unsuccessful operation: ${denied}`
+    );
+
+    const transfer = await submit(confirmed);
+    expect(transfer.status).toBe(502);
+    expect(await transfer.json()).toMatchObject({
+      error: expect.stringMatching(permission),
+      transfer_started: false,
+    });
+    expect(create).not.toHaveBeenCalled();
+
+    const detail = await read("affiliates?action=list");
+    expect((await detail.json()).error).toMatch(permission);
+    expect(logged).toHaveBeenCalledWith(
+      expect.stringContaining(`[affiliates] GET list failed:`)
+    );
+    logged.mockRestore();
+  });
+
+  it("treats an HTTP 403 as a scope failure", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    upstream.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    const list = await read("affiliate-payouts?action=pending");
+    expect(list.status).toBe(502);
+    expect((await list.json()).error).toMatch(permission);
+  });
+
+  it("keeps the generic message for other provider failures", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    upstream.mockResolvedValueOnce(Response.json({ error: "unavailable" }));
+    const list = await read("affiliate-payouts?action=pending");
+    expect((await list.json()).error).toMatch(/Try refreshing/);
   });
 });
 
