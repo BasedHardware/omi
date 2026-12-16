@@ -5260,7 +5260,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     if (wal.filePath == null) return false;
     final p = await Wal.getFilePath(wal.filePath);
     if (p == null) return false;
-    return File(p).existsSync();
+    return File(p).exists(); // Off the UI isolate's thread: publish runs on it.
   }
 
   /// Resolve WALs sitting in [WalStatus.uploaded] by polling their server job
