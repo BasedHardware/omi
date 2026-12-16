@@ -512,18 +512,10 @@ def test_session_status_bounds_decoded_receipts_and_never_redirects(monkeypatch,
     assert (request.method, request.url.path) == ('GET', '/internal/batch/session-status/' + handle)
 
 
+@pytest.mark.parametrize('engine', ['go', 'to_go', 'to_python'])
 @pytest.mark.parametrize(
-    'engine,marker,failures',
-    [
-        ('go', {}, 1),
-        ('go', {'go_batch_external': True}, 1),
-        ('to_go', {}, 1),
-        ('to_go', {'go_batch_external': True}, 1),
-        ('to_python', {}, 1),
-        ('to_python', {'go_batch_external': False}, 1),
-        ('to_python', {'go_batch_external': 1}, 1),
-        ('to_python', {'go_batch_external': True}, 0),
-    ],
+    'marker,failures',
+    [({}, 1), ({'go_batch_external': False}, 1), ({'go_batch_external': 1}, 1), ({'go_batch_external': True}, 0)],
 )
 def test_provider_admission_is_fenced_before_enqueuing_or_waking_work(engine, marker, failures):
     store = MemoryStore()

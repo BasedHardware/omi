@@ -74,8 +74,8 @@ def require_python_admission(
     if reserved_recording and pin.permits_reserved_recording(owner):
         return
     if pin.engine != 'python':
-        # Sync resumes an acknowledged external drain only after this transaction rolls back.
-        if not (handles_external_handback and pin.engine == 'to_python' and owner.get(EXTERNAL_PIN) is True):
+        # Ordinary sync can race external enrollment or rollback and retry after the transaction aborts.
+        if not (handles_external_handback and owner.get(EXTERNAL_PIN) is True):
             batch_rollout.go_admission_required.inc()
         raise GoAdmissionRequired(pin)
 
