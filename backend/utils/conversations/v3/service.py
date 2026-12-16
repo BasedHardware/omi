@@ -2633,7 +2633,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
 
     if not row or not python_owns_finalization(row):
         return
-    if row.get('deleted') or row.get('is_locked'):
+    if row.get('deleted') or row.get('is_locked') or pre_pairing_quarantine.is_pre_pairing_quarantined(row):
         writers.settle_processing(uid, row['id'], token, row.get('sync_content_revision'), None, skipped=True)
         return
     if policy.transcription_failed(row):

@@ -778,7 +778,13 @@ def _apply_capture_time_provenance(
             for source in sources
             if isinstance(source.get('sync_clock_run'), str) and source.get('sync_clock_run')
         ]
-        if len(clock_runs) == len(sources) and len(set(clock_runs)) == 1:
+        expected_sources = len(sources)
+        if missing_prior and existing:
+            expected_sources += 1
+            prior_run = existing.get('sync_clock_run')
+            if isinstance(prior_run, str) and prior_run:
+                clock_runs.append(prior_run)
+        if len(clock_runs) == expected_sources and len(set(clock_runs)) == 1:
             row['sync_clock_run'] = clock_runs[0]
         else:
             row.pop('sync_clock_run', None)

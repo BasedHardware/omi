@@ -33,6 +33,7 @@ from database import (
     people as people_db,
     users as users_db,
 )
+import database.device_pairing_state as device_pairing_state_db
 from database.pendant_journal_erasure import revoke_journal_recordings
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from database._client import get_customer_firestore_client
@@ -46,6 +47,7 @@ from database.account_deletion_policy import ACCOUNT_DELETION_HOLD_BLOCKED_STATU
 from services.users.account_deletion import run_deletion_wipe_with_lease
 from routers.account_deletion import router as account_deletion_router
 from database.app_review_config import should_hide_subscription_ui
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from database.webhook_health import record_dev_webhook_success
 from database.conversation_scan import conversation_scan_budget, people_stats_scan
 from database.conversations import get_in_progress_conversation, get_conversation
@@ -904,7 +906,7 @@ def delete_followup_question_endpoint(memory_id: str, uid: str = Depends(auth.ge
             raise HTTPException(status_code=400, detail='No memory in progres')
     else:
         memory = get_conversation(uid, memory_id)
-    if not memory or memory.get('deleted', False) or memory.get('recording'):
+    if not memory or memory.get('deleted', False) or memory.get('recording') or is_pre_pairing_quarantined(memory):
         raise HTTPException(status_code=404, detail='Conversation not found')
     if memory.get('is_locked', False):
         raise HTTPException(status_code=402, detail='A paid plan is required to access this conversation.')
@@ -3092,7 +3094,7 @@ async def device_pairing_state(
     """Read or idempotently record server-side pairing state for a pendant device."""
     return await run_blocking(
         db_executor,
-        users_db.get_or_update_device_pairing_state,
+        device_pairing_state_db.get_or_update_device_pairing_state,
         uid,
         body.device_key,
         firmware_version=body.firmware_version,

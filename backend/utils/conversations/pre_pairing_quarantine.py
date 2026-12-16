@@ -67,7 +67,7 @@ def _candidate_device_keys(
     for rec in _iter_recordings(recordings):
         if rec.get('capture_time_trust') != 'untrusted':
             continue
-        for field in ('device_key', 'capture_device_key', 'client_device_id'):
+        for field in ('device_key', 'capture_device_key'):
             value = rec.get(field)
             if isinstance(value, str) and value.strip():
                 keys.append(value.strip())

@@ -3598,12 +3598,25 @@ def mark_playback_deferred(uid: str, conversation_id: str, epoch: str) -> bool:
     return True
 
 
-def is_conversation_pre_pairing_quarantined(uid: str, conversation_id: str, *, firestore_client: Any = None) -> bool:
-    """Raw internal point lookup returning whether one conversation document is pre-pairing quarantined."""
+def get_conversation_quarantine_status(
+    uid: str, conversation_id: str, *, firestore_client: Any = None
+) -> Literal['quarantined', 'missing', 'active']:
+    """Raw point lookup distinguishing quarantined, missing/deleted, and active conversation rows."""
     client = firestore_client if firestore_client is not None else db
     snap = client.collection('users').document(uid).collection(conversations_collection).document(conversation_id).get()
-    data = snap.to_dict() if getattr(snap, 'exists', False) else None
-    return bool(data) and is_pre_pairing_quarantined(data)
+    if not getattr(snap, 'exists', False):
+        return 'missing'
+    data = snap.to_dict() or {}
+    if data.get('deleted'):
+        return 'missing'
+    if is_pre_pairing_quarantined(data):
+        return 'quarantined'
+    return 'active'
+
+
+def is_conversation_pre_pairing_quarantined(uid: str, conversation_id: str, *, firestore_client: Any = None) -> bool:
+    """Raw internal point lookup returning whether one conversation document is pre-pairing quarantined."""
+    return get_conversation_quarantine_status(uid, conversation_id, firestore_client=firestore_client) == 'quarantined'
 
 
 class AudioFilesChanged(RuntimeError):

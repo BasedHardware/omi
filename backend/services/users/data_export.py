@@ -262,9 +262,17 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
     raw_conversations = iter_portability_guarded(
         conversations_db.iter_all_conversations(uid, include_discarded=True, include_recordings=True)
     )
-    claim_quarantine_cache: dict[str, bool] = {}
+    claim_status_cache: dict[str, str] = {}
     anchor_loaded = False
     anchor_value: datetime | None = None
+
+    def _recording_predates_anchor(rec: Mapping[str, Any]) -> bool:
+        nonlocal anchor_loaded, anchor_value
+        if not anchor_loaded:
+            anchor_value = resolve_pairing_anchor(uid, recordings=[rec])
+            anchor_loaded = True
+        return should_quarantine_derived({'v3_derived': True, **rec}, [rec], anchor_value)
+
     try:
         for conv in raw_conversations:
             if conv is None or is_pre_pairing_quarantined(conv):
@@ -278,25 +286,26 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
                         if isinstance(c, Mapping) and isinstance((claim_cid := c.get('conversation_id')), str)
                     ]
                     if claims:
-                        all_quarantined = True
+                        statuses: list[str] = []
+                        has_active = False
                         for claim_cid in claims:
-                            if claim_cid not in claim_quarantine_cache:
-                                claim_quarantine_cache[claim_cid] = (
-                                    conversations_db.is_conversation_pre_pairing_quarantined(uid, claim_cid)
+                            if claim_cid not in claim_status_cache:
+                                claim_status_cache[claim_cid] = conversations_db.get_conversation_quarantine_status(
+                                    uid, claim_cid
                                 )
-                            if not claim_quarantine_cache[claim_cid]:
-                                all_quarantined = False
+                            status = claim_status_cache[claim_cid]
+                            statuses.append(status)
+                            if status == 'active':
+                                has_active = True
                                 break
-                        if all_quarantined:
+                        if not has_active and (
+                            all(s == 'quarantined' for s in statuses) or _recording_predates_anchor(conv)
+                        ):
                             continue
-                    else:
-                        if not anchor_loaded:
-                            anchor_value = resolve_pairing_anchor(uid, recordings=[conv])
-                            anchor_loaded = True
-                        if should_quarantine_derived({'v3_derived': True, **conv}, [conv], anchor_value):
-                            continue
+                    elif _recording_predates_anchor(conv):
+                        continue
             elif isinstance(conv_id, str) and conv_id:
-                claim_quarantine_cache[conv_id] = False
+                claim_status_cache[conv_id] = 'active'
             if not first:
                 yield ",\n"
             first = False
