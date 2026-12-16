@@ -255,7 +255,8 @@ class ChunkDiagnostics with WidgetsBindingObserver {
         return;
       }
       final previous = CaptureIntervals.active;
-      if (previous == null || previous.owner != uid || previous.consent != enabled) {
+      final firstWake = previous == null || previous.owner != uid || previous.consent != enabled;
+      if (firstWake) {
         final storageKey = '${prefix}_capture';
         late final CaptureIntervals intervals;
         intervals = CaptureIntervals(
@@ -274,7 +275,6 @@ class ChunkDiagnostics with WidgetsBindingObserver {
         );
         CaptureIntervals.active = intervals;
       }
-      if (!phone.fleetInventoryReady) return;
       final last = _prefs.getInt('${prefix}_last');
       final now = DateTime.now().toUtc();
       final observed = now.millisecondsSinceEpoch;
@@ -283,7 +283,15 @@ class ChunkDiagnostics with WidgetsBindingObserver {
       final requested = _openOwner == uid;
       final open = requested && cadence.screen;
       if (requested && !open) _openOwner = null;
-      if (!open && (!cadence.scheduled && _pending == null || now.isBefore(_nextAttempt ?? DateTime(1970)))) return;
+      if (!phone.fleetInventoryReady ||
+          (!open && (!cadence.scheduled && _pending == null || now.isBefore(_nextAttempt ?? DateTime(1970))))) {
+        // Identity settlement clears the flag cache. Start observation before
+        // the first 12-hour report even if no other feature reloads flags.
+        if (firstWake && !AnalyticsManager().isBooleanFeatureEnabledCached(ChunkDiagnosticsGate.enabledFlag)) {
+          unawaited(ChunkDiagnosticsGate.refresh());
+        }
+        return;
+      }
       final generation = phone.sessionGeneration;
       final revision = _revision;
       bool current() =>
