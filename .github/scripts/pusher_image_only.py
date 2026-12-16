@@ -937,9 +937,8 @@ def deploy_status_report(*, strict):
 def verify_ready(cluster, deployment, image, *, name=TARGET, require_drained=False):
     """Judge readiness on the ReplicaSet the Deployment controller treats as new.
 
-    Pods of earlier ReplicaSets that are already terminating are ordinary draining
-    after `kubectl rollout status` succeeds; they are not counted. Active pods of an
-    earlier ReplicaSet, or any new pod that is not Running, still refuse.
+    Terminating pods can belong to earlier ReplicaSets or to the new one after
+    an HPA scale-down. Only active pods count toward readiness.
     """
     deployment_uid = version(deployment)[0]
     owned = [
@@ -956,21 +955,21 @@ def verify_ready(cluster, deployment, image, *, name=TARGET, require_drained=Fal
     pods = cluster.get("pods", namespace=NAMESPACE)["items"]
     new_pods = [pod for pod in pods if owned_by(pod, "ReplicaSet", {new_uid})]
     old_pods = [pod for pod in pods if owned_by(pod, "ReplicaSet", old_uids)]
+    new_active = [pod for pod in new_pods if not pod["metadata"].get("deletionTimestamp")]
     old_active = [pod for pod in old_pods if not pod["metadata"].get("deletionTimestamp")]
     replicas = deployment["spec"]["replicas"]
     require(
-        deployment["status"]["updatedReplicas"] == replicas == len(new_pods)
+        deployment["status"]["updatedReplicas"] == replicas == len(new_active)
         and not old_active
-        and all(
-            not pod["metadata"].get("deletionTimestamp") and pod["status"]["phase"] == "Running" for pod in new_pods
-        ),
+        and all(pod["status"]["phase"] == "Running" for pod in new_active),
         "pusher_replica_replacement_incomplete",
     )
+    # Only older ReplicaSets can serve a different image during the request window.
     require(not require_drained or not old_pods, OLD_PODS_DRAINING)
     repository, digest = image.split("@")
     return validate_live_identity(
         deployment,
-        {"items": new_pods},
+        {"items": new_active},
         namespace=NAMESPACE,
         repository=repository,
         digest=digest,
