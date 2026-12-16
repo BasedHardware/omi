@@ -13,6 +13,7 @@ import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
+import 'package:omi/providers/finish_streams.dart';
 import 'package:omi/providers/summary_wait_after_end.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -58,6 +59,7 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
       apply: _applySummaryAnswer,
     );
     _owner = _uid();
+    finishes = FinishStreams(active: () => !_disposed && _owner == _uid() && v3, changed: notifyListeners);
   }
 
   /// Home re-reads the live conversation this often while it is on screen.
@@ -303,6 +305,7 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
 
   // --- Reliability experiment fast_end_feedback: the outline, then the summary, on waiting requests ---
 
+  late final FinishStreams finishes;
   late final SummaryWaitAfterEnd _summaryWait;
   final StreamController<SummaryWaitAnswer> _summaryAnswers = StreamController<SummaryWaitAnswer>.broadcast();
   Future<void> Function()? _summaryRowsFallback;
@@ -367,10 +370,17 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
   /// and emoji fixed, summary still to come ([titledBeforeSummary]), is also handed to [showRow], so
   /// Home lists it at once in place of its Processing row, whatever a bounded row re-read covers.
   bool awaitSummaryAfterEnd(String? conversationId,
-      {Future<void> Function()? refreshRows, void Function(ServerConversation row)? showRow}) {
+      {DateTime? finishTap, Future<void> Function()? refreshRows, void Function(ServerConversation row)? showRow}) {
     if (!v3) return false;
     if (refreshRows != null) _summaryRowsFallback = refreshRows;
     if (showRow != null) _summaryShowRow = showRow;
+    if (finishTap != null) {
+      if (conversationId == null) return false;
+      return finishes.start(conversationId, finishTap, (id, result) async {
+        showRow?.call(result.item!);
+        await _applySummaryAnswer(id, result, settled: true);
+      });
+    }
     return _summaryWait.start(conversationId);
   }
 
@@ -467,6 +477,7 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
     final uid = _uid();
     if (uid == _owner) return;
     _clearManualFinish();
+    finishes.clear();
     _owner = uid;
     _endTitles.clear();
     _live = null;
@@ -611,6 +622,7 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
 
   @override
   void dispose() {
+    finishes.clear();
     _disposed = true;
     if (_observingLifecycle) {
       WidgetsBinding.instance.removeObserver(this);

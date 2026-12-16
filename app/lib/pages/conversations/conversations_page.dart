@@ -704,7 +704,10 @@ class _ConversationsPageState extends State<ConversationsPage>
       _ => null,
     };
     final telemetry = context.read<CaptureProvider>().homeRowTelemetry;
-    if (conversation == null || conversation.id == OptimisticProcessingPlaceholder.id || telemetry == null) {
+    final finishes = _v3?.finishes;
+    if (conversation == null ||
+        conversation.id == OptimisticProcessingPlaceholder.id ||
+        (telemetry == null && finishes?.observes(conversation) != true)) {
       return child;
     }
 
@@ -719,11 +722,19 @@ class _ConversationsPageState extends State<ConversationsPage>
           _homeTabActive &&
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
           route?.isCurrent != false &&
-          telemetry.observes(conversation, completed: completed),
+          (telemetry?.observes(conversation, completed: completed) == true ||
+              (completed && finishes?.observes(conversation) == true)),
       onComposited: () {
-        final renderedAtMs = telemetry.elapsedMs();
+        final renderedAtMs = telemetry?.elapsedMs();
+        final painted = DateTime.now();
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          telemetry.rowRendered(conversation, completed: completed, renderedAtMs: renderedAtMs);
+          if (renderedAtMs != null) {
+            telemetry?.rowRendered(conversation, completed: completed, renderedAtMs: renderedAtMs);
+          }
+          if (mounted && completed && finishes != null) {
+            final receipt = finishes.painted(conversation, painted);
+            if (receipt != null) HomeRowsHealth.finish(receipt);
+          }
         });
       },
       child: child,

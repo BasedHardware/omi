@@ -995,3 +995,76 @@ def test_synthetic_reminder_uses_existing_notes_call_and_source_clock(monkeypatc
     assert result.action_items[0].due.timezone == 'Asia/Ho_Chi_Minh'
     assert result.action_items[0].due_at is None
     assert result.action_items[0].source_segment_ids == ['synthetic-turn-1']
+
+
+def test_finish_stream_preserves_authoritative_notes_messages_and_output(monkeypatch):
+    from utils.conversations.v3 import models
+    from utils.llm import conversation_processing
+    from utils.llm.conversation_prompt_context import build_conversation_prompt_prefix
+
+    start = datetime(2026, 8, 18, 14, tzinfo=timezone.utc)
+    prefix = build_conversation_prompt_prefix(
+        uid='uid-notes',
+        conversation_id='conv-123',
+        transcript=_long_transcript(),
+        started_at=start,
+        timezone_name='UTC',
+        language_code='en',
+        speaker_map=_speaker_map(),
+        transcript_segment_ids=[f's{i}' for i in range(100)],
+    )
+    calls, options, sections = [], [], []
+    answer = json.dumps(
+        {
+            'title': 'Project review',
+            'overview': 'Review',
+            'emoji': '🎤',
+            'category': 'technology',
+            'sections': [{'heading': 'Decision', 'body_markdown': '- Review tomorrow.', 'source_segment_ids': ['s1']}],
+            'action_items': [],
+            'events': [],
+        }
+    )
+
+    class Model:
+        callbacks = []
+
+        def bind(self, **kwargs):
+            return self
+
+        def model_copy(self, *, update):
+            self.callbacks = update['callbacks']
+            return self
+
+        async def ainvoke(self, messages):
+            calls.append(messages)
+            for callback in self.callbacks:
+                if isinstance(callback, models.SectionEvents):
+                    for i in range(0, len(answer), 7):
+                        callback.on_llm_new_token(answer[i : i + 7])
+            return SimpleNamespace(content=answer)
+
+    def gateway(lane, **kwargs):
+        options.append((lane, kwargs))
+        return Model()
+
+    monkeypatch.setattr(models, 'require_current_generated_compute', lambda *args, **kwargs: None)
+    monkeypatch.setattr(models, 'get_or_create_omi_gateway_llm', gateway)
+    results = []
+    for emit in (None, sections.append):
+        with models.notes_mode('uid-notes', emit=emit):
+            results.append(
+                conversation_processing.get_conversation_notes(
+                    prefix,
+                    started_at=start,
+                    language_code='en',
+                    output_language_code='en',
+                    tz='UTC',
+                    task_intelligence_capture=True,
+                )
+            )
+    assert len(calls) == 2 and calls[0] == calls[1]
+    assert [option.pop('streaming') for _, option in options] == [False, True]
+    assert options[0] == options[1]
+    assert results[0] == results[1]
+    assert sections == [results[0].overview]

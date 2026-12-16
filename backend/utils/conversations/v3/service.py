@@ -79,7 +79,15 @@ from utils.conversations.v3 import (
     context,
 )
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
-from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers, wake_coalesce
+from utils.conversations.v3 import (
+    finish_landing,
+    finish_stream,
+    handoff,
+    pass_budget,
+    pass_timing,
+    triggers,
+    wake_coalesce,
+)
 from utils.conversations.v3 import end_priority, end_record, end_requests, live_tail, locked_append, size_check
 from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, outline_calls, owner_language, retitle
 from utils.llm import margin_attribution
@@ -1891,7 +1899,9 @@ async def reconcile(
                 record_fallback(component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded')
         if not (derive or on_open):
             held = next((row for row in eligible if row.get(outline.HELD_TRANSCRIPTS)), None)
-            if held:
+            if held and finish_stream.enabled() and held.get(policy.NATIVE_MANUAL_STOP):
+                await run_blocking(db_executor, finish_stream.mark_route, uid, held['id'], 'held')
+            elif held:
                 await run_blocking(
                     db_executor,
                     finish_landing.arm,
@@ -2587,6 +2597,11 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
     # then leaves it out and the settle below records that the conversation owes it.
     defer_memory = handoff.step(uid, lane, handoff.MEMORY) == handoff.ENQUEUE
     memory_owed = []
+    publisher = (
+        finish_stream.Publisher(uid, row, token)
+        if manual and finish_stream.enabled() and not row.get('backfilled')
+        else None
+    )
     if passive or (not manual and below_minimum):
         lifecycle.complete(uid, row['id'])
     else:
@@ -2601,10 +2616,12 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
             persisted.append(current)
             if current and not stored_at:
                 stored_at.append(datetime.now(timezone.utc))
-            if current and reliability_experiments.enabled('fast_end_feedback', uid):
+            if current and (publisher or reliability_experiments.enabled('fast_end_feedback', uid)):
                 try:
                     if writers.show_summary_stored(uid, row['id'], token):
                         logger.info('event=v3_summary_shown_early outcome=shown')
+                        if publisher:
+                            publisher.send('stored')
                         summary_wake.publish(uid, row['id'])
                 except Exception as error:
                     logger.warning('event=v3_summary_shown_early outcome=error exception_type=%s', type(error).__name__)
@@ -2628,7 +2645,12 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         try:
             with (
                 fence.writer(uid, row['id'], token, native_binding=row.get(policy.NATIVE_MANUAL_BINDING)),
-                models.notes_mode(uid, backfilled=bool(row.get('backfilled')), background_lease=summary_lease),
+                models.notes_mode(
+                    uid,
+                    backfilled=bool(row.get('backfilled')),
+                    background_lease=summary_lease,
+                    **({'emit': publisher} if publisher else {}),
+                ),
                 live_tail.summarising(tail_text),
                 speaker_budget.path('end' if manual else 'backfill' if row.get('backfilled') else 'summary'),
             ):
@@ -2703,6 +2725,8 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
     # Experiment fast_end_feedback: a client waiting on this row (GET .../summary/wait) is woken again at
     # the end of the pass, for the passes that had no early summary write. Off, nothing is published.
     summary_wake.publish(uid, row['id'])
+    if publisher:
+        publisher.send('settled')
     # True tells the caller that this pass armed the memory marker (None, as before, in every other case).
     return True if memory_owed else None
 

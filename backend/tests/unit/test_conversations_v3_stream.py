@@ -1328,3 +1328,78 @@ async def test_stale_native_foreground_rearms_without_starting_paid_notes(strict
     assert strict.rows[raw_path]['v3_pending'] is True
     assert strict.rows[raw_path]['v3_pending_since'] == timestamp
     assert leases.acquire('synthetic', 'summary-derived', firestore_client=strict)
+
+
+def test_finish_preview_requires_current_lease_content_and_whole_record_proof(strict, monkeypatch):
+    from database import conversations_v3_processing as writers
+    from utils.conversations.v3 import finish_stream
+
+    end = datetime.now(timezone.utc)
+    raw = {'id': 'raw', 'recording': True, 'started_at': end - timedelta(minutes=2), **native_ready_fields(end)}
+    row = {
+        'id': 'window',
+        'v3_derived': True,
+        'manual_end': True,
+        'v3_recording_ids': ['raw'],
+        'tile_state': 'writing',
+        'home_hidden': False,
+        policy.NATIVE_MANUAL_BINDING: policy.native_manual_binding(raw),
+    }
+    assert row[policy.NATIVE_MANUAL_BINDING]
+    row['v3_process_fingerprint'] = writers.processing_hash(row)
+    prefix = ('users', 'synthetic', 'conversations')
+    strict.rows[(*prefix, 'raw')] = raw
+    strict.rows[(*prefix, 'window')] = row
+    token = leases.acquire('synthetic', 'summary-window', firestore_client=strict)
+    monkeypatch.setattr(summary.store, 'get_firestore_client', lambda: strict)
+    monkeypatch.setattr(summary.store, 'decode_row', lambda uid, snapshot: snapshot.to_dict())
+    preview = finish_stream.current_preview
+    message = {'token': token, 'revision': None}
+    assert preview('synthetic', 'window', message)
+    assert not preview('synthetic', 'window', {**message, 'token': 'stale'})
+    assert not preview('synthetic', 'window', {**message, 'revision': 1})
+    strict.rows[(*prefix, 'raw')] = {**raw, 'record_audio_closed': False}
+    assert not preview('synthetic', 'window', message)
+
+
+@pytest.mark.asyncio
+async def test_finish_http_replay_reads_committed_notes_without_foreground_lease(monkeypatch):
+    from fastapi import FastAPI
+    import httpx
+    from database import redis_db
+    from utils.conversations.v3 import finish_stream
+    from tests.unit.test_direct_finish import Bus
+
+    app = FastAPI()
+    url = '/v1/conversations/{conversation_id}/summary/stream'
+    app.add_api_route(url, routes.conversation_summary_stream, methods=['GET'])
+    app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: 'synthetic'
+    bus = Bus()
+    monkeypatch.setenv('OMI_ENV_STAGE', 'local')
+    monkeypatch.setattr(finish_stream, '_redis', lambda: bus)
+    monkeypatch.setattr(redis_db, 'get_async_redis_client', AsyncMock(return_value=bus))
+    prepare = AsyncMock()
+    monkeypatch.setattr(summary, 'prepare', prepare)
+
+    def read(uid, cid, **kwargs):
+        assert (uid, cid) == ('synthetic', 'window')
+        return {
+            'id': cid,
+            'v3_derived': True,
+            'manual_end': True,
+            'tile_state': 'done',
+            'home_hidden': False,
+            'v3_notes_written': True,
+            'structured': {'title': 'Stored'},
+        }
+
+    monkeypatch.setattr(routes, '_get_valid_conversation_by_id', read)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://offline') as client:
+        for flag, status in [('0', 404), ('1', 200)]:
+            monkeypatch.setenv('OMI_FINISH_STREAM', flag)
+            response = await client.get(url.format(conversation_id='window'), headers={'X-Omi-Finish-Stream': '1'})
+            assert response.status_code == status
+        assert response.headers['content-type'].startswith('text/event-stream')
+        assert response.headers['cache-control'] == 'no-store'
+        assert response.text == summary.done(read('synthetic', 'window'), finish_id='window', route='batch')
+    prepare.assert_not_called()

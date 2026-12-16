@@ -2,6 +2,38 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
+## Deliberate Finish delivery
+
+`OMI_FINISH_SOCKET` defaults empty. On finalizers and record drain workers it selects the local
+`apid --finish-socket PATH` dispatcher in a private 0700 directory shared only with intake.
+Set `HOSTED_PARAKEET_API_URL` on apid to the L4 service root. The dispatcher accepts up to four
+concurrent authorized mono WAV units of at most 300 s and posts multipart audio to
+`/v2/transcribe` with `X-Omi-STT-Surface: finish`. The GPU live queue deadline applies.
+Use a fresh socket directory on each start. There is no ingress route to the socket.
+
+The finalized explicit stop and the closed upload must agree. Regular intake stages retained
+references, pins all siblings and admits the record atomically. A direct GPU attempt claims a
+ready first attempt with that seal, holds the standard compute grant and rechecks privacy before
+IO. Only declared unsupported languages with a Soniox hint use synchronous Soniox. The same paid
+intent has a delayed recovery delivery. An unproved language, lost lease, denial, silence ambiguity
+or failed dispatch leaves canonical recovery in charge. Only ordered merge and whole-record proof
+release the builder. The client never owns transcription, lease renewal or note persistence.
+
+`OMI_FINISH_STREAM=1` (default off) on API and notes workers enables read-only Finish subscriptions.
+The matching Flutter build uses `--dart-define=OMI_FINISH_STREAM=true`. Alongside the existing tap
+header, End sends `X-Omi-Finish-Source` (app, phone or pendant). The client seals local audio at
+the packet boundary without sending an End checkpoint. It follows the accepted ID on authenticated
+`GET /v1/conversations/{id}/summary/stream` with `X-Omi-Finish-Stream: 1` and the same tap.
+The normal background lease streams the existing notes prompt. A `section:` frame contains JSON
+with the derived ID and provisional markdown. Never persist it. The base64 JSON `done:` frame adds
+`conversation_id` and `route` to committed structured notes and coverage. Re-read that row once.
+Encrypted pub/sub has a 120 s locator for late subscribers and no durable preview text. On error or
+disconnect ordinary Home sync recovers the result. Released clients retain their original protocol.
+
+First composited Home notes produce a timing-only POST to `/v1/telemetry/home-rows` with
+`finish_tap_ms`, `elapsed_ms` and `route`. Owner-scoped tap and stage keys expire after one hour.
+See [rollout and measurements](changes/2026-12-15-direct-finish.md).
+
 ## Manual End and builder lock contention
 
 The per-account `end_lock_priority` rule defaults off and applies to manual End deliveries on the

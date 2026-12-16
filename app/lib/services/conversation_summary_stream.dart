@@ -20,6 +20,7 @@ typedef LiveRecapRequest = ({LiveRecapTrigger trigger, String requestId, String 
 /// [SummaryFailed]; never throws.
 Stream<SummaryStreamEvent> streamConversationSummary(
   String conversationId, {
+  DateTime? finishTap,
   ApiStreamingSeams? seams,
   LiveRecapRequest? recap,
   Future<void>? cancelSignal,
@@ -44,7 +45,13 @@ Stream<SummaryStreamEvent> streamConversationSummary(
               'X-Omi-Recap-Foreground': 'true',
               'X-Omi-Recap-Speech-Eligible': 'true',
             }
-          : const {'X-Omi-Recording-Detail': '1'},
+          : finishTap != null
+              ? {
+                  'X-Omi-Finish-Stream': '1',
+                  'X-Omi-Recording-Detail': '0',
+                  'X-Omi-End-Tapped-At': (finishTap.millisecondsSinceEpoch / 1000).toStringAsFixed(3)
+                }
+              : const {'X-Omi-Recording-Detail': '1'},
       seams: seams,
       cancelSignal: cancelSignal,
       canDispatch: canDispatch,

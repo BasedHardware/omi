@@ -5,6 +5,8 @@ import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
+import 'package:provider/provider.dart';
+import 'package:omi/providers/conversations_v3_provider.dart';
 
 import 'package:omi/backend/http/api/conversations_v3.dart';
 import 'package:omi/backend/preferences.dart';
@@ -475,6 +477,11 @@ class _LiveSummarySectionState extends State<LiveSummarySection> with WidgetsBin
 
   @override
   Widget build(BuildContext context) {
+    final preview =
+        context.select<ConversationsV3Provider?, String?>((p) => p?.finishes.preview(widget.conversation.id));
+    if (preview != null && !widget.conversation.isLocked && !widget.conversation.isHiddenFromDefaultList) {
+      return ConversationMarkdownSliver(key: const Key('finish_summary_sections'), content: preview);
+    }
     if (_isLive(widget.conversation)) return _buildLive(context);
     if (_awaitsSummary(widget.conversation)) {
       return SliverToBoxAdapter(

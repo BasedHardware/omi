@@ -41,13 +41,16 @@ sealed class SummaryStreamEvent {
 
 /// One summary section, as markdown.
 final class SummarySection extends SummaryStreamEvent {
-  const SummarySection(this.markdown);
+  const SummarySection(this.markdown, {this.conversationId});
+  final String? conversationId;
   final String markdown;
 }
 
 /// The stored summary. A summary that was already fresh arrives as this event alone.
 final class SummaryDone extends SummaryStreamEvent {
-  const SummaryDone(this.structured, this.coversThrough);
+  const SummaryDone(this.structured, this.coversThrough, {this.conversationId, this.route});
+  final String? conversationId;
+  final String? route;
   final Structured structured;
   final DateTime? coversThrough;
 }
@@ -67,6 +70,17 @@ SummaryStreamEvent? parseSummaryFrame(String frame) {
   final line = frame.trim();
   if (line.isEmpty || line.startsWith(':')) return null;
   if (line.startsWith('data: ')) return SummarySection(line.substring(6).replaceAll('__CRLF__', '\n'));
+  if (line.startsWith('section: ')) {
+    try {
+      final payload = jsonDecode(line.substring(9));
+      if (payload case {'id': String id, 'markdown': String text}) {
+        return SummarySection(text, conversationId: id);
+      }
+    } on FormatException {
+      return const SummaryFailed('bad_section_frame');
+    }
+    return const SummaryFailed('bad_section_frame');
+  }
   if (line.startsWith('done: ')) {
     try {
       final json = jsonDecode(utf8.decode(base64.decode(line.substring(6).trim())));
@@ -77,6 +91,8 @@ SummaryStreamEvent? parseSummaryFrame(String frame) {
       return SummaryDone(
         Structured.fromJson(json['structured'] as Map<String, dynamic>),
         covers is String ? DateTime.tryParse(covers) : null,
+        conversationId: json['conversation_id'] is String ? json['conversation_id'] as String : null,
+        route: json['route'] is String ? json['route'] as String : null,
       );
     } on FormatException {
       return const SummaryFailed('bad_done_frame');

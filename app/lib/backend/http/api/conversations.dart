@@ -103,6 +103,7 @@ Map<String, String> endedAtHeaders(DateTime? endedAt) =>
 /// on this phone's clock, taken before the request waits for anything. Measurement only: the server times
 /// the wait from this instant to the request's arrival. Nothing in the app reads it, and it is not the
 /// End time above, which only some experiments send and which decides where the conversation is cut.
+const finishStreamEnabled = bool.fromEnvironment('OMI_FINISH_STREAM');
 const endTappedAtHeader = 'X-Omi-End-Tapped-At';
 
 Map<String, String> endTappedAtHeaders(DateTime? tappedAt) => tappedAt == null
@@ -129,6 +130,7 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
   DateTime? endedAt,
   // When the person asked for this End ([endTappedAtHeader]); sent whatever the experiments.
   DateTime? endTappedAt,
+  String? finishSource,
   // Reliability experiment `live_words_cascade`: the live words the phone was showing for the
   // conversation being ended (LiveTail.payload). The server keeps them with the stored End for that
   // conversation's first summary only. Null (the experiment is off, or no words): the field is not sent.
@@ -145,6 +147,7 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
     headers: {
       ...endCheckpointHeaders(endedAt: endedAt, endId: endId, endLane: endLane, endBarrier: endBarrier),
       ...endTappedAtHeaders(endTappedAt),
+      if (finishSource != null) 'X-Omi-Finish-Source': finishSource,
     },
     method: 'POST',
     body: jsonEncode({

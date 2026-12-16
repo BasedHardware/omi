@@ -668,7 +668,9 @@ def _wav(pcm: bytes) -> bytes:
     return output.getvalue()
 
 
-async def _vendor_words(service: str, wav: bytes, duration: float, language: str | None, terms=None) -> Any:
+async def _vendor_words(
+    service: str, wav: bytes, duration: float, language: str | None, terms=None, *, synchronous=False
+) -> Any:
     """One vendor call; failures become ``VendorCallFailure``. ``terms`` reach Modulate only (no fee)."""
     if service == 'modulate':
         from utils.stt.modulate_batch import ModulateBatchError, modulate_batch_async
@@ -682,6 +684,16 @@ async def _vendor_words(service: str, wav: bytes, duration: float, language: str
         from utils.stt import soniox_batch
 
         try:
+            if synchronous:
+                return soniox_batch.transcribe(
+                    wav,
+                    duration,
+                    language=language,
+                    failover=True,
+                    mark_fallback=True,
+                    retry_rate_limits=False,
+                    poll_seconds=0.25,
+                )
             return await soniox_batch.transcribe_async(
                 wav,
                 duration,
@@ -736,7 +748,9 @@ def vendor_turns(words: list[dict], duration: float, *, fallback: bool = False) 
     return turns
 
 
-async def transcribe_async(item: WorkItem, language: str | None, inspected: tuple, *, service: str) -> dict:
+async def transcribe_async(
+    item: WorkItem, language: str | None, inspected: tuple, *, service: str, synchronous=False
+) -> dict:
     """One vendor call, awaited on the event loop: Velma batch has no submit/poll mode, so the
     open request holds a socket, never an executor thread. No client retry (one paid POST)."""
     from utils.batch_pipeline.word_validation import validate_words
@@ -753,7 +767,9 @@ async def transcribe_async(item: WorkItem, language: str | None, inspected: tupl
     try:
         async with track(scope):
             await scope.reserve_async(service)
-            response = await _vendor_words(service, _wav(pcm), duration, language, terms)
+            response = await _vendor_words(
+                service, _wav(pcm), duration, language, terms, **({'synchronous': True} if synchronous else {})
+            )
     except (RecoveryFailure, BatchPrivacyBlocked):
         raise
     except Exception:
@@ -789,6 +805,13 @@ async def transcribe_async(item: WorkItem, language: str | None, inspected: tupl
     }
     at_stage('payload_validation', 'invalid_payload', lambda: projection_speech_spans(payload, duration))
     return payload
+
+
+def transcribe_finish(item, language, inspected, *, service):
+    """ProviderSttStage.run owns this executor thread and its single, paid intent."""
+    if service != 'soniox':
+        raise ValueError('unsupported Finish provider')
+    return asyncio.run(transcribe_async(item, language, inspected, service=service, synchronous=True))
 
 
 def transcribe(item: WorkItem, language: str | None, inspected: tuple, *, service: str) -> dict:
@@ -1149,7 +1172,7 @@ class ProviderSttStage:
                     'deferred', 'not_due', retry_at, defer_cause='funding_hold' if durable_hold else None
                 )
         attempts = attempts_of(job)
-        candidates = self._candidates(route)
+        candidates = ['soniox'] if job.get('direct_finish') else self._candidates(route)
         open_services = [service for service in candidates if _can_attempt(attempts, service)]
         if open_services and not any(
             self._take_slot(

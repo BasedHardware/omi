@@ -180,7 +180,7 @@ def enqueue_in_transaction(
 
 
 def provider_enqueue(
-    route: SttRoute, outbox: Any, wakes: dict[str, str], *, native_record: bool = False
+    route: SttRoute, outbox: Any, wakes: dict[str, str], *, native_record: bool = False, rescue_after: float = 0
 ) -> Callable[..., bool]:
     """The admit() ``enqueue`` hook: the job row and its outbox row commit together.
 
@@ -192,8 +192,14 @@ def provider_enqueue(
     def enqueue(tx: Any, item: WorkItem, now: float, *, policy: BatchUnitPolicy) -> bool:
         created = enqueue_in_transaction(tx, item, now, route=route, policy=policy, native_record=native_record)
         if created:
+            # A direct Finish spends its one intent inline. Only a crash or a deferred
+            # attempt needs delivery. Pin the provider across rescue and rollback.
+            if rescue_after:
+                job = tx.get('jobs', item.segment_id)
+                job['direct_finish'] = True
+                tx.put('jobs', item.segment_id, job)
             result = outbox.enqueue(
-                item.segment_id, item.owner_id, {'segment_id': item.segment_id}, now, tx=tx, now=now
+                item.segment_id, item.owner_id, {'segment_id': item.segment_id}, now + rescue_after, tx=tx, now=now
             )
             if result.wake_token:
                 wakes[result.row_id] = result.wake_token

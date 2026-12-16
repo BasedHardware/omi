@@ -78,6 +78,10 @@ class SectionEvents(BaseCallbackHandler):
         self.sent = set()
 
     def on_llm_new_token(self, token, **kwargs):
+        if token and not self.text:
+            first_token = getattr(self.emit, 'first_token', None)
+            if first_token is not None:
+                first_token()
         self.text += token
         decoder = json.JSONDecoder()
         for index, char in enumerate(self.text):
