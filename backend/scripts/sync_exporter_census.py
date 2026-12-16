@@ -17,6 +17,7 @@ DECLARED = Path(__file__).resolve().parents[1] / (
     'charts/monitoring/prometheus-stackdriver-exporter/prod_sync_omi_cloud_run_metrics_exporter.yaml'
 )
 CENSUS = 'prometheus.googleapis.com/omi_batch_pipeline_census_'
+GKE_NEG = 'cloud.google.com/neg'
 PREFIX = '--monitoring.metrics-prefixes='
 WAIT = ['--no-hooks', '--wait', '--timeout', '10m']
 
@@ -108,7 +109,7 @@ def verify_live(manifest):
         actual = live['metadata']
         require('deletionTimestamp' not in actual, f'{kind} terminating')
         # Helm stamps ownership outside the rendered manifest. Bind the dry run to the
-        # object we just read and preserve only the cluster-allocated Service addresses.
+        # object we just read and preserve cluster-managed Service fields below.
         meta['resourceVersion'] = actual['resourceVersion']
         meta.setdefault('annotations', {}).update(
             {
@@ -119,6 +120,11 @@ def verify_live(manifest):
         if kind == 'Service':
             for key in ('clusterIP', 'clusterIPs'):
                 desired['spec'].setdefault(key, live['spec'][key])
+            # GKE defaults ingress on this Service. Never override an explicit chart value.
+            live_annotations = actual.get('annotations', {})
+            if GKE_NEG not in meta['annotations'] and GKE_NEG in live_annotations:
+                require(live_annotations[GKE_NEG] == '{"ingress":true}', 'Service annotations drift')
+                meta['annotations'][GKE_NEG] = live_annotations[GKE_NEG]
         else:
             actual['annotations'].pop('deployment.kubernetes.io/revision', None)
 
