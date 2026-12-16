@@ -1039,8 +1039,15 @@ workflows:
               $PROVENANCE_ARGS
           fi
 
-          # Post-publish scripts also run after a failed build. Persist the exact
-          # identity only after Flutter has completed successfully.
+          # Webhook validation treats a composite publishing value as one variable name.
+          # Expand it here and leave no promotion receipt if the held upload fails.
+          bundles=(build/app/outputs/bundle/prodRelease/*.aab)
+          [[ ${#bundles[@]} == 1 && -f "${bundles[0]}" ]] || { echo "Expected one production AAB" >&2; exit 1; }
+          google-play bundles publish \
+            --credentials @env:GCLOUD_SERVICE_ACCOUNT_CREDENTIALS \
+            --bundle "${bundles[0]}" --track internal --changes-not-sent-for-review \
+            --release-name "${CM_TAG:?CM_TAG is required} [${CM_BUILD_ID:?CM_BUILD_ID is required}]"
+
           printf '%s\n%s\n%s\n%s\n' "$BUILD_NAME" "$BUILD_NUMBER" "${CM_TAG:?CM_TAG is required}" \
             "${CM_BUILD_ID:?CM_BUILD_ID is required}" \
             > "$HOME/.omi-android-prod-internal-build-identity"
@@ -1060,17 +1067,6 @@ workflows:
         notify:
           success: true
           failure: false
-      google_play:
-        credentials: $GCLOUD_SERVICE_ACCOUNT_CREDENTIALS
-        track: "internal"
-        # Publishing-block variables are evaluated before build scripts run.
-        # These built-in values bind the release to its tag and Codemagic run.
-        release_name: "$CM_TAG [$CM_BUILD_ID]"
-        submit_as_draft: false
-        # Keep tag releases held too: on 2026-10-28 Play said "Changes cannot
-        # be sent for review automatically" and required
-        # changesNotSentForReview=true. Submit these changes from Play Console.
-        changes_not_sent_for_review: true
       scripts:
         - name: Promote the exact internal build to alpha
           script: |
