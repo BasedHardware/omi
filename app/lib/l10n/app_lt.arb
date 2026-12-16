@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "Kol kas nėra nieko naujo peržiūrėti.",
     "dreamReportLoadFailed": "Nepavyko įkelti Dream ataskaitos.",
     "dreamReportEmptyTitle": "Ciklų dar nėra",
-    "dreamReportEmptyBody": "Dream maždaug kartą per valandą peržiūri, kas pasikeitė jūsų paskyroje.",
+    "dreamReportEmptyBody": "Dream etapą atlieka fone, kai susikaupia nauja veikla, arba bet kada, kai bakstelėsite „Vykdyti dabar“.",
     "dreamReportScheduled": "Suplanuota",
     "dreamReportManual": "Rankinis",
     "dreamReportFailed": "Nepavyko ({error})",
@@ -4656,6 +4656,7 @@
     "finishBackToHome": "Grįžti į pagrindinį",
     "conversationSummaryWhenItEnds": "Santrauka, kai šis pokalbis baigsis",
     "deviceUploadsWaitingOnServer": "Įkėlimai laukia serveryje",
+    "syncSectionUploaded": "Įkelta",
     "deviceUploadsWaitingOnServerSubtitle": "Jūsų garso įrašai saugūs jūsų įrenginyje arba telefone",
     "conversationSummaryThrough": "Santrauka iki {time}",
     "conversationRecentTranscript": "Naujausia transkripcija",
@@ -4933,6 +4934,8 @@
     "peopleDeletePartial": "Nepavyko ištrinti visų: {deleted}/{total} ištrinta. Bandykite dar kartą, kad ištrintumėte likusius.",
     "voiceProfileEndToTeach": "Omi šiuo metu įrašo pokalbį. Užbaikite jį: Omi išsaugos kaip įprastai, tada klausysis jūsų balso.",
     "voiceProfileEndAndTeach": "Baigti pokalbį ir mokyti",
+    "voiceProfileOmiPaused": "Jūsų Omi pristabdytas. Tęskite įrašymą, kad išmokytumėte Omi savo balso.",
+    "voiceProfileCouldNotResume": "Nepavyko tęsti įrašymo. Bandykite dar kartą.",
     "voiceProfileCouldNotEnd": "Nepavyko užbaigti pokalbio. Bandykite dar kartą.",
     "voiceSetupReadyEmpty": "Pokalbyje nurodykite žmogaus vardą, ir Omi išmoks atpažinti to žmogaus balsą",
     "storageOnThisPhone": "Šiame telefone",
@@ -5219,5 +5222,10 @@
     "projectUseTask": "Naudoti šią užduotį",
     "projectChooseTitle": "Pasirinkti užduotį",
     "projectCreatedFeedback": "Projektas sukurtas",
-    "taskProjectPickerTitle": "Projektas"
+    "taskProjectPickerTitle": "Projektas",
+    "syncDetailsWaitingToUpload": "Laukia įkėlimo",
+    "syncDetailsOnDeviceOnly": "Tik įrenginyje",
+    "dreamReportExplainer": "Dream tvarko jūsų paskyrą fone. Jis ištaiso rašybos klaidas ir klaidingai išgirstus vardus jūsų pokalbiuose, sujungia dubliuotus įrašus ir tai, apie ką kalbate, paverčia prisiminimais ir siūlomomis užduotimis.",
+    "dreamReportPassExplainer": "Kiekvienas vykdymas yra vienas etapas: viena patikra, kas paskyroje pasikeitė nuo paskutiniojo. Bet kokį Dream atliktą pakeitimą galite atšaukti skiltyje „Naujausi pakeitimai“.",
+    "googleTasksDueDateOnly": "Jūsų užduotys sinchronizuojamos su jūsų Google Tasks paskyra. Google Tasks išlaiko termino datą, bet ne laiką, todėl patys Omi priminimai vis tiek perspės jus nustatytu laiku."
 }

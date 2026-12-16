@@ -30,12 +30,14 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_conversation_smart_merge import UID as MERGE_UID, world  # noqa: F401
 from tests.unit.test_sync_reprocess_coalesce import state, sweep_query  # noqa: F401
 from utils.batch_pipeline import enrichment as batch_enrichment
+from utils.conversations import summary_delivery
 from utils.enrichment import callback  # noqa: F401 (heavy import at collection time, not in a test call)
 from utils.enrichment.admission import TRANSCRIPT_DECODE_FAILURES
 from utils.enrichment import consumer as consumer_module
 from utils.enrichment import custody
 from utils.enrichment import outbox as reprocess
 from utils.metrics_smart_merge import CONVERSATION_SMART_MERGE_REFRESH_TOTAL
+from utils.observability import batch_rollout
 from utils.sync.assignment_errors import SyncAssignmentConflict, SyncAssignmentConflictReason
 from utils.workers.consumer import run_push
 
@@ -78,6 +80,51 @@ def test_processed_delivery_retires_the_row(rows):
     assert KEY not in rows[0]
 
 
+@pytest.mark.parametrize('engine', ['go', 'python'])
+@pytest.mark.parametrize('committed', [False, True])
+def test_batch_session_replay_counts_only_the_first_summary_commit(rows, engine, committed, monkeypatch):
+    rows[0][KEY].update(batch_rollout_engine=engine, batch_rollout_accepted_at=1)
+    tracked = Mock()
+    monkeypatch.setattr(batch_rollout, 'observe_session', tracked)
+    callback = Mock(side_effect=Aborted('retry'))
+    for _ in range(4):
+        assert _deliver(rows, callback, now=max(10_000, rows[0][KEY]['due_at'])).outcome == 'retry'
+    tracked.assert_not_called()
+
+    def finish(*_):
+        if committed:
+            write = {'status': 'completed', 'summary_output_present': True}
+            receipt = summary_delivery.merge_result({}, write, 'u', now=10_100)
+            summary_delivery.emit(receipt)
+        return SUMMARY
+
+    assert _deliver(rows, finish, now=rows[0][KEY]['due_at']).outcome == 'done'
+    if committed:
+        tracked.assert_called_once_with(engine, 'ok')
+    else:
+        tracked.assert_not_called()
+    assert batch_rollout.SUMMARY_SOURCE.get() is None
+
+
+@pytest.mark.parametrize('engine', ['go', 'python'])
+@pytest.mark.parametrize('legacy', [False, True])
+def test_batch_session_ignores_recoverable_unreadable_park(rows, engine, legacy, monkeypatch):
+    rows[0][KEY].update(batch_rollout_engine=engine, batch_rollout_accepted_at=1)
+    tracked = Mock()
+    monkeypatch.setattr(batch_rollout, 'observe_session', tracked)
+    callback = Mock(side_effect=reprocess.TranscriptUnreadable())
+    if legacy:
+        token = rows[0][KEY]['task_token']
+        assert reprocess.run(KEY, token, callback, now=10_000.0) == 'held'
+        assert reprocess.run(KEY, token, callback, now=10_001.0) == 'stale'
+    else:
+        assert _deliver(rows, callback).outcome == 'discarded'
+        assert _deliver(rows, callback).outcome == 'stale'
+    assert rows[0][KEY]['dormant']
+    callback.assert_called_once()
+    tracked.assert_not_called()
+
+
 def test_first_summary_keeps_a_dormant_receipt(rows, monkeypatch):
     result = _deliver(rows, lambda *_: SUMMARY)
     assert result.outcome == 'done'
@@ -87,6 +134,26 @@ def test_first_summary_keeps_a_dormant_receipt(rows, monkeypatch):
     reprocess.mark('u', 'c', 'en', now=11_000)
     assert rows[0][KEY]['dormant'] is False
     assert rows[0][KEY]['expires_at'] is None
+
+
+@pytest.mark.parametrize('recovery', ['claim', 'sweep', 'old_receipt_claim', 'old_receipt_sweep'])
+def test_batch_session_unreadable_after_lost_ack_uses_the_summary_receipt(rows, sweep_query, monkeypatch, recovery):
+    row = rows[0][KEY]
+    row.update(batch_rollout_engine='go', batch_rollout_accepted_at=1)
+    claim = ENRICHMENT_OUTBOX.claim_key(KEY, row['task_token'], 120, now=10_000)
+    assert ENRICHMENT_OUTBOX.record_summary(claim)
+    assert rows[0][KEY]['summary_seen']
+    if recovery.startswith('old_receipt'):
+        rows[0][KEY].pop('summary_seen')
+    if recovery.endswith('sweep'):
+        assert reprocess.sweep(now=10_121, wake=lambda _: None)['repaired'] == 1
+        assert 'summary_seen_by' not in rows[0][KEY]
+    tracked = Mock()
+    monkeypatch.setattr(batch_rollout, 'observe_session', tracked)
+    callback = Mock(side_effect=reprocess.TranscriptUnreadable())
+    assert _deliver(rows, callback, now=10_121).outcome == 'discarded'
+    assert rows[0][KEY]['summary_seen']
+    tracked.assert_not_called()
 
 
 def test_callback_pending_is_a_409_retry_that_keeps_the_wake(rows, client, monkeypatch):

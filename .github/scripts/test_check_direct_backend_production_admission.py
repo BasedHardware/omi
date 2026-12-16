@@ -229,6 +229,11 @@ class DirectBackendProductionAdmissionTests(unittest.TestCase):
                 '.github/listen-evidence-control/.github/scripts/listen_overlay_evidence.py job',
                 '.github/scripts/listen_overlay_evidence.py job',
             ),
+            *(
+                (f'.github/listen-evidence-control/.github/scripts/listen_overlay_evidence.py {operation}',
+                 f'.github/scripts/listen_overlay_evidence.py {operation}')
+                for operation in ('apply-image-only', 'verify-image-only')
+            ),
             (
                 '      - name: Reconstruct evidence runtime before credentials',
                 '      - working-directory: candidate\n        name: Reconstruct evidence runtime before credentials',

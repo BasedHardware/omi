@@ -12558,7 +12558,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get dreamReportEmptyTitle => 'No passes yet';
 
   @override
-  String get dreamReportEmptyBody => 'Dream looks at what changed in your account about once an hour.';
+  String get dreamReportEmptyBody =>
+      'Dream runs a pass in the background once new activity builds up, or whenever you tap Run Now.';
 
   @override
   String get dreamReportScheduled => 'Scheduled';
@@ -15416,6 +15417,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Uploads waiting on the server';
 
   @override
+  String get syncSectionUploaded => 'Uploaded';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Your audio is safe on your device or phone';
 
   @override
@@ -16388,6 +16392,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'End Conversation and Teach';
+
+  @override
+  String get voiceProfileOmiPaused => 'Your Omi is paused. Resume recording to teach Omi your voice.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Couldn\'t resume recording. Try again.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Couldn\'t end the conversation. Try again.';
@@ -17459,4 +17469,22 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Project';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Waiting to upload';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'On-device only';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream tidies up your account in the background. It fixes typos and misheard names in your conversations, merges duplicates, and turns what you talk about into memories and suggested tasks.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Each run is a pass: one check over what changed in your account since the last one. You can undo any change Dream makes in Recent Changes.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Your tasks sync to your Google Tasks account. Google Tasks keeps the due date but not the time, so Omi\'s own reminders still alert you at the time you set.';
 }

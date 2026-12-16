@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/sync_state.dart';
+import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/wals/wal_syncs.dart';
@@ -45,6 +46,8 @@ class SyncDetailsSheet extends StatefulWidget {
 
 class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
   Timer? _freshness;
+  // Progress, device updates and the 15 s tick reuse the count while uploads, holds and account are unchanged.
+  late final _stalledRecordings = stalledRecordingCount(() => widget.sync.displaySortedWals);
 
   @override
   void initState() {
@@ -64,8 +67,13 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
     final device = widget.device;
     final l = context.l10n;
     final amounts = SyncPipelineAmounts.fromPending(sync.derivedWals.pendingWork);
+    // Cloud copies being checked plus phone-only copies linked to a saved conversation.
+    final backupSeconds = amounts.checkingSeconds + sync.derivedWals.phoneBackupSeconds;
     final state = sync.syncState;
     final uploadedFiles = uploadsAwaitingResults(sync.uploadedWals);
+    final views = sync.derivedWals;
+    final stalledCount =
+        _stalledRecordings.of(views, (uid: SharedPreferencesUtil().uid, heldRevision: views.heldRevision));
     String dur(int seconds) => OmiDuration.compact(seconds, l);
 
     final firmware = WalSyncs.resolveDiscoveryFirmware(
@@ -90,24 +98,30 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
       onDevice = dur(backlog.seconds);
     }
 
+    // The user's pipeline only: pendant, upload, transcription, plus untranscribed phone-only audio.
+    // Backup copies of saved conversations are internal custody (ruling David 2026-12-14): they
+    // are never shown as waiting, only exported for support. A server or account error is named
+    // as one instead of reading as audio waiting to upload.
+    final stalledLine =
+        stalledCount > 0 ? (l.deviceUploadsWaitingOnServer, l.captureRecordingsCount(stalledCount)) : null;
     final rightNow = <(String, String)>[
       (l.syncDetailsYourOmi, device.isConnected ? l.connected : l.disconnected),
-      (l.syncDetailsWaitingOnOmi, onDevice),
-      // Copies of conversations the server already created are their own calm line, so a
-      // backlog of copies never reads as hours of missing audio. A server or account error is
-      // named as one instead of reading as audio waiting on the phone.
+      (l.storageOnYourOmi, onDevice),
       (
         sync.uploadsFailing && amounts.waitingOnPhoneSeconds > 0
             ? l.syncDetailsCouldNotUpload
-            : l.syncDetailsWaitingOnPhone,
+            : l.syncDetailsWaitingToUpload,
         dur(amounts.waitingOnPhoneSeconds)
       ),
-      if (sync.hasPhoneOnlyPending)
-        (l.onDeviceAudioWaiting, sync.phoneOnlyPendingSeconds > 0 ? dur(sync.phoneOnlyPendingSeconds) : l.unknown),
-      if (amounts.checkingSeconds > 0) (l.syncDetailsBeingChecked, dur(amounts.checkingSeconds)),
       (l.syncDetailsTranscribing, dur(amounts.processingSeconds)),
+      // Uploads past their confirmation window are out of every amount above; count them apart, as
+      // the list's rows do. The file count stays in the support lines below.
+      if (stalledLine != null) stalledLine,
+      if (sync.hasPhoneOnlyPending)
+        (l.syncDetailsOnDeviceOnly, sync.phoneOnlyPendingSeconds > 0 ? dur(sync.phoneOnlyPendingSeconds) : l.unknown),
     ];
     final forSupport = <(String, String)>[
+      if (backupSeconds > 0) (l.syncDetailsBeingChecked, dur(backupSeconds)),
       if (speed != null && speed > 0) (l.syncDetailsTransferSpeed, '${speed.toStringAsFixed(speed < 10 ? 1 : 0)} KB/s'),
       (l.syncDetailsAudioFiles, '${sync.allWals.length}'),
       if (uploadedFiles > 0) (l.syncDetailsUploadedFilesAwaitingResults, '$uploadedFiles'),
@@ -121,7 +135,13 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
         children: [
           OmiSettingsGroup(
             header: l.syncDetailsRightNow,
-            children: [for (final (k, v) in rightNow) OmiSettingsRow(title: k, value: v, showChevron: false)],
+            children: [
+              for (final (k, v) in rightNow)
+                // The longer status stacks its count beneath it, so neither is cut off at large text sizes.
+                (k, v) == stalledLine
+                    ? OmiSettingsRow(title: k, subtitle: v, showChevron: false)
+                    : OmiSettingsRow(title: k, value: v, showChevron: false),
+            ],
           ),
           const SizedBox(height: OmiSpacing.xl),
           OmiButton(

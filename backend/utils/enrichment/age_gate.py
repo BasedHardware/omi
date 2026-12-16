@@ -10,10 +10,8 @@ import uuid
 from config import enrichment as enrichment_config
 from config.summary_guarantee import first_week_open
 from config import held_backlog
-from utils.enrichment import held_backlog as summary_pilot
 
 logger = logging.getLogger(__name__)
-reserve_held = summary_pilot.reserve
 REASON = 'age_gate_72h'
 LIVE_CUSTODY_DEFERRALS = ('pending_live_bridge', 'open_live_target')
 

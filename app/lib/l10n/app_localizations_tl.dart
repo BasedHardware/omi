@@ -12674,7 +12674,8 @@ class AppLocalizationsTl extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Wala pang pass';
 
   @override
-  String get dreamReportEmptyBody => 'Tinitingnan ng Dream ang mga nagbago sa account mo mga isang beses kada oras.';
+  String get dreamReportEmptyBody =>
+      'Nagsasagawa ang Dream ng isang pass sa background kapag naiipon na ang bagong aktibidad, o tuwing tina-tap mo ang Patakbuhin Ngayon.';
 
   @override
   String get dreamReportScheduled => 'Naka-iskedyul';
@@ -15552,6 +15553,9 @@ class AppLocalizationsTl extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Mga upload na naghihintay sa server';
 
   @override
+  String get syncSectionUploaded => 'Na-upload';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Ligtas ang iyong audio sa iyong device o phone';
 
   @override
@@ -16538,6 +16542,13 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Tapusin ang Pag-uusap at Magturo';
+
+  @override
+  String get voiceProfileOmiPaused =>
+      'Naka-pause ang iyong Omi. Ipagpatuloy ang pag-record para ituro sa Omi ang boses mo.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Hindi naipagpatuloy ang pag-record. Subukan ulit.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Hindi natapos ang pag-uusap. Subukan ulit.';
@@ -17632,4 +17643,22 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Proyekto';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Naghihintay na i-upload';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Sa device lamang';
+
+  @override
+  String get dreamReportExplainer =>
+      'Inaayos ng Dream ang iyong account sa background. Tinatama nito ang mga typo at mga pangalang narinig nang mali sa iyong mga conversation, pinagsasama ang mga duplicate, at ginagawang mga alaala at mga mungkahing gawain ang iyong mga pinag-uusapan.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Ang bawat run ay isang pass: isang pag-check kung ano ang nagbago sa iyong account mula noong huli. Maaari mong i-undo sa Mga Kamakailang Pagbabago ang anumang pagbabagong ginawa ng Dream.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Ang iyong mga gawain ay naka-sync sa iyong Google Tasks account. Pinapanatili ng Google Tasks ang due date ngunit hindi ang oras, kaya patuloy na mag-aalerto sa iyo ang mga reminder ng mismong Omi sa oras na itinakda mo.';
 }

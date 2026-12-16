@@ -239,7 +239,7 @@ def test_v3_short_path_obeys_content_minimum(monkeypatch):
     monkeypatch.setattr(process, 'is_release_probe_uid', lambda uid: False)
     monkeypatch.setattr(process, 'content_minimum', lambda *a, **kw: minimum)
     monkeypatch.setattr(process, 'noise_hidden_from_home', lambda *a, **kw: False)
-    monkeypatch.setattr(process.v3_service.models, 'short_tasks', lambda *a: pytest.fail('noise bought tasks'))
+    monkeypatch.setattr(process.v3_service.models, 'short_tasks', lambda *a, **kw: pytest.fail('noise bought tasks'))
     row = Conversation(
         id='c',
         created_at=AT,
@@ -267,7 +267,7 @@ def test_short_threshold_and_covered_summary(monkeypatch, word, words, covered, 
     monkeypatch.setattr(process, 'selected_summary_app', lambda *a: False)
     calls = []
     monkeypatch.setattr(
-        process.v3_service.models, 'short_tasks', lambda uid, row: calls.append(row.id) or row.structured
+        process.v3_service.models, 'short_tasks', lambda uid, row, tz=None: calls.append(row.id) or row.structured
     )
     row = Conversation(
         id='c',
@@ -507,7 +507,9 @@ def real_notes_seam(monkeypatch):
     monkeypatch.setattr(process, 'is_release_probe_uid', lambda *a: False)
     monkeypatch.setattr(process, 'content_minimum', lambda *a, **k: pytest.fail('intent took content minimum'))
     monkeypatch.setattr(process, 'quiet_minimum', lambda *a, **k: pytest.fail('intent took quiet minimum'))
-    monkeypatch.setattr(process.v3_service.models, 'short_tasks', lambda *a: pytest.fail('intent took short path'))
+    monkeypatch.setattr(
+        process.v3_service.models, 'short_tasks', lambda *a, **kw: pytest.fail('intent took short path')
+    )
     monkeypatch.setattr(process.notification_db, 'get_user_time_zone', lambda *a: 'UTC')
     monkeypatch.setattr(process, 'resolve_output_language', lambda *a: 'en')
     monkeypatch.setattr(process, 'selected_summary_app', lambda *a: False)
@@ -1235,7 +1237,7 @@ async def test_background_outline_sends_same_lane_and_explicit_cache_prefix(monk
         assert cache_keys[0] != cache_keys[1]
 
 
-def test_outline_only_budgets_finished_automatic_stretches_with_publication_headroom():
+def test_outline_budgets_finished_automatic_stretches_within_publication_headroom_or_overdue():
     from time import monotonic
 
     now = datetime.now(timezone.utc)
@@ -1245,7 +1247,17 @@ def test_outline_only_budgets_finished_automatic_stretches_with_publication_head
     assert service._outline_flex_budget(group, None) == 0
     assert service._outline_flex_budget({**group, 'finished': False}, budget_deadline) == 0
     assert service._outline_flex_budget({**group, 'manual_end': True}, budget_deadline) == 0
-    assert service._outline_flex_budget({**group, 'end': now - timedelta(hours=2)}, budget_deadline) < 0
+    near_deadline = {**group, 'end': now - timedelta(hours=2) + timedelta(seconds=45)}
+    assert service._outline_flex_budget(near_deadline, budget_deadline) < 45_000
+    assert service._outline_route(near_deadline, budget_deadline)[1] == 'publication_deadline'
+    # Past close + 2h nothing is left to protect: a re-outline of an older stretch gets the full pass window.
+    overdue = {**group, 'end': now - timedelta(hours=26)}
+    assert 99_000 < service._outline_flex_budget(overdue, budget_deadline) <= 100_000
+    assert service._outline_route(overdue, budget_deadline)[1] == 'flex'
+    assert service._outline_route(group, monotonic() + 30)[1] == 'pass_window'
+    assert service._outline_route(group, None)[1] == 'not_background'
+    assert service._outline_route({**group, 'finished': False}, budget_deadline)[1] == 'unfinished'
+    assert service._outline_route({**group, 'manual_end': True}, budget_deadline)[1] == 'manual_end'
 
 
 @pytest.mark.asyncio

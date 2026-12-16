@@ -10,6 +10,16 @@ serviceAccountName: batch-pipeline-worker
 gcpServiceAccount: batch-pipeline-worker@based-hardware.iam.gserviceaccount.com
 bucket: based-hardware-batch-pipeline-staging
 audioDerivedBucket: "omi-audio-derived-uc1"
+# SCA-5987 Track 1A: authorize-compute only. On backend-sync it queues behind sync-local-files retries
+# (dispatch_admission p50 2.72 s). Rollback: worker-env-primary CAS to unset, then "" here.
+admissionApiUrl: https://backend-integration-hhibjajaja-uc.a.run.app
+# SCA-5987 PR B: reviewed production value. The image roll carries no env; Release moves it from unset
+# to "true" with worker-env-primary after the speculative route serves. Rollback: the same writer to unset.
+dispatchReceiptsEnabled: "true"
+# SCA-5987 PR C: reviewed production window, David 2026-12-16 (SCA-5987 01a27fc9). The value is preserved
+# from the live Deployment, so Release moves it from unset to "60" with worker-env-primary; an open window
+# takes precedence over dispatch receipts. Rollback: the same writer to unset.
+dispatchGrantMaxAgeSeconds: "60"
 audioCanonicalRegionalBucket: omi-audio-canonical-uc1
 dataPlaneProject: based-hardware
 # SCA-6184 cutover: the region-moved database. Rollback: "" ((default) nam5).
@@ -128,6 +138,10 @@ worker:
     - BATCH_PIPELINE_PROTECTED_SHARE_ENABLED
     - BATCH_PIPELINE_PROTECTED_SHARE_PERCENT
     - ROLLOUT_POD_TEMPLATE_HASH
+    # SCA-5987 PR B: activation and rollback belong to worker-env-primary; a Helm deploy keeps the live value.
+    - BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED
+    # SCA-5987 PR C: the grant window is off until David's recorded decision; only worker-env-primary moves it.
+    - BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS
   # Without live state, require a private binding before the pod can start.
   uidAllowlist:
     value: null
@@ -139,7 +153,7 @@ worker:
   inputExpiringEnabled: true
   BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED: "off"
   BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED: "off"
-  BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: "off"
+  BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED: "true"
   # Two pump processes share each L4 (cl2-gpueff 2026-11-04, data/run-2026-11-04-gpueff
   # in omi-workspace): prod is claim-path bound (GPU util 16%, ~1.6 units per
   # 3.2s pull), so a second independent pump doubles concurrent claims per GPU.

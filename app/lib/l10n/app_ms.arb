@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "Belum ada yang baharu untuk disemak.",
     "dreamReportLoadFailed": "Tidak dapat memuatkan laporan Dream.",
     "dreamReportEmptyTitle": "Belum ada pusingan",
-    "dreamReportEmptyBody": "Dream menyemak perubahan dalam akaun anda kira-kira setiap jam.",
+    "dreamReportEmptyBody": "Dream menjalankan satu pusingan di latar belakang apabila aktiviti baharu terkumpul, atau setiap kali anda ketik Jalankan Sekarang.",
     "dreamReportScheduled": "Berjadual",
     "dreamReportManual": "Manual",
     "dreamReportFailed": "Gagal ({error})",
@@ -4656,6 +4656,7 @@
     "finishBackToHome": "Kembali ke Laman Utama",
     "conversationSummaryWhenItEnds": "Ringkasan apabila perbualan ini tamat",
     "deviceUploadsWaitingOnServer": "Fail yang dimuat naik sedang menunggu pada pelayan",
+    "syncSectionUploaded": "Dimuat naik",
     "deviceUploadsWaitingOnServerSubtitle": "Audio anda selamat pada peranti atau telefon anda",
     "conversationSummaryThrough": "Ringkasan sehingga {time}",
     "conversationRecentTranscript": "Transkrip terkini",
@@ -4933,6 +4934,8 @@
     "peopleDeletePartial": "Tidak dapat memadam semua orang: {deleted}/{total} dipadam. Cuba lagi untuk yang selebihnya.",
     "voiceProfileEndToTeach": "Omi sedang merakam perbualan sekarang. Tamatkannya dan Omi akan menyimpannya seperti biasa, kemudian mendengar suara anda.",
     "voiceProfileEndAndTeach": "Tamatkan Perbualan dan Ajar",
+    "voiceProfileOmiPaused": "Omi anda dijeda. Sambung rakaman untuk mengajar Omi suara anda.",
+    "voiceProfileCouldNotResume": "Tidak dapat menyambung rakaman. Cuba lagi.",
     "voiceProfileCouldNotEnd": "Tidak dapat menamatkan perbualan. Cuba lagi.",
     "voiceSetupReadyEmpty": "Namakan seseorang dalam perbualan dan Omi akan mempelajari suaranya",
     "storageOnThisPhone": "Pada telefon ini",
@@ -5219,5 +5222,10 @@
     "projectUseTask": "Guna tugasan ini",
     "projectChooseTitle": "Pilih Tugasan",
     "projectCreatedFeedback": "Projek dicipta",
-    "taskProjectPickerTitle": "Projek"
+    "taskProjectPickerTitle": "Projek",
+    "syncDetailsWaitingToUpload": "Menunggu untuk dimuat naik",
+    "syncDetailsOnDeviceOnly": "Pada peranti sahaja",
+    "dreamReportExplainer": "Dream mengemas akaun anda di latar belakang. Ia membetulkan kesalahan taip dan nama yang salah didengar dalam perbualan anda, menggabungkan pendua, dan menukar apa yang anda bincangkan kepada kenangan dan tugas yang dicadangkan.",
+    "dreamReportPassExplainer": "Setiap pelaksanaan adalah satu pusingan: satu semakan terhadap apa yang berubah dalam akaun anda sejak yang sebelumnya. Anda boleh buat asal sebarang perubahan yang dibuat oleh Dream dalam Perubahan Terkini.",
+    "googleTasksDueDateOnly": "Tugas anda disegerakkan ke akaun Google Tasks anda. Google Tasks menyimpan tarikh akhir tetapi bukan masa, jadi peringatan Omi sendiri masih memberi amaran kepada anda pada masa yang anda tetapkan."
 }

@@ -2,6 +2,19 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
+## Correcting an early title from the first notes
+
+`CONVERSATIONS_V3_NOTES_RETITLE` (default on): the first notes pass on a derived, title-locked card with
+150+ words, no late rewrite and no user curation takes the notes model's proposed title when the overview
+supports it and shares no topic word with the old one. The transaction rechecks the stored row (a manual
+edit wins) and records `first_notes_correction`. No extra model call. [Note](changes/2026-12-15-v3-first-notes-title.md).
+
+## Daily synthesis coverage
+
+`CONVERSATIONS_V3_DAILY_RECALL` (default on): omitted runs of 3+ episodes, episodes of 30+ minutes and
+money episodes get a free highlight or an overview mention; extra threads fold into the last of ten
+highlights. `off` restores the old guard and cutoff. [Note](changes/2026-12-15-v3-daily-recall.md).
+
 ## Manual End and builder lock contention
 
 The per-account `end_lock_priority` rule defaults off and applies to manual End deliveries on the
@@ -49,6 +62,9 @@ later, the builder also updates eligible short cards already loaded in that pass
 be complete and have at least 150 of its own word units for that update. A short card keeps its
 classification reason and owes no conversation-created delivery. Media and recognized background stay hidden.
 Set `CONVERSATIONS_V3_HOME_FRAGMENT_FILTER=off` to restore the previous short-card rules on subsequent passes.
+A completed titled automatic card that Home has listed for more than 24 hours stays listed when its window is
+rebuilt, whatever these rules say, unless other listed cards show at least half of its words
+([note](changes/2026-12-14-v3-settled-cards-stay.md); off: `CONVERSATIONS_V3_KEEP_SETTLED_CARDS=off`).
 
 Late speech can join a published card under `CONVERSATIONS_V3_ABSORB_LATE_SPEECH`. Estimated times need a
 shared original WAL or an explicit relative clock run, except for a corroborated safety copy wholly inside
@@ -103,7 +119,7 @@ to restore the previous cut and silence rules; rows already written keep their b
 Server-only reliability flag `manual_end_landing_wake` defaults off. An admitted owner's earliest
 held cut can get one immediate wake when its last awaited batch transcript projects. The
 authenticated reconcile task carries optional `finish_landed_at` (UTC timestamp of the triggering
-speech commit); it uses the existing builder queue or the user queue when stage queues are enabled.
+speech commit); it uses `conversations-v3-user` (falling back to `conversations-v3` on enqueue failure).
 Timed wakes and the sweep still cover missing signals. Deactivate the flag to stop new landing-wake dispatches. See [the change note](./changes/2026-11-30-v3-manual-end-landing-wake.md).
 
 `CONVERSATIONS_V3_FINISH_NO_POINTER` defaults to `on`. When the existing in-progress
@@ -372,11 +388,11 @@ See the [outline recovery follow-up](./changes/2026-12-10-v3-outline-recovery-re
 Its reconcile deliveries use `name_class="outline_open"` in the
 [delivery counter](./changes/2026-12-11-v3-outline-recovery-delivery-attribution.md).
 
-The `/v1/conversations-v3/reconcile` and `/v1/conversations-v3/backfill` Cloud Tasks
-routes answer retryable provider faults with HTTP 409 `dependency_warming`; Cloud Tasks
+The `/v1/conversations-v3/reconcile`, `/v1/conversations-v3/memory` and `/v1/conversations-v3/backfill`
+Cloud Tasks routes answer retryable provider faults with HTTP 409 `dependency_warming`; Cloud Tasks
 uses queue backoff and ignores `Retry-After`. A typed retryable 503 from the shared
 composition boundary is translated without a second metric. Owner-busy on native
-manual-ready reconcile and backfill answers 409 `locked`; ordinary background
+manual-ready reconcile, memory (`lock`/`claim`) and backfill answers 409 `locked`; ordinary background
 reconcile acknowledges `busy` with HTTP 200 while another pass owns the work. The
 `CONVERSATION_PROCESSING_RETRYABLE_PROVIDER_FAILURE_ENABLED` switch defaults to on;
 off restores the generic 500 provider-failure path. Synchronous mobile processing

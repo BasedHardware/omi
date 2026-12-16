@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "Zatiaľ nie je čo nové skontrolovať.",
     "dreamReportLoadFailed": "Správu Dream sa nepodarilo načítať.",
     "dreamReportEmptyTitle": "Zatiaľ žiadne behy",
-    "dreamReportEmptyBody": "Dream približne raz za hodinu skontroluje, čo sa vo vašom účte zmenilo.",
+    "dreamReportEmptyBody": "Dream vykoná priebeh na pozadí, keď sa nazbiera dosť novej aktivity, alebo vždy, keď ťuknete na Spustiť teraz.",
     "dreamReportScheduled": "Naplánované",
     "dreamReportManual": "Ručne",
     "dreamReportFailed": "Zlyhalo ({error})",
@@ -4656,6 +4656,7 @@
     "finishBackToHome": "Späť domov",
     "conversationSummaryWhenItEnds": "Zhrnutie po skončení tohto rozhovoru",
     "deviceUploadsWaitingOnServer": "Nahrávky čakajúce na serveri",
+    "syncSectionUploaded": "Nahrané",
     "deviceUploadsWaitingOnServerSubtitle": "Vaše zvukové nahrávky sú v bezpečí na zariadení alebo telefóne",
     "conversationSummaryThrough": "Zhrnutie do {time}",
     "conversationRecentTranscript": "Najnovší prepis",
@@ -4933,6 +4934,8 @@
     "peopleDeletePartial": "Nepodarilo sa odstrániť všetkých: odstránené {deleted}/{total}. Skúste to znova a odstráňte zvyšok.",
     "voiceProfileEndToTeach": "Omi práve nahráva konverzáciu. Ukončite ju a Omi ju uloží ako zvyčajne, potom začne počúvať váš hlas.",
     "voiceProfileEndAndTeach": "Ukončiť konverzáciu a naučiť Omi",
+    "voiceProfileOmiPaused": "Váš Omi je pozastavený. Obnovte nahrávanie, aby ste Omi naučili svoj hlas.",
+    "voiceProfileCouldNotResume": "Nahrávanie sa nepodarilo obnoviť. Skúste to znova.",
     "voiceProfileCouldNotEnd": "Konverzáciu sa nepodarilo ukončiť. Skúste to znova.",
     "voiceSetupReadyEmpty": "Vyslovte meno niekoho počas rozhovoru a Omi sa naučí rozpoznávať hlas tejto osoby",
     "storageOnThisPhone": "V tomto telefóne",
@@ -5219,5 +5222,10 @@
     "projectUseTask": "Použiť túto úlohu",
     "projectChooseTitle": "Vybrať úlohu",
     "projectCreatedFeedback": "Projekt bol vytvorený",
-    "taskProjectPickerTitle": "Projekt"
+    "taskProjectPickerTitle": "Projekt",
+    "syncDetailsWaitingToUpload": "Čaká na nahranie",
+    "syncDetailsOnDeviceOnly": "Iba v zariadení",
+    "dreamReportExplainer": "Dream vám na pozadí dáva účet do poriadku. Opravuje preklepy a zle počuté mená vo vašich konverzáciách, spája duplikáty a mení to, o čom hovoríte, na spomienky a navrhované úlohy.",
+    "dreamReportPassExplainer": "Každé spustenie je jeden priebeh: jedna kontrola toho, čo sa vo vašom účte zmenilo od posledného priebehu. Každú zmenu, ktorú Dream vykoná, môžete vrátiť v Posledných zmenách.",
+    "googleTasksDueDateOnly": "Vaše úlohy sa synchronizujú s vaším účtom Google Tasks. Google Tasks uchováva dátum splatnosti, ale nie čas, takže vlastné pripomienky Omi vás aj naďalej upozornia v čase, ktorý ste nastavili."
 }

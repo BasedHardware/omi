@@ -12606,7 +12606,8 @@ class AppLocalizationsNl extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Nog geen rondes';
 
   @override
-  String get dreamReportEmptyBody => 'Dream bekijkt ongeveer elk uur wat er in je account is veranderd.';
+  String get dreamReportEmptyBody =>
+      'Dream voert op de achtergrond een ronde uit zodra er nieuwe activiteit is opgebouwd, of telkens als je op Nu uitvoeren tikt.';
 
   @override
   String get dreamReportScheduled => 'Gepland';
@@ -15472,6 +15473,9 @@ class AppLocalizationsNl extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Uploads die op de server wachten';
 
   @override
+  String get syncSectionUploaded => 'Geüpload';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Je audio is veilig op je apparaat of telefoon';
 
   @override
@@ -16450,6 +16454,12 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Gesprek beëindigen en leren';
+
+  @override
+  String get voiceProfileOmiPaused => 'Je Omi staat op pauze. Hervat de opname om Omi je stem te leren.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'De opname kon niet worden hervat. Probeer het opnieuw.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Het gesprek kon niet worden beëindigd. Probeer het opnieuw.';
@@ -17536,4 +17546,22 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Project';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Wacht op upload';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Alleen op apparaat';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream ruimt je account op de achtergrond op. Het corrigeert typfouten en verkeerd gehoorde namen in je gesprekken, voegt duplicaten samen en zet wat je bespreekt om in herinneringen en voorgestelde taken.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Elke uitvoering is een ronde: één controle van wat er sinds de vorige keer in je account is gewijzigd. Je kunt elke wijziging die Dream aanbrengt ongedaan maken in Recente wijzigingen.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Je taken worden gesynchroniseerd met je Google Tasks-account. Google Tasks bewaart alleen de vervaldatum, niet de tijd, dus de eigen herinneringen van Omi waarschuwen je alsnog op de door jou ingestelde tijd.';
 }

@@ -3,7 +3,7 @@
 import hashlib
 from dataclasses import dataclass
 import math
-from config import batch_idle_backlog
+from config import batch_pipeline_ambient as ambient, batch_idle_backlog
 
 import logging
 import random
@@ -26,6 +26,7 @@ from config.batch_pipeline import (
     FRESH_CAPTURE_LAG_SECONDS,
     SCHEDULER_SHARDS,
     control_candidate_fanout,
+    fresh_gpu_priority_enabled,
     pull_busy_borrow_enabled,
     pull_multi_lease_enabled,
     scheduler_control_key,
@@ -50,6 +51,7 @@ from utils.batch_pipeline.packing_counterfactual import job_observation, sampled
 from utils.batch_pipeline.control import activate, consume_frontier_hint, field, migrate_legacy, read_control
 from utils.batch_pipeline.errors import error_site_field, validate_worker_failure
 from utils.batch_pipeline.held_terminal import retained_digest_changed_held
+from utils.batch_pipeline.input_retention import sync_input_age_deleted
 from utils.batch_pipeline.retry_policy import quarantine_job, expire_lease, observe_recovery
 from config.backlog_state_machine import MAX_HELD_REDRIVES, held_redrive_budget_enabled, held_redrive_counter_enabled
 from database import batch_pipeline_allowance_hold as allowance_hold
@@ -98,9 +100,20 @@ def owner_key(owner_id: str) -> str:
     return hashlib.sha256(owner_id.encode()).hexdigest()
 
 
+def _keep_fresh(job: dict) -> bool:
+    return job.get('fresh_capture') is True and job['priority'] == Priority.FRESH and fresh_gpu_priority_enabled()
+
+
 def _append(tx: Transaction, control: dict, job: dict, *, admitting: bool = False) -> None:
-    if not admitting and job.get('admitted_priority', 0) > job['priority']:
-        job['priority'] = job['admitted_priority']  # A promotion (fresh_class) covers the first wait only.
+    if not job.get('idle_backlog') and ambient.late(job) and fresh_gpu_priority_enabled():
+        if job['priority'] != Priority.DEEP:
+            job.setdefault('admitted_priority', job['priority'])
+            job['priority'] = int(Priority.DEEP)
+    elif not admitting and job.get('admitted_priority', 0) > job['priority']:
+        # A genuine fresh promotion survives retries, holds and restarts.
+        # Other promotions still cover only the first wait.
+        if not _keep_fresh(job):
+            job['priority'] = job['admitted_priority']
     queue_key = f"{job['priority']}_{job['owner_key']}"
     queue = tx.get('queues', queue_key) or {'head': '', 'tail': '', 'deficit': 0.0, 'continuing': False}
     ring = control['rings'][str(job['priority'])]
@@ -294,7 +307,7 @@ def requeue_due_retry(tx: Transaction, job: dict, now: float, *, priority: int |
         return None
     if allowance_hold.enabled() and allowance_hold.park(tx, job, now):
         return 'allowance_parked'
-    if priority is not None and int(priority) > job['priority']:
+    if priority is not None and int(priority) > job['priority'] and not _keep_fresh(job):
         job.setdefault('admitted_priority', job['priority'])
         job['priority'] = int(priority)
     control = read_control(tx, scheduler_control_key(job['owner_key']))
@@ -343,9 +356,18 @@ class Scheduler:
         park_allowance: bool = False,
         service_priority=None,
         reserved_recording: bool = False,
+        recording_end: float | None = None,
+        deliberate_finish: bool = False,
+        silence_result: WorkResult | None = None,
     ) -> bool:
         if item.priority == Priority.BACKLOG or service_priority == Priority.BACKLOG:
             raise ValueError('only held audio may enter the idle backlog')
+        if silence_result is not None and (
+            item.requires_compute_admission
+            or silence_result.segment_id != item.segment_id
+            or silence_result.outcome != 'silence'
+        ):
+            raise ValueError('intake result must be a fenced zero-compute silence result')
         if getattr(item, 'source_alias_of', None):
             raise ValueError('source aliases cannot enter paid queues')
         if item.shadow:
@@ -398,15 +420,24 @@ class Scheduler:
             # Merge class only: fresh rows commit ahead of the owner's catch-up backlog.
             'fresh_capture': now - item.capture_at - item.duration_seconds <= FRESH_CAPTURE_LAG_SECONDS,
         }
-        parked = (
+        if recording_end is not None:
+            job['record_finished_at'] = recording_end
+        if deliberate_finish:
+            job['deliberate_finish'] = True
+        sync_input_age_deleted(job)
+        if silence_result is not None:
+            job.update(state='result_ready', result=silence_result.to_dict(), ready_at=now)
+            job.pop('compute_decision')
+            job['intake_vad_speech_seconds'] = 0.0
+            tx.put('jobs', item.segment_id, job)
+        elif not (
             park_allowance
             and not previous
             and item.requires_compute_admission
             and policy.stt_route == 'parakeet'
             and policy.provider_reason != 'byok'
             and allowance_hold.park(tx, job, now, at_intake=True)
-        )
-        if not parked:
+        ):
             if service_priority is not None and int(service_priority) < int(item.priority):
                 # Served ahead of its class; identity, spending and enrichment keep the admitted one.
                 job.update(admitted_priority=int(item.priority), priority=int(service_priority))
@@ -444,7 +475,10 @@ class Scheduler:
         # already read; the kill switch restores one lease per transaction.
         multi = pull_multi_lease_enabled()
         borrow = borrow_when_fresh_busy and pull_busy_borrow_enabled()
-        protected = protected_share.enabled()
+        # Protected share can put a day-old DEEP row ahead of RECENT work.
+        # In idle-only mode both foreground classes must clear first.
+        idle_deep = ambient.idle_only() and fresh_gpu_priority_enabled()
+        protected = not idle_deep and protected_share.enabled()
         discovery_budget = [protected_share.READY_OWNER_BUDGET, 0, protected_share.READY_OWNER_BUDGET]
         service_plan = {}
         while len(result) < limit:
@@ -461,6 +495,8 @@ class Scheduler:
                     discovery_budget=discovery_budget,
                     service_plan=service_plan,
                     backlog_ok=not result and batch_idle_backlog.enabled(),
+                    deep_idle=idle_deep,
+                    deep_ok=not result or result[0].item.priority == Priority.DEEP,
                     service_slots=min(backfill_budget, limit - len(result)),
                 )
             except Exception as error:
@@ -581,6 +617,8 @@ class Scheduler:
         service_plan: dict | None = None,
         service_slots=0,
         backlog_ok=False,
+        deep_idle=False,
+        deep_ok=True,
     ) -> list[LeasedWork]:
         if discovery_budget is None:
             discovery_budget = [0, 0, 0]
@@ -591,7 +629,8 @@ class Scheduler:
         phases = self._service_phases(protected, service_plan, service_slots or max_backfill)
         higher_busy = False
         for priority, protected_phase in chain(phases, [(Priority.BACKLOG, False)] if backlog_ok else []):
-            if priority == Priority.BACKLOG and higher_busy:
+            idle = priority == Priority.BACKLOG or (deep_idle and priority == Priority.DEEP)
+            if idle and (higher_busy or not deep_ok):
                 return []
             if priority != Priority.FRESH and not allow_backfill:
                 break
@@ -809,6 +848,22 @@ class Scheduler:
                             if job['segment_id'] != privacy_checked_segment:
                                 probe_queue_head(tx, job)
                             stage_in_transaction(tx, job, 'scheduler', candidates=candidates)
+                            # Move pre-rollout ready stock on its first visit, under
+                            # the same privacy fence, without consuming a lease.
+                            if (
+                                priority < Priority.DEEP
+                                and not job.get('idle_backlog')
+                                and ambient.late(job)
+                                and fresh_gpu_priority_enabled()
+                            ):
+                                queue['head'] = job['next']
+                                if not queue['head']:
+                                    queue.update(tail='', deficit=0.0, continuing=False)
+                                    ring.pop(0)
+                                tx.put('queues', queue_key, queue)
+                                _append(tx, control, job)
+                                tx.put('jobs', job['segment_id'], job)
+                                continue
                             allowed = _pool_allows(job, max_seconds)
                         except BatchPrivacyBlocked:
                             allowed, park = False, 'privacy'
@@ -1351,6 +1406,7 @@ class Scheduler:
             raise ValueError('verified missing-input repair required')
         control = read_control(tx, scheduler_control_key(job['owner_key']))
         job.update(state='ready', available_at=now, merge_pending=True, token='', lease_until=0.0)
+        sync_input_age_deleted(job)
         _append(tx, control, job)
         tx.put('jobs', job['segment_id'], job)
 

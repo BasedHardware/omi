@@ -12574,7 +12574,8 @@ class AppLocalizationsCs extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Zatím žádné průchody';
 
   @override
-  String get dreamReportEmptyBody => 'Dream zhruba jednou za hodinu zkontroluje, co se ve vašem účtu změnilo.';
+  String get dreamReportEmptyBody =>
+      'Dream spustí průchod na pozadí, jakmile se nahromadí nová aktivita, nebo vždy, když klepnete na Spustit nyní.';
 
   @override
   String get dreamReportScheduled => 'Naplánováno';
@@ -15431,6 +15432,9 @@ class AppLocalizationsCs extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Nahrávky čekající na serveru';
 
   @override
+  String get syncSectionUploaded => 'Nahráno';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Váš zvuk je v bezpečí na vašem zařízení nebo telefonu';
 
   @override
@@ -16404,6 +16408,12 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Ukončit konverzaci a učit';
+
+  @override
+  String get voiceProfileOmiPaused => 'Váš Omi je pozastaven. Obnovte nahrávání, abyste Omi naučili svůj hlas.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Nahrávání se nepodařilo obnovit. Zkuste to znovu.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Konverzaci se nepodařilo ukončit. Zkuste to znovu.';
@@ -17480,4 +17490,22 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekt';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Čeká na nahrání';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Pouze v zařízení';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream uklízí váš účet na pozadí. Opravuje překlepy a špatně vyslechnutá jména ve vašich konverzacích, slučuje duplicity a přeměňuje to, o čem mluvíte, na vzpomínky a navrhované úkoly.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Každé spuštění je jeden průchod: jedna kontrola toho, co se ve vašem účtu změnilo od posledního průchodu. Jakoukoli změnu, kterou Dream provede, můžete vrátit v Nedávných změnách.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Vaše úkoly se synchronizují s vaším účtem Google Tasks. Google Tasks uchovává datum splnění, ale ne čas, takže vás vlastní připomínky Omi i nadále upozorňují v čase, který jste nastavili.';
 }

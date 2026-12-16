@@ -78,6 +78,7 @@ from utils.batch_pipeline.recovery_disposition import (
 from utils.batch_pipeline.scheduler import owner_key
 from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, legacy_period, stamped_period
 from utils.batch_pipeline.input_retention import TERMINAL_SECONDS, age_deleted, staged_enqueue
+from config import batch_pipeline_ambient as ambient
 from utils.batch_pipeline.provider_stt_admission import (
     ELIGIBILITY_SOURCE_FIELD,
     ELIGIBILITY_SOURCE_OBSERVED,
@@ -668,13 +669,13 @@ def _wav(pcm: bytes) -> bytes:
     return output.getvalue()
 
 
-async def _vendor_words(service: str, wav: bytes, duration: float, language: str | None) -> Any:
-    """One awaited vendor call; failures become ``VendorCallFailure`` with a typed outcome."""
+async def _vendor_words(service: str, wav: bytes, duration: float, language: str | None, terms=None) -> Any:
+    """One vendor call; failures become ``VendorCallFailure``. ``terms`` reach Modulate only (no fee)."""
     if service == 'modulate':
         from utils.stt.modulate_batch import ModulateBatchError, modulate_batch_async
 
         try:
-            return await modulate_batch_async(wav, language=language, mark_fallback=True)
+            return await modulate_batch_async(wav, language=language, mark_fallback=True, custom_terms=terms)
         except ModulateBatchError as error:
             raise VendorCallFailure('provider', 'provider_failed', _MODULATE_OUTCOMES[error.kind]) from None
     if service == 'soniox':
@@ -740,6 +741,7 @@ async def transcribe_async(item: WorkItem, language: str | None, inspected: tupl
     """One vendor call, awaited on the event loop: Velma batch has no submit/poll mode, so the
     open request holds a socket, never an executor thread. No client retry (one paid POST)."""
     from utils.batch_pipeline.word_validation import validate_words
+    from utils.dream_vocabulary import batch_custom_terms
     from utils.stt.allowance_session import Operation, current, track
 
     pcm, duration, spans = inspected
@@ -748,10 +750,11 @@ async def transcribe_async(item: WorkItem, language: str | None, inspected: tupl
     scope = current.get()
     if scope is None or scope.uid != item.owner_id or scope.operation != f'batch-unit:{item.segment_id}':
         scope = Operation(item.owner_id, 'batch_provider', operation=f'batch-unit:{item.segment_id}', seconds=duration)
+    terms = await batch_custom_terms(item.owner_id) if service == 'modulate' else None
     try:
         async with track(scope):
             await scope.reserve_async(service)
-            response = await _vendor_words(service, _wav(pcm), duration, language)
+            response = await _vendor_words(service, _wav(pcm), duration, language, terms)
     except (RecoveryFailure, BatchPrivacyBlocked):
         raise
     except Exception:
@@ -1154,6 +1157,7 @@ class ProviderSttStage:
                 service,
                 segment_id,
                 slots,
+                idle_only=ambient.late(job),
                 adopt=bool(job.get('vendor_overflow')) and service == route.provider_service and not attempts,
             )
             for service in open_services
@@ -1195,7 +1199,7 @@ class ProviderSttStage:
             # No vendor call (invalid audio, or strict-VAD silence), or routing not armed: the
             # admitted vendor, no health gate, no hold (pre-D semantics). It still needs its slot.
             service = open_services[0]
-            if not self._take_slot(service, segment_id, slots):
+            if not self._take_slot(service, segment_id, slots, idle_only=ambient.late(job)):
                 return self._slot_wait(service)
         else:
             # A vendor that just refused unbilled (429, credits, client breaker) is not re-called on
@@ -1359,7 +1363,7 @@ class ProviderSttStage:
                 try:
                     # The slot first: a full vendor is not unhealthy (try the next one, else wait for
                     # a slot), and the half-open probe ``allows`` may hand out must lead to a call.
-                    if not self._take_slot(service, segment_id, slots):
+                    if not self._take_slot(service, segment_id, slots, idle_only=ambient.late(job)):
                         full.append(service)
                         continue
                     allowed, reason = self.health.allows(service)
@@ -1429,11 +1433,19 @@ class ProviderSttStage:
         except Exception:
             return False
 
-    def _take_slot(self, service: str, segment_id: str, slots: dict[str, float], *, adopt: bool = False) -> bool:
+    def _take_slot(
+        self, service: str, segment_id: str, slots: dict[str, float], *, adopt: bool = False, idle_only: bool = False
+    ) -> bool:
         acquire = getattr(self.health, 'acquire_slot', None)
         if acquire is None:
             return True
-        lease = acquire(service, segment_id, adopt=adopt, expected_lease=slots.get(service))
+        lease = acquire(
+            service,
+            segment_id,
+            adopt=adopt,
+            expected_lease=slots.get(service),
+            **({'idle_only': True} if idle_only else {}),
+        )
         if lease:
             slots[service] = lease
         return lease is not None

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ffi' as ffi;
 import 'package:path_provider/path_provider.dart';
 import 'package:disk_space_2/disk_space_2.dart';
+import 'package:omi/services/wals/silence_arm.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/mobile_batch_upload_hold.dart';
 import 'package:omi/services/wals/mobile_batch_vad.dart';
@@ -321,8 +322,11 @@ Future<void> _installMobileStandardBatch(CaptureProvider provider) async {
     // One wake for a phone file that is ready, held or not. In the background the coordinator drops a
     // periodic wake that arrives while a pass runs; the last file of a recording then waited for the watchdog.
     void wakeReady() => unawaited(coordinator.wake(WakeTrigger.mobileBatchReady));
+    unawaited(SilenceArm.prune(directory));
     final hold = MobileBatchUploadHold(
+      rememberArm: SilenceArm.remember,
       enabled: MobileBatchUploadHoldGate.enabled,
+      silenceEnabled: MobileBatchSilenceReleaseGate.enabled,
       foreground: coordinator.foregroundState.value,
       wake: wakeReady,
       transferInFlight: () => coordinator.hasInFlight,
@@ -347,6 +351,7 @@ Future<void> _installMobileStandardBatch(CaptureProvider provider) async {
     final lane = MobileStandardBatch(
       buffer: buffer,
       loadVad: SileroMobileBatchVad.load,
+      onSilenceChanged: hold.silenceChanged,
       hasCommittedIndexedEndPrefix: phone is LocalWalSyncImpl ? phone.hasCommittedIndexedEndPrefix : (_) => false,
       freeDiskBytes: () async {
         final mb = await DiskSpace.getFreeDiskSpaceForPath(directory.path);

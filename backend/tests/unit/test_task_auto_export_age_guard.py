@@ -18,11 +18,12 @@ os.environ.setdefault(
     "omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv",
 )
 
-from config.action_item_identity import AUTO_EXPORT_AGE_GUARD_ENV
+from config.action_item_identity import AUTO_EXPORT_AGE_GUARD_ENV, CREATION_AGE_GUARD_ENV
 from utils.conversations import action_item_refresh as refresh
 from utils.conversations import process_conversation
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.task_export_age import (
+    OMI_TASK_AUTO_CREATE_SKIPPED_TOTAL,
     OMI_TASK_AUTO_EXPORT_SKIPPED_TOTAL,
     conversation_ended_at,
     too_old_to_auto_export,
@@ -46,17 +47,31 @@ def conversation(**times):
     )
 
 
+class Recorded(list):
+    created: list
+
+
 @pytest.fixture
 def writer(monkeypatch):
-    """The real first-processing writer; every I/O seam recorded, submitted work run inline."""
+    """The real first-processing writer; every I/O seam recorded, submitted work run inline.
+
+    The export tests switch the creation guard off so an old conversation still creates its tasks.
+    """
     monkeypatch.delenv(AUTO_EXPORT_AGE_GUARD_ENV, raising=False)
+    monkeypatch.setenv(CREATION_AGE_GUARD_ENV, 'false')
     w = process_conversation
     monkeypatch.setattr(w.conversation_capture, 'canonical_conversation_fields', lambda *a, **k: {})
     for name in ('delete_action_item_vectors_batch', 'upsert_action_item_vectors_batch', 'emit_product_event'):
         monkeypatch.setattr(w, name, MagicMock())
     monkeypatch.setattr(w, 'send_action_item_data_message', MagicMock())
     monkeypatch.setattr(w, 'sync_action_item_reminder', MagicMock(), raising=False)
-    monkeypatch.setattr(w.action_items_db, 'create_action_items_batch', lambda uid, data, document_ids=None: ['t1'])
+    created = []
+
+    def create(uid, data, document_ids=None):
+        created.append(len(data))
+        return ['t1']
+
+    monkeypatch.setattr(w.action_items_db, 'create_action_items_batch', create)
     monkeypatch.setattr(w.action_items_db, 'delete_action_items_for_conversation', MagicMock())
     monkeypatch.setattr(w.action_items_db, 'get_action_items_by_conversation', lambda uid, cid, **kw: [])
     monkeypatch.setattr(
@@ -65,13 +80,14 @@ def writer(monkeypatch):
         lambda uid, ids: [{'id': i, 'description': 'Send the budget', 'completed': False} for i in ids],
     )
     monkeypatch.setattr(w, 'submit_with_context', lambda executor, fn, *args: fn(*args))
-    exports = []
+    exports = Recorded()
 
     async def export(uid, items):
         exports.append([item['id'] for item in items])
         return []
 
     monkeypatch.setattr(w, 'auto_sync_action_items_batch', export)
+    exports.created = created
     return exports
 
 
@@ -120,6 +136,52 @@ def test_switch_off_restores_export_of_old_conversations(writer, monkeypatch):
     monkeypatch.setenv(AUTO_EXPORT_AGE_GUARD_ENV, 'false')
     process_conversation._write_action_items('uid-1', conversation(finished_at=OLD))
     assert writer == [['t1']]
+
+
+def created_skips(trigger):
+    return OMI_TASK_AUTO_CREATE_SKIPPED_TOTAL.labels(trigger=trigger.value if trigger else 'none')._value.get()
+
+
+@pytest.mark.parametrize(
+    ('times', 'trigger', 'created'),
+    [
+        ({'finished_at': OLD}, ProcessingTrigger.CAPTURE_END, False),
+        ({'finished_at': OLD}, ProcessingTrigger.SYNC_UPDATE, False),
+        ({'finished_at': OLD}, ProcessingTrigger.BACKLOG_CHOICE, False),  # bulk consent, not this conversation
+        ({'finished_at': OLD}, None, False),
+        ({'finished_at': RECENT}, ProcessingTrigger.CAPTURE_END, True),
+        ({}, ProcessingTrigger.CAPTURE_END, True),  # no readable time: created as before
+        ({'finished_at': OLD, 'capture_time_trust': 'untrusted'}, ProcessingTrigger.SYNC_UPDATE, True),
+        ({'finished_at': OLD}, ProcessingTrigger.USER_REPROCESS, True),  # the user's own action
+        ({'finished_at': OLD}, ProcessingTrigger.MERGE, True),
+        ({'finished_at': OLD}, ProcessingTrigger.FIRST_OPEN, True),
+    ],
+)
+def test_automatic_processing_creates_no_tasks_for_conversations_that_ended_over_3_days_ago(
+    writer, monkeypatch, times, trigger, created
+):
+    monkeypatch.delenv(CREATION_AGE_GUARD_ENV, raising=False)
+    monkeypatch.setattr(process_conversation, 'preserve_refresh_tasks', lambda *a, **k: False)
+    deleted = process_conversation.action_items_db.delete_action_items_for_conversation
+    before = created_skips(trigger)
+    process_conversation._write_action_items('uid-1', conversation(**times), trigger)
+    assert writer.created == ([1] if created else [])
+    assert deleted.called is created  # a skipped conversation's existing tasks are never replaced
+    assert created_skips(trigger) == before + (0 if created else 1)
+
+
+def test_creation_guard_skips_before_refresh_preservation(writer, monkeypatch):
+    monkeypatch.delenv(CREATION_AGE_GUARD_ENV, raising=False)
+    preserve = MagicMock(return_value=True)
+    monkeypatch.setattr(process_conversation, 'preserve_refresh_tasks', preserve)
+    process_conversation._write_action_items('uid-1', conversation(finished_at=OLD), ProcessingTrigger.SYNC_UPDATE)
+    preserve.assert_not_called()
+
+
+def test_creation_guard_switch_off_creates_old_conversations_tasks(writer, monkeypatch):
+    monkeypatch.setenv(CREATION_AGE_GUARD_ENV, 'off')
+    process_conversation._write_action_items('uid-1', conversation(finished_at=OLD), ProcessingTrigger.CAPTURE_END)
+    assert writer.created == [1]
 
 
 @pytest.fixture

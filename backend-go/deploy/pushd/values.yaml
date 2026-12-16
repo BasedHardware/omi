@@ -9,8 +9,12 @@ replicas: 0
 # while any port lacks a production adapter (cmd/pushd/README.md).
 mode: shadow
 # fixed: shadow settings below, no store reads. live: Python's Redis keys and Firestore
-# documents once per socket; needs redisSecret and firestoreServiceAccount.
+# documents once per socket; needs redisSecret and the selected Workload Identity.
 settings: fixed
+# Live custody requires serve mode and live settings. It selects the writer GSA
+# in place of the read-only settings identity. The binary still enforces its gates.
+custody: "off"
+custodyServiceAccount: ""
 appIntegrations:
   mode: "off"
   url: ""
@@ -22,7 +26,7 @@ shadowSettings:
   webhookSeconds: ""
 # A Secret with REDIS_DB_HOST, REDIS_DB_PORT and REDIS_DB_PASSWORD, required for live settings.
 redisSecret: ""
-# Workload Identity GSA for read-only Firestore, required for live settings.
+# Workload Identity GSA for live settings when custody is off.
 firestoreServiceAccount: ""
 # Empty uses the default database. Set a verified named database in prod only.
 firestoreDatabaseId: ""

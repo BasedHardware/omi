@@ -1,0 +1,23 @@
+{
+  "_doc": "Shared UI path rules for ui-author-approval.cjs (approval gate) and check_ui_evidence.py (screenshot evidence). Patterns are regular expressions valid in both JavaScript and Python. dart_non_ui_helper.ui_import is multiline (JS 'm', Python re.M).",
+  "generated_api_files": [
+    "desktop/windows/src/renderer/src/lib/omiApi.generated.ts",
+    "web/app/src/lib/omiApi.generated.ts",
+    "web/admin/lib/services/omi-api/omiApi.generated.ts",
+    "web/personas-open-source/src/lib/omiApi.generated.ts",
+    "desktop/macos/Desktop/Sources/Generated/OmiApi.generated.swift"
+  ],
+  "test_source": "(^|/)__tests__/|\\.(test|spec)\\.(tsx|jsx|ts|js)$|^desktop/macos/Desktop/Tests/",
+  "internal_ui_prefixes": ["web/admin/"],
+  "non_shipped_removal_prefixes": ["desktop/macos/demo/", "desktop/macos/scripts/"],
+  "l10n": {
+    "english_source": "app/lib/l10n/app_en.arb",
+    "locale_file": "^app/lib/l10n/app_(?:localizations_)?([a-z]{2,3}(?:_[A-Za-z0-9]+)*)\\.(?:arb|dart)$",
+    "table": "^app/lib/l10n/[^/]+\\.(?:arb|dart)$"
+  },
+  "dart_non_ui_helper": {
+    "path": "^app/lib/pages/.*_(?:analytics|telemetry|mixin|service|controller|helper)\\.dart$",
+    "ui_import": "^\\s*(?:import|part|export)\\s+['\"](?:package:flutter/(?:material|cupertino|widgets|rendering|painting|gestures|animation|semantics|scheduler|physics)\\.dart|dart:ui|package:omi/(?:pages|widgets|ui|l10n)/|\\.)",
+    "ui_symbol": "\\b(?:Widget|BuildContext|StatelessWidget|StatefulWidget|InheritedWidget|RenderObjectWidget|CustomPainter|Color|Colors|TextStyle|ThemeData|SnackBar|ScaffoldMessenger|Navigator|showDialog|showModalBottomSheet|showCupertinoDialog|showCupertinoModalPopup)\\b"
+  }
+}

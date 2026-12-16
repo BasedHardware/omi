@@ -58,7 +58,7 @@ type BlobStager interface {
 	Recover(context.Context, apix.Call, Sparse, []byte) ([]byte, error)
 }
 
-// Batch contains references only. JobID is the durable workerd operation key.
+// Batch contains references only. JobID keys the content lease, not the public session handle.
 type Batch struct {
 	Locked                                                               bool
 	Files                                                                []File
@@ -87,11 +87,19 @@ type Status struct {
 	Poll       *int    `json:"poll_after_ms,omitempty"`
 }
 
+// AdmissionReceipt binds the durable worker acknowledgement to the original
+// owner-scoped content HMAC. A session handle identifies decoded chunks and
+// cannot itself prove which original WALs the worker accepted.
+type AdmissionReceipt struct {
+	ContentID string
+	Status    Status
+}
+
 // SyncProcessor durably admits work and reads the worker's current projection.
 type SyncProcessor interface {
 	RenewCustody(context.Context, apix.Call, string) error
 	Preflight(context.Context, apix.Call, Batch) (Admission, error)
-	Admit(context.Context, apix.Call, Batch) (Status, error)
+	Admit(context.Context, apix.Call, Batch) (AdmissionReceipt, error)
 	Lookup(context.Context, apix.Call, string, bool) (Status, bool, error)
 	Release(context.Context, apix.Call, string) error
 }
@@ -102,6 +110,12 @@ type SyncProcessor interface {
 // request or instance is ending. ErrTransportDown sends every job to the status poll.
 type ReceiptWaiter interface {
 	Wait(context.Context, apix.Call, []string) ([]string, error)
+}
+
+// Experiments answers a reliability experiment for the caller's account, as Python's
+// config/reliability_experiments.enabled does. Any failure reads as off.
+type Experiments interface {
+	Enabled(context.Context, apix.Call, string) bool
 }
 
 // PlaybackRequest includes only owner-checked files.
@@ -156,11 +170,21 @@ type Auxiliary interface {
 
 // Ports holds dependencies and feature switches. Construction has no effects.
 type Ports struct {
-	Store                               Metadata
-	Cache                               Cache
-	Blobs                               BlobStager
-	Processor                           SyncProcessor
-	Receipts                            ReceiptWaiter
+	Store     Metadata
+	Cache     Cache
+	Blobs     BlobStager
+	Processor SyncProcessor
+	Receipts  ReceiptWaiter
+	// Gate, when set, also requires ReceiptLongPoll for the account before receipts/wait
+	// answers; an account it is off for gets the unknown-route 404, as in Python.
+	Gate Experiments
+	// Fallback, when set, counts a degraded answer: FallbackTransport when the receipt waiter
+	// lost Redis and every job goes to the status poll, FallbackLimiter when the poll counter
+	// failed and the request was let through.
+	Fallback func(reason string)
+	// Polled, when set, counts a status poll past validation and whether it was throttled
+	// (Python omi_sync_job_poll_requests_total and omi_sync_job_poll_throttled_total).
+	Polled                              func(throttled bool)
 	Aux                                 Auxiliary
 	Clock                               clock.Clock
 	Secret                              []byte

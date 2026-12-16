@@ -12574,7 +12574,8 @@ class AppLocalizationsFi extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Ei vielä ajoja';
 
   @override
-  String get dreamReportEmptyBody => 'Dream tarkistaa tilisi muutokset noin kerran tunnissa.';
+  String get dreamReportEmptyBody =>
+      'Dream tekee taustalla kierroksen, kun uutta aktiviteettia on kertynyt tarpeeksi, tai aina, kun napautat Suorita nyt.';
 
   @override
   String get dreamReportScheduled => 'Ajastettu';
@@ -15434,6 +15435,9 @@ class AppLocalizationsFi extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Palvelimelle lähetetyt tiedostot odottavat';
 
   @override
+  String get syncSectionUploaded => 'Ladattu palvelimelle';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Äänityksesi ovat turvassa laitteella tai puhelimella';
 
   @override
@@ -16411,6 +16415,12 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Lopeta keskustelu ja opeta';
+
+  @override
+  String get voiceProfileOmiPaused => 'Omisi on keskeytetty. Jatka nauhoitusta, jotta voit opettaa Omille äänesi.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Nauhoitusta ei voitu jatkaa. Yritä uudelleen.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Keskustelua ei voitu lopettaa. Yritä uudelleen.';
@@ -17498,4 +17508,22 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekti';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Odottaa lataamista';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Vain laitteella';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream siistii tiliäsi taustalla. Se korjaa keskusteluistasi kirjoitusvirheet ja väärin kuullut nimet, yhdistää kaksoiskappaleet sekä muuttaa puheenaiheesi muistoiksi ja ehdotetuiksi tehtäviksi.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Jokainen suoritus on yksi kierros: yksi tarkistus siitä, mitä tililläsi on muuttunut edellisestä. Dreamin tekemät muutokset voit kumota kohdasta Viimeaikaiset muutokset.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Tehtäväsi synkronoituvat Google Tasks -tilillesi. Google Tasks säilyttää eräpäivän, mutta ei kellonaikaa, joten Omin omat muistutukset silti hälyttävät sinua asettamallasi hetkellä.';
 }

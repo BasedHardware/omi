@@ -40,6 +40,7 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 | `HEALTH_PORT` | 8080 | 1–65535 |
 | `METRICS_PORT` | 9090 | 1–65535, distinct from health |
 | `SHUTDOWN_SECONDS` | 25 | 5–300 seconds |
+| `GO_BATCH_FAULT_POST_FENCE_STALL` | unset | Staging fault drill only: a duration in (0, 5m] that holds each upload admission after it passes the acceptance fence and before `COMMIT`. Startup refuses it unless `FIRESTORE_PROJECT=based-hardware-dev`, so production cannot set it. |
 | `WORKERS` | 4 | 1–64 per replica |
 | `LEASE_SECONDS` | 60 | 3–86400 seconds |
 | `BACKOFF_BASE_MS` | 1000 | 1–86400000 milliseconds |
@@ -55,6 +56,18 @@ new schema. Use the [dev Helm chart](../../deploy/workerd) to render the migrati
 the worker Deployment.
 
 ## Session BYOK funding
+
+With intake enabled, the production chart references apid's existing Redis host, port
+and password and its Omi flag database. The worker must be able to read the flag
+snapshot. Without Redis configuration the existing apid poller still covers completion.
+After a successful commit the worker checks `receipt_long_poll` for the owner and
+`Store.Finished` for the affected uploads. A transcript becomes visible on flush.
+The worker writes `sync_receipt_done:{uid}:{job}` with value `1` for 3600 seconds
+before publishing the handle on `sync_receipt_ready:{uid}`. Non-prod keys have the
+stage prefix. The 500 ms budget covers the entire best-effort check and publish.
+A failure increments `omi_go_batch_receipt_wakes_total{outcome="error"}` and cannot
+change admission, accounting or settlement. Roll back the worker image and chart
+together. The apid poller needs no change.
 
 The session edge's owner proof is `base64(uid):expiry[:funding]`, signed with
 `GO_BATCH_SESSION_EDGE_KEY`. Only an admission carries funding, and only

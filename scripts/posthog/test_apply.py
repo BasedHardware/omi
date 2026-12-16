@@ -101,42 +101,62 @@ class ApplyDiff(unittest.TestCase):
     def test_hog_diff_and_patch_preserve_dynamic_canary_builds(self):
         config = copy.deepcopy(CONFIG)
         functions, listing, schemas = in_sync()
-        wedge = functions['wedge']
+        keep = functions['keep']
         canaries = {'order': 3, 'value': 'ios:1700,android:1710', 'bytecode': ['_H']}
-        wedge['inputs']['canaryBuilds'] = canaries
+        keep['inputs']['canaryBuilds'] = canaries
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(apply, 'ROOT', Path(tmp)):
             source = "return event"
-            (Path(tmp) / 'sampling.hog').write_text(source)
-            config['functions'][-1]['hog_file'] = 'sampling.hog'
-            wedge['hog'] = source
+            (Path(tmp) / 'keep.hog').write_text(source)
+            config['functions'][1].update(hog_file='keep.hog', hog_canary_exempt=True)
+            keep['hog'] = source
             self.assertEqual(apply.diff(config, functions, listing, schemas), [])
 
             # Whitespace is compared verbatim. A source-only update never sends inputs.
-            wedge['hog'] += '\n'
+            keep['hog'] += '\n'
             changes = apply.diff(config, functions, listing, schemas)
-            self.assertEqual(changes, [{'target': 'wedge', 'field': 'hog', 'live': source + '\n', 'desired': source}])
-            self.assertEqual(apply.patch_bodies(config, functions, changes), {('fn', 'wedge'): {'hog': source}})
+            self.assertEqual(changes, [{'target': 'keep', 'field': 'hog', 'live': source + '\n', 'desired': source}])
+            self.assertEqual(apply.patch_bodies(config, functions, changes), {('fn', 'keep'): {'hog': source}})
 
-            wedge['inputs']['percentage']['value'] = 100
-            body = apply.patch_bodies(config, functions, apply.diff(config, functions, listing, schemas))[('fn', 'wedge')]
+            keep['inputs']['percentage']['value'] = 100
+            body = apply.patch_bodies(config, functions, apply.diff(config, functions, listing, schemas))[('fn', 'keep')]
             self.assertEqual(body['hog'], source)
-            self.assertEqual(body['inputs']['percentage']['value'], 10)
+            self.assertEqual(body['inputs']['percentage']['value'], 2)
             self.assertEqual(body['inputs']['canaryBuilds'], canaries)
 
-    def test_live_canary_samplers_use_os_name_fallback(self):
-        ids = {
-            '01a147fe-0748-0000-6dd2-c23e39cf9a3a',
-            '01a1727c-015e-0000-4cf8-a02a1c045fba',
-        }
-        functions = {fn['id']: fn for fn in json.loads(apply.SOURCE.read_text())['functions']}
-        for fid in ids:
-            with self.subTest(fid=fid):
-                self.assertNotEqual(functions[fid]['kind'], 'unmanaged')
-                hog = (apply.ROOT / functions[fid]['hog_file']).read_text()
-                self.assertRegex(hog, r"let osBuild := [^\n]*event\.properties\['\$os'\] \?\? event\.properties\['\$os_name'\] \?\? ''")
+    def test_illegal_live_canary_builds_are_drift_cleared_to_empty(self):
+        config = copy.deepcopy(CONFIG)
+        config['functions'][1]['hog_canary_exempt'] = True
+        cases = [
+            ('keep', 'ios:1700,ios:1701,android:1710,android:1711', False),
+            ('keep', 'ios:1700,ios:1701,ios:1702', True),
+            ('keep', '1700', True),
+            ('keep', 'ios:1700,web:5', True),
+            ('keep', '', False),
+            ('wedge', 'ios:1700', True),
+            ('wedge', '', False),
+        ]
+        for target, value, drift in cases:
+            with self.subTest(target=target, value=value):
+                functions, listing, schemas = in_sync()
+                functions[target]['inputs']['canaryBuilds'] = {'order': 9, 'value': value}
+                changes = apply.diff(config, functions, listing, schemas)
+                expected = [{'target': target, 'field': 'inputs.canaryBuilds', 'live': value, 'desired': ''}] if drift else []
+                self.assertEqual(changes, expected)
+                if drift:
+                    body = apply.patch_bodies(config, functions, changes)[('fn', target)]
+                    self.assertEqual(body['inputs']['canaryBuilds'], {'order': 9, 'value': ''})
 
-        wal_hog = (apply.ROOT / functions['01a14997-d076-0000-366b-5533e678e2c9']['hog_file']).read_text()
-        self.assertNotIn('canaryBuilds', wal_hog)
+    def test_only_the_keep_list_sampler_reads_canary_builds(self):
+        functions = {fn['id']: fn for fn in json.loads(apply.SOURCE.read_text())['functions']}
+        keep = functions['01a147fe-0748-0000-6dd2-c23e39cf9a3a']
+        self.assertIs(keep['hog_canary_exempt'], True)
+        hog = (apply.ROOT / keep['hog_file']).read_text()
+        self.assertRegex(hog, r"let osBuild := [^\n]*event\.properties\['\$os'\] \?\? event\.properties\['\$os_name'\] \?\? ''")
+        self.assertIn(contract.HOG_CANARY_CAP, hog)
+        for fid in ('01a1727c-015e-0000-4cf8-a02a1c045fba', '01a14997-d076-0000-366b-5533e678e2c9'):
+            with self.subTest(fid=fid):
+                self.assertNotIn('hog_canary_exempt', functions[fid])
+                self.assertNotIn('inputs.canaryBuilds', (apply.ROOT / functions[fid]['hog_file']).read_text())
 
     def test_hog_source_changes_need_updated_digest_and_cost_basis(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -163,70 +183,70 @@ class ApplyDiff(unittest.TestCase):
             self.assertEqual(contract.hog_source_errors(config, prior, root=root), [])
 
     def test_hog_source_semantics_enforced_in_estimate_and_validation(self):
+        gate = ("if ((acc / maxAcc) <= (inputs.percentage / 100)) {\n"
+                "  tagged.properties['omi_sample_pct'] := inputs.percentage\n  return tagged\n}\n")
+        system = ("let systemDrop := ['$autocapture', '$pageview', '$pageleave', '$rageclick']\n"
+                  "let systemKeep := ['$identify', '$set', '$feature_flag_called']\n")
+        canary = ("if ((name == 'Device Session Ended' or name == 'Recording Started') and not empty(trim(inputs.canaryBuilds))) {\n"
+                  "  if (legal and iosCount <= 2 and androidCount <= 2) { return event }\n}\n")
+
+        def keep_errors(root, text):
+            (root / 'keep-list.hog').write_text(text)
+            doc = {'functions': [{
+                'id': 'keep', 'kind': 'keep_list', 'enabled': True, 'execution_order': 1, 'pct': 2, 'events': [],
+                'hog_file': 'keep-list.hog', 'hog_sha256': hashlib.sha256(text.encode()).hexdigest(),
+                'hog_cost_basis': 'fixture', 'hog_canary_exempt': True,
+                'hog_canary_events': ['Device Session Ended', 'Recording Started'],
+            }]}
+            return contract.hog_source_errors(doc, None, root=root)
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            keep_hog = root / 'keep-list.hog'
-            markers_literal = ', '.join(f"'{m}'" for m in (*contract.HOG_MARKERS, 'recording'))
-            keep_hog.write_text(
-                f"let markers := [{markers_literal}]\n"
-                "if ((name == 'Device Session Ended' or name == 'Recording Started') and not empty(trim(inputs.canaryBuilds))) {\n"
-                "  return event\n}\n"
-                "if ((acc / maxAcc) <= (inputs.percentage / 100)) {\n"
-                "  tagged.properties['omi_sample_pct'] := inputs.percentage\n"
-                "  return tagged\n}\n"
-            )
-            doc = {
-                'functions': [{
-                    'id': 'keep',
-                    'kind': 'keep_list',
-                    'enabled': True,
-                    'execution_order': 1,
-                    'pct': 2,
-                    'events': [],
-                    'hog_file': 'keep-list.hog',
-                    'hog_sha256': hashlib.sha256(keep_hog.read_bytes()).hexdigest(),
-                    'hog_cost_basis': 'Added recording marker',
-                    'hog_canary_exempt': True,
-                    'hog_canary_events': ['Device Session Ended', 'Recording Started'],
-                }],
-            }
-            # effective() reads markers directly from keep-list.hog so 'Recording Foo' becomes 100%
-            self.assertEqual(contract.effective(doc, 'Recording Foo', root=root)[0], 100.0)
-            # And hog_source_errors() rejects the drift against HOG_MARKERS
-            errors = contract.hog_source_errors(doc, None, root=root)
-            self.assertTrue(any('differ from HOG_MARKERS' in e for e in errors), errors)
+            self.assertEqual(keep_errors(root, system + canary + gate), [])
+            # No name-shape auto-keep and no edits to the system lists without the checker.
+            errors = keep_errors(root, system + "let markers := ['onboard']\n" + canary + gate)
+            self.assertTrue(any('name prefix or substring' in e for e in errors), errors)
+            errors = keep_errors(root, system.replace("'$pageview', ", '') + canary + gate)
+            self.assertTrue(any('let systemDrop' in e for e in errors), errors)
+            # The canary must be capped inside the Hog.
+            errors = keep_errors(root, system + canary.replace('iosCount <= 2 and androidCount <= 2', 'true') + gate)
+            self.assertTrue(any('above 2 ios:' in e for e in errors), errors)
 
-            # Undeclared canaryBuilds on a sample function is rejected
+            # Model: system drops are 0%, system keeps 100%, anything else unlisted 2%.
+            doc = {'functions': [{'id': 'keep', 'kind': 'keep_list', 'enabled': True, 'execution_order': 1,
+                                  'pct': 2, 'events': ['Listed']}]}
+            self.assertEqual(contract.effective(doc, '$pageview')[0], 0)
+            self.assertEqual(contract.effective(doc, '$identify')[0], 100)
+            self.assertEqual(contract.effective(doc, 'Listed')[0], 100)
+            self.assertEqual(contract.effective(doc, 'Onboarding Experiment Retry')[0], 2)
+            self.assertEqual(contract.effective(doc, '$exception')[0], 2)
+
+            # canaryBuilds on a sampler other than the keep list is rejected, declared or not.
             sample_hog = root / 'wal.hog'
-            sample_hog.write_text(
-                "if (not empty(trim(inputs.canaryBuilds))) { return event }\n"
-                "keep := (acc / maxAcc) <= (inputs.percentage / 100)\n"
-                "tagged.properties['omi_sample_pct'] := inputs.percentage\n"
-            )
+            sample_hog.write_text("if (not empty(trim(inputs.canaryBuilds))) { return event }\n" + gate)
             sample_doc = {'functions': [{
-                'id': 'wal',
-                'kind': 'sample',
-                'hog_file': 'wal.hog',
-                'hog_sha256': hashlib.sha256(sample_hog.read_bytes()).hexdigest(),
-                'hog_cost_basis': 'Attempted canary bypass',
+                'id': 'wal', 'kind': 'sample', 'hog_file': 'wal.hog', 'hog_canary_exempt': True,
+                'hog_sha256': hashlib.sha256(sample_hog.read_bytes()).hexdigest(), 'hog_cost_basis': 'Attempted canary bypass',
             }]}
             sample_errors = contract.hog_source_errors(sample_doc, None, root=root)
-            self.assertTrue(any('without hog_canary_exempt=true' in e for e in sample_errors), sample_errors)
+            self.assertTrue(any('only the keep-list denominators' in e for e in sample_errors), sample_errors)
 
-    def test_apply_refreshes_dynamic_canary_builds_before_patching_inputs(self):
+    def run_apply_with_latest_canary(self, latest_canary):
         config = copy.deepcopy(CONFIG)
-        config['functions'][-1]['hog_file'] = 'sampling.hog'
+        config['functions'][1].update(hog_file='sampling.hog', hog_canary_exempt=True)
         functions, listing, schemas = in_sync()
-        wedge = functions['wedge']
-        wedge['hog'] = 'return null'
-        wedge['inputs']['percentage']['value'] = 100
-        wedge['inputs']['canaryBuilds'] = {'value': 'ios:1700'}
-        latest = copy.deepcopy(wedge)
-        latest['inputs']['canaryBuilds'] = {'value': 'ios:1701,android:1710'}
+        keep = functions['keep']
+        keep['hog'] = 'return null'
+        keep['inputs']['percentage']['value'] = 100
+        keep['inputs']['canaryBuilds'] = {'value': 'ios:1700'}
+        latest = copy.deepcopy(keep)
+        latest['inputs']['canaryBuilds'] = {'value': latest_canary}
         reconciled = copy.deepcopy(functions)
-        reconciled['wedge'] = copy.deepcopy(latest)
-        reconciled['wedge']['hog'] = 'return event'
-        reconciled['wedge']['inputs']['percentage']['value'] = 10
+        reconciled['keep'] = copy.deepcopy(latest)
+        reconciled['keep']['hog'] = 'return event'
+        reconciled['keep']['inputs']['percentage']['value'] = 2
+        if not apply.canary_legal(latest_canary, True):
+            reconciled['keep']['inputs']['canaryBuilds'] = {'value': ''}
 
         with tempfile.TemporaryDirectory() as tmp:
             config_path = Path(tmp) / 'posthog.json'
@@ -239,13 +259,21 @@ class ApplyDiff(unittest.TestCase):
                     contextlib.redirect_stdout(io.StringIO()):
                 client.return_value.get.return_value = latest
                 self.assertEqual(apply.main(['apply', '--config', str(config_path), '--snapshot-dir', tmp]), 0)
-            path = '/api/projects/302298/hog_functions/wedge/'
+            path = '/api/projects/302298/hog_functions/keep/'
             client.return_value.get.assert_called_once_with(path)
             client.return_value.patch.assert_called_once()
             target, body = client.return_value.patch.call_args.args
             self.assertEqual(target, path)
             self.assertEqual(body['hog'], 'return event')
-            self.assertEqual(body['inputs']['canaryBuilds'], latest['inputs']['canaryBuilds'])
+            return body
+
+    def test_apply_refreshes_dynamic_canary_builds_before_patching_inputs(self):
+        body = self.run_apply_with_latest_canary('ios:1701,android:1710')
+        self.assertEqual(body['inputs']['canaryBuilds'], {'value': 'ios:1701,android:1710'})
+
+    def test_apply_clears_a_canary_list_that_grew_past_the_cap_since_the_plan(self):
+        body = self.run_apply_with_latest_canary('ios:1701,ios:1702,ios:1703')
+        self.assertEqual(body['inputs']['canaryBuilds'], {'value': ''})
 
     def test_apply_snapshots_before_patching_and_never_prints_key(self):
         functions, listing, schemas = in_sync()

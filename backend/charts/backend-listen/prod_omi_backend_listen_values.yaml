@@ -111,6 +111,18 @@ privateSecretEnv:
     - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
 
 env:
+  # listend receiver admission uses the prod-omi-gke pod CIDR.
+  - name: LISTEN_EDGE_ENABLED
+    value: "1"
+  - name: LISTEN_EDGE_TRUSTED_CIDRS
+    value: "10.28.0.0/14"
+  # Keep pushd shadow traffic off until the endpoint and cohort are configured.
+  - name: LISTEN_PUSHD_ROUTE_MODE
+    value: "shadow"
+  - name: LISTEN_PUSHD_MIRROR_PERCENT
+    value: "0"
+  - name: HOSTED_PUSHD_API_URL
+    value: ""
   # SCA-6184 cutover (matches the runtime_env overlay). Rollback: set "(default)", never delete.
   - name: FIRESTORE_DATABASE_ID
     value: "omi-uc1"
@@ -276,7 +288,7 @@ env:
   - name: BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED
     value: "false"
   - name: BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED
-    value: "off"
+    value: "true"
   - name: BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED
     value: "off"
   - name: BATCH_ALLOWANCE_IDLE_PROMOTE_ENABLED
@@ -754,7 +766,7 @@ env:
   - name: STT_LIVE_DEMAND_PERCENT
     value: "0"
   - name: LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT
-    value: "0"
+    value: "1"
   - name: STT_LIVE_DEMAND_UID_ALLOWLIST
     value: "vi7SA9ckQCe4ccobWNxlbdcNdC23"
   - name: STT_LIVE_DEMAND_MIN_DWELL_SECONDS
@@ -967,6 +979,16 @@ env:
     value: 'true'
   - name: LISTEN_FINALIZATION_ORPHAN_STALE_SECONDS
     value: "900"
+  # SCA-4790 PR1 producer activation (David 2026-12-12, confirmed 2026-12-14): listen
+  # creates the conversations that carry the stored first-week window, so it serves the
+  # guarantee. Explicit env overrides envFrom, which keeps the shared
+  # prod-omi-backend-config value false for pusher (not approved). Rollback: 'false'.
+  - name: FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED
+    value: 'true'
+  # The window length is stated here too so the documented '0 disables stamping' lever
+  # reaches every host that serves the guarantee, not only the Cloud Run producers.
+  - name: FIRST_WEEK_SUMMARY_DEADLINE_HOURS
+    value: "168"
 
 resources:
   # We usually recommend not to specify default resources and to leave this as a conscious
@@ -989,9 +1011,11 @@ livenessProbe:
   periodSeconds: 10
   timeoutSeconds: 5
 
+# /v1/ready answers 503 once the pod drains; liveness and the LB health check
+# stay on /v1/health so a drain never looks like a crash.
 readinessProbe:
   httpGet:
-    path: /v1/health
+    path: /v1/ready
     port: 8080
   failureThreshold: 3
   periodSeconds: 10
@@ -1051,17 +1075,27 @@ podDisruptionBudget:
   minAvailable: "80%"
   # maxUnavailable: "20%"
 
+# Zero-drop rolls: never take a serving pod away before its replacement is
+# Ready, and surge four at a time because each old pod now drains for ~4.5 min.
 strategy:
   type: RollingUpdate
   rollingUpdate:
-    maxUnavailable: 1
-    maxSurge: 2
+    maxUnavailable: 0
+    maxSurge: 4
 
-terminationGracePeriodSeconds: 120
+# preStop budget: readiness flips at T+0, sockets close with 1012 at uniform
+# offsets in T+20..T+260 (LISTEN_DRAIN_JITTER_SECONDS, default 240; 0 = legacy:
+# 20 s pause, then uvicorn closes every socket at SIGTERM), then SIGTERM.
+# Uvicorn's 60 s graceful shutdown (backend_server.py) plus the lifespan drains
+# fit inside the 360 s grace. The Listen backend service must keep
+# connectionDraining.drainingTimeoutSec >= 300 or the LB cuts the sockets when
+# the endpoint leaves the NEG. An image without the endpoint falls back to
+# the old 15 s sleep.
+terminationGracePeriodSeconds: 360
 lifecycle:
   preStop:
     exec:
-      command: ["sh", "-c", "sleep 15"]
+      command: ["sh", "-c", "curl -sf -m 300 -X POST 'http://127.0.0.1:8080/__internal/drain?wait=true' || sleep 15"]
 
 # Additional volumes on the output Deployment definition.
 volumes: []

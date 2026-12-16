@@ -28,6 +28,7 @@ grep -qE '^kind: PodMonitoring$' <<<"$shadow"
 grep -qE '^  replicas: 0$' <<<"$shadow"
 grep -qF '{name: PUSHD_MODE, value: "shadow"}' <<<"$shadow"
 grep -qF '{name: PUSHD_SETTINGS, value: "fixed"}' <<<"$shadow"
+grep -qF '{name: PUSHD_CUSTODY, value: "off"}' <<<"$shadow"
 grep -qF '{name: PUSHD_APP_INTEGRATIONS, value: "off"}' <<<"$shadow"
 grep -qF "gcr.io/based-hardware/workerd@$digest" <<<"$shadow"
 grep -qF 'command: ["/pushd"]' <<<"$shadow"
@@ -48,10 +49,27 @@ test "$(grep -cE 'secretKeyRef:' <<<"$live")" = 3
 grep -qF '{name: FIRESTORE_PROJECT, value: "based-hardware"}' <<<"$live"
 grep -qF '{name: FIRESTORE_DATABASE_ID, value: "omi-uc1"}' <<<"$live"
 grep -qF 'iam.gke.io/gcp-service-account: "omi-pushd@based-hardware.iam.gserviceaccount.com"' <<<"$live"
+grep -qF '{name: PUSHD_CUSTODY, value: "off"}' <<<"$live"
 if grep -q PUSHD_SHADOW_ <<<"$live"; then
   echo "live settings must not render shadow settings" >&2
   exit 1
 fi
+
+# Live custody uses the writer identity even when a settings reader is configured.
+runtime=pushd-runtime@based-hardware.iam.gserviceaccount.com
+serve=(--set enabled=true --set-string "image.digest=$digest" --set mode=serve --set settings=live
+  --set redisSecret=prod-omi-pushd-redis --set custody=live)
+custody="$(render "${serve[@]}" --set firestoreServiceAccount=reader@example.com)"
+grep -qF '{name: PUSHD_CUSTODY, value: "live"}' <<<"$custody"
+grep -qFx '      serviceAccountName: prod-omi-pushd' <<<"$custody"
+grep -qFx "    iam.gke.io/gcp-service-account: \"$runtime\"" <<<"$custody"
+test "$(grep -cF 'iam.gke.io/gcp-service-account:' <<<"$custody")" = 1
+test "$(render "${serve[@]}")" = "$custody"
+fails "live custody needs" "${serve[@]}" --set mode=shadow
+fails "live custody needs" "${serve[@]}" --set settings=fixed
+fails "redisSecret" "${serve[@]}" --set redisSecret=
+fails "custodyServiceAccount" "${serve[@]}" --set custodyServiceAccount= --set firestoreServiceAccount=reader@example.com
+fails "custody must be off or live" "${serve[@]}" --set custody=other
 
 # The serve memory budget reads the container's memory limit through the downward API.
 grep -A2 -Fx '            - name: PUSHD_POD_MEMORY_LIMIT_BYTES' <<<"$shadow" \

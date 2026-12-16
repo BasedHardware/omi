@@ -9,30 +9,42 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
-// Default reads only the user's selected default.
+// Default reads only the user's selected default: one projected root read, as
+// Python's users/{uid} get. The shell's deletion gate has already admitted the
+// caller, so no fence marker is read (it would bill one read Python does not).
 func (s *Store) Default(ctx context.Context, call apix.Call) (taskintegrations.Default, error) {
-	return readTenant(ctx, call, s.docs, func(o tenantReader) (taskintegrations.Default, error) {
-		return o.defaultApp()
-	})
+	var root struct {
+		App any `firestore:"default_task_integration"`
+	}
+	if _, err := s.docs.ReadTenantRoot(ctx, call, []string{"default_task_integration"}, &root); err != nil || root.App == nil {
+		return taskintegrations.Default{}, err
+	}
+	value, ok := root.App.(string)
+	if !ok {
+		return taskintegrations.Default{}, taskintegrations.ErrMalformed
+	}
+	app := taskintegrations.AppKey(value)
+	return taskintegrations.Default{App: &app}, nil
 }
 
-// Status reads the projected provider state and the default in one fenced snapshot.
+// Status reads the projected provider state, then the default, without a fence
+// marker read: Python's stream plus get, read for read.
 func (s *Store) Status(ctx context.Context, call apix.Call) (taskintegrations.Status, error) {
-	return readTenant(ctx, call, s.docs, func(o tenantReader) (taskintegrations.Status, error) {
-		connections, err := scanConnections(o.ScanChildren)
-		if err != nil {
-			return taskintegrations.Status{}, err
-		}
-		selected, err := o.defaultApp()
-		return taskintegrations.Status{Connections: connections, Default: selected}, err
-	})
+	connections, err := scanConnections(ctx, call, s.docs.ScanTenantChildrenUnfenced)
+	if err != nil {
+		return taskintegrations.Status{}, err
+	}
+	selected, err := s.Default(ctx, call)
+	return taskintegrations.Status{Connections: connections, Default: selected}, err
 }
 
-func scanConnections(scan func([]string, docstore.GroupScan) ([]docstore.ScanRow, error)) (map[taskintegrations.AppKey]taskintegrations.Connection, error) {
+type pager func(context.Context, docstore.Live, docstore.GroupScan) ([]docstore.ScanRow, error)
+
+func scanConnections(ctx context.Context, call apix.Call, scan pager) (map[taskintegrations.AppKey]taskintegrations.Connection, error) {
 	page := docstore.GroupScan{Collection: integrations, Fields: []string{"connected"}, Limit: 100}
 	result := make(map[taskintegrations.AppKey]taskintegrations.Connection)
 	for {
-		rows, err := scan(nil, page)
+		rows, err := scan(ctx, call, page)
 		if err != nil {
 			return nil, err
 		}
@@ -45,19 +57,6 @@ func scanConnections(scan func([]string, docstore.GroupScan) ([]docstore.ScanRow
 		}
 		page.AfterPath = rows[len(rows)-1].Path
 	}
-}
-
-func (o tenantReader) defaultApp() (taskintegrations.Default, error) {
-	row, err := o.get()
-	if err != nil || row["default_task_integration"] == nil {
-		return taskintegrations.Default{}, err
-	}
-	value, ok := row["default_task_integration"].(string)
-	if !ok {
-		return taskintegrations.Default{}, taskintegrations.ErrMalformed
-	}
-	app := taskintegrations.AppKey(value)
-	return taskintegrations.Default{App: &app}, nil
 }
 
 func truthy(value any) bool {

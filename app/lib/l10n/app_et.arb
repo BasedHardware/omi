@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "Pole veel midagi uut vaadata.",
     "dreamReportLoadFailed": "Dreami aruande laadimine ebaõnnestus.",
     "dreamReportEmptyTitle": "Käivitusi pole veel",
-    "dreamReportEmptyBody": "Dream vaatab umbes kord tunnis üle, mis su kontol muutus.",
+    "dreamReportEmptyBody": "Dream teeb taustal ühe läbivaatuse, kui uut tegevust on piisavalt kogunenud, või alati, kui vajutate Käivita kohe.",
     "dreamReportScheduled": "Ajastatud",
     "dreamReportManual": "Käsitsi",
     "dreamReportFailed": "Ebaõnnestus ({error})",
@@ -4656,6 +4656,7 @@
     "finishBackToHome": "Tagasi avalehele",
     "conversationSummaryWhenItEnds": "Kokkuvõte, kui see vestlus lõpeb",
     "deviceUploadsWaitingOnServer": "Üleslaadimised ootavad serveris",
+    "syncSectionUploaded": "Üles laaditud",
     "deviceUploadsWaitingOnServerSubtitle": "Teie audio on turvaliselt teie seadmes või telefonis",
     "conversationSummaryThrough": "Kokkuvõte kuni {time}",
     "conversationRecentTranscript": "Hiljutine transkriptsioon",
@@ -4933,6 +4934,8 @@
     "peopleDeletePartial": "Kõiki ei saanud kustutada: {deleted}/{total} kustutatud. Proovi ülejäänud uuesti.",
     "voiceProfileEndToTeach": "Omi salvestab praegu vestlust. Lõpeta see ja Omi salvestab selle tavapäraselt, seejärel kuulab sinu häält.",
     "voiceProfileEndAndTeach": "Lõpeta vestlus ja õpeta",
+    "voiceProfileOmiPaused": "Sinu Omi on peatatud. Jätka salvestamist, et õpetada Omile oma häält.",
+    "voiceProfileCouldNotResume": "Salvestamist ei õnnestunud jätkata. Proovi uuesti.",
     "voiceProfileCouldNotEnd": "Vestlust ei õnnestunud lõpetada. Proovi uuesti.",
     "voiceSetupReadyEmpty": "Nimeta vestluses keegi ja Omi õpib tema häält ära tundma",
     "storageOnThisPhone": "Selles telefonis",
@@ -5219,5 +5222,10 @@
     "projectUseTask": "Kasutage seda ülesannet",
     "projectChooseTitle": "Valige ülesanne",
     "projectCreatedFeedback": "Projekt loodi",
-    "taskProjectPickerTitle": "Projekt"
+    "taskProjectPickerTitle": "Projekt",
+    "syncDetailsWaitingToUpload": "Ootab üleslaadimist",
+    "syncDetailsOnDeviceOnly": "Ainult seadmes",
+    "dreamReportExplainer": "Dream koristab teie kontot taustal. See parandab teie vestlustes kirjavigu ja valesti kuuldud nimesid, liidab duplikaadid ning muudab selle, millest te räägite, mälestusteks ja soovitatud ülesanneteks.",
+    "dreamReportPassExplainer": "Iga käivitus on üks läbivaatus: üks kontroll selle üle, mis teie kontos on viimasest saadik muutunud. Dreami tehtud muudatusi saate tühistada jaotises Viimased muudatused.",
+    "googleTasksDueDateOnly": "Teie ülesanded sünkroonitakse teie Google Tasksi kontole. Google Tasks säilitab tähtaja, kuid mitte täpset kellaaega, seega Omi enda meeldetuletused teavitavad teid siiski teie määratud ajal."
 }

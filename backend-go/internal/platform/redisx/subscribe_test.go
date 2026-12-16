@@ -26,7 +26,7 @@ func TestSubscribeDeliversMessagesPublishedAfterItReturns(t *testing.T) {
 		}
 		select {
 		case got := <-sub.Messages():
-			if got != want {
+			if got.Payload != want || got.Channel != channel {
 				t.Fatalf("got %q want %q", got, want)
 			}
 		case <-time.After(5 * time.Second):
@@ -147,4 +147,29 @@ func closedAddr(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return addr
+}
+
+func TestPSubscribeNamesTheChannelOfEachMatchingMessage(t *testing.T) {
+	client := redistest.Open(t, os.Getenv)
+	prefix := redistest.Unique(t, "pchan") + ":"
+	sub, err := client.PSubscribe(t.Context(), prefix+"*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+	for _, channel := range []string{"x" + prefix + "a", prefix + "a", prefix + "b"} {
+		if _, err := client.Do(t.Context(), "PUBLISH", channel, "p"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, want := range []string{prefix + "a", prefix + "b"} {
+		select {
+		case got := <-sub.Messages():
+			if got != (redisx.Message{Channel: want, Payload: "p"}) {
+				t.Fatalf("got %+v want %s", got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("no message")
+		}
+	}
 }

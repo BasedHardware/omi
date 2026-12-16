@@ -1009,7 +1009,7 @@ def _verify_conversation_ids(
             if live_conversations_out is not None:
                 live_conversations_out[conversation_id] = conversation
             if recording_policy_denies(row, user_sync_enabled):
-                raise BatchPrivacyBlocked('recording_privacy_changed')
+                raise BatchPrivacyBlocked('recording_privacy_changed', conversation_id=conversation_id)
             if redirected and not conversation.exists:
                 raise BatchPrivacyBlocked('conversation_redirect_missing')
             if not row.get('deleted'):

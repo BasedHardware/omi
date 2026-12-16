@@ -7,14 +7,15 @@ sealed class RegisteredEvent {
 }
 
 final class WalSpeechRetentionObserved extends RegisteredEvent {
-  const WalSpeechRetentionObserved({required this.flaggedCount, required this.flaggedEstimatedBytes, required this.flaggedEarlyAgeRemovals});
+  const WalSpeechRetentionObserved({required this.flaggedCount, required this.flaggedEstimatedBytes, required this.flaggedEarlyAgeRemovals, this.transcriptOnlyEarlyRemovals});
   final int flaggedCount;
   final int flaggedEstimatedBytes;
   final int flaggedEarlyAgeRemovals;
+  final int? transcriptOnlyEarlyRemovals;
   @override
   String get wireName => "WAL Speech Retention Observed";
   @override
-  Map<String, Object> get properties => {"flagged_count": flaggedCount, "flagged_estimated_bytes": flaggedEstimatedBytes, "flagged_early_age_removals": flaggedEarlyAgeRemovals};
+  Map<String, Object> get properties => {"flagged_count": flaggedCount, "flagged_estimated_bytes": flaggedEstimatedBytes, "flagged_early_age_removals": flaggedEarlyAgeRemovals, if (transcriptOnlyEarlyRemovals != null) "transcript_only_early_removals": transcriptOnlyEarlyRemovals!};
 }
 
 enum OnDeviceTranscriptionUsedRoute {
@@ -5080,4 +5081,57 @@ final class OnboardingSecondPaywallAnswered extends RegisteredEvent {
   String get wireName => "Onboarding Second Paywall Answered";
   @override
   Map<String, Object> get properties => {"outcome": outcome.wireName};
+}
+
+enum LockedUplinkParkIntervalUnparkReason {
+  experimentOff("experiment_off"),
+  appInFront("app_in_front"),
+  debounce("debounce"),
+  transcriptVisible("transcript_visible"),
+  notPendantLive("not_pendant_live"),
+  notOmi("not_omi"),
+  notOpus("not_opus"),
+  walUnsupported("wal_unsupported"),
+  noDurableCustody("no_durable_custody"),
+  walRefused("wal_refused"),
+  retentionRisk("retention_risk"),
+  storageBackpressure("storage_backpressure"),
+  voiceCommand("voice_command"),
+  onboarding("onboarding"),
+  customStt("custom_stt"),
+  call("call"),
+  batchMode("batch_mode"),
+  keepAudioLocal("keep_audio_local"),
+  endPending("end_pending"),
+  autoSyncOff("auto_sync_off"),
+  appResumed("app_resumed"),
+  end("end"),
+  button("button"),
+  sessionChanged("session_changed"),
+  batchModeChanged("batch_mode_changed"),
+  nativeFallback("native_fallback"),
+  routeChanged("route_changed"),
+  systemSurface("system_surface"),
+  other("other");
+  const LockedUplinkParkIntervalUnparkReason(this.wireName);
+  final String wireName;
+}
+
+enum LockedUplinkParkIntervalParkKind {
+  dart("dart"),
+  native("native");
+  const LockedUplinkParkIntervalParkKind(this.wireName);
+  final String wireName;
+}
+
+final class LockedUplinkParkInterval extends RegisteredEvent {
+  const LockedUplinkParkInterval({required this.durationS, required this.unparkReason, required this.parkKind, required this.bursts});
+  final int durationS;
+  final LockedUplinkParkIntervalUnparkReason unparkReason;
+  final LockedUplinkParkIntervalParkKind parkKind;
+  final int bursts;
+  @override
+  String get wireName => "Locked Uplink Park Interval";
+  @override
+  Map<String, Object> get properties => {"duration_s": durationS, "unpark_reason": unparkReason.wireName, "park_kind": parkKind.wireName, "bursts": bursts};
 }

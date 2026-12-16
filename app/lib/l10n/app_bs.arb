@@ -11224,7 +11224,7 @@
     "dreamReportIdle": "Zasad nema ničeg novog za pregled.",
     "dreamReportLoadFailed": "Dream izvještaj nije moguće učitati.",
     "dreamReportEmptyTitle": "Još nema prolaza",
-    "dreamReportEmptyBody": "Dream otprilike jednom na sat pregleda šta se promijenilo u vašem računu.",
+    "dreamReportEmptyBody": "Dream pokreće prolaz u pozadini kada se nakupi nova aktivnost, ili svaki put kada dodirnete Pokreni sada.",
     "dreamReportScheduled": "Zakazano",
     "dreamReportManual": "Ručno",
     "dreamReportFailed": "Nije uspjelo ({error})",
@@ -12130,6 +12130,7 @@
     "finishBackToHome": "Nazad na početnu",
     "conversationSummaryWhenItEnds": "Sažetak kada se ovaj razgovor završi",
     "deviceUploadsWaitingOnServer": "Otpremanja koja čekaju na serveru",
+    "syncSectionUploaded": "Otpremljeno",
     "deviceUploadsWaitingOnServerSubtitle": "Vaš audio je siguran na vašem uređaju ili telefonu",
     "conversationSummaryThrough": "Sažetak do {time}",
     "conversationRecentTranscript": "Nedavni prepis",
@@ -12407,6 +12408,8 @@
     "peopleDeletePartial": "Nije moguće izbrisati sve: izbrisano {deleted}/{total}. Pokušajte ponovo za ostale.",
     "voiceProfileEndToTeach": "Omi trenutno snima razgovor. Završite ga i Omi će ga sačuvati kao i obično, a zatim će slušati vaš glas.",
     "voiceProfileEndAndTeach": "Završi razgovor i nauči",
+    "voiceProfileOmiPaused": "Vaš Omi je pauziran. Nastavite snimanje da naučite Omi svoj glas.",
+    "voiceProfileCouldNotResume": "Nije moguće nastaviti snimanje. Pokušajte ponovo.",
     "voiceProfileCouldNotEnd": "Nije moguće završiti razgovor. Pokušajte ponovo.",
     "voiceSetupReadyEmpty": "Izgovorite nečije ime tokom razgovora i Omi će naučiti glas te osobe",
     "storageOnThisPhone": "Na ovom telefonu",
@@ -12693,5 +12696,10 @@
     "projectUseTask": "Koristi ovaj zadatak",
     "projectChooseTitle": "Odaberi zadatak",
     "projectCreatedFeedback": "Projekat je kreiran",
-    "taskProjectPickerTitle": "Projekat"
+    "taskProjectPickerTitle": "Projekat",
+    "syncDetailsWaitingToUpload": "Čeka otpremanje",
+    "syncDetailsOnDeviceOnly": "Samo na uređaju",
+    "dreamReportExplainer": "Dream posprema vaš račun u pozadini. Ispravlja tipfelere i pogrešno prepoznata imena u vašim razgovorima, spaja duplikate i pretvara ono o čemu razgovarate u uspomene i predložene zadatke.",
+    "dreamReportPassExplainer": "Svako pokretanje je jedan prolaz: jedna provjera šta se promijenilo u vašem računu od prošlog puta. Svaku promjenu koju Dream napravi možete opozvati u Nedavnim promjenama.",
+    "googleTasksDueDateOnly": "Vaši zadaci se sinhronizuju sa vašim Google Tasks računom. Google Tasks zadržava datum dospijeća, ali ne i vrijeme, tako da vas podsjetnici aplikacije Omi i dalje obavještavaju u vrijeme koje ste postavili."
 }

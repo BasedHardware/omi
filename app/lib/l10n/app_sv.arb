@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "Inget nytt att titta på än.",
     "dreamReportLoadFailed": "Det gick inte att läsa in Dream-rapporten.",
     "dreamReportEmptyTitle": "Inga körningar än",
-    "dreamReportEmptyBody": "Dream tittar på vad som har ändrats i ditt konto ungefär varje timme.",
+    "dreamReportEmptyBody": "Dream gör ett pass i bakgrunden när det har byggts upp tillräckligt med ny aktivitet, eller när du trycker Kör nu.",
     "dreamReportScheduled": "Schemalagd",
     "dreamReportManual": "Manuell",
     "dreamReportFailed": "Misslyckades ({error})",
@@ -4656,6 +4656,7 @@
     "finishBackToHome": "Tillbaka till Hem",
     "conversationSummaryWhenItEnds": "Sammanfattning när det här samtalet avslutas",
     "deviceUploadsWaitingOnServer": "Uppladdningar som väntar på servern",
+    "syncSectionUploaded": "Uppladdade",
     "deviceUploadsWaitingOnServerSubtitle": "Ditt ljud är säkert på din enhet eller telefon",
     "conversationSummaryThrough": "Sammanfattning till {time}",
     "conversationRecentTranscript": "Senaste transkription",
@@ -4933,6 +4934,8 @@
     "peopleDeletePartial": "Det gick inte att ta bort alla: {deleted}/{total} borttagna. Försök igen med resten.",
     "voiceProfileEndToTeach": "Omi spelar in ett samtal just nu. Avsluta det så sparar Omi det som vanligt och lyssnar sedan efter din röst.",
     "voiceProfileEndAndTeach": "Avsluta samtalet och lär Omi",
+    "voiceProfileOmiPaused": "Din Omi är pausad. Återuppta inspelningen för att lära Omi din röst.",
+    "voiceProfileCouldNotResume": "Det gick inte att återuppta inspelningen. Försök igen.",
     "voiceProfileCouldNotEnd": "Det gick inte att avsluta samtalet. Försök igen.",
     "voiceSetupReadyEmpty": "Nämn någon i ett samtal så lär sig Omi känna igen rösten",
     "storageOnThisPhone": "På den här telefonen",
@@ -5219,5 +5222,10 @@
     "projectUseTask": "Använd den här uppgiften",
     "projectChooseTitle": "Välj en uppgift",
     "projectCreatedFeedback": "Projektet har skapats",
-    "taskProjectPickerTitle": "Projekt"
+    "taskProjectPickerTitle": "Projekt",
+    "syncDetailsWaitingToUpload": "Väntar på uppladdning",
+    "syncDetailsOnDeviceOnly": "Endast på enheten",
+    "dreamReportExplainer": "Dream städar upp i ditt konto i bakgrunden. Det rättar stavfel och namn som hörts fel i dina samtal, slår ihop dubbletter och gör det du pratar om till minnen och föreslagna uppgifter.",
+    "dreamReportPassExplainer": "Varje körning är ett pass: en genomgång av vad som har ändrats i ditt konto sedan senaste passet. Du kan ångra alla ändringar som Dream gör i Senaste ändringar.",
+    "googleTasksDueDateOnly": "Dina uppgifter synkroniseras till ditt Google Tasks-konto. Google Tasks behåller förfallodatumet men inte klockslaget, så Omis egna påminnelser påminner dig fortfarande vid den tidpunkt du har ställt in."
 }

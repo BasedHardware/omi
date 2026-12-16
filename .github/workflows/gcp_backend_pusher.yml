@@ -89,23 +89,10 @@ on:
         default: false
         type: boolean
 
-# The LLM Gateway path reapplies shared backend-secrets; standalone pusher only
-# mutates its own GKE release and therefore keeps a separate environment lock.
-# B5 (named by David, 2026-10-19 fourth round #9): every prod deploy writer shares the
-# prod-train lock, so trains, config-trains and GPU/listen deploys never overlap and the
-# ramp controller can refuse while one runs (backend/scripts/prod_train_lock.py).
-# Break-glass keeps the pre-B5 per-target lock. Development groups are unchanged.
-# David's 2026-11-28 protected-Pusher-slot ruling (SCA-4763) splits the two lanes
-# that touch only the Pusher release -- the isolated canary and the protected
-# image-only preview/canary/promote/rollback -- onto the same per-target Pusher
-# lock, so a Cloud Run train keeps prod-train while Pusher qualifies and rolls.
-# This is a concurrency carve-out only: every admission gate is unchanged, the
-# protected job still refuses break-glass options, and the ordinary full Pusher
-# deploy (canary_only=false, pusher_image_only=disabled) keeps prod-train: it applies
-# the shared backend-config ConfigMap (deploy-backend-config.sh), as Listen does, so
-# the 2026-12-02 per-surface prod locks leave it on the shared lock.
+# Full Pusher shares backend-config with Listen. Gateway mode shares backend-secrets.
+# Automatic promotion, canary and image-only Pusher runs keep their release lock.
 concurrency:
-  group: ${{ github.event_name == 'workflow_run' && 'deploy-gke-pusher-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && (github.event.inputs.service || 'pusher') != 'llm-gateway' && (github.event.inputs.pusher_canary_only == 'true' || (github.event.inputs.pusher_image_only || 'disabled') != 'disabled') && 'deploy-gke-pusher-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || (github.event.inputs.service || 'pusher') == 'llm-gateway' && format('deploy-backend-stack-{0}', github.event.inputs.environment) || format('deploy-gke-pusher-{0}', github.event.inputs.environment) }}
+  group: ${{ github.event_name == 'workflow_run' && 'deploy-gke-pusher-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && (github.event.inputs.service || 'pusher') != 'llm-gateway' && (github.event.inputs.pusher_canary_only == 'true' || (github.event.inputs.pusher_image_only || 'disabled') != 'disabled') && 'deploy-gke-pusher-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-gke-backend-prod' || (github.event.inputs.service || 'pusher') == 'llm-gateway' && format('deploy-backend-stack-{0}', github.event.inputs.environment) || format('deploy-gke-pusher-{0}', github.event.inputs.environment) }}
   cancel-in-progress: false
 
 env:
@@ -1085,6 +1072,7 @@ jobs:
               python3 backend/scripts/deploy_status_report.py --env ${{ vars.ENV }} --include-gke --gke-service pusher || true
               exit 1
             fi
+            echo "pusher_rollout_completed_at=$(date +%s)" >> "$GITHUB_OUTPUT"
             python3 backend/scripts/deploy_status_report.py --env ${{ vars.ENV }} --include-gke --gke-service pusher
           fi
 
@@ -1120,6 +1108,17 @@ jobs:
             --token-file "$token_file" \
             --phase postrollout \
             --attempts 12
+
+      - name: Verify production Pusher HTTP rollout guard
+        if: ${{ success() && steps.deploy-gke.outputs.pusher_helm_attempted == 'true' && github.event.inputs.environment == 'prod' }}
+        env:
+          PUSHER_ROLLOUT_COMPLETED_AT: ${{ steps.deploy-gke.outputs.pusher_rollout_completed_at }}
+        run: |
+          python3 backend/scripts/verify_pusher_http_guard.py \
+            --rollout-completed-at "$PUSHER_ROLLOUT_COMPLETED_AT" \
+            --deployment-receipt pusher-prod-deployment-receipt.json \
+            --project "${{ vars.GCP_PROJECT_ID }}" \
+            --max-5xx-rate 0.01
 
       - name: Verify final production Pusher matches the canary-qualified candidate
         if: ${{ !cancelled() && steps.deploy-gke.outputs.pusher_helm_attempted == 'true' && github.event.inputs.environment == 'prod' }}

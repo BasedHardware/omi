@@ -120,7 +120,10 @@ EXPERIMENTS = {
         'Two server parts of showing new speech at once. (1) A speech write whose grouping wake is refused '
         'because this minute\'s task name is already taken (the task ran, is running, or is scheduled later in '
         'the minute) also enqueues one follow-up task at the end of its 15 s slot, so the text is grouped '
-        'within about 15 s instead of at the owner\'s next scheduled wake. (2) The open conversation carries '
+        'within about 15 s instead of at the owner\'s next scheduled wake. Each follow-up counts whether every '
+        'live listen session of the owner reports its transcript hidden (utils/stt/demand_presence.py); with '
+        'CONVERSATIONS_V3_LATE_FOLLOW_UP_PRESENCE_SKIP on (default off) no follow-up is enqueued then. '
+        '(2) The open conversation carries '
         'v3_capture_device_id, as under end_button_by_device, so the app can show its own speech recognition '
         'under a conversation this phone feeds. Off, a refused wake enqueues nothing more. (3) A batch-only '
         'phone session whose audio arrives on the listen socket also streams it to Soniox from the moment the '
@@ -397,9 +400,10 @@ EXPERIMENTS = {
         'itself is released.'
     ),
     HELD_BACKLOG_SUMMARIES_FLAG_KEY: (
-        'Nominate new held legacy conversations for a paid first-summary pilot. Each age-gate exception requires '
-        'a privacy-fenced budget reservation including retries under the shared $20 lifetime cap. Off by default. '
-        'Never unpark history or include appends or v3 recordings.'
+        'Give new held legacy conversations of paid owners one bounded, first-party, summary-only summary past '
+        'the 72 h age gate. Each attempt needs a privacy-fenced claim that commits a prepaid charge against the '
+        'held_summary_credits campaign ceiling, at most two per revision. Off stops new charges at once. Never '
+        'unparks history, appends or v3 recordings.'
     ),
 }
 

@@ -57,7 +57,16 @@ WINDOW = timedelta(minutes=10)
 # Fewer live words than this make no conversation of their own.
 MIN_WORDS = 5
 # What a conversation row takes from the recording it was captured on (planner.build): no content.
-COPIED = ('language', 'source', 'data_protection_level', 'private_cloud_sync_enabled', 'uses_custom_stt', 'is_locked')
+COPIED = (
+    'language',
+    'source',
+    'data_protection_level',
+    'private_cloud_sync_enabled',
+    'uses_custom_stt',
+    'is_locked',
+    'capture_time_trust',
+    'sync_clock_run',
+)
 # A recording in one of these states is never the source of a record.
 REFUSED = ('deleted', 'discarded', 'is_locked', 'uses_custom_stt')
 
@@ -173,6 +182,16 @@ def rows(uid, ends, planned, existing, *, silence_gap=timedelta(minutes=5)) -> l
             'uses_custom_stt': bool(recording.get('uses_custom_stt')),
             'private_cloud_sync_enabled': bool(recording.get('private_cloud_sync_enabled')),
             'is_locked': bool(recording.get('is_locked')),
+            **(
+                {'capture_time_trust': 'untrusted', 'clock': 'imported'}
+                if recording.get('capture_time_trust') == 'untrusted'
+                else {}
+            ),
+            **(
+                {'sync_clock_run': recording['sync_clock_run']}
+                if isinstance(recording.get('sync_clock_run'), str) and recording.get('sync_clock_run')
+                else {}
+            ),
             'status': 'processing',
             'discarded': False,
             'kind': 'conversation',

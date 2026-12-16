@@ -139,26 +139,48 @@ func TestALastGoodListWithoutARecordedTimeIsServedWithUnknownAge(t *testing.T) {
 	}
 }
 
-func TestAFailedRefreshWithNoLastGoodListIsUnavailableNotEmpty(t *testing.T) {
-	for _, lastGood := range []string{"", "[]", `{"message":"rate limited"}`} {
-		b := newBench(t)
-		if lastGood != "" {
-			b.seed("github_releases_omi:lkg", lastGood)
-		}
-		b.github.refresh = rules.Refresh{Outcome: rules.FetchFailed, Cause: rules.CauseStatus}
-		loaded, err := b.load(updates.FeedFirmware)
-		if !errors.Is(err, updates.ErrReleasesUnavailable) || len(loaded.Releases) != 0 || loaded.Cause != rules.CauseStatus {
-			t.Fatalf("last good %q: Load = %+v, %v; want ErrUnavailable", lastGood, loaded, err)
-		}
-		// Nothing is cached: the next request asks again.
-		b.wantAbsent("github_releases_omi")
-		if b.events.count(updatesstore.EventUnavailable) != 1 {
-			t.Errorf("last good %q: releases_unavailable counted %d times", lastGood, b.events.count(updatesstore.EventUnavailable))
-		}
-		if _, err := b.load(updates.FeedFirmware); !errors.Is(err, updates.ErrReleasesUnavailable) || b.github.asks() != 2 {
-			t.Errorf("last good %q: second load err %v, GitHub asked %d times", lastGood, err, b.github.asks())
+func TestAFailedRefreshWithNoLastGoodListServesWhatItReadForAMinuteAsPython(t *testing.T) {
+	// U1, as utils/github_releases.py: with no usable last good list, the pages read before the
+	// failure (possibly none) are written to the shared live key for 60 s and served; they are
+	// never recorded as last good.
+	for _, read := range [][]json.RawMessage{nil, {release("Omi_CV1_v3.0.21")}} {
+		for _, lastGood := range []string{"", "[]", `{"message":"rate limited"}`} {
+			b := newBench(t)
+			if lastGood != "" {
+				b.seed("github_releases_omi:lkg", lastGood)
+			}
+			b.github.refresh = rules.Refresh{Outcome: rules.FetchFailed, Raw: read, Cause: rules.CauseStatus}
+			loaded, err := b.load(updates.FeedFirmware)
+			want := rules.ListPartial
+			if len(read) == 0 {
+				want = rules.ListEmpty
+			}
+			if err != nil || loaded.Source != want || len(loaded.Releases) != len(read) || loaded.Cause != rules.CauseStatus {
+				t.Fatalf("read %d, last good %q: Load = %+v, %v; want %d releases from %d", len(read), lastGood, loaded, err, len(read), want)
+			}
+			b.wantTTL("github_releases_omi", 60*time.Second)
+			if lastGood == "" {
+				b.wantAbsent("github_releases_omi:lkg")
+			}
+			b.wantAbsent("github_releases_omi:lkg:at")
+			if b.events.count(updatesstore.EventPartialServed) != 1 {
+				t.Errorf("read %d, last good %q: partial_served counted %d times", len(read), lastGood, b.events.count(updatesstore.EventPartialServed))
+			}
+			// The cached answer is served for the minute; GitHub is not asked again.
+			if again, err := b.load(updates.FeedFirmware); err != nil || len(again.Releases) != len(read) || b.github.asks() != 1 {
+				t.Errorf("read %d, last good %q: second load %+v, %v after %d asks", len(read), lastGood, again, err, b.github.asks())
+			}
 		}
 	}
+}
+
+func TestARefreshCutShortBecauseTheRequestEndedServesAndWritesNothing(t *testing.T) {
+	b := newBench(t)
+	b.github.refresh = rules.Refresh{Outcome: rules.FetchFailed, Raw: []json.RawMessage{release("Omi_CV1_v3.0.21")}, Cause: rules.CauseCancelled}
+	if _, err := b.load(updates.FeedFirmware); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	b.wantAbsent("github_releases_omi")
 }
 
 func TestAnEmptyRefreshWithNoLastGoodListIsAnAnswerCachedForAMinute(t *testing.T) {
@@ -236,7 +258,7 @@ func newBenchWithRedisDown(t *testing.T) *bench {
 	return newBenchOn(t, down)
 }
 
-func TestWithRedisDownTheListStillComesFromGitHubAndAFailedRefreshIsUnavailable(t *testing.T) {
+func TestWithRedisDownTheListStillComesFromGitHubAndAFailedRefreshServesWhatItRead(t *testing.T) {
 	b := newBenchWithRedisDown(t)
 	b.github.refresh = rules.Refresh{Outcome: rules.FetchComplete, Raw: []json.RawMessage{release("Omi_CV1_v3.0.21")}}
 	loaded, err := b.load(updates.FeedFirmware)
@@ -247,8 +269,8 @@ func TestWithRedisDownTheListStillComesFromGitHubAndAFailedRefreshIsUnavailable(
 		t.Errorf("read failures %d, write failures %d", b.events.count(updatesstore.EventCacheReadFailed), b.events.count(updatesstore.EventCacheWriteFailed))
 	}
 	b.github.refresh = rules.Refresh{Outcome: rules.FetchFailed, Cause: rules.CauseBreakerOpen}
-	if _, err := b.load(updates.FeedFirmware); !errors.Is(err, updates.ErrReleasesUnavailable) {
-		t.Errorf("failed refresh with Redis down: err %v, want ErrUnavailable", err)
+	if loaded, err := b.load(updates.FeedFirmware); err != nil || loaded.Source != rules.ListEmpty {
+		t.Errorf("failed refresh with Redis down: %+v, %v; want Python's empty answer", loaded, err)
 	}
 }
 

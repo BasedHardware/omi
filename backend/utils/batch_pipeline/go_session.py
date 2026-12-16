@@ -24,6 +24,9 @@ MAX_UPLOAD_CHUNKS = 128
 # Per-operation workerd timeout (connect is 3 s). A record admission also has a
 # wall-clock send deadline, so its whole request is bounded; see go_native_record.
 HTTP_TIMEOUT_SECONDS = 30
+# An external owner's upload must be accepted within this long of its send-time
+# cohort check (SCA-9064): the owner proof expires then, and workerd enforces it.
+ADMISSION_DEADLINE_SECONDS = 25
 SEND_SLICE_BYTES = 1 << 20
 
 
@@ -90,7 +93,8 @@ class Upload:
         ``send_by`` (epoch seconds) aborts the upload before its last byte once
         passed, so a slow link can never deliver a body after the caller's
         custody lease ends. Passed before any body byte is sent, the request is
-        refused (``GoAdmissionRefused``): workerd cannot have admitted it.
+        refused (``AdmissionNotSent``): workerd cannot have admitted it. It bounds
+        every request of the upload, and no owner proof outlives it.
         """
         keys = self._keys()
         handle = self.handle()
@@ -110,7 +114,7 @@ class Upload:
         if record is not None and sum(length for _, length in self._chunks) + len(self._chunks) - 1 > budget:
             raise GoAdmissionRefused('native record exceeds one admission request')
         if send_by is not None and time.time() >= send_by:
-            raise GoAdmissionRefused('admission send deadline passed before sending')
+            raise AdmissionNotSent('admission send deadline passed before sending')
         self._file.seek(0)
         part = []
         remaining = budget
@@ -118,7 +122,10 @@ class Upload:
         for _, length in self._chunks:
             if length + bool(part) > remaining:
                 accepted = (
-                    _submit(self.uid, b''.join([head, b','.join(part), tail]), handle, allow_staged=True) or accepted
+                    _submit(
+                        self.uid, b''.join([head, b','.join(part), tail]), handle, allow_staged=True, send_by=send_by
+                    )
+                    or accepted
                 )
                 part.clear()
                 remaining = budget
@@ -126,6 +133,10 @@ class Upload:
             remaining -= length + (len(part) > 1)
         accepted = _submit(self.uid, b''.join([head, b','.join(part), tail]), handle, send_by=send_by) or accepted
         return {'upload_id': handle, 'disposition': 'accepted' if accepted else 'cache_hit'}
+
+
+class AdmissionNotSent(GoAdmissionRefused):
+    """The send deadline passed before any byte of the request left: nothing was admitted."""
 
 
 class _NotSent(Exception):
@@ -157,7 +168,10 @@ def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
         or parsed.fragment
     ):
         raise GoAdmissionUnavailable('session workerd transport unavailable')
-    subject = f'{_b64(uid.encode())}:{int(time.time()) + 30}'
+    expires = int(time.time()) + 30
+    if send_by is not None:
+        expires = min(expires, int(send_by))  # workerd refuses the proof, and so the upload, after it
+    subject = f'{_b64(uid.encode())}:{expires}'
     if byok is not None:
         subject += ":byok" if byok else ":platform"
     proof = _b64(hmac.digest(secret, f'{method}\n{path}\n{subject}'.encode(), hashlib.sha256))
@@ -182,7 +196,8 @@ def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
         ) as response:
             if response.status_code in {404, 410}:
                 return None
-            refused = response.status_code in {403, 422}
+            # 401 too: session workerd answers it only before admitting or after an expired admission rolled back.
+            refused = response.status_code in {401, 403, 422}
             if response.status_code != 200:
                 raise ValueError
             reply = json.loads(read_workerd_receipt(response, 65536))
@@ -193,7 +208,7 @@ def _call(method, path, uid, payload=None, *, byok=None, send_by=None):
         if refused:
             raise GoAdmissionRefused('session workerd refused the request') from None
         if isinstance(error, _NotSent):
-            raise GoAdmissionRefused('session admission send deadline passed before sending') from None
+            raise AdmissionNotSent('session admission send deadline passed before sending') from None
         raise GoAdmissionUnavailable('session workerd request unavailable') from None
 
 

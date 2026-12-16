@@ -128,10 +128,15 @@ def production_gate(args: argparse.Namespace, owners: list[str]) -> dict:
         raise OperatorGateError('production apply requires reviewed fleet and test-user evidence')
     fleet, proof = read_json(args.fleet_receipt), read_json(args.test_user_proof)
     commit = fleet.get('implementation_commit', '')
+    # A reviewed fleet may name the earlier commit its GO pilot ran on; the
+    # reviewer vouches that every commit since preserves the migration contract.
+    pilot_commit = fleet.get('pilot_proof_commit', commit)
     if (
         fleet.get('schema_version') != 1
         or fleet.get('index_name') != args.index
         or not re.fullmatch('[0-9a-f]{40}', commit)
+        or not isinstance(pilot_commit, str)
+        or not re.fullmatch('[0-9a-f]{40}', pilot_commit)
         or not fleet.get('reviewed_by')
         or fleet.get('writer_inventory_complete') is not True
     ):
@@ -160,7 +165,7 @@ def production_gate(args: argparse.Namespace, owners: list[str]) -> dict:
     if (
         proof.get('schema_version') != 1
         or proof.get('status') != 'GO'
-        or proof.get('implementation_commit') != commit
+        or proof.get('implementation_commit') != pilot_commit
         or set(proof.get('families_verified', [])) != state.FAMILIES
         or proof.get('real_user_path_verified') is not True
         or proof.get('cleanup_verified') is not True
@@ -179,6 +184,7 @@ def production_gate(args: argparse.Namespace, owners: list[str]) -> dict:
         raise OperatorGateError('general rollout requires a successful production test-user pilot')
     return {
         'implementation_commit': commit,
+        'pilot_proof_commit': pilot_commit,
         'fleet_receipt_sha256': sha256(args.fleet_receipt.read_bytes()).hexdigest(),
         'test_user_proof_sha256': sha256(args.test_user_proof.read_bytes()).hexdigest(),
     }

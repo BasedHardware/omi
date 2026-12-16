@@ -818,9 +818,9 @@ def test_queue_gauges_expire_without_another_refresh_and_keep_local_gauges(monke
     monkeypatch.setattr(store, 'ready_for_capacity', lambda *_: 0, raising=False)
     sampler.refresh(store, 100)
     sampler.record('leased', wait_seconds=1)
-    clock[0] = 159.9
+    clock[0] = 100 + module.CAPACITY_SAMPLE_FRESH_SECONDS - 0.1
     assert _deep_oldest_age(registry) == 0
-    clock[0] = 160
+    clock[0] = 100 + module.CAPACITY_SAMPLE_FRESH_SECONDS
     for family in registry.collect():
         if family.name in {
             'omi_batch_pipeline_oldest_age_seconds',
@@ -866,14 +866,14 @@ def test_gpu_fallback_bounds_only_queue_queries_and_failed_samples_expire(monkey
     assert sampler.refresh_timeliness.call_count == 5
     assert sampler.refresh_projection.call_count == 5
     assert sampler.record_pending.refresh.call_count == 5
-    clock[0] = 220
+    failed = clock[0] = 160 + module.CAPACITY_SAMPLE_FRESH_SECONDS
     store.oldest.side_effect = TimeoutError('synthetic')
     with pytest.raises(TimeoutError):
-        sampler.refresh(store, 220)
+        sampler.refresh(store, failed)
     assert _deep_oldest_age(registry) is None
     # Failure did not reserve another 60s; the immediately following tick retries.
     store.oldest.side_effect = None
-    sampler.refresh(store, 221)
+    sampler.refresh(store, failed + 1)
     assert _deep_oldest_age(registry) == 0
 
 
@@ -895,7 +895,7 @@ def test_capacity_expiry_does_not_borrow_a_successful_age_sample_clock(monkeypat
     clock[0] = 150
     capacity.side_effect = TimeoutError('synthetic')
     sampler.refresh(store, 150)
-    clock[0] = 160
+    clock[0] = 100 + module.CAPACITY_SAMPLE_FRESH_SECONDS
     assert _deep_oldest_age(registry) == 0
     assert registry.get_sample_value('omi_batch_pipeline_capacity_refreshed_at_seconds', scope) is None
     assert registry.get_sample_value('omi_batch_pipeline_admissible_ready_units', {**scope, 'priority': 'deep'}) is None
@@ -912,13 +912,14 @@ def test_gpu_query_cadence_does_not_stale_per_pod_busy_time_heartbeat(monkeypatc
     store = MemoryStore()
     scope = {'worker_release': 'unscoped', 'namespace': 'unscoped'}
     # Simulate 2s of IO plus 15s sleep: ticks arrive 17s apart, so the
-    # next queue sample is at 168, after the 160 queue freshness deadline.
+    # next queue sample is at 168, past a 60 s bound. The capacity and age
+    # series must stay visible across that gap (metrics.py CAPACITY_SAMPLE_FRESH_SECONDS).
     for instant in (100, 117, 134, 151):
         clock[0] = instant
         sampler.refresh(store, instant)
     clock[0] = 161
-    assert _deep_oldest_age(registry) is None
-    assert registry.get_sample_value('omi_batch_pipeline_metrics_refreshed_at_seconds', scope) is None
+    assert _deep_oldest_age(registry) == 0
+    assert registry.get_sample_value('omi_batch_pipeline_metrics_refreshed_at_seconds', scope) == 100
     assert registry.get_sample_value('omi_batch_pipeline_sampler_observed_at_seconds', scope) == 151
     sampler.refresh(store, 168)
     assert registry.get_sample_value('omi_batch_pipeline_metrics_refreshed_at_seconds', scope) == 168

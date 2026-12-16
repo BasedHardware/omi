@@ -141,6 +141,9 @@ class _RampCache:
         self.error_since: float | None = None
 
     def _refresh(self, done: Future) -> None:
+        # Expiry runs from the read's start: a read that returns, or is installed,
+        # late never extends the life of the value it saw (SCA-9064).
+        started = time.monotonic()
         try:
             env = deployment_env()
             document = self.reader()
@@ -150,10 +153,9 @@ class _RampCache:
             # SDK errors can carry paths and payloads; keep the line content-free.
             logger.warning('event=runtime_percent_read outcome=error served=lkg_or_env_default')
             with self.lock:
-                now = time.monotonic()
                 if self.error_since is None:
-                    self.error_since = now
-                self.expires = now + TTL_SECONDS
+                    self.error_since = time.monotonic()
+                self.expires = started + TTL_SECONDS
                 self.inflight = None
             _export(self.snapshot_now())
             done.set_result(None)
@@ -161,7 +163,7 @@ class _RampCache:
         with self.lock:
             self.loaded = loaded
             self.error_since = None
-            self.expires = time.monotonic() + TTL_SECONDS
+            self.expires = started + TTL_SECONDS
             self.inflight = None
         _export(self.snapshot_now())
         done.set_result(None)

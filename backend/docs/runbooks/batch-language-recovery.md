@@ -232,3 +232,30 @@ failure code says `empty_asr`.
 
 No production audio, transcripts, account data or vendor calls are needed to
 develop or locally verify this path. Use only synthetic fixtures.
+
+## Parked non-language empty_asr units
+
+`#27398` parks dormant `held` units past the catch-up window into `quarantine_parked`. That
+stranded ~39,000 non-language `worker_failed` holds with `worker_failure.reason == 'empty_asr'`
+that never had a recovery attempt (`#28410`).
+
+- **Default-off scoped pass.** `BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED=true` plus
+  `BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_OWNERS` (comma-separated 12-char `sha256(uid)[:12]`
+  owner tags, or `*`) or `BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_UNITS` (unit ids) lets the
+  recovery leader unpark eligible rows to `quarantined`/`held` with a fresh 7-day
+  `held_deadline_at` and `empty_asr_unparked_at` (anti-repark guard), then dispatch them through
+  the ordinary recovery path (prepare, funding/allowance, privacy, VAD, Modulate -> Soniox).
+- **Disjoint & fail-closed.** Excludes `language_guarded(job)` (`unsupported_language`), any prior
+  recovery keys (`started_at`, `settled_at`, `recognizers`, `provider`, `paid_attempt`,
+  `missing_result_history`), and any `silence_disposition`, `terminal_disposition`, or
+  `speech_redrive`. Aligned with `#28519`: kept `owners/` objects remain eligible past day 59;
+  only `session-staging/` inputs (`age_deleted(job)`) are refused at day 59 (`TERMINAL_SECONDS`).
+- **Bounded reads & hourly rate cap.** Candidate discovery scans at most 4 projected pages of
+  64 rows (`<= 256` reads/pass) using `(state == 'quarantine_parked', __name__)`, persisting the
+  cursor and hourly counter in `control/quarantine_recovery_parked_empty_asr`.
+  `BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR` defaults to `200` (clamped `1..2000`;
+  `0` or malformed disables unparking), and per-pass unparks are capped at `max(1, budget // 8)`.
+- **Telemetry & rollback.** `omi_batch_pipeline_parked_empty_asr_recovery_total{outcome}` tracks
+  every attempt (`queued`, `recovered`, `ineligible`, `disabled`, `refused`, `cancelled`,
+  `rate_limited`). Setting `_ENABLED=false` or `_MAX_PER_HOUR=0` stops the next pass immediately;
+  already-unparked rows retain their ordinary recovery intent and anti-repark guard.

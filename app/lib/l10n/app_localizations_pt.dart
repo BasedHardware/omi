@@ -12592,7 +12592,8 @@ class AppLocalizationsPt extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Ainda sem execuções';
 
   @override
-  String get dreamReportEmptyBody => 'O Dream analisa o que mudou na sua conta cerca de uma vez por hora.';
+  String get dreamReportEmptyBody =>
+      'O Dream executa uma rodada em segundo plano quando novas atividades se acumulam, ou sempre que você toca em Executar agora.';
 
   @override
   String get dreamReportScheduled => 'Agendada';
@@ -15457,6 +15458,9 @@ class AppLocalizationsPt extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Uploads aguardando no servidor';
 
   @override
+  String get syncSectionUploaded => 'Enviadas';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Seu áudio está seguro no seu dispositivo ou celular';
 
   @override
@@ -16438,6 +16442,12 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Terminar conversa e ensinar a Omi';
+
+  @override
+  String get voiceProfileOmiPaused => 'O seu Omi está em pausa. Retome a gravação para ensinar a sua voz ao Omi.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Não foi possível retomar a gravação. Tente novamente.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Não foi possível terminar a conversa. Tente novamente.';
@@ -17526,4 +17536,22 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projeto';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Aguardando envio';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Somente no dispositivo';
+
+  @override
+  String get dreamReportExplainer =>
+      'O Dream organiza a sua conta em segundo plano. Ele corrige erros de digitação e nomes entendidos incorretamente nas suas conversas, mescla duplicatas e transforma o que você fala em memórias e tarefas sugeridas.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Cada execução é uma rodada: uma verificação do que mudou na sua conta desde a última. Você pode desfazer qualquer alteração feita pelo Dream em Alterações recentes.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Suas tarefas são sincronizadas com a sua conta do Google Tasks. O Google Tasks mantém a data de vencimento, mas não o horário, por isso os lembretes do próprio Omi continuam alertando você no horário que você definiu.';
 }

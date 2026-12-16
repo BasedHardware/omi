@@ -3887,7 +3887,7 @@
     "dreamReportIdle": "Δεν υπάρχει ακόμα κάτι νέο για έλεγχο.",
     "dreamReportLoadFailed": "Δεν ήταν δυνατή η φόρτωση της αναφοράς Dream.",
     "dreamReportEmptyTitle": "Δεν υπάρχουν περάσματα ακόμα",
-    "dreamReportEmptyBody": "Το Dream ελέγχει τι άλλαξε στον λογαριασμό σου περίπου μία φορά την ώρα.",
+    "dreamReportEmptyBody": "Το Dream εκτελεί έναν κύκλο στο παρασκήνιο όταν συσσωρευτεί νέα δραστηριότητα ή όποτε πατήσετε Εκτέλεση τώρα.",
     "dreamReportScheduled": "Προγραμματισμένη",
     "dreamReportManual": "Χειροκίνητη",
     "dreamReportFailed": "Απέτυχε ({error})",
@@ -4656,6 +4656,7 @@
     "finishBackToHome": "Πίσω στην Αρχική",
     "conversationSummaryWhenItEnds": "Σύνοψη όταν τελειώσει αυτή η συζήτηση",
     "deviceUploadsWaitingOnServer": "Μεταφορτώσεις που περιμένουν στον διακομιστή",
+    "syncSectionUploaded": "Μεταφορτώθηκαν",
     "deviceUploadsWaitingOnServerSubtitle": "Ο ήχος σας είναι ασφαλής στη συσκευή ή στο τηλέφωνό σας",
     "conversationSummaryThrough": "Σύνοψη έως {time}",
     "conversationRecentTranscript": "Πρόσφατη απομαγνητοφώνηση",
@@ -4933,6 +4934,8 @@
     "peopleDeletePartial": "Δεν ήταν δυνατή η διαγραφή όλων: διαγράφηκαν {deleted}/{total}. Δοκιμάστε ξανά για τα υπόλοιπα.",
     "voiceProfileEndToTeach": "Το Omi ηχογραφεί μια συνομιλία αυτή τη στιγμή. Τερματίστε την και το Omi θα την αποθηκεύσει όπως συνήθως και μετά θα ακούσει τη φωνή σας.",
     "voiceProfileEndAndTeach": "Τερματισμός συνομιλίας και εκπαίδευση",
+    "voiceProfileOmiPaused": "Το Omi σας είναι σε παύση. Συνεχίστε την εγγραφή για να μάθετε στο Omi τη φωνή σας.",
+    "voiceProfileCouldNotResume": "Δεν ήταν δυνατή η συνέχιση της εγγραφής. Δοκιμάστε ξανά.",
     "voiceProfileCouldNotEnd": "Δεν ήταν δυνατός ο τερματισμός της συνομιλίας. Δοκιμάστε ξανά.",
     "voiceSetupReadyEmpty": "Αναφέρετε το όνομα ενός ατόμου σε μια συνομιλία και το Omi θα μάθει τη φωνή",
     "storageOnThisPhone": "Σε αυτό το τηλέφωνο",
@@ -5219,5 +5222,10 @@
     "projectUseTask": "Χρήση αυτής της εργασίας",
     "projectChooseTitle": "Επιλογή εργασίας",
     "projectCreatedFeedback": "Το έργο δημιουργήθηκε",
-    "taskProjectPickerTitle": "Έργο"
+    "taskProjectPickerTitle": "Έργο",
+    "syncDetailsWaitingToUpload": "Αναμονή για μεταφόρτωση",
+    "syncDetailsOnDeviceOnly": "Μόνο στη συσκευή",
+    "dreamReportExplainer": "Το Dream τακτοποιεί τον λογαριασμό σας στο παρασκήνιο. Διορθώνει τυπογραφικά λάθη και ονόματα που ακούστηκαν λανθασμένα στις συνομιλίες σας, συγχωνεύει τα διπλότυπα και μετατρέπει όσα συζητάτε σε αναμνήσεις και προτεινόμενες εργασίες.",
+    "dreamReportPassExplainer": "Κάθε εκτέλεση είναι ένας κύκλος: ένας έλεγχος των αλλαγών στον λογαριασμό σας από τον προηγούμενο κύκλο. Μπορείτε να αναιρέσετε οποιαδήποτε αλλαγή του Dream στις Πρόσφατες αλλαγές.",
+    "googleTasksDueDateOnly": "Οι εργασίες σας συγχρονίζονται με τον λογαριασμό σας στο Google Tasks. Το Google Tasks διατηρεί την ημερομηνία λήξης αλλά όχι την ώρα, οπότε οι υπενθυμίσεις του ίδιου του Omi εξακολουθούν να σας ειδοποιούν στην ώρα που έχετε ορίσει."
 }

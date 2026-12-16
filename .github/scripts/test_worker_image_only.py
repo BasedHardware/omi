@@ -201,6 +201,25 @@ class PreservationTests(unittest.TestCase):
         self.assertEqual(self.cluster.writes, 2)
         self.assertEqual(self.cluster.target["spec"], before)
 
+    def test_forward_and_rollback_track_digest_with_a_stale_prior_revision(self):
+        labels = self.cluster.target["spec"]["template"]["metadata"]["labels"]
+        labels[worker.REVISION_LABEL] = "stale"
+        baseline = worker.snapshot(self.cluster)[1]
+        with mock.patch.dict(os.environ, {worker.DRY_RUN_ENV: "1"}), contextlib.redirect_stdout(io.StringIO()):
+            preview = worker.dry_run(baseline, NEW, self.receipt_path, self.cluster)
+        self.assertTrue(preview["forward"]["inverse_restores_before"])
+        self.assertEqual(self.cluster.writes, 0)
+        with contextlib.redirect_stdout(io.StringIO()):
+            receipt = worker.deploy(baseline, NEW, self.receipt_path, self.cluster)
+        labels = self.cluster.target["spec"]["template"]["metadata"]["labels"]
+        self.assertEqual(labels, {"app": worker.TARGET, worker.REVISION_LABEL: NEW.rsplit(":", 1)[1][:40]})
+        baseline = worker.snapshot(self.cluster)[1]
+        with contextlib.redirect_stdout(io.StringIO()):
+            rollback = worker.deploy(baseline, OLD, self.receipt_path, self.cluster, rollback_receipt=receipt)
+        self.assertEqual(rollback["after"], receipt["rollback_target"])
+        labels = self.cluster.target["spec"]["template"]["metadata"]["labels"]
+        self.assertEqual(labels, {"app": worker.TARGET, worker.REVISION_LABEL: OLD.rsplit(":", 1)[1][:40]})
+
     def test_target_spec_drift_refuses_before_write(self):
         self.cluster.target["spec"]["template"]["spec"]["terminationGracePeriodSeconds"] = 30
         with self.assertRaisesRegex(ValueError, "drift"):
@@ -1602,7 +1621,7 @@ class WorkflowTests(unittest.TestCase):
         ('deploy', 5, 'actions/checkout@v7'): "916d1ded8ce1eb439bca8f087ad3a66e64824ff9b75fed95ce43fd08140f601a",
         ('deploy', 6, 'actions/checkout@v7'): "808d28cec7eacddf6ca2364b83615ec8807c90df53a3c662becb8ce7eab1cc9b",
         ('deploy', 7, 'actions/checkout@v7'): "8031308689f6fb8ea66801f9fc5f189b0b0aa1229f79f933b7d18ce3f827dd8a",
-        ('deploy', 8, './.github/firestore-workflow/.github/actions/firestore-readiness'): "31a9ada4467faa694772b16ddaecde142cccaa85ae835804039e6ea0da0b387b",
+        ('deploy', 8, './.github/firestore-workflow/.github/actions/firestore-readiness'): "bc196d6b07b06009eca4e1d26212bfdfb1a6a37ebd28229b48ff8a945f2dc8d5",
         ('deploy', 10, 'google-github-actions/auth@v3'): "3286efbdc0d1bd5adf1bf9c3afe2c88d539cd036e9aa5a42b0edb88fd9a62f40",
         ('deploy', 11, 'google-github-actions/auth@v3'): "6fc980f3f5bfc28ac2316bf7d0b0a8d3742dcb06f095984d3b19f5db6849f6b4",
         ('deploy', 12, 'google-github-actions/setup-gcloud@v3'): "81788bbf5c63a19208a6c40180026073562ec37f254843f07dfeae9348f616c9",

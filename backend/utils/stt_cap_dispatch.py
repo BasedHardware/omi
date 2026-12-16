@@ -110,8 +110,12 @@ def sync_admission(
     lane: str = 'sync',
     path: DispatchPath | None = None,
     backfill: bool = False,
+    ready_usage_only: bool = False,
 ) -> tuple[bool, str]:
-    """``sync_allowed`` with the bounded DispatchReason surfaced for durable per-unit decisions."""
+    """``sync_allowed`` with the bounded DispatchReason surfaced for durable per-unit decisions.
+
+    ready_usage_only reads usage without provisioning a subscription; unavailable usage refuses.
+    """
     if lane not in LANES:
         raise ValueError('unknown cap dispatch lane')
     path = path or (DispatchPath.BATCH_GPU if lane == 'batch' else DispatchPath.SYNC_SEGMENT)
@@ -129,7 +133,8 @@ def sync_admission(
         if not funded_processing.consent_allows(uid):
             allowed, reason = False, DispatchReason.CONSENT_DENIED
         else:
-            allowance = funded_allowance(uid, lane=lane, backfill=backfill)
+            extra = {'ready_usage_only': True} if ready_usage_only else {}
+            allowance = funded_allowance(uid, lane=lane, backfill=backfill, **extra)
             if not allowance.managed:
                 record_audio(lane, 'held', provider, seconds, allowance.reason == 'plan_allowance_exhausted')
             allowed, reason = allowance.managed, allowance_decision_reason(allowance)
