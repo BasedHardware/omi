@@ -1,0 +1,3 @@
+{
+  "change": "With a custom transcription provider, recordings caught up after a lost connection no longer upload the same audio again and again on a slow mobile connection, which drained the battery."
+}
