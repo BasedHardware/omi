@@ -557,6 +557,10 @@ the previous P2 behavior. Repeated query values can still reach P2 and be refuse
 The URL logs lack headers, so the 476,820 logged rows above are an upper bound before
 guards. D1 uses that sample to require 248 canary requests over at least 15 minutes
 at 10% before advancing to 100% (ruling: R-20261215-01). P2 samples are separate.
+D1 uses P2's 10,000 ms transfer cap and the same relative p99 limit. David's A4 decision
+(`event:ev-4c0b5dbe22b316fea262`) calls for cutover on zero enrichment debt, observed in
+`event:ev-10fd5e2efe7efbf02c17`. The paid-lock repair still runs only in Python. Require
+a sampled zero for `detail paid_lock_heal` at the gate. Missing or positive counts hold D1.
 
 ### Prerequisites per wave
 

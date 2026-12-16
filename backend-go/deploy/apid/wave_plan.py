@@ -709,6 +709,8 @@ def gate(observation: dict, name: str, revision: str, weight: int, accept_unobse
             thin.append(f'refusals-unsampled:{pname} ({counter}: {revision} has series with fewer than '
                         f'two samples in the window)')
         counts = seen['counts'].get(revision, {})
+        if name == 'D1' and 'detail paid_lock_heal' not in counts:
+            thin.append('refusals-unexported:detail paid_lock_heal')
         thin += [f'refused:{k} ({counter} {canary._count(v)})' for k, v in sorted(counts.items()) if canary._count(v)]
     # A pod created after the window started replaced one that served in it: the load balancer
     # may have sent requests to the leaving pod, and the observation no longer describes one

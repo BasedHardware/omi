@@ -364,6 +364,7 @@
     },
     {
       "name": "D1",
+      "slo": {"maxP99Ms": 10000},
       "dailyRequests": {"count": 642614, "loggedEstimate": 476820, "source": "README Shape replay, 2026-12-14T12:00Z to 2026-12-15T12:00Z. Upper bound before explicit-open and query guards. LB logs lack headers."},
       "allowlist": ["desktop", "updates", "edge", "entitlements", "goals", "insights", "staged-tasks", "users", "action-items", "user-content", "telemetry", "review", "chat-sessions", "conversations", "synchttp-receipts-wait", "synchttp-status-poll"],
       "secretEnv": [

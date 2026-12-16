@@ -1179,3 +1179,16 @@ def test_status_poll_sample_gate(minutes, requests, expected):
     assert w["allowlist"] == [*wave_plan.wave("P2")["allowlist"], "synchttp-status-poll"]
     obs = observation("status-poll", window_minutes=minutes, canary__requests=requests)
     assert wave_plan.gate(obs, "status-poll", REVISION, 10)["decision"] == expected
+
+
+def test_plain_detail_uses_poll_transfer_cap_and_requires_paid_lock_evidence():
+    assert wave_plan.slo(wave_plan.wave("D1"))["maxP99Ms"] == wave_plan.slo(wave_plan.wave("P2"))["maxP99Ms"] == 10000
+    key = "detail paid_lock_heal"
+    obs = observation("D1", window_minutes=15, canary__p99_ms=9100, incumbent__p99_ms=9000,
+                      refusals=seen({key: 0}))
+    assert wave_plan.gate(obs, "D1", REVISION, 10)["decision"] == "ADVANCE"
+    for counts in ({}, {key: 1}):
+        result = wave_plan.gate({**obs, "refusals": seen(counts)}, "D1", REVISION, 10)
+        assert result["decision"] == "HOLD" and key in result["reasons"][0]
+    obs["canary"]["p99_ms"] = 10001
+    assert wave_plan.gate(obs, "D1", REVISION, 10)["reasons"] == ["p99"]
