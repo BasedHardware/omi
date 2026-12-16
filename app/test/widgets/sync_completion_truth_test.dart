@@ -14,6 +14,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/auto_sync_page.dart';
 import 'package:omi/pages/conversations/sync_page.dart';
+import 'package:omi/pages/conversations/widgets/phone_recordings.dart';
 import 'package:omi/pages/conversations/widgets/sync_details_sheet.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
@@ -142,8 +143,8 @@ class _User extends ChangeNotifier implements UserProvider {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-Future<_Sync> _pump(WidgetTester tester, Widget page, WalStatus status, {List<Wal>? recordings}) async {
-  SharedPreferences.setMockInitialValues({});
+Future<_Sync> _pump(WidgetTester tester, Widget page, WalStatus status, {List<Wal>? recordings, String? uid}) async {
+  SharedPreferences.setMockInitialValues({if (uid != null) 'uid': uid});
   await SharedPreferencesUtil.init();
   tester.view.physicalSize = const Size(390, 844);
   tester.view.devicePixelRatio = 1;
@@ -569,8 +570,7 @@ void main() {
           uploadedAt: isFresh ? fresh : 1790730100,
         );
 
-    Future<List<String>> openAndCopy(WidgetTester tester, List<Wal> recordings,
-        {required int listedWaiting, required int listedTranscribing}) async {
+    Future<List<String>> copyDetails(WidgetTester tester, AppLocalizations l) async {
       String? copied;
       OmiClipboard.debugSystemConfirmsCopy = true;
       addTearDown(() => OmiClipboard.debugSystemConfirmsCopy = null);
@@ -580,6 +580,16 @@ void main() {
         return null;
       });
       addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      final button = find.text(l.syncDetailsCopy);
+      await tester.ensureVisible(button);
+      await tester.tap(button.hitTestable());
+      await tester.pump();
+      expect(copied, isNotNull);
+      return copied!.split('\n');
+    }
+
+    Future<List<String>> openAndCopy(WidgetTester tester, List<Wal> recordings,
+        {required int listedWaiting, required int listedTranscribing}) async {
       await _pump(tester, const AutoSyncPage(), WalStatus.uploaded, recordings: recordings);
       final l = AppLocalizations.of(tester.element(find.byType(AutoSyncPage)));
       // The list's own rows, before the sheet opens.
@@ -588,12 +598,69 @@ void main() {
       await tester.tap(find.text(l.syncDetailsTitle));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      final button = find.text(l.syncDetailsCopy);
-      await tester.ensureVisible(button);
-      await tester.tap(button.hitTestable());
-      await tester.pump();
-      expect(copied, isNotNull);
-      return copied!.split('\n');
+      return copyDetails(tester, l);
+    }
+
+    for (final heldNewest in [true, false]) {
+      testWidgets('manual hold beside a stalled upload follows the server (heldNewest=$heldNewest)', (tester) async {
+        final held = Wal(
+          timerStart: 1790730000 + (heldNewest ? 60 : 0),
+          codec: BleAudioCodec.opus,
+          seconds: 60,
+          status: WalStatus.miss,
+          storage: WalStorage.disk,
+          device: 'phone',
+          filePath: 'held.bin',
+          ownerUid: 'owner-a',
+          holdForUser: true,
+          retryCount: 1,
+        );
+        final stale = upload(heldNewest ? 0 : 60);
+        final files = heldNewest ? [held, stale] : [stale, held];
+        final original = HeldOnPhone.fileBytes;
+        HeldOnPhone.fileBytes = (_) async => 16384;
+        addTearDown(() => HeldOnPhone.fileBytes = original);
+        final sync = await _pump(tester, const AutoSyncPage(), WalStatus.uploaded, recordings: files, uid: 'owner-a');
+        final l = AppLocalizations.of(tester.element(find.byType(AutoSyncPage)));
+        expect(find.textContaining('· 2m'), findsOneWidget);
+        expect(find.text(l.deviceUploadsWaitingOnServer), findsNWidgets(2), reason: 'card and grouped row');
+        expect(find.text(l.syncDetailsTranscribing), findsNothing);
+        await _capture(tester, 'manual-hold-$heldNewest.png');
+
+        await tester.tap(find.text(l.syncDetailsTitle));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        final count =
+            find.descendant(of: find.byType(SyncDetailsSheet), matching: find.text(l.captureRecordingsCount(1)));
+        expect(count, findsOneWidget);
+        await _capture(tester, 'manual-hold-details-$heldNewest.png');
+        final waiting = await copyDetails(tester, l);
+        expect(waiting, contains('Uploaded files awaiting results: 1'));
+        expect(waiting, contains('Uploads waiting on the server: 1 recording'));
+
+        SharedPreferencesUtil().uid = 'owner-b';
+        sync.notifyListeners();
+        await tester.pump();
+        expect(count, findsNothing, reason: 'the hold belongs to another account');
+        SharedPreferencesUtil().uid = 'owner-a';
+        sync.notifyListeners();
+        await tester.pump();
+        expect(count, findsOneWidget);
+        stale.jobPendingConfirmedAt = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        sync.notifyListeners();
+        await tester.pump();
+        expect(count, findsNothing);
+        final recovered = await copyDetails(tester, l);
+        expect(recovered, contains('Uploaded files awaiting results: 1'));
+        expect(recovered.where((line) => line.startsWith(l.deviceUploadsWaitingOnServer)), isEmpty);
+        Navigator.of(tester.element(find.byType(SyncDetailsSheet))).pop();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text(l.deviceUploadsWaitingOnServer), findsNothing);
+        expect(find.text(l.syncDetailsTranscribing), findsOneWidget);
+        expect(find.textContaining('· 2m'), findsOneWidget);
+        await _capture(tester, 'manual-hold-recovered-$heldNewest.png');
+      });
     }
 
     testWidgets('five files bridged by fresh uploads stay one transcribing recording', (tester) async {

@@ -384,8 +384,7 @@ class _SyncPageState extends State<SyncPage> {
   PendingAudio? _audio;
   final _pending = OfflineRecordingCache();
   // Recomputed only when the uploaded rows or the stalled snapshot change, not on progress.
-  final _uploadedHeading = StalledSnapshotMemo<_UploadedHeading>((stalled, rows) {
-    final list = rows! as List<OfflineRecording>;
+  final _uploadedHeading = StalledSnapshotMemo<_UploadedHeading, List<OfflineRecording>>((stalled, list) {
     if (stalled.isEmpty) return _UploadedHeading.transcribing;
     final waiting = list.where(offlineRecordingAwaitsServer).length;
     return waiting == 0
@@ -825,8 +824,7 @@ class _SyncPageState extends State<SyncPage> {
         RecordingSection.phone => l.storageOnThisPhone,
         RecordingSection.device => l.syncStatusOnDevice,
         // Agrees with its rows: all waiting on the server, all transcribing, or neutral for a mix.
-        RecordingSection.processing => switch (
-              _uploadedHeading.of(context.read<SyncProvider>().derivedWals, rows: rows)) {
+        RecordingSection.processing => switch (_uploadedHeading.of(context.read<SyncProvider>().derivedWals, rows)) {
             _UploadedHeading.waiting => l.deviceUploadsWaitingOnServer,
             _UploadedHeading.transcribing => l.syncDetailsTranscribing,
             _UploadedHeading.mixed => l.syncSectionUploaded,

@@ -858,6 +858,13 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   }
 
   (Color, String) _rowLabel(Wal wal, {List<Wal>? block}) {
+    // Kept for the owner's own upload: no automatic retry runs, so it never reads as retrying.
+    final held = heldRowLabel(block ?? [wal], _held, context.l10n);
+    if (held != null) {
+      if (held.label != null) return (OmiColors.textTertiary, held.label!);
+      block = held.automatic;
+      wal = RecordingBlock(block).representative;
+    }
     // Listed as synced, but the server produced no conversation from it.
     if (wal.serverHeld) return (OmiColors.textTertiary, context.l10n.transcriptionUnavailable);
     if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
@@ -865,13 +872,6 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
           ? context.l10n.deviceUploadsWaitingOnServer
           : context.l10n.syncDetailsTranscribing;
       return (OmiColors.textSecondary, label);
-    }
-    // Kept for the owner's own upload: no automatic retry runs, so it never reads as retrying.
-    final held = heldRowLabel(block ?? [wal], _held, context.l10n);
-    if (held != null) {
-      if (held.label != null) return (OmiColors.textTertiary, held.label!);
-      block = held.automatic;
-      wal = RecordingBlock(block).representative;
     }
     if ((block ?? [wal]).every((w) => w.processing.isPhonePending)) {
       return (OmiColors.textTertiary, context.l10n.storageOnThisPhone);

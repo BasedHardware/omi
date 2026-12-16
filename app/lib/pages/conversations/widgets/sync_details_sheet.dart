@@ -46,7 +46,7 @@ class SyncDetailsSheet extends StatefulWidget {
 
 class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
   Timer? _freshness;
-  // Progress, device updates and the 15 s tick reuse the count until the stalled snapshot changes.
+  // Progress, device updates and the 15 s tick reuse the count while uploads, holds and account are unchanged.
   late final _stalledRecordings = stalledRecordingCount(() => widget.sync.displaySortedWals);
 
   @override
@@ -71,7 +71,9 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
     final backupSeconds = amounts.checkingSeconds + sync.derivedWals.phoneBackupSeconds;
     final state = sync.syncState;
     final uploadedFiles = uploadsAwaitingResults(sync.uploadedWals);
-    final stalledCount = _stalledRecordings.of(sync.derivedWals);
+    final views = sync.derivedWals;
+    final stalledCount =
+        _stalledRecordings.of(views, (uid: SharedPreferencesUtil().uid, heldRevision: views.heldRevision));
     String dur(int seconds) => OmiDuration.compact(seconds, l);
 
     final firmware = WalSyncs.resolveDiscoveryFirmware(

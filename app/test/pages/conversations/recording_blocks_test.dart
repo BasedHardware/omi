@@ -162,6 +162,7 @@ void main() {
   });
 
   group('stalled recording count', () {
+    const account = (uid: 'owner-a', heldRevision: 0);
     int nowS() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
     // Uploaded a day and more ago, never confirmed since: past its confirmation window.
     Wal upload(int offset, {int? uploadedAt}) => Wal(
@@ -184,13 +185,13 @@ void main() {
         return wals;
       });
 
-      expect(count.of(views), 2);
+      expect(count.of(views, account), 2);
       for (var i = 0; i < 20; i++) {
         // Byte progress, ETA and speed notify the views but change no row's state or freshness.
         wals.first.syncEtaSeconds = i;
         wals.first.syncSpeedKBps = i.toDouble();
         views.refresh();
-        expect(count.of(views), 2);
+        expect(count.of(views, account), 2);
       }
       expect(count.computes, 1);
       expect(listed, 1);
@@ -198,11 +199,11 @@ void main() {
       // A server confirmation renews one upload: it is transcribing again, and the count follows.
       wals.first.jobPendingConfirmedAt = nowS();
       views.refresh();
-      expect(count.of(views), 1);
+      expect(count.of(views, account), 1);
       expect(count.computes, 2);
       wals.last.jobPendingConfirmedAt = nowS();
       views.refresh();
-      expect(count.of(views), 0);
+      expect(count.of(views, account), 0);
     });
 
     test('recounts once an upload passes its confirmation window', () async {
@@ -211,12 +212,45 @@ void main() {
       final views = WalDerivedViews(wals);
       addTearDown(views.dispose);
       final count = stalledRecordingCount(() => wals);
-      expect(count.of(views), 0);
-      expect(count.of(views), 0);
+      expect(count.of(views, account), 0);
+      expect(count.of(views, account), 0);
       expect(count.computes, 1);
       await Future<void>.delayed(const Duration(milliseconds: 2600));
-      expect(count.of(views), 1);
+      expect(count.of(views, account), 1);
       expect(count.computes, 2);
+    });
+
+    test('only a waiting manual hold for this owner yields to the uploaded part', () {
+      final held = Wal(
+        timerStart: _t0,
+        codec: BleAudioCodec.opus,
+        seconds: 60,
+        status: WalStatus.miss,
+        storage: WalStorage.disk,
+        device: 'phone',
+        ownerUid: 'owner-a',
+        filePath: 'held.bin',
+        holdForUser: true,
+      );
+      final wals = [upload(60), held];
+      final views = WalDerivedViews(wals);
+      addTearDown(views.dispose);
+      final count = stalledRecordingCount(() => wals);
+      int waiting() {
+        views.refresh();
+        return count.of(views, (uid: 'owner-a', heldRevision: views.heldRevision));
+      }
+
+      expect(waiting(), 1);
+      held.holdForUser = false;
+      expect(waiting(), 0, reason: 'real pending work outranks the stalled upload');
+      held.holdForUser = true;
+      expect(waiting(), 1);
+      held.retryCount = walMaxAutoRetries;
+      expect(waiting(), 0, reason: 'a failure keeps its own action');
+      held.retryCount = 1;
+      wals.first.uploadedAt = nowS();
+      expect(waiting(), 0, reason: 'a fresh upload is transcribing');
     });
 
     test('groups the visible list before counting, as the list does', () {
@@ -224,7 +258,7 @@ void main() {
       int countOf(List<Wal> wals) {
         final v = WalDerivedViews(wals);
         addTearDown(v.dispose);
-        return stalledRecordingCount(() => wals).of(v);
+        return stalledRecordingCount(() => wals).of(v, account);
       }
 
       // Five consecutive files with only the endpoints stale: the list shows one transcribing recording.
