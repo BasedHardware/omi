@@ -12,6 +12,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
+import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/providers/synced_history_pager.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/playback/local_conversation_audio.dart';
@@ -27,6 +28,7 @@ import 'package:omi/services/wals/wal_sqlite_mode.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 class _Listener implements IWalSyncListener {
   @override
@@ -655,6 +657,7 @@ void main() {
       }
 
       Future<void> expectHiddenFromB(LocalWalSyncImpl asB) async {
+        expect(asB.testWals.where((w) => w.conversationId == 'conv-a'), isEmpty);
         expect((await asB.coldHistoryPage(limit: 1000)).rows.where((w) => w.conversationId == 'conv-a'), isEmpty);
         final start = DateTime.fromMillisecondsSinceEpoch(_t0 * 1000);
         final conversation = ServerConversation(
@@ -665,6 +668,70 @@ void main() {
             structured: Structured('t', ''),
             transcriptSegments: const []);
         expect(await LocalPlayback.coldCandidates(asB, conversation, 'owner-b'), isEmpty);
+      }
+
+      test('a kill-switch launch finishes the outgoing stamp before exporting all rows to JSON', () async {
+        await seedAsB();
+        walSqliteStoreOverride = false;
+        await relaunch();
+        expect(WalFileManager.sqliteIndexActive, isFalse);
+        await expectHiddenFromB(await startLedger());
+        final exported = await WalFileManager.loadIndexedWals();
+        expect(exported.where((w) => w.conversationId == 'conv-a').map((w) => w.ownerUid),
+            List.filled(legacy.length, _owner));
+        expect(WalFileManager.pendingOwnerStamp, isEmpty);
+      });
+
+      for (final onboarding in [false, true]) {
+        test('failed SQLite stamp at ${onboarding ? "account switch" : "sign-out"} then restart hides A from B',
+            () async {
+          final newer = [for (var i = 30; i < 40; i++) _row(i)];
+          final mine = _row(40, owner: 'owner-b');
+          await seed([...legacy, ...newer, mine], files: true);
+          // Abort the actual re-key transaction at A's load and again at sign-out.
+          final db = sqlite3.open(walSqlitePath(dir.path));
+          try {
+            db.execute('''CREATE TRIGGER fail_stamp BEFORE DELETE ON wals WHEN OLD.owner_uid IS NULL
+                          BEGIN SELECT RAISE(ABORT, 'stamp failed'); END''');
+            final asA = await startLedger();
+            expect(asA.testWals.where((w) => w.conversationId == 'conv-a'), isEmpty);
+            asA.clearUserData();
+            if (onboarding) {
+              await SharedPreferencesUtil().clear(); // Use a Different Account
+            } else {
+              await clearPreferencesForSignOut();
+            }
+            await WalFileManager.readColdRows(const WalColdQuery(limit: 1)); // wait for the failed write
+            expect(store((s) => s.byFilePath(legacy.last.filePath!).single['owner_uid']), isNull);
+          } finally {
+            db.dispose();
+          }
+          // Losing two newer rows moves the newest legacy row into the next load's warm window.
+          store((s) => s.applyDelta(removedOriginals: newer.take(2).map((w) => w.toJson())));
+          await (await SharedPreferences.getInstance()).reload();
+          await SharedPreferencesUtil.init();
+          await SharedPreferencesUtil().saveString('uid', 'owner-b');
+          await SharedPreferencesUtil().saveBool('unlimitedLocalStorageEnabled', true);
+          await relaunch();
+          final asB = await startLedger();
+          await expectHiddenFromB(asB);
+          expect(asB.testWals.map((w) => w.filePath), contains(mine.filePath));
+          await asB.prepareStorageClear(StorageClearScope.uploaded);
+          await expectHiddenFromB(asB);
+          expect(WalFileManager.pendingOwnerStamp, _owner);
+
+          final recovered = sqlite3.open(walSqlitePath(dir.path));
+          try {
+            recovered.execute('DROP TRIGGER fail_stamp');
+          } finally {
+            recovered.dispose();
+          }
+          await relaunch();
+          await expectHiddenFromB(await startLedger());
+          expect(store((s) => s.allRows().where((r) => r['conversation_id'] == 'conv-a').map((r) => r['owner_uid'])),
+              List.filled(legacy.length, _owner));
+          expect(WalFileManager.pendingOwnerStamp, isEmpty);
+        });
       }
 
       test('the next launch, as B, stamps A\'s ownerless cold rows with A, never B', () async {

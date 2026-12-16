@@ -216,8 +216,11 @@ always loads every row. `wal_working_set.dart` owns it.
   identity is taken is a twin of that account's row (same file or device slot): the twin's row is
   dropped and its file stays with the owning row, so no later stamp, load or export can re-key it to
   another account. Sign-out first records the outgoing uid (`wal_owner_stamp_pending_uid`, kept
-  across the sign-out preference wipe; an older pending one wins), and only a committed stamp clears
-  it. While it is pending, a load stamps with that uid, never the signed-in one, and cold reads list
+  across both Settings and onboarding account switches; an older pending one wins), and only a
+  committed stamp clears it. During recovery an indexed lookup on the SQLite worker keeps all
+  ownerless terminal rows cold, even if newer rows disappeared and the warm window moved. A
+  kill-switch export completes the stamp before handing the index back to JSON. While the stamp
+  is pending, a load stamps with the outgoing uid, never the signed-in one, and cold reads list
   no ownerless row to anyone, as after a failed write in the same process (native batch receipts
   excepted: never admitted without an owner, intake resolves theirs).
 - **Native intake.** Before resolving any owner, intake reads every cold row naming a listed

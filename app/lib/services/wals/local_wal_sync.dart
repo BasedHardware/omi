@@ -1270,9 +1270,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     try {
       _deletedOwners.addAll(await readDeletedAccountUids());
       await WalFileManager.init(followDiskAuthority: _headlessIndexLoad);
+      // The same outgoing account determines both the working set and the retry.
+      final pending = WalFileManager.pendingOwnerStamp;
       loaded = !_headlessIndexLoad && _loadWalsOverride != null
           ? await _loadWalsOverride!()
-          : await WalFileManager.loadWals();
+          : await WalFileManager.loadWals(pendingStamp: pending);
       if (!_isCurrent(generation)) {
         if (!_walReady.isCompleted) _walReady.complete();
         return;
@@ -1284,7 +1286,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           loaded,
         );
         if (migratedCount > 0) {
-          loaded = _loadWalsOverride != null ? await _loadWalsOverride!() : await WalFileManager.loadWals();
+          loaded = _loadWalsOverride != null
+              ? await _loadWalsOverride!()
+              : await WalFileManager.loadWals(pendingStamp: pending);
           DebugLogManager.logInfo('WAL migration completed', {
             'migratedCount': migratedCount,
           });
@@ -1304,7 +1308,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       // Ownerless cold rows are this account's, as its sign-out would stamp them (wal_working_set.dart).
       // Stamp them now, so a sign-out interrupted before its own stamp leaves none to the next account,
       // except after a sign-out whose stamp never committed: those rows are the outgoing account's.
-      final pending = WalFileManager.pendingOwnerStamp, coldBefore = _coldBefore;
+      final coldBefore = _coldBefore;
       final owner = pending.isNotEmpty ? pending : SharedPreferencesUtil().uid;
       if (coldBefore != null && owner.isNotEmpty && !_headlessIndexLoad) {
         unawaited(WalFileManager.stampOwnerlessCold(owner, exclude: _coldShadowKeys(coldBefore)));

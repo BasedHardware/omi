@@ -64,11 +64,17 @@ bool? walSqliteAuthorityStateSync(String path) {
 /// Everything happens inside one IMMEDIATE transaction: no engine can commit
 /// between the export and the marker. A crash before the marker commits leaves
 /// the store authoritative, and the next kill-switch launch writes again.
-bool walSqliteRelinquishSync(String documentsPath, {int? nowMs}) {
+bool walSqliteRelinquishSync(String documentsPath, {int? nowMs, String pendingStamp = ''}) {
   final path = walSqlitePath(documentsPath);
   // omi-perf-allow: sync-file-io -- runs in a wal_sqlite isolate.
   if (!File(path).existsSync()) return false;
   return withWalSqliteStore(path, (store) {
+    // JSON loads every row. Finish a pending sign-out before exporting, or
+    // leave SQLite authoritative if the stamp still cannot commit.
+    if (pendingStamp.isNotEmpty && store.authoritative) {
+      final before = store.ownerlessBoundary();
+      if (before != null) store.stampOwnerlessCold(before, pendingStamp);
+    }
     return store.relinquish((rows, checkpoints) {
       final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
       final index = jsonEncode({'version': 1, 'timestamp': now, 'wals': rows});

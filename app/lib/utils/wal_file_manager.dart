@@ -228,9 +228,14 @@ class WalFileManager {
       final allowed = walSqliteStoreOverride ?? await (_sqliteStoreAllowed ??= _readSqliteStoreGate());
       await withWalIndexLock(_walFile!.path, () async {
         if (!allowed) {
+          final pending = pendingOwnerStamp;
           if (await File(path).exists() &&
-              await _sqliteIsolate(() => walSqliteRelinquishSync(documents), 'wal_sqlite_relinquish')) {
+              await _sqliteIsolate(
+                  () => walSqliteRelinquishSync(documents, pendingStamp: pending), 'wal_sqlite_relinquish')) {
             await _markMutation();
+            if (pending.isNotEmpty && pendingOwnerStamp == pending) {
+              await SharedPreferencesUtil().remove(ownerStampPendingKey);
+            }
             await BootJournal.instance.record('wal_sqlite_index', 'relinquished');
           }
           return;
@@ -266,10 +271,10 @@ class WalFileManager {
     }
   }
 
-  static Future<List<Wal>> loadWals() async {
+  static Future<List<Wal>> loadWals({String? pendingStamp}) async {
     // A sign-out stamp needs the index slot: wait for it before taking the slot, never inside it.
     await _ownerStamp;
-    return _withIndex(_loadWals);
+    return _withIndex(() => _loadWals(pendingStamp ?? pendingOwnerStamp));
   }
 
   /// Custody must never mistake a replayed, unindexed journal for an index
@@ -568,13 +573,14 @@ class WalFileManager {
           () => walSqliteReferencedBasenamesSync(sqlite, exceptOwners: exceptOwners), 'wal_sqlite_basenames'));
   }
 
-  static Future<List<Wal>> _loadWals() async {
+  static Future<List<Wal>> _loadWals(String pendingStamp) async {
     if (_walFile == null) await _initLocked();
     final sqlite = _sqlitePath;
     if (sqlite == null) return MobileBatchBuffer.recover(_walFile!.parent, await _loadIndexedWals());
     // The ledger takes the working set; cold history stays in the store, where a
     // leftover batch journal still finds the row that names its audio.
-    final indexed = await _readSqlite(sqlite, _identity, warmTerminal: warmTerminalRows);
+    final indexed =
+        await _readSqlite(sqlite, _identity, warmTerminal: warmTerminalRows, recovering: pendingStamp.isNotEmpty);
     return MobileBatchBuffer.recover(_walFile!.parent, indexed,
         indexedElsewhere: (name) => _sqliteIsolate(
             () => withWalSqliteStore(sqlite, (store) => store.byFilePath(name).isNotEmpty), 'wal_sqlite_names'));
@@ -588,7 +594,7 @@ class WalFileManager {
   /// The uid of a sign-out whose ownerless-cold stamp has not committed yet. It
   /// survives sign-out and restarts: until a stamp with it commits, loads stamp
   /// with it (never the signed-in uid) and cold reads list no ownerless row.
-  static const ownerStampPendingKey = 'wal_owner_stamp_pending_uid';
+  static const ownerStampPendingKey = SharedPreferencesUtil.ownerStampPendingKey;
   static String get pendingOwnerStamp => SharedPreferencesUtil().getString(ownerStampPendingKey);
 
   /// Fails the next owner stamps (tests: a stamp that cannot commit).
@@ -955,14 +961,15 @@ class WalFileManager {
   /// fresh ledger adopts them without rewriting any row.
   /// [warmTerminal]: a ledger load. Only the working set is read (see
   /// [WalSqliteStore.coldBefore]) and its boundary becomes [sqliteColdBefore].
-  static Future<T> _readSqlite<T>(String path, T Function(List<Wal>) project, {int? warmTerminal}) async {
+  static Future<T> _readSqlite<T>(String path, T Function(List<Wal>) project,
+      {int? warmTerminal, bool recovering = false}) async {
     indexReadsForTesting++;
     final read = await _sqliteIsolate(
       () => withWalSqliteStore(path, (store) {
         return store.snapshot(() {
           final wals = <Wal>[];
           var skipped = 0;
-          final coldBefore = warmTerminal == null ? null : store.coldBefore(warmTerminal);
+          final coldBefore = warmTerminal == null ? null : store.coldBefore(warmTerminal, recovering: recovering);
           for (final row in warmTerminal == null ? store.allRows() : store.warmRows(coldBefore)) {
             try {
               final wal = decodeWalIndexRow(row)

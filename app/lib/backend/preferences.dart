@@ -1885,6 +1885,10 @@ class SharedPreferencesUtil {
     return await _preferences?.remove(key) ?? false;
   }
 
+  // A failed sign-out stamp belongs to the device's WAL index, even when
+  // onboarding's "Use a Different Account" clears all device preferences.
+  static const ownerStampPendingKey = 'wal_owner_stamp_pending_uid';
+
   Future<bool> clear() async {
     _conversationCacheReadSession++;
     // Drop any in-flight background conversation cache write (sign-out, account deletion).
@@ -1893,6 +1897,13 @@ class SharedPreferencesUtil {
     _authTokenCache = '';
     await _deleteSecureAuthToken();
     _appsListRevision++;
-    return await _preferences?.clear() ?? false;
+    final prefs = _preferences;
+    if (prefs == null) return false;
+    final pending = prefs.getString(ownerStampPendingKey);
+    final cleared = await prefs.clear();
+    if (pending != null && !await prefs.setString(ownerStampPendingKey, pending)) {
+      throw StateError('Could not preserve the pending WAL owner stamp');
+    }
+    return cleared;
   }
 }

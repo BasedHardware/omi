@@ -46,7 +46,6 @@ class WalSqliteStore {
   static const fileName = 'wal_index.sqlite';
   static const _authorityKey = 'migrated_from_json';
   static const _generationKey = 'generation';
-  // Set when a sign-out could not stamp an ownerless cold row: cold reads then list none.
 
   /// Terminal statuses whose rows can leave the UI isolate's working set.
   static const terminalStatuses = {'synced', 'outsideRecoveryWindow', 'unsupportedAudio'};
@@ -465,11 +464,26 @@ class WalSqliteStore {
     }
   }
 
-  /// The cold boundary of a load that keeps the newest [recentTerminal]
-  /// non-resident rows: the timer_start of the [recentTerminal]-th newest one.
-  /// Cold history is every non-resident row that started strictly before it.
-  /// Null when there are no more than [recentTerminal] such rows: nothing is cold.
-  int? coldBefore(int recentTerminal) {
+  /// A boundary that keeps every ownerless terminal row in SQLite. One seek
+  /// on wals_working_set, in the same snapshot as the working set at load.
+  int? ownerlessBoundary() {
+    final newest = _db.select(
+        'SELECT timer_start FROM wals WHERE owner_uid IS NULL AND resident=0 ORDER BY timer_start DESC LIMIT 1');
+    return newest.isEmpty ? null : (newest.single['timer_start'] as int) + 1;
+  }
+
+  /// Cold history starts strictly before this second. Newer rows may have
+  /// disappeared since sign-out, so during recovery keep even newly warm
+  /// ownerless rows cold until the outgoing owner's retry commits.
+  int? coldBefore(int recentTerminal, {bool recovering = false}) {
+    final boundary = _recentBoundary(recentTerminal);
+    if (!recovering) return boundary;
+    final fence = ownerlessBoundary();
+    return fence != null && (boundary == null || fence > boundary) ? fence : boundary;
+  }
+
+  /// Null when the entire terminal set fits in the warm window.
+  int? _recentBoundary(int recentTerminal) {
     if (recentTerminal <= 0) return null;
     final rows = _db.select(
         'SELECT timer_start FROM wals WHERE resident=0 ORDER BY timer_start DESC LIMIT 1 OFFSET ?', [recentTerminal]);
