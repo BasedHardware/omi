@@ -920,7 +920,7 @@ class RecordingTransferCoordinator {
             timer.cancel();
             return;
           }
-          if (readingReceipts != null || !hasAcceptedJobs()) return;
+          if (readingReceipts != null || heldNow() || !hasAcceptedJobs()) return;
           receiptsReadDuringDrain = true;
           readingReceipts = _tryReconcile().then((ok) {
             if (!ok) reconcileFailed = true;
@@ -929,6 +929,7 @@ class RecordingTransferCoordinator {
         });
       }
       _periodicDrainInFlight = trigger == WakeTrigger.periodic;
+      final heldBeforeDrain = _heldDispatches;
       try {
         // The drain uses the pending snapshot. A WAL that became ready after
         // refresh began still owns its follow-up wake.
@@ -942,6 +943,12 @@ class RecordingTransferCoordinator {
         if (reading != null) await reading;
       }
       if (expired()) return;
+      // The park began inside the drain: the upload gate held its requests. No receipt read either.
+      if (heldNow()) {
+        if (_heldDispatches == heldBeforeDrain) _heldDispatches++;
+        UploadTrace.instance.noteGate('background');
+        return;
+      }
       // A receipt read during the drain can land after the drain's own refresh.
       if (!result.refreshed || receiptsReadDuringDrain) {
         await _refreshPending();

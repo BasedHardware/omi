@@ -718,6 +718,62 @@ void main() {
       }
     });
 
+    test('a fast re-park waits for the prior handback, and End waits for every outstanding tail (review F9)', () async {
+      final first = Completer<bool>();
+      final firstUpload = Completer<void>();
+      final log = <String>[];
+      var enters = 0, wakes = 0;
+      var inputs = _clear;
+      final clock = VirtualClock(DateTime.utc(2026, 12, 6));
+      final scheduler = ManualScheduler(clock: clock);
+      final park = LockedUplinkPark(
+        scheduling: scheduler,
+        now: clock.now,
+        inputs: () => inputs,
+        onPark: () => log.add('park'),
+        onUnpark: (reason) => log.add('unpark:$reason'),
+        sealAndFlush: () async => log.add('seal'),
+        wake: () async {
+          log.add('wake');
+          if (++wakes == 1) await firstUpload.future; // the first tail's upload is still running
+        },
+        enterNative: () {
+          enters++;
+          log.add('enter$enters');
+          return enters == 1 ? first.future : Future.value(true);
+        },
+        exitNative: () async => log.add('exit+intake'),
+        nativeDisabled: () => false,
+      );
+      park.appPaused();
+      scheduler.elapse(LockedUplinkPark.debounce);
+      expect(park.parked, isTrue);
+      // A custody blip while the first native entry is still pending, then custody returns on the next mark.
+      inputs = _with(pendantRingCustody: false);
+      park.unpark('no_durable_custody');
+      inputs = _clear;
+      park.custodyChanged();
+      expect(park.parked, isTrue);
+      await pumpEventQueue();
+      expect(enters, 1, reason: 'the second entry waits for the first handback');
+      final end = park.beforeEnd();
+      expect(end, isNotNull);
+      var forwarded = false;
+      unawaited(end!.then((_) => forwarded = true));
+      await pumpEventQueue();
+      expect(forwarded, isFalse, reason: 'End must not finish before the first handback and its tail');
+      first.complete(true);
+      await pumpEventQueue();
+      expect(forwarded, isFalse, reason: "End also waits for the first tail's upload");
+      firstUpload.complete();
+      await pumpEventQueue();
+      expect(forwarded, isTrue);
+      expect(log.where((e) => e == 'exit+intake').length, 2, reason: 'both late acceptances are handed back');
+      expect(log.where((e) => e == 'wake').length, 2);
+      expect(log.indexOf('enter2'), greaterThan(log.indexOf('exit+intake')));
+      expect(park.nativeActive, isFalse);
+    });
+
     test('an End is held at most endTailTimeout by a stuck upload', () {
       fakeAsync((async) {
         final clock = VirtualClock(DateTime.utc(2026, 12, 6));

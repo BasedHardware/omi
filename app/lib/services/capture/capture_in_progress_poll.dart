@@ -84,10 +84,15 @@ extension _CaptureInProgressPoll on CaptureController {
   }
 
   void _resumeInProgressConversationRefresh() {
-    if (!_inProgressConversationRefreshDeferred) return;
+    final deferred = _inProgressConversationRefreshDeferred;
     _inProgressConversationRefreshDeferred = false;
-    _startInProgressConversationRefresh();
-    // One catch-up read now; the cycle continues on its normal 2 s cadence.
-    if (_inProgressConversationRefreshTimer?.isActive ?? false) unawaited(_refreshInProgressConversationTick());
+    if (deferred) _startInProgressConversationRefresh();
+    // One catch-up now (it drains native events first); the cycle continues on its normal 2 s cadence.
+    if (deferred && (_inProgressConversationRefreshTimer?.isActive ?? false)) {
+      unawaited(_refreshInProgressConversationTick());
+      return;
+    }
+    // Native events (a close confirmation) queued while hidden are drained whatever the screen shows.
+    unawaited(_drainNativeBleTranscriptMessages());
   }
 }
