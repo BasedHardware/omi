@@ -10,6 +10,7 @@ import 'package:omi/backend/schema/person.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/pages/conversation_detail/widgets/speaker_voice_sample.dart';
 import 'package:omi/pages/settings/people.dart';
+import 'package:omi/services/experiments/speaker_whole_voice_default.dart';
 import 'package:omi/utils/audio/conversation_playback_controller.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -126,6 +127,18 @@ String _normalizeForSearch(String value) {
     normalized = normalized.replaceAll(entry.key, entry.value);
   }
   return normalized;
+}
+
+bool _isNamed(TranscriptSegment line) => line.isUser || (line.personId?.isNotEmpty ?? false);
+
+/// Whether naming [segmentId] starts on "whole voice": only for an unnamed line whose voice has no line
+/// already named to someone or marked as the wearer. Correcting a named line starts on this line alone, and
+/// the kill switch [SpeakerWholeVoiceDefault] restores this line alone everywhere.
+bool wholeVoiceByDefault(List<TranscriptSegment> segments, String segmentId) {
+  if (!SpeakerWholeVoiceDefault.enabled) return false;
+  final tapped = segments.firstWhereOrNull((line) => line.id == segmentId);
+  if (tapped == null || tapped.isUnplacedSpeech || _isNamed(tapped)) return false;
+  return !segments.any((line) => line.id != segmentId && tapped.sameRecordingVoice(line) && _isNamed(line));
 }
 
 /// Opens the sheet that names the speaker of [segmentId] (a person, a new person, or "You"),
@@ -246,6 +259,17 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> with Wi
     return _segments.where((s) => anchor?.sameRecordingVoice(s) ?? s.speakerId == widget.speakerId);
   }
 
+  /// The voice's lines "whole voice" may name: unnamed lines and lines with the tapped line's own label
+  /// (correcting a named voice). A line named to someone else or marked as the wearer stays as it is.
+  Iterable<TranscriptSegment> get _wholeVoiceLines {
+    final anchor = _segments.firstWhereOrNull((s) => s.id == widget.segmentId) ??
+        widget.segments.firstWhereOrNull((s) => s.id == widget.segmentId);
+    return _sameSpeakerLines.where((s) =>
+        s.id == widget.segmentId ||
+        !_isNamed(s) ||
+        (anchor != null && s.isUser == anchor.isUser && s.personId == anchor.personId));
+  }
+
   Future<void> _loadRecordingLines() async {
     final load = widget.loadRecordingLines;
     if (load == null) return;
@@ -253,8 +277,9 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> with Wi
     if (!mounted || loading) return;
     setState(() {
       _recordingLines = lines;
-      if (_applyToSpeaker) _selectedSegmentIds = lines.map((line) => line.id).toList();
-      _isSegmentsExpanded = _applyToSpeaker && lines.length > 1;
+      final eligible = _wholeVoiceLines.map((line) => line.id).toList();
+      if (_applyToSpeaker) _selectedSegmentIds = eligible;
+      _isSegmentsExpanded = _applyToSpeaker && eligible.length > 1;
     });
   }
 
@@ -373,7 +398,7 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> with Wi
       if (mounted) _loadRecordingLines();
     });
     _applyToSpeaker = widget.defaultApplyToSpeaker;
-    final sameSpeaker = _sameSpeakerLines;
+    final sameSpeaker = _wholeVoiceLines;
     _selectedSegmentIds = _applyToSpeaker ? sameSpeaker.map((s) => s.id).toList() : [widget.segmentId];
     if (!_selectedSegmentIds.contains(widget.segmentId)) {
       _selectedSegmentIds.add(widget.segmentId);
@@ -777,7 +802,7 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> with Wi
   }
 
   Widget _buildUntaggedSegments() {
-    final untaggedSegments = _sameSpeakerLines.where((s) => s.id != widget.segmentId).toList();
+    final untaggedSegments = _wholeVoiceLines.where((s) => s.id != widget.segmentId).toList();
     final selectedUntaggedSegmentsCount = untaggedSegments.where((s) => _selectedSegmentIds.contains(s.id)).length;
 
     return Column(
