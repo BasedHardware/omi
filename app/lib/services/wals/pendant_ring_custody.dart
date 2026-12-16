@@ -381,6 +381,7 @@ class _DeviceCustody {
   bool connected = false;
 
   bool incarnationInvalid = false;
+  bool hadPersistedCheckpoint = false;
 
   LivePacketOrdinals ordinals = LivePacketOrdinals();
 
@@ -614,6 +615,11 @@ class PendantRingCustody {
       await _saveQueue;
       final persisted = await _store.load(deviceId);
       if (!_isSession(state, deviceId, epoch, token)) return;
+      state.hadPersistedCheckpoint = persisted != null &&
+          (persisted.ringRanges.isNotEmpty ||
+              persisted.liveRanges.isNotEmpty ||
+              persisted.lastAdvancedMarkSeq != null ||
+              persisted.lastMarkSeq != null);
       if (ringDrainRecoveryEnabled && persisted?.ringId == ringId) {
         persisted!.reportedReadSeq = info.readSeq;
         persisted.lastAdvancedSeq = info.readSeq;
@@ -1113,6 +1119,8 @@ class PendantRingCustody {
   }
 
   bool hasConnection(String deviceId, int epoch) => _state(deviceId, epoch)?.connected ?? false;
+
+  bool hasPersistedHistory(String deviceId) => _devices[deviceId]?.hadPersistedCheckpoint ?? false;
 
   int? acknowledgedReadSeqFor(String deviceId, int epoch, int ringId) {
     final state = _state(deviceId, epoch);
