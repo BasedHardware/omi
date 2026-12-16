@@ -2,8 +2,8 @@
  "$comment": "Single source of truth for PostHog ingestion (SCA-3665). Edit in a PR; scripts/check_posthog_config.py prints the cost; scripts/posthog/apply.py applies it after merge. PostHog is for product analytics only.",
  "project_id": 302298,
  "measured": {
-  "window": "7 days to 2026-11-23T10:30Z",
-  "method": "HogQL per event: sum(100 / coalesce(omi_sample_pct, 100)) / 7; where a later looser stage overwrote the tag (Recording Upload Started/Completed: tagged 2, kept 0.5%), stored/day x 100 / effective pct. identified = person_mode full on at least half the rows. identified = person_mode other than propertyless (force_upgrade bills as identified), re-read 2026-11-23 ~12:00Z."
+  "window": "24h to 2026-12-15T09:30Z: HogQL per event (top 100 from the posthog-spend receipt, the rest from one read-only HogQL count of the same window); rows absent from that window keep the 7 days to 2026-11-23 count or the date in their note.",
+  "method": "raw/day = untagged rows + tagged rows x 100 / omi_sample_pct. Untagged rows of a sampled event are canaryBuilds bypass rows, now sampled. identified = person_mode other than propertyless. identified = at least half the 24h rows had a person (person_mode other than propertyless)."
  },
  "feature_flags": {
   "measured_requests_per_day": 14201,
@@ -12,7 +12,7 @@
  },
  "budget": {
   "monthly_usd": 700,
-  "policy_note": "David Zhang set a standing $700/month ceiling on 2026-12-07 (SCA-3921). SCA-3665 retains the savings target of under $500/month in the vendor projection.",
+  "policy_note": "CI fails above budget.target_monthly_usd ($500, the SCA-3665 target, David Zhang 2026-11-23). budget.monthly_usd ($700) is the standing vendor ceiling David Zhang set on 2026-12-07 (SCA-3921); CI also fails above it.",
   "days_per_month": 30,
   "source": "PostHog public price tiers (per unit); warehouse per-row rate derived from billing projection.",
   "tiers": {
@@ -57,15 +57,25 @@
      null,
      4.5e-05
     ]
+   ],
+   "warehouse_rows": [
+    [
+     1000000,
+     0
+    ],
+    [
+     null,
+     1.5e-05
+    ]
    ]
   },
-  "tiers_note": "Upper bounds in units per month; null is open-ended. The published 2-15M (events) and 2-10M (flags) rates are applied beyond their upper bound too, which overstates slightly.",
-  "warehouse_usd_per_row": 5.9e-06,
-  "warehouse_usd_per_row_derived": true,
+  "tiers_note": "Upper bounds in units per month; null is open-ended. The published 2-15M (events) and 2-10M (flags) rates are applied beyond their upper bound too, which overstates slightly. warehouse_rows: 1M synced rows/month free, then $15 per 1M (PostHog billing).",
   "other_monthly_usd": {
-   "session_replay": 27.63
+   "session_replay": 0
   },
-  "planned": []
+  "planned": [],
+  "target_monthly_usd": 500,
+  "other_note": "Session replay: web session_recording_opt_in disabled 2026-12-15 and mobile replay is off at build level (#28545); the remaining vendor projection ($16.06) is the period lag."
  },
  "functions": [
   {
@@ -124,18 +134,10 @@
    ]
   },
   {
-   "id": "01a147f6-23e1-0000-c5aa-3f3e5d74817e",
-   "name": "Anonymous ingestion for ops events (cost cut 2026-10-17)",
-   "execution_order": 4,
-   "enabled": false,
-   "kind": "unmanaged",
-   "note": "Disabled. Setting $process_person_profile=false in a transformation does not make events anonymous for billing."
-  },
-  {
    "id": "01a147fe-0748-0000-6dd2-c23e39cf9a3a",
    "hog_file": "contracts/analytics/posthog/keep-list.hog",
-   "hog_sha256": "f69d47652a039a42569308ef1fb750fa099e281004b001fee49ef9ef84a91723",
-   "hog_cost_basis": "2026-12-06 SCA-6956: exact live source readback. This capture changes no live keep-list, default sampling rate or canary exemption.",
+   "hog_sha256": "ed429a91290ed0f1970472ecd65a6aa7d048b332dd7ef01e1bde808a531841d5",
+   "hog_cost_basis": "2026-12-16 SCA-3665: removed the $-prefix and name-marker auto-keep (moved every marker-matched event with a reader to inputs.keep); drop $autocapture/$pageview/$pageleave/$rageclick (www.omi.me posthog-js, ~25k/day); canaryBuilds ignored unless <=2 ios: and <=2 android: entries. With canaryBuilds legal, Device Session Ended + Recording Started stop storing ~42k/day of 100%-shipped iOS builds.",
    "hog_canary_exempt": true,
    "hog_canary_events": [
     "Device Session Ended",
@@ -147,15 +149,23 @@
    "kind": "keep_list",
    "pct": 2,
    "events": [
+    "$experiment_exposure",
+    "$push_notification_opened",
     "AI App Generator Page Opened",
     "Account Created",
     "Action Item Completed",
     "Action Item Edited",
     "Action Item Manually Added",
+    "Add MCP Server Opened",
+    "Agent Connect Option Tapped",
+    "Agent Key Created",
     "Announcement Shown",
     "App Crash Detected",
+    "App Detail Subscribe Clicked",
     "App Enabled",
     "App Launched",
+    "App Purchase Completed",
+    "App Purchase Started",
     "App Review Opportunity",
     "App Review Request Attempted",
     "App Review Request Finished",
@@ -166,12 +176,18 @@
     "Apps Filter Installed",
     "Apps Filter Rating",
     "Audio Share Completed",
+    "Billing Subscription Cancellation Scheduled",
+    "Billing Subscription Churned",
+    "Billing Subscription Plan Changed",
+    "Billing Subscription Started",
     "Bottom Navigation Tab Clicked",
+    "Capture Day Marked",
     "Capture Wedge Detected",
     "Changelog Dismissed",
     "Changelog Shown",
     "Chat Message Sent",
     "Chat Message Shared",
+    "Checkout Opened",
     "Connect Accessory Picker",
     "Connect Device Page Opened",
     "Connect Friend Clicked",
@@ -200,6 +216,7 @@
     "Device Disconnected",
     "Device Onboarding Abandoned",
     "Device Onboarding Completed",
+    "Device Onboarding Double Tap Configured",
     "Device Onboarding Started",
     "Device Onboarding Step Completed",
     "Device Paired",
@@ -220,16 +237,34 @@
     "Firmware Update Upload Finished",
     "First Summary Rating Prompt Answered",
     "First Summary Rating Prompt Shown",
+    "First Week Recording Days",
+    "First Week Silence Day Recorded",
+    "Free Plan Selected",
     "Get Omi Device Clicked",
     "Guided Intro Completed",
     "Guided Intro Payoff Continued",
     "Guided Intro Payoff Shown",
+    "Home Agent Card Dismissed",
+    "Home Agent Card Shown",
+    "Home Agent Card Tapped",
+    "Home Mac Card Dismissed",
+    "Home Mac Card Shown",
+    "Home Mac Card Tapped",
+    "Home Tasks Card Dismissed",
+    "Home Tasks Card Shown",
+    "Home Tasks Card Tapped",
+    "Home Trial Sheet Shown",
     "Import History Page Opened",
     "Integration Connect Succeeded",
     "Integrations Page Opened",
     "Live Transcript Card Clicked",
     "Local WAL Stuck",
+    "MCP Active",
+    "MCP Daily Activity",
+    "MCP Key Created",
+    "MCP Key First Used",
     "Memory List Item Clicked",
+    "Mobile Device Health Daily",
     "Monitoring Started",
     "Monitoring Stopped",
     "Notification Clicked",
@@ -237,8 +272,73 @@
     "Notification Frequency Changed",
     "Notification Sent",
     "Omi Double Tap",
+    "Onboarding AI Tools Answered",
     "Onboarding Completed",
+    "Onboarding First Capture Choice Selected",
+    "Onboarding First Capture Shown",
+    "Onboarding First Capture Skipped",
+    "Onboarding First Memory Completed",
+    "Onboarding Get Started Tapped",
+    "Onboarding How Did You Hear",
+    "Onboarding Permission Result",
+    "Onboarding Second Paywall Answered",
+    "Onboarding Second Paywall Shown",
+    "Onboarding Setup Rating Prompt Answered",
+    "Onboarding Setup Rating Prompt Shown",
+    "Onboarding Step AI Consent Completed",
+    "Onboarding Step Accessibility Completed",
+    "Onboarding Step Acquisition Source Completed",
+    "Onboarding Step Auth Completed",
+    "Onboarding Step Automation Completed",
+    "Onboarding Step Automation_Skipped Completed",
+    "Onboarding Step Completed",
+    "Onboarding Step FileScan Completed",
+    "Onboarding Step FileScan_Skipped Completed",
+    "Onboarding Step FloatingBar Completed",
+    "Onboarding Step FloatingBarShortcut Completed",
+    "Onboarding Step FloatingBarShortcut_Skipped Completed",
+    "Onboarding Step FloatingBar_Skipped Completed",
+    "Onboarding Step FullDiskAccess Completed",
+    "Onboarding Step FullDiskAccess_Skipped Completed",
+    "Onboarding Step Goal Completed",
+    "Onboarding Step Knowledge Graph Completed",
+    "Onboarding Step Language Completed",
+    "Onboarding Step Microphone Completed",
+    "Onboarding Step Microphone_Skipped Completed",
+    "Onboarding Step Name Completed",
+    "Onboarding Step Notifications Completed",
+    "Onboarding Step Notifications_Skipped Completed",
+    "Onboarding Step Permissions Completed",
+    "Onboarding Step Primary Language Completed",
+    "Onboarding Step Research Completed",
+    "Onboarding Step ScreenRecording Completed",
+    "Onboarding Step ScreenRecording_Skipped Completed",
+    "Onboarding Step Setup Completed",
+    "Onboarding Step Speech Profile Continued",
+    "Onboarding Step Tasks Completed",
+    "Onboarding Step Tasks_Skipped Completed",
+    "Onboarding Step Trust Completed",
+    "Onboarding Step VoiceDemo Completed",
+    "Onboarding Step VoiceDemo_Skipped Completed",
+    "Onboarding Step VoiceShortcut Completed",
+    "Onboarding Step VoiceShortcut_Skipped Completed",
+    "Onboarding Variant Shown",
+    "Onboarding Welcome Shown",
     "Payments Page Opened",
+    "Paywall Decline Offer Accepted",
+    "Paywall Decline Offer Dismissed",
+    "Paywall Decline Offer Shown",
+    "Paywall Monthly Fallback Accepted",
+    "Paywall Monthly Fallback Dismissed",
+    "Paywall Monthly Fallback Shown",
+    "Paywall Opened",
+    "Paywall Proof Shown",
+    "Paywall Trial Terms Checkout",
+    "Paywall Variant Fallback",
+    "Paywall Variant Shown",
+    "Pendant Stop Question Answered",
+    "Pendant Stop Question Dismissed",
+    "Pendant Stop Question Shown",
     "Permissions Interstitial Completed",
     "Permissions Interstitial Shown",
     "Permissions Settings Opened",
@@ -247,13 +347,18 @@
     "Product Journey First Result",
     "Recording Produced No Conversation",
     "Recording Start Failed",
+    "Recording Subscription Failed",
     "Recording Upload Failed",
     "Referral Program Opened",
+    "Referral Signup Completed",
+    "Retention Offer Accepted",
+    "Retention Offer Shown",
     "Screen Capture Broken Detected",
     "Screen Capture Reset Clicked",
     "Search Bar Focused",
     "Search Query Entered",
     "Search Result Opened",
+    "Settings Upgrade Row Tapped",
     "Share Action",
     "Share CTA Clicked",
     "Share Page Scrolled",
@@ -265,19 +370,61 @@
     "Show Discarded Memories Toggled",
     "Show Short Conversations Toggled",
     "Sign In Completed",
+    "Sign In Failed",
+    "Sign In Failure Detail",
+    "Sign In Started",
+    "Skip Day Recording Days",
+    "Skip Day Silence Day Recorded",
     "Speech Profile Capture Page Clicked",
     "Speech Profile Embedding Stored",
     "Speech Profile Skipped",
     "Speech Profile Upload Succeeded",
+    "Subscriber Churn Snapshot",
+    "Subscriber Complaint",
+    "Subscriber Fix Target Snapshot",
+    "Subscriber Silent Snapshot",
+    "Subscription Auto Monthly Declined",
+    "Subscription Auto Monthly Notice Sent",
+    "Subscription Auto Monthly Paid",
+    "Subscription Auto Monthly Skipped",
+    "Subscription Cancel Abandoned",
+    "Subscription Cancel Confirmed",
+    "Subscription Cancel Flow Started",
+    "Subscription Cancel Help Tapped",
+    "Subscription Cancel Kept Plan",
+    "Subscription Cancel Offer Accepted",
+    "Subscription Cancel Offer Shown",
+    "Subscription Cancel Reason Selected",
+    "Subscription Payment Issue Portal Opened",
+    "Subscription Payment Issue Shown",
+    "Subscription Payment Issue Update Tapped",
+    "Subscription Plan Changed",
+    "Subscription Yearly Switch Confirmed",
+    "Subscription Yearly Switch Opened",
+    "Subscription Yearly Switch Shown",
+    "Subscription Yearly Switch Succeeded",
+    "Superwall Paywall Action",
+    "Superwall Paywall Fallback",
+    "Superwall Paywall Shown",
     "Tag Sheet Opened",
     "Task Added",
     "Task Completed",
     "Task Extracted",
     "Transcribe Later Recording Processed",
     "Transcribe Later Toggled",
+    "Trial Upsell Claimed",
+    "Trial Upsell Declined",
+    "Trial Upsell Shown",
     "Update Available",
     "Update Installed",
+    "Upgrade Cancelled",
+    "Upgrade Modal Clicked",
+    "Upgrade Modal Dismissed",
+    "Upgrade Plan Selected",
+    "Upgrade Succeeded",
+    "Upgrade Succeeded Attributed",
     "Usage Stats Shared",
+    "Use Without Device Onboarding Find Devices",
     "Voice Profile Setting Toggled",
     "Voice Response Mode Changed",
     "chat_agent_query_cancelled",
@@ -295,37 +442,9 @@
     "quiz_completed",
     "quiz_email_submitted",
     "quiz_screen_viewed",
-    "quiz_started",
-    "MCP Daily Activity",
-    "Battery Reading Hidden",
-    "Pendant Stop Question Shown",
-    "Pendant Stop Question Answered",
-    "Pendant Stop Question Dismissed",
-    "Capture Day Marked",
-    "Skip Day Silence Day Recorded",
-    "Skip Day Recording Days",
-    "First Week Silence Day Recorded",
-    "First Week Recording Days",
-    "Add MCP Server Opened",
-    "MCP Active",
-    "Agent Key Created",
-    "Agent Connect Option Tapped",
-    "Home Agent Card Shown",
-    "Home Agent Card Tapped",
-    "Home Agent Card Dismissed",
-    "Home Mac Card Shown",
-    "Home Mac Card Tapped",
-    "Home Mac Card Dismissed",
-    "Home Tasks Card Shown",
-    "Home Tasks Card Tapped",
-    "Home Tasks Card Dismissed",
-    "MCP Key Created",
-    "MCP Key First Used",
-    "Mobile Device Health Daily",
-    "Retention Offer Shown",
-    "Retention Offer Accepted"
+    "quiz_started"
    ],
-   "note": "Listed events skip the default sample; later sample stages still apply to them. $-events (except $rageclick) and names containing the hog-source markers also pass; that rule lives in the function source, not in inputs."
+   "note": "Listed events and $identify/$set/$feature_flag_called skip the default sample; later sample stages still apply to them. $autocapture/$pageview/$pageleave/$rageclick are dropped. Both sets live in the function source as systemKeep/systemDrop; scripts/check_posthog_config.py mirrors them."
   },
   {
    "id": "01a14818-0c6c-0000-9d91-a05dd3fdcf8a",
@@ -402,7 +521,12 @@
     "WAL Upload Refused",
     "WAL Write Receipt",
     "wal_transcript_coverage",
-    "MCP Tool Use Succeeded"
+    "MCP Tool Use Succeeded",
+    "Live Preview Notes",
+    "Live Preview Verdict",
+    "WAL Receipt Recovery",
+    "Mobile Held WAL Backlog",
+    "WAL Custody Audit"
    ]
   },
   {
@@ -423,9 +547,8 @@
   {
    "id": "01a1727c-015e-0000-4cf8-a02a1c045fba",
    "hog_file": "contracts/analytics/posthog/mobile-health.hog",
-   "hog_sha256": "80bece401b6bcb4b679b61b9b50aaafbc823d5c861249db0b041c3e7558ebded",
-   "hog_cost_basis": "2026-12-06 SCA-6956: exact live source readback. The live 2% setting and canary exemption for the listed mobile capture events predate this capture.",
-   "hog_canary_exempt": true,
+   "hog_sha256": "81cca528270ec5a616f9d86fac1ff7b47538533479abd9268a0f2ab72b98726a",
+   "hog_cost_basis": "2026-12-16 SCA-3665: removed the canaryBuilds bypass. Recording Upload Failed, Capture Wedge Detected, Local WAL Stuck and Recording Start Failed stored ~238k/day untagged on canary builds; at 2% for every build that is ~4.8k/day.",
    "name": "Sample Capture Wedge Detected, Local WAL Stuck, Recording Start/Upload Failed at 2% (SCA-3665)",
    "execution_order": 9,
    "enabled": true,
@@ -482,20 +605,29 @@
     "Shopify",
     "Stripe"
    ],
-   "est_rows_per_month": 1900000,
-   "note": "Marketing and finance sources, not managed by apply.py."
+   "est_rows_per_month": 2804596,
+   "note": "Marketing and finance sources, not managed by apply.py. 2026-12-15: 97 zero-reader schemas disabled; the 43 remaining unmanaged schemas re-copy ~2.80M rows/month (applied_20261215/warehouse_disable_plan.json, minus gcp_cost_daily, which is listed above)."
   }
  },
  "events": {
   "$autocapture": {
-   "est_events_per_day": 190,
+   "est_events_per_day": 10936,
    "identified": false,
    "purpose": "product"
   },
   "$experiment_exposure": {
-   "est_events_per_day": 491,
+   "est_events_per_day": 1458,
    "identified": true,
-   "purpose": "product"
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/home-discovery-wear.hogql",
+    "contracts/analytics/consumers/home-quiet-owner-wear.hogql"
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "$feature_flag_called": {
    "est_events_per_day": 1951,
@@ -507,17 +639,19 @@
    ]
   },
   "$identify": {
-   "est_events_per_day": 10097,
+   "est_events_per_day": 6623,
    "identified": true,
-   "purpose": "product"
+   "purpose": "product",
+   "measured_events_per_day": 18923,
+   "note": "Measured 18,923/day in the 24h to 2026-12-15T09:30Z, 99.4% posthog-flutter (18,817), about 3.5 per person-day. Priced at 6,623/day: PostHogAnalyticsAdapter now skips a bare identify for the distinct id this process already identified (SCA-3665, ~65% of calls). Holds once the mobile build carrying the dedupe reaches the fleet; until then live runs ~12k/day (~$38/mo) above this row. Re-measure after rollout."
   },
   "$pageleave": {
-   "est_events_per_day": 138,
+   "est_events_per_day": 5523,
    "identified": false,
    "purpose": "product"
   },
   "$pageview": {
-   "est_events_per_day": 287,
+   "est_events_per_day": 8758,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -532,14 +666,19 @@
    "purpose": "product",
    "reader": [
     "XmB2HA7t"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "$rageclick": {
-   "est_events_per_day": 420,
+   "est_events_per_day": 450,
    "identified": true
   },
   "$set": {
-   "est_events_per_day": 3880,
+   "est_events_per_day": 6396,
    "identified": true,
    "purpose": "product"
   },
@@ -548,7 +687,7 @@
    "identified": true
   },
   "AI App Generator Page Opened": {
-   "est_events_per_day": 7,
+   "est_events_per_day": 10,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -563,7 +702,7 @@
    ]
   },
   "Account Created": {
-   "est_events_per_day": 193,
+   "est_events_per_day": 333,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -577,7 +716,7 @@
    "preserve_coverage": true
   },
   "Action Item Completed": {
-   "est_events_per_day": 268,
+   "est_events_per_day": 370,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -599,7 +738,7 @@
    ]
   },
   "Action Item Manually Added": {
-   "est_events_per_day": 4,
+   "est_events_per_day": 17,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -610,7 +749,7 @@
    ]
   },
   "Action Items Page Opened": {
-   "est_events_per_day": 1352,
+   "est_events_per_day": 200,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -622,7 +761,7 @@
    "sampled": "2% default since 2026-11-23. Readers are the presence check and saved insights last viewed 10-27 (xkycBQGR, nX4yHJZR, Ljh22BGA, cCyMigls); not in Omi TV qualified activity."
   },
   "Add MCP Server Opened": {
-   "est_events_per_day": 48,
+   "est_events_per_day": 51,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -632,11 +771,11 @@
    "preserve_coverage": true
   },
   "Announcement Dismissed": {
-   "est_events_per_day": 128,
+   "est_events_per_day": 100,
    "identified": true
   },
   "Announcement Shown": {
-   "est_events_per_day": 140,
+   "est_events_per_day": 394,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -653,20 +792,28 @@
    ]
   },
   "App Detail Opened": {
-   "est_events_per_day": 398,
+   "est_events_per_day": 250,
    "identified": true
   },
   "App Detail Subscribe Clicked": {
-   "est_events_per_day": 4,
+   "est_events_per_day": 0,
    "identified": true,
-   "purpose": "product"
+   "purpose": "product",
+   "reader": [
+    "conversion-funnel:david-2026-12-16"
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-16): conversion/trial/purchase funnel event, kept at 100% as before the name-marker auto-keep was removed; est from the 2026-12-15 24h HogQL."
+   }
   },
   "App Detail Viewed": {
-   "est_events_per_day": 422,
+   "est_events_per_day": 300,
    "identified": true
   },
   "App Enabled": {
-   "est_events_per_day": 149,
+   "est_events_per_day": 250,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -677,11 +824,11 @@
    ]
   },
   "App Language Changed": {
-   "est_events_per_day": 19,
+   "est_events_per_day": 100,
    "identified": true
   },
   "App Launched": {
-   "est_events_per_day": 765,
+   "est_events_per_day": 981,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -694,15 +841,31 @@
   "App Purchase Completed": {
    "est_events_per_day": 0,
    "identified": true,
-   "purpose": "product"
+   "purpose": "product",
+   "reader": [
+    "conversion-funnel:david-2026-12-16"
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-16): conversion/trial/purchase funnel event, kept at 100% as before the name-marker auto-keep was removed; est from the 2026-12-15 24h HogQL."
+   }
   },
   "App Purchase Started": {
-   "est_events_per_day": 2,
+   "est_events_per_day": 0,
    "identified": true,
-   "purpose": "product"
+   "purpose": "product",
+   "reader": [
+    "conversion-funnel:david-2026-12-16"
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-16): conversion/trial/purchase funnel event, kept at 100% as before the name-marker auto-keep was removed; est from the 2026-12-15 24h HogQL."
+   }
   },
   "App Review Opportunity": {
-   "est_events_per_day": 277,
+   "est_events_per_day": 713,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -713,7 +876,7 @@
    ]
   },
   "App Review Request Attempted": {
-   "est_events_per_day": 63,
+   "est_events_per_day": 106,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -724,7 +887,7 @@
    ]
   },
   "App Review Request Finished": {
-   "est_events_per_day": 63,
+   "est_events_per_day": 106,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -732,7 +895,7 @@
    ]
   },
   "App Session Started": {
-   "est_events_per_day": 17743,
+   "est_events_per_day": 26859,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -743,7 +906,7 @@
    ]
   },
   "App Shared": {
-   "est_events_per_day": 7,
+   "est_events_per_day": 33,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -759,7 +922,7 @@
    "purpose": "debug"
   },
   "Apple Reminders Sync Completed": {
-   "est_events_per_day": 809,
+   "est_events_per_day": 200,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -772,7 +935,7 @@
    "identified": true
   },
   "Application Opened": {
-   "est_events_per_day": 36,
+   "est_events_per_day": 2,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -799,7 +962,7 @@
    "identified": true
   },
   "Apps Filter Installed": {
-   "est_events_per_day": 12,
+   "est_events_per_day": 6,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -844,15 +1007,15 @@
    "identified": true
   },
   "Audio Playback Seeked": {
-   "est_events_per_day": 1450,
+   "est_events_per_day": 150,
    "identified": true
   },
   "Audio Playback Started": {
-   "est_events_per_day": 343,
+   "est_events_per_day": 150,
    "identified": true
   },
   "Audio Share Completed": {
-   "est_events_per_day": 46,
+   "est_events_per_day": 30,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -910,7 +1073,7 @@
    "identified": false
   },
   "Battery Indicator Clicked": {
-   "est_events_per_day": 1944,
+   "est_events_per_day": 2150,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -919,7 +1082,7 @@
    "sampled": "2% default since 2026-11-23. Only reader is the per-build presence check, which needs one row; low-volume builds can read absent."
   },
   "Billing Subscription Cancellation Scheduled": {
-   "est_events_per_day": 30,
+   "est_events_per_day": 46,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -927,10 +1090,15 @@
     "contracts/product-telemetry/fixtures/billing.jsonl",
     "contracts/product-telemetry/posthog/billing-churn.hogql",
     "contracts/product-telemetry/posthog/subscription-baseline.hogql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Billing Subscription Churned": {
-   "est_events_per_day": 37,
+   "est_events_per_day": 55,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -938,18 +1106,28 @@
     "contracts/product-telemetry/fixtures/billing.jsonl",
     "contracts/product-telemetry/posthog/billing-churn.hogql",
     "contracts/product-telemetry/posthog/journey-scorecard.hogql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Billing Subscription Plan Changed": {
-   "est_events_per_day": 3,
+   "est_events_per_day": 8,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/billing-plan-changes.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Billing Subscription Started": {
-   "est_events_per_day": 109,
+   "est_events_per_day": 113,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -957,10 +1135,15 @@
     "contracts/analytics/consumers/billing-lifecycle-events.sql",
     "contracts/product-telemetry/fixtures/billing.jsonl",
     "contracts/product-telemetry/posthog/billing-churn.hogql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Bottom Navigation Tab Clicked": {
-   "est_events_per_day": 1120,
+   "est_events_per_day": 1755,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -998,7 +1181,7 @@
    "purpose": "debug"
   },
   "Capture Wedge Detected": {
-   "est_events_per_day": 21181,
+   "est_events_per_day": 19725,
    "identified": true,
    "purpose": "debug",
    "reader": [
@@ -1006,7 +1189,7 @@
    ]
   },
   "Changelog Dismissed": {
-   "est_events_per_day": 5,
+   "est_events_per_day": 7,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1022,11 +1205,11 @@
    ]
   },
   "Chat Apps Opened": {
-   "est_events_per_day": 52,
+   "est_events_per_day": 100,
    "identified": true
   },
   "Chat Message Copied": {
-   "est_events_per_day": 12,
+   "est_events_per_day": 100,
    "identified": true
   },
   "Chat Message Memory Clicked": {
@@ -1034,7 +1217,7 @@
    "identified": true
   },
   "Chat Message Sent": {
-   "est_events_per_day": 862,
+   "est_events_per_day": 1233,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1047,7 +1230,7 @@
    "preserve_coverage": true
   },
   "Chat Message Shared": {
-   "est_events_per_day": 5,
+   "est_events_per_day": 24,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1056,7 +1239,7 @@
    ]
   },
   "Chat Voice Input Used": {
-   "est_events_per_day": 2821,
+   "est_events_per_day": 4200,
    "identified": true
   },
   "Connect Accessory Listed Device": {
@@ -1064,10 +1247,11 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql"
-   ]
+   ],
+   "est_events_per_day": 350
   },
   "Connect Accessory Picker": {
-   "est_events_per_day": 708,
+   "est_events_per_day": 295,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1080,10 +1264,11 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql"
-   ]
+   ],
+   "est_events_per_day": 300
   },
   "Connect Device Page Opened": {
-   "est_events_per_day": 766,
+   "est_events_per_day": 575,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1091,7 +1276,7 @@
    ]
   },
   "Connect Friend Clicked": {
-   "est_events_per_day": 558,
+   "est_events_per_day": 252,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1107,7 +1292,7 @@
    "identified": true
   },
   "Connection Guide Opened": {
-   "est_events_per_day": 64,
+   "est_events_per_day": 135,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1121,7 +1306,7 @@
    "identified": true
   },
   "Conversation Action": {
-   "est_events_per_day": 2210,
+   "est_events_per_day": 3056,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1138,7 +1323,7 @@
    "identified": true
   },
   "Conversation Detail Opened": {
-   "est_events_per_day": 103,
+   "est_events_per_day": 101,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1152,7 +1337,7 @@
    "preserve_coverage": true
   },
   "Conversation Detail Search Query Entered": {
-   "est_events_per_day": 10,
+   "est_events_per_day": 49,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1160,11 +1345,11 @@
    ]
   },
   "Conversation Detail Tab Changed": {
-   "est_events_per_day": 2571,
+   "est_events_per_day": 1750,
    "identified": true
   },
   "Conversation Display Settings Opened": {
-   "est_events_per_day": 69,
+   "est_events_per_day": 63,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1172,7 +1357,7 @@
    ]
   },
   "Conversation List Item Clicked": {
-   "est_events_per_day": 4288,
+   "est_events_per_day": 6930,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1206,7 +1391,7 @@
    "identified": true
   },
   "Conversation Opened From Search": {
-   "est_events_per_day": 3,
+   "est_events_per_day": 1,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1228,7 +1413,7 @@
    "identified": true
   },
   "Conversation Shared": {
-   "est_events_per_day": 86,
+   "est_events_per_day": 125,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1247,15 +1432,15 @@
    "identified": true
   },
   "Conversation Swiped To Delete": {
-   "est_events_per_day": 1586,
+   "est_events_per_day": 800,
    "identified": true
   },
   "Conversation Three Dots Menu Action Selected": {
-   "est_events_per_day": 604,
+   "est_events_per_day": 150,
    "identified": true
   },
   "Conversation Three Dots Menu Opened": {
-   "est_events_per_day": 793,
+   "est_events_per_day": 400,
    "identified": true
   },
   "Conversation Untitled Rendered": {
@@ -1264,19 +1449,19 @@
    "purpose": "debug"
   },
   "Conversation Viewed": {
-   "est_events_per_day": 307,
+   "est_events_per_day": 50,
    "identified": true
   },
   "Conversations Page Viewed": {
-   "est_events_per_day": 229,
+   "est_events_per_day": 450,
    "identified": true
   },
   "Custom Vocabulary Opened": {
-   "est_events_per_day": 118,
+   "est_events_per_day": 150,
    "identified": true
   },
   "Daily Summary Conversation Clicked": {
-   "est_events_per_day": 144,
+   "est_events_per_day": 50,
    "identified": true
   },
   "Daily Summary Deleted": {
@@ -1284,7 +1469,7 @@
    "identified": true
   },
   "Daily Summary Detail Viewed": {
-   "est_events_per_day": 373,
+   "est_events_per_day": 242,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1297,7 +1482,7 @@
    "preserve_coverage": true
   },
   "Daily Summary Notification Opened": {
-   "est_events_per_day": 78,
+   "est_events_per_day": 126,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1308,7 +1493,7 @@
    "preserve_coverage": true
   },
   "Daily Summary Settings Opened": {
-   "est_events_per_day": 61,
+   "est_events_per_day": 72,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1324,7 +1509,7 @@
    "identified": true
   },
   "Daily Summary Toggled": {
-   "est_events_per_day": 8,
+   "est_events_per_day": 4,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1332,7 +1517,7 @@
    ]
   },
   "Data Privacy Page Opened": {
-   "est_events_per_day": 41,
+   "est_events_per_day": 42,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1340,7 +1525,7 @@
    ]
   },
   "Delete Account Flow Started": {
-   "est_events_per_day": 14,
+   "est_events_per_day": 18,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1356,15 +1541,15 @@
    "identified": true
   },
   "Desktop Ambient Dictation Mic Suppressed": {
-   "est_events_per_day": 2143,
+   "est_events_per_day": 1050,
    "identified": true
   },
   "Desktop Call App Audio Summary": {
-   "est_events_per_day": 328,
+   "est_events_per_day": 150,
    "identified": true
   },
   "Desktop Capture Attempt Outcome": {
-   "est_events_per_day": 2129,
+   "est_events_per_day": 2300,
    "identified": true
   },
   "Desktop Conversation Reconciliation Failed": {
@@ -1373,7 +1558,7 @@
    "purpose": "debug"
   },
   "Desktop Meeting Confirmed": {
-   "est_events_per_day": 256,
+   "est_events_per_day": 350,
    "identified": true
   },
   "Desktop Microphone Armed": {
@@ -1405,7 +1590,7 @@
    ]
   },
   "Desktop Rating Submitted": {
-   "est_events_per_day": 2,
+   "est_events_per_day": 4,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1418,7 +1603,7 @@
    "purpose": "debug"
   },
   "Desktop Recording Started": {
-   "est_events_per_day": 2667,
+   "est_events_per_day": 2539,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1429,7 +1614,7 @@
    ]
   },
   "Desktop Recording Stopped": {
-   "est_events_per_day": 2381,
+   "est_events_per_day": 2325,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1448,7 +1633,7 @@
    "identified": true
   },
   "Developer Settings Saved": {
-   "est_events_per_day": 20,
+   "est_events_per_day": 32,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1456,15 +1641,15 @@
    ]
   },
   "Developers Page Viewed": {
-   "est_events_per_day": 76,
+   "est_events_per_day": 150,
    "identified": true
   },
   "Device Connect Failed": {
-   "est_events_per_day": 74,
+   "est_events_per_day": 100,
    "identified": true
   },
   "Device Connect Failure Shown": {
-   "est_events_per_day": 129,
+   "est_events_per_day": 32,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1472,11 +1657,11 @@
    ]
   },
   "Device Connected": {
-   "est_events_per_day": 45843,
+   "est_events_per_day": 61800,
    "identified": true
   },
   "Device Disconnected": {
-   "est_events_per_day": 358,
+   "est_events_per_day": 39,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1487,11 +1672,11 @@
    ]
   },
   "Device Disconnected Detailed": {
-   "est_events_per_day": 101993,
+   "est_events_per_day": 121800,
    "identified": true
   },
   "Device Onboarding Abandoned": {
-   "est_events_per_day": 312,
+   "est_events_per_day": 245,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1500,7 +1685,7 @@
    ]
   },
   "Device Onboarding Completed": {
-   "est_events_per_day": 18,
+   "est_events_per_day": 112,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1509,15 +1694,20 @@
    ]
   },
   "Device Onboarding Double Tap Configured": {
-   "est_events_per_day": 18,
+   "est_events_per_day": 112,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Device Onboarding Started": {
-   "est_events_per_day": 342,
+   "est_events_per_day": 365,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1525,7 +1715,7 @@
    ]
   },
   "Device Onboarding Step Completed": {
-   "est_events_per_day": 142,
+   "est_events_per_day": 810,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1533,7 +1723,7 @@
    ]
   },
   "Device Paired": {
-   "est_events_per_day": 195,
+   "est_events_per_day": 237,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1544,7 +1734,7 @@
    ]
   },
   "Device Pairing Blocked": {
-   "est_events_per_day": 58,
+   "est_events_per_day": 15,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1556,7 +1746,7 @@
    "identified": true
   },
   "Device Scan Empty": {
-   "est_events_per_day": 116,
+   "est_events_per_day": 239,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1564,7 +1754,7 @@
    ]
   },
   "Device Session Ended": {
-   "est_events_per_day": 46419,
+   "est_events_per_day": 36864,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1574,7 +1764,7 @@
    "sampled": "2% by the keep-list default since 2026-11-23 (David). Readers weight by omi_sample_pct."
   },
   "Diagnostics Opened": {
-   "est_events_per_day": 176,
+   "est_events_per_day": 196,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1599,7 +1789,7 @@
    "purpose": "debug"
   },
   "Disconnect Friend Clicked": {
-   "est_events_per_day": 336,
+   "est_events_per_day": 64,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1612,7 +1802,7 @@
    "purpose": "debug"
   },
   "Export Tasks Banner Clicked": {
-   "est_events_per_day": 16,
+   "est_events_per_day": 28,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1620,7 +1810,7 @@
    ]
   },
   "Fact List Item Clicked": {
-   "est_events_per_day": 40,
+   "est_events_per_day": 24,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1628,7 +1818,7 @@
    ]
   },
   "Fact Page Create Fact Button Pressed": {
-   "est_events_per_day": 12,
+   "est_events_per_day": 4,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1636,7 +1826,7 @@
    ]
   },
   "Fact Page Created Fact": {
-   "est_events_per_day": 9,
+   "est_events_per_day": 11,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1656,7 +1846,7 @@
    ]
   },
   "Facts Management Sheet Opened": {
-   "est_events_per_day": 21,
+   "est_events_per_day": 50,
    "identified": true
   },
   "Feedback Submitted": {
@@ -1676,7 +1866,7 @@
    "identified": false
   },
   "Firmware Update Completed": {
-   "est_events_per_day": 41,
+   "est_events_per_day": 24,
    "identified": true,
    "purpose": "ops",
    "reader": [
@@ -1690,7 +1880,7 @@
    }
   },
   "Firmware Update Failed": {
-   "est_events_per_day": 14,
+   "est_events_per_day": 1,
    "identified": true,
    "purpose": "ops",
    "reader": [
@@ -1704,7 +1894,7 @@
    }
   },
   "Firmware Update Install Requested": {
-   "est_events_per_day": 50,
+   "est_events_per_day": 26,
    "identified": true,
    "purpose": "ops",
    "reader": [
@@ -1718,7 +1908,7 @@
    }
   },
   "Firmware Update Started": {
-   "est_events_per_day": 56,
+   "est_events_per_day": 26,
    "identified": true,
    "purpose": "ops",
    "reader": [
@@ -1732,7 +1922,7 @@
    }
   },
   "Firmware Update Upload Finished": {
-   "est_events_per_day": 50,
+   "est_events_per_day": 26,
    "identified": true,
    "purpose": "ops",
    "reader": [
@@ -1746,7 +1936,7 @@
    }
   },
   "First Summary Rating Prompt Answered": {
-   "est_events_per_day": 166,
+   "est_events_per_day": 195,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1754,7 +1944,7 @@
    ]
   },
   "First Summary Rating Prompt Shown": {
-   "est_events_per_day": 167,
+   "est_events_per_day": 198,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1762,16 +1952,24 @@
    ]
   },
   "Free Cap Sheet Choice": {
-   "est_events_per_day": 14,
+   "est_events_per_day": 50,
    "identified": true
   },
   "Free Plan Selected": {
-   "est_events_per_day": 10,
+   "est_events_per_day": 4,
    "identified": true,
-   "purpose": "product"
+   "purpose": "product",
+   "reader": [
+    "conversion-funnel:david-2026-12-16"
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-16): conversion/trial/purchase funnel event, kept at 100% as before the name-marker auto-keep was removed; est from the 2026-12-15 24h HogQL."
+   }
   },
   "Get Omi Device Clicked": {
-   "est_events_per_day": 44,
+   "est_events_per_day": 31,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1855,16 +2053,24 @@
    "identified": true
   },
   "Home Page Viewed": {
-   "est_events_per_day": 181,
+   "est_events_per_day": 150,
    "identified": true
   },
   "Home Trial Sheet Shown": {
-   "est_events_per_day": 99,
+   "est_events_per_day": 101,
    "identified": true,
-   "purpose": "product"
+   "purpose": "product",
+   "reader": [
+    "conversion-funnel:david-2026-12-16"
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-16): conversion/trial/purchase funnel event, kept at 100% as before the name-marker auto-keep was removed; est from the 2026-12-15 24h HogQL."
+   }
   },
   "Import History Page Opened": {
-   "est_events_per_day": 14,
+   "est_events_per_day": 8,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1876,15 +2082,15 @@
    "identified": true
   },
   "Integration Auth Refresh Attempted": {
-   "est_events_per_day": 200,
+   "est_events_per_day": 50,
    "identified": true
   },
   "Integration Auth Refresh Succeeded": {
-   "est_events_per_day": 200,
+   "est_events_per_day": 50,
    "identified": true
   },
   "Integration Connect Attempted": {
-   "est_events_per_day": 213,
+   "est_events_per_day": 250,
    "identified": true
   },
   "Integration Connect Failed": {
@@ -1893,7 +2099,7 @@
    "purpose": "debug"
   },
   "Integration Connect Succeeded": {
-   "est_events_per_day": 97,
+   "est_events_per_day": 145,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1907,15 +2113,15 @@
    "identified": true
   },
   "Integration Nudge Actioned": {
-   "est_events_per_day": 32,
+   "est_events_per_day": 50,
    "identified": true
   },
   "Integration Nudge Shown": {
-   "est_events_per_day": 82,
+   "est_events_per_day": 100,
    "identified": true
   },
   "Integration Sync Attempted": {
-   "est_events_per_day": 1929,
+   "est_events_per_day": 150,
    "identified": true
   },
   "Integration Sync Failed": {
@@ -1924,11 +2130,11 @@
    "purpose": "debug"
   },
   "Integration Sync Succeeded": {
-   "est_events_per_day": 1929,
+   "est_events_per_day": 150,
    "identified": true
   },
   "Integrations Page Opened": {
-   "est_events_per_day": 318,
+   "est_events_per_day": 333,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1940,16 +2146,16 @@
    "identified": true
   },
   "Language Settings Opened": {
-   "est_events_per_day": 297,
+   "est_events_per_day": 300,
    "identified": true
   },
   "Launch At Login Changed": {
-   "est_events_per_day": 38,
+   "est_events_per_day": 41,
    "identified": true,
    "purpose": "product"
   },
   "Launch At Login Status": {
-   "est_events_per_day": 4,
+   "est_events_per_day": 1,
    "identified": true,
    "purpose": "product"
   },
@@ -1959,32 +2165,34 @@
    "purpose": "debug"
   },
   "Listen Socket Zero Transcript": {
-   "est_events_per_day": 414,
+   "est_events_per_day": 2100,
    "identified": true
   },
   "Live Preview Engine": {
-   "est_events_per_day": 33657,
+   "est_events_per_day": 54050,
    "identified": true
   },
   "Live Preview First Word": {
-   "est_events_per_day": 12029,
+   "est_events_per_day": 23700,
    "identified": true
   },
   "Live Preview Not Requested": {
-   "est_events_per_day": 5300,
+   "est_events_per_day": 16450,
    "identified": true
   },
   "Live Preview Notes": {
-   "est_events_per_day": 117250,
-   "identified": true
+   "est_events_per_day": 177300,
+   "identified": true,
+   "note": "SCA-3665 Package A (2026-12-16): dropped at ingestion; zero PostHog insights and zero query_log reads."
   },
   "Live Preview Session Ended": {
-   "est_events_per_day": 32914,
+   "est_events_per_day": 50750,
    "identified": true
   },
   "Live Preview Verdict": {
-   "est_events_per_day": 34650,
-   "identified": true
+   "est_events_per_day": 114000,
+   "identified": true,
+   "note": "SCA-3665 Package A (2026-12-16): dropped at ingestion; zero PostHog insights and zero query_log reads."
   },
   "Live Transcript Card Clicked": {
    "est_events_per_day": 1136,
@@ -1996,7 +2204,7 @@
    ]
   },
   "Local WAL Stuck": {
-   "est_events_per_day": 8383,
+   "est_events_per_day": 17094,
    "identified": true,
    "purpose": "debug",
    "reader": [
@@ -2004,13 +2212,13 @@
    ]
   },
   "Login Page Viewed": {
-   "est_events_per_day": 208,
+   "est_events_per_day": 258,
    "identified": false,
    "purpose": "product"
   },
   "MCP Active": {
-   "est_events_per_day": 4664,
-   "identified": true,
+   "est_events_per_day": 8331,
+   "identified": false,
    "purpose": "product",
    "reader": [
     "QVNiUoLM"
@@ -2019,12 +2227,12 @@
    "preserve_coverage": true
   },
   "MCP Docs Opened": {
-   "est_events_per_day": 7,
+   "est_events_per_day": 50,
    "identified": true
   },
   "MCP Tool Call": {
-   "est_events_per_day": 10365,
-   "identified": true
+   "est_events_per_day": 13900,
+   "identified": false
   },
   "MCP Tool Use Succeeded": {
    "est_events_per_day": 71317,
@@ -2041,15 +2249,15 @@
    "purpose": "debug"
   },
   "Memories Page Viewed": {
-   "est_events_per_day": 39,
+   "est_events_per_day": 100,
    "identified": true
   },
   "Memory Assistant Analysis Run": {
-   "est_events_per_day": 693,
+   "est_events_per_day": 650,
    "identified": true
   },
   "Memory Created": {
-   "est_events_per_day": 37210,
+   "est_events_per_day": 105200,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2064,7 +2272,7 @@
    "sampled": "2% by the keep-list default since 2026-11-23 (David). Readers weight by omi_sample_pct; per-actor qualified metrics count actors with foreground activity exactly and weight capture-only actors."
   },
   "Memory List Item Clicked": {
-   "est_events_per_day": 100,
+   "est_events_per_day": 77,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2090,7 +2298,7 @@
    "purpose": "debug"
   },
   "Mobile Device Health Daily": {
-   "est_events_per_day": 3721,
+   "est_events_per_day": 4403,
    "identified": true,
    "purpose": "ops",
    "reader": [
@@ -2107,11 +2315,11 @@
    }
   },
   "Mobile Telemetry Health": {
-   "est_events_per_day": 21164,
+   "est_events_per_day": 36550,
    "identified": true
   },
   "Monitoring Started": {
-   "est_events_per_day": 473,
+   "est_events_per_day": 285,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2122,7 +2330,7 @@
    ]
   },
   "Monitoring Stopped": {
-   "est_events_per_day": 466,
+   "est_events_per_day": 277,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2136,7 +2344,7 @@
    "purpose": "debug"
   },
   "Notification Clicked": {
-   "est_events_per_day": 27,
+   "est_events_per_day": 48,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2144,7 +2352,7 @@
    ]
   },
   "Notification Dismissed": {
-   "est_events_per_day": 752,
+   "est_events_per_day": 727,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2152,7 +2360,7 @@
    ]
   },
   "Notification Frequency Changed": {
-   "est_events_per_day": 83,
+   "est_events_per_day": 87,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2164,7 +2372,7 @@
    "identified": true
   },
   "Notification Sent": {
-   "est_events_per_day": 818,
+   "est_events_per_day": 819,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2172,11 +2380,11 @@
    ]
   },
   "Notification Settings Checked": {
-   "est_events_per_day": 575,
+   "est_events_per_day": 550,
    "identified": true
   },
   "Omi Double Tap": {
-   "est_events_per_day": 1320,
+   "est_events_per_day": 2094,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2191,16 +2399,16 @@
    "identified": true
   },
   "On Device Transcription Used": {
-   "est_events_per_day": 879,
+   "est_events_per_day": 16050,
    "identified": true
   },
   "Onboarding Chat Tool Used": {
-   "est_events_per_day": 31,
+   "est_events_per_day": 34,
    "identified": true,
    "purpose": "product"
   },
   "Onboarding Completed": {
-   "est_events_per_day": 183,
+   "est_events_per_day": 314,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2211,7 +2419,7 @@
    ]
   },
   "Onboarding Device Choice": {
-   "est_events_per_day": 182,
+   "est_events_per_day": 313,
    "identified": true,
    "purpose": "product"
   },
@@ -2221,7 +2429,12 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Onboarding First Capture Shown": {
    "est_events_per_day": 15,
@@ -2229,7 +2442,12 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Onboarding First Capture Skipped": {
    "est_events_per_day": 6,
@@ -2237,7 +2455,12 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Onboarding Get Started Tapped": {
    "est_events_per_day": 1,
@@ -2245,10 +2468,15 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/onboarding-activation-funnel.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Onboarding How Did You Hear": {
-   "est_events_per_day": 29,
+   "est_events_per_day": 25,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2256,15 +2484,25 @@
     "3jCE0XsO",
     "5dqA4l3H",
     "XOHLfHc3"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Onboarding Permission Result": {
-   "est_events_per_day": 490,
+   "est_events_per_day": 464,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/onboarding-activation-funnel.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Onboarding Setup Rating Prompt Answered": {
    "est_events_per_day": 13,
@@ -2272,7 +2510,12 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Onboarding Setup Rating Prompt Shown": {
    "est_events_per_day": 13,
@@ -2280,56 +2523,86 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Onboarding Step AI Consent Completed": {
-   "est_events_per_day": 279,
+   "est_events_per_day": 423,
    "identified": true,
    "purpose": "product",
    "reader": [
     "web/admin/lib/mobile-onboarding-funnel.ts"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Onboarding Step Acquisition Source Completed": {
-   "est_events_per_day": 17,
+   "est_events_per_day": 1,
    "identified": true,
    "purpose": "product",
    "reader": [
     "web/admin/lib/mobile-onboarding-funnel.ts"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Onboarding Step Auth Completed": {
-   "est_events_per_day": 4,
+   "est_events_per_day": 5,
    "identified": true,
    "purpose": "product",
    "reader": [
     "web/admin/lib/mobile-onboarding-funnel.ts"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Onboarding Step Completed": {
-   "est_events_per_day": 766,
+   "est_events_per_day": 939,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql",
     "web/admin/lib/onboarding-funnel.ts"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Onboarding Step Found Omi Completed": {
-   "est_events_per_day": 155,
+   "est_events_per_day": 302,
    "identified": true,
    "purpose": "product"
   },
   "Onboarding Step Knowledge Graph Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 1,
    "identified": true,
    "purpose": "product",
    "reader": [
     "web/admin/lib/mobile-onboarding-funnel.ts"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Onboarding Step Name Completed": {
-   "est_events_per_day": 20,
+   "est_events_per_day": 4,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2337,28 +2610,43 @@
     "RG2Gii1x",
     "3T2uLud5",
     "Rn8M2C3B"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Onboarding Step Pairing Completed": {
-   "est_events_per_day": 182,
+   "est_events_per_day": 312,
    "identified": true,
    "purpose": "product"
   },
   "Onboarding Step Permissions Completed": {
-   "est_events_per_day": 197,
+   "est_events_per_day": 2,
    "identified": true,
    "purpose": "product",
    "reader": [
     "web/admin/lib/mobile-onboarding-funnel.ts"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Onboarding Step Primary Language Completed": {
-   "est_events_per_day": 170,
+   "est_events_per_day": 332,
    "identified": true,
    "purpose": "product",
    "reader": [
     "web/admin/lib/mobile-onboarding-funnel.ts"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Onboarding Step Setup Completed": {
    "est_events_per_day": 12,
@@ -2366,7 +2654,12 @@
    "purpose": "product",
    "reader": [
     "web/admin/lib/mobile-onboarding-funnel.ts"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Onboarding Step Speech Profile Continued": {
    "est_events_per_day": 6,
@@ -2374,17 +2667,27 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Onboarding Variant Shown": {
-   "est_events_per_day": 241,
+   "est_events_per_day": 2,
    "identified": true,
    "purpose": "product",
    "reader": [
     "vqD4W7kY",
     "fKierJQH",
     "7dmkGkJq"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Onboarding Welcome Shown": {
    "est_events_per_day": 1,
@@ -2392,7 +2695,12 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/onboarding-activation-funnel.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Orphan Audio Reclaim": {
    "est_events_per_day": 2050,
@@ -2405,7 +2713,7 @@
    "purpose": "debug"
   },
   "WAL Speech Retention Observed": {
-   "est_events_per_day": 1000,
+   "est_events_per_day": 550,
    "identified": true,
    "purpose": "debug",
    "reader": [
@@ -2424,12 +2732,12 @@
    "purpose": "debug"
   },
   "Orphan Audio Receiptless Custody": {
-   "est_events_per_day": 2050,
+   "est_events_per_day": 12750,
    "identified": true,
    "purpose": "debug"
   },
   "Payments Page Opened": {
-   "est_events_per_day": 16,
+   "est_events_per_day": 26,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2437,31 +2745,49 @@
    ]
   },
   "Paywall Monthly Fallback Accepted": {
-   "est_events_per_day": 12,
+   "est_events_per_day": 13,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change.",
+    "expires": "2027-06-30"
+   }
   },
   "Paywall Monthly Fallback Dismissed": {
-   "est_events_per_day": 29,
+   "est_events_per_day": 36,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change.",
+    "expires": "2027-06-30"
+   }
   },
   "Paywall Monthly Fallback Shown": {
-   "est_events_per_day": 43,
+   "est_events_per_day": 49,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change.",
+    "expires": "2027-06-30"
+   }
   },
   "Paywall Opened": {
-   "est_events_per_day": 716,
+   "est_events_per_day": 984,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2469,27 +2795,42 @@
     "tl5c8d1z",
     "v205aRRH",
     "contracts/analytics/consumers/subscription-funnel.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Paywall Proof Shown": {
-   "est_events_per_day": 253,
+   "est_events_per_day": 154,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Paywall Variant Shown": {
-   "est_events_per_day": 382,
+   "est_events_per_day": 665,
    "identified": true,
    "purpose": "product",
    "reader": [
     "7dmkGkJq",
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Pendant Voice Question Dropped": {
-   "est_events_per_day": 1821,
+   "est_events_per_day": 3600,
    "identified": true
   },
   "Permission Changed": {
@@ -2513,7 +2854,7 @@
    ]
   },
   "Permissions Settings Opened": {
-   "est_events_per_day": 133,
+   "est_events_per_day": 172,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2521,11 +2862,11 @@
    ]
   },
   "Phone Battery Sample": {
-   "est_events_per_day": 8921,
+   "est_events_per_day": 11350,
    "identified": true
   },
   "Phone Mic Recording Started": {
-   "est_events_per_day": 500,
+   "est_events_per_day": 3,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2536,7 +2877,7 @@
    ]
   },
   "Phone Mic Recording Stopped": {
-   "est_events_per_day": 169,
+   "est_events_per_day": 1,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2547,11 +2888,11 @@
    ]
   },
   "Product Error": {
-   "est_events_per_day": 1119,
+   "est_events_per_day": 600,
    "identified": true
   },
   "Product Journey First Result": {
-   "est_events_per_day": 615,
+   "est_events_per_day": 1169,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2560,19 +2901,19 @@
    ]
   },
   "Product Journey Outcome": {
-   "est_events_per_day": 15971,
+   "est_events_per_day": 22950,
    "identified": true
   },
   "Product Journey Started": {
-   "est_events_per_day": 16465,
+   "est_events_per_day": 23765,
    "identified": true
   },
   "Product Value": {
-   "est_events_per_day": 4893,
+   "est_events_per_day": 3600,
    "identified": true
   },
   "Profile Change Name Opened": {
-   "est_events_per_day": 23,
+   "est_events_per_day": 50,
    "identified": true
   },
   "Profile Delete Account Dialog Opened": {
@@ -2580,7 +2921,7 @@
    "identified": true
   },
   "Profile Speech Profile Opened": {
-   "est_events_per_day": 352,
+   "est_events_per_day": 550,
    "identified": true
   },
   "Push Token Status": {
@@ -2588,7 +2929,7 @@
    "identified": true
   },
   "Re-process Memory": {
-   "est_events_per_day": 194,
+   "est_events_per_day": 50,
    "identified": true
   },
   "Recap Summary Card Clicked": {
@@ -2596,19 +2937,19 @@
    "identified": true
   },
   "Recording Completed": {
-   "est_events_per_day": 19407,
+   "est_events_per_day": 7450,
    "identified": true
   },
   "Recording Mute Toggled": {
-   "est_events_per_day": 697,
+   "est_events_per_day": 2200,
    "identified": true
   },
   "Recording Observation": {
-   "est_events_per_day": 35486,
+   "est_events_per_day": 60600,
    "identified": true
   },
   "Recording Produced No Conversation": {
-   "est_events_per_day": 40,
+   "est_events_per_day": 14,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2616,11 +2957,11 @@
    ]
   },
   "Recording Requested": {
-   "est_events_per_day": 36157,
+   "est_events_per_day": 24550,
    "identified": true
   },
   "Recording Start Failed": {
-   "est_events_per_day": 12872,
+   "est_events_per_day": 4547,
    "identified": true,
    "purpose": "debug",
    "reader": [
@@ -2629,7 +2970,7 @@
    ]
   },
   "Recording Started": {
-   "est_events_per_day": 26328,
+   "est_events_per_day": 13628,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2643,7 +2984,13 @@
    "purpose": "product",
    "reader": [
     "contracts/product-telemetry/posthog/journey-scorecard.hogql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change.",
+    "expires": "2027-06-30"
+   }
   },
   "Recording Upload Completed": {
    "est_events_per_day": 1076771,
@@ -2651,7 +2998,7 @@
    "purpose": "debug"
   },
   "Recording Upload Failed": {
-   "est_events_per_day": 242400,
+   "est_events_per_day": 208686,
    "identified": true,
    "purpose": "debug",
    "reader": [
@@ -2666,7 +3013,7 @@
    "purpose": "debug"
   },
   "Referral Program Opened": {
-   "est_events_per_day": 78,
+   "est_events_per_day": 130,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2676,14 +3023,22 @@
   "Referral Signup Completed": {
    "est_events_per_day": 0,
    "identified": true,
-   "purpose": "product"
+   "purpose": "product",
+   "reader": [
+    "conversion-funnel:david-2026-12-16"
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-16): conversion/trial/purchase funnel event, kept at 100% as before the name-marker auto-keep was removed; est from the 2026-12-15 24h HogQL."
+   }
   },
   "Relevance Decision Recorded": {
-   "est_events_per_day": 2771,
+   "est_events_per_day": 1850,
    "identified": true
   },
   "Retention Offer Accepted": {
-   "est_events_per_day": 2,
+   "est_events_per_day": 1,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2692,7 +3047,7 @@
    "note": "Cancel-flow retention offer (app/lib/pages/settings/widgets/cancel_subscription_sheet.dart), an outcome of the cancel-flow offer test (product/experiments/README.md). No keep-list marker in its name, so it fell to the 2% default and read 0 rows in 7 days (2026-12-09); experiment exposure and outcome events are kept in full. Upper estimate: Subscription Cancel Kept Plan runs about 1/day."
   },
   "Retention Offer Shown": {
-   "est_events_per_day": 14,
+   "est_events_per_day": 10,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2733,7 +3088,7 @@
    ]
   },
   "Screen Task Delivery Completed": {
-   "est_events_per_day": 159,
+   "est_events_per_day": 100,
    "identified": true
   },
   "Screen Task Frame Terminal": {
@@ -2742,7 +3097,7 @@
    "purpose": "debug"
   },
   "Search Bar Focused": {
-   "est_events_per_day": 69,
+   "est_events_per_day": 68,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2750,11 +3105,11 @@
    ]
   },
   "Search Opened": {
-   "est_events_per_day": 138,
+   "est_events_per_day": 350,
    "identified": true
   },
   "Search Query Entered": {
-   "est_events_per_day": 59,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2762,7 +3117,7 @@
    ]
   },
   "Search Result Opened": {
-   "est_events_per_day": 8,
+   "est_events_per_day": 1,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2770,15 +3125,15 @@
    ]
   },
   "Setting Toggled": {
-   "est_events_per_day": 215,
+   "est_events_per_day": 400,
    "identified": true
   },
   "Settings Opened": {
-   "est_events_per_day": 1671,
+   "est_events_per_day": 2950,
    "identified": true
   },
   "Settings Page Opened": {
-   "est_events_per_day": 1721,
+   "est_events_per_day": 2450,
    "identified": true
   },
   "Settings Page Viewed": {
@@ -2786,9 +3141,17 @@
    "identified": true
   },
   "Settings Upgrade Row Tapped": {
-   "est_events_per_day": 69,
+   "est_events_per_day": 100,
    "identified": true,
-   "purpose": "product"
+   "purpose": "product",
+   "reader": [
+    "conversion-funnel:david-2026-12-16"
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-16): conversion/trial/purchase funnel event, kept at 100% as before the name-marker auto-keep was removed; est from the 2026-12-15 24h HogQL."
+   }
   },
   "Share Action": {
    "est_events_per_day": 4,
@@ -2802,7 +3165,7 @@
    ]
   },
   "Share CTA Clicked": {
-   "est_events_per_day": 9,
+   "est_events_per_day": 11,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -2812,7 +3175,7 @@
    ]
   },
   "Share Page Scrolled": {
-   "est_events_per_day": 156,
+   "est_events_per_day": 249,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -2820,7 +3183,7 @@
    ]
   },
   "Share Page Tab Switched": {
-   "est_events_per_day": 36,
+   "est_events_per_day": 57,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -2828,7 +3191,7 @@
    ]
   },
   "Share Page Viewed": {
-   "est_events_per_day": 165,
+   "est_events_per_day": 230,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -2839,7 +3202,7 @@
    ]
   },
   "Share Preview Requested": {
-   "est_events_per_day": 127,
+   "est_events_per_day": 211,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -2848,7 +3211,7 @@
    ]
   },
   "Short Conversation Threshold Changed": {
-   "est_events_per_day": 35,
+   "est_events_per_day": 19,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2856,7 +3219,7 @@
    ]
   },
   "Show Discarded Conversations Toggled": {
-   "est_events_per_day": 8,
+   "est_events_per_day": 9,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2864,7 +3227,7 @@
    ]
   },
   "Show Discarded Memories Toggled": {
-   "est_events_per_day": 8,
+   "est_events_per_day": 9,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2872,7 +3235,7 @@
    ]
   },
   "Show Short Conversations Toggled": {
-   "est_events_per_day": 22,
+   "est_events_per_day": 13,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2880,7 +3243,7 @@
    ]
   },
   "Sign In Completed": {
-   "est_events_per_day": 91,
+   "est_events_per_day": 100,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2890,30 +3253,46 @@
    ]
   },
   "Sign In Failed": {
-   "est_events_per_day": 88,
+   "est_events_per_day": 93,
    "identified": false,
    "purpose": "product",
    "reader": [
     "jVkU8kvd",
     "contracts/analytics/consumers/onboarding-activation-funnel.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change.",
+    "expires": "2027-06-30"
+   }
   },
   "Sign In Failure Detail": {
-   "est_events_per_day": 24,
+   "est_events_per_day": 55,
    "identified": false,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/onboarding-activation-funnel.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Sign In Started": {
-   "est_events_per_day": 469,
+   "est_events_per_day": 719,
    "identified": false,
    "purpose": "product",
    "reader": [
     "jVkU8kvd",
     "contracts/analytics/consumers/onboarding-activation-funnel.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Sign Out": {
    "est_events_per_day": 4,
@@ -2943,7 +3322,7 @@
    ]
   },
   "Speech Profile Embedding Stored": {
-   "est_events_per_day": 108,
+   "est_events_per_day": 87,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2951,7 +3330,7 @@
    ]
   },
   "Speech Profile Memories Opened": {
-   "est_events_per_day": 193,
+   "est_events_per_day": 150,
    "identified": true
   },
   "Speech Profile Skipped": {
@@ -2963,7 +3342,7 @@
    ]
   },
   "Speech Profile Upload Succeeded": {
-   "est_events_per_day": 108,
+   "est_events_per_day": 87,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2971,27 +3350,37 @@
    ]
   },
   "Subscription Cancel Abandoned": {
-   "est_events_per_day": 4,
+   "est_events_per_day": 3,
    "identified": true,
    "purpose": "product",
    "reader": [
     "5qjSv6Hk",
     "ea8widwT",
     "contracts/analytics/consumers/subscription-funnel.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Subscription Cancel Confirmed": {
-   "est_events_per_day": 25,
+   "est_events_per_day": 38,
    "identified": true,
    "purpose": "product",
    "reader": [
     "5qjSv6Hk",
     "ea8widwT",
     "contracts/analytics/consumers/subscription-funnel.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Subscription Cancel Flow Started": {
-   "est_events_per_day": 31,
+   "est_events_per_day": 47,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2999,7 +3388,12 @@
     "ea8widwT",
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql",
     "contracts/analytics/consumers/subscription-funnel.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Subscription Cancel Help Tapped": {
    "est_events_per_day": 1,
@@ -3007,20 +3401,30 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/subscription-funnel.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Subscription Cancel Kept Plan": {
-   "est_events_per_day": 1,
+   "est_events_per_day": 3,
    "identified": true,
    "purpose": "product",
    "reader": [
     "5qjSv6Hk",
     "ea8widwT",
     "contracts/analytics/consumers/subscription-funnel.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Subscription Cancel Reason Selected": {
-   "est_events_per_day": 29,
+   "est_events_per_day": 47,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3028,42 +3432,67 @@
     "ea8widwT",
     "pA3A3gPf",
     "contracts/analytics/consumers/subscription-funnel.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Subscription Payment Issue Portal Opened": {
-   "est_events_per_day": 2,
+   "est_events_per_day": 4,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/subscription-payment-recovery.sql",
     "contracts/analytics/consumers/subscription-payment-recovery-by-kind.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Subscription Payment Issue Shown": {
-   "est_events_per_day": 16,
+   "est_events_per_day": 70,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/subscription-payment-recovery.sql",
     "contracts/analytics/consumers/subscription-payment-recovery-by-kind.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Subscription Payment Issue Update Tapped": {
-   "est_events_per_day": 2,
+   "est_events_per_day": 4,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/subscription-payment-recovery.sql",
     "contracts/analytics/consumers/subscription-payment-recovery-by-kind.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Subscription Plan Changed": {
-   "est_events_per_day": 89,
+   "est_events_per_day": 101,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/subscription-funnel.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Subscription Yearly Switch Confirmed": {
    "est_events_per_day": 0,
@@ -3071,23 +3500,38 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/subscription-funnel.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Subscription Yearly Switch Opened": {
-   "est_events_per_day": 1,
+   "est_events_per_day": 14,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/subscription-funnel.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Subscription Yearly Switch Shown": {
-   "est_events_per_day": 11,
+   "est_events_per_day": 159,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/subscription-funnel.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Subscription Yearly Switch Succeeded": {
    "est_events_per_day": 0,
@@ -3095,10 +3539,15 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/subscription-funnel.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Suggestion Assistant Delivery Outcome": {
-   "est_events_per_day": 1479,
+   "est_events_per_day": 3550,
    "identified": true
   },
   "Suggestion Assistant Evaluation Completed": {
@@ -3117,7 +3566,7 @@
    "purpose": "debug"
   },
   "Suggestion Assistant Gate Outcome": {
-   "est_events_per_day": 21564,
+   "est_events_per_day": 32000,
    "identified": true
   },
   "Summarized App Create Template Clicked": {
@@ -3141,7 +3590,7 @@
    "identified": true
   },
   "Tag Sheet Opened": {
-   "est_events_per_day": 739,
+   "est_events_per_day": 864,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3149,15 +3598,15 @@
    ]
   },
   "Tagged Segment User": {
-   "est_events_per_day": 218,
+   "est_events_per_day": 150,
    "identified": true
   },
   "Tagged Segment User Person": {
-   "est_events_per_day": 355,
+   "est_events_per_day": 250,
    "identified": true
   },
   "Task Added": {
-   "est_events_per_day": 23,
+   "est_events_per_day": 7,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3168,7 +3617,7 @@
    ]
   },
   "Task Completed": {
-   "est_events_per_day": 67,
+   "est_events_per_day": 6,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3179,7 +3628,7 @@
    ]
   },
   "Task Extracted": {
-   "est_events_per_day": 205,
+   "est_events_per_day": 196,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3194,11 +3643,11 @@
    "identified": true
   },
   "Task Intelligence Attribution": {
-   "est_events_per_day": 177,
+   "est_events_per_day": 100,
    "identified": true
   },
   "Tasks Page Viewed": {
-   "est_events_per_day": 43,
+   "est_events_per_day": 50,
    "identified": true
   },
   "Transcribe Later Recording Captured": {
@@ -3238,7 +3687,7 @@
    "purpose": "debug"
   },
   "Transcript Segment Tapped": {
-   "est_events_per_day": 704,
+   "est_events_per_day": 150,
    "identified": true
   },
   "Transcript Started": {
@@ -3247,30 +3696,54 @@
    "purpose": "debug"
   },
   "Transcription Provider Selected": {
-   "est_events_per_day": 87,
+   "est_events_per_day": 50,
    "identified": true
   },
   "Transcription Source Selected": {
-   "est_events_per_day": 371,
+   "est_events_per_day": 350,
    "identified": true
   },
   "Trial Upsell Claimed": {
-   "est_events_per_day": 32,
+   "est_events_per_day": 29,
    "identified": true,
-   "purpose": "product"
+   "purpose": "product",
+   "reader": [
+    "conversion-funnel:david-2026-12-16"
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-16): conversion/trial/purchase funnel event, kept at 100% as before the name-marker auto-keep was removed; est from the 2026-12-15 24h HogQL."
+   }
   },
   "Trial Upsell Declined": {
-   "est_events_per_day": 138,
+   "est_events_per_day": 235,
    "identified": true,
-   "purpose": "product"
+   "purpose": "product",
+   "reader": [
+    "conversion-funnel:david-2026-12-16"
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-16): conversion/trial/purchase funnel event, kept at 100% as before the name-marker auto-keep was removed; est from the 2026-12-15 24h HogQL."
+   }
   },
   "Trial Upsell Shown": {
-   "est_events_per_day": 155,
+   "est_events_per_day": 257,
    "identified": true,
-   "purpose": "product"
+   "purpose": "product",
+   "reader": [
+    "conversion-funnel:david-2026-12-16"
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-16): conversion/trial/purchase funnel event, kept at 100% as before the name-marker auto-keep was removed; est from the 2026-12-15 24h HogQL."
+   }
   },
   "Update Available": {
-   "est_events_per_day": 490,
+   "est_events_per_day": 183,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3287,7 +3760,7 @@
    "identified": true
   },
   "Update Check Started": {
-   "est_events_per_day": 19414,
+   "est_events_per_day": 17700,
    "identified": true
   },
   "Update Firmware Memories Opened": {
@@ -3295,11 +3768,11 @@
    "identified": true
   },
   "Update Install Started": {
-   "est_events_per_day": 133,
-   "identified": true
+   "est_events_per_day": 50,
+   "identified": false
   },
   "Update Installed": {
-   "est_events_per_day": 174,
+   "est_events_per_day": 27,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3307,43 +3780,63 @@
    ]
   },
   "Upgrade Cancelled": {
-   "est_events_per_day": 158,
+   "est_events_per_day": 149,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql",
     "contracts/analytics/consumers/subscription-funnel.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Upgrade Modal Clicked": {
-   "est_events_per_day": 534,
+   "est_events_per_day": 643,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql",
     "contracts/analytics/consumers/app-update-prompt.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Upgrade Modal Dismissed": {
-   "est_events_per_day": 717,
+   "est_events_per_day": 651,
    "identified": true,
    "purpose": "product",
    "reader": [
     "tG8qCuRS",
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql",
     "contracts/analytics/consumers/app-update-prompt.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Upgrade Plan Selected": {
-   "est_events_per_day": 282,
+   "est_events_per_day": 243,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/subscription-funnel.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Upgrade Succeeded": {
-   "est_events_per_day": 90,
+   "est_events_per_day": 101,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3351,18 +3844,28 @@
     "AgkokEtm",
     "e090nGqv",
     "v205aRRH"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Checkout Opened": {
-   "est_events_per_day": 282,
+   "est_events_per_day": 250,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/subscription-funnel.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Allowance Block Shown": {
-   "est_events_per_day": 300,
+   "est_events_per_day": 100,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3371,12 +3874,17 @@
    "sampled": "2% by the keep-list default since 2026-11-23 (David). Readers weight by omi_sample_pct."
   },
   "Upgrade Succeeded Attributed": {
-   "est_events_per_day": 90,
+   "est_events_per_day": 101,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/subscription-funnel.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Usage Stats Shared": {
    "est_events_per_day": 13,
@@ -3389,15 +3897,20 @@
    ]
   },
   "Use Without Device Onboarding Find Devices": {
-   "est_events_per_day": 53,
+   "est_events_per_day": 8,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "User Acquisition Source": {
-   "est_events_per_day": 57,
+   "est_events_per_day": 50,
    "identified": true
   },
   "User Deleted": {
@@ -3405,7 +3918,7 @@
    "identified": true
   },
   "Voice Profile Setting Toggled": {
-   "est_events_per_day": 12,
+   "est_events_per_day": 33,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3413,11 +3926,11 @@
    ]
   },
   "Voice Reply Playback": {
-   "est_events_per_day": 2793,
+   "est_events_per_day": 4200,
    "identified": true
   },
   "Voice Response Mode Changed": {
-   "est_events_per_day": 52,
+   "est_events_per_day": 176,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3425,18 +3938,19 @@
    ]
   },
   "WAL Custody Audit": {
-   "est_events_per_day": 3720700,
+   "est_events_per_day": 1416000,
    "identified": true,
    "purpose": "debug",
    "reader": [
     "wal-custody-audit"
    ],
-   "note": "Measured 74,414 stored/day at 2.0% on 2026-12-05 (posthog-spend/current.md) = ~3.72M raw/day. Cut to 0.1% (~3.7k/day kept for aggregate wal-custody-audit ratios; David Zhang 2026-12-05)."
+   "note": "SCA-3665 Package A (2026-12-16): dropped at ingestion; zero PostHog insights and zero query_log reads. Measured 74,414 stored/day at 2.0% on 2026-12-05 (posthog-spend/current.md) = ~3.72M raw/day. Cut to 0.1% (~3.7k/day kept for aggregate wal-custody-audit ratios; David Zhang 2026-12-05)."
   },
   "WAL Receipt Recovery": {
-   "est_events_per_day": 1000,
+   "est_events_per_day": 109200,
    "identified": true,
-   "purpose": "debug"
+   "purpose": "debug",
+   "note": "SCA-3665 Package A (2026-12-16): dropped at ingestion; zero PostHog insights and zero query_log reads."
   },
   "WAL Reconcile Poll Summary": {
    "est_events_per_day": 177871,
@@ -3488,7 +4002,7 @@
    ]
   },
   "chat_agent_query_completed": {
-   "est_events_per_day": 140,
+   "est_events_per_day": 183,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3499,7 +4013,7 @@
    ]
   },
   "chat_agent_query_started": {
-   "est_events_per_day": 154,
+   "est_events_per_day": 209,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3509,7 +4023,7 @@
    ]
   },
   "chat_first_capability_resolution": {
-   "est_events_per_day": 484,
+   "est_events_per_day": 350,
    "identified": true
   },
   "chat_first_rich_block": {
@@ -3517,11 +4031,11 @@
    "identified": true
   },
   "chat_first_route_entered": {
-   "est_events_per_day": 1270,
+   "est_events_per_day": 800,
    "identified": true
   },
   "chat_tool_call_completed": {
-   "est_events_per_day": 486,
+   "est_events_per_day": 442,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3532,11 +4046,11 @@
    ]
   },
   "desktop_daily_summary": {
-   "est_events_per_day": 253,
+   "est_events_per_day": 300,
    "identified": true
   },
   "desktop_health_event": {
-   "est_events_per_day": 206283,
+   "est_events_per_day": 176400,
    "identified": true,
    "purpose": "debug",
    "reader": [
@@ -3559,7 +4073,7 @@
    "identified": true
   },
   "floating_bar_ask_omi_opened": {
-   "est_events_per_day": 14,
+   "est_events_per_day": 11,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3569,7 +4083,7 @@
    ]
   },
   "floating_bar_ptt_ended": {
-   "est_events_per_day": 717,
+   "est_events_per_day": 811,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3580,7 +4094,7 @@
    ]
   },
   "floating_bar_ptt_started": {
-   "est_events_per_day": 747,
+   "est_events_per_day": 843,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3591,7 +4105,7 @@
    ]
   },
   "floating_bar_query_sent": {
-   "est_events_per_day": 117,
+   "est_events_per_day": 104,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3622,7 +4136,7 @@
    "identified": true
   },
   "onboarding_chat_message_detailed": {
-   "est_events_per_day": 1,
+   "est_events_per_day": 6,
    "identified": true,
    "purpose": "product"
   },
@@ -3631,11 +4145,11 @@
    "identified": true
   },
   "question_answered": {
-   "est_events_per_day": 210,
+   "est_events_per_day": 150,
    "identified": true
   },
   "question_asked": {
-   "est_events_per_day": 235,
+   "est_events_per_day": 264,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3706,8 +4220,8 @@
    ]
   },
   "MCP Daily Activity": {
-   "est_events_per_day": 5300,
-   "identified": true,
+   "est_events_per_day": 9092,
+   "identified": false,
    "purpose": "product",
    "reader": [
     "web/admin/lib/wall-mcp.ts",
@@ -3718,15 +4232,16 @@
    "preserve_coverage": true
   },
   "Battery Reading Hidden": {
-   "est_events_per_day": 300,
+   "est_events_per_day": 2669,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/battery-reading-hidden.sql"
-   ]
+   ],
+   "note": "SCA-3665 Package A (2026-12-16): off the keep list, 2% default sample; zero insights and zero query_log reads. Readers weight by omi_sample_pct."
   },
   "Pendant Stop Question Shown": {
-   "est_events_per_day": 500,
+   "est_events_per_day": 106,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3735,7 +4250,7 @@
    "note": "Pre-release sizing assumption of 500 eligible presentations per day. Each presentation can yield at most one answer or dismissal."
   },
   "Pendant Stop Question Answered": {
-   "est_events_per_day": 500,
+   "est_events_per_day": 28,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3743,7 +4258,7 @@
    ]
   },
   "Pendant Stop Question Dismissed": {
-   "est_events_per_day": 500,
+   "est_events_per_day": 73,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3751,7 +4266,7 @@
    ]
   },
   "Capture Day Marked": {
-   "est_events_per_day": 2250,
+   "est_events_per_day": 1234,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3805,7 +4320,7 @@
    "note": "Completed admissions only. Default per-user sample. Volume unknown before release."
   },
   "Capture Stall Episode": {
-   "est_events_per_day": 3900,
+   "est_events_per_day": 50,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3814,7 +4329,7 @@
    "note": "Pre-release sizing assumption (SCA-6567): one entry and at most one clear per condition per pendant user-day, while capture-stall-nudge-v1 resolves to shadow. Sized from the looser wedge signals measured in PostHog over 30 days to 2026-12-05 (upload_silence about 1,212 users/day, Local WAL Stuck about 738 users/day), assuming each stalled user-day also shows the matching signal that day: 2 x (1,212 + 738) = 3,900. Sampled at the 2% keep-list default, about 78 stored rows a day. Replace it with a 7-day count reweighted by omi_sample_pct once live."
   },
   "Agent Connect Option Tapped": {
-   "est_events_per_day": 300,
+   "est_events_per_day": 822,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3823,7 +4338,7 @@
    "note": "Mobile: a row tapped on Connect an Agent, the Home agent card or the onboarding AI step, with surface and option. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
   },
   "Agent Key Created": {
-   "est_events_per_day": 40,
+   "est_events_per_day": 96,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3832,16 +4347,21 @@
    "note": "Mobile: an agent key made from Connect an Agent, by agent label and method (prompt or copied key). Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
   },
   "Onboarding AI Tools Answered": {
-   "est_events_per_day": 155,
+   "est_events_per_day": 227,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/agent-connect.sql"
    ],
-   "note": "Mobile onboarding answer to which AI tools the person uses (one boolean per group). Kept by the onboard name rule. Estimate: Onboarding Step Found Omi Completed (155 a day), the step before it. Replace with a 7-day count once a release carries it."
+   "note": "Mobile onboarding answer to which AI tools the person uses (one boolean per group). Kept by the onboard name rule. Estimate: Onboarding Step Found Omi Completed (155 a day), the step before it. Replace with a 7-day count once a release carries it.",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Home Agent Card Shown": {
-   "est_events_per_day": 2000,
+   "est_events_per_day": 400,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3850,7 +4370,7 @@
    "note": "Mobile Home card that offers Connect an Agent, at most once per local day per account. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
   },
   "Home Agent Card Tapped": {
-   "est_events_per_day": 150,
+   "est_events_per_day": 109,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3859,7 +4379,7 @@
    "note": "Mobile Home agent card tapped. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
   },
   "Home Agent Card Dismissed": {
-   "est_events_per_day": 400,
+   "est_events_per_day": 28,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3867,72 +4387,72 @@
    ],
    "note": "Mobile Home agent card swiped away. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
   },
-   "Home Mac Card Shown": {
-    "est_events_per_day": 700,
-    "identified": true,
-    "purpose": "product",
-    "reader": [
-     "contracts/analytics/consumers/home-discovery-prompts.sql"
-    ],
-    "note": "Full coverage matches Home assignments. Budget retains the pre-launch estimate because the 2% sample missed every public Mac test account through 2026-12-16 10:41 UTC."
-   },
-   "Home Mac Card Tapped": {
-    "est_events_per_day": 100,
-    "identified": true,
-    "purpose": "product",
-    "reader": [
-     "contracts/analytics/consumers/home-discovery-prompts.sql"
-    ],
-    "note": "Full coverage matches Home assignments. Budget retains the pre-launch estimate because the 2% sample missed every public Mac test account through 2026-12-16 10:41 UTC."
-   },
-   "Home Mac Card Dismissed": {
-    "est_events_per_day": 150,
-    "identified": true,
-    "purpose": "product",
-    "reader": [
-     "contracts/analytics/consumers/home-discovery-prompts.sql"
-    ],
-    "note": "Full coverage matches Home assignments. Budget retains the pre-launch estimate because the 2% sample missed every public Mac test account through 2026-12-16 10:41 UTC."
-   },
-   "Home Tasks Card Shown": {
-    "est_events_per_day": 700,
-    "identified": true,
-    "purpose": "product",
-    "reader": [
-     "contracts/analytics/consumers/home-discovery-prompts.sql"
-    ],
-    "note": "Full coverage matches Home assignments. Budget retains the pre-launch estimate because the 2% sample missed every public Mac test account through 2026-12-16 10:41 UTC."
-   },
-   "Home Tasks Card Tapped": {
-    "est_events_per_day": 180,
-    "identified": true,
-    "purpose": "product",
-    "reader": [
-     "contracts/analytics/consumers/home-discovery-prompts.sql"
-    ],
-    "note": "Full coverage matches Home assignments. Budget retains the pre-launch estimate because the 2% sample missed every public Mac test account through 2026-12-16 10:41 UTC."
-   },
-   "Home Tasks Card Dismissed": {
-    "est_events_per_day": 120,
-    "identified": true,
-    "purpose": "product",
-    "reader": [
-     "contracts/analytics/consumers/home-discovery-prompts.sql"
-    ],
-    "note": "Full coverage matches Home assignments. Budget retains the pre-launch estimate because the 2% sample missed every public Mac test account through 2026-12-16 10:41 UTC."
-   },
-   "Settings Get Mac Tapped": {
-    "est_events_per_day": 60,
-    "identified": true,
-    "purpose": "product",
-    "reader": [
-     "contracts/analytics/consumers/home-discovery-prompts.sql"
-    ],
-    "note": "Mobile discovery prompt event. Pre-launch estimate based on existing Home agent card traffic.",
-    "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
-   },
+  "Home Mac Card Shown": {
+   "est_events_per_day": 700,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/home-discovery-prompts.sql"
+   ],
+   "note": "Full coverage matches Home assignments. Budget retains the pre-launch estimate because the 2% sample missed every public Mac test account through 2026-12-16 10:41 UTC."
+  },
+  "Home Mac Card Tapped": {
+   "est_events_per_day": 100,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/home-discovery-prompts.sql"
+   ],
+   "note": "Full coverage matches Home assignments. Budget retains the pre-launch estimate because the 2% sample missed every public Mac test account through 2026-12-16 10:41 UTC."
+  },
+  "Home Mac Card Dismissed": {
+   "est_events_per_day": 150,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/home-discovery-prompts.sql"
+   ],
+   "note": "Full coverage matches Home assignments. Budget retains the pre-launch estimate because the 2% sample missed every public Mac test account through 2026-12-16 10:41 UTC."
+  },
+  "Home Tasks Card Shown": {
+   "est_events_per_day": 700,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/home-discovery-prompts.sql"
+   ],
+   "note": "Full coverage matches Home assignments. Budget retains the pre-launch estimate because the 2% sample missed every public Mac test account through 2026-12-16 10:41 UTC."
+  },
+  "Home Tasks Card Tapped": {
+   "est_events_per_day": 180,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/home-discovery-prompts.sql"
+   ],
+   "note": "Full coverage matches Home assignments. Budget retains the pre-launch estimate because the 2% sample missed every public Mac test account through 2026-12-16 10:41 UTC."
+  },
+  "Home Tasks Card Dismissed": {
+   "est_events_per_day": 120,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/home-discovery-prompts.sql"
+   ],
+   "note": "Full coverage matches Home assignments. Budget retains the pre-launch estimate because the 2% sample missed every public Mac test account through 2026-12-16 10:41 UTC."
+  },
+  "Settings Get Mac Tapped": {
+   "est_events_per_day": 60,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/home-discovery-prompts.sql"
+   ],
+   "note": "Mobile discovery prompt event. Pre-launch estimate based on existing Home agent card traffic.",
+   "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+  },
   "Home Sample Conversation Shown": {
-   "est_events_per_day": 160,
+   "est_events_per_day": 800,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3942,7 +4462,7 @@
    "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
   },
   "Home Sample Conversation Opened": {
-   "est_events_per_day": 60,
+   "est_events_per_day": 200,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3962,7 +4482,7 @@
    "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
   },
   "MCP Key Created": {
-   "est_events_per_day": 60,
+   "est_events_per_day": 125,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3971,7 +4491,7 @@
    "note": "Server (backend/utils/mcp_key_telemetry.py): one row per MCP key made, with the bounded agent label from the key name. Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
   },
   "MCP Key First Used": {
-   "est_events_per_day": 50,
+   "est_events_per_day": 28,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3985,7 +4505,12 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/paywall-trial-yearly-only.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Onboarding Second Paywall Shown": {
    "est_events_per_day": 20,
@@ -3993,7 +4518,12 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/onboarding-trial-paywall-placement.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Onboarding Second Paywall Answered": {
    "est_events_per_day": 18,
@@ -4001,31 +4531,52 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/onboarding-trial-paywall-placement.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Superwall Paywall Shown": {
-   "est_events_per_day": 150,
+   "est_events_per_day": 282,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Superwall Paywall Action": {
-   "est_events_per_day": 150,
+   "est_events_per_day": 295,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Superwall Paywall Fallback": {
-   "est_events_per_day": 5,
+   "est_events_per_day": 203,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change.",
+    "expires": "2027-06-30"
+   }
   },
   "Paywall Decline Offer Accepted": {
    "est_events_per_day": 6,
@@ -4033,7 +4584,12 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/paywall-decline-offer.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Paywall Decline Offer Dismissed": {
    "est_events_per_day": 12,
@@ -4041,7 +4597,12 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/paywall-decline-offer.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Paywall Decline Offer Shown": {
    "est_events_per_day": 17,
@@ -4049,23 +4610,672 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/paywall-decline-offer.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Subscription Cancel Offer Accepted": {
-   "est_events_per_day": 4,
+   "est_events_per_day": 1,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/cancel-flow-offer.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
   },
   "Subscription Cancel Offer Shown": {
-   "est_events_per_day": 30,
+   "est_events_per_day": 22,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/cancel-flow-offer.sql"
-   ]
+   ],
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Onboarding Step Accessibility Completed": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "3T2uLud5",
+    "Al17ptRP",
+    "Rn8M2C3B",
+    "fEzFbUe8",
+    "hjE1hTmV"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Onboarding Step Automation Completed": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "3T2uLud5",
+    "Al17ptRP",
+    "Rn8M2C3B",
+    "fEzFbUe8",
+    "hjE1hTmV"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Onboarding Step Automation_Skipped Completed": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "3T2uLud5",
+    "Al17ptRP",
+    "Rn8M2C3B"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Onboarding Step FileScan Completed": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "3T2uLud5",
+    "Al17ptRP",
+    "Rn8M2C3B",
+    "fEzFbUe8",
+    "hjE1hTmV"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Onboarding Step FileScan_Skipped Completed": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "3T2uLud5",
+    "Al17ptRP",
+    "Rn8M2C3B"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Onboarding Step FloatingBar Completed": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "3T2uLud5",
+    "Al17ptRP",
+    "Rn8M2C3B",
+    "fEzFbUe8",
+    "hjE1hTmV"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Onboarding Step FloatingBarShortcut Completed": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "3T2uLud5",
+    "Al17ptRP",
+    "Rn8M2C3B",
+    "fEzFbUe8",
+    "hjE1hTmV"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Onboarding Step FloatingBarShortcut_Skipped Completed": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "3T2uLud5",
+    "Al17ptRP",
+    "Rn8M2C3B"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Onboarding Step FloatingBar_Skipped Completed": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "3T2uLud5",
+    "Al17ptRP",
+    "Rn8M2C3B"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Onboarding Step FullDiskAccess Completed": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "3T2uLud5",
+    "Al17ptRP",
+    "Rn8M2C3B",
+    "fEzFbUe8",
+    "hjE1hTmV"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Onboarding Step FullDiskAccess_Skipped Completed": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "3T2uLud5",
+    "Al17ptRP",
+    "Rn8M2C3B"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Onboarding Step Goal Completed": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "3T2uLud5",
+    "Al17ptRP",
+    "Rn8M2C3B",
+    "fEzFbUe8",
+    "hjE1hTmV"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Onboarding Step Language Completed": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "3T2uLud5",
+    "Al17ptRP",
+    "Rn8M2C3B",
+    "fEzFbUe8",
+    "hjE1hTmV"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Onboarding Step Microphone Completed": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "3T2uLud5",
+    "Al17ptRP",
+    "Rn8M2C3B",
+    "fEzFbUe8",
+    "hjE1hTmV"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Onboarding Step Microphone_Skipped Completed": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "3T2uLud5",
+    "Al17ptRP",
+    "Rn8M2C3B"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Onboarding Step Notifications Completed": {
+   "est_events_per_day": 351,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "3T2uLud5",
+    "Al17ptRP",
+    "Rn8M2C3B",
+    "fEzFbUe8",
+    "hjE1hTmV"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 2026-12-15 24h HogQL count (351 stored, untagged).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Onboarding Step Notifications_Skipped Completed": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "3T2uLud5",
+    "Al17ptRP",
+    "Rn8M2C3B"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Onboarding Step Research Completed": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "3T2uLud5",
+    "Al17ptRP",
+    "Rn8M2C3B",
+    "fEzFbUe8",
+    "hjE1hTmV"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Onboarding Step ScreenRecording Completed": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "3T2uLud5",
+    "Al17ptRP",
+    "Rn8M2C3B",
+    "fEzFbUe8",
+    "hjE1hTmV"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Onboarding Step ScreenRecording_Skipped Completed": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "3T2uLud5",
+    "Al17ptRP",
+    "Rn8M2C3B"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Onboarding Step Tasks Completed": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "3T2uLud5",
+    "Al17ptRP",
+    "Rn8M2C3B",
+    "fEzFbUe8",
+    "hjE1hTmV"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Onboarding Step Tasks_Skipped Completed": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "3T2uLud5",
+    "Al17ptRP",
+    "Rn8M2C3B"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Onboarding Step Trust Completed": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "3T2uLud5",
+    "Al17ptRP",
+    "Rn8M2C3B",
+    "fEzFbUe8",
+    "hjE1hTmV"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Onboarding Step VoiceDemo Completed": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "3T2uLud5",
+    "Al17ptRP",
+    "Rn8M2C3B",
+    "fEzFbUe8",
+    "hjE1hTmV"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Onboarding Step VoiceDemo_Skipped Completed": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "3T2uLud5",
+    "Al17ptRP",
+    "Rn8M2C3B"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Onboarding Step VoiceShortcut Completed": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "3T2uLud5",
+    "Al17ptRP",
+    "Rn8M2C3B",
+    "fEzFbUe8",
+    "hjE1hTmV"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Onboarding Step VoiceShortcut_Skipped Completed": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "3T2uLud5",
+    "Al17ptRP",
+    "Rn8M2C3B"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Subscription Auto Monthly Declined": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "Kdm2l7CC",
+    "kt5cpPI1"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Subscription Auto Monthly Notice Sent": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "kt5cpPI1"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Subscription Auto Monthly Paid": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "MCj9njAj",
+    "kt5cpPI1"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Subscription Auto Monthly Skipped": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "ma3mMQxJ"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Subscriber Churn Snapshot": {
+   "est_events_per_day": 1,
+   "identified": false,
+   "purpose": "product",
+   "reader": [
+    "n6DzYNdb"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 2026-12-15 24h HogQL count (1 stored).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Subscriber Complaint": {
+   "est_events_per_day": 12,
+   "identified": false,
+   "purpose": "product",
+   "reader": [
+    "BlalXqOV",
+    "PIhqKe8Q"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 2026-12-15 24h HogQL count (12 stored).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Subscriber Fix Target Snapshot": {
+   "est_events_per_day": 1,
+   "identified": false,
+   "purpose": "product",
+   "reader": [
+    "120p8Acc",
+    "4B9d1Isw",
+    "EHVS97A5",
+    "iiQ8smbu"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 2026-12-15 24h HogQL count (1 stored).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Subscriber Silent Snapshot": {
+   "est_events_per_day": 1,
+   "identified": false,
+   "purpose": "product",
+   "reader": [
+    "GqKTgmrK"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 2026-12-15 24h HogQL count (1 stored).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Paywall Variant Fallback": {
+   "est_events_per_day": 0,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "YlGNP4pP"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 0 rows in the 24h to 2026-12-15T09:30Z (HogQL).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change.",
+    "expires": "2027-06-30"
+   }
+  },
+  "Onboarding First Memory Completed": {
+   "est_events_per_day": 59,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "web/admin/lib/mobile-onboarding-funnel.ts"
+   ],
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 2026-12-15 24h HogQL count (59 stored).",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-3665 locked plan (David Zhang, 2026-12-15/16): moved from the deleted $-prefix / name-marker auto-keep in keep-list.hog to the explicit list; 100% before and after this change."
+   }
+  },
+  "Mobile Held WAL Backlog": {
+   "est_events_per_day": 72400,
+   "identified": true,
+   "purpose": "debug",
+   "note": "SCA-3665 Package A: dropped at ingestion (zero insights, zero query_log). 2026-12-15 24h HogQL (raw = untagged + tagged x 100 / omi_sample_pct)."
+  },
+  "App Foreground Ended": {
+   "est_events_per_day": 15200,
+   "identified": true,
+   "note": "2% default sample. 2026-12-15 24h HogQL (raw = untagged + tagged x 100 / omi_sample_pct)."
+  },
+  "Onboarding Step Location Completed": {
+   "est_events_per_day": 342,
+   "identified": true,
+   "purpose": "product",
+   "note": "SCA-3665: was kept at 100% by the deleted keep-list marker auto-keep; no saved insight or repo reader, so it takes the 2% default sample. 2026-12-15 24h HogQL (raw = untagged + tagged x 100 / omi_sample_pct)."
+  },
+  "Onboarding Step AI Tools Completed": {
+   "est_events_per_day": 288,
+   "identified": true,
+   "purpose": "product",
+   "note": "SCA-3665: was kept at 100% by the deleted keep-list marker auto-keep; no saved insight or repo reader, so it takes the 2% default sample. 2026-12-15 24h HogQL (raw = untagged + tagged x 100 / omi_sample_pct)."
   }
  }
 }
