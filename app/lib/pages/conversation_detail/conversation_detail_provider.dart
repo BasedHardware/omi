@@ -763,6 +763,24 @@ class ConversationDetailProvider extends ChangeNotifier
   bool get detailAccessUnavailable => _detailAccessUnavailable;
   ({String owner, ServerConversation row})? _hydratedDetail;
 
+  String? _processingReadsPausedId;
+
+  /// The activity strip's re-reads ran out while the open conversation is still processing. Its
+  /// "Still working on it" with Try Again is then the page's one surface, so no tab spins beside it
+  /// ([processingSurface]).
+  bool get processingReadsPaused =>
+      _processingReadsPausedId != null &&
+      _processingReadsPausedId == conversationOrNull?.id &&
+      conversationOrNull?.status == ConversationStatus.processing;
+
+  /// Set by the activity strip, which owns those re-reads.
+  void setProcessingReadsPaused(bool paused) {
+    final id = paused ? conversationOrNull?.id : null;
+    if (_isDisposed || id == _processingReadsPausedId) return;
+    _processingReadsPausedId = id;
+    notifyListeners();
+  }
+
   bool hasHydratedDetail(String id) {
     final detail = _hydratedDetail;
     return !_detailAccessUnavailable &&
