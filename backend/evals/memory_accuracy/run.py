@@ -303,6 +303,8 @@ def _run(args: argparse.Namespace) -> int:
         args.out.write_text(text + '\n', encoding='utf-8')
     else:
         print(text)
+    if judge:
+        print(f'memory_accuracy: trap judge cache misses: {judge.misses}', file=sys.stderr)
     for condition in conditions:
         summary: dict[str, Any] = scored[condition]['aggregate']
         print(

@@ -146,7 +146,7 @@ def parse_play_bundles_output(raw: str, *, returncode: int = 0) -> StoreSnapshot
 
 
 def parse_play_production_output(raw: str, *, returncode: int = 0) -> StoreSnapshot:
-    """Read the public version independently of the highest uploaded Play code."""
+    """Read the production version floor independently of the highest uploaded Play code."""
     provider = "play_production"
     _require_success(returncode, provider)
     try:
@@ -163,8 +163,8 @@ def parse_play_production_output(raw: str, *, returncode: int = 0) -> StoreSnaps
     for release in releases:
         if not isinstance(release, dict) or release.get("status") not in ("draft", "halted", "completed", "inProgress"):
             raise StoreLookupError("invalid Play production release")
-        # Match the train's live set. Its separate halt and draft gates still apply.
-        if release["status"] in ("draft", "halted"):
+        # The operator brake requires a replacement newer than the halted release.
+        if release["status"] == "draft":
             continue
         codes = release.get("versionCodes")
         name = release.get("name")
@@ -282,11 +282,10 @@ def resolve_next_release(
     else:
         next_version = version
     if platform == "android":
-        # A Play hotfix can ship ahead of iOS. The train requires a strictly
-        # newer version name even when our new version code clears every track.
-        live = snapshots["play_production"].version
-        if live is not None and version_parts(next_version) <= version_parts(live):
-            next_version = _bump_patch(live)
+        # Both the train and brake require a newer version name as well as a new code.
+        floor = snapshots["play_production"].version
+        if floor is not None and version_parts(next_version) <= version_parts(floor):
+            next_version = _bump_patch(floor)
     return ReleasePlan(platform=platform, version=next_version, build_number=next_build)
 
 

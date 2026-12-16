@@ -58,8 +58,7 @@ TASK_QUESTION = (
 
 
 class TrapJudge:
-    """Callable as `confirm_trap(memory, about, claim)`. With no model, a cache miss keeps the matcher's decision
-    and is counted, so a replay never silently changes meaning."""
+    """Callable as `confirm_trap(memory, about, claim)`. With no model, a cache miss is counted as unconfirmed."""
 
     system = SYSTEM
     question = QUESTION
@@ -86,7 +85,7 @@ class TrapJudge:
         if self.model is None:
             with self.lock:
                 self.misses += 1
-            return True
+            return False
         response = self.model.invoke(
             [
                 {'role': 'system', 'content': self.system},

@@ -56,7 +56,9 @@ Word overlap cannot tell "the retro is Wednesday" from "the retro moved from Wed
 needs one more yes: `judge.py` asks a model whether the memory actually asserts the wrong claim. Verdicts are
 cached by (memory, about, claim) in `labels/judge_verdicts.jsonl`. Replays use the cache only (`--judge cache`, the
 default), so scoring is deterministic and offline. A live run on new predictions fills the cache with
-`--judge live` (the same provider and budget as the run, model `--judge-model`); with no judge, a cache miss counts the trap, so scores can only err toward strict.
+`--judge live` (the same provider and budget as the run, model `--judge-model`). In cache-only mode, a miss leaves
+the candidate unconfirmed. The run and report show the miss count. Any misses make trap scores provisional
+and prevent comparison. Use `--judge none` for word matching alone.
 
 | metric | meaning |
 |---|---|
@@ -108,14 +110,14 @@ python -m evals.memory_accuracy.run --arm replay --predictions /tmp/pred_luna.js
 
 # Baseline: production's gpt-6-luna through the Omi LLM gateway. The gateway URL comes from --base-url or
 # OMI_LLM_GATEWAY_URL; the service token from a 0600 --token-file or OMI_LLM_GATEWAY_SERVICE_TOKEN, never argv.
-python -m evals.memory_accuracy.run --arm l1 --provider gateway --model gpt-6-luna --budget-usd 2 \
+python -m evals.memory_accuracy.run --arm l1 --provider gateway --model gpt-6-luna --judge live --budget-usd 2 \
   --token-file ~/.omi/gateway-token --label luna --save-predictions /tmp/pred_luna.jsonl --out /tmp/luna.json
 
 # Candidate: a Vertex PT (Gemini) model through the same gateway.
-python -m evals.memory_accuracy.run --arm l1 --provider vertex --model gemini-3.8-flash --budget-usd 2 \
+python -m evals.memory_accuracy.run --arm l1 --provider vertex --model gemini-3.8-flash --judge live --budget-usd 2 \
   --token-file ~/.omi/gateway-token --label vertex-pt --save-predictions /tmp/pred_vertex.jsonl --out /tmp/vertex.json
 
-# Did the swap make it worse? Exit 1 on regression, 0 otherwise, 2 if the datasets differ.
+# Did the swap make it worse? Exit 1 on regression, 0 otherwise, 2 if comparison is refused.
 python -m evals.memory_accuracy.compare /tmp/luna.json /tmp/vertex.json
 
 # Markdown report with the worst conversations.
@@ -134,7 +136,9 @@ rate card needs `--price-in` and `--price-out`. Each result's `meta.budget` reco
 
 `compare` flags a drop of more than 3 points in keep or critical recall, 5 in precision, a rise of more than 2
 points in trap hit rate, more than one new wrong-subject memory, or any new extraction error, and lists the facts
-newly missed and traps newly hit.
+newly missed and traps newly hit. It exits 2 if datasets differ, either run has unresolved trap judge misses,
+or the runs share no condition. The one-command `quality_eval ab` uses cache-only judging. For new predictions
+that need verdicts, use the two live commands above.
 
 Tests: `tests/unit/test_memory_accuracy_eval.py`, `test_memory_accuracy_notes_arm.py` and
 `test_memory_accuracy_gateway.py` are hermetic and run in the normal backend unit selection. They check the dataset

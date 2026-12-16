@@ -22,12 +22,68 @@ from utils.observability.batch_census import publish, publish_waiting_ages
 
 logger = logging.getLogger(__name__)
 
+_GRPC_STATUS_NAMES = frozenset(
+    {
+        'OK',
+        'CANCELLED',
+        'UNKNOWN',
+        'INVALID_ARGUMENT',
+        'DEADLINE_EXCEEDED',
+        'NOT_FOUND',
+        'ALREADY_EXISTS',
+        'PERMISSION_DENIED',
+        'RESOURCE_EXHAUSTED',
+        'FAILED_PRECONDITION',
+        'ABORTED',
+        'OUT_OF_RANGE',
+        'UNAUTHENTICATED',
+        'INTERNAL',
+        'UNAVAILABLE',
+        'DATA_LOSS',
+        'UNIMPLEMENTED',
+    }
+)
+
 # A failed stock is reported, not raised: one broken query must not hide the
 # other stocks the same pass measured.
 OUTCOME_OK = 'ok'
 OUTCOME_PARTIAL = 'partial'
 OUTCOME_DISABLED = 'disabled'
 CONCURRENCY = 4
+
+
+def _canonical_status(error: BaseException) -> str | None:
+    """Return only a recognized gRPC status or numeric HTTP status."""
+    current: BaseException | None = error
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        for attribute in ('grpc_status_code', 'code'):
+            try:
+                value = getattr(current, attribute, None)
+                if callable(value):
+                    value = value()
+            except Exception:
+                continue
+            name = getattr(value, 'name', None)
+            if isinstance(name, str) and name in _GRPC_STATUS_NAMES:
+                return name
+            if isinstance(value, str) and value in _GRPC_STATUS_NAMES:
+                return value
+            if attribute == 'code' and isinstance(value, int) and not isinstance(value, bool):
+                if 400 <= value <= 599:
+                    return f'HTTP_{value}'
+        current = (
+            getattr(current, 'cause', None)
+            or getattr(current, '__cause__', None)
+            or getattr(current, '__context__', None)
+        )
+    return None
+
+
+def _safe_exception_type(error: BaseException) -> str:
+    name = type(error).__name__
+    return name if name.isascii() and name.isidentifier() else 'Exception'
 
 
 def _firestore_client() -> Any:
@@ -54,9 +110,30 @@ def _prepare(firestore_client: Any) -> tuple[Any, float]:
 def _sample(client: Any, entry: CensusEntry, moment: float, budget: float) -> Any:
     try:
         return batch_census_export.sample_entry(client, entry, now=moment, timeout=budget)
+    except batch_census_export.CensusOperationError as error:
+        cause = error.__cause__ or error
+        status = _canonical_status(cause)
+        operation = error.operation
+        if status is not None:
+            logger.warning(
+                'event=batch_census_sample outcome=error operation=%s key=%s status=%s',
+                operation,
+                entry.key,
+                status,
+            )
+        else:
+            logger.warning(
+                'event=batch_census_sample outcome=error operation=%s key=%s exception_type=%s',
+                operation,
+                entry.key,
+                _safe_exception_type(cause),
+            )
+        return None
     except Exception as error:  # One stock's failure must not blind the others.
         logger.warning(
-            'event=batch_census_sample outcome=error key=%s exception_type=%s', entry.key, type(error).__name__
+            'event=batch_census_sample outcome=error operation=sample_entry key=%s exception_type=%s',
+            entry.key,
+            _safe_exception_type(error),
         )
         return None
 
