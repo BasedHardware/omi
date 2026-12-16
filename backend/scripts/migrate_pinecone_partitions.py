@@ -122,11 +122,14 @@ def artifact(entry: dict, base: Path) -> dict:
     return json.loads(data)
 
 
-def _running_operator_commit() -> str:
+def _running_operator_commit(cwd: Path = Path(__file__).parent) -> str:
+    """HEAD of the operator checkout, or '' when unresolvable or the tree has local changes."""
+
+    def git(*argv: str) -> str:
+        return subprocess.run(['git', *argv], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
+
     try:
-        return subprocess.run(
-            ['git', 'rev-parse', 'HEAD'], cwd=Path(__file__).parent, capture_output=True, text=True, check=True
-        ).stdout.strip()
+        return '' if git('status', '--porcelain') else git('rev-parse', 'HEAD')
     except (OSError, subprocess.CalledProcessError):
         return ''
 
@@ -152,7 +155,7 @@ def production_gate(args: argparse.Namespace, owners: list[str]) -> dict:
     ):
         raise OperatorGateError('fleet review, index or implementation identity is missing')
     if _running_operator_commit() != commit:
-        raise OperatorGateError('running operator commit must equal the reviewed implementation_commit')
+        raise OperatorGateError('running operator must be a clean checkout of the reviewed implementation_commit')
     try:
         reviewed = datetime.fromisoformat(fleet['reviewed_at'].replace('Z', '+00:00'))
         age = (datetime.now(timezone.utc) - reviewed).total_seconds()
