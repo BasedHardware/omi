@@ -467,7 +467,7 @@ list also takes a pending recording whose own closure keeps tripping a closure b
   is due on the fifth park pinned on it for the same reason, once the first is 75 minutes old: the backoff
   ladder up to the one-hour ceiling. Another head or another reason starts a new run; parks that name no
   head leave it as it is. A run from before the recording last became pending is dropped.
-- **Alone in time.** Checked only on a due park. Not while another pending recording's time is within
+- **Closure budgets require isolation.** Checked only on a due park. Not while another pending recording's time is within
   10 seconds of the head's own (the widest window the outline matches two recordings over): the park
   then counts `outcome="overlap"` and the owner stays parked. A head whose time cannot be checked (still
   recording, unreadable, more than 32 other pending recordings from 12 hours before it to its end, a
@@ -487,7 +487,10 @@ list also takes a pending recording whose own closure keeps tripping a closure b
   pruning are the size quarantine's.
 - **Deleted target.** A `target_deleted` park is set aside the same way when its commit names the head:
   every tombstoned id in the plan is a new window and one pending recording alone feeds them. The head
-  stays `v3_pending` and unplanned while held, so nothing is created under another id. The allowlist does
+  and all completed pending recordings meeting its time in the bounded peer read are held together.
+  Each uses one head slot and the same loader fence. An open overlap, truncated read, conflicting hold
+  or insufficient room leaves the group parked. Held recordings stay pending and the deletion tombstone
+  continues to prevent publication under the deleted id. The allowlist does
   not apply. A held head that feeds a deleted id again after a load pulled it back in is released as
   `pulled_back`. A set-aside clears the backoff so the next seed runs on the post-park wake.
 - **Never set aside:** `account_deletion`, `target_exists`, and a `target_deleted` park that names no head
