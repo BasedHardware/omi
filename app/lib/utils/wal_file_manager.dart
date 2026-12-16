@@ -236,9 +236,22 @@ class WalFileManager {
         _sqlitePath = path;
       });
     } catch (error) {
-      _sqlitePath = null;
-      Logger.debug('WalFileManager: SQLite index unavailable, keeping the JSON index: $error');
-      await BootJournal.instance.record('wal_sqlite_index', 'failed');
+      // Never switch to JSON unless SQLite is proven non-authoritative:
+      // - if relinquish rolled back, SQLite is still authoritative (`true`);
+      // - if the existing store cannot be opened/read (`null`), authority is unknown
+      //   and falling back to JSON could split writes onto stale `wals.json`.
+      bool? authorityState;
+      try {
+        authorityState = await _sqliteIsolate(() => walSqliteAuthorityStateSync(path), 'wal_sqlite_authority');
+      } catch (_) {
+        authorityState = null;
+      }
+      final keepSqlite = authorityState != false;
+      _sqlitePath = keepSqlite ? path : null;
+      Logger.debug(keepSqlite
+          ? 'WalFileManager: SQLite store authority retained (${authorityState == true ? 'authoritative' : 'unreadable'}): $error'
+          : 'WalFileManager: SQLite index unavailable, keeping the JSON index: $error');
+      await BootJournal.instance.record('wal_sqlite_index', keepSqlite ? 'relinquish_failed' : 'failed');
     }
   }
 

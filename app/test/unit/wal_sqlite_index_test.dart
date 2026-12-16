@@ -438,5 +438,42 @@ void main() {
       expect(File(sqlite()).existsSync(), isFalse);
       expect((await custodyStore().load('omi-1'))?.ringId, 3);
     });
+
+    test('failed kill-switch relinquish keeps SQLite authoritative so new saves are not lost (F2)', () async {
+      await boot();
+      await WalFileManager.saveWals([_row(1, file: 'audio_before_1.bin')]);
+      expect(WalFileManager.sqliteIndexActive, isTrue);
+
+      // Force relinquish to fail mid-export (after wals_backup.json, before wals.json).
+      final blockingTmp = Directory('${dir.path}/wals.json.tmp')..createSync();
+      await boot(sqliteOn: false);
+      expect(
+        WalFileManager.sqliteIndexActive,
+        isTrue,
+        reason: 'SQLite kept authority when relinquish failed; must not split-brain onto JSON',
+      );
+
+      // Subsequent saves still commit durably to SQLite while the fault persists.
+      await WalFileManager.saveWals([_row(1, file: 'audio_before_1.bin'), _row(2, file: 'audio_after_2.bin')]);
+
+      // Clearing the fault lets the next kill-switch launch relinquish both rows cleanly to JSON.
+      blockingTmp.deleteSync();
+      await boot(sqliteOn: false);
+      expect(WalFileManager.sqliteIndexActive, isFalse);
+      final loaded = await WalFileManager.loadWals();
+      expect(loaded.map((w) => w.filePath).toSet(), {'audio_before_1.bin', 'audio_after_2.bin'});
+    });
+
+    test('unreadable SQLite store fails closed and does not fall back to JSON (F2)', () async {
+      // An existing but unreadable wal_index.sqlite has unknown authority: must NOT switch to JSON.
+      File(sqlite()).writeAsStringSync('not a valid sqlite database');
+      expect(walSqliteAuthorityStateSync(sqlite()), isNull);
+      await boot(sqliteOn: false);
+      expect(
+        WalFileManager.sqliteIndexActive,
+        isTrue,
+        reason: 'unreadable authority check must fail closed on SQLite rather than writing to stale JSON',
+      );
+    });
   });
 }
