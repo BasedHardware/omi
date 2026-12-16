@@ -28,6 +28,7 @@ import 'package:omi/utils/analytics/intercom.dart';
 import 'package:omi/utils/analytics/product_telemetry.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/notification_channel_strings.dart';
+import 'package:omi/env/outbound_policy.dart';
 
 /// Firebase Cloud Messaging enabled notification service
 /// Supports iOS, Android, macOS, web, and Linux with full FCM functionality
@@ -103,7 +104,8 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
       ledColor: Colors.white,
     );
     await _initializeAwesomeNotifications();
-    if (PhysicalQualification.enabled) return;
+    // Off Omi's data plane: no token request, no upload, no refresh or message listener.
+    if (PhysicalQualification.enabled || !OutboundPolicy.thirdPartyServicesAllowed) return;
     if (!_registrationListenersInstalled) {
       _registrationListenersInstalled = true;
       WidgetsBinding.instance.addObserver(this);
@@ -196,7 +198,7 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
 
   @override
   Future<void> register() async {
-    if (PhysicalQualification.enabled) return;
+    if (PhysicalQualification.enabled || !OutboundPolicy.thirdPartyServicesAllowed) return;
     // Existing sign-in/restored-shell/permission entry points admit the owner.
     // Settle a newly observed auth generation before enabling token callbacks.
     final owner = AuthService.instance.captureSessionSnapshot();
@@ -222,7 +224,9 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
 
   @override
   Future<void> saveFcmToken(String? token) async {
-    if (PhysicalQualification.enabled || !_registrationReady || token == null || token.isEmpty) return;
+    // Also covers a token refresh after a live switch away from Omi's backend.
+    final blocked = PhysicalQualification.enabled || !OutboundPolicy.thirdPartyServicesAllowed;
+    if (blocked || !_registrationReady || token == null || token.isEmpty) return;
     await _registration.refresh(token: token);
   }
 
@@ -260,7 +264,7 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
 
   @override
   Future<void> listenForMessages() async {
-    if (PhysicalQualification.enabled) return;
+    if (PhysicalQualification.enabled || !OutboundPolicy.thirdPartyServicesAllowed) return;
     if (_messageListenersInstalled) return;
     _messageListenersInstalled = true;
     FirebaseMessaging.onMessage.listen((RemoteMessage message) {

@@ -10,6 +10,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:klaviyo_flutter_sdk/klaviyo_flutter_sdk.dart';
 
+import 'package:omi/env/outbound_policy.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/env/physical_qualification.dart';
 import 'package:omi/utils/logger.dart';
@@ -93,6 +94,7 @@ class KlaviyoPushService {
         _isMobilePlatform = _defaultIsMobilePlatform,
         _apiKeyProvider = (() => Env.klaviyoPublicApiKey),
         _isPhysicalQualificationEnabled = (() => PhysicalQualification.enabled),
+        _isThirdPartyAllowed = (() => OutboundPolicy.thirdPartyServicesAllowed),
         _retryDelays = _defaultRetryDelays;
 
   @visibleForTesting
@@ -101,17 +103,21 @@ class KlaviyoPushService {
     bool Function()? isMobilePlatform,
     String? Function()? apiKeyProvider,
     bool Function()? isPhysicalQualificationEnabled,
+    bool Function()? isThirdPartyAllowed,
     List<Duration> retryDelays = const [],
   })  : _adapter = adapter,
         _isMobilePlatform = isMobilePlatform ?? (() => true),
         _apiKeyProvider = apiKeyProvider ?? (() => 'UF3yF8'),
         _isPhysicalQualificationEnabled = isPhysicalQualificationEnabled ?? (() => false),
+        _isThirdPartyAllowed = isThirdPartyAllowed ?? (() => true),
         _retryDelays = retryDelays;
 
   final KlaviyoSdkAdapter _adapter;
   final bool Function() _isMobilePlatform;
   final String? Function() _apiKeyProvider;
   final bool Function() _isPhysicalQualificationEnabled;
+  // Klaviyo is one of Omi's vendors: it runs only on Omi's data plane (see OutboundPolicy).
+  final bool Function() _isThirdPartyAllowed;
 
   bool _initialized = false;
   Future<void>? _initializing;
@@ -139,6 +145,7 @@ class KlaviyoPushService {
 
   bool get isEnabled {
     if (_isPhysicalQualificationEnabled()) return false;
+    if (!_isThirdPartyAllowed()) return false;
     if (!_isMobilePlatform()) return false;
     final apiKey = _apiKeyProvider()?.trim();
     return apiKey != null && apiKey.isNotEmpty;
