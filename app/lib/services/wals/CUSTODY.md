@@ -212,9 +212,15 @@ always loads every row. `wal_working_set.dart` owns it.
 - **Sign-out.** Ownerless cold rows are stamped with the signed-in account in SQLite, as the
   ledger stamps the rows it holds at sign-out (native batch receipts excepted, as at load): first
   when that account's ledger loads, so an interrupted sign-out leaves none, and again at sign-out. The next load and
-  every cold read wait for that write, so the next account never lists them. A row it cannot stamp
-  (its stamped identity is taken) sets a store fence, and a failed write a process flag: cold
-  reads then list no ownerless row to anyone. The row stays stored and keeps its file.
+  every cold read wait for that write, so the next account never lists them. A row whose stamped
+  identity is taken is a twin of that account's row (same file or device slot): the twin's row is
+  dropped and its file stays with the owning row, so no later stamp, load or export can re-key it to
+  another account. A failed write sets a process flag: cold reads then list no ownerless row to
+  anyone (native batch receipts excepted: never admitted without an owner, intake resolves theirs).
+- **Native intake.** Before resolving any owner, intake reads every cold row naming a listed
+  `audio_omibatch` file, any owner, into the ledger (`readNativeFilesFromHistory`), so a file
+  another account holds in history keeps that row's ownership and a same-owner re-intake is a
+  duplicate, never new audio. A duplicate gives back the storage it reserved.
 - **Source-frame ordinals.** A capture root is one process's UUID, so cold rows from earlier
   launches never share it; an evicted row's high-water mark is kept in RAM so a root never reuses
   an ordinal in-process.

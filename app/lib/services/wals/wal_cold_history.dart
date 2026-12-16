@@ -34,6 +34,8 @@ class WalColdQuery {
   const WalColdQuery({
     this.owners,
     this.walId,
+    this.rowKey,
+    this.filePaths,
     this.statuses,
     this.storage,
     this.syncedAtMax,
@@ -47,6 +49,12 @@ class WalColdQuery {
   /// Null: any owner. A null entry matches unstamped rows.
   final List<String?>? owners;
   final String? walId;
+
+  /// The stored row with this key ([walRowKey]).
+  final String? rowKey;
+
+  /// Rows naming exactly one of these file paths.
+  final List<String>? filePaths;
   final List<String>? statuses;
   final String? storage;
 
@@ -77,6 +85,15 @@ class WalColdQuery {
     if (walId != null) {
       clauses.add('wal_id = ?');
       args.add(walId);
+    }
+    if (rowKey != null) {
+      clauses.add('row_key = ?');
+      args.add(rowKey);
+    }
+    final filePaths = this.filePaths;
+    if (filePaths != null) {
+      clauses.add(filePaths.isEmpty ? '0' : 'file_path IN (${List.filled(filePaths.length, '?').join(',')})');
+      args.addAll(filePaths);
     }
     final statuses = this.statuses;
     if (statuses != null) {
@@ -120,18 +137,23 @@ class WalColdQuery {
 typedef WalColdRead = ({List<(String, Wal)> rows, int scanned, WalColdCursor? last});
 
 /// Runs [query] against the store at [path]. Rows whose key is in [exclude]
-/// (rows the ledger already holds) are left out, and so are ownerless rows once a
-/// sign-out could not stamp one ([dropOwnerless] or [WalSqliteStore.ownerlessColdFenced]):
-/// such a row may be another account's, so no account lists it.
+/// (rows the ledger already holds) are left out, and so are ownerless rows after a
+/// sign-out stamp failed in this process ([dropOwnerless]): such a row may be another
+/// account's, so no account lists it. Native batch receipts stay visible: they are
+/// never admitted without an owner, and native intake resolves theirs.
 WalColdRead walColdRowsSync(String path, int coldBefore, WalColdQuery query, Set<String> exclude,
         {bool dropOwnerless = false}) =>
     withWalSqliteStore(path, (store) {
       final (where, args) = query.sql();
       final raw = store.coldRows(coldBefore, where: where, args: args, limit: query.limit);
-      final fenced = dropOwnerless || store.ownerlessColdFenced;
       final rows = <(String, Wal)>[];
       for (final (key, row) in raw) {
-        if (exclude.contains(key) || (fenced && row['owner_uid'] == null)) continue;
+        if (exclude.contains(key)) continue;
+        if (dropOwnerless &&
+            row['owner_uid'] == null &&
+            !'${row['file_path']}'.split('/').last.startsWith('audio_omibatch')) {
+          continue;
+        }
         try {
           rows.add((key, decodeWalIndexRow(row)));
         } catch (_) {

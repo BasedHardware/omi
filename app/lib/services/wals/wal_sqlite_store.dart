@@ -47,7 +47,6 @@ class WalSqliteStore {
   static const _authorityKey = 'migrated_from_json';
   static const _generationKey = 'generation';
   // Set when a sign-out could not stamp an ownerless cold row: cold reads then list none.
-  static const _ownerlessColdFenceKey = 'ownerless_cold_fenced';
 
   /// Terminal statuses whose rows can leave the UI isolate's working set.
   static const terminalStatuses = {'synced', 'outsideRecoveryWindow', 'unsupportedAudio'};
@@ -182,9 +181,6 @@ class WalSqliteStore {
 
   /// True while this store, not wals.json, is the durable index.
   bool get authoritative => meta(_authorityKey) == '1';
-
-  /// A sign-out left an ownerless cold row it could not stamp ([stampOwnerlessCold]).
-  bool get ownerlessColdFenced => meta(_ownerlessColdFenceKey) == '1';
 
   /// Bumped by every commit, whichever engine made it.
   int get generation => int.tryParse(meta(_generationKey) ?? '') ?? 0;
@@ -520,9 +516,11 @@ class WalSqliteStore {
   /// Sign-out: stamps [uid] on cold rows with no owner, as the ledger stamps the
   /// rows it holds, so the next account cannot admit them. Native batch receipts
   /// (never admitted without an owner) and rows in [exclude] (the ledger's own) keep
-  /// no owner. A row whose stamped identity is already taken keeps none either, and
-  /// fences ownerless cold rows out of every later cold read ([ownerlessColdFenced]).
-  /// Each row keeps its insertion order. Returns the rows stamped.
+  /// no owner. A terminal row whose stamped identity is already taken is a twin of
+  /// that account's row (same file or device slot): only the twin's row goes, its
+  /// file stays with the row that owns it, so no later stamp, load, warm promotion
+  /// or JSON export can hand it to another account. Each row keeps its insertion
+  /// order. Returns the rows stamped or collapsed.
   int stampOwnerlessCold(int coldBefore, String uid, {Set<String> exclude = const {}, int? nowMs}) {
     final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     return transaction(() {
@@ -533,7 +531,7 @@ class WalSqliteStore {
       final taken = _db.prepare('SELECT 1 FROM wals WHERE row_key=?');
       final delete = _db.prepare('DELETE FROM wals WHERE row_key=?');
       final upsert = _db.prepare(_upsertSql);
-      var stamped = 0, kept = 0;
+      var stamped = 0;
       try {
         for (final row in rows) {
           final key = row['row_key'] as String;
@@ -543,20 +541,16 @@ class WalSqliteStore {
           if (file is String && file.split('/').last.startsWith('audio_omibatch')) continue;
           payload['owner_uid'] = uid;
           final next = rowKey(payload);
-          if (taken.select([next]).isNotEmpty) {
-            kept++;
-            continue;
-          }
           delete.execute([key]);
-          upsert.execute(_columns(next, payload, jsonEncode(payload), now, row['seq'] as int));
           stamped++;
+          if (taken.select([next]).isNotEmpty) continue;
+          upsert.execute(_columns(next, payload, jsonEncode(payload), now, row['seq'] as int));
         }
       } finally {
         taken.dispose();
         delete.dispose();
         upsert.dispose();
       }
-      if (kept > 0) _setMeta(_ownerlessColdFenceKey, '1');
       if (stamped > 0) _bumpGeneration();
       return stamped;
     });

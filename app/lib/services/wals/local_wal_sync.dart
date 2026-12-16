@@ -1022,6 +1022,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       final sameFile = wal.filePath != null && existing.filePath == wal.filePath;
       if (sameRecord && sameFile && await _localFileExists(existing)) {
         Logger.debug("LocalWalSync: WAL ${wal.id} already exists, skipping");
+        // Nothing new lands on disk: give back what the caller reserved for it.
+        final reservedBytes = await _walFileLength(wal);
+        if (reservedBytes != null) _consumeAdmission(reservedBytes);
         if (!_confirmedDurableWalKeys.contains(_durableKey(existing))) {
           await _saveWalsToFile(admittedGeneration);
         }
@@ -3377,11 +3380,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         break;
       }
     }
-    // A row from an Offline Sync history page lives only in SQLite: read it in to delete it. Read by
-    // wal_id even when a warm row shares it (an SD-card copy and its phone copy share an id); the read
-    // skips rows the ledger holds, and the match below picks the exact row.
+    // A row from an Offline Sync history page lives only in SQLite: read it in to delete it. Read by its
+    // stored row key, never by id: an SD-card copy and its phone copy share an id, and a recovered
+    // orphan's id is not its wal_id. The read skips rows the ledger holds; the match below picks the row.
     if (target == null && _coldBefore != null) {
-      await _hydrateCold(WalColdQuery(walId: wal.id));
+      await _hydrateCold(WalColdQuery(rowKey: walRowKey(wal)));
       if (!_isCurrent(generation)) return null;
     }
     target ??= _wals

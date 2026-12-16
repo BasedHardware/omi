@@ -265,7 +265,11 @@ class WalFileManager {
     }
   }
 
-  static Future<List<Wal>> loadWals() => _withIndex(_loadWals);
+  static Future<List<Wal>> loadWals() async {
+    // A sign-out stamp needs the index slot: wait for it before taking the slot, never inside it.
+    await _ownerStamp;
+    return _withIndex(_loadWals);
+  }
 
   /// Custody must never mistake a replayed, unindexed journal for an index
   /// commit. This reader deliberately excludes journal discovery/repair.
@@ -564,7 +568,6 @@ class WalFileManager {
   }
 
   static Future<List<Wal>> _loadWals() async {
-    await _ownerStamp;
     if (_walFile == null) await _initLocked();
     final sqlite = _sqlitePath;
     if (sqlite == null) return MobileBatchBuffer.recover(_walFile!.parent, await _loadIndexedWals());
