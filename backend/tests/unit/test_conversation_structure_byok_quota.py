@@ -418,9 +418,10 @@ def test_other_402_responses_keep_the_generic_500(byok_openrouter_key):
         },
     ],
 )
-def test_openrouter_route_unavailable_is_typed_account_state(byok_openrouter_key, provider_detail, caplog):
+def test_openrouter_route_unavailable_is_typed_account_state(byok_openrouter_key, provider_detail, caplog, monkeypatch):
     from utils.llm import byok_errors
 
+    monkeypatch.setenv('OMI_BYOK_ROUTE_TYPED_ERRORS', '1')
     error = _openrouter_error({'error': provider_detail}, status_code=404)
     assert byok_errors.classify_byok_llm_error(error) == 'route_unavailable'
     byok_errors.handle_llm_error(error, 'openrouter', feature='conv_structure')
@@ -720,7 +721,10 @@ _OPENROUTER_IN_FLIGHT_BUDGET_402_BODY = {
     ],
     ids=["byok_workspace_only", "guardrail_blocked", "zdr_account_settings", "data_policy"],
 )
-def test_openrouter_account_restriction_404_maps_to_typed_429(byok_openrouter_key, caplog, body, expected_detail):
+def test_openrouter_account_restriction_404_maps_to_typed_429(
+    byok_openrouter_key, caplog, body, expected_detail, monkeypatch
+):
+    monkeypatch.setenv('OMI_BYOK_ROUTE_TYPED_ERRORS', '1')
     caplog.set_level(logging.WARNING, logger="utils.llm.gateway_error_contract")
     error = _openrouter_error(body, status_code=404)
 
@@ -778,7 +782,8 @@ def test_openrouter_account_restrictions_stay_loud_500_on_server_paid_key(caplog
     assert not [r for r in caplog.records if r.levelno == logging.WARNING and "byok=true" in r.getMessage()]
 
 
-def test_openrouter_metadata_only_classifies_without_message_markers(byok_openrouter_key):
+def test_openrouter_metadata_only_classifies_without_message_markers(byok_openrouter_key, monkeypatch):
+    monkeypatch.setenv('OMI_BYOK_ROUTE_TYPED_ERRORS', '1')
     step_only = _openrouter_error(
         {
             "error": {

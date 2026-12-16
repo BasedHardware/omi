@@ -371,10 +371,11 @@ def test_structuring_timeout_returns_a_typed_retryable_answer_without_persisting
     assert conversation.status == 'processing'
 
 
-def test_structuring_maps_exhausted_notes_reroute_to_typed_byok_failure(structuring_seam):
+def test_structuring_maps_exhausted_notes_reroute_to_typed_byok_failure(structuring_seam, monkeypatch):
     from utils.byok import set_byok_uid, set_validated_byok_keys
     from utils.llm.provider_route_errors import OPENROUTER_BASE_URL, invoke_notes_model_with_route_fallback
 
+    monkeypatch.setenv('OMI_BYOK_ROUTE_TYPED_ERRORS', '1')
     run, attempts, conversation = structuring_seam
     before = conversation.model_dump()
     request = httpx.Request('POST', f'{OPENROUTER_BASE_URL}/chat/completions')
