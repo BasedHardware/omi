@@ -20,7 +20,7 @@ import 'package:omi/pages/conversation_detail/widgets/conversation_scrolling_hea
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_meta.dart';
 import 'package:omi/pages/conversation_detail/widgets.dart'
-    show conversationProgressLabel, transcriptShowsProcessingState, transcriptStillProcessing;
+    show ProcessingSurface, conversationProgressLabel, transcriptProcessingSurface, transcriptStillProcessing;
 import 'package:omi/pages/conversation_detail/page.dart' show detailFloatingBarBottom, detailFloatingBarHeight;
 import 'package:omi/pages/conversation_detail/widgets/earlier_voice_matches_sheet.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_detail_chip.dart';
@@ -328,7 +328,11 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
     if ((conversation.externalIntegration?.text ?? '').trim().isNotEmpty) return null;
     final l10n = context.l10n;
     final Widget state;
-    if (transcriptShowsProcessingState(provider)) {
+    final surface = transcriptProcessingSurface(provider);
+    if (surface == ProcessingSurface.paused) {
+      // The strip's "Still working on it" with Try Again is the one surface; nothing spins here.
+      return const SizedBox.shrink(key: Key('transcript_processing_paused'));
+    } else if (surface == ProcessingSurface.loader) {
       // The page's one progress surface while the transcript is not here yet: it names the step the
       // server is on, as the Summary tab does, and the activity strip above the tabs stays out.
       if (transcriptStillProcessing(provider, conversation)) {
@@ -340,7 +344,7 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
       } else {
         state = OmiLoadingState(key: const Key('transcript_loading'), label: l10n.loadingTranscript);
       }
-    } else if (provider.detailLoad == ConversationDetailLoad.failed) {
+    } else if (surface == ProcessingSurface.readFailed) {
       state = OmiErrorState(
         key: const Key('transcript_load_failed'),
         message: l10n.transcriptLoadFailed,
