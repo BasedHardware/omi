@@ -108,6 +108,62 @@ class Refresher with WidgetsBindingObserver {
 """
         self.assertNotIn("periodic-without-pause", rules(text))
 
+    def test_lifecycle_check_inside_the_callback_still_fails(self):
+        # The live episode page shape: the callback returns early off-screen, but still fires every 15 s.
+        text = """
+class LiveEpisodePageState {
+  Timer? _refresh;
+  void start() {
+    _refresh = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+      reload();
+    });
+  }
+}
+"""
+        self.assertEqual(rules(text)["periodic-without-pause"], [5])
+
+    def test_handler_that_cancels_through_a_method_passes(self):
+        text = """
+class Poll {
+  Timer? _timer;
+  void arm() { _timer = Timer.periodic(interval, (_) => tick()); }
+  void stop() { _timer?.cancel(); _timer = null; }
+  void onLifecycle(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) { arm(); } else { stop(); }
+  }
+}
+"""
+        self.assertNotIn("periodic-without-pause", rules(text))
+
+    def test_handler_that_cancels_another_timer_fails(self):
+        text = """
+class Two with WidgetsBindingObserver {
+  Timer? _a;
+  Timer? _b;
+  void start() {
+    _a = Timer.periodic(d, (_) {});
+    _b = Timer.periodic(d, (_) {});
+  }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => _a?.cancel();
+}
+"""
+        self.assertEqual(rules(text)["periodic-without-pause"], [7])
+
+    def test_conditional_assignment_is_followed_to_its_field(self):
+        text = """
+class Words {
+  Timer? _report;
+  void sync() {
+    _report?.cancel();
+    _report = active ? Timer.periodic(every, (_) => report()) : null;
+  }
+  void onLifecycle(AppLifecycleState state) => sync();
+}
+"""
+        self.assertNotIn("periodic-without-pause", rules(text))
+
     def test_top_level_periodic_fails(self):
         self.assertEqual(rules("void boot() { Stream.periodic(const Duration(seconds: 5)); }\n")
                          ["periodic-without-pause"], [1])

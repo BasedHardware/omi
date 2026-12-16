@@ -17,12 +17,13 @@ Rules (whole tree, not a diff ratchet):
                          Sending a closure deep-copies everything it captures.
   ui-sync-file-io        A synchronous File/Directory call in app/lib/pages,
                          widgets, providers or ui: it blocks frames.
-  periodic-without-pause A Timer.periodic or Stream.periodic whose class never
-                         looks at the app lifecycle (AppLifecycleState,
-                         didChangeAppLifecycleState, AppLifecycleListener), or
-                         that sits outside any class: it keeps waking the
-                         locked phone. Lexical only: the locked-minute budget
-                         test proves the timer actually stops.
+  periodic-without-pause A Timer.periodic or Stream.periodic whose field is not
+                         cancelled by a lifecycle handler of its class
+                         (didChangeAppLifecycleState, a method taking an
+                         AppLifecycleState, an AppLifecycleListener), directly
+                         or through one method: it keeps waking the locked
+                         phone. Lexical only; the locked-minute budget test
+                         proves the timers it runs actually stop.
   hot-path-work          jsonEncode, hashing or another banned call inside a
                          function annotated @hotPath (lib/utils/hot_path.dart).
 
@@ -70,7 +71,6 @@ ISOLATE_CALL = re.compile(
 REQUEST_CALL = re.compile(r"\.request\s*(?:<[^>()]*(?:<[^>()]*>[^>()]*)*>)?\s*\(")
 FUNCTION_LITERAL = re.compile(r"(?:^|[(,\[{:]\s*)(?:\w+\s+)?\([^()]*\)\s*(?:async\s*\*?\s*)?(?:=>|\{)")
 PERIODIC = re.compile(r"(?<![\w.])(?:Timer|Stream)\.periodic\s*(?:<[^>()]*>)?\s*\(")
-LIFECYCLE_STOP = re.compile(r"AppLifecycleState\.\w+|didChangeAppLifecycleState|AppLifecycleListener\b")
 HOT_PATH = re.compile(r"@hotPath\b")
 HOT_WORK = re.compile(
     r"\bjsonEncode\s*\(|\bjson\.encode\s*\(|\b(?:sha1|sha224|sha256|sha384|sha512|md5)\s*\.|\bHmac\s*\("
@@ -143,7 +143,35 @@ def _isolate_hits(masked: str) -> list[int]:
     return hits
 
 
+def _lifecycle_handlers(masked: str, start: int, end: int) -> list[str]:
+    """Bodies in [start, end) that run on a lifecycle change: didChangeAppLifecycleState, any
+    method taking an AppLifecycleState, and the arguments of an AppLifecycleListener."""
+    bodies = []
+    for name, a, b in _declarations(masked):
+        if not start <= a < end:
+            continue
+        head = masked[max(start, masked.rfind("\n", 0, masked.rfind("(", 0, a)) + 1) : a]
+        if name == "didChangeAppLifecycleState" or re.search(r"\(\s*AppLifecycleState\??\s+\w+\s*\)", head):
+            bodies.append(masked[a:b])
+    for listener in re.finditer(r"\bAppLifecycleListener\s*\(", masked[start:end]):
+        open_paren = start + listener.end() - 1
+        bodies.append(masked[open_paren : _matching(masked, open_paren, "(", ")")])
+    return bodies
+
+
+def _stopped_on_lifecycle(masked: str, start: int, end: int, timer: str) -> bool:
+    """Whether a lifecycle handler in the class cancels [timer], directly or via one of its methods."""
+    cancel = re.compile(rf"\b{re.escape(timer)}\s*\??\s*\.\s*cancel\s*\(")
+    cancellers = {name for name, a, b in _declarations(masked) if start <= a < end and cancel.search(masked[a:b])}
+    for body in _lifecycle_handlers(masked, start, end):
+        if cancel.search(body) or any(re.search(rf"(?<![\w.]){re.escape(m)}\s*\(", body) for m in cancellers):
+            return True
+    return False
+
+
 def _periodic_hits(masked: str) -> list[int]:
+    """A periodic timer passes only when its class cancels the field holding it in a lifecycle
+    handler. Checking the lifecycle inside the callback still wakes the phone every period."""
     classes = _classes(masked)
     hits = []
     for match in PERIODIC.finditer(masked):
@@ -152,7 +180,9 @@ def _periodic_hits(masked: str) -> list[int]:
             hits.append(match.start())
             continue
         start, end = min(owners, key=lambda span: span[1] - span[0])
-        if not LIFECYCLE_STOP.search(masked[start:end]):
+        statement = max(masked.rfind(c, start, match.start()) for c in ";{}") + 1
+        target = re.match(r"\s*(?:if\b[^;]*?\)\s*)?(?:this\.)?([A-Za-z_]\w*)\s*(?:\?\?)?=(?!=)", masked[statement : match.start()])
+        if not target or not _stopped_on_lifecycle(masked, start, end, target.group(1)):
             hits.append(match.start())
     return hits
 

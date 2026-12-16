@@ -171,9 +171,27 @@
     },
     {
       "rule": "periodic-without-pause",
+      "path": "app/lib/pages/chat/widgets/chat_budget_pause.dart",
+      "count": 1,
+      "reason": "30 s chat budget reload while the chat page is mounted; its lifecycle observer only reloads on resume. NOT stopped on lock."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/pages/conversations/conversations_page.dart",
+      "count": 2,
+      "reason": "5 s live-conversation quick poll (cancelled after 3 min) and a 1 min deadline ticker that returns early while paused but still fires. NOT stopped on lock."
+    },
+    {
+      "rule": "periodic-without-pause",
       "path": "app/lib/pages/conversations/widgets/quiet_status_marks.dart",
       "count": 1,
       "reason": "Spinner frame clock; runs only while a spinner is attached (reference-counted) and stops at zero."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/pages/episodes/live_episode_page.dart",
+      "count": 2,
+      "reason": "30 s running-length clock and 15 s v3 refresh while the page is mounted; the refresh returns early off-screen but both timers keep firing. NOT stopped on lock (panel F1, #28907)."
     },
     {
       "rule": "periodic-without-pause",
@@ -222,6 +240,12 @@
       "path": "app/lib/providers/conversation_processing.dart",
       "count": 1,
       "reason": "15 s processing reconcile, gated by _foregroundPollsAllowed (audit negative control: home processing gates polling)."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/providers/device_provider.dart",
+      "count": 1,
+      "reason": "Hourly device-health telemetry while a pendant is paired; one wake per hour, not cancelled by the discovery lifecycle handler."
     },
     {
       "rule": "periodic-without-pause",
@@ -297,6 +321,12 @@
     },
     {
       "rule": "periodic-without-pause",
+      "path": "app/lib/services/devices/saved_pendant_reconnect.dart",
+      "count": 1,
+      "reason": "5 min reconnect-policy refresh; its AppLifecycleListener only handles resume. One wake per 5 min."
+    },
+    {
+      "rule": "periodic-without-pause",
       "path": "app/lib/services/devices/transports/watch_transport.dart",
       "count": 1,
       "reason": "5 min watch battery poll per connected watch."
@@ -315,6 +345,12 @@
     },
     {
       "rule": "periodic-without-pause",
+      "path": "app/lib/services/on_device/on_device_runner.dart",
+      "count": 1,
+      "reason": "30 s on-device processing loop; on pause it schedules native background work but leaves the Dart timer running. NOT stopped on lock."
+    },
+    {
+      "rule": "periodic-without-pause",
       "path": "app/lib/services/on_device/sherpa_on_device_model.dart",
       "count": 2,
       "reason": "Download retry wait and charging-only power watch, only during an on-device model download."
@@ -330,6 +366,12 @@
       "path": "app/lib/services/services.dart",
       "count": 2,
       "reason": "Microphone service watchdog (5 s pong check) and 10 s stall check while the phone mic recorder runs."
+    },
+    {
+      "rule": "periodic-without-pause",
+      "path": "app/lib/services/sockets/listen_client_state.dart",
+      "count": 1,
+      "reason": "30 s surface heartbeat while surface reporting is enabled; onLifecycle updates foreground but does not stop it (audit 2026-12-16 section 9). NOT stopped on lock."
     },
     {
       "rule": "periodic-without-pause",

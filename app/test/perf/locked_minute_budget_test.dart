@@ -53,31 +53,34 @@ List<String> lockedMinuteFailures(Map<String, dynamic> budget, LockedMinuteRun s
           'pending. The two-size comparison is meaningless without the history.');
     }
   }
-  for (final name in {...phone.counters.keys, ...counters.keys}) {
+  for (final name in {...small.counters.keys, ...phone.counters.keys, ...counters.keys}) {
     final line = counters[name] as Map<String, dynamic>?;
-    final actual = phone.counters[name] ?? 0;
     if (line == null) {
-      failures.add('counters.$name: no budget line (measured $actual at $_phoneHistory recordings). Add one.');
+      failures.add('counters.$name: no budget line (measured ${phone.counters[name]} at $_phoneHistory recordings). '
+          'Add one.');
       continue;
     }
     final limit = line['budget'] as int;
-    if (name == 'park_entry_seconds') {
-      if (actual < 0 || actual > limit) {
-        failures.add('counters.park_entry_seconds: the uplink parked ${actual < 0 ? 'never' : 'after $actual s'} '
-            'while locked, budget $limit s (${line['comment']}).');
+    // Both sizes must fit the budget; a history-dependent path can also cost more on the small phone.
+    for (final run in [small, phone]) {
+      final actual = run.counters[name] ?? 0;
+      if (name == 'park_entry_seconds') {
+        if (actual < 0 || actual > limit) {
+          failures.add('counters.park_entry_seconds: the uplink parked ${actual < 0 ? 'never' : 'after $actual s'} '
+              'while locked at ${run.historyRows} recordings, budget $limit s (${line['comment']}).');
+        }
+      } else if (actual > limit) {
+        failures.add('counters.$name: $actual per 10 locked minutes at ${run.historyRows} recordings, budget $limit '
+            '(measured ${line['measured']}). ${line['comment']}');
       }
-      continue;
     }
-    if (actual > limit) {
-      failures.add('counters.$name: $actual per 10 locked minutes at $_phoneHistory recordings, budget $limit '
-          '(measured ${line['measured']}). ${line['comment']}');
-    }
-    final growth = actual - (small.counters[name] ?? 0);
+    if (name == 'park_entry_seconds') continue;
+    final growth = (phone.counters[name] ?? 0) - (small.counters[name] ?? 0);
     final allowed = (line['max_growth'] as int?) ?? 0;
     if (growth > allowed) {
       failures.add('counters.$name: grew by $growth from $_smallHistory to $_phoneHistory recordings '
-          '(${small.counters[name]} -> $actual), allowed $allowed. Work that scales with history runs '
-          'per row while locked.');
+          '(${small.counters[name]} -> ${phone.counters[name]}), allowed $allowed. Work that scales with history '
+          'runs per row while locked.');
     }
   }
   for (final run in [small, phone]) {
