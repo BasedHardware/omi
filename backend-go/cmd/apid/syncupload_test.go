@@ -22,6 +22,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/opusdec"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
@@ -124,6 +125,9 @@ func openUpload(t *testing.T) uploads {
 	t.Helper()
 	t.Setenv("SYNC_CONTENT_ID_SECRET", "fixture")
 	t.Setenv("OMI_ENV_STAGE", "prod")
+	t.Setenv("BATCH_PIPELINE_ENABLED", "true")
+	t.Setenv("BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED", "true")
+	t.Setenv("GO_BATCH_SESSION_UID_ALLOWLIST", "protected-owner")
 	t.Setenv("SYNC_BACKFILL_ENABLED", "true")
 	t.Setenv("SYNC_LEDGER_FENCE_MODE", "active")
 	t.Setenv("FAIR_USE_ENABLED", "false")
@@ -140,12 +144,12 @@ func openUpload(t *testing.T) uploads {
 		t.Fatal(err)
 	}
 	f := uploads{db: docstoretest.Open(t), objects: &originalObjects{staged: make(map[session.IdempotencyKey][]byte)}}
-	f.b = &batch{jobs: h.Store, audioPool: pool, uploadPool: pool, docs: f.db.Store, uploadObjects: f.objects, secret: strings.Repeat("a", 32), redis: &redisx.Client{}}
+	f.b = &batch{uploadReady: true, jobs: h.Store, audioPool: pool, uploadPool: pool, docs: f.db.Store, uploadObjects: f.objects, secret: strings.Repeat("a", 32), redis: &redisx.Client{}}
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(uploadOwner)))
 	f.put(t, "users/"+uploadOwner, map[string]any{"private_cloud_sync_enabled": true, "data_protection_level": "enhanced", "new_free_transcription_grant": true})
 	f.put(t, "batch_pipeline_prod_owners/"+hash, map[string]any{"batch_engine": "go", "batch_engine_epoch": 2, "go_batch_external": true})
 	f.put(t, "batch_pipeline_privacy/"+hash, map[string]any{"generation": 1, "go_batch_custody": true})
-	f.put(t, "rollout_cohorts/_ramp", map[string]any{"envs": map[string]any{"prod": map[string]any{"percents": map[string]any{"go-batch-bucket-percent": 100}}}})
+	f.ramp(t, 100)
 	f.bind(t)
 	return f
 }
@@ -156,7 +160,7 @@ func (f *uploads) bind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.handler = apitest.Open(t, u, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}}).Handler()
+	f.handler = apitest.Open(t, u, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}, ActivityHook: func(context.Context, apix.Activity) {}}).Handler()
 }
 
 func (f *uploads) post(t *testing.T, item uploadFixture, query string) *httptest.ResponseRecorder {

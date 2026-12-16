@@ -178,3 +178,14 @@ func TestExternalEnrollmentUsesBothBuckets(t *testing.T) {
 		}
 	}
 }
+
+func TestPinCohort(t *testing.T) {
+	for _, pct := range []any{0.0, -1.0, 101.0, math.NaN(), math.Inf(1), "100", nil, 100.0} {
+		ramp := externalRow{"revision": int64(1), "schema_version": int64(1), "envs": externalRow{"prod": externalRow{
+			"legacy_sync": "dark", "percents": externalRow{rampKey: pct, "legacy-sync": 100.0, "batch-pipeline": 100.0}}}}
+		if (CheckExternalRamp(ramp, "owner", false) == nil) != (pct == 100.0) ||
+			(CheckExternalRamp(ramp, "owner", true) == nil) != (pct == 0.0) {
+			t.Fatalf("percent %v", pct)
+		}
+	}
+}

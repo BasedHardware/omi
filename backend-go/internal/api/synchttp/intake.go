@@ -8,38 +8,108 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
-// UploadName is the write-only binding for externally pinned Go Batch owners.
+// UploadName selects the ordinary WAL intake and its compatibility routes.
 const UploadName = "synchttp-upload"
+
+const probeMethod = "PUT"
 
 // UploadIntake owns custody from the original bytes through the committed
 // session manifest. The slices are borrowed only for the duration of Submit.
 type UploadIntake interface {
 	Preflight(context.Context, apix.Call, Batch) (Admission, error)
 	Submit(context.Context, apix.Call, Batch, [][]byte) (Status, error)
+	LookupUpload(context.Context, apix.Call, string) (Status, error)
 }
 
 // UploadUnit shares validation with the full sync surface. The session log
 // itself owns the receipt, so this path never claims a sync_http_jobs row.
-func UploadUnit(p Ports, intake UploadIntake) (apix.Unit, error) {
-	if intake == nil || p.Store == nil || p.Clock == nil || len(p.Secret) == 0 {
+func UploadUnit(p Ports, intake UploadIntake, byokHeaders []string) (apix.Unit, error) {
+	if len(byokHeaders) == 0 || intake == nil || p.Cache == nil || p.Store == nil || p.Clock == nil || len(p.Secret) == 0 {
 		return apix.Unit{}, errors.New("incomplete sync upload configuration")
 	}
-	u := UploadDeclaration()
-	u.Routes[0].Handle = apix.Typed(func(in apix.Input) (apix.Input, *apix.Error) { return in, nil },
-		func(ctx context.Context, c apix.Call, in apix.Input) (output, error) {
-			return p.receive(ctx, c, in, false, intake), nil
-		}, func(o output) output { return o })
+	u := UploadDeclaration(byokHeaders)
+	for i, route := range u.Routes {
+		u.Routes[i].Handle = apix.Typed(func(in apix.Input) (apix.Input, *apix.Error) { return in, nil },
+			func(ctx context.Context, c apix.Call, in apix.Input) (output, error) {
+				for _, key := range byokHeaders {
+					if len(in.HeaderValues(key)) > 0 {
+						return workerError(ErrUnavailable), nil
+					}
+				}
+				switch {
+				case route.Method == probeMethod:
+					return p.uploadProbe(ctx, c, in, intake), nil
+				case route.Pattern == local:
+					return p.receive(ctx, c, in, false, intake), nil
+				default:
+					return p.serve(ctx, c, in, route.Method, route.Pattern), nil
+				}
+			}, func(o output) output { return o })
+	}
 	return u, nil
 }
 
 // UploadDeclaration is inert. Mounting requires explicit write selection.
-func UploadDeclaration() apix.Unit {
-	return apix.Unit{Name: UploadName, Reasons: []apix.Reason{"sync_response"},
-		Routes: []apix.Route{{Method: "POST", Pattern: local, Policy: routePolicy("POST", local)}}}
+func UploadDeclaration(byokHeaders []string) apix.Unit {
+	const retired = "/v1/sync-local-files"
+	v1 := routePolicy("POST", retired)
+	v1.AuthActivity = apix.AuthWithActivityHooks
+	probe := routePolicy(probeMethod, local)
+	probe.Auth = []apix.AuthClass{apix.AuthFirebaseUser}
+	upload := routePolicy("POST", local)
+	upload.Headers = append(upload.Headers, byokHeaders...)
+	probe.Headers = append(probe.Headers, byokHeaders...)
+	return apix.Unit{Name: UploadName, Reasons: []apix.Reason{"sync_response"}, Routes: []apix.Route{
+		{Method: "POST", Pattern: retired, Policy: v1},
+		{Method: "POST", Pattern: local, Policy: upload},
+		{Method: probeMethod, Pattern: local, Policy: probe},
+	}}
+}
+
+// A 204 asks for the multipart upload. Only an exact committed receipt
+// can answer 202. No probe enrolls, issues a recovery grant or parks an owner.
+func (p Ports) uploadProbe(ctx context.Context, c apix.Call, in apix.Input, intake UploadIntake) output {
+	q, o := parseProbe(in)
+	if o.Status != 0 {
+		return o
+	}
+	if in.Header("X-Omi-Wal-Receipt") != "lookup" {
+		if q.Recovery != "" || q.Session != "" || p.ticketTTL(c.Tenant(), q) > 0 || p.validHandle(c.Tenant(), q) {
+			return workerError(ErrUnavailable)
+		}
+		return reply(204, nil)
+	}
+	if o := p.throttle(ctx, c, "Receipt lookup throttled", true); o.Status != 0 {
+		return o
+	}
+	for i, f := range q.Files {
+		if strings.ContainsAny(f.Name, "/\n") || i > 0 && q.Files[i-1].Name == f.Name {
+			return detail(422, "Invalid receipt lookup")
+		}
+	}
+	status, err := intake.LookupUpload(ctx, c, p.identity(c.Tenant(), q.Files))
+	if err != nil {
+		return workerError(err)
+	}
+	if !SessionHandle(status.JobID) || status.Reason == "batch_artifact_missing" ||
+		(status.State != "queued" && status.State != "processing" && status.State != "completed") {
+		return reply(204, nil)
+	}
+	return start(status, true)
+}
+
+// OrdinaryWAL excludes shapes whose custody needs a different authority.
+func (b Batch) OrdinaryWAL() bool {
+	journal := b.Headers["X-Omi-Upload-Journal-Recovery"]
+	recovered := b.Headers["X-Omi-Upload-Recovered"]
+	return (len(journal) == 0 || len(journal) == 1 && journal[0] == "fresh") &&
+		(len(recovered) == 0 || len(recovered) == 1 && recovered[0] == "0") &&
+		len(b.Files) > 0 && b.Session == "" && b.EndID == "" && b.Repair == "" &&
+		len(b.Headers["X-Omi-Wal-Coverage-Recovery"]) == 0
 }
 
 func submitUpload(ctx context.Context, c apix.Call, b Batch, files []clip, intake UploadIntake, repair bool) output {
-	if repair || b.EndID != "" || len(b.Headers["X-Omi-Wal-Coverage-Recovery"]) != 0 {
+	if repair || !b.OrdinaryWAL() {
 		return workerError(ErrUnavailable)
 	}
 	if !withinBounds(files) {
