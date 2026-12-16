@@ -452,7 +452,9 @@ void main() {
       await seed([...legacy, batch, for (var i = 30; i < 45; i++) _row(i)]);
       final sync = await startLedger();
       Future<List<Wal>> history() async => (await sync.coldHistoryPage(limit: 1000)).rows;
-      expect((await history()).where((w) => w.ownerUid == null), hasLength(legacy.length), reason: 'admitted as A\'s');
+      // The signed-in load already claims them, so a sign-out killed before its own stamp leaks none.
+      expect((await history()).where((w) => w.ownerUid == _owner).length, greaterThanOrEqualTo(legacy.length));
+      expect(store((s) => s.byFilePath(legacy.first.filePath!)).single['owner_uid'], _owner, reason: 'stamped at load');
 
       sync.clearUserData();
       SharedPreferencesUtil().uid = 'owner-b';

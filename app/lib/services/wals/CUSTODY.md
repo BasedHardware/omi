@@ -209,8 +209,9 @@ always loads every row. `wal_working_set.dart` owns it.
   (`file_path=null`, `audio_reclaimed=true`) after their unlink. A hydrate waits out a running pass
   and reads again if one ran meanwhile, so the ledger never adopts, or writes back, a path already
   unlinked.
-- **Sign-out.** Ownerless cold rows are stamped with the signing-out account in SQLite, as the
-  ledger stamps the rows it holds (native batch receipts excepted, as at load). The next load and
+- **Sign-out.** Ownerless cold rows are stamped with the signed-in account in SQLite, as the
+  ledger stamps the rows it holds at sign-out (native batch receipts excepted, as at load): first
+  when that account's ledger loads, so an interrupted sign-out leaves none, and again at sign-out. The next load and
   every cold read wait for that write, so the next account never lists them. A row it cannot stamp
   (its stamped identity is taken) sets a store fence, and a failed write a process flag: cold
   reads then list no ownerless row to anyone. The row stays stored and keeps its file.
