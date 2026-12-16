@@ -53,6 +53,8 @@ class PhoneRecordingsPicker extends StatefulWidget {
 class _PhoneRecordingsPickerState extends State<PhoneRecordingsPicker> {
   final _selected = Set<Wal>.identity();
   final _searchText = <(Wal, int), String>{};
+  int? _blocksKey;
+  List<RecordingBlock> _blocks = const [];
   String _query = '';
   bool _sending = false;
 
@@ -84,10 +86,10 @@ class _PhoneRecordingsPickerState extends State<PhoneRecordingsPicker> {
   Widget _page() {
     final l = context.l10n;
     final dates = OmiDateFormat.of(context);
-    final candidates = [...widget.sync.phoneReviewCandidates]..sort((a, b) => b.timerStart.compareTo(a.timerStart));
+    final candidates = widget.sync.phoneReviewCandidates;
     final eligible = Set<Wal>.identity()..addAll(candidates);
     _selected.retainWhere(eligible.contains);
-    final blocks = groupRecordingBlocks(candidates);
+    final blocks = _blocksOf(candidates);
     final tokens = _query.toLowerCase().split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
     final days = <String, List<RecordingBlock>>{};
     for (final block in blocks) {
@@ -157,6 +159,16 @@ class _PhoneRecordingsPickerState extends State<PhoneRecordingsPicker> {
         ),
       ),
     );
+  }
+
+  // Ordering and grouping run only when the eligible rows or their spans change, not on every rebuild.
+  List<RecordingBlock> _blocksOf(List<Wal> candidates) {
+    final key = Object.hashAll([for (final w in candidates) (w, w.timerStart, w.seconds)]);
+    if (key == _blocksKey) return _blocks;
+    _blocksKey = key;
+    // omi-perf-allow: sort-in-build -- memoized above; runs only when the eligible rows change
+    final newestFirst = [...candidates]..sort((a, b) => b.timerStart.compareTo(a.timerStart));
+    return _blocks = groupRecordingBlocks(newestFirst);
   }
 
   Widget _row(RecordingBlock block, OmiDateFormat dates) {
