@@ -654,6 +654,34 @@ class WalFileManager {
     _retirementBindings[_sqlitePath!] = mirror.bindingsSnapshot();
   }
 
+  /// Select by confirmation time off the UI isolate. A second engine can
+  /// invalidate the result while the caller yields between unlink batches.
+  static Future<({int generation, List<Map<String, dynamic>> rows})> retainedCopies(int cutoff) async {
+    final path = _sqlitePath!;
+    return _sqliteIsolate(
+        () => withWalSqliteStore(
+            path,
+            (store) => store.snapshot(() {
+                  if (!store.authoritative) throw WalSqliteNotAuthoritative();
+                  return (generation: store.generation, rows: store.retainedCopies(cutoff));
+                })),
+        'wal_retention_candidates');
+  }
+
+  /// Hold the same cross-engine lock as every ledger writer from the last
+  /// generation check through the synchronous, bounded file unlinks.
+  static Future<bool> withRetentionFence(int generation, void Function() unlink) => _withIndex(() async {
+        final path = _sqlitePath;
+        if (path == null ||
+            !await _sqliteIsolate(
+                () => withWalSqliteStore(path, (store) => store.authoritative && store.generation == generation),
+                'wal_retention_fence')) {
+          return false;
+        }
+        unlink();
+        return true;
+      });
+
   /// Commits one ledger delta to wal_index.sqlite in a single synchronous=FULL
   /// transaction, off the UI isolate. [previous] is this ledger's last commit;
   /// before its first, the generation its rows were loaded at ([seed]) is the

@@ -209,7 +209,7 @@ always loads every row. `wal_working_set.dart` owns it.
   when the list end becomes visible, with totals and Manage Storage amounts from one summary pass
   off the UI isolate (`SyncedHistoryPager`).
 
-## Synced retention policy (new installs)
+## Synced retention policy
 
 Confirmed audio stays on the phone after release so recent conversations play locally. Which
 retention applies (ruling David 2026-11-29):
@@ -221,8 +221,18 @@ retention applies (ruling David 2026-11-29):
   recording ended more than 7 days ago and it was confirmed more than 24 hours ago. Then the oldest
   go until retained audio fits 2 GB, and below 2 GB free the oldest go until 2.5 GB is free. A
   PostHog payload `local_audio_retention` (`days` 1–30, `cap_mb` 256–10240) tunes it.
-- **Upgraded installs** keep the legacy Auto-Remove sweep (`autoRemoveSyncedCopiesDays` after
-  `syncedAt`), unchanged except below.
+- **Upgraded installs** keep the legacy Auto-Remove preference and window unless
+  `synced_audio_retention_existing_off` resolves explicitly false (SCA-6336, David Zhang,
+  2026-12-16, comment `01a27caa-e962-7bfd-83f7-d0d54d787c44`). Only confirmed disk
+  `.bin` copies at least seven days past confirmation qualify. The 2 GB target and low disk
+  never override that floor or the 60-day speech and transcript protections. Transcript-only
+  copies also stay through the server recovery window. Playback leases, exports, live receipts,
+  user holds, local results and shared basenames block removal. True, absent or unreadable
+  restores legacy behavior. Neither switch restores bytes already deleted.
+  The SQLite sweep uses the confirmation index and checks the generation under the ledger
+  writer lock. It needs no directory walk. After unlink the row keeps its metadata with
+  `file_path=null` and `audio_reclaimed=true`. On interruption a later eligible sweep can
+  finish a missing file. An unexplained missing path still blocks the orphan census.
 - **Kill switch** `local_audio_retention_v2_off` (only `true`) puts new installs back on the 30-day
   sweep after confirmation. The payload's `low_disk: false` turns off low-disk eviction. Values are
   clamped, and anything malformed keeps the defaults.
@@ -246,7 +256,7 @@ Under every policy, retention never deletes:
 - the audio of an on-device result (`onDeviceConversation`). Its only copy is on the phone,
   because from-segments uploads text only.
 
-Deletion still goes through `_deleteWal`. Guard: `test/unit/local_audio_retention_test.dart`.
+Guard: `test/unit/local_audio_retention_test.dart`.
 
 ### Transcript-only releases
 
@@ -791,8 +801,10 @@ there is no startup census, separate timer, uploader or UI.
 A complete #25573 census reserves every file named by every current/backup/tmp/quarantined
 index generation, live/retired/foreign/held memory row, live receipt sidecar, ring
 checkpoint/download receipt, batch journal, native owner receipt and legacy file/job
-preference. Working `.part`,
-`.torn`, `omibatch` and `omimobilebatch` files stay intact. The filename capture time
+preference. Every owner in `wal_index.sqlite` and its pendant checkpoints counts. The separate
+`omi-pendant-v1.sqlite` stores active and stored packets inline, with no external file references.
+Neither database nor its companion files can be candidates. Working `.part`,
+`.torn`, `omibatch`, `omilocked` and `omimobilebatch` files stay intact. The filename capture time
 and mtime must both be strictly older than 67 days: the 60-day server lookback plus the
 7-day `margin_days` of `backend/deploy/storage-lifecycle/retention_contract.json`, so reclaim
 never deletes audio the server would still admit or recovery could still adopt. All three
@@ -804,8 +816,11 @@ Ambiguous clocks and files outside
 Documents stay intact. The deletion predicate is independent of single-owner adoption
 proof: multiple accounts do not prohibit reclaim, but any account's reference does.
 
-The census runs off the capture queue. A pass considers at most 200 candidates, in
-five-file buffer-queue turns with a yield between turns. Each turn checks session
+The census waits for a directory stamp older than a coarse clock tick before listing it.
+A changing directory defers the pass. The scan runs off the capture queue. A pass considers
+at most 2,000 candidates in 25-file turns with a 16 ms yield off the queue. After a capped
+pass the existing foreground wake can start a fresh census after a minute of idle time.
+A source change aborts the rest of the pass. Each turn checks session
 UID/generation, admission, headless/foreground state, raw legacy preferences, every
 source/directory stamp, fresh memory references and file type/size/mtime/ctime.
 Legacy pending-file basenames remain reserved across directory/container aliases,

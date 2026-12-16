@@ -4,6 +4,7 @@
 // Rows are keyed by the durable identity the multi-writer rebaser uses (`wal_index_rebase.dart`),
 // because `Wal.id` is `device_timerStart` and can collide.
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:collection/collection.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -90,6 +91,8 @@ class WalSqliteStore {
       // Cold history (SCA-6336 PR 2): the recent-terminal boundary and every cold range are one index range.
       db.execute('CREATE INDEX IF NOT EXISTS wals_terminal_recent ON wals(resident, timer_start DESC)');
       db.execute('CREATE INDEX IF NOT EXISTS wals_file_path ON wals(file_path)');
+      db.execute("CREATE INDEX IF NOT EXISTS wals_retention ON wals(synced_at) "
+          "WHERE status='synced' AND storage='disk' AND hold_for_user=0 AND file_path IS NOT NULL");
       db.execute('CREATE INDEX IF NOT EXISTS wals_wal_id ON wals(wal_id)');
       db.execute('CREATE INDEX IF NOT EXISTS wals_sync_job ON wals(sync_job_id)');
       db.execute('CREATE INDEX IF NOT EXISTS wals_conversation ON wals(conversation_id)');
@@ -106,6 +109,17 @@ class WalSqliteStore {
       rethrow;
     }
     return WalSqliteStore._(db);
+  }
+
+  // A normal open can create/remove -wal and -shm, invalidating the directory
+  // fence of our own census. A checkpointed DB needs no side files. If a WAL
+  // exists we must read it too; the census fences both files and their parent.
+  static WalSqliteStore openInventory(String path) {
+    // omi-perf-allow: sync-file-io -- only on the recording census worker.
+    if (File('$path-wal').existsSync()) {
+      return WalSqliteStore._(sqlite3.open(path, mode: OpenMode.readOnly));
+    }
+    return WalSqliteStore._(sqlite3.open('${Uri.file(path)}?immutable=1', uri: true, mode: OpenMode.readOnly));
   }
 
   void dispose() => _db.dispose();
@@ -512,6 +526,29 @@ class WalSqliteStore {
       counts.update(name, (n) => n + 1, ifAbsent: () => 1);
     }
     return counts;
+  }
+
+  /// Candidate payloads only. Reserve aliases across owners with a covering
+  /// file-path index scan, including rows outside the loaded working set.
+  List<Map<String, dynamic>> retainedCopies(int cutoff) {
+    final seen = <String>{}, shared = <String>{};
+    for (final row in _db.select('SELECT file_path FROM wals WHERE file_path IS NOT NULL')) {
+      final name = (row['file_path'] as String).split('/').last.toLowerCase();
+      if (!seen.add(name)) shared.add(name);
+    }
+    // Clearing file_path moves a row to its device coordinates. Never let a
+    // colliding identity overwrite another recording, including a prior clear.
+    final occupied = {for (final r in _db.select('SELECT row_key FROM wals WHERE file_path IS NULL')) r['row_key']};
+    final rows = _payloads(_db.select(
+        "SELECT payload_json FROM wals WHERE status='synced' AND storage='disk' "
+        "AND hold_for_user=0 AND file_path IS NOT NULL AND synced_at>0 AND synced_at<=? ORDER BY synced_at",
+        [cutoff]));
+    return [
+      for (final row in rows)
+        if (!shared.contains((row['file_path'] as String).split('/').last.toLowerCase()) &&
+            occupied.add(rowKey({...row, 'file_path': null})))
+          row,
+    ];
   }
 
   /// Every row in insertion order, as the JSON index held them.

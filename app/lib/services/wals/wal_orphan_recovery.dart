@@ -122,6 +122,17 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
   void _maybeRecoverOrphanAudio() {
     if (!_orphanForeground || _headlessIndexLoad || _initialIndexAdmissionPending || !_walReady.isCompleted) return;
     final now = _now();
+    if (_orphanReclaimInFlight != null) return;
+    if (_orphanReclaimDue case final due?) {
+      if (!now.isBefore(due) &&
+          !_liveCaptureStreaming(now, _lastLiveFrameAt) &&
+          _audioExportHolds == 0 &&
+          _orphanRecoveryInFlight == null) {
+        _orphanReclaimDue = null;
+        unawaited(reclaimOrphanAudio());
+        return;
+      }
+    }
     if (!orphanRecoveryDueNow) {
       // Anchor the two-hour clock durably without a directory walk. Orphans are
       // old unreferenced files; live frames never depend on this census, and
