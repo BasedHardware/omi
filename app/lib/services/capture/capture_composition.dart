@@ -323,7 +323,7 @@ Future<void> _installMobileStandardBatch(CaptureProvider provider) async {
     void wakeReady() => unawaited(coordinator.wake(WakeTrigger.mobileBatchReady));
     final hold = MobileBatchUploadHold(
       enabled: MobileBatchUploadHoldGate.enabled,
-      silenceEnabled: MobileBatchUploadHoldGate.silenceEnabled,
+      silenceEnabled: MobileBatchSilenceReleaseGate.enabled,
       foreground: coordinator.foregroundState.value,
       wake: wakeReady,
       transferInFlight: () => coordinator.hasInFlight,

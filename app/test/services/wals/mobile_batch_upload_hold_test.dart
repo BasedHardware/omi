@@ -191,7 +191,7 @@ void main() {
   test('hold gate uses the registered mobile flag key', () {
     final registry = File('../config/feature-flags.yaml').readAsStringSync();
     expect(registry, contains('"key":"${MobileBatchUploadHoldGate.enabledFlag}"'));
-    expect(registry, contains('"key":"${MobileBatchUploadHoldGate.silenceFlag}"'));
+    expect(registry, contains('"key":"${MobileBatchSilenceReleaseGate.enabledFlag}"'));
     expect(MobileBatchUploadHoldGate.enabledFlag, 'mobile-batch-upload-hold');
   });
 
