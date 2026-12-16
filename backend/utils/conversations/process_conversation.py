@@ -16,6 +16,7 @@ from utils.processing_backlog import defer_estimate
 import os
 import time
 import json
+from contextlib import AbstractContextManager, nullcontext
 import re
 import sys
 import uuid
@@ -2950,6 +2951,7 @@ def _process_conversation_steps(
     async_notes: bool = False,
     memory_deferred_observer: Callable[[], None] | None = None,
     idle_first_open_at: datetime | None = None,
+    memory_flex: Callable[[], AbstractContextManager[Any]] | None = None,
 ) -> Steps[Conversation]:
     """Process using trigger policy and stored user-kept authority.
 
@@ -3561,7 +3563,9 @@ def _process_conversation_steps(
                 # unobserved future while reporting finalization as successful.
                 yield
                 try:
-                    _extract_memories(uid, conversation, **effect_kwargs)
+                    # A durable background caller may let inline memory extraction try Flex first.
+                    with memory_flex() if memory_flex is not None else nullcontext():
+                        _extract_memories(uid, conversation, **effect_kwargs)
                 except ConversationEffectFenced as error:
                     raise SyncConversationPersistenceFenced(str(error)) from error
                 memories_ran = True
