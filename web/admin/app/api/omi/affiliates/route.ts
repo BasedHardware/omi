@@ -181,12 +181,14 @@ export async function GET(request: NextRequest) {
     if (error instanceof GoAffProRateLimit)
       return rateLimitResponse(authResult, error);
     console.error(`[affiliates] GET ${action} failed: ${errorSummary(error)}`);
+    const permissionDenied =
+      error instanceof GoAffProError && error.permissionDenied;
     return authResult.json(
       {
-        error:
-          error instanceof GoAffProError && error.permissionDenied
-            ? GOAFFPRO_PERMISSION_MESSAGE
-            : "Unable to load affiliates. Try refreshing.",
+        error: permissionDenied
+          ? GOAFFPRO_PERMISSION_MESSAGE
+          : "Unable to load affiliates. Try refreshing.",
+        ...(permissionDenied ? { permission_denied: true } : {}),
       },
       { status: 502 }
     );
