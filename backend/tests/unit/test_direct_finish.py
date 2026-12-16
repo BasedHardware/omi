@@ -6,13 +6,19 @@ import json
 import time
 from unittest.mock import AsyncMock, Mock
 
+import httpx
+from prometheus_client import REGISTRY
 import pytest
 
-from database import native_finish_transcript as native, redis_db
+from database import conversations_v3 as store_v3, conversations_v3_leases as leases, redis_db
+from database import conversations_v3_processing as writers
+from tests.unit.test_conversations_v3_transactions import strict  # noqa: F401
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from utils.batch_pipeline import direct_finish as direct, record_provider
 from utils.batch_pipeline.contracts import Priority, WorkItem, WorkResult
 from utils.batch_pipeline.scheduler import Scheduler
+from utils.encryption import decrypt
+from utils.stt import local_vad
 from utils.conversations.v3 import finish_stream as stream, models, policy
 
 NOW = datetime(2026, 12, 16, tzinfo=timezone.utc)
@@ -160,21 +166,40 @@ def test_direct_claim_splices_only_current_seal_and_replay_cannot_spend_again():
     assert store.rows['jobs', 'segment']['merge_pending']
 
 
-@pytest.mark.parametrize('failure', ['denied', 'gpu'])
-async def test_failure_returns_to_canonical_retry_without_vendor(monkeypatch, failure):
+@pytest.fixture
+def gpu_attempt(monkeypatch):
+    """Use a real WAV, lease, privacy boundary and response parser for every GPU outcome."""
     store, item = queued()
-    monkeypatch.setattr(direct, 'inspect_audio', lambda *a: (b'audio', 1, [{'start': 0, 'end': 1}]))
-    monkeypatch.setattr(
-        direct.admission, 'authorize', AsyncMock(return_value={'allowed': [] if failure == 'denied' else ['segment']})
-    )
-    request = Mock(side_effect=TimeoutError)
-    monkeypatch.setattr(direct, 'transcribe', request)
+    artifacts = Mock()
+    artifacts.fetch_audio.return_value = direct.canonical_wav(bytes(32000))
+    artifacts.persist_result.return_value = 'gs://bucket/result'
+    monkeypatch.setattr(local_vad, 'offline_pcm_speech_segments', lambda pcm: [{'start': 0, 'end': 1}])
+
+    async def grant(store, leases):
+        store.rows['jobs', 'segment']['compute_admission_token'] = leases[0]['token']
+        return {'allowed': ['segment']}
+
+    authorize = AsyncMock(side_effect=grant)
+    post = Mock()
+    monkeypatch.setattr(direct.admission, 'authorize', authorize)
+    monkeypatch.setattr(httpx.Client, 'post', post)
+    return store, item, artifacts, authorize, post
+
+
+@pytest.mark.parametrize('failure', ['denied', 'gpu'])
+async def test_failure_returns_to_canonical_retry_without_vendor(gpu_attempt, failure):
+    store, item, artifacts, authorize, post = gpu_attempt
     if failure == 'denied':
-        assert await direct.gpu(store, Mock(), item, INTENT, 'en', 'socket') == 'denied'
-        request.assert_not_called()
+        authorize.side_effect = None
+        authorize.return_value = {'allowed': []}
+        assert await direct.gpu(store, artifacts, item, INTENT, 'en', 'socket') == 'denied'
+        post.assert_not_called()
     else:
+        post.side_effect = TimeoutError
         with pytest.raises(TimeoutError):
-            await direct.gpu(store, Mock(), item, INTENT, 'en', 'socket')
+            await direct.gpu(store, artifacts, item, INTENT, 'en', 'socket')
+        post.assert_called_once()
+    artifacts.persist_result.assert_not_called()
     assert store.rows['jobs', 'segment']['state'] == 'retry'
     assert store.rows['jobs', 'segment']['audio_uri'] == item.audio_uri
 
@@ -202,8 +227,14 @@ class Bus:
     def get(self, k):
         return self.values.get(k)
 
+    def mget(self, keys):
+        return [self.get(key) for key in keys]
+
     def publish(self, channel, data):
         self.messages.append((channel, data))
+
+    def timeout(self):
+        self.messages.append((self.channel, None))
 
     def pubsub(self):
         return self
@@ -221,25 +252,51 @@ class Bus:
         while self.messages:
             channel, data = self.messages.pop(0)
             if channel == self.channel:
-                return {'data': data}
-        raise ConnectionError
+                return {'data': data} if data is not None else None
+        pytest.fail('Unexpected read after the last scripted pub/sub event')
 
 
-@pytest.mark.parametrize('approved', [True, False])
-async def test_only_current_preview_then_exact_committed_output(monkeypatch, approved):
-    bus = Bus()
-    monkeypatch.setattr(stream, '_redis', lambda: bus)
-    monkeypatch.setattr(redis_db, 'get_async_redis_client', AsyncMock(return_value=bus))
-    monkeypatch.setattr(stream, 'current_preview', lambda *_: approved)
+@pytest.fixture
+def bus(monkeypatch):
+    transport = Bus()
+    monkeypatch.setattr(stream, '_redis', lambda: transport)
+    monkeypatch.setattr(redis_db, 'get_async_redis_client', AsyncMock(return_value=transport))
+    return transport
+
+
+@pytest.fixture
+def window(strict, monkeypatch):
+    monkeypatch.setattr(store_v3, 'get_firestore_client', lambda: strict)
+    # Strict transaction snapshots hold decoded rows and lack a document reference.
+    monkeypatch.setattr(store_v3, 'decode_row', lambda uid, snapshot: snapshot.to_dict())
     row = {
+        'id': 'window',
         'v3_derived': True,
         'manual_end': True,
         'home_hidden': False,
-        'id': 'window',
+        'v3_recording_ids': ['raw'],
         'tile_state': 'writing',
-        policy.NATIVE_MANUAL_BINDING: {'recording_id': 'source'},
     }
-    publisher = stream.Publisher('owner', row, 'lease')
+    strict.rows['users', 'owner', 'conversations', 'window'] = row
+    token = leases.acquire('owner', 'summary-window', firestore_client=strict)
+    row['v3_process_fingerprint'] = writers.processing_hash(row)
+    return row, token
+
+
+@pytest.mark.parametrize('approved', [True, False])
+async def test_only_current_preview_then_exact_committed_output(bus, window, strict, approved):
+    row, token = window
+    raw = sealed(id='source', v3_manual_end=True, v3_native_manual_ready_revision=2)
+    raw[policy.NATIVE_MANUAL_PROOF] = {'seal': raw['record_sealed_at'], 'intent': raw['v3_native_manual_stop']}
+    strict.rows['users', 'owner', 'conversations', 'source'] = raw
+    row['v3_recording_ids'] = ['source', 'raw']
+    row[policy.NATIVE_MANUAL_BINDING] = policy.native_manual_binding(raw)
+    assert row[policy.NATIVE_MANUAL_BINDING]
+    row['v3_process_fingerprint'] = writers.processing_hash(row)
+    message = {'token': token, 'revision': None}
+    assert stream.current_preview('owner', 'window', message, 'source')
+    assert not stream.current_preview('owner', 'window', message, 'raw')
+    publisher = stream.Publisher('owner', row, token if approved else 'stale')
     callback = models.SectionEvents(publisher)
     callback.on_llm_new_token('{"sections":[{"heading":"Test",')
     callback.on_llm_new_token('"body_markdown":"synthetic preview"}]}')
@@ -258,55 +315,51 @@ async def test_only_current_preview_then_exact_committed_output(monkeypatch, app
     assert bus.closed
 
 
-def test_missing_outcomes_and_replays(monkeypatch):
-    bus = Bus()
+def test_missing_outcomes_and_replays(monkeypatch, bus):
     monkeypatch.setenv('OMI_FINISH_STREAM', '1')
-    monkeypatch.setattr(stream, '_redis', lambda: bus)
-    for metric in ('TOKEN', 'VISIBLE', 'TAPS'):
-        monkeypatch.setattr(stream, metric, Mock())
+
+    def sample(metric, **labels):
+        return REGISTRY.get_sample_value('omi_conversations_v3_finish_' + metric, labels) or 0
+
+    labels = {'route': 'native', 'source': 'pendant'}
+    timings = ('first_token_seconds', 'home_visible_seconds')
+    taps = {source: sample('stream_taps_total', source=source) for source in ('app', 'pendant')}
+    counts = {name: sample(name + '_count', **labels) for name in timings}
+    sums = {name: sample(name + '_sum', **labels) for name in timings}
     for _ in range(2):
         stream.tap('owner', 'pendant', NOW)
         for token in (True, False):
             stream.observe('owner', round(NOW.timestamp() * 1000), 2499, 'native', token=token)
     stream.tap('owner', 'app', None)
-    assert stream.TAPS.labels.call_count == 2
-    for metric in (stream.TOKEN, stream.VISIBLE):
-        metric.labels.assert_called_once_with('native', 'pendant')
-        metric.labels.return_value.observe.assert_called_once_with(2.499)
+    for source, before in taps.items():
+        assert sample('stream_taps_total', source=source) == before + 1
+    for name in timings:
+        assert sample(name + '_count', **labels) == counts[name] + 1
+        assert sample(name + '_sum', **labels) == pytest.approx(sums[name] + 2.499)
 
 
-async def test_authorized_gpu_result_goes_to_ordered_merge_once(monkeypatch):
-    store, item = queued()
-    artifacts = Mock()
-    artifacts.persist_result.return_value = 'gs://bucket/result'
-    monkeypatch.setattr(direct, 'inspect_audio', lambda *a: (b'audio', 1, [{'start': 0, 'end': 1}]))
-
-    async def authorize(store, leases):
-        store.rows['jobs', 'segment']['compute_admission_token'] = leases[0]['token']
-        return {'allowed': ['segment']}
-
-    monkeypatch.setattr(direct.admission, 'authorize', authorize)
-    call = Mock(return_value={'words': [{'word': 'synthetic'}]})
-    monkeypatch.setattr(direct, 'transcribe', call)
+async def test_authorized_gpu_result_goes_to_ordered_merge_once(gpu_attempt):
+    store, item, artifacts, _, post = gpu_attempt
+    post.return_value = httpx.Response(
+        200,
+        request=httpx.Request('POST', 'http://apid/finish'),
+        json={'text': 'synthetic', 'segments': [{'text': 'synthetic', 'start': 0, 'end': 1}]},
+    )
     assert await direct.gpu(store, artifacts, item, INTENT, 'en', 'socket') == 'complete'
     assert await direct.gpu(store, artifacts, item, INTENT, 'en', 'socket') == 'not_claimed'
     assert store.rows['jobs', 'segment']['state'] == 'result_ready'
     assert store.rows['jobs', 'segment']['merge_pending']
     assert store.rows['jobs', 'previous']['state'] == 'ready'
-    call.assert_called_once()
+    post.assert_called_once_with('http://apid/finish', content=artifacts.fetch_audio.return_value)
+    assert artifacts.persist_result.call_args.args[1]['words'][0]['word'] == 'synthetic'
     artifacts.persist_result.assert_called_once()
 
 
-async def test_privacy_revocation_prevents_socket_dispatch(monkeypatch):
+async def test_privacy_revocation_prevents_socket_dispatch(monkeypatch, gpu_attempt):
     from database.batch_pipeline_privacy import BatchPrivacyBlocked
 
-    store, item = queued()
-    artifacts = Mock()
-    monkeypatch.setattr(direct, 'inspect_audio', lambda *a: (b'audio', 1, [{'start': 0, 'end': 1}]))
-    monkeypatch.setattr(direct.admission, 'authorize', AsyncMock(return_value={'allowed': ['segment']}))
+    store, item, artifacts, _, post = gpu_attempt
     monkeypatch.setattr(direct.batch_privacy_cert, 'precall_for_item', Mock(side_effect=BatchPrivacyBlocked()))
-    post = Mock()
-    monkeypatch.setattr(direct.httpx.Client, 'post', post)
     with pytest.raises(BatchPrivacyBlocked):
         await direct.gpu(store, artifacts, item, INTENT, 'en', 'socket')
     post.assert_not_called()
@@ -315,10 +368,7 @@ async def test_privacy_revocation_prevents_socket_dispatch(monkeypatch):
 
 
 @pytest.mark.parametrize('bound', [True, False])
-async def test_late_subscriber_recovers_alias_without_new_notes_or_cached_sections(monkeypatch, bound):
-    bus = Bus()
-    monkeypatch.setattr(stream, '_redis', lambda: bus)
-    monkeypatch.setattr(redis_db, 'get_async_redis_client', AsyncMock(return_value=bus))
+async def test_late_subscriber_recovers_alias_without_new_notes_or_cached_sections(bus, bound):
     row = {
         'v3_derived': True,
         'manual_end': True,
@@ -407,20 +457,12 @@ async def test_post_commit_kick_uses_drain_claim_only_after_closed_seal(monkeypa
 
 
 @pytest.mark.parametrize('outcome', ['failed', 'done', 'declined'])
-async def test_finish_terminal_after_preview(monkeypatch, outcome):
-    bus = Bus()
-    monkeypatch.setattr(stream, '_redis', lambda: bus)
-    monkeypatch.setattr(redis_db, 'get_async_redis_client', AsyncMock(return_value=bus))
-    monkeypatch.setattr(stream, 'current_preview', lambda *_: True)
-    row = {
-        'id': 'window',
-        'v3_derived': True,
-        'manual_end': True,
-        'home_hidden': False,
-        'v3_recording_ids': ['raw'],
-        'tile_state': 'writing',
-    }
-    publisher = stream.Publisher('owner', row, 'lease')
+async def test_finish_terminal_after_preview(bus, window, outcome):
+    row, token = window
+    message = {'token': token, 'revision': None}
+    assert stream.current_preview('owner', 'window', message, 'raw')
+    assert not stream.current_preview('owner', 'window', message, 'other')
+    publisher = stream.Publisher('owner', row, token)
     publisher('partial')
     read = Mock(side_effect=[{'recording': True}, row])
     frames = stream.stream('owner', 'raw', read, None)
@@ -429,9 +471,9 @@ async def test_finish_terminal_after_preview(monkeypatch, outcome):
     read.return_value = row
     if outcome == 'declined':
         publisher.send('failed')
-        bus.get_message = AsyncMock(side_effect=[await bus.get_message(), None])
     else:
-        bus.get_message = AsyncMock(side_effect=[None, None])
+        bus.timeout()
+        bus.timeout()
         assert await anext(frames) == ': heartbeat\n\n'
         assert await anext(frames) == ': heartbeat\n\n'
         row.update(tile_state=outcome, v3_notes_written=True, structured={'title': 'stored'})
@@ -446,35 +488,47 @@ async def test_finish_terminal_after_preview(monkeypatch, outcome):
 
 
 @pytest.mark.parametrize('outcome', ['declined', 'failed', 'exception'])
-def test_finish_writer_signals_unsuccessful_pass(monkeypatch, outcome):
+def test_finish_writer_signals_unsuccessful_pass(monkeypatch, bus, window, strict, outcome):
     from utils.conversations import process_conversation as process
     from utils.conversations.v3 import service
 
-    row = {
-        'id': 'window',
-        'v3_derived': True,
-        'manual_end': True,
-        'kind': 'conversation',
-        'created_at': NOW,
-        'started_at': NOW,
-        'finished_at': NOW,
-        'structured': {},
-        'transcript_segments': [{'text': 'speech ' * 40, 'start': 0, 'end': 10, 'is_user': False}],
-    }
-    publisher = Mock()
     monkeypatch.setenv('OMI_FINISH_STREAM', '1')
-    monkeypatch.setattr(stream, 'Publisher', Mock(return_value=publisher))
-    monkeypatch.setattr(service.writers, 'begin_processing', Mock(return_value=True))
-    monkeypatch.setattr(service.writers, 'settle_processing', Mock())
-    monkeypatch.setattr(service.writers, 'fail_processing', Mock())
-    decline = 'changed' if outcome == 'declined' else None
-    monkeypatch.setattr(service.fence, 'persistence_declined', lambda: decline)
-    notes = Mock(return_value=Mock(status='failed'))
+    row, token = window
+    row.update(
+        {
+            '_test_revision': NOW,
+            'kind': 'conversation',
+            'created_at': NOW,
+            'started_at': NOW,
+            'finished_at': NOW,
+            'structured': {},
+            'transcript_segments': [{'text': 'speech ' * 40, 'start': 0, 'end': 10, 'is_user': False}],
+        }
+    )
+
+    def notes(uid, language, conversation, **kwargs):
+        if outcome == 'exception':
+            raise TimeoutError('notes timeout')
+        if outcome == 'declined':
+            service.fence.record_persistence_outcome(
+                uid, conversation.id, service.fence.PersistenceDecline('changed', NOW)
+            )
+            conversation.status = 'completed'
+        else:
+            conversation.status = 'failed'
+        return conversation
+
     monkeypatch.setattr(process, 'process_conversation', notes)
     if outcome == 'exception':
-        notes.side_effect = TimeoutError('notes timeout')
         with pytest.raises(TimeoutError, match='notes timeout'):
-            service._process('owner', row, 'lease')
+            service._process('owner', row, token)
     else:
-        service._process('owner', row, 'lease')
-    publisher.send.assert_called_once_with('failed')
+        service._process('owner', row, token)
+        persisted = strict.rows['users', 'owner', 'conversations', 'window']
+        assert persisted['tile_state'] == ('done' if outcome == 'declined' else 'failed')
+    assert sorted(channel for channel, _ in bus.messages) == sorted(
+        stream.key('owner', 'row:' + target) for target in ('window', 'raw')
+    )
+    for _, data in bus.messages:
+        message = json.loads(decrypt(data, 'owner'))
+        assert message['event'] == 'failed' and message['token'] == token
