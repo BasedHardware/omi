@@ -3980,7 +3980,7 @@
     "dreamReportIdle": "Még nincs mit átnézni.",
     "dreamReportLoadFailed": "A Dream-jelentés betöltése nem sikerült.",
     "dreamReportEmptyTitle": "Még nem volt futás",
-    "dreamReportEmptyBody": "A Dream nagyjából óránként átnézi, mi változott a fiókodban.",
+    "dreamReportEmptyBody": "A Dream a háttérben lefuttat egy ellenőrző kört, amint új tevékenység gyűlik össze, vagy akárhányszor megérinted a Futtatás most gombot.",
     "dreamReportScheduled": "Ütemezett",
     "dreamReportManual": "Kézi",
     "dreamReportFailed": "Sikertelen ({error})",
@@ -5317,5 +5317,8 @@
     "projectCreatedFeedback": "Projekt létrehozva",
     "taskProjectPickerTitle": "Projekt",
     "syncDetailsWaitingToUpload": "Feltöltésre vár",
-    "syncDetailsOnDeviceOnly": "Csak az eszközön"
+    "syncDetailsOnDeviceOnly": "Csak az eszközön",
+    "dreamReportExplainer": "A Dream rendbe teszi a fiókodat a háttérben. Kijavítja az elírásokat és a félrehallott neveket a beszélgetéseidben, összefésüli a duplikátumokat, és azokat a témákat, amelyekről beszélsz, emlékekké és javasolt feladatokká alakítja.",
+    "dreamReportPassExplainer": "Minden futás egy ellenőrző kör: egyetlen áttekintés arról, mi változott a fiókodban az előző kör óta. A Dream által végrehajtott bármilyen módosítást visszavonhatsz a Legutóbbi változásokban.",
+    "googleTasksDueDateOnly": "A feladataid szinkronizálódnak a Google Tasks-fiókoddal. A Google Tasks megtartja a határidőt, de az időpontot nem, ezért az Omi saját emlékeztetői így is az általad beállított időpontban figyelmeztetnek."
 }

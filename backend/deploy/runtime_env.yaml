@@ -4661,6 +4661,7 @@ environments:
               value: bc63e993453db16f561636213492641441614cc3334787ceca1c2d2bad530cda
               category: service_auth
             OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
+            OMI_V3_OUTLINE_POLICY: {value: key_np, category: rollout}
             LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
@@ -5390,6 +5391,7 @@ environments:
               value: bc63e993453db16f561636213492641441614cc3334787ceca1c2d2bad530cda
               category: service_auth
             OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
+            OMI_V3_OUTLINE_POLICY: {value: key_np, category: rollout}
             LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
@@ -6760,6 +6762,7 @@ environments:
               value: bc63e993453db16f561636213492641441614cc3334787ceca1c2d2bad530cda
               category: service_auth
             OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
+            OMI_V3_OUTLINE_POLICY: {value: key_np, category: rollout}
             LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
             FIRESTORE_DATABASE_ID:
               value: omi-uc1

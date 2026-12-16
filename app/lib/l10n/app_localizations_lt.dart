@@ -12593,7 +12593,8 @@ class AppLocalizationsLt extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Ciklų dar nėra';
 
   @override
-  String get dreamReportEmptyBody => 'Dream maždaug kartą per valandą peržiūri, kas pasikeitė jūsų paskyroje.';
+  String get dreamReportEmptyBody =>
+      'Dream etapą atlieka fone, kai susikaupia nauja veikla, arba bet kada, kai bakstelėsite „Vykdyti dabar“.';
 
   @override
   String get dreamReportScheduled => 'Suplanuota';
@@ -17526,4 +17527,16 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'Tik įrenginyje';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream tvarko jūsų paskyrą fone. Jis ištaiso rašybos klaidas ir klaidingai išgirstus vardus jūsų pokalbiuose, sujungia dubliuotus įrašus ir tai, apie ką kalbate, paverčia prisiminimais ir siūlomomis užduotimis.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Kiekvienas vykdymas yra vienas etapas: viena patikra, kas paskyroje pasikeitė nuo paskutiniojo. Bet kokį Dream atliktą pakeitimą galite atšaukti skiltyje „Naujausi pakeitimai“.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Jūsų užduotys sinchronizuojamos su jūsų Google Tasks paskyra. Google Tasks išlaiko termino datą, bet ne laiką, todėl patys Omi priminimai vis tiek perspės jus nustatytu laiku.';
 }

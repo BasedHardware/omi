@@ -12617,7 +12617,7 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get dreamReportEmptyBody =>
-      'Dream преглежда какво се е променило във вашия профил приблизително веднъж на час.';
+      'Dream изпълнява проход на заден план, когато се натрупа нова активност, или всеки път, когато натиснете Изпълни сега.';
 
   @override
   String get dreamReportScheduled => 'По график';
@@ -17561,4 +17561,16 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'Само на устройството';
+
+  @override
+  String get dreamReportExplainer =>
+      'Dream подрежда акаунта ви на заден план. Поправя печатни грешки и погрешно чути имена в разговорите ви, обединява дубликатите и превръща това, за което говорите, в спомени и предложени задачи.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Всяко изпълнение е един проход: една проверка на промените в акаунта ви от последния път. Всяка промяна на Dream може да бъде отменена в Последни промени.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Задачите ви се синхронизират с акаунта ви в Google Tasks. Google Tasks запазва датата за изпълнение, но не и часа, затова собствените напомняния на Omi продължават да ви известяват в часа, който сте задали.';
 }
