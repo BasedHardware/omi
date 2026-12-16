@@ -128,7 +128,7 @@ environments:
               key: RECORD_TOKEN_LEASE_DEPLOYED_AT
             category: rollout
           BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
-            value: 'off'
+            value: 'true'
             category: ops_kill
           BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
             value: 'off'
@@ -1170,7 +1170,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
-              value: 'off'
+              value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
               value: 'off'
@@ -1595,7 +1595,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
-              value: 'off'
+              value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
               value: 'off'
@@ -2030,7 +2030,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
-              value: 'off'
+              value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
               value: 'off'
@@ -2439,7 +2439,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
-              value: 'off'
+              value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
               value: 'off'
@@ -3154,7 +3154,7 @@ environments:
               key: RECORD_TOKEN_LEASE_DEPLOYED_AT
             category: rollout
           BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
-            value: 'off'
+            value: 'true'
             category: ops_kill
           BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
             value: 'off'
@@ -4430,7 +4430,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
-              value: 'off'
+              value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
               value: 'off'
@@ -5147,7 +5147,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
-              value: 'off'
+              value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
               value: 'off'
@@ -5881,7 +5881,7 @@ environments:
               value: 'false'
               category: ops_kill
             BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
-              value: 'off'
+              value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
               value: 'off'
@@ -6569,7 +6569,7 @@ environments:
               value: 'false'
               category: ops_kill
             BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
-              value: 'off'
+              value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
               value: 'off'
