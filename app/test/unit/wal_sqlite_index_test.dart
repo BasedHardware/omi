@@ -105,14 +105,21 @@ void main() {
     test('indexed selection includes unloaded rows, excludes shared paths and preserves metadata', () async {
       final ready = eligible(1), shared = eligible(2), held = eligible(3)..holdForUser = true;
       final alias = _row(4, owner: 'foreign', file: '/old/${shared.filePath!.toUpperCase()}');
-      writeIndex('wals.json', [ready, shared, alias, held]);
+      writeIndex('wals.json', []);
       await boot();
       for (final row in [ready, shared, held]) {
         file(row.filePath!).writeAsBytesSync([1, 2, 3]);
       }
-      // No working set: only the indexed query can see these rows.
       final sync = LocalWalSyncImpl(_Listener(),
           existingRetentionOff: () async => false, now: () => DateTime.fromMillisecondsSinceEpoch(now * 1000));
+      sync.start();
+      addTearDown(sync.stop);
+      await sync.walReady;
+      // Nonresident rows: committed to SQLite after the ledger loaded, so only the indexed query sees them.
+      store((s) => s.applyDelta(changed: [
+            for (final row in [ready, shared, alias, held]) (original: null, row: row.toJson())
+          ]));
+      expect(sync.testWals, isEmpty);
       expect(await sync.applySyncedCopyRetention(), 1);
       expect(file(ready.filePath!).existsSync(), isFalse);
       expect(file(shared.filePath!).existsSync(), isTrue);
@@ -168,6 +175,10 @@ void main() {
             return false;
           },
           now: () => DateTime.fromMillisecondsSinceEpoch(now * 1000));
+      sync.start();
+      addTearDown(sync.stop);
+      await sync.walReady;
+      reads = 0;
       expect(await sync.applySyncedCopyRetention(), 0);
       expect(file(ready.filePath!).existsSync(), isTrue);
       expect((await WalFileManager.loadWals()).single.holdForUser, isTrue);
