@@ -24,6 +24,7 @@ from database.batch_pipeline_staging import artifact_id, retire_upload_reservati
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.go_transport import GoAdmissionUnavailable, read_workerd_receipt
 from utils.batch_pipeline.provider_stt_admission import PARAKEET_MODEL, SttRoute
+from utils.observability import batch_rollout
 
 RESPONSES = {
     'accepted': 200,
@@ -44,7 +45,7 @@ class _AdmissionTransaction:
         row = self._tx.get(table, key)
         # Provider and source-alias enqueue bypass Scheduler but read the same fence.
         if table == 'owners':
-            require_python_admission(row)
+            require_python_admission(row, handles_external_handback=True)
         return row
 
     def __getattr__(self, attr):
@@ -66,10 +67,19 @@ class PythonAdmissionStore:
 
 def attempt_python_admission(admit, store, *args, **kwargs):
     try:
-        return admit(PythonAdmissionStore(store), *args, **kwargs)
+        receipt = admit(PythonAdmissionStore(store), *args, **kwargs)
     except GoAdmissionRequired as redirect:
         # No RPC or externally visible effect in the transaction callback.
+        batch_rollout.python_intake_error.inc()
         return redirect.pin
+    except Exception:
+        batch_rollout.python_intake_error.inc()
+        raise
+    if receipt.get('outcome') in ('batch', 'completed'):
+        batch_rollout.python_intake_ok.inc()
+    else:
+        batch_rollout.python_intake_error.inc()
+    return receipt
 
 
 def _object_reference(uri: str) -> dict:

@@ -1039,6 +1039,12 @@ FIELD_SITES = {
             "'result_ready'",
             ('merge_pending', 'ready_at', 'recovery_state', 'result', 'state'),
         ),
+        (
+            'RecoveryStore.unpark_empty_asr.commit',
+            'state',
+            "'quarantined'",
+            ('empty_asr_unparked_at', 'held_deadline_at', 'recovery_state', 'state'),
+        ),
         ('SilenceDispositionStore.complete_silence.commit', 'state', "'completed'", ('completed_at', 'state')),
         (
             'SilenceDispositionStore.complete_silence.commit',
@@ -1865,6 +1871,7 @@ FIELD_SITES = {
         ),
         ('scan_in_progress_conversations', 'status', "'in_progress'", ('finished_before', 'status')),
     ],
+    'database/finalization_queue_age.py': [('_walk', 'status', 'status', ('status',))],
     'database/conversation_merge_jobs.py': [
         ('admit.commit', 'status', "'merging'", ('merge_job_id', 'status')),
         (
@@ -2252,7 +2259,7 @@ FIELD_SITES = {
             'cancel_import_job_if_active.apply',
             'status',
             "_CANCELLED; literal aliases=[('_CANCELLED', ('cancelled',))]",
-            ('error', 'status'),
+            ('cancellation_pending', 'error', 'status'),
         )
     ],
     'database/mcp_conversation_pages.py': [
@@ -2722,9 +2729,6 @@ FIELD_SITES = {
         )
     ],
     'database/redis_db.py': [('set_migration_status', 'status', 'status', ('status',))],
-    'database/referral_campaign.py': [
-        ('claim_months.apply', 'status', "'active'", ('campaign_id', 'ends_at', 'starts_at', 'status'))
-    ],
     'database/review_memory_hygiene.py': [
         (
             'record_change.apply',
@@ -3560,6 +3564,7 @@ FIELD_SITES = {
                 'token',
             ),
         ),
+        ('Scheduler.enqueue_in_transaction', 'state', "'result_ready'", ('ready_at', 'result', 'state')),
         (
             'Scheduler.redrive_in_transaction',
             'state',
@@ -3966,7 +3971,12 @@ FIELD_SITES = {
     'utils/imports/limitless.py': [
         ('process_limitless_import', 'status', 'ImportJobStatus.failed.value', ('completed_at', 'error', 'status')),
         ('process_limitless_import', 'status', 'ImportJobStatus.failed.value', ('completed_at', 'error', 'status')),
-        ('process_limitless_import', 'status', 'ImportJobStatus.processing.value', ('started_at', 'status')),
+        (
+            'process_limitless_import',
+            'status',
+            'ImportJobStatus.processing.value',
+            ('started_at', 'status', 'worker_id'),
+        ),
         (
             'process_limitless_import',
             'status',
@@ -3982,7 +3992,12 @@ FIELD_SITES = {
             'ImportJobStatus.completed.value',
             ('completed_at', 'conversations_created', 'conversations_skipped', 'error', 'status'),
         ),
-        ('process_transcript_import', 'status', 'ImportJobStatus.processing.value', ('started_at', 'status')),
+        (
+            'process_transcript_import',
+            'status',
+            'ImportJobStatus.processing.value',
+            ('started_at', 'status', 'worker_id'),
+        ),
     ],
     'utils/integration_telemetry.py': [
         (
@@ -4014,6 +4029,7 @@ FIELD_SITES = {
     'utils/mcp_server/handlers/memories.py': [
         ('create_memories', 'status', "'created'", ('index', 'memory_id', 'status')),
         ('create_memories', 'status', "'duplicate'", ('index', 'memory_id', 'status')),
+        ('create_memories', 'status', "'error'", ('error', 'index', 'status')),
         ('create_memories', 'status', "'error'", ('error', 'index', 'status')),
         ('create_memories', 'status', "'error'", ('error', 'index', 'status')),
         ('create_memories', 'status', "'error'", ('error', 'index', 'status')),
@@ -4069,6 +4085,7 @@ FIELD_SITES = {
                 'participants',
                 'participants_included',
                 'person_ids',
+                'revision',
                 'shown_on_home',
                 'source',
                 'status',
@@ -4537,22 +4554,6 @@ FIELD_SITES = {
         ('PusherRecordBarrier.__init__', 'record_upload_failed', 'False', ('record_upload_failed',)),
         ('PusherRecordBarrier.hold_recording', 'record_upload_failed', 'True', ('record_upload_failed',)),
     ],
-    'utils/referral_campaign.py': [
-        (
-            'effective_subscription_payload',
-            'status',
-            "'active'",
-            ('cancel_at_period_end', 'current_period_end', 'current_period_start', 'plan', 'status'),
-        )
-    ],
-    'utils/referrals.py': [
-        (
-            'referral_claim_patch',
-            'status',
-            "'active'",
-            ('cancel_at_period_end', 'current_period_end', 'current_period_start', 'plan', 'status'),
-        )
-    ],
     'utils/social.py': [
         (
             '_create_or_update_persona',
@@ -4845,10 +4846,6 @@ FIELD_SITES = {
     'utils/conversations/empty_capture.py': [
         # Expired-placeholder wire copy, not a stored terminal transition.
         ('project', 'status', "'completed'", ('status', 'structured', 'summary_retryable')),
-    ],
-    'utils/conversations/home_step.py': [
-        # A failure past Home's age cutoff: list wire copy only, never stored (HOME_FAILURE_AGE_CUTOFF_ENABLED).
-        ('_aged_wire', 'status', "'completed'", ('status',)),
     ],
 }
 

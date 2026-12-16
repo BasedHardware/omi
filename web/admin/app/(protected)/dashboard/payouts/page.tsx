@@ -2,13 +2,15 @@
 
 import { AdminPageHeader } from "@/components/dashboard/admin-page-header";
 import { useState } from "react";
+import { SWRConfig } from "swr";
+import { useAuth } from "@/components/auth-provider";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { useAllPayouts } from "@/hooks/useAllPayouts";
-import { PayoutWithAppInfo } from "@/lib/services/omi-api/types";
+import type { PayoutWithAppInfo } from "@/lib/services/omi-api/types";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { DollarSign, RefreshCw, Filter } from "lucide-react";
 import {
@@ -28,14 +30,31 @@ function PayoutStatusBadge({ status }: { status: string }) {
     failed: { variant: "destructive" as const, label: "Failed" },
   };
 
-  const config =
-    statusConfig[status as keyof typeof statusConfig] || statusConfig.pending;
+  const config = statusConfig[status as keyof typeof statusConfig] || {
+    variant: "outline" as const,
+    label: status,
+  };
 
   return <Badge variant={config.variant}>{config.label}</Badge>;
 }
 
+// Stripe amounts are expressed in minor units. ISK and UGX retain a
+// two-decimal wire representation even though displayed without decimals.
+// https://docs.stripe.com/currencies#special-cases
+function formatPayout(amount: number, currency: string) {
+  const code = currency.toUpperCase();
+  const decimals =
+    code === "ISK" || code === "UGX"
+      ? 2
+      : new Intl.NumberFormat("en-US", {
+          style: "currency",
+          currency: code,
+        }).resolvedOptions().maximumFractionDigits ?? 2;
+  return formatCurrency(amount / 10 ** decimals, code);
+}
+
 function PayoutCard({ payoutData }: { payoutData: PayoutWithAppInfo }) {
-  const { payout, appName, uid } = payoutData;
+  const { payout, apps } = payoutData;
 
   return (
     <Card className="[overflow-wrap:anywhere]">
@@ -43,7 +62,7 @@ function PayoutCard({ payoutData }: { payoutData: PayoutWithAppInfo }) {
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-lg font-semibold tabular-nums">
-              {formatCurrency(payout.amount / 100, payout.currency)}
+              {formatPayout(payout.amount, payout.currency)}
             </h3>
             <p className="text-sm text-muted-foreground">
               Payout ID: {payout.id}
@@ -53,13 +72,20 @@ function PayoutCard({ payoutData }: { payoutData: PayoutWithAppInfo }) {
         </div>
 
         <div className="mb-4 grid grid-cols-1 gap-4 text-sm md:grid-cols-2 lg:grid-cols-3">
-          <div>
-            <span className="text-muted-foreground">App:</span>
-            <p className="font-medium">{appName}</p>
-          </div>
-          <div>
-            <span className="text-muted-foreground">User ID:</span>
-            <p className="font-medium">{uid}</p>
+          <div className="md:col-span-1 lg:col-span-2">
+            <span className="text-muted-foreground">
+              Linked apps and user IDs
+            </span>
+            <ul className="space-y-1">
+              {apps.map((app) => (
+                <li key={app.id}>
+                  <span className="font-medium">{app.name}</span>{" "}
+                  <span className="font-mono text-xs text-muted-foreground">
+                    {app.uid}
+                  </span>
+                </li>
+              ))}
+            </ul>
           </div>
           <div>
             <span className="text-muted-foreground">Created:</span>
@@ -70,11 +96,11 @@ function PayoutCard({ payoutData }: { payoutData: PayoutWithAppInfo }) {
         <div className="grid grid-cols-2 gap-4 text-sm lg:grid-cols-5">
           <div>
             <span className="text-muted-foreground">Method:</span>
-            <p className="capitalize">{payout.method}</p>
+            <p className="capitalize">{payout.method?.replaceAll("_", " ")}</p>
           </div>
           <div>
             <span className="text-muted-foreground">Type:</span>
-            <p className="capitalize">{payout.type}</p>
+            <p className="capitalize">{payout.type?.replaceAll("_", " ")}</p>
           </div>
           <div>
             <span className="text-muted-foreground">Arrival Date:</span>
@@ -110,22 +136,50 @@ function PayoutCard({ payoutData }: { payoutData: PayoutWithAppInfo }) {
 }
 
 export default function PayoutsPage() {
-  const { payouts, loading, error, hasMore, loadMorePayouts } = useAllPayouts();
+  const { user } = useAuth();
+  const [generation, setGeneration] = useState(0);
+  // Keep finance pages out of the dashboard's persistent SWR cache.
+  // Account switches and Refresh detach all old requests and filters.
+  return (
+    <SWRConfig
+      key={JSON.stringify([user?.uid, generation])}
+      value={{ provider: () => new Map() }}
+    >
+      <PayoutResults refresh={() => setGeneration((value) => value + 1)} />
+    </SWRConfig>
+  );
+}
+
+function PayoutResults({ refresh }: { refresh: () => void }) {
+  const {
+    payouts,
+    loading,
+    error,
+    skippedAccounts,
+    canRetry,
+    retry,
+    hasMore,
+    loadMorePayouts,
+  } = useAllPayouts();
   const [statusFilter, setStatusFilter] = useState("all");
   const [appFilter, setAppFilter] = useState("all");
 
-  // Get unique apps for filter
-  const uniqueApps = Array.from(new Set(payouts.map((p) => p.appName))).sort();
-
-  // Filter payouts based on selected filters
-  const filteredPayouts = payouts.filter((payoutData) => {
-    const { payout, appName } = payoutData;
-
-    if (statusFilter !== "all" && payout.status !== statusFilter) return false;
-    if (appFilter !== "all" && appName !== appFilter) return false;
-
-    return true;
-  });
+  const uniqueApps = Array.from(
+    new Map(
+      payouts.flatMap((row) => row.apps.map((app) => [app.id, app] as const))
+    ).values()
+  ).sort((a, b) => a.name.localeCompare(b.name));
+  const names = new Set<string>();
+  const ambiguous = new Set<string>();
+  for (const app of uniqueApps) {
+    if (names.has(app.name)) ambiguous.add(app.name);
+    names.add(app.name);
+  }
+  const filteredPayouts = payouts.filter(
+    ({ payout, apps }) =>
+      (statusFilter === "all" || payout.status === statusFilter) &&
+      (appFilter === "all" || apps.some((app) => "app:" + app.id === appFilter))
+  );
 
   const header = (
     <AdminPageHeader
@@ -134,8 +188,8 @@ export default function PayoutsPage() {
       actions={
         <Button
           variant="outline"
-          disabled={loading}
-          onClick={() => window.location.reload()}
+          disabled={loading && !payouts.length}
+          onClick={refresh}
         >
           <RefreshCw className="mr-2 h-4 w-4" />
           Refresh
@@ -144,7 +198,7 @@ export default function PayoutsPage() {
     />
   );
 
-  if (loading) {
+  if (loading && !payouts.length) {
     return (
       <div className="space-y-6">
         {header}
@@ -172,29 +226,60 @@ export default function PayoutsPage() {
     );
   }
 
-  if (error) {
+  const errorAlert = error && (
+    <Alert className="border-destructive/40 text-destructive">
+      <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+        <span>{error}</span>
+        {canRetry && (
+          <Button variant="outline" size="sm" onClick={retry}>
+            Retry
+          </Button>
+        )}
+      </AlertDescription>
+    </Alert>
+  );
+  if (error && !payouts.length)
     return (
       <div className="space-y-6">
         {header}
-        <Alert>
-          <AlertDescription className="text-destructive">
-            {error}
-          </AlertDescription>
-        </Alert>
+        {errorAlert}
       </div>
     );
-  }
 
   return (
     <div className="space-y-6">
       {header}
+      {skippedAccounts.length > 0 && (
+        <Alert className="border-amber-400/60 bg-amber-500/10 text-amber-900 dark:text-amber-200">
+          <AlertTitle>
+            {skippedAccounts.length} Stripe{" "}
+            {skippedAccounts.length === 1
+              ? "account skipped"
+              : "accounts skipped"}
+          </AlertTitle>
+          <AlertDescription>
+            <p>
+              Some payouts may be missing. Use Refresh to retry all accounts
+              from the beginning.
+            </p>
+            <ul className="mt-2 list-disc pl-5 [overflow-wrap:anywhere]">
+              {skippedAccounts.map(({ account, apps }) => (
+                <li key={account}>
+                  {apps.map((app) => app.name).join(", ")}{" "}
+                  <span className="font-mono text-xs">({account})</span>
+                </li>
+              ))}
+            </ul>
+          </AlertDescription>
+        </Alert>
+      )}
       <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 rounded-xl border bg-card p-4 text-card-foreground">
         <p className="text-sm font-medium tabular-nums">
           {filteredPayouts.length} of {payouts.length} loaded rows
         </p>
         <p className="max-w-prose text-sm text-muted-foreground">
-          An account payout can appear under multiple apps. Review payout IDs
-          before reconciling amounts.
+          Each payout appears once. Linked apps share the payout account.
+          Amounts are account-wide.
         </p>
       </div>
 
@@ -217,10 +302,10 @@ export default function PayoutsPage() {
               </label>
               <Select value={statusFilter} onValueChange={setStatusFilter}>
                 <SelectTrigger id="payout-status">
-                  <SelectValue placeholder="All Status" />
+                  <SelectValue placeholder="All statuses" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All Status</SelectItem>
+                  <SelectItem value="all">All statuses</SelectItem>
                   <SelectItem value="paid">Paid</SelectItem>
                   <SelectItem value="pending">Pending</SelectItem>
                   <SelectItem value="in_transit">In Transit</SelectItem>
@@ -237,14 +322,23 @@ export default function PayoutsPage() {
                 App
               </label>
               <Select value={appFilter} onValueChange={setAppFilter}>
-                <SelectTrigger id="payout-app">
+                <SelectTrigger
+                  id="payout-app"
+                  className="min-h-10 h-auto text-left [&>span]:line-clamp-none [&>span]:[overflow-wrap:anywhere]"
+                >
                   <SelectValue placeholder="All Apps" />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent className="max-w-[calc(100vw-2rem)]">
                   <SelectItem value="all">All Apps</SelectItem>
-                  {uniqueApps.map((appName) => (
-                    <SelectItem key={appName} value={appName}>
-                      {appName}
+                  {uniqueApps.map((app) => (
+                    <SelectItem
+                      className="[overflow-wrap:anywhere]"
+                      key={app.id}
+                      value={"app:" + app.id}
+                    >
+                      {ambiguous.has(app.name)
+                        ? app.name + " (" + app.id + ")"
+                        : app.name}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -271,13 +365,16 @@ export default function PayoutsPage() {
         </Card>
       ) : (
         <div className="space-y-4">
-          {filteredPayouts.map((payoutData, index) => (
-            <PayoutCard
-              key={`${payoutData.payout.id}-${index}`}
-              payoutData={payoutData}
-            />
+          {filteredPayouts.map((payoutData) => (
+            <PayoutCard key={payoutData.payout.id} payoutData={payoutData} />
           ))}
         </div>
+      )}
+      {errorAlert}
+      {loading && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Loading more payouts…
+        </p>
       )}
       {hasMore && payouts.length > 0 && (
         <div className="pt-4 text-center">

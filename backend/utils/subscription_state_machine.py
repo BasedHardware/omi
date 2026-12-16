@@ -10,7 +10,7 @@ Stripe now lists as active paid is a late delivery, and the live state wins
 from dataclasses import dataclass
 from typing import Mapping, Any
 
-from config import prepaid_code_redeem
+from config import prepaid_code_redeem, prepaid_year
 from config.plan_catalog import PAID_PLAN_TYPES
 from models.users import PlanType, PlanLimits, Subscription, SubscriptionStatus
 
@@ -35,17 +35,19 @@ def project_subscription(
     effective_plan = plan if paid_status else PlanType.basic
     if effective_plan is None:
         return None
-    # A prepaid no-card subscription ends at its prepaid term and never renews.
+    # A prepaid no-card subscription ends at its prepaid term and never renews; so does a cancelled Shopify
+    # prepaid year, at the year's end (during its trial Stripe's own period still ends at trial end).
     prepaid_end = prepaid_code_redeem.prepaid_end(obj) if paid_status else None
+    fixed_end = prepaid_end or (prepaid_year.kept_end(obj) if paid_status else None)
     return Subscription(
         plan=effective_plan,
         status=SubscriptionStatus.active,
-        current_period_end=prepaid_end or obj.get('current_period_end'),
+        current_period_end=fixed_end or obj.get('current_period_end'),
         current_period_start=obj.get('current_period_start'),
         stripe_subscription_id=obj['id'],
         prepaid=True if prepaid_end is not None else None,
         cancel_at_period_end=(
-            (prepaid_end is not None or obj.get('cancel_at_period_end', False)) if paid_status else False
+            (fixed_end is not None or obj.get('cancel_at_period_end', False)) if paid_status else False
         ),
         limits=PlanLimits.model_validate(limits),
     )

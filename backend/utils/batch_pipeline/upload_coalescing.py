@@ -322,8 +322,10 @@ async def drain_group(store, artifacts, group_id, *, admit_upload=None, now=None
             if group['mode'] == 'merged':
                 content = await run_blocking(sync_executor, digest, [group['id'], 'merged'])
                 args.update(job_id=content, content_id=content)
+                arms = {(original.get('intake_context') or {}).get('silence_arm') for original, _ in batch}
                 args['intake_context'] = {
                     **(args.get('intake_context') or {}),
+                    **({'silence_arm': 'unknown'} if len(arms) > 1 else {}),
                     'filenames': [Path(p).name for p in args['paths']],
                     'raw_capture_paths': list(
                         dict.fromkeys(

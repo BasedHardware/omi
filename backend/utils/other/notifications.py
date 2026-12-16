@@ -46,6 +46,8 @@ from utils.other.trial_decline_deferred_push import MODE_OFF as TRIAL_DECLINE_MO
 from utils.other.trial_decline_deferred_push import PASS_TIMEOUT_SECONDS as TRIAL_DECLINE_PASS_TIMEOUT_SECONDS
 from utils.other.trial_decline_deferred_push import mode as trial_decline_push_mode
 from utils.other.trial_decline_deferred_push import run_trial_decline_deferred_push
+from utils.other.auto_monthly_pushes import PASS_TIMEOUT_SECONDS as AUTO_MONTHLY_PASS_TIMEOUT_SECONDS
+from utils.other.auto_monthly_pushes import run_auto_monthly_pushes
 from utils.webhooks import day_summary_webhook
 import database.daily_summaries as daily_summaries_db
 from utils.other import recap_window
@@ -104,7 +106,7 @@ _DECLINE_LOCKED = 'locked'
 _DECLINE_NO_CONVERSATIONS = 'no_conversations'
 # daily_recap.generate's budget decline; a budget-declined recap spends no
 # sibling-step tokens either.
-_DECLINE_USAGE_BUDGET = 'usage_budget_exhausted'
+_DECLINE_USAGE_BUDGET = 'cloud_admission_refused'
 # The window held conversations, but none this job may summarize (all ``is_locked``, none
 # carried transcript content, or nothing carried summary body content — titles alone).
 # Distinct from ``no_conversations`` because the owner *was*
@@ -221,7 +223,7 @@ def _legacy_generate_and_store_daily_summary(
     the day never got a recap at all.
     """
     if not generated_compute_allowed(uid, 'daily_summary'):
-        return None, False, 'usage_budget_exhausted'
+        return None, False, 'cloud_admission_refused'
 
     from utils.other.daily_recap import delivery_allowed, finish_legacy_stub
 
@@ -579,6 +581,7 @@ async def _run_push_passes(run_locked: bool) -> None:
             silent_timed_out = isinstance(error, TimeoutError)
             logger.error('silent_device_push pass failed error_type=%s', type(error).__name__)
     await _run_trial_decline_deferred_push(silent_timed_out)
+    await _run_auto_monthly_pushes(silent_timed_out)
     await run_summary_ready_pass(run_locked)
     if await run_first_week_silence_pass(run_locked):
         # Its workers may still be busy: the skip-day pass skips the tick, as the trial pass does.
@@ -598,6 +601,20 @@ async def _run_trial_decline_deferred_push(silent_timed_out: bool) -> None:
         await asyncio.wait_for(run_trial_decline_deferred_push(), timeout=TRIAL_DECLINE_PASS_TIMEOUT_SECONDS)
     except Exception as error:
         logger.error('trial_decline_deferred_push pass failed error_type=%s', type(error).__name__)
+
+
+async def _run_auto_monthly_pushes(silent_timed_out: bool) -> None:
+    """The automatic-move pushes held for the night (test yearly-decline-step-down).
+
+    One Redis EXISTS and nothing else while none waits; with no rule in the flag store none ever does.
+    Skipped for a tick after a silent pass timeout, like the trial pass.
+    """
+    if silent_timed_out:
+        return
+    try:
+        await asyncio.wait_for(run_auto_monthly_pushes(), timeout=AUTO_MONTHLY_PASS_TIMEOUT_SECONDS)
+    except Exception as error:
+        logger.error('auto_monthly_pushes pass failed error_type=%s', type(error).__name__)
 
 
 async def send_daily_summary_notification(*, run_locked: bool = True) -> DailySummaryCronOutcome:
@@ -1363,25 +1380,15 @@ async def _send_bulk_summary_notification(
             else:
                 counters.succeeded += 1
 
-        # Open-loops passes for the users whose recaps just completed — after
-        # the batch barrier, so recap ordering and metrics are already
-        # settled. Queued, not awaited: the next batch runs while they do, and
-        # send_daily_summary_notification drains them once after every cohort.
-        # Past the job deadline they are dropped loudly and not retried (the
-        # next tick serves a different local hour); the user's loops stay in
-        # the store for the next day's pass.
+        # Queue passes after recap accounting, even if this batch crossed the
+        # deadline. The deadline stops new batches. The job's final drain
+        # bounds the wait for passes from all completed batches.
         pass_requests = [result for result in results if not isinstance(result, BaseException) and result is not None]
-        if pass_requests and (deadline is None or monotonic() < deadline):
+        if pass_requests:
+            late = deadline is not None and monotonic() >= deadline
             _start_open_loops_passes(pass_requests)
-        elif pass_requests:
-            _record_daily_summary_fallback(
-                from_mode='open_loops_daily_pass', to_mode='skipped', reason='timeout', outcome='degraded'
-            )
-            logger.info(
-                'open_loops_daily_passes_dropped reason=job_budget count=%d hour=%s',
-                len(pass_requests),
-                target_hour,
-            )
+            if late:
+                logger.info('open_loops_daily_passes_late_enqueued count=%d hour=%s', len(pass_requests), target_hour)
 
         if counters.timed_out >= DAILY_SUMMARY_MAX_ABANDONED_USERS:
             # Abandoned threads still occupy postprocess_executor slots. Past this

@@ -28,10 +28,15 @@ func testConfig() Config {
 }
 
 // openStore opens a store on url with its schema applied.
+//
+// Setup and test bodies run under the test's own lifetime, never a wall-clock budget: a
+// busy runner once stalled 18 s in one PostgreSQL checkpoint, and the 30 s deadline these
+// contexts used to carry turned that stall into a failed `make check` at queue_test.go's
+// first claim. A slow machine must make this package slower, not red; go test's own
+// -timeout still fails a real hang, with a goroutine dump.
 func openStore(t *testing.T, url string, cfg Config, kinds []Kind) *Store {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	t.Cleanup(cancel)
+	ctx := t.Context()
 	s, err := Open(ctx, url, cfg, kinds, nil, clock.System{})
 	if err != nil {
 		t.Fatal(err)
@@ -46,9 +51,7 @@ func openStore(t *testing.T, url string, cfg Config, kinds []Kind) *Store {
 // testStore gives the test its own database, so tests share no rows and no advisory locks.
 func testStore(t *testing.T) (context.Context, *Store) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	t.Cleanup(cancel)
-	return ctx, openStore(t, pgtest.New(t), testConfig(), testKinds())
+	return t.Context(), openStore(t, pgtest.New(t), testConfig(), testKinds())
 }
 
 // demo returns a plain job of the test kind.

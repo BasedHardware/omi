@@ -308,6 +308,9 @@ separate control, with its existing default of 900 seconds.
 
 `BATCH_INPUT_EXPIRING_ENABLED` defaults on via `config/refactor_modes.py`;
 `false` is the kill for new day-59 transitions in the existing held sweep.
+The transition applies only to inputs under `session-staging/`, the one prefix the
+bucket still deletes by age. Every other held or parked input is kept and stays
+releasable at any age (#27930, `input_retention.age_deleted`).
 Eligible GPU-quarantined and assignment-held staging inputs use `audio_staged_at`
 for replacement objects with a finite positive numeric clock, else `enqueued_at`
 as the earlier admission/staging proxy, including when the replacement clock is
@@ -315,7 +318,7 @@ present but malformed. Two unusable clocks never authorize `input_expiring`.
 Exact-bundle repair stamps the new object time without changing original enqueue.
 The kill is explicitly true in base/prod runtime bindings and listen/worker charts. At 59 days the job retains its audio,
 results and paid history as `state=dead`, `dead_letter_reason=input_expiring`,
-with `input_expiring_at` and `input_expiring_leg` (`gpu` or `assignment`).
+with `input_expiring_at` and `input_expiring_leg` (`gpu`, `assignment` or `allowance`).
 Before the ordinary held name page, two indexed urgency streams (legacy enqueue
 and current restage clocks, limit 128 each) use independent age cursors. The
 restage-clock composites are declared in the index registry and generated
@@ -323,20 +326,7 @@ manifest; index readiness precedes rollout. No legacy backfill, record-pending
 or sweep cadence change is involved. The existing
 `BATCH_HELD_DEAD_LETTER_ENABLED` sweep kill also remains effective.
 
-The existing `failed/batch_artifact_missing` upload wire shape and exact-bundle
-custody-repair protocol carry needs-attention and GPU re-upload; legacy readers
-retain their existing custody-safe response. Checked operator GPU requeue or
-target-restorable assignment release is the manual exit, even with the new kill
-off. Status polling and nightly held-expired redrive never reopen this reason.
-`omi_batch_held_oldest_age_seconds{leg="staged_input"}` warns above 51 days with
-fresh sample evidence. Both thresholds derive from the retention contract's
-60-day production staging lifecycle (extended 2026-11-16). See the
-[operator runbook](../runbooks/held-staging-inputs.md) for approved manual execution.
-`omi_batch_staged_input_clock_invalid_total` counts malformed clock observations
-in completed bounded age samples and existing held sweep pages, including
-missing clocks excluded by age ordering. Neither clock usable in an age sample also sets
-`omi_batch_timeliness_scan_truncated{leg="staged_input"}` to 1 for the existing
-scan-blind warning. These observations are not a distinct-row fleet census.
+The existing `failed/batch_artifact_missing` upload wire shape and exact-bundle custody-repair protocol carry needs-attention and GPU re-upload; legacy readers retain their custody-safe response. Checked operator GPU requeue or target-restorable assignment release is the manual exit, even with the new kill off; polling and nightly held-expired redrive never reopen it. `omi_batch_held_oldest_age_seconds{leg="staged_input"}` warns above 51 days with fresh sample evidence only for `age_deleted` (`session-staging/`, indexed via `input_age_deleted == True` at job write time) held inputs, excluding kept `owners/` audio; both thresholds derive from the 60-day staging lifecycle ([runbook](../runbooks/held-staging-inputs.md)). `omi_batch_staged_input_clock_invalid_total` counts malformed clocks in bounded samples and held sweep pages (not a distinct-row census), and an unusable clock on an `age_deleted` input sets `omi_batch_timeliness_scan_truncated{leg="staged_input"}` to 1.
 
 ## Recent record post-seal scheduling
 
@@ -559,50 +549,11 @@ and the [retry and proof gating follow-up](changes/2026-12-08-record-wal-settlem
 
 ### Native record WAL packet-hash diff
 
-Before the strict path's decoded-PCM comparison (`_covered`) on a fresh check of
-a first copy from a known device, `utils/batch_pipeline/record_wal_packet_diff.py`
-hashes every Opus packet of every uploaded file (no decode) and diffs it against
-the conversation's
-`raw-live/` packs through their `audio-custody-manifest-v1` per-packet SHA-256.
-A packet matches only by identity: equal (SHA-256, duration, size) to the live
-packet at a unique position placed by an anchor of four distinct consecutive
-digests or by one diagonal step from a placed neighbour, with all placements
-strictly increasing and time-contiguous, and no live packet claimed twice. A
-live packet counts only inside the record jobs' admitted source slices: the
-intake's `wal_duplicate_source_v1` attestation, used only while it names the
-current record revision and units (the same slices the duplicate proof uses).
-Overlap trimming can leave live audio the record does not use, and that audio
-never matches. The verdict is `matched` (every packet of every file),
-`partial`, `unmatched`, `not_attested` (no current attestation; nothing is
-read), `no_live_packets`, `unsupported` (a file the reader cannot split into Opus
-packets), `over_limit` (a byte, object or packet cap), `authority_refused`
-(owner, consent or privacy authority), `timed_out` (the 5 s deadline) or
-`check_failed` (read or integrity failure), with matched and unmatched seconds
-and the unmatched packet runs per file. It writes nothing and never raises.
+Before the strict path's decoded-PCM comparison (`_covered`) on a fresh check of a first copy from a known device, `utils/batch_pipeline/record_wal_packet_diff.py` hashes every Opus packet of every uploaded file (no decode) and diffs it against the conversation's Opus `raw-live/` packs through their `audio-custody-manifest-v1` per-packet SHA-256 (skipping derived/decoded `pcm16le`/`flac` objects and unframed zero-sample diagnostic rows while verifying every live byte and strict check on every selected Opus pack). A packet matches only by identity: equal (SHA-256, duration, size) to the live packet at a unique position placed by an anchor of four distinct consecutive digests or by one diagonal step from a placed neighbour, with all placements strictly increasing and time-contiguous, and no live packet claimed twice. A live packet counts only inside the record jobs' admitted source slices: the intake's `wal_duplicate_source_v1` attestation while it names the current record revision and units, or, in `shadow` mode only when absent on a non-coalesced closed record whose jobs are all `committed` without `live_receipt_overlap_samples`, check-time slices derived from each committed job's AAD-authenticated `OMIRECORD1` manifest (`ArtifactStore.load_record_source_table`, admitting `raw-live/` slices and shadow-only `chunks/` 48 kHz capture windows with zero `chunks/` GCS reads). `enforce` strictly requires explicit intake attestation (`wal_duplicate_source_v1`). Overlap trimming can leave live audio the record does not use, and that audio never matches. The verdict is `matched` (every packet of every file), `partial`, `unmatched`, `not_attested` (no current attestation or authoritative committed-job slices; nothing is read), `no_live_packets`, `unsupported` (a file the reader cannot split into Opus packets), `over_limit` (a byte, object, pack, job, slice or packet cap), `authority_refused` (owner, consent or privacy authority), `timed_out` (the 5 s deadline) or `check_failed` (read or integrity failure, logged with a static `reason=`), with matched and unmatched seconds and the unmatched packet runs per file. It writes nothing and never raises.
 
-It runs before the PCM check because that check's decode removes the staged
-upload files; a diff placed after it would read nothing.
+It runs before the PCM check because that check's decode removes the staged upload files; a diff placed after it would read nothing. In `shadow` mode, only local staged WAL packet reads run before `_covered`; the network Firestore/parallel-GCS diff runs detached on `storage_executor` after `_covered` with zero HTTP wait.
 
-`RECORD_WAL_PACKET_DIFF_MODE` (`off` | `shadow` | `enforce`; code default
-`shadow`, any other value `off`; backend-sync only) and
-`RECORD_WAL_PACKET_DIFF_PERCENT` (uid cohort 0-100, code default 10, any other
-value 0) select it. `shadow` counts the verdict and changes no answer: the PCM
-check runs as today. `enforce` answers a `matched` verdict exactly like proven
-coverage (content alias, durable status) without fetching or decoding the
-record, after re-reading the generations of the live objects it matched against;
-every other verdict falls through to the PCM check, so enforce only adds
-releases. Its coverage memo key carries a `packet_diff_v1:` prefix and its
-coverage-wait ticket a separate version, so a miss recorded before enforcement
-never answers without the diff, and a miss that follows `skipped_busy`,
-`timed_out` or `check_failed` is not memoized or ticketed at all. A copy that
-only its source-position proof may release is out of scope. `off` does no packet
-work. One verdict runs per process at a time (a busy slot counts
-`skipped_busy`), within 5 s, 20 objects and the manifest reader's 16 MiB.
-Metrics: `omi_record_wal_handoff_packet_diff_total{mode,state}`,
-`..._pcm_total{state,pcm}` (what the PCM check answered beside each verdict),
-`..._audio_seconds_total{mode,outcome}`, `..._seconds_total` and
-`..._fetch_bytes_total` (kept by the backend-sync scrape's `record_wal_handoff_.*`
-rule). See the [change note](changes/2026-12-09-record-wal-packet-diff.md).
+`RECORD_WAL_PACKET_DIFF_MODE` (`off` | `shadow` | `enforce`; code default `shadow`, any other value `off`; backend-sync only) and `RECORD_WAL_PACKET_DIFF_PERCENT` (uid cohort 0-100, code default 10, any other value 0) select it. `shadow` counts the verdict and changes no answer: the PCM check runs as today. `enforce` answers a `matched` verdict exactly like proven coverage (content alias, durable status) without fetching or decoding the record, after re-reading the generations of the live objects it matched against; every other verdict falls through to the PCM check, so enforce only adds releases. Its coverage memo key carries a `packet_diff_v1:` prefix and its coverage-wait ticket a separate version, so a miss recorded before enforcement never answers without the diff, and a miss that follows `skipped_busy`, `timed_out` or `check_failed` is not memoized or ticketed at all. A copy that only its source-position proof may release is out of scope. `off` does no packet work. One verdict runs per process at a time (a busy slot counts `skipped_busy`), within 5 s, 48 MiB downloaded manifest bytes, 512 listed objects, 128 Opus packs, 128 committed jobs and 600 GCS objects. Metrics: `omi_record_wal_handoff_packet_diff_total{mode,state}`, `..._pcm_total{state,pcm}` (what the PCM check answered beside each verdict), `..._audio_seconds_total{mode,outcome}`, `..._seconds_total`, `..._fetch_bytes_total`, `..._duration_seconds` and `..._manifest_bytes` (kept by the backend-sync scrape's `record_wal_handoff_.*` rule). See the [change note](changes/2026-12-09-record-wal-packet-diff.md), [unblock note](changes/2026-12-14-record-wal-packet-diff-unblock.md), and [shadow windows note](changes/2026-12-14-record-wal-packet-diff-shadow-windows.md).
 
 ### Mobile server-batch reconnect grace
 

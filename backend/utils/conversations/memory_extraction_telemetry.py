@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from database.conversations import try_claim_conversation_memory_analytics
 from models.conversation import ConversationSource
@@ -60,12 +60,15 @@ class ConversationMemoryExtractionResult:
     Returned by the extraction paths and emitted once at the public
     ``extract_memories`` boundary. ``count == 0`` means nothing was persisted
     (the path returned before any durable write) and no event is emitted;
-    ``count > 0`` means persistence succeeded.
+    ``count > 0`` means persistence succeeded. ``extractor_error`` carries a
+    strict extractor failure: no verdict exists, so a caller holding a
+    durable retry obligation must keep it owed.
     """
 
     count: int
     source: str
     path: str
+    extractor_error: Optional[BaseException] = None
 
 
 def source_for_conversation(conversation: Any) -> str:

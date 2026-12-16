@@ -2,6 +2,7 @@ package conversationviews
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path"
 	"time"
@@ -71,14 +72,17 @@ func pageScan(scan docstore.GroupScan) docstore.GroupScan {
 		"record_projection_revision", "record_upload_failed", "finalization_status", "record_audio_closed",
 		"server_batch_audio_closed", "record_admitted_at", "home_transcription_queue_observed_at",
 		"summary_completed_at", "summary_output_present", "summary_retryable", "capture_evidence", "capture_coverage", "client_processing",
+		"client_device_id", "client_platform", "call_id", "uses_custom_stt", "private_cloud_sync_enabled", "external_data",
+		"has_content", "record_audio_partial", "record_upload_sessions", "summary_due_at", "sync_content_revision",
+		"server_batch_audio_start", "server_batch_audio_end", "server_batch_audio_received",
 	}
 	return scan
 }
 
 type pageOptions struct {
-	pending                             map[string]string
-	now                                 time.Time
-	archive, hideHome, captures, folder bool
+	pending                   map[string]string
+	now                       time.Time
+	archive, hideHome, folder bool
 }
 
 func (s *Store) readPage(ctx context.Context, call apix.Call, scan docstore.GroupScan, opts pageOptions) (conversations.Page, error) {
@@ -108,14 +112,16 @@ func (s *Store) fillPage(tx docstore.TenantReadTx, owner string, scan docstore.G
 	if visibleOffset || scan.Offset > 500 {
 		skip, scan.Offset = scan.Offset, 0
 	}
-	check := true
+	// Python's list query reads no tombstones: a deleted row carries `deleted`. Folder pages keep the check.
+	check := opts.folder
+	refills := 0
 	scan.Limit = min(500, limit+min(skip, 500))
 	for {
 		rows, err := tx.ScanChildren(nil, scan)
 		if err != nil {
 			return err
 		}
-		if scan.AfterPath == "" {
+		if check && scan.AfterPath == "" {
 			check, err = pageNeedsTombstoneChecks(tx, len(rows))
 			if err != nil {
 				return err
@@ -132,8 +138,23 @@ func (s *Store) fillPage(tx docstore.TenantReadTx, owner string, scan docstore.G
 		if err != nil {
 			return err
 		}
-		scan.Limit = min(500, max(2*scan.Limit, limit-len(page.Rows)))
+		refills++
+		scan.Limit = opts.refill(scan.Limit, limit, refills, page)
 	}
+}
+
+// refill sizes the next window. List pages follow Python's _PageFill: the missing slots
+// first, then doubling, within the hidden-row cap.
+func (opts pageOptions) refill(previous, limit, refills int, page *conversations.Page) int {
+	missing := limit - len(page.Rows)
+	next := max(2*previous, missing)
+	if !opts.folder {
+		if refills == 1 {
+			next = missing
+		}
+		next = min(next, missing+hiddenLimit-(page.Scanned-len(page.Rows)))
+	}
+	return min(500, next)
 }
 
 func (s *Store) consumeWindow(tx docstore.TenantReadTx, owner string, rows []docstore.ScanRow, opts pageOptions, check bool, skip *int, page *conversations.Page, limit int) (bool, error) {
@@ -176,11 +197,12 @@ func pageNeedsTombstoneChecks(tx docstore.TenantReadTx, scanned int) (bool, erro
 	return len(rows) != 0, err
 }
 
+const hiddenLimit = 512 // Python _HIDDEN_ROW_PAGE_SKIP_CAP
+
 func (opts pageOptions) done(page *conversations.Page, limit int) bool {
 	if opts.folder {
 		return page.Scanned == limit
 	}
-	const hiddenLimit = 512 // Python _HIDDEN_ROW_PAGE_SKIP_CAP
 	page.More = len(page.Rows) == limit || page.Scanned-len(page.Rows) >= hiddenLimit
 	return page.More
 }
@@ -192,7 +214,7 @@ func dreamDuplicate(fields map[string]any) bool {
 
 func (opts pageOptions) hidden(fields map[string]any) bool {
 	if fields["status"] == "failed" || opts.hideHome && fields["home_hidden"] == true ||
-		opts.captures && fields["v3_derived"] == true || !opts.captures && fields["recording"] == true {
+		fields["recording"] == true {
 		return true
 	}
 	if opts.archive {
@@ -272,16 +294,65 @@ func (s *Store) listCandidate(tx docstore.TenantReadTx, owner string, candidate 
 			return Detail{}, err
 		}
 	}
+	enhanced, compressed, locked := row.Protection == "enhanced" && !row.Locked, row.Compressed, row.Locked
+	if enhanced {
+		row.Transcript, row.Compressed, row.Protection = s.openEnhanced(owner, row), false, ""
+	}
 	wait := row.wait
 	row.wait = captureWait{}
 	detail, err := s.decodeListRow(owner, row, candidate.UpdateTime, opts.archive)
 	if err == nil {
 		row.ownerFields(&detail, wait)
+		err = emptyCaptureNoise(&detail, fields, row, opts.now)
+	}
+	if enhanced {
+		detail.Protection = "enhanced"
+	}
+	if enhanced || locked {
+		// Python's list keeps the stored flag, even over a redacted transcript.
+		detail.Compressed = compressed
+	}
+	if err == nil {
+		detail.Stored, err = storedWire(fields)
 	}
 	if err == nil && wait.present(&detail, row, opts.now) {
 		opts.pending[id] = row.UserTitle
 	}
 	return detail, err
+}
+
+// emptyCaptureNoise presents an expired empty capture as Python's home_step projection does.
+func emptyCaptureNoise(d *Detail, fields map[string]any, row storedDetail, now time.Time) error {
+	noise, unsure := staleEmptyCapture(fields, row, len(d.Segments), now)
+	if unsure {
+		return ErrUnsupported
+	}
+	if noise {
+		d.Status, d.Title, d.Noise, d.SummaryRetryable = "completed", "No summary", true, new(false)
+	}
+	return nil
+}
+
+// openEnhanced decrypts a sealed transcript as Python's list read does: a transcript it
+// cannot open reads as empty. Other stored forms pass through unchanged.
+func (s *Store) openEnhanced(owner string, row storedDetail) any {
+	sealed, ok := row.Transcript.(string)
+	if !ok {
+		return row.Transcript
+	}
+	raw, err := json.Marshal(sealed)
+	if err != nil {
+		return []any{}
+	}
+	segments, err := s.codec.Decode(owner, crypt.Transcript{Segments: raw, Compressed: row.Compressed})
+	if err != nil {
+		return []any{}
+	}
+	decoded := make([]any, len(segments))
+	for i, segment := range segments {
+		decoded[i] = segment
+	}
+	return decoded
 }
 
 func (s *Store) decodeFolderRow(owner string, row storedDetail, includeDiscarded bool) (Detail, error) {

@@ -149,7 +149,8 @@ def ceremony(monkeypatch, world):
         utils.observability utils.observability.fallback utils.other utils.other.endpoints utils.other.storage
         utils.memory utils.memory.canonical_memory_adapter utils.memory.memory_service utils.memory.memory_system
         utils.retrieval utils.retrieval.frame_request_storage utils.twilio_service utils.integration_telemetry
-        utils.sync utils.sync.cap_hold services.users.agent_vm_account_cleanup'''.split()
+        utils.sync utils.sync.cap_hold services.users.agent_vm_account_cleanup
+        services.users.account_deletion_recheck'''.split()
     fakes = {name: AutoMockModule(name) for name in names}
     fakes['database.account_deletion_policy'] = account_deletion_policy_stub()
     fakes['database.account_deletion_operational_holds'] = account_deletion_holds_stub()

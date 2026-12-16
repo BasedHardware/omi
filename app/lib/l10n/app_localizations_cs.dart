@@ -292,7 +292,7 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Tím se spojí $count konverzací do jedné. Veškerý obsah bude sloučen a znovu vygenerován.';
+    return 'Tím se spojí $count konverzací do jedné. Původní konverzace budou smazány a nepůjde je obnovit.';
   }
 
   @override
@@ -7633,6 +7633,9 @@ class AppLocalizationsCs extends AppLocalizations {
   String mcpServerConnected(int count) {
     return 'Úspěšně připojeno $count nástrojů';
   }
+
+  @override
+  String get mcpSignInNeeded => 'Toto připojení vyžaduje nové přihlášení.';
 
   @override
   String get mcpConnectionFailed => 'Nepodařilo se připojit k MCP serveru';
@@ -15227,6 +15230,19 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Vaše roční platba $yearly neprošla. $date nebo později vás převedeme na měsíční tarif za $monthly měsíčně. Aktualizujte kartu, chcete-li zůstat u ročního, nebo předplatné zrušte v $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Nyní máte měsíční tarif';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date bylo strženo $price a tarif se obnovuje měsíčně. Zrušit jej můžete v $settings. O vrácení peněz napište na $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Váš plán Omi nezačal. Aktualizujte kartu a zapněte ho.';
 
   @override
@@ -15927,7 +15943,7 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi právě nahrává konverzaci. Nejdřív ji dokončete a pak se vraťte, abyste Omi naučili svůj hlas.';
+      'Omi právě nahrává konverzaci. Otevřete ji nahoře na obrazovce Domů a klepněte na „Ukončit konverzaci“, pak se vraťte, abyste Omi naučili svůj hlas.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16388,6 +16404,12 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Ukončit konverzaci a učit';
+
+  @override
+  String get voiceProfileOmiPaused => 'Váš Omi je pozastaven. Obnovte nahrávání, abyste Omi naučili svůj hlas.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Nahrávání se nepodařilo obnovit. Zkuste to znovu.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Konverzaci se nepodařilo ukončit. Zkuste to znovu.';
@@ -17168,6 +17190,58 @@ class AppLocalizationsCs extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Dobře. Pátek v 10 je volný. Zavolejte do středy a podržíme ho.';
 
   @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Příprava $doneString z $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return 'Uloženo: $savedString z $totalString souborů. Nepodařilo se přečíst: $failedString.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Nedostatek volného místa. K uložení tohoto zvuku je potřeba asi $gigabytesString GB.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Nahrávky, které nelze přiřadit k vašemu účtu: $count',
+      one: '1 nahrávku nelze přiřadit k vašemu účtu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Mohou pocházet z jiného účtu používaného v tomto telefonu.',
+      one: 'Může pocházet z jiného účtu používaného v tomto telefonu.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Stáhnout vše';
 
   @override
@@ -17412,4 +17486,10 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekt';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Čeká na nahrání';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Pouze v zařízení';
 }

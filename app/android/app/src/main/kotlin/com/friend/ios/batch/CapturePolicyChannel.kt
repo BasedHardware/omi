@@ -1,6 +1,9 @@
 package com.friend.ios.batch
 
 import android.content.Context
+import com.friend.ios.ble.OmiBleManager
+import org.json.JSONObject
+import java.io.File
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
@@ -9,6 +12,24 @@ object CapturePolicyChannel {
     fun register(context: Context, flutterEngine: FlutterEngine) {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.omi/capture_policy").setMethodCallHandler {
             call, result ->
+            if (call.method == "enterLockedPark") {
+                result.success(OmiBleManager.isInitialized &&
+                    OmiBleManager.instance.enterLockedPark(JSONObject(call.arguments as Map<*, *>)))
+                return@setMethodCallHandler
+            }
+            if (call.method == "exitLockedPark") {
+                val files = if (OmiBleManager.isInitialized) OmiBleManager.instance.batchAudioWriter.exitLockedPark() else emptyList()
+                result.success(files.map { file ->
+                    mapOf("path" to file.path, "receipt" to runCatching { File(file.path + ".uploaded.json").readText() }.getOrDefault(""))
+                })
+                return@setMethodCallHandler
+            }
+            if (call.method == "claimLockedPark") {
+                val available = !OmiBleManager.isInitialized || !OmiBleManager.instance.batchAudioWriter.lockedParkActive
+                if (available) (call.arguments as List<*>).filterIsInstance<String>().forEach(OmiLockedParkUploader::release)
+                result.success(available)
+                return@setMethodCallHandler
+            }
             if (call.method == "getRevision") {
                 result.success(CaptureAdmissionLatch.highWaterRevision())
                 return@setMethodCallHandler

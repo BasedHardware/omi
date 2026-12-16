@@ -25,6 +25,8 @@ PROMPT_SOURCES: dict[str, tuple[str, ...]] = {
     'notes': (
         'utils/summary_quality.py',
         'utils/llm/notes_agent_prompt.py',
+        'utils/llm/notes_agent_serving.py',
+        'utils/conversations/notes_agent_tools.py',
         'config/notes_detail.py',
         'utils/llm/conversation_notes_prompts.py',
         'utils/llm/notes_packet.py',
@@ -105,7 +107,14 @@ PINNED: dict[str, dict[str, str]] = {
         # raised, so successful inputs keep identical prompt text and output and notes-16 checkpoints stay reusable.
         'notes-16': '9ec480ff8ceea21d0aaba1b369e41ff4e97073b682d05e78bb4e7a62b1eac528',
         # notes-17 applies normalized output-language instructions to every notes writer.
-        'notes-17': '08e244304c77edd20aaf10b89e67af5e0bb7e4a0564e8539097c3365bb96336f',
+        # SCA-9051 re-pins notes-17 for agent packet source coverage and aligned
+        # post-generation language filtering. Existing checkpoints stay reusable.
+        # #28583 re-pins notes-17 in place: held-summary mode binds max_tokens/max_retries=0
+        # without changing ordinary notes prompt text or output, so existing checkpoints stay reusable.
+        # Re-pinned in place (CONVERSATIONS_V3_FOLLOWUPS_SKIP_DICTATION): voice-work cards stop receiving the
+        # follow-ups rule in their volatile quality_rules. Those cards get a distinct input fingerprint; identical
+        # inputs keep identical prompts and output, so notes-17 checkpoints stay reusable.
+        'notes-17': '2b81665f07f026d39261228117f7d70e6af6fd4198dccfe9a303d117755187a5',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.

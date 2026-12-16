@@ -235,3 +235,45 @@ def test_route_serializes_phone_intervals_and_rejects_extra_or_overlapping_field
         assert 'secret' not in response.text
     assert client.post('/v1/mobile/chunk-diagnostics', json=dict(data, page=1, pages=2)).status_code == 422
     assert save.call_count == 1
+
+
+def test_counts_distinguish_upload_only_from_observed_zero(client, monkeypatch):
+    data = page()
+    save = Mock()
+    monkeypatch.setattr(store, 'save_page', save)
+    end = data['observed_ms']
+    data['since_ms'] = end - 30000
+    counts = dict(persisted_frames=0, upload_attempts=0, receipts=0, pending_ranges=0, pending_wals=0)
+    data['capture_intervals'] = [
+        dict(counts, start_ms=end - 30000, end_ms=end - 15000, ble_frames=0),
+        dict(counts, start_ms=end - 15000, end_ms=end, receipts=1),
+    ]
+    assert client.post('/v1/mobile/chunk-diagnostics', json=data).status_code == 201
+    save.assert_called_once_with('owner', data)
+
+
+@pytest.mark.parametrize(
+    'extra', [{'audio': 'secret'}, {'receipts': -1}, {'ble_frames': True}, {'start_ms': 1}, {'pending_ranges': 2**31}]
+)
+def test_capture_counts_are_strict_and_bounded(client, monkeypatch, extra):
+    data = page()
+    save = Mock()
+    monkeypatch.setattr(store, 'save_page', save)
+    row = dict(start_ms=data['since_ms'], end_ms=data['observed_ms'], persisted_frames=1, upload_attempts=1, receipts=0)
+    data['capture_intervals'] = [{**row, **extra}]
+    response = client.post('/v1/mobile/chunk-diagnostics', json=data)
+    assert response.status_code == 422
+    assert 'secret' not in response.text
+    save.assert_not_called()
+
+
+def test_capture_counts_require_disjoint_first_page_intervals(client, monkeypatch):
+    data = page()
+    save = Mock()
+    monkeypatch.setattr(store, 'save_page', save)
+    row = dict(start_ms=data['since_ms'], end_ms=data['observed_ms'], persisted_frames=1, upload_attempts=1, receipts=0)
+    data['capture_intervals'] = [row, row]
+    assert client.post('/v1/mobile/chunk-diagnostics', json=data).status_code == 422
+    data.update(page=1, pages=2, capture_intervals=[row])
+    assert client.post('/v1/mobile/chunk-diagnostics', json=data).status_code == 422
+    save.assert_not_called()

@@ -24,13 +24,12 @@ logger = logging.getLogger(__name__)
 
 def _admit(uid: str, producer: str) -> None:
     if not generated_compute_allowed(uid, 'proactive_notification', allow_byok=False):
-        raise ProactivityDenied('usage_budget_exhausted')
+        raise ProactivityDenied('cloud_admission_refused')
     producer_for(producer)
     if not proactivity_flags.enabled(uid):
         raise ProactivityDenied('disabled')
     if ladder_v1.feature_allowed(uid, 'proactive_agent') is False:
         raise ProactivityDenied('pro_required')
-    ladder_v1.enforce_budget(uid)
     client = ledger.client_or_default()
     user, _ = ledger.read_owner(client, uid)
     if producer == 'conversation_mentor_v2':

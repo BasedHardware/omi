@@ -5,9 +5,9 @@ The workflow starts for every pull request, but draft pull requests defer the he
 check until `ready_for_review`. Non-draft pull requests publish this check and can require it. On a non-draft
 pull request that changes nothing the suite covers, the shards are skipped and the gate job reports success.
 
-Pull requests use the unit workflow's push paths. Merge groups use backend/** for the unit suite and
-the workflow's pull-request paths; the emulator proofs name a `--paths-preset` because their policy lives
-in this file, not in the trigger. Missing or unreadable changed files fail closed.
+Pull requests use the unit workflow's push paths plus Flutter backend client paths. Merge groups
+use backend and Flutter backend client paths. Other callers can use the workflow's pull-request paths or name a
+`--paths-preset` for a policy defined here. Missing or unreadable changed files fail closed.
 
     backend_unit_scope.py --workflow .github/workflows/backend-unit-tests.yml --event pull_request \
         --repo OWNER/REPO --pr 123        # writes applies=true|false and reason=... to $GITHUB_OUTPUT
@@ -23,6 +23,7 @@ import subprocess
 import sys
 
 FILE_LIMIT = 3000      # the pull-request files API stops here; at or past it the list is not trusted
+FLUTTER_BACKEND_CLIENT_PATH = "app/lib/backend/**"
 
 # The emulator proofs' path policy. It lives here, not in the workflow's
 # `pull_request.paths` filter, because the required "Backend emulator proofs"
@@ -233,7 +234,11 @@ def decide(event, workflow_text, repo, pr, runner=subprocess.run, merge_group_fi
             if path_patterns is not None:
                 patterns = path_patterns
             else:
-                patterns = workflow_paths(workflow_text, "pull_request") if merge_group_filter == "pull_request" else ["backend/**"]
+                patterns = (
+                    workflow_paths(workflow_text, "pull_request")
+                    if merge_group_filter == "pull_request"
+                    else ["backend/**", FLUTTER_BACKEND_CLIENT_PATH]
+                )
             if not patterns:
                 return True, "no pull-request paths found in the workflow"
             if merge_group_files is None:
@@ -253,6 +258,8 @@ def decide(event, workflow_text, repo, pr, runner=subprocess.run, merge_group_fi
         patterns = path_patterns if path_patterns is not None else workflow_paths(workflow_text, "push")
         if not patterns:
             return True, "no paths found for the event"
+        if path_patterns is None:
+            patterns.append(FLUTTER_BACKEND_CLIENT_PATH)
         if pull_request_files is not None:
             files = pull_request_files
         else:

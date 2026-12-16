@@ -74,6 +74,7 @@ backend/
 Shared: Firestore, Redis
 
 backend (main.py)
+  ├── ws ──► pushd /v1/trigger/mirror (private-cloud custody comparison, off by default)
   ├── ws ──► pusher (pusher/) or the gated pushd candidate (backend-go/cmd/pushd)
   ├── ──────► diarizer (diarizer/)
   ├── ──────► vad (modal/; prod: zero)
@@ -87,7 +88,8 @@ pusher
   └── ──────► parakeet / modulate / soniox (STT)
 
 pushd (Go, dark; chart replicas=0)
-  └── ──────► backend-sync POST /internal/pushd/realtime-integrations (dedicated OIDC; route disabled)
+  ├── ──────► backend-sync POST /internal/pushd/realtime-integrations (dedicated OIDC; route disabled)
+  └── ──────► backend-sync POST /internal/pushd/realtime-audio-bytes (same OIDC and gate; route disabled)
 
 backend-sync (main.py, Cloud Run)
   ├── ──────► Cloud Tasks queue `sync-jobs` ──► POST /v2/sync-jobs/run (OIDC, same service; fresh lane)

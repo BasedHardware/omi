@@ -4,7 +4,8 @@ Importing the serving role costs seconds of CPU per process; a test starts and r
 Each forked child is an ordinary separate OS process (own memory, own event loop, own Firestore and Redis
 connections, killable on its own): no client, thread or loop exists in this process when it forks.
 
-Protocol, one JSON object per line: stdin ``{"config": {...}, "log": "<path>"}``; stdout ``{"pid": <n>}``.
+Protocol, one JSON object per line: stdin ``{"config": {...}, "log": "<path>"}``; stdout
+``{"pid": <n>, "port": <n>}``.
 The first stdout line is ``{"ready": true, "threads": <n>}``. Children are reaped here; the driver
 watches a child through its pid and its port.
 
@@ -14,6 +15,7 @@ Usage: python -m testing.batch_push_chain.zygote
 import json
 import os
 import signal
+import socket
 import sys
 import threading
 
@@ -30,7 +32,7 @@ def _reap(*_):
             return
 
 
-def _child(request: dict) -> None:
+def _child(request: dict, listener: socket.socket) -> None:
     code = 1
     try:
         os.setsid()
@@ -43,7 +45,7 @@ def _child(request: dict) -> None:
         os.dup2(log, 2)
         os.close(null)
         os.close(log)
-        instance.run(request['config'])
+        instance.run(request['config'], listener)
         code = 0
     except BaseException as error:  # the child must never return into the zygote's loop
         print(f'instance failed: {type(error).__name__}: {error}', file=sys.stderr, flush=True)
@@ -62,10 +64,15 @@ def main() -> None:
         if not line.strip():
             continue
         request = json.loads(line)
-        pid = os.fork()
-        if pid == 0:
-            _child(request)
-        out.write(json.dumps({'pid': pid}) + '\n')
+        # The kernel picks and reserves the port in one operation. Closing the zygote's
+        # copy leaves the child holding the bind through Uvicorn startup.
+        with socket.socket() as listener:
+            listener.bind(('127.0.0.1', request['config']['port']))
+            port = listener.getsockname()[1]
+            pid = os.fork()
+            if pid == 0:
+                _child(request, listener)
+        out.write(json.dumps({'pid': pid, 'port': port}) + '\n')
         out.flush()
 
 

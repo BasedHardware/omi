@@ -24,6 +24,8 @@ from utils.conversations.v3.live import FINISH_RECORDING_FIELD
 from utils.conversations import phase_shadow
 
 from config.record_wal_storage import canonical_regional_bucket
+from config.refactor_modes import default_on
+from utils.other.gcs_read_reuse import ReadMemo, avoided
 from config.policy import resolve_batch_policy
 from config.audio_archive import derived_audio_bucket
 from config.record_wal_duplicate import SOURCE_FIELD
@@ -73,6 +75,7 @@ from utils.batch_pipeline.source_audio import (
     MAX_REFERENCES,
     MAX_SOURCE_BYTES,
     read_reference,
+    validate_reference,
     batch_timing_store,
 )
 from utils.batch_pipeline.record_barrier import validate_record_tail
@@ -357,6 +360,30 @@ def register_recording(
     return store.run(commit)
 
 
+# Only immutable decode facts, never PCM, owner keys or a listing. Eviction
+# simply returns the next walk to its generation-fenced download.
+_coldline_proofs = ReadMemo(max_bytes=4 * 1024 * 1024)
+
+
+def _coldline_proof_key(chunk, ref, key):
+    if (
+        chunk.get('storage_class') != 'COLDLINE'
+        or chunk.get('raw_offset_samples') is not None
+        or type(chunk.get('metageneration')) is not int
+        or chunk['metageneration'] <= 0
+        or type(chunk.get('size')) is not int
+        or not 0 < chunk['size'] <= MAX_SOURCE_BYTES
+        or not isinstance(chunk.get('metadata'), dict)
+        or not default_on('BATCH_SOURCE_VERIFIED_METADATA_REUSE_ENABLED')
+        or not default_on('BATCH_COLDLINE_DECODE_REUSE_ENABLED')
+    ):
+        return None
+    # Bind decryption and every input to decode_source. The reference
+    # includes bucket, owner-scoped path, data generation and span rate.
+    identity = json.dumps([ref, chunk['metageneration'], chunk['size'], chunk['metadata']], sort_keys=True)
+    return hashlib.sha256(hashlib.sha256(key).digest() + identity.encode()).digest()
+
+
 def retained_record_units(
     uid,
     conversation_id,
@@ -377,7 +404,7 @@ def retained_record_units(
     allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
     references, start, end, previous_pcm = [], None, None, b''
     capture_origin = None
-    for chunk in chunks:
+    for index, chunk in enumerate(chunks):
         ref = {
             'path': chunk['path'],
             'bucket': chunk.get('bucket', private_cloud_sync_bucket),
@@ -385,26 +412,60 @@ def retained_record_units(
         }
         if chunk.get('span'):
             ref['sample_rate'] = int(chunk['span'].get('sample_rate', 16000))
-        if decoded_tail is not None and decoded_tail.get('chunk') is chunk:
-            ref, pcm = dict(decoded_tail['ref']), decoded_tail['pcm']
-        else:
-            pcm = read_reference(
-                client,
-                ref,
-                uid,
-                conversation_id,
-                allowed,
-                key,
-                source_metadata=True,
-                listed_source=chunk,
-                record_source_proof=record_source_proof,
+        capture = float(chunk['timestamp'])
+        if capture_origin is None:
+            capture_origin = capture
+        # Quantize once to the capture's sample grid, including the lookahead.
+        capture = capture_origin + round((capture - capture_origin) * 16000) / 16000
+        proof_key = _coldline_proof_key(chunk, ref, key) if decoded_tail is None else None
+        proof = _coldline_proofs.get(proof_key) if proof_key is not None else None
+        if proof is not None:
+            # Both sides of an overlap must supply real bytes. A new neighbor
+            # can require comparison even when this object has not changed.
+            next_capture = (
+                capture_origin + round((float(chunks[index + 1]['timestamp']) - capture_origin) * 16000) / 16000
+                if index + 1 < len(chunks)
+                else None
             )
-            if decoded_tail is not None and chunk is chunks[-1]:
-                decoded_tail.update(chunk=chunk, ref=dict(ref), pcm=pcm)
-        if not pcm or len(pcm) % 2:
-            raise ValueError('retained source has no aligned audio')
+            if (end is not None and capture < end) or (
+                next_capture is not None and capture + proof[0] / 32000 > next_capture
+            ):
+                proof = None
+        if proof is not None:
+            validate_reference(ref, uid, conversation_id, allowed)
+            _, source_digest, sample_rate, raw_digest = proof
+            ref.update(metadata=chunk['metadata'], sample_rate=sample_rate)
+            if raw_digest is not None:
+                ref['raw_sha256'] = raw_digest
+            if record_source_proof:
+                ref.update(source_size=chunk['size'], source_metageneration=chunk['metageneration'])
+            avoided('coldline_decode', 'payload', payload_bytes=chunk['size'])
+            pcm = b''
+        else:
+            if decoded_tail is not None and decoded_tail.get('chunk') is chunk:
+                ref, pcm = dict(decoded_tail['ref']), decoded_tail['pcm']
+            else:
+                pcm = read_reference(
+                    client,
+                    ref,
+                    uid,
+                    conversation_id,
+                    allowed,
+                    key,
+                    source_metadata=True,
+                    listed_source=chunk,
+                    record_source_proof=record_source_proof,
+                    record_raw_sha256=True,
+                )
+                if decoded_tail is not None and chunk is chunks[-1]:
+                    decoded_tail.update(chunk=chunk, ref=dict(ref), pcm=pcm)
+            if not pcm or len(pcm) % 2:
+                raise ValueError('retained source has no aligned audio')
+            source_digest = hashlib.sha256(pcm).hexdigest()
+            if proof_key is not None:
+                facts = (len(pcm), source_digest, ref['sample_rate'], ref.get('raw_sha256'))
+                _coldline_proofs.put(proof_key, facts, 256)
         comparison_pcm = pcm
-        source_digest = hashlib.sha256(pcm).hexdigest()
         source_skip = 0
         raw_offset = chunk.get('raw_offset_samples')
         if raw_offset is not None:
@@ -422,12 +483,6 @@ def retained_record_units(
             # The next overlap compares against this fragment's tail, not the
             # whole pack the fragment was selected from.
             comparison_pcm = pcm
-        capture = float(chunk['timestamp'])
-        if capture_origin is None:
-            capture_origin = capture
-        # Quantize once to the capture's sample grid. Independent rounding of
-        # overlap lengths and manifest positions disagrees at half-frame ties.
-        capture = capture_origin + round((capture - capture_origin) * 16000) / 16000
         # Resolve even a one-frame overlap: the manifest reader forbids
         # overlapping slices, so the proof cannot let that frame through twice.
         if end is not None and round((end - capture) * 16000) > 0:
@@ -456,7 +511,8 @@ def retained_record_units(
             yield start, end - start, references
             references, start = [], None
         offset = 0
-        while offset < len(pcm):
+        length = proof[0] if proof is not None else len(pcm)
+        while offset < length:
             if start is None:
                 start = capture + offset / 32000
             position = round((capture + offset / 32000 - start) * 16000)
@@ -466,7 +522,7 @@ def retained_record_units(
                 yield start, end - start, references
                 references, start = [], None
                 continue
-            frames = min((len(pcm) - offset) // 2, unit_frames - position)
+            frames = min((length - offset) // 2, unit_frames - position)
             references.append(
                 {
                     **ref,
@@ -734,7 +790,13 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     # admitting a recording whose later packs are silently missing.
     _admission_stage.set('discovery')
     chunks = await run_blocking(
-        storage_executor, list_audio_chunks, uid, conversation_id, max_count=4096, require_archive=True
+        storage_executor,
+        list_audio_chunks,
+        uid,
+        conversation_id,
+        max_count=4096,
+        require_archive=True,
+        source_metadata=True,
     )
     if not chunks:
         raise ValueError('retained capture not durable yet')

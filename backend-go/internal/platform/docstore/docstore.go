@@ -98,7 +98,19 @@ type Live interface {
 }
 
 // Store is a Firestore database handle. It is safe for concurrent use.
-type Store struct{ client *firestore.Client }
+type Store struct {
+	client         *firestore.Client
+	privacyCommits PrivacyCommits
+}
+
+// PrivacyCommits is told, after a fenced transaction commits, the ids of the
+// batch_pipeline_privacy documents whose memo token it rotated (sha256 of each owner, in
+// hex) and the commit time. Python's writers then invalidate the batch privacy decision
+// cache (backend/database/batch_privacy_write_cache.py invalidate_tokenless).
+type PrivacyCommits func(ctx context.Context, tokens []string, commit time.Time)
+
+// OnPrivacyCommits installs the commit observer. Call it before the store is shared.
+func (s *Store) OnPrivacyCommits(fn PrivacyCommits) { s.privacyCommits = fn }
 
 // Open connects to the database.
 func Open(ctx context.Context, cfg Config, accounting ...Accounting) (*Store, error) {
@@ -249,7 +261,7 @@ func (s *Store) Fenced(ctx context.Context, live Live, owner string, fn func(*Tx
 // FencedCommitTime runs a fenced transaction and returns its successful server commit time.
 func (s *Store) FencedCommitTime(ctx context.Context, live Live, owner string, fn func(*Tx) error) (time.Time, error) {
 	var response firestore.CommitResponse
-	if _, err := s.fenced(ctx, live, owner, fn, firestore.WithCommitResponseTo(&response)); err != nil {
+	if _, err := s.fencedTo(ctx, live, owner, fn, &response); err != nil {
 		return time.Time{}, err
 	}
 	return response.CommitTime(), nil
@@ -262,6 +274,17 @@ func (s *Store) FencedLimited(ctx context.Context, live Live, owner string, atte
 }
 
 func (s *Store) fenced(ctx context.Context, live Live, owner string, fn func(*Tx) error, options ...firestore.TransactionOption) (int, error) {
+	return s.fencedTo(ctx, live, owner, fn, nil, options...)
+}
+
+// fencedTo records the commit response in response, when given or when an observer needs it.
+func (s *Store) fencedTo(ctx context.Context, live Live, owner string, fn func(*Tx) error, response *firestore.CommitResponse, options ...firestore.TransactionOption) (int, error) {
+	if response == nil && s.privacyCommits != nil {
+		response = new(firestore.CommitResponse)
+	}
+	if response != nil {
+		options = append(options, firestore.WithCommitResponseTo(response))
+	}
 	if err := live.Err(); err != nil {
 		return 0, err
 	}
@@ -273,9 +296,11 @@ func (s *Store) fenced(ctx context.Context, live Live, owner string, fn func(*Tx
 		return 0, err
 	}
 	attempts := 0
+	var rotated map[string]struct{}
 	err = s.client.RunTransaction(ctx, func(_ context.Context, tx *firestore.Transaction) error {
 		attempts++
 		fenced := &Tx{store: s, tx: tx, owner: owner}
+		rotated = nil
 		var fields map[string]any
 		exists, getErr := fenced.Get(marker, &fields)
 		if getErr != nil {
@@ -290,8 +315,16 @@ func (s *Store) fenced(ctx context.Context, live Live, owner string, fn func(*Tx
 		if rotateErr := fenced.rotatePrivacyTokens(); rotateErr != nil {
 			return rotateErr
 		}
+		rotated = fenced.privacyPaths
 		return live.Err()
 	}, options...)
+	if err == nil && len(rotated) > 0 && s.privacyCommits != nil {
+		tokens := make([]string, 0, len(rotated))
+		for path := range rotated {
+			tokens = append(tokens, strings.TrimPrefix(path, privacyCollection+"/"))
+		}
+		s.privacyCommits(ctx, tokens, response.CommitTime())
+	}
 	return attempts, classify(err)
 }
 

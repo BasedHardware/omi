@@ -224,3 +224,124 @@ def test_external_privacy_projection_survives_account_writer_rollback(plane, mon
     assert user.get().get('data_protection_level') == 'e2ee'
     assert owner.get().get('go_user_refused') is True
     assert len(notices) == 1 and notices[0]['purge_staging'] is True
+
+
+@pytest.mark.parametrize('engine', ['to_go', 'go'])
+@pytest.mark.parametrize('route,seconds,expected', [('off', 1, 'batch'), ('on', 1, 'go'), ('on', 1801, 'batch')])
+async def test_protected_sessions_and_native_drain_share_one_pin(plane, monkeypatch, engine, route, seconds, expected):
+    import hashlib
+    from datetime import datetime, timezone
+    from unittest.mock import AsyncMock
+
+    from config.policy import BatchUnitPolicy
+    from config.record_audio import record_identity
+    from database.batch_engine_pin import owner_reference
+    from database.batch_pipeline_staging import artifact_id
+    from utils.batch_pipeline import go_session, go_session_intake, intake, live
+    from utils.batch_pipeline.audio import audio_unit, RATE
+
+    client, store, uid = plane
+    _configured(monkeypatch, uid)
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_ROUTE', route)
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_UID_ALLOWLIST', uid)
+    monkeypatch.setenv('BATCH_PIPELINE_RECORD_PROTOCOL_READY', 'true')
+    owner = owner_reference(store, uid)
+    owner.set({'batch_engine': engine, 'batch_engine_epoch': 7})
+    monkeypatch.setattr(intake, 'FirestoreStore', lambda *args: store)
+    monkeypatch.setattr(intake, 'shadow_from_env', lambda store: store)
+    monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid: intake.LegacySyncMode.DARK)
+    monkeypatch.setattr(go_session_intake, 'select_intake_route', lambda *a, **k: (None, False, None))
+    posts = []
+
+    def workerd(method, path, owner_id, body=None, **kwargs):
+        assert owner_id == uid
+        if method == 'GET':
+            return {'job_id': path.rsplit('/', 1)[1], 'status': 'completed'}
+        assert path == go_session.ADMISSION_PATH and body is not None
+        wire = json.loads(body)
+        assert wire['chunks'][0]['meta']['engine_epoch'] == 7
+        posts.append(wire.get('kind', 'ordinary'))
+        return {'version': 1, 'disposition': 'accepted', 'upload_id': 'bp_go_' + wire['chunk_keys'][0]}
+
+    monkeypatch.setattr(go_session, '_call', workerd)
+    result = await intake.accept_upload(
+        uid=uid,
+        job_id='ordinary',
+        content_id='ordinary',
+        paths=['capture.bin'],
+        lane='fresh',
+        recording_age_seconds=1,
+        source='omi',
+        should_lock=False,
+        conversation_id=None,
+        client_device_id=None,
+        client_platform='ios',
+        policy=BatchUnitPolicy(batch_enabled=True),
+        decode=lambda _: iter([audio_unit(10, bytes(2 * RATE))]),
+    )
+    assert result is not None and result.status_code == 202 and posts == ['ordinary']
+    cid = 'native-conversation'
+    content, segment = record_identity(uid, cid)
+    row = {
+        'id': cid,
+        'record_lane_owner': 'batch_live_v1',
+        'record_audio_closed': True,
+        'record_upload_revision': 1,
+        'private_cloud_sync_enabled': True,
+        'status': 'completed',
+        'finished_at': datetime.fromtimestamp(100 + seconds, timezone.utc),
+        'language': 'en',
+    }
+    client.collection('users').document(uid).collection('conversations').document(cid).set(row)
+    assert live.register_recording(uid, row, store=store, now=100)
+    pending = store.run(lambda tx: tx.get('jobs', segment))
+    pcm = b'\x01\x00' * RATE
+    ref = {
+        'bucket': 'fixture',
+        'path': 'fixture.pcm',
+        'generation': 1,
+        'start_frame': 0,
+        'offset_frame': 0,
+        'frames': RATE,
+        'pcm_sha256': hashlib.sha256(pcm).hexdigest(),
+    }
+
+    def retained(*args, **kwargs):
+        yield 100, seconds, [ref]
+
+    def stage(item, body, **kwargs):
+        uri = 'gs://fixture/manifest#1'
+        store.run(
+            lambda tx: tx.put(
+                'artifacts',
+                artifact_id(item.segment_id, uri),
+                {'owner_id': uid, 'privacy_generation': item.privacy_generation},
+            )
+        )
+        return uri
+
+    monkeypatch.setattr(live, 'create_storage_client', object)
+    monkeypatch.setattr(
+        live, 'create_artifact_store', lambda *a: SimpleNamespace(key_for_owner=lambda uid: b'x', stage_audio=stage)
+    )
+    monkeypatch.setattr(
+        live, 'authorize_record_language', AsyncMock(return_value=(SimpleNamespace(level='standard'), False))
+    )
+    monkeypatch.setattr(live, 'list_audio_chunks', lambda *a, **k: [ref])
+    monkeypatch.setattr(live, 'retained_record_units', retained)
+    monkeypatch.setattr(live, 'read_reference', lambda *a, **k: pcm)
+    first = await live.admit_recording(store, pending, now=2000)
+    assert first['outcome'] == expected
+    replay = await live.admit_recording(store, pending, now=2010)
+    ledger = store.run(lambda tx: tx.get('content', f'{uid}/{content}'))
+    job = store.run(lambda tx: tx.get('jobs', segment))
+    assert ledger['job_id'] == first['job_id'] == replay['job_id']
+    if expected == 'go':
+        assert posts == ['ordinary', 'native_record'] and ledger['engine'] == 'go'
+        assert job['state'] == 'committed' and replay['outcome'] == 'go_completed'
+        assert not list(client.collection(f'{store.namespace}_intakes').stream())
+    else:
+        assert posts == ['ordinary'] and ledger['dispatch_protocol'] == 'batch_v1'
+        assert job['state'] == 'ready' and job['requires_compute_admission']
+        assert owner.get().get('revision') == 1
+    assert owner.get().get('batch_engine') == engine and owner.get().get('batch_engine_epoch') == 7

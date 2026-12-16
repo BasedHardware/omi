@@ -41,8 +41,15 @@ class TranscriptSegment {
       ? other.recordingVoice == null && speakerId == other.speakerId
       : recordingVoice == other.recordingVoice;
 
+  /// Speech the batch diarizer could not place with any voice. The server gives every such stretch a
+  /// label of its own, so the label says nothing about who spoke: it is never a speaker to count.
+  bool get isUnplacedSpeech => speaker?.startsWith('BATCH_UNASSIGNED_') ?? false;
+
   /// How this label was made: `manual`, `auto`, `carried`, or null for an unnamed speaker.
   String? speakerLabelSource;
+
+  /// Somebody put this name here, or said it is them.
+  bool get hasManualName => speakerLabelSource == 'manual' && (isUser || (personId?.isNotEmpty ?? false));
 
   TranscriptSegment({
     required this.id,

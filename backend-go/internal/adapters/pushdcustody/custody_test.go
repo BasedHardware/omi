@@ -5,10 +5,17 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+
+	"google.golang.org/api/option"
+	gcs "google.golang.org/api/storage/v1"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
@@ -42,17 +49,26 @@ func (f *fence) CheckCommitted(context.Context, string, string) (bool, error) {
 	return f.tombstoned, f.commitErr
 }
 
-func window(t *testing.T, conversation string) pushd.Window {
+// window is a sealed two-frame window.
+func window(t *testing.T, conversation string) pushd.SealedWindow {
 	t.Helper()
 	pcm := bytes.Repeat([]byte{1, 2, 3, 4}, 400)
-	frame, err := pushd.NewCustodyFrame(3, 0, pcm, 1733800000.25, false)
+	first, err := pushd.NewCustodyFrame(3, 0, pcm[:1000], 1733800000.25, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return pushd.Window{
-		ConversationID: conversation, Start: 1733800000.25, SampleRate: 16000, SourceRoot: "0123abcd",
-		FirstSequence: 3, Frames: []pushd.CustodyFrame{frame}, PCM: pcm, TimelineV2: true,
+	second, err := pushd.NewCustodyFrame(4, 1000, pcm[1000:], 1733800000.25+500.0/16000, false)
+	if err != nil {
+		t.Fatal(err)
 	}
+	sealed, err := pushd.Seal(pushd.Window{
+		ConversationID: conversation, Start: 1733800000.25, SampleRate: 16000, SourceRoot: "0123abcd",
+		FirstSequence: 3, Frames: []pushd.CustodyFrame{first, second}, PCM: pcm, TimelineV2: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sealed
 }
 
 func writer(t *testing.T, f *fence) (*fakeGCS, Writer) {
@@ -67,8 +83,9 @@ func TestCommitWritesMediaThenManifestWithPythonNamesMetadataAndReceipt(t *testi
 		t.Run(strconv.FormatBool(encrypted), func(t *testing.T) {
 			t.Parallel()
 			store, w := writer(t, &fence{})
-			win := window(t, "conv-1")
-			receipt, err := w.Commit(t.Context(), "uid-1", encrypted, win)
+			sealed := window(t, "conv-1")
+			win := sealed.Window()
+			receipt, err := w.Commit(t.Context(), "uid-1", encrypted, sealed)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -197,9 +214,95 @@ func TestStorageFailuresCarryNoOwnerIDAndInvalidInputWritesNothing(t *testing.T)
 			t.Errorf("%s uid: Commit() = %v", name, uidErr)
 		}
 	}
-	bad := window(t, "conv-1")
-	bad.PCM = bad.PCM[:3]
-	if _, err := w.Commit(t.Context(), "uid-1", false, bad); !errors.Is(err, pushd.ErrCustodyWindow) || f.writes != 0 {
-		t.Fatalf("Commit() of an odd window = %v after %d fence checks", err, f.writes)
+	if f.writes != 0 {
+		t.Fatalf("an invalid owner id reached the fence %d times", f.writes)
 	}
+}
+
+// storageProbe is a GCS endpoint that counts every request and fails it.
+func storageProbe(t *testing.T) (*gcs.ObjectsService, *atomic.Int64) {
+	t.Helper()
+	var requests atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(server.Close)
+	client, err := gcs.NewService(t.Context(), option.WithEndpoint(server.URL+"/"), option.WithHTTPClient(server.Client()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client.Objects, &requests
+}
+
+// F4 (SCA-8610): Commit refuses an invalid or mutated window before storage I/O. Each
+// defect is first refused by Seal, so no SealedWindow can carry it; then the same defect is
+// made in a window after Seal, through the PCM and frames a sealed window shares with its
+// caller, and Commit refuses it with no storage request and no fence check.
+func TestCommitRefusesAnInvalidOrMutatedWindowBeforeAnyStorageCall(t *testing.T) {
+	t.Parallel()
+	defects := map[string]func(pushd.Window) pushd.Window{
+		"wrong byte offset": func(w pushd.Window) pushd.Window { w.Frames[1].ByteOffset += 2; return w },
+		"wrong frame hash": func(w pushd.Window) pushd.Window {
+			w.Frames[1].SHA256 = strings.Repeat("0", 64)
+			return w
+		},
+		"wrong frame samples": func(w pushd.Window) pushd.Window { w.Frames[0].Samples--; return w },
+		"wrong frame bytes":   func(w pushd.Window) pushd.Window { w.Frames[0].Bytes -= 2; return w },
+		"non-contiguous sequence": func(w pushd.Window) pushd.Window {
+			w.Frames[1].Sequence++
+			return w
+		},
+		"frames short of the PCM": func(w pushd.Window) pushd.Window {
+			w.Frames[1].Samples, w.Frames[1].Bytes = w.Frames[1].Samples-1, w.Frames[1].Bytes-2
+			return w
+		},
+		"PCM changed": func(w pushd.Window) pushd.Window { w.PCM[1500] ^= 1; return w },
+		"frame start changed": func(w pushd.Window) pushd.Window {
+			w.Frames[1].Start++
+			return w
+		},
+	}
+	for name, defect := range defects {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			objects, requests := storageProbe(t)
+			f := &fence{}
+			w := Writer{Objects: objects, Bucket: "private-bucket", Codec: crypt.New(testSecret), Fence: f}
+			if name != "PCM changed" && name != "frame start changed" {
+				// A defect in the frame table is refused by Seal on a fresh copy.
+				fresh := window(t, "conv-1").Window()
+				fresh.PCM = bytes.Clone(fresh.PCM)
+				fresh.Frames = slices.Clone(fresh.Frames)
+				if _, err := pushd.Seal(defect(fresh)); !errors.Is(err, pushd.ErrCustodyWindow) {
+					t.Fatalf("Seal() = %v", err)
+				}
+			}
+			sealed := window(t, "conv-1")
+			defect(sealed.Window())
+			_, err := w.Commit(t.Context(), "uid-1", true, sealed)
+			if !errors.Is(err, pushd.ErrCustodyWindow) || requests.Load() != 0 || f.writes != 0 || f.commitCheck != 0 {
+				t.Fatalf("Commit() = %v after %d storage requests and %d+%d fence checks",
+					err, requests.Load(), f.writes, f.commitCheck)
+			}
+		})
+	}
+	t.Run("zero SealedWindow", func(t *testing.T) {
+		t.Parallel()
+		objects, requests := storageProbe(t)
+		f := &fence{}
+		w := Writer{Objects: objects, Bucket: "private-bucket", Codec: crypt.New(testSecret), Fence: f}
+		if _, err := w.Commit(t.Context(), "uid-1", false, pushd.SealedWindow{}); !errors.Is(err, pushd.ErrCustodyWindow) ||
+			requests.Load() != 0 || f.writes != 0 {
+			t.Fatalf("Commit() = %v after %d storage requests and %d fence checks", err, requests.Load(), f.writes)
+		}
+	})
+	t.Run("the probe counts an intact window", func(t *testing.T) {
+		t.Parallel()
+		objects, requests := storageProbe(t)
+		w := Writer{Objects: objects, Bucket: "private-bucket", Codec: crypt.New(testSecret), Fence: &fence{}}
+		if _, err := w.Commit(t.Context(), "uid-1", false, window(t, "conv-1")); !errors.Is(err, ErrStorage) || requests.Load() == 0 {
+			t.Fatalf("Commit() = %v after %d storage requests", err, requests.Load())
+		}
+	})
 }

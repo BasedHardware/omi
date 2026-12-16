@@ -9,8 +9,12 @@ replicas: 0
 # while any port lacks a production adapter (cmd/pushd/README.md).
 mode: shadow
 # fixed: shadow settings below, no store reads. live: Python's Redis keys and Firestore
-# documents once per socket; needs redisSecret and firestoreServiceAccount.
+# documents once per socket; needs redisSecret and the selected Workload Identity.
 settings: fixed
+# Live custody requires serve mode and live settings. It selects the writer GSA
+# in place of the read-only settings identity. The binary still enforces its gates.
+custody: "off"
+custodyServiceAccount: ""
 appIntegrations:
   mode: "off"
   url: ""
@@ -22,7 +26,7 @@ shadowSettings:
   webhookSeconds: ""
 # A Secret with REDIS_DB_HOST, REDIS_DB_PORT and REDIS_DB_PASSWORD, required for live settings.
 redisSecret: ""
-# Workload Identity GSA for read-only Firestore, required for live settings.
+# Workload Identity GSA for live settings when custody is off.
 firestoreServiceAccount: ""
 # Empty uses the default database. Set a verified named database in prod only.
 firestoreDatabaseId: ""
@@ -39,7 +43,9 @@ podMonitoring:
 # Sized from the measured 34 KiB heap per live socket with audio flowing
 # (TestHundredsOfSessionsFitTheMemoryBudget): 1000 sockets ≈ 34 MiB plus the Go runtime.
 # The limit leaves room for users with audio apps, whose optional audio may buffer up to
-# 8 MiB per socket. Confirm with the shadow load test before any canary.
+# 8 MiB per socket. Confirm with the shadow load test before any canary. The limit reaches the
+# binary as PUSHD_POD_MEMORY_LIMIT_BYTES: serve refuses maxSessions × (20 MiB with live custody
+# + 8 MiB with live audio apps or webhooks) over the limit less 128 MiB.
 resources:
   requests: {cpu: 250m, memory: 128Mi}
   limits: {memory: 512Mi}
