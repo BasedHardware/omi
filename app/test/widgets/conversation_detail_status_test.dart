@@ -233,8 +233,8 @@ void main() {
         return processing;
       });
       addTearDown(detail.dispose);
-      await tester
-          .pumpWidget(_app(detail, const ConversationActivityStrip(pollInterval: Duration(seconds: 1), maxPolls: 2)));
+      await tester.pumpWidget(_app(detail,
+          const ConversationActivityStrip(pollInterval: Duration(seconds: 1), maxPolls: 2, summaryTabVisible: false)));
       final waiting = _l10n(tester).processingConversationProgress;
       expect(find.text(waiting), findsOneWidget);
 
@@ -267,7 +267,8 @@ void main() {
       );
       addTearDown(detail.dispose);
 
-      await tester.pumpWidget(_app(detail, const ConversationActivityStrip(pollInterval: Duration(seconds: 1))));
+      await tester.pumpWidget(
+          _app(detail, const ConversationActivityStrip(pollInterval: Duration(seconds: 1), summaryTabVisible: false)));
       expect(find.text(_l10n(tester).processingConversationProgress), findsOneWidget);
 
       await tester.pump(const Duration(seconds: 1));
@@ -281,6 +282,94 @@ void main() {
 
       await tester.pump(const Duration(seconds: 3));
       expect(fetches, 2, reason: 'polling stops once the conversation is no longer processing');
+    });
+  });
+
+  group('One loader while the server processes the conversation', () {
+    ServerConversation processing({ConversationTileState? tile}) => ServerConversation(
+          id: 'detail-status',
+          createdAt: DateTime(2026, 12, 16, 12, 19),
+          structured: Structured('', '', emoji: ''),
+          status: ConversationStatus.processing,
+          v3: tile == null ? null : ConversationV3Fields(kind: 'conversation', tileState: tile),
+        );
+
+    // The page's layout: the strip sits above the tab's scroll view.
+    Widget page(ConversationDetailProvider detail, {required bool summaryTabVisible, bool v3 = false}) {
+      final body = Column(children: [
+        ConversationActivityStrip(
+            pollInterval: const Duration(seconds: 1), maxPolls: 2, summaryTabVisible: summaryTabVisible),
+        if (summaryTabVisible) const Expanded(child: CustomScrollView(slivers: [GetAppsWidgets()])),
+      ]);
+      final app = _app(detail, body);
+      if (!v3) return app;
+      return ChangeNotifierProvider<ConversationsV3Provider>.value(
+        value: ConversationsV3Provider(
+            fetchLive: () async => const ApiFailure(ApiProblem(ApiProblemKind.transport)),
+            uid: () => 'u1',
+            cached: 'u1:1'),
+        child: app,
+      );
+    }
+
+    void expectOneCentredLoader(String label) {
+      expect(find.byKey(const Key('summary_processing_state')), findsOneWidget);
+      expect(find.byType(OmiLoadingState), findsOneWidget);
+      expect(find.text(label), findsOneWidget);
+      expect(find.byKey(const Key('conversation_activity_strip')), findsNothing);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+    }
+
+    testWidgets('Summary tab: the centred loader alone says "Processing conversation…"', (tester) async {
+      final detail = _detail(processing());
+      addTearDown(detail.dispose);
+      await tester.pumpWidget(page(detail, summaryTabVisible: true));
+      expectOneCentredLoader(_l10n(tester).processingConversationProgress);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Summary tab on v3: the centred loader names the step, Transcribing… then Writing summary…',
+        (tester) async {
+      final detail = _detail(processing(tile: ConversationTileState.transcribing));
+      addTearDown(detail.dispose);
+      await tester.pumpWidget(page(detail, summaryTabVisible: true, v3: true));
+      expectOneCentredLoader('Transcribing…');
+      final loaderTop = tester.getTopLeft(find.byType(OmiLoadingState)).dy;
+
+      detail.setCachedConversation(processing(tile: ConversationTileState.writing));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expectOneCentredLoader('Writing summary…');
+      expect(tester.getTopLeft(find.byType(OmiLoadingState)).dy, loaderTop, reason: 'the loader does not move');
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Transcript tab: the strip still shows the step', (tester) async {
+      final detail = _detail(processing(tile: ConversationTileState.transcribing));
+      addTearDown(detail.dispose);
+      await tester.pumpWidget(page(detail, summaryTabVisible: false, v3: true));
+      expect(find.byKey(const Key('conversation_activity_strip')), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      expect(find.text('Transcribing…'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Summary tab: when the reads run out, Still working on it with Try Again still shows', (tester) async {
+      var fetches = 0;
+      final detail = _detail(processing(), fetch: (_) async {
+        fetches++;
+        return processing();
+      });
+      addTearDown(detail.dispose);
+      await tester.pumpWidget(page(detail, summaryTabVisible: true));
+      expect(find.byKey(const Key('conversation_activity_strip')), findsNothing);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump();
+      }
+      expect(fetches, 2, reason: 'the hidden strip keeps re-reading');
+      expect(find.byKey(const Key('conversation_activity_paused')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
     });
   });
 

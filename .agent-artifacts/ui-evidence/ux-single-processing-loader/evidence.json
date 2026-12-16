@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-summary-tab-single-loader.png",
+      "platform": "mobile-ios",
+      "description": "Summary tab of a conversation still transcribing: one centred loader naming the step, no progress bar above the tabs",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-transcript-tab-keeps-strip.png",
+      "platform": "mobile-ios",
+      "description": "Transcript tab of the same conversation: the activity strip under the tab row still shows Transcribing…",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
