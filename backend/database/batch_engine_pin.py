@@ -35,7 +35,9 @@ class EnginePin:
         # Sync custody is separate from an existing native reservation. A
         # closed ramp need not wait for another upload to drain that record.
         # Only absent (protected) or exactly True (external) are valid markers.
-        return self.admits_go and (EXTERNAL_PIN not in owner or owner[EXTERNAL_PIN] is True)
+        return self.engine in ('to_go', 'go', 'to_python') and (
+            EXTERNAL_PIN not in owner or owner[EXTERNAL_PIN] is True
+        )
 
     @property
     def merges_python(self) -> bool:

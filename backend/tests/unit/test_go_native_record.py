@@ -1154,7 +1154,7 @@ def test_race_b_only_the_owners_submit_path_may_hand_back_a_submitting_fence(mon
     assert store.rows[FENCE] == {}
 
 
-@pytest.mark.parametrize('engine', ['to_go', 'go'])
+@pytest.mark.parametrize('engine', ['to_go', 'go', 'to_python'])
 def test_external_pin_never_claims_native_audio_even_if_listed(cohort, monkeypatch, engine):
     store = store_with()
     store.rows[PIN].update(batch_engine=engine, go_batch_external=True)
@@ -1175,13 +1175,13 @@ def test_pin_changes_during_preparation_prevent_stale_claim(cohort, monkeypatch,
 @pytest.mark.parametrize(
     'engine,marker',
     [
-        ('to_python', {}),
-        ('to_python', {'go_batch_external': True}),
+        ('to_python', {'go_batch_external': None}),
+        ('to_python', {'go_batch_external': 1}),
         ('to_go', {'go_batch_external': False}),
         ('go', {'go_batch_external': 1}),
     ],
 )
-def test_native_reservation_does_not_open_reverse_or_malformed_fence(monkeypatch, engine, marker):
+def test_native_reservation_does_not_open_malformed_fence(monkeypatch, engine, marker):
     from config.batch_pipeline import Priority
     from config.policy import BatchUnitPolicy
     from database.batch_engine_pin import GoAdmissionRequired

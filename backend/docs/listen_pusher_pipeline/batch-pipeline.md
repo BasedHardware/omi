@@ -137,14 +137,14 @@ Its wall/RTF scenarios remain unqualified until the lead fills the timing table.
 
 ### Protected record custody
 
-Under `to_go` or `go`, Python may finish existing native `record_pending`
+Under `to_go`, `go` or `to_python`, Python may finish native `record_pending`
 reservations for protected and external (`go_batch_external=true`) owners,
 even after the percentage closes. Admission checks the owner, conversation,
 privacy generation, canonical record identity and current seal, then claims
 the ledger with the jobs. Partial pages also check the parent ledger.
-Under `go`, only native results may append to the Python log. Ordinary sync
-and WAL fences remain in force. The reverse seal (`to_python`) blocks both
-Python admission and merge until handback completes.
+Under `go` and `to_python`, only native results may append to the Python log.
+Ordinary sync and WAL fences remain in force. During `to_python`, ordinary
+Python admission and merge wait for sealed handback to complete.
 
 Only eligible listed protected owners with `GO_BATCH_NATIVE_RECORD_ROUTE=on`
 may submit native audio to Go. The claim rechecks the epoch, reservation and
