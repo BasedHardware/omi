@@ -45,6 +45,7 @@ import 'package:omi/services/wals/wal_ring_position.dart';
 import 'wal_index_inventory.dart';
 import 'package:omi/services/wals/wal_cold_history.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
+import 'package:omi/utils/hot_path.dart';
 import 'package:omi/utils/wal_index_worker.dart';
 import 'package:disk_space_2/disk_space_2.dart';
 import 'package:flutter/widgets.dart';
@@ -3956,6 +3957,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   }
 
   @override
+  @hotPath
   WalFrame onFrameCaptured(WalFrame frame, {String? captureRoot}) {
     final blockedMicrophone = _deviceId == 'phone-mic' &&
         (_pendantBlockedByStorage || _retentionRisk?.reason == 'disk_reserve') &&

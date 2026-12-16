@@ -21,6 +21,7 @@ extension _WalWorkingSet on LocalWalSyncImpl {
 
   /// Keys of ledger rows that a cold query would also return: rows started
   /// before the boundary (hydrated, or old rows that turned terminal this session).
+  @hotPath
   Set<String> _coldShadowKeys(int before) => {
         for (final wal in _ledgerRows)
           if (wal.timerStart < before) walRowKey(wal),

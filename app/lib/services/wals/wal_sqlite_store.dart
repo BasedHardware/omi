@@ -140,9 +140,13 @@ class WalSqliteStore {
 
   void dispose() => _db.dispose();
 
+  /// Row keys built on this isolate (one jsonEncode each), for the locked-minute budget test.
+  static int rowKeysForTesting = 0;
+
   /// Durable identity of an index row: owner + file for file-backed rows,
   /// otherwise the device-storage coordinates. Matches `WalIndexRebaser`.
   static String rowKey(Map<String, dynamic> row) {
+    rowKeysForTesting++;
     final path = row['file_path'];
     if (path is String && path.isNotEmpty) return jsonEncode(['f', row['owner_uid'], path]);
     return jsonEncode([

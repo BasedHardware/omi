@@ -981,6 +981,16 @@ checks:
     triggers: ["app/lib/**/*.dart", ".github/scripts/check_mobile_ui_isolate.py", ".github/scripts/test_check_mobile_ui_isolate.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "INV-PERF-1: extend #21517's shared ratchet with scoped input/provider listeners, build-time JSON/sorts and list-item layers; #23400's forced semantics must fail even in an existing file. #21323/#23018/#23278 supply harness and rebuild/paint context (app/docs/performance.md), not proof that every lexical pattern caused their regressions"
+  - id: mobile-battery-lint-tests
+    command: ["python3", ".github/scripts/test_check_mobile_battery.py"]
+    triggers: [".github/scripts/check_mobile_battery.py", ".github/scripts/test_check_mobile_battery.py", ".github/scripts/check_mobile_ui_isolate.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-9455: each battery rule fires on the 2026-12-16 defect shape (closure in a worker message, sync Documents scan in UI code, unstoppable poll, jsonEncode/hash in a hot path) and the allowlist can only shrink"
+  - id: mobile-battery-lint
+    command: ["python3", ".github/scripts/check_mobile_battery.py"]
+    triggers: ["app/lib/**/*.dart", "app/contracts/battery/**", ".github/scripts/check_mobile_battery.py", ".github/scripts/check_mobile_ui_isolate.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-9455: #28814/#28876 closure copies (33% of locked CPU), a SHA-256 plus jsonEncode per coverage lookup (11-17%), a 1.8 s synchronous Documents scan and hidden 2-15 s polls while locked were all lexically visible; whole-tree scan with a reviewed, shrinking allowlist"
   - id: mobile-l10n-arb-contract
     command: ["python3", "app/scripts/l10n.py", "check"]
     triggers: ["app/lib/l10n/*.arb", "app/scripts/l10n.py", ".github/checks-manifest.yaml"]

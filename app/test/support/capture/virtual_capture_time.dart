@@ -30,7 +30,10 @@ class FakeTimer implements Timer {
   DateTime _nextDeadline;
   int fires = 0;
 
-  FakeTimer._(Duration delay, this._interval, this._fire, this.label, DateTime start)
+  /// The app code that created this timer (`file Member`), when the scheduler records sites.
+  final String? site;
+
+  FakeTimer._(Duration delay, this._interval, this._fire, this.label, DateTime start, [this.site])
       : _nextDeadline = start.add(delay);
 
   @override
@@ -67,6 +70,15 @@ class ManualScheduler implements CaptureScheduling {
 
   ManualScheduler({required this.clock, this.maxTotalAdvance = const Duration(hours: 24), this.maxFires = 100000});
 
+  /// When true, every scheduler created from now on records which app code
+  /// created each timer ([FakeTimer.site]). Off by default: it reads a stack
+  /// trace per timer.
+  static bool recordSites = false;
+  final bool _recordSites = recordSites;
+
+  /// Sees every timer callback just before it runs.
+  void Function(FakeTimer timer)? onFire;
+
   @override
   Timer once(Duration delay, void Function() callback) =>
       _register(delay, null, () => _invoke(callback), 'once($delay)');
@@ -79,7 +91,7 @@ class ManualScheduler implements CaptureScheduling {
   }
 
   FakeTimer _register(Duration delay, Duration? interval, Object? Function() fire, String label) {
-    final t = FakeTimer._(delay, interval, fire, label, clock.now());
+    final t = FakeTimer._(delay, interval, fire, label, clock.now(), _recordSites ? appSite(StackTrace.current) : null);
     _timers.add(t);
     return t;
   }
@@ -156,7 +168,25 @@ class ManualScheduler implements CaptureScheduling {
       if (_fired > maxFires) {
         throw StateError('ManualScheduler exceeded $maxFires timer fires; runaway periodic loop?');
       }
+      onFire?.call(t);
       _trackCallbackResult(t._fire());
     }
   }
+}
+
+final _frame = RegExp(r'^#\d+\s+(\S+(?: \S+)*?) \(package:omi/([^:)]+)');
+
+// Scheduling wrappers that only forward a caller's timer.
+const _forwarders = {'services/capture/capture_lifetime.dart', 'services/capture/capture_seams.dart'};
+
+/// The first `package:omi/` frame of [trace] as `path Member`, skipping the
+/// scheduler, dart:async plumbing and scheduling wrappers; `unknown` when no
+/// app frame is present.
+String appSite(StackTrace trace) {
+  for (final line in trace.toString().split('\n')) {
+    final match = _frame.firstMatch(line);
+    if (match == null || _forwarders.contains(match.group(2))) continue;
+    return '${match.group(2)} ${match.group(1)!.replaceAll('<anonymous closure>', '<closure>')}';
+  }
+  return 'unknown';
 }

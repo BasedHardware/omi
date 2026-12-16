@@ -9,6 +9,7 @@ import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/batch_ring_proof.dart';
 import 'package:omi/services/wals/wal_frame_encoder.dart';
+import 'package:omi/utils/hot_path.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 
 /// A recoverable append journal in the EXISTING WAL wire format. All captured
@@ -290,6 +291,7 @@ class MobileBatchBuffer {
   /// [preserveAccountChangeFrames] is for the bounded account-change queue.
   /// During a rescan, journal those frames without consulting stale counts or
   /// enumerating Documents on the account cleanup path.
+  @hotPath
   bool append(
     List<int> payload, {
     required String uid,

@@ -1,0 +1,153 @@
+{
+  "comment": "SCA-9455 locked-minute battery budget, checked by test/perf/locked_minute_budget_test.dart. Counts are work done in 10 locked minutes with the pendant streaming at 50 packets/s, 250 recordings waiting to upload and the live conversation route open, at 6,800 uploaded recordings; every count must also be the same at 10 recordings (max_growth). Counts are exact and deterministic: budget = measured + 10% (at least 1); a zero budget means the work must not happen while locked.",
+  "how_to_update": "Run: flutter test test/perf/locked_minute_budget_test.dart --dart-define=OMI_LOCKED_MINUTE_REPORT=/tmp/counts.json. If the change is meant to do more locked work, raise that line's budget and measured value in test/perf/locked_minute_budget.json and say why in its comment and in the PR body; a reviewer has to agree. Lower budgets when work goes away. Never raise a zero budget without a battery-owner review (app/AGENTS.md, Battery).",
+  "counters": {
+    "isolate_messages": {
+      "budget": 201,
+      "measured": 182,
+      "comment": "Requests to the WAL SQLite workers (commits, reads). Before #28876/#28889 every save spawned a worker or sent a closure: 33% of locked CPU."
+    },
+    "isolate_message_bytes": {
+      "budget": 12474229,
+      "measured": 11340208,
+      "comment": "Plain-data bytes those requests copy to the worker. Each backlog upload batch commits about 186 changed backlog rows (~310 KB); a one-row capture commit is small."
+    },
+    "isolate_function_values": {
+      "budget": 0,
+      "measured": 0,
+      "comment": "Closures or non-plain objects inside a worker request. Must stay 0: a function value deep-copies everything it captures (the #28814 regression)."
+    },
+    "isolate_spawns": {
+      "budget": 46,
+      "measured": 41,
+      "comment": "Isolates started while locked: SQLite worker respawns plus offUiIsolate runs (each spawns a whole isolate)."
+    },
+    "isolate_closure_fallbacks": {
+      "budget": 0,
+      "measured": 0,
+      "comment": "offUiIsolate work that could not cross isolates and ran on the UI isolate instead. Must stay 0."
+    },
+    "sqlite_commits": {
+      "budget": 201,
+      "measured": 182,
+      "comment": "WAL index transactions (synchronous=FULL) while locked: about one per flush of pendant audio plus upload state changes."
+    },
+    "sqlite_reads": {
+      "budget": 0,
+      "measured": 0,
+      "comment": "Cold-history reads while locked. Must stay 0: the background-entry history read was 30% of locked CPU in M7."
+    },
+    "sqlite_other": {
+      "budget": 0,
+      "measured": 0,
+      "comment": "Other worker jobs (projections, retention fences, reference counts) while locked."
+    },
+    "directory_listings": {
+      "budget": 0,
+      "measured": 0,
+      "comment": "Directory scans on the UI isolate while locked. Must stay 0: a synchronous Documents scan froze the app for 1.8 s in M7."
+    },
+    "sync_fs_calls": {
+      "budget": 592,
+      "measured": 538,
+      "comment": "Synchronous file calls on the UI isolate (existsSync, lengthSync, writeAsBytesSync, ...): mostly WAL appends and receipt writes, about one per second of audio."
+    },
+    "coverage_key_hashes": {
+      "budget": 0,
+      "measured": 0,
+      "comment": "SHA-256 coverage keys hashed while locked (WalCoverageWaits.keyHashesForTesting). Must stay 0: a hash plus jsonEncode per lookup was 11-17% of locked CPU in M6B."
+    },
+    "row_key_json_encodes": {
+      "budget": 0,
+      "measured": 0,
+      "comment": "WalSqliteStore.rowKey calls on the UI isolate (one jsonEncode each). Must stay 0 while locked: per-row keys were 35% of the main thread in M7."
+    },
+    "preference_writes": {
+      "budget": 305,
+      "measured": 277,
+      "comment": "SharedPreferences writes (each one encodes and persists a value): ring custody progress, coverage waits, telemetry checkpoints."
+    },
+    "preference_write_bytes": {
+      "budget": 6401,
+      "measured": 5819,
+      "comment": "Bytes of those preference writes."
+    },
+    "timer_fires": {
+      "budget": 197,
+      "measured": 179,
+      "comment": "All timer callbacks while locked; timer_sites splits them by the code that created each timer."
+    },
+    "http_requests": {
+      "budget": 141,
+      "measured": 128,
+      "comment": "Upload attempts, job polls, process calls and any other HTTP while locked: the 250-recording backlog drains in the parked 150 s bursts."
+    },
+    "socket_connects": {
+      "budget": 0,
+      "measured": 0,
+      "comment": "Live socket (re)connects while locked. Must stay 0: a parked uplink never reconnects."
+    },
+    "socket_sends": {
+      "budget": 3100,
+      "measured": 3000,
+      "comment": "Live socket sends while locked: 100/s during the 30 s park debounce, then none. Each extra second of live audio is about 100 sends. Budget allows one extra second."
+    },
+    "analytics_events": {
+      "budget": 62,
+      "measured": 56,
+      "comment": "Analytics events queued while locked."
+    },
+    "park_bursts": {
+      "budget": 4,
+      "measured": 3,
+      "comment": "Parked upload bursts (one per 150 s once parked)."
+    },
+    "park_entry_seconds": {
+      "budget": 31,
+      "measured": 30,
+      "comment": "Seconds from lock until the live uplink parks; the debounce is 30 s. Never parking (M6B) or parking late (M7: 105 s) keeps the radio on."
+    }
+  },
+  "timer_sites": {
+    "services/wals/local_wal_sync.dart LocalWalSyncImpl.start": {
+      "budget": 81,
+      "measured": 73,
+      "comment": "WAL flush, drain and chunk timers that keep pendant audio durable while locked."
+    },
+    "services/capture/capture_continuity_watch.dart _CaptureContinuityWatch._syncContinuityWatch": {
+      "budget": 44,
+      "measured": 40,
+      "comment": "15 s capture continuity checkpoint (audit 2026-12-16 section 9: coalesce candidate)."
+    },
+    "providers/sync_provider.dart SyncProvider._scheduleWalUpdate": {
+      "budget": 24,
+      "measured": 21,
+      "comment": "Debounced Offline Sync refresh; the background interval coalesces WAL updates (was every 10 s in M7)."
+    },
+    "services/wals/pendant_ring_custody.dart PendantRingCustody._persistSoon": {
+      "budget": 22,
+      "measured": 20,
+      "comment": "Coalesced ring custody progress saves (3 s coalescing, audit section 9)."
+    },
+    "utils/wal_file_manager.dart WalFileManager._armLiveWalReceiptRetirement": {
+      "budget": 22,
+      "measured": 20,
+      "comment": "Live WAL receipt retirement pages after commits."
+    },
+    "services/capture/capture_wedge_monitor.dart CaptureWedgeMonitor.onCaptureSessionConnected": {
+      "budget": 2,
+      "measured": 1,
+      "comment": "Connected-session watchdog; ends when park closes the socket."
+    },
+    "services/capture/locked_uplink_park.dart LockedUplinkPark._armRecheck": {
+      "budget": 2,
+      "measured": 1,
+      "comment": "Park debounce recheck after the lock."
+    },
+    "services/capture/locked_uplink_park.dart LockedUplinkPark._park": {
+      "budget": 4,
+      "measured": 3,
+      "comment": "Parked 150 s upload burst timer."
+    }
+  }
+}

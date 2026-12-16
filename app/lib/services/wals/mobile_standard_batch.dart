@@ -11,6 +11,7 @@ import 'package:omi/services/wals/batch_ring_proof.dart';
 import 'package:omi/services/wals/mobile_batch_vad.dart';
 import 'package:omi/services/wals/sync_upload_batch.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/utils/hot_path.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 
 /// Routing owner for pendant Standard capture. No server capability, model,
@@ -194,6 +195,7 @@ class MobileStandardBatch {
 
   /// Called at the actual packet routing boundary, before ordinary safety WAL
   /// and WS delivery. A true return suppresses BOTH for exactly this packet.
+  @hotPath
   bool route(
     List<int> payload, {
     required BleAudioCodec codec,
