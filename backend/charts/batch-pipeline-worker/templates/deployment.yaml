@@ -254,11 +254,6 @@ spec:
             - {name: BATCH_PIPELINE_WORKER_AUDIENCE, value: {{ .Values.worker.audience | quote }}}
             # authorize-compute only, audience = this URL; empty keeps it on BATCH_PIPELINE_API_URL.
             - {name: BATCH_PIPELINE_ADMISSION_API_URL, value: {{ .Values.admissionApiUrl | quote }}}
-            # SCA-5987 PR B: speculative dispatch receipts; anything but "true" keeps the serial recheck.
-            # Preserved from the live Deployment where listed: only worker-env-primary moves it.
-            {{- if not (has "BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED" $preserveLiveEnv) }}
-            - {name: BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED, value: {{ .Values.dispatchReceiptsEnabled | quote }}}
-            {{- end }}
             # SCA-5987 PR C: lease-grant window for the submit recheck; anything but "15"/"60" rechecks every submit.
             # Preserved from the live Deployment where listed: only worker-env-primary moves it.
             {{- if not (has "BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS" $preserveLiveEnv) }}

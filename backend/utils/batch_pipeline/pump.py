@@ -20,10 +20,9 @@ from config.batch_pipeline import (
     admission_parallel_calls_enabled,
     dispatch_overlap_enabled,
     dispatch_grant_max_age_seconds,
-    dispatch_receipts_enabled,
     idle_poll_max_seconds,
 )
-from utils.batch_pipeline.dispatch_receipts import DispatchReceipts, GrantReceipts
+from utils.batch_pipeline.dispatch_receipts import GrantReceipts
 from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_enabled
 from utils.batch_pipeline.contracts import (
     BatchWorker,
@@ -52,7 +51,6 @@ from utils.executors import (
     admission_executor,
     create_task_with_read_origin,
     db_executor,
-    dispatch_receipt_executor,
     run_blocking,
     sync_executor,
 )
@@ -436,38 +434,8 @@ class Pump:
         return self.authorize_compute
 
     def _receipts_ineligible(self, leases: list[LeasedWork]) -> str | None:
-        """Why this flight takes no speculative receipts or grant window; None when it may (SCA-5987 PR B, C)."""
+        """Why this flight takes no grant window; None when it may (SCA-5987 PR C)."""
         return None
-
-    def _dispatch_receipts(self, leases: list[LeasedWork], lost: set[str]) -> DispatchReceipts | None:
-        """Per-flight speculative receipts for Python-fenced flights only; None keeps the serial path."""
-        if not dispatch_receipts_enabled():
-            return None
-        required = [v for v in leases if cap_dispatch_enabled(v.item.owner_id, 'batch') and not v.item.shadow]
-        if not required:
-            return None
-        reason = self._receipts_ineligible(leases)
-        send = getattr(self.authorize_compute, 'speculative', None)
-        process = getattr(self.worker, 'process_batch_deferred', self.worker.process_batch)
-        try:
-            accepts = 'dispatch_receipts' in inspect.signature(process).parameters
-        except (TypeError, ValueError):
-            accepts = False
-        if reason is not None or send is None or not accepts:
-            worker_metrics.dispatch_receipt('go_flight' if reason == 'go_flight' else 'fallback', len(required))
-            return None
-
-        def counted(call):
-            worker_metrics.dispatch_receipt_request()
-            return send(call)
-
-        return DispatchReceipts(
-            {v.item.segment_id: v for v in required},
-            counted,
-            # Off the admission pool: never queued ahead of a synchronous recheck.
-            dispatch_receipt_executor.submit,
-            lost=lambda segment: segment in lost,
-        )
 
     def _authorize_call(
         self,
@@ -906,7 +874,7 @@ class Pump:
                     """
                     selected = [v for v in leases if v.item.segment_id in segments]
                     if not isinstance(receipts, GrantReceipts):
-                        # Window off or not offered (PR B receipts included): this submit rechecks, and
+                        # Window off or not offered: this submit rechecks, and
                         # its grant age is observed here. With GrantReceipts the worker observes at assembly.
                         self._observe_grants(selected, grant_sent, lost)
                     receipt = {}
@@ -925,10 +893,7 @@ class Pump:
                     return {segment: (None if segment in permitted else held.get(segment, '')) for segment in segments}
 
                 dispatch_kwargs['authorize_dispatch'] = authorize_dispatch
-                # An open grant window takes precedence over PR B's speculative receipts.
-                receipts = self._grant_receipts(
-                    leases, grant_sent, lost, eligible=grant_window_eligible
-                ) or self._dispatch_receipts(leases, lost)
+                receipts = self._grant_receipts(leases, grant_sent, lost, eligible=grant_window_eligible)
                 if receipts is not None:
                     dispatch_kwargs['dispatch_receipts'] = receipts
             prepare = getattr(self.worker, 'prepare_first', None)
@@ -1063,7 +1028,7 @@ class Pump:
                 results = []
             finally:
                 if receipts is not None:
-                    # Late speculative answers never repopulate a closed flight.
+                    # A closed flight drops its grants.
                     receipts.close()
             result_map = {v.segment_id: v for v in results}
             for segment, result in result_map.items():

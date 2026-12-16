@@ -37,14 +37,8 @@ ALLOWLIST = {
         "- {name: BATCH_PIPELINE_ADMISSION_API_URL, value: {{ .Values.admissionApiUrl | quote }}}",
         re.compile(r"https://backend-(?:integration|sync)-hhibjajaja-uc\.a\.run\.app"),
     ),
-    # SCA-5987 PR B: speculative dispatch receipts; activation and rollback without an image roll.
-    "BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED": (
-        "dispatchReceiptsEnabled",
-        "- {name: BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED, value: {{ .Values.dispatchReceiptsEnabled | quote }}}",
-        re.compile(r"true"),
-    ),
     # SCA-5987 PR C: lease-grant validity window for the GPU submit recheck. Only 0, 15 and 60; the
-    # window stays off until David's recorded decision. Activation and rollback without an image roll.
+    # reviewed production value is David's 60 (2026-12-16). Activation and rollback without an image roll.
     "BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS": (
         "dispatchGrantMaxAgeSeconds",
         "- {name: BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS, value: {{ .Values.dispatchGrantMaxAgeSeconds | quote }}}",

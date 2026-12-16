@@ -125,7 +125,7 @@ async def test_window_on_hands_this_flights_grants_to_the_worker(monkeypatch, va
     started = time.monotonic()
     assert await flight(worker, client).run_once() == 3
     [grants] = worker.receipts
-    assert isinstance(grants, GrantReceipts) and grants.max_age == grants.use_age == int(value)
+    assert isinstance(grants, GrantReceipts) and grants.max_age == int(value)
     assert grants.closed
     for n in range(3):
         outcome, sent = grants.answer(f'unit{n}')
@@ -155,38 +155,6 @@ async def test_go_flights_never_take_grants(monkeypatch):
     client, worker = Counting(), GrantAware()
     assert await flight(worker, client, pump_class=GoFlight).run_once() == 3
     assert worker.receipts == [None] and len(client.calls) == 2
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('window_value', ['0', '60'])
-async def test_with_pr_b_receipts_on_the_window_wins_and_coverage_is_still_recorded(monkeypatch, window_value):
-    """Panel F1, F3: with BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED=true, N=0 still records grant
-    ages at the recheck, and N=60 hands GrantReceipts, not speculative receipts, to the worker."""
-    monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
-    monkeypatch.setenv('BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED', 'true')
-    monkeypatch.setenv(ENV, window_value)
-
-    class Speculative(Counting):
-        def speculative(self, leases):
-            return {'allowed': [], 'sync_required': [v.item.segment_id for v in leases]}
-
-    class Mixed(GrantAware):
-        def process_batch_deferred(self, items, *, authorize_dispatch=None, prepared=None, dispatch_receipts=None):
-            self.receipts.append(dispatch_receipts)
-            # Every row takes the synchronous path, as when no receipt backs it.
-            self.answers.append(authorize_dispatch({v.segment_id for v in items}))
-            return [WorkResult(v.segment_id, f'gs://synthetic/{v.segment_id}') for v in items]
-
-    client, worker = Speculative(), Mixed()
-    before = ages_observed()
-    assert await flight(worker, client).run_once() == 3
-    [receipts] = worker.receipts
-    if window_value == '60':
-        assert isinstance(receipts, GrantReceipts)
-        assert ages_observed() == before  # the worker observes at assembly
-    else:
-        assert not isinstance(receipts, GrantReceipts) and receipts is not None
-        assert ages_observed() - before == 3
 
 
 def test_window_off_coverage_counts_unknown_and_lost_and_never_fails(monkeypatch):
@@ -255,7 +223,7 @@ def grant_counts(monkeypatch):
 
 
 def grant_flow(granted, *, window=15, start=0.0, lost=None):
-    from tests.unit.test_batch_dispatch_receipts import Flow
+    from tests.unit.fixtures.grant_flow import Flow
 
     flow = Flow()
     flow.clock.now = start
@@ -265,7 +233,7 @@ def grant_flow(granted, *, window=15, start=0.0, lost=None):
 
 
 def work_items(*keys):
-    from tests.unit.test_batch_dispatch_receipts import item as unit
+    from tests.unit.fixtures.grant_flow import unit
 
     return [unit(key, 2.0 + n) for n, key in enumerate(keys)]
 
@@ -320,7 +288,7 @@ def test_a_lease_lost_while_waiting_for_a_siblings_call_never_launches(grant_cou
 def test_a_grant_that_expires_after_asr_is_rechecked_and_denied_before_diarization(grant_counts, when):
     """Margin r2 2: ASR launches inside the window; the grant expires before diarization, the
     synchronous check there denies, and nothing is diarized or persisted for that unit."""
-    from tests.unit.test_batch_dispatch_receipts import RATE, ProviderConfig
+    from tests.unit.fixtures.grant_flow import RATE, ProviderConfig
 
     flow, grants = grant_flow({'a': 0.0}, start=10.0)
     flow.holds['a'] = 'privacy_blocked'
@@ -363,7 +331,7 @@ def test_a_grant_that_expires_after_asr_is_rechecked_and_denied_before_diarizati
 def test_the_full_audio_retry_after_a_compacted_pass_is_fenced(grant_counts, monkeypatch):
     """Margin r2-ack 1: the compacted pass starts at 14 s (N=15) and returns empty at 16 s; the
     full-audio retry is fenced, denied, and nothing is persisted. One model call only."""
-    from tests.unit.test_batch_dispatch_receipts import item as unit
+    from tests.unit.fixtures.grant_flow import unit
 
     monkeypatch.setenv('BATCH_PIPELINE_DIARIZE_SPEECH_ONLY_ENABLED', 'true')
     flow, grants = grant_flow({'a': 0.0}, start=14.0)
@@ -460,7 +428,7 @@ def test_erase_inside_the_window_persists_nothing(moment):
     """A submit that skipped its recheck (allow without a call) and whose owner erased after the
     lease-time grant: the real ArtifactStore fence refuses, so there is no object and no WorkResult."""
     from diarizer.batch_pipeline import PipelineWorker
-    from tests.unit.test_batch_dispatch_receipts import Flow
+    from tests.unit.fixtures.grant_flow import Flow
     from tests.unit.test_batch_pipeline_artifacts import ProtectionContext, setup as artifact_setup
     from utils.batch_pipeline.contracts import Priority, WorkItem
 
@@ -525,3 +493,272 @@ def test_revocation_after_a_skipped_recheck_never_completes(monkeypatch, revocat
     job = client.rows[('batch_pipeline_dev_jobs', 'unit')]
     assert job['state'] != 'result_ready' and 'result' not in job
     assert not [key for key in client.rows if key[0] == 'batch_pipeline_dev_results']
+
+
+# ---- handoff, conversion and downstream cases carried over from PR B's receipt tests ----
+# (SCA-5987 PR E deleted the speculative receipt source; these exercise the same worker
+# machinery through GrantReceipts, at a 2.0 s window so the original clock arithmetic holds.)
+
+
+def test_the_handoff_bound_is_inclusive(grant_counts):
+    from tests.unit.fixtures.grant_flow import Flow, unit
+
+    flow = Flow()
+    flow.sync_delay = 2.0  # b's synchronous call ages a's grant to exactly the window
+    work = [unit('a'), unit('b')]
+    results = flow.worker().process_batch(
+        work, authorize_dispatch=flow.authorize, dispatch_receipts=flow.grants({'a': 0.0})
+    )
+    assert {r.outcome for r in results} == {'success'}
+    assert len(flow.events('asr')) == 1
+    assert 'too_old' not in grant_counts['window'] and grant_counts['window'].count('skipped') == 1
+
+
+def test_staggered_expiry_converts_the_fresh_row_too(grant_counts):
+    from tests.unit.fixtures.grant_flow import Flow, unit
+
+    flow = Flow()
+    flow.clock.now = 0.9
+    flow.sync_delay = 1.2  # b's call: at the gate a is 2.1 s old, c 1.2 s
+    work = [unit('a'), unit('b'), unit('c')]
+    results = flow.worker().process_batch(
+        work, authorize_dispatch=flow.authorize, dispatch_receipts=flow.grants({'a': 0.0, 'c': 0.9})
+    )
+    assert {r.outcome for r in results} == {'success'}
+    assert [event[1] for event in flow.events('sync')] == [('b',), ('a', 'b', 'c')]
+    assert sorted(grant_counts['window']) == ['converted', 'too_old', 'unknown']
+
+
+def test_refusal_rechecks_the_synchronous_rows_that_retry_too(grant_counts):
+    # PR B panel F3: b was admitted synchronously before the refused gate; the conversion call
+    # ages that admission, so b is rechecked with a before the retry launches.
+    from tests.unit.fixtures.grant_flow import Flow, unit
+
+    flow = Flow()
+    flow.sync_delay = 2.5
+    work = [unit('a'), unit('b')]
+
+    def authorize(segments):
+        decisions = flow.authorize(segments)
+        if len(flow.events('sync')) == 2:
+            decisions['b'] = 'privacy_blocked'  # erased during the conversion call
+        return decisions
+
+    results = flow.worker().process_batch(work, authorize_dispatch=authorize, dispatch_receipts=flow.grants({'a': 0.0}))
+    by_id = {r.segment_id: r for r in results}
+    assert by_id['b'] == HeldWork('b', reason='privacy_blocked')
+    assert [event[1] for event in flow.events('sync')] == [('b',), ('a', 'b')]
+    assert [event[1] for event in flow.events('asr')] == [(2.0,)]
+
+
+def test_a_lease_lost_during_the_conversion_call_never_reaches_the_retry(grant_counts):
+    from tests.unit.fixtures.grant_flow import Flow, unit
+
+    flow = Flow()
+    flow.sync_delay = 2.1
+    lost = set()
+    work = [unit('a', 2.0), unit('b', 3.0), unit('c', 4.0)]
+
+    def authorize(segments):
+        decisions = flow.authorize(segments)
+        if len(segments) > 1:
+            lost.add('b')  # the conversion call still answers allow
+        return decisions
+
+    results = flow.worker().process_batch(
+        work, authorize_dispatch=authorize, dispatch_receipts=flow.grants({'a': 0.0, 'b': 0.0}, lost=lost)
+    )
+    by_id = {r.segment_id: r for r in results}
+    assert by_id['b'] == HeldWork('b', reason='')
+    assert by_id['a'].outcome == by_id['c'].outcome == 'success'
+    assert [event[1] for event in flow.events('sync')] == [('c',), ('a', 'b', 'c')]
+    assert [sorted(event[1]) for event in flow.events('asr')] == [[2.0, 4.0]]
+
+
+def test_skips_are_counted_after_the_model_call_from_the_accepted_sample(grant_counts, monkeypatch):
+    # Nothing runs between the gate's sample and the model call: the count waits.
+    from tests.unit.fixtures.grant_flow import Flow, unit
+    from utils.batch_pipeline import worker_metrics
+
+    flow = Flow()
+    flow.sync_delay = 1.9
+
+    def slow(outcome, amount=1):
+        flow.log.append(('telemetry', outcome, flow.clock.now))
+        if outcome == 'skipped':
+            flow.clock.now += 0.5
+
+    monkeypatch.setattr(worker_metrics, 'dispatch_grant_window', slow)
+    work = [unit('a'), unit('b')]
+    flow.worker().process_batch(work, authorize_dispatch=flow.authorize, dispatch_receipts=flow.grants({'a': 0.0}))
+    launch = flow.log.index(flow.events('asr')[0])
+    assert flow.events('asr')[0][2] == 1.9  # launched at the accepted sample
+    assert 'skipped' in [event[1] for event in flow.log[launch:] if event[0] == 'telemetry']
+    assert 'skipped' not in [event[1] for event in flow.log[:launch] if event[0] == 'telemetry']
+
+
+def test_a_skip_is_counted_even_when_the_model_then_raises(grant_counts):
+    from types import SimpleNamespace
+
+    from tests.unit.fixtures.grant_flow import Flow, unit
+
+    flow = Flow()
+
+    def transcribe_batch(samples, before_launch=None):
+        if before_launch is not None:
+            before_launch()
+        raise RuntimeError('model failure after the handoff')
+
+    worker = flow.worker(words_providers={'parakeet': SimpleNamespace(transcribe_batch=transcribe_batch)})
+    worker.process_batch([unit('a')], authorize_dispatch=flow.authorize, dispatch_receipts=flow.grants({'a': 0.0}))
+    assert grant_counts['window'] == ['skipped']
+    assert not flow.events('sync')  # the failed unit takes no downstream check and never publishes
+
+
+def test_a_refused_gate_leaves_no_spend_record():
+    # Kept per Margin (PR E DESIGN: OK): a refusal before the model call records no spend.
+    from types import SimpleNamespace
+
+    from diarizer import asr_spend
+    from utils.batch_pipeline.dispatch_receipts import ReceiptRefused
+
+    pending = []
+    token = asr_spend._current.set(pending)
+    try:
+        torch = SimpleNamespace(
+            cuda=SimpleNamespace(
+                current_stream=lambda device: 'stream',
+                Event=lambda enable_timing: SimpleNamespace(record=lambda stream: None),
+            )
+        )
+        with pytest.raises(ReceiptRefused):
+            with asr_spend.measure(torch, SimpleNamespace(device='cuda'), 1):
+                raise ReceiptRefused(['a'])
+        assert pending == []
+        with pytest.raises(ValueError):
+            with asr_spend.measure(torch, SimpleNamespace(device='cuda'), 1):
+                raise ValueError('model failure keeps its spend record')
+        assert len(pending) == 1
+    finally:
+        asr_spend._current.reset(token)
+
+
+@pytest.mark.parametrize('packed', [False, True])
+@pytest.mark.parametrize('revocation', ['cancel', 'erase'])
+def test_unit_revoked_after_its_grant_backed_launch_is_held_before_downstream_work_even_after_a_refusal(
+    grant_counts, packed, revocation
+):
+    """a launches on its grant, b's later gate refuses (disabling grants), the flight stalls past
+    a's window, and a must still be stopped before any downstream GPU work."""
+    from types import SimpleNamespace
+
+    from tests.unit.fixtures.grant_flow import RATE, Flow, ProviderConfig, unit
+
+    flow = Flow()
+    work = [unit('a', 2.0), unit('b', 3.0)]
+    revoked = {'cancel': 'lease_lost', 'erase': 'privacy_blocked'}[revocation]
+    calls = []
+    attempts = []
+
+    class PackedModels:
+        def segment(self, samples_list):
+            return [('features', len(s)) for s in samples_list]
+
+        def vad_spans(self, samples, features):
+            return [(0, len(samples) / RATE)]
+
+        def diarize_many(self, entries):
+            calls.append(len(entries))
+            return [{'turns': []} for _ in entries]
+
+    def transcribe_batch(samples, before_launch=None):
+        attempts.append(len(samples))
+        if len(attempts) == 2:
+            flow.clock.now += 3.0  # b's handoff stalls past its grant: the gate refuses
+        if before_launch is not None:
+            before_launch()
+        flow.log.append(('asr', tuple(len(s) / RATE for s in samples), flow.clock.now))
+        if len(attempts) == 1:
+            flow.holds['a'] = revoked  # a is cancelled or erased right after its launch
+        return [[{'word': 'hello', 'timestamp': [0.1, 0.2]}] for _ in samples]
+
+    saved = {}
+    worker = flow.worker(
+        config=ProviderConfig(batch_size=1),
+        saved=saved,
+        words_providers={'parakeet': SimpleNamespace(transcribe_batch=transcribe_batch)},
+        flight_models=PackedModels() if packed else None,
+    )
+    results = worker.process_batch(
+        work, authorize_dispatch=flow.authorize, dispatch_receipts=flow.grants({'a': 0.0, 'b': 0.0})
+    )
+    by_id = {r.segment_id: r for r in results}
+    assert by_id['a'] == HeldWork('a', reason=revoked)
+    assert by_id['b'].outcome == 'success'
+    assert 'a' not in saved
+    diarized = [event[1] for event in flow.events('diarize')]
+    if packed:
+        assert calls == [1] and not diarized  # only b, synchronously admitted, enters the packed pass
+    else:
+        assert diarized == [3.0]
+    assert [event[1] for event in flow.events('sync')] == [('b',), ('a',)]  # b's conversion, a's fence
+    assert sorted(grant_counts['window']) == ['skipped', 'too_old']
+
+
+def test_left_context_from_another_custody_identity_is_never_grant_covered(grant_counts):
+    from tests.unit.fixtures.grant_flow import Flow, ProviderConfig, unit
+    from diarizer.batch_pipeline_context import custody_identity
+
+    flow = Flow()
+    first = replace(unit('a', 2.0, conversation_id='one'), owner_id='owner')
+    second = replace(unit('b', 2.0, conversation_id='two'), owner_id='owner', capture_at=102.0)
+    worker = flow.worker(
+        config=ProviderConfig(asr_left_context_seconds=1.0), stream_of=lambda work_item: 'capture:shared'
+    )
+    assert custody_identity(first) != custody_identity(second)
+    worker.process_batch(
+        [first, second], authorize_dispatch=flow.authorize, dispatch_receipts=flow.grants({'a': 0.0, 'b': 0.0})
+    )
+    # a launches on its grant; b's prefix is a's audio from another conversation.
+    assert [event[1] for event in flow.events('sync')] == [('b',)]
+    assert sorted(grant_counts['window']) == ['left_context_sync', 'skipped']
+    assert worker.counts['left_context'] == 1
+
+
+def test_left_context_from_the_same_custody_identity_keeps_its_grant(grant_counts):
+    from tests.unit.fixtures.grant_flow import Flow, ProviderConfig, unit
+
+    flow = Flow()
+    first = replace(unit('a', 2.0, conversation_id='one'), owner_id='owner')
+    second = replace(unit('b', 2.0, conversation_id='one'), owner_id='owner', capture_at=102.0)
+    worker = flow.worker(
+        config=ProviderConfig(asr_left_context_seconds=1.0), stream_of=lambda work_item: 'conversation:one'
+    )
+    worker.process_batch(
+        [first, second], authorize_dispatch=flow.authorize, dispatch_receipts=flow.grants({'a': 0.0, 'b': 0.0})
+    )
+    assert worker.counts['left_context'] == 1
+    assert not flow.events('sync')
+    assert grant_counts['window'] == ['skipped', 'skipped']
+
+
+def test_the_production_wrapper_receives_and_forwards_grants(monkeypatch):
+    # PR B panel F2: production wraps PipelineWorker in SynchronizedWorker.
+    from diarizer.batch_pipeline_runtime import SynchronizedWorker
+
+    monkeypatch.setenv(ENV, '60')
+    monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
+    seen = []
+
+    class Inner(GrantAware):
+        def process_batch_deferred(self, items, *, authorize_dispatch=None, prepared=None, dispatch_receipts=None):
+            seen.append(dispatch_receipts)
+            return []
+
+    wrapper = SynchronizedWorker(Inner(), synchronize=lambda: None)
+    pump = Pump(Scheduler(MemoryStore()), wrapper, authorize_compute=Counting())
+    grants = pump._grant_receipts([lease('a')], {'a': time.monotonic()}, set(), eligible=True)
+    assert isinstance(grants, GrantReceipts)
+    wrapper.process_batch_deferred([], dispatch_receipts=grants)
+    wrapper.process_batch_deferred([])
+    assert seen == [grants, None]
