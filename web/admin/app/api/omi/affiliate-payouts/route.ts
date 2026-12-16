@@ -186,12 +186,14 @@ export async function GET(request: NextRequest) {
     console.error(
       `[affiliate-payouts] GET ${action} failed: ${errorSummary(error)}`
     );
+    const permissionDenied =
+      error instanceof GoAffProError && error.permissionDenied;
     return authResult.json(
       {
-        error:
-          error instanceof GoAffProError && error.permissionDenied
-            ? GOAFFPRO_PERMISSION_MESSAGE
-            : "Unable to load payout information. Try refreshing.",
+        error: permissionDenied
+          ? GOAFFPRO_PERMISSION_MESSAGE
+          : "Unable to load payout information. Try refreshing.",
+        ...(permissionDenied ? { permission_denied: true } : {}),
         payout_holds: holds,
       },
       { status: 502 }
@@ -413,12 +415,14 @@ export async function POST(request: NextRequest) {
       console.error(
         `[affiliate-payouts] POST preflight failed: ${errorSummary(error)}`
       );
+      const permissionDenied =
+        error instanceof GoAffProError && error.permissionDenied;
       return authResult.json(
         {
-          error:
-            error instanceof GoAffProError && error.permissionDenied
-              ? GOAFFPRO_PERMISSION_MESSAGE
-              : "Could not verify payout details.",
+          error: permissionDenied
+            ? GOAFFPRO_PERMISSION_MESSAGE
+            : "Could not verify payout details.",
+          ...(permissionDenied ? { permission_denied: true } : {}),
           transfer_started: false,
         },
         { status: 502 }
