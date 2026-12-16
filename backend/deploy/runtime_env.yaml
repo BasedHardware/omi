@@ -1072,7 +1072,7 @@ environments:
             BATCH_READY_COUNT_CAP_ENABLED:
               value: 'true'
               category: ops_kill
-            BPP_CERT_MODE: {value: shadow, category: rollout}
+            BPP_CERT_MODE: {value: 'off', category: rollout}
             CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1517,7 +1517,7 @@ environments:
             BATCH_READY_COUNT_CAP_ENABLED:
               value: 'true'
               category: ops_kill
-            BPP_CERT_MODE: {value: shadow, category: rollout}
+            BPP_CERT_MODE: {value: 'off', category: rollout}
             CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1952,7 +1952,7 @@ environments:
             BATCH_READY_COUNT_CAP_ENABLED:
               value: 'true'
               category: ops_kill
-            BPP_CERT_MODE: {value: shadow, category: rollout}
+            BPP_CERT_MODE: {value: 'off', category: rollout}
             CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
               value: 'true'
               category: ops_kill
@@ -2362,7 +2362,7 @@ environments:
             BATCH_READY_COUNT_CAP_ENABLED:
               value: 'true'
               category: ops_kill
-            BPP_CERT_MODE: {value: shadow, category: rollout}
+            BPP_CERT_MODE: {value: 'off', category: rollout}
             CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
               value: 'true'
               category: ops_kill
@@ -4334,7 +4334,7 @@ environments:
             BATCH_READY_COUNT_CAP_ENABLED:
               value: 'true'
               category: ops_kill
-            BPP_CERT_MODE: {value: shadow, category: rollout}
+            BPP_CERT_MODE: {value: 'off', category: rollout}
             CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5072,7 +5072,7 @@ environments:
             BATCH_READY_COUNT_CAP_ENABLED:
               value: 'true'
               category: ops_kill
-            BPP_CERT_MODE: {value: shadow, category: rollout}
+            BPP_CERT_MODE: {value: 'off', category: rollout}
             CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5807,7 +5807,7 @@ environments:
             BATCH_READY_COUNT_CAP_ENABLED:
               value: 'true'
               category: ops_kill
-            BPP_CERT_MODE: {value: shadow, category: rollout}
+            BPP_CERT_MODE: {value: 'off', category: rollout}
             CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6496,7 +6496,7 @@ environments:
             BATCH_READY_COUNT_CAP_ENABLED:
               value: 'true'
               category: ops_kill
-            BPP_CERT_MODE: {value: shadow, category: rollout}
+            BPP_CERT_MODE: {value: 'off', category: rollout}
             CAPTURE_CLOCK_PREFIX_PROBE_ENABLED:
               value: 'true'
               category: ops_kill
