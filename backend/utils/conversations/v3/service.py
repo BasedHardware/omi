@@ -339,7 +339,8 @@ async def _derive_outline(
     keyed = {'key': key} if key != 'builder' else {}
     background_attempt = False
 
-    def record_attempt():
+    def record_attempt(route):
+        metrics.outline_routed(route)
         metrics.MODEL_CALLS.labels('outline').inc()
         metrics.outline_called(call_labels)
         report['outline_calls'] = report.get('outline_calls', 0) + 1
@@ -359,7 +360,7 @@ async def _derive_outline(
         budget_ms = _outline_flex_budget(group, flex_owner_deadline)
         if budget_ms < OUTLINE_MIN_FLEX_BUDGET_SECONDS * 1000:
             return 0
-        record_attempt()
+        record_attempt('flex')
         return budget_ms
 
     try:
@@ -389,12 +390,11 @@ async def _derive_outline(
                     await run_blocking(db_executor, leases.mark_llm_preemptible, uid, key, token, False)
             if content is None:
                 route = 'claim_refused'
-        metrics.outline_routed(route)
         if content is None:
             await end_priority.before_model_call(end_watch)
             if not await run_blocking(db_executor, store.outline_attempt, uid, token, fingerprint, **keyed):
                 return [{**entry, '_outline_failed': True} for entry in outline.fallback(group)], {}
-            record_attempt()
+            record_attempt(route)
             content = await leased_work(uid, key, token, llm_executor, models.outline, uid, messages)
     except RuntimeError as error:
         if str(error) != 'v3_lease_lifetime_exhausted':

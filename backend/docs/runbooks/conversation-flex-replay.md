@@ -137,10 +137,9 @@ outline cache, retains the conversation ID and projected title, and rearms
 notes. See `test_detail_open_recovers_terminal_flex_outline_with_summary_gating_off`
 in `tests/unit/test_conversations_v3_review.py`.
 
-The summary timeout cases end the background dispatch after one Flex attempt.
-Those cases model no summary publication, a missed deadline, and pending
-extraction. An explicit outline recovery does not recover the timed-out
-summary in this replay.
+The summary timeout cases spend the Standard reserve after the timed-out Flex
+attempt and publish the Standard answer. The timed-out Flex attempt stays in the
+record with indeterminate usage.
 
 ## Gateway readback
 
