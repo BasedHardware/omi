@@ -275,7 +275,9 @@ extension _CaptureUplinkPolicy on CaptureController {
       scheduling: _scheduling,
       now: _now,
       inputs: _lockedUplinkParkInputs,
-      nativeDisabled: () => !(Platform.isAndroid || Platform.isIOS) || NativeLockedBgPark.disabled,
+      nativeDisabled: () =>
+          !(Platform.isAndroid || Platform.isIOS || CaptureController.nativeParkForTesting) ||
+          NativeLockedBgPark.disabled,
       enterNative: _enterNativePark,
       exitNative: _exitNativePark,
       nativeRetryReady: _nativeParkRetryReady,
@@ -355,6 +357,14 @@ extension _CaptureUplinkPolicy on CaptureController {
         return _nativeParkRefused('session');
       }
       if (!PendantRingCustody.shared.canHandLiveToNativePark(device.id)) return _nativeParkRefused('proof', retry);
+      // The park's intentional socket stop skipped the close that revokes the connection-scoped Standard
+      // batch grant. Revoke it here: the open batch file ends before native owns the audio, and no later
+      // Dart frame can extend it past the native interval. A new socket grants a new batch.
+      final batch = _mobileStandardBatch;
+      _mobileStandardBatchAllowed = false;
+      batch?.authorize(false);
+      await batch?.buffer.pending;
+      if (!_captureSessionIsCurrent(token) || !_lockedPark.parked) return _nativeParkRefused('session');
       final codec = _localPreview.pendantCodec;
       final config = buildNativeBleStreamConfig(
         deviceId: device.id,

@@ -207,6 +207,10 @@ class CaptureController extends ChangeNotifier
   int? _announcedNoConversationGeneration;
   final CalendarCaptureGapMonitor? _calendarGapMonitor;
   MobileStandardBatch? _mobileStandardBatch;
+
+  /// Lets a host test enter native park, which otherwise runs only on Android and iOS.
+  @visibleForTesting
+  static bool nativeParkForTesting = false;
   bool _mobileStandardBatchAllowed = false;
   bool _mobileBatchOwnsSocketAudio = false;
   HomeRowTelemetry? homeRowTelemetry;
