@@ -132,16 +132,20 @@ class Prometheus:
         return self.telemetry.request(self.url, {"query": expression, "time": end})
 
 
-def vector(payload):
+def query_rows(payload, result_type):
     data = payload["data"]
     if (
         payload["status"] != "success"
         or payload.get("warnings")
-        or data["resultType"] != "vector"
+        or data["resultType"] != result_type
         or not isinstance(data["result"], list)
     ):
         raise ValueError("Incomplete Pusher Managed Prometheus response")
     return data["result"]
+
+
+def vector(payload):
+    return query_rows(payload, "vector")
 
 
 class IncompletePodTelemetry(ValueError):
@@ -199,12 +203,96 @@ class Observation:
     p95_ms: float
 
 
+@dataclass(frozen=True)
+class CandidateObservation(Observation):
+    pod_template_hash: str
+    cohort_pods: int
+
+
 def observe(start, pods):
     """Read a settled production window from each full-window serving Pusher pod."""
     end = start + WINDOW_SECONDS
     prometheus = Prometheus()
     selector = selector_for(pods)
     rows = vector(prometheus.query(http_query(selector), end))
+    if rows:
+        scrape_age(lambda expression: prometheus.query(expression, end), selector, pods)
+    return summarize(prometheus, start, selector, pods, rows, success_count_query(selector))
+
+
+def candidate_selector(pod_hash):
+    # PodMonitoring exports pod names, not the pod-template-hash label.
+    if not re.fullmatch("[a-z0-9]+", pod_hash):
+        raise PodCohortError("Invalid candidate ReplicaSet hash")
+    return f'{SELECTOR},pod=~"{WORKLOAD}-{pod_hash}-[a-z0-9]+"'
+
+
+def candidate_scrapes(rows, start, initial, survivors):
+    """Keep departed targets in the cohort, even when their last scrape is stale."""
+    end = start + WINDOW_SECONDS
+    samples = {}
+    times = set()
+    for row in rows:
+        pod = row["metric"]["pod"]
+        successful = [count(t) for t, value in row["values"] if count(value) == 1]
+        # A starting target with only failed scrapes has no counter series.
+        # Initial pods still have to appear in samples below.
+        if not successful:
+            continue
+        if pod in samples or len(successful) < 2:
+            raise IncompletePodTelemetry("Cannot measure candidate counter increases")
+        if (
+            pod in initial
+            and pod in survivors
+            and (
+                len(successful) < MIN_WINDOW_SAMPLES
+                or len(successful) != len(row["values"])
+                or end - successful[-1] > MAX_SAMPLE_AGE_SECONDS
+            )
+        ):
+            raise IncompletePodTelemetry("Incomplete full-window candidate scrapes")
+        samples[pod] = len(successful)
+        times.update(successful)
+    # Even complete turnover must leave continuous evidence through the window.
+    boundaries = [start, *sorted(times), end]
+    if not initial.issubset(samples) or any(b - a > MAX_SAMPLE_AGE_SECONDS for a, b in zip(boundaries, boundaries[1:])):
+        raise IncompletePodTelemetry("Missing candidate cohort scrapes")
+    return samples
+
+
+def coverage_query(selector):
+    # These three families have distinct label sets (status_class, none, le).
+    families = (METRIC, f"{LATENCY}_count", f"{LATENCY}_bucket")
+    counts = " or ".join(f"count_over_time({metric}{{{selector}}}[{WINDOW_MINUTES}m])" for metric in families)
+    return f"min by (pod, le) ({counts})"
+
+
+def observe_candidate(start, pod_hash, initial, survivors):
+    end = start + WINDOW_SECONDS
+    prometheus = Prometheus()
+    selector = candidate_selector(pod_hash)
+    window = f"{{{selector}}}[{WINDOW_MINUTES}m]"
+    # Range vectors include historical samples from targets no longer present.
+    scrapes = query_rows(prometheus.query(f"up{window}", end), "matrix")
+    if not scrapes:
+        raise NoRequestRows("No candidate scrapes")
+    samples = candidate_scrapes(scrapes, start, initial, survivors)
+    pods = set(samples)
+    # Check each bucket across pods so a missing histogram cannot silently
+    # exclude an evicted pod from the cohort p95.
+    coverage = {}
+    for row in vector(prometheus.query(coverage_query(selector), end)):
+        coverage.setdefault(row["metric"].get("le"), []).append(row)
+    if not {None, "+Inf"}.issubset(coverage) or any(pod_values(rows, pods) != samples for rows in coverage.values()):
+        raise IncompletePodTelemetry("Candidate metrics do not cover successful scrapes")
+    http = f"sum by (pod, status_class) (increase({METRIC}{window}))"
+    latency = f"sum by (pod) (increase({LATENCY}_count{window}))"
+    observation = summarize(prometheus, start, selector, pods, vector(prometheus.query(http, end)), latency)
+    return CandidateObservation(**asdict(observation), pod_template_hash=pod_hash, cohort_pods=len(pods))
+
+
+def summarize(prometheus, start, selector, pods, rows, latency_query):
+    end = start + WINDOW_SECONDS
     if not rows:
         raise NoRequestRows("No production Pusher request series in Managed Prometheus")
     by_class = status_counts(rows, pods)
@@ -213,8 +301,7 @@ def observe(start, pods):
     if requests < minimum:
         raise ValueError("Insufficient production Pusher request telemetry")
 
-    scrape_age(lambda expression: prometheus.query(expression, end), selector, pods)
-    latency_samples = sum(pod_values(vector(prometheus.query(success_count_query(selector), end)), pods).values())
+    latency_samples = sum(pod_values(vector(prometheus.query(latency_query, end)), pods).values())
     if latency_samples < minimum:
         raise ValueError("Insufficient production Pusher latency telemetry")
     p95_ms = 1000 * scalar(vector(prometheus.query(p95_query(selector), end)))
