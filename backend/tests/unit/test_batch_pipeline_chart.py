@@ -584,19 +584,20 @@ def test_dispatch_receipts_render_from_one_top_level_value():
     assert '{{- if not (has "BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED" $preserveLiveEnv) }}' in template
 
 
-def test_dispatch_grant_window_renders_off_in_production_and_only_the_cas_writer_moves_it():
-    # SCA-5987 PR C: no reviewed production window until David records one; unset rechecks every submit.
+def test_dispatch_grant_window_reviewed_at_60_in_production_and_only_the_cas_writer_moves_it():
+    # SCA-5987 PR C: David's recorded window is 60 s. A fresh render carries it; a live Deployment keeps
+    # its own value (preserveLiveEnv), so only worker-env-primary moves it. Unset rechecks every submit.
     key = 'BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS'
     result = render_prod()
     assert result.returncode == 0, result.stderr
-    assert {env[key] for env in worker_envs(result).values()} == {''}
-    window = render_prod('--set-string', 'dispatchGrantMaxAgeSeconds=60')
-    assert window.returncode == 0, window.stderr
-    assert {env[key] for env in worker_envs(window).values()} == {'60'}
+    assert {env[key] for env in worker_envs(result).values()} == {'60'}
+    unset = render_prod('--set-string', 'dispatchGrantMaxAgeSeconds=')
+    assert unset.returncode == 0, unset.stderr
+    assert {env[key] for env in worker_envs(unset).values()} == {''}
     base = yaml.safe_load((CHART / 'values.yaml').read_text())
     assert base['dispatchGrantMaxAgeSeconds'] == ''
     prod = yaml.safe_load((CHART / 'prod_omi_batch-pipeline-worker_values.yaml').read_text())
-    assert 'dispatchGrantMaxAgeSeconds' not in prod
+    assert prod['dispatchGrantMaxAgeSeconds'] == '60'
     assert key in prod['worker']['preserveLiveEnv']
     template = (CHART / 'templates/deployment.yaml').read_text()
     assert '{{- if not (has "BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS" $preserveLiveEnv) }}' in template
