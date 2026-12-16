@@ -99,6 +99,9 @@ Native: `ruby ios/test/batch_audio_energy_test.rb`.
 UI: `bash app/tool/perf_gate.sh` ([guide](integration_test/perf/README.md)); red blocks shipping.
 Heavy: `bash app/tool/perf_device_run.sh` ([never-uninstall guide](tool/perf/README.md)).
 
+### Battery
+Locked-phone cost is counted, never timed. Test per-item work at 10 and 6,800 recordings; nothing hidden runs while locked. `test/perf/locked_minute_budget_test.dart` fails on overage against `test/perf/locked_minute_budget.json`; `mobile-battery-lint` checks isolate closures, UI sync I/O, unpaused timers and `@hotPath` work. Raise a budget only with a reason in the PR. Rules, updating, five-question checklist: [battery guide](../.github/agent-docs/mobile-battery.md).
+
 ### Test Patterns
 - Mock singletons (SharedPreferencesUtil, AuthService, FirebaseAuth) since they aren't injectable
 - Capture seams/ownership: [C1 contract](lib/services/capture/OWNERSHIP.md); inject fakes.
