@@ -224,4 +224,41 @@ void main() {
       expect(syncWalCoverageIsPaced('/var/docs/audio_top level%20.bin'), isFalse);
     });
   });
+
+  group('drain-scan cost', () {
+    test('expired waits answer every WAL without hashing; live waits parse each name once', () async {
+      final waits = restart();
+      final key = WalCoverageWaits.bundleKey(device, url, [a, b]);
+      await waits.remember(owner, [a, b], key, null, 120);
+      final paths = ['/docs/audio_a.bin', '/docs/audio_b.bin', for (var i = 0; i < 500; i++) '/docs/other_$i.bin'];
+
+      WalCoverageWaits.lookupMissesForTesting = 0;
+      for (var pass = 0; pass < 3; pass++) {
+        expect(paths.where((p) => waits.isPacedFilePath(owner, p)), ['/docs/audio_a.bin', '/docs/audio_b.bin']);
+        expect(paths.where((p) => waits.recoveryDueForFilePath(owner, p)), isEmpty);
+      }
+      expect(WalCoverageWaits.lookupMissesForTesting, paths.length, reason: 'each name hashed and parsed once');
+
+      // Past every due time: the pacing check needs no lookup at all.
+      now = now.add(const Duration(minutes: 3));
+      final fresh = restart();
+      WalCoverageWaits.lookupMissesForTesting = 0;
+      expect(paths.where((p) => fresh.isPacedFilePath(owner, p)), isEmpty);
+      expect(WalCoverageWaits.lookupMissesForTesting, 0);
+      expect(fresh.hasTrackedFilePath(owner, '/docs/audio_a.bin'), isTrue);
+
+      // A retained file paces indefinitely after recovery, so the fast path must not skip it.
+      now = now.add(const Duration(hours: 24));
+      await fresh.retainLocally(owner, a);
+      expect(fresh.isPacedFilePath(owner, '/docs/audio_a.bin'), isTrue);
+      expect(fresh.isPacedFilePath(owner, '/docs/audio_b.bin'), isFalse);
+      expect(fresh.recoveryDueForFilePath(owner, '/docs/audio_b.bin'), isTrue);
+
+      // A changed wait invalidates the cached answers.
+      await fresh.clear(owner, [a], key);
+      expect(fresh.isPacedFilePath(owner, '/docs/audio_a.bin'), isFalse);
+      await fresh.remember(owner, [a], key, null, 60);
+      expect(fresh.isPacedFilePath(owner, '/docs/audio_a.bin'), isTrue);
+    });
+  });
 }

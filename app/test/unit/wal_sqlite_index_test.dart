@@ -257,6 +257,30 @@ void main() {
       await sync.stop();
     });
 
+    test('every SQLite job of a session runs on one persistent worker isolate', () async {
+      writeIndex('wals.json', [_row(1)]);
+      final worker = WalFileManager.sqliteWorkerForTesting;
+      final fallbacks = worker.fallbacksForTesting;
+      final spawns = worker.spawnCountForTesting;
+      await boot();
+      final rows = [for (var i = 0; i < 10; i++) _row(i)];
+      final sync = LocalWalSyncImpl(_Listener());
+      sync.testWals = rows;
+      for (final row in rows) {
+        row.retryCount = 1;
+        await sync.persistRetryMetadata(row);
+      }
+      for (final row in rows) {
+        row.retryCount = 2;
+      }
+      await Future.wait([for (final row in rows) sync.persistRetryMetadata(row)]);
+      final stored = await WalFileManager.loadWals();
+      expect(stored.map((w) => w.retryCount), everyElement(2));
+      expect(worker.spawnCountForTesting, spawns + 1, reason: 'boot, 20 commits and a read share one isolate');
+      expect(worker.fallbacksForTesting, fallbacks);
+      await sync.stop();
+    });
+
     test('rows keep the JSON index order: imports, updates and moved identities keep their place', () async {
       writeIndex('wals.json', [_row(3), _row(1), _row(2)]);
       await boot();
