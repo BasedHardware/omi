@@ -13,6 +13,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/api/cloudtasks/v2"
 	"google.golang.org/api/idtoken"
+	"google.golang.org/api/option"
 	gcs "google.golang.org/api/storage/v1"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
@@ -221,15 +222,21 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 	return store, privacy, docs, closeRuntime, nil
 }
 
-func openSessionOutbox(ctx context.Context, dispatch batchfollow.Dispatch, writer batchconv.SessionWriter) (batchfollow.SessionOutbox, error) {
+func openSessionOutbox(ctx context.Context, dispatch batchfollow.Dispatch, writer batchconv.SessionWriter, opts ...option.ClientOption) (batchfollow.SessionOutbox, error) {
 	outbox := batchfollow.SessionOutbox{Docs: writer.Docs, Count: writer.Count}
 	if dispatch.Queue != "" {
-		client, err := cloudtasks.NewService(ctx)
+		// Active Python outbox rows retain their short queue names. Resolve
+		// them in the same project and location as the configured queue.
+		parts := summaryQueuePath.FindStringSubmatch(dispatch.Queue)
+		if parts == nil {
+			return outbox, batchfollow.ErrConfiguration
+		}
+		client, err := cloudtasks.NewService(ctx, opts...)
 		if err != nil {
 			return outbox, errors.New("could not open session summary task adapter")
 		}
 		outbox.Policy.Default = dispatch
-		outbox.Tasks = &batchfollow.NamedTasks{Client: client}
+		outbox.Tasks = &batchfollow.NamedTasks{Client: client, Project: parts[1], Location: parts[2]}
 	}
 	return outbox, nil
 }
