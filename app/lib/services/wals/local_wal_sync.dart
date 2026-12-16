@@ -2818,13 +2818,19 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       return true;
     }
 
-    // Small concurrent batches: file I/O overlaps, and the isolate yields between batches.
-    const batchSize = 32;
+    // Small concurrent batches: file I/O overlaps, and the isolate yields between batches and
+    // every ~4 ms of single-row deletes, so a long sweep never holds a frame.
+    const batchSize = 25;
+    final slice = Stopwatch()..start();
     for (var start = 0; start < doomed.length; start += batchSize) {
       if (start > 0) await Future<void>.delayed(Duration.zero);
       if (!_isCurrent(generation)) break;
       final batch = <(Wal, String)>[];
       for (final wal in doomed.skip(start).take(batchSize)) {
+        if (slice.elapsedMilliseconds >= 4) {
+          await Future<void>.delayed(Duration.zero);
+          slice.reset();
+        }
         if (!stillDeletable(wal) || !tracked(wal)) continue;
         // Live-write receipts own their own retirement protocol: keep the single-row path for them.
         if (wal.liveFileWriteId != null) {
