@@ -66,8 +66,6 @@ List<OfflineRecording> groupOfflineRecordings(List<Wal> newestFirst, {required i
 class OfflineRecordingCache {
   List<Wal>? _source;
   List<OfflineRecording> _rows = const [];
-  int _attention = 0;
-  int get attentionCount => _attention;
   Map<RecordingSection, List<OfflineRecording>> _sections = const {};
 
   List<OfflineRecording> update(List<Wal> newestFirst, {required int nowSeconds}) {
@@ -75,9 +73,7 @@ class OfflineRecordingCache {
       _source = newestFirst;
       _rows = groupOfflineRecordings(newestFirst, nowSeconds: nowSeconds);
       _sections = {};
-      _attention = 0;
       for (final row in _rows) {
-        if (isAttentionSyncState(row.first.syncDisplayState)) _attention++;
         (_sections[_section(row.first)] ??= []).add(row);
       }
     }

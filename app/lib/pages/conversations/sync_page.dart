@@ -656,8 +656,8 @@ class _SyncPageState extends State<SyncPage> {
           : l.syncCardProcessing;
       subtitle = l.syncProcessingBackgroundHint;
     } else if (syncProvider.needsAttentionWalsCount > 0) {
-      title =
-          '${l.activityNeedsAttention} · ${l.captureRecordingsCount(_failed.attentionCount + _pending.attentionCount)}';
+      // Failed lists every grouped attention recording, so it is the one count (Pending lists them too).
+      title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(_failed.rows.length)}';
     } else if (audio.hasWaiting && pipeline.state == AudioPipelineState.notUploading) {
       // A server or account error, named as one; Sync stays available for a deliberate retry.
       title = l.uploadsNotGoingThrough;
@@ -846,7 +846,8 @@ class _SyncPageState extends State<SyncPage> {
         final now = clock.now().millisecondsSinceEpoch ~/ 1000;
         _pending.update(views.legacyPending, nowSeconds: now);
         _synced.update(views.synced, nowSeconds: now);
-        _failed.update(views.corrupted, nowSeconds: now);
+        // Exhausted uploads stay stored as missing; Failed reads the same attention view as the heading.
+        _failed.update(views.attention, nowSeconds: now);
         return Scaffold(
           appBar: AppBar(
             leading: const OmiBackButton(),
