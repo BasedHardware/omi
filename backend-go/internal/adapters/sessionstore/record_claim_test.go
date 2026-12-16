@@ -27,7 +27,7 @@ func TestNativeClaimOnlyPullsEligiblePredecessors(t *testing.T) {
 	// 105 wins the seed by receipt time, but 103 starts the foreground pack.
 	// 100 is platform-funded, 101 isn't due and 104 is not a predecessor.
 	ctx := t.Context()
-	if _, err := s.pool.Exec(ctx, `
+	if _, err = s.pool.Exec(ctx, `
 		UPDATE queue_tenants SET entitlement_check_at=now();
 		UPDATE session_chunks SET
 			received_at=to_timestamp(CASE capture_start_s WHEN 105 THEN 200 WHEN 103 THEN 201 ELSE 2000 END),
