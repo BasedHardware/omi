@@ -3007,7 +3007,6 @@ environments:
       env:
         DREAM_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
         LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
-        LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX: {value: 'on', category: rollout}
         LLM_GATEWAY_FLEX_FIRST_LANES: {value: 'omi:auto:memory-l1', category: rollout}
         FIRESTORE_DATABASE_ID:
           value: omi-uc1

@@ -13,9 +13,6 @@ overlay:
     env:
       # SCA-6906: keep in sync with prod_omi_llm_gateway_values.yaml. Use 'off' to roll back.
       LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
-      # SCA-6906: background V3 summaries try Flex inside their 57s budget with the 42s Standard reserve.
-      # Rollback: 'off' here and in the chart.
-      LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX: {value: 'on', category: rollout}
       # Margin 2026-12-10: conv-structure stays Standard-only (SCA-3599); only memory-l1 is a Flex-first lane.
       # Rollback: 'off' (no Flex-first lane) here and in the chart.
       LLM_GATEWAY_FLEX_FIRST_LANES: {value: 'omi:auto:memory-l1', category: rollout}
