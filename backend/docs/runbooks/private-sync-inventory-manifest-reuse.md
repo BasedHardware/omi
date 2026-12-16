@@ -20,7 +20,7 @@ inventory moved from `utils.executors:_tracked` to
 `utils.batch_pipeline.live:list_admission_chunks` and
 `utils.batch_pipeline.record_partial:list_partial_chunks`. Retained reads
 formerly grouped under `live:retained_record_units` now name the consumer,
-including `live:next_admission_unit`, `record_partial:collect`,
+including `live:next_admission_unit`, `record_partial_audio:missing_units`,
 `record_gap_fill:retained_end`, `record_lease_append:retain` and repair
 callers. A disappearing old label alone measures no savings.
 
