@@ -451,6 +451,8 @@ def world(monkeypatch, request):
         pytest.skip('requires a loopback Firestore emulator')
     for name, value in _production_settings().items():
         monkeypatch.setenv(name, value)
+    # Compare the legacy experiment arms through the outline policy kill switch.
+    monkeypatch.setenv('OMI_V3_OUTLINE_POLICY', 'off')
     monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://tasks.example.test')
     monkeypatch.setenv('SYNC_TASKS_PROJECT', 'demo-outline-keep-stored')
     monkeypatch.setenv('SYNC_TASKS_LOCATION', 'us-central1')

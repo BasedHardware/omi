@@ -37,34 +37,37 @@ func (s *Store) ClaimGPU(ctx context.Context, limit, backfill int, maxSeconds fl
 	return s.claim(ctx, session.GPU, limit, backfill, maxSeconds, lease, maxAttempts)
 }
 
+// Queue age is fixed at intake. Never promote a chunk into reserved capacity,
+// even when its capture clock would put it in the foreground.
+const foreground = `($7::boolean OR EXTRACT(EPOCH FROM c.received_at)-c.capture_end_s <= 900 AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false))`
+
 func (s *Store) claim(ctx context.Context, route session.Route, limit, backfill int, maxSeconds float64, lease time.Duration, maxAttempts int) ([]Lease, error) {
 	rows, err := s.pool.Query(ctx, `WITH expired AS (
         UPDATE session_chunks c SET state='failed',lease_until=NULL,settled_at=statement_timestamp()
         WHERE c.route=$1 AND (
             c.state='reserved' AND c.authorized_at IS NULL AND c.lease_until<=statement_timestamp() AND c.attempts >= $6
-            OR c.state='pending' AND (c.allowance_deadline<=statement_timestamp() OR c.attempts >= $6))
+            OR c.state='pending' AND (c.allowance_deadline<=statement_timestamp() OR NOT `+parkedChunk+` AND c.attempts >= $6))
     ), seed AS (
-		SELECT c.uid,c.session_id,COALESCE(c.metadata->'fresh'='true'::jsonb,false) AS fresh,
+		SELECT c.uid,c.session_id,COALESCE(c.metadata->'fresh'='true'::jsonb,false) AS fresh, `+foreground+` AS foreground,
 		  t.entitlement_check_at IS NOT NULL AS held
 		FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t USING(uid)
 		WHERE s.deleted_at IS NULL AND c.route=$1 AND c.capture_end_s-c.capture_start_s <= $3
 		  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)
-		  AND c.ready_at <= statement_timestamp() AND c.authorized_at IS NULL AND c.attempts < $6
-          AND (c.allowance_deadline IS NULL OR c.allowance_deadline>statement_timestamp())
+		  AND c.ready_at <= statement_timestamp() AND c.allowance_deadline IS NULL AND c.authorized_at IS NULL AND c.attempts < $6
 		  AND (c.state='pending' OR (c.state='reserved' AND c.lease_until<=statement_timestamp()))
 		AND ($1<>'gpu' OR t.entitlement_check_at IS NULL OR COALESCE(c.metadata->>'funding'='byok',false))
-        AND ($5::int>0 OR c.metadata->'fresh'='true'::jsonb)
-		ORDER BY fresh DESC,c.received_at,c.chunk_key LIMIT 1
+        AND ($5::int>0 OR (c.metadata->'fresh'='true'::jsonb AND `+foreground+`))
+		ORDER BY foreground DESC,fresh DESC,c.received_at,c.chunk_key LIMIT 1
+		FOR UPDATE OF c SKIP LOCKED
 	), packed AS (
 		SELECT c.uid,c.chunk_key FROM session_chunks c JOIN seed USING(uid,session_id)
 		WHERE c.route=$1 AND c.capture_end_s-c.capture_start_s <= $3
-		  AND c.ready_at <= statement_timestamp() AND c.authorized_at IS NULL AND c.attempts < $6
-          AND (c.allowance_deadline IS NULL OR c.allowance_deadline>statement_timestamp())
+		  AND c.ready_at <= statement_timestamp() AND c.allowance_deadline IS NULL AND c.authorized_at IS NULL AND c.attempts < $6
 		  AND (c.state='pending' OR (c.state='reserved' AND c.lease_until<=statement_timestamp()))
-		AND COALESCE(c.metadata->'fresh'='true'::jsonb,false)=seed.fresh
+		AND COALESCE(c.metadata->'fresh'='true'::jsonb,false)=seed.fresh AND `+foreground+`=seed.foreground
 		AND ($1<>'gpu' OR NOT seed.held OR COALESCE(c.metadata->>'funding'='byok',false))
 		ORDER BY c.capture_start_s,c.chunk_key
-		LIMIT (SELECT CASE WHEN fresh THEN $2::int ELSE LEAST($2::int,$5::int) END FROM seed)
+		LIMIT (SELECT CASE WHEN fresh AND foreground THEN $2::int ELSE LEAST($2::int,$5::int) END FROM seed)
 		FOR UPDATE OF c SKIP LOCKED
 	), claimed AS (
 		UPDATE session_chunks c SET state='reserved',allowance_deadline=NULL,attempts=c.attempts+1,reservation=nextval('session_claim_token')::text,
@@ -73,7 +76,7 @@ func (s *Store) claim(ctx context.Context, route session.Route, limit, backfill 
 		RETURNING c.*
 	)
 	SELECT `+chunkColumns+`,c.reservation::bigint,c.lease_until,c.attempts FROM claimed c ORDER BY c.capture_start_s,c.chunk_key`,
-		route, limit, maxSeconds, lease.Microseconds(), backfill, maxAttempts)
+		route, limit, maxSeconds, lease.Microseconds(), backfill, maxAttempts, s.DisableAmbientIdleOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -105,6 +108,16 @@ func (s *Store) Heartbeat(ctx context.Context, a queue.Admitting, key session.Id
 	return until, err
 }
 
+// Holds may outlive funding eligibility, but never the lease or privacy fence.
+const liveComputeReservation = `c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3 AND c.state='reserved'
+		  AND c.lease_until>statement_timestamp()
+		  AND s.uid=c.uid AND s.session_id=c.session_id AND s.deleted_at IS NULL
+		  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)`
+
+// Admission and dispatch must check the same lease and current policy.
+const activeComputeReservation = liveComputeReservation + `
+          AND (c.route<>'gpu' OR COALESCE(c.metadata->>'funding'='byok',false) OR EXISTS (SELECT FROM queue_tenants t WHERE t.uid=c.uid AND t.entitlement_check_at IS NULL))`
+
 // Authorize is a one-shot grant. A repeated call, including a retry after an
 // ambiguous response, cannot return another grant.
 func (s *Store) Authorize(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string) (bool, error) {
@@ -112,13 +125,23 @@ func (s *Store) Authorize(ctx context.Context, a queue.Admitting, key session.Id
 		return false, err
 	}
 	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET authorized_at=statement_timestamp()
-		FROM sessions s WHERE c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3 AND c.state='reserved'
-		  AND c.lease_until>statement_timestamp() AND c.authorized_at IS NULL
-		  AND s.uid=c.uid AND s.session_id=c.session_id AND s.deleted_at IS NULL
-		  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)
-          AND (c.route<>'gpu' OR COALESCE(c.metadata->>'funding'='byok',false) OR EXISTS (SELECT FROM queue_tenants t WHERE t.uid=c.uid AND t.entitlement_check_at IS NULL))`,
+		FROM sessions s WHERE c.authorized_at IS NULL AND `+activeComputeReservation,
 		a.Tenant(), key, token)
 	return tag.RowsAffected() == 1, err
+}
+
+// RecheckGPU validates a previously granted reservation without granting,
+// renewing or settling it. Unpaid reservations cannot dispatch.
+func (s *Store) RecheckGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string) (bool, error) {
+	if err := a.Err(); err != nil {
+		return false, err
+	}
+	var valid bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (
+        SELECT FROM session_chunks c, sessions s
+        WHERE c.route='gpu' AND c.authorized_at IS NOT NULL AND `+activeComputeReservation+`)`,
+		a.Tenant(), key, token).Scan(&valid)
+	return valid, err
 }
 
 // ExpireAuthorized settles abandoned paid reservations once, even if no
@@ -127,12 +150,20 @@ func (s *Store) Authorize(ctx context.Context, a queue.Admitting, key session.Id
 func (s *Store) ExpireAuthorized(ctx context.Context) error {
 	_, err := s.pool.Exec(ctx, `WITH expired AS (
 		UPDATE session_chunks c SET state='failed',lease_until=NULL,settled_at=statement_timestamp(),paid=true
-		WHERE state='reserved' AND authorized_at IS NOT NULL AND lease_until<=statement_timestamp()
+		WHERE state='reserved' AND authorized_at IS NOT NULL AND lease_until<=statement_timestamp() AND result IS NULL
 		RETURNING uid,`+byokChunk+` AS byok
 	)
 	INSERT INTO owner_usage(uid,paid_calls) SELECT uid,count(*) FROM expired WHERE NOT byok GROUP BY uid ORDER BY uid
 	ON CONFLICT(uid) DO UPDATE SET paid_calls=owner_usage.paid_calls+excluded.paid_calls`)
-	return err
+	if err != nil {
+		return err
+	}
+	for {
+		recovered, err := s.ReplayVendorReceipt(ctx, "")
+		if !recovered || err != nil {
+			return err
+		}
+	}
 }
 
 // Release can only reopen a reservation that never crossed the paid boundary.
@@ -143,6 +174,20 @@ func (s *Store) Release(ctx context.Context, a queue.Admitting, key session.Idem
 	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks SET state='pending',reservation=NULL,reserved_at=NULL,
 		lease_until=NULL,ready_at=statement_timestamp()+$4::bigint*interval '1 microsecond'
 		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND authorized_at IS NULL`,
+		a.Tenant(), key, token, after.Microseconds())
+	return tag.RowsAffected() == 1, err
+}
+
+// DeferAuthorizedGPU parks a held dispatch without charging the attempt.
+// Only GPU work has no external vendor call to reconcile after a grant.
+func (s *Store) DeferAuthorizedGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, after time.Duration) (bool, error) {
+	if err := a.Err(); err != nil {
+		return false, err
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET state='pending',reservation=NULL,reserved_at=NULL,
+		lease_until=NULL,authorized_at=NULL,attempts=c.attempts-1,
+		ready_at=statement_timestamp()+$4::bigint*interval '1 microsecond'
+		FROM sessions s WHERE c.route='gpu' AND c.authorized_at IS NOT NULL AND `+liveComputeReservation,
 		a.Tenant(), key, token, after.Microseconds())
 	return tag.RowsAffected() == 1, err
 }
@@ -159,8 +204,7 @@ func (s *Store) FailGPU(ctx context.Context, a queue.Admitting, key session.Idem
         reservation=NULL,reserved_at=NULL,lease_until=NULL,authorized_at=NULL,
         ready_at=statement_timestamp()+LEAST(600, 5 * (1 << LEAST(GREATEST(attempts-1,0),7))) * interval '1 second'
         FROM sessions s
-        WHERE c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3 AND c.state='reserved' AND c.route='gpu'
-          AND c.lease_until>statement_timestamp() AND s.uid=c.uid AND s.session_id=c.session_id AND s.deleted_at IS NULL
+        WHERE c.route='gpu' AND `+liveComputeReservation+`
         RETURNING c.state`, a.Tenant(), key, token, maxAttempts, terminal).Scan(&state)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = session.ErrLease

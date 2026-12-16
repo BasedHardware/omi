@@ -1,15 +1,18 @@
+import asyncio
+import contextvars
 from utils.mcp_dates import local_date_window, rest_datetime_window, localize_timestamps
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Sequence, Union
+from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple, Union
 
 from utils.external_list_reads import ExternalListCacheRoute, cached_external_list, lever_enabled
 from utils.other.list_budget import (
+    LIST_READ_MIN_PAGE_SECONDS,
     ListReadBudget,
     ListReadBudgetExhausted,
     finish_list_budget,
     list_read_budget_for_request,
 )
-from utils.executors import postprocess_executor
+from utils.executors import conversation_list_executor, postprocess_executor
 
 from fastapi import APIRouter, HTTPException, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse
@@ -33,7 +36,9 @@ from utils.apps import update_personas_async
 from utils.llm.memories import identify_category_for_memory
 from utils.memory.memory_service import fetch_memory_dict
 from dependencies import (
+    ApiKeyAuth,
     require_mcp_scope,
+    require_mcp_scope_auth,
     get_current_user_id,
     get_mcp_memory_default_memory_read_context,
     get_mcp_memory_default_memory_write_context,
@@ -47,6 +52,8 @@ from utils.memory.product_authorization import (
     authorize_memory_external_default_memory_write,
 )
 from utils.mcp_memories import (
+    McpVerifiedAuth,
+    build_mcp_default_memory_read_context,
     parse_mcp_bool,
     parse_mcp_datetime,
     parse_mcp_int,
@@ -110,6 +117,10 @@ router = APIRouter(route_class=_McpRoute)
 # uses memories.read but does not read canonical memories or require a grant.
 get_uid_with_mcp_memories_read = require_mcp_scope(TOOL_REQUIRED_SCOPE["get_user_profile"])
 get_uid_with_mcp_conversations_read = require_mcp_scope(TOOL_REQUIRED_SCOPE["get_conversations"])
+get_uid_with_mcp_conversations_list_read = require_mcp_scope(
+    TOOL_REQUIRED_SCOPE["get_conversations"], auth_timeout_route="mcp_conversations"
+)
+get_auth_with_mcp_conversations_read = require_mcp_scope_auth(TOOL_REQUIRED_SCOPE["get_daily_summaries"])
 get_uid_with_mcp_action_items_read = require_mcp_scope(TOOL_REQUIRED_SCOPE["get_action_items"])
 get_uid_with_mcp_action_items_write = require_mcp_scope(TOOL_REQUIRED_SCOPE["create_action_item"])
 get_uid_with_mcp_goals_read = require_mcp_scope(TOOL_REQUIRED_SCOPE["get_goals"])
@@ -573,8 +584,17 @@ class ListedConversationWithTranscript(FullConversation):
     transcript_error: Optional[str] = None
 
 
-@router.get("/v1/mcp/conversations", response_model=List[SimpleConversation], tags=["mcp"])
-def get_conversations(
+@router.get(
+    "/v1/mcp/conversations",
+    response_model=List[SimpleConversation],
+    tags=["mcp"],
+    description=(
+        "Newest-first conversation cards. A page cut by the request read budget returns 200 with "
+        "X-Omi-List-Truncated: true and X-Next-Cursor for the next position; an empty truncated page "
+        "means the caller should retry the same position."
+    ),
+)
+async def get_conversations(
     response: Response,
     request: Request = None,
     start_date: Optional[datetime] = None,
@@ -586,7 +606,7 @@ def get_conversations(
     updated_since: Optional[str] = None,
     timezone: Optional[str] = None,
     include_transcript: bool = False,
-    uid: str = Depends(get_uid_with_mcp_conversations_read),
+    uid: str = Depends(get_uid_with_mcp_conversations_list_read),
 ):
     logger.info(
         f"get_conversations {uid} {limit} {offset} {start_date} {end_date} {categories} "
@@ -615,40 +635,65 @@ def get_conversations(
         raise HTTPException(status_code=400, detail=f"Invalid category {str(e)}")
 
     budget = list_read_budget_for_request(request, route='mcp_conversations')
-    try:
-        start_date, end_date, zone = rest_datetime_window(uid, start_date, end_date, timezone)
+    start_dt, end_dt, zone = rest_datetime_window(uid, start_date, end_date, timezone)
+
+    def read_page() -> Tuple[Union[List[SimpleConversation], JSONResponse], Optional[str]]:
+        # Every row read, projection and card conversion stays on one worker of
+        # the conversation-list bulkhead, under the request budget.
         page, next_cursor = mcp_conversation_handlers.conversation_cards_page_core(
             uid,
             limit=limit,
             offset=offset,
             cursor_token=cursor,
-            start_dt=start_date,
-            end_dt=end_date,
+            start_dt=start_dt,
+            end_dt=end_dt,
             categories=category_list,
             cursor_kind="rest_get_conversations",
             extra_field_paths=_REST_CONVERSATION_EXTRA_FIELD_PATHS,
             budget=budget,
         )
+        if include_transcript:
+            return (
+                _conversations_with_transcripts(
+                    uid,
+                    page,
+                    next_cursor,
+                    zone=zone,
+                    start_date=start_dt,
+                    end_date=end_dt,
+                    categories=category_list,
+                    budget=budget,
+                    cursor=cursor,
+                    offset=offset,
+                ),
+                None,
+            )
+        return _card_list_payload(page, zone), next_cursor
+
+    try:
+        payload, next_cursor = await _list_page_within_budget(read_page, budget)
     except ToolExecutionError as e:
         raise _http_error_from_tool_error(e)
-    if include_transcript:
-        return _conversations_with_transcripts(
-            uid,
-            page,
-            next_cursor,
-            zone=zone,
-            start_date=start_date,
-            end_date=end_date,
-            categories=category_list,
-            budget=budget,
-            cursor=cursor,
-            offset=offset,
+    except ListReadBudgetExhausted:
+        # The budget was already spent (or the bulkhead could not start the
+        # page) before a single card was admitted. The contract for that case
+        # is the same as an empty truncated page, never the middleware's
+        # bodyless 504: 200, the truncation header, and the caller's position.
+        finish_list_budget(response, budget)
+        retry_cursor = cursor or mcp_conversation_handlers.rest_conversation_retry_cursor(
+            uid, offset, start_dt, end_dt, category_list
         )
+        _next_cursor_header(response, retry_cursor)
+        return []
+    if isinstance(payload, JSONResponse):
+        return payload
     _next_cursor_header(response, next_cursor)
     finish_list_budget(response, budget)
+    return payload
 
-    # Validate each record individually so one malformed conversation (e.g. a category
-    # no longer in CategoryEnum) cannot 500 the whole page via response_model coercion.
+
+def _card_list_payload(page: List[Dict[str, Any]], zone: Any) -> List[SimpleConversation]:
+    """Project admitted cards onto the released wire shape (no transcripts)."""
     valid_conversations = []
     for conv in page:
         card = conversation_card(transcribing_hold.project(conv))
@@ -660,6 +705,44 @@ def get_conversations(
     return [
         SimpleConversation.model_validate(localize_timestamps(conv.model_dump(), zone)) for conv in valid_conversations
     ]
+
+
+async def _list_page_within_budget(read_page: Any, budget: ListReadBudget) -> Tuple[Any, Optional[str]]:
+    """Run one blocking list page on the conversation-list bulkhead, inside the budget.
+
+    The route is async so the request is admitted on the event loop, then the
+    blocking read runs on the dedicated conversation-list pool: a shared
+    thread pool held by long batch work cannot leave this route waiting out the
+    middleware's GET cutoff with no work done. A page that cannot start or
+    finish before the budget deadline raises ``ListReadBudgetExhausted`` and
+    the route answers with the truncated page instead of a bodyless 504.
+    """
+    if budget.remaining_seconds < LIST_READ_MIN_PAGE_SECONDS:
+        budget.mark_exhausted('deadline')
+        raise ListReadBudgetExhausted('deadline')
+    context = contextvars.copy_context()
+    future = conversation_list_executor.submit(context.run, read_page)
+    try:
+        return await asyncio.wait_for(asyncio.wrap_future(future), timeout=budget.remaining_seconds)
+    except (asyncio.TimeoutError, TimeoutError):
+        budget.mark_exhausted('deadline')
+        if not future.cancelled():
+            future.add_done_callback(_log_abandoned_page_failure)
+        raise ListReadBudgetExhausted('deadline') from None
+    finally:
+        # Queued work can be cancelled; a running sync read observes the budget
+        # when it returns and lives on its own pool, so abandoning it cannot
+        # starve the pool another request needs.
+        future.cancel()
+
+
+def _log_abandoned_page_failure(future: Any) -> None:
+    """Record, never raise, the outcome of a page abandoned at the budget deadline."""
+    if future.cancelled():
+        return
+    error = future.exception()
+    if error is not None:
+        logger.warning(f"mcp list page abandoned after the budget deadline: {type(error).__name__}")
 
 
 # Transcript documents read per batch while admitting REST list cards.
@@ -1136,8 +1219,10 @@ class SimpleChatMessage(BaseModel):
     type: Optional[str] = None
     created_at: Optional[datetime] = None
 
+    input_source: Optional[Literal["voice_upload"]] = None
 
-@router.get("/v1/mcp/chat", response_model=List[SimpleChatMessage], tags=["mcp"])
+
+@router.get("/v1/mcp/chat", response_model=List[SimpleChatMessage], response_model_exclude_unset=True, tags=["mcp"])
 def get_chat_messages(
     response: Response,
     limit: int = 50,
@@ -1155,6 +1240,37 @@ def get_chat_messages(
     )
     _next_cursor_header(response, result.get("next_cursor"))
     return result["messages"]
+
+
+class VoiceChatWake(BaseModel):
+    cursor: str
+    message_ids: List[str]
+
+
+@router.get("/v1/mcp/chat/wait", response_model=VoiceChatWake, tags=["mcp"])
+async def wait_for_voice_chat_messages(
+    request: Request,
+    response: Response,
+    after: str = Query("0-1", pattern=r"^[0-9]{1,19}-[0-9]{1,19}$"),
+    wait_seconds: int = Query(20, ge=1, le=50),
+    uid: str = Depends(get_uid_with_mcp_chat_read),
+):
+    """Wait for recent voice uploads on this account. Read message bodies through GET /v1/mcp/chat."""
+    from database.voice_chat_wake import WaitUnavailable, wait_for_voice
+    from dependencies import get_mcp_api_key_auth
+    from utils.scopes import has_scope
+
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        cursor, ids = await wait_for_voice(uid, after, wait_seconds)
+    except WaitUnavailable:
+        raise HTTPException(status_code=503, detail="Voice wake temporarily unavailable", headers={"Retry-After": "5"})
+    if ids:
+        # Scope, key revocation, and deletion may change during the wait.
+        auth = await get_mcp_api_key_auth(request.headers.get("Authorization", ""), request, response)
+        if auth.uid != uid or not has_scope(auth.scopes, TOOL_REQUIRED_SCOPE["get_chat_messages"]):
+            raise HTTPException(status_code=403, detail="Chat access is no longer available")
+    return VoiceChatWake(cursor=cursor, message_ids=ids)
 
 
 # ---------------------------------------------------------------------------
@@ -1307,11 +1423,20 @@ def get_daily_summaries(
     end_date: Optional[str] = None,
     cursor: Optional[str] = None,
     timezone: Optional[str] = None,
-    uid: str = Depends(get_uid_with_mcp_conversations_read),
+    auth: ApiKeyAuth = Depends(get_auth_with_mcp_conversations_read),
 ):
+    uid = auth.uid
     logger.info(f"get_daily_summaries {uid} limit={limit} offset={offset}")
     limit = max(1, min(limit, 100))
     offset = max(0, offset)
+    auth_context = build_mcp_default_memory_read_context(
+        McpVerifiedAuth(
+            uid=auth.uid,
+            app_id=auth.app_id,
+            key_id=auth.key_id,
+            scopes=tuple(auth.scopes or ()),
+        )
+    )
     result = _call_tool_handler(
         "get_daily_summaries",
         uid,
@@ -1323,6 +1448,7 @@ def get_daily_summaries(
             "cursor": cursor,
             "timezone": timezone,
         },
+        auth_context=auth_context,
     )
     _next_cursor_header(response, result.get("next_cursor"))
     return result["daily_summaries"]

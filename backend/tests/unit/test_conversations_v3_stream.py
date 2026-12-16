@@ -25,6 +25,12 @@ from utils.conversations.v3 import policy, service
 AT = datetime(2026, 11, 16, tzinfo=timezone.utc)
 
 
+@pytest.fixture(autouse=True)
+def no_first_open_stamp(monkeypatch):
+    """An explicit open is counted off the request path (first_open.py); keep that out of these tests."""
+    monkeypatch.setattr(routes.v3_first_open, 'note', lambda uid, row: None)
+
+
 @pytest.fixture
 def outline_gateway(monkeypatch, stall):
     import asyncio
@@ -233,7 +239,7 @@ def test_v3_short_path_obeys_content_minimum(monkeypatch):
     monkeypatch.setattr(process, 'is_release_probe_uid', lambda uid: False)
     monkeypatch.setattr(process, 'content_minimum', lambda *a, **kw: minimum)
     monkeypatch.setattr(process, 'noise_hidden_from_home', lambda *a, **kw: False)
-    monkeypatch.setattr(process.v3_service.models, 'short_tasks', lambda *a: pytest.fail('noise bought tasks'))
+    monkeypatch.setattr(process.v3_service.models, 'short_tasks', lambda *a, **kw: pytest.fail('noise bought tasks'))
     row = Conversation(
         id='c',
         created_at=AT,
@@ -261,7 +267,7 @@ def test_short_threshold_and_covered_summary(monkeypatch, word, words, covered, 
     monkeypatch.setattr(process, 'selected_summary_app', lambda *a: False)
     calls = []
     monkeypatch.setattr(
-        process.v3_service.models, 'short_tasks', lambda uid, row: calls.append(row.id) or row.structured
+        process.v3_service.models, 'short_tasks', lambda uid, row, tz=None: calls.append(row.id) or row.structured
     )
     row = Conversation(
         id='c',
@@ -501,7 +507,9 @@ def real_notes_seam(monkeypatch):
     monkeypatch.setattr(process, 'is_release_probe_uid', lambda *a: False)
     monkeypatch.setattr(process, 'content_minimum', lambda *a, **k: pytest.fail('intent took content minimum'))
     monkeypatch.setattr(process, 'quiet_minimum', lambda *a, **k: pytest.fail('intent took quiet minimum'))
-    monkeypatch.setattr(process.v3_service.models, 'short_tasks', lambda *a: pytest.fail('intent took short path'))
+    monkeypatch.setattr(
+        process.v3_service.models, 'short_tasks', lambda *a, **kw: pytest.fail('intent took short path')
+    )
     monkeypatch.setattr(process.notification_db, 'get_user_time_zone', lambda *a: 'UTC')
     monkeypatch.setattr(process, 'resolve_output_language', lambda *a: 'en')
     monkeypatch.setattr(process, 'selected_summary_app', lambda *a: False)

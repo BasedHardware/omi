@@ -37,9 +37,7 @@ UserSubscriptionResponse _prepaidOffer({bool enabled = true, bool redeemed = fal
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       prepaidCodeRedeem: enabled,
     );
 
@@ -401,9 +399,7 @@ void main() {
         transcriptionSecondsUsed: 0,
         transcriptionSecondsLimit: 0,
         wordsTranscribedUsed: 0,
-        wordsTranscribedLimit: 0,
         insightsGainedUsed: 0,
-        insightsGainedLimit: 0,
         availablePlans: [],
       ));
       final price = _plan(data, 'plus').priceFor('year')!;
@@ -459,9 +455,7 @@ void main() {
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       availablePlans: [
         SubscriptionPlan(id: 'operator', title: 'Pro', prices: [
           PricingOption(id: price.id!, title: 'Monthly', priceString: price.headline),
@@ -523,14 +517,15 @@ void main() {
     final data = PlanStorefront.fromJson(json);
     final price = _plan(data, 'plus').priceFor('month')!;
     usage.debugSetSubscription(UserSubscriptionResponse(
-      subscription:
-          Subscription(plan: PlanType.plus, status: SubscriptionStatus.active, currentPriceId: data.current!.priceId),
+      subscription: Subscription(
+          plan: PlanType.plus,
+          status: SubscriptionStatus.active,
+          stripeSubscriptionId: 'sub_fixture',
+          currentPriceId: data.current!.priceId),
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       availablePlans: [
         SubscriptionPlan(id: 'plus', title: 'Plus', prices: [
           PricingOption(id: price.id!, title: 'Monthly', priceString: price.headline),
@@ -581,14 +576,15 @@ void main() {
     expect(price.ctaLabel, r'Switch to yearly · save US$39.98');
     expect(price.id, 'price_plus_year');
     usage.debugSetSubscription(UserSubscriptionResponse(
-      subscription:
-          Subscription(plan: PlanType.plus, status: SubscriptionStatus.active, currentPriceId: data.current!.priceId),
+      subscription: Subscription(
+          plan: PlanType.plus,
+          status: SubscriptionStatus.active,
+          stripeSubscriptionId: 'sub_fixture',
+          currentPriceId: data.current!.priceId),
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       availablePlans: [
         SubscriptionPlan(id: 'plus', title: 'Plus', prices: [
           PricingOption(id: price.id!, title: 'Yearly', priceString: price.headline),
@@ -655,9 +651,7 @@ void main() {
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       availablePlans: [
         SubscriptionPlan(id: 'plus', title: 'Plus', prices: [
           PricingOption(id: price.id!, title: 'Monthly', priceString: price.headline),
@@ -745,13 +739,15 @@ void main() {
     expect(data.current!.cancelAtPeriodEnd, isTrue);
     usage.debugSetSubscription(UserSubscriptionResponse(
       subscription: Subscription(
-          plan: PlanType.plus, status: SubscriptionStatus.active, cancelAtPeriodEnd: false, currentPriceId: price.id),
+          plan: PlanType.plus,
+          status: SubscriptionStatus.active,
+          cancelAtPeriodEnd: false,
+          stripeSubscriptionId: 'sub_fixture',
+          currentPriceId: price.id),
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       availablePlans: [
         SubscriptionPlan(id: 'plus', title: 'Plus', prices: [
           PricingOption(id: price.id!, title: 'Monthly', priceString: price.headline),
@@ -808,9 +804,7 @@ void main() {
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       availablePlans: [
         SubscriptionPlan(id: 'operator', title: 'Pro', prices: [
           PricingOption(id: price.id!, title: 'Monthly', priceString: price.headline),
@@ -876,9 +870,7 @@ void main() {
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       availablePlans: [
         SubscriptionPlan(id: 'plus', title: 'Plus', prices: [
           PricingOption(id: 'fixture_plus_year', title: 'Yearly', priceString: r'$199.90'),
@@ -979,9 +971,7 @@ void main() {
         transcriptionSecondsUsed: 0,
         transcriptionSecondsLimit: 0,
         wordsTranscribedUsed: 0,
-        wordsTranscribedLimit: 0,
         insightsGainedUsed: 0,
-        insightsGainedLimit: 0,
         availablePlans: [
           SubscriptionPlan(id: 'plus', title: 'Plus', prices: [
             PricingOption(id: catalogId, title: 'Monthly', priceString: price.headline),

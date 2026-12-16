@@ -150,6 +150,7 @@ def enqueue(
     finish_wake=None,
     owed_since=None,
     continuation=None,
+    outline_open_id=None,
 ):
     """``source`` names the call site that asks for the wake (``wake_attribution.WAKE_SOURCES``). Each
     create attempt is counted once in ``omi_conversations_v3_wakes_total``; it changes nothing else.
@@ -193,6 +194,10 @@ def enqueue(
         if continuation not in COALESCED_CONTINUATIONS:
             raise ValueError('unknown_continuation')
         task_id = f'{prefix}-{minute}-unvisited' if continuation == 'unvisited' else f'{prefix}-backoff-{scheduled}'
+    if outline_open_id is not None:
+        # A completed fallback has no pending recording marker. Keep the explicit open's target on retry.
+        payload.update(stage='outline_open', cid=outline_open_id)
+        wake_key = f'outline-open:{outline_open_id}'
     if wake_key:
         # A builder continuation: an earlier same-minute wake may run (busy) under this pass's lease.
         task_id += '-wake-' + hashlib.sha256(wake_key.encode()).hexdigest()[:32]
@@ -201,9 +206,8 @@ def enqueue(
         builder_queue = queue()
         url = base + RECONCILE_PATH
         created = None
-        # A user's End travels on its own queue for an account whose stages are split (handoff.py); the task
-        # then groups the account and writes that conversation's summary back to back. If that queue refuses
-        # the task, the wake goes out exactly as before.
+        # A user's End travels on its own queue (handoff.py); the task groups the account and writes that
+        # conversation's summary back to back. If that queue refuses the task, the wake goes out as before.
         lane = handoff.wake_lane(
             uid, user_end=bool(manual_end_id) or native_manual_ready is not None or finish_wake is not None
         )
@@ -345,6 +349,38 @@ def enqueue_summary(uid, row, *, source, user_ended=False):
         wake_attribution.wake(source, 'error')
         raise
     wake_attribution.wake(source, 'created' if created else 'deduped')
+    return created
+
+
+CONTINUATION_DELAY_SECONDS = 3
+
+
+def enqueue_continuation(uid, payload, *, queue_name, task_name, retry):
+    """The same reconcile task again, scheduled ``CONTINUATION_DELAY_SECONDS`` ahead, for a delivery that
+    settled a summary and then spent its pass budget. Without it the queue retries that delivery after its
+    backoff (30 s or more), once per summary of a backlog; the short delay lets the current handler unwind
+    before Cloud Tasks dispatches the next pass. Named by the delivery's task name and retry count: a
+    second delivery of the same attempt is refused instead of starting another pass. True when this call
+    created the task, False when the name was refused; raises when the task cannot be created."""
+    if queue_name not in {queue(), *(queue(kind) for kind in handoff.SUFFIXES)}:
+        raise ValueError('continuation_queue_unknown')
+    if not task_name:
+        raise ValueError('continuation_task_unnamed')
+    owner = hashlib.sha256(uid.encode()).hexdigest()[:32]
+    attempt = hashlib.sha256(f'{task_name}:{retry}'.encode()).hexdigest()[:32]
+    schedule_at = math.ceil(time.time()) + CONTINUATION_DELAY_SECONDS
+    try:
+        created = enqueue_named_task(
+            queue_name,
+            task_base() + RECONCILE_PATH,
+            f'conversations-v3-{owner}-continue-{attempt}',
+            payload,
+            schedule_at=schedule_at,
+        )
+    except Exception:
+        wake_attribution.wake('budget_continuation', 'error')
+        raise
+    wake_attribution.wake('budget_continuation', 'created' if created else 'deduped')
     return created
 
 

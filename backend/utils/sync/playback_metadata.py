@@ -2,6 +2,7 @@
 
 from collections import OrderedDict, deque
 from concurrent.futures import Future, TimeoutError
+from dataclasses import dataclass
 import threading
 import time
 
@@ -23,6 +24,11 @@ class MetadataPending(TimeoutError):
     def __init__(self, reason: str):
         super().__init__('Playback metadata pending')
         self.reason = reason
+
+
+@dataclass(frozen=True)
+class _PendingMetadata:
+    reason: str
 
 
 class DemandCoordinator:
@@ -78,7 +84,7 @@ class DemandCoordinator:
             except Exception:
                 status = None
             else:
-                if row.get('audio_files'):
+                if not isinstance(row, _PendingMetadata) and row.get('audio_files'):
                     return
                 status = None
             self.cooldown[key] = time.monotonic() + COOLDOWN_SECONDS, status
@@ -131,7 +137,11 @@ def _refresh(uid: str, cid: str):
 def _refresh_safely(uid: str, cid: str):
     try:
         return _refresh(uid, cid)
-    except (HTTPException, MetadataPending):
+    except MetadataPending as pending:
+        # A pending refresh is an expected route outcome. Return it as a value
+        # so submit_with_context does not report it as a failed background task.
+        return _PendingMetadata(pending.reason)
+    except HTTPException:
         raise
     except Exception:
         # The Future's shared callback must not log private SDK payloads.
@@ -142,7 +152,10 @@ def refresh_on_open(uid: str, cid: str):
     """Request budget bounds the wait; two workers/zero queue bound late work."""
     future = _coordinator.get(uid, cid)
     try:
-        return future.result(timeout=OPEN_TIMEOUT_SECONDS)
+        result = future.result(timeout=OPEN_TIMEOUT_SECONDS)
+        if isinstance(result, _PendingMetadata):
+            raise MetadataPending(result.reason)
+        return result
     except MetadataPending:
         raise
     except TimeoutError:

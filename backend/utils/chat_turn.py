@@ -262,6 +262,8 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
     runtime = surface_runtime.get()
     if surface != 'app' and (runtime is None or runtime.surface != surface):
         raise PermissionError('Channel turns require an admitted surface runtime')
+    # Only a person typing in Ask Omi starts a typed-origin turn; re-entries and channel turns do not.
+    typed_origin = surface == 'app' and not isinstance(message, ReentryEvent)
     if isinstance(message, ReentryEvent):
         if runtime is None or principal.task_id != message.task_id:
             raise PermissionError('Re-entry requires the originating task principal')
@@ -659,6 +661,7 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
                 client_tz=chat_tz,
                 device_tool_names=set(data.device_tools or ()),
                 shaped_invocation=True,
+                typed_message_id=message.id if typed_origin else None,
             )
             async with closing_async_stream(producer):
                 async for chunk in producer:

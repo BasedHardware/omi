@@ -249,6 +249,45 @@ def test_external_requests_not_drained_by_the_cap_keep_the_freeze(world):
     assert store.data['frozen'] is True and clock.t >= T0 + ops.external_drain_cap()
 
 
+def test_an_external_drain_past_the_cap_leaves_the_freeze_incomplete_never_drained(world):
+    """A slow tail counted past the cap: the freeze stays, no drained receipt, nothing advances (SCA-3508 F4)."""
+    clock, store, fleet, receipts, run = world
+    fleet.install(5, 'true')
+    fleet.procs[1].external = {4: 1}
+    with pytest.raises(SystemExit, match='FREEZE KEPT, DO NOT EDIT: external requests not drained'):
+        run('freeze')
+    stages = [entry.get('stage') for entry in receipts.entries()]
+    assert stages == ['written', 'blocked'] and 'drained' not in stages
+    blocked = receipts.last('freeze')
+    assert (
+        blocked['seq'] == 5 and blocked['frozen'] is True and blocked['details'] == ['1 external attempts still open']
+    )
+    assert store.data['seq'] == 5 and store.data['frozen'] is True and len(store.writes) == 1, 'freeze kept'
+
+
+def test_an_external_count_that_clears_inside_the_cap_drains(world):
+    clock, store, fleet, receipts, run = world
+    fleet.install(5, 'true')
+    fleet.procs[1].external = {4: 1}
+    clear_at = clock.t + ops.CONVERGENCE_BOUND_SECONDS + ops.CLOCK_SKEW_SECONDS + ops.external_drain_cap() - 10
+    clock.on_sleep.append(lambda now: now >= clear_at and fleet.procs[1].external.clear())
+    result = run('freeze')
+    assert result['receipt']['stage'] == 'drained' and result['receipt']['external_max_open'] == 1
+
+
+def test_a_restore_drain_past_the_cap_blocks_restore_finish(world):
+    clock, store, fleet, receipts, run = world
+    fleet.env = {}
+    fleet.procs[0].external = {1: 1}  # a provider call still counted under the old epoch
+    with pytest.raises(SystemExit, match='DO NOT RESTORE: external requests not drained'):
+        run('restore-prepare')
+    assert clock.t >= T0 + ops.external_drain_cap()
+    assert receipts.last('restore-prepare')['stage'] == 'blocked'
+    with pytest.raises(SystemExit, match='drained restore-prepare'):
+        run('restore-finish')
+    assert store.writes == [], 'a blocked restore never writes the fresh epoch'
+
+
 def test_unfreeze_writes_seq_plus_two_only_for_the_freeze_this_log_wrote(world):
     clock, store, fleet, receipts, run = world
     with pytest.raises(SystemExit):

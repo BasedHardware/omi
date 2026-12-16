@@ -519,7 +519,7 @@ class TestSyncEndpointCodeStructure:
     def _read_pipeline_source():
         import os
 
-        pipeline_path = os.path.join(os.path.dirname(__file__), '..', '..', 'utils', 'sync', 'pipeline.py')
+        pipeline_path = os.path.join(os.path.dirname(__file__), '..', '..', 'utils', 'sync', 'legacy_segment_core.py')
         with open(pipeline_path, encoding='utf-8') as f:
             return f.read()
 
@@ -546,6 +546,12 @@ class TestSyncEndpointCodeStructure:
         """sync-local-files must not raise 402 (lock instead of block)."""
         source = self._sync_local_files_bodies()
         assert 'status_code=402' not in source
+
+    def test_new_uploads_never_lock_with_cloud_gate(self):
+        source = self._read_sync_source()
+        gate = source.split('if cloud_admission_enabled():', 1)[1].split('\n    else:', 1)[0]
+        assert 'should_lock = False' in gate
+        assert 'should_lock = True' not in gate
 
     def test_should_lock_flag_exists(self):
         """sync.py must use should_lock flag for credit-exhausted locking."""

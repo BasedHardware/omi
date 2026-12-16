@@ -518,7 +518,164 @@ def test_collector_gke_counts_pods_and_resolves_promoted_digests():
         'OPTIONAL': {'unknown': 'optional Secret binding at container startup is unavailable'},
         'EXPANDED': {'unknown': 'value depends on container startup'},
     }
-    assert [argv[3:5] for argv in calls] == [['get', 'deployment'], ['get', 'pods']]
+    assert [argv[3:5] for argv in calls] == [['get', 'deployment'], ['get', 'pods'], ['get', 'configmap']]
+
+
+CONFIGMAP_UPDATE = '2026-12-01T12:00:00Z'
+STARTUP_STAGE = 'CONVERSATIONS_V3_STAGE'
+STARTUP_SWITCH = 'CONVERSATIONS_V3'
+
+
+def _startup_configmap(data):
+    return {
+        'data': data,
+        'metadata': {
+            'creationTimestamp': '2026-12-01T00:00:00Z',
+            'managedFields': [{'fieldsV1': {'f:data': {}}, 'operation': 'Update', 'time': CONFIGMAP_UPDATE}],
+        },
+    }
+
+
+def _startup_pusher(ready_pusher):
+    external_keys = {STARTUP_STAGE, STARTUP_SWITCH, 'SYNC_TASKS_INVOKER_SA', 'SYNC_TASKS_HANDLER_URL'}
+    data = {key: ready_pusher['env'][key]['value'] for key in external_keys}
+    data['IGNORED'] = 'outside the manifest'
+    app = {
+        'name': 'pusher',
+        'image': 'gcr.io/prod/pusher@' + DIG_NEW,
+        'envFrom': [{'configMapRef': {'name': 'shared'}}],
+        'env': [{'name': key, **value} for key, value in ready_pusher['env'].items() if key not in external_keys]
+        + [{'name': STARTUP_STAGE, 'valueFrom': {'configMapKeyRef': {'name': 'shared', 'key': STARTUP_STAGE}}}],
+    }
+    return app, _startup_configmap(data)
+
+
+def _startup_pod(app, running):
+    pod = _gke_pod(app, DIG_NEW)
+    pod['status']['containerStatuses'][0]['state'] = running
+    return pod
+
+
+def _collect_startup_pusher(manifest, state, configmap, *pods):
+    sha = state['services']['pusher']['serving'][0]['source_sha']
+    runner, calls = _fake_runner(
+        {
+            ('get', 'deployment', 'pusher'): {'spec': {'selector': {'matchLabels': {'app': 'pusher'}}}},
+            ('get', 'pods'): {'items': list(pods)},
+            ('get', 'configmap', 'shared'): configmap,
+        }
+    )
+    collector = collect.Collector(
+        'proj',
+        'us-central1',
+        FakeGit({sha: set()}),
+        runner,
+        kubectl=['kubectl', '--kubeconfig', '/fake/kubeconfig'],
+        registry=FakeRegistry({('gcr.io/prod/pusher', DIG_NEW): sha}),
+    )
+    state['services']['pusher'] = collector.gke('ns', 'pusher', collect.manifest_env_keys(manifest)['pusher'])
+    return calls
+
+
+def test_gke_proven_startup_configmap_clears_guard_without_printing_values(manifest):
+    state = _state('state-ready.json')
+    ready_pusher = state['services']['pusher']['serving'][0]
+    app, configmap = _startup_pusher(ready_pusher)
+    configmap['data'].update({'TASKS_PROJECT': 'overridden', 'TASKS_LOCATION': 'overridden'})
+    app['envFrom'][0]['prefix'] = 'SYNC_'
+    for key in ('SYNC_TASKS_INVOKER_SA', 'SYNC_TASKS_HANDLER_URL'):
+        configmap['data'][key.removeprefix('SYNC_')] = configmap['data'].pop(key)
+    app['envFrom'].insert(0, {'configMapRef': {'name': 'shared'}})
+    later = _startup_pod(app, {'running': {'startedAt': '2026-12-01T12:07:00Z'}})
+    earliest = _startup_pod(app, {'running': {'startedAt': '2026-12-01T12:05:00.000000999Z'}})
+
+    calls = _collect_startup_pusher(manifest, state, configmap, later, earliest)
+
+    (unit,) = state['services']['pusher']['serving']
+    wanted = collect.manifest_env_keys(manifest)['pusher']
+    assert set(unit['env']) <= wanted
+    assert {key: unit['env'][key] for key in ready_pusher['env'].keys() & wanted} == {
+        key: value for key, value in ready_pusher['env'].items() if key in wanted
+    }
+    assert unit['configmap_evidence'] == {
+        'shared': {
+            'data_changed_at': '2026-12-01T12:00:00+00:00',
+            'earliest_container_start': '2026-12-01T12:05:00+00:00',
+            'pods': 2,
+        }
+    }
+    assert [argv[6:] for argv in calls] == [
+        ['deployment', 'pusher', '-o', 'json'],
+        ['pods', '-l', 'app=pusher', '-o', 'json'],
+        ['configmap', 'shared', '-o', 'json', '--show-managed-fields'],
+    ]
+    verdict = check.evaluate(manifest, state)
+    assert verdict.verdict == check.READY
+    text = check.render_text(verdict) + json.dumps(verdict.to_json())
+    assert all(configmap['data'][key] not in text for key in ('TASKS_INVOKER_SA', 'TASKS_HANDLER_URL'))
+
+
+@pytest.mark.parametrize(
+    ('running', 'problem'),
+    [
+        ({'running': {'startedAt': '2026-12-01T11:55:00Z'}}, None),
+        ({'running': {'startedAt': '2026-12-01T12:04:59Z'}}, None),
+        ({'running': {}}, None),
+        ({'waiting': {}}, None),
+        ({'running': {'startedAt': '2026-12-01T12:05:00'}}, None),
+        ({'running': {'startedAt': '2026-12-01T12:05:00Z'}}, 'annotation-update'),
+        ({'running': {'startedAt': '2026-12-01T12:05:00Z'}}, 'no-data-owner'),
+        ({'running': {'startedAt': '2026-12-01T12:05:00Z'}}, 'apply-owns-data'),
+        ({'running': {'startedAt': '2026-12-01T12:05:00Z'}}, 'missing-update-time'),
+        ({'running': {'startedAt': '2026-12-01T12:05:00Z'}}, 'binary-only'),
+        ({'running': {'startedAt': '2026-12-01T12:05:00Z'}}, 'unreadable'),
+    ],
+)
+def test_gke_unproven_startup_configmap_stays_unknown(manifest, running, problem):
+    state = _state('state-ready.json')
+    app, configmap = _startup_pusher(state['services']['pusher']['serving'][0])
+    entries = configmap['metadata']['managedFields']
+    if problem == 'annotation-update':
+        entries.append({'fieldsV1': {'f:metadata': {}}, 'operation': 'Update', 'time': '2026-12-01T12:01:00Z'})
+    elif problem == 'no-data-owner':
+        entries[0]['fieldsV1'] = {'f:metadata': {}}
+    elif problem == 'apply-owns-data':
+        entries.append({**entries[0], 'operation': 'Apply'})
+    elif problem == 'missing-update-time':
+        del entries[0]['time']
+    elif problem == 'binary-only':
+        del configmap['data'][STARTUP_STAGE]
+        del configmap['data'][STARTUP_SWITCH]
+        configmap['binaryData'] = {STARTUP_SWITCH: 'b24='}
+        app['env'][-1]['valueFrom']['configMapKeyRef']['optional'] = True
+    elif problem == 'unreadable':
+        configmap = collect.ReadError('kubectl exit 1')
+
+    _collect_startup_pusher(manifest, state, configmap, _startup_pod(app, running))
+
+    (unit,) = state['services']['pusher']['serving']
+    assert 'unknown' in unit['env'][STARTUP_STAGE]
+    assert 'unknown' in unit['env'][STARTUP_SWITCH]
+    if problem != 'binary-only':
+        assert 'configmap_evidence' not in unit
+    assert check.evaluate(manifest, state).verdict == check.UNDETERMINED
+
+
+@pytest.mark.parametrize('old_stage_literal', [False, True])
+def test_gke_startup_configmap_write_splits_same_digest(manifest, old_stage_literal):
+    state = _state('state-ready.json')
+    app, configmap = _startup_pusher(state['services']['pusher']['serving'][0])
+    old_app = {**app, 'env': [*app['env'][:-1], {'name': STARTUP_STAGE, 'value': 'off'}]} if old_stage_literal else app
+    old = _startup_pod(old_app, {'running': {'startedAt': '2026-12-01T11:55:00Z'}})
+    new = _startup_pod(app, {'running': {'startedAt': '2026-12-01T12:05:00Z'}})
+    _collect_startup_pusher(manifest, state, configmap, old, new)
+
+    units = state['services']['pusher']['serving']
+    assert [unit['pods'] for unit in units] == [1, 1]
+    assert sum('configmap_evidence' in unit for unit in units) == 1
+    verdict = check.evaluate(manifest, state)
+    parity = check.MISSING if old_stage_literal else check.UNKNOWN
+    assert f'env-equal:v3-stage:{STARTUP_STAGE}' in _by_status(verdict, parity)
 
 
 @pytest.mark.parametrize(
@@ -704,7 +861,7 @@ def test_release_pins_each_startup_value_in_the_pod_spec(manifest, helm, startup
     verdict = check.evaluate(manifest, state)
     assert verdict.verdict == check.UNDETERMINED
     assert f'env:v3-stage:{runtime}:CONVERSATIONS_V3_STAGE' in _by_status(verdict, check.UNKNOWN)
-    assert [argv[3:5] for argv in calls] == [['get', 'deployment'], ['get', 'pods']] * 3
+    assert [argv[3:5] for argv in calls] == [['get', 'deployment'], ['get', 'pods'], ['get', 'configmap']] * 3
 
 
 @pytest.mark.parametrize('runtime', ['pusher', 'backend-listen'])

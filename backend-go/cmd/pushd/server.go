@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"log/slog"
 	"net"
@@ -27,14 +28,15 @@ type server struct {
 	mu    sync.Mutex
 	conns map[*connection]struct{}
 
-	finalizing sync.WaitGroup
+	// drains owns closed private-cloud sockets' producer release at process scope.
+	drains *drainRegistry
 }
 
 func newServer(cfg config, s sinks, m *metrics, log *slog.Logger) *server {
-	return &server{cfg: cfg, sinks: s, m: m, log: log, conns: map[*connection]struct{}{}}
+	return &server{cfg: cfg, sinks: s, m: m, log: log, conns: map[*connection]struct{}{}, drains: newDrainRegistry(m, log)}
 }
 
-// routes serves the pod. lifetime outlives every socket: consumers and finalizations run
+// routes serves the pod. lifetime outlives every socket: consumers run
 // under it, not under the HTTP request, and it ends only after the drain.
 func (s *server) routes(lifetime context.Context) http.Handler {
 	mux := http.NewServeMux()
@@ -60,6 +62,11 @@ func (s *server) routes(lifetime context.Context) http.Handler {
 		s.writeStatus(w, http.StatusOK, "draining")
 	})
 	mux.Handle("GET /metrics", s.m.handler())
+	if s.cfg.mode == modeShadow {
+		mux.HandleFunc(mirrorPath, func(w http.ResponseWriter, r *http.Request) {
+			s.listen(lifetime, w, r)
+		})
+	}
 	mux.HandleFunc("/v1/trigger/listen", func(w http.ResponseWriter, r *http.Request) {
 		s.listen(lifetime, w, r)
 	})
@@ -92,11 +99,44 @@ func (s *server) beginDrain() {
 	}
 }
 
-// listen is /v1/trigger/listen. A bad query is refused before the upgrade, as FastAPI's
-// validation does; every other refusal accepts first so listen sees a clean close frame.
+// sharedSecretHeader carries PUSHER_SHARED_SECRET from the listen connector.
+const sharedSecretHeader = "X-Pusher-Secret"
+
+// authorized reports whether r may open a trigger stream. With no configured secret every
+// caller is accepted; otherwise the header must match in constant time.
+func (s *server) authorized(r *http.Request) bool {
+	if len(s.cfg.sharedSecret) == 0 {
+		return true
+	}
+	return subtle.ConstantTimeCompare([]byte(r.Header.Get(sharedSecretHeader)), s.cfg.sharedSecret) == 1
+}
+
+// listen is /v1/trigger/listen. A missing or wrong shared secret and a bad query are refused
+// 403 before the upgrade, as Python Pusher's pre-accept close and FastAPI's validation do;
+// every other refusal accepts first so listen sees a clean close frame.
 func (s *server) listen(ctx context.Context, w http.ResponseWriter, r *http.Request) {
-	params, err := pushd.ParseParams(r.URL.Query())
+	if !s.authorized(r) {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	query := r.URL.Query()
+	if r.URL.Path == mirrorPath {
+		// Keep owner identity out of access-log URLs.
+		query.Set("uid", r.Header.Get("X-Mirror-Owner"))
+	}
+	params, err := pushd.ParseParams(query)
 	if err != nil {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	var mirror *custodyMirror
+	if r.URL.Path == mirrorPath {
+		mirror = newMirror(r, params.SampleRate)
+		if mirror == nil || params.UID == "" || s.cfg.mode != modeShadow {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+	} else if r.URL.Query().Has("mirror_id") {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
@@ -119,7 +159,7 @@ func (s *server) listen(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		s.closeSocket(ws, admission.Close, admission.Reason)
 		return
 	}
-	c := &connection{srv: s, ws: ws, params: params, timelineV2: admission.TimelineV2}
+	c := &connection{srv: s, ws: ws, mirror: mirror, params: params, timelineV2: admission.TimelineV2}
 	if code, reason, metricReason := s.register(c); code != 0 {
 		s.m.sessions.WithLabelValues("refused", metricReason).Inc()
 		s.closeSocket(ws, code, reason)
@@ -177,25 +217,10 @@ func (s *server) sessions() int {
 	return len(s.conns)
 }
 
-// startFinalization runs one opcode-104 task at process scope: it outlives its socket and
-// is drained at shutdown, like Python's start_background_task.
-func (s *server) startFinalization(ctx context.Context, uid, clientKind string, p pushd.Process, reply func([]byte)) {
-	s.finalizing.Add(1)
-	s.m.inflight.Inc()
-	go func() {
-		defer s.finalizing.Done()
-		defer s.m.inflight.Dec()
-		err := s.sinks.finalizer.Finalize(ctx, uid, clientKind, p, reply)
-		s.m.dispatched(sinkFinalization, err)
-		if err != nil {
-			s.log.Error("pushd finalization failed", "error_type", errorType(err))
-		}
-	}()
-}
-
 // shutdown drains the pod: readiness fails, new sockets are refused 1001, open sockets get
 // shutdownGrace to end and are then closed 1012 (uvicorn's restart code), every socket's
-// queues drain, and finalizations get finalizeTimeout.
+// queues drain, and closed private-cloud sockets get custodyDrainGrace to release their
+// producer tokens before each settled one is abandoned (drain_registry.go).
 func (s *server) shutdown(ctx context.Context) error {
 	s.beginDrain()
 	if s.cfg.shutdownGrace > 0 {
@@ -213,19 +238,13 @@ func (s *server) shutdown(ctx context.Context) error {
 		c.closeFor(pushd.CloseServiceRestart, reasonShutdown)
 	}
 	waitUntil(ctx, func() bool { return s.sessions() == 0 })
-	done := make(chan struct{})
-	go func() { s.finalizing.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(s.cfg.finalizeTimeout):
-		return errors.New("pushd finalizations still running at the shutdown deadline")
-	case <-ctx.Done():
-		return errors.New("pushd shutdown deadline elapsed")
-	}
+	var errs []error
 	if s.sessions() != 0 {
-		return errors.New("pushd sockets still open at the shutdown deadline")
+		// A socket still inside a custody call keeps its token held: it is never abandoned.
+		errs = append(errs, errors.New("pushd sockets still open at the shutdown deadline"))
 	}
-	return nil
+	errs = append(errs, s.drains.shutdown(ctx, s.cfg.custodyDrainGrace))
+	return errors.Join(errs...)
 }
 
 func waitUntil(ctx context.Context, done func() bool) {

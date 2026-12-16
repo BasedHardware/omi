@@ -57,13 +57,13 @@ def test_unavailable_app_detail_returns_a_neutral_not_found(example_app, exists)
 
 def test_visibility_update_invalidates_popular_catalog_for_an_ordinary_app(example_app):
     with (
-        patch.object(apps, 'get_available_app_by_id', return_value=example_app),
+        patch.object(apps, 'get_available_app_by_id', return_value={**example_app, 'private': True}),
         patch.object(apps, 'update_app_visibility_in_db') as store,
         patch.object(apps, 'invalidate_approved_apps_cache'),
         patch.object(apps, 'invalidate_popular_apps_cache') as invalidate,
         patch.object(apps, 'delete_app_cache_by_id'),
     ):
-        assert apps.change_app_visibility('fixture', True, 'owner') == {'status': 'ok'}
+        assert apps.change_app_visibility('fixture', False, 'owner') == {'status': 'ok'}
 
-    store.assert_called_once_with('fixture', True)
+    store.assert_called_once_with('fixture', False)
     invalidate.assert_called_once_with()

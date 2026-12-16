@@ -34,6 +34,7 @@ import 'package:omi/utils/id_token_claims.dart';
 import 'package:omi/env/physical_qualification.dart';
 
 part 'preferences_memory_deletes.dart';
+part 'transcription_preference.dart';
 
 typedef CapturePolicyBridge = Future<Object?> Function(String method, Map<String, Object> arguments);
 
@@ -750,22 +751,12 @@ class SharedPreferencesUtil {
 
   set doubleTapPausesMuting(bool value) => doubleTapAction = value ? 1 : 0;
 
-  // Custom STT configuration
-  CustomSttConfig get customSttConfig {
-    final configJson = getString('customSttConfig');
-    if (configJson.isEmpty) return CustomSttConfig.defaultConfig;
-    try {
-      return CustomSttConfig.fromJson(jsonDecode(configJson));
-    } catch (e, stack) {
-      Logger.debug('Error parsing customSttConfig: $e');
-      Logger.debug('Stack: $stack');
-      return CustomSttConfig.defaultConfig;
-    }
-  }
-
-  Future<bool> saveCustomSttConfig(CustomSttConfig value) async {
-    return await saveString('customSttConfig', jsonEncode(value.toJson()));
-  }
+  static Future<void> Function()? beforeSttRouteChange;
+  late final _transcription = _TranscriptionPreference(this);
+  CustomSttConfig get customSttConfig => _transcription.current;
+  bool get sttWritePending => _transcription.writePending;
+  int get sttRevision => _transcription.revision;
+  Future<bool> saveCustomSttConfig(CustomSttConfig value) => _transcription.save(value);
 
   bool get useCustomStt => customSttConfig.isEnabled;
 
@@ -1160,6 +1151,24 @@ class SharedPreferencesUtil {
   bool get hasSetPrimaryLanguage => getBool('hasSetPrimaryLanguage');
 
   set hasSetPrimaryLanguage(bool value) => saveBool('hasSetPrimaryLanguage', value);
+
+  String get pendingPrimaryLanguage => getString(_pendingPrimaryLanguageKey(uid));
+
+  String _pendingPrimaryLanguageKey(String ownerUid) => _userScopedKey('pendingPrimaryLanguage', ownerUid);
+
+  Future<bool> queuePrimaryLanguage(String language) => saveString(_pendingPrimaryLanguageKey(uid), language);
+
+  Future<bool> clearPendingPrimaryLanguage() => remove(_pendingPrimaryLanguageKey(uid));
+
+  int _primaryLanguageWriteRevision = 0;
+  int get primaryLanguageWriteRevision => _primaryLanguageWriteRevision;
+
+  Future<bool> savePrimaryLanguage(String language) async {
+    _primaryLanguageWriteRevision++;
+    final writes =
+        await Future.wait([saveString('userPrimaryLanguage', language), saveBool('hasSetPrimaryLanguage', true)]);
+    return writes.every((saved) => saved);
+  }
 
   int get currentStorageBytes => getInt('currentStorageBytes');
 

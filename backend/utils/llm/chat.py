@@ -322,17 +322,15 @@ def answer_omi_question_stream(messages: List[Message], context: str, callbacks:
 
 
 def _get_qa_rag_prompt(
-    uid: str,
     question: str,
     context: str,
     plugin: Optional[App] = None,
     cited: Optional[bool] = False,
     messages: List[Message] = [],
     tz: Optional[str] = "UTC",
+    *,
+    user_facts: str = "",
 ) -> str:
-    _user_name, memories_str = get_prompt_memories(uid)
-    memories_str = '\n'.join(memories_str.split('\n')[1:]).strip()
-
     # Use as template (make sure it varies every time): "If I were you $user_name I would do x, y, z."
     context = context.replace('\n\n', '\n').strip()
     plugin_info = ""
@@ -394,7 +392,7 @@ def _get_qa_rag_prompt(
 
     <user_facts>
     [Use the following User Facts if relevant to the <question>]
-        {memories_str.strip()}
+        {user_facts}
     </user_facts>
 
     <current_datetime_utc>
@@ -975,7 +973,7 @@ def qa_rag(
     messages: List[Message] = [],
     tz: Optional[str] = "UTC",
 ) -> str:
-    prompt = _get_qa_rag_prompt(uid, question, context, plugin, cited, messages, tz)
+    prompt = _get_qa_rag_prompt(question, context, plugin, cited, messages, tz)
     # print('qa_rag prompt', prompt)
     with track_usage(uid, Features.CHAT):
         return _content_str(get_llm('chat_responses').invoke(prompt))
@@ -991,7 +989,9 @@ def qa_rag_stream(
     tz: Optional[str] = "UTC",
     callbacks: List[Any] = [],
 ) -> str:
-    prompt = _get_qa_rag_prompt(uid, question, context, plugin, cited, messages, tz)
+    _, memories_str = get_prompt_memories(uid)
+    user_facts = '\n'.join(memories_str.split('\n')[1:]).strip()
+    prompt = _get_qa_rag_prompt(question, context, plugin, cited, messages, tz, user_facts=user_facts)
     # print('qa_rag prompt', prompt)
     with track_usage(uid, Features.CHAT):
         return _content_str(get_llm('chat_responses', streaming=True).invoke(prompt, {'callbacks': callbacks}))

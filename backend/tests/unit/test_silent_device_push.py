@@ -1158,3 +1158,174 @@ def test_a_server_cut_conversation_is_proven_by_the_recording_it_was_cut_from(re
     assert there.asked == [['source', 'client_platform']]
     assert there.path == ['users', 'a', 'conversations', 'rec-9']
     assert db.recording_relayed_by_phone_app('a', None, firestore_client=_Recordings(recording)) is False
+
+
+def test_morning_frozen_membership_lower_tenth_is_control():
+    boundary = (1 << 256) // 10
+    assert push.morning.arm_for(f'{boundary - 1:064x}') == 'control'
+    assert push.morning.arm_for(f'{boundary:064x}') == 'test'
+    assert push.morning.arm_for('f' * 64) == 'test'
+
+
+@pytest.fixture
+def morning_world(world: World, monkeypatch: pytest.MonkeyPatch):
+    import hashlib
+    from types import SimpleNamespace
+
+    digest = hashlib.sha256(f'{UID}:sub_1'.encode()).hexdigest()
+    start = int(NOW.timestamp()) - 45 * 86400
+    members = {digest: [start, int(NOW.timestamp()) + 2 * 86400]}
+    state = SimpleNamespace(arm='test', members=members, events=[], sent_days=set(), assigned=False, accept=True)
+    monkeypatch.setattr(push.morning, 'roster', lambda at: members)
+    monkeypatch.setattr(
+        push.morning.omi_flags,
+        'resolve',
+        lambda k, uid: SimpleNamespace(enabled=True) if k == push.morning.MORNING_FLAG_KEY else None,
+    )
+    monkeypatch.setattr(push.morning, 'arm_for', lambda key: state.arm)
+    monkeypatch.setattr(push.claims, 'morning_assigned', lambda uid: state.assigned)
+    monkeypatch.setattr(push.claims, 'mark_morning_assigned', lambda uid, arm: setattr(state, 'assigned', True))
+    monkeypatch.setattr(push.notification_db, 'capture_since', lambda *args: None)
+
+    def claim(uid, local, utc, cap):
+        assert cap == 515
+        if local in state.sent_days:
+            return False
+        state.sent_days.add(local)
+        world.claims[uid] = world.now + timedelta(days=7)
+        return True
+
+    def emit(**event):
+        state.events.append(event)
+        return state.accept
+
+    monkeypatch.setattr(push.claims, 'claim_morning', claim)
+    monkeypatch.setattr(push.morning, 'emit_product_event', emit)
+    return state
+
+
+def test_morning_trial_even_on_active_days_once_then_hold_after_conversion(world, morning_world):
+    world.newest[UID] = NOW - timedelta(minutes=40)
+    world.run()
+    world.run(NOW + timedelta(minutes=15))
+    world.run(NOW + timedelta(days=1))
+    assert [e['event'] for e in morning_world.events] == [
+        '$feature_flag_called',
+        push.morning.RESULT,
+        push.morning.RESULT,
+    ]
+    assert morning_world.events[0]['properties']['$feature_flag_response'] == 'test'
+    assert morning_world.events[1]['properties']['accepted'] is True
+    assert len(world.sent) == 2 and world.sent[0].title != world.sent[1].title
+    world.run(NOW + timedelta(days=2))
+    assert len(world.sent) == 2
+
+
+def test_morning_control_keeps_original_cooldown_and_copy(world, morning_world):
+    morning_world.arm = 'control'
+    world.newest[UID] = NOW - timedelta(minutes=10)
+    world.run()
+    assert not world.sent and morning_world.assigned
+    world.run(NOW + timedelta(days=1))
+    world.run(NOW + timedelta(days=2))
+    assert [s.body for s in world.sent] == [push.PUSH_BODY]
+    assert morning_world.events[-1]['properties']['treatment'] is False
+
+
+def test_morning_no_exposure_no_tip(world, morning_world):
+    morning_world.accept = False
+    world.run()
+    assert not world.sent and not world.claims and not morning_world.assigned
+
+
+@pytest.mark.parametrize('change', ['notifications', 'cancel', 'other_sub', 'device', 'delete', 'token'])
+def test_morning_rechecks_live_eligibility(world, morning_world, change):
+    if change == 'notifications':
+        world.fresh[UID] = _user(notifications_enabled=False)
+    elif change == 'cancel':
+        world.fresh[UID] = _user(subscription={'cancel_at_period_end': True})
+    elif change == 'other_sub':
+        world.fresh[UID] = _user(subscription={'stripe_subscription_id': 'sub_2'})
+    elif change == 'device':
+        world.last_from[UID] = ('phone', 'ios')
+    elif change == 'token':
+        world.tokens[UID] = []
+    else:
+        world.deleting.add(UID)
+    world.run()
+    assert not world.sent and not morning_world.events
+
+
+def test_morning_after_trial_requires_full_missed_local_day_and_no_recent_audio(world, morning_world, monkeypatch):
+    morning_world.assigned = True
+    at = NOW + timedelta(days=3)
+    world.newest[UID] = at - timedelta(hours=25)
+    world.run(at)
+    assert not world.sent
+    world.newest[UID] = at - timedelta(hours=50)
+    monkeypatch.setattr(push.notification_db, 'capture_since', lambda *args: 'listen_session')
+    world.run(at)
+    assert not world.sent
+    monkeypatch.setattr(push.notification_db, 'capture_since', lambda *args: None)
+    world.run(at)
+    world.run(at)
+    assert [s.body for s in world.sent] == [push.morning.RETURN[1]]
+    assert morning_world.events[-1]['properties']['daily'] is False
+
+
+def test_morning_no_new_enrollment_after_conversion(world, morning_world):
+    at = NOW + timedelta(days=3)
+    world.newest[UID] = at - timedelta(hours=50)
+    world.run(at)
+    assert [s.body for s in world.sent] == [push.PUSH_BODY]
+    assert not morning_world.events
+
+
+def test_morning_roster_stale_and_wrong_clock_never_activate(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from database import omi_flags as store
+
+    client = MagicMock()
+    monkeypatch.setattr(store, 'flags_client', lambda: client)
+    snapshot = MagicMock()
+    monkeypatch.setattr(push.morning.omi_flags, 'snapshot', lambda: snapshot)
+    row = client.collection.return_value.document.return_value.get.return_value
+    for age in (0, 5399, 5400, -1):
+        row.to_dict.return_value = {'as_of': NOW.timestamp() - age, 'members': {'hash': [1, 2]}}
+        assert bool(push.morning.roster(NOW)) == (0 <= age < 5400)
+    row.to_dict.side_effect = TimeoutError()
+    assert not push.morning.roster(NOW)
+
+
+def test_morning_transport_expires_and_replaces_yesterdays_tip_only(world, morning_world, monkeypatch):
+    import json
+    import utils.notifications as transport
+
+    payloads = []
+    monkeypatch.setattr(transport, 'account_deletion_blocks_user_work', lambda uid: False)
+    monkeypatch.setattr(
+        transport, '_send_messages', lambda messages: payloads.extend(json.loads(str(m)) for m in messages)
+    )
+    monkeypatch.setattr(transport, '_collect_send_results', lambda response, tokens: (len(tokens), []))
+    world.run()
+    world.run(NOW + timedelta(days=1))
+    before = int(datetime.now(timezone.utc).timestamp())
+    for intent in world.sent:
+        transport.send_notification_result(UID, intent.title, intent.body, dict(intent.data), tokens=['token'])
+    transport.send_notification_result(UID, 'Usual reminder', push.PUSH_BODY, push.PUSH_DATA, tokens=['token'])
+    first, second, usual = payloads
+    assert first['notification']['title'] != second['notification']['title']
+    tag = first['android']['collapse_key']
+    for payload in (first, second):
+        assert payload['data'] == push.PUSH_DATA
+        assert payload['android']['ttl'] == '3600s'
+        assert payload['android']['collapse_key'] == payload['apns']['headers']['apns-collapse-id'] == tag
+        assert payload['webpush']['headers']['Topic'] == tag
+        assert payload['webpush']['headers']['TTL'] == '3600'
+        expires = int(payload['apns']['headers']['apns-expiration'])
+        assert before + 3600 <= expires <= int(datetime.now(timezone.utc).timestamp()) + 3600
+    assert usual['android']['collapse_key'] != tag
+    assert 'ttl' not in usual['android']
+    assert 'apns-expiration' not in usual['apns']['headers']
+    assert 'TTL' not in usual['webpush']['headers']

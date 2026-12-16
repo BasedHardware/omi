@@ -43,6 +43,8 @@ class ServiceManager {
     return sm;
   }
 
+  static bool get isInitialized => _instance != null;
+
   static ServiceManager instance() {
     if (_instance == null) {
       throw Exception("Service manager is not initiated");

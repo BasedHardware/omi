@@ -141,6 +141,7 @@ def test_success_path_queues_rollup_without_blocking_raw_event(monkeypatch):
         'initiator': 'user',
         'now': kwargs['now'],
         'agent': 'unknown',
+        'plan_tier': 'unknown',
     }
     # The UTC day comes from the success time, not from when the queued task runs.
     assert kwargs['now'].tzinfo is not None and kwargs['now'] == occurred_at
@@ -277,6 +278,56 @@ def test_success_path_passes_a_bounded_agent_to_the_rollup(monkeypatch):
     analytics.schedule_mcp_tool_use_succeeded(uid='u', tool_name='get_memories', client_name='codex', agent='muse')
     analytics.schedule_mcp_tool_use_succeeded(uid='u', tool_name='get_memories', client_name='codex', agent='Muse!')
     assert [kw['agent'] for kw in queued] == ['muse', 'unknown']
+
+
+def test_snapshot_carries_bounded_plan_tier(redis):
+    def record_plan(at, plan_tier):
+        return rollup.record_success(
+            uid='u1',
+            client='codex',
+            tool='get_memories',
+            initiator='user',
+            now=DAY + timedelta(seconds=at),
+            redis=redis,
+            clock_s=T0 + at,
+            plan_tier=plan_tier,
+        )
+
+    assert record_plan(0, 'plus')
+    # An unresolved later call (cap off, legacy account) keeps the known tier.
+    assert record_plan(10, 'unknown')
+    _, emitted = flush(redis, DAY + timedelta(days=1))
+    assert emitted[0]['properties']['plan_tier'] == 'plus'
+
+
+def test_snapshot_without_plan_reads_unknown_and_unbounded_values_are_dropped(redis):
+    assert record(redis, 0)
+    _, emitted = flush(redis, DAY + timedelta(days=1))
+    assert emitted[0]['properties']['plan_tier'] == 'unknown'
+    assert rollup.snapshot_properties('20261123', 'codex', {b'plan': b'enterprise'})['plan_tier'] == 'unknown'
+    assert [rollup.plan_tier_enum(v) for v in ('basic', 'architect', 'unlimited', None, 7)] == [
+        'basic',
+        'architect',
+        'unlimited',
+        'unknown',
+        'unknown',
+    ]
+
+
+def test_success_path_passes_plan_tier_without_reading_a_subscription(monkeypatch):
+    from database import users as users_db
+
+    queued = []
+    monkeypatch.setattr(analytics, 'emit_product_event', Mock(return_value=True))
+    monkeypatch.setattr(analytics, 'submit_with_context', lambda executor, fn, **kw: queued.append(kw))
+    monkeypatch.delenv(rollup.ENABLED_ENV, raising=False)
+    # Any subscription read on this path is a regression: 0 extra Firestore reads per call.
+    for name in ('get_user_valid_subscription', 'get_existing_user_subscription', 'get_user_subscription'):
+        monkeypatch.setattr(users_db, name, Mock(side_effect=AssertionError(f'{name} read on the MCP success path')))
+    analytics.schedule_mcp_tool_use_succeeded(uid='u', tool_name='get_memories', client_name='codex', plan_tier='plus')
+    analytics.schedule_mcp_tool_use_succeeded(uid='u', tool_name='get_memories', client_name='codex', plan_tier='vip')
+    analytics.schedule_mcp_tool_use_succeeded(uid='u', tool_name='get_memories', client_name='codex')
+    assert [kw['plan_tier'] for kw in queued] == ['plus', 'unknown', 'unknown']
 
 
 def test_hosted_recap_has_both_counts_and_explains_missing_days(monkeypatch):

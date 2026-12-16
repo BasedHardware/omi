@@ -2,6 +2,14 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
+## Dev GPU feed replay
+
+The isolated [Go feeder](../../../backend-go/internal/gpufeed/README.md) sends
+one to eight units per [private socket flight](../../../backend-go/internal/adapters/gpuipc/README.md).
+The worker calls `process_batch` once per flight and returns dispositions in
+request order. The model window limit remains independent of the flight size.
+This replay does not change production admission or serving configuration.
+
 ## Batch final pass binding
 
 `BATCH_FINAL_PASS_ENABLED` defaults on; production binds it explicitly on Cloud
@@ -126,6 +134,21 @@ SHA-256 of `sync-final-pass:` plus UID for correlation, with no identity metric 
 Long-audio batch qualification uses the same final-pass HTTP client and public
 corpus only; see [the stage C load method and probe commands](../diarizer-batch-stagec-load.md).
 Its wall/RTF scenarios remain unqualified until the lead fills the timing table.
+
+### Protected record custody
+
+Under `to_go`, `go` or `to_python`, Python may finish native `record_pending`
+reservations for protected and external (`go_batch_external=true`) owners,
+even after the percentage closes. Admission checks the owner, conversation,
+privacy generation, canonical record identity and current seal, then claims
+the ledger with the jobs. Partial pages also check the parent ledger.
+Under `go` and `to_python`, only native results may append to the Python log.
+Ordinary sync and WAL fences remain in force. During `to_python`, ordinary
+Python admission and merge wait for sealed handback to complete.
+
+Only eligible listed protected owners with `GO_BATCH_NATIVE_RECORD_ROUTE=on`
+may submit native audio to Go. The claim rechecks the epoch, reservation and
+sealed revision before writing the fence and token. Ambiguous replies retain Go custody.
 
 ### Batch projection summary custody
 
@@ -269,7 +292,33 @@ capacity tradeoff, not a distributed projection fence (revision overlap remains 
 
 ## Batch worker admission refusals
 
-GPU admission refusals use a durable per-unit backoff of 30, 60, 120, 240 then 300
+For Go session GPU leases, call `POST /internal/batch/compute/authorize` once at
+flight admission. Every enforced ASR microbatch and recovery dispatch uses
+`POST /internal/batch/compute/recheck` with the same lease identity. A missing
+decision holds the work. A recheck cannot authorize an unpaid reservation.
+The worker reads the lease language for generation-pinned session WAVs under
+`batch-pipeline/<namespace>/session-staging/owners/<sha256(owner)>/<segment>/audio`
+and the legacy `sessions/<segment>/audio` suffix.
+
+Deploy workerd with both recheck and authorized GPU defer before Python workers.
+Roll back the workers first. A funding hold or missing decision stops ASR. Only
+transport and 5xx failures get up to two short recheck retries while the lease
+allows. A denial or 404 stops dispatch immediately. Never repeat authorization.
+
+For a live authorized Go `gpu` reservation, `defer` clears the grant and token,
+refunds the attempt and retains audio in `pending` without adding a paid call.
+The worker passes the policy delay or 60 seconds for a held dispatch. A fresh
+claim and grant are required. Initial, ungranted Go deferrals use ordinary
+release and keep the claim attempt. Deletion and privacy refusal are terminal
+for this dispatch and block both authorized defer and retryable GPU failure.
+
+On a 409 from authorized defer (including older workerd), the worker requests
+a retry via `fail` with the same token and no terminal evidence. This consumes
+an attempt and uses Go's bounded failure backoff. At the cap it can dead-letter.
+The worker logs a failed settlement. An authorized lease left unsettled can
+still expire failed and count as paid for platform-funded work.
+
+The Python scheduler's GPU refusals use a durable backoff of 30, 60, 120, 240 then 300
 seconds, while honoring longer policy retry delays through 24 hours. Both the
 initial admission and the pre-ASR recheck retain those delays. A successful
 authorization alone does not reset the streak; a completed worker result does.
@@ -360,25 +409,24 @@ capture-stream context belong to the exact lease attempt; a replacement attempt
 cannot consume an older context. Stop and lost renewal cancel queued preparation
 and drain bounded running IO before renewal ends. The waiting-lane watcher is
 joined before GPU dispatch; a dispatched bounded chain drains normally.
-Cancelled waiting attempts are
-refunded through the existing lease fence, including after renewal recovers.
+The lease fence refunds cancelled waiting attempts even after renewal recovers.
 
-All model calls and CUDA quiescence remain exclusive on the calling thread.
-The final encrypted persist tail settles after releasing GPU ownership, with
-renewal active through fenced publication. No result publishes before its write
-settles; per-unit persistence errors retain the existing retry/recovery path.
-Fatal CUDA and SIGTERM still drain outstanding IO. The shared artifact pool is
-`BATCH_PIPELINE_WORKER_IO_CONCURRENCY=5` (Helm `worker.ioConcurrency`); `1`
-restores serial IO and disables preparation at worker restart. For the exact
-previous overlap/default, restore the prior image with IO concurrency `3`.
+The calling thread keeps exclusive ownership of model calls and CUDA quiescence.
+After GPU release, the worker renews through encrypted persistence and fenced publication.
+Each result must finish writing before publication. Per-unit errors retain retry and recovery.
+Fatal CUDA and SIGTERM drain outstanding IO. The shared pool uses
+`BATCH_PIPELINE_WORKER_IO_CONCURRENCY=5` (Helm `worker.ioConcurrency`). Set `1` and restart
+for serial IO without preparation. Restore the prior image with `3` for the previous overlap.
 
-Retry-to-ready wakeups now emit `requeued`; `retry` counts real worker failures.
-Unique fenced completion exports capture seconds by success/silence, including
-silence. CPU-only strict-VAD shadow records strict-silent/pyannote-nonempty
-comparisons and CPU cost without changing any disposition or GPU model call.
-There is no early-silence enablement, new wire contract or job-schema migration.
-Details and rollback custody: [worker runtime](../../diarizer/batch_pipeline_runtime.md)
-and [worker contract](../batch-pipeline-worker.md).
+Retry-to-ready wakeups emit `requeued`. Only worker failures count as `retry`. Fenced completion reports capture seconds for success and silence.
+CPU-only strict-VAD shadow measures CPU cost and strict-silent/Pyannote-nonempty disagreements without changing GPU calls, dispositions, wire format or schema.
+See the [worker runtime](../../diarizer/batch_pipeline_runtime.md) and [worker contract](../batch-pipeline-worker.md) for rollback.
+
+### Batch upload intake silence
+
+`BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED` defaults on. Python sync intake skips language probes and STT only when strict local Silero VAD finds zero speech spans across a complete unit of up to five seconds.
+Longer units, errors, timeouts and `false` follow ordinary admission. Intake stores the worker silence result and retains encrypted audio for 24 hours.
+Ordered projection completes all-silent uploads as `expected_silence` with empty memory lists and zero failures. See [replay](changes/2026-12-04-batch-intake-silence.md).
 
 ### Batch worker MPS clients
 
@@ -594,11 +642,7 @@ intent or provider budget. Dev retains its existing queue. To roll back queue
 isolation, clear `BATCH_PIPELINE_RECOVERY_TASKS_QUEUE` on integration; keep
 request-based recovery enabled. Queued wakes in either queue remain fenced.
 The maintenance leader can also hand recently admitted, still-held units to the same recovery path
-oldest first. Set `BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS` (60 seconds to six hours) and
-admit the account to `recovery_fresh_dispatch` to enable this pass. The optional
-`BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS` must exceed the fresh window and may extend to
-the seven-day held expiry. It drains older work in batches of one eighth the configured dispatch size.
-Both windows default to off. The ordinary sweep keeps serving other units.
+oldest first. Set `BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS` (60 seconds to six hours) and admit the account to `recovery_fresh_dispatch` to enable this pass. The optional `BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS` must exceed the fresh window and may extend to the seven-day held expiry, draining older work in batches of one eighth the configured dispatch size; both windows default to off while the ordinary sweep keeps serving other units. `BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED` (default off) with `_OWNERS` (`sha256(uid)[:12]` tags or `*`) or `_UNITS` and `_MAX_PER_HOUR` (default 200) returns parked, never-attempted non-language `empty_asr` holds to `quarantined`/`held`; see [parked empty_asr recovery](../runbooks/batch-language-recovery.md#parked-non-language-empty_asr-units).
 
 The target is `BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE` (integration's own HTTPS
 origin, declared separately from the worker audience in dev and prod) plus
@@ -744,6 +788,28 @@ receipt transaction. Successors can drain while held uploads stay incomplete
 and outside completion retention. See [owner repair](../runbooks/batch-projection-repair.md)
 for the dry-run operator tool, 15-minute obligation metric, and lead-only recovery.
 
+A walk head refused because its output target is gone takes the same held disposition 24 h after commit, after
+the refusal is rechecked in the hold transaction: a racer whose canonical source has settled and can never be
+aliased (`canonical_source_unavailable`; a canonical still computing, pending or persisted is waited on) or a
+single-part row whose planned output is a deleted conversation (`deleted_target`). It writes no conversation and
+keeps the result and audio. `BATCH_PIPELINE_PROJECTION_GONE_TARGET_HEAD_ENABLED=false` restores the wait for new
+heads; rows already held stay held. [Change note](changes/2026-12-13-projection-gone-target-head.md).
+
+### Held backlog units whose live target never persisted
+
+Under `require_live_target`, a unit whose named target does not exist raises `live_target_not_persisted`; on the
+backfill lane it is held at once and ordinary release needs the target, so the hold can only expire. Only
+`scripts/missing_target_release.py` releases such units, one admitted account in time order (it needs
+`BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_ENABLED=true`, the owner tag `sha256(uid)[:12]` in `..._OWNERS`, no wildcard,
+and one `..._RUN_ID` for the whole pilot, as on the projection service). A released non-record unit 6 h or more old
+retries assignment once without the fence (a tombstone or privacy fence still supersedes).
+`missing_target_placement_guard` judges the unit and each neighbour it counts alike: it stays held (`placement_*`) near
+a deletion (12 h, or of unknown time) or another conversation (120 s), when unclear, on a full read page, or when its
+chain holds under `MIN_HOME_WORDS` (150); an unreadable landed neighbour stops the account. Plans only create rows or
+extend this run's unedited ones. Rows carry `recovery_run_id` and the historical tier, skip v3 intake, get one title and
+summary, and stay `home_hidden` under 150 words. Held receipts store `hold_reason` and `hold_conflict_subtype`. Counter
+`omi_batch_pipeline_missing_target_placement_total{outcome}`. Report, titles, undo, pilot: [change
+note](changes/2026-12-13-missing-live-target-placement.md).
 
 ## Batch empty-ASR custody
 
@@ -885,6 +951,11 @@ the ordinary wait, with no early hold or fallback. A skip is logged as
 Writers without this code keep the wait.
 [Change note](changes/2026-11-18-merge-stale-head-skip.md).
 
+### Fresh ambient scheduling
+
+[Ambient ASR](changes/2026-12-16-fresh-ambient.md) uses idle capacity above 15 min.
+Fresh head waits cap at 10 s.
+
 ### Head wait: retry timer and gone-head skip (per-account rules)
 
 Both are parts of Omi flag store rule `commit_wake`, read per owner on every
@@ -932,41 +1003,22 @@ is logged as `event=batch_merge outcome=gone_head_skip` with `head_state` and
 
 ### Fresh class for new audio
 
-A phone upload without server capture proof is filed in the `backfill` sync lane. `priority_for` queues that
-lane as RECENT when the audio's age is known and at most seven days, and as DEEP when it is older or unknown, so
-audio recorded seconds ago shares a class with every owner's catch-up audio of the last week. Flag store rule
-`fresh_class_for_new_audio` (`config/reliability_experiments.py`, default off, read per account in
-`utils/batch_pipeline/fresh_class.py` from batch intake) serves such an upload's new GPU units with the fresh
-class when the upload's age, as the upload route already computes it, is at most `FRESH_CAPTURE_LAG_SECONDS`
-(10 minutes).
+The sync lane and admitted priority still determine identity, spending and
+enrichment binding. A qualifying phone upload within the ten-minute fresh
+bar now enters FRESH even above 600 waiting units. On mixed uploads only
+the qualifying units move up. See the [unit-end rule](./changes/2026-12-03-fresh-class-units-of-older-uploads.md).
+Retries keep a FRESH promotion when `fresh_capture` is true. Turning
+`BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED` off restores the legacy
+per-owner experiment, its 600-unit pause and first-wait-only promotion.
+Vendor work, automatic releases, repair redrives and held combinations
+remain outside the promotion.
 
-The upload route counts that age from the start of the upload's oldest file, so one long file, or a file that
-ended seconds ago sent together with older ones, is past the bar as a whole. Of such an upload only the units
-whose own audio ended at most `FRESH_CAPTURE_LAG_SECONDS` before the admission clock, and not after it, and
-whose capture clock is not flagged untrusted (`capture_time_trust`), are served with the fresh class
-(`fresh_class.ended_inside_bar`; `admit(..., fresh_unit_priority=)`); its other units keep the recent class.
-The same rule, pause and exclusions apply. `omi_batch_pipeline_sync_priority_assigned_total` counts such a
-unit under `rule="unit_end"`; a unit on the allowance-park path is counted in the class of its upload.
-See the [change note](./changes/2026-12-03-fresh-class-units-of-older-uploads.md).
-
-Only the class the scheduler serves changes. The job row carries `priority` 0 and `admitted_priority` 1; the
-work item, the sync lane on the intake row, compute admission, the fair-use meter source, the enrichment queue
-binding, the upload hold window and the merge class (`fresh_capture`) read what they read before. A promotion
-covers the first wait: `scheduler._append` puts a row whose `admitted_priority` is behind its `priority` back in
-its admitted class whenever it rejoins a ring (retry, expired lease, allowance release, held requeue), and a unit
-parked at admission is not promoted. Vendor-route uploads, automatic releases, repair re-drives and uploads
-held to be combined are never promoted. The GPU workers requeue too (the pump's recover pass, the
-stale-merge-head requeue), so the whole fleet runs a build with this rule before the flag store rule exists.
-
-Promotion pauses while the fresh ring holds `fresh_class.MAX_READY_UNITS` (600) or more admissible ready units
-and resumes under half of that, from one `ready_for_capacity` count per 30 s per process; an unreadable count
-(a failed one, or one still in flight when the last answer is two windows old) means no promotion and does
-not forget a pause. The pause limits how many promoted units can wait in the fresh ring; it reserves nothing
-for units that are fresh without the rule. Those share the ring with the promoted ones, owner by owner, so one
-of them can wait longer than before: by about the time the fleet needs for the units the pause let in (up to
-the limit, plus what is promoted between two counts).
-`omi_batch_pipeline_fresh_class_promotions_total{outcome=promoted|paused|unavailable}` counts the decisions.
-The rule reorders the queue and adds no capacity: older audio waits longer in proportion to the admitted share.
+Trusted ambient units older than 900 s at admission join DEEP. The worker
+must drain FRESH and RECENT work before starting a DEEP pull. A busy
+higher shard also prevents that pull. The provider backlog meter checks
+the fleet's FRESH ready count before every debit, including prepaid credit.
+See the [ambient controls and queries](changes/2026-12-16-fresh-ambient.md).
+The promotion counter is `omi_batch_pipeline_fresh_class_promotions_total`.
 See the [change note](./changes/2026-12-01-fresh-class-for-new-audio.md).
 
 ### Protected capture share
@@ -1022,7 +1074,7 @@ backlog age with `BATCH_VENDOR_OVERFLOW_MIN_READY_UNITS` waiting, off below half
 | `max_in_flight`, Soniox | 6 | 20 |
 
 The production values are set on backend-sync, backend-sync-backfill and backend-integration
-(backend-projection-pump inherits) and pinned by `tests/unit/test_batch_vendor_route_table_prod.py`.
+and pinned by `tests/unit/test_batch_vendor_route_table_prod.py`.
 Admission writes a unit's due time from the enter seconds, so a unit stamped under an older value
 keeps it. See the
 [change note](changes/2026-12-01-batch-vendor-overflow-ten-minutes.md).

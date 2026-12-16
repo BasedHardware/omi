@@ -43,6 +43,10 @@ class SttModeDecision {
 
   bool get blockSocket => path == SttResolvedPath.blocked;
 
+  bool get transcribesOnPhone => !blockSocket && customSttConfig?.provider == SttProvider.onDeviceWhisper;
+
+  bool get keepsPhoneAudio => allowanceOnDevice || customSttConfig?.provider == SttProvider.onDeviceWhisper;
+
   String get socketIdentity {
     if (blockSocket) return 'blocked';
     return customSttConfig?.sttConfigId ?? 'omi:default';
@@ -138,7 +142,11 @@ class SttModeResolver {
     return config.copyWith(identity: freemiumOnDeviceId, sendRawAudioToOmi: false);
   }
 
-  Future<SttModeDecision> decide({required CustomSttConfig persistedCustomStt, required BleAudioCodec codec}) async {
+  Future<SttModeDecision> decide({
+    required CustomSttConfig persistedCustomStt,
+    required BleAudioCodec codec,
+    bool Function()? isCurrent,
+  }) async {
     FreemiumReadiness readiness = FreemiumReadiness.ready;
     final pinned = pinnedReader();
     // The kill switch never governs a Custom STT the reader set up themselves; only read it when
@@ -172,6 +180,9 @@ class SttModeResolver {
     if (decision.path == SttResolvedPath.onDevice && decision.customSttConfig != null) {
       // The switch at the cap is permanent (David, 2026-11-16): persist it now, before the socket
       // opens, so every later decision is the same persisted config and never flips mid-session.
+      if (isCurrent?.call() == false) {
+        return const SttModeDecision(path: SttResolvedPath.blocked, reason: 'superseded');
+      }
       final persisted = await adoptPhoneChoice(decision.customSttConfig!);
       return SttModeDecision(
         path: SttResolvedPath.onDevice,
@@ -203,6 +214,16 @@ class SttModeResolver {
       if (persistedCustomStt.provider == SttProvider.onDeviceWhisper && readiness != FreemiumReadiness.ready) {
         return const SttModeDecision(
             path: SttResolvedPath.blocked, reason: 'on_device_not_ready', allowanceOnDevice: true);
+      }
+      if (!TranscriptSocketServiceFactory.isCodecSupportedForCustomStt(codec)) {
+        if (TranscriptSocketServiceFactory.shouldBlockUnsupportedCodecFallback(codec, persistedCustomStt)) {
+          return SttModeDecision(
+            path: SttResolvedPath.blocked,
+            reason: 'unsupported_custom_codec',
+            customSttConfig: persistedCustomStt,
+          );
+        }
+        return const SttModeDecision(path: SttResolvedPath.managed, reason: 'unsupported_custom_codec');
       }
       return SttModeDecision(
         path: SttResolvedPath.honorCustom,

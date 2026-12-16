@@ -1,0 +1,139 @@
+{
+ "class_a": {
+  "absent": {
+   "body": "{\"detail\":\"Sync job not found\"}",
+   "status": 404
+  },
+  "surface_open_invalid": {
+   "body": "{\"detail\":[{\"type\":\"bool_parsing\",\"loc\":[\"query\",\"surface_open\"],\"msg\":\"Input should be a valid boolean, unable to interpret input\",\"input\":\"maybe\"}]}",
+   "status": 422
+  },
+  "throttled": {
+   "body": "{\"detail\":\"Sync job polling too frequent; retry later\"}",
+   "retry_after": "20",
+   "status": 429
+  },
+  "unavailable": {
+   "body": "{\"detail\":\"Sync recovery finalization is retrying; local audio remains available.\"}",
+   "retry_after": "10",
+   "status": 503
+  }
+ },
+ "class_b": {
+  "b1_long_no_row": {
+   "body": "{\"detail\":\"Sync job not found\"}",
+   "status": 404
+  },
+  "b1_nonhex_no_row": {
+   "body": "{\"detail\":\"Sync job not found\"}",
+   "status": 404
+  },
+  "b1_python_engine": {
+   "body": "{\"detail\":\"Sync job not found\"}",
+   "status": 404
+  },
+  "b1_row_authority_blocked": {
+   "body": "{\"code\":\"sync_batch_privacy_blocked\",\"detail\":\"Capture is unavailable for server processing\"}",
+   "status": 409
+  },
+  "b1_row_cancelled": {
+   "body": "{\"job_id\":\"bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\",\"status\":\"failed\",\"total_files\":2,\"total_segments\":2,\"processed_segments\":0,\"successful_segments\":0,\"failed_segments\":2,\"lane\":\"backfill\",\"reason_code\":\"owner_cancelled\",\"poll_after_ms\":0}",
+   "status": 200
+  },
+  "b1_row_privacy_blocked": {
+   "body": "{\"code\":\"sync_batch_privacy_blocked\",\"detail\":\"Capture is unavailable for server processing\"}",
+   "status": 409
+  },
+  "b1_row_with_view": {
+   "body": "{\"job_id\":\"bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\",\"status\":\"completed\",\"total_files\":2,\"total_segments\":2,\"processed_segments\":2,\"successful_segments\":2,\"failed_segments\":0,\"result\":{\"new_memories\":[\"new\"],\"updated_memories\":[\"updated\"],\"failed_segments\":0,\"total_segments\":2,\"errors\":[]},\"lane\":\"backfill\",\"poll_after_ms\":0}",
+   "status": 200
+  },
+  "b1_row_without_view": {
+   "body": "{\"detail\":\"Sync recovery finalization is retrying; local audio remains available.\"}",
+   "retry_after": "10",
+   "status": 503
+  },
+  "b1_short_no_row": {
+   "body": "{\"detail\":\"Sync job not found\"}",
+   "status": 404
+  },
+  "b1_two_rows": {
+   "body": "{\"detail\":\"Sync job not found\"}",
+   "status": 404
+  },
+  "b1_upper_no_row": {
+   "body": "{\"detail\":\"Sync job not found\"}",
+   "status": 404
+  },
+  "b2_over_128": {
+   "body": "{\"detail\":\"Sync job not found\"}",
+   "status": 404
+  }
+ },
+ "key": "rl:local:sync_job_poll:parity-owner",
+ "session": [
+  {
+   "python": {
+    "body": "{\"job_id\":\"bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"status\":\"queued\",\"total_files\":1,\"total_segments\":1,\"processed_segments\":0,\"successful_segments\":0,\"failed_segments\":0,\"lane\":\"fresh\",\"poll_after_ms\":3000}",
+    "status": 200
+   },
+   "workerd": "{\"job_id\":\"bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"status\":\"queued\",\"total_files\":1,\"total_segments\":1,\"processed_segments\":0,\"successful_segments\":0,\"failed_segments\":0,\"lane\":\"fresh\",\"poll_after_ms\":3000}"
+  },
+  {
+   "python": {
+    "body": "{\"job_id\":\"bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"status\":\"processing\",\"total_files\":2,\"total_segments\":3,\"processed_segments\":1,\"successful_segments\":1,\"failed_segments\":0,\"lane\":\"backfill\",\"poll_after_ms\":3000}",
+    "status": 200
+   },
+   "workerd": "{\"job_id\":\"bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"status\":\"processing\",\"total_files\":2,\"total_segments\":3,\"processed_segments\":1,\"successful_segments\":1,\"failed_segments\":0,\"lane\":\"backfill\",\"poll_after_ms\":3000}"
+  },
+  {
+   "python": {
+    "body": "{\"job_id\":\"bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"status\":\"completed\",\"total_files\":1,\"total_segments\":2,\"processed_segments\":2,\"successful_segments\":2,\"failed_segments\":0,\"result\":{\"new_memories\":[\"c1\"],\"updated_memories\":[\"c2\"],\"failed_segments\":0,\"total_segments\":2,\"errors\":[]},\"lane\":\"fresh\",\"poll_after_ms\":0}",
+    "status": 200
+   },
+   "workerd": "{\"job_id\":\"bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"status\":\"completed\",\"total_files\":1,\"total_segments\":2,\"processed_segments\":2,\"successful_segments\":2,\"failed_segments\":0,\"lane\":\"fresh\",\"poll_after_ms\":0,\"result\":{\"new_memories\":[\"c1\"],\"updated_memories\":[\"c2\"],\"failed_segments\":0,\"total_segments\":2,\"errors\":[]}}"
+  },
+  {
+   "python": {
+    "body": "{\"job_id\":\"bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"status\":\"completed\",\"total_files\":1,\"total_segments\":1,\"processed_segments\":1,\"successful_segments\":1,\"failed_segments\":0,\"result\":{\"new_memories\":[],\"updated_memories\":[],\"failed_segments\":0,\"total_segments\":1,\"errors\":[],\"speech_detected_no_text\":true},\"lane\":\"fresh\",\"poll_after_ms\":0}",
+    "status": 200
+   },
+   "workerd": "{\"job_id\":\"bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"status\":\"completed\",\"total_files\":1,\"total_segments\":1,\"processed_segments\":1,\"successful_segments\":1,\"failed_segments\":0,\"lane\":\"fresh\",\"poll_after_ms\":0,\"result\":{\"speech_detected_no_text\":true,\"new_memories\":[],\"updated_memories\":[],\"failed_segments\":0,\"total_segments\":1,\"errors\":[]}}"
+  },
+  {
+   "python": {
+    "body": "{\"job_id\":\"bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"status\":\"partial_failure\",\"total_files\":2,\"total_segments\":2,\"processed_segments\":2,\"successful_segments\":1,\"failed_segments\":1,\"result\":{\"new_memories\":[\"c1\"],\"updated_memories\":[],\"failed_segments\":1,\"total_segments\":2,\"errors\":[],\"speech_detected_no_text\":true},\"lane\":\"backfill\",\"poll_after_ms\":0}",
+    "status": 200
+   },
+   "workerd": "{\"job_id\":\"bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"status\":\"partial_failure\",\"total_files\":2,\"total_segments\":2,\"processed_segments\":2,\"successful_segments\":1,\"failed_segments\":1,\"lane\":\"backfill\",\"poll_after_ms\":0,\"result\":{\"speech_detected_no_text\":true,\"new_memories\":[\"c1\"],\"updated_memories\":[],\"failed_segments\":1,\"total_segments\":2,\"errors\":[]}}"
+  },
+  {
+   "python": {
+    "body": "{\"job_id\":\"bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"status\":\"failed\",\"total_files\":1,\"total_segments\":1,\"processed_segments\":1,\"successful_segments\":0,\"failed_segments\":1,\"result\":{\"new_memories\":[],\"updated_memories\":[],\"failed_segments\":1,\"total_segments\":1,\"errors\":[]},\"lane\":\"fresh\",\"poll_after_ms\":0}",
+    "status": 200
+   },
+   "workerd": "{\"job_id\":\"bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"status\":\"failed\",\"total_files\":1,\"total_segments\":1,\"processed_segments\":1,\"successful_segments\":0,\"failed_segments\":1,\"lane\":\"fresh\",\"poll_after_ms\":0,\"result\":{\"new_memories\":[],\"updated_memories\":[],\"failed_segments\":1,\"total_segments\":1,\"errors\":[]}}"
+  },
+  {
+   "python": {
+    "body": "{\"job_id\":\"bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"status\":\"queued\",\"total_files\":1,\"total_segments\":1,\"processed_segments\":0,\"successful_segments\":0,\"failed_segments\":0,\"lane\":\"fresh\",\"reason_code\":\"allowance_held\",\"poll_after_ms\":300000}",
+    "status": 200
+   },
+   "workerd": "{\"job_id\":\"bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"status\":\"queued\",\"total_files\":1,\"total_segments\":1,\"processed_segments\":0,\"successful_segments\":0,\"failed_segments\":0,\"lane\":\"fresh\",\"poll_after_ms\":300000,\"reason_code\":\"allowance_held\"}"
+  },
+  {
+   "python": {
+    "body": "{\"job_id\":\"bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"status\":\"processing\",\"total_files\":1,\"total_segments\":2,\"processed_segments\":1,\"successful_segments\":1,\"failed_segments\":0,\"lane\":\"fresh\",\"reason_code\":\"allowance_held\",\"poll_after_ms\":300000}",
+    "status": 200
+   },
+   "workerd": "{\"job_id\":\"bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"status\":\"processing\",\"total_files\":1,\"total_segments\":2,\"processed_segments\":1,\"successful_segments\":1,\"failed_segments\":0,\"lane\":\"fresh\",\"poll_after_ms\":300000,\"reason_code\":\"allowance_held\"}"
+  },
+  {
+   "python": {
+    "body": "{\"job_id\":\"bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"status\":\"queued\",\"total_files\":1,\"total_segments\":1,\"processed_segments\":0,\"successful_segments\":0,\"failed_segments\":0,\"lane\":\"\",\"poll_after_ms\":3000}",
+    "status": 200
+   },
+   "workerd": "{\"job_id\":\"bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"status\":\"queued\",\"total_files\":1,\"total_segments\":1,\"processed_segments\":0,\"successful_segments\":0,\"failed_segments\":0,\"lane\":\"\",\"poll_after_ms\":3000}"
+  }
+ ]
+}

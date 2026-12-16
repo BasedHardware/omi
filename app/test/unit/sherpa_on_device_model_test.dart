@@ -83,10 +83,14 @@ void main() {
 
   SherpaOnDeviceModel model(
           {AsrDevice device = const AsrDevice(arm64: true, ramMiB: 8000),
+          Future<String> Function(String path)? hashFile,
+          SherpaRecognizerOpener? openRecognizer,
           Duration recheck = const Duration(hours: 1),
           Duration powerPoll = const Duration(hours: 1)}) =>
       SherpaOnDeviceModel(
         readDevice: () async => device,
+        hashFile: hashFile,
+        openRecognizer: openRecognizer,
         readSettings: () => settings,
         readLanguage: () => language,
         root: () async => root,
@@ -154,6 +158,54 @@ void main() {
     await again.refresh();
     expect(again.status.isInstalled, isTrue);
     expect(again.status.sizeBytes, _spec(current).sizeBytes);
+  });
+
+  test('rejects same-size model corruption before native load and repairs it on download', () async {
+    final m = model();
+    await m.download(wifiOnly: false);
+    final dir = await m.installedDirectory();
+    final path = File('$dir/tokens.txt');
+    path.writeAsBytesSync(List.filled(path.lengthSync(), 0), flush: true);
+
+    expect(await m.openEngine(language: 'en'), isNull);
+    expect(m.status.phase, OnDeviceModelPhase.notDownloaded);
+
+    requests.clear();
+    await m.download(wifiOnly: false);
+    expect(requests.map((r) => r.url.pathSegments.last), ['tokens.txt']);
+    expect(path.readAsBytesSync(), _bodies['tokens.txt']);
+    expect(m.status.isInstalled, isTrue);
+  });
+
+  test('engine opens only rehash changed model files and reject them before native load', () async {
+    final hashed = <String>[];
+    var opens = 0;
+    final m = model(
+      hashFile: (path) async {
+        hashed.add(File(path).uri.pathSegments.last);
+        return sha256OfFile(path);
+      },
+      openRecognizer: (_, __, {required language, guard}) async {
+        opens++;
+        return null;
+      },
+    );
+    await m.download(wifiOnly: false);
+    hashed.clear();
+    await m.openEngine(language: 'en');
+    await m.openEngine(language: 'en');
+    expect(opens, 2);
+    expect(hashed, ['encoder.int8.onnx', 'tokens.txt']);
+
+    final dir = await m.installedDirectory();
+    final path = File('$dir/tokens.txt');
+    await path.writeAsBytes(List.filled(await path.length(), 0), flush: true);
+    await path.setLastModified(DateTime.utc(2020));
+    hashed.clear();
+    expect(await m.openEngine(language: 'en'), isNull);
+    expect(opens, 2);
+    expect(hashed, ['tokens.txt']);
+    expect(m.status.phase, OnDeviceModelPhase.notDownloaded);
   });
 
   test('resumes a partial file with an HTTP range', () async {

@@ -446,4 +446,39 @@ BATCH_PIPELINE_INDEX_REQUIREMENTS = (
             _asc('__name__'),
         ),
     ),
+    # Age-deleted (session-staging/) held-input oldest age streams; sparse on input_age_deleted=True.
+    *(
+        FirestoreIndexRequirement(
+            f'{stage}_batch_staged_input_deleted_age',
+            f'batch_pipeline_{stage}_jobs',
+            'COLLECTION',
+            (_asc('state'), _asc('recovery_state'), _asc('input_age_deleted'), _asc('enqueued_at'), _asc('__name__')),
+        )
+        for stage in ('prod', 'dev')
+    ),
+    *(
+        FirestoreIndexRequirement(
+            f'{stage}_batch_staged_allowance_deleted_age',
+            f'batch_pipeline_{stage}_jobs',
+            'COLLECTION',
+            (_asc('state'), _asc('input_age_deleted'), _asc('enqueued_at'), _asc('__name__')),
+        )
+        for stage in ('prod', 'dev')
+    ),
+    *(
+        FirestoreIndexRequirement(
+            f'{stage}_batch_staged_allowance_retry_deleted_age',
+            f'batch_pipeline_{stage}_jobs',
+            'COLLECTION',
+            (
+                _asc('state'),
+                _asc('compute_decision.outcome'),
+                _asc('compute_decision.reason'),
+                _asc('input_age_deleted'),
+                _asc('enqueued_at'),
+                _asc('__name__'),
+            ),
+        )
+        for stage in ('prod', 'dev')
+    ),
 )

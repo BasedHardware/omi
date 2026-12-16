@@ -269,7 +269,11 @@ class InertLocalRecordingsProvider extends ChangeNotifier implements LocalRecord
   @override
   List<LocalRecording> get recordings => const [];
   @override
+  bool get hasOwnerUnknownAudio => false;
+  @override
   Future<void> refresh() async {}
+  @override
+  Future<void> refreshExportAvailability() async {}
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -355,7 +359,8 @@ Future<void> primeNetworkImages(WidgetTester tester, Iterable<String> urls) asyn
 
 /// The voice step's capture (first run and the voice profile page) "hearing" what a scenario
 /// says, with no audio or network.
-class AuditVoiceCapture implements ActivationCapture, VoiceSampleProgress, EndsRecordingInProgress {
+class AuditVoiceCapture
+    implements ActivationCapture, VoiceSampleProgress, EndsRecordingInProgress, ResumesPausedCapture {
   AuditVoiceCapture({required this.device, this.startResult = ActivationStart.listening});
 
   final bool device;
@@ -386,10 +391,12 @@ class AuditVoiceCapture implements ActivationCapture, VoiceSampleProgress, EndsR
   @override
   Future<void> cancel() async {}
 
-  /// Set by End Conversation and Teach: the next start listens.
+  /// Set by End Conversation and Teach or Resume Recording: the next start listens.
   bool _ended = false;
   @override
   bool get canEndRecordingInProgress => startResult == ActivationStart.busy && !_ended;
   @override
   Future<bool> endRecordingInProgress() async => _ended = true;
+  @override
+  Future<bool> resumePausedCapture() async => _ended = true;
 }

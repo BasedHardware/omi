@@ -64,6 +64,26 @@ def selector():
 
 
 @pytest.mark.parametrize(
+    ('path', 'expected'),
+    [
+        ('app/lib/pages/home/page.dart', []),
+        (
+            'app/lib/backend/http/api/x.dart',
+            [
+                'tests/unit/test_app_client_schema_inventory.py',
+                'tests/unit/test_flutter_rest_inventory.py',
+            ],
+        ),
+        ('app/lib/backend/schema/x.dart', ['tests/unit/test_app_client_schema_inventory.py']),
+    ],
+)
+def test_flutter_backend_client_changes_select_inventory_tests(selector, path, expected):
+    selected, _ = selector['tests_for_changed_paths']([path], selector['all_tests'])
+
+    assert selected == expected
+
+
+@pytest.mark.parametrize(
     'source',
     [
         'backend/scripts/jobstore_operator/readiness_probe.py',

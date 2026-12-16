@@ -64,6 +64,24 @@ Inspect: `gcloud logging sinks describe _Default --project=based-hardware`.
 Remove one: `gcloud logging sinks update _Default --project=based-hardware --remove-exclusions=<name>`.
 Writing the sink needs `logging.sinks.update`; `agent-prod-operator` does not have it.
 
+### Proposed, not applied: `cost-agent-staging-objects-get` (SCA-3664)
+
+`agent-prod-operator` reads objects in `based-hardware-batch-pipeline-staging`
+often enough that its successful `storage.objects.get` Data Access audit
+entries come to about 19 GiB/day. This exclusion drops only those: failed reads
+(`status.code` > 0, stored as ERROR), every write and delete, every other
+principal, and every other bucket are still stored. It needs
+`logging.sinks.update` (human tier). Dry-run first; on 2026-12-16 02:45Z the
+filter matched live INFO reads and none of the code-5 ERROR reads.
+
+```bash
+FILTER='logName="projects/based-hardware/logs/cloudaudit.googleapis.com%2Fdata_access" AND protoPayload.serviceName="storage.googleapis.com" AND protoPayload.methodName="storage.objects.get" AND resource.labels.bucket_name="based-hardware-batch-pipeline-staging" AND protoPayload.authenticationInfo.principalEmail="agent-prod-operator@based-hardware.iam.gserviceaccount.com" AND severity<ERROR AND NOT protoPayload.status.code>0'
+gcloud logging read "$FILTER" --project=based-hardware --limit=5 --format='table(timestamp,severity,protoPayload.methodName,protoPayload.status.code)'
+gcloud logging sinks update _Default --project=based-hardware --add-exclusion="name=cost-agent-staging-objects-get,filter=$FILTER"
+```
+
+Undo: `gcloud logging sinks update _Default --project=based-hardware --remove-exclusions=cost-agent-staging-objects-get`.
+
 ## VPC flow log sampling (prod config, not in Git)
 
 Flow logs bill twice: Networking Telemetry on generation and Vended Logs

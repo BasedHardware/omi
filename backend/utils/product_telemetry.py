@@ -6,14 +6,16 @@ POSTHOG_API_KEY only when project is absent); billing uses
 POSTHOG_BILLING_API_KEY, and MCP uses POSTHOG_EVENTS_API_KEY.
 The capture day mark is one product event with its own admission key,
 POSTHOG_CAPTURE_MARK_TOKEN, ahead of the product keys: it can run on a service
-whose product family is off and it enables no other event.
+whose product family is off and it enables no other event. The server-assigned
+experiment events work the same way with POSTHOG_EXPERIMENT_CAPTURE_TOKEN.
 An absent/invalid family key disables that family: no cross-family fallback.
 In particular, project=disabled plus a valid billing key enables billing only.
 At most one lazy SDK per family holds its own immutable capture key. Product
 and MCP use bounded SDK queues; billing stays synchronous in its post-response
 worker so webhook delivery can settle only after capture returns. The capture
 day mark is synchronous too: its caller takes back the day's claim when the
-send fails, so it must learn the result. No capture
+send fails, so it must learn the result. So are the experiment events: no
+push goes for a due moment whose exposure was not taken. No capture
 lock spans network I/O. Queued acceptance does not prove ingestion.
 Flag-only clients retain separate credentials and never emit events.
 """
@@ -55,6 +57,7 @@ BUILD_CHANNELS = frozenset(
 )
 _CAPTURE_KEYS = (
     'POSTHOG_CAPTURE_MARK_TOKEN',
+    'POSTHOG_EXPERIMENT_CAPTURE_TOKEN',
     'POSTHOG_PRODUCT_CAPTURE_TOKEN',
     'POSTHOG_PROJECT_API_KEY',
     'POSTHOG_EVENTS_API_KEY',
@@ -82,7 +85,31 @@ MCP_EVENTS = frozenset(
 )
 # utils.capture_day_mark: at most one row per account per captured day.
 CAPTURE_MARK_EVENTS = frozenset({'Capture Day Marked'})
-SYNC_FAMILIES = frozenset({'billing', 'capture_mark'})
+# Separate from the mobile row impression, which only the client can observe.
+AUTO_MONTHLY_ASSIGNED = 'Subscription Auto Monthly Assigned'
+AUTO_MONTHLY_EVENTS = frozenset(
+    {
+        AUTO_MONTHLY_ASSIGNED,
+        'Subscription Auto Monthly Notice Sent',
+        'Subscription Auto Monthly Paid',
+        'Subscription Auto Monthly Declined',
+        'Subscription Auto Monthly Skipped',
+    }
+)
+# Server-assigned experiments' exposure and outcomes (utils/other/first_week_silence_push.py,
+# utils/other/skip_day_silence_push.py), so the notifications job, whose product family is off,
+# records them and nothing else.
+EXPERIMENT_EVENTS = AUTO_MONTHLY_EVENTS | frozenset(
+    {
+        '$feature_flag_called',
+        'Wear Morning Push Experiment Result',
+        'First Week Silence Day Recorded',
+        'First Week Recording Days',
+        'Skip Day Silence Day Recorded',
+        'Skip Day Recording Days',
+    }
+)
+SYNC_FAMILIES = frozenset({'billing', 'capture_mark', 'experiment'})
 
 
 def _family(event: str) -> str:
@@ -92,6 +119,8 @@ def _family(event: str) -> str:
         return 'mcp'
     if event in CAPTURE_MARK_EVENTS:
         return 'capture_mark'
+    if event in EXPERIMENT_EVENTS:
+        return 'experiment'
     return 'product'
 
 
@@ -111,6 +140,12 @@ def _capture_project_key(event: str) -> Optional[str]:
         if event in CAPTURE_MARK_EVENTS:
             # A present mark token decides alone, valid or not.
             raw = os.getenv('POSTHOG_CAPTURE_MARK_TOKEN') or raw
+        elif event in EXPERIMENT_EVENTS:
+            # The webhook service only owns yearly-decline telemetry. In particular, never
+            # create a second $feature_flag_called there for a client impression.
+            if os.getenv('K_SERVICE') == 'backend' and event not in AUTO_MONTHLY_EVENTS:
+                return None
+            raw = os.getenv('POSTHOG_EXPERIMENT_CAPTURE_TOKEN') or raw
     key = raw.strip() if raw else ''
     if key.startswith('phc_'):
         return key
@@ -277,6 +312,8 @@ def emit_product_event(
         )
         if timestamp is not None:
             capture_args['timestamp'] = timestamp
+        if event in (AUTO_MONTHLY_ASSIGNED, '$feature_flag_called') and properties.get('$insert_id'):
+            capture_args['uuid'] = properties['$insert_id']
         if event in BILLING_EVENTS and properties.get('$insert_id'):
             capture_args['uuid'] = properties['$insert_id']
             if properties.get('occurred_at'):

@@ -125,6 +125,18 @@ def size_quarantine_filters() -> bool:
     return size_quarantine_enabled() and bounded_pending_enabled()
 
 
+def head_set_aside_enabled() -> bool:
+    """Default off. A pending recording whose own closure keeps overflowing a closure budget, alone in its pass and
+    in time, is set aside like a size-quarantined one so the recordings behind it are placed. The same for one
+    that alone keeps planning a new conversation under a deleted id (target_deleted)."""
+    return default_off('CONVERSATIONS_V3_HEAD_SET_ASIDE')
+
+
+def head_set_aside_filters() -> bool:
+    """Whether such heads are set aside and skipped: the size quarantine's list and skips carry them."""
+    return head_set_aside_enabled() and size_quarantine_filters()
+
+
 def finish_no_pointer_enabled() -> bool:
     return os.getenv('CONVERSATIONS_V3_FINISH_NO_POINTER', 'on').strip().lower() not in {'off', 'false', '0', 'no'}
 
@@ -266,6 +278,28 @@ def daily_synthesis_enabled() -> bool:
     return default_on(DAILY_SYNTHESIS_ENV)
 
 
+# Card cohesion and junk cleanup (2026-12-14). Each is a kill switch: on unless set to a false word, read per call.
+JUNK_LOOP_GUARDS_ENV = 'CONVERSATIONS_V3_JUNK_LOOP_GUARDS'
+STALE_OVERVIEW_RESET_ENV = 'CONVERSATIONS_V3_STALE_OVERVIEW_RESET'
+FOLLOWUPS_SKIP_DICTATION_ENV = 'CONVERSATIONS_V3_FOLLOWUPS_SKIP_DICTATION'
+
+
+def junk_loop_guards_enabled() -> bool:
+    """Long runs of a one- or two-word non-owner clause collapse on the card (``pre_filter``), and a short card whose
+    only real words are sparse unspaced script from no recognised owner leaves Home (``visibility.hide_fragments``)."""
+    return default_on(JUNK_LOOP_GUARDS_ENV)
+
+
+def stale_overview_reset_enabled() -> bool:
+    """A rebuilt card that lost most of the span its notes summarized drops those notes (``planner.build``)."""
+    return default_on(STALE_OVERVIEW_RESET_ENV)
+
+
+def followups_skip_dictation_enabled() -> bool:
+    """Voice-work cards (dictation to an agent or software) get no "Follow-ups mentioned" notes section."""
+    return default_on(FOLLOWUPS_SKIP_DICTATION_ENV)
+
+
 OWNER_PERSPECTIVE_GUARD_ENV = 'CONVERSATIONS_V3_OWNER_PERSPECTIVE_GUARD'
 MEMORY_HYGIENE_ENV = 'CONVERSATIONS_V3_MEMORY_HYGIENE'
 
@@ -338,6 +372,22 @@ def max_window_seconds() -> int:
     except ValueError:
         return DEFAULT_MAX_WINDOW_SECONDS
     return value if value == 0 or 120 <= value <= DEFAULT_MAX_WINDOW_SECONDS else DEFAULT_MAX_WINDOW_SECONDS
+
+
+OUTLINE_POLICIES = ('off', 'key', 'key_np')
+
+
+def outline_policy() -> str:
+    """``OMI_V3_OUTLINE_POLICY``: how the v3 builder stores and finds a stretch's outline.
+
+    ``key`` (default, and any unknown value): the stretch's own messages, including its pinned language rule,
+    and the preceding conversation's title and line. The account background (profile, bound people, the day's
+    earlier titles) is out of the key and is read only for a model call. ``key_np``: ``key``, with the preceding
+    conversation also left out of the key (it stays in the prompt). ``off``: the kill switch, the earlier key
+    over the whole prompt.
+    """
+    value = os.getenv('OMI_V3_OUTLINE_POLICY', 'key').strip().lower()
+    return value if value in OUTLINE_POLICIES else 'key'
 
 
 def backfill_enabled() -> bool:

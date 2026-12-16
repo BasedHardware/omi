@@ -282,6 +282,8 @@ def pair(monkeypatch):
     host = os.getenv('FIRESTORE_EMULATOR_HOST', '')
     if not host.startswith(('127.0.0.1:', 'localhost:')):
         pytest.skip('requires a loopback Firestore emulator')
+    # Compare the legacy experiment arms through the outline policy kill switch.
+    monkeypatch.setenv('OMI_V3_OUTLINE_POLICY', 'off')
     monkeypatch.setenv('CONVERSATIONS_V3_SKIP_UNCHANGED_WRITES', 'on')
     monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://tasks.example.test')
     # As in the other builder proofs: production keeps the first-week guarantee off until its gates are met.
@@ -368,9 +370,11 @@ async def test_a_parked_or_busy_account_is_answered_the_same_without_a_lease_wri
         )
     pair.put(recording('morning', DAY, 10))
     # The one case that costs the new pass more: the back-off state is read inside the lease claim, a
-    # transaction (three round trips, one read) where the baseline makes a single read.
-    old, new = await pair.step('parked', cheaper=('reads', 'writes'))
+    # transaction (three round trips, two reads batched in one BatchGet with the account-deletion fence)
+    # where the baseline makes a single read.
+    old, new = await pair.step('parked', cheaper=('writes',))
     assert old['result'] == new['result'] == 'backoff'
+    assert new['reads'] == old['reads'] + 1
     assert (old['round_trips'], new['round_trips']) == (1, 3)
     assert new['lease_writes'] == old['lease_writes'] == 0
     assert not conversations(pair.new)

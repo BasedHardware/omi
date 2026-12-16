@@ -9,7 +9,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -42,7 +42,7 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 	}
 	ops := map[string]int{}
 	writer := testSessionWriter(t, db, ops)
-	a := queue.AdmittingForTest(t, testSessionOwner)
+	a := queuetest.Admitting(t, testSessionOwner)
 	row := session.Session{UID: testSessionOwner, ID: "session", CaptureStart: 100, CaptureEnd: 101, Revision: 1}
 	target, setupErr := writer.Initialize(ctx, a, row)
 	if setupErr != nil || target.ID != row.ID || target.Live {
@@ -56,6 +56,9 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 		t.Fatalf("placeholder: %v %v", snap, setupErr)
 	}
 	chunks := []session.Chunk{sessionResult(row, 100, "speech")}
+	chunks[0].ReceivedAt = time.Unix(110, 0)
+	var observed []float64
+	writer.ObserveAmbientText = func(seconds float64) { observed = append(observed, seconds) }
 	if err := writer.Flush(ctx, a, row, chunks); err != nil {
 		t.Fatal(err)
 	}
@@ -83,6 +86,16 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 		t.Fatalf("operations: %v", ops)
 	}
 	t.Logf("first session publication operations %v", ops)
+	row.FirstFlush = false
+	for _, revision := range []int64{1, 2} {
+		row.Revision = revision
+		if err := writer.Flush(ctx, a, row, chunks); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ops["flush/write"] != 2 || !slices.Equal(observed, []float64{90}) {
+		t.Fatalf("first committed text: %v", observed)
+	}
 	if _, err := ref.Delete(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +107,7 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 	if _, err := writer.Recover(ctx, a, row); !errors.Is(err, session.ErrDeleted) {
 		t.Fatalf("recover after delete: %v", err)
 	}
-	if db.Exists(t, "users/"+testSessionOwner+"/conversations/"+row.ID) || ops["flush/write"] != 1 {
+	if db.Exists(t, "users/"+testSessionOwner+"/conversations/"+row.ID) || ops["flush/write"] != 2 {
 		t.Fatalf("deletion recreated the row or attempted a write: %v", ops)
 	}
 }
@@ -119,7 +132,7 @@ func TestSessionLiveReplaceKeepsTextAndSpeakerEdits(t *testing.T) {
 	}
 	ops := map[string]int{}
 	writer := testSessionWriter(t, db, ops)
-	a := queue.AdmittingForTest(t, testSessionOwner)
+	a := queuetest.Admitting(t, testSessionOwner)
 	row := session.Session{UID: testSessionOwner, ID: "session", CaptureStart: 100, CaptureEnd: 101, Revision: 1}
 	target, setupErr := writer.Initialize(ctx, a, row)
 	if setupErr != nil || target.ID != "live" || !target.Live {
@@ -132,6 +145,11 @@ func TestSessionLiveReplaceKeepsTextAndSpeakerEdits(t *testing.T) {
 	snap, setupErr := live.Get(ctx)
 	if setupErr != nil {
 		t.Fatal(setupErr)
+	}
+	if fields := snap.Data(); fields["sync_recorded_end_at"] != time.Unix(101, 0).UTC() ||
+		fields["finished_at"] != time.Unix(103, 0).UTC() {
+		t.Fatalf("live finish must stay separate from the capture receipt: finish=%v close=%v",
+			fields["finished_at"], fields["sync_recorded_end_at"])
 	}
 	logical, setupErr := decode(writer.Codec, row.UID, snap.Data())
 	if setupErr != nil {
@@ -161,4 +179,16 @@ func asSegments(raw any) []any {
 		return items
 	}
 	return nil
+}
+
+func TestDeliberateFinishMarkers(t *testing.T) {
+	for _, key := range []string{
+		"manual_end", "native_manual_end", "v3_manual_end", "v3_manual_end_requested",
+		"v3_end_requested_at", "v3_manual_cut_at", "v3_native_manual_stop",
+		"v3_native_manual_input_revision", "v3_finish_requested", "deliberate_finish", "direct_finish",
+	} {
+		if !deliberateFinish(map[string]any{key: true}) || deliberateFinish(map[string]any{key: false}) {
+			t.Errorf("incorrect ambient exclusion for %s", key)
+		}
+	}
 }

@@ -94,7 +94,7 @@ func readAbsorbHop(tx *docstore.Tx, ref finalization.Ref, root, survivor string)
 	next := field[string](row, "sync_merged_into")
 	state := field[map[string]any](row, "smart_merge")
 	if rev <= 0 || rev == math.MaxInt64 || next == "" || !field[bool](row, "deleted") || !field[bool](row, "discarded") ||
-		field[bool](row, "is_locked") || absorbProtected(row) {
+		field[bool](row, "is_deleted") || field[bool](row, "is_locked") || absorbProtected(row) {
 		return absorbHop{}, finalization.ErrStale
 	}
 	if row["smart_merge"] != nil && (root != survivor || next != survivor ||
