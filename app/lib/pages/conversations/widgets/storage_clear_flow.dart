@@ -47,9 +47,13 @@ Future<void> runStorageClear({
       ),
     StorageClearScope.all => (
         l.storageDeleteAllTitle(dur(amounts.allSeconds)),
-        amounts.unuploadedCount > 0
-            ? l.storageDeleteAllMessage(dur(amounts.unuploadedSeconds))
-            : l.storageDeleteAllUploadedMessage,
+        [
+          amounts.unuploadedCount > 0
+              ? l.storageDeleteAllMessage(dur(amounts.unuploadedSeconds))
+              : l.storageDeleteAllUploadedMessage,
+          // Backups are not "not uploaded", but a gap on-device transcription missed goes with them.
+          if (amounts.savedBackupCount > 0) l.storageDeleteAllBackupsNote(dur(amounts.savedBackupSeconds)),
+        ].join('\n\n'),
         l.storageDeleteEverything,
       ),
   };

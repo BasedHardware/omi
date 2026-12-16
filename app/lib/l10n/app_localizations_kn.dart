@@ -17629,4 +17629,9 @@ class AppLocalizationsKn extends AppLocalizations {
   @override
   String get storageDeleteBackupsMessage =>
       'Your saved conversations stay. Any brief gaps on-device transcription missed can\'t be recovered from these copies afterwards. Syncing pauses while they\'re deleted.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Also deletes $duration of saved conversation backups. Any brief gaps on-device transcription missed can\'t be recovered afterwards.';
+  }
 }

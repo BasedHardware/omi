@@ -21878,5 +21878,14 @@
     "storageDeleteBackupsMessage": "Your saved conversations stay. Any brief gaps on-device transcription missed can't be recovered from these copies afterwards. Syncing pauses while they're deleted.",
     "@storageDeleteBackupsMessage": {
         "description": "Confirmation dialog message before deleting phone backup copies of saved conversations."
+    },
+    "storageDeleteAllBackupsNote": "Also deletes {duration} of saved conversation backups. Any brief gaps on-device transcription missed can't be recovered afterwards.",
+    "@storageDeleteAllBackupsNote": {
+        "description": "Second paragraph of the 'Delete everything' confirmation when phone backups of saved conversations are included. {duration} is their total length, like '36h'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
     }
 }
