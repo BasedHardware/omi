@@ -67,14 +67,26 @@ def scenario(monkeypatch, request):
     monkeypatch.setattr(recovery, 'external_write_fence', _context)
     monkeypatch.setattr(recovery.redis_db, 'set_credits_invalidation_signal', signal)
     monkeypatch.setattr(recovery.conversations_db, 'update_conversation', write)
-    monkeypatch.setattr(routes.users_db, 'get_person', lambda uid, pid: {'id': pid} if uid == UID else None)
+    monkeypatch.setattr(
+        routes.users_db,
+        'get_person',
+        lambda uid, pid, *, budget=None: {'id': pid} if uid == UID else None,
+    )
     monkeypatch.setattr(routes.conversations_db, 'get_conversation', lambda uid, cid, **kw: deepcopy(rows.get(cid)))
-    budget = SimpleNamespace(truncated=False, observe=MagicMock())
-    monkeypatch.setattr(routes.conversation_scan_db, 'conversation_scan_budget', lambda *a, **kw: budget)
+    budget = SimpleNamespace(truncated=False, captured=None)
+    list_read_budget_for_request = routes.list_read_budget_for_request
+
+    def capture_budget(*args, **kwargs):
+        budget.captured = list_read_budget_for_request(*args, **kwargs)
+        return budget.captured
+
+    monkeypatch.setattr(routes, 'list_read_budget_for_request', capture_budget)
 
     def scan(uid, **kwargs):
         assert uid == UID
-        assert kwargs['budget'] is budget
+        assert kwargs['budget'] is budget.captured
+        if budget.truncated:
+            budget.captured.mark_exhausted('documents')
         return iter(deepcopy(list(rows.values())))
 
     monkeypatch.setattr(routes.conversation_scan_db, 'speaker_browse_scan', scan)
@@ -219,7 +231,7 @@ def test_truncated_scan_header_is_preserved(scenario):
 
 
 def test_missing_named_person_is_still_404_before_any_recovery(scenario, monkeypatch):
-    monkeypatch.setattr(routes.users_db, 'get_person', lambda *args: None)
+    monkeypatch.setattr(routes.users_db, 'get_person', lambda uid, pid, *, budget=None: None)
     with TestClient(scenario.app) as client:
         response = client.post('/v1/conversations/search', json={'query': '', 'speaker_id': 'missing-person'})
     assert response.status_code == 404
