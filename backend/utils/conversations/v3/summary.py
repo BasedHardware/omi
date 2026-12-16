@@ -79,7 +79,7 @@ def write(uid, row, emit):
         not recap_telemetry.active() and row.get('v3_unlocked') and (row.get('structured') or {}).get('title')
     ):
         structured.title = quality_levers.synthesized_title(
-            row, (row.get('structured') or {}).get('title', ''), structured.title
+            row, (row.get('structured') or {}).get('title', ''), structured.title, overview=structured.overview
         )
         structured.emoji = (row.get('structured') or {}).get('emoji', '💬')
     # Stream final sections too when the existing notes writer returned a cache

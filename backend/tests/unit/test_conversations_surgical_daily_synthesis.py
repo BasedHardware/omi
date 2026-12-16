@@ -870,6 +870,19 @@ def test_synthesis_threads_map_validated_ids_and_cap_at_ten():
     assert all(cid in supplied for h in highlights for cid in h['conversation_ids'])
 
 
+def test_synthesis_preserves_overflow_links_and_labels_only_when_enabled(monkeypatch):
+    day = [_episode(number, minutes=number) for number in range(1, 13)]
+    reply = {**REPLY, 'threads': [dict(ids=[str(n)], title=f'Topic {n}', one_liner=f'Line {n}') for n in range(1, 13)]}
+    parsed = daily_synthesis.parse(json.dumps(reply))
+    result = daily_synthesis.to_summary_fields(parsed, day)['highlights']
+    assert len(result) == 10
+    assert result[-1]['conversation_ids'] == ['synthetic-10', 'synthetic-11', 'synthetic-12']
+    assert 'Topic 12' in result[-1]['summary']
+    monkeypatch.setenv(daily_synthesis.RECALL_ENV, 'off')
+    old = daily_synthesis.to_summary_fields(parsed, day)['highlights']
+    assert old[-1]['conversation_ids'] == ['synthetic-10']
+
+
 def test_synthesis_with_no_usable_threads_still_serves_and_unknown_shapes_fall_back():
     end = START + timedelta(hours=12)
     reply = {**REPLY, 'threads': 'not a list'}
@@ -1082,6 +1095,32 @@ def _timed_episode(number: int, start_min: int, dur_min: int, title: str, overvi
     row.structured.title = title
     row.structured.overview = overview
     return row
+
+
+def test_daily_recall_short_cluster_and_isolated_money_without_passive_content(monkeypatch):
+    day = [_timed_episode(i, i * 5, 3, f'Session {i}') for i in range(1, 4)]
+    day[0].structured.title = 'Invoice review'
+    day += [
+        _timed_episode(4, 120, 4, 'Travel', 'The budget was approved.'),
+        _timed_episode(5, 126, 2, 'Coffee', 'Spend time with family.'),
+        _timed_episode(6, 210, 2, 'Payroll'),
+    ]
+    day[-1].kind = 'media'
+    reply = {**REPLY, 'threads': []}
+
+    def run():
+        return daily_synthesis.summary_fields(
+            'u', day, tz=timezone.utc, start=START, end=START + timedelta(hours=6), invoke=lambda p: json.dumps(reply)
+        )['highlights']
+
+    highlights = run()
+    assert [h['conversation_ids'] for h in highlights] == [
+        ['synthetic-1', 'synthetic-2', 'synthetic-3'],
+        ['synthetic-4'],
+    ]
+    assert 'Invoice review' in highlights[0]['topic']
+    monkeypatch.setenv(daily_synthesis.RECALL_ENV, 'off')
+    assert run() == []
 
 
 def test_synthesis_recall_guard_rescues_omitted_major_episode_and_cluster_in_order():
