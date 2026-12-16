@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 
 typedef CoverageWait = ({int firstMs, int dueMs, int nextRecoveryMs, bool retain});
 
@@ -142,54 +143,62 @@ class WalCoverageWaits {
 
   bool hasTrackedName(String owner, String name) {
     if (owner.isEmpty) return false;
-    final files = _load(owner).files;
-    if (files.isEmpty) return false;
-    return files.containsKey(_nameKey(name));
+    final index = _load(owner);
+    if (index.files.isEmpty) return false;
+    return index.lookup(name) != null;
   }
 
   bool hasTrackedFilePath(String owner, String? filePath) {
     if (filePath == null || filePath.isEmpty || owner.isEmpty) return false;
-    final files = _load(owner).files;
-    if (files.isEmpty) return false;
-    return files.containsKey(_nameKey(basename(filePath)));
+    final index = _load(owner);
+    if (index.files.isEmpty) return false;
+    return index.lookup(basename(filePath)) != null;
   }
 
   bool recoveryDue(String owner, String name) {
     if (owner.isEmpty) return false;
-    final files = _load(owner).files;
-    if (files.isEmpty) return false;
-    final wait = files[_nameKey(name)]?.wait;
-    return wait != null && _nowMs >= recoveryAt(name, wait.firstMs);
+    final index = _load(owner);
+    if (index.files.isEmpty) return false;
+    final known = index.lookup(name);
+    return known != null && _nowMs >= known.recoveryAtMs;
   }
 
   bool recoveryDueForFilePath(String owner, String? filePath) {
     if (filePath == null || filePath.isEmpty || owner.isEmpty) return false;
-    final files = _load(owner).files;
-    if (files.isEmpty) return false;
-    final name = basename(filePath);
-    final wait = files[_nameKey(name)]?.wait;
-    return wait != null && _nowMs >= recoveryAt(name, wait.firstMs);
+    final index = _load(owner);
+    if (index.files.isEmpty) return false;
+    final known = index.lookup(basename(filePath));
+    return known != null && _nowMs >= known.recoveryAtMs;
   }
 
   bool isPaced(String owner, String name) {
     if (owner.isEmpty) return false;
-    final files = _load(owner).files;
-    if (files.isEmpty) return false;
-    return _isPacedIn(files, name);
+    final index = _load(owner);
+    if (index.files.isEmpty) return false;
+    return _isPacedIn(index, name);
   }
 
   bool isPacedFilePath(String owner, String? filePath) {
     if (filePath == null || filePath.isEmpty || owner.isEmpty) return false;
-    final files = _load(owner).files;
-    if (files.isEmpty) return false;
-    return _isPacedIn(files, basename(filePath));
+    final index = _load(owner);
+    if (index.files.isEmpty) return false;
+    // Past the latest due or recovery time no wait can pace anything: answer
+    // without the basename, hash or capture-stamp parse.
+    if (_nowMs >= index.pacedUntilMs) return false;
+    return _isPacedIn(index, basename(filePath));
   }
 
-  bool _isPacedIn(Map<String, ({String id, CoverageWait wait})> files, String name) {
-    final wait = files[_nameKey(name)]?.wait;
-    if (wait == null) return false;
+  /// Names hashed and parsed so far, for tests.
+  @visibleForTesting
+  static int lookupMissesForTesting = 0;
+
+  bool _isPacedIn(_CoverageIndex index, String name) {
     final now = _nowMs;
-    if (now < recoveryAt(name, wait.firstMs)) {
+    if (now >= index.pacedUntilMs) return false;
+    final known = index.lookup(name);
+    if (known == null) return false;
+    final wait = known.wait;
+    if (now < known.recoveryAtMs) {
       return now < wait.dueMs && wait.dueMs <= now + maxWait.inMilliseconds;
     }
     return wait.retain || (now < wait.nextRecoveryMs && wait.nextRecoveryMs <= now + recoveryAfter.inMilliseconds);
@@ -286,6 +295,8 @@ class WalCoverageWaits {
   }
 
   Future<bool> _save(String owner, _CoverageIndex index) async {
+    // Every caller has just changed index.files.
+    index.invalidate();
     try {
       return await _write(
         _ownerKey(owner),
@@ -315,6 +326,42 @@ class _CoverageIndex {
 
   final Map<String, ({String id, CoverageWait wait})> files;
   final Map<String, String> tickets;
+
+  // Per basename: its wait and recovery time, or null when untracked. The
+  // drain asks about every WAL on each batch turn; this answers repeats
+  // without hashing the name or parsing its capture stamp again.
+  final _byName = <String, ({CoverageWait wait, int recoveryAtMs})?>{};
+  int? _pacedUntil;
+
+  /// No file is paced at or after this time (a retained file paces forever).
+  int get pacedUntilMs => _pacedUntil ??= _computePacedUntil();
+
+  int _computePacedUntil() {
+    var until = 0;
+    for (final state in files.values) {
+      final wait = state.wait;
+      if (wait.retain) return _forever;
+      until = max(until, max(wait.dueMs, wait.nextRecoveryMs));
+    }
+    return until;
+  }
+
+  static const _forever = 0x7fffffffffffffff;
+
+  ({CoverageWait wait, int recoveryAtMs})? lookup(String name) {
+    final cached = _byName[name];
+    if (cached != null || _byName.containsKey(name)) return cached;
+    WalCoverageWaits.lookupMissesForTesting++;
+    if (_byName.length >= 16384) _byName.clear();
+    final wait = files[WalCoverageWaits._nameKey(name)]?.wait;
+    return _byName[name] =
+        wait == null ? null : (wait: wait, recoveryAtMs: WalCoverageWaits.recoveryAt(name, wait.firstMs));
+  }
+
+  void invalidate() {
+    _byName.clear();
+    _pacedUntil = null;
+  }
 
   CoverageWait? waitFor(Map<String, String> claim) {
     if (files.isEmpty) return null;
