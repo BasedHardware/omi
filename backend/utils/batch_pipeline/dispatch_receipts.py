@@ -179,7 +179,7 @@ class DispatchReceipts:
     # Telemetry and the downstream fence, shared with GrantReceipts (SCA-5987 PR C).
     @staticmethod
     def count(outcome: str, amount: int = 1) -> None:
-        worker_metrics.dispatch_receipt(outcome, amount)
+        worker_metrics.dispatch_receipt('lost' if outcome == 'lost_at_launch' else outcome, amount)
 
     @staticmethod
     def handoff(age: float) -> None:
@@ -218,7 +218,8 @@ class GrantReceipts:
         'expired': 'too_old',
         'stale': 'too_old',
         'missing': 'unknown',
-        'lost': 'lost',
+        'lost': 'lost',  # at assembly: outside the age histogram, inside the coverage denominator
+        'lost_at_launch': 'launch_lost',  # sampled at assembly, then lost: already in the histogram
         'converted': 'converted',
         'left_context_sync': 'left_context_sync',
         'fallback': 'fallback',

@@ -88,13 +88,15 @@ DISPATCH_GRANT_AGE = Histogram(
     'Lease-time admission age at each GPU submit decision, from before the request was sent',
     buckets=(1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 45.0, 60.0, 90.0, 120.0, 180.0, 300.0, 600.0),
 )
-# `unknown` (no recorded grant) and `lost` (lease lost before the decision) at every N; the rest
-# only while the window is on. `skipped` counts accepted model handoffs only.
+# `unknown` (no recorded grant) and `lost` (lease lost at assembly) at every N; the rest only while
+# the window is on. `skipped` counts accepted model handoffs only; `launch_lost` is a row sampled at
+# assembly that lost its lease by the handoff (already in the age histogram).
 DISPATCH_GRANT_WINDOW_OUTCOMES = (
     'skipped',
     'too_old',
     'unknown',
     'lost',
+    'launch_lost',
     'converted',
     'left_context_sync',
     'fallback',

@@ -360,6 +360,10 @@ def long_speech_handoff(state: dict, reason: str) -> bool:
     )
 
 
+class _DownstreamHeld(Exception):
+    """A carried grant's downstream model call was refused by its fence (SCA-5987 PR C)."""
+
+
 class PipelineWorker:
     def __init__(
         self,
@@ -568,19 +572,20 @@ class PipelineWorker:
             logger.warning('event=batch_flight_fallback stage=diarization exception_type=%s', type(exc).__name__)
             return {}
 
-    def _diarize_unit(self, samples, evidence, words):
+    def _diarize_unit(self, samples, evidence, words, diarize=None):
         """Diarize retained speech only; any doubt diarizes the full unit.
 
         ``evidence`` is unpadded VAD speech plus every word clock, so no audio
         VAD or ASR marked as speech is ever withheld from the diarizer.
         """
+        diarize = diarize or self.diarize  # SCA-5987 PR C: the worker may fence each model call
         seconds = len(samples) / SAMPLE_RATE
         if not diarize_speech_only_enabled():
             record_decision('full_flag_off', unit_seconds=seconds, diarized_seconds=seconds)
-            return self.diarize(samples)
+            return diarize(samples)
         if not evidence:
             record_decision('full_no_evidence', unit_seconds=seconds, diarized_seconds=seconds)
-            return self.diarize(samples)
+            return diarize(samples)
         compacted = None
         try:
             plan = plan_compaction(evidence, len(samples))
@@ -592,21 +597,21 @@ class PipelineWorker:
                 else None
             )
         except Exception:
-            return self._diarize_full(samples, 'full_compaction_error')
+            return self._diarize_full(samples, 'full_compaction_error', diarize)
         if plan is None or compacted is None:
             # Dense unit: compaction would remove too little audio to matter.
-            return self._diarize_full(samples, 'full_kept_over_80pct')
-        output = self.diarize(compacted)
+            return self._diarize_full(samples, 'full_kept_over_80pct', diarize)
+        output = diarize(compacted)
         try:
             turns = map_back(output['turns'], plan)
             mapped = {**output, 'turns': turns}
             if 'overlaps' in output:
                 mapped['overlaps'] = map_back(output['overlaps'], plan)
         except (KeyError, TypeError, ValueError):
-            return self._diarize_full(samples, 'full_compaction_error')
+            return self._diarize_full(samples, 'full_compaction_error', diarize)
         if words and not turns:
             # Never let compaction alone remove all speaker evidence for words.
-            return self._diarize_full(samples, 'full_compacted_empty')
+            return self._diarize_full(samples, 'full_compacted_empty', diarize)
         diarized = plan.compact_samples / SAMPLE_RATE
         record_decision('compacted', unit_seconds=seconds, diarized_seconds=diarized)
         try:
@@ -616,7 +621,7 @@ class PipelineWorker:
         mapped['speech_compaction'] = {'diarized_seconds': diarized, 'audio_seconds': seconds}
         return mapped
 
-    def _diarize_full(self, samples, decision):
+    def _diarize_full(self, samples, decision, diarize=None):
         seconds = len(samples) / SAMPLE_RATE
         record_decision(decision, unit_seconds=seconds, diarized_seconds=seconds)
         try:
@@ -630,7 +635,7 @@ class PipelineWorker:
             )
         except Exception:
             pass  # Observability cannot change the diarization result.
-        return self.diarize(samples)
+        return (diarize or self.diarize)(samples)
 
     def _with_left_context(self, state, clips):
         """Prefix the first window with the predecessor's speech-run audio.
@@ -1235,7 +1240,7 @@ class PipelineWorker:
                             receipts.disable()
                             lost = set(refused.lost)
                             expired = (set(refused.segments) & backed.keys()) - lost
-                            receipts.count('lost', len(lost))
+                            receipts.count('lost_at_launch', len(lost))
                             receipts.count('expired', len(expired))
                             receipts.count('converted', len(backed.keys() - expired - lost))
 
@@ -1294,16 +1299,21 @@ class PipelineWorker:
 
             def fence(segments):
                 """Before a downstream GPU launch: a carried grant past its window, unknown or lost
-                takes one synchronous check here (a lost lease is held without one). Once checked,
-                a unit is synchronously admitted and leaves ``carried``."""
+                takes one synchronous check; a lost lease is held without one. A checked unit is synchronously admitted and leaves ``carried``. A blocking
+                check ages the others, so the remaining carried rows are resampled until none is late."""
                 assert receipts is not None
-                late = receipts.downstream(segments)
-                carried.difference_update(late)
-                late -= failed | held
-                gone = {segment_id for segment_id in late if receipts.is_lost(segment_id)}
-                hold({segment_id: '' for segment_id in gone})
-                if late - gone:
-                    hold(admission(late - gone))
+                segments = set(segments)
+                while True:
+                    late = receipts.downstream(segments)
+                    carried.difference_update(late)
+                    segments -= late
+                    late -= failed | held
+                    if not late:
+                        return
+                    gone = {segment_id for segment_id in late if receipts.is_lost(segment_id)}
+                    hold({segment_id: '' for segment_id in gone})
+                    if late - gone:
+                        hold(admission(late - gone))
 
             def carried_fence(segments):
                 if receipts is not None and (segments := set(segments) & carried):
@@ -1537,13 +1547,26 @@ class PipelineWorker:
                         if isinstance(diarization, BaseException):
                             raise diarization
                         if diarization is None:
-                            carried_fence({item.segment_id})
-                            if item.segment_id in held:
+                            # Serial diarization can call the model twice (compacted, then full
+                            # audio): a carried unit is fenced before each actual call.
+                            def fenced(audio, segment_id=item.segment_id):
+                                carried_fence({segment_id})
+                                if segment_id in held:
+                                    raise _DownstreamHeld()
+                                return self.diarize(audio)
+
+                            try:
+                                diarization = self.timings.call(
+                                    'diarize',
+                                    self._diarize_unit,
+                                    state['samples'],
+                                    evidence,
+                                    words,
+                                    **({'diarize': fenced} if item.segment_id in carried else {}),
+                                )
+                            except _DownstreamHeld:
                                 results.append(HeldWork(item.segment_id, reason=held_reasons.get(item.segment_id, '')))
                                 continue
-                            diarization = self.timings.call(
-                                'diarize', self._diarize_unit, state['samples'], evidence, words
-                            )
                     payload = {
                         'words': words,
                         'diarization': diarization,

@@ -281,7 +281,7 @@ def test_a_lease_lost_while_waiting_for_a_siblings_call_never_launches(grant_cou
     by_id = {r.segment_id: r for r in results}
     assert isinstance(by_id['a'], HeldWork) and by_id['b'].outcome == 'success'
     assert all(event[1] == (3.0,) for event in flow.events('asr'))
-    assert 'lost' in grant_counts['window'] and 'skipped' not in grant_counts['window']
+    assert 'launch_lost' in grant_counts['window'] and 'skipped' not in grant_counts['window']
 
 
 @pytest.mark.parametrize('when', ['post_asr', 'before_packed', 'before_serial'])
@@ -326,6 +326,73 @@ def test_a_grant_that_expires_after_asr_is_rechecked_and_denied_before_diarizati
     assert [event[1] for event in flow.events('sync')] == [('a',)]
     assert grant_counts['window'] == ['skipped']
     assert packed_calls == ([1] if when == 'before_serial' else [])
+
+
+def test_the_full_audio_retry_after_a_compacted_pass_is_fenced(grant_counts, monkeypatch):
+    """Margin r2-ack 1: the compacted pass starts at 14 s (N=15) and returns empty at 16 s; the
+    full-audio retry is fenced, denied, and nothing is persisted. One model call only."""
+    from tests.unit.test_batch_dispatch_receipts import item as unit
+
+    monkeypatch.setenv('BATCH_PIPELINE_DIARIZE_SPEECH_ONLY_ENABLED', 'true')
+    flow, grants = grant_flow({'a': 0.0}, start=14.0)
+    flow.holds['a'] = 'privacy_blocked'
+    calls = []
+
+    def diarize(samples):
+        calls.append(len(samples))
+        flow.clock.now += 2.0
+        return {'turns': []}  # empty with words: the worker retries on full audio
+
+    saved = {}
+    worker = flow.worker(saved=saved, vad=lambda samples: [(0.0, 0.5)], diarizers={'pyannote': diarize})
+    results = worker.process_batch([unit('a', 10.0)], authorize_dispatch=flow.authorize, dispatch_receipts=grants)
+    assert results == [HeldWork('a', reason='privacy_blocked')]
+    assert len(calls) == 1 and calls[0] < 10 * 16000  # the compacted pass only
+    assert [event[1] for event in flow.events('sync')] == [('a',)] and 'a' not in saved
+
+
+class Packed:
+    def __init__(self, calls):
+        self.calls = calls
+
+    def segment(self, samples_list):
+        return [('features', len(s)) for s in samples_list]
+
+    def vad_spans(self, samples, features):
+        return [(0, len(samples) / 16000)]
+
+    def diarize_many(self, entries):
+        self.calls.append([len(samples) / 16000 for samples, _ in entries])
+        return [{'turns': []} for _ in entries]
+
+
+@pytest.mark.parametrize('race', ['expires', 'loses_lease'])
+def test_packed_handoff_resamples_carried_rows_after_a_siblings_blocking_recheck(grant_counts, race):
+    """Margin r2-ack 2: before the packed pass, b is late and takes a 2 s call; a (14.5 s) crosses
+    15 s or loses its lease meanwhile, is resampled, and never enters diarize_many."""
+    lost = set()
+    flow, grants = grant_flow({'a': 0.0, 'b': -1.0}, start=14.0, lost=lost)
+    flow.holds['a'] = 'allowance_exhausted'
+    flow.sync_delay = 2.0
+
+    def authorize(segments):
+        if race == 'loses_lease':
+            lost.add('a')
+        return flow.authorize(segments)
+
+    def single_speaker(item, samples, words):
+        if item.segment_id == 'b':
+            flow.clock.now += 0.5  # b passes 15 s before the packed handoff
+        return None
+
+    calls = []
+    worker = flow.worker(single_speaker=single_speaker, flight_models=Packed(calls))
+    results = worker.process_batch(work_items('a', 'b'), authorize_dispatch=authorize, dispatch_receipts=grants)
+    by_id = {r.segment_id: r for r in results}
+    assert isinstance(by_id['a'], HeldWork) and by_id['b'].outcome == 'success'
+    assert calls == [[3.0]]  # only b is packed
+    syncs = [event[1] for event in flow.events('sync')]
+    assert syncs == ([('b',), ('a',)] if race == 'expires' else [('b',)])
 
 
 def test_a_lease_lost_after_asr_is_held_before_diarization_without_a_call(grant_counts):
