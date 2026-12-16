@@ -372,7 +372,7 @@ func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionS
 	for i, segment := range segments {
 		wireSegments[i] = segment
 	}
-	if added != nil && !truthy(stored["manual_end"]) && !truthy(stored["v3_manual_end_requested"]) {
+	if added != nil && !deliberateFinish(stored) {
 		previous := value[[]any](logical, transcriptField)
 		for _, scope := range speakerScopes(wireSegments) {
 			added[scope] = true
@@ -484,4 +484,18 @@ func truthy(raw any) bool {
 	default:
 		return true
 	}
+}
+
+// Keep the ambient cohort aligned with config.batch_pipeline_ambient.deliberate.
+func deliberateFinish(stored map[string]any) bool {
+	for _, key := range []string{
+		"manual_end", "native_manual_end", "v3_manual_end", "v3_manual_end_requested",
+		"v3_end_requested_at", "v3_manual_cut_at", "v3_native_manual_stop",
+		"v3_native_manual_input_revision", "v3_finish_requested", "deliberate_finish", "direct_finish",
+	} {
+		if truthy(stored[key]) {
+			return true
+		}
+	}
+	return false
 }

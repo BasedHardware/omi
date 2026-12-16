@@ -758,6 +758,8 @@ class OrderedMerge:
                 and candidate['state'] == 'result_ready'
                 and _catch_up(candidate)
                 and not _backlog_held(candidate)
+                and wait > 0
+                and depth > 0
                 and ambient.late(candidate)
                 and ambient.fast_merge()
                 and not (tx_fresh or waiter or exact or gpu_behind_held or fresh)

@@ -284,6 +284,7 @@ class HealthStore(Protocol):
         limit: int,
         fresh: bool = False,
         expected_lease: float | None = None,
+        idle_start: bool = False,
     ) -> float | None: ...
     def release_slot_if(self, service: str, member: str, lease: float) -> None: ...
     def slots_in_use(self, service: str, now: float) -> int: ...
@@ -384,6 +385,7 @@ class MemoryStore:
         limit: int,
         fresh: bool = False,
         expected_lease: float | None = None,
+        idle_start: bool = False,
     ) -> float | None:
         with self._lock:
             slots = self._slots.setdefault(service, {})
@@ -393,6 +395,8 @@ class MemoryStore:
             if expected_lease is not None and held != expected_lease:
                 return None
             if held is not None and fresh:
+                return None
+            if held is not None and idle_start and len(slots) > 1:
                 return None
             if held is None and len(slots) >= limit:
                 return None
@@ -442,6 +446,9 @@ if ARGV[7] ~= '' and (not held or tonumber(held) ~= tonumber(ARGV[7])) then
   return false
 end
 if held and ARGV[6] == '1' then
+  return false
+end
+if held and ARGV[8] == '1' and redis.call('ZCARD', KEYS[1]) > 1 then
   return false
 end
 if not held and redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[3]) then
@@ -566,6 +573,7 @@ class RedisStore:
         limit: int,
         fresh: bool = False,
         expected_lease: float | None = None,
+        idle_start: bool = False,
     ) -> float | None:
         key = self._key(service, 'inflight')
         args = [
@@ -576,6 +584,7 @@ class RedisStore:
             int(2 * SLOT_LEASE_SECONDS),
             '1' if fresh else '0',
             '' if expected_lease is None else repr(expected_lease),
+            '1' if idle_start else '0',
         ]
         result = self.client.eval(_TAKE_SLOT_LUA, 1, key, *args)
         return None if result is None else float(result)
@@ -808,10 +817,10 @@ class VendorHealthService:
             return NO_LEASE
         try:
             if not self.enabled():
-                return None if idle_only else NO_LEASE
+                return NO_LEASE
             limit = config.in_flight_limit(service, self.settings().for_vendor(service))
             if limit <= 0:
-                return None if idle_only else NO_LEASE
+                return NO_LEASE
             # An old unit may start only in an empty fleet slot set. Use
             # the same atomic check-and-reserve, including on failover.
             if idle_only:
@@ -821,7 +830,14 @@ class VendorHealthService:
             now = self.clock()
             store = self.shared if self.shared is not None else self.local
             return store.take_slot(
-                service, member, now, limit, fresh=not adopt and expected_lease is None, expected_lease=expected_lease
+                service,
+                member,
+                now,
+                limit,
+                fresh=not adopt and expected_lease is None,
+                expected_lease=expected_lease,
+                # A pre-rollout overflow reservation is not an active call.
+                idle_start=idle_only and expected_lease is None,
             )
         except Exception as error:
             logger.warning('event=batch_vendor_slot outcome=unavailable exception_type=%s', type(error).__name__)

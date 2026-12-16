@@ -180,3 +180,15 @@ func asSegments(raw any) []any {
 	}
 	return nil
 }
+
+func TestDeliberateFinishMarkers(t *testing.T) {
+	for _, key := range []string{
+		"manual_end", "native_manual_end", "v3_manual_end", "v3_manual_end_requested",
+		"v3_end_requested_at", "v3_manual_cut_at", "v3_native_manual_stop",
+		"v3_native_manual_input_revision", "v3_finish_requested", "deliberate_finish", "direct_finish",
+	} {
+		if !deliberateFinish(map[string]any{key: true}) || deliberateFinish(map[string]any{key: false}) {
+			t.Errorf("incorrect ambient exclusion for %s", key)
+		}
+	}
+}

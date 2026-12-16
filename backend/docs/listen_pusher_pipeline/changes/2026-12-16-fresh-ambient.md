@@ -16,7 +16,10 @@ Closed-month funding remains with the allowance controller.
 DEEP can use backfill slots on an idle pull only, after FRESH and RECENT
 clear. No protected-share quota or busy-shard borrowing can advance it.
 Late uploads cannot overflow to paid ASR. A shared provider reservation
-admits one late call when empty. Active leases can renew. Go claims
+admits one late call when empty. Adoption of an older overflow reservation
+requires no other live slots. Active leases can renew. Disabling vendor
+health or removing the slot limit restores slot-free calls for both cohorts.
+Provider idleness cannot be enforced in that rollback mode. Go claims
 separate age cohorts while retaining existing route and pack limits.
 No paid capacity changes. SCA-9011 still owns Go publication selection
 and revision acknowledgement.
@@ -33,6 +36,17 @@ A bound fresh result waits up to ten seconds to become eligible behind
 an unrelated gap. Native siblings keep their order. The skipped head stays
 pending and can append as `late_capture` to the same log. A zero head wait
 still enforces strict order. The wait cap does not bound ASR or publication.
+
+## Conversation storage
+
+Python projection supplies an optional internal `batch_ambient_clock` map.
+Sync assignment persists the latest surviving capture clock on the canonical
+conversation. The v3 planner copies the tail source clock to the summary
+card. Both `end` (trusted capture end) and `admitted` (first enqueue) are
+Unix seconds. Summary telemetry reads these values to classify freshness
+and measure latency. The Conversation model excludes the map from client
+serialization. Older documents need no backfill. Readers can use existing
+recording or Go timestamps when available and skip missing clocks.
 
 ## Rollback controls
 

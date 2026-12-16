@@ -9,7 +9,7 @@ from tests.unit.test_batch_pipeline_scheduler import MemoryStore, item
 from utils.batch_pipeline.contracts import Priority, WorkResult
 from utils.batch_pipeline.merge import OrderedMerge
 from utils.batch_pipeline.scheduler import Scheduler
-from utils.batch_pipeline.vendor_health import MemoryStore as Slots, VendorHealthService
+from utils.batch_pipeline.vendor_health import NO_LEASE, MemoryStore as Slots, VendorHealthService
 from utils.conversations.v3 import metrics
 from utils.observability import ambient as observations
 
@@ -73,6 +73,25 @@ def test_vendor_idle_check_and_reservation_are_shared_across_workers():
     assert second.acquire_slot('modulate', 'old', idle_only=True, expected_lease=idle)
 
 
+def test_idle_adoption_waits_for_other_calls_without_losing_reservation():
+    health = VendorHealthService(shared=Slots(), clock=lambda: NOW, background=False)
+    reserved = health.acquire_slot('modulate', 'overflow')
+    other = health.acquire_slot('modulate', 'fresh')
+    assert reserved and other
+    assert health.acquire_slot('modulate', 'overflow', adopt=True, idle_only=True) is None
+    health.release_reservation('modulate', 'fresh', other)
+    adopted = health.acquire_slot('modulate', 'overflow', adopt=True, idle_only=True)
+    assert adopted and adopted > reserved
+
+
+def test_idle_slot_respects_vendor_health_rollback(monkeypatch):
+    health = VendorHealthService(shared=Slots(), enabled=lambda: False, background=False)
+    assert health.acquire_slot('modulate', 'old', idle_only=True) == NO_LEASE
+    monkeypatch.setattr('config.batch_pipeline_vendor_health.in_flight_limit', lambda *_: 0)
+    health = VendorHealthService(shared=Slots(), enabled=lambda: True, background=False)
+    assert health.acquire_slot('modulate', 'old', idle_only=True) == NO_LEASE
+
+
 def test_gap_bypass_is_bounded_and_recovery_appends_to_the_same_log(monkeypatch):
     monkeypatch.setenv('RECORD_FRESH_MERGE_ENABLED', 'false')
     store = MemoryStore()
@@ -99,16 +118,20 @@ def test_gap_bypass_is_bounded_and_recovery_appends_to_the_same_log(monkeypatch)
     assert recovered['log_sequence'] == 2
 
 
-def test_ready_idle_result_does_not_take_the_next_fresh_position():
+@pytest.mark.parametrize(
+    'options,first',
+    [({}, 'new'), ({'head_wait_seconds': 0}, 'old'), ({'catch_up_depth': 0}, 'old')],
+)
+def test_ready_idle_result_respects_ordering_switches(options, first):
     store = MemoryStore()
-    queue, merge = Scheduler(store), OrderedMerge(store)
+    queue, merge = Scheduler(store), OrderedMerge(store, **options)
     for name, age in [('old', 10000), ('new', 80)]:
         queue.enqueue(item(name, capture=NOW - age), NOW)
         store.rows['jobs', name]['projection_binding'] = {'segment_ids': [name]}
         lease = queue.pull(NOW)[0]
         assert queue.complete(WorkResult(name, 'gs://result/' + name), lease.token, NOW + 1)
-    assert merge.commit_next('heavy', NOW + 1)['segment_id'] == 'new'
-    assert merge.commit_next('heavy', NOW + 1)['previous_segment_id'] == 'new'
+    assert merge.commit_next('heavy', NOW + 1)['segment_id'] == first
+    assert merge.commit_next('heavy', NOW + 1)['previous_segment_id'] == first
 
 
 def test_ambient_observations_keep_upload_delay_and_count_only_first_text(monkeypatch):
