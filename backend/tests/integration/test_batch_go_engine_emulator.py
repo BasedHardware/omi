@@ -345,3 +345,45 @@ async def test_protected_sessions_and_native_drain_share_one_pin(plane, monkeypa
         assert job['state'] == 'ready' and job['requires_compute_admission']
         assert owner.get().get('revision') == 1
     assert owner.get().get('batch_engine') == engine and owner.get().get('batch_engine_epoch') == 7
+
+
+@pytest.mark.asyncio
+async def test_rollback_pages_resume_at_durable_cursor_and_require_empty_proof(plane, monkeypatch):
+    from database import batch_engine_pin as fence
+    from database.sync_ledger import sync_content_reference
+    from utils.batch_pipeline import go_session, go_session_intake
+
+    client, store, uid = plane
+    owner = fence.owner_reference(store, uid)
+    owner.set({'batch_engine': 'to_python', 'batch_engine_epoch': 4, fence.EXTERNAL_PIN: True})
+    parked = fence.EnginePin('to_python', 4)
+    pages = ['a' * 64, 'b' * 64, 'c' * 64]
+    cursors = []
+
+    def seal(method, path, subject, body):
+        assert (method, path, subject) == ('POST', '/internal/batch/session-seal', uid)
+        request = json.loads(body)
+        assert request['epoch'] == 4
+        cursors.append(request['after'])
+        assert fence.read_pin(owner.get().to_dict()) == parked
+        receipts = []
+        if len(cursors) <= len(pages):
+            content = pages[len(cursors) - 1]
+            receipts.append({'content_id': content, 'handle': 'bp_go_' + content, 'cancelled': len(cursors) == 2})
+        return {'version': 1, 'epoch': 4, 'drained': True, 'receipts': receipts}
+
+    monkeypatch.setattr(go_session, '_call', seal)
+    with pytest.raises(go_session_intake.GoReceiptPagePending):
+        await go_session_intake.resume_external_handback(uid, store, parked)
+    assert cursors == ['', pages[0]]
+    snapshot = owner.get().to_dict()
+    assert snapshot['go_batch_handback_cursor'] == pages[1]
+    with pytest.raises(fence.GoAdmissionRequired):
+        fence.require_python_admission(snapshot)
+    assert await go_session_intake.resume_external_handback(uid, store, parked) == fence.EnginePin('python', 5)
+    assert cursors == ['', *pages]
+    assert owner.get().to_dict() == {'batch_engine': 'python', 'batch_engine_epoch': 5}
+    for index, content in enumerate(pages):
+        receipt = sync_content_reference(client, uid, content).get().to_dict()
+        assert receipt['job_id'] == 'bp_go_' + content
+        assert receipt['status'] == ('owner_cancelled' if index == 1 else 'go_session_receipt')
