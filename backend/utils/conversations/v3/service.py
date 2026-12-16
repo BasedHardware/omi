@@ -78,16 +78,9 @@ from utils.conversations.v3 import (
     visibility,
     context,
 )
+from utils.conversations.v3 import finish_delivery, finish_stream
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
-from utils.conversations.v3 import (
-    finish_landing,
-    finish_stream,
-    handoff,
-    pass_budget,
-    pass_timing,
-    triggers,
-    wake_coalesce,
-)
+from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers, wake_coalesce
 from utils.conversations.v3 import end_priority, end_record, end_requests, live_tail, locked_append, size_check
 from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, outline_calls, owner_language, retitle
 from utils.llm import margin_attribution
@@ -1900,7 +1893,7 @@ async def reconcile(
         if not (derive or on_open):
             held = next((row for row in eligible if row.get(outline.HELD_TRANSCRIPTS)), None)
             if held and finish_stream.enabled() and held.get(policy.NATIVE_MANUAL_STOP):
-                await run_blocking(db_executor, finish_stream.mark_route, uid, held['id'], 'held')
+                await run_blocking(db_executor, finish_delivery.mark_route, uid, held['id'], 'held')
             elif held:
                 await run_blocking(
                     db_executor,

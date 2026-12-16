@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-import os
 import time
 from contextlib import nullcontext
 
@@ -14,7 +13,7 @@ from config.stt_provider_policy import normalized_stt_language
 from database import batch_privacy_cert, native_finish_transcript
 from database.batch_pipeline_policy import check_unit_privacy, stage_in_transaction
 from database.batch_privacy_attempt import with_batch_privacy_attempt
-from utils.batch_pipeline import admission
+from utils.batch_pipeline import admission, record_provider
 from utils.batch_pipeline.contracts import WorkItem, WorkResult
 from utils.batch_pipeline.language_receipt import observation
 from utils.batch_pipeline.queue_transaction import unlink_ready_in_transaction
@@ -25,23 +24,6 @@ from utils.executors import db_executor, run_blocking, storage_executor, sync_ex
 
 logger = logging.getLogger(__name__)
 ATTEMPTS = Counter('omi_batch_pipeline_direct_finish_units', 'Native Finish unit attempts', ['route', 'outcome'])
-
-
-def socket_path():
-    return os.getenv('OMI_FINISH_SOCKET', '').strip()
-
-
-def eligible(row):
-    return (
-        native_finish_transcript.identity(row) is not None
-        and native_finish_transcript.matches_seal(row, [])
-        and row.get('status') == 'completed'
-        and row.get('finished_at')
-        and row.get('recording') is True
-        and row.get('private_cloud_sync_enabled') is True
-        and row.get('data_protection_level', 'enhanced') in ('standard', 'enhanced')
-        and not any(row.get(key) for key in ('discarded', 'is_locked', 'uses_custom_stt'))
-    )
 
 
 def claim(tx, item, intent):
@@ -60,7 +42,7 @@ def claim(tx, item, intent):
         return None
     row = tx.get('conversations', f'{item.owner_id}/{item.conversation_id}')
     if (
-        not eligible(row)
+        not record_provider.eligible(row)
         or native_finish_transcript.identity(row) != intent
         or not native_finish_transcript.matches_seal(row, [job])
     ):
@@ -134,7 +116,7 @@ async def dispatch(store, artifacts, items: list[WorkItem], current, languages, 
 
     provider = route.stt_route == 'provider'
     label = 'soniox' if provider else 'parakeet'
-    intent = native_finish_transcript.identity(current)
+    intent = await run_blocking(db_executor, native_finish_transcript.identity, current)
     slots = asyncio.Semaphore(4)
     funding = asyncio.Lock()
 
@@ -161,9 +143,9 @@ async def dispatch(store, artifacts, items: list[WorkItem], current, languages, 
 
     outcomes = await asyncio.gather(*(run(item) for item in items))
     if all(outcome in ('complete', 'returned') for outcome in outcomes):
-        from utils.conversations.v3 import finish_stream
+        from utils.conversations.v3 import finish_delivery
 
-        await run_blocking(db_executor, finish_stream.mark_route, items[0].owner_id, items[0].conversation_id, label)
+        await run_blocking(db_executor, finish_delivery.mark_route, items[0].owner_id, items[0].conversation_id, label)
     service = await run_blocking(sync_executor, serving_for_stage, current_stage())
     await service.drain_settled_async(items[0].owner_id)
 
@@ -182,7 +164,7 @@ async def kick(uid, cid):
 
     def take(tx):
         row = tx.get('conversations', f'{uid}/{cid}')
-        if not eligible(row):
+        if not record_provider.eligible(row):
             return None
         require_record_audio_barrier(row)
         pending = tx.get('jobs', segment)
@@ -198,7 +180,10 @@ async def kick(uid, cid):
         pending = await run_blocking(db_executor, store.run, take)
         if pending:
             await live.admit_recording(
-                store, pending, provider_outbox_factory=lambda: outbox_for(OutboxKind.PROVIDER_STT)
+                store,
+                pending,
+                provider_outbox_factory=lambda: outbox_for(OutboxKind.PROVIDER_STT),
+                finish_dispatch=dispatch,
             )
     except Exception as error:
         # No alternative writer. The durable lease becomes eligible for the normal drain.

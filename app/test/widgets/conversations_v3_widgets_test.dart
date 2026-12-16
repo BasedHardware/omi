@@ -294,6 +294,40 @@ void main() {
       });
     }
 
+    testWidgets('Finish renders a streamed section without opening a second notes writer', (tester) async {
+      final events = StreamController<SummaryStreamEvent>();
+      final provider =
+          ConversationsV3Provider(uid: () => 'fixture-user', openFinish: (_, __, ___, ____) => events.stream);
+      addTearDown(provider.dispose);
+      if (output.isNotEmpty) {
+        await tester.binding.setSurfaceSize(const Size(390, 270));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+      }
+      expect(provider.awaitSummaryAfterEnd('c1', finishTap: DateTime.now()), isTrue);
+      await tester.pumpWidget(ChangeNotifierProvider.value(
+          value: provider,
+          child: liveSnapshot(LiveSummarySection(
+            conversation: _conversation(state: ConversationTileState.writing, speech: enoughSpeech),
+            stream: (_) => throw StateError('duplicate writer'),
+            refresh: () async => false,
+            onActiveChanged: (_) {},
+          ))));
+      events.add(const SummarySection(
+          '## Launch plan\n\n- The team will test the new build on Thursday.\n- Maya will share the results before Friday’s release.',
+          conversationId: 'c1'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const Key('finish_summary_sections')), findsOneWidget);
+      await shoot(tester, '001-mobile-ios-finish-summary');
+      events.add(const SummaryFailed('stream_ended'));
+      unawaited(events.close());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(provider.finishes.preview('c1'), isNull);
+      expect(find.byKey(const Key('finish_summary_sections')), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('saved recap refreshes on a viewing interval and retains streamed coverage', (tester) async {
       final events = StreamController<SummaryStreamEvent>();
       var opens = 0;

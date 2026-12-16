@@ -938,10 +938,13 @@ def start_serving_from_env():
 
     @with_batch_privacy_attempt
     async def drain_tick():
+        from utils.batch_pipeline import direct_finish
+
         service = await run_blocking(sync_executor, serving_for_stage, current_stage())
         return await drain_recordings(
             service.store,
             provider_outbox_factory=lambda: outbox_for(OutboxKind.PROVIDER_STT),
+            finish_dispatch=direct_finish.dispatch,
             metrics=getattr(service, 'metrics', None),
         )
 

@@ -46,6 +46,7 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
       {ConversationsLiveFetcher? fetchLive,
       String Function()? uid,
       String? cached,
+      FinishOpener? openFinish,
       SummaryWaitRequest? summaryWait,
       bool Function()? summaryWaitEnabled,
       bool Function()? foreground})
@@ -59,7 +60,8 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
       apply: _applySummaryAnswer,
     );
     _owner = _uid();
-    finishes = FinishStreams(active: () => !_disposed && _owner == _uid() && v3, changed: notifyListeners);
+    finishes =
+        FinishStreams(open: openFinish, active: () => !_disposed && _owner == _uid() && v3, changed: notifyListeners);
   }
 
   /// Home re-reads the live conversation this often while it is on screen.

@@ -329,3 +329,30 @@ def test_delayed_soniox_rescue_commits_once_with_unit(monkeypatch):
     assert store.rows['jobs', 'segment']['direct_finish']
     outbox.enqueue.assert_called_once()
     assert outbox.enqueue.call_args.args[3] == 180
+
+
+async def test_post_commit_kick_uses_drain_claim_only_after_closed_seal(monkeypatch):
+    from config.record_audio import record_identity
+    from utils.batch_pipeline import live, serving
+
+    store = MemoryStore()
+    _, sid = record_identity('owner', 'record')
+    store.rows['jobs', sid] = {
+        'owner_id': 'owner',
+        'conversation_id': 'record',
+        'state': 'record_pending',
+        'available_at': 0,
+    }
+    store.rows['conversations', 'owner/record'] = sealed(record_audio_closed=False)
+    monkeypatch.setattr(serving, 'serving_for_stage', lambda stage: Mock(store=store))
+    admitted = AsyncMock()
+    monkeypatch.setattr(live, 'admit_recording', admitted)
+    await direct.kick('owner', 'record')
+    admitted.assert_not_awaited()
+    assert store.rows['jobs', sid]['available_at'] == 0
+    store.rows['conversations', 'owner/record'] = sealed()
+    await direct.kick('owner', 'record')
+    await direct.kick('owner', 'record')
+    admitted.assert_awaited_once()
+    assert admitted.await_args.kwargs['finish_dispatch'] is direct.dispatch
+    assert store.rows['jobs', sid]['available_at'] > time.time()

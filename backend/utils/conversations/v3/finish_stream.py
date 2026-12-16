@@ -1,19 +1,16 @@
 """Read-only Finish subscription. The regular leased notes pass owns the prompt and every write."""
 
 import asyncio
-import hashlib
 import json
 import logging
-import os
 import time
 from datetime import datetime, timezone
-from functools import lru_cache
 
 from prometheus_client import Counter, Histogram
 
 from utils.conversations.v3 import metrics, policy
 from utils.executors import db_executor, run_blocking
-from utils.sync.stage import redis_key
+from utils.conversations.v3.finish_delivery import EVENTS, TTL, client as _redis, enabled, key
 
 logger = logging.getLogger(__name__)
 BUCKETS = (0.25, 0.5, 1, 1.5, 2, 2.499, 2.5, 3, 4, 4.999, 5, 7.5, 9.999, 10, 15, 30, 60, 120, 300, 600)
@@ -30,25 +27,7 @@ VISIBLE = Histogram(
     ['route', 'source'],
     buckets=BUCKETS,
 )
-EVENTS = Counter('omi_conversations_v3_finish_stream_events', 'Finish subscription outcomes', ['outcome'])
 ERROR = 'error: {"detail":"finish_unavailable"}\n\n'
-TTL = 3600
-
-
-def enabled():
-    return os.getenv('OMI_FINISH_STREAM') == '1'
-
-
-@lru_cache(maxsize=1)
-def _redis():
-    from database.redis_connection import create_bounded_redis_client
-
-    return create_bounded_redis_client(0.3)
-
-
-def key(uid, value):
-    digest = hashlib.sha256(f'{uid}:{value}'.encode()).hexdigest()
-    return redis_key('finish_stream:' + digest)
 
 
 def tap(uid, source, at):
@@ -85,14 +64,6 @@ def observe(uid, tap_ms, elapsed_ms, route, *, token=False):
             (TOKEN if token else VISIBLE).labels(route, source).observe(elapsed_ms / 1000)
     except Exception:
         EVENTS.labels('unmatched').inc()
-
-
-def mark_route(uid, recording_id, route):
-    if enabled():
-        try:
-            _redis().set(key(uid, 'route:' + recording_id), route, ex=TTL)
-        except Exception:
-            EVENTS.labels('route_error').inc()
 
 
 def route_for(uid, row):

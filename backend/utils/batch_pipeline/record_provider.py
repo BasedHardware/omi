@@ -6,15 +6,34 @@ recorded language, never the current env or a learned primary-language hint.
 
 from dataclasses import replace
 import logging
+import os
 
 from config.server_batch import UNSUPPORTED
 from config.stt_provider_policy import normalized_stt_language, soniox_accepts_language_hint
 from config.record_drain import record_intake_priority
 from database.batch_pipeline_intake import admit
+from database import native_finish_transcript
 from utils.batch_pipeline.language_metrics import record_route
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue, resolve_route
 
 logger = logging.getLogger(__name__)
+
+
+def socket_path():
+    return os.getenv('OMI_FINISH_SOCKET', '').strip()
+
+
+def eligible(row):
+    return (
+        native_finish_transcript.identity(row) is not None
+        and native_finish_transcript.matches_seal(row, [])
+        and row.get('status') == 'completed'
+        and row.get('finished_at')
+        and row.get('recording') is True
+        and row.get('private_cloud_sync_enabled') is True
+        and row.get('data_protection_level', 'enhanced') in ('standard', 'enhanced')
+        and not any(row.get(key) for key in ('discarded', 'is_locked', 'uses_custom_stt'))
+    )
 
 
 def native_finish_route(uid, row):
@@ -22,10 +41,8 @@ def native_finish_route(uid, row):
     if not row.get('v3_native_manual_stop') or row.get('record_audio_partial'):
         return None
     language = normalized_stt_language(row.get('language'))
-    from utils.batch_pipeline import direct_finish
-
-    if direct_finish.socket_path():
-        if not direct_finish.eligible(row):
+    if socket_path():
+        if not eligible(row):
             return None
         route = resolve_route('multi' if language == 'auto' else language)
         if route.stt_route == 'parakeet':

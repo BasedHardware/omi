@@ -358,10 +358,10 @@ async def _finalize_admitted_conversation(
         if completion != 'completed':
             raise RuntimeError('desktop batch completion fenced')
         if trigger is ProcessingTrigger.CLIENT_FINALIZE:
-            from utils.batch_pipeline import direct_finish
+            from utils.batch_pipeline import direct_finish, record_provider
             from utils.executors import start_background_task
 
-            if direct_finish.socket_path():
+            if record_provider.socket_path():
                 start_background_task(direct_finish.kick(uid, conversation_id), name='native_finish')
         return ConversationFinalizationDisposition.completed
     silent_backfill = trigger is ProcessingTrigger.SILENT_BACKFILL

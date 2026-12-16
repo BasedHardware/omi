@@ -60,7 +60,7 @@ from config.batch_pipeline import (
 )
 from database.conversations import claim_record_lane_owner, is_soft_deleted
 from utils.batch_pipeline import go_native_record, live_receipt_overlap
-from utils.batch_pipeline.record_provider import admit_record_units, native_finish_route
+from utils.batch_pipeline.record_provider import admit_record_units, native_finish_route, socket_path
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_shadow_hook import shadow_from_env
@@ -675,7 +675,7 @@ async def _manual_finish_admitted(
             pass
 
 
-async def admit_recording(store, pending, *, now=None, provider_outbox_factory=None):
+async def admit_recording(store, pending, *, now=None, provider_outbox_factory=None, finish_dispatch=None):
     from config.batch_pipeline import require_record_protocol_ready
 
     require_record_protocol_ready()
@@ -757,9 +757,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     finish_route = await run_blocking(
         db_executor, native_finish_route, uid, {**current, 'language': row.get('language')}
     )
-    from utils.batch_pipeline import direct_finish
-
-    path = direct_finish.socket_path() if finish_route is not None else ''
+    path = socket_path() if finish_route is not None and finish_dispatch is not None else ''
     _admission_stage.set('sources')
     iterator = retained_record_units(
         uid,
@@ -931,7 +929,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             # The durable units already exist. A lost claim, disconnect or process death
             # cannot lose custody. Never run the provisional fast writer for these units.
             try:
-                await direct_finish.dispatch(store, artifacts, staged, current, languages, finish_route, path)
+                await finish_dispatch(store, artifacts, staged, current, languages, finish_route, path)
             except Exception as error:
                 logger.warning('event=direct_finish outcome=deferred exception_type=%s', type(error).__name__)
             return admitted
@@ -966,7 +964,7 @@ def claim_record(tx, segment, lease_seconds):
     return lease
 
 
-async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None) -> bool:
+async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None, finish_dispatch=None) -> bool:
     """Drain one bounded pass; return whether a full page warrants another."""
     started = time.monotonic()
     batch_size = record_drain_batch()
@@ -1039,7 +1037,12 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
             if provider_outbox_factory is None:
                 await admit_recording(store, pending)
             else:
-                await admit_recording(store, pending, provider_outbox_factory=provider_outbox_factory)
+                await admit_recording(
+                    store,
+                    pending,
+                    provider_outbox_factory=provider_outbox_factory,
+                    **({'finish_dispatch': finish_dispatch} if finish_dispatch else {}),
+                )
         except BatchPrivacyBlocked as error:
             # Privacy cleanup owns erasure; an admission retry cannot bypass it.
             # These rows remain due, so a full page must keep the idle wait.

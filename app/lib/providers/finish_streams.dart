@@ -1,3 +1,5 @@
+// Follow the single notes pass for an accepted Finish and measure its first Home paint.
+// Transient sections belong to the current account and are never written to the row cache.
 import 'dart:async';
 
 import 'package:omi/backend/http/api/conversations.dart';
@@ -16,6 +18,7 @@ class _Run {
   _Run(this.tap);
   final DateTime tap;
   final cancel = Completer<void>();
+  final ended = Completer<void>();
   final sections = <String>[];
   String route = 'unknown';
   String? resolved;
@@ -25,13 +28,27 @@ class _Run {
 /// Each Finish follows its own authoritative writer. Previews stay in memory and never enter the row cache.
 class FinishStreams {
   FinishStreams(
-      {required this.active, required this.changed, this.open = _open, this.read = getConversationDetailReadResult});
+      {required this.active, required this.changed, FinishOpener? open, this.read = getConversationDetailReadResult})
+      : open = open ?? _open;
 
   final bool Function() active;
   final void Function() changed;
   final FinishOpener open;
   final Future<ConversationByIdResult> Function(String) read;
   final _runs = <String, _Run>{};
+
+  Future<void>? following(ServerConversation row) {
+    if (!active()) return null;
+    for (final entry in _runs.entries) {
+      final run = entry.value;
+      if (!run.ended.isCompleted &&
+          (run.resolved == row.id ||
+              (run.resolved == null && (row.id == entry.key || row.v3?.recordingIds.contains(entry.key) == true)))) {
+        return run.ended.future;
+      }
+    }
+    return null;
+  }
 
   String? preview(String id) {
     if (!active()) return null;
@@ -78,6 +95,11 @@ class FinishStreams {
           }
           continue;
         }
+        // Release provisional content before waiting on transport cancellation or a final read.
+        if (run.sections.isNotEmpty) {
+          run.sections.clear();
+          changed();
+        }
         if (event is SummaryDone && event.conversationId != null) {
           final target = event.conversationId!;
           run.route = event.route ?? 'unknown';
@@ -90,8 +112,11 @@ class FinishStreams {
         return;
       }
     } catch (_) {
-      // A lost connection leaves the canonical writer and normal Home refresh intact.
+      // An open detail page re-reads the committed row on completion. Home retains ordinary sync.
+      if (current()) run.sections.clear();
+      if (current()) changed();
     } finally {
+      run.ended.complete();
       if (current() && run.sections.isNotEmpty) {
         run.sections.clear();
         changed();

@@ -244,6 +244,18 @@ class _LiveSummarySectionState extends State<LiveSummarySection> with WidgetsBin
       _phase = _Phase.live;
       return;
     }
+    final following = context.read<ConversationsV3Provider?>()?.finishes.following(widget.conversation);
+    if (following != null) {
+      // A deliberate Finish already owns the stream. Opening detail must not start another writer.
+      final request = _requestEpoch;
+      unawaited(following.then((_) async {
+        if (!mounted || request != _requestEpoch || _ownerUid != SharedPreferencesUtil().uid) return;
+        final refreshed = await widget.refresh().catchError((Object _) => false);
+        if (!mounted || request != _requestEpoch) return;
+        refreshed ? _finish() : _fail();
+      }));
+      return;
+    }
     _startStream();
   }
 
