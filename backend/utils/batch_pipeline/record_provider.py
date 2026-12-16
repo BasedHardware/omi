@@ -6,9 +6,8 @@ recorded language, never the current env or a learned primary-language hint.
 
 from dataclasses import replace
 import logging
-import os
 
-from config.refactor_modes import default_on
+from config.batch_pipeline_finish import priority_finish_enabled
 from config.server_batch import UNSUPPORTED
 from config.stt_provider_policy import normalized_stt_language, soniox_accepts_language_hint
 from config.record_drain import record_intake_priority
@@ -18,14 +17,6 @@ from utils.batch_pipeline.language_metrics import record_route
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue, resolve_route
 
 logger = logging.getLogger(__name__)
-
-
-def priority_finish_enabled():
-    return default_on('OMI_PRIORITY_FINISH_ENABLED')
-
-
-def socket_path():
-    return os.getenv('OMI_FINISH_SOCKET', '').strip()
 
 
 def eligible(row):

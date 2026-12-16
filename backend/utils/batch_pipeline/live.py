@@ -60,14 +60,10 @@ from config.batch_pipeline import (
     batch_held_dead_letter_enabled,
     RECORD_DEAD_LETTER_SECONDS,
 )
+from config.batch_pipeline_finish import finish_socket_path, priority_finish_enabled
 from database.conversations import claim_record_lane_owner, is_soft_deleted
 from utils.batch_pipeline import go_native_record, live_receipt_overlap
-from utils.batch_pipeline.record_provider import (
-    admit_record_units,
-    native_finish_route,
-    priority_finish_enabled,
-    socket_path,
-)
+from utils.batch_pipeline.record_provider import admit_record_units, native_finish_route
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_shadow_hook import shadow_from_env
@@ -824,7 +820,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         db_executor, native_finish_route, uid, {**current, 'language': row.get('language')}
     )
     priority_route = finish_route if priority_finish_enabled() else None
-    path = socket_path() if priority_route is not None else ''
+    path = finish_socket_path() if priority_route is not None else ''
     direct = (
         priority_route is not None
         and finish_dispatch is not None

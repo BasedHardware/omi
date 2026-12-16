@@ -8,6 +8,13 @@
       "why": "AI profile refresh (2026-11-16), at most MAX_CONCURRENT_AUTOMATIC per process: a daily, idempotent rewrite of a derived summary; losing it at SIGKILL only leaves the profile stale until the next trigger once its hourly cooldown expires"
     },
     {
+      "path": "utils/conversations/finalizer.py",
+      "function": "_finalize_admitted_conversation",
+      "kind": "start_background_task",
+      "count": 1,
+      "why": "Native Finish accelerates a committed record_pending job. On process loss the drain can reclaim the recording after lease expiry. Admitted GPU units have recoverable leases and Soniox has a delayed outbox retry on the same paid intent."
+    },
+    {
       "path": "utils/conversations/v3/end_priority.py",
       "function": "_withdraw_unawaited",
       "kind": "submit_with_context",

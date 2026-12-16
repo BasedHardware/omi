@@ -145,6 +145,9 @@ def test_direct_claim_splices_only_current_seal_and_replay_cannot_spend_again():
     store.rows['conversations', 'owner/record']['record_upload_revision'] = 2
     token = take()
     assert token
+    leased = store.rows['jobs', 'segment']
+    assert leased['state'] == 'leased' and leased['token'] == token
+    assert leased['lease_until'] > time.time()
     assert store.rows['jobs', 'previous']['next'] == 'next'
     assert take() is None
     result = WorkResult('segment', 'gs://bucket/result')
