@@ -64,8 +64,12 @@ void main() {
     }
   });
 
-  for (final foreground in [false, true]) {
-    test('quiet recording wakes once at 25s from speech, foreground=$foreground', () {
+  for (final (foreground, preview, seconds, header) in [
+    (false, false, 25, 'bg300'),
+    (true, true, 15, 'fg_preview300'),
+    (true, false, 15, 'fg60'),
+  ]) {
+    test('quiet $header recording wakes once at ${seconds}s from speech', () {
       fakeAsync((time) {
         var wakes = 0;
         var refreshes = 0;
@@ -78,7 +82,7 @@ void main() {
           refreshFlags: () async {
             refreshes++;
           },
-        )..setPreview(foreground);
+        )..setPreview(preview);
         final other = _wal(3, 4, session: 'other');
         _publish(hold, other);
         _publish(hold, _wal(1, 10));
@@ -88,17 +92,39 @@ void main() {
         hold.silenceChanged('recording', _start);
         time.elapse(const Duration(seconds: 10));
         hold.published(tail);
-        time.elapse(const Duration(milliseconds: 12999));
+        time.elapse(Duration(milliseconds: (seconds - 12) * 1000 - 1));
         expect(wakes, 0);
         time.elapse(const Duration(milliseconds: 1));
         expect(wakes, 1);
         expect(hold.isHeld(other), isTrue);
         expect(hold.isHeld(tail), isFalse);
+        expect(hold.label(tail), header);
         expect(refreshes, 1);
         hold.dispose();
       });
     });
   }
+
+  test('explicit Finish releases a quiet recording immediately without a second wake', () {
+    fakeAsync((time) {
+      var wakes = 0;
+      final hold = MobileBatchUploadHold(
+        enabled: () => true,
+        silenceEnabled: () => true,
+        wake: () => wakes++,
+        now: () => _start.add(time.elapsed),
+      );
+      final wal = _wal(1, 5);
+      time.elapse(const Duration(seconds: 2));
+      _publish(hold, wal);
+      hold.silenceChanged('recording', _start);
+      hold.captureEnded('recording');
+      expect(wakes, 1);
+      expect(hold.releaseFor(wal)?.releasedAtMs, _start.add(time.elapsed).millisecondsSinceEpoch);
+      time.elapse(const Duration(seconds: 30));
+      expect(wakes, 1);
+    });
+  });
 
   test('speech resumption cancels quiet release and rollback restores background deadline', () {
     fakeAsync((time) {

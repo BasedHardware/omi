@@ -35,8 +35,8 @@ class MobileBatchUploadHold {
   static const _flagTick = Duration(seconds: 15);
   static const _flagRefreshInterval = Duration(seconds: 60);
 
-  // Include VAD hangover and publication time. Leave 5s for coordinator admission.
-  static const _quietWindow = Duration(seconds: 25);
+  // Include VAD hangover and publication time. Leave 5s for background admission.
+  Duration get _quietWindow => _foreground ? const Duration(seconds: 15) : const Duration(seconds: 25);
   final bool Function()? silenceEnabled;
   final bool Function() enabled;
   final void Function() _wake;

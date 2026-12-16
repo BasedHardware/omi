@@ -132,7 +132,9 @@ No merge, deployment, release or App Store submission is performed by this lane.
 Keep `mobile-batch-silence-release` off until Battery signs off on paired
 measurements. It applies only with `mobile-batch-upload-hold` enabled. On the
 existing two-second VAD seal, schedule that recording's held files for release
-25 seconds after the last speech frame. Speech resuming cancels the shorter
+15 seconds after the last speech frame in foreground (including preview) and
+25 seconds in background. Explicit Finish releases immediately. Wire labels
+remain `fg60`, `fg_preview300` and `bg300`. Speech resuming cancels the shorter
 deadline. The normal audio and age caps still apply. No new polling, model,
 seal, or Finish signal. A late index commit wakes on publication. OS suspension,
 offline retry, parked radio windows and busy drains can delay send or receipt.
