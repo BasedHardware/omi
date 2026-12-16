@@ -17,12 +17,25 @@ and checksum. Decryption, checksum, frame, media and gap checks still run.
 Disabling the switch restores Pusher's conditional metadata GET on hits and
 the prior bypass for fresh, strict and deadline-bound inventory.
 
+`PRIVATE_SYNC_COMPACT_MANIFEST_REUSE_ENABLED` defaults on. Standard
+manifest JSON is compressed inside the same budget. Enhanced bodies stay
+encrypted. Retained source decoding can consume an inventory body after
+its own fresh, unique per-pack LIST proves the same version and size.
+Only inventory can populate the cache after checking the gap count.
+Setting the switch to false restores uncompressed entries and independent
+per-pack reads.
+
 `BATCH_COLDLINE_DECODE_REUSE_ENABLED` (default on) allows retained walks
 to reuse decoded length and hashes after a fresh versioned listing. The
 4 MiB process-local memo stores no audio. Overlaps, fragments and seal
 tail prechecks still require the live decode. Disabling
 `BATCH_SOURCE_VERIFIED_METADATA_REUSE_ENABLED` also restores metadata
-reloads. WAL release still requires a separate byte comparison. See the
+reloads. With `BATCH_COLDLINE_FRAGMENT_REUSE_ENABLED` (default on),
+a retained walk can keep up to 4 MiB of verified Coldline object bytes
+for repeated fragments within that walk. Each slice still resolves its
+frame table, decodes and compares actual overlap bytes. Disabling either
+Coldline switch restores separate fragment downloads. WAL release still
+requires a separate byte comparison. See the
 [rollout and readback runbook](../runbooks/private-sync-inventory-manifest-reuse.md).
 
 Four default-on Wave 1 controls cover playback LIST reuse, derived-bucket

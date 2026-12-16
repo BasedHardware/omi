@@ -11,6 +11,7 @@ import math
 import os
 import threading
 import time
+import zlib
 from types import SimpleNamespace
 from typing import Any
 
@@ -19,7 +20,7 @@ from google.api_core.exceptions import NotFound, PreconditionFailed
 from prometheus_client import Counter
 
 from config.record_wal_storage import canonical_regional_bucket, private_archive_bucket
-from config.refactor_modes import default_off, default_on
+from config.refactor_modes import default_off, default_on, inventory_manifest_body_cache_enabled
 from utils.other.audio_raw_read_metrics import CoverageMismatch
 from utils.other.gcs_read_reuse import REPLACEMENT_CALLS, avoided
 from utils.pusher_audio_window import AUDIO_TIMELINE_CONTINUITY_TOLERANCE
@@ -144,9 +145,14 @@ def _listed_manifest_bytes(
     cache_key = None
     cached_body = None
     if reuse_inventory_body:
-        cache_key = (*partition, blob.name, generation, metageneration, checksum, encrypted)
+        # Large frame tables otherwise evict the start of a scan before its
+        # next pass. Never decompress external bytes or retain decrypted data.
+        compact = encrypted == 'false' and default_on('PRIVATE_SYNC_COMPACT_MANIFEST_REUSE_ENABLED')
+        cache_key = (*partition, blob.name, generation, metageneration, checksum, encrypted, size, compact)
         with _inventory_lock:
             cached_body = _inventory_bodies.get(cache_key)
+        if cached_body is not None and compact:
+            cached_body = zlib.decompress(cached_body)
         _INVENTORY_CACHE.labels(event='hit' if cached_body is not None else 'miss').inc()
     memo_key = None
     memo_hit = False
@@ -300,9 +306,12 @@ def _manifest(
             raise CoverageMismatch('capture gap count differs from frame table')
     if memo is not None and memo_key is not None:
         memo.put(memo_key, encoded, len(encoded))
-    if cache_key is not None:
+    # Only inventory verifies the writer's gap count. Per-pack readers
+    # may consume an already verified body but never populate this cache.
+    if cache_key is not None and expected_gap_count is not None:
+        body = zlib.compress(encoded, level=1) if cache_key[-1] else encoded
         with _inventory_lock:
-            _inventory_bodies[cache_key] = encoded
+            _inventory_bodies[cache_key] = body
     return manifest
 
 
@@ -429,7 +438,9 @@ def remember_gapped_manifest(memo, bucket, blob, uid, manifest):
         memo.put(key, candidate, 10 * 1024)
 
 
-def gapped_frames(bucket, blob, uid: str, *, deadline=None, metadata=None, memo=None) -> tuple[list[dict], int]:
+def gapped_frames(
+    bucket, blob, uid: str, *, deadline=None, metadata=None, memo=None, reuse_inventory_body=False
+) -> tuple[list[dict], int]:
     """The writer's own frame positions for one gapped, unframed pack.
 
     ``commit_capture`` names the manifest directory exactly like the media
@@ -476,7 +487,23 @@ def gapped_frames(bucket, blob, uid: str, *, deadline=None, metadata=None, memo=
         raise ValueError('gapped capture has no unique custody manifest')
     manifest = candidates[0]
     frames = unframed_frames(
-        bucket, blob, uid, manifest.name, deadline=deadline, metadata=metadata, listed_manifest=manifest, memo=memo
+        bucket,
+        blob,
+        uid,
+        manifest.name,
+        deadline=deadline,
+        metadata=metadata,
+        listed_manifest=manifest,
+        memo=memo,
+        # Only this exhausted one-pack LIST proves uniqueness. A request's
+        # remembered key above must still pass its live precondition.
+        reuse_inventory_body=(
+            reuse_inventory_body
+            and memo is None
+            and inventory_manifest_body_cache_enabled()
+            and default_on('PRIVATE_SYNC_LISTED_BODY_REUSE_ENABLED')
+            and default_on('PRIVATE_SYNC_COMPACT_MANIFEST_REUSE_ENABLED')
+        ),
     )
     remember_gapped_manifest(memo, bucket, blob, uid, manifest)
     return frames
