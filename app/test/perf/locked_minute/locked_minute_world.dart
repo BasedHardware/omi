@@ -20,17 +20,21 @@ import 'package:shared_preferences_platform_interface/shared_preferences_platfor
 import 'package:shared_preferences_platform_interface/types.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/pages/conversation_detail/live_conversation_refresher.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/capture/locked_uplink_park.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart' show RingInfo;
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
+import 'package:omi/services/sockets/pure_socket.dart' show PureSocketStatus;
+import 'package:omi/services/wals/batch_ring_proof.dart' show BatchLiveContext;
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/mobile_batch_vad.dart';
 import 'package:omi/services/wals/mobile_standard_batch.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
+import 'package:omi/services/wals/local_wal_sync.dart' show UnacknowledgedDiskWals;
 import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/services/wals/wal_sqlite_index.dart';
 import 'package:omi/services/wals/wal_sqlite_mode.dart';
@@ -52,7 +56,8 @@ final lockedMinutePendant = BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceT
 /// One run's counts. [counters] are totals over the locked window;
 /// [timerSites] splits `timer_fires` by the app code that created each timer.
 class LockedMinuteRun {
-  LockedMinuteRun(this.historyRows, this.counters, this.timerSites, this.scenario, this.lockedSeconds);
+  LockedMinuteRun(this.historyRows, this.counters, this.timerSites, this.scenario, this.lockedSeconds,
+      {this.batchSyncSites = const {}});
 
   final int historyRows;
   final Map<String, int> counters;
@@ -61,18 +66,29 @@ class LockedMinuteRun {
   /// Facts that prove the scenario ran as described (rows in the index, frames written), not budgets.
   final Map<String, int> scenario;
   final int lockedSeconds;
+
+  /// Where `batch_sync_fs_calls` came from (Standard batch scenario only).
+  final Map<String, int> batchSyncSites;
 }
 
 /// Runs the locked scenario: [syncedHistory] uploaded recordings and
 /// [pendingBacklog] waiting ones on disk, a stale Standard-batch buffer, the
 /// pendant streaming at [packetsPerSecond], the live conversation route open;
 /// a foreground warm-up of [foreground], then the app paused for [locked].
+///
+/// With [standardBatch] the server grants Standard batch on connect and answers
+/// every client lease renewal, as backend `routers/listen/receiver.py` does, and
+/// the buffer is wired as `capture_composition.dart` wires it: its budget counts
+/// batch audio the index holds unacknowledged, and sealed files publish into the
+/// index. [batchMaxBytes] shrinks that budget so the locked window reaches it.
 Future<LockedMinuteRun> runLockedMinutes({
   required int syncedHistory,
   int pendingBacklog = 250,
   int packetsPerSecond = 50,
   Duration foreground = const Duration(seconds: 20),
   Duration locked = const Duration(minutes: 10),
+  bool standardBatch = false,
+  int? batchMaxBytes,
 }) async {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   final temp = await Directory.systemTemp.createTemp('omi-locked-minute-');
@@ -83,8 +99,8 @@ Future<LockedMinuteRun> runLockedMinutes({
     return await runZoned(
       () => IOOverrides.runWithIOOverrides(
         () => HttpOverrides.runWithHttpOverrides(
-          () =>
-              _run(binding, temp, counts, router, syncedHistory, pendingBacklog, packetsPerSecond, foreground, locked),
+          () => _run(binding, temp, counts, router, syncedHistory, pendingBacklog, packetsPerSecond, foreground, locked,
+              standardBatch, batchMaxBytes),
           _CountingHttpOverrides(counts),
         ),
         _CountingIOOverrides(counts),
@@ -101,6 +117,7 @@ Future<LockedMinuteRun> runLockedMinutes({
     ManualScheduler.recordSites = false;
     walSqliteStoreOverride = sqliteBefore;
     ReliabilityExperiments.overrideForTesting(null);
+    if (standardBatch) ListenClientState.instance.resetForTest();
     await temp.delete(recursive: true);
   }
 }
@@ -133,6 +150,8 @@ Future<LockedMinuteRun> _run(
   int packetsPerSecond,
   Duration foreground,
   Duration locked,
+  bool standardBatch,
+  int? batchMaxBytes,
 ) async {
   final start = CaptureReplayWorld.defaultStart;
   final prefs = {'uid': lockedMinuteOwner};
@@ -173,14 +192,46 @@ Future<LockedMinuteRun> _run(
   world.deviceConnection = link;
   final lifecycle = AppLifecycleListener(onStateChange: world.controller.onAppLifecycleChanged);
   final visibility = ValueNotifier(const ListenClientStateSnapshot(foreground: true, transcriptVisible: false));
-  final batch = MobileStandardBatch(
-    buffer: MobileBatchBuffer(directory: temp, now: world.clock.now, publish: (_) async {}),
-    loadVad: () async => _SilentVad(),
-    freeDiskBytes: () async => 1 << 40,
-    visibility: visibility,
-    ownerUid: () => lockedMinuteOwner,
-    now: world.clock.now,
-  );
+  final phone = world.wal.syncs.phone;
+  if (standardBatch) ListenClientState.instance.resetForTest();
+  final batch = standardBatch
+      ? MobileStandardBatch(
+          buffer: _CountingBatchBuffer(
+            counts,
+            directory: temp,
+            now: world.clock.now,
+            maxBytes: batchMaxBytes ?? 256 * 1024 * 1024,
+            pendingPublishedUsage: () {
+              if (!phone.fleetInventoryReady) return null;
+              var files = 0, bytes = 0;
+              for (final wal in phone.unacknowledgedDiskWals()) {
+                if (!MobileBatchBuffer.isBatchAudioPath(wal.filePath ?? '')) continue;
+                files++;
+                bytes += wal.storageTotalBytes;
+              }
+              return (files: files, bytes: bytes);
+            },
+            publish: (wal) async {
+              await phone.addExternalWal(wal, admittedGeneration: phone.sessionGeneration);
+              unawaited(world.coordinator.wake(WakeTrigger.mobileBatchReady));
+            },
+            openWriter: (file) => _CountingRandomAccessFile(file.openSync(mode: FileMode.append), counts),
+          ),
+          loadVad: () async => _SpeechVad(),
+          hasCommittedIndexedEndPrefix: phone.hasCommittedIndexedEndPrefix,
+          freeDiskBytes: () async => 1 << 40,
+          visibility: ListenClientState.instance,
+          ownerUid: () => lockedMinuteOwner,
+          now: world.clock.now,
+        )
+      : MobileStandardBatch(
+          buffer: MobileBatchBuffer(directory: temp, now: world.clock.now, publish: (_) async {}),
+          loadVad: () async => _SilentVad(),
+          freeDiskBytes: () async => 1 << 40,
+          visibility: visibility,
+          ownerUid: () => lockedMinuteOwner,
+          now: world.clock.now,
+        );
   world.controller.installMobileStandardBatch(batch);
   final sync = SyncProvider(walService: world.wal, startBackgroundSync: false);
   // The live conversation route stays on top while the phone is locked.
@@ -202,6 +253,7 @@ Future<LockedMinuteRun> _run(
     PendantRingCustody.shared.setLivePersistEnabled(lockedMinutePendant.id, 1, true);
     await world.controller.streamDeviceRecording(device: lockedMinutePendant);
     await world.settle();
+    final grants = _BatchGrants();
     final park = world.controller.lockedUplinkParkForTesting;
     park.wake = () => world.coordinator.wake(WakeTrigger.mobileBatchReady);
     park.burstWake = () {
@@ -215,16 +267,35 @@ Future<LockedMinuteRun> _run(
         for (var i = 0; i < packetsPerSecond; i++) {
           final n = seq++;
           link.emitRawAudio([n & 0xFF, (n >> 8) & 0xFF, 0, ...List<int>.filled(80, 7)]);
+          // Packets arrive 20 ms apart: let the batch lane's VAD queue (32 deep) drain as it would.
+          if (standardBatch && i % 8 == 7) await Future<void>.delayed(Duration.zero);
         }
         await world.elapse(const Duration(seconds: 1));
+        if (standardBatch) {
+          grants.answer(world);
+          await world.settle();
+        }
         afterSecond(second + 1);
       }
     }
 
-    await stream(foreground, (_) {});
+    if (standardBatch) {
+      // Ordinary WAL support is established before the grant, as in locked_park_standard_batch_test.dart: a
+      // grant that lands before the first frame leaves the park blocked (walUnsupported) for the whole lock.
+      const beforeGrant = Duration(seconds: 5);
+      await stream(beforeGrant, (_) {});
+      world.socket!.emitServerMessage(_batchGrant);
+      await world.settle();
+      await batch.pendingInitialization;
+      await world.settle();
+      await stream(foreground - beforeGrant, (_) {});
+    } else {
+      await stream(foreground, (_) {});
+    }
     // Lock: what the platform sends when the screen turns off.
-    counts.reset(world);
+    counts.reset(world, standardBatch ? lockedMinuteBatchCounters : lockedMinuteCounters);
     _stepLifecycle(binding, AppLifecycleState.paused);
+    if (standardBatch) ListenClientState.instance.onLifecycle(AppLifecycleState.paused);
     world.coordinator.setForeground(false);
     visibility.value = const ListenClientStateSnapshot(foreground: false, transcriptVisible: false);
     final framesBefore = await _walFrames(world);
@@ -233,7 +304,8 @@ Future<LockedMinuteRun> _run(
       if (parkedAt == null && park.parked) parkedAt = second;
       if (const bool.fromEnvironment('OMI_LOCKED_MINUTE_DEBUG') && second % 30 == 0) {
         debugPrint('locked ${second}s parked=${park.parked} blocker=${park.blocker} '
-            'sends=${_Counts._socketSends(world)} sockets=${world.sockets.length}');
+            'sends=${_Counts._socketSends(world)} sockets=${world.sockets.length} batch=${batch.eligible} '
+            'appends=${counts.counters['batch_appends']} refusals=${counts.counters['batch_refusals']}');
       }
     });
     await world.settle();
@@ -246,8 +318,10 @@ Future<LockedMinuteRun> _run(
       reader.dispose();
     }
     counts.scenario['wal_frames_written'] = await _walFrames(world) - framesBefore;
+    if (standardBatch) counts.scenario['batch_frames_appended'] = counts.counters['batch_appends'] ?? 0;
     return LockedMinuteRun(
-        syncedHistory, Map.of(counts.counters), Map.of(counts.timerSites), Map.of(counts.scenario), locked.inSeconds);
+        syncedHistory, Map.of(counts.counters), Map.of(counts.timerSites), Map.of(counts.scenario), locked.inSeconds,
+        batchSyncSites: Map.of(counts.batchSyncSites));
   } finally {
     detail.dispose();
     sync.dispose();
@@ -279,6 +353,35 @@ void _seedStaleBatchBuffer(Directory documents) {
   }
 }
 
+/// The server's Standard batch grant: on connect, and as its reply to each client lease renewal.
+const _batchGrant = '{"type":"service_status","status":"ready","mobile_standard_batch":true}';
+const _batchAdmission = '{"type":"service_status","status":"mobile_batch_admission","mobile_standard_batch":true}';
+
+/// Answers every `mobile_batch_capability_v1` client state the app sent since the last call.
+class _BatchGrants {
+  final _seen = <ScriptedPureSocket, int>{};
+
+  void answer(CaptureReplayWorld world) {
+    for (final (source: _, :transport) in world.sockets) {
+      final sent = transport.sentText;
+      for (var i = _seen[transport] ?? 0; i < sent.length; i++) {
+        if (sent[i].contains('"mobile_batch_capability_v1":true') && transport.status == PureSocketStatus.connected) {
+          transport.emitServerMessage(_batchAdmission);
+        }
+      }
+      _seen[transport] = sent.length;
+    }
+  }
+}
+
+/// Speech throughout, so every admitted frame stays in Standard batch (no silence seal).
+class _SpeechVad implements MobileBatchVad {
+  @override
+  Future<double> probability(List<int> opus) async => 1;
+  @override
+  Future<void> close() async {}
+}
+
 class _SilentVad implements MobileBatchVad {
   @override
   Future<double> probability(List<int> opus) async => 0;
@@ -292,6 +395,7 @@ class _Counts {
   final counters = <String, int>{};
   final scenario = <String, int>{};
   final timerSites = <String, int>{};
+  final batchSyncSites = <String, int>{};
   late int _offUiStart;
   late int _offUiFallbackStart;
   late int _spawnStart;
@@ -301,6 +405,7 @@ class _Counts {
   late int _worldHttpStart;
   late int _socketSendStart;
   late int _socketConnectStart;
+  late int _batchScanStart;
   bool _counting = false;
 
   void add(String name, [int by = 1]) {
@@ -326,15 +431,17 @@ class _Counts {
   static int _socketConnects(CaptureReplayWorld world) =>
       world.sockets.fold(0, (sum, socket) => sum + socket.transport.connectAttempts);
 
-  void reset(CaptureReplayWorld world) {
+  void reset(CaptureReplayWorld world, List<String> names) {
     _worldHttpStart = _worldHttp(world);
     _socketSendStart = _socketSends(world);
     _socketConnectStart = _socketConnects(world);
     counters.clear();
     timerSites.clear();
-    for (final name in lockedMinuteCounters) {
+    batchSyncSites.clear();
+    for (final name in names) {
       counters[name] = 0;
     }
+    _batchScanStart = MobileBatchBuffer.usageScansForTesting;
     _offUiStart = offUiIsolateWorkerCompletions;
     _offUiFallbackStart = offUiIsolateFallbacks;
     _spawnStart = _spawns;
@@ -353,6 +460,9 @@ class _Counts {
     add('http_requests', _worldHttp(world) - _worldHttpStart);
     add('socket_sends', _socketSends(world) - _socketSendStart);
     add('socket_connects', _socketConnects(world) - _socketConnectStart);
+    if (counters.containsKey('batch_usage_scans')) {
+      add('batch_usage_scans', MobileBatchBuffer.usageScansForTesting - _batchScanStart);
+    }
     _counting = false;
   }
 }
@@ -380,6 +490,27 @@ const lockedMinuteCounters = [
   'analytics_events',
   'park_bursts',
 ];
+
+/// The Standard batch scenario's counters: every [lockedMinuteCounters] line plus the batch buffer's work.
+const lockedMinuteBatchCounters = [
+  ...lockedMinuteCounters,
+  'batch_appends',
+  'batch_refusals',
+  'batch_usage_scans',
+  'batch_sync_fs_calls',
+  'batch_fd_sync_calls',
+];
+
+/// A synchronous call the Standard batch buffer itself makes on the UI isolate (not the WAL index
+/// reading a batch file it was handed): counted as `batch_sync_fs_calls`, its site kept for the report.
+void _countBatchSync(_Counts counts, String path) {
+  if (!counts._counting || !path.contains('omimobilebatch')) return;
+  final trace = StackTrace.current;
+  if (!trace.toString().contains('services/wals/mobile_batch_buffer.dart')) return;
+  counts.add('batch_sync_fs_calls');
+  final site = appSite(trace);
+  counts.batchSyncSites[site] = (counts.batchSyncSites[site] ?? 0) + 1;
+}
 
 _Counts? _workerCounts;
 
@@ -471,12 +602,14 @@ final class _CountingIOOverrides extends IOOverrides {
   @override
   FileStat statSync(String path) {
     counts.add('sync_fs_calls');
+    _countBatchSync(counts, path);
     return super.statSync(path);
   }
 
   @override
   FileSystemEntityType fseGetTypeSync(String path, bool followLinks) {
     counts.add('sync_fs_calls');
+    _countBatchSync(counts, path);
     return super.fseGetTypeSync(path, followLinks);
   }
 }
@@ -641,6 +774,7 @@ class _CountingFile implements File {
 
   T _sync<T>(T Function() call) {
     _c.add('sync_fs_calls');
+    _countBatchSync(_c, _f.path);
     return call();
   }
 
@@ -744,4 +878,127 @@ class _CountingFile implements File {
       _f.watch(events: events, recursive: recursive);
   @override
   String toString() => _f.toString();
+}
+
+/// Counts what the Standard batch lane admits and refuses while locked.
+class _CountingBatchBuffer extends MobileBatchBuffer {
+  _CountingBatchBuffer(
+    this._c, {
+    required super.directory,
+    required super.publish,
+    required super.maxBytes,
+    required super.pendingPublishedUsage,
+    required super.now,
+    required super.openWriter,
+  });
+
+  final _Counts _c;
+
+  @override
+  bool append(
+    List<int> payload, {
+    required String uid,
+    required BleAudioCodec codec,
+    required DateTime now,
+    Geolocation? geolocation,
+    String? recordingSessionId,
+    BatchLiveContext? liveContext,
+    int? Function()? observeLiveOrdinal,
+    bool microphone = false,
+    int? micSampleStart,
+    String? micEpoch,
+    bool preserveAccountChangeFrames = false,
+  }) {
+    final accepted = super.append(payload,
+        uid: uid,
+        codec: codec,
+        now: now,
+        geolocation: geolocation,
+        recordingSessionId: recordingSessionId,
+        liveContext: liveContext,
+        observeLiveOrdinal: observeLiveOrdinal,
+        microphone: microphone,
+        micSampleStart: micSampleStart,
+        micEpoch: micEpoch,
+        preserveAccountChangeFrames: preserveAccountChangeFrames);
+    _c.add(accepted ? 'batch_appends' : 'batch_refusals');
+    return accepted;
+  }
+}
+
+/// The batch writer's open file: each synchronous call on it runs on the UI isolate.
+class _CountingRandomAccessFile implements RandomAccessFile {
+  _CountingRandomAccessFile(this._r, this._c);
+  final RandomAccessFile _r;
+  final _Counts _c;
+
+  T _sync<T>(T Function() call) {
+    _c.add('batch_fd_sync_calls');
+    return call();
+  }
+
+  @override
+  String get path => _r.path;
+  @override
+  Future<void> close() => _r.close();
+  @override
+  void closeSync() => _sync(_r.closeSync);
+  @override
+  Future<int> readByte() => _r.readByte();
+  @override
+  int readByteSync() => _sync(_r.readByteSync);
+  @override
+  Future<Uint8List> read(int count) => _r.read(count);
+  @override
+  Uint8List readSync(int count) => _sync(() => _r.readSync(count));
+  @override
+  Future<int> readInto(List<int> buffer, [int start = 0, int? end]) => _r.readInto(buffer, start, end);
+  @override
+  int readIntoSync(List<int> buffer, [int start = 0, int? end]) => _sync(() => _r.readIntoSync(buffer, start, end));
+  @override
+  Future<RandomAccessFile> writeByte(int value) => _r.writeByte(value);
+  @override
+  int writeByteSync(int value) => _sync(() => _r.writeByteSync(value));
+  @override
+  Future<RandomAccessFile> writeFrom(List<int> buffer, [int start = 0, int? end]) => _r.writeFrom(buffer, start, end);
+  @override
+  void writeFromSync(List<int> buffer, [int start = 0, int? end]) => _sync(() => _r.writeFromSync(buffer, start, end));
+  @override
+  Future<RandomAccessFile> writeString(String string, {Encoding encoding = utf8}) =>
+      _r.writeString(string, encoding: encoding);
+  @override
+  void writeStringSync(String string, {Encoding encoding = utf8}) =>
+      _sync(() => _r.writeStringSync(string, encoding: encoding));
+  @override
+  Future<int> position() => _r.position();
+  @override
+  int positionSync() => _sync(_r.positionSync);
+  @override
+  Future<RandomAccessFile> setPosition(int position) => _r.setPosition(position);
+  @override
+  void setPositionSync(int position) => _sync(() => _r.setPositionSync(position));
+  @override
+  Future<RandomAccessFile> truncate(int length) => _r.truncate(length);
+  @override
+  void truncateSync(int length) => _sync(() => _r.truncateSync(length));
+  @override
+  Future<int> length() => _r.length();
+  @override
+  int lengthSync() => _sync(_r.lengthSync);
+  @override
+  Future<RandomAccessFile> flush() => _r.flush();
+  @override
+  void flushSync() => _sync(_r.flushSync);
+  @override
+  Future<RandomAccessFile> lock([FileLock mode = FileLock.exclusive, int start = 0, int end = -1]) =>
+      _r.lock(mode, start, end);
+  @override
+  void lockSync([FileLock mode = FileLock.exclusive, int start = 0, int end = -1]) =>
+      _sync(() => _r.lockSync(mode, start, end));
+  @override
+  Future<RandomAccessFile> unlock([int start = 0, int end = -1]) => _r.unlock(start, end);
+  @override
+  void unlockSync([int start = 0, int end = -1]) => _sync(() => _r.unlockSync(start, end));
+  @override
+  String toString() => _r.toString();
 }

@@ -15,6 +15,10 @@ const _budgetPath = 'test/perf/locked_minute_budget.json';
 const _smallHistory = 10;
 const _phoneHistory = 6800;
 
+/// The Standard batch variants: the production budget, and one small enough that the batch audio
+/// waiting for upload while parked reaches it, so frames are refused and `_refreshIfRefused` runs.
+const _batchVariants = {'production_budget': null, 'at_budget': 256 * 1024};
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -33,6 +37,44 @@ void main() {
     final failures = lockedMinuteFailures(budget, small, phone);
     expect(failures, isEmpty, reason: '\n${failures.join('\n')}\n\n${budget['how_to_update']}');
   }, timeout: const Timeout(Duration(minutes: 15)));
+
+  // M7's park failure (2026-12-16) came through the Standard batch buffer: over-budget refusals rescanned
+  // Documents (_refreshIfRefused -> _retainedBatchAudioUsage -> Directory.listSync) while locked.
+  test(
+      'a locked phone with Standard batch granted does no folder scan and no batch-buffer file call on the UI '
+      'isolate, at the production budget and at budget', () async {
+    final budget = jsonDecode(File(_budgetPath).readAsStringSync()) as Map<String, dynamic>;
+    final batchBudget = (budget['standard_batch'] as Map).cast<String, dynamic>();
+    final failures = <String>[];
+    final reported = <String, Object>{};
+    for (final MapEntry(key: variant, value: maxBytes) in _batchVariants.entries) {
+      final small = await runLockedMinutes(syncedHistory: _smallHistory, standardBatch: true, batchMaxBytes: maxBytes);
+      final phone = await runLockedMinutes(syncedHistory: _phoneHistory, standardBatch: true, batchMaxBytes: maxBytes);
+      for (final run in [small, phone]) {
+        reported['$variant/${run.historyRows}'] = {
+          'counters': run.counters,
+          'timer_sites': run.timerSites,
+          'batch_sync_sites': run.batchSyncSites,
+          'scenario': run.scenario,
+        };
+        if ((run.scenario['batch_frames_appended'] ?? 0) == 0) {
+          failures.add('standard_batch/$variant: scenario: no frame reached the Standard batch buffer at '
+              '${run.historyRows} recordings. The harness no longer exercises the batch lane.');
+        }
+        final sites = run.batchSyncSites.entries.map((e) => '${e.key} x${e.value}').join(', ');
+        if (sites.isNotEmpty) {
+          failures.add('standard_batch/$variant at ${run.historyRows}: batch_sync_fs_calls sites: $sites');
+        }
+      }
+      failures.addAll(lockedMinuteFailures(batchBudget, small, phone).map((f) => 'standard_batch/$variant: $f'));
+    }
+    const report = String.fromEnvironment('OMI_LOCKED_MINUTE_REPORT');
+    if (report.isNotEmpty) {
+      File(report.replaceFirst(RegExp(r'(\.json)?$'), '.standard_batch.json'))
+          .writeAsStringSync(const JsonEncoder.withIndent('  ').convert(reported));
+    }
+    expect(failures, isEmpty, reason: '\n${failures.join('\n')}\n\n${budget['how_to_update']}');
+  }, timeout: const Timeout(Duration(minutes: 15)));
 }
 
 /// Every way [small] and [phone] break [budget], one line each, naming the budget line.
@@ -41,9 +83,11 @@ List<String> lockedMinuteFailures(Map<String, dynamic> budget, LockedMinuteRun s
   final counters = (budget['counters'] as Map).cast<String, dynamic>();
   final sites = (budget['timer_sites'] as Map).cast<String, dynamic>();
   for (final run in [small, phone]) {
-    final frames = run.scenario['wal_frames_written'];
+    // Each frame goes to exactly one owner: the WAL, or the Standard batch buffer when granted.
+    final frames = (run.scenario['wal_frames_written'] ?? 0) + (run.scenario['batch_frames_appended'] ?? 0);
     if (frames != 50 * run.lockedSeconds) {
-      failures.add('scenario: $frames pendant frames reached the WAL in ${run.lockedSeconds} locked seconds at '
+      failures.add(
+          'scenario: $frames pendant frames reached the WAL or batch buffer in ${run.lockedSeconds} locked seconds at '
           '${run.historyRows} recordings, expected ${50 * run.lockedSeconds}. The harness no longer exercises '
           'capture; fix the scenario before trusting any budget.');
     }
