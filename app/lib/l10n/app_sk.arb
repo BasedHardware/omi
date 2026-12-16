@@ -5227,5 +5227,18 @@
     "syncDetailsOnDeviceOnly": "Iba v zariadení",
     "dreamReportExplainer": "Dream vám na pozadí dáva účet do poriadku. Opravuje preklepy a zle počuté mená vo vašich konverzáciách, spája duplikáty a mení to, o čom hovoríte, na spomienky a navrhované úlohy.",
     "dreamReportPassExplainer": "Každé spustenie je jeden priebeh: jedna kontrola toho, čo sa vo vašom účte zmenilo od posledného priebehu. Každú zmenu, ktorú Dream vykoná, môžete vrátiť v Posledných zmenách.",
-    "googleTasksDueDateOnly": "Vaše úlohy sa synchronizujú s vaším účtom Google Tasks. Google Tasks uchováva dátum splatnosti, ale nie čas, takže vlastné pripomienky Omi vás aj naďalej upozornia v čase, ktorý ste nastavili."
+    "googleTasksDueDateOnly": "Vaše úlohy sa synchronizujú s vaším účtom Google Tasks. Google Tasks uchováva dátum splatnosti, ale nie čas, takže vlastné pripomienky Omi vás aj naďalej upozornia v čase, ktorý ste nastavili.",
+    "phoneRecordingsPickerTitle": "Nahrávky na zariadení",
+    "phoneRecordingsPickerHint": "Vyberte nahrávky na prepis v cloude. Kým nepotvrdíte, nič sa nepošle.",
+    "phoneRecordingsSearch": "Hľadať podľa dňa alebo času",
+    "phoneRecordingFromOmi": "Z Omi",
+    "phoneRecordingsSelected": "{count, plural, =1{Vybratá 1 nahrávka} other{Vybratých nahrávok: {count}}}",
+    "phoneRecordingsSendDuration": "Odoslať {duration} do cloudu",
+    "phoneRecordingsSendTitle": "{count, plural, =1{Odoslať 1 nahrávku do cloudu?} other{Odoslať nahrávky ({count}) do cloudu?}}",
+    "storageSavedBackupsTitle": "Uložené zálohy konverzácií",
+    "storageSavedBackupsSubtitle": "Vaše konverzácie sú už uložené. Odstránenie týchto kópií v telefóne uvoľní miesto, ale krátke medzery, ktoré prepis v zariadení nezachytil, už nebude možné obnoviť.",
+    "storageDeleteBackups": "Odstrániť zálohy z tohto telefónu",
+    "storageDeleteBackupsTitle": "Odstrániť zálohy konverzácií ({duration})?",
+    "storageDeleteBackupsMessage": "Uložené konverzácie zostanú. Krátke medzery, ktoré prepis v zariadení nezachytil, už nebude možné z týchto kópií obnoviť. Počas odstraňovania sa synchronizácia pozastaví.",
+    "storageDeleteAllBackupsNote": "Tým sa tiež odstránia uložené zálohy konverzácií ({duration}). Krátke medzery, ktoré prepis v zariadení nezachytil, už nebude možné obnoviť."
 }

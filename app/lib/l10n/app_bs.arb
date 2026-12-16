@@ -12701,5 +12701,18 @@
     "syncDetailsOnDeviceOnly": "Samo na uređaju",
     "dreamReportExplainer": "Dream posprema vaš račun u pozadini. Ispravlja tipfelere i pogrešno prepoznata imena u vašim razgovorima, spaja duplikate i pretvara ono o čemu razgovarate u uspomene i predložene zadatke.",
     "dreamReportPassExplainer": "Svako pokretanje je jedan prolaz: jedna provjera šta se promijenilo u vašem računu od prošlog puta. Svaku promjenu koju Dream napravi možete opozvati u Nedavnim promjenama.",
-    "googleTasksDueDateOnly": "Vaši zadaci se sinhronizuju sa vašim Google Tasks računom. Google Tasks zadržava datum dospijeća, ali ne i vrijeme, tako da vas podsjetnici aplikacije Omi i dalje obavještavaju u vrijeme koje ste postavili."
+    "googleTasksDueDateOnly": "Vaši zadaci se sinhronizuju sa vašim Google Tasks računom. Google Tasks zadržava datum dospijeća, ali ne i vrijeme, tako da vas podsjetnici aplikacije Omi i dalje obavještavaju u vrijeme koje ste postavili.",
+    "phoneRecordingsPickerTitle": "Snimke na uređaju",
+    "phoneRecordingsPickerHint": "Odaberite snimke za transkripciju u oblaku. Ništa se ne šalje dok ne potvrdite.",
+    "phoneRecordingsSearch": "Pretraži po danu ili vremenu",
+    "phoneRecordingFromOmi": "Sa Omi uređaja",
+    "phoneRecordingsSelected": "{count, plural, =1{Odabrana je 1 snimka} other{Odabrano je {count} snimaka}}",
+    "phoneRecordingsSendDuration": "Pošalji {duration} u oblak",
+    "phoneRecordingsSendTitle": "{count, plural, =1{Poslati 1 snimku u oblak?} other{Poslati {count} snimaka u oblak?}}",
+    "storageSavedBackupsTitle": "Sačuvane rezervne kopije razgovora",
+    "storageSavedBackupsSubtitle": "Vaši razgovori su već sačuvani. Brisanje ovih kopija sa telefona oslobađa prostor, ali kratke praznine koje je transkripcija na uređaju preskočila više nije moguće vratiti.",
+    "storageDeleteBackups": "Izbriši rezervne kopije sa ovog telefona",
+    "storageDeleteBackupsTitle": "Izbrisati {duration} rezervnih kopija razgovora?",
+    "storageDeleteBackupsMessage": "Vaši sačuvani razgovori ostaju. Kratke praznine koje je transkripcija na uređaju preskočila kasnije više nije moguće vratiti iz ovih kopija. Sinhronizacija se pauzira dok se one brišu.",
+    "storageDeleteAllBackupsNote": "Takođe briše {duration} rezervnih kopija sačuvanih razgovora. Kratke praznine koje je transkripcija na uređaju preskočila kasnije više nije moguće vratiti."
 }

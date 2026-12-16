@@ -71,11 +71,11 @@ void main() {
 
   test('changing the provider, ordinary Sync and opening review release nothing', () async {
     await prefs.saveCustomSttConfig(const CustomSttConfig(provider: SttProvider.onDeviceWhisper));
-    expect(sync.reviewPhoneRecordings(), isNull);
+    expect(sync.reviewPhoneRecordings(sync.phoneReviewCandidates), isNull);
     await prefs.saveCustomSttConfig(CustomSttConfig.defaultConfig);
     expect(await sync.releaseDrainedDeviceAudioForUpload(), 0);
     expect(await sync.releaseKeptAudioForUpload(), 0);
-    expect(sync.reviewPhoneRecordings()!.seconds, 60);
+    expect(sync.reviewPhoneRecordings(sync.phoneReviewCandidates)!.seconds, 60);
     expect(isAutoUploadEligible(row), isFalse);
   });
 
@@ -87,7 +87,7 @@ void main() {
           saved.addAll(rows.map((w) => Wal.fromJson(w.toJson())));
         })
       ..testWals = [row];
-    final review = sync.reviewPhoneRecordings()!;
+    final review = sync.reviewPhoneRecordings(sync.phoneReviewCandidates)!;
     final arriving = recording(2);
     sync.testWals.add(arriving);
     expect(await sync.confirmPhoneRecordings(review), isTrue);
@@ -130,7 +130,7 @@ void main() {
     'private mode': (w) => prefs.saveBool('onDeviceTranscription.keepEverythingOnDevice', true),
   }.entries) {
     test('review becomes invalid on ${entry.key}', () async {
-      final review = sync.reviewPhoneRecordings()!;
+      final review = sync.reviewPhoneRecordings(sync.phoneReviewCandidates)!;
       entry.value(row);
       expect(await sync.confirmPhoneRecordings(review), isFalse);
       expect(row.onDeviceOnly, isTrue);
@@ -138,18 +138,21 @@ void main() {
     });
   }
 
-  test('a sibling receipt fences the whole reviewed session, even after the job id clears', () async {
+  test('a sibling receipt fences recordings that overlap its time, even after the job id clears', () async {
     row.recordingSessionId = 'one-session';
-    final review = sync.reviewPhoneRecordings()!;
+    final review = sync.reviewPhoneRecordings(sync.phoneReviewCandidates)!;
     final sibling = recording(2)
       ..recordingSessionId = row.recordingSessionId
+      ..timerStart = row.timerStart + 30
       ..jobId = 'accepted'
       ..jobId = null;
     final unrelated = recording(3)..recordingSessionId = 'another-session';
     sync.testWals.addAll([sibling, unrelated]);
     expect(await sync.confirmPhoneRecordings(review), isFalse);
     expect(row.onDeviceOnly, isTrue);
-    final next = sync.reviewPhoneRecordings()!;
+    expect(sync.phoneReviewCandidates, [unrelated]);
+    expect(sync.reviewPhoneRecordings([row]), isNull);
+    final next = sync.reviewPhoneRecordings(sync.phoneReviewCandidates)!;
     expect(next.count, 1);
     expect(await sync.confirmPhoneRecordings(next), isTrue);
     expect(unrelated.onDeviceOnly, isFalse);
@@ -157,9 +160,75 @@ void main() {
     expect(sibling.onDeviceOnly, isTrue);
   });
 
+  test('a picked recording may go when no transcribed sibling covers its time', () async {
+    row.recordingSessionId = 'one-session';
+    // The earlier minute of the same session was transcribed; this minute never was.
+    final transcribed = recording(2)
+      ..recordingSessionId = row.recordingSessionId
+      ..jobId = 'accepted';
+    sync.testWals.add(transcribed);
+    expect(sync.phoneReviewCandidates, [row]);
+    final review = sync.reviewPhoneRecordings([row])!;
+    expect(await sync.confirmPhoneRecordings(review), isTrue);
+    expect(row.onDeviceOnly, isFalse);
+    expect(isAutoUploadEligible(row), isTrue);
+  });
+
+  test('a transcribed sibling with no known time fences the whole session', () {
+    row.recordingSessionId = 'one-session';
+    sync.testWals.add(recording(2)
+      ..recordingSessionId = row.recordingSessionId
+      ..seconds = 0
+      ..syncedAt = epoch);
+    expect(sync.phoneReviewCandidates, isEmpty);
+    expect(sync.reviewPhoneRecordings([row]), isNull);
+  });
+
+  test('only the picked recordings are approved, and an ineligible pick refuses the whole selection', () async {
+    final other = recording(2), backup = recording(3)..conversationId = 'saved';
+    final legacy = recording(4)..capturedOnDeviceOnly = null;
+    sync.testWals.addAll([other, backup, legacy]);
+    expect(backup.processing, WalProcessing.phoneBackup);
+    expect(sync.phoneReviewCandidates, unorderedEquals([row, other]),
+        reason: 'backups and legacy rows are never offered');
+    expect(sync.reviewPhoneRecordings([row, backup]), isNull);
+    expect(sync.reviewPhoneRecordings([row, legacy]), isNull);
+    expect(sync.reviewPhoneRecordings(const []), isNull);
+    final review = sync.reviewPhoneRecordings([other])!;
+    expect(review.seconds, 60);
+    expect(await sync.confirmPhoneRecordings(review), isTrue);
+    expect(other.onDeviceOnly, isFalse);
+    expect(row.onDeviceOnly, isTrue);
+    expect(backup.onDeviceOnly, isTrue);
+  });
+
+  test('drained pendant audio can be picked on its own and rolls back on a failed save', () async {
+    var fail = true;
+    final drained = recording(2)..originalStorage = WalStorage.flashPage;
+    sync = LocalWalSyncImpl(_Listener(),
+        now: () => now,
+        persistWals: (_) async {
+          if (fail) throw const FileSystemException('disk full');
+        })
+      ..testWals = [row, drained];
+    expect(drained.processing, WalProcessing.phoneDrain);
+    expect(sync.phoneReviewCandidate(drained.id), same(drained));
+    expect(await sync.confirmPhoneRecordings(sync.reviewPhoneRecordings([drained])!), isFalse);
+    expect(drained.onDeviceOnly, isTrue);
+    expect(drained.capturedOnDeviceOnly, isTrue);
+    expect(drained.processing, WalProcessing.phoneDrain);
+    expect(isAutoUploadEligible(drained), isFalse);
+    fail = false;
+    expect(await sync.confirmPhoneRecordings(sync.reviewPhoneRecordings([drained])!), isTrue);
+    expect(drained.onDeviceOnly, isFalse);
+    expect(drained.capturedOnDeviceOnly, isFalse);
+    expect(isAutoUploadEligible(drained), isTrue);
+    expect(row.onDeviceOnly, isTrue);
+  });
+
   test('a return to cloud does not revive the previous approval or a pendant drain window', () async {
     const phone = CustomSttConfig(provider: SttProvider.onDeviceWhisper);
-    final review = sync.reviewPhoneRecordings()!;
+    final review = sync.reviewPhoneRecordings(sync.phoneReviewCandidates)!;
     await prefs.saveCustomSttConfig(phone);
     DrainedAudioCustody.confirmCloudSync();
     addTearDown(DrainedAudioCustody.debugReset);
@@ -184,7 +253,7 @@ void main() {
           throw const FileSystemException('disk full');
         })
       ..testWals = [row];
-    final send = sync.confirmPhoneRecordings(sync.reviewPhoneRecordings()!);
+    final send = sync.confirmPhoneRecordings(sync.reviewPhoneRecordings(sync.phoneReviewCandidates)!);
     await writing.future;
     expect(row.onDeviceOnly, isTrue);
     expect(row.processing.canRunLocally(overflowEnabled: true), isFalse);
@@ -232,7 +301,7 @@ void main() {
           durable.add(Wal.fromJson(rows.single.toJson()).onDeviceOnly);
         })
       ..testWals = [row];
-    final send = sync.confirmPhoneRecordings(sync.reviewPhoneRecordings()!);
+    final send = sync.confirmPhoneRecordings(sync.reviewPhoneRecordings(sync.phoneReviewCandidates)!);
     await writing.future;
     final queued = sync.persistRetryMetadata(row);
     finish.complete();
@@ -255,7 +324,7 @@ void main() {
     expect(sync.canReviewPhoneRecordings, isTrue);
     row.timerStart = epoch - 60 * 86400;
     expect(sync.canReviewPhoneRecordings, isFalse);
-    expect(sync.reviewPhoneRecordings(), isNull);
+    expect(sync.reviewPhoneRecordings(sync.phoneReviewCandidates), isNull);
   });
 
   test('phone inventory tracks mutations, independently of cloud and kept balances', () {

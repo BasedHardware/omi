@@ -5227,5 +5227,18 @@
     "syncDetailsOnDeviceOnly": "Pada peranti sahaja",
     "dreamReportExplainer": "Dream mengemas akaun anda di latar belakang. Ia membetulkan kesalahan taip dan nama yang salah didengar dalam perbualan anda, menggabungkan pendua, dan menukar apa yang anda bincangkan kepada kenangan dan tugas yang dicadangkan.",
     "dreamReportPassExplainer": "Setiap pelaksanaan adalah satu pusingan: satu semakan terhadap apa yang berubah dalam akaun anda sejak yang sebelumnya. Anda boleh buat asal sebarang perubahan yang dibuat oleh Dream dalam Perubahan Terkini.",
-    "googleTasksDueDateOnly": "Tugas anda disegerakkan ke akaun Google Tasks anda. Google Tasks menyimpan tarikh akhir tetapi bukan masa, jadi peringatan Omi sendiri masih memberi amaran kepada anda pada masa yang anda tetapkan."
+    "googleTasksDueDateOnly": "Tugas anda disegerakkan ke akaun Google Tasks anda. Google Tasks menyimpan tarikh akhir tetapi bukan masa, jadi peringatan Omi sendiri masih memberi amaran kepada anda pada masa yang anda tetapkan.",
+    "phoneRecordingsPickerTitle": "Rakaman dalam peranti",
+    "phoneRecordingsPickerHint": "Pilih rakaman untuk ditranskrip dalam awan. Tiada apa-apa dihantar sehingga anda sahkan.",
+    "phoneRecordingsSearch": "Cari mengikut hari atau masa",
+    "phoneRecordingFromOmi": "Daripada Omi",
+    "phoneRecordingsSelected": "{count, plural, =1{1 rakaman dipilih} other{{count} rakaman dipilih}}",
+    "phoneRecordingsSendDuration": "Hantar {duration} ke awan",
+    "phoneRecordingsSendTitle": "{count, plural, =1{Hantar 1 rakaman ke awan?} other{Hantar {count} rakaman ke awan?}}",
+    "storageSavedBackupsTitle": "Sandaran perbualan tersimpan",
+    "storageSavedBackupsSubtitle": "Perbualan anda sudah disimpan. Memadam salinan telefon ini mengosongkan ruang, tetapi selang pendek yang terlepas semasa transkripsi dalam peranti tidak dapat dikembalikan.",
+    "storageDeleteBackups": "Padam sandaran daripada telefon ini",
+    "storageDeleteBackupsTitle": "Padam {duration} sandaran perbualan?",
+    "storageDeleteBackupsMessage": "Perbualan tersimpan anda kekal. Selang pendek yang terlepas semasa transkripsi dalam peranti tidak dapat dikembalikan daripada salinan ini selepas itu. Penyegerakan dijeda semasa ia dipadam.",
+    "storageDeleteAllBackupsNote": "Turut memadam {duration} sandaran perbualan tersimpan. Selang pendek yang terlepas semasa transkripsi dalam peranti tidak dapat dikembalikan selepas itu."
 }

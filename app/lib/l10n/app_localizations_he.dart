@@ -17378,4 +17378,67 @@ class AppLocalizationsHe extends AppLocalizations {
   @override
   String get googleTasksDueDateOnly =>
       'המשימות שלך מסתנכרנות לחשבון Google Tasks שלך. Google Tasks שומר את תאריך היעד אך לא את השעה, ולכן התזכורות של Omi עצמו עדיין מתריעות לך בשעה שהגדרת.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'הקלטות במכשיר';
+
+  @override
+  String get phoneRecordingsPickerHint => 'בחר את ההקלטות לתמלול בענן. לא יישלח דבר עד שתאשר.';
+
+  @override
+  String get phoneRecordingsSearch => 'חיפוש לפי יום או שעה';
+
+  @override
+  String get phoneRecordingFromOmi => 'מ-Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'נבחרו $count הקלטות',
+      one: 'נבחרה הקלטה אחת',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'שליחת $duration לענן';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'לשלוח $count הקלטות לענן?',
+      one: 'לשלוח הקלטה אחת לענן?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'גיבויים של שיחות שנשמרו';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'השיחות שלך כבר נשמרו. מחיקת העותקים האלה מהטלפון תפנה מקום, אבל רווחים קצרים שתמלול המכשיר פספס לא ניתנים לשחזור.';
+
+  @override
+  String get storageDeleteBackups => 'מחיקת הגיבויים מהטלפון הזה';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'למחוק גיבויי שיחות באורך $duration?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'השיחות שנשמרו נשארות. רווחים קצרים שתמלול המכשיר פספס לא ניתנים לשחזור מהעותקים האלה לאחר מכן. הסנכרון מושהה בזמן המחיקה.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'פעולה זו מוחקת גם גיבויי שיחות שנשמרו באורך $duration. רווחים קצרים שתמלול המכשיר פספס לא ניתנים לשחזור לאחר מכן.';
+  }
 }

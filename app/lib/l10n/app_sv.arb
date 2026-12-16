@@ -5227,5 +5227,18 @@
     "syncDetailsOnDeviceOnly": "Endast på enheten",
     "dreamReportExplainer": "Dream städar upp i ditt konto i bakgrunden. Det rättar stavfel och namn som hörts fel i dina samtal, slår ihop dubbletter och gör det du pratar om till minnen och föreslagna uppgifter.",
     "dreamReportPassExplainer": "Varje körning är ett pass: en genomgång av vad som har ändrats i ditt konto sedan senaste passet. Du kan ångra alla ändringar som Dream gör i Senaste ändringar.",
-    "googleTasksDueDateOnly": "Dina uppgifter synkroniseras till ditt Google Tasks-konto. Google Tasks behåller förfallodatumet men inte klockslaget, så Omis egna påminnelser påminner dig fortfarande vid den tidpunkt du har ställt in."
+    "googleTasksDueDateOnly": "Dina uppgifter synkroniseras till ditt Google Tasks-konto. Google Tasks behåller förfallodatumet men inte klockslaget, så Omis egna påminnelser påminner dig fortfarande vid den tidpunkt du har ställt in.",
+    "phoneRecordingsPickerTitle": "Inspelningar på enheten",
+    "phoneRecordingsPickerHint": "Välj vilka inspelningar som ska transkriberas i molnet. Inget skickas förrän du bekräftar.",
+    "phoneRecordingsSearch": "Sök efter dag eller tid",
+    "phoneRecordingFromOmi": "Från Omi",
+    "phoneRecordingsSelected": "{count, plural, =1{1 inspelning vald} other{{count} inspelningar valda}}",
+    "phoneRecordingsSendDuration": "Skicka {duration} till molnet",
+    "phoneRecordingsSendTitle": "{count, plural, =1{Skicka 1 inspelning till molnet?} other{Skicka {count} inspelningar till molnet?}}",
+    "storageSavedBackupsTitle": "Sparade säkerhetskopior av konversationer",
+    "storageSavedBackupsSubtitle": "Dina konversationer är redan sparade. Om du raderar dessa kopior på telefonen frigörs utrymme, men korta avbrott som transkriptionen på enheten missade kan inte återställas.",
+    "storageDeleteBackups": "Radera säkerhetskopior från den här telefonen",
+    "storageDeleteBackupsTitle": "Ta bort säkerhetskopior av konversationer ({duration})?",
+    "storageDeleteBackupsMessage": "Dina sparade konversationer finns kvar. Korta avbrott som transkriptionen på enheten missade kan inte återställas från dessa kopior efteråt. Synkroniseringen pausar medan de raderas.",
+    "storageDeleteAllBackupsNote": "Raderar även säkerhetskopior av sparade konversationer ({duration}). Korta avbrott som transkriptionen på enheten missade kan inte återställas efteråt."
 }

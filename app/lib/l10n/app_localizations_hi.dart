@@ -17495,4 +17495,68 @@ class AppLocalizationsHi extends AppLocalizations {
   @override
   String get googleTasksDueDateOnly =>
       'आपके कार्य आपके Google Tasks खाते में सिंक होते हैं। Google Tasks देय तिथि रखता है पर समय नहीं, इसलिए Omi के अपने रिमाइंडर आपको फिर भी आपके तय किए गए समय पर अलर्ट करते हैं।';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'डिवाइस पर मौजूद रिकॉर्डिंग';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'क्लाउड पर ट्रांसक्राइब करने के लिए रिकॉर्डिंग चुनें। पुष्टि करने तक कुछ भी नहीं भेजा जाएगा।';
+
+  @override
+  String get phoneRecordingsSearch => 'दिन या समय से खोजें';
+
+  @override
+  String get phoneRecordingFromOmi => 'Omi से';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count रिकॉर्डिंग चुनी गईं',
+      one: '1 रिकॉर्डिंग चुनी गई',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return '$duration क्लाउड पर भेजें';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count रिकॉर्डिंग क्लाउड पर भेजें?',
+      one: '1 रिकॉर्डिंग क्लाउड पर भेजें?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'सहेजी गई बातचीत के बैकअप';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'आपकी बातचीत पहले से सहेजी गई है। फ़ोन पर रखी इन कॉपियों को हटाने से जगह खाली हो जाएगी, लेकिन डिवाइस पर हुई ट्रांसक्रिप्शन में छूटे हुए छोटे अंतराल वापस नहीं मिल सकेंगे।';
+
+  @override
+  String get storageDeleteBackups => 'इस फ़ोन से बैकअप हटाएं';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'बातचीत के बैकअप का $duration हटाएं?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'आपकी सहेजी गई बातचीत बनी रहेगी। डिवाइस पर हुई ट्रांसक्रिप्शन में छूटे हुए छोटे अंतराल बाद में इन कॉपियों से वापस नहीं मिल सकेंगे। हटाने के दौरान सिंक रुक जाएगा।';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'सहेजी गई बातचीत के बैकअप का $duration भी हट जाएगा। डिवाइस पर हुई ट्रांसक्रिप्शन में छूटे हुए छोटे अंतराल बाद में वापस नहीं मिल सकेंगे।';
+  }
 }

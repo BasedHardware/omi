@@ -17509,4 +17509,67 @@ class AppLocalizationsSk extends AppLocalizations {
   @override
   String get googleTasksDueDateOnly =>
       'Vaše úlohy sa synchronizujú s vaším účtom Google Tasks. Google Tasks uchováva dátum splatnosti, ale nie čas, takže vlastné pripomienky Omi vás aj naďalej upozornia v čase, ktorý ste nastavili.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Nahrávky na zariadení';
+
+  @override
+  String get phoneRecordingsPickerHint => 'Vyberte nahrávky na prepis v cloude. Kým nepotvrdíte, nič sa nepošle.';
+
+  @override
+  String get phoneRecordingsSearch => 'Hľadať podľa dňa alebo času';
+
+  @override
+  String get phoneRecordingFromOmi => 'Z Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Vybratých nahrávok: $count',
+      one: 'Vybratá 1 nahrávka',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Odoslať $duration do cloudu';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Odoslať nahrávky ($count) do cloudu?',
+      one: 'Odoslať 1 nahrávku do cloudu?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Uložené zálohy konverzácií';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Vaše konverzácie sú už uložené. Odstránenie týchto kópií v telefóne uvoľní miesto, ale krátke medzery, ktoré prepis v zariadení nezachytil, už nebude možné obnoviť.';
+
+  @override
+  String get storageDeleteBackups => 'Odstrániť zálohy z tohto telefónu';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Odstrániť zálohy konverzácií ($duration)?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Uložené konverzácie zostanú. Krátke medzery, ktoré prepis v zariadení nezachytil, už nebude možné z týchto kópií obnoviť. Počas odstraňovania sa synchronizácia pozastaví.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Tým sa tiež odstránia uložené zálohy konverzácií ($duration). Krátke medzery, ktoré prepis v zariadení nezachytil, už nebude možné obnoviť.';
+  }
 }

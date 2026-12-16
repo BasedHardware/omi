@@ -17585,4 +17585,68 @@ class AppLocalizationsMk extends AppLocalizations {
   @override
   String get googleTasksDueDateOnly =>
       'Вашите задачи се синхронизираат со вашата Google Tasks сметка. Google Tasks го задржува датумот на краен рок, но не и времето, така што сопствените потсетници на Omi сепак ќе ве известат во времето што сте го поставиле.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Снимки на уредот';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Изберете снимки за транскрипција во облакот. Ништо не се испраќа додека не потврдите.';
+
+  @override
+  String get phoneRecordingsSearch => 'Пребарај по ден или време';
+
+  @override
+  String get phoneRecordingFromOmi => 'Од Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Избрани се $count снимки',
+      one: 'Избрана е 1 снимка',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Испрати $duration во облак';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Да се испратат $count снимки во облакот?',
+      one: 'Да се испрати 1 снимка во облакот?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Резервни копии на зачувани разговори';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Вашите разговори веќе се зачувани. Бришењето на овие копии од телефонот ослободува простор, но кратките празнини што транскрипцијата на уредот ги пропуштила не може да се вратат.';
+
+  @override
+  String get storageDeleteBackups => 'Избриши резервни копии од овој телефон';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Избриши $duration резервни копии на разговори?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Вашите зачувани разговори остануваат. Кратките празнини што транскрипцијата на уредот ги пропуштила подоцна не може да се вратат од овие копии. Синхронизацијата се паузира додека тие се бришаат.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Ќе се избришат и $duration резервни копии на зачувани разговори. Кратките празнини што транскрипцијата на уредот ги пропуштила подоцна не може да се вратат.';
+  }
 }

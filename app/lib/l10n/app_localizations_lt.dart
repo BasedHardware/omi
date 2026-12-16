@@ -17539,4 +17539,68 @@ class AppLocalizationsLt extends AppLocalizations {
   @override
   String get googleTasksDueDateOnly =>
       'Jūsų užduotys sinchronizuojamos su jūsų Google Tasks paskyra. Google Tasks išlaiko termino datą, bet ne laiką, todėl patys Omi priminimai vis tiek perspės jus nustatytu laiku.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Įrenginio įrašai';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Pasirinkite įrašus, kuriuos transkribuoti debesyje. Nieko nesiunčiama, kol nepatvirtinsite.';
+
+  @override
+  String get phoneRecordingsSearch => 'Ieškoti pagal dieną ar laiką';
+
+  @override
+  String get phoneRecordingFromOmi => 'Iš Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Pasirinkta $count įrašų',
+      one: 'Pasirinktas 1 įrašas',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Siųsti $duration į debesį';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Siųsti $count įrašus į debesį?',
+      one: 'Siųsti 1 įrašą į debesį?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Išsaugotų pokalbių atsarginės kopijos';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Jūsų pokalbiai jau išsaugoti. Ištrynus šias telefono kopijas atlaisvinsite vietos, tačiau trumpų pertraukėlių, kurių praleido įrenginio transkribavimas, atkurti nebus galima.';
+
+  @override
+  String get storageDeleteBackups => 'Ištrinti šio telefono atsarginę kopiją';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Ištrinti $duration pokalbių atsarginių kopijų?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Išsaugoti pokalbiai išliks. Trumpų pertraukėlių, kurių praleido įrenginio transkribavimas, vėliau iš šių kopijų atkurti nebus galima. Sinchronizavimas pristabdomas, kol jos ištrinamos.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Taip pat ištrins $duration išsaugotų pokalbių atsarginių kopijų. Trumpų pertraukėlių, kurių praleido įrenginio transkribavimas, vėliau atkurti nebus galima.';
+  }
 }

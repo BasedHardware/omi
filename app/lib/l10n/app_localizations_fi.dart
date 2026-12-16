@@ -17526,4 +17526,68 @@ class AppLocalizationsFi extends AppLocalizations {
   @override
   String get googleTasksDueDateOnly =>
       'Tehtäväsi synkronoituvat Google Tasks -tilillesi. Google Tasks säilyttää eräpäivän, mutta ei kellonaikaa, joten Omin omat muistutukset silti hälyttävät sinua asettamallasi hetkellä.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'Laitteen tallenteet';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Valitse tallenteet, jotka transkriboidaan pilvessä. Mitään ei lähetetä, ennen kuin vahvistat.';
+
+  @override
+  String get phoneRecordingsSearch => 'Hae päivän tai ajan mukaan';
+
+  @override
+  String get phoneRecordingFromOmi => 'Omilta';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count tallennetta valittu',
+      one: '1 tallenne valittu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Lähetä $duration pilveen';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Lähetetäänkö $count tallennetta pilveen?',
+      one: 'Lähetetäänkö 1 tallenne pilveen?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Tallennettujen keskustelujen varmuuskopiot';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Keskustelusi on jo tallennettu. Näiden puhelinkopioiden poistaminen vapauttaa tilaa, mutta lyhyitä aukkoja, jotka laitteella tehty transkriptio ohitti, ei voi palauttaa.';
+
+  @override
+  String get storageDeleteBackups => 'Poista tämän puhelimen varmuuskopiot';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Poistetaanko $duration keskustelujen varmuuskopioita?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Tallennetut keskustelusi säilyvät. Lyhyitä aukkoja, jotka laitteella tehty transkriptio ohitti, ei voi jälkikäteen palauttaa näistä kopioista. Synkronointi pysähtyy poiston ajaksi.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'Poistaa myös $duration tallennettujen keskustelujen varmuuskopioita. Lyhyitä aukkoja, jotka laitteella tehty transkriptio ohitti, ei voi jälkikäteen palauttaa.';
+  }
 }

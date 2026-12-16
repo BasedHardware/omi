@@ -26,7 +26,8 @@ class _PhoneSync extends LocalWalSyncImpl {
   void start() {}
 
   @override
-  Future<void> deleteAllPendingWals({WalDeleteProgress? onProgress, bool includeAccepted = true}) async {}
+  Future<void> deleteAllPendingWals(
+      {WalDeleteProgress? onProgress, bool includeAccepted = true, bool Function(Wal wal)? where}) async {}
 
   /// When set, a single-recording upload runs until it completes.
   Completer<void>? upload;

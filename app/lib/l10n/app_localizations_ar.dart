@@ -17407,4 +17407,68 @@ class AppLocalizationsAr extends AppLocalizations {
   @override
   String get googleTasksDueDateOnly =>
       'تتم مزامنة مهامك مع حسابك في Google Tasks. يحتفظ Google Tasks بتاريخ الاستحقاق دون الوقت، لذلك لا تزال تذكيرات Omi الخاصة تنبهك في الوقت الذي تحدده.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'التسجيلات على الجهاز';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'اختر التسجيلات التي تريد تفريغها نصيًا في السحابة. لن يُرسل أي شيء حتى تؤكد.';
+
+  @override
+  String get phoneRecordingsSearch => 'البحث حسب اليوم أو الوقت';
+
+  @override
+  String get phoneRecordingFromOmi => 'من Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'تم تحديد $count من التسجيلات',
+      one: 'تم تحديد تسجيل واحد',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'إرسال $duration إلى السحابة';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'هل تريد إرسال $count من التسجيلات إلى السحابة؟',
+      one: 'هل تريد إرسال تسجيل واحد إلى السحابة؟',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'النسخ الاحتياطية للمحادثات المحفوظة';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'محادثاتك محفوظة بالفعل. حذف هذه النسخ من الهاتف يوفر مساحة التخزين، لكن لا يمكن استرداد أي فجوات قصيرة فاتها التفريغ النصي على الجهاز.';
+
+  @override
+  String get storageDeleteBackups => 'حذف النسخ الاحتياطية من هذا الهاتف';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'حذف $duration من النسخ الاحتياطية للمحادثات؟';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'تبقى محادثاتك المحفوظة كما هي. لن يمكن استرداد أي فجوات قصيرة فاتها التفريغ النصي على الجهاز من هذه النسخ بعد ذلك. تتوقف المزامنة مؤقتًا أثناء حذفها.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'يؤدي هذا أيضًا إلى حذف $duration من النسخ الاحتياطية للمحادثات المحفوظة. لا يمكن استرداد أي فجوات قصيرة فاتها التفريغ النصي على الجهاز بعد ذلك.';
+  }
 }

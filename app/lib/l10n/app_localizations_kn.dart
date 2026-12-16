@@ -17570,4 +17570,68 @@ class AppLocalizationsKn extends AppLocalizations {
   @override
   String get googleTasksDueDateOnly =>
       'ನಿಮ್ಮ ಕಾರ್ಯಗಳು ನಿಮ್ಮ Google Tasks ಖಾತೆಗೆ ಸಿಂಕ್ ಆಗುತ್ತವೆ. Google Tasks ಕೊನೆಯ ದಿನಾಂಕವನ್ನು ಮಾತ್ರ ಇಟ್ಟುಕೊಳ್ಳುತ್ತದೆ, ಸಮಯವನ್ನಲ್ಲ; ಆದ್ದರಿಂದ ನೀವು ಹೊಂದಿಸಿದ ಸಮಯದಲ್ಲಿ Omi ಯ ಸ್ವಂತ ಜ್ಞಾಪನೆಗಳು ನಿಮ್ಮನ್ನು ಇನ್ನೂ ಎಚ್ಚರಿಸುತ್ತವೆ.';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'ಸಾಧನದಲ್ಲಿನ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'ಕ್ಲೌಡ್‌ನಲ್ಲಿ ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಮಾಡಲು ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಆಯ್ಕೆ ಮಾಡಿ. ನೀವು ಖಚಿತಪಡಿಸುವವರೆಗೆ ಏನೂ ಕಳುಹಿಸಲಾಗುವುದಿಲ್ಲ.';
+
+  @override
+  String get phoneRecordingsSearch => 'ದಿನ ಅಥವಾ ಸಮಯದ ಮೂಲಕ ಹುಡುಕಿ';
+
+  @override
+  String get phoneRecordingFromOmi => 'Omi ಯಿಂದ';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಆಯ್ಕೆ ಮಾಡಲಾಗಿದೆ',
+      one: '1 ರೆಕಾರ್ಡಿಂಗ್ ಆಯ್ಕೆ ಮಾಡಲಾಗಿದೆ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'ಕ್ಲೌಡ್‌ಗೆ $duration ಕಳುಹಿಸಿ';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಕ್ಲೌಡ್‌ಗೆ ಕಳುಹಿಸುವುದೇ?',
+      one: '1 ರೆಕಾರ್ಡಿಂಗ್ ಅನ್ನು ಕ್ಲೌಡ್‌ಗೆ ಕಳುಹಿಸುವುದೇ?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'ಉಳಿಸಿದ ಸಂವಾದಗಳ ಬ್ಯಾಕಪ್‌ಗಳು';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'ನಿಮ್ಮ ಸಂವಾದಗಳು ಈಗಾಗಲೇ ಉಳಿಸಲಾಗಿವೆ. ಈ ಫೋನ್ ನಕಲಗಳನ್ನು ಅಳಿಸುವುದರಿಂದ ಜಾಗ ಖಾಲಿಯಾಗುತ್ತದೆ, ಆದರೆ ಸಾಧನ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಷನ್ ತಪ್ಪಿಸಿದ ಸಣ್ಣ ಅಂತರಗಳನ್ನು ಮರಳಿ ಪಡೆಯಲಾಗುವುದಿಲ್ಲ.';
+
+  @override
+  String get storageDeleteBackups => 'ಈ ಫೋನ್‌ನಿಂದ ಬ್ಯಾಕಪ್‌ಗಳನ್ನು ಅಳಿಸಿ';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return '$duration ಸಂವಾದ ಬ್ಯಾಕಪ್‌ಗಳನ್ನು ಅಳಿಸಿ?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'ನಿಮ್ಮ ಉಳಿಸಿದ ಸಂವಾದಗಳು ಹಾಗೆಯೇ ಇರುತ್ತವೆ. ಸಾಧನ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಷನ್ ತಪ್ಪಿಸಿದ ಸಣ್ಣ ಅಂತರಗಳನ್ನು ನಂತರ ಈ ನಕಲಗಳಿಂದ ಮರಳಿ ಪಡೆಯಲಾಗುವುದಿಲ್ಲ. ಅವು ಅಳಿಸುವಾಗ ಸಿಂಕ್ ತಾತ್ಕಾಲಿಕವಾಗಿ ನಿಲ್ಲುತ್ತದೆ.';
+
+  @override
+  String storageDeleteAllBackupsNote(String duration) {
+    return 'ಉಳಿಸಿದ ಸಂವಾದ ಬ್ಯಾಕಪ್‌ಗಳ $duration ಅನ್ನೂ ಅಳಿಸಲಾಗುತ್ತದೆ. ಸಾಧನ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಷನ್ ತಪ್ಪಿಸಿದ ಸಣ್ಣ ಅಂತರಗಳನ್ನು ನಂತರ ಮರಳಿ ಪಡೆಯಲಾಗುವುದಿಲ್ಲ.';
+  }
 }
