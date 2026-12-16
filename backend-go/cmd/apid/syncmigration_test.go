@@ -128,6 +128,53 @@ func TestSyncMigrationBatch(t *testing.T) {
 	if get(conversation)["data_protection_level"] != nil || get(photo)["base64"] != "image" {
 		t.Fatal("partial migration of an unreadable conversation")
 	}
+
+	// A broken last page leaves the parent and prior unchanged. Retry
+	// must keep the completed ciphertext and finish all 501 photos.
+	const album = `{"requests":[{"type":"conversation","id":"album","target_level":"enhanced"}]}`
+	const parent = "conversations/album"
+	const photos = parent + "/photos/"
+	const albumPrior = run + "/conversations_v3_rederive_priors/album"
+	put(parent, map[string]any{"data_protection_level": "standard"})
+	put(albumPrior, map[string]any{"raw": map[string]any{"data_protection_level": "standard"}})
+	writer := db.Raw.BulkWriter(t.Context())
+	for i := range 500 {
+		if _, writeErr := writer.Set(db.Raw.Doc(fmt.Sprintf("%s%03d", root+photos, i)), map[string]any{"base64": "image"}); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+	}
+	writer.End()
+	put(photos+"500", map[string]any{"base64": 42})
+	request(album, 500, "Failed to migrate batch of type conversation")
+	first := get(photos + "000")["base64"]
+	if first == "image" || get(parent)["data_protection_level"] != "standard" || get(albumPrior)["purged"] != nil {
+		t.Fatal("failed page should retain earlier pages without finalizing the parent or its prior")
+	}
+	put(photos+"500", map[string]any{"base64": "last"})
+	request(album, 200, `"status":"ok"`)
+	if first != get(photos + "000")["base64"] || get(parent)["data_protection_level"] != "enhanced" || get(albumPrior)["purged"] != "protection" {
+		t.Fatal("retry replayed a completed photo or failed to finalize")
+	}
+	rows, readErr := db.Raw.Collection(root + parent + "/photos").Documents(t.Context()).GetAll()
+	if readErr != nil || len(rows) != 501 {
+		t.Fatalf("photos: %d %v", len(rows), readErr)
+	}
+
+	for i, row := range rows {
+		want := "image"
+		if i == 500 {
+			want = "last"
+		}
+		payload, ok := row.Data()["base64"].(string)
+		if !ok {
+			t.Fatalf("photo %d lost payload", i)
+		}
+		plain, e := codec.Open(uploadOwner, payload)
+		if e != nil || string(plain) != want || row.Data()["data_protection_level"] != "enhanced" {
+			t.Fatalf("unprotected photo %d", i)
+		}
+	}
+
 	db.Mark(t, uploadOwner, map[string]any{"wipe_status": "pending"})
 	request(strings.ReplaceAll(body, "enhanced", "standard"), 500, "Failed to migrate batch of type chat")
 	if get("messages/a")["data_protection_level"] != "enhanced" {

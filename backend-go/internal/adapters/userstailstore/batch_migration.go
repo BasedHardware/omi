@@ -26,33 +26,74 @@ func (s BatchMigration) Migrate(ctx context.Context, c apix.Call, kind, target s
 	if target != "standard" && target != "enhanced" {
 		return crypt.ErrUnreadable
 	}
-	uid := c.Tenant()
 	for _, id := range ids {
-		err := s.Docs.Fenced(ctx, c, uid, func(tx *docstore.Tx) error {
-			return s.conversation(tx, uid, id, target)
-		})
-		if err != nil {
+		if err := s.conversation(ctx, c, id, target); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s BatchMigration) conversation(tx *docstore.Tx, uid, id, target string) error {
+func (s BatchMigration) conversation(ctx context.Context, c apix.Call, id, target string) error {
+	uid := c.Tenant()
 	ref, err := docstore.Doc("users", uid, "conversations", id)
 	if err != nil {
 		return err
 	}
+	// Each photo can approach a MiB. Bound writes below a 10 MiB commit.
+	// The individual protection levels are the durable restart cursor.
+	scan := docstore.GroupScan{Collection: "photos", Limit: 8, Fields: []string{"base64", "data_protection_level"}}
+	for {
+		var next string
+		err = s.Docs.Fenced(ctx, c, uid, func(tx *docstore.Tx) error {
+			var pageErr error
+			next, pageErr = s.photoPage(tx, ref, uid, id, target, scan)
+			return pageErr
+		})
+		if err != nil || next == "" {
+			return err
+		}
+		scan.AfterPath = next
+	}
+}
+
+func (s BatchMigration) photoPage(tx *docstore.Tx, ref docstore.Ref, uid, id, target string, scan docstore.GroupScan) (string, error) {
 	var row doc
 	exists, err := tx.Get(ref, &row)
 	if err != nil || !exists || row["deleted"] == true || row["visibility"] == "shared" || row["visibility"] == "public" {
-		return err
+		return "", err
+	}
+	photos, err := tx.ScanChildren(ref, scan)
+	if err != nil {
+		return "", err
+	}
+	if len(photos) == 0 {
+		return "", s.finishConversation(tx, ref, uid, id, target, row, scan.AfterPath != "")
+	}
+	if scan.AfterPath == "" && protection(row) != target {
+		// Reject an unreadable parent before changing the first photo.
+		if _, err = s.protectConversation(uid, id, target, row); err != nil {
+			return "", err
+		}
+	}
+	return photos[len(photos)-1].Path, s.migratePhotos(tx, uid, id, target, photos)
+}
+
+func (s BatchMigration) finishConversation(tx *docstore.Tx, ref docstore.Ref, uid, id, target string, row doc, paged bool) error {
+	if paged {
+		// A concurrent insert behind the cursor or a reverse migration must
+		// not let us acknowledge a mixed set. Verify levels without the blobs.
+		scan := docstore.GroupScan{Collection: "photos", Limit: 100, Fields: []string{"data_protection_level"}}
+		if err := children(tx, ref, scan, func(_ string, photo doc) error {
+			if protection(photo) != target {
+				return crypt.ErrUnreadable
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
 	}
 	priors, err := stalePriors(tx, uid, id, target, row)
-	if err != nil {
-		return err
-	}
-	photos, err := s.photoUpdates(tx, ref, uid, id, target)
 	if err != nil {
 		return err
 	}
@@ -62,11 +103,6 @@ func (s BatchMigration) conversation(tx *docstore.Tx, uid, id, target string) er
 			return e
 		}
 		if err = tx.Update(ref, patch); err != nil {
-			return err
-		}
-	}
-	for photo, patch := range photos {
-		if err = tx.Update(photo, patch); err != nil {
 			return err
 		}
 	}
@@ -156,14 +192,14 @@ func trackedParts(id string, pointer doc, marker any) bool {
 	return len(slices.Compact(keys)) == len(parts) && marker == fmt.Sprintf("%s:%x", codec, sha256.Sum256([]byte(strings.Join(keys, ""))))
 }
 
-func (s BatchMigration) photoUpdates(tx *docstore.Tx, parent docstore.Ref, uid, id, target string) (map[docstore.Ref]doc, error) {
-	patches := map[docstore.Ref]doc{}
-	scan := docstore.GroupScan{Collection: "photos", Limit: 100, Fields: []string{"base64", "data_protection_level"}}
-	err := children(tx, parent, scan, func(key string, row doc) error {
+func (s BatchMigration) migratePhotos(tx *docstore.Tx, uid, id, target string, photos []docstore.ScanRow) error {
+	for _, photo := range photos {
+		row := photo.Fields
 		level := protection(row)
 		if level == target {
-			return nil
+			continue
 		}
+		key := photo.Path[strings.LastIndexByte(photo.Path, '/')+1:]
 		raw, ok := row["base64"].(string)
 		if !ok || level != "standard" && level != "enhanced" {
 			return crypt.ErrUnreadable
@@ -179,10 +215,14 @@ func (s BatchMigration) photoUpdates(tx *docstore.Tx, parent docstore.Ref, uid, 
 			plain, err = s.Codec.Open(uid, raw)
 			raw = string(plain)
 		}
-		patches[ref] = doc{"base64": raw, "data_protection_level": target}
-		return err
-	})
-	return patches, err
+		if err != nil {
+			return err
+		}
+		if err = tx.Update(ref, doc{"base64": raw, "data_protection_level": target}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func priorIDs(id string, row doc) (map[string]bool, error) {
