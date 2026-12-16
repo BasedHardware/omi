@@ -6,16 +6,17 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
-from database import sync_capture_clock
 from database._client import get_firestore_client
 from models.pre_pairing_quarantine import (
     DEVICE_KEY_HASH_LENGTH,
     QUARANTINE_EXPIRES_FIELD,
     QUARANTINE_FIELD,
+    QUARANTINE_HOLD_FIELD,
     QUARANTINE_REASON,
     RETENTION_DAYS,
     SKEW_MARGIN,
     hash_device_key,
+    is_pre_pairing_quarantine_held,
     is_pre_pairing_quarantined,
     utc_datetime,
 )
@@ -24,12 +25,14 @@ __all__ = [
     'DEVICE_KEY_HASH_LENGTH',
     'QUARANTINE_EXPIRES_FIELD',
     'QUARANTINE_FIELD',
+    'QUARANTINE_HOLD_FIELD',
     'QUARANTINE_REASON',
     'RETENTION_DAYS',
     'SKEW_MARGIN',
     'group_quarantined',
     'has_untrusted_recording',
     'hash_device_key',
+    'is_pre_pairing_quarantine_held',
     'is_pre_pairing_quarantined',
     'resolve_pairing_anchor',
     'should_quarantine_derived',
@@ -142,6 +145,8 @@ def resolve_pairing_anchor(
         if account_created is not None:
             return account_created
 
+    from database import sync_capture_clock
+
     try:
         auth_ts = sync_capture_clock.account_created_at(uid)
     except Exception:
@@ -202,17 +207,22 @@ def stamp_quarantine(
     existing: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Stamp all Legal pre-pairing quarantine + zero-effect terminal fields on ``row``."""
-    prior_expires = utc_datetime((existing or {}).get(QUARANTINE_EXPIRES_FIELD))
-    now_utc = utc_datetime(now) or now
-    expires_at = (
-        prior_expires
-        if (existing and is_pre_pairing_quarantined(existing) and prior_expires is not None)
-        else now_utc + timedelta(days=RETENTION_DAYS)
-    )
+    held = is_pre_pairing_quarantine_held(existing) or is_pre_pairing_quarantine_held(row)
     row['home_hidden'] = True
     row['home_hidden_reason'] = QUARANTINE_REASON
     row[QUARANTINE_FIELD] = True
-    row[QUARANTINE_EXPIRES_FIELD] = expires_at
+    if held:
+        row[QUARANTINE_HOLD_FIELD] = True
+        row.pop(QUARANTINE_EXPIRES_FIELD, None)
+    else:
+        prior_expires = utc_datetime((existing or {}).get(QUARANTINE_EXPIRES_FIELD))
+        now_utc = utc_datetime(now) or now
+        expires_at = (
+            prior_expires
+            if (existing and is_pre_pairing_quarantined(existing) and prior_expires is not None)
+            else now_utc + timedelta(days=RETENTION_DAYS)
+        )
+        row[QUARANTINE_EXPIRES_FIELD] = expires_at
     row['terminal_no_derived_effects'] = True
     row['status'] = 'completed'
     row['tile_state'] = 'done'

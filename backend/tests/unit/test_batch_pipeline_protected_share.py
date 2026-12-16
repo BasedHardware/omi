@@ -21,6 +21,9 @@ NOW = 2000000000.0
 
 @pytest.fixture(autouse=True)
 def explicit_scheduler_settings(monkeypatch):
+    # Exercise the original 2 h share and incident floor on rollback.
+    # The serving 15 min cutoff supersedes both (test_batch_ambient).
+    monkeypatch.setenv('BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED', 'false')
     monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_PERCENT', '25')
     monkeypatch.setenv('BATCH_PIPELINE_HEAD_PRIORITY_ENABLED', 'true')

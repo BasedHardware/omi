@@ -8,7 +8,6 @@ from typing import Any
 
 from google.cloud.firestore_v1 import transactional
 
-from database import sync_capture_clock
 from database._client import get_firestore_client, run_transactional
 from models.pre_pairing_quarantine import hash_device_key, utc_datetime
 
@@ -48,6 +47,8 @@ def _extract_pairing_state(
 def _resolve_account_created_at(uid: str, doc_created_at: datetime | None) -> datetime | None:
     if doc_created_at is not None:
         return doc_created_at
+    from database import sync_capture_clock
+
     try:
         auth_ts = sync_capture_clock.account_created_at(uid)
     except Exception:

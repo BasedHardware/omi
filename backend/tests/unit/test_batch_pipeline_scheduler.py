@@ -115,6 +115,16 @@ class MemoryStore:
             self.rows = snapshot
             return result
 
+    def ready_for_capacity(self, priority, now, *, cap=None):
+        from database.batch_pipeline_store import is_admissible_ready
+
+        count = sum(
+            1
+            for (table, _), job in self.rows.items()
+            if table == 'jobs' and job.get('priority') == priority and is_admissible_ready(job, now)
+        )
+        return min(count, cap) if cap is not None else count
+
     def due(self, state, now, limit):
         field = 'lease_until' if state == 'leased' else 'available_at'
         return [
@@ -337,7 +347,8 @@ def test_strict_priority_and_parallel_owner_compute():
     queue.enqueue(item('deep'), 0)
     queue.enqueue(item('recent', priority=Priority.RECENT), 0)
     queue.enqueue(item('fresh', priority=Priority.FRESH), 0)
-    assert [v.item.segment_id for v in queue.pull(1, 3)] == ['fresh', 'recent', 'deep']
+    assert [v.item.segment_id for v in queue.pull(1, 3)] == ['fresh', 'recent']
+    assert [v.item.segment_id for v in queue.pull(1, 3)] == ['deep']
     queue.enqueue(item('f2', priority=Priority.FRESH), 2)
     assert queue.pull(2)[0].item.segment_id == 'f2'
 

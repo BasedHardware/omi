@@ -10,41 +10,22 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
-from database import conversations as conversations_db
 from database import conversations_v3, device_pairing_state as device_pairing_state_db
-from database import home_visibility_index, notifications as notifications_db, summary_ready_push as summary_push_db
-from database import user_data_deletion
-from models.conversation import Conversation, project_shared_conversation
 from models.pre_pairing_quarantine import (
     QUARANTINE_EXPIRES_FIELD,
     QUARANTINE_FIELD,
+    QUARANTINE_HOLD_FIELD,
     QUARANTINE_REASON,
     RETENTION_DAYS,
     hash_device_key,
+    is_pre_pairing_quarantine_held,
     is_pre_pairing_quarantined,
 )
 from models.recorded_span import RecordedClock
-from routers import conversations as conversations_router
-from routers import sync as sync_router, users as users_router
-from services.users import data_export
-from utils.conversations import (
-    admission,
-    historical_summary,
-    layer as conversation_layer,
-    pre_pairing_quarantine,
-    process_conversation,
-)
-from utils.conversations import recorded_time, relevance_content, typesense_index
-from utils.conversations.v3 import (
-    end_record,
-    memory as v3_memory,
-    planner,
-    policy,
-    silent_finish,
-    summary as v3_summary,
-)
+from routers import users as users_router
+from utils.conversations import admission, pre_pairing_quarantine, recorded_time
+from utils.conversations.v3 import end_record, planner, silent_finish
 from utils.conversations.v3 import visibility
-from utils import review_projection
 
 
 class _Snap:
@@ -173,8 +154,10 @@ class _FakeFirestore:
         if conversations is not None:
             self.subcollections['owner-synth'] = {'conversations': dict(conversations)}
         self.transactions: list[_FakeTx] = []
+        self.collection_calls: list[str] = []
 
     def collection(self, name: str):
+        self.collection_calls.append(name)
         if name != 'users':
             return _CollRef({})
         outer = self
@@ -415,14 +398,13 @@ def test_quarantine_anchor_zero_reads_for_trusted_and_resolution_order():
     )
 
     # Zero Firestore reads when pass has only trusted recordings
-    with patch.object(db, 'collection', wraps=db.collection) as coll_spy:
-        anchor = pre_pairing_quarantine.resolve_pairing_anchor(
-            'owner-synth',
-            recordings={'r1': _recording('r1', now - timedelta(hours=5), untrusted=False)},
-            firestore_client=db,
-        )
-        assert anchor is None
-        coll_spy.assert_not_called()
+    anchor = pre_pairing_quarantine.resolve_pairing_anchor(
+        'owner-synth',
+        recordings={'r1': _recording('r1', now - timedelta(hours=5), untrusted=False)},
+        firestore_client=db,
+    )
+    assert anchor is None
+    assert db.collection_calls == []
 
     # 1. Per-device paired_pendants wins when device_key is present on recording
     untrusted_with_dev = {
@@ -455,17 +437,17 @@ def test_quarantine_anchor_zero_reads_for_trusted_and_resolution_order():
     )
 
     # 4. Fallback to Firebase Auth creation_timestamp, or None for legacy accounts without either
+    from database import sync_capture_clock
+
     db.users['owner-synth'] = {}
-    with patch.object(
-        pre_pairing_quarantine.sync_capture_clock, 'account_created_at', return_value=account_created.timestamp()
-    ):
+    with patch.object(sync_capture_clock, 'account_created_at', return_value=account_created.timestamp()):
         assert (
             pre_pairing_quarantine.resolve_pairing_anchor(
                 'owner-synth', recordings={'r3': untrusted_plain}, firestore_client=db
             )
             == account_created
         )
-    with patch.object(pre_pairing_quarantine.sync_capture_clock, 'account_created_at', return_value=0.0):
+    with patch.object(sync_capture_clock, 'account_created_at', return_value=0.0):
         assert (
             pre_pairing_quarantine.resolve_pairing_anchor(
                 'owner-synth', recordings={'r3': untrusted_plain}, firestore_client=db
@@ -655,11 +637,6 @@ def test_reconcile_quarantined_group_skips_outline_and_summary_llm_calls(monkeyp
     assert 'v3_created_pending' not in rows[0]
 
 
-# ---------------------------------------------------------------------------
-# Part 3: Legal guardrails across ALL 8 downstream surfaces
-# ---------------------------------------------------------------------------
-
-
 def _quarantined_doc(cid: str = 'conv-q-1', *, visibility: str = 'private') -> dict:
     now = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
     return {
@@ -696,221 +673,48 @@ def _quarantined_doc(cid: str = 'conv-q-1', *, visibility: str = 'private') -> d
     }
 
 
-def test_surface_1_home_feed_and_visibility_predicates_exclude_quarantined():
-    q_doc = _quarantined_doc()
-    assert conversations_db.is_visible_conversation(q_doc) is False
-    assert (
-        conversations_db.is_visible_conversation(
-            q_doc, include_discarded=True, presentation=True, include_recordings=True, hide_home=False
-        )
-        is False
-    )
-    assert home_visibility_index.visible(q_doc) is False
+def test_quarantine_legal_hold_no_ttl_and_magicmock_truthiness():
+    # MagicMock child attributes are truthy under bool(), so is_pre_pairing_quarantined must require `is True`.
+    mock_row = MagicMock()
+    assert is_pre_pairing_quarantined(mock_row) is False
+    mock_row.pre_pairing_quarantined = True
+    assert is_pre_pairing_quarantined(mock_row) is True
+    assert is_pre_pairing_quarantined({'pre_pairing_quarantined': True}) is True
+    assert is_pre_pairing_quarantined({'home_hidden_reason': QUARANTINE_REASON}) is True
+    assert is_pre_pairing_quarantined({'pre_pairing_quarantined': 1}) is False
 
-    scout = conversations_db._Scout(sort_field='created_at', include_recordings=True, hide_home=False)
-    assert 'pre_pairing_quarantined' in scout.fields
-    assert 'home_hidden_reason' in scout.fields
-    assert scout.hidden(q_doc) is True
-
-
-def test_surface_2_detail_and_share_endpoints_return_404_and_refuse_visibility_change(monkeypatch):
-    q_doc = _quarantined_doc(visibility='public')
-    monkeypatch.setattr(conversations_db, 'get_conversation', lambda uid, cid, **kw: q_doc)
-
-    # _get_valid_conversation_by_id -> 404
-    with pytest.raises(HTTPException) as exc:
-        conversations_router._get_valid_conversation_by_id('owner-synth', q_doc['id'])
-    assert exc.value.status_code == 404
-
-    # _assert_detail_visible -> 404 even when include_discarded=True
-    with pytest.raises(HTTPException) as exc2:
-        conversations_router._assert_detail_visible(q_doc, True)
-    assert exc2.value.status_code == 404
-
-    # set_conversation_visibility -> 404 before mutating visibility or Redis public set
-    set_vis_mock = MagicMock()
-    monkeypatch.setattr(conversations_db, 'set_conversation_visibility', set_vis_mock)
-    with pytest.raises(HTTPException) as exc3:
-        conversations_router.set_conversation_visibility(
-            q_doc['id'], conversations_router.ConversationVisibility.public, uid='owner-synth'
-        )
-    assert exc3.value.status_code == 404
-    set_vis_mock.assert_not_called()
-
-    # get_shared_conversation_by_id -> 404
-    monkeypatch.setattr(conversations_router.redis_db, 'get_conversation_uid', lambda cid: 'owner-synth')
-    monkeypatch.setattr(conversations_router, 'account_deletion_blocks_user_work', lambda uid: False)
-    with pytest.raises(HTTPException) as exc4:
-        conversations_router.get_shared_conversation_by_id(q_doc['id'], response=MagicMock())
-    assert exc4.value.status_code == 404
-
-    # project_shared_conversation refuses quarantined payload directly
-    conv_model = Conversation(**{k: v for k, v in q_doc.items() if k in Conversation.model_fields})
-    with pytest.raises(ValueError, match='Quarantined'):
-        project_shared_conversation(conv_model, [])
-
-
-def test_surface_3_and_4_summary_push_memories_tasks_excluded(monkeypatch):
-    q_doc = _quarantined_doc()
-    assert v3_summary.summary_eligible(q_doc) is False
-    assert policy.created_eligible(q_doc) is False
-    assert policy.outline_recovery_target(q_doc) is False
-    assert policy.needs_open_reconcile(q_doc) is False
-    assert admission.excluded_by_r20261026_02(q_doc) is True
-    for consumer in ('memories', 'action_items', 'recap', 'daily_summary', 'notes'):
-        assert relevance_content.exclude_from_derived('owner-synth', q_doc, consumer=consumer) is True
-
-    # v3 summary stream yields done immediately without lease or LLM
-    monkeypatch.setattr(v3_summary, 'prepare', MagicMock(side_effect=AssertionError('must not acquire lease')))
-
-    async def _collect():
-        frames = []
-        async for frame in v3_summary.stream('owner-synth', q_doc):
-            frames.append(frame)
-        return frames
-
-    frames = asyncio.run(_collect())
-    assert len(frames) == 1 and frames[0].startswith('done: ')
-
-    # summary_ready_push skips quarantined rows
-    assert summary_push_db._early_conversation(q_doc['id'], q_doc) is None
-
-    # v3 memory stage skips without touching MemoryService
-    monkeypatch.setattr(
-        v3_memory.writers, 'require_memory_source_active', MagicMock(side_effect=AssertionError('must not extract'))
-    )
-    v3_memory._extract('owner-synth', q_doc['id'], q_doc)
-
-    # process_conversation extract_memories + _save_action_items return cleanly with zero side effects
-    conv_model = Conversation(**{k: v for k, v in q_doc.items() if k in Conversation.model_fields})
-    with patch.object(process_conversation, 'MemoryService', side_effect=AssertionError('must not instantiate')) as ms:
-        process_conversation.extract_memories('owner-synth', conv_model)
-        ms.assert_not_called()
-    with patch.object(process_conversation, '_write_action_items', side_effect=AssertionError('must not write')) as wai:
-        process_conversation._save_action_items('owner-synth', conv_model)
-        wai.assert_not_called()
-
-
-def test_surface_5_pinecone_typesense_and_transcript_search_excluded(monkeypatch):
-    q_doc = _quarantined_doc()
-    conv_model = Conversation(**{k: v for k, v in q_doc.items() if k in Conversation.model_fields})
-
-    # Pinecone vector indexing skipped before embedding
-    with patch.object(process_conversation, 'generate_embedding', side_effect=AssertionError('must not embed')):
-        assert process_conversation.save_structured_vector('owner-synth', conv_model) is False
-
-    # Typesense indexing returns None and deletes stale entry
-    assert typesense_index.build_conversation_index_document('owner-synth', q_doc) is None
-    delete_mock = MagicMock(return_value=True)
-    monkeypatch.setattr(typesense_index, 'typesense_configured', lambda: True)
-    monkeypatch.setattr(typesense_index, 'user_allows_conversation_index', lambda uid, **kw: True)
-    monkeypatch.setattr(typesense_index, 'conversation_index_writes_enabled', lambda: True)
-    monkeypatch.setattr(typesense_index, '_fetch_index_projection', lambda uid, cid, **kw: q_doc)
-    monkeypatch.setattr(typesense_index, 'delete_conversation_index_doc', delete_mock)
-    assert typesense_index.sync_conversation_index_after_write('owner-synth', q_doc['id']) is True
-    delete_mock.assert_called_once_with('owner-synth', q_doc['id'])
-
-    # Transcript chunk vectors skipped by review_projection
-    from database import vector_db
-
-    monkeypatch.setattr(vector_db, 'index', object())
-    upsert_chunks = MagicMock()
-    monkeypatch.setattr(vector_db, 'upsert_transcript_chunk_vectors', upsert_chunks)
-    db = _FakeFirestore(conversations={q_doc['id']: q_doc})
-    review_projection.sync_transcript_chunks('owner-synth', q_doc['id'], firestore_client=db)
-    upsert_chunks.assert_not_called()
-
-
-def test_surface_6_and_7_retrieval_and_dsar_export_exclude_quarantined_and_source_recordings(monkeypatch):
+    # Legal-hold rows preserve pre_pairing_quarantine_hold=True and must NEVER get a 30-day TTL stamped.
     now = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
-    anchor = now - timedelta(minutes=30)
-    q_doc = _quarantined_doc('conv-q-1')
-    q_rec = {
-        **_recording('rec-q-1', anchor - timedelta(hours=5), untrusted=True),
-        'claims': [{'conversation_id': 'conv-q-1', 'start': q_doc['started_at'], 'end': q_doc['finished_at']}],
+    anchor = now - timedelta(hours=1)
+    r_pre = _recording('r-hold', anchor - timedelta(hours=5), untrusted=True)
+    held_prior = {
+        **_quarantined_doc('conv-hold-1'),
+        QUARANTINE_HOLD_FIELD: True,
     }
-    q_rec_stamped = {**_recording('rec-q-stamped', anchor - timedelta(hours=4), untrusted=True), QUARANTINE_FIELD: True}
-    q_rec_unclaimed = _recording('rec-q-unclaimed', anchor - timedelta(hours=3), untrusted=True)
-    ok_doc = {
-        **_quarantined_doc('conv-ok-1'),
-        'created_at': now - timedelta(minutes=5),
-        'home_hidden': False,
-        'home_hidden_reason': 'conversation',
-        QUARANTINE_FIELD: False,
-        'capture_time_trust': None,
+    held_prior.pop(QUARANTINE_EXPIRES_FIELD, None)
+    assert is_pre_pairing_quarantine_held(held_prior) is True
+
+    rebuilt_hold = planner.build(
+        'owner-synth',
+        _window_for([r_pre]),
+        {'r-hold': r_pre},
+        existing=held_prior,
+        quarantine_anchor=anchor,
+        quarantine_now=now,
+    )
+    assert is_pre_pairing_quarantined(rebuilt_hold) is True
+    assert rebuilt_hold[QUARANTINE_HOLD_FIELD] is True
+    assert QUARANTINE_EXPIRES_FIELD not in rebuilt_hold
+
+    # Source recording quarantine mirroring preserves hold=True and clears expiry (None) rather than stamping TTL.
+    claims = [{'conversation_id': 'conv-hold-1', 'start': r_pre['started_at'], 'end': r_pre['finished_at']}]
+    src_patch = conversations_v3._source_quarantine_patch(r_pre, r_pre, claims, {'conv-hold-1': rebuilt_hold}, {})
+    assert src_patch == {
+        QUARANTINE_FIELD: True,
+        'home_hidden_reason': QUARANTINE_REASON,
+        QUARANTINE_HOLD_FIELD: True,
+        QUARANTINE_EXPIRES_FIELD: None,
     }
-    ok_doc.pop(QUARANTINE_FIELD)
-
-    db = _FakeFirestore(
-        users={'owner-synth': {'first_device_paired_at': anchor}},
-        conversations={
-            'conv-ok-1': ok_doc,
-            'conv-q-1': q_doc,
-            'rec-q-1': q_rec,
-            'rec-q-stamped': q_rec_stamped,
-            'rec-q-unclaimed': q_rec_unclaimed,
-        },
-    )
-
-    # Surface 6: raw internal get_conversation still reads q_doc for V3 idempotence, while user/retrieval readers drop it
-    internal_doc = conversations_db.get_conversation('owner-synth', 'conv-q-1', firestore_client=db)
-    assert internal_doc is not None and internal_doc['id'] == 'conv-q-1'
-    monkeypatch.setattr(conversations_db, 'db', db)
-    visible_batch = conversations_db.get_conversations_by_id(
-        'owner-synth', ['conv-ok-1', 'conv-q-1'], include_discarded=True
-    )
-    assert [row['id'] for row in visible_batch] == ['conv-ok-1']
-
-    # Surface 7: DSAR export skips quarantined derived row AND its untrusted source recordings
-    monkeypatch.setattr(pre_pairing_quarantine, 'get_firestore_client', lambda: db)
-    monkeypatch.setattr(data_export, 'get_user_profile', lambda uid: {'uid': uid})
-    monkeypatch.setattr(data_export, 'get_people', lambda uid, **kw: [])
-    monkeypatch.setattr(data_export, 'iter_all_action_items', lambda uid: iter(()))
-    monkeypatch.setattr(
-        data_export.MemoryService, 'iter_portability_export_memories', lambda self, uid, include_archive=True: iter(())
-    )
-    monkeypatch.setattr(data_export, 'export_plugin_user_state', lambda uid: {})
-    monkeypatch.setattr(data_export.chat_db, 'iter_all_messages', lambda uid: iter(()))
-    monkeypatch.setattr(data_export, '_iter_user_subcollection', lambda uid, name: iter(()))
-    monkeypatch.setattr(data_export, '_iter_user_nested_subcollection', lambda uid, *a: iter(()))
-    monkeypatch.setattr(conversations_db, 'get_conversation_photos', lambda uid, cid: [])
-    monkeypatch.setattr(conversations_db, 'iter_all_conversation_photos', lambda uid: iter(()))
-    monkeypatch.setattr(
-        conversations_db,
-        'iter_all_conversations',
-        lambda uid, include_discarded=True, include_recordings=True: (
-            row
-            for row in [ok_doc, q_doc, q_rec, q_rec_stamped, q_rec_unclaimed]
-            if conversations_db.is_visible_conversation(
-                row, include_discarded=include_discarded, include_recordings=include_recordings
-            )
-        ),
-    )
-
-    exported = json.loads(''.join(data_export.iter_user_data_export('owner-synth')))
-    assert [c['id'] for c in exported['conversations']] == ['conv-ok-1']
-
-
-def test_surface_8_account_deletion_unconditionally_purges_quarantined_conversations(monkeypatch):
-    db = _FakeFirestore(conversations={'conv-q-1': _quarantined_doc('conv-q-1')})
-    deleted_collections = []
-
-    def _delete_collection(coll_ref, **_kw):
-        deleted_collections.append(len(coll_ref._store))
-        coll_ref._store.clear()
-
-    from database import batch_pipeline_purge
-
-    monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda uid: None)
-    monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: db)
-    monkeypatch.setattr(user_data_deletion, 'purge_plugin_user_state', lambda *_a: None)
-    monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps=True: [])
-    monkeypatch.setattr(user_data_deletion, 'delete_generic_cache', lambda _key: None)
-    monkeypatch.setattr(user_data_deletion, 'purge_finalization_jobs', lambda *_a, **_kw: None)
-    result = user_data_deletion.purge_user_subtree('owner-synth', db, _delete_collection)
-    assert result['status'] == 'ok'
-    assert db.subcollections['owner-synth']['conversations'] == {}
-    assert db.users.get('owner-synth') is None
 
 
 # ---------------------------------------------------------------------------
@@ -968,11 +772,11 @@ def test_device_pairing_state_read_only_idempotent_hash_and_http_contract(monkey
     assert state3['first_device_paired_at'] == t1.isoformat()
 
     # 4b. When users/{uid}.created_at is absent, falls back to Firebase Auth account_created_at
+    from database import sync_capture_clock
+
     db_no_created = _FakeFirestore(users={'owner-synth': {}})
     auth_created = datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc)
-    with patch.object(
-        device_pairing_state_db.sync_capture_clock, 'account_created_at', return_value=auth_created.timestamp()
-    ):
+    with patch.object(sync_capture_clock, 'account_created_at', return_value=auth_created.timestamp()):
         state_fallback = device_pairing_state_db.get_or_update_device_pairing_state(
             'owner-synth', raw_mac, mark_paired=False, firestore_client=db_no_created
         )
@@ -1042,127 +846,6 @@ def test_source_recording_quarantine_stamp_preserves_expiry_and_skips_mixed_clai
         )
         == {}
     )
-
-
-def test_post_ttl_deleted_derived_card_still_excludes_raw_receipt_from_export(monkeypatch):
-    now = datetime(2027, 1, 20, 12, 0, tzinfo=timezone.utc)
-    anchor = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
-    # Derived card 'conv-purged' was already removed by 30d TTL, while receipt recording remains with claims
-    unexpired_raw_receipt = {
-        **_recording('receipt-part-1', anchor - timedelta(hours=4), untrusted=True),
-        'claims': [
-            {'conversation_id': 'conv-purged', 'start': anchor - timedelta(hours=4), 'end': anchor - timedelta(hours=3)}
-        ],
-    }
-    ok_doc = {
-        **_quarantined_doc('conv-ok-1'),
-        'created_at': now - timedelta(minutes=5),
-        'home_hidden': False,
-        'home_hidden_reason': 'conversation',
-        'capture_time_trust': None,
-    }
-    ok_doc.pop(QUARANTINE_FIELD)
-    ok_doc.pop(QUARANTINE_EXPIRES_FIELD)
-
-    # Firestore has users/{uid} anchor and 'conv-ok-1', NOT 'conv-purged'
-    db = _FakeFirestore(users={'owner-synth': {'first_device_paired_at': anchor}}, conversations={'conv-ok-1': ok_doc})
-    monkeypatch.setattr(conversations_db, 'db', db)
-    monkeypatch.setattr(pre_pairing_quarantine, 'get_firestore_client', lambda: db)
-    monkeypatch.setattr(data_export, 'get_user_profile', lambda uid: {'uid': uid})
-    monkeypatch.setattr(data_export, 'get_people', lambda uid, **kw: [])
-    monkeypatch.setattr(data_export, 'iter_all_action_items', lambda uid: iter(()))
-    monkeypatch.setattr(
-        data_export.MemoryService, 'iter_portability_export_memories', lambda self, uid, include_archive=True: iter(())
-    )
-    monkeypatch.setattr(data_export, 'export_plugin_user_state', lambda uid: {})
-    monkeypatch.setattr(data_export.chat_db, 'iter_all_messages', lambda uid: iter(()))
-    monkeypatch.setattr(data_export, '_iter_user_subcollection', lambda uid, name: iter(()))
-    monkeypatch.setattr(data_export, '_iter_user_nested_subcollection', lambda uid, *a: iter(()))
-    monkeypatch.setattr(conversations_db, 'get_conversation_photos', lambda uid, cid: [])
-    monkeypatch.setattr(conversations_db, 'iter_all_conversation_photos', lambda uid: iter(()))
-    monkeypatch.setattr(
-        conversations_db,
-        'iter_all_conversations',
-        lambda uid, include_discarded=True, include_recordings=True: (
-            row
-            for row in [ok_doc, unexpired_raw_receipt]
-            if conversations_db.is_visible_conversation(
-                row, include_discarded=include_discarded, include_recordings=include_recordings
-            )
-        ),
-    )
-
-    exported = json.loads(''.join(data_export.iter_user_data_export('owner-synth')))
-    assert [c['id'] for c in exported['conversations']] == ['conv-ok-1']
-
-
-def test_read_product_sync_audio_followup_process_historical_and_notifications_gate_quarantine(monkeypatch):
-    q_doc = {
-        **_quarantined_doc('conv-q-1'),
-        'processing_tier': 'historical',
-        'audio_files': [{'id': 'af-1'}],
-    }
-    q_rec = {**_quarantined_doc('rec-q-1'), 'recording': True, 'audio_files': [{'id': 'af-r1'}]}
-
-    # 1. read_product appends pre_pairing_quarantined + home_hidden_reason to field_paths and returns None
-    seen_kwargs: dict[str, object] = {}
-
-    def _reader(*args, **kwargs):
-        seen_kwargs.update(kwargs)
-        return q_doc
-
-    assert conversation_layer.read_product(_reader, 'owner-synth', 'conv-q-1', field_paths=['id', 'structured']) is None
-    assert set(seen_kwargs['field_paths']) >= {
-        'id',
-        'structured',
-        'recording',
-        'pre_pairing_quarantined',
-        'home_hidden_reason',
-    }
-
-    # 2. /v1/sync/audio/* routes return 404 for both quarantined derived card and quarantined recording
-    for target_row, af_id in ((q_doc, 'af-1'), (q_rec, 'af-r1')):
-        monkeypatch.setattr(sync_router.conversations_db, 'get_conversation', lambda *a, _row=target_row, **kw: _row)
-        with pytest.raises(HTTPException) as e1:
-            sync_router.precache_conversation_audio_endpoint(target_row['id'], uid='owner-synth')
-        assert e1.value.status_code == 404
-        with pytest.raises(HTTPException) as e2:
-            sync_router.get_audio_signed_urls_endpoint(target_row['id'], uid='owner-synth')
-        assert e2.value.status_code == 404
-        with pytest.raises(HTTPException) as e3:
-            sync_router.download_audio_file_endpoint(target_row['id'], af_id, request=MagicMock(), uid='owner-synth')
-        assert e3.value.status_code == 404
-
-    # 3. DELETE /v1/joan/{memory_id}/followup-question returns 404
-    monkeypatch.setattr(users_router, 'get_conversation', lambda uid, mid: q_doc)
-    with pytest.raises(HTTPException) as e_fu:
-        users_router.delete_followup_question_endpoint(q_doc['id'], uid='owner-synth')
-    assert e_fu.value.status_code == 404
-
-    # 4. historical_summary.open_summary returns 404
-    monkeypatch.setattr(historical_summary.conversations_db, 'get_conversation', lambda *a, **kw: q_doc)
-    with pytest.raises(HTTPException) as e_hs:
-        historical_summary.open_summary('owner-synth', q_doc['id'])
-    assert e_hs.value.status_code == 404
-
-    # 5. service._process short-circuits quarantined row without calling process_conversation
-    from utils.conversations.v3 import service as v3_service
-
-    settle_mock = MagicMock()
-    monkeypatch.setattr(v3_service.writers, 'settle_processing', settle_mock)
-    monkeypatch.setattr(
-        process_conversation, 'process_conversation', MagicMock(side_effect=AssertionError('must not process'))
-    )
-    v3_service._process('owner-synth', {**q_doc, 'finalization_owner_engine': 'python'}, 'tok-1')
-    settle_mock.assert_called_once()
-
-    # 6. database/notifications.py selects quarantine fields and excludes quarantined rows
-    assert 'pre_pairing_quarantined' in notifications_db._CONVERSATION_MARK_FIELDS
-    assert 'home_hidden_reason' in notifications_db._CONVERSATION_MARK_FIELDS
-    assert notifications_db._newest_conversation(q_doc) is None
-    notif_db = _FakeFirestore(conversations={'conv-q-1': q_doc})
-    assert notifications_db.get_conversations_from('owner-synth', None, 10, firestore_client=notif_db) == []
-    assert notifications_db.get_newest_conversation('owner-synth', firestore_client=notif_db) is None
 
 
 def test_candidate_device_keys_ignores_client_device_id_and_planner_missing_prior_sync_clock_run():

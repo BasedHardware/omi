@@ -10,6 +10,7 @@ from typing import Any
 QUARANTINE_FIELD = 'pre_pairing_quarantined'
 QUARANTINE_REASON = 'pre_account_untrusted_capture'
 QUARANTINE_EXPIRES_FIELD = 'pre_pairing_quarantine_expires_at'
+QUARANTINE_HOLD_FIELD = 'pre_pairing_quarantine_hold'
 SKEW_MARGIN = timedelta(minutes=15)
 RETENTION_DAYS = 30
 DEVICE_KEY_HASH_LENGTH = 32
@@ -23,9 +24,17 @@ def _field(row: Mapping[str, Any] | Any, key: str) -> Any:
 
 def is_pre_pairing_quarantined(row: Mapping[str, Any] | Any | None) -> bool:
     """Return True when a conversation or recording is quarantined under Legal pre-pairing rules."""
-    if not row:
+    if row is None:
         return False
-    return bool(_field(row, QUARANTINE_FIELD)) or _field(row, 'home_hidden_reason') == QUARANTINE_REASON
+    # Strict `is True` avoids MagicMock child attributes evaluating truthy in unit tests.
+    return _field(row, QUARANTINE_FIELD) is True or _field(row, 'home_hidden_reason') == QUARANTINE_REASON
+
+
+def is_pre_pairing_quarantine_held(row: Mapping[str, Any] | Any | None) -> bool:
+    """Return True when a quarantined row is under an indefinite legal hold (no 30-day TTL)."""
+    if row is None:
+        return False
+    return _field(row, QUARANTINE_HOLD_FIELD) is True
 
 
 def utc_datetime(value: Any) -> datetime | None:

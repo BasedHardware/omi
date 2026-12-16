@@ -1473,7 +1473,7 @@ async def _plan_projection(
                 and not prior.get('v3_notes_written')
                 and not row.get(policy.NATIVE_MANUAL_BINDING)
             )
-            if recovered_native_notes:
+            if recovered_native_notes and visibility_receipt is not None:
                 # The output committed while the proof was valid. Releasing its stale work
                 # must not trigger a second model call because settlement was interrupted.
                 row.update(
@@ -1692,9 +1692,6 @@ def _groups_for_open(groups, target, *, promote_outline, outline_retry):
     ]
 
 
-@_measure_reconcile_writes
-@card_trace.timed_pass
-@pass_timing.measured
 def _resolve_quarantine_anchor(uid, recordings):
     return pre_pairing_quarantine.resolve_pairing_anchor(
         uid,
@@ -1703,6 +1700,9 @@ def _resolve_quarantine_anchor(uid, recordings):
     )
 
 
+@_measure_reconcile_writes
+@card_trace.timed_pass
+@pass_timing.measured
 async def reconcile(
     uid,
     *,

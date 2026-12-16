@@ -271,7 +271,7 @@ def _iter_user_data_export_from_spool(uid: str, memories_spool: IO[str] | None) 
         if not anchor_loaded:
             anchor_value = resolve_pairing_anchor(uid, recordings=[rec])
             anchor_loaded = True
-        return should_quarantine_derived({'v3_derived': True, **rec}, [rec], anchor_value)
+        return should_quarantine_derived({**rec, 'v3_derived': True}, [rec], anchor_value)
 
     try:
         for conv in raw_conversations:

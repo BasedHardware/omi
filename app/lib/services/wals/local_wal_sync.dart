@@ -1142,7 +1142,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     List<Wal> loaded;
     try {
       _deletedOwners.addAll(await readDeletedAccountUids());
-      await WalFileManager.init();
+      await WalFileManager.init(followDiskAuthority: _headlessIndexLoad);
       loaded = !_headlessIndexLoad && _loadWalsOverride != null
           ? await _loadWalsOverride!()
           : await WalFileManager.loadWals();

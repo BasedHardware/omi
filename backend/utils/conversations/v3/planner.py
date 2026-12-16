@@ -1,5 +1,6 @@
 """Boundary and late-speech policy for derived conversations."""
 
+from config import batch_pipeline_ambient as ambient
 from config.conversations_v3 import (
     SPEECH_LANDED_FIELD,
     absorb_late_speech_enabled,
@@ -28,6 +29,7 @@ from utils.conversations.admission import user_curated, home_hide_reason
 from utils.conversations.pre_pairing_quarantine import (
     QUARANTINE_EXPIRES_FIELD,
     QUARANTINE_FIELD,
+    QUARANTINE_HOLD_FIELD,
     QUARANTINE_REASON,
     is_pre_pairing_quarantined,
     should_quarantine_derived,
@@ -1149,10 +1151,17 @@ def build(
     else:
         row.pop(QUARANTINE_FIELD, None)
         row.pop(QUARANTINE_EXPIRES_FIELD, None)
+        row.pop(QUARANTINE_HOLD_FIELD, None)
         if row.get('home_hidden_reason') == QUARANTINE_REASON:
             row['home_hidden'] = hidden
             row['home_hidden_reason'] = reason
     tail_recording = recordings[lines[-1]['conversation_id']]
+    if metrics.first_summary_store(row):
+        clock = ambient.source_clock(tail_recording)
+        if clock and not manual_end:
+            row[ambient.CLOCK] = clock
+        else:
+            row.pop(ambient.CLOCK, None)
     # The recordings whose Finish cut this row: a recording-scoped cut on its tail, or a cut naming this window.
     finish_sources = [
         *(

@@ -421,9 +421,10 @@ def test_provider_start_keeps_a_recorded_stamp_after_the_switch_goes_off(monkeyp
     assert provider.job(store, 'p1')[FIELD] == '2026-10'
 
 
-def parked(store, queue, *segments, owner='owner', enqueued_at=NOV_ENQUEUE, priority=Priority.DEEP):
-    for capture, segment in enumerate(segments, start=1):
-        queue.enqueue(item(segment, owner=owner, capture=OCT_CAPTURE + capture, priority=priority), enqueued_at)
+def parked(store, queue, *segments, owner='owner', enqueued_at=NOV_ENQUEUE, priority=Priority.DEEP, lag=0):
+    for segment in segments:
+        unit = item(segment, owner=owner, priority=priority)
+        queue.enqueue(replace(unit, capture_at=enqueued_at - lag - unit.duration_seconds), enqueued_at)
     for _ in segments:
         lease = queue.pull(enqueued_at + 1)[0]
         assert queue.defer(lease.item.segment_id, lease.token, enqueued_at + 2, held_reason='allowance_exhausted')
@@ -439,17 +440,19 @@ def world(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    'enqueued_at,switch,priority',
+    'enqueued_at,switch,lag,priority',
     [
-        (NOV_ENQUEUE, None, Priority.DEEP),  # legacy stock rejoins below new work
-        (DEC_ENQUEUE, None, Priority.FRESH),  # a December refusal keeps its class
-        (NOV_ENQUEUE, 'off', Priority.FRESH),  # switch off: today's release
+        (NOV_ENQUEUE, None, 0, Priority.DEEP),  # legacy stock rejoins below new work
+        (DEC_ENQUEUE, None, 0, Priority.FRESH),  # a December refusal keeps its class
+        (NOV_ENQUEUE, 'off', 0, Priority.FRESH),  # switch off: today's release
+        (DEC_ENQUEUE, None, 3600, Priority.DEEP),  # independently late at admission
+        (NOV_ENQUEUE, 'off', 3600, Priority.DEEP),
     ],
 )
-def test_release_rejoins_legacy_stock_at_deep_at_most(world, monkeypatch, enqueued_at, switch, priority):
+def test_release_rejoins_legacy_stock_at_deep_at_most(world, monkeypatch, enqueued_at, switch, lag, priority):
     """Panel F3: a released pre-rollover row never outranks incident-window or new work."""
     store, queue = world
-    parked(store, queue, 'fresh-1', enqueued_at=enqueued_at, priority=Priority.FRESH)
+    parked(store, queue, 'fresh-1', enqueued_at=enqueued_at, priority=Priority.FRESH, lag=lag)
     if switch:
         monkeypatch.setenv(SWITCH, switch)
     key = owner_key('owner')

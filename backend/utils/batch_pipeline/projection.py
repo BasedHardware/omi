@@ -4,6 +4,8 @@ Synchronous worker seam: offload the call from an async serving coordinator.
 No admission flag is consulted: already accepted work drains after rollback.
 """
 
+from config import batch_pipeline_ambient as ambient
+from utils.observability import ambient as ambient_metrics
 from config.stt_cap_dispatch import execution_admission_enabled as cap_dispatch_enabled
 from config.batch_idle_backlog import stamp_idle_contributor
 from config.policy import ProjectionPolicy, kill_switch
@@ -1080,6 +1082,11 @@ class Projector:
         capture_latency.observe(item, binding.owner_id, self.clock(), job)
         commit_to_text.observe(entry, job, binding.owner_id, self.clock())
         tail_priority_metrics.observe_text(item, self.clock, job, session)
+        try:
+            if assigned[2]:
+                ambient_metrics.observe_text(job, session.entry, assigned[0], self.clock())
+        except Exception as error:
+            logger.warning('event=ambient_text_metric exception_type=%s', type(error).__name__)
         # SCA-3363: committed survivors reach realtime webhooks/apps; never raises.
         dispatch_batch_realtime_webhooks(
             binding, item.segment_id, index, part, assigned, receipt, job, entry, self.clock()
@@ -1211,6 +1218,7 @@ class Projector:
                             receipt_source=None if context.target_id else item,
                         )
                     stamp_idle_contributor(incoming, job, self.clock)
+                    ambient.stamp_clock(incoming, job)
                     if incoming['transcript_segments']:
                         session.speaker_scope = incoming['transcript_segments'][0]['speaker_id_scope']
                     if binding.record_origin:

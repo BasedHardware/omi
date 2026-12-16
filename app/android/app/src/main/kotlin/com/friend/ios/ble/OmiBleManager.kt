@@ -76,6 +76,9 @@ class OmiBleManager private constructor(private val application: Application) {
         @Volatile
         var isFlutterAlive: Boolean = false
             set(value) {
+                if (value && !field && _instance?.batchAudioWriter?.lockedParkActive == true) {
+                    _instance?.batchAudioWriter?.exitLockedPark()
+                }
                 val batches = _instance?.audioBatches
                 if (!value && field && batches != null) batches.flushAll { field = false } else field = value
             }
@@ -120,8 +123,16 @@ class OmiBleManager private constructor(private val application: Application) {
     @Volatile
     var connectionListener: BleConnectionListener? = null
 
+    val batchAudioWriter by lazy { com.friend.ios.batch.OmiBatchAudioWriter(application) }
+
+    fun enterLockedPark(config: org.json.JSONObject): Boolean {
+        if (characteristicValueListener == null || !batchAudioWriter.enterLockedPark(config)) return false
+        audioBatches.flushAll()
+        return true
+    }
+
     interface CharacteristicValueListener {
-        fun onCharacteristicValue(address: String, serviceUuid: String, characteristicUuid: String, value: ByteArray)
+        fun onCharacteristicValue(address: String, serviceUuid: String, characteristicUuid: String, value: ByteArray): Boolean
     }
 
     @Volatile
@@ -1154,7 +1165,7 @@ class OmiBleManager private constructor(private val application: Application) {
             }
 
             ringReadDiagnostics.received(address, gatt, charUuid, value, SystemClock.elapsedRealtime())
-            characteristicValueListener?.onCharacteristicValue(address, serviceUuid, charUuid, value.copyOf())
+            if (characteristicValueListener?.onCharacteristicValue(address, serviceUuid, charUuid, value.copyOf()) == true) return
             observeTransferNotification(address, gatt, serviceUuid, charUuid, value)
             if (!isFlutterAlive) return
             val api = flutterApi ?: return

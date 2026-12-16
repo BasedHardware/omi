@@ -3007,6 +3007,7 @@ environments:
       env:
         DREAM_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
         LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
+        LLM_GATEWAY_FLEX_FIRST_LANES: {value: 'omi:auto:memory-l1', category: rollout}
         FIRESTORE_DATABASE_ID:
           value: omi-uc1
           category: service_discovery
@@ -6888,7 +6889,7 @@ environments:
               value: enabled
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_STATE:
-              value: open
+              value: closed
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR:
               value: '25000'
@@ -7173,7 +7174,7 @@ environments:
             SKIP_DAY_SILENCE_PUSH_MODE: {value: dry_run, category: rollout}
             TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
             DAILY_SUMMARY_COHORT_MAX_AGE_SECONDS:
-              value: '64800'
+              value: '7200'
               category: config
             FIRESTORE_DATABASE_ID:
               value: omi-uc1

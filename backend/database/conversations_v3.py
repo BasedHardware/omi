@@ -41,7 +41,9 @@ from database import conversations as conversations, conversations_v3_leases as 
 from models.pre_pairing_quarantine import (
     QUARANTINE_EXPIRES_FIELD,
     QUARANTINE_FIELD,
+    QUARANTINE_HOLD_FIELD,
     QUARANTINE_REASON,
+    is_pre_pairing_quarantine_held,
     is_pre_pairing_quarantined,
     utc_datetime,
 )
@@ -574,7 +576,8 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=Non
     run, or a lapsed hold, from before the recording last became pending proves nothing about it now: it starts
     over. Never for an owner on the locked-closure allowlist: its budget is larger while the day's allowance
     lasts, so an overflow after the allowance is spent is not the head's. A ``target_deleted`` park names its
-    head in the commit (_deleted_head) and follows the same run, whatever the owner's allowance.
+    head in the commit (_deleted_head) and follows the same run, whatever the owner's allowance. Completed
+    overlapping peers can be held with that head as one group.
 
     ``pulled`` names the held heads the overflowing load pulled back in (Conflict.pulled). Their hold ends
     here, counted as ``pulled_back``, and they are not set aside again (PULLED_BACK).
@@ -590,7 +593,7 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=Non
     settled, before, owed = _settled_quarantine(client, uid, ref) if pruning else (frozenset(), {}, {})
     # The head's own time is read only on a park that could set it aside (the lease as just read says so).
     due = heading and _head_due(before, head, reason, datetime.now(timezone.utc))
-    verdict, pended = _head_check(client, uid, head) if due else (None, None)
+    verdict, pended, peers = _head_check(client, uid, head) if due else (None, None, ())
 
     @firestore.transactional
     def park(tx):
@@ -651,19 +654,22 @@ def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), head=Non
                 lapsed = [rid for rid in lapsed if rid != head]
             ripe = relisted or (passes >= HEAD_SET_ASIDE_PASSES and now - since >= HEAD_SET_ASIDE_SPAN)
             ripe = ripe and reasons.get(head) != PULLED_BACK
-            others = [rid for rid in (*held, *lapsed) if rid != head]
+            # Hold copies with a deleted target. Skipping just the head would immediately pull it
+            # back through _heads_met. Never convert a size hold, another reason or a pull-back mark.
+            group = reason == 'target_deleted' and verdict == 'overlap' and bool(peers)
+            added = [head, *peers] if group else [head]
+            others = [rid for rid in (*held, *lapsed) if rid not in added]
             heads = sum(reasons.get(rid) in HEAD_SET_ASIDE_REASONS for rid in others)
-            room = len(others) < SIZE_QUARANTINE_MAX and heads < HEAD_SET_ASIDE_MAX
-            if ripe and verdict == 'alone':
-                # No room: left parked, and reported on every park until there is.
-                outcome = 'set_aside' if room else 'full'
+            if ripe and (verdict == 'alone' or group):
+                room = len(others) + len(added) <= SIZE_QUARANTINE_MAX and heads + len(added) <= HEAD_SET_ASIDE_MAX
+                if group and any(rid in stored and reasons.get(rid) != reason for rid in added):
+                    outcome = 'overlap'
+                else:
+                    outcome = 'set_aside' if room else 'full'
             elif ripe:
-                # 'overlap' or 'unproven': left parked as before. None: the lease moved since the check was
-                # decided, so the next park makes it.
                 outcome = verdict
             run = {'id': head, 'reason': reason, 'passes': passes, 'since': since}
             update[BLOCKED_HEAD_FIELD] = None if outcome == 'set_aside' else run
-            added = [head]
         elif added and pruning:  # Only set aside what live seeding will actually skip.
             outcome = 'set_aside' if len({*held, *lapsed, *added}) <= SIZE_QUARANTINE_MAX else 'full'
         added = added if outcome == 'set_aside' else []
@@ -766,13 +772,11 @@ def _head_due(row, head, reason, now):
 
 
 def _head_check(client, uid, head):
-    """(verdict, when the head last became pending) for a head that is due to be set aside.
+    """Return the verdict, pending timestamp and ids of completed overlapping peers.
 
-    ``alone``: no other pending recording's time meets the head's own (_spans_meet), so nothing seeded while it is
-    set aside holds the same speech. ``overlap``: one does. A copy of what the head's deleted spans mask, or of its
-    unplaced lines, planned without the head would not be recognised as one. ``unproven``: the head is unreadable
-    or still recording, more than HEAD_PEERS_LIMIT pending recordings started in the window read, or a read
-    failed. Only ``alone`` sets a head aside."""
+    An empty peer list on overlap means the group cannot safely be held (open peer or truncated
+    window). Only a deleted target may take a group. The loader still fences every held id.
+    """
     pended = None
     try:
         coll = user_conversations(client, uid)
@@ -780,20 +784,26 @@ def _head_check(client, uid, head):
         pended = (snapshot.to_dict() or {}).get('v3_pending_since') if snapshot.exists else None
         span = _speech_span(recording_input(uid, snapshot))
         if span is None or span[1] == FOREVER:
-            return 'unproven', pended
+            return 'unproven', pended, ()
         window = _pending_started_between(
             coll, span[0] - HEAD_PEERS_REACH, span[1] + SET_ASIDE_SLACK, HEAD_PEERS_LIMIT + 2
         )
         peers = list(window.stream())
+        overlaps = []
+        truncated = len(peers) > HEAD_PEERS_LIMIT + 1
         for doc in peers:
             other = None if doc.id == head else _speech_span(recording_input(uid, doc, skip_terminal=True))
             # A terminal or unreadable peer is never placed; one that becomes readable is checked when loaded.
             if other is not None and not terminal_recording(doc.to_dict() or {}) and _spans_meet(span, other):
-                return 'overlap', pended
-        return ('unproven' if len(peers) > HEAD_PEERS_LIMIT + 1 else 'alone'), pended
+                if truncated or other[1] == FOREVER:
+                    return 'overlap', pended, ()
+                overlaps.append(doc.id)
+        if overlaps:
+            return 'overlap', pended, tuple(overlaps)
+        return ('unproven' if truncated else 'alone'), pended, ()
     except Exception as error:
         logger.warning('event=v3_head_set_aside_peers outcome=error exception_type=%s', type(error).__name__)
-        return 'unproven', pended
+        return 'unproven', pended, ()
 
 
 def _held_head_spans(client, uid, coll, state, held, page):
@@ -2226,24 +2236,32 @@ def _source_quarantine_patch(
                 break
             claim_targets.append(target)
         if all_quarantined and claim_targets:
-            prior_expires = utc_datetime((observed_recording or recording).get(QUARANTINE_EXPIRES_FIELD))
-            target_expires = [
-                exp
-                for target in claim_targets
-                if (exp := utc_datetime(target.get(QUARANTINE_EXPIRES_FIELD))) is not None
-            ]
-            expires_at = prior_expires or (min(target_expires) if target_expires else None)
+            held = is_pre_pairing_quarantine_held(observed_recording or recording) or any(
+                is_pre_pairing_quarantine_held(target) for target in claim_targets
+            )
             patch: dict[str, Any] = {
                 QUARANTINE_FIELD: True,
                 'home_hidden_reason': QUARANTINE_REASON,
             }
-            if expires_at is not None:
-                patch[QUARANTINE_EXPIRES_FIELD] = expires_at
+            if held:
+                patch[QUARANTINE_HOLD_FIELD] = True
+                patch[QUARANTINE_EXPIRES_FIELD] = None
+            else:
+                prior_expires = utc_datetime((observed_recording or recording).get(QUARANTINE_EXPIRES_FIELD))
+                target_expires = [
+                    exp
+                    for target in claim_targets
+                    if (exp := utc_datetime(target.get(QUARANTINE_EXPIRES_FIELD))) is not None
+                ]
+                expires_at = prior_expires or (min(target_expires) if target_expires else None)
+                if expires_at is not None:
+                    patch[QUARANTINE_EXPIRES_FIELD] = expires_at
             return patch
-    if (observed_recording or {}).get(QUARANTINE_FIELD):
+    if (observed_recording or {}).get(QUARANTINE_FIELD) or (observed_recording or {}).get(QUARANTINE_HOLD_FIELD):
         return {
             QUARANTINE_FIELD: False,
             QUARANTINE_EXPIRES_FIELD: None,
+            QUARANTINE_HOLD_FIELD: None,
             'home_hidden_reason': None,
         }
     return {}
@@ -2943,6 +2961,7 @@ def commit_projection(
                     'backfill_superseded',
                     QUARANTINE_FIELD,
                     QUARANTINE_EXPIRES_FIELD,
+                    QUARANTINE_HOLD_FIELD,
                     'home_hidden_reason',
                     *COMMIT_STAMPED_FIELDS,
                 }
