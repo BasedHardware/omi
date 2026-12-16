@@ -1331,6 +1331,35 @@ class PendantRingCustody {
     return info.readSeq >= state.liveAnchorSeq! && liveMarksReach(deviceId, epoch, info.writeSeq);
   }
 
+  /// Whether native locked-park may intercept live BLE frames without risking
+  /// ring overwrite of unproven unread audio (`INV-CAP-1`).
+  ///
+  /// Native park skips Dart live-mark proofs and ring ADVANCE while locked, so
+  /// the firmware ring can fill and overwrite oldest records. That is safe only
+  /// when no pre-connection ring record remains unread (`reportedReadSeq >= liveAnchorSeq`),
+  /// live marks cover `reportedWriteSeq`, and every record through `reportedWriteSeq`
+  /// is already contiguously proved durable on disk.
+  bool canHandLiveToNativePark(String deviceId, {bool requireProvedToWriteHead = true}) {
+    final state = _devices[deviceId];
+    if (state == null || !state.connected || !state.liveEnabled) return false;
+    if (state.evidenceBroken || state.incarnationInvalid) return false;
+    final anchor = state.liveAnchorSeq;
+    final cp = state.checkpoint;
+    if (anchor == null || cp.ringId == null || state.marks.isEmpty) return false;
+    if (cp.reportedReadSeq < anchor) return false;
+    if (!requireProvedToWriteHead) return true;
+    if (state.marks.last.ringSeq < cp.reportedWriteSeq) return false;
+    final ranges = <(int, int)>[
+      for (final r in cp.ringRanges) (r.startSeq, r.endSeq),
+      for (final r in cp.liveRanges) (r.startSeq, r.endSeq),
+    ]..sort((a, b) => a.$1.compareTo(b.$1));
+    var frontier = cp.reportedReadSeq > cp.durableSeq ? cp.reportedReadSeq : cp.durableSeq;
+    for (final r in ranges) {
+      if (r.$1 <= frontier && r.$2 > frontier) frontier = r.$2;
+    }
+    return frontier >= cp.reportedWriteSeq;
+  }
+
   int? durableFrontierFor(String deviceId, int epoch) {
     final state = _state(deviceId, epoch);
     return state?.durableFrontier;

@@ -295,17 +295,24 @@ extension _CaptureUplinkPolicy on CaptureController {
         recording == null ||
         uid.isEmpty ||
         phone is! LocalWalSyncImpl ||
-        PhoneFirst.knownOutOfMinutes(_now())) return false;
+        PhoneFirst.knownOutOfMinutes(_now()) ||
+        !PendantRingCustody.shared.canHandLiveToNativePark(device.id, requireProvedToWriteHead: false)) {
+      return false;
+    }
     try {
       final dir = await getApplicationDocumentsDirectory();
       if (!_captureSessionIsCurrent(token) || !_lockedPark.parked) return false;
       await phone.sealForRouteChange();
+      await PendantRingCustody.shared.flush();
       if (!_captureSessionIsCurrent(token) ||
           !_lockedPark.parked ||
           _lockedPark.blocker != null ||
           _preferences.uid != uid ||
           activeRecordingId != recording ||
-          NativeLockedBgPark.disabled) return false;
+          NativeLockedBgPark.disabled ||
+          !PendantRingCustody.shared.canHandLiveToNativePark(device.id)) {
+        return false;
+      }
       final codec = _localPreview.pendantCodec;
       final config = buildNativeBleStreamConfig(
         deviceId: device.id,
