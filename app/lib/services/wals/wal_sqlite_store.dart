@@ -1,31 +1,50 @@
-// SQLite home for the WAL index (SCA-6336, SCA-7213). Standalone store only:
-// nothing reads or writes it yet; wiring it under WalFileManager is the next
-// phase. Rows are keyed by the durable identity the multi-writer rebaser uses
-// (`wal_index_rebase.dart`), because `Wal.id` is `device_timerStart` and can collide.
+// SQLite home for the WAL index and pendant ring custody checkpoints (SCA-6336, SCA-7213).
+// `wal_index.sqlite` replaces wals.json / wals_backup.json / wals.journal and the per-device
+// pendant_ring_custody/custody_*.json checkpoints while `wal_sqlite_store_off` is not true.
+// Rows are keyed by the durable identity the multi-writer rebaser uses (`wal_index_rebase.dart`),
+// because `Wal.id` is `device_timerStart` and can collide.
 import 'dart:convert';
 
+import 'package:collection/collection.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'package:omi/services/wals/wal.dart';
 
-/// Another writer (a headless engine in the same process, or a second
-/// foreground engine) changed a row since this writer read it. Nothing from
-/// the transaction is applied; the caller reloads and rebases.
+/// Another writer (a headless engine, or a second foreground engine) changed a
+/// row this writer also changed. Nothing from the transaction is applied; the
+/// delta stays pending and the caller retries it.
 class WalSqliteConflict implements Exception {
-  WalSqliteConflict(this.rowKey);
+  WalSqliteConflict(this.rowKey, [this.field]);
   final String rowKey;
+  final String? field;
   @override
-  String toString() => 'WalSqliteConflict($rowKey)';
+  String toString() => 'WalSqliteConflict($rowKey${field == null ? '' : ', $field'})';
+}
+
+/// The store was handed back to the JSON index (`wal_sqlite_store_off`), or was
+/// never imported. A commit here would be lost on the next JSON boot.
+class WalSqliteNotAuthoritative implements Exception {
+  @override
+  String toString() => 'WalSqliteNotAuthoritative';
 }
 
 /// One row change. [original] is the payload this writer last committed or
 /// loaded for the row (null for a row this writer believes is new).
 typedef WalSqliteChange = ({Map<String, dynamic> row, Map<String, dynamic>? original});
 
+/// What a commit wrote: the new generation, every row it upserted (by row key,
+/// as stored) and every row key it deleted.
+typedef WalSqliteCommit = ({int generation, Map<String, Map<String, dynamic>> upserted, List<String> removed});
+
+const _equality = DeepCollectionEquality();
+
 class WalSqliteStore {
   WalSqliteStore._(this._db);
 
   static const schemaVersion = 1;
+  static const fileName = 'wal_index.sqlite';
+  static const _authorityKey = 'migrated_from_json';
+  static const _generationKey = 'generation';
 
   /// Terminal statuses whose rows can leave the UI isolate's working set.
   static const terminalStatuses = {'synced', 'outsideRecoveryWindow', 'unsupportedAudio'};
@@ -35,8 +54,10 @@ class WalSqliteStore {
   /// `synchronous=FULL`: an index commit licenses pendant ring ADVANCE and
   /// receipt retirement, so a commit must survive power loss, not only an app
   /// crash (WAL mode with NORMAL can roll back the last commits on power loss).
-  static WalSqliteStore open(String path) {
-    final db = sqlite3.open(path);
+  /// [create] false fails instead of creating an empty store: a writer must
+  /// never commit into a store nobody imported.
+  static WalSqliteStore open(String path, {bool create = true}) {
+    final db = sqlite3.open(path, mode: create ? OpenMode.readWriteCreate : OpenMode.readWrite);
     try {
       db.execute('PRAGMA journal_mode=WAL');
       db.execute('PRAGMA synchronous=FULL');
@@ -124,78 +145,156 @@ class WalSqliteStore {
     }
   }
 
-  /// Applies one index delta atomically. A change whose [original] no longer
-  /// matches the stored payload (another writer got there first) aborts the
-  /// whole delta with [WalSqliteConflict]. Removals carry their original too.
-  void applyDelta({
+  /// Runs [read] in one read transaction, so every select sees the same commit.
+  T snapshot<T>(T Function() read) {
+    _db.execute('BEGIN');
+    try {
+      final result = read();
+      _db.execute('COMMIT');
+      return result;
+    } catch (_) {
+      if (!_db.autocommit) _db.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
+  /// True while this store, not wals.json, is the durable index.
+  bool get authoritative => meta(_authorityKey) == '1';
+
+  /// Bumped by every commit, whichever engine made it.
+  int get generation => int.tryParse(meta(_generationKey) ?? '') ?? 0;
+
+  int _bumpGeneration() {
+    final next = generation + 1;
+    _setMeta(_generationKey, '$next');
+    return next;
+  }
+
+  /// Applies one index delta atomically.
+  ///
+  /// When [expectedGeneration] still matches (no other engine committed since
+  /// this writer's load or last commit) and the writer has never rebased, the
+  /// delta is written as is, exactly like the single-writer JSON index.
+  /// Otherwise every row is rebased the way `WalIndexRebaser` does: a removal
+  /// needs the stored row to equal its original, an update applies only the
+  /// fields this writer changed and fails with [WalSqliteConflict] when another
+  /// writer changed the same field. Any conflict aborts the whole delta.
+  WalSqliteCommit applyDelta({
     Iterable<WalSqliteChange> changed = const [],
     Iterable<Map<String, dynamic>> removedOriginals = const [],
+    int? expectedGeneration,
+    bool rebased = true,
+    bool requireAuthority = false,
     int? nowMs,
   }) {
     final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
-    transaction(() {
+    return transaction(() {
+      if (requireAuthority && !authoritative) throw WalSqliteNotAuthoritative();
+      final direct = !rebased && expectedGeneration != null && expectedGeneration == generation;
       final select = _db.prepare('SELECT payload_json FROM wals WHERE row_key=?');
-      final upsert = _db.prepare('''INSERT OR REPLACE INTO wals(row_key, wal_id, status, storage, owner_uid,
-          file_path, timer_start, seconds, synced_at, hold_for_user, audio_evidence, sync_job_id, conversation_id,
-          capture_root, storage_total_bytes, resident, updated_at, payload_json)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''');
+      final upsert = _db.prepare(_upsertSql);
       final delete = _db.prepare('DELETE FROM wals WHERE row_key=?');
+      final upserted = <String, Map<String, dynamic>>{};
+      final removed = <String>[];
       try {
-        String? stored(String key) {
+        Map<String, dynamic>? stored(String key) {
           final rows = select.select([key]);
-          return rows.isEmpty ? null : rows.single['payload_json'] as String;
+          return rows.isEmpty ? null : jsonDecode(rows.single['payload_json'] as String) as Map<String, dynamic>;
+        }
+
+        void drop(String key) {
+          delete.execute([key]);
+          upserted.remove(key);
+          removed.add(key);
         }
 
         for (final original in removedOriginals) {
           final key = rowKey(original);
           final current = stored(key);
           if (current == null) continue;
-          if (current != jsonEncode(original)) throw WalSqliteConflict(key);
-          delete.execute([key]);
+          // A different stored image is another writer's (or an in-memory duplicate's) row: never
+          // delete it on this writer's stale view.
+          if (!_equality.equals(current, original)) {
+            if (direct) continue;
+            throw WalSqliteConflict(key);
+          }
+          drop(key);
         }
         for (final change in changed) {
-          final row = change.row;
-          final key = rowKey(row);
-          final payload = jsonEncode(row);
-          final current = stored(key);
+          final after = change.row;
           final original = change.original;
-          if (current != null && current != payload) {
-            // Overwriting a row this writer never saw, or one another writer changed since.
-            if (original == null || current != jsonEncode(original)) throw WalSqliteConflict(key);
-          }
-          // A row whose identity moved (new file path) leaves its old key behind.
+          Map<String, dynamic> next = after;
           if (original != null) {
             final oldKey = rowKey(original);
-            if (oldKey != key) {
-              final previous = stored(oldKey);
-              if (previous != null && previous != jsonEncode(original)) throw WalSqliteConflict(oldKey);
-              delete.execute([oldKey]);
+            if (!direct) {
+              final current = stored(oldKey);
+              if (current == null) throw WalSqliteConflict(oldKey);
+              next = _merge(oldKey, current, original, after);
             }
+            final key = rowKey(next);
+            if (key != oldKey) {
+              if (!direct && stored(key) != null) throw WalSqliteConflict(key);
+              drop(oldKey);
+            }
+          } else if (!direct) {
+            final current = stored(rowKey(after));
+            if (current != null && !_equality.equals(current, after)) throw WalSqliteConflict(rowKey(after));
           }
-          upsert.execute(_columns(key, row, payload, now));
+          final key = rowKey(next);
+          final payload = jsonEncode(next);
+          upsert.execute(_columns(key, next, payload, now));
+          removed.remove(key);
+          upserted[key] = next;
         }
       } finally {
         select.dispose();
         upsert.dispose();
         delete.dispose();
       }
+      return (generation: _bumpGeneration(), upserted: upserted, removed: removed);
     });
   }
 
-  /// Replaces every row (one-shot migration and full-snapshot writers).
-  void replaceAll(Iterable<Map<String, dynamic>> rows, {int? nowMs}) {
+  /// Field-wise rebase, identical to `WalIndexRebaser.rebase` for one row.
+  static Map<String, dynamic> _merge(
+      String key, Map<String, dynamic> current, Map<String, dynamic> before, Map<String, dynamic> after) {
+    final merged = {...current};
+    for (final field in {...before.keys, ...after.keys}) {
+      if (_equality.equals(before[field], after[field]) && before.containsKey(field) == after.containsKey(field)) {
+        continue;
+      }
+      final matchesBefore =
+          current.containsKey(field) == before.containsKey(field) && _equality.equals(current[field], before[field]);
+      final matchesAfter =
+          current.containsKey(field) == after.containsKey(field) && _equality.equals(current[field], after[field]);
+      if (!matchesBefore && !matchesAfter) throw WalSqliteConflict(key, field);
+      if (after.containsKey(field)) {
+        merged[field] = after[field];
+      } else {
+        merged.remove(field);
+      }
+    }
+    return merged;
+  }
+
+  static const _upsertSql = '''INSERT OR REPLACE INTO wals(row_key, wal_id, status, storage, owner_uid,
+      file_path, timer_start, seconds, synced_at, hold_for_user, audio_evidence, sync_job_id, conversation_id,
+      capture_root, storage_total_bytes, resident, updated_at, payload_json)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''';
+
+  /// Replaces every row (full-snapshot writers such as legacy migrations).
+  int replaceAll(Iterable<Map<String, dynamic>> rows, {bool requireAuthority = false, int? nowMs}) {
     final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
-    transaction(() {
+    return transaction(() {
+      if (requireAuthority && !authoritative) throw WalSqliteNotAuthoritative();
       _db.execute('DELETE FROM wals');
       _insertAll(rows, now);
+      return _bumpGeneration();
     });
   }
 
   void _insertAll(Iterable<Map<String, dynamic>> rows, int now) {
-    final insert = _db.prepare('''INSERT OR REPLACE INTO wals(row_key, wal_id, status, storage, owner_uid,
-        file_path, timer_start, seconds, synced_at, hold_for_user, audio_evidence, sync_job_id, conversation_id,
-        capture_root, storage_total_bytes, resident, updated_at, payload_json)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''');
+    final insert = _db.prepare(_upsertSql);
     try {
       for (final row in rows) {
         insert.execute(_columns(rowKey(row), row, jsonEncode(row), now));
@@ -226,25 +325,46 @@ class WalSqliteStore {
         payload,
       ];
 
-  /// One-shot import from the JSON index. Idempotent: a store already marked
-  /// migrated is left alone. The row count is verified inside the transaction
-  /// before the marker is written, so a crash leaves the store unmarked and
-  /// the next boot imports again from the untouched JSON files.
+  /// One-shot import from the JSON index; also makes this store authoritative.
+  /// Idempotent: a store already authoritative is left alone. The row count is
+  /// verified inside the transaction before the marker is written, so a crash
+  /// leaves the store unmarked and the next boot imports again from the
+  /// untouched JSON files. A store handed back to JSON imports again in full.
   bool migrateFromJson(List<Map<String, dynamic>> rows, {int? nowMs, void Function()? beforeCommitForTesting}) {
-    if (meta('migrated_from_json') == '1') return false;
+    if (authoritative) return false;
     final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     final expected = {for (final row in rows) rowKey(row)}.length;
     transaction(() {
+      if (authoritative) return;
       _db.execute('DELETE FROM wals');
       _insertAll(rows, now);
       final count = _db.select('SELECT COUNT(*) n FROM wals').single['n'] as int;
       if (count != expected) throw StateError('WAL index migration count mismatch: $count != $expected');
-      _setMeta('migrated_from_json', '1');
+      _setMeta(_authorityKey, '1');
       _setMeta('migrated_rows', '$count');
+      _setMeta('migrated_source_rows', '${rows.length}');
       _setMeta('migrated_at_ms', '$now');
+      _bumpGeneration();
       beforeCommitForTesting?.call();
     });
     return true;
+  }
+
+  /// Hands the index back to the JSON files (kill switch). Inside one IMMEDIATE
+  /// transaction, so no other engine commits between the export and the
+  /// marker: [write] gets every row and checkpoint and must make them durable
+  /// before it returns. Returns false when the store was not authoritative.
+  bool relinquish(void Function(List<Map<String, dynamic>> rows, Map<String, Map<String, dynamic>> checkpoints) write,
+      {int? nowMs}) {
+    return transaction(() {
+      if (!authoritative) return false;
+      write(allRows(), allCustodyCheckpoints());
+      _db.execute('DELETE FROM pendant_custody_checkpoints');
+      _setMeta(_authorityKey, '0');
+      _setMeta('relinquished_at_ms', '${nowMs ?? DateTime.now().millisecondsSinceEpoch}');
+      _bumpGeneration();
+      return true;
+    });
   }
 
   String? meta(String key) {
@@ -256,8 +376,7 @@ class WalSqliteStore {
   void _setMeta(String key, String value) =>
       _db.execute('INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)', [key, value]);
 
-  /// Committed by any connection since this one last looked. Readers use it
-  /// to drop caches when another engine writes.
+  /// Committed by any connection since this one last looked.
   int get dataVersion => _db.select('PRAGMA data_version').single['data_version'] as int;
 
   Object? pragma(String name) => _db.select('PRAGMA $name').single.values.first;
@@ -298,7 +417,15 @@ class WalSqliteStore {
     }
   }
 
-  List<Map<String, dynamic>> allRows() => _payloads(_db.select('SELECT payload_json FROM wals'));
+  /// Every row, oldest capture first (the order the JSON index appended them).
+  List<Map<String, dynamic>> allRows() =>
+      _payloads(_db.select('SELECT payload_json FROM wals ORDER BY timer_start, row_key'));
+
+  /// Every row with its key, in [allRows] order.
+  List<(String, Map<String, dynamic>)> allKeyedRows() => [
+        for (final row in _db.select('SELECT row_key, payload_json FROM wals ORDER BY timer_start, row_key'))
+          (row['row_key'] as String, jsonDecode(row['payload_json'] as String) as Map<String, dynamic>),
+      ];
 
   List<Map<String, dynamic>> byWalId(String walId) =>
       _payloads(_db.select('SELECT payload_json FROM wals WHERE wal_id=?', [walId]));
@@ -330,10 +457,21 @@ class WalSqliteStore {
       'INSERT OR REPLACE INTO pendant_custody_checkpoints(device_id, version, payload_json, updated_at) VALUES(?,?,?,?)',
       [deviceId, version, jsonEncode(payload), nowMs ?? DateTime.now().millisecondsSinceEpoch]);
 
+  /// Imports a checkpoint read from the JSON file unless a newer row exists.
+  void importCustodyCheckpoint(String deviceId, int version, Map<String, dynamic> payload, {int? nowMs}) => _db.execute(
+      'INSERT OR IGNORE INTO pendant_custody_checkpoints(device_id, version, payload_json, updated_at) '
+      'VALUES(?,?,?,?)',
+      [deviceId, version, jsonEncode(payload), nowMs ?? DateTime.now().millisecondsSinceEpoch]);
+
   Map<String, dynamic>? custodyCheckpoint(String deviceId) {
     final rows = _db.select('SELECT payload_json FROM pendant_custody_checkpoints WHERE device_id=?', [deviceId]);
     return rows.isEmpty ? null : jsonDecode(rows.single['payload_json'] as String) as Map<String, dynamic>;
   }
+
+  Map<String, Map<String, dynamic>> allCustodyCheckpoints() => {
+        for (final row in _db.select('SELECT device_id, payload_json FROM pendant_custody_checkpoints'))
+          row['device_id'] as String: jsonDecode(row['payload_json'] as String) as Map<String, dynamic>,
+      };
 
   void deleteCustodyCheckpoint(String deviceId) =>
       _db.execute('DELETE FROM pendant_custody_checkpoints WHERE device_id=?', [deviceId]);

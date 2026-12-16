@@ -6,7 +6,8 @@ Status: contract for the unified-custody change (David, 2026-10-22). It supersed
 ## The rule
 
 Every byte of captured audio that the server has not confirmed lives in exactly one place: the WAL
-ledger owned by `LocalWalSyncImpl` (`wals.json` + the `.bin` files beside it). Every upload goes
+ledger owned by `LocalWalSyncImpl` (its durable index, `wal_index.sqlite` or under the kill switch
+`wals.json` — see [Durable index store](#durable-index-store-sca-6336) — plus the `.bin` files beside it). Every upload goes
 through that ledger's drain (`SyncUploadGate`, `SyncJobPoller`). Nothing else on the phone uploads
 audio, polls sync jobs, or decides when audio may be deleted.
 
@@ -137,6 +138,43 @@ transcript keeps its audio and is not uploaded. The chunked continuation export 
 snapshot (`on_device_prepared_upload`) is rejected once with `continuation_disabled`: the snapshot is
 dropped, the audio file stays, and no speech model or upload runs. Guard:
 `unit/on_device_runner_test.dart` prepared-snapshot test.
+
+## Durable index store (SCA-6336)
+
+`wal_index.sqlite` in Documents is the durable WAL index and holds the pendant ring custody
+checkpoints (`pendant_custody_checkpoints`, SCA-7213). `wals.json`, `wals_backup.json`,
+`wals.journal` and `pendant_ring_custody/custody_*.json` are the rollback copies.
+
+- **Commit = durable.** Every ledger delta is one `BEGIN IMMEDIATE` transaction with
+  `synchronous=FULL` (WAL mode), on a short-lived connection in a background isolate. An index
+  commit licenses pendant ring ADVANCE and receipt retirement, so it must survive power loss, not
+  only an app crash. No `WalIndexWorker` runs and `wals.json` is never rewritten while the store is
+  authoritative.
+- **Identity.** Rows are keyed by `(owner_uid, file_path)`, or the device-storage coordinates for
+  rows without a file, as `WalIndexRebaser` keys them. `Wal.id` collides and is never a key.
+- **Two writers.** The foreground engine and the headless on-device engine share the store.
+  Each commit carries the generation its ledger last saw. If no other engine committed since, the delta is
+  written as is. Otherwise it is rebased field by field, with exactly `WalIndexRebaser`'s rules: a removal
+  needs the stored row to equal its original, and a field both engines changed fails the whole
+  delta (`WalSqliteConflict`), which stays pending.
+- **Import.** The first foreground launch with the store on imports the JSON index once, through
+  the normal JSON reader (journal replay, backup fallback, quarantine), inside one transaction
+  whose row count is verified before the authority marker commits. The JSON files are left as
+  they were. A pendant checkpoint is imported from its JSON file on its first read; a stored
+  row always wins over the file.
+- **Readers.** Every reader uses the store: ledger load and persistence, receipt retirement
+  (one FULL-sync store stands for both JSON generations), the purge snapshot and batch-journal
+  purge (store rows plus temporary and quarantined JSON copies, never the superseded snapshots),
+  the custody index for pendant and legacy ring proofs (a projection mirror advanced by each
+  commit), and the orphan census (store rows and checkpoints, plus every JSON file as before).
+- **Kill switch `wal_sqlite_store_off`.** Read once per foreground launch; false, absent or
+  unreadable keeps the store. The headless engine never reads it: it uses the store exactly
+  when the on-disk authority marker says so. True on the next foreground launch writes every row
+  to `wals.json` and `wals_backup.json`, removes the stale journal and writes every checkpoint
+  back to `pendant_ring_custody/`, all inside one store transaction that then clears the marker.
+  **Runbook:** flip the flag true, let affected phones launch once, then roll code back. A code
+  rollback without the flip leaves an older build reading the pre-import `wals.json`. Turning the
+  flag back off imports the JSON index again in full.
 
 ## Synced retention policy (new installs)
 
@@ -518,7 +556,7 @@ startup admission finishes; headless workers skip it. While live audio is arrivi
 its census visits every Documents file (`orphanRecoveryDue`); it
 still runs, and the delay only defers adoption, never audio retention. The shared read-only
 inventory census runs outside the capture queue and includes active, retired,
-foreign, main, backup, temporary and quarantined rows, batch journals, native
+foreign, `wal_index.sqlite` rows and checkpoints, main, backup, temporary and quarantined rows, batch journals, native
 owner receipts, `.wal-live-receipts` sidecars, legacy jobs/preferences, ring
 checkpoint/download refs and capture-committed journals (including temporary
 files). A sidecar reserves only its managed basename; missing or unreadable

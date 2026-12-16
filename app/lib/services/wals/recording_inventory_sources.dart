@@ -116,7 +116,33 @@ bool _validWalReferenceRow(Object? value) {
   return true;
 }
 
+// Every row and every checkpoint in wal_index.sqlite is a reference, whether or
+// not the store is authoritative now: a stale reference only keeps a file.
+_Decoded _decodeSqlite(String file, String kind) {
+  try {
+    return withWalSqliteStore(file, (store) {
+      return store.snapshot(() {
+        if (kind == 'sqlite_ring_custody') {
+          final rows = <RecordingInventoryRow>[];
+          for (final checkpoint in store.allCustodyCheckpoints().values) {
+            final decoded = _decodeRingReferences(checkpoint);
+            if (decoded.error != null) return _Decoded([], decoded.error);
+            rows.addAll(decoded.rows);
+          }
+          return _Decoded(rows, null);
+        }
+        final rows = store.allRows();
+        return _Decoded([for (final row in rows) _row(row)], null,
+            invalidRows: rows.where((row) => !_validWalReferenceRow(row)).length);
+      });
+    });
+  } catch (_) {
+    return _Decoded([], 'unreadable');
+  }
+}
+
 String? _kind(String name) {
+  if (name == WalSqliteStore.fileName) return 'sqlite_index';
   if (name == 'wals.json') return 'main_index';
   if (name == 'wals_backup.json') return 'backup_index';
   if (name == 'wals.json.tmp' || name == 'wals_backup.json.tmp') return 'temporary_index';
