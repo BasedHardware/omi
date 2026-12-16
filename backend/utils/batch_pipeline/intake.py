@@ -803,6 +803,30 @@ def _intake_mode(uid, admission_store):
     return LegacySyncMode.DARK if admission_store is not None else legacy_dark.current_mode(uid)
 
 
+async def _restored_go_response(store, uid, content_id, total_files, lane):
+    """The sealed epoch can include this upload even if the first receipt read missed it."""
+    restored = await run_blocking(db_executor, store.run, lambda tx: tx.get('content', f'{uid}/{content_id}'))
+    if restored.get('engine') != 'go':
+        return None
+    future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
+    if restored.get('status') == 'owner_cancelled':
+        return owner_cancelled_response(restored.get('job_id'), total_files=total_files, lane=lane)
+    return await go_session_intake.prior_go_response(uid, restored)
+
+
+async def _record_handback(store, pin, user, seed, record_owner, content_id, total_files, lane):
+    """Only a sealed external epoch can release this WAL to Python."""
+    uid = seed.owner_id
+    await run_blocking(db_executor, go_session_intake.require_recording_policy, user)
+    try:
+        pin = await go_session_intake.record_admission_pin(uid, pin, seed.conversation_id, record_owner, store=store)
+    except go_session_intake.GoAdmissionUnavailable as error:
+        return pin, go_session_intake.pin_unavailable_response(error, handback=True)
+    if pin.admits_go:
+        return pin, None
+    return pin, await _restored_go_response(store, uid, content_id, total_files, lane)
+
+
 async def accept_upload(
     *,
     uid: str,
@@ -820,6 +844,7 @@ async def accept_upload(
     intake_context: dict | None = None,
     routing_pin: EnginePin | None = None,
     record_router=None,
+    record_archive=None,
     decode=None,
     policy: BatchUnitPolicy | None = None,
     usage_period: str | None = None,
@@ -980,6 +1005,19 @@ async def accept_upload(
         if pin.admits_go and not previous:
             if await run_blocking(db_executor, requires_python_byok, user):
                 return sync_unavailable_response('go_byok')
+            record_owner = target.get('record_lane_owner')
+            if (
+                record_owner
+                and record_archive is not None
+                and all(value is None for value in (decode, repair_job_id, _coalescing_group, release))
+            ):
+                phase = 'go_record_handback'
+                pin, replay = await _record_handback(store, pin, user, seed, record_owner, content_id, len(paths), lane)
+                if replay is not None:
+                    return replay
+                if pin.engine == 'python' and record_owner != 'batch_live_v1':
+                    intake_context = {**(intake_context or {}), 'raw_capture_paths': await record_archive()}
+        if pin.admits_go and not previous:
             phase = 'go_session_admit'
             return await admit_session_upload(
                 uid,
@@ -1136,7 +1174,9 @@ async def accept_upload(
                 adopt,
                 provider,
                 sampled,
-                record_origin,
+                # A record returning from Go must reach the transactional
+                # admission fence, never a pre-admission coalescing hold.
+                record_origin or bool(pin.epoch and target.get('record_lane_owner')),
                 decode,
                 repair_job_id,
                 release,
@@ -1519,13 +1559,9 @@ async def accept_upload(
             except Exception:
                 batch_rollout.python_intake_error.inc()
                 raise
-            # Handback can have restored this very upload since the receipt read.
-            restored = await run_blocking(db_executor, store.run, lambda tx: tx.get('content', f'{uid}/{content_id}'))
-            if restored.get('engine') == 'go':
-                future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
-                if restored.get('status') == 'owner_cancelled':
-                    return owner_cancelled_response(restored.get('job_id'), total_files=len(paths), lane=lane)
-                return await go_session_intake.prior_go_response(uid, restored)
+            replay = await _restored_go_response(store, uid, content_id, len(paths), lane)
+            if replay is not None:
+                return replay
             wakes.clear()
             phase = 'admission_retry'
             outcome = await admit_prepared()

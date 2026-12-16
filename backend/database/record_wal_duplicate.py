@@ -16,6 +16,7 @@ from config.record_wal_duplicate import (
     SOURCE_FIELD,
 )
 from database import record_wal_handoff as handoff
+from database.batch_engine_pin import python_owns_wal
 from database.batch_pipeline_artifact_missing import artifact_missing
 from database.batch_pipeline_privacy import privacy_owner_key
 from database.batch_pipeline_reads import read_snapshot, write_snapshot
@@ -26,7 +27,7 @@ from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactRead
 MAX_FILES = 20
 MAX_VIEW_READS = 5 + 3 + MAX_JOBS + 2 * MAX_FILES
 MAX_REDIRECT_READS = 4
-MAX_SETTLEMENT_VIEW_READS = MAX_VIEW_READS + 1
+MAX_SETTLEMENT_VIEW_READS = MAX_VIEW_READS + 2  # terminal witness and current engine pin
 TERMINAL_KIND = 'wal_duplicate_terminal_v1'
 terminal_lookups = Counter(
     'omi_record_wal_handoff_duplicate_terminal_lookup_total',
@@ -362,6 +363,8 @@ def reconcile(store, reads, request, *, files=None, expected=None, placements=No
                 return None
         if state.prior or not commit:
             return state
+        if not python_owns_wal(view, request.uid):
+            return None
         now = datetime.now(timezone.utc)
         expires = now + timedelta(days=LEDGER_RETENTION_DAYS)
         job = state.reply['job_id']

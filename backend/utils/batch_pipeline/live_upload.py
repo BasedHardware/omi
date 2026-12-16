@@ -36,6 +36,7 @@ from config.batch_pipeline_coverage_wait import (
 )
 from config.batch_pipeline_language import admission_language_exclusion_enabled, batch_admission_language
 from database.conversations import claim_record_lane_owner
+from database.batch_engine_pin import python_owns_wal
 from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.record_wal_capacity import CapacityExceeded
@@ -864,9 +865,13 @@ async def _answer_registered_upload(
             )
 
         def alias(tx):
+            if not python_owns_wal(tx, uid):
+                return False
             current = tx.get('content', f'{uid}/{content_id}')
             original = tx.get('content', f'{uid}/{content}')
             tx.check_privacy(uid, (conversation_id,))
+            if original.get('dispatch_protocol') != 'batch_v1' or original.get('job_id') != 'bp_' + content:
+                return False
             if RECEIPT_FIELD in current:
                 # A concurrent settlement owns this alias. Retry reads its receipt.
                 return False

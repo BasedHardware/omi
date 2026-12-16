@@ -8,10 +8,11 @@ import json
 import threading
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from config import go_batch
 from config.policy import ProjectionPolicy
 from database.batch_engine_pin import EnginePin
 from database.batch_pipeline_intake import AdmissionDisabled, admit
@@ -1074,6 +1075,54 @@ async def test_journal_claim_never_routes_a_go_pinned_owner_to_go(monkeypatch):
     # Retryable: the journal keeps the original until a Python batch receipt exists.
     assert response is not None and response.status_code == 503
     assert not any(table == 'jobs' for table, _ in store.rows)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('repin', [False, True])
+async def test_active_go_batch_sync_record_uses_one_fenced_python_job(vad_intake, monkeypatch, repin):
+    store, _, _, _ = vad_intake
+    args = upload_arguments()
+    args['conversation_id'] = 'record'
+    uid = args['uid']
+    owner = 'owners', owner_key(uid)
+    target = {'record_lane_owner': 'batch_sync_v1', 'language': 'en'}
+    store.rows['conversations', f'{uid}/record'] = target
+    store.rows[owner] = {'batch_engine': 'to_go', 'batch_engine_epoch': 3, 'go_batch_external': True}
+    monkeypatch.setattr(go_batch, 'production_session_cohort', lambda: True)
+    monkeypatch.setattr(go_batch, 'runtime_percent', lambda *args, **kw: 100)
+    monkeypatch.delenv('GO_BATCH_SESSION_UID_ALLOWLIST', raising=False)
+    monkeypatch.setattr(intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(intake, 'admit_session_upload', AsyncMock(side_effect=AssertionError('sent record to Go')))
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
+
+    def authorize(store, seed, *, snapshots):
+        snapshots.update(user={'language': 'en'}, conversations={'record': target})
+        return ProtectionContext('standard', 0)
+
+    def finish(store, subject, epoch):
+        assert subject == uid and epoch == 3 and store.rows[owner]['batch_engine'] == 'to_python'
+        store.rows[owner] = {'batch_engine': 'python', 'batch_engine_epoch': 4}
+        return EnginePin('python', 4)
+
+    def decode(paths, maximum, subject, context, **kwargs):
+        assert context['raw_capture_paths'] == ['archived']
+        if repin:
+            store.rows[owner] = {'batch_engine': 'to_go', 'batch_engine_epoch': 5, 'go_batch_external': True}
+        return one_unit(maximum)
+
+    archive = AsyncMock(return_value=['archived'])
+    monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
+    monkeypatch.setattr(go_session_intake, 'finish_external_go_handback', finish)
+    monkeypatch.setattr(intake, 'decode_for_intake', decode)
+    args.update(record_archive=archive, routing_pin=EnginePin('to_go', 3))
+    response = await intake.accept_upload(**args)
+    assert response is not None and response.status_code == (503 if repin else 202)
+    if not repin:
+        assert json.loads(bytes(response.body))['job_id'] == 'bp_retry'
+        again = await intake.accept_upload(**args)
+        assert again is not None and again.body == response.body
+    assert sum(table == 'jobs' for table, _ in store.rows) == int(not repin)
+    archive.assert_awaited_once()
 
 
 @pytest.mark.asyncio

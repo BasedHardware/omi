@@ -606,6 +606,22 @@ def test_phase_one_and_duplicate_receipts_cannot_both_commit(duplicate_world, wo
         assert case.attempt(request).reply == saved.reply
 
 
+def test_repin_blocks_both_new_wal_receipts(duplicate_world, world):
+    client, namespace, uid, _, conversation, files, begin, originals = world
+    case = duplicate_world
+    request = case.request('repin')
+    candidate = case.attempt(request, files=files)
+    fence = begin()
+    client.collection(namespace + '_owners').document(privacy_owner_key(uid)).set(
+        {'batch_engine': 'to_go', 'batch_engine_epoch': 3, 'go_batch_external': True}
+    )
+    assert case.attempt(request, files=files, expected=candidate.scope, placements=['a', 'b'], commit=True) is None
+    with pytest.raises(handoff.HandoffConflict, match='sync owner changed'):
+        handoff.commit(client, namespace, fence, originals(fence))
+    assert not case.store.run(lambda tx: tx.get('content', f'{uid}/repin'))
+    assert conversation.get().get('record_upload_revision') == 7
+
+
 def test_duplicate_cas_and_replay_point_reads_are_bounded(duplicate_world):
     from database import record_wal_duplicate as duplicate
     from utils.batch_pipeline.record_wal_duplicate import _views
@@ -621,9 +637,9 @@ def test_duplicate_cas_and_replay_point_reads_are_bounded(duplicate_world):
     )
     assert saved is not None
     assert 0 < prepare.issued <= 52
-    assert finish.issued == prepare.issued + 1
-    assert 0 < finish.issued <= 53
-    assert prepare.issued + finish.issued <= 105
+    assert finish.issued == prepare.issued + 2  # terminal witness and the WAL writer fence
+    assert 0 < finish.issued <= 54
+    assert prepare.issued + finish.issued <= 106
 
     replay, _ = _views(budget, 'replay')
     assert duplicate.reconcile(case.store, replay, request).reply == saved.reply

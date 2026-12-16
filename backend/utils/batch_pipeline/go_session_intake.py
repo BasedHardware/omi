@@ -26,6 +26,7 @@ from database.batch_engine_pin import (
     begin_go_handoff,
     finish_external_go_handback,
     park_external_go_owner,
+    park_external_record_owner,
 )
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from utils.batch_pipeline import go_session
@@ -123,6 +124,25 @@ async def admission_pin(uid, store=None):
     return await resume_external_handback(uid, store, pin)
 
 
+async def record_admission_pin(uid, pin, conversation_id, record_owner, *, store=None):
+    """Keep the refusal unless this external record can complete a sealed handback."""
+    if step0_session_cohort_contains(uid) or not external_session_cohort_contains(uid):
+        return pin
+    try:
+        if store is None:
+            store = await run_blocking(db_executor, _default_pin_store)
+        parked = await run_blocking(
+            db_executor, park_external_record_owner, store, uid, pin, conversation_id, record_owner
+        )
+        return await resume_external_handback(uid, store, parked)
+    except GoCohortRefused:
+        return pin
+    except (GoAdmissionUnavailable, BatchPrivacyBlocked):
+        raise
+    except Exception as error:
+        raise GoAdmissionUnavailable('record handback unavailable') from error
+
+
 class GoReceiptPagePending(GoAdmissionUnavailable):
     """The epoch drained but the receipt scan has not reached an empty page."""
 
@@ -213,7 +233,7 @@ def _submit_admitted(uid, upload, total_files, lane, journal):
         return None
 
 
-def _refuse_denied_recording_policy(user):
+def require_recording_policy(user):
     if account_recording_policy_denies(user):
         raise BatchPrivacyBlocked('recording_policy_changed')
 
@@ -242,7 +262,7 @@ async def admit_session_upload(
     content_id=None,
 ):
     # Refused owners (E2EE, private cloud sync off) fail closed before staging.
-    await run_blocking(db_executor, _refuse_denied_recording_policy, user)
+    await run_blocking(db_executor, require_recording_policy, user)
     if record_owned:
         return sync_unavailable_response('go_record_target')
     if unsupported:

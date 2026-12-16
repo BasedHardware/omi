@@ -17,6 +17,7 @@ from config.firestore_read_levers import lever_enabled
 from config.record_wal_storage import new_record_wal_route
 from database.privacy_check_metrics import STATUS_SKIP
 from database._client import run_transactional, get_data_plane_firestore_client
+from database.batch_engine_pin import python_owns_wal
 from database.batch_pipeline_privacy import (
     assert_batch_write_allowed,
     BatchPrivacyBlocked,
@@ -223,6 +224,8 @@ def commit(client, namespace, fence, receipts):
         current = ref.get(transaction=tx).to_dict() or {}
         if current.get('state') == 'accepted':
             return current
+        if not python_owns_wal(FirestoreTransaction(client, namespace, tx), uid):
+            raise HandoffConflict('sync owner changed before WAL commit')
         if row.get(SETTLED_FIELD) is True:
             raise HandoffConflict('duplicate settlement owns the record')
         if current.get('fence_token') != fence['fence_token'] or current.get('fence_until', 0) < time.time():

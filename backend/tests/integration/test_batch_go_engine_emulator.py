@@ -187,6 +187,61 @@ async def test_external_handback_projects_sealed_receipts_before_python_admissio
     fence.require_python_admission(owner.get().to_dict())
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('record_owner', ['batch_live_v1', 'batch_sync_v1', 'legacy_final_pass_v1'])
+async def test_active_record_handback_seals_only_the_observed_external_epoch(plane, monkeypatch, record_owner):
+    from config import go_batch
+    from database import batch_engine_pin as fence
+    from database.sync_ledger import sync_content_reference
+    from utils.batch_pipeline import go_session, go_session_intake
+
+    client, store, uid = plane
+    _configured(monkeypatch, 'step0')
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 100)
+    monkeypatch.setattr(fence, 'legacy_sync_mode', lambda uid: 'dark')
+    monkeypatch.setattr(fence, 'account_authority_writer_enabled', lambda: True)
+    monkeypatch.setattr(go_session, 'require_ready_transport', lambda uid: None)
+    owner = fence.owner_reference(store, uid)
+    cid = 'record'
+    target = client.collection('users').document(uid).collection('conversations').document(cid)
+    pin = fence.begin_go_handoff(store, uid)
+    content, handle = 'a' * 64, 'bp_go_' + 'b' * 64
+    seals = []
+
+    def seal(subject, epoch, after):
+        assert subject == uid and epoch == pin.epoch
+        assert fence.read_pin(owner.get().to_dict()) == fence.EnginePin('to_python', epoch)
+        seals.append(after)
+        return [] if after else [(content, handle, False)]
+
+    monkeypatch.setattr(go_session, 'sealed_receipts', seal)
+
+    async def recover():
+        return await go_session_intake.record_admission_pin(uid, pin, cid, record_owner, store=store)
+
+    target.set({'record_lane_owner': 'other', 'private_cloud_sync_enabled': True})
+    assert await recover() == pin
+    target.update({'record_lane_owner': record_owner})
+    monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', uid)
+    assert await recover() == pin
+    monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', 'step0')
+    owner.update({fence.EXTERNAL_PIN: 1})
+    assert await recover() == pin
+    assert seals == []
+    owner.update({fence.EXTERNAL_PIN: True})
+    assert await recover() == fence.EnginePin('python', 2)
+    assert seals == ['', content]
+    assert sync_content_reference(client, uid, content).get().get('job_id') == handle
+    with pytest.raises(fence.GoCohortRefused):
+        fence.begin_go_handoff(store, uid, content_id=content)
+    new_pin = fence.begin_go_handoff(store, uid, content_id='c' * 64)
+    assert new_pin == fence.EnginePin('to_go', 3)
+    assert await recover() == pin  # a late request cannot park the new epoch
+    assert fence.read_pin(owner.get().to_dict()) == new_pin
+    assert seals == ['', content]
+
+
 def test_external_zero_cannot_park_a_step0_pin_after_allowlist_change(plane, monkeypatch):
     from config import go_batch
     from database import batch_engine_pin as fence

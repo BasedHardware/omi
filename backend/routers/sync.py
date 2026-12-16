@@ -27,6 +27,7 @@ import time
 import uuid as _uuid
 from dataclasses import replace
 from datetime import datetime, timezone
+from functools import partial
 from typing import Any, Dict, List, Optional
 
 from utils.sync.detached_tasks import consume_detached_outcome as _consume_detached_outcome
@@ -1356,10 +1357,19 @@ async def sync_local_files_v2(
         session_pin = routing_pin if routing_pin.admits_go else None
         if session_pin is not None and (byok_enabled or not session_log_configured()):
             return sync_unavailable_response('go_router_ineligible')
+        if session_pin is not None and record_snapshot.get('record_lane_owner') and repair_identity is None:
+            try:
+                routing_pin = await go_session_intake.record_admission_pin(
+                    uid, session_pin, conversation_id, record_snapshot['record_lane_owner']
+                )
+            except go_session_intake.GoAdmissionUnavailable as error:
+                return go_session_intake.pin_unavailable_response(error, handback=True)
+            except BatchPrivacyBlocked as error:
+                return privacy_blocked_response(error)
+            session_pin = routing_pin if routing_pin.admits_go else None
         ledger = None if session_pin else await run_blocking(db_executor, legacy_dark.read_ledger_row, uid, content_id)
         if ledger and ledger.get('status') == 'owner_cancelled':
             return owner_cancelled_response(ledger.get('job_id'), total_files=len(files), lane=lane_decision.lane.value)
-
         archive_paths = None
 
         async def erase_rejected_archives():
@@ -1369,7 +1379,7 @@ async def sync_local_files_v2(
         async def archive_originals():
             nonlocal archive_paths
             if archive_paths is not None:
-                return
+                return archive_paths
             # Keep original bytes before any 202, content-cache hit, decode or VAD.
             # An archive failure leaves the client responsible for retrying its WAL.
             archive_paths = await custody_lease.archive(
@@ -1386,6 +1396,7 @@ async def sync_local_files_v2(
             )
 
             custody_lease.stored(paths, archive_paths)
+            return archive_paths
 
         async def annotate_coverage_wait(response: JSONResponse) -> None:
             # Batch intake can discover a registered owner after the direct lookup
@@ -1449,21 +1460,39 @@ async def sync_local_files_v2(
                 evidence=intake_evidence,
             )
         )
+        # Both discovery sites must verify the same source positions, recovery
+        # grant and exact originals, including when intake discovers the owner.
+        route_record = partial(
+            observe_upload,
+            registered_record_response,
+            x_omi_capture_evidence,
+            filenames,
+            recording_session_id=(
+                None if future_capture or estimated_capture or retained_capture else recording_session_id
+            ),
+            before_coverage=archive_originals,
+            capture_claims=capture_claims,
+            legacy_mode=legacy_mode,
+            **({'coverage_recovery_handle': coverage_recovery_handle} if coverage_recovery_handle else {}),
+        )
         if session_pin is not None:
             # batch-go-wire.md: the Go wire has no record or WAL boundary; the device keeps this WAL.
             if record_snapshot.get('record_lane_owner'):
                 return sync_unavailable_response('go_record_snapshot')
             record_response = RecordUploadRoute.BATCH
+        elif ledger and ledger.get('engine') == 'go':
+            # The seal may have restored this very upload. Keep its handle and checkpoint.
+            try:
+                record_response = await go_session_intake.prior_go_response(uid, ledger)
+            except go_session_intake.GoAdmissionUnavailable:
+                return sync_unavailable_response('go_status_missing')
         elif repair_identity is not None:
             # Exact repair ownership is checked by batch admission before it
             # can accept. Never let a changed repair bundle take a fresh or
             # synchronous record route, even outside today's admission cohort.
             record_response = RecordUploadRoute.BATCH
         else:
-            record_response = await observe_upload(
-                registered_record_response,
-                x_omi_capture_evidence,
-                filenames,
+            record_response = await route_record(
                 uid=uid,
                 conversation_id=conversation_id if isinstance(conversation_id, str) else None,
                 content_id=content_id,
@@ -1471,17 +1500,9 @@ async def sync_local_files_v2(
                 source=source.value,
                 client_device_id=client_device_context.client_device_id,
                 byok_enabled=byok_enabled,
-                recording_session_id=(
-                    None if future_capture or estimated_capture or retained_capture else recording_session_id
-                ),
                 policy=batch_policy,
-                before_coverage=archive_originals,
-                capture_claims=capture_claims,
                 loaded_conversation=record_snapshot if record_snapshot.get('record_lane_owner') else None,
-                # A legacy_final_pass_v1 owner is re-homed once legacy is dark.
-                legacy_mode=legacy_mode,
                 evidence=intake_evidence,
-                **({'coverage_recovery_handle': coverage_recovery_handle} if coverage_recovery_handle else {}),
             )
         if isinstance(record_response, JSONResponse):
             await annotate_coverage_wait(record_response)
@@ -1626,7 +1647,8 @@ async def sync_local_files_v2(
                     'raw_capture_paths': archive_paths,
                 },
                 routing_pin=routing_pin,
-                record_router=registered_record_response,
+                record_router=route_record,
+                record_archive=archive_originals,
                 policy=batch_policy,
                 evidence=intake_evidence,
                 sync_predecessor=os.getenv('K_SERVICE') == 'backend-sync',

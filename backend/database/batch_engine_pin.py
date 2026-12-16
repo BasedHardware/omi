@@ -7,6 +7,7 @@ from typing import Literal
 
 from config.go_batch import (
     external_batch_rollback_active,
+    external_session_cohort_contains,
     session_cohort_contains,
     session_log_configured,
     step0_session_cohort_contains,
@@ -15,6 +16,7 @@ from config.rollout_cohorts import legacy_sync_mode
 from database.batch_account_authority import account_authority_writer_enabled
 from database.batch_account_authority_schema import PRIVACY_COLLECTION, account_recording_policy_denies
 from database.batch_go_privacy import GO_BATCH_CUSTODY
+from database.batch_pipeline_privacy import privacy_owner_key
 from utils.observability import batch_rollout
 
 EXTERNAL_PIN = 'go_batch_external'
@@ -119,8 +121,6 @@ def requires_python_byok(user: Mapping) -> bool:
 
 
 def owner_reference(store, uid: str):
-    from database.batch_pipeline_privacy import privacy_owner_key
-
     return store.client.collection(f'{store.namespace}_owners').document(privacy_owner_key(uid))
 
 
@@ -128,7 +128,7 @@ def begin_go_handoff(store, uid: str, *, content_id: str | None = None) -> Engin
     """Start the first leg of the seal after checking current owner eligibility."""
     from google.cloud import firestore
 
-    from database.batch_pipeline_privacy import assert_batch_write_allowed, privacy_owner_key
+    from database.batch_pipeline_privacy import assert_batch_write_allowed
     from database.sync_content_documents import sync_content_document
     from utils.batch_pipeline.go_session import require_ready_transport
 
@@ -186,6 +186,38 @@ def park_external_go_owner(store, uid: str) -> EnginePin:
     if step0_session_cohort_contains(uid) or not external_batch_rollback_active():
         raise GoCohortRefused('external Go Batch rollback was not observed')
     return _transition_handback(store, uid, sealed_epoch=None)
+
+
+def python_owns_wal(tx, uid: str) -> bool:
+    """Recheck inside the receipt transaction. Another upload can re-enroll after a seal."""
+    return read_pin(tx.get('owners', privacy_owner_key(uid))).engine == 'python'
+
+
+def park_external_record_owner(store, uid, expected: EnginePin, conversation_id, record_owner) -> EnginePin:
+    """An active ramp can yield only the observed epoch for an existing Python record."""
+    if (
+        step0_session_cohort_contains(uid)
+        or not external_session_cohort_contains(uid)
+        or not expected.admits_go
+        or expected.epoch >= 2**63 - 1
+        or not conversation_id
+        or record_owner not in ('batch_live_v1', 'batch_sync_v1', 'legacy_final_pass_v1')
+    ):
+        raise GoCohortRefused('not an external record upload')
+
+    def park(tx):
+        key = privacy_owner_key(uid)
+        owner = tx.get('owners', key)
+        if read_pin(owner) != expected or owner.get(EXTERNAL_PIN) is not True or 'go_batch_handback_cursor' in owner:
+            raise GoCohortRefused('external record pin changed')
+        tx.check_privacy(uid, (conversation_id,))
+        target = tx.get('conversations', f'{uid}/{conversation_id}')
+        if target.get('record_lane_owner') != record_owner:
+            raise GoCohortRefused('record owner changed')
+        tx.put('owners', key, {**owner, 'batch_engine': 'to_python'})
+        return EnginePin('to_python', expected.epoch)
+
+    return store.run(park)
 
 
 def finish_external_go_handback(store, uid: str, sealed_epoch: int) -> EnginePin:
