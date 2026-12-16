@@ -39,6 +39,116 @@ void _publish(MobileBatchUploadHold hold, Wal wal) {
 }
 
 void main() {
+  test('background radio proxy input for ten isolated utterances 30s apart', () {
+    for (final enabled in [false, true]) {
+      fakeAsync((time) {
+        final wakes = <int>[];
+        final hold = MobileBatchUploadHold(
+          enabled: () => true,
+          foreground: false,
+          silenceEnabled: () => enabled,
+          wake: () => wakes.add(time.elapsed.inSeconds),
+          now: () => _start.add(time.elapsed),
+        );
+        for (var i = 0; i < 10; i++) {
+          final speech = _start.add(time.elapsed);
+          hold.silenceChanged('recording', null);
+          time.elapse(const Duration(seconds: 2));
+          _publish(hold, _wal(i, 30));
+          hold.silenceChanged('recording', speech);
+          time.elapse(const Duration(seconds: 28));
+        }
+        expect(wakes, enabled ? List.generate(10, (i) => 25 + 30 * i) : [272]);
+        expect(time.nonPeriodicTimerCount, 0);
+      });
+    }
+  });
+
+  for (final foreground in [false, true]) {
+    test('quiet recording wakes once at 25s from speech, foreground=$foreground', () {
+      fakeAsync((time) {
+        var wakes = 0;
+        var refreshes = 0;
+        final hold = MobileBatchUploadHold(
+          enabled: () => true,
+          silenceEnabled: () => true,
+          foreground: foreground,
+          wake: () => wakes++,
+          now: () => _start.add(time.elapsed),
+          refreshFlags: () async {
+            refreshes++;
+          },
+        )..setPreview(foreground);
+        final other = _wal(3, 4, session: 'other');
+        _publish(hold, other);
+        _publish(hold, _wal(1, 10));
+        time.elapse(const Duration(seconds: 2));
+        final tail = _wal(2, 2);
+        hold.sealed(tail);
+        hold.silenceChanged('recording', _start);
+        time.elapse(const Duration(seconds: 10));
+        hold.published(tail);
+        time.elapse(const Duration(milliseconds: 12999));
+        expect(wakes, 0);
+        time.elapse(const Duration(milliseconds: 1));
+        expect(wakes, 1);
+        expect(hold.isHeld(other), isTrue);
+        expect(hold.isHeld(tail), isFalse);
+        expect(refreshes, 1);
+        hold.dispose();
+      });
+    });
+  }
+
+  test('speech resumption cancels quiet release and rollback restores background deadline', () {
+    fakeAsync((time) {
+      var enabled = true;
+      var wakes = 0;
+      final hold = MobileBatchUploadHold(
+        enabled: () => true,
+        silenceEnabled: () => enabled,
+        foreground: false,
+        wake: () => wakes++,
+        now: () => _start.add(time.elapsed),
+      );
+      _publish(hold, _wal(1, 5));
+      hold.silenceChanged('recording', _start);
+      time.elapse(const Duration(seconds: 20));
+      hold.silenceChanged('recording', null);
+      time.elapse(const Duration(seconds: 10));
+      expect(wakes, 0);
+      hold.silenceChanged('recording', _start.add(time.elapsed));
+      enabled = false;
+      time.elapse(const Duration(seconds: 269));
+      expect(wakes, 0);
+      time.elapse(const Duration(seconds: 1));
+      expect(wakes, 1);
+    });
+  });
+
+  test('overdue quiet tail waits for durable publication, failure never wakes', () {
+    fakeAsync((time) {
+      var wakes = 0;
+      final hold = MobileBatchUploadHold(
+        enabled: () => true,
+        silenceEnabled: () => true,
+        wake: () => wakes++,
+        now: () => _start.add(time.elapsed),
+      );
+      final tail = _wal(1, 5);
+      final failed = _wal(2, 3);
+      hold.sealed(tail);
+      hold.sealed(failed);
+      hold.silenceChanged('recording', _start);
+      time.elapse(const Duration(seconds: 31));
+      hold.forget(failed);
+      expect(wakes, 0);
+      expect(hold.published(tail), isTrue);
+      expect(wakes, 1);
+      expect(time.nonPeriodicTimerCount, 0);
+    });
+  });
+
   test('release clocks stay per WAL through delayed publication', () {
     fakeAsync((time) {
       var inFlight = false;
@@ -81,6 +191,7 @@ void main() {
   test('hold gate uses the registered mobile flag key', () {
     final registry = File('../config/feature-flags.yaml').readAsStringSync();
     expect(registry, contains('"key":"${MobileBatchUploadHoldGate.enabledFlag}"'));
+    expect(registry, contains('"key":"${MobileBatchUploadHoldGate.silenceFlag}"'));
     expect(MobileBatchUploadHoldGate.enabledFlag, 'mobile-batch-upload-hold');
   });
 

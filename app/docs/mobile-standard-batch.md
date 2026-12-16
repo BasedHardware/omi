@@ -126,3 +126,65 @@ Physical iOS/Android power and noisy-speech recall qualification must precede ra
    files or permanent raw audio to perform a routing rollback.
 
 No merge, deployment, release or App Store submission is performed by this lane.
+
+## Quiet upload trial (SCA-9362)
+
+Keep `mobile-batch-silence-release` off until Battery signs off on paired
+measurements. It applies only with `mobile-batch-upload-hold` enabled. On the
+existing two-second VAD seal, schedule that recording's held files for release
+25 seconds after the last speech frame. Speech resuming cancels the shorter
+deadline. The normal audio and age caps still apply. No new polling, model,
+seal, or Finish signal. A late index commit wakes on publication. OS suspension,
+offline retry, parked radio windows and busy drains can delay send or receipt.
+Release does not authorize deletion.
+
+### Battery and rollback
+
+The fake-clock test uses ten 30 s files with last speech at 0, 30, …, 270 s,
+sealed two seconds later. Background control wakes once at 272 s, treatment
+ten times at 25, 55, …, 295 s. For one isolated instantaneous transmission per
+wake with equal total payload (300 kB), `tool/perf/power_proxy_scorer.py`
+radio_budget over 310 s with a 12 s tail gives 12 vs 120 active seconds
+(3 vs 30 modeled radio mWh). This stress case assumes no other traffic or
+parking. It excludes flag traffic, retransmits and CPU. Treat it as a risk,
+not a phone measurement. A seven-frame replay verifies identical payload
+order and seven VAD calls, with three edge notifications.
+
+1. Pin build SHA and both flags on matched internal iOS and Android phones.
+   Replay continuous speech, short pauses, the stress case, offline/reconnect
+   and parked/unparked capture on Wi-Fi and cellular. Compare screen-off
+   energy/hour, wakes/hour, requests and bytes/audio-hour using
+   `tool/perf/POWER_README.md`. Compare 120 Hz foreground preview frame
+   overruns and p95 build/raster times using `tool/perf_gate.sh`.
+   Verify phone files survive disconnection until confirmed receipt.
+2. Require Battery approval before Release tries 1%. Hold for missing evidence,
+   energy or frame regression, or missing arm attribution. Stop on any custody
+   regression, lost-unit share over 0.2% in either arm, or unrecovered 5xx spike.
+3. Set only `mobile-batch-silence-release` false. Verify refreshed clients return
+   to the 300 s background/preview and 60 s foreground caps. Replay the rollback
+   test (no wake at 299 s, one at 300 s). Already released files continue
+   normally. Keep the journal, retries, receipt checks and base flag intact.
+
+### Read-only production checks
+
+Compare matched before/after windows in GMP. Run quantiles at 0.50 and 0.95.
+The hold labels identify the original policy, not the trial arm. Inspect both
+release and send wait, and compare five-minute error counts with baseline.
+
+```promql
+histogram_quantile(0.95, sum by (le,hold_state) (increase(omi_batch_pipeline_upload_hold_duration_seconds_bucket{recovered="false"}[24h])))
+histogram_quantile(0.95, sum by (le,hold_state) (increase(omi_batch_pipeline_upload_post_release_wait_seconds_bucket{recovered="false"}[24h])))
+histogram_quantile(0.95, sum by (le) (increase(omi_batch_pipeline_admitted_to_text_seconds_bucket{arrival="on_time"}[24h])))
+histogram_quantile(0.95, sum by (le) (increase(omi_conversations_v3_end_to_summary_seconds_bucket{end="auto"}[24h])))
+sum by (direction) (increase(omi_batch_pipeline_upload_recovery_label_mismatch_total[24h]))
+sum by (response_code) (increase(run_googleapis_com:request_count{monitored_resource="cloud_run_revision",service_name="backend-sync",response_code=~"5.."}[5m]))
+```
+
+Automatic summaries include backlog. Require a separate fresh-only readback
+(p50 <60 s, p95 <180 s). Reconcile distinct admitted units with terminal
+unrecovered units per arm over the same settled cohort. Divide lost count by
+admitted count and stop above 0.002. Missing denominators or unjoined receipts
+are inconclusive. Also require CLEAN from the existing
+`backend/scripts/rollout/batch_quality_gate.py` T2 speech-duration check,
+which measures a different denominator. Recovery label mismatches require
+investigation even if the latency histograms improve.

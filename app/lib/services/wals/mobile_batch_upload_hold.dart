@@ -20,6 +20,7 @@ typedef MobileBatchRelease = ({MobileBatchHoldState state, int releasedAtMs, int
 class MobileBatchUploadHold {
   MobileBatchUploadHold({
     required this.enabled,
+    this.silenceEnabled,
     required void Function() wake,
     DateTime Function()? now,
     Future<void> Function()? refreshFlags,
@@ -34,6 +35,9 @@ class MobileBatchUploadHold {
   static const _flagTick = Duration(seconds: 15);
   static const _flagRefreshInterval = Duration(seconds: 60);
 
+  // Include VAD hangover and publication time. Leave 5s for coordinator admission.
+  static const _quietWindow = Duration(seconds: 25);
+  final bool Function()? silenceEnabled;
   final bool Function() enabled;
   final void Function() _wake;
   final DateTime Function() _now;
@@ -127,6 +131,19 @@ class MobileBatchUploadHold {
     tick();
   }
 
+  /// The VAD seal registers synchronously, before publication. Keep the
+  /// deadline on those files only, including any awaiting the durable index.
+  void silenceChanged(String recordingSessionId, DateTime? lastSpeech) {
+    if (_pending.isEmpty || (lastSpeech != null && silenceEnabled?.call() != true)) return;
+    var changed = false;
+    for (final entry in _pending.values) {
+      if (entry.wal.recordingSessionId != recordingSessionId || entry.lastSpeech == lastSpeech) continue;
+      entry.lastSpeech = lastSpeech;
+      changed = true;
+    }
+    if (changed) tick();
+  }
+
   void captureEnded(String recordingSessionId) {
     _release(_pending.values.where((entry) => entry.wal.recordingSessionId == recordingSessionId).toList(), _state);
     tick();
@@ -163,12 +180,19 @@ class MobileBatchUploadHold {
     for (final entry in _pending.values) {
       if (entry.published) groups.putIfAbsent(entry.wal.recordingSessionId!, () => []).add(entry);
     }
+    final shorten = silenceEnabled?.call() == true;
     var nextTick = _flagTick;
     for (final group in groups.values) {
       var remaining = state.limit;
       var audioMicros = 0;
       for (final entry in group) {
         audioMicros += entry.wal.totalFrames * Duration.microsecondsPerSecond ~/ entry.wal.codec.getFramesPerSecond();
+        final speech = entry.lastSpeech;
+        if (shorten && speech != null) {
+          final quietAge = now.difference(speech);
+          final untilQuiet = quietAge.isNegative ? Duration.zero : _quietWindow - quietAge;
+          if (untilQuiet < remaining) remaining = untilQuiet;
+        }
         final age = now.difference(entry.sealedAt);
         final untilDue = age.isNegative ? Duration.zero : state.limit - age;
         if (untilDue < remaining) remaining = untilDue;
@@ -208,5 +232,6 @@ class _HeldWal {
   _HeldWal(this.wal, this.sealedAt);
   final Wal wal;
   final DateTime sealedAt;
+  DateTime? lastSpeech;
   bool published = false;
 }

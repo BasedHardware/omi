@@ -323,6 +323,7 @@ Future<void> _installMobileStandardBatch(CaptureProvider provider) async {
     void wakeReady() => unawaited(coordinator.wake(WakeTrigger.mobileBatchReady));
     final hold = MobileBatchUploadHold(
       enabled: MobileBatchUploadHoldGate.enabled,
+      silenceEnabled: MobileBatchUploadHoldGate.silenceEnabled,
       foreground: coordinator.foregroundState.value,
       wake: wakeReady,
       transferInFlight: () => coordinator.hasInFlight,
@@ -347,6 +348,7 @@ Future<void> _installMobileStandardBatch(CaptureProvider provider) async {
     final lane = MobileStandardBatch(
       buffer: buffer,
       loadVad: SileroMobileBatchVad.load,
+      onSilenceChanged: hold.silenceChanged,
       hasCommittedIndexedEndPrefix: phone is LocalWalSyncImpl ? phone.hasCommittedIndexedEndPrefix : (_) => false,
       freeDiskBytes: () async {
         final mb = await DiskSpace.getFreeDiskSpaceForPath(directory.path);
