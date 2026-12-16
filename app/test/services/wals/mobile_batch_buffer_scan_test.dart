@@ -431,6 +431,28 @@ void main() {
       expect(buffer.append([1], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue);
     });
 
+    // Astra pre-release review of #28889, finding 7: the budget's cache check reused no timestamp.
+    test('admitting frames reads no clock beyond the timestamp each append carries', () async {
+      var clockReads = 0;
+      final buffer = MobileBatchBuffer(
+        directory: directory,
+        now: () {
+          clockReads++;
+          return clock;
+        },
+        pendingPublishedUsage: () => (files: 0, bytes: 0),
+        publish: (_) async {},
+      );
+      addTearDown(buffer.close);
+      await buffer.initialize(now: clock);
+      buffer.append([0], uid: 'u', codec: BleAudioCodec.opus, now: clock);
+      final before = clockReads;
+      for (var i = 1; i <= 40; i++) {
+        expect(buffer.append([i], uid: 'u', codec: BleAudioCodec.opus, now: clock), isTrue);
+      }
+      expect(clockReads - before, 0);
+    });
+
     test('published audio the server has not acknowledged still counts', () async {
       seedPublished(5);
       final buffer = MobileBatchBuffer(
