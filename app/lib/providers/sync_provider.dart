@@ -1100,10 +1100,8 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       final dynamic stores = _walService.getSyncs();
       final uploadedCount =
           targets.where((w) => storageClearScopeOf(w, nowSeconds: nowSeconds) == StorageClearScope.uploaded).length;
-      final pendingCount = targets.where((w) {
-        final own = storageClearScopeOf(w, nowSeconds: nowSeconds);
-        return own != null && (own.isNotUploaded || own == StorageClearScope.savedBackups);
-      }).length;
+      final pendingCount =
+          targets.where((w) => storageClearScopeOf(w, nowSeconds: nowSeconds)?.isPending ?? false).length;
       Future<void> run(String kind, WalDeleteProgress? progress) {
         if (syncs != null) {
           return switch (kind) {
@@ -1112,17 +1110,12 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
             'synced' => scope == StorageClearScope.uploaded
                 ? syncs.phone.deleteAllSyncedWals(onProgress: progress, nowSeconds: nowSeconds)
                 : syncs.deleteAllSyncedWals(onProgress: progress, includeUnconfirmed: true, nowSeconds: nowSeconds),
-            // Saved conversation backups and audio not uploaded yet are separate rows on the phone.
             'pending' => syncs.deleteAllPendingWals(
                 onProgress: progress,
                 includeAccepted: false,
                 phone: scope != StorageClearScope.notUploadedOmi,
                 device: scope == StorageClearScope.notUploadedOmi || scope == StorageClearScope.all,
-                phoneWhere: switch (scope) {
-                  StorageClearScope.savedBackups => walIsSavedConversationBackup,
-                  StorageClearScope.notUploadedPhone => (w) => !walIsSavedConversationBackup(w),
-                  _ => null,
-                },
+                phoneWhere: scope.phonePendingFilter,
               ),
             _ => syncs.deleteAllCorruptedWals(onProgress: progress),
           };
@@ -1136,9 +1129,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
         };
       }
 
-      if (scope == StorageClearScope.uploaded || scope == StorageClearScope.all) {
-        await step((p) => run('synced', p), uploadedCount);
-      }
+      if (scope.deletesUploaded) await step((p) => run('synced', p), uploadedCount);
       if (scope.deletesPending) await step((p) => run('pending', p), pendingCount);
       if (scope == StorageClearScope.all) await step((p) => run('corrupted', p), total - base);
 

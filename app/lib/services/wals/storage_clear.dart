@@ -57,8 +57,19 @@ enum StorageClearScope {
 
   bool get isNotUploaded => this == notUploadedPhone || this == notUploadedOmi;
 
-  /// Scopes that delete `miss` rows from the pending stores.
-  bool get deletesPending => isNotUploaded || this == savedBackups || this == all;
+  /// A row of this scope sits in the pending stores (`miss`).
+  bool get isPending => isNotUploaded || this == savedBackups;
+
+  bool get deletesUploaded => this == uploaded || this == all;
+  bool get deletesPending => isPending || this == all;
+
+  /// Which pending phone rows this clear removes: saved conversation backups and audio not
+  /// uploaded yet are separate rows on the phone. Null removes them all.
+  bool Function(Wal wal)? get phonePendingFilter => switch (this) {
+        savedBackups => walIsSavedConversationBackup,
+        notUploadedPhone => (w) => !walIsSavedConversationBackup(w),
+        _ => null,
+      };
 }
 
 /// A phone backup of a saved conversation that waits only for transcript coverage
