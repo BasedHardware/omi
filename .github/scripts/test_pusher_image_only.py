@@ -250,6 +250,63 @@ def approvals(*entries):
     ]
 
 
+class VerifyReadyTest(unittest.TestCase):
+    def setUp(self):
+        self.deployment = FakeLive(CANDIDATE).deployment()
+        self.deployment["spec"]["replicas"] = 2
+        self.deployment["status"].update(
+            observedGeneration=3, replicas=2, updatedReplicas=2, readyReplicas=2, availableReplicas=2,
+        )
+        owner = {"controller": True, "kind": "Deployment", "uid": "deploy-uid"}
+        sets = [
+            {
+                "metadata": {"uid": uid, "resourceVersion": "1", "ownerReferences": [owner]},
+                "spec": {"template": FakeLive(image).deployment()["spec"]["template"]},
+            }
+            for uid, image in (("new", CANDIDATE), ("old", BASELINE))
+        ]
+        self.pods = [self.pod("one"), self.pod("two")]
+        self.cluster = {"replicasets.apps": {"items": sets}, "pods": {"items": self.pods}}
+
+    def get(self, resource, *, namespace):
+        return self.cluster[resource]
+
+    def pod(self, name, uid="new"):
+        return {
+            "metadata": {
+                "name": name, "uid": name,
+                "ownerReferences": [{"controller": True, "kind": "ReplicaSet", "uid": uid}],
+            },
+            "spec": self.deployment["spec"]["template"]["spec"],
+            "status": {
+                "phase": "Running",
+                "containerStatuses": [{"name": "pusher", "imageID": CANDIDATE, "ready": True}],
+            },
+        }
+
+    def test_hpa_scale_down_waits_only_when_drain_required(self):
+        terminating = self.pod("three")
+        terminating["metadata"]["deletionTimestamp"] = "2026-12-16T10:23:31Z"
+        terminating["status"]["phase"] = "Succeeded"
+        self.pods.append(terminating)
+        identity = control.verify_ready(self, self.deployment, CANDIDATE)
+        self.assertEqual([pod["name"] for pod in identity["pods"]], ["one", "two"])
+        with self.assertRaisesRegex(helper.Refused, control.OLD_PODS_DRAINING):
+            control.verify_ready(self, self.deployment, CANDIDATE, require_drained=True)
+        self.pods.pop()
+        control.verify_ready(self, self.deployment, CANDIDATE, require_drained=True)
+
+    def test_active_old_pod_refuses(self):
+        self.pods.append(self.pod("three", "old"))
+        with self.assertRaisesRegex(helper.Refused, "pusher_replica_replacement_incomplete"):
+            control.verify_ready(self, self.deployment, CANDIDATE)
+
+    def test_pending_active_new_pod_refuses(self):
+        self.pods[0]["status"]["phase"] = "Pending"
+        with self.assertRaisesRegex(helper.Refused, "pusher_replica_replacement_incomplete"):
+            control.verify_ready(self, self.deployment, CANDIDATE)
+
+
 class ImageOnlyTest(unittest.TestCase):
     def setUp(self):
         self.fake = FakeLive()
