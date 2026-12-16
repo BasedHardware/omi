@@ -213,12 +213,11 @@ class _SileroStep {
         final replies = ReceivePort('silero_vad_replies');
         releases.add(replies.close);
         final messages = StreamIterator<Object?>(replies);
-        final worker = await Isolate.spawn(_sileroWorker,
+        await Isolate.spawn(_sileroWorker,
             (replies.sendPort, session.address, options.address, input.address, state.address, rate.address),
             // A worker that dies sends null, so no caller waits on it forever.
             onExit: replies.sendPort,
             debugName: 'silero_vad');
-        releases.add(worker.kill);
         if (!await messages.moveNext() || messages.current is! SendPort) {
           throw StateError('Silero worker did not start');
         }
@@ -241,6 +240,7 @@ class _SileroStep {
 
   /// Only while the worker is idle: it has replied to every request.
   void release() {
+    // The worker frees its own allocation, closes its port and exits.
     _requests.send(null);
     for (final release in _resources.reversed) {
       release();
