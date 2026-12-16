@@ -193,7 +193,7 @@ BODY_DIGEST = {
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
-    'database.conversations_v3.record_blocked': 'c73455e69bb8ed411f8bccb7af58e914b91ebf4f452f8792be1d39916c469b1e',
+    'database.conversations_v3.record_blocked': 'edf49048a32e2518708efef9b0b20b7a4c10fce86138bbd43e496abe49280803',
     'database.conversations_v3.commit_projection': '4812e60921a4fa863efaf3d195c73b1f49e4816d2187b5d8be4cf0ea861b0e61',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
@@ -3915,11 +3915,11 @@ for entry in (
         'database.conversations_v3.record_blocked',
         covered_by=('database.conversations_v3._head_check',),
         reason='The park itself is a fenced point transaction on the builder lease plus field-masked point reads '
-        'of the listed ids. Its one query is the alone-in-time check (#27655), run by _head_check before the '
-        'transaction and only for an attributed closure-budget park that could set its head aside, with '
-        'CONVERSATIONS_V3_HEAD_SET_ASIDE on. Re-reviewed 2026-12-09 (#27655): a target_deleted park whose commit '
-        'named its head takes the same run and the same check; a set-aside for it clears the backoff in the same '
-        'lease update. Size parks also read one attention document by deterministic id per newly held source '
+        'of the listed ids. Re-reviewed for SCA-9374. With CONVERSATIONS_V3_HEAD_SET_ASIDE on, a due named '
+        'head runs _head_check before the transaction. Its single bounded pending query still checks isolation '
+        'for closure budgets. For target_deleted the same snapshots identify completed overlaps to hold with '
+        'the head. The group and backoff change in one lease update. Size parks also read one attention '
+        'document by deterministic id per newly held source '
         'before writing it. No additional query or index.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.record_blocked'],
