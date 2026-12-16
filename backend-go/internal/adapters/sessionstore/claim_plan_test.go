@@ -67,9 +67,9 @@ func TestClaimPlan(t *testing.T) {
 func checkClaimPlan(t *testing.T, s *Store, legacy bool, slots int) {
 	t.Helper()
 	ctx := t.Context()
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
+	tx, beginErr := s.pool.Begin(ctx)
+	if beginErr != nil {
+		t.Fatal(beginErr)
 	}
 	defer func() {
 		if err := tx.Rollback(ctx); err != nil {
@@ -87,7 +87,7 @@ func checkClaimPlan(t *testing.T, s *Store, legacy bool, slots int) {
 	}
 	checkClaimScans(t, rows, legacy)
 	// Exercise the cached plan used by long-lived worker connections.
-	if _, err := tx.Exec(ctx, "SET LOCAL plan_cache_mode=force_generic_plan; PREPARE poll AS "+query); err != nil {
+	if _, err = tx.Exec(ctx, "SET LOCAL plan_cache_mode=force_generic_plan; PREPARE poll AS "+query); err != nil {
 		t.Fatal(err)
 	}
 	rows, err = tx.Query(ctx, "EXPLAIN (ANALYZE, BUFFERS) EXECUTE poll('gpu',4,10,60000000,"+strconv.Itoa(slots)+",3)")
