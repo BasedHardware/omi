@@ -12,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 var _ folders.Views = (*Store)(nil)
@@ -64,7 +65,7 @@ func pageScan(scan docstore.GroupScan) docstore.GroupScan {
 	scan.Fields = []string{
 		"id", "created_at", "updated_at", "arrival_at", "recorded_start", "recorded_end", "clock",
 		"language", "apps_results", "has_photos", "record_lane_owner", "deferred", "started_at", "finished_at", "folder_id", "source", "status",
-		"sync_relevance_user_kept", "folder_user_set", "photos", "home_hidden", "dream_duplicate_of", "v3_derived", "sync_merged_into", "deleted", "recording", "starred",
+		"sync_relevance_user_kept", "folder_user_set", "photos", "home_hidden", "home_hidden_reason", "pre_pairing_quarantined", "dream_duplicate_of", "v3_derived", "sync_merged_into", "deleted", "recording", "starred",
 		"visibility", "is_locked", "discarded", "data_protection_level", "structured",
 		"user_title", "transcript_segments", "transcript_segments_compressed",
 		"sync_bridge_pending", "relevance_decision", "home_transcription_deadline_at",
@@ -227,7 +228,7 @@ func (opts pageOptions) hidden(fields map[string]any) bool {
 func visibleCandidate(tx docstore.TenantReadTx, candidate docstore.ScanRow, opts pageOptions, check bool) error {
 	fields := candidate.Fields
 	merged, ok := fields["sync_merged_into"].(string)
-	if fields["deleted"] == true || ok && merged != "" {
+	if playback.Quarantined(fields) || fields["deleted"] == true || ok && merged != "" {
 		return ErrMissing
 	}
 	if !opts.folder && opts.hidden(fields) {
