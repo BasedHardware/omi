@@ -951,6 +951,11 @@ the ordinary wait, with no early hold or fallback. A skip is logged as
 Writers without this code keep the wait.
 [Change note](changes/2026-11-18-merge-stale-head-skip.md).
 
+### Fresh ambient scheduling
+
+[Ambient ASR](changes/2026-12-16-fresh-ambient.md) uses idle capacity above 15 min.
+Fresh head waits cap at 10 s.
+
 ### Head wait: retry timer and gone-head skip (per-account rules)
 
 Both are parts of Omi flag store rule `commit_wake`, read per owner on every
@@ -998,41 +1003,22 @@ is logged as `event=batch_merge outcome=gone_head_skip` with `head_state` and
 
 ### Fresh class for new audio
 
-A phone upload without server capture proof is filed in the `backfill` sync lane. `priority_for` queues that
-lane as RECENT when the audio's age is known and at most seven days, and as DEEP when it is older or unknown, so
-audio recorded seconds ago shares a class with every owner's catch-up audio of the last week. Flag store rule
-`fresh_class_for_new_audio` (`config/reliability_experiments.py`, default off, read per account in
-`utils/batch_pipeline/fresh_class.py` from batch intake) serves such an upload's new GPU units with the fresh
-class when the upload's age, as the upload route already computes it, is at most `FRESH_CAPTURE_LAG_SECONDS`
-(10 minutes).
+The sync lane and admitted priority still determine identity, spending and
+enrichment binding. A qualifying phone upload within the ten-minute fresh
+bar now enters FRESH even above 600 waiting units. On mixed uploads only
+the qualifying units move up. See the [unit-end rule](./changes/2026-12-03-fresh-class-units-of-older-uploads.md).
+Retries keep a FRESH promotion when `fresh_capture` is true. Turning
+`BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED` off restores the legacy
+per-owner experiment, its 600-unit pause and first-wait-only promotion.
+Vendor work, automatic releases, repair redrives and held combinations
+remain outside the promotion.
 
-The upload route counts that age from the start of the upload's oldest file, so one long file, or a file that
-ended seconds ago sent together with older ones, is past the bar as a whole. Of such an upload only the units
-whose own audio ended at most `FRESH_CAPTURE_LAG_SECONDS` before the admission clock, and not after it, and
-whose capture clock is not flagged untrusted (`capture_time_trust`), are served with the fresh class
-(`fresh_class.ended_inside_bar`; `admit(..., fresh_unit_priority=)`); its other units keep the recent class.
-The same rule, pause and exclusions apply. `omi_batch_pipeline_sync_priority_assigned_total` counts such a
-unit under `rule="unit_end"`; a unit on the allowance-park path is counted in the class of its upload.
-See the [change note](./changes/2026-12-03-fresh-class-units-of-older-uploads.md).
-
-Only the class the scheduler serves changes. The job row carries `priority` 0 and `admitted_priority` 1; the
-work item, the sync lane on the intake row, compute admission, the fair-use meter source, the enrichment queue
-binding, the upload hold window and the merge class (`fresh_capture`) read what they read before. A promotion
-covers the first wait: `scheduler._append` puts a row whose `admitted_priority` is behind its `priority` back in
-its admitted class whenever it rejoins a ring (retry, expired lease, allowance release, held requeue), and a unit
-parked at admission is not promoted. Vendor-route uploads, automatic releases, repair re-drives and uploads
-held to be combined are never promoted. The GPU workers requeue too (the pump's recover pass, the
-stale-merge-head requeue), so the whole fleet runs a build with this rule before the flag store rule exists.
-
-Promotion pauses while the fresh ring holds `fresh_class.MAX_READY_UNITS` (600) or more admissible ready units
-and resumes under half of that, from one `ready_for_capacity` count per 30 s per process; an unreadable count
-(a failed one, or one still in flight when the last answer is two windows old) means no promotion and does
-not forget a pause. The pause limits how many promoted units can wait in the fresh ring; it reserves nothing
-for units that are fresh without the rule. Those share the ring with the promoted ones, owner by owner, so one
-of them can wait longer than before: by about the time the fleet needs for the units the pause let in (up to
-the limit, plus what is promoted between two counts).
-`omi_batch_pipeline_fresh_class_promotions_total{outcome=promoted|paused|unavailable}` counts the decisions.
-The rule reorders the queue and adds no capacity: older audio waits longer in proportion to the admitted share.
+Trusted ambient units older than 900 s at admission join DEEP. The worker
+must drain FRESH and RECENT work before starting a DEEP pull. A busy
+higher shard also prevents that pull. The provider backlog meter checks
+the fleet's FRESH ready count before every debit, including prepaid credit.
+See the [ambient controls and queries](changes/2026-12-16-fresh-ambient.md).
+The promotion counter is `omi_batch_pipeline_fresh_class_promotions_total`.
 See the [change note](./changes/2026-12-01-fresh-class-for-new-audio.md).
 
 ### Protected capture share

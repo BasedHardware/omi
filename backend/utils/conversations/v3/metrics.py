@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from threading import Lock
 
+from utils.observability import ambient as ambient_metrics
 from prometheus_client import Counter, Histogram, Gauge
 
 from config import reliability_experiments
@@ -441,6 +442,9 @@ def _end_clock(row):
 def observe_server_to_summary(row, now):
     end, ended_at = _end_clock(row)
     landed_at = row.get(SPEECH_LANDED_FIELD)
+    seconds = ambient_metrics.summary_seconds(row, now.timestamp())
+    if seconds is not None:
+        ambient_metrics.END_TO_SUMMARY.observe(seconds)
     # A source transcript transaction stamps this clock, and the builder carries the latest stamp from
     # the sources used by this window. Pending/admission stamps on the summary row can be written after
     # grouping and would hide that time. Older projections without a landing stamp do not enter this series.

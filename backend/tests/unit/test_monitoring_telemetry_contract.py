@@ -418,6 +418,7 @@ CLOUD_RUN_SYNC_EXPORTER_PREFIXES = [
     'prometheus.googleapis.com/omi_held_content_fleet_snapshot_timestamp_seconds/',
     'prometheus.googleapis.com/omi_queue_oldest_ready_',
     'prometheus.googleapis.com/omi_batch_pipeline_census_',
+    'prometheus.googleapis.com/omi_batch_pipeline_fresh_ambient_',
 ]
 
 

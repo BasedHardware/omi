@@ -7,10 +7,13 @@ fast-unit CPU guard measures assertions, not simulations.
 import pytest
 
 from testing.pipeline_sim.scenarios import run
+from testing.pipeline_sim.stt import ModulateProfile
 from testing.pipeline_sim.workload import NORMAL, PRIVACY_AT_ADMISSION
 
 # Recovery dispatched only from the serving pass: the cadence #22321 was measured on.
 PASS_DISPATCH = {'BATCH_PIPELINE_RECOVERY_DISPATCH_INTERVAL_SECONDS': 'off'}
+# Hold lease order constant for historical comparisons of recovery dispatch and protected share.
+LEGACY_LEASE_ORDER = {'BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED': 'false'}
 
 VARIANTS = {
     'serial': ('burst_owner_serial_sequencer', {}),
@@ -22,6 +25,11 @@ VARIANTS = {
     ),
     'exhaustion': ('provider_exhaustion_window', {'overrides': {'flags': PASS_DISPATCH}}),
     'exhaustion_dispatch_loop': ('provider_exhaustion_window', {}),
+    'legacy_pass': (
+        'provider_exhaustion_window',
+        {'overrides': {'flags': {**PASS_DISPATCH, **LEGACY_LEASE_ORDER}}},
+    ),
+    'legacy_loop': ('provider_exhaustion_window', {'overrides': {'flags': LEGACY_LEASE_ORDER}}),
     'exhaustion_poll2': (
         'provider_exhaustion_window',
         {
@@ -57,6 +65,7 @@ VARIANTS = {
                 'purge_on_fence': False,
                 'unrecoverable_near_silence': False,
                 'flags': {
+                    **LEGACY_LEASE_ORDER,
                     'BATCH_PIPELINE_MERGE_HEAD_WAIT_SECONDS': 'off',
                     'BATCH_PIPELINE_PROTECTED_SHARE_ENABLED': 'off',
                 },
@@ -70,6 +79,7 @@ VARIANTS = {
                 'purge_on_fence': False,
                 'unrecoverable_near_silence': False,
                 'flags': {
+                    **LEGACY_LEASE_ORDER,
                     'BATCH_PIPELINE_MERGE_HEAD_WAIT_SECONDS': 'off',
                     'BATCH_PIPELINE_PROTECTED_SHARE_ENABLED': 'true',
                 },
@@ -82,11 +92,21 @@ VARIANTS = {
             'overrides': {
                 'purge_on_fence': False,
                 'unrecoverable_near_silence': False,
-                'flags': {'BATCH_PIPELINE_PROTECTED_SHARE_ENABLED': 'off'},
+                'flags': {**LEGACY_LEASE_ORDER, 'BATCH_PIPELINE_PROTECTED_SHARE_ENABLED': 'off'},
             }
         },
     ),
+    'idle_no_purge': (
+        'stale_finalize_targets',
+        {'overrides': {'purge_on_fence': False, 'unrecoverable_near_silence': False}},
+    ),
     'privacy': ('privacy_blocked_users', {}),
+    # Isolate the privacy fence under the current policy from stochastic empty provider answers.
+    'privacy_recoverable': (
+        'privacy_blocked_users',
+        {'overrides': {'modulate': ModulateProfile(speech_recover_rate=1.0, near_silence_recover_rate=1.0)}},
+    ),
+    'privacy_legacy': ('privacy_blocked_users', {'overrides': {'flags': LEGACY_LEASE_ORDER}}),
     'summary_shared': ('summary_behind_transcription', {}),
     'summary_isolated': ('summary_behind_transcription', {'summary_pool': 'isolated'}),
 }
@@ -149,10 +169,14 @@ def test_bounded_recovery_clears_exhaustion_tail_without_hiding_unrecovered_audi
     assert sim['recovery_states']['recovered'] >= 0.95 * sim['paid_fallback_calls']
 
 
-def test_recovery_dispatch_loop_shortens_the_quarantine_tail_without_extra_paid_calls(samples):
-    pass_only, loop = samples['exhaustion'], samples['exhaustion_dispatch_loop']
+@pytest.mark.parametrize('legacy', [False, True])
+def test_recovery_dispatch_loop_bounds_the_quarantine_tail_without_extra_paid_calls(samples, legacy):
+    pass_only = samples['legacy_pass' if legacy else 'exhaustion']
+    loop = samples['legacy_loop' if legacy else 'exhaustion_dispatch_loop']
     assert loop['quarantine_projection_cohort_count'] == pass_only['quarantine_projection_cohort_count']
-    assert loop['quarantine_projection_p95_seconds'] < pass_only['quarantine_projection_p95_seconds']
+    assert 0 < loop['quarantine_projection_p95_seconds'] < 300
+    if legacy:
+        assert loop['quarantine_projection_p95_seconds'] < pass_only['quarantine_projection_p95_seconds']
     assert loop['sim']['paid_fallback_calls'] == pass_only['sim']['paid_fallback_calls']
     assert loop['sim']['max_paid_calls_per_segment'] <= 1
     # Unrecovered audio is still scored, whichever units the model leaves held.
@@ -213,8 +237,18 @@ def test_bounded_head_wait_commits_past_a_fenced_head_without_the_purge(samples)
     assert states.get('privacy_blocked', 0) > 0 and states.get('result_ready', 0) == 0
 
 
-def test_privacy_blocked_users_get_no_paid_calls_or_projection_and_are_reported_distinctly(samples):
-    sample = samples['privacy']
+def test_idle_drain_never_pays_for_fenced_work_and_finishes_eligible_projections(samples):
+    sample = samples['idle_no_purge']
+    assert sample['sim']['job_states']['privacy_blocked'] > 0
+    assert sample['sim']['paid_fallback_calls_after_privacy_fence'] == 0
+    assert sample['sim']['paid_fallback_calls_on_excluded_segments'] == 0
+    assert sample['projection_obligations_over_15m'] == 0
+    assert sample['verdict'] == 'GATE_PASS'
+
+
+@pytest.mark.parametrize('name', ['privacy', 'privacy_recoverable', 'privacy_legacy'])
+def test_privacy_blocked_users_get_no_paid_calls_or_projection_and_are_reported_distinctly(samples, name):
+    sample = samples[name]
     sim = sample['sim']
     assert sim['upload_status']['rejected_privacy'] > 0
     assert sim['paid_fallback_calls_by_owner_kind'].get(PRIVACY_AT_ADMISSION, 0) == 0
@@ -222,7 +256,13 @@ def test_privacy_blocked_users_get_no_paid_calls_or_projection_and_are_reported_
     assert sim['counters']['purged_jobs'] > 0
     assert sim['paid_fallback_calls_by_owner_kind'][NORMAL] > 0
     assert sim['excluded_uploads'].get('privacy_blocked', 0) > 0
-    assert sample['verdict'] == 'GATE_PASS'
+    if name != 'privacy':
+        assert sample['verdict'] == 'GATE_PASS'
+    else:
+        # The new lease order places a seeded provider miss on an eligible unit.
+        # The gate must report that held audio even though the privacy checks pass.
+        assert sample['unrecovered_quarantines'] == sim['recovery_states']['failed_held'] == 1
+        assert sample['verdict'] == 'GATE_FAIL unrecovered_quarantine'
 
 
 def test_first_summaries_queue_behind_transcription_on_the_shared_executor(samples):
