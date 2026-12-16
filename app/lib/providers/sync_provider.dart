@@ -189,6 +189,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
   /// A publication withheld in the background, delivered once on return to the foreground.
   bool _notifyDeferred = false;
+  bool _walViewsDeferred = false; // A locked refresh skipped the views; resume rebuilds them once.
 
   @visibleForTesting
   bool get hasDeferredNotification => _notifyDeferred;
@@ -211,7 +212,8 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   void _onForegroundChanged() {
     if (_isDisposed || !_foreground) return;
     _backlogPacing.end();
-    if (_walUpdateTimer != null && _walUpdatePending) {
+    if (_walViewsDeferred) _walUpdatePending = true;
+    if (_walUpdatePending) {
       // A background-length debounce must not hold the first visible frame.
       _walUpdateTimer?.cancel();
       _walUpdateTimer = null;
@@ -866,6 +868,15 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       if (!_isCurrent(generation)) return;
       _allWals = wals;
       if (_isLegacySdReadError && _deviceSyncs?.hasLegacySdReadRejection == false) _syncState = _syncState.toIdle();
+      // Locked: skip the display and stall views (the drain reads [_allWals]); resume rebuilds them (SCA-9445).
+      if (!_foreground) {
+        _walViewsDeferred = true;
+        _isLoadingWals = false;
+        _publishSyncedCompletions(generation);
+        notifyListeners();
+        return;
+      }
+      _walViewsDeferred = false;
       Logger.debug('SyncProvider: Loaded ${_allWals.length} WALs (${missingWals.length} missing)');
       // Upload-stall attention counts recordings, not WAL fragments: capture
       // writes ~1-minute fragments and other UI paths collapse them with
