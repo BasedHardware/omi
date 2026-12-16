@@ -8,6 +8,7 @@ import queue
 import ssl
 import threading
 import time
+from typing import cast
 from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import Request
@@ -133,22 +134,66 @@ class _KeepAlivePool:
                     pass
 
 
+def _https_base(url: str) -> str:
+    parsed = urlsplit(url)
+    if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.query or parsed.fragment:
+        raise ValueError('explicit HTTPS batch service URL required')
+    return url.rstrip('/')
+
+
 class ComputeClient:
-    def __init__(self, base_url: str, audience: str, stage: str, *, token=None, send=None):
-        parsed = urlsplit(base_url)
-        if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.query or parsed.fragment:
-            raise ValueError('explicit HTTPS batch service URL required')
+    def __init__(
+        self,
+        base_url: str,
+        audience: str,
+        stage: str,
+        *,
+        token=None,
+        send=None,
+        admission_url: str = '',
+        admission_token=None,
+    ):
+        self.base_url = _https_base(base_url)
         if not audience or stage not in {'prod', 'dev'}:
             raise ValueError('explicit worker audience and runtime stage required')
-        self.url = base_url.rstrip('/') + '/v2/batch-pipeline/authorize-compute'
-        self.base_url = base_url.rstrip('/')
+        # Only authorize-compute may move to another host, whose OIDC audience is its URL (SCA-5987
+        # Track 1A). Every other worker RPC stays on base_url with the worker audience.
+        admission_base = _https_base(admission_url) if admission_url else self.base_url
+        self.url = admission_base + '/v2/batch-pipeline/authorize-compute'
+        self.speculative_url = admission_base + '/v2/batch-pipeline/authorize-compute-speculative'
+        self.admission_audience = admission_base if admission_url else audience
         self.audience, self.stage = audience, stage
         self._token_source = token or (lambda: fetch_id_token(GoogleRequest(), audience))
         # One thread-safe stdlib keep-alive pool per worker authority.
         self._pool = _KeepAlivePool(maxsize=8)
         self._send = send
         self._token, self._refresh_at = '', 0.0
+        # A separate token cache only when admission needs another audience.
+        self._admission_source = None
+        if self.admission_audience != audience:
+            self._admission_source = admission_token or (
+                lambda: fetch_id_token(GoogleRequest(), self.admission_audience)
+            )
+        self._admission_token, self._admission_refresh_at = '', 0.0
         self._lock = threading.Lock()
+
+    def _admission_bearer(self) -> str:
+        with self._lock:
+            if self._admission_source is None:
+                if time.monotonic() >= self._refresh_at:
+                    self._token = self._token_source()
+                    self._refresh_at = time.monotonic() + 300
+                return cast(str, self._token)
+            if time.monotonic() >= self._admission_refresh_at:
+                self._admission_token = cast(str, self._admission_source())
+                self._admission_refresh_at = time.monotonic() + 300
+            return self._admission_token
+
+    def _expire_admission_bearer(self) -> None:
+        if self._admission_source is None:
+            self._refresh_at = 0.0
+        else:
+            self._admission_refresh_at = 0.0
 
     def _post(self, request, *, timeout, retry_stale_socket: bool = False):
         if self._send is not None:
@@ -183,11 +228,7 @@ class ComputeClient:
         raise AssertionError('unreachable')
 
     def __call__(self, leases: list[LeasedWork]) -> dict:
-        with self._lock:
-            if time.monotonic() >= self._refresh_at:
-                self._token = self._token_source()
-                self._refresh_at = time.monotonic() + 300
-            token = self._token
+        token = self._admission_bearer()
         body = {
             'stage': self.stage,
             'leases': [{'segment_id': lease.item.segment_id, 'token': lease.token} for lease in leases],
@@ -233,8 +274,54 @@ class ComputeClient:
                 raise InvalidReceipt('invalid spend admission hold receipt')
             return result
         except Exception:
-            self._refresh_at = 0.0
+            self._expire_admission_bearer()
             raise
+
+    def speculative(self, leases: list[LeasedWork]) -> dict | None:
+        """SCA-5987 PR B: write-free early recheck. None unless the server acknowledged it.
+
+        A server without the route answers non-200 (404) and ran no policy; a 200 without
+        the echoed ``speculative: true`` is never trusted as a receipt either. Returns
+        ``{'allowed': [...], 'sync_required': [...]}`` restricted to these leases.
+        """
+        token = self._admission_bearer()
+        body = {
+            'stage': self.stage,
+            'leases': [{'segment_id': lease.item.segment_id, 'token': lease.token} for lease in leases],
+        }
+        request = Request(
+            self.speculative_url,
+            data=json.dumps(body).encode(),
+            method='POST',
+            headers={
+                'Content-Type': 'application/json',
+                'Authorization': f'Bearer {token}',
+                'X-Omi-Admission-Seconds': str(ADMISSION_DEADLINE_SECONDS),
+            },
+        )
+        try:
+            with self._post(request, timeout=AUTHORIZE_TIMEOUT_SECONDS, retry_stale_socket=True) as response:
+                raw = response.read(65537)
+        except OSError as error:
+            if str(error).startswith('compute HTTP 404'):
+                return None
+            self._expire_admission_bearer()
+            raise
+        if len(raw) > 65536:
+            raise InvalidReceipt('oversized speculative admission response')
+        try:
+            result = json.loads(raw)
+        except (ValueError, UnicodeError, RecursionError):
+            raise InvalidReceipt('invalid speculative admission JSON') from None
+        if not isinstance(result, dict) or result.get('speculative') is not True:
+            return None
+        identities = {lease.item.segment_id for lease in leases}
+        allowed, sync = result.get('allowed'), result.get('sync_required')
+        if not isinstance(allowed, list) or not isinstance(sync, list):
+            raise InvalidReceipt('invalid speculative admission receipt')
+        if any(not isinstance(value, str) or value not in identities for value in allowed + sync):
+            raise InvalidReceipt('foreign speculative admission receipt')
+        return {'allowed': allowed, 'sync_required': sync}
 
     def shadow_recover(self, segment_id: str) -> dict:
         with self._lock:
@@ -323,6 +410,7 @@ def from_env() -> ComputeClient:
         os.getenv('BATCH_PIPELINE_API_URL', '').strip(),
         os.getenv('BATCH_PIPELINE_WORKER_AUDIENCE', '').strip(),
         os.getenv('OMI_ENV_STAGE', '').strip().lower(),
+        admission_url=os.getenv('BATCH_PIPELINE_ADMISSION_API_URL', '').strip(),
     )
 
 

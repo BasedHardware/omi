@@ -8,7 +8,11 @@ import sys
 import tempfile
 import unittest
 
-SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "ops" / "reconcile_listen_neg_zones.py"
+import yaml
+
+REPO = Path(__file__).resolve().parents[3]
+SCRIPT = REPO / "backend" / "scripts" / "ops" / "reconcile_listen_neg_zones.py"
+WORKFLOW = REPO / ".github" / "workflows" / "gcp_backend_listen_helm.yml"
 NEG_NAME = "prod-backend-listen-neg"
 ZONES = ("us-central1-a", "us-central1-b", "us-central1-c", "us-central1-f")
 
@@ -65,6 +69,10 @@ if args[:3] == ["compute", "network-endpoint-groups", "list"]:
 elif args[:3] == ["compute", "backend-services", "describe"]:
     if os.environ.get("FAKE_DESCRIBE_HANG"):
         time.sleep(60)
+    if os.environ.get("FAKE_DESCRIBE_MISSING"):
+        print("ERROR: (gcloud.compute.backend-services.describe) Could not fetch resource:\n"
+              " - The resource 'projects/based-hardware/global/backendServices/x' was not found", file=sys.stderr)
+        sys.exit(1)
     attached_zones = ["us-central1-a", "us-central1-b"]
     if os.environ.get("FAKE_ALL_ATTACHED"):
         attached_zones = ["us-central1-a", "us-central1-b", "us-central1-c", "us-central1-f"]
@@ -80,7 +88,22 @@ elif args[:3] == ["compute", "backend-services", "describe"]:
     ]
     if os.environ.get("FAKE_DISAGREE_TRAFFIC") and len(backends) > 1:
         backends[1]["trafficDuration"] = "SHORT"
-    print(json.dumps({"backends": backends}))
+    doc = {"backends": backends}
+    draining = os.environ.get("FAKE_DRAINING")
+    if draining == "null":
+        doc["connectionDraining"] = {}
+    elif draining is not None:
+        doc["connectionDraining"] = {"drainingTimeoutSec": int(draining)}
+    print(json.dumps(doc))
+elif args[:3] == ["compute", "backend-services", "update"]:
+    if os.environ.get("FAKE_UPDATE_MODE") == "permission-denied":
+        print(
+            "Required 'compute.backendServices.update' permission for "
+            "'projects/based-hardware/global/backendServices/custom-domains-api-omi-me-backend-listen-49a4-be' "
+            "raw-resource-id",
+            file=sys.stderr,
+        )
+        sys.exit(1)
 elif args[:3] == ["compute", "backend-services", "add-backend"]:
     if os.environ.get("FAKE_ADD_MODE") == "permission-denied":
         print(
@@ -308,6 +331,168 @@ class ReconcileListenNegZonesTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("disagree on balancing settings or traffic duration", result.stderr)
         self.assertFalse(any("add-backend" in call for call in self._gcloud_calls()))
+
+    def _drain(self, *extra_args, draining=None, update_mode=None, missing=False):
+        env = os.environ.copy()
+        env["PATH"] = f"{self.bin_dir}{os.pathsep}{env.get('PATH', '')}"
+        env["FAKE_GCLOUD_LOG"] = str(self.log_path)
+        if draining is not None:
+            env["FAKE_DRAINING"] = str(draining)
+        if update_mode:
+            env["FAKE_UPDATE_MODE"] = update_mode
+        if missing:
+            env["FAKE_DESCRIBE_MISSING"] = "1"
+        return subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT),
+                "--project",
+                "based-hardware",
+                "--backend-service",
+                "custom-domains-api-omi-me-backend-listen-49a4-be",
+                *extra_args,
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+
+    def _updates(self):
+        if not self.log_path.exists():
+            return []
+        return [call for call in self._gcloud_calls() if call[:3] == ["compute", "backend-services", "update"]]
+
+    def test_raises_missing_zero_or_low_draining_to_the_floor(self):
+        for draining in (None, "null", 0, 120):
+            with self.subTest(draining=draining):
+                self.log_path.unlink(missing_ok=True)
+                result = self._drain("--draining-only", "--min-draining-timeout", "300", draining=draining)
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                calls = self._gcloud_calls()
+                self.assertEqual(calls[0][:3], ["compute", "backend-services", "describe"])
+                self.assertEqual(
+                    self._updates(),
+                    [
+                        [
+                            "compute",
+                            "backend-services",
+                            "update",
+                            "custom-domains-api-omi-me-backend-listen-49a4-be",
+                            "--global",
+                            "--connection-draining-timeout=300",
+                            "--project=based-hardware",
+                            "--quiet",
+                        ]
+                    ],
+                )
+                self.assertIn("-> 300s", result.stdout)
+
+    def test_never_lowers_an_equal_or_higher_draining_timeout(self):
+        for draining in (300, 600):
+            with self.subTest(draining=draining):
+                self.log_path.unlink(missing_ok=True)
+                result = self._drain("--draining-only", "--min-draining-timeout", "300", draining=draining)
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"connection draining {draining}s >= 300s; unchanged", result.stdout)
+                self.assertEqual(self._updates(), [])
+
+    def test_draining_only_never_reads_kubernetes_or_negs(self):
+        (self.bin_dir / "kubectl").unlink()
+        result = self._drain("--draining-only", "--min-draining-timeout", "300", draining=0)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any("network-endpoint-groups" in call for call in self._gcloud_calls()))
+
+    def test_dry_run_reports_without_updating(self):
+        result = self._drain("--draining-only", "--min-draining-timeout", "300", "--dry-run", draining=0)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("dry-run: would raise connection draining 0s -> 300s", result.stdout)
+        self.assertEqual(self._updates(), [])
+
+    def test_update_permission_denied_names_the_update_permission(self):
+        result = self._drain(
+            "--draining-only", "--min-draining-timeout", "300", draining=0, update_mode="permission-denied"
+        )
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("compute.backendServices.update", result.stderr)
+        self.assertIn(
+            "projects/based-hardware/global/backendServices/custom-domains-api-omi-me-backend-listen-49a4-be",
+            result.stderr,
+        )
+        self.assertNotIn("raw-resource-id", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_missing_backend_needs_allow_missing(self):
+        allowed = self._drain("--draining-only", "--min-draining-timeout", "300", "--allow-missing", missing=True)
+        self.assertEqual(allowed.returncode, 0, allowed.stderr)
+        self.assertIn("backend service not found", allowed.stdout)
+
+        refused = self._drain("--draining-only", "--min-draining-timeout", "300", missing=True)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("backend service read failed", refused.stderr)
+        self.assertEqual(self._updates(), [])
+
+    def test_draining_only_requires_a_positive_floor(self):
+        for extra in ((), ("--min-draining-timeout", "0")):
+            with self.subTest(extra=extra):
+                result = self._drain("--draining-only", *extra, draining=0)
+                self.assertEqual(result.returncode, 1)
+                self.assertFalse(self.log_path.exists())
+
+    def test_full_reconcile_also_enforces_the_floor_when_given(self):
+        result = self._run("--min-draining-timeout", "300")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self._updates()), 1)
+        self.assertEqual(len([call for call in self._gcloud_calls() if "add-backend" in call]), 2)
+
+    def test_full_reconcile_without_the_floor_never_updates_draining(self):
+        result = self._run()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self._updates(), [])
+
+
+class ListenDrainingWorkflowContractTest(unittest.TestCase):
+    STEP = "Enforce prod listen LB connection draining timeout"
+
+    def test_draining_floor_runs_after_auth_and_before_every_listen_roll(self):
+        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        steps = workflow["jobs"]["helm-upgrade"]["steps"]
+        names = [step.get("name") for step in steps]
+        index = names.index(self.STEP)
+        for earlier in ("Google Auth (prod WIF)", "Set up gcloud"):
+            self.assertLess(names.index(earlier), index)
+        for later in (
+            "Run the protected weighted Listen rollout",
+            "Upgrade backend-listen Helm chart",
+            "Roll back backend-listen Helm release",
+            "Replace only the admitted Listen image",
+        ):
+            self.assertGreater(names.index(later), index)
+
+        step = steps[index]
+        condition = step["if"]
+        self.assertIn("github.event.inputs.environment == 'prod'", condition)
+        self.assertIn("(github.event.inputs.mode || 'deploy') == 'deploy'", condition)
+        for mode in ("weighted", "image-only", "rollback"):
+            self.assertIn(f"inputs.mode == '{mode}'", condition)
+        self.assertEqual(step["continue-on-error"], "${{ inputs.mode == 'rollback' }}")
+        script = step["run"]
+        self.assertEqual(script.count("--draining-only --min-draining-timeout 300"), 2)
+        self.assertIn("--backend-service custom-domains-api-omi-me-backend-listen-49a4-be", script)
+        self.assertIn("--backend-service custom-domains-api-omi-me-backend-listen-slot-b-49a4-be", script)
+        self.assertLess(script.index("listen-49a4-be"), script.index("slot-b-49a4-be"))
+
+    def test_floor_matches_the_chart_drain_contract(self):
+        for env in ("prod", "dev"):
+            values = (
+                REPO / "backend" / "charts" / "backend-listen" / f"{env}_omi_backend_listen_values.yaml"
+            ).read_text()
+            self.assertIn("connectionDraining.drainingTimeoutSec >= 300", values)
 
 
 if __name__ == "__main__":

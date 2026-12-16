@@ -51,7 +51,7 @@ def cluster(tmp_path):
                                 'image': 'example.invalid/worker@sha256:' + str(i) * 64,
                                 'env': [
                                     deepcopy(ALLOWLIST_REF),
-                                    {'name': carrier.DEPTH, 'value': '3'},
+                                    {'name': carrier.DEPTH, 'value': '4'},
                                 ],
                             }
                         ]
@@ -216,7 +216,7 @@ def test_connected_render_and_carrier_preview_never_print_live_allowlist(cluster
     assert SYNTHETIC_UID not in output and 'differentSyntheticAccountId' not in output
 
     live.update(expected)
-    rollback = render(kubeconfig, *preview_flags, '--set', 'worker.pipelineDepth=3')
+    rollback = render(kubeconfig, *preview_flags, '--set', 'worker.pipelineDepth=4')
     assert rollback.returncode == 0, rollback.stderr
     assert SYNTHETIC_UID not in rollback.stdout + rollback.stderr
     patch, _ = carrier.plan(live, carrier.preview(yaml.safe_load(rollback.stdout)))

@@ -11,6 +11,7 @@ from google.cloud import firestore
 import json
 
 from database import memory_ledger, review_store as store
+from database.legal_holds import DestructiveOperationInProgress
 from database.review_field_states import read_field_state, write_field_state
 from database.read_boundary import parse_payload_strict
 from models.transcript_segment import legacy_conversation_segment_id
@@ -18,7 +19,7 @@ from models.review import ReviewChange, ChangeRef
 from models.client_processing import PROJECTION_FAMILY_FIELDS
 from utils.conversations.transcript_hash import transcript_sha256_for_binding
 from models.review_context import build_context, question_source
-from utils.review_projection import sync_conversations, sync_transcript_chunks
+from utils.review_projection import repair_user_segment_vectors, sync_conversations, sync_transcript_chunks
 from utils.agent_capabilities.transcripts import original_fingerprint, apply_entries
 
 
@@ -36,6 +37,7 @@ def record_change(
     expected_records,
     expected_document,
     authority='dream',
+    sync_search=True,
     firestore_client=None
 ):
     if authority not in {'user', 'dream'}:
@@ -144,11 +146,16 @@ def record_change(
         )
     except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
         raise store.ReviewConflict('Transcript unavailable') from None
+    if sync_search:
+        _sync_search(uid, conversation_id, database)
+    return parse_payload_strict(ReviewChange, result['change'], document_path=journal.path)
+
+
+def _sync_search(uid, conversation_id, database):
     sync_conversations(
         uid, [{'collection': 'conversations', 'document_id': conversation_id}], firestore_client=database
     )
     sync_transcript_chunks(uid, conversation_id, firestore_client=database)
-    return parse_payload_strict(ReviewChange, result['change'], document_path=journal.path)
 
 
 def set_undone(uid, change_id, undone):
@@ -309,6 +316,11 @@ def edit_user_segment(uid, conversation_id, segment_id, text, *, firestore_clien
         index, segment = selected
         before = segment.get('text', '')
         if before == text:
+            # A previous request may have committed but lost its post-response retry.
+            if raw.get('has_user_transcript_corrections') and not repair_user_segment_vectors(
+                uid, conversation_id, firestore_client=database
+            ):
+                return 'vectors_pending'
             return 'ok'
         now = datetime.now(timezone.utc)
         change_id = str(uuid4())
@@ -362,9 +374,11 @@ def edit_user_segment(uid, conversation_id, segment_id, text, *, firestore_clien
                 expected_records=None,
                 expected_document=expected,
                 authority='user',
+                sync_search=False,
                 firestore_client=database,
             )
-            return 'ok'
+        except DestructiveOperationInProgress:
+            return 'account_gate_busy'
         except store.ReviewConflict:
             if _attempt == 2:
                 return 'conflict'
@@ -372,4 +386,11 @@ def edit_user_segment(uid, conversation_id, segment_id, text, *, firestore_clien
             if str(error) == 'dream_transcript_overlay_budget':
                 return 'correction_limit'
             raise
+        else:
+            # The ledger and correction are durable. Only the projection may be retried.
+            try:
+                _sync_search(uid, conversation_id, database)
+            except DestructiveOperationInProgress:
+                return 'vectors_pending'
+            return 'ok'
     raise AssertionError('unreachable transcript retry')

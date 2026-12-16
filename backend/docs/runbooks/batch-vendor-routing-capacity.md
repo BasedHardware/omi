@@ -161,7 +161,7 @@ Current operator checklist:
    the pool's total minimum 6,
    the Deployment strategy RollingUpdate with `maxSurge: 0`, and at least 6 Ready
    on-demand L4 nodes. If workers are Pending on an L4 stockout, a roll still keeps
-   its nodes, but prefer to wait: a hung drain holds that slot for up to 1500 s, and
+   its nodes, but prefer to wait: a hung drain holds that slot for up to 480 s, and
    a rollout that waits for every desired replica does not finish while a worker is Pending.
 2. Use the preserve-live path for image rolls. For a full Helm roll, check the
    rendered HPA ceiling against the pool's total maximum before applying it.

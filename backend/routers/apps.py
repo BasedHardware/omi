@@ -191,7 +191,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(route_class=MultipartMaxPartSizeRoute)
 
-_MCP_PUBLICATION_REVIEW = {'approved': False, 'status': 'under-review'}
+_PUBLICATION_REVIEW = {'approved': False, 'status': 'under-review'}
 _CHAT_TOOL_LIST = TypeAdapter(List[ChatTool])
 
 
@@ -227,16 +227,40 @@ def _prepare_owner_app_update(app: dict, updates: dict) -> None:
             updates.pop('private', None)
             private = app.get('private')
         if not private and (app.get('private') or _chat_tools_changed(app, updates)):
-            updates.update(_MCP_PUBLICATION_REVIEW)
+            updates.update(_PUBLICATION_REVIEW)
     elif has_mcp_integration(updates):
-        updates.update(_MCP_PUBLICATION_REVIEW)
+        updates.update(_PUBLICATION_REVIEW)
+
+
+def _prepare_catalog_tool_review(app: dict, updates: dict) -> None:
+    """Compare the final tool definitions after resolving any manifest endpoints."""
+    if not app.get('approved') or updates.get('private', app.get('private')) or 'approved' in updates:
+        return
+    if _chat_tools_changed(app, updates):
+        updates.update(_PUBLICATION_REVIEW)
+
+
+def _invalidate_catalog_update(app: dict, updates: dict) -> None:
+    if app.get('approved') and not app.get('private'):
+        invalidate_approved_apps_cache()
+    if app.get('is_popular') and (
+        'approved' in updates or 'is_popular' in updates or ('private' in updates and has_mcp_integration(app))
+    ):
+        invalidate_popular_apps_cache()
+    delete_app_cache_by_id(updates['id'])
+
+
+def _unlist_private_popular(app: dict, updates: dict) -> None:
+    """A popular app that becomes private leaves the popular list."""
+    if updates.get('private') is True and app.get('is_popular'):
+        updates['is_popular'] = False
 
 
 async def _apply_discovered_tools(app_data: dict, update_dict: dict) -> None:
     """Write re-discovered tools; a changed list on a public app goes back to review."""
     review = not app_data.get('private') and _chat_tools_changed(app_data, update_dict)
     if review:
-        update_dict.update(_MCP_PUBLICATION_REVIEW)
+        update_dict.update(_PUBLICATION_REVIEW)
     await run_blocking(db_executor, update_app_in_db, update_dict)
     await run_blocking(db_executor, delete_app_cache_by_id, update_dict['id'])
     if review:
@@ -546,32 +570,31 @@ def _process_chat_tools_manifest(external_integration: dict, app_dict: dict) -> 
     if not manifest_result:
         return app_dict
 
-    fetched_tools = manifest_result.get('tools')
-    if fetched_tools:
-        # Resolve relative endpoints to absolute URLs
-        base_url = (external_integration.get('app_home_url') or '').rstrip('/')
-        if base_url:
-            for tool in fetched_tools:
-                endpoint = tool.get('endpoint', '')
-                if endpoint.startswith('/') and not endpoint.startswith('//'):
-                    tool['endpoint'] = f"{base_url}{endpoint}"
-        app_dict['chat_tools'] = fetched_tools
-
-    # Store chat_messages config in external_integration
-    chat_messages = manifest_result.get('chat_messages')
-    if 'external_integration' not in app_dict:
-        app_dict['external_integration'] = {}
-    if chat_messages:
-        app_dict['external_integration']['chat_messages_enabled'] = chat_messages.get('enabled', False)
-        app_dict['external_integration']['chat_messages_target'] = chat_messages.get('target', 'app')
-        app_dict['external_integration']['chat_messages_notify'] = chat_messages.get('notify', False)
-    else:
-        # Reset all chat_messages fields to defaults when not in manifest
-        app_dict['external_integration']['chat_messages_enabled'] = False
-        app_dict['external_integration']['chat_messages_target'] = 'app'
-        app_dict['external_integration']['chat_messages_notify'] = False
-
+    _apply_manifest_tools(external_integration, manifest_result, app_dict)
+    app_dict.setdefault('external_integration', {}).update(_manifest_message_settings(manifest_result))
     return app_dict
+
+
+def _apply_manifest_tools(external_integration: dict, manifest_result: dict, updates: dict) -> None:
+    tools = manifest_result.get('tools')
+    if not tools:
+        return
+    base_url = (external_integration.get('app_home_url') or '').rstrip('/')
+    if base_url:
+        for tool in tools:
+            endpoint = tool.get('endpoint', '')
+            if endpoint.startswith('/') and not endpoint.startswith('//'):
+                tool['endpoint'] = f"{base_url}{endpoint}"
+    updates['chat_tools'] = tools
+
+
+def _manifest_message_settings(manifest_result: dict) -> dict:
+    messages = manifest_result.get('chat_messages') or {}
+    return {
+        'chat_messages_enabled': messages.get('enabled', False),
+        'chat_messages_target': messages.get('target', 'app'),
+        'chat_messages_notify': messages.get('notify', False),
+    }
 
 
 def _get_categories():
@@ -1278,23 +1301,21 @@ def update_app(
         update_dict.setdefault('disabled_at', '')
         update_dict.setdefault('disabled_failure_duration_hours', 0)
 
+    _prepare_catalog_tool_review(app, update_dict)
+    _unlist_private_popular(app, update_dict)
     update_app_in_db(update_dict)
+    try:
+        upsert_app_payment_link(
+            app_id,
+            data.get('is_paid', False),
+            data.get('price'),
+            data.get('payment_plan'),
+            uid,
+            previous_price=app.get("price", 0),
+        )
+    finally:
+        _invalidate_catalog_update(app, update_dict)
 
-    # payment link
-    upsert_app_payment_link(
-        app_id,
-        data.get('is_paid', False),
-        data.get('price'),
-        data.get('payment_plan'),
-        uid,
-        previous_price=app.get("price", 0),
-    )
-
-    if app['approved'] and (app['private'] is None or app['private'] is False):
-        invalidate_approved_apps_cache()
-    if ('private' in update_dict or 'approved' in update_dict) and app.get('is_popular') and has_mcp_integration(app):
-        invalidate_popular_apps_cache()
-    delete_app_cache_by_id(app_id)
     return {'status': 'ok'}
 
 
@@ -1325,37 +1346,15 @@ def refresh_app_manifest(app_id: str, uid: str = Depends(auth.get_current_user_u
         raise HTTPException(status_code=502, detail='Failed to fetch manifest from external URL')
 
     update_dict = {'id': app_id, 'updated_at': datetime.now(timezone.utc)}
+    _apply_manifest_tools(external_integration, manifest_result, update_dict)
+    for key, value in _manifest_message_settings(manifest_result).items():
+        update_dict[f'external_integration.{key}'] = value
 
-    fetched_tools = manifest_result.get('tools')
-    if fetched_tools:
-        base_url = (external_integration.get('app_home_url') or '').rstrip('/')
-        if base_url:
-            for tool in fetched_tools:
-                endpoint = tool.get('endpoint', '')
-                if endpoint.startswith('/') and not endpoint.startswith('//'):
-                    tool['endpoint'] = f"{base_url}{endpoint}"
-        update_dict['chat_tools'] = fetched_tools
-
-    chat_messages = manifest_result.get('chat_messages')
-    ext_int_update = {}
-    if chat_messages:
-        ext_int_update['chat_messages_enabled'] = chat_messages.get('enabled', False)
-        ext_int_update['chat_messages_target'] = chat_messages.get('target', 'app')
-        ext_int_update['chat_messages_notify'] = chat_messages.get('notify', False)
-    else:
-        ext_int_update['chat_messages_enabled'] = False
-        ext_int_update['chat_messages_target'] = 'app'
-        ext_int_update['chat_messages_notify'] = False
-    update_dict.update({f'external_integration.{key}': value for key, value in ext_int_update.items()})
-
+    _prepare_catalog_tool_review(app, update_dict)
     update_app_in_db(update_dict)
+    _invalidate_catalog_update(app, update_dict)
 
-    if app['approved'] and (app['private'] is None or app['private'] is False):
-        invalidate_approved_apps_cache()
-    delete_app_cache_by_id(app_id)
-
-    tools_count = len(fetched_tools) if fetched_tools else 0
-    return {'status': 'ok', 'tools_count': tools_count}
+    return {'status': 'ok', 'tools_count': len(update_dict.get('chat_tools', []))}
 
 
 @router.delete('/v1/apps/{app_id}', tags=['v1'], response_model=AppMutationResponse)
@@ -1370,6 +1369,18 @@ def delete_app(app_id: str, uid: str = Depends(auth.get_current_user_uid)):
         invalidate_approved_apps_cache()
     delete_app_cache_by_id(app_id)
     return {'status': 'ok'}
+
+
+# Fields only the app owner may read; other viewers get None. Chat and persona
+# prompts stay readable: the desktop client applies them when chatting with the app.
+_OWNER_ONLY_APP_FIELDS = (
+    'email',
+    'memory_prompt',
+    'money_made',
+    'payment_product_id',
+    'payment_price_id',
+    'payment_link_id',
+)
 
 
 @router.get('/v1/apps/{app_id}', tags=['v1'], response_model=App)
@@ -1387,6 +1398,9 @@ def get_app_details(
     if app.private is not None:
         if app.private and app.uid != uid:
             raise HTTPException(status_code=403, detail='You are not authorized to view this app')
+    if app.uid != uid:
+        for field in _OWNER_ONLY_APP_FIELDS:
+            setattr(app, field, None)
 
     # is user paid
     app.is_user_paid = get_is_user_paid_app(app.id, uid)
@@ -1627,7 +1641,9 @@ def change_app_visibility(app_id: str, private: bool, uid: str = Depends(auth.ge
     if app_data and has_mcp_integration(app_data) and app.private and not private:
         # Older registrations marked private connections approved. Submit those
         # connections for review in the same write that changes their visibility.
-        update_app_in_db({'id': app_id, 'private': False, **_MCP_PUBLICATION_REVIEW})
+        update_app_in_db({'id': app_id, 'private': False, **_PUBLICATION_REVIEW})
+    elif private and app.is_popular is True:
+        update_app_in_db({'id': app_id, 'private': True, 'is_popular': False})
     else:
         update_app_visibility_in_db(app_id, private)
     # Toggling visibility of an approved app changes whether it appears in the public marketplace
@@ -1636,7 +1652,7 @@ def change_app_visibility(app_id: str, private: bool, uid: str = Depends(auth.ge
     # (issue #3783).
     if app.approved:
         invalidate_approved_apps_cache()
-    if app.is_popular and app_data and has_mcp_integration(app_data):
+    if app.is_popular is True and (private or (app_data and has_mcp_integration(app_data))):
         invalidate_popular_apps_cache()
     delete_app_cache_by_id(app_id)
     return {'status': 'ok'}
@@ -1992,9 +2008,11 @@ async def verify_twitter_ownership_tweet(
     if uses_existing_persona and persona_id:
         if '/' in persona_id:
             raise HTTPException(status_code=404, detail='Persona not found')
-        target = await run_blocking(db_executor, get_app_by_id_db, persona_id)
-        if not target or target.get('uid') != uid or 'persona' not in (target.get('capabilities') or []):
+        existing = await run_blocking(db_executor, get_persona_by_id_db, persona_id)
+        if not existing:
             raise HTTPException(status_code=404, detail='Persona not found')
+        if existing.get('uid') != uid:
+            raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
 
     # Verify handle
     if handle.startswith('@'):
@@ -2005,8 +2023,9 @@ async def verify_twitter_ownership_tweet(
     if res['verified']:
         if not uses_existing_persona:
             persona = await upsert_persona_from_twitter_profile(username, handle, uid)
-            if persona:
-                res['persona_id'] = persona['id']
+            if persona is None:
+                raise HTTPException(status_code=404, detail='Persona not found')
+            res['persona_id'] = persona['id']
         elif persona_id:
             if not await add_twitter_to_persona(handle, persona_id, uid):
                 raise HTTPException(status_code=404, detail='Persona not found')
@@ -2813,6 +2832,7 @@ def _set_app_moderation(app_id: str, *, approved: bool) -> None:
     if app is None:
         raise HTTPException(status_code=404, detail='App not found')
     invalidate_approved_apps_cache()
+    invalidate_popular_apps_cache()
     delete_app_cache_by_id(app_id)
     owner = app.get('uid')
     if not isinstance(owner, str) or not owner:

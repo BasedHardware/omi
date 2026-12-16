@@ -1,4 +1,6 @@
 replicaCount: 1
+# 15s preStop, then uvicorn finishes in-flight requests (30s gateway timeout).
+terminationGracePeriodSeconds: 90
 
 image:
   repository: nginx

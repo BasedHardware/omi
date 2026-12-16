@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "यामुळे {count} संभाषण एकात विलीन होतील. सर्व सामग्री विलीन आणि पुनः निर्मित केली जाईल.",
+    "mergeConversationsMessage": "यामुळे {count} संभाषणे एकात विलीन होतील. मूळ संभाषणे हटवली जातील आणि ती पुनर्संचयित करता येणार नाहीत.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "या कनेक्शनसाठी पुन्हा साइन इन करणे आवश्यक आहे.",
     "mcpConnectionFailed": "MCP सर्व्हरशी जोडणे अयशस्वी झाले",
     "authorizingMcpServer": "अधिकृत केत आहे…",
     "whereDidYouHearAboutOmi": "तू आमच्याकडे कसे आला?",
@@ -12075,6 +12076,9 @@
     "referralClaimShort": "मिळवा",
     "paymentDeclinedTitle": "तुमचे कार्ड नाकारले गेले",
     "paymentDeclinedMonthlyMessage": "कार्ड अपडेट करा, किंवा {plan} महिन्याला {price} मध्ये परत मिळवा",
+    "paymentDeclinedAutoMonthlyMessage": "तुमचे {yearly} चे वार्षिक पेमेंट पूर्ण झाले नाही. {date} रोजी किंवा त्यानंतर आम्ही तुम्हाला दरमहा {monthly} च्या मासिक प्लॅनवर हलवू. वार्षिक प्लॅनवर राहण्यासाठी तुमचे कार्ड अपडेट करा, किंवा {settings} मध्ये रद्द करा.",
+    "monthlyMoveTitle": "तुम्ही आता मासिक प्लॅनवर आहात",
+    "monthlyMoveMessage": "{date} रोजी {price} आकारले गेले आणि हे दरमहा नूतनीकरण होते. {settings} मध्ये रद्द करा. परताव्यासाठी {email} वर लिहा.",
     "trialChargeDeclinedMessage": "तुमचा Omi प्लॅन सुरू झाला नाही. तो सुरू करण्यासाठी तुमचे कार्ड अपडेट करा.",
     "paymentDeclinedMessage": "{plan} परत मिळवण्यासाठी कार्ड अपडेट करा",
     "hasLinkedTasksLabel": "जोडलेली कार्ये आहेत",
@@ -12294,7 +12298,7 @@
     "firstMemoryFreeTalkPhone": "फक्त बोला. आत्तासाठी Omi तुमच्या फोनद्वारे ऐकत आहे.",
     "consentPromiseEncrypted": "पाठवताना आणि साठवताना एन्क्रिप्ट केलेले.",
     "deviceUploadingQueue": "{duration} अपलोड होत आहे",
-    "voiceProfileRecordingInProgress": "Omi सध्या संभाषण रेकॉर्ड करत आहे. आधी ते पूर्ण करा, मग Omi ला तुमचा आवाज शिकवण्यासाठी परत या.",
+    "voiceProfileRecordingInProgress": "Omi सध्या संभाषण रेकॉर्ड करत आहे. मुख्यपृष्ठावर सर्वात वर ते उघडा आणि “संभाषण समाप्त करा” वर टॅप करा, मग Omi ला तुमचा आवाज शिकवण्यासाठी परत या.",
     "speakerClipStop": "क्लिप थांबवा",
     "localAudioKeepAlwaysSubtitle": "प्रत्येक रेकॉर्डिंग या फोनवर राहते.",
     "firstMemoryTranscriptPlaceholder": "तुम्ही बोलत असताना तुमचे शब्द इथे दिसतील.",
@@ -12403,6 +12407,8 @@
     "peopleDeletePartial": "सर्वांना हटवता आले नाही: {deleted}/{total} हटवले. उरलेल्यांसाठी पुन्हा प्रयत्न करा.",
     "voiceProfileEndToTeach": "Omi सध्या संभाषण रेकॉर्ड करत आहे. ते संपवा; Omi नेहमीप्रमाणे ते सेव्ह करेल आणि मग तुमचा आवाज ऐकेल.",
     "voiceProfileEndAndTeach": "संभाषण संपवा आणि शिकवा",
+    "voiceProfileOmiPaused": "तुमचा Omi थांबलेला आहे. Omi ला तुमचा आवाज शिकवण्यासाठी रेकॉर्डिंग पुन्हा सुरू करा.",
+    "voiceProfileCouldNotResume": "रेकॉर्डिंग पुन्हा सुरू करता आले नाही. पुन्हा प्रयत्न करा.",
     "voiceProfileCouldNotEnd": "संभाषण संपवता आले नाही. पुन्हा प्रयत्न करा.",
     "voiceSetupReadyEmpty": "संभाषणात कोणाचे तरी नाव घ्या आणि Omi त्यांचा आवाज शिकेल",
     "storageOnThisPhone": "या फोनवर",
@@ -12614,6 +12620,11 @@
     "homeSampleConversationLine1": "नमस्कार, डेंटल क्लिनिकमधून बोलतोय. तुमची गुरुवारची स्वच्छतेची वेळ बदलावी लागेल.",
     "homeSampleConversationLine2": "शुक्रवार चालू शकेल. मी बघून परत फोन करतो.",
     "homeSampleConversationLine3": "ठीक आहे. शुक्रवारी 10 वाजता वेळ मोकळी आहे. बुधवारपर्यंत फोन करा, आम्ही ती राखून ठेवू.",
+    "phoneOnlySavePreparing": "तयार होत आहे {done}/{total}",
+    "phoneOnlySavePartial": "सेव्ह केलेल्या: {saved}/{total} फायली. वाचता न आलेल्या: {failed}.",
+    "phoneOnlySaveNoSpace": "पुरेशी मोकळी जागा नाही. हा ऑडिओ सेव्ह करण्यासाठी सुमारे {gigabytes} GB मोकळी जागा लागेल.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{1 रेकॉर्डिंग तुमच्या खात्याशी जुळत नाही} other{{count} रेकॉर्डिंग तुमच्या खात्याशी जुळत नाहीत}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{ती या फोनवर वापरलेल्या दुसऱ्या खात्याची असू शकते.} other{त्या या फोनवर वापरलेल्या दुसऱ्या खात्याच्या असू शकतात.}}",
     "phoneOnlyDownloadAll": "सर्व डाउनलोड करा",
     "captureCheckSttKey": "API की तपासा",
     "captureSttAudioRefused": "काही ऑडिओचे प्रतिलेखन झाले नाही",
@@ -12684,5 +12695,7 @@
     "projectUseTask": "हे कार्य वापरा",
     "projectChooseTitle": "कार्य निवडा",
     "projectCreatedFeedback": "प्रोजेक्ट तयार झाला",
-    "taskProjectPickerTitle": "प्रोजेक्ट"
+    "taskProjectPickerTitle": "प्रोजेक्ट",
+    "syncDetailsWaitingToUpload": "अपलोडसाठी प्रतीक्षेत",
+    "syncDetailsOnDeviceOnly": "फक्त डिव्हाइसवर"
 }

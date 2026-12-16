@@ -9,6 +9,22 @@ import 'wal.dart';
 bool _onDevice(Wal w) => w.storage == WalStorage.sdcard || w.storage == WalStorage.flashPage;
 bool _moving(Wal w) => w.movingToCloud;
 
+/// A file the owner kept on this phone for their own upload, before any disk or account check.
+/// Backup, playback and conversation copies (record wait included), server holds and running
+/// uploads never count (#28564). Display only: it grants no upload consent.
+bool walIsUserHeldCandidate(Wal w) =>
+    w.holdForUser &&
+    w.processing == WalProcessing.userHeld &&
+    w.storage == WalStorage.disk &&
+    w.status == WalStatus.miss &&
+    !w.isSyncing &&
+    !w.playbackCopy &&
+    !w.serverHeld &&
+    !(w.conversationId?.isNotEmpty ?? false) &&
+    !w.recordWaitCopy &&
+    w.onDeviceConversation == null &&
+    (w.filePath?.isNotEmpty ?? false);
+
 /// Shared pure selection used by provider views and standalone fixtures. Synced
 /// phone twins suppress device rows even though they are absent from pending.
 List<Wal> pendingSyncRows(Iterable<Wal> wals) {
@@ -189,6 +205,8 @@ class WalDerivedViews {
     final old = _entries.remove(w);
     if (old == null) return;
     _countPhone(old, -1);
+    if (old.held != null) heldRevision++;
+    _heldEpochs.remove(w);
     _unindexId(old.id, w);
     displayCounts[old.display] = displayCounts[old.display]! - 1;
     statusCounts[old.status] = statusCounts[old.status]! - 1;
@@ -257,13 +275,20 @@ class WalDerivedViews {
 
   // Incremental even for a large local backlog. Zero-duration tails still
   // prevent a claim that everything was synced.
-  int _phoneCount = 0, _keptCount = 0, _reviewCount = 0;
-  int _phoneSeconds = 0, _keptSeconds = 0;
+  int _phoneCount = 0, _keptCount = 0, _reviewCount = 0, _backupCount = 0;
+  int _phoneSeconds = 0, _keptSeconds = 0, _backupSeconds = 0;
   bool get hasPhoneOnlyPending => _phoneCount > 0;
   bool get hasPhoneKeptWaiting => _keptCount > 0;
   bool get hasReviewCandidates => _reviewCount > 0;
   int get phoneOnlyPendingSeconds => _phoneSeconds;
   int get phoneKeptSeconds => _keptSeconds;
+
+  /// Phone-only copies linked to a saved conversation ([WalProcessing.phoneBackup]). They wait
+  /// for transcript coverage, not for transcription, so they are backups, never audio waiting.
+  /// Display treats them as internal custody (ruling David 2026-12-14): only the Sync details
+  /// support export counts them.
+  bool get hasPhoneBackups => _backupCount > 0;
+  int get phoneBackupSeconds => _backupSeconds;
 
   void _countPhone(_ViewEntry entry, int delta) {
     if (!entry.processing.isPhonePending) return;
@@ -271,6 +296,9 @@ class WalDerivedViews {
     if (entry.processing == WalProcessing.phoneAllowance) {
       _keptCount += delta;
       _keptSeconds += seconds;
+    } else if (entry.processing == WalProcessing.phoneBackup) {
+      _backupCount += delta;
+      _backupSeconds += seconds;
     } else {
       _phoneCount += delta;
       _phoneSeconds += seconds;
@@ -280,8 +308,25 @@ class WalDerivedViews {
 
   final displayCounts = <WalSyncDisplayState, int>{};
   final statusCounts = <WalStatus, int>{};
-  final _buckets = List.generate(10, (_) => _ViewBucket());
-  void _changed(Wal wal) => _dirty.add(wal);
+  final _buckets = List.generate(11, (_) => _ViewBucket());
+
+  /// Moves only when a [walIsUserHeldCandidate] row joins, leaves, or changes its file, owner or
+  /// length; byte progress leaves it alone, so held-audio totals are recomputed only then.
+  int heldRevision = 0;
+  List<Wal> get userHeldCandidates => _list(10, newest: true);
+
+  /// One number per hold, never reused (not even across instances): a release and re-hold, a
+  /// replaced WAL at the same path or a changed file, owner or length gets a new one, so an answer
+  /// about the earlier hold can never stand for this one.
+  int? heldEpochOf(Wal w) => _heldEpochs[w];
+  static int _heldEpochSeq = 0;
+  final _heldEpochs = HashMap<Wal, int>.identity();
+
+  void _changed(Wal wal) {
+    _dirty.add(wal);
+    // A release ends the hold at once, even if it is re-held before the next refresh.
+    if (_heldEpochs.containsKey(wal) && !walIsUserHeldCandidate(wal)) _heldEpochs.remove(wal);
+  }
 
   void refresh() {
     if (_dirty.isEmpty) return;
@@ -303,6 +348,14 @@ class WalDerivedViews {
     final next = _ViewEntry(w);
     if (old != null) _countPhone(old, -1);
     _countPhone(next, 1);
+    if (old?.held != next.held || (next.held != null && !_heldEpochs.containsKey(w))) {
+      heldRevision++;
+      if (next.held != null) {
+        _heldEpochs[w] = ++_heldEpochSeq;
+      } else {
+        _heldEpochs.remove(w);
+      }
+    }
     if (old != null && old.start != next.start) sortRevision++;
     if (old?.id != next.id) {
       if (old != null) {
@@ -511,6 +564,7 @@ class _ViewEntry {
         recording = walRecordingKey(w),
         expires = w.pendingWorkExpiresAt,
         hiddenId = !_onDevice(w) && (w.status == WalStatus.uploaded || w.status == WalStatus.synced) ? w.id : null,
+        held = walIsUserHeldCandidate(w) ? (w.filePath, w.ownerUid, w.seconds) : null,
         membership = [
           // The Pending and Synced lists of the single-file sync page. A server-held upload is listed as synced.
           w.status != WalStatus.synced &&
@@ -530,6 +584,7 @@ class _ViewEntry {
           walRetryCanHelp(w),
           w.status == WalStatus.uploadRejected,
           _moving(w),
+          walIsUserHeldCandidate(w),
         ];
   final WalProcessing processing;
   final bool reviewable;
@@ -541,5 +596,6 @@ class _ViewEntry {
   final Object recording;
   final int? expires;
   final String? hiddenId;
+  final (String?, String?, int)? held;
   final List<bool> membership;
 }

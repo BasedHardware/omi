@@ -1,10 +1,11 @@
 """L1 admission: noise rows and short owner speech never buy a model call."""
 
+from datetime import timedelta
 from unittest.mock import MagicMock
 
 import pytest
 
-from config.memory_l1_admission import L1_MIN_OWNER_WORDS
+from config.memory_l1_admission import L1_FIRST_DAY_MIN_OWNER_WORDS, L1_MIN_OWNER_WORDS
 from models.transcript_segment import TranscriptSegment
 from tests.unit.test_process_conversation_free_tier_branch import _existing_desktop, pc
 from utils.conversations import l1_admission
@@ -134,5 +135,65 @@ def test_extract_memories_still_extracts_non_noise_rows(monkeypatch, pc):
     _, inner = _admission_spies(monkeypatch, pc)
     conversation = _existing_desktop('real-row')
     conversation.transcript_segments = [segment('owner', L1_MIN_OWNER_WORDS + 10)]
+    pc.extract_memories('synthetic', conversation)
+    inner.assert_called_once()
+
+
+def _signed_up(monkeypatch, conversation, *, before: timedelta) -> MagicMock:
+    """The account was created this long before the conversation started."""
+    created = MagicMock(return_value=(conversation.started_at - before).timestamp())
+    monkeypatch.setattr(l1_admission, 'account_created_at', created)
+    return created
+
+
+@pytest.mark.parametrize(
+    ('before', 'words', 'skipped'),
+    [
+        (timedelta(minutes=3), L1_FIRST_DAY_MIN_OWNER_WORDS, False),
+        (timedelta(hours=23, minutes=59), L1_MIN_OWNER_WORDS - 1, False),
+        (timedelta(minutes=3), L1_FIRST_DAY_MIN_OWNER_WORDS - 1, True),
+        (timedelta(hours=24), L1_MIN_OWNER_WORDS - 1, True),
+        # Recorded before the account existed: an import, not a first recording.
+        (timedelta(minutes=-1), L1_MIN_OWNER_WORDS - 1, True),
+    ],
+)
+def test_first_day_lowers_the_word_floor(monkeypatch, before, words, skipped):
+    conversation = _existing_desktop('first-day')
+    conversation.transcript_segments = [segment('owner', words)]
+    _signed_up(monkeypatch, conversation, before=before)
+    assert l1_admission.skip('synthetic', conversation) is skipped
+
+
+def test_first_day_noise_still_skips_without_reading_the_account(monkeypatch):
+    conversation = _existing_desktop('first-day-noise')
+    conversation.structured.title_provenance = 'server_minimum'
+    conversation.transcript_segments = [segment('owner', L1_MIN_OWNER_WORDS - 1)]
+    created = _signed_up(monkeypatch, conversation, before=timedelta(minutes=3))
+    assert l1_admission.skip('synthetic', conversation) is True
+    created.assert_not_called()
+
+
+def test_admitted_speech_never_reads_the_account(monkeypatch):
+    conversation = _existing_desktop('long-enough')
+    conversation.transcript_segments = [segment('owner', L1_MIN_OWNER_WORDS)]
+    created = _signed_up(monkeypatch, conversation, before=timedelta(days=90))
+    assert l1_admission.skip('synthetic', conversation) is False
+    created.assert_not_called()
+
+
+def test_unreadable_account_age_keeps_the_normal_floor(monkeypatch):
+    conversation = _existing_desktop('age-unavailable')
+    conversation.transcript_segments = [segment('owner', L1_MIN_OWNER_WORDS - 1)]
+    monkeypatch.setattr(l1_admission, 'account_created_at', MagicMock(side_effect=ValueError('unavailable')))
+    assert l1_admission.skip('synthetic', conversation) is True
+
+
+def test_extract_memories_reaches_the_model_on_the_first_day(monkeypatch, pc):
+    monkeypatch.setenv('MEDIA_NOISE_MODE', 'off')
+    monkeypatch.setenv('SPEAKER_EVIDENCE_MODE', 'off')
+    _, inner = _admission_spies(monkeypatch, pc)
+    conversation = _existing_desktop('first-recording')
+    conversation.transcript_segments = [segment('owner', 13)]
+    _signed_up(monkeypatch, conversation, before=timedelta(minutes=5))
     pc.extract_memories('synthetic', conversation)
     inner.assert_called_once()

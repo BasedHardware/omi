@@ -26,11 +26,19 @@ type Store struct {
 	clock clock.Clock
 	id    func() string
 	codec *crypt.Codec
+	// thumbs signs chat file thumbnails at read time; the zero value can sign nothing.
+	thumbs *Thumbnails
 }
 
 // New takes a deployment-validated codec or nil when enhanced reads are gated.
 func New(docs *docstore.Store, clock clock.Clock, id func() string, codec *crypt.Codec) *Store {
-	return &Store{docs: docs, clock: clock, id: id, codec: codec}
+	return &Store{docs: docs, clock: clock, id: id, codec: codec, thumbs: &Thumbnails{}}
+}
+
+// WithThumbnails signs chat file thumbnails with t, as Python's read path does.
+func (s *Store) WithThumbnails(t *Thumbnails) *Store {
+	s.thumbs = t
+	return s
 }
 
 func storageError(err error) error {

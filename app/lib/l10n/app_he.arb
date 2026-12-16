@@ -327,7 +327,7 @@
     "@mergeConversations": {
         "description": "Merge dialog title"
     },
-    "mergeConversationsMessage": "פעולה זו תשלב {count} שיחות לאחת. כל התוכן יוזג ויוחדש.",
+    "mergeConversationsMessage": "פעולה זו תשלב {count} שיחות לאחת. השיחות המקוריות יימחקו ולא ניתן יהיה לשחזר אותן.",
     "@mergeConversationsMessage": {
         "description": "Merge confirmation message",
         "placeholders": {
@@ -9279,6 +9279,7 @@
             }
         }
     },
+    "mcpSignInNeeded": "החיבור הזה דורש התחברות מחדש.",
     "mcpConnectionFailed": "חיבור לשרת MCP נכשל",
     "authorizingMcpServer": "מאשר…",
     "whereDidYouHearAboutOmi": "איך גילית את Omi?",
@@ -12075,6 +12076,9 @@
     "referralClaimShort": "קבלה",
     "paymentDeclinedTitle": "הכרטיס שלך נדחה",
     "paymentDeclinedMonthlyMessage": "עדכנו את הכרטיס או קבלו שוב את {plan} ב-{price} לחודש",
+    "paymentDeclinedAutoMonthlyMessage": "התשלום השנתי שלך בסך {yearly} לא עבר. ב-{date} או לאחר מכן נעביר אותך לתוכנית החודשית במחיר {monthly} לחודש. עדכן את הכרטיס כדי להישאר בתוכנית השנתית, או בטל ב-{settings}.",
+    "monthlyMoveTitle": "עברת לתוכנית החודשית",
+    "monthlyMoveMessage": "ב-{date} חויבו {price} והתוכנית מתחדשת מדי חודש. אפשר לבטל ב-{settings}. לקבלת החזר, כתוב אל {email}.",
     "trialChargeDeclinedMessage": "התוכנית שלך ב-Omi לא התחילה. עדכן את הכרטיס כדי להפעיל אותה.",
     "paymentDeclinedMessage": "עדכנו את הכרטיס כדי לקבל שוב את {plan}",
     "hasLinkedTasksLabel": "כולל משימות מקושרות",
@@ -12294,7 +12298,7 @@
     "firstMemoryFreeTalkPhone": "פשוט דברו. כרגע Omi מקשיב דרך הטלפון.",
     "consentPromiseEncrypted": "המידע מוצפן בזמן העברה ובזמן אחסון.",
     "deviceUploadingQueue": "{duration} בהעלאה",
-    "voiceProfileRecordingInProgress": "Omi מקליט שיחה כרגע. סיימו אותה קודם, ואז חזרו ללמד את Omi את הקול שלכם.",
+    "voiceProfileRecordingInProgress": "Omi מקליט שיחה כרגע. פתחו אותה בראש מסך הבית והקישו על ״סיים שיחה״, ואז חזרו ללמד את Omi את הקול שלכם.",
     "speakerClipStop": "עצירת הקטע",
     "localAudioKeepAlwaysSubtitle": "כל ההקלטות נשארות בטלפון הזה.",
     "firstMemoryTranscriptPlaceholder": "המילים שלכם יופיעו כאן בזמן שתדברו.",
@@ -12403,6 +12407,8 @@
     "peopleDeletePartial": "לא ניתן למחוק את כולם: {deleted}/{total} נמחקו. נסו שוב עבור השאר.",
     "voiceProfileEndToTeach": "Omi מקליט שיחה כרגע. סיימו אותה ו-Omi ישמור אותה כרגיל, ואז יקשיב לקול שלכם.",
     "voiceProfileEndAndTeach": "סיום השיחה ולימוד",
+    "voiceProfileOmiPaused": "ה-Omi שלך מושהה. המשך בהקלטה כדי ללמד את Omi את קולך.",
+    "voiceProfileCouldNotResume": "לא ניתן להמשיך בהקלטה. נסו שוב.",
     "voiceProfileCouldNotEnd": "לא ניתן לסיים את השיחה. נסו שוב.",
     "voiceSetupReadyEmpty": "ציינו שם של אדם בשיחה, ו-Omi ילמד לזהות את הקול",
     "storageOnThisPhone": "בטלפון הזה",
@@ -12614,6 +12620,11 @@
     "homeSampleConversationLine1": "שלום, מדברים ממרפאת השיניים. אנחנו צריכים להזיז את הניקוי שלך ביום חמישי.",
     "homeSampleConversationLine2": "שישי יכול להתאים. אבדוק ואחזור אליכם.",
     "homeSampleConversationLine3": "בסדר. שישי ב-10 פנוי. תתקשר עד יום רביעי ונשמור אותו.",
+    "phoneOnlySavePreparing": "מכין {done} מתוך {total}",
+    "phoneOnlySavePartial": "נשמרו {saved} מתוך {total} קבצים. לא ניתן היה לקרוא {failed}.",
+    "phoneOnlySaveNoSpace": "אין מספיק מקום פנוי. שמירת השמע הזה דורשת כ-{gigabytes} GB פנויים.",
+    "phoneOnlySaveUnmatchedTitle": "{count, plural, =1{לא ניתן לשייך הקלטה אחת לחשבון שלך} other{לא ניתן לשייך {count} הקלטות לחשבון שלך}}",
+    "phoneOnlySaveUnmatchedMessage": "{count, plural, =1{ייתכן שהיא שייכת לחשבון אחר שהיה בשימוש בטלפון הזה.} other{ייתכן שהן שייכות לחשבון אחר שהיה בשימוש בטלפון הזה.}}",
     "phoneOnlyDownloadAll": "הורד הכול",
     "captureCheckSttKey": "בדוק מפתח API",
     "captureSttAudioRefused": "חלק מהאודיו לא מתומלל",
@@ -12684,5 +12695,7 @@
     "projectUseTask": "השתמש במשימה הזו",
     "projectChooseTitle": "בחירת משימה",
     "projectCreatedFeedback": "הפרויקט נוצר",
-    "taskProjectPickerTitle": "פרויקט"
+    "taskProjectPickerTitle": "פרויקט",
+    "syncDetailsWaitingToUpload": "ממתין להעלאה",
+    "syncDetailsOnDeviceOnly": "במכשיר בלבד"
 }

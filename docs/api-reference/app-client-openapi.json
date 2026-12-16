@@ -4676,6 +4676,11 @@
             },
             "title": "Operations",
             "type": "array"
+          },
+          "remaining": {
+            "default": 0,
+            "title": "Remaining",
+            "type": "integer"
           }
         },
         "required": [
@@ -5417,7 +5422,7 @@
             "type": "string"
           },
           "file": {
-            "format": "binary",
+            "contentMediaType": "application/octet-stream",
             "title": "File",
             "type": "string"
           }
@@ -5433,7 +5438,7 @@
         "properties": {
           "files": {
             "items": {
-              "format": "binary",
+              "contentMediaType": "application/octet-stream",
               "type": "string"
             },
             "title": "Files",
@@ -5460,7 +5465,7 @@
       "Body_import_limitless_data_v1_import_limitless_post": {
         "properties": {
           "file": {
-            "format": "binary",
+            "contentMediaType": "application/octet-stream",
             "title": "File",
             "type": "string"
           }
@@ -5474,7 +5479,7 @@
       "Body_import_transcript_files_v1_import_transcripts_post": {
         "properties": {
           "file": {
-            "format": "binary",
+            "contentMediaType": "application/octet-stream",
             "title": "File",
             "type": "string"
           }
@@ -5506,7 +5511,7 @@
         "properties": {
           "files": {
             "items": {
-              "format": "binary",
+              "contentMediaType": "application/octet-stream",
               "type": "string"
             },
             "title": "Files",
@@ -5523,7 +5528,7 @@
         "properties": {
           "files": {
             "items": {
-              "format": "binary",
+              "contentMediaType": "application/octet-stream",
               "type": "string"
             },
             "title": "Files",
@@ -5543,7 +5548,7 @@
             "type": "string"
           },
           "file": {
-            "format": "binary",
+            "contentMediaType": "application/octet-stream",
             "title": "File",
             "type": "string"
           }
@@ -5557,7 +5562,7 @@
       "Body_upload_app_thumbnail_endpoint_v1_app_thumbnails_post": {
         "properties": {
           "file": {
-            "format": "binary",
+            "contentMediaType": "application/octet-stream",
             "title": "File",
             "type": "string"
           }
@@ -5572,7 +5577,7 @@
         "properties": {
           "files": {
             "items": {
-              "format": "binary",
+              "contentMediaType": "application/octet-stream",
               "type": "string"
             },
             "title": "Files",
@@ -5588,7 +5593,7 @@
       "Body_upload_frame_request_v1_frame_requests__request_id__upload_post": {
         "properties": {
           "file": {
-            "format": "binary",
+            "contentMediaType": "application/octet-stream",
             "title": "File",
             "type": "string"
           }
@@ -5602,7 +5607,7 @@
       "Body_upload_profile_v3_upload_audio_post": {
         "properties": {
           "file": {
-            "format": "binary",
+            "contentMediaType": "application/octet-stream",
             "title": "File",
             "type": "string"
           }
@@ -5618,7 +5623,7 @@
           "audio": {
             "anyOf": [
               {
-                "format": "binary",
+                "contentMediaType": "application/octet-stream",
                 "type": "string"
               },
               {
@@ -5643,7 +5648,7 @@
           "frames": {
             "description": "JPEG or PNG stills sampled from the clip, in time order (at most 48).",
             "items": {
-              "format": "binary",
+              "contentMediaType": "application/octet-stream",
               "type": "string"
             },
             "title": "Frames",
@@ -6489,116 +6494,6 @@
           "selected_ids"
         ],
         "title": "CalendarSelectionUpdate",
-        "type": "object"
-      },
-      "CampaignAttributionResponse": {
-        "properties": {
-          "campaign_id": {
-            "title": "Campaign Id",
-            "type": "string"
-          },
-          "checkout_url": {
-            "title": "Checkout Url",
-            "type": "string"
-          },
-          "discount_percent": {
-            "title": "Discount Percent",
-            "type": "integer"
-          },
-          "state": {
-            "title": "State",
-            "type": "string"
-          }
-        },
-        "required": [
-          "campaign_id",
-          "state",
-          "checkout_url",
-          "discount_percent"
-        ],
-        "title": "CampaignAttributionResponse",
-        "type": "object"
-      },
-      "CampaignSnapshotResponse": {
-        "properties": {
-          "campaign_id": {
-            "title": "Campaign Id",
-            "type": "string"
-          },
-          "claimable_months": {
-            "title": "Claimable Months",
-            "type": "integer"
-          },
-          "claimed_months": {
-            "title": "Claimed Months",
-            "type": "integer"
-          },
-          "earned_months": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Earned Months"
-          },
-          "enabled": {
-            "title": "Enabled",
-            "type": "boolean"
-          },
-          "milestone_progress": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Milestone Progress"
-          },
-          "qualified_purchases": {
-            "title": "Qualified Purchases",
-            "type": "integer"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
-          },
-          "referral_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Referral Url"
-          },
-          "reward_status": {
-            "title": "Reward Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "campaign_id",
-          "enabled",
-          "qualified_purchases",
-          "claimed_months",
-          "claimable_months",
-          "reward_status"
-        ],
-        "title": "CampaignSnapshotResponse",
         "type": "object"
       },
       "CancelFlowOfferRequest": {
@@ -7928,6 +7823,89 @@
           "id"
         ],
         "title": "CaptureGroupMember",
+        "type": "object"
+      },
+      "CaptureInterval": {
+        "additionalProperties": false,
+        "properties": {
+          "ble_frames": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ble Frames"
+          },
+          "end_ms": {
+            "exclusiveMaximum": 4102444800000.0,
+            "minimum": 1.0,
+            "title": "End Ms",
+            "type": "integer"
+          },
+          "pending_ranges": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Ranges"
+          },
+          "pending_wals": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Wals"
+          },
+          "persisted_frames": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Persisted Frames",
+            "type": "integer"
+          },
+          "receipts": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Receipts",
+            "type": "integer"
+          },
+          "start_ms": {
+            "exclusiveMaximum": 4102444800000.0,
+            "minimum": 1.0,
+            "title": "Start Ms",
+            "type": "integer"
+          },
+          "upload_attempts": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Upload Attempts",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start_ms",
+          "end_ms",
+          "persisted_frames",
+          "upload_attempts",
+          "receipts"
+        ],
+        "title": "CaptureInterval",
         "type": "object"
       },
       "CaptureKey": {
@@ -9261,6 +9239,21 @@
               }
             ],
             "title": "Build"
+          },
+          "capture_intervals": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CaptureInterval"
+                },
+                "maxItems": 192,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capture Intervals"
           },
           "chunks": {
             "items": {
@@ -18290,6 +18283,11 @@
             ],
             "title": "Mcp Server Url"
           },
+          "mcp_sign_in_required": {
+            "default": false,
+            "title": "Mcp Sign In Required",
+            "type": "boolean"
+          },
           "setup_completed_url": {
             "anyOf": [
               {
@@ -22136,6 +22134,12 @@
       },
       "ImportJobResponse": {
         "properties": {
+          "cancellation_pending": {
+            "default": false,
+            "description": "Cancellation accepted; worker has not yet acknowledged its final counters",
+            "title": "Cancellation Pending",
+            "type": "boolean"
+          },
           "conversations_created": {
             "anyOf": [
               {
@@ -26198,6 +26202,30 @@
         "title": "MobileFeedbackRequest",
         "type": "object"
       },
+      "MonthlyMove": {
+        "description": "The server moved this account's declined yearly plan to monthly (utils/auto_monthly.py).\n\nSent for 30 days after the move so the app can confirm it once. ``amount`` (minor units of\n``currency``) was charged at ``moved_at`` (Unix seconds).",
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "integer"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "moved_at": {
+            "title": "Moved At",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "amount",
+          "currency",
+          "moved_at"
+        ],
+        "title": "MonthlyMove",
+        "type": "object"
+      },
       "MonthlySwitchRequest": {
         "properties": {
           "expected_amount": {
@@ -27381,6 +27409,16 @@
       "PaymentIssue": {
         "description": "A paid plan whose charge failed and can still be paid.\n\n``renewal_declined``: a renewal charge failed; set while the stored Stripe subscription is\npast_due or unpaid with an open invoice. ``trial_charge_declined``: the first charge after a\nfree trial failed; set only while the subscription is past_due and Stripe still retries that\ninvoice. The fix is a Stripe-hosted page the client opens through\nPOST /v1/payments/customer-portal; this response carries no payment URL.",
         "properties": {
+          "auto_monthly": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaymentIssueAutoMonthly"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "kind": {
             "default": "renewal_declined",
             "enum": [
@@ -27417,6 +27455,68 @@
           "plan"
         ],
         "title": "PaymentIssue",
+        "type": "object"
+      },
+      "PaymentIssueAutoMonthly": {
+        "description": "This account's place in the ``yearly-decline-step-down`` test (utils/auto_monthly.py).\n\n``arm`` is what the app reports as the exposure. The other fields are set together, only in\n``auto_monthly`` and only once a device accepted the advance notice: on or after\n``move_not_before`` (Unix seconds) the server moves the plan to ``monthly_amount`` a month if the\nyearly charge of ``yearly_amount`` still fails. Amounts are minor units of ``currency``.",
+        "properties": {
+          "arm": {
+            "enum": [
+              "control",
+              "auto_monthly"
+            ],
+            "title": "Arm",
+            "type": "string"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "monthly_amount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Amount"
+          },
+          "move_not_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Move Not Before"
+          },
+          "yearly_amount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Yearly Amount"
+          }
+        },
+        "required": [
+          "arm"
+        ],
+        "title": "PaymentIssueAutoMonthly",
         "type": "object"
       },
       "PaymentIssueMonthlySwitch": {
@@ -28724,6 +28824,16 @@
           "insights_gained_used": {
             "title": "Insights Gained Used",
             "type": "integer"
+          },
+          "monthly_move": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MonthlyMove"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "payment_issue": {
             "anyOf": [
@@ -31470,50 +31580,6 @@
         "title": "RedeemPrepaidCodeResponse",
         "type": "object"
       },
-      "ReferralClaimRequest": {
-        "properties": {
-          "code": {
-            "title": "Code",
-            "type": "string"
-          }
-        },
-        "required": [
-          "code"
-        ],
-        "title": "ReferralClaimRequest",
-        "type": "object"
-      },
-      "ReferralClaimResponse": {
-        "properties": {
-          "claimed": {
-            "title": "Claimed",
-            "type": "boolean"
-          },
-          "trial_days": {
-            "title": "Trial Days",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "claimed",
-          "trial_days"
-        ],
-        "title": "ReferralClaimResponse",
-        "type": "object"
-      },
-      "ReferralLinkResponse": {
-        "properties": {
-          "referral_url": {
-            "title": "Referral Url",
-            "type": "string"
-          }
-        },
-        "required": [
-          "referral_url"
-        ],
-        "title": "ReferralLinkResponse",
-        "type": "object"
-      },
       "RejectSpeakerRequest": {
         "properties": {
           "kind": {
@@ -33234,6 +33300,54 @@
         "required": [
           "id",
           "timestamp"
+        ],
+        "title": "ScreenActivityRow",
+        "type": "object"
+      },
+      "ScreenActivityRow-Output": {
+        "additionalProperties": true,
+        "description": "One captured screen-activity row. The desktop app owns the write shape and\nadds fields over time, so unknown keys pass through rather than being dropped.",
+        "properties": {
+          "appName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Appname"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "timestamp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timestamp"
+          },
+          "windowTitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Windowtitle"
+          }
+        },
+        "required": [
+          "id"
         ],
         "title": "ScreenActivityRow",
         "type": "object"
@@ -42610,6 +42724,16 @@
             "title": "Insights Gained Used",
             "type": "integer"
           },
+          "monthly_move": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MonthlyMove"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "payment_issue": {
             "anyOf": [
               {
@@ -42826,6 +42950,13 @@
       },
       "ValidationError": {
         "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
           "loc": {
             "items": {
               "anyOf": [
@@ -42897,6 +43028,27 @@
           "status"
         ],
         "title": "VerifyPhoneNumberResponse",
+        "type": "object"
+      },
+      "VoiceChatWake": {
+        "properties": {
+          "cursor": {
+            "title": "Cursor",
+            "type": "string"
+          },
+          "message_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Message Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "cursor",
+          "message_ids"
+        ],
+        "title": "VoiceChatWake",
         "type": "object"
       },
       "VoiceMatch": {
@@ -43974,54 +44126,6 @@
           "text"
         ],
         "title": "TtsSynthesizeRequest",
-        "type": "object"
-      },
-      "routers__focus_sessions__ScreenActivityRow": {
-        "additionalProperties": true,
-        "description": "One captured screen-activity row. The desktop app owns the write shape and\nadds fields over time, so unknown keys pass through rather than being dropped.",
-        "properties": {
-          "appName": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Appname"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "timestamp": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Timestamp"
-          },
-          "windowTitle": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Windowtitle"
-          }
-        },
-        "required": [
-          "id"
-        ],
-        "title": "ScreenActivityRow",
         "type": "object"
       },
       "routers__mcp__TranscriptMatchSnippet": {
@@ -61646,7 +61750,7 @@
     },
     "/v1/dev/user/memories/vector/search": {
       "get": {
-        "description": "Search developer-readable default memory memory through hydrated vector candidates.\n\nThis narrow developer API vector endpoint fails closed unless the authenticated\nDeveloper API app/key has a verified memories.read scope and a persisted app/key\ndefault-read grant. Vector hits are hydrated through the universal repository\nagainst authoritative\n`users/{uid}/memory_items` before returning results, so stale Short-term and\nArchive remain unavailable by default.",
+        "description": "Search developer-readable default memory memory through hydrated vector candidates.\n\nBy default, keyword search covers the 32 newest old-format memories and vector search skips old-format memories.\n\nThis narrow developer API vector endpoint fails closed unless the authenticated\nDeveloper API app/key has a verified memories.read scope and a persisted app/key\ndefault-read grant. Vector hits are hydrated through the universal repository\nagainst authoritative\n`users/{uid}/memory_items` before returning results, so stale Short-term and\nArchive remain unavailable by default.",
         "operationId": "search_memories_vector_v1_dev_user_memories_vector_search_get",
         "parameters": [
           {
@@ -69907,8 +70011,74 @@
         ]
       }
     },
+    "/v1/mcp/chat/wait": {
+      "get": {
+        "description": "Wait for recent voice uploads on this account. Read message bodies through GET /v1/mcp/chat.",
+        "operationId": "wait_for_voice_chat_messages_v1_mcp_chat_wait_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "default": "0-1",
+              "pattern": "^[0-9]{1,19}-[0-9]{1,19}$",
+              "title": "After",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "wait_seconds",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Wait Seconds",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceChatWake"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Wait For Voice Chat Messages",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
     "/v1/mcp/conversations": {
       "get": {
+        "description": "Newest-first conversation cards. A page cut by the request read budget returns 200 with X-Omi-List-Truncated: true and X-Next-Cursor for the next position; an empty truncated page means the caller should retry the same position.",
         "operationId": "get_conversations_v1_mcp_conversations_get",
         "parameters": [
           {
@@ -76135,7 +76305,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "$ref": "#/components/schemas/routers__focus_sessions__ScreenActivityRow"
+                    "$ref": "#/components/schemas/ScreenActivityRow-Output"
                   },
                   "title": "Response List Screen Activity V1 Screen Activity Get",
                   "type": "array"
@@ -82760,6 +82930,100 @@
         "tags": [
           "v1"
         ]
+      },
+      "put": {
+        "description": "Update the URL without implicitly enabling delivery; the explicit switch owns that state.",
+        "operationId": "update_user_webhook_endpoint_v1_users_developer_webhook__wtype__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "wtype",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WebhookType"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetUserWebhookUrlRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Update User Webhook Endpoint",
+        "tags": [
+          "v1"
+        ]
       }
     },
     "/v1/users/developer/webhook/{wtype}/disable": {
@@ -84211,170 +84475,6 @@
         "summary": "Get User Paywall Status",
         "tags": [
           "users"
-        ]
-      }
-    },
-    "/v1/users/me/referral": {
-      "get": {
-        "operationId": "get_referral_link_v1_users_me_referral_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "title": "Authorization",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-App-Platform",
-            "required": false,
-            "schema": {
-              "title": "X-App-Platform",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Device-Id-Hash",
-            "required": false,
-            "schema": {
-              "title": "X-Device-Id-Hash",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-App-Version",
-            "required": false,
-            "schema": {
-              "title": "X-App-Version",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ReferralLinkResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error401"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "firebaseBearer": []
-          }
-        ],
-        "summary": "Get Referral Link",
-        "tags": [
-          "referrals"
-        ]
-      }
-    },
-    "/v1/users/me/referral/claim": {
-      "post": {
-        "operationId": "claim_referral_v1_users_me_referral_claim_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "title": "Authorization",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-App-Platform",
-            "required": false,
-            "schema": {
-              "title": "X-App-Platform",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Device-Id-Hash",
-            "required": false,
-            "schema": {
-              "title": "X-Device-Id-Hash",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-App-Version",
-            "required": false,
-            "schema": {
-              "title": "X-App-Version",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ReferralClaimRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ReferralClaimResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error401"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "firebaseBearer": []
-          }
-        ],
-        "summary": "Claim Referral",
-        "tags": [
-          "referrals"
         ]
       }
     },
@@ -94291,166 +94391,6 @@
         "summary": "Tts Synthesize",
         "tags": [
           "tts"
-        ]
-      }
-    },
-    "/v2/users/me/referral/campaign": {
-      "get": {
-        "operationId": "get_campaign_v2_users_me_referral_campaign_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "title": "Authorization",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CampaignSnapshotResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error401"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "firebaseBearer": []
-          }
-        ],
-        "summary": "Get Campaign",
-        "tags": [
-          "referrals"
-        ]
-      }
-    },
-    "/v2/users/me/referral/campaign/attribution": {
-      "post": {
-        "operationId": "attribute_campaign_v2_users_me_referral_campaign_attribution_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "title": "Authorization",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ReferralClaimRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CampaignAttributionResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error401"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "firebaseBearer": []
-          }
-        ],
-        "summary": "Attribute Campaign",
-        "tags": [
-          "referrals"
-        ]
-      }
-    },
-    "/v2/users/me/referral/campaign/claim": {
-      "post": {
-        "operationId": "claim_campaign_v2_users_me_referral_campaign_claim_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "title": "Authorization",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CampaignSnapshotResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "$ref": "#/components/responses/Error401"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "firebaseBearer": []
-          }
-        ],
-        "summary": "Claim Campaign",
-        "tags": [
-          "referrals"
         ]
       }
     },

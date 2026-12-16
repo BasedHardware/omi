@@ -59,7 +59,9 @@ _MAX_CODE_BODY = 4096
 # code is counted as ``unknown`` on branch ``body_code_unlisted`` so it can be added here.
 BODY_CODES = frozenset(
     {
+        'allowance_unavailable',
         'audio_decode_failed',
+        'cloud_admission_refused',
         'backfill_capacity',
         'backfill_lookback_exceeded',
         'capture_clock_identity_required',

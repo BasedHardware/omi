@@ -539,7 +539,13 @@ final class OmiBleManager: NSObject {
         nativeBackgroundPacketsConsumed[uuid, default: 0] += 1
     }
 
+    func enterLockedPark(_ config: [String: Any]) -> Bool {
+        audioBatches.flushAll()
+        return OmiBatchAudioWriter.shared.enterLockedPark(config)
+    }
+
     func setFlutterApi(_ api: BleFlutterApi) {
+        if OmiBatchAudioWriter.shared.lockedParkActive { _ = OmiBatchAudioWriter.shared.exitLockedPark() }
         audioBatches.flushAll()
         flutterApi = api
     }

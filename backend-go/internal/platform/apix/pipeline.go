@@ -37,6 +37,7 @@ type exchange struct {
 	start        time.Time
 	principal    Principal
 	authed       bool
+	gated        bool // the deletion gate read the tenant's marker and admitted it
 	cancelStream context.CancelFunc
 
 	status     int
@@ -131,6 +132,11 @@ func (s *Server) serveRoute(w http.ResponseWriter, r *http.Request, m *mounted) 
 	// The request's own context is passed down explicitly: the handler's deadline and a
 	// stream's bound are both derived from it, and the log line outlives it.
 	request := r.Context()
+	if scope := s.cfg.RequestScope; scope != nil {
+		var done func(int)
+		request, done = scope(request, m.route.Method, m.route.Pattern)
+		defer func() { done(x.status) }()
+	}
 	defer x.finish(request)
 	defer x.recovered(request)
 	x.run(request)
@@ -424,7 +430,15 @@ func checkJSON(contentType string, body []byte) *reply {
 	if json.Valid(body) {
 		return nil
 	}
-	// FastAPI uses zero-based character positions. Go counts bytes through
+	// FastAPI answers with Python's decoder message and character position.
+	if msg, pos, ok := pyDecodeError([]rune(string(body))); ok {
+		r := fromError(&Error{Status: 422, Reason: ReasonBadJSON, Detail: []issueWire{{
+			Type: "json_invalid", Loc: []any{"body", pos}, Msg: "JSON decode error", Input: struct{}{},
+			Context: map[string]any{"error": msg},
+		}}}, nil)
+		return &r
+	}
+	// NaN and Infinity decode in Python and not in Go. FastAPI uses zero-based character positions. Go counts bytes through
 	// the offending byte, except at EOF where the position is already past it.
 	var raw json.RawMessage
 	err := json.Unmarshal(body, &raw)

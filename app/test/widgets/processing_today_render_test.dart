@@ -683,16 +683,16 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     debugDefaultTargetPlatformOverride = null;
   });
-  evidenceTest('an Activity row the server marks overdue says not transcribed yet before any tap', (tester) async {
+  Future<void> expectTranscriptionNotice(WidgetTester tester, String wait) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = _phone;
     addTearDown(tester.view.reset);
     TranscriptionPendingConversations.reset();
     addTearDown(TranscriptionPendingConversations.reset);
-    // Copy (a) as served today: `transcription_wait: overdue` says a retry cannot help.
     final failed = ServerConversation.fromJson({
       ...heldListRowJson(),
-      'id': 'overdue',
+      'transcription_wait': wait,
+      'id': wait,
       'created_at': clock.now().toUtc().toIso8601String(),
       'started_at': clock.now().toUtc().toIso8601String(),
     });
@@ -725,15 +725,20 @@ void main() {
                       attempts++;
                       return const ReprocessFailed();
                     })))));
-    await _capture(tester, boundary, '002-mobile-ios-activity-overdue-before-tap');
+    await _capture(tester, boundary, '002-mobile-ios-activity-$wait-before-tap');
     expect(find.text('Try Again'), findsNothing);
     expect(find.textContaining('Not transcribed yet'), findsOneWidget);
     expect(find.textContaining("Couldn't transcribe"), findsNothing);
     expect(attempts, 0);
-    expect(TranscriptionPendingConversations.contains('overdue'), isFalse);
+    expect(TranscriptionPendingConversations.contains(wait), isFalse);
     await tester.pumpWidget(const SizedBox());
     debugDefaultTargetPlatformOverride = null;
-  });
+  }
+
+  for (final wait in ['overdue', 'failed']) {
+    evidenceTest('an Activity row the server marks $wait says not transcribed yet before any tap',
+        (tester) => expectTranscriptionNotice(tester, wait));
+  }
   evidenceTest('a failed Activity row waiting for transcription shows waiting with no retry', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = _phone;

@@ -1,6 +1,9 @@
 package main
 
 import (
+	"crypto/sha256"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +14,7 @@ import (
 	"google.golang.org/api/cloudtasks/v2"
 	"google.golang.org/api/option"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchfollow"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -76,5 +80,143 @@ func TestSummaryRetryAfterFailedCommit(t *testing.T) {
 	var marked bool
 	if err := pool.QueryRow(ctx, "SELECT summary_at IS NOT NULL FROM sessions WHERE uid='owner'").Scan(&marked); err != nil || !marked || calls.Load() != 1 {
 		t.Fatalf("marked=%t calls=%d err=%v", marked, calls.Load(), err)
+	}
+}
+
+func TestParkedSummaryDrainsEpochOnRetry(t *testing.T) {
+	db := docstoretest.Open(t)
+	s, _, pool, q := openSessionHTTPTestStores(t)
+	ctx := t.Context()
+	out := batchfollow.SessionOutbox{Docs: db.Store}
+	for name, parked := range map[string]map[string]any{
+		"age_flag":   {"age_gate_parked": true},
+		"age_reason": {"deferred_reason": "age_gate_72h"},
+		"empty":      {"summary_blocked_reason": "empty_output_exhausted"},
+		"lifetime":   {"summary_blocked_reason": "empty_output_lifetime_exhausted"},
+		"owner":      {"dormant": true, "finalization_owner_parked": true, "go_session_summary": "other"},
+		"replay":     {"dormant": true, "go_session_summary": "sid"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := pool.Exec(ctx, "INSERT INTO queue_tenants(uid) VALUES ($1)", name); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(ctx, `INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,flushed)
+				VALUES ($1,'sid','cid',1,2,1,1)`, name); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Raw.Doc("users/"+name+"/conversations/cid").Set(ctx, map[string]any{"language": "en"}); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().Add(time.Hour)
+			check := func(want bool) {
+				t.Helper()
+				if err := q.Tenant(ctx, name, func(sc *queue.Scope) error {
+					return s.Summarize(ctx, sc.Admitting(), "sid", now, out)
+				}); err != nil {
+					t.Fatal(err)
+				}
+				var marked, retry bool
+				if err := pool.QueryRow(ctx, "SELECT summary_at IS NOT NULL, summary_retry_at IS NOT NULL FROM sessions WHERE uid=$1", name).Scan(&marked, &retry); err != nil {
+					t.Fatal(err)
+				}
+				drained, err := s.SealEpoch(ctx, name, 1)
+				if err != nil || drained != want || marked != want || retry == want {
+					t.Fatalf("marked=%t retry=%t drained=%t want drained=%t err=%v", marked, retry, drained, want, err)
+				}
+			}
+			check(false) // Unconfigured dispatch leaves a staged row and a retry.
+			docs, err := db.Raw.Collection("sync_reprocess_outbox").Where("uid", "==", name).Documents(ctx).GetAll()
+			if err != nil || len(docs) != 1 {
+				t.Fatalf("staged docs=%d err=%v", len(docs), err)
+			}
+			if _, err := docs[0].Ref.Set(ctx, parked); err != nil {
+				t.Fatal(err)
+			}
+			now = now.Add(time.Minute)
+			check(true)
+		})
+	}
+}
+
+func TestSummaryShortQueueRetry(t *testing.T) {
+	s, _, pool, q := openSessionHTTPTestStores(t)
+	db := docstoretest.Open(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `INSERT INTO queue_tenants(uid) VALUES ('owner');
+		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,flushed)
+		VALUES ('owner','sid','cid',1,2,1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Raw.Doc("users/owner/conversations/cid").Set(ctx, map[string]any{"language": "en"}); err != nil {
+		t.Fatal(err)
+	}
+	const handler = "https://example.org/v2/sync-jobs/run"
+	const parent = "projects/based-hardware/locations/us-central1/queues/enrichment"
+	ref := db.Raw.Collection("sync_reprocess_outbox").Doc(fmt.Sprintf("%x", sha256.Sum256([]byte("owner\x00cid"))))
+	if _, err := ref.Set(ctx, map[string]any{
+		"uid": "owner", "conversation_id": "cid", "dormant": false,
+		"dispatch": map[string]any{"queue": "enrichment", "handler": handler, "audience": handler, "invoker_sa": "tasks@example.org"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v2/"+parent+"/tasks" {
+			t.Errorf("unexpected task request: %s %s", r.Method, r.URL.Path)
+		}
+		if calls.Add(1) == 1 {
+			http.Error(w, "unavailable", http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	dispatch := batchfollow.Dispatch{Queue: parent, Handler: handler, Audience: handler, InvokerSA: "tasks@example.org"}
+	out, err := openSessionOutbox(ctx, dispatch, batchconv.SessionWriter{Docs: db.Store},
+		option.WithEndpoint(server.URL+"/"), option.WithoutAuthentication())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Add(time.Hour)
+	for attempt := range 2 {
+		dispatchErr := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+			return s.Summarize(ctx, sc.Admitting(), "sid", now, out)
+		})
+		if (dispatchErr != nil) != (attempt == 0) || int(calls.Load()) != attempt+1 {
+			t.Fatalf("attempt=%d calls=%d err=%v", attempt, calls.Load(), dispatchErr)
+		}
+		var marked, retry bool
+		if err := pool.QueryRow(ctx, "SELECT summary_at IS NOT NULL, summary_retry_at IS NOT NULL FROM sessions WHERE uid='owner'").Scan(&marked, &retry); err != nil {
+			t.Fatal(err)
+		}
+		drained, err := s.SealEpoch(ctx, "owner", 1)
+		if err != nil || drained != (attempt == 1) || marked != drained || retry == drained {
+			t.Fatalf("marked=%t retry=%t drained=%t err=%v", marked, retry, drained, err)
+		}
+		now = now.Add(time.Minute)
+	}
+	snap, readErr := ref.Get(ctx)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if name, err := snap.DataAt("dispatch.queue"); err != nil || name != "enrichment" || snap.Data()["go_session_summary"] != "sid" {
+		t.Fatalf("expected session on the original short queue, got %v, err=%v", snap.Data(), err)
+	}
+}
+
+func TestSessionOutboxRejectsMalformedQueue(t *testing.T) {
+	for _, name := range []string{
+		"enrichment",
+		"projects//locations/us-central1/queues/enrichment",
+		"projects/demo/locations//queues/enrichment",
+		"projects/demo/locations/us-central1/queues/",
+		"projects/demo/regions/us-central1/queues/enrichment",
+		"projects/demo/locations/us-central1/queues/enrichment/extra",
+		"projects/demo/locations/us-central1/queues/enrichment/",
+	} {
+		out, err := openSessionOutbox(t.Context(), batchfollow.Dispatch{Queue: name}, batchconv.SessionWriter{}, option.WithoutAuthentication())
+		if !errors.Is(err, batchfollow.ErrConfiguration) || out.Tasks != nil {
+			t.Errorf("queue %q: tasks=%v err=%v", name, out.Tasks, err)
+		}
 	}
 }

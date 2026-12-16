@@ -47,7 +47,17 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if and (eq .Values.appIntegrations.mode "live") (not .Values.appIntegrations.headroomApproved) -}}
 {{- fail "live app integrations need backend-sync headroom approval" -}}
 {{- end -}}
-{{- if and (eq .Values.settings "live") (or (not .Values.redisSecret) (not .Values.firestoreServiceAccount)) -}}
+{{- if not (has .Values.custody (list "off" "live")) -}}
+{{- fail "custody must be off or live" -}}
+{{- end -}}
+{{- if eq .Values.custody "live" -}}
+{{- if or (ne .Values.mode "serve") (ne .Values.settings "live") -}}
+{{- fail "live custody needs mode=serve and settings=live" -}}
+{{- end -}}
+{{- if or (not .Values.redisSecret) (not .Values.custodyServiceAccount) -}}
+{{- fail "live custody needs redisSecret and custodyServiceAccount" -}}
+{{- end -}}
+{{- else if and (eq .Values.settings "live") (or (not .Values.redisSecret) (not .Values.firestoreServiceAccount)) -}}
 {{- fail "live settings need redisSecret and firestoreServiceAccount" -}}
 {{- end -}}
 {{- if and .Values.firestoreDatabaseId (ne .Values.environment "prod") -}}

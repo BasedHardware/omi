@@ -1170,8 +1170,12 @@ def search_canonical_memories(
     vector_only: bool = False,
     budget: Optional[ListReadBudget] = None,
     owner_summary: bool = False,
+    similarity_ranked: bool = False,
 ) -> List[Dict[str, Any]]:
-    """Hybrid search over default-visible Short-term and Long-term memories."""
+    """Hybrid search over default-visible Short-term and Long-term memories.
+
+    ``similarity_ranked`` orders hits by query cosine, returned as ``vector_score`` (0.0 if keyword-only).
+    """
     assessment_now = datetime.now(timezone.utc)
     temporal_clock = as_of or assessment_now
     client = db_client if db_client is not None else default_db_client
@@ -1246,6 +1250,13 @@ def search_canonical_memories(
             **vector_options,
         )
     vector_ids = [hit.memory_id for hit in vector_result.hits if hit.memory_id]
+    if ledger_kinds is None and not vector_only and not owner_summary:
+        from utils.memory.recent_word_candidates import recent_exact_word_memory_ids
+
+        recent_ids = recent_exact_word_memory_ids(
+            uid, normalized_query, capped_limit, client, device_scope_request, budget, as_of
+        )
+        keyword_ids = merge_memory_search_ids(keyword_ids, recent_ids)
     merged_ids = merge_memory_search_ids(keyword_ids, vector_ids)
     if not merged_ids:
         return []
@@ -1303,6 +1314,8 @@ def search_canonical_memories(
     )
     reranked = rrf_rerank(normalized_query, deduplicated, len(deduplicated))
     reranked.sort(key=_canonical_search_result_sort_key)
+    if similarity_ranked:  # Keyword ids lead hybrid order, so a shared name outranks the closest memory.
+        reranked.sort(key=lambda candidate: -float(candidate.get("vector_score", 0.0)))
     reranked = reranked[:capped_limit]
     results: List[Dict[str, Any]] = []
     for candidate in reranked:
@@ -1322,6 +1335,7 @@ def search_canonical_memories(
                 "curation_weight": item.curation_weight,
                 "intent_backed": item.intent_backed,
                 "write_reason": item.write_reason.value if item.write_reason else None,
+                **({"vector_score": float(candidate.get("vector_score", 0.0))} if similarity_ranked else {}),
                 **(
                     {
                         "category": (item.promotion or {}).get('category') or 'interesting',

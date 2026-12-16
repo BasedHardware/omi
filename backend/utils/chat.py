@@ -535,6 +535,10 @@ async def process_voice_message_segment_stream(
 
     await run_blocking(db_executor, chat_db.add_message, uid, message.model_dump(), voice_upload=True)
 
+    from database.voice_chat_wake import publish_voice_message
+
+    await publish_voice_message(uid, message.id)
+
     # stream
     mdata = base64.b64encode(bytes(message.model_dump_json(), 'utf-8')).decode('utf-8')
     yield f"message: {mdata}\n\n"

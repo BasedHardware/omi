@@ -352,14 +352,14 @@ def _module_str_constant(path: Path, name: str) -> str:
 
 
 def test_play_held_changes_flags_agree():
-    # The Play commit flag and the tag lane's block move together (its alpha
+    # The Play commit flag and the tag lane's upload move together (its alpha
     # promotion commits through the flag). android-internal-auto has no static
     # flag: Play flipped five times by 2026-11-21, so its script step follows
     # Play's answer and records the mode the dispatcher reports on.
     promote = _module_bool_constant(REPO_ROOT / "app/scripts/mobile_store_promote.py", "CHANGES_NOT_SENT_FOR_REVIEW")
     workflows = yaml.safe_load((REPO_ROOT / "codemagic.yaml").read_text(encoding="utf-8"))["workflows"]
-    prod_internal = workflows["android-prod-internal"]["publishing"]["google_play"]
-    assert bool(prod_internal.get("changes_not_sent_for_review", False)) == promote, (prod_internal, promote)
+    prod_internal = workflows["android-prod-internal"]["scripts"][-1]["script"]
+    assert ("--changes-not-sent-for-review" in prod_internal) == promote
 
     auto = workflows["android-internal-auto"]
     assert "google_play" not in auto["publishing"]
@@ -378,11 +378,7 @@ def test_android_prod_internal_publisher_holds_changes_for_console_review():
     workflow = document["workflows"]["android-prod-internal"]
     publisher = workflow["publishing"]
 
-    assert publisher["google_play"]["track"] == "internal"
-    assert publisher["google_play"]["changes_not_sent_for_review"] is True
-    assert publisher["google_play"]["release_name"] == "$CM_TAG [$CM_BUILD_ID]"
-    assert "release_promotion" not in publisher["google_play"]
-
+    assert "google_play" not in publisher
     build_script = workflow["scripts"][-1]["script"]
     assert build_script.index("flutter build appbundle") < build_script.index(
         ".omi-android-prod-internal-build-identity"
@@ -406,6 +402,43 @@ def test_android_prod_internal_publisher_holds_changes_for_console_review():
     assert "--android-build \"${PROMOTE_BUILD_NUMBER:?missing Android build number}\"" in promotion_script
     assert "--build-tag \"${PROMOTE_BUILD_TAG:?missing Android release tag}\"" in promotion_script
     assert "--build-id \"${PROMOTE_BUILD_ID:?missing Codemagic build ID}\"" in promotion_script
+
+
+@pytest.mark.parametrize("bundles,upload_status", [(0, 0), (2, 0), (1, 1), (1, 0)])
+def test_tagged_play_upload_binds_receipt_to_one_successful_bundle(tmp_path, bundles, upload_status):
+    workflow = yaml.safe_load((REPO_ROOT / "codemagic.yaml").read_text())["workflows"]["android-prod-internal"]
+    script = workflow["scripts"][-1]["script"]
+    start = script.index("bundles=(")
+    assert script.index("flutter build appbundle") < start
+    assert script.index("bash scripts/shorebird_release.sh android") < start
+    folder = Path("build/app/outputs/bundle/prodRelease")
+    (tmp_path / folder).mkdir(parents=True)
+    for i in range(bundles):
+        (tmp_path / folder / f"app-{i}.aab").touch()
+    stub = tmp_path / "google-play"
+    stub.write_text(f"#!/bin/bash\nprintf '%s\\n' \"$@\" >> args\nexit {upload_status}\n")
+    stub.chmod(0o700)
+    tag, run = "v1.0.612+1789-r1-android-cm", "a" * 24
+    result = subprocess.run(
+        ["/bin/bash", "-c", script[:script.index("\n")] + "\n" + script[start:]],
+        cwd=tmp_path,
+        env=dict(HOME=str(tmp_path), PATH=str(tmp_path), CM_TAG=tag, CM_BUILD_ID=run,
+                 BUILD_NAME="1.0.612", BUILD_NUMBER="1791"),
+    )
+    receipt = tmp_path / ".omi-android-prod-internal-build-identity"
+    success = bundles == 1 and upload_status == 0
+    assert (result.returncode == 0) == success
+    assert receipt.exists() == success
+    if success:
+        assert receipt.read_text().splitlines() == ["1.0.612", "1791", tag, run]
+    if bundles != 1:
+        assert not (tmp_path / "args").exists()
+    else:
+        assert (tmp_path / "args").read_text().splitlines() == [
+            "bundles", "publish", "--credentials", "@env:GCLOUD_SERVICE_ACCOUNT_CREDENTIALS",
+            "--bundle", str(folder / "app-0.aab"), "--track", "internal", "--changes-not-sent-for-review",
+            "--release-name", f"{tag} [{run}]",
+        ]
 
 
 def _mobile_trigger_errors_after(tmp_path: Path, monkeypatch, old: str, new: str) -> list[str]:
