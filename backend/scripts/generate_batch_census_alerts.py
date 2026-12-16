@@ -91,7 +91,9 @@ def _reduce(ref_id: str, expression: str) -> dict:
     }
 
 
-def _blind_rule(uid: str, title: str, expr: str, summary: str, *, threshold: int = 0) -> dict:
+def _blind_rule(
+    uid: str, title: str, expr: str, summary: str, *, threshold: int = 0, pending: str = '15m'
+) -> dict:
     return {
         'uid': uid,
         'orgID': 1,
@@ -103,7 +105,7 @@ def _blind_rule(uid: str, title: str, expr: str, summary: str, *, threshold: int
         'updated': '2026-11-14T00:00:00Z',
         'noDataState': 'Alerting',
         'execErrState': 'KeepLast',
-        'for': '15m',
+        'for': pending,
         'keep_firing_for': '0s',
         'annotations': {
             'summary': summary,
@@ -305,6 +307,7 @@ def rules() -> list[dict]:
             '(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds)) or vector(1e9)',
             'No completed census pass in the last 15 minutes; the scheduled exporter is not running or failing.',
             threshold=SNAPSHOT_FRESH_SECONDS,
+            pending='0s',
         )
     )
     rendered.append(

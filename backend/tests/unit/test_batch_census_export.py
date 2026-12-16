@@ -507,8 +507,11 @@ def test_checked_in_alert_export_matches_the_registry():
 
 def test_snapshot_blind_alert_uses_the_15_minute_freshness_threshold():
     module = _rendered_rules()
-    rule = next(item for item in module.rules() if item['uid'] == 'omi-census-snapshot-blind')
+    by_uid = {item['uid']: item for item in module.rules()}
+    rule = by_uid[module.SNAPSHOT_BLIND_UID]
 
+    assert rule['for'] == '0s'
+    assert by_uid[module.BLIND_UID]['for'] == '15m'
     assert module.SNAPSHOT_FRESH_SECONDS == 900
     assert rule['data'][0]['model']['expr'] == (
         '(time() - max(omi_batch_pipeline_census_snapshot_timestamp_seconds)) or vector(1e9)'
