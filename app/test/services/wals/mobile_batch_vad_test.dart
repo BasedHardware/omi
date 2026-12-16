@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:ffi' as ffi;
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
@@ -448,6 +450,86 @@ void main() {
       expect(releases.where((id) => id == 0).length, 1);
     });
 
+    // Astra's F4 repro: 10 ms packets, last speech on packet 16, the window on
+    // packet 215 (+1.99 s) times out with packet 216 (+2.00 s) queued behind it,
+    // then the lane re-authorizes and capture continues in silence.
+    Future<Map<String, Object?>> timeoutScenario({required bool timeout}) async {
+      final dir = await directory.createTemp();
+      final published = <Wal>[];
+      final edges = <(String, DateTime?, DateTime)>[];
+      final start = DateTime.utc(2026, 12, 16);
+      var clock = start;
+      final late = <Completer<double>>[];
+      var hang = false;
+      final buffer = MobileBatchBuffer(directory: dir, publish: (wal) async => published.add(wal), now: () => clock);
+      final lane = MobileStandardBatch(
+          buffer: buffer,
+          onSilenceChanged: (id, at) => edges.add((id, at, clock)),
+          loadVad: () async => SileroMobileBatchVad.forTesting(
+              decode: _decoder(),
+              step: (window) {
+                if (!hang) return Future.value(window[64] > 0.5 ? 0.9 : 0.0);
+                hang = false;
+                return (late..add(Completer<double>())).last.future;
+              },
+              runTimeout: const Duration(milliseconds: 20)),
+          freeDiskBytes: () async => 1 << 40,
+          visibility: state,
+          ownerUid: () => 'owner',
+          now: () => clock);
+      lane.authorize(true);
+      await lane.pendingInitialization;
+      bool route(int i) {
+        clock = start.add(Duration(milliseconds: 10 * i));
+        // One 512-sample window per packet; full scale is speech.
+        return lane.route(_packet(i <= 16 ? 2 : 0, 512, i),
+            codec: BleAudioCodec.opus, realtimeConsumer: false, recordingSessionId: 'rec');
+      }
+
+      for (var i = 0; i < 215; i++) {
+        expect(route(i), isTrue);
+        await lane.pendingInference;
+      }
+      hang = timeout;
+      expect(route(215), isTrue);
+      expect(route(216), isTrue);
+      await lane.pendingInference;
+      lane.authorize(true);
+      await lane.pendingInitialization;
+      for (var i = 217; i < 231; i++) {
+        expect(route(i), isTrue);
+        await lane.pendingInference;
+      }
+      await lane.close();
+      for (final run in late) {
+        run.complete(0);
+      }
+      return {
+        'files': [for (final wal in published) wal.totalFrames],
+        'edges': edges,
+      };
+    }
+
+    test('F4: a timed-out window keeps the 2 s silence edge and seal offsets of the no-timeout path', () async {
+      final expected = await timeoutScenario(timeout: false);
+      final actual = await timeoutScenario(timeout: true);
+      expect(expected['files'], [217, 14]);
+      expect(actual, expected);
+    });
+
+    test('F3: the worker frees its out-pointer when the state lookup fails at startup', () {
+      final allocator = _CountingAllocator();
+      expect(() => workerStateBuffer((_) => throw StateError('GetTensorMutableData failed'), allocator: allocator),
+          throwsStateError);
+      expect((allocator.allocated, allocator.freed), (1, 1));
+
+      final data = calloc<ffi.Float>(256);
+      final (out, view) = workerStateBuffer((_) => data, allocator: allocator);
+      expect((allocator.allocated, allocator.freed, view.length), (2, 1, 256));
+      allocator.free(out);
+      calloc.free(data);
+    });
+
     test('F3: a failure partway through acquisition releases everything acquired, newest first', () async {
       final released = <String>[];
       await expectLater(acquireOrRelease<void>((releases) async {
@@ -467,6 +549,21 @@ void main() {
       expect(released, isEmpty);
     });
   });
+}
+
+class _CountingAllocator implements ffi.Allocator {
+  int allocated = 0, freed = 0;
+  @override
+  ffi.Pointer<T> allocate<T extends ffi.NativeType>(int byteCount, {int? alignment}) {
+    allocated++;
+    return calloc.allocate<T>(byteCount, alignment: alignment);
+  }
+
+  @override
+  void free(ffi.Pointer<ffi.NativeType> pointer) {
+    freed++;
+    calloc.free(pointer);
+  }
 }
 
 /// A native step whose run outlives the VAD timeout. [input] stands for the

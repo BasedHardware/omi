@@ -40,10 +40,11 @@ class SileroMobileBatchVad implements MobileBatchVad {
     requireCompatibleOnnx();
     final model = await rootBundle.load('assets/models/silero_vad.onnx');
     return acquireOrRelease((releases) async {
-      final options = OrtSessionOptions()
+      final options = OrtSessionOptions();
+      releases.add(options.release);
+      options
         ..setIntraOpNumThreads(1)
         ..setInterOpNumThreads(1);
-      releases.add(options.release);
       final session = OrtSession.fromBuffer(model.buffer.asUint8List(), options);
       releases.add(() => unawaited(session.release()));
       final step = await _SileroStep.open(session);
@@ -158,6 +159,9 @@ class SileroMobileBatchVad implements MobileBatchVad {
     final running = _running;
     if (running == null) return _releaseNative();
     // Do not wait on a run that may never return; free its memory when it does.
+    // A native run that never returns keeps its worker, session and buffers for
+    // the life of the process: bounded to one step per stuck run, and freeing
+    // them under it would be a use-after-free.
     unawaited(running.then((_) => _releaseNative()));
   }
 }
@@ -250,6 +254,21 @@ class _SileroStep {
   }
 }
 
+/// The worker's out-pointer and its view of the state tensor's data. The
+/// shutdown message frees [out]; if the lookup throws first, it is freed here.
+@visibleForTesting
+(ffi.Pointer<ffi.Pointer<ffi.Void>>, Float32List) workerStateBuffer(
+    ffi.Pointer<ffi.Float> Function(ffi.Pointer<ffi.Pointer<ffi.Void>> out) lookup,
+    {ffi.Allocator allocator = calloc}) {
+  final out = allocator<ffi.Pointer<ffi.Void>>();
+  try {
+    return (out, lookup(out).asTypedList(_stateLength));
+  } catch (_) {
+    allocator.free(out);
+    rethrow;
+  }
+}
+
 /// Runs synchronously on the worker, one request at a time, so a reply is sent
 /// only after the native run has returned. Replies with the probability or an
 /// error string; the state advances only on a finite probability.
@@ -264,8 +283,7 @@ void _sileroWorker((SendPort, int, int, int, int, int) setup) {
     'state': state,
     'sr': OrtValueTensor.fromAddress(rateAddress),
   };
-  final out = calloc<ffi.Pointer<ffi.Void>>();
-  final stateData = _floats(state, out).asTypedList(_stateLength);
+  final (out, stateData) = workerStateBuffer((out) => _floats(state, out));
   requests.listen((request) {
     if (request == null) {
       calloc.free(out);
