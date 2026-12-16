@@ -9,12 +9,15 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
+import 'package:omi/backend/schema/conversation_v3_wire.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/widgets.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_activity_strip.dart';
+import 'package:omi/pages/conversation_detail/widgets/live_summary_section.dart';
+import 'package:omi/pages/conversation_detail/widgets/summary_tab.dart';
 import 'package:omi/pages/conversation_detail/widgets/transcript_tab.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
@@ -307,7 +310,7 @@ void main() {
         ConversationActivityStrip(pollInterval: const Duration(seconds: 1), maxPolls: 2, visibleTab: tab),
         Expanded(
           child: switch (tab) {
-            ConversationTab.summary => const CustomScrollView(slivers: [GetAppsWidgets()]),
+            ConversationTab.summary => const SummaryTab(),
             ConversationTab.transcript => const TranscriptWidgets(),
           },
         ),
@@ -339,19 +342,27 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
-    testWidgets('Summary tab on v3: the centred loader names the step, Transcribing… then Writing summary…',
-        (tester) async {
+    testWidgets(
+        'Summary tab on v3 (the real SummaryTab): Transcribing… is the centred loader, then the live '
+        'section writes the summary, with no strip either time', (tester) async {
+      // The summary stream stays open: the server is still writing.
+      final writing = StreamController<SummaryStreamEvent>();
+      addTearDown(writing.close);
+      LiveSummarySection.debugStream = (_) => writing.stream;
+      addTearDown(() => LiveSummarySection.debugStream = null);
       final detail = _detail(processing(tile: ConversationTileState.transcribing));
       addTearDown(detail.dispose);
       await tester.pumpWidget(page(detail, tab: ConversationTab.summary, v3: true));
       expectOneCentredLoader('Transcribing…');
-      final loaderTop = tester.getTopLeft(find.byType(OmiLoadingState)).dy;
 
       detail.setCachedConversation(processing(tile: ConversationTileState.writing));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      expectOneCentredLoader('Writing summary…');
-      expect(tester.getTopLeft(find.byType(OmiLoadingState)).dy, loaderTop, reason: 'the loader does not move');
+      // The live section owns the writing step: its pen row and skeleton are the one progress surface.
+      expect(find.byKey(const Key('live_summary_writing')), findsOneWidget);
+      expect(find.byType(OmiLoadingState), findsNothing);
+      expect(find.byKey(const Key('conversation_activity_strip')), findsNothing);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
       await tester.pumpWidget(const SizedBox());
     });
 

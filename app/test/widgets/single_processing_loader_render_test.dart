@@ -17,10 +17,10 @@ import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
-import 'package:omi/pages/conversation_detail/widgets.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_activity_strip.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_detail_header.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_detail_tabs.dart';
+import 'package:omi/pages/conversation_detail/widgets/summary_tab.dart';
 import 'package:omi/pages/conversation_detail/widgets/transcript_tab.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/folder_provider.dart';
@@ -115,14 +115,7 @@ void main() {
                     ConversationActivityStrip(visibleTab: item.tab),
                     Expanded(
                       child: switch (item.tab) {
-                        ConversationTab.summary => const CustomScrollView(
-                            slivers: [
-                              SliverPadding(
-                                padding: EdgeInsets.fromLTRB(OmiSpacing.md, 18, OmiSpacing.md, 0),
-                                sliver: GetAppsWidgets(),
-                              ),
-                            ],
-                          ),
+                        ConversationTab.summary => const SummaryTab(),
                         ConversationTab.transcript => const Padding(
                             padding: EdgeInsets.symmetric(horizontal: OmiSpacing.md),
                             child: TranscriptWidgets(),
