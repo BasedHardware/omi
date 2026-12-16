@@ -120,7 +120,7 @@ def transcribe_blocks(
         if out.exists()
         else set()
     )
-    todo = [b for b in blocks if b['block'] not in done]
+    pending = [b for b in blocks if b['block'] not in done]
     spent = sum(float(b['seconds']) for b in blocks if b['block'] in done) / 3600 * rate_usd_per_hour
     refused = 0
     lock = threading.Lock()
@@ -147,7 +147,7 @@ def transcribe_blocks(
         return row
 
     with ThreadPoolExecutor(max(1, workers)) as pool:
-        rows = [row for row in pool.map(one, todo) if row is not None]
+        rows = [row for row in pool.map(one, pending) if row is not None]
     return {
         'engine': engine_name,
         'ran': len(rows),
