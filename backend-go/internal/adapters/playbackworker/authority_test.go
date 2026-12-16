@@ -14,7 +14,8 @@ import (
 
 func TestLockOwnership(t *testing.T) {
 	s := store{Config{Redis: redistest.Open(t, os.Getenv), Stage: "dev"}}
-	j := job{Conversation: redistest.Unique(t, "conv"), FileID: "conversation"}
+	var j job
+	j.Conversation, j.FileID = redistest.Unique(t, "conv"), "conversation"
 	ctx := t.Context()
 	token, err := s.acquire(ctx, j)
 	if err != nil {

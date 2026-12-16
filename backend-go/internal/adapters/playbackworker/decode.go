@@ -1,14 +1,11 @@
 package playbackworker
 
 import (
-	"cmp"
 	"context"
-	"crypto/sha256"
 	"encoding/binary"
-	"encoding/hex"
 	"math"
 	"net/http"
-	"slices"
+	"strconv"
 	"strings"
 
 	gcs "google.golang.org/api/storage/v1"
@@ -27,25 +24,16 @@ func rawSamples(o *gcs.Object) int {
 
 // A raw pack can supply disjoint holes. Never project a gapped or framed
 // receipt as one wall interval, even when its PCM length happens to match.
-func uncovered(bucket string, rows []*gcs.Object, items []chunk) ([]chunk, error) {
-	slices.SortStableFunc(rows, func(a, b *gcs.Object) int { return cmp.Compare(a.TimeCreated, b.TimeCreated) })
-	for _, o := range rows {
-		m := o.Metadata
-		if m["clock_source"] == "arrival_estimate" {
-			continue
-		}
-		start, ok := parsed(m["capture_start"])
-		count := rawSamples(o)
-		if !ok || count <= 0 || o.Generation <= 0 || m["gap_count"] != "0" || m["frame_schema"] != "" || m["channels"] != "1" || m["codec"] != "pcm16" || m["sample_rate"] != "16000" || m["source_layout"] != "" && m["source_layout"] != "mono" {
-			return nil, errRetry
-		}
+func uncovered(rows, items []chunk) ([]chunk, error) {
+	for _, pack := range rows {
+		start, count := pack.stamp, pack.count
 		a := math.RoundToEven(start * pb.Rate)
 		b := a + float64(count)
 		var cuts []pb.Interval
 		for _, c := range items {
 			if c.span != nil {
 				cuts = append(cuts, pb.Interval{Left: math.RoundToEven(c.stamp * pb.Rate), Right: math.RoundToEven(c.end() * pb.Rate)})
-			} else if c.stamp >= start && c.stamp < start+float64(count)/pb.Rate {
+			} else if c.stamp >= start && c.stamp < pack.until {
 				cuts = []pb.Interval{{Left: a, Right: b}}
 				break
 			}
@@ -56,26 +44,31 @@ func uncovered(bucket string, rows []*gcs.Object, items []chunk) ([]chunk, error
 				stamp = window.Left / pb.Rate
 			}
 			n := int(window.Right - window.Left)
-			items = append(items, chunk{obj: o, bucket: bucket, raw: true, stamp: stamp, legacy: start, offset: int(window.Left - a), count: n,
-				span: doc{"start": stamp, "samples": int64(n), "sample_rate": int64(pb.Rate)}})
+			c := pack
+			c.stamp, c.offset, c.count = stamp, pack.offset+int(window.Left-a), n
+			c.span = doc{"start": stamp, "samples": int64(n), "sample_rate": int64(pb.Rate)}
+			items = append(items, c)
+			if len(items) > 10000 {
+				return nil, errRetry
+			}
 		}
 	}
 	return items, nil
 }
 
-func (s Chunks) read(ctx context.Context, uid string, c chunk) ([]byte, error) {
+func (s Chunks) payload(ctx context.Context, uid string, c chunk, limit int64) ([]byte, error) {
 	o := c.obj
-	if o.Size > pb.Limit || o.Size == 0 {
+	if limit <= 0 || o.Size > uint64(limit) || o.Size == 0 {
 		return nil, pb.ErrInvalid
 	}
-	data, err := download(ctx, s.Objects, c.bucket, o.Name, o.Generation, pb.Limit)
+	data, err := download(ctx, s.Objects, c.bucket, o.Name, o.Generation, o.Metageneration, limit)
 	if status(err, http.StatusPreconditionFailed) {
 		return nil, ErrChanged
 	}
 	if err != nil {
 		return nil, err
 	}
-	if len(data) != int(o.Size) {
+	if uint64(len(data)) != o.Size {
 		return nil, errRetry
 	}
 	if strings.HasSuffix(o.Name, ".enc") || o.Metadata["encrypted"] == "true" {
@@ -84,12 +77,42 @@ func (s Chunks) read(ctx context.Context, uid string, c chunk) ([]byte, error) {
 			return nil, err
 		}
 	}
-	if c.raw {
-		sum := sha256.Sum256(data)
-		if hex.EncodeToString(sum[:]) != o.Metadata["sha256"] || len(data) != 2*rawSamples(o) || c.offset < 0 || c.count <= 0 || c.offset+c.count > len(data)/2 {
+	return data, nil
+}
+
+func fragment(pcm []byte, c chunk) ([]byte, error) {
+	if c.frames == nil && (!c.raw || c.offset == 0 && c.count == c.expected) {
+		return pcm, nil
+	}
+	if c.offset < 0 || c.count <= 0 || c.offset+c.count > len(pcm)/2 {
+		return nil, pb.ErrInvalid
+	}
+	return pcm[c.offset*2 : (c.offset+c.count)*2], nil
+}
+
+func (s Chunks) read(ctx context.Context, uid string, c chunk) ([]byte, error) {
+	o := c.obj
+	data, err := s.payload(ctx, uid, c, pb.Limit)
+	if err != nil {
+		return nil, err
+	}
+	if c.raw || c.frames != nil {
+		rate, e := strconv.Atoi(o.Metadata["record_sample_rate"])
+		if c.raw {
+			if checksum(data) != o.Metadata["sha256"] {
+				return nil, pb.ErrInvalid
+			}
+			rate, e = strconv.Atoi(o.Metadata["sample_rate"])
+			if e == nil {
+				data, e = s.capture(ctx, data, c, rate)
+			}
+		} else if checksum(data) != o.Metadata["pcm_sha256"] {
 			return nil, pb.ErrInvalid
 		}
-		return data[c.offset*2 : (c.offset+c.count)*2], nil
+		if e != nil {
+			return nil, e
+		}
+		return resample(data, rate, c.expected)
 	}
 	if sr := o.Metadata["record_sample_rate"]; sr != "" && sr != "16000" {
 		return nil, errRetry

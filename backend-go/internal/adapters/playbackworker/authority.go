@@ -25,7 +25,7 @@ type Config struct {
 	Stage       string
 	CheckWrite  func(context.Context, string, string) error
 	Cutover     func(context.Context, string) (bool, error)
-	Bucket      func(string) string
+	Bucket      func(context.Context, string) (string, error)
 	Objects     *gcs.ObjectsService
 	Sources     Sources
 	Queue       Dispatcher
@@ -43,7 +43,7 @@ func New(ctx context.Context, cfg Config) (*Worker, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Worker{auth: store{cfg}, blobs: objects{cfg.Objects, cfg.Bucket}, sources: cfg.Sources, encoder: encoder, queue: cfg.Queue, clock: cfg.Clock, onDemand: cfg.OnDemand, attempts: cfg.MaxAttempts}, nil
+	return &Worker{auth: store{cfg}, blobs: objects{cfg.Objects}, bucket: cfg.Bucket, sources: cfg.Sources, encoder: encoder, queue: cfg.Queue, clock: cfg.Clock, onDemand: cfg.OnDemand, attempts: cfg.MaxAttempts}, nil
 }
 
 type store struct{ Config }

@@ -11,6 +11,7 @@ import (
 	gcs "google.golang.org/api/storage/v1"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	pb "github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
@@ -20,23 +21,29 @@ type Decoder interface {
 	Close() error
 }
 
-// Chunks reads generation-pinned projections and optional unframed raw PCM packs.
+// Chunks reads generation-pinned projections and committed raw capture packs.
 // Buckets returns the primary followed by any derived bucket for this owner.
 type Chunks struct {
-	Objects    *gcs.ObjectsService
-	Buckets    func(string) []string
-	RawEnabled func(string) bool
-	Codec      *crypt.Codec
-	Opus       func(int) (Decoder, error)
+	Objects       *gcs.ObjectsService
+	Docs          *docstore.Store
+	Regional      string
+	AAC           bool
+	DisableGapped bool
+	Buckets       func(string) []string
+	RawEnabled    func(string) bool
+	Codec         *crypt.Codec
+	Opus          func(int) (Decoder, error)
 }
 
 type chunk struct {
-	obj           *gcs.Object
-	bucket        string
-	stamp, legacy float64
-	span          doc
-	raw           bool
-	offset, count int
+	obj                     *gcs.Object
+	bucket                  string
+	stamp, legacy           float64
+	span                    doc
+	raw                     bool
+	offset, count, expected int
+	until                   float64
+	frames                  []frame
 }
 
 func parsed(v string) (float64, bool) {
@@ -111,16 +118,16 @@ func (s Chunks) inventory(ctx context.Context, uid, rid string) ([]chunk, error)
 		return nil, errRetry
 	}
 	prefix := "chunks/" + uid + "/" + rid + "/"
-	items, err := s.projections(ctx, buckets, prefix)
+	items, err := s.projections(ctx, buckets, prefix, uid, rid)
 	if err != nil {
 		return nil, err
 	}
 	if s.RawEnabled(uid) {
-		rows, err := s.list(ctx, buckets[0], "raw-live/"+uid+"/"+rid+"/")
+		rows, err := s.rawInventory(ctx, buckets[0], uid, rid)
 		if err != nil {
 			return nil, err
 		}
-		items, err = uncovered(buckets[0], rows, items)
+		items, err = uncovered(rows, items)
 		if err != nil {
 			return nil, err
 		}
@@ -150,7 +157,7 @@ func (c chunk) identity(primary string) doc {
 	}
 	if !c.raw {
 		d["md5_hash"], d["crc32c"] = nullable(o.Md5Hash), nullable(o.Crc32c)
-	} else if c.stamp != c.legacy || c.count != rawSamples(c.obj) {
+	} else if c.frames == nil && (c.stamp != c.legacy || c.count != rawSamples(c.obj)) {
 		d["raw_source_start"] = c.legacy
 	}
 	return d
@@ -248,8 +255,17 @@ func (s Chunks) PCM(ctx context.Context, uid string, p pb.Part) ([]byte, error) 
 	spans := !slices.ContainsFunc(parts, func(c chunk) bool { return c.span == nil })
 	var out []byte
 	var cursor float64
+	var last *gcs.Object
+	var decoded []byte
 	for _, c := range parts {
-		pcm, e := s.read(ctx, uid, c)
+		if last != c.obj {
+			decoded, err = s.read(ctx, uid, c)
+			if err != nil {
+				return nil, err
+			}
+			last = c.obj
+		}
+		pcm, e := fragment(decoded, c)
 		if e != nil {
 			return nil, e
 		}
@@ -294,7 +310,7 @@ func (s Chunks) Validate(ctx context.Context, uid string, parts []pb.Part) error
 	return nil
 }
 
-func (s Chunks) projections(ctx context.Context, buckets []string, prefix string) ([]chunk, error) {
+func (s Chunks) projections(ctx context.Context, buckets []string, prefix, uid, rid string) ([]chunk, error) {
 	var items []chunk
 	seen := map[string]int{}
 	for _, bucket := range buckets {
@@ -307,7 +323,7 @@ func (s Chunks) projections(ctx context.Context, buckets []string, prefix string
 			if !ok {
 				continue
 			}
-			if o.Generation <= 0 || o.Metadata["framed_receipt"] != "" {
+			if o.Generation <= 0 {
 				return nil, errRetry
 			}
 			if i, found := seen[o.Name]; found {
@@ -318,7 +334,25 @@ func (s Chunks) projections(ctx context.Context, buckets []string, prefix string
 			items = append(items, c)
 		}
 	}
-	return items, nil
+	return s.expand(ctx, uid, rid, items)
+}
+func (s Chunks) expand(ctx context.Context, uid, rid string, items []chunk) ([]chunk, error) {
+	var out []chunk
+	for _, c := range items {
+		if _, ok := c.obj.Metadata["framed_receipt"]; !ok {
+			out = append(out, c)
+			continue
+		}
+		entries, e := s.projectedFrames(ctx, uid, rid, c)
+		if e != nil {
+			return nil, e
+		}
+		out = append(out, entries...)
+		if len(out) > 10000 {
+			return nil, errRetry
+		}
+	}
+	return out, nil
 }
 
 func unstamped(selected, legacy []chunk, count int) ([]chunk, error) {

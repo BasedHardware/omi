@@ -82,7 +82,7 @@ func (f *fake) Dispatch(_ context.Context, _ apix.Call, id string, payload []byt
 	return false, f.queueErr
 }
 func (f *fake) worker() *Worker {
-	return &Worker{auth: f, blobs: f, queue: f, encoder: f, sources: f, clock: clock.Fixed{T: time.Unix(0, 0)}, attempts: 5}
+	return &Worker{bucket: func(context.Context, string) (string, error) { return "test", nil }, auth: f, blobs: f, queue: f, encoder: f, sources: f, clock: clock.Fixed{T: time.Unix(0, 0)}, attempts: 5}
 }
 func task(t *testing.T, data string, retry int) api.Task {
 	t.Helper()
