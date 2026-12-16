@@ -16358,6 +16358,85 @@
         "title": "DeveloperTranscriptSegment",
         "type": "object"
       },
+      "DevicePairingStateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "device_key": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Device Key",
+            "type": "string"
+          },
+          "firmware_version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Firmware Version"
+          },
+          "mark_paired": {
+            "default": false,
+            "title": "Mark Paired",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "device_key"
+        ],
+        "title": "DevicePairingStateRequest",
+        "type": "object"
+      },
+      "DevicePairingStateResponse": {
+        "properties": {
+          "account_created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Created At"
+          },
+          "first_device_paired_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Device Paired At"
+          },
+          "first_paired_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Paired At"
+          },
+          "previously_paired": {
+            "title": "Previously Paired",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "previously_paired"
+        ],
+        "title": "DevicePairingStateResponse",
+        "type": "object"
+      },
       "DeviceToolResultRequest": {
         "description": "A client's result for one in-flight device tool call.",
         "properties": {
@@ -83172,6 +83251,94 @@
         "summary": "Get User Webhooks Status",
         "tags": [
           "v1"
+        ]
+      }
+    },
+    "/v1/users/devices/pairing-state": {
+      "post": {
+        "description": "Read or idempotently record server-side pairing state for a pendant device.",
+        "operationId": "device_pairing_state_v1_users_devices_pairing_state_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DevicePairingStateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevicePairingStateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Device Pairing State",
+        "tags": [
+          "users"
         ]
       }
     },

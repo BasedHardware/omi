@@ -1,6 +1,7 @@
 """Post-commit search convergence for reversible Review conversation edits."""
 
 from database import transcript_multipart
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 
 
 def sync_conversations(uid, edits, *, firestore_client):
@@ -33,7 +34,7 @@ def sync_transcript_chunks(uid, conversation_id, *, firestore_client):
         .get()
         .to_dict()
     )
-    if not raw or raw.get('deleted'):
+    if not raw or raw.get('deleted') or is_pre_pairing_quarantined(raw):
         return
     current = conversations.prepare_conversation_for_read(
         {**raw, 'id': conversation_id}, uid, firestore_client=firestore_client

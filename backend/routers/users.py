@@ -3056,3 +3056,45 @@ async def report_surface_state(
 
     await run_blocking(db_executor, observe_surface, uid, body.session_id, body.model_dump())
     return {'status': 'ok'}
+
+
+class DevicePairingStateRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    device_key: str = Field(..., min_length=1, max_length=256)
+    firmware_version: Optional[str] = Field(default=None, max_length=64)
+    mark_paired: bool = False
+
+    @field_validator('device_key')
+    @classmethod
+    def _validate_device_key(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError('device_key must not be blank')
+        return stripped
+
+
+class DevicePairingStateResponse(BaseModel):
+    previously_paired: bool
+    first_paired_at: Optional[str] = None
+    first_device_paired_at: Optional[str] = None
+    account_created_at: Optional[str] = None
+
+
+@router.post(
+    '/v1/users/devices/pairing-state',
+    tags=['users'],
+    response_model=DevicePairingStateResponse,
+)
+async def device_pairing_state(
+    body: DevicePairingStateRequest,
+    uid: str = Depends(auth.get_current_user_uid),
+):
+    """Read or idempotently record server-side pairing state for a pendant device."""
+    return await run_blocking(
+        db_executor,
+        users_db.get_or_update_device_pairing_state,
+        uid,
+        body.device_key,
+        firmware_version=body.firmware_version,
+        mark_paired=body.mark_paired,
+    )

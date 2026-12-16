@@ -29,7 +29,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from google.cloud.firestore_v1 import FieldFilter
 
-from utils.conversations import end_checkpoint, speaker_budget
+from utils.conversations import end_checkpoint, pre_pairing_quarantine, speaker_budget
 from config import reliability_experiments
 from config.conversations_v3 import (
     multipart_backfill_bound,
@@ -778,6 +778,8 @@ async def _outlines_by_lines(
     clock,
     end_watch,
     derive,
+    recordings=None,
+    quarantine_anchor=None,
 ):
     """A stretch's outlines under ``OMI_V3_OUTLINE_POLICY`` ``key`` (the default) and ``key_np``.
 
@@ -800,6 +802,10 @@ async def _outlines_by_lines(
     await owner_language.pin(uid, groups)  # titles and lines in the language of the notes written from them
     for group in groups:
         await _renew_lease(uid, key, token, clock)
+        if pre_pairing_quarantine.group_quarantined(group, recordings, quarantine_anchor):
+            outlines.append([dict(PLACEHOLDER_OUTLINE)])
+            evidence.visited(False)
+            continue
         messages = outline.messages(group, tz, cohesion=cohesion, silence_gap=silence_gap)
         previous = outlines[-1][-1] if outlines else None
         preceding = (
@@ -817,6 +823,11 @@ async def _outlines_by_lines(
                 consumed_previews.add(matched_key)
         asked = group['outline_ready'] or on_open
         preview_fields = {}
+        if pre_pairing_quarantine.group_quarantined(group, recordings, quarantine_anchor):
+            entries = [dict(PLACEHOLDER_OUTLINE)]
+            outlines.append(entries)
+            evidence.visited(False)
+            continue
         if hit:
             entries = hit['entries']
             report['outline_cache_hits'] = report.get('outline_cache_hits', 0) + 1
@@ -890,6 +901,8 @@ async def _reconcile_outlines(
     end_watch=None,
     derive=False,
     existing=None,
+    recordings=None,
+    quarantine_anchor=None,
 ):
     evidence = outline_calls.Evidence(cached, retry_failed_outlines, existing)
     by_lines = outline_policy()
@@ -915,6 +928,8 @@ async def _reconcile_outlines(
             clock=clock,
             end_watch=end_watch,
             derive=derive,
+            recordings=recordings,
+            quarantine_anchor=quarantine_anchor,
         )
     # TODO(SCA-6906, #27703): delete the rest of this function, ``_can_reuse_unpinned_outline`` and experiments
     # ``outline_keep_stored`` and ``outline_context_on_demand`` once ``key`` has served cleanly for one release.
@@ -941,6 +956,10 @@ async def _reconcile_outlines(
     await owner_language.pin(uid, groups)  # titles and lines in the language of the notes written from them
     for group in groups:
         await _renew_lease(uid, key, token, clock)
+        if pre_pairing_quarantine.group_quarantined(group, recordings, quarantine_anchor):
+            outlines.append([dict(PLACEHOLDER_OUTLINE)])
+            evidence.visited(False)
+            continue
         messages = outline.messages(group, tz, cohesion=cohesion, silence_gap=silence_gap)
         previous = outlines[-1][-1] if outlines else None
         # Resume evidence is part of the cache key too.
@@ -1137,6 +1156,7 @@ async def _plan_projection(
     first_open_gating,
     recover_failed_outline=False,
     ownership: planner.Ownership | None = None,
+    quarantine_anchor=None,
 ):
     preferred = conversation_id if on_open and custom_timing else None
     revoked_native_ids = {
@@ -1267,6 +1287,11 @@ async def _plan_projection(
                 recordings,
                 current_window,
                 allocated=allocated,
+                **(
+                    {'quarantine_anchor': quarantine_anchor, 'quarantine_now': now}
+                    if quarantine_anchor is not None
+                    else {}
+                ),
             )
             # A continuation the hard limits required shows on Home as its owner does (main appended there).
             locked_append.shown_as_owner(row, window, planned, existing)
@@ -1296,7 +1321,18 @@ async def _plan_projection(
                     routed = locked_append.continuations(window, rest, owner=None if choosing else prior)
                     short = []
                     for part in list(routed) if choosing else ():
-                        if planner.build(uid, part, recordings, None, allocated=allocated)['home_hidden']:
+                        if planner.build(
+                            uid,
+                            part,
+                            recordings,
+                            None,
+                            allocated=allocated,
+                            **(
+                                {'quarantine_anchor': quarantine_anchor, 'quarantine_now': now}
+                                if quarantine_anchor is not None
+                                else {}
+                            ),
+                        )['home_hidden']:
                             routed.remove(part)
                             short.extend(part['lines'])
 
@@ -1311,6 +1347,11 @@ async def _plan_projection(
                             recordings,
                             current_window,
                             allocated=allocated,
+                            **(
+                                {'quarantine_anchor': quarantine_anchor, 'quarantine_now': now}
+                                if quarantine_anchor is not None
+                                else {}
+                            ),
                         )
                         if lines
                         else None
@@ -1517,15 +1558,18 @@ async def _plan_projection(
                 row['status'] = prior['status']
                 done = recovered_native_notes or companion_recovered
                 row['tile_state'] = 'done' if done else prior.get('tile_state', 'done')
-            waiting = not transcription_failed and any(
-                policy.transcription_pending(recordings[l['conversation_id']]) for l in window['lines']
+            quarantined_row = pre_pairing_quarantine.is_pre_pairing_quarantined(row)
+            waiting = (
+                not transcription_failed
+                and not quarantined_row
+                and any(policy.transcription_pending(recordings[l['conversation_id']]) for l in window['lines'])
             )
-            if ended and waiting and (not recovered_native_notes or rewrite):
+            if ended and waiting and not quarantined_row and (not recovered_native_notes or rewrite):
                 row['tile_state'] = 'transcribing'
                 row['v3_process_pending'] = False
                 if not derive:
                     await effect(partial(enqueue, source='self_transcribing', at=now + timedelta(minutes=1)), uid)
-            if ended and not waiting and needs_processing:
+            if ended and not waiting and needs_processing and not quarantined_row:
                 if outline_recovered:
                     row.update(v3_process_failed=False, v3_process_failure_reason=None, summary_retryable=False)
                 row['v3_process_pending'] = True
@@ -1568,6 +1612,15 @@ async def _plan_projection(
                 # queue never pick up historical notes.
                 row['v3_process_pending'] = False
                 row['v3_backfill_process_pending'] = True
+            if quarantined_row:
+                pre_pairing_quarantine.stamp_quarantine(row, now=now, existing=prior)
+                for key_name in (
+                    'v3_created_pending',
+                    'v3_backfill_process_pending',
+                    'end_tail_rewrite',
+                    'v3_process_retry_after',
+                ):
+                    row.pop(key_name, None)
             rows.append(row)
             planned[row['id']] = row
             for rid, claims in row['_v3_claims'].items():
@@ -1642,6 +1695,14 @@ def _groups_for_open(groups, target, *, promote_outline, outline_retry):
 @_measure_reconcile_writes
 @card_trace.timed_pass
 @pass_timing.measured
+def _resolve_quarantine_anchor(uid, recordings):
+    return pre_pairing_quarantine.resolve_pairing_anchor(
+        uid,
+        recordings=recordings,
+        firestore_client=store.get_firestore_client(),
+    )
+
+
 async def reconcile(
     uid,
     *,
@@ -1918,6 +1979,16 @@ async def reconcile(
         if any(transcript_multipart.PRIOR_FIELD in row for row in existing.values()):
             await run_blocking(db_executor, store.hydrate_multipart_candidates, uid, existing, groups)
         pass_timing.mark('stretch')
+        quarantine_anchor = (
+            await run_blocking(
+                db_executor,
+                _resolve_quarantine_anchor,
+                uid,
+                recordings,
+            )
+            if pre_pairing_quarantine.has_untrusted_recording(recordings)
+            else None
+        )
         ownership = None
         # Custom timing can refine multiple published cards from the model's partitions.
         # Without cohesion a model entry can resume the preceding stretch.
@@ -1958,6 +2029,11 @@ async def reconcile(
             derive=derive,
             existing=existing,
             **({'clock': clock} if lean else {}),
+            **(
+                {'recordings': recordings, 'quarantine_anchor': quarantine_anchor}
+                if quarantine_anchor is not None
+                else {}
+            ),
         )
         pass_timing.mark('outline')
         refine_locked = (
@@ -1998,6 +2074,7 @@ async def reconcile(
             run_id=run_id,
             first_open_gating=first_open_gating,
             recover_failed_outline=promote_outline,
+            **({'quarantine_anchor': quarantine_anchor} if quarantine_anchor is not None else {}),
         )
 
         rows = await plan(ownership=ownership)

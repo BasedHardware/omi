@@ -17,6 +17,8 @@ HIDDEN_LAYER_FIELDS = (
     'created_at',
     'recording',
     'home_hidden',
+    'home_hidden_reason',
+    'pre_pairing_quarantined',
 )
 PENDING_LAYER_FIELDS = HIDDEN_LAYER_FIELDS + (
     'sync_bridge_pending',

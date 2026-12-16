@@ -34,6 +34,7 @@ from database.conversation_effect_fence import ConversationEffectFenced, Convers
 from database.conversation_revisions import firestore_revision_datetime
 from models.conversation import Conversation
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils import funded_processing
 from utils.conversations.process_conversation import extract_memories
 from utils.conversations.v3 import handoff, metrics, pass_budget, triggers
@@ -45,6 +46,8 @@ RETRY = timedelta(minutes=5)
 
 
 def _extract(uid, cid, row):
+    if is_pre_pairing_quarantined(row):
+        return
     writers.require_memory_source_active(uid, cid)
     conversation = Conversation(**row)
     effect_source = ConversationEffectSource(
