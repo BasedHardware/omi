@@ -861,7 +861,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             'stt_language_evidence': 'declared',
             'stt_language_confidence': 1.0,
         }
-        manifest = {
+        manifest: dict[str, Any] = {
             'owner_id': uid,
             'conversation_id': conversation_id,
             'capture_at': item.capture_at,
@@ -925,7 +925,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     # Only when this call's intake owns these units: the transaction can also answer busy or
     # completed without admitting them, and a failed admission is retried.
     if _admitted_these_units(admitted, binding.job_id):
-        if path:
+        if path and finish_dispatch is not None:
             # The durable units already exist. A lost claim, disconnect or process death
             # cannot lose custody. Never run the provisional fast writer for these units.
             try:

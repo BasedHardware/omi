@@ -2642,7 +2642,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
                     uid,
                     backfilled=bool(row.get('backfilled')),
                     background_lease=summary_lease,
-                    **({'emit': publisher} if publisher else {}),
+                    emit=publisher,
                 ),
                 live_tail.summarising(tail_text),
                 speaker_budget.path('end' if manual else 'backfill' if row.get('backfilled') else 'summary'),

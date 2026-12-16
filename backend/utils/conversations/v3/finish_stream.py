@@ -1,6 +1,5 @@
 """Read-only Finish subscription. The regular leased notes pass owns the prompt and every write."""
 
-import asyncio
 import json
 import logging
 import time
@@ -85,7 +84,7 @@ class Publisher:
     def __init__(self, uid, row, token):
         self.uid = uid
         binding = row.get(policy.NATIVE_MANUAL_BINDING) or {}
-        self.targets = {row['id'], binding.get('recording_id')} - {None}
+        self.targets = {target for target in (row['id'], binding.get('recording_id')) if isinstance(target, str)}
         self.scope = {'id': row['id'], 'token': token, 'revision': row.get('sync_content_revision')}
         self.first = None
 
