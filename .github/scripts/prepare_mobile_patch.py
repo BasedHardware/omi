@@ -25,6 +25,8 @@ def git(*args: str, index: str | None = None, data: bytes | None = None) -> byte
 # app/scripts ones from its diff guard and keeps every other build input.
 RELEASE_TOOLING = (
     "codemagic.yaml",
+    ".github/scripts/fixtures/codemagic_workflow_contract/v1.json",
+    ".github/scripts/test_check_release_process_guards.py",
     ".github/scripts/collect_mobile_release_admission.py",
     ".github/scripts/verify_mobile_release_admission.py",
     # The store base can still test a retired tag format during pre-push.

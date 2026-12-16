@@ -67,20 +67,22 @@ class CandidateTest(unittest.TestCase):
             [b"app/lib/start.dart", b"app/scripts/shorebird_patch_args.sh", b"codemagic.yaml"],
         )
 
-    def test_replaces_stale_admission_and_tag_tests_on_store_base(self):
-        tests = (
+    def test_replaces_stale_release_contracts_on_store_base(self):
+        contracts = (
+            ".github/scripts/fixtures/codemagic_workflow_contract/v1.json",
+            ".github/scripts/test_check_release_process_guards.py",
             ".github/scripts/test_collect_mobile_release_admission.py",
             ".github/scripts/test_verify_mobile_release_admission.py",
             "app/scripts/shorebird_patch_args_test.sh",
         )
-        for path in tests:
-            base = self.commit(path, "legacy tag fixture")
+        for path in contracts:
+            base = self.commit(path, "legacy fixture")
         fix = self.commit("app/lib/start.dart", "another fix")
-        for path in tests:
-            self.commit(path, "current tag fixture")
+        for path in contracts:
+            self.commit(path, "current fixture")
         tree = prepare(base, [fix])["tree"]
-        for path in tests:
-            self.assertEqual(git("show", f"{tree}:{path}"), b"current tag fixture\n")
+        for path in contracts:
+            self.assertEqual(git("show", f"{tree}:{path}"), b"current fixture\n")
 
     def test_keeps_changelog_but_omits_review_artifacts(self):
         for filename in [
