@@ -340,11 +340,12 @@ int app_settings_init(void)
         muted = 0U; /* loaded, never muted */
     }
 
-    /* OTA upgrade compatibility: existing fielded units have a persisted UTC epoch
-     * (>= OMI_TS_MIN_UTC) in rtc_epoch or lsm6dsl_time_base without omi/ever_synced_time.
-     * Migrate them to ever_synced_time=1 so dead-battery offline recording keeps working. */
+    /* OTA upgrade compatibility: existing fielded units have a persisted plausible UTC epoch
+     * ([OMI_TS_MIN_UTC, OMI_TS_VALUE_MASK]) in rtc_epoch or lsm6dsl_time_base without
+     * omi/ever_synced_time. Migrate them to ever_synced_time=1 so dead-battery offline
+     * recording keeps working while implausible epochs stay gated. */
     if (!ever_synced_time_loaded &&
-        (rtc_epoch >= (uint64_t) OMI_TS_MIN_UTC || lsm6dsl_time_base.epoch_s >= (uint64_t) OMI_TS_MIN_UTC)) {
+        (omi_is_plausible_utc_s(rtc_epoch) || omi_is_plausible_utc_s(lsm6dsl_time_base.epoch_s))) {
         LOG_INF("Migrating ever_synced_time=1 from persisted UTC epoch");
         (void) app_settings_save_ever_synced_time(1U);
     }

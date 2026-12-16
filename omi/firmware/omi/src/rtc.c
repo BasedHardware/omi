@@ -33,7 +33,7 @@ static void rtc_persist_work_handler(struct k_work *work)
     sd_notify_time_synced((uint32_t) epoch_s);
 #endif
 
-    if (epoch_s >= (uint64_t) OMI_TS_MIN_UTC && epoch_s <= (uint64_t) OMI_TS_VALUE_MASK) {
+    if (omi_is_plausible_utc_s(epoch_s) || app_settings_get_ever_synced_time()) {
         int sync_err = app_settings_save_ever_synced_time(1U);
         if (sync_err) {
             LOG_ERR("Failed to persist ever_synced_time (err %d)", sync_err);
@@ -153,7 +153,7 @@ int rtc_set_utc_time(uint64_t utc_epoch_s)
         return err;
     }
 
-    if (utc_epoch_s >= (uint64_t) OMI_TS_MIN_UTC && utc_epoch_s <= (uint64_t) OMI_TS_VALUE_MASK) {
+    if (omi_is_plausible_utc_s(utc_epoch_s)) {
         app_settings_mark_ever_synced_time();
     }
 

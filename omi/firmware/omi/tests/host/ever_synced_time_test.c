@@ -256,10 +256,52 @@ static void test_implausible_utc_does_not_bypass_gate(void)
     assert(nvs.ever_synced_writes == 0U);
     assert(!omi_should_write_ring_record(rtc_is_valid(), get_utc_time(), app_settings_get_ever_synced_time()));
 
-    /* Rebooting after an implausible epoch (e.g. legacy 1970 epoch) stays gated. */
+    /* Rebooting after an implausible low epoch (e.g. legacy 1970 epoch) stays gated. */
     boot_device();
     assert(!app_settings_get_ever_synced_time());
     assert(!omi_should_write_ring_record(rtc_is_valid(), get_utc_time(), app_settings_get_ever_synced_time()));
+
+    /* Implausible high epoch (> OMI_TS_VALUE_MASK) must not latch ever_synced_time
+     * either immediately or via OTA migration across a reboot. */
+    nvs_reset();
+    boot_device();
+    assert(rtc_set_utc_time((uint64_t) OMI_TS_VALUE_MASK + 1ULL) == 0);
+    flush_pending_work();
+    assert(!app_settings_get_ever_synced_time());
+    assert(!nvs.has_ever_synced_time);
+    assert(nvs.ever_synced_writes == 0U);
+    assert(!omi_should_write_ring_record(rtc_is_valid(), get_utc_time(), app_settings_get_ever_synced_time()));
+
+    boot_device();
+    assert(!app_settings_get_ever_synced_time());
+    assert(!nvs.has_ever_synced_time);
+    assert(nvs.ever_synced_writes == 0U);
+    assert(!omi_should_write_ring_record(rtc_is_valid(), get_utc_time(), app_settings_get_ever_synced_time()));
+
+    /* Implausible high lsm6dsl_time_base epoch must also not trigger OTA migration. */
+    nvs_reset();
+    nvs.has_ever_synced_time = false;
+    nvs.has_rtc_epoch = false;
+    nvs.has_lsm6_base = true;
+    nvs.lsm6_base.epoch_s = (uint64_t) OMI_TS_VALUE_MASK + 1ULL;
+    nvs.lsm6_base.ts = 0x1234U;
+    boot_device();
+    assert(!app_settings_get_ever_synced_time());
+    assert(!nvs.has_ever_synced_time);
+    assert(nvs.ever_synced_writes == 0U);
+
+    /* Back-to-back valid then implausible Time Sync before workqueue runs must still
+     * persist ever_synced_time=1 so RAM and NVS do not diverge. */
+    nvs_reset();
+    boot_device();
+    assert(rtc_set_utc_time(1750000000ULL) == 0);
+    assert(app_settings_get_ever_synced_time());
+    assert(rtc_set_utc_time((uint64_t) OMI_TS_VALUE_MASK + 1ULL) == 0);
+    flush_pending_work();
+    assert(nvs.has_ever_synced_time && nvs.ever_synced_time == 1U);
+    assert(nvs.ever_synced_writes == 1U);
+    boot_device();
+    assert(app_settings_get_ever_synced_time());
 }
 
 int main(void)
