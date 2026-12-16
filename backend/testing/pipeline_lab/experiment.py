@@ -252,6 +252,8 @@ def run_experiment(
 
 def _run_dir(root: Path, manifest: Mapping[str, Any] | None, day: str, arm: str) -> Path:
     accepted = ((manifest or {}).get('runs') or {}).get(f'{day}/{arm}') or {}
+    if accepted.get('status') not in (None, 'ok'):
+        raise ExperimentError(f'{day}/{arm} is recorded as {accepted["status"]}; rerun it before comparing')
     return root / 'runs' / (accepted.get('run_id') or f'{slug(day)}-{arm}')
 
 

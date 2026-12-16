@@ -398,6 +398,16 @@ def test_compare_unions_speech_and_weights_fragmentation_by_total_speech(tmp_pat
     assert totals['cards_per_speech_hour'] == 36
 
 
+def test_compare_refuses_a_manifest_run_recorded_as_failed(tmp_path):
+    _arm_runs(tmp_path, 's1', dups=False, notes_calls=1)
+    _arm_runs(tmp_path, 'bc', dups=False, notes_calls=1)
+    (tmp_path / 'experiments').mkdir()
+    manifest = {'runs': {'2026-12-07/bc': {'status': 'failed', 'run_id': '2026-12-07-bc'}}}
+    (tmp_path / 'experiments' / 'exp.json').write_text(json.dumps(manifest))
+    with pytest.raises(experiment.ExperimentError, match='recorded as failed'):
+        experiment.compare(root=tmp_path, arms=['bc'], days=['2026-12-07'], baseline='S1', name='exp')
+
+
 def test_compare_refuses_a_502_poisoned_run(tmp_path):
     _arm_runs(tmp_path, 's1', dups=False, notes_calls=1)
     _arm_runs(tmp_path, 'h15on', dups=False, notes_calls=1, status=502)

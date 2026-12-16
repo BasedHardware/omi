@@ -304,6 +304,15 @@ def test_first_notes_use_the_already_generated_grounded_title(monkeypatch, curre
     assert choose() == current
 
 
+def test_notes_retitle_counts_unspaced_script_words_like_the_home_floor():
+    # 200 unspaced characters in one segment: one whitespace word, but 200 Home-floor units.
+    data = settling(transcript_segments=[{'text': '庭' * 200}])
+    chosen = quality_levers.synthesized_title(
+        data, 'Airport shuttle', 'Garden irrigation', overview='Garden irrigation plan.'
+    )
+    assert chosen == 'Garden irrigation'
+
+
 def test_notes_retitle_spares_supported_titles_and_rejects_unrelated_proposals():
     data = settling(transcript_segments=[{'text': 'The garden needs watering. ' * 40}])
     for current, candidate in [('Garden supplies', 'Garden irrigation'), ('Airport shuttle', 'Lunch menus')]:

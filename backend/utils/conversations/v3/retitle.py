@@ -25,6 +25,9 @@ from utils.conversations.admission import fragment_title, user_curated
 from utils.conversations.v3 import late_absorb
 from utils.conversations.v3.policy import field
 from utils.conversations.v3.word_floor import MIN_HOME_WORDS
+from utils.summary_quality import content_units
+
+NOTES_RETITLE_ENV = 'CONVERSATIONS_V3_NOTES_RETITLE'
 
 GROWTH = 3
 
@@ -62,11 +65,10 @@ def contradicted(card: Any, current: str, proposed: str, overview: str, *, units
 
     The existing notes call already proposes a title. Never buy a second inference or touch a user's edit.
     """
-    if not overview or not default_on('CONVERSATIONS_V3_NOTES_RETITLE') or not first_notes(card):
+    if not overview or not default_on(NOTES_RETITLE_ENV) or not first_notes(card):
         return False
     if units is None:
-        segments = field(card, 'transcript_segments') or ()
-        units = sum(len(str(field(s, 'text') or '').split()) for s in segments)
+        units = content_units(field(card, 'transcript_segments') or ())
     if units < MIN_HOME_WORDS or stale_title(proposed):
         return False
     notes = _topics(overview)
