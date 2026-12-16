@@ -65,6 +65,13 @@ class SyncedHistoryPager {
   bool _exhausted = false;
   bool _loading = false;
   ColdHistorySummary? _summary;
+  int _pageFailures = 0;
+
+  /// Consecutive page failures after which the list stops asking.
+  static const maxPageFailures = 3;
+
+  /// The last summary pass failed (counts cover loaded rows only).
+  bool summaryFailed = false;
 
   /// Bumped whenever [older] or [summary] changes.
   int revision = 0;
@@ -91,6 +98,8 @@ class SyncedHistoryPager {
     _exhausted = false;
     _loading = false;
     _summary = null;
+    _pageFailures = 0;
+    summaryFailed = false;
     _merged.clear();
     revision++;
     if (active) _loadSummary();
@@ -106,6 +115,8 @@ class SyncedHistoryPager {
       revision++;
       _onChanged();
     } catch (e) {
+      // Totals only: counts fall back to the loaded rows, and the next cold-set change asks again.
+      summaryFailed = true;
       Logger.debug('SyncedHistoryPager: summary failed: $e');
     }
   }
@@ -120,11 +131,14 @@ class SyncedHistoryPager {
       final page = await source.coldHistoryPage(after: _next);
       if (generation != _generation) return;
       _older.addAll(page.rows);
+      _pageFailures = 0;
       _next = page.next;
       _exhausted = page.next == null;
     } catch (e) {
+      // The spinner stays and the page is read again the next time the list end comes into view,
+      // up to [maxPageFailures] times in a row; then the list ends where it is.
+      if (generation == _generation && ++_pageFailures >= maxPageFailures) _exhausted = true;
       Logger.debug('SyncedHistoryPager: page failed: $e');
-      if (generation == _generation) _exhausted = true;
     } finally {
       if (generation == _generation) {
         _loading = false;

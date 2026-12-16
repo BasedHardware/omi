@@ -30,16 +30,10 @@ class SyncedHistoryFooter extends StatelessWidget {
       onVisibilityChanged: (info) {
         if (info.visibleFraction > 0) pager.loadMore();
       },
-      child: Padding(
-        key: const ValueKey('synced_history_footer'),
-        padding: const EdgeInsets.symmetric(vertical: 20),
-        child: Center(
-          child: SizedBox(
-            width: 18,
-            height: 18,
-            child: CircularProgressIndicator(strokeWidth: 2, color: OmiColors.textTertiary),
-          ),
-        ),
+      child: const Padding(
+        key: ValueKey('synced_history_footer'),
+        padding: EdgeInsets.symmetric(vertical: 20),
+        child: Center(child: OmiSpinner(size: OmiSpinnerSize.small)),
       ),
     );
   }

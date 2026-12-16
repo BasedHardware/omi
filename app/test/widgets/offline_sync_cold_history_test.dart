@@ -77,6 +77,16 @@ class _Cold implements WalColdHistory {
   Future<T> coldHistorySummary<T>(T Function(List<Wal> rows) summarize) async => summarize(rows);
 }
 
+class _Failing extends _Cold {
+  _Failing(super.rows, this.failures);
+  int failures;
+  @override
+  Future<WalColdPage> coldHistoryPage({WalColdCursor? after, int limit = walColdHistoryPageSize}) {
+    if (failures-- > 0) throw StateError('store busy');
+    return super.coldHistoryPage(after: after, limit: limit);
+  }
+}
+
 /// One synced 4-minute recording every 3 hours, newest first, ending an hour ago.
 List<Wal> _history(int count) {
   final newest = DateTime.now().subtract(const Duration(hours: 1)).millisecondsSinceEpoch ~/ 1000;
@@ -200,5 +210,19 @@ void main() {
     await settleRenderFrames(tester);
     await captureRenderFrame(tester, 'offline-sync-synced-after-first-older-page-dark');
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  test('a failed page is retried when the end is seen again, and three failures in a row end the list', () async {
+    final retried = SyncedHistoryPager(() {})..observe(_Failing(rows.skip(warm).toList(), 1));
+    await retried.loadMore();
+    expect((retried.older.length, retried.hasMore), (0, true), reason: 'one failure keeps the spinner');
+    await retried.loadMore();
+    expect(retried.older, hasLength(walColdHistoryPageSize));
+
+    final broken = SyncedHistoryPager(() {})..observe(_Failing(rows.skip(warm).toList(), 99));
+    for (var i = 0; i < SyncedHistoryPager.maxPageFailures; i++) {
+      await broken.loadMore();
+    }
+    expect(broken.hasMore, isFalse);
   });
 }
