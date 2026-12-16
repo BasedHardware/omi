@@ -102,17 +102,28 @@ export and `APP_REVIEW_CONFIG_ENDPOINT` for the receipt destination on
 The receipt sender rejects redirects. Set `TRAIN_ANDROID_AUTO_SUBMIT`
 to `false` to restore Play held mode on the direct route.
 
-Set the **repository variable** `MOBILE_CONTROL_PLANE_DIRECT_GHA` to `true`
-to select the direct `ubuntu-latest` job on `main`. Any other value selects
-the existing Codemagic dispatch, which uses `CODEMAGIC_API_TOKEN` in the
-`release` environment. Before switching in either direction, let any in-flight
-release job finish, including its Codemagic build if applicable. Both workflows
-serialize on `mobile-release-control-plane`. The Release Owner verifies both
-production-train and rollout-watch dry runs on `main` after switching, and
-checks the first scheduled runs. Clear the repository variable to return to
-Codemagic. Both routes run the same store gates, including the Android ladder.
-Direct jobs show the Python command's exit status and bounded log tail in the
-GitHub Actions run summary.
+The repository variable `MOBILE_CONTROL_PLANE_DIRECT_GHA` selects the runner on main.
+
+| Value | GitHub Actions | Codemagic |
+| --- | --- | --- |
+| `ios-cycle` | Scheduled iOS polls and manual `mode=ios-cycle` | Regular train, beta promotion and rollout watch |
+| `true` | All train and rollout jobs | None |
+| Unset or other | None | All train and rollout jobs |
+
+The iOS cycle uses ASC and PostHog and does not need a Play service account
+when the optional iOS BigQuery check is unset. Preserve the submission
+receipt token when moving an installation that uses it. Codemagic dispatch
+uses `CODEMAGIC_API_TOKEN` in the `release` environment.
+
+Let in-flight release jobs finish before switching, including the Codemagic
+builds they started. Both workflows share the `mobile-release-writer` job
+lock. After switching, the Release Owner verifies the affected routes on
+`main` using dry runs and checks the first scheduled runs. For `true`, dry-run
+the production train and rollout watch. For `ios-cycle`, dry-run
+`mode=ios-cycle` and confirm that only `run-direct` ran before the next poll.
+Clear the repository variable to return to Codemagic. Both routes run the
+same store gates. Direct jobs show the Python exit status and a bounded log
+tail in the GitHub Actions run summary.
 
 Retire the Hermes mobile release cron after live GitHub Actions, Codemagic, and
 `omi-control-01` coverage has been verified for the replacement release paths.
