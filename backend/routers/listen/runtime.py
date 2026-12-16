@@ -38,7 +38,7 @@ from utils.sync.mobile_standard_batch import mobile_standard_batch_enabled, mobi
 from config.server_batch import owned as server_batch_owned
 from config import listen_reconnect
 from routers.listen.batch_close import resumable_after_drop
-from routers.listen.local_preview import renew_local_preview, restore_non_preview_path
+from routers.listen.local_preview import load_realtime_audio_consumer, renew_local_preview, restore_non_preview_path
 from utils.observability.background_transport import record_teardown as record_background_transport_teardown
 from utils.observability.fallback import record_fallback
 from utils.async_tasks import WebSocketTaskSupervisor, drain_tasks, wait_for_event
@@ -708,6 +708,7 @@ class ListenSessionRuntime:
         self.private_cloud_sync_enabled = await self.persistence.call(
             user_db.get_user_private_cloud_sync_enabled, request.uid
         )
+        self.realtime_audio_consumer = await load_realtime_audio_consumer(self)
         include_profile = should_include_speech_profile(
             request.include_speech_profile, self.is_multi_channel, request.onboarding_mode
         )
