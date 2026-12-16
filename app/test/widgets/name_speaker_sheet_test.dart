@@ -163,6 +163,40 @@ void main() {
       await pump('alice', voice);
       expect(calls.last.ids, ['unnamed', 'alice', 'alice-2', 'unnamed-2']);
     });
+
+    testWidgets('a name elsewhere in the recording turns the whole-voice default off once its lines load',
+        (tester) async {
+      final calls = <({List<String> ids, bool whole})>[];
+      final open = [line('tap'), line('here')];
+      await tester.pumpWidget(ChangeNotifierProvider(
+        create: (_) => PeopleProvider(),
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: NameSpeakerBottomSheet(
+              speakerId: 0,
+              segmentId: 'tap',
+              segments: open,
+              defaultApplyToSpeaker: wholeVoiceByDefault(open, 'tap'),
+              wholeRecording: true,
+              loadRecordingLines: () async => [...open, line('other-member', personId: 'alice')],
+              onSpeakerAssigned: (_, __, ___, ids, whole) async {
+                calls.add((ids: ids, whole: whole));
+                return false;
+              },
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(tester.widget<CheckboxListTile>(find.byType(CheckboxListTile).first).value, isFalse);
+      await tester.ensureVisible(find.byType(OmiButton));
+      await tester.tap(find.byType(OmiButton));
+      await tester.pumpAndSettle();
+      expect(calls.single.ids, ['tap']);
+      expect(calls.single.whole, isFalse);
+    });
   });
   testWidgets('Not a Person excludes without calling person assignment and retains retry on failure', (tester) async {
     var exclusions = 0;

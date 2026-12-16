@@ -277,6 +277,11 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> with Wi
     if (!mounted || loading) return;
     setState(() {
       _recordingLines = lines;
+      // The default was read from the open conversation; another part of the recording may name this voice.
+      if (_applyToSpeaker && !_toggledApplyToSpeaker && !wholeVoiceByDefault(lines, widget.segmentId)) {
+        _applyToSpeaker = false;
+        _selectedSegmentIds = [widget.segmentId];
+      }
       final eligible = _wholeVoiceLines.map((line) => line.id).toList();
       if (_applyToSpeaker) _selectedSegmentIds = eligible;
       _isSegmentsExpanded = _applyToSpeaker && eligible.length > 1;
@@ -290,6 +295,7 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> with Wi
   List<String> _selectedSegmentIds = [];
   bool _isSegmentsExpanded = false;
   bool _applyToSpeaker = false;
+  bool _toggledApplyToSpeaker = false;
   bool allowSave = false;
   bool loading = false;
   bool _saveFailed = false;
@@ -821,6 +827,7 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> with Wi
           value: _applyToSpeaker,
           onChanged: (value) {
             setState(() {
+              _toggledApplyToSpeaker = true;
               _applyToSpeaker = value ?? false;
               _isSegmentsExpanded = _applyToSpeaker && untaggedSegments.isNotEmpty;
               if (_applyToSpeaker) {
