@@ -154,6 +154,7 @@ part 'capture_conversation_custody.dart';
 part 'capture_microphone.dart';
 part 'capture_frame_routing.dart';
 part 'capture_transcription_route.dart';
+part 'capture_in_progress_poll.dart';
 
 enum _VoiceCommandTrigger { toggle, legacyLongPress }
 
@@ -166,6 +167,7 @@ class CaptureController extends ChangeNotifier
 
   final ConversationLocationCapture _conversationLocationCapture;
   final Future<void> Function()? _inProgressConversationLoader;
+  final Future<List<String>?> Function()? _nativeTranscriptDrain;
   final Future<BleAudioCodec> Function(String deviceId)? _audioCodecLoader;
   // Controllable external boundaries (capture_seams.dart). Null means the
   // production default: the shared singletons, wall clock, and dart:async
@@ -405,6 +407,9 @@ class CaptureController extends ChangeNotifier
 
   /// One closure per controller, so an unpark clears only the hold this controller installed.
   late final bool Function() _parkedUplinkBacklogHold = _parkHoldsHistoricalUploads;
+  late final void Function(String deviceId) _ringCustodyListener = _onRingCustodyProgress;
+  bool _ringCustodyCheckQueued = false;
+  _NativeParkRetryKey? _nativeParkRetryKey;
 
   @visibleForTesting
   LockedUplinkPark get lockedUplinkParkForTesting => _lockedPark;
@@ -416,6 +421,10 @@ class CaptureController extends ChangeNotifier
   Timer? _inProgressConversationRefreshTimer;
   int _inProgressConversationRefreshAttempts = 0;
   bool _isRefreshingInProgressConversation = false;
+
+  /// The in-progress poll is a display refresh: it waits while the app is in the background and runs
+  /// once when the app returns.
+  bool _inProgressConversationRefreshDeferred = false;
 
   IWalService get _wal => _walServiceOverride ?? ServiceManager.instance().wal;
 
@@ -616,6 +625,7 @@ class CaptureController extends ChangeNotifier
     SpeakerLineRejectionCall excludeLine = rejectConversationLine,
     ConversationLocationCapture? conversationLocationCapture,
     Future<void> Function()? inProgressConversationLoader,
+    @visibleForTesting Future<List<String>?> Function()? nativeTranscriptDrain,
     Future<BleAudioCodec> Function(String deviceId)? audioCodecLoader,
     RecordingLifecycleTelemetry? recordingTelemetry,
     MicrophoneInput Function()? microphoneInput,
@@ -650,6 +660,7 @@ class CaptureController extends ChangeNotifier
         externalActions = externalActions ?? const NoopCaptureExternalActions(),
         _conversationLocationCapture = conversationLocationCapture ?? ConversationLocationCapture(),
         _inProgressConversationLoader = inProgressConversationLoader,
+        _nativeTranscriptDrain = nativeTranscriptDrain,
         _audioCodecLoader = audioCodecLoader,
         _makeMicrophone = microphoneInput ?? MicrophoneInput.new,
         _requestMicrophone = requestMicrophone ?? (() async => (await Permission.microphone.request()).isGranted),
@@ -783,6 +794,7 @@ class CaptureController extends ChangeNotifier
     if (!_appSuspended) {
       _appSuspended = true;
       _syncCalendarGapTimer();
+      _deferInProgressConversationRefresh();
     }
   }
 
@@ -791,6 +803,7 @@ class CaptureController extends ChangeNotifier
     _appSuspended = false;
     _lockedPark.appResumed();
     _syncCalendarGapTimer();
+    _resumeInProgressConversationRefresh();
     unawaited(_resumeSilenceLogged());
     _recoverCaptureOnResume();
   }
@@ -3345,6 +3358,7 @@ class CaptureController extends ChangeNotifier
     _keepAliveTimer = null;
     _liveRecovery.kickTimer?.cancel();
     _lockedPark.close();
+    PendantRingCustody.shared.removeProgressListener(_ringCustodyListener);
     final coordinator = RecordingTransferCoordinator.instance;
     if (identical(coordinator.holdsBacklogForParkedUplink, _parkedUplinkBacklogHold)) {
       coordinator.holdsBacklogForParkedUplink = null;
@@ -3849,29 +3863,6 @@ class CaptureController extends ChangeNotifier
   Future<void>? _exclusionReconcileRefresh;
   bool _exclusionReconcileQueued = false;
 
-  bool get _canRefreshInProgressConversation =>
-      recordingDeviceServiceReady ||
-      recordingState == RecordingState.initialising ||
-      recordingState == RecordingState.interrupted ||
-      recordingState == RecordingState.pause ||
-      recordingState == RecordingState.deviceRecord;
-
-  void _startInProgressConversationRefresh() {
-    if (!_canRefreshInProgressConversation || segments.isNotEmpty || photos.isNotEmpty) return;
-    // The socket calls this on every connect. If a cycle is already running, leave it
-    // alone: restarting it resets the attempt counter, so a connection that reconnects
-    // more often than the give-up window keeps this polling
-    // GET /v1/conversations?...&statuses=in_progress forever instead of ever
-    // reaching the cap.
-    if (_inProgressConversationRefreshTimer?.isActive ?? false) return;
-
-    _stopInProgressConversationRefresh();
-    _inProgressConversationRefreshAttempts = 0;
-    _inProgressConversationRefreshTimer = _scheduling.periodic(_inProgressConversationRefreshInterval, (_) {
-      _refreshInProgressConversationTick();
-    });
-  }
-
   @visibleForTesting
   void startInProgressConversationRefreshForTesting() => _startInProgressConversationRefresh();
 
@@ -3881,47 +3872,13 @@ class CaptureController extends ChangeNotifier
   @visibleForTesting
   int get inProgressConversationRefreshAttemptsForTesting => _inProgressConversationRefreshAttempts;
 
-  void _stopInProgressConversationRefresh() {
-    _inProgressConversationRefreshTimer?.cancel();
-    _inProgressConversationRefreshTimer = null;
-    _inProgressConversationRefreshAttempts = 0;
-    _isRefreshingInProgressConversation = false;
-  }
-
-  Future<void> _refreshInProgressConversationTick() async {
-    if (_isRefreshingInProgressConversation) return;
-    if (!_canRefreshInProgressConversation ||
-        segments.isNotEmpty ||
-        photos.isNotEmpty ||
-        _inProgressConversationRefreshAttempts >= _maxInProgressConversationRefreshAttempts) {
-      _stopInProgressConversationRefresh();
-      return;
-    }
-
-    _inProgressConversationRefreshAttempts++;
-    _isRefreshingInProgressConversation = true;
-    try {
-      await _drainNativeBleTranscriptMessages();
-      if (segments.isEmpty && photos.isEmpty) {
-        await _loadInProgressConversation();
-      }
-    } finally {
-      _isRefreshingInProgressConversation = false;
-    }
-
-    if (segments.isNotEmpty ||
-        photos.isNotEmpty ||
-        _inProgressConversationRefreshAttempts >= _maxInProgressConversationRefreshAttempts) {
-      _stopInProgressConversationRefresh();
-    }
-  }
-
   Future<void> _drainNativeBleTranscriptMessages() async {
-    if (!Platform.isAndroid) return;
+    final drain = _nativeTranscriptDrain;
+    if (drain == null && !Platform.isAndroid) return;
 
     List<String>? messages;
     try {
-      messages = await _nativeBleTranscriptChannel.invokeListMethod<String>('drain');
+      messages = await (drain ?? () => _nativeBleTranscriptChannel.invokeListMethod<String>('drain'))();
     } on MissingPluginException {
       return;
     } catch (e) {

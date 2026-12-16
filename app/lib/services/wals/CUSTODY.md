@@ -180,6 +180,49 @@ checkpoints (`pendant_custody_checkpoints`, SCA-7213). `wals.json`, `wals_backup
   rollback without the flip leaves an older build reading the pre-import `wals.json`. Turning the
   flag back off imports the JSON index again in full.
 
+### Working set (SCA-6336 PR 2)
+
+While the store is the index, the phone ledger holds only its working set in RAM: every
+resident row (`WalSqliteStore.residentRow`: anything not terminal, held for the user, on-device,
+a playback copy, a batch hold or unconfirmed) plus the newest 200 terminal rows
+(`walWarmTerminalRows`). Every older terminal row is *cold*: it stays in `wal_index.sqlite` only.
+The boundary is fixed per load (`WalFileManager.sqliteColdBefore`); the JSON index (kill switch)
+always loads every row. `wal_working_set.dart` owns it.
+
+- **Nothing is lost by not loading.** Deltas only write rows the ledger changed or removed, so a
+  cold row is never rewritten or deleted by a save. A full-snapshot writer replaces only the
+  working set (`replaceWarm`).
+- **Writers of history read it in first** (`_hydrateCold`), so their existing rules run unchanged:
+  retention (every confirmed phone copy the sweep could delete), Manage Storage "Free up space" and
+  "Delete everything" (`prepareStorageClear` and the delete-all paths), account purge and the
+  deleted-account purge at load (by `owner_uid`), a duplicate intake (`addExternalWal`, by
+  `wal_id`) and a user delete of a history row. Rows read in and kept are evicted again
+  (`_evictCold`) only when clean: no pending change, not uploading, leased, claimed or resident.
+- **File references count cold rows.** A file another row names is never deleted: the deletion
+  paths also count cold rows naming the file (`coldFileReferences`). A reference is a row's
+  `file_path` basename, case-folded; a reclaimed row (`file_path=null`) names nothing, as in
+  existing-install retention. A count the cold set changed under is read again; a count still
+  unknown is never zero: the delete keeps the file and the row, and retention defers its pass.
+  The orphan census, receipt purges and batch-journal recovery already read every SQLite row,
+  every owner.
+- **Confirmed-copy reclaim.** Existing-install retention reclaims cold rows straight in SQLite
+  (`file_path=null`, `audio_reclaimed=true`) after their unlink. A hydrate waits out a running pass
+  and reads again if one ran meanwhile, so the ledger never adopts, or writes back, a path already
+  unlinked.
+- **Sign-out.** Ownerless cold rows are stamped with the signed-in account in SQLite, as the
+  ledger stamps the rows it holds at sign-out (native batch receipts excepted, as at load): first
+  when that account's ledger loads, so an interrupted sign-out leaves none, and again at sign-out. The next load and
+  every cold read wait for that write, so the next account never lists them. A row it cannot stamp
+  (its stamped identity is taken) sets a store fence, and a failed write a process flag: cold
+  reads then list no ownerless row to anyone. The row stays stored and keeps its file.
+- **Source-frame ordinals.** A capture root is one process's UUID, so cold rows from earlier
+  launches never share it; an evicted row's high-water mark is kept in RAM so a root never reuses
+  an ordinal in-process.
+- **Readers.** Local playback falls back to SQLite for rows stamped with the conversation or
+  overlapping its window. Offline Sync lists cold rows in pages of 100 below the working set, loaded
+  when the list end becomes visible, with totals and Manage Storage amounts from one summary pass
+  off the UI isolate (`SyncedHistoryPager`).
+
 ## Synced retention policy
 
 Confirmed audio stays on the phone after release so recent conversations play locally. Which

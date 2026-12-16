@@ -289,7 +289,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | paywallTrialTermsCheckout | Paywall Trial Terms Checkout | arm, interval, trial, outcome | active | paywall-trial-yearly-only |
 | onboardingSecondPaywallShown | Onboarding Second Paywall Shown | none | active | onboarding-trial-paywall-placement |
 | onboardingSecondPaywallAnswered | Onboarding Second Paywall Answered | outcome | active | onboarding-trial-paywall-placement |
-| lockedUplinkParkInterval | Locked Uplink Park Interval | duration_s, unpark_reason, park_kind, bursts | active | locked-uplink-park |
+| lockedUplinkParkInterval | Locked Uplink Park Interval | duration_s, unpark_reason, park_kind, bursts, entry_wait_s, native_attempts, held_dispatches | active | locked-uplink-park |
 
 ## App Review Opportunity decisions
 

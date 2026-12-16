@@ -5125,13 +5125,16 @@ enum LockedUplinkParkIntervalParkKind {
 }
 
 final class LockedUplinkParkInterval extends RegisteredEvent {
-  const LockedUplinkParkInterval({required this.durationS, required this.unparkReason, required this.parkKind, required this.bursts});
+  const LockedUplinkParkInterval({required this.durationS, required this.unparkReason, required this.parkKind, required this.bursts, this.entryWaitS, this.nativeAttempts, this.heldDispatches});
   final int durationS;
   final LockedUplinkParkIntervalUnparkReason unparkReason;
   final LockedUplinkParkIntervalParkKind parkKind;
   final int bursts;
+  final int? entryWaitS;
+  final int? nativeAttempts;
+  final int? heldDispatches;
   @override
   String get wireName => "Locked Uplink Park Interval";
   @override
-  Map<String, Object> get properties => {"duration_s": durationS, "unpark_reason": unparkReason.wireName, "park_kind": parkKind.wireName, "bursts": bursts};
+  Map<String, Object> get properties => {"duration_s": durationS, "unpark_reason": unparkReason.wireName, "park_kind": parkKind.wireName, "bursts": bursts, if (entryWaitS != null) "entry_wait_s": entryWaitS!, if (nativeAttempts != null) "native_attempts": nativeAttempts!, if (heldDispatches != null) "held_dispatches": heldDispatches!};
 }

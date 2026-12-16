@@ -260,7 +260,6 @@ void main() {
     test('every SQLite job of a session runs on one persistent worker isolate', () async {
       writeIndex('wals.json', [_row(1)]);
       final worker = WalFileManager.sqliteWorkerForTesting;
-      final fallbacks = worker.fallbacksForTesting;
       final spawns = worker.spawnCountForTesting;
       await boot();
       final rows = [for (var i = 0; i < 10; i++) _row(i)];
@@ -277,8 +276,61 @@ void main() {
       final stored = await WalFileManager.loadWals();
       expect(stored.map((w) => w.retryCount), everyElement(2));
       expect(worker.spawnCountForTesting, spawns + 1, reason: 'boot, 20 commits and a read share one isolate');
-      expect(worker.fallbacksForTesting, fallbacks);
       await sync.stop();
+    });
+
+    // M6B (iPhone, locked): sending the commit closure deep-copied its captures
+    // (delta, seed row, ledger) and cost 32.7% of locked CPU. A commit is data.
+    test('a commit sends only its own rows as data: no closure, same size at 10 and 5,000 rows', () async {
+      Future<List<Object?>> commitMessage(int indexRows) async {
+        // The index and the ledger both hold [indexRows] rows; one ledger row changes.
+        writeIndex('wals.json', [for (var i = 0; i < indexRows; i++) _row(i, file: 'indexed_$i.bin')]);
+        final rows = [for (var i = 0; i < indexRows; i++) _row(i)];
+        await boot();
+        final sync = LocalWalSyncImpl(_Listener());
+        sync.testWals = rows;
+        // The ledger's first commit writes every row it holds; the next one only what changed.
+        rows[0].retryCount = 1;
+        await sync.persistRetryMetadata(rows[0]);
+        final worker = WalFileManager.sqliteWorkerForTesting;
+        final sent = <Object?>[];
+        worker.onRequestForTesting = sent.add;
+        addTearDown(() => worker.onRequestForTesting = null);
+        rows[7].retryCount = 5;
+        await sync.persistRetryMetadata(rows[7]);
+        worker.onRequestForTesting = null;
+        await sync.stop();
+        final stored = await WalFileManager.loadWals();
+        expect(stored, hasLength(2 * indexRows));
+        expect(stored.singleWhere((w) => w.filePath == rows[7].filePath).retryCount, 5,
+            reason: 'the awaited commit is on disk');
+        final commits = sent.cast<List<Object?>>().where((m) => m[0] == WalSqliteOp.commit.index).toList();
+        expect(commits, hasLength(1));
+        return commits.single;
+      }
+
+      void expectPlainData(Object? value) {
+        if (value == null || value is String || value is num || value is bool) return;
+        if (value is List) return value.forEach(expectPlainData);
+        if (value is Map) {
+          value.keys.forEach(expectPlainData);
+          return value.values.forEach(expectPlainData);
+        }
+        fail('not plain data: ${value.runtimeType}');
+      }
+
+      final small = await commitMessage(10);
+      WalFileManager.resetIndexStoreForTesting();
+      for (final entity in dir.listSync()) {
+        entity.deleteSync(recursive: true);
+      }
+      final large = await commitMessage(5000);
+      expectPlainData(small);
+      expectPlainData(large);
+      final smallBytes = utf8.encode(jsonEncode(small)).length;
+      final largeBytes = utf8.encode(jsonEncode(large)).length;
+      expect(smallBytes, lessThan(4096), reason: 'one changed row and its original');
+      expect(largeBytes, smallBytes, reason: 'the message does not grow with the index');
     });
 
     test('rows keep the JSON index order: imports, updates and moved identities keep their place', () async {

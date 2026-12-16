@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as path;
@@ -82,11 +83,27 @@ class NativeRecordingIntake {
   final WatchLiveCoverage coverage;
   final Future<bool> Function() dedupeOff;
   Future<void> _tail = Future.value();
+  // The scan queued behind the running one and not started yet. A burst of
+  // finalize notifications joins it: one walk runs, one trailing walk sees
+  // every file that arrived during it (M6B: 1.8% of locked CPU in directory
+  // iteration). Only a request for the same session and account joins.
+  ({Future<void> work, int generation, String uid})? _queued;
+
+  /// Directory walks started so far, for tests.
+  @visibleForTesting
+  int walksForTesting = 0;
 
   Future<void> scan() {
     final generation = ledger.sessionGeneration;
     final uid = SharedPreferencesUtil().uid;
-    final work = _tail.then((_) => _scan(generation, uid));
+    final queued = _queued;
+    if (queued != null && queued.generation == generation && queued.uid == uid) return queued.work;
+    late final Future<void> work;
+    work = _tail.then((_) {
+      if (identical(_queued?.work, work)) _queued = null;
+      return _scan(generation, uid);
+    });
+    _queued = (work: work, generation: generation, uid: uid);
     _tail = work.catchError((_) {});
     return work;
   }
@@ -95,6 +112,7 @@ class NativeRecordingIntake {
     if (uid.isEmpty || generation != ledger.sessionGeneration) return;
     final dir = await directory();
     if (!await dir.exists()) return;
+    walksForTesting++;
     final ownersFile = File('${dir.path}/omibatch_owners.json');
     final owners = await LegacyRecordingOwners.read(dir);
     final prefs = await SharedPreferences.getInstance();

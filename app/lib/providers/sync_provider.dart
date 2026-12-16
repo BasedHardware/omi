@@ -10,6 +10,8 @@ import 'package:omi/utils/sync/offline_sync_amounts.dart';
 import 'package:omi/utils/analytics/lag_work_registry.dart';
 import 'dart:async';
 import 'package:omi/services/wals/wal_derived_views.dart';
+import 'package:omi/providers/synced_history_pager.dart';
+import 'package:omi/services/wals/wal_cold_history.dart';
 
 import 'package:omi/services/wals/periodic_recording_sync.dart';
 import 'package:omi/services/wals/ring_storage_sync.dart';
@@ -62,6 +64,19 @@ List<SyncedConversationPointer> sortSyncedConversationPointers(Iterable<SyncedCo
   return sorted;
 }
 
+/// Offline Sync's older history per provider. Held outside the class so stand-ins
+/// that implement [SyncProvider] need no new members: they simply have none.
+final _syncedHistory = Expando<SyncedHistoryPager>('syncedHistory');
+
+extension SyncedHistoryAccess on SyncProvider {
+  /// Pages of history that live only in wal_index.sqlite; null for stand-ins.
+  SyncedHistoryPager? get syncedHistory => _syncedHistory[this];
+
+  /// Lets a stand-in provider show cold history in widget and render tests.
+  @visibleForTesting
+  set syncedHistory(SyncedHistoryPager? pager) => _syncedHistory[this] = pager;
+}
+
 class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSyncProgressListener {
   /// Machine-readable error state consumed by sync surfaces, which own the
   /// localized copy. Providers must not embed user-facing English in state.
@@ -100,6 +115,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   // WAL management
   List<Wal> _allWals = [];
   List<Wal> get allWals => _allWals;
+  bool _disposedForHistory = false;
   WalDerivedViews? _derived;
   List<Wal>? _derivedSource;
   int _derivedLength = -1;
@@ -865,6 +881,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       final wals = await _walService.getSyncs().getAllWals();
       if (!_isCurrent(generation)) return;
       _allWals = wals;
+      _observeColdHistory();
       if (_isLegacySdReadError && _deviceSyncs?.hasLegacySdReadRejection == false) _syncState = _syncState.toIdle();
       Logger.debug('SyncProvider: Loaded ${_allWals.length} WALs (${missingWals.length} missing)');
       // Upload-stall attention counts recordings, not WAL fragments: capture
@@ -992,9 +1009,31 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   int get _storageNowSeconds =>
       _deviceSyncs?.phone.currentEpochSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
-  /// Hours of audio per Manage Storage row, from the rows [clearStorage] targets.
-  StorageAmounts get storageAmounts =>
-      StorageAmounts.of(_allWals, freshDeviceSeconds: readyRingSeconds, nowSeconds: _storageNowSeconds);
+  /// Hours of audio per Manage Storage row, from the rows [clearStorage] targets,
+  /// cold history included (it is cleared too).
+  StorageAmounts get storageAmounts {
+    final warm = StorageAmounts.of(_allWals, freshDeviceSeconds: readyRingSeconds, nowSeconds: _storageNowSeconds);
+    final cold = syncedHistory?.summary?.amounts;
+    return cold == null ? warm : warm.plus(cold);
+  }
+
+  /// The phone ledger's cold history, when it has one (SCA-6336).
+  LocalWalSyncImpl? get _coldLedger {
+    try {
+      final phone = _walService.getSyncs().phone;
+      return phone is LocalWalSyncImpl ? phone : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _observeColdHistory() {
+    final ledger = _coldLedger;
+    final pager = _syncedHistory[this] ??= SyncedHistoryPager(() {
+      if (!_disposedForHistory) notifyListeners();
+    });
+    pager.observe(ledger is WalColdHistory ? ledger : null);
+  }
 
   bool _clearRunning = false;
 
@@ -1027,7 +1066,10 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     void Function()? releaseHold;
     var failed = false;
     var targets = <Wal>[];
+    final coldLedger = _coldLedger;
     try {
+      // Cold history the clear targets joins the ledger for its targets, deletes and read-back.
+      await coldLedger?.prepareStorageClear(scope);
       if (holdTransfers) {
         onProgress?.call(const StorageClearProgress(StorageClearPhase.stopping));
         if (syncs != null) {
@@ -1152,6 +1194,8 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       );
     } finally {
       _clearRunning = false;
+      // What the clear read in and kept goes back to SQLite only.
+      if (_isCurrent(generation)) coldLedger?.evictColdHistory();
       releaseHold?.call();
       if (holdTransfers && _isCurrent(generation)) {
         // Resume exactly what the user's settings allow; a non-BLE wake also
@@ -1824,6 +1868,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
   @override
   void dispose() {
+    _disposedForHistory = true;
     _foregroundState.removeListener(_onForegroundChanged);
     _endPhaseWork();
     _derived?.dispose();

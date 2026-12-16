@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/schema/app.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -16,6 +17,7 @@ import 'package:omi/pages/apps/app_detail/app_detail.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/held_audio/held_audio_cards.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
+import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/widgets/freemium_switch_dialog.dart';
 import 'package:omi/pages/conversations/home_rows.dart';
@@ -226,6 +228,54 @@ bool summaryRetrySlotApplies(ServerConversation conversation) {
       (isFailedConversation(conversation) && !conversation.discarded && !conversation.isLocked) ||
       conversation.showsSummaryRetry ||
       (conversation.status == ConversationStatus.failed && !conversation.discarded && !conversation.isLocked);
+}
+
+/// The step a server-side processing pass is on, as one line: on v3 the step itself
+/// ("Transcribing…", then "Writing summary…"), otherwise "Processing conversation…". Null when the
+/// conversation is not being worked on.
+String? conversationProgressLabel(AppLocalizations l10n, ServerConversation? conversation, {required bool v3}) {
+  final tile = v3 ? conversation?.v3?.tileState : null;
+  if (tile == ConversationTileState.transcribing) return l10n.homeStepTranscribing;
+  if (tile == ConversationTileState.writing) return l10n.writingSummaryStatus;
+  if (conversation?.status == ConversationStatus.processing) return l10n.processingConversationProgress;
+  return null;
+}
+
+/// Whether the Summary tab shows the open conversation's processing state — the centred loader in
+/// [GetAppsWidgets] — rather than a summary, a failure, Retry or a held-audio notice. While it does,
+/// that loader is the page's one progress surface, so the activity strip above the tabs stays out.
+bool summaryShowsProcessingState(ConversationDetailProvider provider) {
+  final conversation = provider.conversationOrNull;
+  if (conversation == null || conversation.discarded || provider.isReprocessingOpenConversation) return false;
+  if (provider.getDisplayedSummarySelection().kind != ConversationSummaryKind.empty) return false;
+  if (conversation.isTranscriptionAllowanceHeld) return false;
+  final failure = SummaryGenerationV2Gate.isEnabled ? provider.summaryFailure : null;
+  if (failure != null && !conversation.isAdmittedForTranscription) return false;
+  if (summaryRetrySlotApplies(conversation)) return false;
+  return conversation.isAdmittedForTranscription || conversation.status == ConversationStatus.processing;
+}
+
+/// Whether the server is still working on the open conversation, so its transcript may yet come.
+bool transcriptStillProcessing(ConversationDetailProvider provider, ServerConversation conversation) =>
+    conversation.status == ConversationStatus.processing ||
+    conversation.status == ConversationStatus.in_progress ||
+    provider.isReprocessingOpenConversation;
+
+/// Whether the Transcript tab shows a centred loader — no lines, photos or imported text yet, while
+/// they load or while the server still works on the conversation — rather than lines, a failure or
+/// "No transcript". While it does, that loader is the page's one progress surface, so the activity
+/// strip above the tabs stays out; once lines show, the strip reports the step still running.
+bool transcriptShowsProcessingState(ConversationDetailProvider provider) {
+  final conversation = provider.conversationOrNull;
+  if (conversation == null || conversation.transcriptSegments.isNotEmpty || conversation.photos.isNotEmpty) {
+    return false;
+  }
+  if ((conversation.externalIntegration?.text ?? '').trim().isNotEmpty) return false;
+  return switch (provider.detailLoad) {
+    ConversationDetailLoad.loading => true,
+    ConversationDetailLoad.failed => false,
+    ConversationDetailLoad.idle => transcriptStillProcessing(provider, conversation),
+  };
 }
 
 /// "Summary failed" with Retry, for a row the server marked retryable: its summary pass failed on
@@ -614,11 +664,17 @@ class GetAppsWidgets extends StatelessWidget {
             if (summaryRetrySlotApplies(conversation)) {
               return const SliverToBoxAdapter(child: SummaryRetryWidget());
             }
-            if (conversation.isAdmittedForTranscription || conversation.status == ConversationStatus.processing) {
+            if (summaryShowsProcessingState(provider)) {
+              // The page's one progress surface while the server works: it names the step, and the
+              // activity strip above the tabs stays out so nothing above it appears or moves.
+              final v3 = context.select<ConversationsV3Provider?, bool>((p) => p?.v3 ?? false);
+              final label = conversationProgressLabel(context.l10n, conversation, v3: v3) ??
+                  context.l10n.processingConversationProgress;
               return SliverToBoxAdapter(
                 child: Padding(
+                  key: const Key('summary_processing_state'),
                   padding: const EdgeInsets.only(top: 18.0),
-                  child: OmiLoadingState(label: context.l10n.processingConversationProgress),
+                  child: OmiLoadingState(label: label),
                 ),
               );
             }

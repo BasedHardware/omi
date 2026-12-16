@@ -556,7 +556,13 @@ class MobileBatchBuffer {
 
   /// Recover only unindexed journals. Never resurrect a completed/indexed WAL
   /// or cross ownership: the existing loader subsequently partitions by uid.
-  static Future<List<Wal>> recover(Directory directory, List<Wal> indexed) async {
+  /// [indexedElsewhere]: rows the caller did not load (cold SQLite history)
+  /// still name their audio; a journal whose file one names is not recovered.
+  static Future<List<Wal>> recover(
+    Directory directory,
+    List<Wal> indexed, {
+    Future<bool> Function(String fileName)? indexedElsewhere,
+  }) async {
     final result = List<Wal>.of(indexed);
     if (!await directory.exists()) return result;
     final known = indexed.map((wal) => wal.filePath?.split('/').last).toSet();
@@ -580,6 +586,7 @@ class MobileBatchBuffer {
           continue;
         }
         if (known.contains(name)) continue;
+        if (indexedElsewhere != null && await indexedElsewhere(name)) continue;
         final audio = File('${directory.path}/$name');
         if (!await audio.exists()) continue;
         final bytes = await audio.readAsBytes();
