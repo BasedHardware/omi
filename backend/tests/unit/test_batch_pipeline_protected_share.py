@@ -1,18 +1,22 @@
 """Immutable-clock urgency under mixed synthetic load; no providers or cloud IO."""
 
+import time
 from collections import Counter
 from copy import deepcopy
+from dataclasses import replace
 
 import pytest
 from prometheus_client import CollectorRegistry
 
 from config import batch_pipeline_protected_share as protected
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
-from tests.unit.test_batch_pipeline_scheduler import MemoryStore, MemoryTransaction, item
 from tests.unit.test_batch_pipeline_pull_multi_lease import SnapshotStore, SnapshotTransaction, owners_in_shard
-from utils.batch_pipeline.contracts import Priority
-from utils.batch_pipeline.metrics import QueueMetrics
+from tests.unit.test_batch_pipeline_pump import Worker
+from tests.unit.test_batch_pipeline_scheduler import MemoryStore, MemoryTransaction, item
 from utils.batch_pipeline import scheduler as scheduler_module
+from utils.batch_pipeline.contracts import PoolCapacity, Priority
+from utils.batch_pipeline.metrics import QueueMetrics
+from utils.batch_pipeline.pump import Pump
 from utils.batch_pipeline.scheduler import Scheduler
 from utils.batch_pipeline.serving import Serving
 
@@ -131,6 +135,78 @@ def test_mixed_load_fresh_then_protected_and_both_residual_classes_progress(monk
     assert registry.get_sample_value('omi_batch_pipeline_protected_cohort_leases_total') == 11
     assert registry.get_sample_value('omi_batch_pipeline_protected_cohort_age_seconds_count') == 11
     assert len(names) == len(set(names)) == 32
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('batch_size', [1, 8])
+async def test_continuous_fresh_load_serves_later_capture_and_rechecks_deferred_head(batch_size):
+    store = CountStore()
+    queue = Scheduler(store)
+    now = time.time()
+    retry = replace(item('retry', capture=now - 120, priority=Priority.RECENT), requires_compute_admission=True)
+    store.run(lambda tx: queue.enqueue_in_transaction(tx, retry, now - 60, service_priority=Priority.FRESH))
+    (first,) = queue.pull(now - 60)
+    assert first.item.priority == Priority.FRESH
+    assert queue.defer('retry', first.token, now - 60, admission_refused=True)
+    assert queue.recover(now - 31) == 0
+    assert queue.recover(now - 30) == 1
+    head = store.rows['jobs', 'retry']
+    assert head['priority'] == Priority.RECENT and head['attempt'] == 0
+    assert 'compute_decision' not in head and not protected.eligible(head, now)
+    assert not queue.enqueue(retry, now)
+    queue.enqueue(replace(retry, segment_id='later', capture_at=now - 60), now)
+
+    checks = []
+
+    def authorize(leases):
+        checks.extend(leases)
+        # Model the admission service sealing its grant to this lease only.
+        for lease in leases:
+            store.rows['jobs', lease.item.segment_id]['compute_admission_token'] = lease.token
+        return {'allowed': [lease.item.segment_id for lease in leases]}
+
+    pump = Pump(
+        queue,
+        Worker(),
+        batch_size=batch_size,
+        publish_concurrency=1,
+        capacity=lambda: PoolCapacity(time.time(), batch_size),
+        authorize_compute=authorize,
+    )
+    # Keep every slot contested for two complete 32 + 1 cycles.
+    for n in range(80):
+        queue.enqueue(item(f'fresh-{n}', owner='live', capture=now - 30, priority=Priority.FRESH), now)
+    for _ in range(72 // batch_size):
+        await pump.run_once(maintain=False)
+    assert [lease.item.segment_id for lease in checks] == ['later', 'retry']
+    assert checks[1].token != first.token and checks[1].attempt == 1
+    assert all(store.rows['jobs', name]['state'] == 'committed' for name in ('retry', 'later'))
+
+
+@pytest.mark.parametrize('multi', [False, True])
+def test_saturated_turn_respects_fresh_reservations_and_serves_aged_fifo(monkeypatch, multi):
+    monkeypatch.setenv('BATCH_PULL_MULTI_LEASE_ENABLED', str(multi).lower())
+    queue = Scheduler(CountStore())
+    add(queue, 'aged', capture=NOW - 86400)
+    for n in range(40):
+        add(queue, f'fresh-{n}', owner='live', priority=Priority.FRESH)
+    assert [lease.item.priority for lease in queue.pull(NOW, 32)] == [Priority.FRESH] * 32
+    reserved = PoolCapacity(NOW, 2, reserved_fresh_slots=2)
+    assert [lease.item.priority for lease in queue.pull(NOW, 2, capacity=reserved)] == [Priority.FRESH] * 2
+    mixed = PoolCapacity(NOW, 2, reserved_fresh_slots=1)
+    assert [lease.item.segment_id for lease in queue.pull(NOW, 2, capacity=mixed)] == ['aged', 'fresh-34']
+
+
+@pytest.mark.parametrize('enabled', [True, False])
+def test_full_fresh_batches_keep_filling_on_empty_turn_or_rollback(monkeypatch, enabled):
+    monkeypatch.setenv('BATCH_PIPELINE_PROTECTED_SHARE_ENABLED', str(enabled))
+    queue = Scheduler(CountStore())
+    if not enabled:
+        add(queue, 'recent')
+    for n in range(64):
+        add(queue, f'fresh-{n}', priority=Priority.FRESH)
+    for _ in range(2):
+        assert [lease.item.priority for lease in queue.pull(NOW, 32)] == [Priority.FRESH] * 32
 
 
 def test_long_recording_uses_capture_end_and_does_not_change_priority_or_merge_stamp():

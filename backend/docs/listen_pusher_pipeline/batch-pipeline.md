@@ -1037,12 +1037,13 @@ See the [change note](./changes/2026-12-01-fresh-class-for-new-audio.md).
 
 ### Protected capture share
 
-`BATCH_PIPELINE_PROTECTED_SHARE_ENABLED` defaults off. Only explicit
-true/1/on/yes enables; unset, invalid and false/0/off/no preserve legacy
-dedicated-batch FRESH/RECENT/DEEP selection, retry discovery (no protected
-queries), and the original per-call Serving factory.
+`BATCH_PIPELINE_PROTECTED_SHARE_ENABLED` defaults off. Only true/1/on/yes
+changes legacy selection, retry discovery and the per-call Serving factory.
+After 32 consecutive FRESH leases each enabled scheduler offers one unreserved
+[RECENT/DEEP turn](changes/2026-12-16-recent-service.md).
+
 `BATCH_PIPELINE_PROTECTED_SHARE_PERCENT` defaults to 25 (integer 1–100; retry discovery reserves at most 50; invalid
-uses 25). After existing FRESH service, that fraction of non-FRESH lease
+uses 25). That fraction of non-FRESH lease
 opportunities can select a capture whose immutable `capture_at + duration_seconds`
 is at most 7,200 s old, inclusive, and is not in the future or marked untrusted.
 Residual slots alternate RECENT/DEEP preference at allocation and serve in

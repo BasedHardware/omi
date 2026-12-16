@@ -63,6 +63,9 @@ LEASE_SECONDS = 120.0
 RETRY_BACKOFF_CAP_SECONDS = 600
 MAX_ACTIVE_OWNERS = 1024
 MAX_VISITS = 128
+# After one maximum-size batch of uninterrupted FRESH service, give the
+# existing protected/residual rotation one unreserved opportunity.
+FRESH_BURST = 32
 # The walk visits another queue only below this many buffered writes (flush
 # refuses 450); a stop commits the rotations so far and the next pull resumes.
 PULL_WRITE_HEADROOM = 300
@@ -326,6 +329,7 @@ class Scheduler:
         self._contention_generation = 0
         self._contention_lock = Lock()
         self._share_lock = Lock()
+        self._fresh_leases = 0
         self._share_turn = 0
         self._residual_turn = 0
         self._protected_priority_turn = 0
@@ -460,21 +464,32 @@ class Scheduler:
         protected = protected_share.enabled()
         discovery_budget = [protected_share.READY_OWNER_BUDGET, 0, protected_share.READY_OWNER_BUDGET]
         service_plan = {}
+        can_offer = protected and allow_backfill
         while len(result) < limit:
             remaining = limit - len(result) if multi else 1
+            # Claim the turn once across concurrent pump lanes. A miss returns
+            # the slot to FRESH immediately. Never invite the idle backlog.
+            fresh_limit = remaining
+            if can_offer and backfill_budget > 0:
+                with self._share_lock:
+                    fresh_limit = min(remaining, FRESH_BURST - self._fresh_leases)
+                    if not fresh_limit:
+                        self._fresh_leases = 0
+                        can_offer = False  # At most one extra probe per pull, even on a miss.
+            backfill_turn = fresh_limit == 0
             try:
                 leases = self._pull_one(
                     now,
                     allow_backfill=allow_backfill and backfill_budget > 0,
                     max_seconds=max_seconds,
-                    max_fresh=remaining,
-                    max_backfill=min(remaining, backfill_budget),
+                    max_fresh=fresh_limit,
+                    max_backfill=1 if backfill_turn else min(remaining, backfill_budget),
                     borrow_when_fresh_busy=borrow,
                     protected=protected,
                     discovery_budget=discovery_budget,
-                    service_plan=service_plan,
-                    backlog_ok=not result and batch_idle_backlog.enabled(),
-                    service_slots=min(backfill_budget, limit - len(result)),
+                    service_plan={} if backfill_turn else service_plan,
+                    backlog_ok=not backfill_turn and not result and batch_idle_backlog.enabled(),
+                    service_slots=1 if backfill_turn else min(backfill_budget, limit - len(result)),
                 )
             except Exception as error:
                 if isinstance(error, FirestoreContentionExhausted):
@@ -514,8 +529,16 @@ class Scheduler:
                 )
                 break
             if not leases:
+                if backfill_turn:
+                    continue
                 break
             result.extend(leases)
+            if protected:
+                with self._share_lock:
+                    if leases[0].item.priority == Priority.FRESH:
+                        self._fresh_leases = min(FRESH_BURST, self._fresh_leases + len(leases))
+                    else:
+                        self._fresh_leases = 0
             if leases[0].item.priority == Priority.BACKLOG:
                 break
             backfill_budget -= sum(lease.item.priority != Priority.FRESH for lease in leases)
@@ -532,9 +555,8 @@ class Scheduler:
         return result
 
     def _service_phases(self, protected, plan, slots):
-        # Build the bounded pull-cycle quotas only after FRESH and its busy
-        # fence. Batch within a quota so protection does not serialize every
-        # residual lease into a separate claim/transaction.
+        # Allocate quotas lazily, only when a non-fresh opportunity exists.
+        # Batch within a quota to avoid one transaction per residual lease.
         yield Priority.FRESH, False
         if not protected:
             yield Priority.RECENT, False
@@ -615,7 +637,7 @@ class Scheduler:
             if protected and priority in (Priority.RECENT, Priority.DEEP):
                 max_leases = min(max_leases, service_plan['quota'][service_key])
             if max_leases < 1:
-                break
+                continue
             spread = shard_spread_enabled()
             excluded = set()
             busy = False
