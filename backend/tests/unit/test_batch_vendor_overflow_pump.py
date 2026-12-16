@@ -305,7 +305,7 @@ def test_open_commit_gate_cannot_send_idle_gpu_stock_to_a_vendor(store, monkeypa
     late_unit(store, 'past-the-bar', 2 * HOUR)
     assert run(store, Outbox(), health()).moved == 0
     job = store.get('jobs', 'past-the-bar')
-    assert job['state'] == 'ready' and job['priority'] == Priority.BACKLOG
+    assert job['state'] == 'ready' and job['priority'] == Priority.DEEP
 
 
 def test_rows_that_cannot_move_never_hold_the_scan_prefix(store):

@@ -3,7 +3,7 @@
 from database import batch_privacy_cert
 from database import batch_pipeline_upload_metrics as upload_metrics
 from config.request_clock import context_fields
-from config import ambient
+from config import batch_pipeline_ambient as ambient
 
 from collections import Counter
 from dataclasses import asdict, replace
@@ -367,8 +367,8 @@ def admit(
                 served_ring = ring if park_allowance else unit_ring
                 override = served_ring.get('service_priority')
                 assigned = Priority(min(int(item.priority), int(override)) if override is not None else item.priority)
-                if job['priority'] == Priority.BACKLOG:
-                    assigned = Priority.BACKLOG
+                if not park_allowance:
+                    assigned = Priority(job['priority'])
                 priority_assignments[rule, assigned.name.lower()] += 1
                 created_tail_candidate |= candidate
             if created and candidate:
@@ -430,7 +430,7 @@ def admit(
             if partial_metadata.get('release'):
                 # Readers (hard-3, the 2h alarm) split released backfill from fresh audio per row.
                 job['release'] = partial_metadata['release']
-            if overflow_language and created and ring_unit and job['priority'] != Priority.BACKLOG:
+            if overflow_language and created and ring_unit and not ambient.late(job):
                 job[OVERFLOW_LANGUAGE_FIELD] = overflow_language
                 job[OVERFLOW_DUE_FIELD] = float(job.get('enqueued_at') or now) + overflow_thresholds()[0]
             sync_input_age_deleted(job)

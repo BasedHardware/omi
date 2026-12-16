@@ -197,3 +197,25 @@ func TestAmbientClaimKeepsLateChunksOutOfForegroundPack(t *testing.T) {
 		})
 	}
 }
+
+func TestAmbientClaimRollbackAllowsMixedAgePack(t *testing.T) {
+	s, q := testStore(t)
+	s.DisableAmbientIdleOnly = true
+	ctx := t.Context()
+	err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		for _, capture := range []float64{100, 102} {
+			addFundedChunk(t, s, sc.Admitting(), capture, session.GPU, session.PlatformFunded)
+		}
+		if _, err := s.pool.Exec(ctx, "UPDATE session_chunks SET received_at=to_timestamp(1002)"); err != nil {
+			return err
+		}
+		got, err := s.Claim(ctx, session.GPU, 2, 10, time.Minute)
+		if err != nil || len(got) != 2 {
+			t.Fatalf("rollback claim: %+v %v", got, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

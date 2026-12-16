@@ -13,7 +13,7 @@ from utils.batch_pipeline.scheduler import Scheduler
 
 ENV = 'BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST'
 NOW = 1_000_000.0
-W = 5  # Fresh ambient cap, even when the ordinary wait is 60 s.
+W = 10  # Fresh ambient cap, even when the ordinary wait is 60 s.
 
 
 def world(*, head_age=7200.0, units=('first',), native=True, head_state='retry'):

@@ -4,34 +4,48 @@
 
 ## Admission and recovery
 
-Age is measured at admission from trusted capture end (recording end for native
-siblings). Above 900 seconds, ordinary ambient GPU work joins the existing
-idle ring, including at retry. The original priority still identifies the
-admission. Only the allowance controller can attach a closed-month funding
-marker. A disabled allowance release cannot stop ordinary late uploads.
-Provider calls for these uploads require an empty vendor slot set. Go compute
-claims prefer foreground chunks and keep older chunks out of reserved slots.
+Measure age from trusted capture end to admission, using recording end
+for native siblings. Queue residence never changes this cohort. The
+existing ten-minute bar for FRESH promotion and the fifteen-minute cutoff
+for idle work serve different purposes. At exactly 900 seconds a unit
+still qualifies for foreground service. Above it, ordinary GPU work joins
+DEEP, including on retry. Previously queued late work moves when visited
+without consuming a lease. The original admission priority is immutable.
+Closed-month funding remains with the allowance controller.
 
-A bound fresh ambient result waits at most five seconds for an unrelated
-unready head before becoming eligible. A zero head wait still forces strict
-order. The recording sibling check, projection depth, provider backlog meter,
-privacy fences and append-only recovery still apply. This shorter wait also
-arms the existing wake independently of the per-account timer.
+DEEP can use backfill slots on an idle pull only, after FRESH and RECENT
+clear. No protected-share quota or busy-shard borrowing can advance it.
+Late uploads cannot overflow to paid ASR. A shared provider reservation
+admits one late call when empty. Active leases can renew. Go claims
+separate age cohorts while retaining existing route and pack limits.
+No paid capacity changes. SCA-9011 still owns Go publication selection
+and revision acknowledgement.
 
-Queue residence never changes the cohort. On Python GPU workers the existing fresh GPU priority switch controls
-classification. Previously queued late units move on the first scheduler
-visit without consuming an attempt. An idle pull still requires a backfill
-slot and no foreground leases or busy higher-priority shard. A late upload
-cannot overflow to paid ASR. The shared vendor slot check admits at most one
-late request when empty and lets an active request renew. Go claims retain
-their existing route, entitlement, attempt and pack limits.
+The SCA-2015 gate checks the uncached admissible FRESH count capped at
+one on each eligible attempt. A positive or unavailable count pauses the
+release before spending even a prepaid token. An idle sample still requires
+an open, current heartbeat, policy eligibility, projection room and budget.
+The count is a snapshot. A fresh arrival after the read can race that
+one attempt. The next attempt reads again. Watch backlog refusals by
+reason (`fresh` for pressure, `error` for failed reads).
 
-This changes no paid capacity or funding period. SCA-2015 still owns the
-stored provider merge class, fleet release gate and token budget. SCA-9011
-still selects Go publication targets and acknowledges revisions. A skipped
-head stays pending. Recovery appends to the same log without rewriting an
-earlier receipt. The five-second cap applies to eligibility only. Scheduling, sibling
-work and publication can add latency.
+A bound fresh result waits up to ten seconds to become eligible behind
+an unrelated gap. Native siblings keep their order. The skipped head stays
+pending and can append as `late_capture` to the same log. A zero head wait
+still enforces strict order. The wait cap does not bound ASR or publication.
+
+## Rollback controls
+
+These switches default on. Set the relevant value to `false` on the workers.
+
+- `BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED` restores the capped promotion
+  experiment and retry demotion, and stops new GPU age demotions.
+- `BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED` restores normal DEEP service,
+  Go lane-based claims, vendor admission and legacy meter behavior.
+- `BATCH_PIPELINE_BACKLOG_RELEASE_PAUSE_ON_FRESH` disables just the fresh
+  demand check. The operator's hourly budget and close switch still apply.
+- `BATCH_PIPELINE_AMBIENT_FAST_MERGE_ENABLED` restores the configured head
+  wait (default 60 s) and the original wake policy.
 
 ## Post-rollout readback
 

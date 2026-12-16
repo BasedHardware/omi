@@ -1,10 +1,19 @@
 """Ambient scheduling uses age at admission, never age at retry or publication."""
 
 import math
+import os
 from datetime import datetime
 
 MAX_LAG_SECONDS = 15 * 60
-HEAD_WAIT_SECONDS = 5.0
+HEAD_WAIT_SECONDS = 10.0
+
+
+def idle_only() -> bool:
+    return os.getenv('BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED', 'true').strip().lower() != 'false'
+
+
+def fast_merge() -> bool:
+    return os.getenv('BATCH_PIPELINE_AMBIENT_FAST_MERGE_ENABLED', 'true').strip().lower() != 'false'
 
 
 def seconds(value) -> float | None:
@@ -46,7 +55,7 @@ def capture_end(job: dict) -> float | None:
 
 def late(job: dict) -> bool:
     end, admitted = capture_end(job), seconds(job.get('enqueued_at'))
-    return bool(end and admitted and admitted - end > MAX_LAG_SECONDS and not deliberate(job))
+    return bool(end and admitted and admitted - end > MAX_LAG_SECONDS and not deliberate(job) and idle_only())
 
 
 def fresh(end, admitted) -> bool:

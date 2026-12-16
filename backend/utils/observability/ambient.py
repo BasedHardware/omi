@@ -2,7 +2,7 @@
 
 from prometheus_client import Histogram
 
-from config import ambient
+from config import batch_pipeline_ambient as ambient
 
 BUCKETS = (1, 2, 5, 10, 20, 30, 45, 60, 90, 120, 150, 180, 300, 600, 1800, 3600, 86400)
 ADMITTED_TO_TEXT = Histogram(

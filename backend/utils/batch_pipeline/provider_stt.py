@@ -78,7 +78,7 @@ from utils.batch_pipeline.recovery_disposition import (
 from utils.batch_pipeline.scheduler import owner_key
 from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, legacy_period, stamped_period
 from utils.batch_pipeline.input_retention import TERMINAL_SECONDS, age_deleted, staged_enqueue
-from config import ambient
+from config import batch_pipeline_ambient as ambient
 from utils.batch_pipeline.provider_stt_admission import (
     ELIGIBILITY_SOURCE_FIELD,
     ELIGIBILITY_SOURCE_OBSERVED,

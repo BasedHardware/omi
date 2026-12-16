@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from config import ambient
+from config import batch_pipeline_ambient as ambient
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, item
 from utils.batch_pipeline.contracts import Priority, WorkResult
 from utils.batch_pipeline.merge import OrderedMerge
@@ -34,13 +34,13 @@ def test_idle_stock_yields_to_every_fresh_pull_and_drains_after_restart(monkeypa
         assert [lease.item.segment_id for lease in leases] == [name]
         assert store.rows['jobs', 'old']['attempt'] == 0
     job = store.rows['jobs', 'old']
-    assert job['priority'] == Priority.BACKLOG and job['admitted_priority'] == Priority.FRESH
+    assert job['priority'] == Priority.DEEP and job['admitted_priority'] == Priority.FRESH
     assert 'idle_backlog' not in job
     restarted = Scheduler(store)
     (lease,) = restarted.pull(NOW + 21, limit=8)
     assert lease.item.segment_id == 'old'
     assert restarted.release('old', lease.token, NOW + 22)
-    assert store.rows['jobs', 'old']['priority'] == Priority.BACKLOG
+    assert store.rows['jobs', 'old']['priority'] == Priority.DEEP
     retry = store.rows['jobs', 'old']['available_at']
     assert restarted.recover(retry)
     assert restarted.pull(retry)[0].item.segment_id == 'old'
@@ -51,8 +51,8 @@ def test_legacy_ready_prefix_moves_without_spending_an_attempt(monkeypatch):
     scheduler = Scheduler(store)
     monkeypatch.setenv('BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED', 'false')
     for index in range(3):
-        scheduler.enqueue(item(str(index), capture=NOW - 2000 + index), NOW)
-    scheduler.enqueue(item('new', capture=NOW - 50), NOW)
+        scheduler.enqueue(item(str(index), capture=NOW - 2000 + index, priority=Priority.RECENT), NOW)
+    scheduler.enqueue(item('new', capture=NOW - 50, priority=Priority.RECENT), NOW)
     monkeypatch.setenv('BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED', 'true')
     assert [l.item.segment_id for l in scheduler.pull(NOW, limit=8)] == ['new']
     assert [l.item.segment_id for l in scheduler.pull(NOW, limit=8)] == ['0', '1', '2']
@@ -82,16 +82,19 @@ def test_gap_bypass_is_bounded_and_recovery_appends_to_the_same_log(monkeypatch)
         store.rows['jobs', name]['projection_binding'] = {'native_record': True, 'segment_ids': [name]}
     leases = {l.item.segment_id: l for l in queue.pull(NOW, 2)}
     assert queue.complete(WorkResult('later', 'gs://result/later'), leases['later'].token, NOW + 1)
-    assert merge.commit_next('heavy', NOW + 5) is None
-    assert merge.wait_due('heavy') == NOW + 6
-    assert OrderedMerge(store, head_wait_seconds=0).commit_next('heavy', NOW + 6) is None
+    assert merge.commit_next('heavy', NOW + 10) is None
+    assert merge.wait_due('heavy') == NOW + 11
+    with monkeypatch.context() as rolled_back:
+        rolled_back.setenv('BATCH_PIPELINE_AMBIENT_FAST_MERGE_ENABLED', 'false')
+        assert merge.commit_next('heavy', NOW + 11) is None
+    assert OrderedMerge(store, head_wait_seconds=0).commit_next('heavy', NOW + 11) is None
     store.rows['jobs', 'later']['projection_binding']['segment_ids'] = ['head', 'later']
-    assert merge.commit_next('heavy', NOW + 6) is None
+    assert merge.commit_next('heavy', NOW + 11) is None
     store.rows['jobs', 'later']['projection_binding']['segment_ids'] = ['later']
-    assert merge.commit_next('heavy', NOW + 6)['segment_id'] == 'later'
+    assert merge.commit_next('heavy', NOW + 11)['segment_id'] == 'later'
     assert store.rows['jobs', 'head']['merge_pending']
-    assert queue.complete(WorkResult('head', 'gs://result/head'), leases['head'].token, NOW + 7)
-    recovered = OrderedMerge(store).commit_next('heavy', NOW + 7)
+    assert queue.complete(WorkResult('head', 'gs://result/head'), leases['head'].token, NOW + 12)
+    recovered = OrderedMerge(store).commit_next('heavy', NOW + 12)
     assert recovered['late_capture'] and recovered['previous_segment_id'] == 'later'
     assert recovered['log_sequence'] == 2
 
@@ -132,3 +135,34 @@ def test_ambient_observations_keep_upload_delay_and_count_only_first_text(monkey
         metrics.observe_server_to_summary({**row, ambient.CLOCK: {'end': NOW - age, 'admitted': NOW}}, now)
     assert text == [25] and waits == [5] and summaries == [75]
     assert {60, 180} <= set(observations.BUCKETS)
+
+
+def test_fresh_capture_skips_the_600_gate_and_stays_fresh_on_retry():
+    from utils.batch_pipeline import fresh_class
+    from unittest.mock import Mock
+
+    store = MemoryStore()
+    store.ready_for_capacity = Mock(return_value=1000)
+    served = fresh_class.service_priority(
+        store, 'heavy', lane='backfill', recording_age_seconds=90, admitted=Priority.RECENT
+    )
+    assert served == Priority.FRESH
+    store.ready_for_capacity.assert_not_called()
+    scheduler = Scheduler(store)
+    work = item('recent', capture=NOW - 90, priority=Priority.RECENT)
+    store.run(lambda tx: scheduler.enqueue_in_transaction(tx, work, NOW, service_priority=served))
+    (lease,) = scheduler.pull(NOW)
+    assert scheduler.fail('recent', lease.token, NOW)
+    due = store.rows['jobs', 'recent']['available_at']
+    assert Scheduler(store).recover(due)
+    assert store.rows['jobs', 'recent']['admitted_priority'] == Priority.RECENT
+    assert scheduler.pull(due)[0].item.priority == Priority.FRESH
+
+
+def test_idle_only_rollback_keeps_the_admitted_lane(monkeypatch):
+    monkeypatch.setenv('BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED', 'false')
+    store = MemoryStore()
+    queue = Scheduler(store)
+    queue.enqueue(item('old', priority=Priority.RECENT, capture=NOW - 5000), NOW)
+    assert store.rows['jobs', 'old']['priority'] == Priority.RECENT
+    assert not ambient.late(store.rows['jobs', 'old'])

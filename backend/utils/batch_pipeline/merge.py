@@ -20,7 +20,7 @@ from config.batch_pipeline import (
     provider_merge_membership_enabled,
     recovered_merge_release_enabled,
 )
-from config import ambient, reliability_experiments
+from config import batch_pipeline_ambient as ambient, reliability_experiments
 from config.policy.kill_switches import kill_switch
 from config.record_drain import capture_age_priority
 from config.record_latency import record_fresh_merge_enabled
@@ -335,7 +335,7 @@ def _awaiting_projection(tx, owner: dict) -> int:
 def _ambient_wait(row: dict, wait: float) -> float:
     # Older unbound jobs retain the original wait. The strict-order kill
     # switch (zero) also closes the accelerated path.
-    if row.get('projection_binding') and ambient.fresh_job(row):
+    if row.get('projection_binding') and ambient.fresh_job(row) and ambient.fast_merge():
         return min(wait, ambient.HEAD_WAIT_SECONDS)
     return wait
 
@@ -759,6 +759,7 @@ class OrderedMerge:
                 and _catch_up(candidate)
                 and not _backlog_held(candidate)
                 and ambient.late(candidate)
+                and ambient.fast_merge()
                 and not (tx_fresh or waiter or exact or gpu_behind_held or fresh)
                 and fresh_query
                 and time.monotonic() >= self._fresh_tx_retry_at
@@ -1019,7 +1020,9 @@ class OrderedMerge:
                 # Sample after the gate read on every attempt: its latency, earlier transactions
                 # and retries all count toward heartbeat age and reach, using the injected clock.
                 read_clock = lambda: now + (time.monotonic() - started)
-                open_gate, reason = backlog_release.read(tx, candidate, read_clock, self.commit_source)
+                open_gate, reason = backlog_release.read(
+                    tx, candidate, read_clock, self.commit_source, store=self.store
+                )
                 if reason:
                     backlog['refusal'] = reason
                     return None

@@ -3,7 +3,7 @@
 import hashlib
 from dataclasses import dataclass
 import math
-from config import ambient, batch_idle_backlog
+from config import batch_pipeline_ambient as ambient, batch_idle_backlog
 
 import logging
 import random
@@ -100,12 +100,20 @@ def owner_key(owner_id: str) -> str:
     return hashlib.sha256(owner_id.encode()).hexdigest()
 
 
+def _keep_fresh(job: dict) -> bool:
+    return job.get('fresh_capture') is True and job['priority'] == Priority.FRESH and fresh_gpu_priority_enabled()
+
+
 def _append(tx: Transaction, control: dict, job: dict, *, admitting: bool = False) -> None:
-    if not admitting and job.get('admitted_priority', 0) > job['priority']:
-        job['priority'] = job['admitted_priority']  # A promotion (fresh_class) covers the first wait only.
     if not job.get('idle_backlog') and ambient.late(job) and fresh_gpu_priority_enabled():
-        job.setdefault('admitted_priority', job['priority'])
-        job['priority'] = int(Priority.BACKLOG)
+        if job['priority'] != Priority.DEEP:
+            job.setdefault('admitted_priority', job['priority'])
+            job['priority'] = int(Priority.DEEP)
+    elif not admitting and job.get('admitted_priority', 0) > job['priority']:
+        # A genuine fresh promotion survives retries, holds and restarts.
+        # Other promotions still cover only the first wait.
+        if not _keep_fresh(job):
+            job['priority'] = job['admitted_priority']
     queue_key = f"{job['priority']}_{job['owner_key']}"
     queue = tx.get('queues', queue_key) or {'head': '', 'tail': '', 'deficit': 0.0, 'continuing': False}
     ring = control['rings'][str(job['priority'])]
@@ -171,7 +179,6 @@ def _prefer_merge_head(
         head['segment_id'] == job['segment_id']
         or head['state'] != 'ready'
         or head['priority'] != job['priority']
-        or (head.get('idle_backlog') and not batch_idle_backlog.enabled())
         or not _pool_allows(head, max_seconds)
     ):
         return job
@@ -300,7 +307,7 @@ def requeue_due_retry(tx: Transaction, job: dict, now: float, *, priority: int |
         return None
     if allowance_hold.enabled() and allowance_hold.park(tx, job, now):
         return 'allowance_parked'
-    if priority is not None and int(priority) > job['priority']:
+    if priority is not None and int(priority) > job['priority'] and not _keep_fresh(job):
         job.setdefault('admitted_priority', job['priority'])
         job['priority'] = int(priority)
     control = read_control(tx, scheduler_control_key(job['owner_key']))
@@ -468,7 +475,10 @@ class Scheduler:
         # already read; the kill switch restores one lease per transaction.
         multi = pull_multi_lease_enabled()
         borrow = borrow_when_fresh_busy and pull_busy_borrow_enabled()
-        protected = protected_share.enabled()
+        # Protected share can put a day-old DEEP row ahead of RECENT work.
+        # In idle-only mode both foreground classes must clear first.
+        idle_deep = ambient.idle_only() and fresh_gpu_priority_enabled()
+        protected = not idle_deep and protected_share.enabled()
         discovery_budget = [protected_share.READY_OWNER_BUDGET, 0, protected_share.READY_OWNER_BUDGET]
         service_plan = {}
         while len(result) < limit:
@@ -484,7 +494,9 @@ class Scheduler:
                     protected=protected,
                     discovery_budget=discovery_budget,
                     service_plan=service_plan,
-                    backlog_ok=not result,
+                    backlog_ok=not result and batch_idle_backlog.enabled(),
+                    deep_idle=idle_deep,
+                    deep_ok=not result or result[0].item.priority == Priority.DEEP,
                     service_slots=min(backfill_budget, limit - len(result)),
                 )
             except Exception as error:
@@ -605,6 +617,8 @@ class Scheduler:
         service_plan: dict | None = None,
         service_slots=0,
         backlog_ok=False,
+        deep_idle=False,
+        deep_ok=True,
     ) -> list[LeasedWork]:
         if discovery_budget is None:
             discovery_budget = [0, 0, 0]
@@ -615,7 +629,8 @@ class Scheduler:
         phases = self._service_phases(protected, service_plan, service_slots or max_backfill)
         higher_busy = False
         for priority, protected_phase in chain(phases, [(Priority.BACKLOG, False)] if backlog_ok else []):
-            if priority == Priority.BACKLOG and higher_busy:
+            idle = priority == Priority.BACKLOG or (deep_idle and priority == Priority.DEEP)
+            if idle and (higher_busy or not deep_ok):
                 return []
             if priority != Priority.FRESH and not allow_backfill:
                 break
@@ -643,7 +658,7 @@ class Scheduler:
                         )
                     shard = next((key for key in candidates if key not in excluded), None)
                 else:
-                    if protected_phase or (priority == Priority.BACKLOG and excluded):
+                    if protected_phase:
                         shard = self.store.control_candidate(int(priority), self.pool, now, exclude=excluded)
                     else:
                         shard = self.store.control_candidate(int(priority), self.pool, now)
@@ -694,8 +709,6 @@ class Scheduler:
                             except Exception:
                                 pass  # Metrics cannot turn an issued lease into a failed pull.
                     return [lease for lease, _, _ in receipts]
-                if priority == Priority.BACKLOG and not eligible:
-                    excluded.add(shard)
                 if eligible == 'busy':
                     higher_busy = True
                     excluded.add(shard)
@@ -772,7 +785,6 @@ class Scheduler:
             owner_count = max(1, len(ring))
             head_budget = [HEAD_OWNER_BUDGET]
             visits, write_stop = 0, False
-            skipped_held = set()
             # Attempt-local accounting: retries cannot exhaust the next callback's budget.
             protected_budget = [discovery_budget[0], 0]
             if protected_phase:
@@ -800,29 +812,6 @@ class Scheduler:
                 if not job:
                     ring.pop(0)  # A completed purge may have removed this queue.
                     continue
-                # The allowance switch controls released, closed-month work only.
-                # Ordinary late uploads have no idle_backlog funding marker.
-                if priority == Priority.BACKLOG and job.get('idle_backlog') and not batch_idle_backlog.enabled():
-                    # A paused release must neither run nor strand ordinary
-                    # uploads from this owner behind it. Rotate at most once
-                    # per row within the usual visit and write budgets.
-                    if job.get('next') and job['segment_id'] not in skipped_held:
-                        tail = tx.get('jobs', queue['tail'])
-                        try:
-                            probe_queue_head(tx, job)
-                            probe_queue_head(tx, tail)
-                        except BatchPrivacyBlocked:
-                            pass
-                        else:
-                            skipped_held.add(job['segment_id'])
-                            queue['head'] = job['next']
-                            tail['next'] = queue['tail'] = job['segment_id']
-                            job['next'] = ''
-                            tx.put('jobs', tail['segment_id'], tail)
-                            tx.put('jobs', job['segment_id'], job)
-                            tx.put('queues', queue_key, queue)
-                            continue
-                    blocked.add(queue_key)
                 if protected_phase and queue_key not in eligible_queues and queue_key not in blocked:
                     selected = _prefer_protected(tx, queue, job, protected_budget, current_time(), max_seconds)
                     tx.put('queues', queue_key, queue)
@@ -862,7 +851,7 @@ class Scheduler:
                             # Move pre-rollout ready stock on its first visit, under
                             # the same privacy fence, without consuming a lease.
                             if (
-                                priority != Priority.BACKLOG
+                                priority < Priority.DEEP
                                 and not job.get('idle_backlog')
                                 and ambient.late(job)
                                 and fresh_gpu_priority_enabled()
@@ -952,8 +941,7 @@ class Scheduler:
             # Ring rotations after the last lease commit with their deficits.
             control[field(int(priority), 'active')] = bool(ring)
             if not receipts and not eligible_queues and not write_stop and not protected_phase:
-                if priority != Priority.BACKLOG or batch_idle_backlog.enabled():
-                    control[field(int(priority), self.pool + '_available_at')] = now + 30
+                control[field(int(priority), self.pool + '_available_at')] = now + 30
             tx.put('control', shard, control)
             # A write stop proved nothing about the unvisited queues: no backoff.
             return receipts or None, bool(receipts or eligible_queues or write_stop), observations, protected_budget

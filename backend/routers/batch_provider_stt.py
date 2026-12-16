@@ -13,7 +13,7 @@ import time
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from config import ambient
+from config import batch_pipeline_ambient as ambient
 from config.batch_pipeline import merge_head_wait_seconds, provider_merge_membership_enabled
 from database.firestore_transaction_retry import transaction_retry_deadline_scope
 from database.outbox import Outbox, OutboxKind, outbox_for
@@ -88,12 +88,13 @@ def wake_owner_merge(owner_id: str) -> None:
     if not provider_merge_membership_enabled():
         return
     if _owner_drains is None:
+        fast = ambient.fast_merge()
         _owner_drains = OwnerDrainCoalescer(
             _drain_owner,
             head_wait=merge_head_wait_seconds,
-            retry_delays=(ambient.HEAD_WAIT_SECONDS,),
-            wake_on_settle=True,
-            fold_settle=True,
+            retry_delays=(ambient.HEAD_WAIT_SECONDS,) if fast else (),
+            wake_on_settle=fast,
+            fold_settle=fast,
         )
     _owner_drains.request(owner_id)
 

@@ -1,6 +1,6 @@
 """Boundary and late-speech policy for derived conversations."""
 
-from config import ambient
+from config import batch_pipeline_ambient as ambient
 from config.conversations_v3 import (
     SPEECH_LANDED_FIELD,
     absorb_late_speech_enabled,

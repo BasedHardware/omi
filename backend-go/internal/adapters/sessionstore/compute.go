@@ -39,7 +39,7 @@ func (s *Store) ClaimGPU(ctx context.Context, limit, backfill int, maxSeconds fl
 
 // Queue age is fixed at intake. Never promote a chunk into reserved capacity,
 // even when its capture clock would put it in the foreground.
-const foreground = `(EXTRACT(EPOCH FROM c.received_at)-c.capture_end_s <= 900 AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false))`
+const foreground = `($7::boolean OR EXTRACT(EPOCH FROM c.received_at)-c.capture_end_s <= 900 AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false))`
 
 func (s *Store) claim(ctx context.Context, route session.Route, limit, backfill int, maxSeconds float64, lease time.Duration, maxAttempts int) ([]Lease, error) {
 	rows, err := s.pool.Query(ctx, `WITH expired AS (
@@ -76,7 +76,7 @@ func (s *Store) claim(ctx context.Context, route session.Route, limit, backfill 
 		RETURNING c.*
 	)
 	SELECT `+chunkColumns+`,c.reservation::bigint,c.lease_until,c.attempts FROM claimed c ORDER BY c.capture_start_s,c.chunk_key`,
-		route, limit, maxSeconds, lease.Microseconds(), backfill, maxAttempts)
+		route, limit, maxSeconds, lease.Microseconds(), backfill, maxAttempts, s.DisableAmbientIdleOnly)
 	if err != nil {
 		return nil, err
 	}

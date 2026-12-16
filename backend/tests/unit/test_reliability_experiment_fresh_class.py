@@ -40,6 +40,13 @@ NOW = 100_000_000.0
 FRESH, RECENT, DEEP = int(Priority.FRESH), int(Priority.RECENT), int(Priority.DEEP)
 
 
+@pytest.fixture(autouse=True)
+def legacy_experiment(monkeypatch):
+    # Exercise the original capped experiment on rollback. The uncapped
+    # default and durable retry class are covered by test_batch_ambient.
+    monkeypatch.setenv('BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED', 'false')
+
+
 class Counting:
     """A store that only answers the capacity count, and remembers how often it was asked."""
 

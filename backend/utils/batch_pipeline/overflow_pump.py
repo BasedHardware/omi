@@ -41,7 +41,7 @@ import logging
 import time
 from typing import Any, Callable, cast
 
-from config import ambient
+from config import batch_pipeline_ambient as ambient
 from config.batch_pipeline import (
     FRESH_CAPTURE_LAG_SECONDS,
     Priority,
