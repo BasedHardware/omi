@@ -52,9 +52,9 @@ OUTCOME_DISABLED = 'disabled'
 CONCURRENCY = 4
 
 
-def _canonical_status(error: Exception) -> str | None:
+def _canonical_status(error: BaseException) -> str | None:
     """Return only a recognized gRPC status or numeric HTTP status."""
-    current: Exception | None = error
+    current: BaseException | None = error
     seen: set[int] = set()
     while current is not None and id(current) not in seen:
         seen.add(id(current))
@@ -81,7 +81,7 @@ def _canonical_status(error: Exception) -> str | None:
     return None
 
 
-def _safe_exception_type(error: Exception) -> str:
+def _safe_exception_type(error: BaseException) -> str:
     name = type(error).__name__
     return name if name.isascii() and name.isidentifier() else 'Exception'
 
