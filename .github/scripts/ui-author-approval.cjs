@@ -1004,7 +1004,10 @@ async function treeEntries(github, repo, sha, paths) {
 async function decisionWithCarry(github, repo, pr, baseSha, files, commits, comments, reviews = [], mergeBase = null) {
   const result = decision(pr, files, commits, comments, reviews);
   if (result.allowed || result.incomplete) return result;
-  const revert = await cleanRevert(github, repo, pr, files, commits, mergeBase);
+  // An approver's /reject-ui or changes-requested review on this head still blocks a revert.
+  const rejected = approverDecisions(comments, reviews, pr.head.sha, commits)
+    .filter(d => d.sha === pr.head.sha).at(-1)?.verb === 'reject';
+  const revert = !rejected && await cleanRevert(github, repo, pr, files, commits, mergeBase);
   if (revert) return {...result, allowed:true, carry:revert};
   const candidate = carryCandidate(comments, pr.head.sha, reviews, commits);
   const carry = candidate && await carryApproval(github, repo, baseSha, pr.head.sha, candidate);

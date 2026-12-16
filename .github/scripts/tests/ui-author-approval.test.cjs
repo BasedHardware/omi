@@ -2253,6 +2253,14 @@ test('the workflow publishes success for an exact revert and still asks on an ed
     if (state === 'success') {
       assert.equal(f.statuses.at(-1).description,`UI approval not required (exact revert of ${REV.C.slice(0,7)} on main)`);
       assert.equal(f.comments[1].filter(x => x.user.type === 'Bot').length,0);
+      // An approver's rejection of this head, by command or review, still blocks the revert.
+      f.comments[1].push({id:2,user:nik,body:`/reject-ui ${REV.R}`});
+      await run(f);
+      assert.equal(f.statuses.at(-1).state,'failure');
+      f.comments[1].length = 0;
+      f.reviews[1] = [{id:3,user:nik,state:'CHANGES_REQUESTED',commit_id:REV.R,submitted_at:'2026-12-16T00:00:00Z'}];
+      await run(f);
+      assert.equal(f.statuses.at(-1).state,'failure');
     }
   }
 });
