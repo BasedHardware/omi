@@ -380,6 +380,25 @@ void main() {
       expect(merged.map((w) => w.timerStart).toList(), [...merged.map((w) => w.timerStart)]..sort((a, b) => b - a));
     });
 
+    test('a history row is deleted even when a warm row shares its id (F3 fix-check)', () async {
+      final rows = [for (var i = 0; i < 30; i++) _row(i)];
+      // The SD-card copy of row 0's recording: same device and start, so the same Wal.id; still resident.
+      final sdCopy = Wal.fromJson(rows.first.toJson()
+        ..['storage'] = 'sdcard'
+        ..['file_path'] = null
+        ..['status'] = 'miss'
+        ..['synced_at'] = 0);
+      await seed([...rows, sdCopy], files: true);
+      final sync = await startLedger();
+      expect(sync.testWals.where((w) => w.id == rows.first.id).map((w) => w.storage), [WalStorage.sdcard]);
+      final cold = (await sync.coldHistoryPage(limit: 1000)).rows.singleWhere((w) => w.filePath == rows.first.filePath);
+      await sync.deleteWal(cold);
+      expect(stored(rows.first), isFalse);
+      expect(onDisk(rows.first), isFalse);
+      expect(sync.testWals.where((w) => w.id == rows.first.id).map((w) => w.storage), [WalStorage.sdcard],
+          reason: 'the SD-card copy is untouched');
+    });
+
     test('a delete keeps the file and the row while the cold reference count cannot be read (F5)', () async {
       const shared = 'audio_shared.bin';
       final rows = [_row(0, file: shared, owner: 'owner-b'), for (var i = 1; i < 30; i++) _row(i)];

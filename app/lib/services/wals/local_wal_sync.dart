@@ -3371,8 +3371,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         break;
       }
     }
-    // A row from an Offline Sync history page lives only in SQLite: read it in to delete it.
-    if (target == null && _coldBefore != null && !_wals.any((w) => w.id == wal.id)) {
+    // A row from an Offline Sync history page lives only in SQLite: read it in to delete it. Read by
+    // wal_id even when a warm row shares it (an SD-card copy and its phone copy share an id); the read
+    // skips rows the ledger holds, and the match below picks the exact row.
+    if (target == null && _coldBefore != null) {
       await _hydrateCold(WalColdQuery(walId: wal.id));
       if (!_isCurrent(generation)) return null;
     }
