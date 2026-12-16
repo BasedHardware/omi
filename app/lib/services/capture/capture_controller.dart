@@ -6,6 +6,7 @@
 // device/account switches were the recurring capture-corruption incidents. The
 // ownership reducer lives in capture_coordinator.dart; this controller executes
 // (OWNERSHIP.md).
+import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'package:omi/services/capture/capture_speaker_assignment.dart';
 import 'package:omi/models/voice_question_result.dart';
@@ -2552,6 +2553,9 @@ class CaptureController extends ChangeNotifier
           _commandBytes.add(routedPayload);
         }
 
+        if (snapshot.length > BleDeviceSource.headerSize && snapshot[2] == 0) {
+          CaptureIntervals.active?.receivedFrame(_preferences.uid);
+        }
         if (blePayload != null &&
             codec == BleAudioCodec.opusFS320 &&
             _journalPacket(packetIndex, snapshot[2], blePayload)) {
@@ -2582,6 +2586,7 @@ class CaptureController extends ChangeNotifier
     if (subscription == null) return false;
     _startMetricsTracking();
     _bleBytesStream = lifetime.takeSubscription(_bleBytesStream, subscription);
+    _observePendantSubscription();
     notifyListeners();
     return true;
   }
@@ -2874,6 +2879,7 @@ class CaptureController extends ChangeNotifier
       final installed = _bleBytesStream;
       if (installed != null && !identical(installed, priorBytesStream)) {
         _bleBytesStream = null;
+        CaptureIntervals.active?.listen(_preferences.uid, false);
         await installed.cancel();
       }
       return note(changed);
@@ -3313,6 +3319,7 @@ class CaptureController extends ChangeNotifier
       unawaited(_drainMicrophone().catchError(
           (Object error, StackTrace stack) => _reportDetachedCaptureError('microphone disposal', error, stack)));
     }
+    CaptureIntervals.active?.listen(_preferences.uid, false);
     PhoneResourceObservations.instance.modeChanged(this, 'idle');
     PendantJournal.instance.disconnect(this);
     _captureControllerDisposed = true;
