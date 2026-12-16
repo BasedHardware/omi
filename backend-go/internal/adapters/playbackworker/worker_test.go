@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -201,5 +203,14 @@ func TestEncoder(t *testing.T) {
 	data, err := e.Encode(t.Context(), make([]byte, 32000))
 	if err != nil || len(data) < 6000 || len(data) > 7000 || !bytes.Contains(data, []byte{0xff, 0xf3}) {
 		t.Fatal(err, len(data))
+	}
+
+	path := filepath.Join(t.TempDir(), "synthetic.mp3")
+	if err = os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error", "-i", path, "-f", "s16le", "pipe:1").Output()
+	if err != nil || len(decoded) != 32000 {
+		t.Fatalf("decoded %d bytes, want 32000: %v", len(decoded), err)
 	}
 }

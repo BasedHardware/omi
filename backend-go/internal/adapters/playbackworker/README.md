@@ -8,7 +8,10 @@ and regional playback bucket. Supply the owner's cutover policy and
 `pushdowner.Store.CheckWrite` with typed deletion and destructive errors.
 The route replaces the sync stub on this listener. It handles no public traffic.
 
-The runtime must provide a pinned FFmpeg executable with libmp3lame on PATH.
+The runtime must provide a pinned FFmpeg executable with libmp3lame on PATH,
+seekable `/dev/fd/1` and writable private temporary storage. The encoder
+unlinks the temporary file before receiving audio. Seeking allows FFmpeg
+to write delay and padding metadata for sample-aligned playback.
 Neither distroless image includes it today. The probe encodes synthetic PCM
 before registration. No Go dependency, cgo setting or image changes here.
 `Chunks` takes a private-cloud codec, an Opus decoder factory and owner routing.
