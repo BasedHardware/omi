@@ -44,6 +44,10 @@ fi
 
 grep -qF '{name: PUSHD_MAX_SESSIONS, value: "1000"}' <<<"$shadow"
 
+# Upgrades reusing pre-Service values must preserve the exact dark Deployment.
+upgrade="$(render --is-upgrade --set enabled=true --set-string "image.digest=$digest" --set service=null)"
+test "$upgrade" = "$shadow"
+
 # Mirror routing and trigger authentication are independent opt-ins.
 test -z "$(render --set service.enabled=true --set sharedSecretName=mirror)"
 fails "service.enabled: expected a boolean" --set-string service.enabled=false

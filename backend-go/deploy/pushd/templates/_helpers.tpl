@@ -29,7 +29,8 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if not (kindIs "bool" .Values.enabled) -}}
 {{- fail "enabled: expected a boolean" -}}
 {{- end -}}
-{{- if not (kindIs "bool" .Values.service.enabled) -}}
+{{- $service := default dict .Values.service -}}
+{{- if and (hasKey $service "enabled") (not (kindIs "bool" $service.enabled)) -}}
 {{- fail "service.enabled: expected a boolean" -}}
 {{- end -}}
 {{- if not (has .Values.mode (list "shadow" "serve")) -}}
