@@ -636,6 +636,81 @@ void main() {
       expect((await asB.coldHistoryPage(limit: 1000)).rows.where((w) => w.filePath == twin.filePath), isEmpty);
     });
 
+    group('a sign-out stamp that never committed (full round F1)', () {
+      final legacy = [for (var i = 0; i < 20; i++) _row(i, owner: null, conversationId: 'conv-a')];
+      Future<void> seedAsB({String? pending = _owner}) async {
+        await seed([...legacy, for (var i = 30; i < 45; i++) _row(i)], files: true);
+        // A's sign-out recorded itself, then the process died before its stamp committed.
+        if (pending != null) await SharedPreferencesUtil().saveString(WalFileManager.ownerStampPendingKey, pending);
+        SharedPreferencesUtil().uid = 'owner-b';
+      }
+
+      Future<void> relaunch() async {
+        for (final sync in ledgers) {
+          await sync.stop();
+        }
+        ledgers.clear();
+        WalFileManager.resetIndexStoreForTesting();
+        await WalFileManager.init();
+      }
+
+      Future<void> expectHiddenFromB(LocalWalSyncImpl asB) async {
+        expect((await asB.coldHistoryPage(limit: 1000)).rows.where((w) => w.conversationId == 'conv-a'), isEmpty);
+        final start = DateTime.fromMillisecondsSinceEpoch(_t0 * 1000);
+        final conversation = ServerConversation(
+            id: 'conv-a',
+            createdAt: start,
+            startedAt: start,
+            finishedAt: start.add(const Duration(minutes: 20)),
+            structured: Structured('t', ''),
+            transcriptSegments: const []);
+        expect(await LocalPlayback.coldCandidates(asB, conversation, 'owner-b'), isEmpty);
+      }
+
+      test('the next launch, as B, stamps A\'s ownerless cold rows with A, never B', () async {
+        await seedAsB();
+        final asB = await startLedger();
+        await pumpEventQueue(times: 50);
+        await expectHiddenFromB(asB);
+        expect(legacy.map((w) => store((s) => s.byFilePath(w.filePath!).single['owner_uid'])).toSet(), {_owner});
+        expect(WalFileManager.pendingOwnerStamp, isEmpty, reason: 'cleared once the stamp committed');
+      });
+
+      test('a marker stamp that fails again keeps A\'s rows from everyone until a later launch stamps them', () async {
+        await seedAsB();
+        WalFileManager.failOwnerStampForTesting = true;
+        final asB = await startLedger();
+        await pumpEventQueue(times: 50);
+        await expectHiddenFromB(asB);
+        expect(legacy.map((w) => store((s) => s.byFilePath(w.filePath!).single['owner_uid'])).toSet(), {null});
+        expect(WalFileManager.pendingOwnerStamp, _owner, reason: 'kept for the next launch');
+
+        // Another launch in a new process: the process flag is gone, the marker is not.
+        await relaunch();
+        WalFileManager.failOwnerStampForTesting = true;
+        await expectHiddenFromB(await startLedger());
+        await relaunch();
+        await expectHiddenFromB(await startLedger());
+        await pumpEventQueue(times: 50);
+        expect(legacy.map((w) => store((s) => s.byFilePath(w.filePath!).single['owner_uid'])).toSet(), {_owner});
+        expect(WalFileManager.pendingOwnerStamp, isEmpty);
+      });
+
+      test('sign-out records the outgoing uid before its stamp and clears it once the stamp commits', () async {
+        await seedAsB(pending: null);
+        SharedPreferencesUtil().uid = _owner;
+        WalFileManager.failOwnerStampForTesting = true; // A's own load stamp fails: the rows stay ownerless
+        final sync = await startLedger();
+        await pumpEventQueue(times: 50);
+        WalFileManager.failOwnerStampForTesting = false;
+        sync.clearUserData();
+        expect(WalFileManager.pendingOwnerStamp, _owner, reason: 'recorded before any await');
+        await pumpEventQueue(times: 50);
+        expect(WalFileManager.pendingOwnerStamp, isEmpty);
+        expect(legacy.map((w) => store((s) => s.byFilePath(w.filePath!).single['owner_uid'])).toSet(), {_owner});
+      });
+    });
+
     test('sign-out stamps ownerless cold rows, so the next account never lists them (F4)', () async {
       final legacy = [for (var i = 0; i < 20; i++) _row(i, owner: null)];
       final batch = _row(20, owner: null, file: 'audio_omibatch_20.bin');

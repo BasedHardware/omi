@@ -96,6 +96,7 @@ class WalFileManager {
   @visibleForTesting
   static void resetIndexStoreForTesting() {
     _ownerStampFailed = false;
+    failOwnerStampForTesting = false;
     _indexStoreResolvedFor = null;
     _sqlitePath = null;
     _sqliteStoreAllowed = null;
@@ -584,11 +585,31 @@ class WalFileManager {
   // The stamp failed: this process lists no ownerless cold row (see walColdRowsSync).
   static bool _ownerStampFailed = false;
 
+  /// The uid of a sign-out whose ownerless-cold stamp has not committed yet. It
+  /// survives sign-out and restarts: until a stamp with it commits, loads stamp
+  /// with it (never the signed-in uid) and cold reads list no ownerless row.
+  static const ownerStampPendingKey = 'wal_owner_stamp_pending_uid';
+  static String get pendingOwnerStamp => SharedPreferencesUtil().getString(ownerStampPendingKey);
+
+  /// Fails the next owner stamps (tests: a stamp that cannot commit).
+  @visibleForTesting
+  static bool failOwnerStampForTesting = false;
+
   /// Stamps [uid] on ownerless cold rows outside [exclude] (the ledger's own rows),
   /// as sign-out stamps the rows the ledger holds ([WalSqliteStore.stampOwnerlessCold]).
-  /// The next load and every cold read wait for it.
-  static Future<void> stampOwnerlessCold(String uid, {Set<String> exclude = const {}}) {
+  /// The next load and every cold read wait for it. [signOut] first records the
+  /// outgoing uid ([ownerStampPendingKey]; an older pending one wins), so a stamp
+  /// the process never finishes is completed with that uid by the next load.
+  static Future<void> stampOwnerlessCold(String uid, {Set<String> exclude = const {}, bool signOut = false}) {
     final path = _sqlitePath, before = _coldBefore;
+    if (signOut && path != null && uid != 'legacy') {
+      final pending = pendingOwnerStamp;
+      if (pending.isEmpty) {
+        unawaited(SharedPreferencesUtil().saveString(ownerStampPendingKey, uid));
+      } else {
+        uid = pending;
+      }
+    }
     if (path == null || before == null) return Future.value();
     final previous = _ownerStamp;
     late final Future<void> stamp;
@@ -597,6 +618,7 @@ class WalFileManager {
       try {
         await _withIndex(() async {
           _invalidateIndex();
+          if (failOwnerStampForTesting) throw const FileSystemException('injected owner stamp failure');
           final stamped = await _sqliteIsolate(
               () => withWalSqliteStore(path, (store) => store.stampOwnerlessCold(before, uid, exclude: exclude)),
               'wal_sqlite_owner_stamp');
@@ -605,6 +627,7 @@ class WalFileManager {
           _dropMirror();
           Logger.debug('WalFileManager: stamped $stamped ownerless cold rows at sign-out');
         });
+        if (pendingOwnerStamp == uid) await SharedPreferencesUtil().remove(ownerStampPendingKey);
       } catch (e) {
         _ownerStampFailed = true;
         Logger.debug('WalFileManager: ownerless cold rows not stamped: $e');
@@ -625,7 +648,7 @@ class WalFileManager {
     coldReadsForTesting++;
     final path = _sqlitePath, before = _coldBefore;
     if (path == null || before == null) return (rows: const <(String, Wal)>[], scanned: 0, last: null);
-    final dropOwnerless = _ownerStampFailed;
+    final dropOwnerless = _ownerStampFailed || pendingOwnerStamp.isNotEmpty;
     return _sqliteIsolate(
         () => walColdRowsSync(path, before, query, exclude, dropOwnerless: dropOwnerless), 'wal_sqlite_cold_rows');
   }
@@ -657,7 +680,7 @@ class WalFileManager {
     coldReadsForTesting++;
     final path = _sqlitePath, before = _coldBefore;
     if (path == null || before == null) return null;
-    final dropOwnerless = _ownerStampFailed;
+    final dropOwnerless = _ownerStampFailed || pendingOwnerStamp.isNotEmpty;
     return _sqliteIsolate(() {
       final read = walColdRowsSync(path, before, query, exclude, dropOwnerless: dropOwnerless);
       return summarize([for (final (_, wal) in read.rows) wal]);

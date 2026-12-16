@@ -598,10 +598,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final droppedPlaybackCopies = _dropPlaybackCopiesForSignOut();
     // Cold history (wal_working_set.dart) is not in [_wals]: stamp it in SQLite. Keys are
     // taken before the loop below re-keys the ledger's own rows, which its save writes.
+    // The outgoing uid is recorded first, so a stamp this process never finishes is completed with it.
     final signingOut = _currentWalOwnerUid(), coldBefore = _coldBefore;
-    if (coldBefore != null) {
-      unawaited(WalFileManager.stampOwnerlessCold(signingOut, exclude: _coldShadowKeys(coldBefore)));
-    }
+    unawaited(WalFileManager.stampOwnerlessCold(signingOut,
+        exclude: coldBefore == null ? const {} : _coldShadowKeys(coldBefore), signOut: true));
     for (final wal in _wals) {
       wal.ownerUid ??= signingOut;
     }
@@ -1302,10 +1302,12 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       _admitLoadedWals(loaded);
       _initialIndexAdmissionPending = false;
       // Ownerless cold rows are this account's, as its sign-out would stamp them (wal_working_set.dart).
-      // Stamp them now, so a sign-out interrupted before its own stamp leaves none to the next account.
-      final uid = SharedPreferencesUtil().uid, coldBefore = _coldBefore;
-      if (coldBefore != null && uid.isNotEmpty && !_headlessIndexLoad) {
-        unawaited(WalFileManager.stampOwnerlessCold(uid, exclude: _coldShadowKeys(coldBefore)));
+      // Stamp them now, so a sign-out interrupted before its own stamp leaves none to the next account,
+      // except after a sign-out whose stamp never committed: those rows are the outgoing account's.
+      final pending = WalFileManager.pendingOwnerStamp, coldBefore = _coldBefore;
+      final owner = pending.isNotEmpty ? pending : SharedPreferencesUtil().uid;
+      if (coldBefore != null && owner.isNotEmpty && !_headlessIndexLoad) {
+        unawaited(WalFileManager.stampOwnerlessCold(owner, exclude: _coldShadowKeys(coldBefore)));
       }
     } catch (e) {
       // Keep capture timers alive: flush still fsyncs new audio, but no writer

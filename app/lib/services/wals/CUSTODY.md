@@ -215,8 +215,11 @@ always loads every row. `wal_working_set.dart` owns it.
   every cold read wait for that write, so the next account never lists them. A row whose stamped
   identity is taken is a twin of that account's row (same file or device slot): the twin's row is
   dropped and its file stays with the owning row, so no later stamp, load or export can re-key it to
-  another account. A failed write sets a process flag: cold reads then list no ownerless row to
-  anyone (native batch receipts excepted: never admitted without an owner, intake resolves theirs).
+  another account. Sign-out first records the outgoing uid (`wal_owner_stamp_pending_uid`, kept
+  across the sign-out preference wipe; an older pending one wins), and only a committed stamp clears
+  it. While it is pending, a load stamps with that uid, never the signed-in one, and cold reads list
+  no ownerless row to anyone, as after a failed write in the same process (native batch receipts
+  excepted: never admitted without an owner, intake resolves theirs).
 - **Native intake.** Before resolving any owner, intake reads every cold row naming a listed
   `audio_omibatch` file, any owner, into the ledger (`readNativeFilesFromHistory`), so a file
   another account holds in history keeps that row's ownership and a same-owner re-intake is a
