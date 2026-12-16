@@ -85,6 +85,11 @@
       "owner": "batch record lane",
       "review_by": "2026-12-28"
     },
+    "BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS": {
+      "owner": "Goal: Margin",
+      "review_by": "2027-01-15",
+      "reason": "SCA-5987 PR C kill switch: lease-grant validity window (0, 15 or 60 s) for the GPU submit recheck; 0 or unset rechecks every submit, without an image roll."
+    },
     "BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED": {
       "owner": "Goal: Margin",
       "review_by": "2027-01-15",

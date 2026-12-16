@@ -136,6 +136,8 @@ worker:
     - ROLLOUT_POD_TEMPLATE_HASH
     # SCA-5987 PR B: activation and rollback belong to worker-env-primary; a Helm deploy keeps the live value.
     - BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED
+    # SCA-5987 PR C: the grant window is off until David's recorded decision; only worker-env-primary moves it.
+    - BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS
   # Without live state, require a private binding before the pod can start.
   uidAllowlist:
     value: null

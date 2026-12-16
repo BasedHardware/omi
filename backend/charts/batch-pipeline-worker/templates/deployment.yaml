@@ -259,6 +259,11 @@ spec:
             {{- if not (has "BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED" $preserveLiveEnv) }}
             - {name: BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED, value: {{ .Values.dispatchReceiptsEnabled | quote }}}
             {{- end }}
+            # SCA-5987 PR C: lease-grant window for the submit recheck; anything but "15"/"60" rechecks every submit.
+            # Preserved from the live Deployment where listed: only worker-env-primary moves it.
+            {{- if not (has "BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS" $preserveLiveEnv) }}
+            - {name: BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS, value: {{ .Values.dispatchGrantMaxAgeSeconds | quote }}}
+            {{- end }}
             {{- $goComputeRaw := printf "%v" (.Values.worker.goComputeEnabled | default "0") }}
             {{- if or (eq $goComputeRaw "1") (eq $goComputeRaw "true") }}
             - {name: BATCH_PIPELINE_GO_COMPUTE_ENABLED, value: "1"}
