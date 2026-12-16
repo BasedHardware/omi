@@ -38,7 +38,95 @@ def snapshots(
     }
 
 
+def shorebird_releases(*versions: str) -> str:
+    return json.dumps(
+        {
+            "status": "success",
+            "data": {"releases": [{"id": i, "app_id": "app", "version": v, "platforms": {}} for i, v in enumerate(versions)]},
+            "meta": {"version": "1.6.156", "command": "releases list"},
+        }
+    )
+
+
 class MobileStoreVersionTests(unittest.TestCase):
+    def run_main(self, platform: str, payload: dict, switches: dict[str, str]) -> dict:
+        with patch.dict(os.environ, switches, clear=True), patch("sys.stdin", io.StringIO(json.dumps(payload))):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                store.main(["--platform", platform, "--pubspec-version", "1.0.0+1", "--input", "-"])
+        return json.loads(out.getvalue())
+
+    def ios_payload(self, **extra: dict) -> dict:
+        return {
+            "testflight": {"stdout": '{"version":"1.0.612","buildNumber":1780}'},
+            "app_store": {"stdout": '{"version":"1.0.610","buildNumber":1772}'},
+            **extra,
+        }
+
+    def test_shorebird_releases_parse(self) -> None:
+        self.assertEqual(store.parse_shorebird_releases_output(shorebird_releases()).status, "empty")
+        snapshot = store.parse_shorebird_releases_output(shorebird_releases("1.0.612+1789", "1.0.611+1777"))
+        self.assertEqual((snapshot.status, snapshot.build_number), ("available", 1789))
+
+    def test_shorebird_releases_fail_closed(self) -> None:
+        bad = [
+            "",
+            "not json",
+            "[]",
+            json.dumps({"status": "error", "message": "unauthorized"}),
+            json.dumps({"status": "success", "data": {}}),
+            json.dumps({"status": "success", "data": {"releases": {}}}),
+            shorebird_releases("1.0.612"),
+            shorebird_releases("1.0.612+0"),
+            shorebird_releases("1.0.612+abc"),
+            shorebird_releases(f"1.0.612+{store.MAX_BUILD_NUMBER + 1}"),
+            json.dumps({"status": "success", "data": {"releases": [{"version": 5}]}}),
+        ]
+        for raw in bad:
+            with self.subTest(raw=raw), self.assertRaises(store.StoreLookupError):
+                store.parse_shorebird_releases_output(raw)
+        with self.assertRaisesRegex(store.StoreLookupError, "failed"):
+            store.parse_shorebird_releases_output(shorebird_releases(), returncode=1)
+
+    def test_registered_shorebird_release_advances_the_store_floor(self) -> None:
+        # A failed TestFlight upload left 1.0.612+1782 registered in Shorebird.
+        payload = self.ios_payload(shorebird={"stdout": shorebird_releases("1.0.612+1782", "1.0.612+1781")})
+        plan = self.run_main("ios", payload, {"OMI_SHOREBIRD_IOS": "true"})
+        self.assertEqual((plan["version"], plan["build_number"]), ("1.0.612", 1784))
+        payload["shorebird"] = {"stdout": shorebird_releases("1.0.612+1783")}
+        self.assertEqual(self.run_main("ios", payload, {"OMI_SHOREBIRD_IOS": "true"})["build_number"], 1784)
+        android = {
+            "testflight": {"stdout": '{"version":"1.0.612","buildNumber":1780}'},
+            "app_store": {"stdout": '{"version":"1.0.610","buildNumber":1772}'},
+            "play": {"stdout": "1779"},
+            "play_bundles": {"stdout": "[]"},
+            "play_production": {"stdout": '{"track":"production","releases":[]}'},
+            "shorebird": {"stdout": shorebird_releases("1.0.612+1783")},
+        }
+        self.assertEqual(self.run_main("android", android, {"OMI_SHOREBIRD_ANDROID": "true"})["build_number"], 1785)
+        # Below the store floor, Shorebird history changes nothing.
+        payload["shorebird"] = {"stdout": shorebird_releases("1.0.600+1700")}
+        self.assertEqual(self.run_main("ios", payload, {"OMI_SHOREBIRD_IOS": "true"})["build_number"], 1782)
+        payload["shorebird"] = {"stdout": shorebird_releases()}
+        self.assertEqual(self.run_main("ios", payload, {"OMI_SHOREBIRD_IOS": "true"})["build_number"], 1782)
+
+    def test_shorebird_floor_seeds_empty_store_history(self) -> None:
+        payload = {
+            "testflight": {"stdout": ""},
+            "app_store": {"stdout": ""},
+            "shorebird": {"stdout": shorebird_releases("1.0.612+9")},
+        }
+        plan = self.run_main("ios", payload, {"OMI_SHOREBIRD_IOS": "true"})
+        self.assertEqual((plan["version"], plan["build_number"]), ("1.0.0", 10))
+
+    def test_shorebird_lookup_is_required_only_when_enabled(self) -> None:
+        for shorebird in (None, {"stdout": "oops"}, {"stdout": shorebird_releases(), "exit_code": 1}):
+            payload = self.ios_payload() if shorebird is None else self.ios_payload(shorebird=shorebird)
+            with self.subTest(shorebird=shorebird):
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    self.run_main("ios", payload, {"OMI_SHOREBIRD_IOS": "true"})
+                # Disabled: the store-only contract ignores any Shorebird input.
+                self.assertEqual(self.run_main("ios", payload, {"OMI_SHOREBIRD_IOS": "false"})["build_number"], 1781)
+
     def test_automatic_shorebird_builds_cannot_share_a_release_across_platforms(self) -> None:
         # Both stores shipped 1.0.611+1776 from different commits.
         def allocate(platform: str, floor: int, switches: dict[str, str]) -> tuple[str, int]:
@@ -48,6 +136,7 @@ class MobileStoreVersionTests(unittest.TestCase):
                 "play": {"stdout": str(floor)},
                 "play_bundles": {"stdout": "[]"},
                 "play_production": {"stdout": '{"track":"production","releases":[]}'},
+                "shorebird": {"stdout": shorebird_releases()},
             }
             with patch.dict(os.environ, switches, clear=True), patch("sys.stdin", io.StringIO(json.dumps(payload))):
                 with contextlib.redirect_stdout(io.StringIO()) as out:

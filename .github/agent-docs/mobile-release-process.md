@@ -133,6 +133,19 @@ validates the tag, checked-out commit, and tag-resolved commit before invoking
 Flutter. A malformed tag, platform mismatch, or source mismatch stops the
 build.
 
+The Android tag's build is the build number: `android-prod-internal` checks it
+against the Play floor (every track plus every uploaded bundle) and fails,
+naming the next valid code, when Play already used it. Cut a fresh
+`v<version>+<next>-android-cm` tag then; build provenance still requires the
+build to equal the tag build.
+
+With the platform's Shorebird switch on, a store tag must be platform-specific
+(`-mobile-cm` is refused), an iOS tag must carry an even build and an Android
+tag an odd one (`FC-mobile-shared-ota-release-identity`). The automatic lanes
+also read `shorebird releases list` and allocate above every registered
+Shorebird release, because `shorebird release` registers `version+build`
+before the store upload and a failed upload would otherwise reuse it.
+
 ## Admission evidence
 
 The release source must have both of these successful checks on the exact SHA:
@@ -173,7 +186,20 @@ journeys on that exact candidate using the base dependency lockfile.
 Record the base, ordered fixes, tree and candidate commit with the results.
 The command never uploads or publishes anything. Admission evidence for a
 different commit cannot authorize this candidate. The store and production
-patch workflows still require the exact source proofs above.
+store workflows still require the exact `main` source proofs above.
+
+The candidate also carries current `main`'s copy of the patch workflow and
+admission tooling (`RELEASE_TOOLING` in that script), because Codemagic runs the
+candidate's own `codemagic.yaml`. None of those files reaches the app binary.
+To ship that candidate as a production patch, push the `release/ota-*` branch
+to `BasedHardware/omi` and run **Mobile App Checks** on it with
+`workflow_dispatch` (once; reruns do not count). The patch workflows read the
+store source from the tag's `Omi OTA base` line and pass it to admission as
+`--patch-base`. A source on `main` keeps the main proofs. A source off `main`
+needs the base to be an ancestor of both current `main` and the source, plus
+first-attempt `workflow_dispatch` **Mobile Release Eligibility** (and, for
+Android, **Android Emulator Acceptance**) on that `release/ota-*` branch at
+the exact SHA. Forks, other branches and reruns fail closed.
 
 ## Store and distribution behavior
 
@@ -676,7 +702,12 @@ binary for each platform still goes through its usual store process.
 Use OTA for reviewed Dart fixes to existing behavior. Route features,
 permissions, native code, plugins, assets and migrations through the stores.
 Check the entire delta since the store source, including generated inputs.
-Keep the normal release-admission checks. Never override Shorebird diff checks.
+`shorebird_patch_args.sh` refuses any change under `app/` since the base other
+than Dart code, tests, docs, the patch and admission tooling scripts, desktop and
+web targets, and the other platform's native project. Build-time scripts such
+as `install_shorebird.sh` stay guarded. Keep the normal release-admission checks.
+Never override Shorebird diff checks. Failed patch builds email the release
+recipients.
 
 1. Copy the exact `Omi OTA base …` line from the store build log. On the
    eligible fix commit create an annotated tag with that subject, for example
@@ -685,7 +716,11 @@ Keep the normal release-admission checks. Never override Shorebird diff checks.
    suffix for each new attempt. The source tag identifies the fix. The base
    compiler flags preserve binary provenance.
 2. Codemagic targets only the specified release on staging. From `app/`,
-   use `shorebird preview --flavor prod --release-version 1.2.3+1234 --track staging -d DEVICE`.
+   use `shorebird preview --flavor prod --release-version 1.2.3+1234 --track staging -d DEVICE`
+   **only on a dedicated disposable test device**. Shorebird CLI `v1.6.156`
+   uninstalls the installed production app first on Android (and on older iOS
+   paths), which erases local recordings that have not synced yet. Never run
+   it on a phone used for real recordings.
    Verify startup, recording, sync, offline behavior and a natural restart
    on the target device. Check the actual patch number in Shorebird.
 3. For a verified fix start a limited rollout using
