@@ -43,10 +43,10 @@ bool walSqliteAuthoritativeSync(String path) {
 /// One-shot import (see [WalSqliteStore.migrateFromJson]); false when the store
 /// was already authoritative.
 ({bool imported, int rows, int generation}) walSqliteImportSync(String path, List<Map<String, dynamic>> rows) =>
-    withWalSqliteStore(path, create: true, (store) {
+    withWalSqliteStore(path, (store) {
       final imported = store.migrateFromJson(rows);
       return (imported: imported, rows: store.rowCount, generation: store.generation);
-    });
+    }, create: true);
 
 /// Writes the store back to the JSON files and hands authority back to them.
 /// Everything happens inside one IMMEDIATE transaction: no engine can commit
