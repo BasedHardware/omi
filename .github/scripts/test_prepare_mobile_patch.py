@@ -67,6 +67,21 @@ class CandidateTest(unittest.TestCase):
             [b"app/lib/start.dart", b"app/scripts/shorebird_patch_args.sh", b"codemagic.yaml"],
         )
 
+    def test_replaces_stale_admission_and_tag_tests_on_store_base(self):
+        tests = (
+            ".github/scripts/test_collect_mobile_release_admission.py",
+            ".github/scripts/test_verify_mobile_release_admission.py",
+            "app/scripts/shorebird_patch_args_test.sh",
+        )
+        for path in tests:
+            base = self.commit(path, "legacy tag fixture")
+        fix = self.commit("app/lib/start.dart", "another fix")
+        for path in tests:
+            self.commit(path, "current tag fixture")
+        tree = prepare(base, [fix])["tree"]
+        for path in tests:
+            self.assertEqual(git("show", f"{tree}:{path}"), b"current tag fixture\n")
+
     def test_evidence_is_not_carried_into_the_candidate(self):
         for filename in [
             "app/docs/ux-contract.md",
