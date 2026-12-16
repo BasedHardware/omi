@@ -16,8 +16,20 @@ from utils.observability import batch_rollout
 
 
 @pytest.mark.parametrize('engine', ['go', 'to_go', 'to_python'])
-@pytest.mark.parametrize('marker', [{}, {'go_batch_external': True}])
-def test_admission_and_custody_counters_distinguish_zero_from_missing(engine, marker):
+@pytest.mark.parametrize(
+    'marker,handles_handback,failures',
+    [
+        ({}, False, 1),
+        ({'go_batch_external': False}, False, 1),
+        ({'go_batch_external': 1}, False, 1),
+        ({'go_batch_external': True}, False, 1),
+        ({}, True, 1),
+        ({'go_batch_external': False}, True, 1),
+        ({'go_batch_external': 1}, True, 1),
+        ({'go_batch_external': True}, True, 0),
+    ],
+)
+def test_admission_and_custody_counters_distinguish_zero_from_missing(engine, marker, handles_handback, failures):
     metric = batch_rollout.FAILURES
 
     def count(reason):
@@ -32,13 +44,14 @@ def test_admission_and_custody_counters_distinguish_zero_from_missing(engine, ma
     invalid = count('invalid_engine_pin')
     custody_conflict = count('custody_conflict')
     handback_error = count('handback_error')
+    owner = {'batch_engine': engine, **marker}
     require_python_admission({})
     with pytest.raises(GoAdmissionRequired) as refused:
-        require_python_admission({'batch_engine': engine, 'batch_engine_epoch': 4, **marker})
+        require_python_admission({**owner, 'batch_engine_epoch': 4}, handles_external_handback=handles_handback)
     assert refused.value.pin == EnginePin(engine, 4)
     with pytest.raises(InvalidEnginePin):
-        require_python_admission({'batch_engine': 'go'})
-    assert count('go_admission_required') == redirected + 1
+        require_python_admission(owner, handles_external_handback=handles_handback)
+    assert count('go_admission_required') == redirected + failures
     assert count('invalid_engine_pin') == invalid + 1
     assert count('custody_conflict') == custody_conflict
     assert count('handback_error') == handback_error
