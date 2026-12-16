@@ -224,18 +224,22 @@ class WalFileManager {
         _sqlitePath = path;
       });
     } catch (error) {
-      // Never switch to JSON while SQLite still holds the authority marker:
-      // a failed relinquish rolls back the marker, so JSON writes made in this
-      // process would be overwritten by SQLite on the next launch.
-      var stillAuthoritative = false;
+      // Never switch to JSON unless SQLite is proven non-authoritative:
+      // - if relinquish rolled back, SQLite is still authoritative (`true`);
+      // - if the existing store cannot be opened/read (`null`), authority is unknown
+      //   and falling back to JSON could split writes onto stale `wals.json`.
+      bool? authorityState;
       try {
-        stillAuthoritative = await _sqliteIsolate(() => walSqliteAuthoritativeSync(path), 'wal_sqlite_authority');
-      } catch (_) {}
-      _sqlitePath = stillAuthoritative ? path : null;
-      Logger.debug(stillAuthoritative
-          ? 'WalFileManager: SQLite relinquish failed; keeping SQLite authoritative: $error'
+        authorityState = await _sqliteIsolate(() => walSqliteAuthorityStateSync(path), 'wal_sqlite_authority');
+      } catch (_) {
+        authorityState = null;
+      }
+      final keepSqlite = authorityState != false;
+      _sqlitePath = keepSqlite ? path : null;
+      Logger.debug(keepSqlite
+          ? 'WalFileManager: SQLite store authority retained (${authorityState == true ? 'authoritative' : 'unreadable'}): $error'
           : 'WalFileManager: SQLite index unavailable, keeping the JSON index: $error');
-      await BootJournal.instance.record('wal_sqlite_index', stillAuthoritative ? 'relinquish_failed' : 'failed');
+      await BootJournal.instance.record('wal_sqlite_index', keepSqlite ? 'relinquish_failed' : 'failed');
     }
   }
 

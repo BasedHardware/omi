@@ -30,13 +30,25 @@ T withWalSqliteStore<T>(String path, T Function(WalSqliteStore store) use, {bool
 }
 
 /// True when [path] exists and holds the authoritative index.
+/// Throws when [path] exists but cannot be opened or read so callers never
+/// mistake a busy/unreadable SQLite store for a non-authoritative one.
 bool walSqliteAuthoritativeSync(String path) {
+  // omi-perf-allow: sync-file-io -- runs in a wal_sqlite isolate.
+  if (!File(path).existsSync()) return false;
+  return withWalSqliteStore(path, (store) => store.authoritative);
+}
+
+/// Three-valued authority probe used during error recovery:
+/// - `true`: store exists and is authoritative;
+/// - `false`: store does not exist, or exists and explicitly reports non-authoritative;
+/// - `null`: store exists but could not be opened/read (fail closed — never treat as non-authoritative).
+bool? walSqliteAuthorityStateSync(String path) {
   // omi-perf-allow: sync-file-io -- runs in a wal_sqlite isolate.
   if (!File(path).existsSync()) return false;
   try {
     return withWalSqliteStore(path, (store) => store.authoritative);
   } catch (_) {
-    return false;
+    return null;
   }
 }
 
@@ -192,6 +204,8 @@ bool walSqliteDeleteCheckpointSync(String documentsPath, String deviceId) {
 // a temp-file rewrite; otherwise these answer null/false and the JSON file
 // stays the checkpoint. A missing store costs one stat, no isolate.
 Future<T?> _pendantCheckpointSqlite<T>(Directory directory, T? Function(String documents) run, String debugName) async {
+  final segments = directory.uri.pathSegments.where((s) => s.isNotEmpty);
+  if (segments.isEmpty || segments.last != pendantCustodyDirectoryName) return null;
   final documents = directory.parent.path;
   if (!await File(walSqlitePath(documents)).exists()) return null;
   return offUiIsolate(() => run(documents), size: 1, threshold: 0, debugName: debugName);

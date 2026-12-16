@@ -463,5 +463,17 @@ void main() {
       final loaded = await WalFileManager.loadWals();
       expect(loaded.map((w) => w.filePath).toSet(), {'audio_before_1.bin', 'audio_after_2.bin'});
     });
+
+    test('unreadable SQLite store fails closed and does not fall back to JSON (F2)', () async {
+      // An existing but unreadable wal_index.sqlite has unknown authority: must NOT switch to JSON.
+      File(sqlite()).writeAsStringSync('not a valid sqlite database');
+      expect(walSqliteAuthorityStateSync(sqlite()), isNull);
+      await boot(sqliteOn: false);
+      expect(
+        WalFileManager.sqliteIndexActive,
+        isTrue,
+        reason: 'unreadable authority check must fail closed on SQLite rather than writing to stale JSON',
+      );
+    });
   });
 }
