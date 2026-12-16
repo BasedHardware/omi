@@ -311,7 +311,8 @@ async def test_privacy_revocation_prevents_socket_dispatch(monkeypatch):
     assert store.rows['jobs', 'segment']['state'] == 'retry'
 
 
-async def test_late_subscriber_recovers_alias_without_new_notes_or_cached_sections(monkeypatch):
+@pytest.mark.parametrize('bound', [True, False])
+async def test_late_subscriber_recovers_alias_without_new_notes_or_cached_sections(monkeypatch, bound):
     bus = Bus()
     monkeypatch.setattr(stream, '_redis', lambda: bus)
     monkeypatch.setattr(redis_db, 'get_async_redis_client', AsyncMock(return_value=bus))
@@ -321,11 +322,14 @@ async def test_late_subscriber_recovers_alias_without_new_notes_or_cached_sectio
         'home_hidden': False,
         'id': 'window',
         'tile_state': 'done',
-        policy.NATIVE_MANUAL_BINDING: {'recording_id': 'raw'},
+        'v3_recording_ids': ['raw', 'other'],
         'v3_notes_written': True,
         'structured': {'title': 'stored'},
     }
+    if bound:
+        row[policy.NATIVE_MANUAL_BINDING] = {'recording_id': 'raw'}
     publisher = stream.Publisher('owner', row, 'lease')
+    assert publisher.targets == ({'window', 'raw'} if bound else {'window', 'raw', 'other'})
     publisher.first_token()
     publisher('partial')
     publisher.send('stored')
@@ -334,7 +338,10 @@ async def test_late_subscriber_recovers_alias_without_new_notes_or_cached_sectio
     frames = [frame async for frame in stream.stream('owner', 'raw', read, None)]
     assert len(frames) == 1 and frames[0].startswith('done: ')
     read.assert_called_once_with('owner', 'window', allow_recording=False)
-    row[policy.NATIVE_MANUAL_BINDING] = {'recording_id': 'other'}
+    if bound:
+        row[policy.NATIVE_MANUAL_BINDING] = {'recording_id': 'other'}
+    else:
+        row['v3_recording_ids'] = ['other']
     assert [frame async for frame in stream.stream('owner', 'raw', read, None)] == [stream.ERROR]
 
 
@@ -394,3 +401,77 @@ async def test_post_commit_kick_uses_drain_claim_only_after_closed_seal(monkeypa
     admitted.assert_awaited_once()
     assert admitted.await_args.kwargs['finish_dispatch'] is direct.dispatch
     assert store.rows['jobs', sid]['available_at'] > time.time()
+
+
+@pytest.mark.parametrize('outcome', ['failed', 'done', 'declined'])
+async def test_finish_terminal_after_preview(monkeypatch, outcome):
+    bus = Bus()
+    monkeypatch.setattr(stream, '_redis', lambda: bus)
+    monkeypatch.setattr(redis_db, 'get_async_redis_client', AsyncMock(return_value=bus))
+    monkeypatch.setattr(stream, 'current_preview', lambda *_: True)
+    row = {
+        'id': 'window',
+        'v3_derived': True,
+        'manual_end': True,
+        'home_hidden': False,
+        'v3_recording_ids': ['raw'],
+        'tile_state': 'writing',
+    }
+    publisher = stream.Publisher('owner', row, 'lease')
+    publisher('partial')
+    read = Mock(side_effect=[{'recording': True}, row])
+    frames = stream.stream('owner', 'raw', read, None)
+    assert (await anext(frames)).startswith('section: ')
+    read.side_effect = None
+    read.return_value = row
+    if outcome == 'declined':
+        publisher.send('failed')
+        bus.get_message = AsyncMock(side_effect=[await bus.get_message(), None])
+    else:
+        bus.get_message = AsyncMock(side_effect=[None, None])
+        assert await anext(frames) == ': heartbeat\n\n'
+        assert await anext(frames) == ': heartbeat\n\n'
+        row.update(tile_state=outcome, v3_notes_written=True, structured={'title': 'stored'})
+    terminal = await anext(frames)
+    read.assert_called_with('owner', 'window', allow_recording=False)
+    if outcome == 'done':
+        assert terminal.startswith('done: ')
+    else:
+        assert terminal == stream.ERROR
+    assert [frame async for frame in frames] == []
+    assert bus.closed
+
+
+@pytest.mark.parametrize('outcome', ['declined', 'failed', 'exception'])
+def test_finish_writer_signals_unsuccessful_pass(monkeypatch, outcome):
+    from utils.conversations import process_conversation as process
+    from utils.conversations.v3 import service
+
+    row = {
+        'id': 'window',
+        'v3_derived': True,
+        'manual_end': True,
+        'kind': 'conversation',
+        'created_at': NOW,
+        'started_at': NOW,
+        'finished_at': NOW,
+        'structured': {},
+        'transcript_segments': [{'text': 'speech ' * 40, 'start': 0, 'end': 10, 'is_user': False}],
+    }
+    publisher = Mock()
+    monkeypatch.setenv('OMI_FINISH_STREAM', '1')
+    monkeypatch.setattr(stream, 'Publisher', Mock(return_value=publisher))
+    monkeypatch.setattr(service.writers, 'begin_processing', Mock(return_value=True))
+    monkeypatch.setattr(service.writers, 'settle_processing', Mock())
+    monkeypatch.setattr(service.writers, 'fail_processing', Mock())
+    decline = 'changed' if outcome == 'declined' else None
+    monkeypatch.setattr(service.fence, 'persistence_declined', lambda: decline)
+    notes = Mock(return_value=Mock(status='failed'))
+    monkeypatch.setattr(process, 'process_conversation', notes)
+    if outcome == 'exception':
+        notes.side_effect = TimeoutError('notes timeout')
+        with pytest.raises(TimeoutError, match='notes timeout'):
+            service._process('owner', row, 'lease')
+    else:
+        service._process('owner', row, 'lease')
+    publisher.send.assert_called_once_with('failed')

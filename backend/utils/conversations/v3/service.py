@@ -2554,9 +2554,6 @@ NOT_BEGUN = 'not_begun'
 
 
 def _process(uid, row, token, lane=handoff.BACKGROUND):
-    from utils.conversations import lifecycle
-    from utils.conversations.process_conversation import process_conversation
-
     if not row or not python_owns_finalization(row):
         return
     if row.get('deleted') or row.get('is_locked'):
@@ -2578,11 +2575,28 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         # TERMINAL settled the row as failed. False is "not now" (not due yet, or its source is being
         # repaired): the row still owes its summary, which a task of the summary stage must not swallow.
         return None if began is writers.TERMINAL else NOT_BEGUN
+    manual = policy.manual_intent(row)
+    publisher = (
+        finish_stream.Publisher(uid, row, token)
+        if manual and finish_stream.enabled() and not row.get('backfilled')
+        else None
+    )
+    try:
+        return _process_started(uid, row, token, lane, backfill_prior, manual, publisher)
+    except Exception:
+        if publisher:
+            publisher.send('failed')
+        raise
+
+
+def _process_started(uid, row, token, lane, backfill_prior, manual, publisher):
+    from utils.conversations import lifecycle
+    from utils.conversations.process_conversation import process_conversation
+
     texts = [s.get('text') or '' for s in row.get('transcript_segments') or []]
     words = sum(map(text_word_count, texts))
     below_minimum = words < MIN_TASK_WORDS
     passive = row.get('kind') in {'media', 'background'}
-    manual = policy.manual_intent(row)
     notes = False
     result, stored_at = None, []
     tail_words = None
@@ -2590,11 +2604,6 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
     # then leaves it out and the settle below records that the conversation owes it.
     defer_memory = handoff.step(uid, lane, handoff.MEMORY) == handoff.ENQUEUE
     memory_owed = []
-    publisher = (
-        finish_stream.Publisher(uid, row, token)
-        if manual and finish_stream.enabled() and not row.get('backfilled')
-        else None
-    )
     if passive or (not manual and below_minimum):
         lifecycle.complete(uid, row['id'])
     else:
@@ -2679,11 +2688,15 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
             writers.settle_processing(
                 uid, row['id'], token, row.get('sync_content_revision'), None, skipped=True, decline=decline
             )
+            if publisher:
+                publisher.send('failed')
             return
         if getattr(result.status, 'value', result.status) == 'failed':
             writers.fail_processing(
                 uid, row['id'], token, row.get('sync_content_revision'), content_hash=writers.processing_hash(row)
             )
+            if publisher:
+                publisher.send('failed')
             return
         if not persisted or not persisted[-1] or getattr(result.status, 'value', result.status) != 'completed':
             raise RuntimeError('v3_processing_not_completed')

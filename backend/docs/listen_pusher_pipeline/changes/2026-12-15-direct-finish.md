@@ -38,7 +38,10 @@ with the derived ID and provisional markdown. The first section triggers one det
 writing row. The shipped `LiveSummarySection` joins the same in-memory stream through its existing
 opener. The client never persists previews. The base64 JSON `done:` frame adds
 `conversation_id` and `route` to committed structured notes and coverage. Re-read that row once.
-Encrypted pub/sub has a 120 s locator for late subscribers and no durable preview text. On error or
+Encrypted pub/sub has a 120 s locator for late subscribers and no durable preview text.
+Recording subscriptions follow the native binding when present. Legacy manual rows require current
+membership in `v3_recording_ids`. Failed or declined passes signal an error. Each five-second
+heartbeat rechecks the row for a missed completion or failure without replaying sections. On error or
 disconnect ordinary Home sync recovers the result. Released clients retain their original protocol.
 
 First composited Home notes produce a timing-only POST to `/v1/telemetry/home-rows` with

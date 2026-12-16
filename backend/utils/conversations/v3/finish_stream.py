@@ -78,13 +78,22 @@ def route_for(uid, row):
     return 'native' if row.get(policy.NATIVE_MANUAL_BINDING) else 'batch'
 
 
+def source_ids(row):
+    # A native binding restricts delivery even if the window contains other recordings.
+    binding = row.get(policy.NATIVE_MANUAL_BINDING)
+    if binding is not None:
+        ids = [binding.get('recording_id')] if isinstance(binding, dict) else []
+    else:
+        ids = row.get('v3_recording_ids')
+    return {rid for rid in ids if isinstance(rid, str) and rid} if isinstance(ids, list) else set()
+
+
 class Publisher:
     """Ephemeral, owner-encrypted sections. Pub/sub carries no durable authority."""
 
     def __init__(self, uid, row, token):
         self.uid = uid
-        binding = row.get(policy.NATIVE_MANUAL_BINDING) or {}
-        self.targets = {target for target in (row['id'], binding.get('recording_id')) if isinstance(target, str)}
+        self.targets = {row['id']} | source_ids(row)
         self.scope = {'id': row['id'], 'token': token, 'revision': row.get('sync_content_revision')}
         self.first = None
 
@@ -121,7 +130,7 @@ def visible(row):
     )
 
 
-def current_preview(uid, cid, message):
+def current_preview(uid, cid, message, target=None):
     """Recheck the active writer, content revision and native source before forwarding any text."""
     from database import (
         conversations_v3 as store,
@@ -143,6 +152,7 @@ def current_preview(uid, cid, message):
         lease = leases.lease_ref(client, uid, 'summary-' + cid).get(transaction=tx).to_dict() or {}
         if not (
             visible(row)
+            and (target is None or target == cid or target in source_ids(row))
             and row.get('tile_state') == 'writing'
             and row.get('sync_content_revision') == message['revision']
             and row.get('v3_process_fingerprint') == writers.processing_hash(store.decode_row(uid, snapshot))
@@ -186,10 +196,12 @@ async def stream(uid, target, read, tap_ms, *, seconds=90):
             await sub.subscribe(channel)
             hint = await run_blocking(db_executor, _redis().get, channel + ':locator')
             message = unpack(hint) if hint else None
+            cid = target
             while time.monotonic() < deadline:
-                cid = message['id'] if message else target
+                if message:
+                    cid = message['id']
                 row = await run_blocking(db_executor, read, uid, cid, allow_recording=cid == target)
-                if cid != target and (row.get(policy.NATIVE_MANUAL_BINDING) or {}).get('recording_id') != target:
+                if cid != target and target not in source_ids(row):
                     break
                 if visible(row) and summary.summary_eligible(row):
                     route = await run_blocking(db_executor, route_for, uid, row)
@@ -207,18 +219,21 @@ async def stream(uid, target, read, tap_ms, *, seconds=90):
                     if (
                         message
                         and message['event'] == 'section'
-                        and await run_blocking(db_executor, current_preview, uid, cid, message)
+                        and await run_blocking(db_executor, current_preview, uid, cid, message, target)
                     ):
                         yield 'section: ' + json.dumps({'id': cid, 'markdown': message['text']}) + '\n\n'
-                if row.get('tile_state') == 'failed':
+                if row.get('tile_state') == 'failed' or (message and message['event'] == 'failed'):
                     break
-                # Heartbeats keep the transport alive without polling the conversation.
-                while time.monotonic() < deadline:
-                    event = await sub.get_message(ignore_subscribe_messages=True, timeout=5)
-                    if event:
-                        message = unpack(event['data'])
-                        break
+                event = await sub.get_message(ignore_subscribe_messages=True, timeout=5)
+                if event:
+                    message = unpack(event['data'])
+                else:
+                    # A missed notification must not strand a preview or replay its last section.
                     yield ': heartbeat\n\n'
+                    message = None
+                    if cid == target:
+                        hint = await run_blocking(db_executor, _redis().get, channel + ':locator')
+                        message = unpack(hint) if hint else None
     except Exception as error:
         logger.warning('event=finish_stream outcome=unavailable exception_type=%s', type(error).__name__)
     EVENTS.labels('unavailable').inc()
