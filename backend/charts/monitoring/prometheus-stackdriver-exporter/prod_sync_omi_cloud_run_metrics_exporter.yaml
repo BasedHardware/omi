@@ -11,10 +11,11 @@ fullnameOverride: "prod-omi-cloud-run-sync-metrics-exporter"
 # Cloud Run services. Both are scraped as job cloud-run-application-metrics.
 #
 # Add a family here only with the consumer that reads it from these services.
-# Families every in-cluster reader of which was moved to the gmp-cloud-run
-# datasource are not imported (2026-12-15, SCA-3881): the allowance,
-# finalization dead-letter, cap-recovery, conversation-duration and the held-content
-# families other than the snapshot clock. Read those from GMP (gmp-cloud-run).
+# Families no in-cluster alert, dashboard or rule reads are not imported
+# (2026-12-15, SCA-3881): conversation finalization dead-letters, cap-recovery
+# reconciliation, conversation duration, and the held-content families other than
+# the snapshot clock. Their readers use GMP (gmp-cloud-run);
+# tests/unit/test_cloud_run_copyback_readers.py keeps it that way.
 # Consumers:
 #   omi_sync_{dispatch_attempts,upload,transcription_job,intake}  backend-sync alerts, Core Features, resilience-fallbacks
 #   omi_journey_*, omi_client_journey_* journey SLO alerts, Core Features
@@ -38,6 +39,7 @@ stackdriver:
       # Shared timeliness leader: batch-timeliness, held-backlog and drain alerts,
       # plus over-SLA counts and staged-input clock diagnostics.
       - 'prometheus.googleapis.com/omi_batch_timeliness_'
+      - 'prometheus.googleapis.com/omi_batch_allowance_held_units/'
       - 'prometheus.googleapis.com/omi_batch_held_oldest_age_seconds/'
       - 'prometheus.googleapis.com/omi_batch_projection_drain_oldest_age_seconds/'
       - 'prometheus.googleapis.com/omi_batch_staged_input_clock_invalid_total/'

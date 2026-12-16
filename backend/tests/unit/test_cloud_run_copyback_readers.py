@@ -52,7 +52,6 @@ NO_LONGER_COPIED = (
     'omi_stt_provider_circuit_open',
     'omi_stt_provider_retired',
     'omi_stt_stream_close_total',
-    'omi_batch_allowance_held_units',
     'omi_conversation_finalization_dead_letter_total',
     'omi_stt_cap_recovery_reconciliation_total',
     'omi_held_content_choice_latency_seconds',
