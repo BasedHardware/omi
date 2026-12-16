@@ -47,7 +47,7 @@ void main() {
       final p = ConversationDetailProvider(
         fetchRecording: (_) async =>
             RecordingTranscript([RecordingLine('c1', line('a'))], coverage: complete ? 'complete' : 'partial'),
-        assignRecording: (_, __, {required personId, required wholeRecording, episodeId}) async =>
+        assignRecording: (_, __, {required personId, required wholeRecording, episodeId, tappedLine}) async =>
             ApiSuccess(1, truncated: !complete),
       );
       select(p);
@@ -102,7 +102,7 @@ void main() {
   test('rename before recording metadata arrives still proves and updates only one scoped voice', () async {
     final calls = <List<Map<String, dynamic>>>[];
     final p = ConversationDetailProvider(
-        assignRecording: (_, selections, {required personId, required wholeRecording, episodeId}) async {
+        assignRecording: (_, selections, {required personId, required wholeRecording, episodeId, tappedLine}) async {
       calls.add(selections);
       return const ApiSuccess(1);
     });
@@ -124,7 +124,7 @@ void main() {
         RecordingLine('c1', line('a'), scope: 's', label: 'SPEAKER_1'),
         RecordingLine('c2', line('b'), scope: 's', label: 'SPEAKER_1'),
       ]),
-      assignRecording: (_, __, {required personId, required wholeRecording, episodeId}) async =>
+      assignRecording: (_, __, {required personId, required wholeRecording, episodeId, tappedLine}) async =>
           throw const PartialSpeakerAssignmentException({'c1'}, {'c2'}, 1, stale: true),
     );
     select(p);
@@ -138,7 +138,7 @@ void main() {
   });
   test('over-cap failure rolls back optimistic labels and exposes specific reason', () async {
     final p = ConversationDetailProvider(
-      assignRecording: (_, __, {required personId, required wholeRecording, episodeId}) async =>
+      assignRecording: (_, __, {required personId, required wholeRecording, episodeId, tappedLine}) async =>
           const ApiFailure(ApiProblem(ApiProblemKind.rejected, statusCode: 413)),
     );
     select(p);
@@ -156,7 +156,7 @@ void main() {
         RecordingLine('c1', line('a'), scope: 'stream', label: 'SPEAKER_1'),
         RecordingLine('c2', line('b'), scope: 'stream', label: 'SPEAKER_1'),
       ], episodeId: 'episode'),
-      assignRecording: (id, selections, {required personId, required wholeRecording, episodeId}) {
+      assignRecording: (id, selections, {required personId, required wholeRecording, episodeId, tappedLine}) {
         calls.add(selections);
         expect(episodeId, 'episode');
         expect(wholeRecording, isFalse);
@@ -230,7 +230,7 @@ void main() {
         for (final row in [gap('a', 0), gap('b', 1), line('c')..speakerIdScope = 'scope'])
           RecordingLine('c1', row, scope: 'scope', label: row.speaker),
       ]),
-      assignRecording: (_, selections, {required personId, required wholeRecording, episodeId}) async {
+      assignRecording: (_, selections, {required personId, required wholeRecording, episodeId, tappedLine}) async {
         calls.add(selections);
         return const ApiSuccess(1);
       },
@@ -284,6 +284,46 @@ void main() {
     await p.loadRecordingTranscript();
     expect(p.recordingSegments.map((line) => line.id), contains('newer'));
     expect(p.recordingDisplaySegments.map((line) => line.id), contains('newer'));
+    p.dispose();
+  });
+  test('a whole-voice save names the tapped line and its member; a line-only save sends none', () async {
+    final tapped = <Map<String, String>?>[];
+    final p = ConversationDetailProvider(
+      fetchRecording: (_) async => RecordingTranscript([
+        RecordingLine('c1', line('a'), scope: 's', label: 'SPEAKER_1'),
+        RecordingLine('c2', line('b'), scope: 's', label: 'SPEAKER_1'),
+      ]),
+      assignRecording: (_, __, {required personId, required wholeRecording, episodeId, tappedLine}) async {
+        tapped.add(tappedLine);
+        return const ApiSuccess(2);
+      },
+    );
+    select(p);
+    await p.loadRecordingTranscript();
+    p.beginSpeakerLabelingSession();
+    expect(await p.startSpeakerAssignment(['a', 'b'], 'maya', speakerId: 1, tappedSegmentId: 'b')!, isTrue);
+    expect(await p.startSpeakerAssignment(['b'], 'sam', tappedSegmentId: 'b')!, isTrue);
+    expect(tapped, [
+      {'conversation_id': 'c2', 'segment_id': 'b'},
+      null,
+    ]);
+    p.dispose();
+  });
+  test('a whole-voice save from a tapped line keeps a sibling named to someone else on screen too', () async {
+    final p = ConversationDetailProvider(
+      fetchRecording: (_) async => RecordingTranscript([
+        RecordingLine('c1', line('a'), scope: 's', label: 'SPEAKER_1'),
+        RecordingLine('c2', line('b')..personId = 'sam', scope: 's', label: 'SPEAKER_1'),
+        RecordingLine('c2', line('c'), scope: 's', label: 'SPEAKER_1'),
+      ]),
+      assignRecording: (_, __, {required personId, required wholeRecording, episodeId, tappedLine}) async =>
+          const ApiSuccess(2),
+    );
+    select(p);
+    await p.loadRecordingTranscript();
+    p.beginSpeakerLabelingSession();
+    expect(await p.startSpeakerAssignment(['a', 'c'], 'maya', speakerId: 1, tappedSegmentId: 'a')!, isTrue);
+    expect(p.recordingSegments.map((s) => s.personId), ['maya', 'sam', 'maya']);
     p.dispose();
   });
 }

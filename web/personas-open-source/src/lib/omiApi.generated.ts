@@ -4994,6 +4994,7 @@ export interface RecordingSpeakerRequest {
   is_user?: boolean;
   person_id?: string | null;
   selections?: Array<RecordingSelection>;
+  tapped_line?: RecordingTappedLine | null;
   use_for_speech_training?: boolean;
   voice?: RecordingVoice | null;
   whole_recording?: boolean;
@@ -5009,6 +5010,11 @@ export interface RecordingSpeakerResponse {
 export interface RecordingStaleDetail {
   code: "stale_speaker";
   message: string;
+}
+
+export interface RecordingTappedLine {
+  conversation_id: string;
+  segment_id: string;
 }
 
 export interface RecordingTranscriptMember {
@@ -7758,6 +7764,7 @@ export interface OmiApiSchemas {
   "RecordingSpeakerRequest": RecordingSpeakerRequest;
   "RecordingSpeakerResponse": RecordingSpeakerResponse;
   "RecordingStaleDetail": RecordingStaleDetail;
+  "RecordingTappedLine": RecordingTappedLine;
   "RecordingTranscriptMember": RecordingTranscriptMember;
   "RecordingTranscriptResponse": RecordingTranscriptResponse;
   "RecordingTranscriptSegment": RecordingTranscriptSegment;

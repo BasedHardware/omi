@@ -44,13 +44,15 @@ class MockCaptureExternalActions extends NoopCaptureExternalActions {
   int? assignedSpeaker;
   (String, String)? assignedVoice;
   List<String>? assignedIds;
+  String? assignedTapped;
   @override
   Future<bool> assignSpeaker(String conversationId, List<String> ids, String personId,
-      {int? speakerId, (String, String)? voice}) async {
+      {int? speakerId, (String, String)? voice, String? tappedSegmentId}) async {
     assignmentCalls++;
     assignedSpeaker = speakerId;
     assignedVoice = voice;
     assignedIds = ids;
+    assignedTapped = tappedSegmentId;
     return assignmentCompleter == null ? assignmentResult : await assignmentCompleter!.future;
   }
 
@@ -432,7 +434,11 @@ void main() {
     final b = _segment('b', 'reconnect')..speakerIdScope = 'stream:2';
     provider.onSegmentReceived([a, b]);
     await Future<void>.delayed(Duration.zero);
-    expect(await provider.assignSpeakerToConversation(0, 'maya', 'Maya', ['a', 'b'], applyToSpeaker: true), isTrue);
+    expect(
+        await provider.assignSpeakerToConversation(0, 'maya', 'Maya', ['a', 'b'],
+            applyToSpeaker: true, tappedSegmentId: 'a'),
+        isTrue);
+    expect(actions.assignedTapped, 'a');
     expect(a.personId, 'maya');
     expect(b.personId, isNull);
     expect(actions.assignedIds, ['a']);
@@ -443,6 +449,43 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(later.personId, 'maya');
     expect(other.personId, isNull);
+    provider.dispose();
+  });
+
+  test('live whole voice from a tapped line keeps a sibling named to someone else, as the server does', () async {
+    final actions = MockCaptureExternalActions()..assignmentResult = true;
+    final provider = CaptureProvider(
+        externalActions: actions,
+        inProgressConversationLoader: () async {},
+        conversationLocationCapture: _CountingConversationLocationCapture());
+    provider.applyInProgressConversation(ServerConversation.fromJson({
+      'id': 'scoped',
+      'created_at': '2026-09-21T00:00:00Z',
+      'started_at': null,
+      'finished_at': null,
+      'structured': {},
+      'status': 'in_progress',
+      'transcript_segments': [],
+    }));
+    final a = _segment('a', 'first')..speakerIdScope = 'stream:1';
+    final b = _segment('b', 'named')
+      ..speakerIdScope = 'stream:1'
+      ..personId = 'sam'
+      ..speakerLabelSource = 'manual';
+    provider.onSegmentReceived([a, b]);
+    await Future<void>.delayed(Duration.zero);
+    expect(
+        await provider.assignSpeakerToConversation(0, 'maya', 'Maya', ['a', 'b'],
+            applyToSpeaker: true, tappedSegmentId: 'a'),
+        isTrue);
+    expect((a.personId, b.personId), ('maya', 'sam'));
+    expect(actions.assignedIds, ['a']);
+    expect(actions.assignedTapped, 'a');
+    // No voice default either: the server wrote none, so the voice's next line stays unnamed.
+    final later = _segment('later', 'same scope')..speakerIdScope = 'stream:1';
+    provider.onSegmentReceived([later]);
+    await Future<void>.delayed(Duration.zero);
+    expect(later.personId, isNull);
     provider.dispose();
   });
 
