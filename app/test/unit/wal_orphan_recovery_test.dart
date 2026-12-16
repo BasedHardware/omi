@@ -3192,29 +3192,32 @@ void main() {
             'wals': [row('existing.bin')],
           });
           await audio(name(now));
-          late LocalWalSyncImpl sync;
-          sync = await ledger(
+          final history = Wal.fromJson(row('memory-only.bin')..[policy] = true);
+          final events = <Map<String, Object?>>[];
+          late List<Wal> target;
+          final sync = await ledger(
+            events: events,
             scan: () async {
               final result = await census();
-              final history = Wal.fromJson(
-                row('memory-only.bin')..[policy] = true,
-              );
-              switch (bucket) {
-                case 'active':
-                  sync.testWals.add(history);
-                case 'retired':
-                  sync.testRetiredWals.add(history);
-                case 'foreign':
-                  sync.testForeignWals.add(history);
-              }
+              target.add(history);
               return result;
             },
           );
+          // walReady precedes startup native intake. Queue behind its scan so owner
+          // reconciliation cannot move the injected row and invalidate the census.
+          await sync.intakeNativeRecordings();
+          target = switch (bucket) {
+            'active' => sync.testWals,
+            'retired' => sync.testRetiredWals,
+            'foreign' => sync.testForeignWals,
+            _ => throw StateError(bucket),
+          };
           await sync.recoverOrphanAudio();
-          expect(
-            sync.testWals.singleWhere((w) => w.status == WalStatus.miss).holdForUser,
-            isTrue,
-          );
+          expect(target, contains(history));
+          final misses = sync.testWals.where((w) => w.status == WalStatus.miss);
+          expect(misses, hasLength(1), reason: 'Recovery events: $events');
+          expect(misses.single.filePath, name(now));
+          expect(misses.single.holdForUser, isTrue);
         },
       );
     }
