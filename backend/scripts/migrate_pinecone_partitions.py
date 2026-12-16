@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 from typing import Any
@@ -121,6 +122,15 @@ def artifact(entry: dict, base: Path) -> dict:
     return json.loads(data)
 
 
+def _running_operator_commit() -> str:
+    try:
+        return subprocess.run(
+            ['git', 'rev-parse', 'HEAD'], cwd=Path(__file__).parent, capture_output=True, text=True, check=True
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return ''
+
+
 def production_gate(args: argparse.Namespace, owners: list[str]) -> dict:
     if not args.apply or args.index == DEV_INDEX:
         return {}
@@ -141,6 +151,8 @@ def production_gate(args: argparse.Namespace, owners: list[str]) -> dict:
         or fleet.get('writer_inventory_complete') is not True
     ):
         raise OperatorGateError('fleet review, index or implementation identity is missing')
+    if _running_operator_commit() != commit:
+        raise OperatorGateError('running operator commit must equal the reviewed implementation_commit')
     try:
         reviewed = datetime.fromisoformat(fleet['reviewed_at'].replace('Z', '+00:00'))
         age = (datetime.now(timezone.utc) - reviewed).total_seconds()
@@ -176,11 +188,13 @@ def production_gate(args: argparse.Namespace, owners: list[str]) -> dict:
         raise OperatorGateError('GO proof must verify all families, repeated real user paths and cleanup')
     for entry in proof['artifacts']:
         artifact(entry, args.test_user_proof.parent)
+    if proof.get('index_name') != args.index:
+        raise OperatorGateError('GO proof must name the target index')
     if args.pilot:
         allowed = set(proof.get('allowed_production_test_uids', []))
         if not owners or not set(owners) <= allowed:
             raise OperatorGateError('pilot owners must be explicitly identified test accounts in the reviewed proof')
-    elif proof.get('stage') != 'production_pilot' or proof.get('index_name') != args.index:
+    elif proof.get('stage') != 'production_pilot':
         raise OperatorGateError('general rollout requires a successful production test-user pilot')
     return {
         'implementation_commit': commit,

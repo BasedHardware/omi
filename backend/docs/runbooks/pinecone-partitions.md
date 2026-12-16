@@ -101,7 +101,7 @@ and hashes below describe the required schema; these are not ready-made GO files
 |---|---|
 | `schema_version` | Integer `1` |
 | `index_name` | Exact target index |
-| `implementation_commit` | Full 40-character source commit |
+| `implementation_commit` | Full 40-character source commit; production apply refuses unless the operator's `git rev-parse HEAD` equals it |
 | `pilot_proof_commit` | Optional. Full 40-character lowercase commit the GO proof ran on; the reviewer confirms every commit since then preserves the migration contract. Omitted means the proof must match `implementation_commit` |
 | `reviewed_by`, `reviewed_at` | Reviewer identity and UTC/offset timestamp within 24 hours |
 | `writer_inventory_complete` | Boolean `true`, asserted only after the inventory review |
@@ -122,9 +122,9 @@ A test-user GO proof requires `schema_version: 1`, `status: "GO"`, an
 `implementation_commit` matching the fleet's `pilot_proof_commit` (or its
 `implementation_commit` when that field is omitted), all seven names in `families_verified`,
 `real_user_path_verified: true`, `cleanup_verified: true`, integer `repeats >= 3`,
-and nonempty hashed `artifacts`. For `--pilot`, include
-`allowed_production_test_uids`. For general rollout, require
-`stage: "production_pilot"` and the exact production `index_name`.
+nonempty hashed `artifacts` and the exact target `index_name`. For `--pilot`,
+include `allowed_production_test_uids`. For general rollout, require
+`stage: "production_pilot"`.
 
 The CLI validates structure and artifact hashes; it cannot independently infer
 that a screenshot, runtime inspection or a reviewer's assertion is truthful.
