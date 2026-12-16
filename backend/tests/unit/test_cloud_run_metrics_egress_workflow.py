@@ -841,7 +841,12 @@ def test_sync_dispatch_inputs(changes, ok):
 
 
 @pytest.fixture
-def sync_release(monkeypatch, tmp_path):
+def live_service_annotations():
+    return {}
+
+
+@pytest.fixture
+def sync_release(monkeypatch, tmp_path, live_service_annotations):
     # The live release has neither the census nor the allowance-held family declared in git.
     name = census.RELEASE
     prefix = 'prometheus.googleapis.com/omi_batch_timeliness_'
@@ -906,6 +911,7 @@ def sync_release(monkeypatch, tmp_path):
             }
             if obj['kind'] == 'Service':
                 obj['spec'].update(clusterIP='10.0.0.1', clusterIPs=['10.0.0.1'])
+                meta['annotations'].update(live_service_annotations)
             else:
                 meta['annotations']['deployment.kubernetes.io/revision'] = '7'
         else:
@@ -920,16 +926,53 @@ def sync_release(monkeypatch, tmp_path):
     return snapshots, rows, writes
 
 
-def test_sync_round_trip_uses_only_stored_helm_revision(sync_release, monkeypatch):
+@pytest.mark.parametrize('neg', [None, '{"ingress":true}'])
+def test_sync_round_trip_uses_only_stored_helm_revision(sync_release, monkeypatch, live_service_annotations, neg):
     snapshots, _, writes = sync_release
+    if neg is not None:
+        live_service_annotations['cloud.google.com/neg'] = neg
     census.reconcile('preflight', '')
     assert writes == []
     census.reconcile('apply', '11')
     assert snapshots[12] == census.candidate(snapshots[11])
     assert census.prefixes(snapshots[12][0]) == census.prefixes(snapshots[11][0]) + [census.CENSUS]
+    assert snapshots[12][1][1] == snapshots[11][1][1]
     monkeypatch.delenv('RUNNER_TEMP')
     census.reconcile('rollback', '11')
     assert writes == ['upgrade', 'rollback'] and snapshots[13] == snapshots[11]
+
+
+def test_sync_explicit_neg_requires_exact_match(sync_release, live_service_annotations):
+    snapshots, _, writes = sync_release
+    configured = {'cloud.google.com/neg': '{"ingress":false}'}
+    snapshots[11][1][1]['metadata']['annotations'] = configured
+    live_service_annotations.update(configured)
+    census.reconcile('preflight', '')
+    live_service_annotations['cloud.google.com/neg'] = '{"ingress":true}'
+    with pytest.raises(SystemExit, match='Service annotations drift'):
+        census.reconcile('apply', '11')
+    assert writes == []
+
+
+@pytest.mark.parametrize('mode', ['apply', 'rollback'])
+@pytest.mark.parametrize(
+    'annotations',
+    [
+        {'cloud.google.com/neg': '{"ingress":false}'},
+        {'cloud.google.com/neg': '{"ingress":true,"exposed_ports":{}}'},
+        {'cloud.google.com/neg': 'invalid'},
+        {'cloud.google.com/neg': '{"ingress":true}', 'extra': 'changed'},
+    ],
+)
+def test_sync_service_annotation_drift_holds_before_write(sync_release, live_service_annotations, mode, annotations):
+    _, _, writes = sync_release
+    if mode == 'rollback':
+        census.reconcile('apply', '11')
+        writes.clear()
+    live_service_annotations.update(annotations)
+    with pytest.raises(SystemExit, match='Service annotations drift'):
+        census.reconcile(mode, '11')
+    assert writes == []
 
 
 @pytest.mark.parametrize('drift', ['stale', 'values', 'service', 'history', 'args'])
