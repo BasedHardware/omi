@@ -38,6 +38,15 @@ from database.transcript_pointer import (
     run_preloaded_transaction_with_contention_retry,
 )
 from database import conversations as conversations, conversations_v3_leases as leases, summary_auto_retry_arm
+from models.pre_pairing_quarantine import (
+    QUARANTINE_EXPIRES_FIELD,
+    QUARANTINE_FIELD,
+    QUARANTINE_HOLD_FIELD,
+    QUARANTINE_REASON,
+    is_pre_pairing_quarantine_held,
+    is_pre_pairing_quarantined,
+    utc_datetime,
+)
 from database.conversations_v3_row_codec import (
     CHECKED_ENCODING,
     DEFERRED_PARTS as _DEFERRED_PARTS,
@@ -2208,6 +2217,56 @@ def _unlocked_lease_update(lease, batch_rows, planned, page, key, clear_pending,
     return update
 
 
+def _source_quarantine_patch(
+    recording: dict[str, Any],
+    observed_recording: dict[str, Any] | None,
+    claims: Any,
+    rows_by_id: dict[str, dict[str, Any]],
+    existing: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    """Mirror pre-pairing quarantine + 30d TTL onto source recordings whose claims all target quarantined rows."""
+    if recording.get('capture_time_trust') == 'untrusted' and claims:
+        claim_targets: list[dict[str, Any]] = []
+        all_quarantined = True
+        for claim in claims:
+            cid = claim.get('conversation_id') if isinstance(claim, dict) else None
+            target = (rows_by_id.get(cid) or existing.get(cid)) if isinstance(cid, str) and cid else None
+            if target is None or not is_pre_pairing_quarantined(target):
+                all_quarantined = False
+                break
+            claim_targets.append(target)
+        if all_quarantined and claim_targets:
+            held = is_pre_pairing_quarantine_held(observed_recording or recording) or any(
+                is_pre_pairing_quarantine_held(target) for target in claim_targets
+            )
+            patch: dict[str, Any] = {
+                QUARANTINE_FIELD: True,
+                'home_hidden_reason': QUARANTINE_REASON,
+            }
+            if held:
+                patch[QUARANTINE_HOLD_FIELD] = True
+                patch[QUARANTINE_EXPIRES_FIELD] = None
+            else:
+                prior_expires = utc_datetime((observed_recording or recording).get(QUARANTINE_EXPIRES_FIELD))
+                target_expires = [
+                    exp
+                    for target in claim_targets
+                    if (exp := utc_datetime(target.get(QUARANTINE_EXPIRES_FIELD))) is not None
+                ]
+                expires_at = prior_expires or (min(target_expires) if target_expires else None)
+                if expires_at is not None:
+                    patch[QUARANTINE_EXPIRES_FIELD] = expires_at
+            return patch
+    if (observed_recording or {}).get(QUARANTINE_FIELD) or (observed_recording or {}).get(QUARANTINE_HOLD_FIELD):
+        return {
+            QUARANTINE_FIELD: False,
+            QUARANTINE_EXPIRES_FIELD: None,
+            QUARANTINE_HOLD_FIELD: None,
+            'home_hidden_reason': None,
+        }
+    return {}
+
+
 def commit_projection(
     uid,
     token,
@@ -2633,6 +2692,7 @@ def commit_projection(
         replaced = (
             {r['id'] for r in batch_rows} | set(absorbed) | deleting | (retired | settle.keys() if final else set())
         )
+        rows_by_id = {row['id']: row for row in rows if row.get('id')}
         stood_aside = 0
         for rid, recording in recordings.items():
             if (
@@ -2673,6 +2733,10 @@ def commit_projection(
                 if recording.get(SIZE_HELD):
                     # Held for size: its claims only, as below.
                     update = {'claims': update['claims']}
+                if not recording.get('_v3_rederive_live'):
+                    update.update(
+                        _source_quarantine_patch(recording, observed[rid], update['claims'], rows_by_id, existing)
+                    )
                 staged['recordings'][rid] = (observed[rid], update)
                 stood_aside += guard_patch(observed[rid], update, f'users/{uid}/conversations/{rid}')
                 update_if_changed(coll.document(rid), observed[rid], update)
@@ -2726,6 +2790,8 @@ def commit_projection(
                 # recording is done. It stays owed with its stored pending and purge fields, and its claims change
                 # only as the rows it already feeds change. Unchanged claims write nothing to the full document.
                 update = {'claims': claims}
+            if not recording.get('_v3_rederive_live'):
+                update.update(_source_quarantine_patch(recording, observed.get(rid), claims, rows_by_id, existing))
             staged['recordings'][rid] = (observed.get(rid) or {}, update)
             stood_aside += guard_patch(observed[rid], update, f'users/{uid}/conversations/{rid}')
             update_if_changed(coll.document(rid), observed[rid], update)
@@ -2893,6 +2959,10 @@ def commit_projection(
                     'v3_pending_since',
                     'v3_audio_purge_pending',
                     'backfill_superseded',
+                    QUARANTINE_FIELD,
+                    QUARANTINE_EXPIRES_FIELD,
+                    QUARANTINE_HOLD_FIELD,
+                    'home_hidden_reason',
                     *COMMIT_STAMPED_FIELDS,
                 }
                 if recordings[rid].get('_v3_derive'):
