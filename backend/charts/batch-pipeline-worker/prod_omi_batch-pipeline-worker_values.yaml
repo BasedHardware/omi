@@ -16,6 +16,10 @@ admissionApiUrl: https://backend-integration-hhibjajaja-uc.a.run.app
 # SCA-5987 PR B: reviewed production value. The image roll carries no env; Release moves it from unset
 # to "true" with worker-env-primary after the speculative route serves. Rollback: the same writer to unset.
 dispatchReceiptsEnabled: "true"
+# SCA-5987 PR C: reviewed production window, David 2026-12-16 (SCA-5987 01a27fc9). The value is preserved
+# from the live Deployment, so Release moves it from unset to "60" with worker-env-primary; an open window
+# takes precedence over dispatch receipts. Rollback: the same writer to unset.
+dispatchGrantMaxAgeSeconds: "60"
 audioCanonicalRegionalBucket: omi-audio-canonical-uc1
 dataPlaneProject: based-hardware
 # SCA-6184 cutover: the region-moved database. Rollback: "" ((default) nam5).
