@@ -634,8 +634,8 @@ extension NativeCustodyInventory on LocalWalSyncImpl {
     final key = (
       _activeWals,
       _activeWals.revision,
-      (_foreignWals as WalTrackedList).revision,
-      (_retiredWals as WalTrackedList).revision,
+      _foreignWals.revision,
+      _retiredWals.revision,
       _indexInventory.changes,
     );
     var cached = _walsByFilePath[this];
