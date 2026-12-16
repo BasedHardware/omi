@@ -584,6 +584,24 @@ def test_dispatch_receipts_render_from_one_top_level_value():
     assert '{{- if not (has "BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED" $preserveLiveEnv) }}' in template
 
 
+def test_dispatch_grant_window_renders_off_in_production_and_only_the_cas_writer_moves_it():
+    # SCA-5987 PR C: no reviewed production window until David records one; unset rechecks every submit.
+    key = 'BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS'
+    result = render_prod()
+    assert result.returncode == 0, result.stderr
+    assert {env[key] for env in worker_envs(result).values()} == {''}
+    window = render_prod('--set-string', 'dispatchGrantMaxAgeSeconds=60')
+    assert window.returncode == 0, window.stderr
+    assert {env[key] for env in worker_envs(window).values()} == {'60'}
+    base = yaml.safe_load((CHART / 'values.yaml').read_text())
+    assert base['dispatchGrantMaxAgeSeconds'] == ''
+    prod = yaml.safe_load((CHART / 'prod_omi_batch-pipeline-worker_values.yaml').read_text())
+    assert 'dispatchGrantMaxAgeSeconds' not in prod
+    assert key in prod['worker']['preserveLiveEnv']
+    template = (CHART / 'templates/deployment.yaml').read_text()
+    assert '{{- if not (has "BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS" $preserveLiveEnv) }}' in template
+
+
 def test_production_workers_read_the_flag_store_the_serving_roles_read():
     # commit_wake is decided per owner on the worker and on the serving backend: both must read one store.
     result = render_prod()
@@ -1368,6 +1386,7 @@ LIVE_PRIMARY_ENV = {
     'BATCH_PIPELINE_PROTECTED_SHARE_PERCENT': {'value': '50'},
     'ROLLOUT_POD_TEMPLATE_HASH': {'valueFrom': {'fieldRef': {'fieldPath': "metadata.labels['pod-template-hash']"}}},
     'BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED': {'value': 'true'},
+    'BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS': {'value': '0'},
 }
 
 
