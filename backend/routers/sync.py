@@ -1351,11 +1351,11 @@ async def sync_local_files_v2(
 
         try:
             routing_pin = await go_session_intake.admission_pin(uid)
-        except go_session_intake.GoAdmissionUnavailable:
-            return sync_unavailable_response()
+        except go_session_intake.GoAdmissionUnavailable as error:
+            return go_session_intake.pin_unavailable_response(error)
         session_pin = routing_pin if routing_pin.admits_go else None
         if session_pin is not None and (byok_enabled or not session_log_configured()):
-            return sync_unavailable_response()
+            return sync_unavailable_response('go_router_ineligible')
         ledger = None if session_pin else await run_blocking(db_executor, legacy_dark.read_ledger_row, uid, content_id)
         if ledger and ledger.get('status') == 'owner_cancelled':
             return owner_cancelled_response(ledger.get('job_id'), total_files=len(files), lane=lane_decision.lane.value)
@@ -1452,7 +1452,7 @@ async def sync_local_files_v2(
         if session_pin is not None:
             # batch-go-wire.md: the Go wire has no record or WAL boundary; the device keeps this WAL.
             if record_snapshot.get('record_lane_owner'):
-                return sync_unavailable_response()
+                return sync_unavailable_response('go_record_snapshot')
             record_response = RecordUploadRoute.BATCH
         elif repair_identity is not None:
             # Exact repair ownership is checked by batch admission before it
@@ -1679,14 +1679,7 @@ async def sync_local_files_v2(
             # A repaired clock must retain its per-source isolation even when
             # the batch cohort/language/capacity path declines this upload.
             designed_refusal.mark_designed_refusal('repaired_clock_batch_declined', x_cloud_trace_context)
-            return JSONResponse(
-                status_code=503,
-                headers={'Retry-After': '30'},
-                content={
-                    'code': 'sync_batch_unavailable',
-                    'detail': 'Sync is temporarily unavailable; retain local audio',
-                },
-            )
+            return sync_unavailable_response('repaired_clock_batch_declined')
 
         # Legacy sync transcription is deleted (plan C C11): never create a legacy job. Content
         # legacy already owns is answered by the fence; anything else keeps its audio.
