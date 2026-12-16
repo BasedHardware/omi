@@ -266,8 +266,8 @@ class IntakeOverlap:
         for key, units in self.pending.items():
             row = self.rows[key]
             entries = (row['units'] if row and row['expires_at'] > self.now else []) + units
-            if len(entries) > MAX_BUCKET_UNITS:
-                raise ValueError('WAL overlap window exceeds bounded unit count')
+            # Keep the latest admissions. Eviction removes only a candidate for
+            # future PCM proof, never the job, its audio, or its saved repair cuts.
             tx.put(
                 TABLE,
                 key,
@@ -275,6 +275,6 @@ class IntakeOverlap:
                     'owner_id': self.uid,
                     'owner_key': owner_key(self.uid),
                     'expires_at': self.now + timedelta(days=2),
-                    'units': entries,
+                    'units': entries[-MAX_BUCKET_UNITS:],
                 },
             )

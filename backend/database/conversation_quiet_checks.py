@@ -108,6 +108,18 @@ def arm_quiet_check(
             return None
         requires_keys = bool(requires_byok or row.get('listen_finalization_requires_byok'))
         now = _now()
+        # The conversation outlives quiet-job history. A sweep may resume a
+        # parked empty capture only once its lease can be evaluated again.
+        parked = row.get('closed_batch_lease_review_at') is not None
+        if (
+            parked
+            and jobs_db.recovery_admission_refusal(uid, row, now) == jobs_db.CLOSED_BATCH_EMPTY
+            and jobs_db.recording_session_lease_expiry(
+                transaction, row_ref.parent.parent.collection('recording_sessions'), uid, conversation_id, row, now
+            )
+            is None
+        ):
+            return None
         due = max(now, deadline)
         existing_due = job.get('due_at')
         if job.get('status') == QUIET_CHECK_STATUS and isinstance(existing_due, datetime) and existing_due <= due:
@@ -142,6 +154,7 @@ def arm_quiet_check(
             {
                 'listen_quiet_timeout_seconds': quiet_timeout(timeout),
                 'listen_finalization_requires_byok': requires_keys,
+                **({'closed_batch_lease_review_at': firestore.DELETE_FIELD} if parked else {}),
             },
         )
         transaction.set(job_ref, updated)
@@ -265,13 +278,14 @@ def _evaluate_quiet_check(
             stage_quiet_retirement(transaction, job)
             transaction.update(job_ref, quiet_done_fields(now))
             return {'status': 'done', 'reason': refusal}
-        if (
+        unknown_closed_lease = closed_empty and lease_expiry is None and deadline is not None and deadline <= now
+        if unknown_closed_lease or (
             enabled_empty_exit
             and empty
             and (lease_expiry is None or (ready and owned(row) and row.get('server_batch_audio_received') is not False))
         ):
-            # Base V2 would retry forever: no attempt/deadline budget exists on
-            # quiet checks. Park the row, retire this obligation, name its exit.
+            if unknown_closed_lease:
+                transaction.update(row_ref, {'closed_batch_lease_review_at': now})
             reason = (
                 'record_orphan_repair'
                 if lease_expiry is not None and row.get('server_batch_audio_received') is True

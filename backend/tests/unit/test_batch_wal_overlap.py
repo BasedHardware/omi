@@ -11,7 +11,7 @@ from tests.unit.test_batch_pipeline_scheduler import MemoryStore, item
 from utils.batch_pipeline.audio import RATE, audio_unit
 from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.batch_pipeline.projection_parts import align_projection_words
-from utils.batch_pipeline.wal_overlap import IntakeOverlap, OverlapChanged, pcm, replay, shared_samples
+from utils.batch_pipeline.wal_overlap import TABLE, IntakeOverlap, OverlapChanged, pcm, replay, shared_samples
 
 UID = 'synthetic-owner'
 NOW = 1_790_000_000
@@ -29,15 +29,13 @@ def test_pcm_overlap_across_bundle_boundaries_and_fractional_alignment():
     assert shared_samples(b'\0' * RATE * 2, b'\0' * RATE * 2, 0) == []
 
 
-def test_partial_full_and_concurrent_uploads_share_one_atomic_admission(monkeypatch):
+@pytest.fixture
+def admission(monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_UID_ALLOWLIST', UID)
     monkeypatch.setenv('BATCH_PIPELINE_PERCENT', '0')
     store, wavs = MemoryStore(), {}
     artifacts = SimpleNamespace(fetch_audio=lambda work: wavs[work.audio_uri])
-    first_pcm, shared, last_pcm = samples(RATE // 2, 1), samples(RATE, 2), samples(RATE, 3)
-    first_unit = audio_unit(NOW, first_pcm + shared)
-    second_unit = audio_unit(NOW + 1, shared + last_pcm)
 
     def overlap(content, device='device'):
         return IntakeOverlap(store, artifacts, UID, device, 'phone', False, 0, content, NOW)
@@ -62,6 +60,49 @@ def test_partial_full_and_concurrent_uploads_share_one_atomic_admission(monkeypa
             namespace='test',
             wal_overlap_commit=plan.commit,
         )
+
+    return store, overlap, submit
+
+
+def test_hour_bucket_rolls_over_without_rejecting_or_inferring_coverage(admission):
+    store, overlap, submit = admission
+    seed = overlap('seed')
+    first = audio_unit(NOW - 520, samples(RATE, 1))
+    assert seed.trim(first, 0) == [first]
+    for i in range(256):
+        work = replace(item(str(i), owner=UID, capture=first.capture_at + 2 * i, duration=1), privacy_generation=0)
+        store.rows['jobs', str(i)] = work.to_dict()
+        seed.note(work)
+    store.run(seed.commit)
+    [key] = seed.pending
+    assert len(store.rows[TABLE, key]['units']) == 256
+
+    new = audio_unit(NOW, samples(RATE, 257))
+    plan = overlap('257')
+    assert plan.trim(new, 0) == [new]
+    assert submit(plan, new)['outcome'] == 'batch'
+    assert len(store.rows[TABLE, key]['units']) == 256
+    assert store.rows[TABLE, key]['units'][0]['segment_id'] == '1'
+    assert ('jobs', '0') in store.rows
+
+    # Losing a reference cannot stand in for PCM proof, even at the same timestamp.
+    next_plan = overlap('258')
+    assert next_plan.trim(first, 0) == [first]
+    assert submit(next_plan, first)['outcome'] == 'batch'
+    assert len(store.rows[TABLE, key]['units']) == 256
+    covered = overlap('covered')
+    assert covered.trim(new, 0) == []
+    assert list(replay(iter([new]), covered.cuts)) == []
+    store.rows['jobs', '257']['state'] = 'erased'
+    with pytest.raises(OverlapChanged):
+        store.run(covered.commit)
+
+
+def test_partial_full_and_concurrent_uploads_share_one_atomic_admission(admission):
+    store, overlap, submit = admission
+    first_pcm, shared, last_pcm = samples(RATE // 2, 1), samples(RATE, 2), samples(RATE, 3)
+    first_unit = audio_unit(NOW, first_pcm + shared)
+    second_unit = audio_unit(NOW + 1, shared + last_pcm)
 
     first, racing = overlap('first'), overlap('second')
     assert first.trim(first_unit, 0) == [first_unit]
