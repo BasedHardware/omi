@@ -82,7 +82,7 @@ class CandidateTest(unittest.TestCase):
         for path in tests:
             self.assertEqual(git("show", f"{tree}:{path}"), b"current tag fixture\n")
 
-    def test_evidence_is_not_carried_into_the_candidate(self):
+    def test_keeps_changelog_but_omits_review_artifacts(self):
         for filename in [
             "app/docs/ux-contract.md",
             ".agent-artifacts/ui-evidence/screen.png",
@@ -97,7 +97,7 @@ class CandidateTest(unittest.TestCase):
         tree = prepare(self.base, [fix])["tree"]
         self.assertEqual(
             git("diff", "--name-only", self.base, tree).splitlines(),
-            [b"app/lib/extra.dart", b"app/test/unit/change_test.dart"],
+            [b"app/changelog/unreleased/example.json", b"app/lib/extra.dart", b"app/test/unit/change_test.dart"],
         )
 
     def test_rejects_invalid_sources_and_mixed_changes(self):

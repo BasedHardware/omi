@@ -87,6 +87,7 @@ def prepare(base: str, fixes: list[str], *, create_branch: bool = False) -> dict
                 "app/lib",
                 "app/test",
                 "app/integration_test",
+                "app/changelog/unreleased",
             )
             git("apply", "--cached", "--whitespace=nowarn", index=index, data=diff)
         tooling = git("ls-tree", "-z", "refs/remotes/origin/main", "--", *RELEASE_TOOLING)
