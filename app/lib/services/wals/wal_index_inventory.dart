@@ -42,6 +42,45 @@ class WalIndexInventory {
     }
   }
 
+  /// Rows read from the durable index after this owner's load (cold history,
+  /// SCA-6336). Each gets a fresh token already counted as indexed, so tracking
+  /// it writes nothing until it changes, and removing it deletes its stored row.
+  void adoptStored(Iterable<Wal> rows) {
+    for (final wal in rows) {
+      if (_tokens[wal] != null) continue;
+      final token = _nextToken++;
+      _tokens[wal] = token;
+      _indexedTokens.add(token);
+      _seeded.add(wal);
+    }
+  }
+
+  /// True when [wal] is tracked once and its durable row matches it: no
+  /// pending change, removal or first write. Only such a row may be evicted.
+  bool isClean(Wal wal) {
+    final token = _tokens[wal];
+    return token != null &&
+        _members[wal] == 1 &&
+        _indexedTokens.contains(token) &&
+        !_dirty.contains(wal) &&
+        !_original.containsKey(token) &&
+        !_removed.contains(token);
+  }
+
+  /// Stops tracking [wal] without deleting its durable row (see [WalTrackedList.evictWhere]).
+  void _forget(Wal wal) {
+    final count = _members[wal]!;
+    if (count > 1) {
+      _members[wal] = count - 1;
+      return;
+    }
+    _members.remove(wal);
+    _uploaded.remove(wal);
+    wal.removeChangeListener(_changed);
+    _dirty.remove(wal);
+    _indexedTokens.remove(_tokens[wal]);
+  }
+
   /// Bumped on every field change of a tracked WAL. With a tracked list's identity and
   /// [WalTrackedList.revision], it keys caches of pure filters over that list.
   int changes = 0;
@@ -233,6 +272,26 @@ class WalTrackedList extends ListBase<Wal> {
     if (index < 0) return false;
     removeAt(index);
     return true;
+  }
+
+  /// Drops clean rows from RAM, never from disk: the durable index keeps them
+  /// (cold history, SCA-6336). Only [WalIndexInventory.isClean] rows qualify.
+  int evictWhere(bool Function(Wal) test) {
+    var evicted = 0;
+    _items.removeWhere((wal) {
+      if (!inventory.isClean(wal) || !test(wal)) return false;
+      revision++;
+      final count = _identities[wal]!;
+      if (count == 1) {
+        _identities.remove(wal);
+      } else {
+        _identities[wal] = count - 1;
+      }
+      inventory._forget(wal);
+      evicted++;
+      return true;
+    });
+    return evicted;
   }
 
   @override

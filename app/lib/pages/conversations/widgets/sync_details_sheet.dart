@@ -123,7 +123,8 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
     final forSupport = <(String, String)>[
       if (backupSeconds > 0) (l.syncDetailsBeingChecked, dur(backupSeconds)),
       if (speed != null && speed > 0) (l.syncDetailsTransferSpeed, '${speed.toStringAsFixed(speed < 10 ? 1 : 0)} KB/s'),
-      (l.syncDetailsAudioFiles, '${sync.allWals.length}'),
+      // Older history lives in wal_index.sqlite (SCA-6336); it still counts.
+      (l.syncDetailsAudioFiles, '${sync.allWals.length + (sync.syncedHistory?.summary?.rows ?? 0)}'),
       if (uploadedFiles > 0) (l.syncDetailsUploadedFilesAwaitingResults, '$uploadedFiles'),
       (l.firmware, device.currentFirmwareVersion),
     ];

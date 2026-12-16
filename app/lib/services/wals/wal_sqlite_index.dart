@@ -10,6 +10,7 @@ import 'dart:io';
 import 'package:omi/services/wals/custody_index.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_cold_history.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/persistent_isolate.dart';
@@ -85,7 +86,16 @@ enum WalSqliteOp {
   retainedCopies,
   retentionFence,
   commit,
-  replaceAll
+  replaceAll,
+  ownerStamp,
+  // Read-only cold-history ops: WalFileManager runs these on its second
+  // (reader) worker, so a long history summary never delays a commit.
+  coldRows,
+  coldSummary,
+  coldReferences,
+  fileKnown;
+
+  bool get readOnly => index >= coldRows.index;
 }
 
 /// [PersistentIsolateHandler] of the SQLite worker isolate.
@@ -111,7 +121,7 @@ Object? walSqliteWorkerHandle(Object? message) {
     case WalSqliteOp.basenames:
       return walSqliteReferencedBasenamesSync(path, exceptOwners: (m[2] as List<Object?>).cast<String>().toSet());
     case WalSqliteOp.read:
-      return walSqliteReadSync(path, custody: m[2] as bool);
+      return walSqliteReadSync(path, custody: m[2] as bool, warmTerminal: m[3] as int?);
     case WalSqliteOp.retainedCopies:
       return withWalSqliteStore(
           path,
@@ -125,11 +135,38 @@ Object? walSqliteWorkerHandle(Object? message) {
       return walSqliteCommitSync(path, m[2] as List<Object?>, _rows(m[3]),
           expectedGeneration: m[4] as int?, rebased: m[5] as bool);
     case WalSqliteOp.replaceAll:
-      return withWalSqliteStore(path, (store) => store.replaceAll(_rows(m[2]), requireAuthority: m[3] as bool));
+      final coldBefore = m[4] as int?;
+      return withWalSqliteStore(
+          path,
+          (store) => coldBefore == null
+              ? store.replaceAll(_rows(m[2]), requireAuthority: m[3] as bool)
+              : store.replaceWarm(_rows(m[2]), coldBefore, requireAuthority: m[3] as bool));
+    case WalSqliteOp.ownerStamp:
+      return withWalSqliteStore(
+          path, (store) => store.stampOwnerlessCold(m[2] as int, m[3] as String, exclude: _strings(m[4]).toSet()));
+    case WalSqliteOp.coldRows:
+      return _coldRows(path, m);
+    case WalSqliteOp.coldSummary:
+      // The one function argument: a top-level summary (no captured context),
+      // because its grouping rules live in the app layer, not here.
+      final summarize = m[8] as Object? Function(List<Wal>);
+      return summarize([for (final (_, wal) in _coldRows(path, m).rows) wal]);
+    case WalSqliteOp.coldReferences:
+      return withWalSqliteStore(
+          path, (store) => store.coldFileReferences(m[2] as int, _strings(m[3]).toSet(), exclude: _strings(m[4])));
+    case WalSqliteOp.fileKnown:
+      return withWalSqliteStore(path, (store) => _strings(m[2]).any((name) => store.byFilePath(name).isNotEmpty));
   }
 }
 
 List<Map<String, dynamic>> _rows(Object? rows) => (rows as List<Object?>).cast<Map<String, dynamic>>();
+
+List<String> _strings(Object? values) => (values as List<Object?>).cast<String>();
+
+/// `[op, path, coldBefore, where, args, limit, exclude, dropOwnerless]`.
+WalColdRead _coldRows(String path, List<Object?> m) =>
+    walColdRowsWhereSync(path, m[2] as int, m[3] as String, m[4] as List<Object?>, m[5] as int?, _strings(m[6]),
+        dropOwnerless: m[7] as bool);
 
 /// The commit message's changed rows, as `[row, original]` pairs.
 List<List<Map<String, dynamic>?>> walSqliteChangePairs(Iterable<WalSqliteChange> changes) => [
@@ -158,12 +195,16 @@ WalSqliteCommit walSqliteCommitSync(String path, List<Object?> changePairs, List
 /// WALs or (when [custody]) as their custody index. Tokens number the rows
 /// like a JSON snapshot's positions, so a fresh ledger adopts them without
 /// rewriting any row.
-({int generation, Object value, int skipped}) walSqliteReadSync(String path, {required bool custody}) =>
+/// [warmTerminal]: a ledger load reads only the working set (see
+/// [WalSqliteStore.coldBefore]) and returns its cold boundary.
+({int generation, Object value, int skipped, int? coldBefore}) walSqliteReadSync(String path,
+        {required bool custody, int? warmTerminal}) =>
     withWalSqliteStore(path, (store) {
       return store.snapshot(() {
         final wals = <Wal>[];
         var skipped = 0;
-        for (final row in store.allRows()) {
+        final coldBefore = warmTerminal == null ? null : store.coldBefore(warmTerminal);
+        for (final row in warmTerminal == null ? store.allRows() : store.warmRows(coldBefore)) {
           try {
             final wal = decodeWalIndexRow(row)
               ..loadedIndexToken = wals.length
@@ -174,7 +215,12 @@ WalSqliteCommit walSqliteCommitSync(String path, List<Object?> changePairs, List
             skipped++;
           }
         }
-        return (generation: store.generation, value: custody ? CustodyIndex(wals) : wals, skipped: skipped);
+        return (
+          generation: store.generation,
+          value: custody ? CustodyIndex(wals) : wals,
+          skipped: skipped,
+          coldBefore: coldBefore
+        );
       });
     });
 
