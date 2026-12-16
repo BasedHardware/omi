@@ -20,6 +20,7 @@ import 'package:omi/services/on_device/on_device_provenance.dart';
 import 'package:omi/services/on_device/on_device_settings.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/on_device/phone_power_source.dart';
+import 'package:omi/services/on_device/sherpa_batch_engine.dart';
 import 'package:omi/services/on_device/sherpa_decode_guard.dart';
 import 'package:omi/services/on_device/sherpa_on_device_model.dart';
 import 'package:omi/services/wals/backlog_pacing.dart';
@@ -166,12 +167,84 @@ void main() {
     controller.dispose();
   });
 
-  test('a quarantined WAL keeps all its bytes while healthy siblings commit on both sides', () async {
+  test('a valid 2.5 ms final packet joins the previous packet without losing the recording', () async {
+    final file = await recording(frames: 3000);
+    await file.writeAsBytes([80, 0, 0, 0, ...List.filled(80, 42)], mode: FileMode.append);
+    final original = await file.readAsBytes();
+    final chunks = await readOnDeviceChunks(file, 100, avoidSingleTail: true).toList();
+    expect(chunks.map((c) => c.length), [2999, 2]);
+    expect(chunks.last.last, List.filled(80, 42));
+    expect(await file.readAsBytes(), original);
+    expect(await readOnDeviceChunks(file, 100).map((c) => c.length).toList(), [3000, 1]);
+    for (final count in [1, 3000, 3002, 6001]) {
+      final input = await recording(frames: count);
+      final sizes = await readOnDeviceChunks(input, 100, avoidSingleTail: true).map((c) => c.length).toList();
+      expect(
+          sizes,
+          {
+            1: [1],
+            3000: [3000],
+            3002: [3000, 2],
+            6001: [3000, 2999, 2]
+          }[count]);
+    }
+  });
+
+  test('a standalone sub-frame WAL backs off without delaying newly joined audio', () async {
+    final tiny = await recording(frames: 0);
+    await tiny.writeAsBytes([80, 0, 0, 0, ...Uint8List(80)]);
+    final original = await tiny.readAsBytes();
+    Wal member(int offset, String filename) => Wal(
+        timerStart: 1700000000 + offset,
+        device: 'pendant',
+        codec: BleAudioCodec.pcm16,
+        seconds: 1,
+        status: WalStatus.miss,
+        storage: WalStorage.disk,
+        originalStorage: WalStorage.sdcard,
+        filePath: filename,
+        onDeviceOnly: true,
+        capturedOnDeviceOnly: true);
+    final first = member(0, 'synthetic.bin');
+    final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {})..testWals = [first];
+    final controller = OnDeviceTranscriptionController(model: FakeOnDeviceModel(), power: FakePhonePowerSource())
+      ..debugActivate(settings: const OnDeviceSettings(enabled: true, keepEverythingOnDevice: true));
+    final rows = <ServerConversation>[];
+    var calls = 0;
+    final runner = OnDeviceRunner(
+        sync: sync,
+        controller: controller,
+        publish: rows.add,
+        transcribeChunk: (bytes, _) async {
+          calls++;
+          decodePcm16Wav(bytes);
+          return const OnDeviceBatchResult(engine: 'synthetic', text: 'healthy', words: []);
+        });
+    addTearDown(runner.dispose);
+    addTearDown(controller.dispose);
+    await runner.run(transcribeNow: true);
+    await runner.run(transcribeNow: true);
+    expect(calls, 1);
+    expect(rows, isEmpty);
+    await recording(frames: 100, name: 'next.bin');
+    sync.testWals = [first, member(1, 'next.bin')];
+    await runner.run(transcribeNow: true);
+    expect(rows.single.transcriptSegments.single.text, 'healthy');
+    expect(first.onDeviceOnly, isTrue);
+    expect(await tiny.readAsBytes(), original);
+  });
+
+  Future<void> verifyIsolatedTail({required bool shortTail}) async {
     const start = 1700000000;
     final wals = <Wal>[];
     for (final (name, offset, seconds) in [('before', 0, 1), ('poison', 1, 33), ('after', 34, 2)]) {
       final filename = '$name.bin';
-      await recording(frames: seconds * 100, name: filename);
+      if (shortTail && name == 'poison') {
+        final file = await recording(frames: 3000, name: filename);
+        await file.writeAsBytes([80, 0, 0, 0, ...Uint8List(80)], mode: FileMode.append);
+      } else {
+        await recording(frames: seconds * 100, name: filename);
+      }
       wals.add(Wal(
         timerStart: start + offset,
         device: 'pendant',
@@ -185,6 +258,8 @@ void main() {
         capturedOnDeviceOnly: true,
       ));
     }
+    final pending = File('${directory.path}/poison.bin');
+    final original = await pending.readAsBytes();
     expect(groupOnDeviceWork(wals).single, wals);
     final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {});
     sync.testWals = wals;
@@ -197,6 +272,7 @@ void main() {
       publish: rows.add,
       transcribeChunk: (bytes, _) async {
         final seconds = (bytes.length - 44) / 32000;
+        if (shortTail) decodePcm16Wav(bytes);
         if (seconds == 3) throw const SherpaDecodeQuarantined(SherpaQuarantineScope.chunk);
         return OnDeviceBatchResult(engine: 'synthetic', text: 'window $seconds', words: []);
       },
@@ -210,10 +286,16 @@ void main() {
     expect(rows.last.startedAt?.millisecondsSinceEpoch, (start + 34) * 1000);
     final remaining = (await sync.getAllWals()).where((wal) => wal.onDeviceConversation == null);
     expect(remaining.map((wal) => wal.filePath), ['poison.bin']);
-    expect(File('${directory.path}/poison.bin').existsSync(), isTrue);
+    expect(await pending.readAsBytes(), original);
+    expect(wals[1].onDeviceOnly, isTrue);
     await runner.run(transcribeNow: true);
     expect(rows, hasLength(2));
-  });
+  }
+
+  test('a quarantined WAL keeps all its bytes while healthy siblings commit on both sides',
+      () => verifyIsolatedTail(shortTail: false));
+  test('a short tail keeps its WAL while healthy siblings commit on both sides',
+      () => verifyIsolatedTail(shortTail: true));
 
   test('account change during inference cannot commit or publish', () async {
     await recording(frames: 100);
