@@ -17,7 +17,6 @@ import java.net.URLEncoder
 import java.util.ArrayDeque
 import java.util.Base64
 import java.util.Locale
-import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.TimeUnit
 
 class OmiBackgroundAudioStreamer internal constructor(
@@ -28,7 +27,6 @@ class OmiBackgroundAudioStreamer internal constructor(
     private val log: (Int, String) -> Unit,
     private val renewToken: (uid: String, onResult: (String?) -> Unit) -> Unit,
     private val lock: Any = Any(),
-    private val jitter: () -> Double = { ThreadLocalRandom.current().nextDouble() },
 ) {
     constructor(context: Context) : this(
         SharedPreferencesValues(context.getSharedPreferences(FLUTTER_PREFS, Context.MODE_PRIVATE)),
@@ -45,14 +43,6 @@ class OmiBackgroundAudioStreamer internal constructor(
         private const val DEFAULT_API_BASE_URL = "https://api.omiapi.com/"
         private const val MAX_PENDING_FRAMES = 200
         private const val RECONNECT_BACKOFF_MS = 3_000L
-        // 1013 (try again later) closes cleanly, so it never stamps a failure. Without its own cooldown the
-        // next packet reconnects at once: an overloaded server sees a reconnect per close, ~20/min.
-        private const val OVERLOAD_CLOSE_CODE = 1013
-        private const val OVERLOAD_BACKOFF_MS = 3_000L
-        private const val MAX_OVERLOAD_BACKOFF_MS = 30_000L
-        private const val STABLE_SOCKET_MS = 30_000L
-        // Upper bound on frames/s from any supported pendant, so a cooldown queue holds every frame it spans.
-        private const val MAX_FRAMES_PER_SECOND = 100L
         private const val TOKEN_EXPIRY_MARGIN_MS = 5 * 60_000L
         private const val RENEW_TIMEOUT_MS = 15_000L
         private const val EARLY_RENEW_WAIT_MS = 2_000L
@@ -92,12 +82,6 @@ class OmiBackgroundAudioStreamer internal constructor(
     private var sentFrames = 0
     @Volatile
     private var lastFailureAtMs = 0L
-    private var overloadStreak = 0
-    private var overloadUntilMs = 0L
-    private var openedAtMs = 0L
-
-    // Frames a 1013 cooldown spans are queued, not dropped: the queue grows for its duration.
-    private var pendingLimit = MAX_PENDING_FRAMES
 
     private class Renewal(val uid: String, val staleToken: String, val startedAtMs: Long, val refused: Boolean) {
         var dispatched = false
@@ -133,10 +117,6 @@ class OmiBackgroundAudioStreamer internal constructor(
             renewal = null
             nextRenewalAtMs = 0L
             nextRefusedRenewalAtMs = 0L
-            overloadStreak = 0
-            overloadUntilMs = 0L
-            openedAtMs = 0L
-            pendingLimit = MAX_PENDING_FRAMES
             pendingFrames.clear()
             clearTranscriptsIfAccountChanged()
             hasNativeState = false
@@ -271,7 +251,6 @@ class OmiBackgroundAudioStreamer internal constructor(
         }
         if ((connecting || connected) && socket != null) return
         if (nowMs() - lastFailureAtMs < RECONNECT_BACKOFF_MS) return
-        if (nowMs() < overloadUntilMs) return
         if (awaitingRenewal(settings)) return
 
         val request = buildRequest(buildUrl(settings), settings)
@@ -351,7 +330,6 @@ class OmiBackgroundAudioStreamer internal constructor(
                 }
                 connecting = false
                 connected = true
-                openedAtMs = nowMs()
                 log(Log.INFO, "Background transcription socket connected")
                 while (pendingFrames.isNotEmpty()) {
                     val pending = pendingFrames.removeFirst()
@@ -360,7 +338,6 @@ class OmiBackgroundAudioStreamer internal constructor(
                         break
                     }
                 }
-                if (pendingFrames.isEmpty()) pendingLimit = MAX_PENDING_FRAMES
             }
             dispatchRenewal()
         }
@@ -383,17 +360,13 @@ class OmiBackgroundAudioStreamer internal constructor(
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-            var cooldownMs = 0L
             synchronized(lock) {
                 if (webSocket != socket) return
-                val wasConnected = connected
                 socket = null
                 connecting = false
                 connected = false
-                if (code == OVERLOAD_CLOSE_CODE) cooldownMs = startOverloadCooldown(wasConnected)
             }
-            log(Log.INFO, "Background transcription socket closed (code=$code)" +
-                if (cooldownMs > 0) ", reconnecting in ${cooldownMs}ms" else "")
+            log(Log.INFO, "Background transcription socket closed (code=$code)")
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -411,19 +384,6 @@ class OmiBackgroundAudioStreamer internal constructor(
             dispatchRenewal()
             log(Log.WARN, "Background transcription socket failed: ${t.message}")
         }
-    }
-
-    // Caller holds lock. Doubling 3 s → 30 s with ±20% jitter; a socket that stayed open 30 s resets it.
-    private fun startOverloadCooldown(wasConnected: Boolean): Long {
-        val now = nowMs()
-        if (wasConnected && openedAtMs > 0 && now - openedAtMs >= STABLE_SOCKET_MS) overloadStreak = 0
-        overloadStreak = (overloadStreak + 1).coerceAtMost(16)
-        val base = (OVERLOAD_BACKOFF_MS shl (overloadStreak - 1)).coerceAtMost(MAX_OVERLOAD_BACKOFF_MS)
-        val delay = (base * (0.8 + 0.4 * jitter().coerceIn(0.0, 1.0))).toLong()
-        overloadUntilMs = now + delay
-        val spanned = (delay * MAX_FRAMES_PER_SECOND / 1000L).toInt() + MAX_PENDING_FRAMES
-        if (spanned > pendingLimit) pendingLimit = spanned
-        return delay
     }
 
     private fun sendOrQueue(frame: ByteArray, admittedPolicy: CaptureAdmissionPolicy) {
@@ -478,7 +438,7 @@ class OmiBackgroundAudioStreamer internal constructor(
     }
 
     private fun queueFrameLocked(frame: ByteArray, admittedPolicy: CaptureAdmissionPolicy) {
-        while (pendingFrames.size >= pendingLimit) {
+        if (pendingFrames.size >= MAX_PENDING_FRAMES) {
             pendingFrames.removeFirst()
         }
         pendingFrames.addLast(PendingFrame(frame.copyOf(), admittedPolicy))

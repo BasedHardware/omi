@@ -2206,6 +2206,46 @@ void main() {
       });
     });
 
+    test('resume drains native events queued while hidden even after a Dart segment filled the screen (review F13)',
+        () {
+      fakeAsync((async) {
+        final nativeQueue = <String>[];
+        var drains = 0;
+        var notifications = 0;
+        final provider = CaptureProvider(
+          inProgressConversationLoader: () async {},
+          nativeTranscriptDrain: () async {
+            drains++;
+            final messages = List<String>.of(nativeQueue);
+            nativeQueue.clear();
+            return messages;
+          },
+        );
+        provider.updateRecordingDevice(_device(id: 'AA:BB:CC:DD:EE:FF', type: DeviceType.omi));
+        provider.updateRecordingState(RecordingState.deviceRecord);
+        provider.startInProgressConversationRefreshForTesting();
+        async.elapse(const Duration(seconds: 2));
+        async.flushMicrotasks();
+        expect(drains, 1);
+
+        provider.onAppLifecycleChanged(AppLifecycleState.paused);
+        // The native socket caches a server event after the last drain; then a Dart segment arrives.
+        nativeQueue.add(
+            '{"type":"conversation_session","conversation_id":"c1","status":"completed","recording_session_id":"s1"}');
+        provider.onSegmentReceived([_segment('a', 'hello')]);
+        async.flushMicrotasks();
+        expect(provider.segments, isNotEmpty);
+        provider.addListener(() => notifications++);
+
+        provider.onAppLifecycleChanged(AppLifecycleState.resumed);
+        async.flushMicrotasks();
+        expect(nativeQueue, isEmpty, reason: 'the queued native event is handled on resume, not at the next connect');
+        expect(drains, 2);
+        expect(notifications, greaterThan(0));
+        provider.dispose();
+      });
+    });
+
     test('a connect while locked defers the poll to resume instead of starting it', () {
       fakeAsync((async) {
         var loadCalls = 0;

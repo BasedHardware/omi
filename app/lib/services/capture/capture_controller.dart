@@ -167,6 +167,7 @@ class CaptureController extends ChangeNotifier
 
   final ConversationLocationCapture _conversationLocationCapture;
   final Future<void> Function()? _inProgressConversationLoader;
+  final Future<List<String>?> Function()? _nativeTranscriptDrain;
   final Future<BleAudioCodec> Function(String deviceId)? _audioCodecLoader;
   // Controllable external boundaries (capture_seams.dart). Null means the
   // production default: the shared singletons, wall clock, and dart:async
@@ -624,6 +625,7 @@ class CaptureController extends ChangeNotifier
     SpeakerLineRejectionCall excludeLine = rejectConversationLine,
     ConversationLocationCapture? conversationLocationCapture,
     Future<void> Function()? inProgressConversationLoader,
+    @visibleForTesting Future<List<String>?> Function()? nativeTranscriptDrain,
     Future<BleAudioCodec> Function(String deviceId)? audioCodecLoader,
     RecordingLifecycleTelemetry? recordingTelemetry,
     MicrophoneInput Function()? microphoneInput,
@@ -658,6 +660,7 @@ class CaptureController extends ChangeNotifier
         externalActions = externalActions ?? const NoopCaptureExternalActions(),
         _conversationLocationCapture = conversationLocationCapture ?? ConversationLocationCapture(),
         _inProgressConversationLoader = inProgressConversationLoader,
+        _nativeTranscriptDrain = nativeTranscriptDrain,
         _audioCodecLoader = audioCodecLoader,
         _makeMicrophone = microphoneInput ?? MicrophoneInput.new,
         _requestMicrophone = requestMicrophone ?? (() async => (await Permission.microphone.request()).isGranted),
@@ -3870,11 +3873,12 @@ class CaptureController extends ChangeNotifier
   int get inProgressConversationRefreshAttemptsForTesting => _inProgressConversationRefreshAttempts;
 
   Future<void> _drainNativeBleTranscriptMessages() async {
-    if (!Platform.isAndroid) return;
+    final drain = _nativeTranscriptDrain;
+    if (drain == null && !Platform.isAndroid) return;
 
     List<String>? messages;
     try {
-      messages = await _nativeBleTranscriptChannel.invokeListMethod<String>('drain');
+      messages = await (drain ?? () => _nativeBleTranscriptChannel.invokeListMethod<String>('drain'))();
     } on MissingPluginException {
       return;
     } catch (e) {

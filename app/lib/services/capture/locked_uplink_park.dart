@@ -187,6 +187,9 @@ class LockedUplinkPark {
   /// Monotonic count of transfer passes the park held (diagnostic; interval telemetry reports the delta).
   final int Function()? heldDispatches;
   Future<bool>? _entry;
+
+  /// The last native handback. A new entry waits for it, so a fast re-park never overlaps a prior exit.
+  Future<void>? _handback;
   bool _entryPending = false;
   bool _nativeRetryArmed = false;
   int _nativeAttempts = 0;
@@ -366,6 +369,8 @@ class LockedUplinkPark {
 
   Future<bool> _tryNative() async {
     try {
+      final prior = _handback;
+      if (prior != null) await prior;
       return await enterNative!();
     } catch (_) {
       Logger.debug('[Capture] native park rejected, keeping WAL bursts');
@@ -405,7 +410,10 @@ class LockedUplinkPark {
     final bursts = _bursts;
     final attempts = _nativeAttempts;
     final held = (heldDispatches?.call() ?? 0) - _heldAtPark;
-    _tail = _flushTail(_leaveNative());
+    final handback = _leaveNative();
+    if (handback != null) _handback = handback;
+    // A fast re-park can unpark again before the prior tail finished: End awaits every outstanding tail.
+    _tail = _flushTail(handback, _tail);
     _onUnpark(reason);
     try {
       final key = reason.startsWith('system_surface_') ? 'system_surface' : reason;
@@ -447,7 +455,8 @@ class LockedUplinkPark {
     });
   }
 
-  Future<void> _flushTail(Future<void>? handback) async {
+  Future<void> _flushTail(Future<void>? handback, Future<void>? prior) async {
+    if (prior != null) await prior;
     if (handback != null) await handback;
     try {
       await _sealAndFlush();

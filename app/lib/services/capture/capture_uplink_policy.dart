@@ -460,11 +460,8 @@ extension _CaptureUplinkPolicy on CaptureController {
   void _parkLockedUplink() {
     _markLockedUplinkPark('parked');
     final coordinator = RecordingTransferCoordinator.instance;
+    // A request already sent finishes; the upload gate holds the pass's next one (SCA-9445).
     coordinator.holdsBacklogForParkedUplink = _parkedUplinkBacklogHold;
-    if (coordinator.hasActiveBackgroundBacklogPass) {
-      final syncs = _wal.getSyncs();
-      if (syncs is WalSyncs) syncs.cancelPhoneUploadPass();
-    }
     _liveRecovery.kickTimer?.cancel();
     _liveRecovery.kickTimer = null;
     _keepAliveTimer?.cancel();

@@ -22,7 +22,8 @@ import 'package:omi/utils/l10n_extensions.dart';
 /// While the server reports the conversation as processing, the strip re-reads it every
 /// [pollInterval] (at most [maxPolls] times) so the result replaces the strip without the reader
 /// leaving and coming back. When the reads run out it says it is still working, with Try Again, and
-/// reads again when the app comes back to the front (X12). On v3 it names the step, "Transcribing…"
+/// reads again when the app comes back to the front (X12). No read runs while the app is in the
+/// background: the timer stops and restarts on resume, where the page's own re-read is the catch-up. On v3 it names the step, "Transcribing…"
 /// then "Writing summary…"; the page's LiveConversationRefresher and the LiveSummarySection own
 /// those reads, so the strip does not poll for them.
 class ConversationActivityStrip extends StatefulWidget {
@@ -51,6 +52,9 @@ class _ConversationActivityStripState extends State<ConversationActivityStrip> w
 
   /// The reads ran out while the conversation was still being worked on.
   bool _exhausted = false;
+
+  /// A poll that stopped because the app left the front; it restarts on resume.
+  bool _suspended = false;
   ConversationDetailProvider? _provider;
 
   @override
@@ -68,17 +72,25 @@ class _ConversationActivityStripState extends State<ConversationActivityStrip> w
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _exhausted) _resume();
+    if (state != AppLifecycleState.resumed) {
+      if (_poll != null) _suspended = true;
+      _poll?.cancel();
+      _poll = null;
+      return;
+    }
+    // The page re-reads the conversation on resume; the strip only polls again.
+    if (_exhausted || _suspended) _resume(read: false);
   }
 
-  /// Try Again, or back in the front: read now and poll again with a fresh budget.
-  void _resume() {
+  /// Try Again, or back in the front: poll again with a fresh budget (Try Again also reads now).
+  void _resume({bool read = true}) {
+    _suspended = false;
     final provider = _provider;
     final id = _pollingId;
     if (provider == null || id == null || !mounted) return;
     setState(() => _exhausted = false);
     _start(provider, id);
-    unawaited(provider.refreshConversation());
+    if (read) unawaited(provider.refreshConversation());
   }
 
   void _syncPolling(ConversationDetailProvider provider, ServerConversation? conversation) {
@@ -90,13 +102,20 @@ class _ConversationActivityStripState extends State<ConversationActivityStrip> w
     _poll = null;
     _pollingId = processingId;
     _exhausted = false;
+    _suspended = false;
     if (processingId == null) return;
     _start(provider, processingId);
   }
 
   void _start(ConversationDetailProvider provider, String processingId) {
     _poll?.cancel();
+    _poll = null;
     _polls = 0;
+    final state = WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
+    if (state != AppLifecycleState.resumed) {
+      _suspended = true;
+      return;
+    }
     _poll = Timer.periodic(widget.pollInterval, (timer) async {
       if (!mounted || provider.conversationOrNull?.id != processingId) {
         timer.cancel();
