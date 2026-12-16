@@ -128,7 +128,7 @@ environments:
               key: RECORD_TOKEN_LEASE_DEPLOYED_AT
             category: rollout
           BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
-            value: 'off'
+            value: 'true'
             category: ops_kill
           BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
             value: 'off'
@@ -1170,7 +1170,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
-              value: 'off'
+              value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
               value: 'off'
@@ -1595,7 +1595,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
-              value: 'off'
+              value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
               value: 'off'
@@ -2030,7 +2030,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
-              value: 'off'
+              value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
               value: 'off'
@@ -2439,7 +2439,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
-              value: 'off'
+              value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
               value: 'off'
@@ -3007,6 +3007,7 @@ environments:
       env:
         DREAM_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
         LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
+        LLM_GATEWAY_FLEX_FIRST_LANES: {value: 'omi:auto:memory-l1', category: rollout}
         FIRESTORE_DATABASE_ID:
           value: omi-uc1
           category: service_discovery
@@ -3154,7 +3155,7 @@ environments:
               key: RECORD_TOKEN_LEASE_DEPLOYED_AT
             category: rollout
           BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
-            value: 'off'
+            value: 'true'
             category: ops_kill
           BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
             value: 'off'
@@ -3269,7 +3270,7 @@ environments:
           DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
           STT_LIVE_DEMAND_ENABLED: {category: rollout, value: 'true'}
           STT_LIVE_DEMAND_PERCENT: {value: '0', category: rollout}
-          LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT: {value: '0', category: rollout}
+          LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT: {value: '1', category: rollout}
           STT_LIVE_DEMAND_UID_ALLOWLIST: {category: rollout, value: vi7SA9ckQCe4ccobWNxlbdcNdC23}
           STT_LIVE_DEMAND_MIN_DWELL_SECONDS: {value: '15', category: rollout}
           STT_FAILOVER_RECOVERY_ENABLED: {category: rollout, value: 'true'}
@@ -4430,7 +4431,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
-              value: 'off'
+              value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
               value: 'off'
@@ -5147,7 +5148,7 @@ environments:
               value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
-              value: 'off'
+              value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
               value: 'off'
@@ -5881,7 +5882,7 @@ environments:
               value: 'false'
               category: ops_kill
             BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
-              value: 'off'
+              value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
               value: 'off'
@@ -6569,7 +6570,7 @@ environments:
               value: 'false'
               category: ops_kill
             BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED:
-              value: 'off'
+              value: 'true'
               category: ops_kill
             BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED:
               value: 'off'
@@ -6888,7 +6889,7 @@ environments:
               value: enabled
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_STATE:
-              value: open
+              value: closed
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR:
               value: '25000'
@@ -7067,11 +7068,6 @@ environments:
             SYNC_ASSIGNMENT_CONTENTION_RETRY_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
-            BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED: {value: 'true', category: rollout}
-            BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_OWNERS: {value: '', category: rollout}
-            BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_UNITS: {value: '7000612482fd8d768d81752df600a7d457677e5808a6e1f01ea74ea1bcde0013,70049c48662773a1b852d687b6a28922f93ffdae2b6f117398411340c730498a,70056c956e6dee4901904274b0bd3cd4ace3bfc60d06792b46332822cac2f523,7005bf6af1e1926f71c7a7c6c7a9358157faf4bc02a8364f79bb03ce0a68905b,7006c59f43daade6e069a14901e1abd396f62064dfa7462f667ef5ecbe6c475c,70049263017b390e4d0fcb92e18d989f4e8df6bd792b5665efa1e9cc232d77a2,7005d48a5ef98f7b19044c0ed46a2fc16941d3b462ea5614c8cb1e50868cddb6,7007628da0914f339cc063bdf73e3db7f83697263134f4e19e2c878062dc97ba,700817161f6c6624d29ee78c2f10893f58518f525246ef50110ec407f8951df1,700830bb3253c4e378784eb24f8e93278adce52885b43373d7dd31fbc1446053',
-              category: rollout}
-            BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '20', category: rollout}
             CONVERSATIONS_V3:
               value: 'on'
               category: ops_kill

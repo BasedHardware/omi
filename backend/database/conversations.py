@@ -1964,12 +1964,25 @@ def _quality_processing_notes(uid: str, data: dict, existing: Mapping[str, Any])
         units = data.get('content_word_units')
         if units is None:
             units = content_units(data.get('transcript_segments', []))
-        cleaned['title'], reason = stable_title(
-            prior,
-            cleaned['title'],
-            previous_units=existing.get('title_content_units') or 0,
-            current_units=units,
-        )
+        # Recheck against the transaction's latest row. Generic stability would otherwise silently
+        # restore the early outline title after the first notes selected a supported replacement.
+        from utils.conversations.v3 import retitle
+
+        if (
+            existing.get('v3_derived') is True
+            and existing.get('title_locked') is True
+            and not existing.get('v3_notes_written')
+            and prior != cleaned['title']
+            and retitle.contradicted(existing, prior, cleaned['title'], cleaned.get('overview'), units=units)
+        ):
+            reason = 'first_notes_correction'
+        else:
+            cleaned['title'], reason = stable_title(
+                prior,
+                cleaned['title'],
+                previous_units=existing.get('title_content_units') or 0,
+                current_units=units,
+            )
         if units or existing.get('title_content_units'):
             data['title_content_units'] = title_basis(existing.get('title_content_units'), units, reason)
         if reason:

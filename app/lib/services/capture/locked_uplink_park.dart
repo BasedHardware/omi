@@ -2,9 +2,8 @@
 // close the live transcription socket and upload the safety WAL in bursts, so the Wi-Fi / cellular
 // radio can sleep between them instead of holding a socket open for every 20 ms packet.
 //
-// INV-CAP-1: parking never touches the pendant's BLE stream or the safety WAL. Every frame the
-// pendant sends keeps landing in the WAL (or the server-granted batch journal) exactly as during a
-// network outage; only the uplink is deferred. The controller-side effects live in
+// INV-CAP-1: the BLE subscription stays live. The native writer may take custody after a durable
+// Dart cut. Rejection leaves the existing WAL and burst timer in charge. Controller effects live in
 // capture_uplink_policy.dart; this file is the pure decision and its timers.
 import 'dart:async';
 import 'dart:collection';
@@ -124,6 +123,9 @@ class LockedUplinkPark {
     required Future<void> Function() sealAndFlush,
     required this.wake,
     this.burstWake,
+    this.enterNative,
+    this.exitNative,
+    this.nativeDisabled,
   })  : _scheduling = scheduling,
         _now = now,
         _inputs = inputs,
@@ -155,6 +157,13 @@ class LockedUplinkPark {
   /// Offers the burst window's uploads (production: the coordinator's parkedUplinkBurst wake, which
   /// also drains historical backlog held back while parked). Null bursts through [wake].
   Future<void> Function()? burstWake;
+
+  final Future<bool> Function()? enterNative;
+  final Future<void> Function()? exitNative;
+  final bool Function()? nativeDisabled;
+  Future<bool>? _entry;
+  bool _native = false;
+  bool get nativeActive => _native;
 
   DateTime? _pausedSince;
   bool _parked = false;
@@ -249,6 +258,39 @@ class LockedUplinkPark {
     });
     Logger.debug('[Capture] locked_uplink_park: parked');
     _onPark();
+    if (enterNative != null && exitNative != null && nativeDisabled?.call() != true) {
+      final entry = _entry = _tryNative();
+      unawaited(entry.then((accepted) {
+        if (!accepted || !identical(entry, _entry)) return;
+        _native = true;
+        _burst?.cancel();
+        _burst = null;
+      }));
+    }
+  }
+
+  Future<bool> _tryNative() async {
+    try {
+      return await enterNative!();
+    } catch (_) {
+      Logger.debug('[Capture] native park rejected, keeping WAL bursts');
+      return false;
+    }
+  }
+
+  Future<void> _handBack(Future<bool> entry) async {
+    try {
+      if (await entry) await exitNative!();
+    } catch (_) {
+      Logger.debug('[Capture] native park handback failed, retaining native files');
+    }
+  }
+
+  Future<void>? _leaveNative() {
+    final entry = _entry;
+    _entry = null;
+    _native = false;
+    return entry == null ? null : _handBack(entry);
   }
 
   /// Leaves the park: stops the bursts, seals and offers the parked tail for upload, and hands the
@@ -260,7 +302,7 @@ class LockedUplinkPark {
     _burst?.cancel();
     _burst = null;
     Logger.debug('[Capture] locked_uplink_park: unparked ($reason)');
-    _tail = _flushTail();
+    _tail = _flushTail(_leaveNative());
     _onUnpark(reason);
     // Still in the background: a passing blocker (a voice question, an End) may park again later.
     if (_pausedSince != null && !_closed) _armRecheck();
@@ -278,7 +320,8 @@ class LockedUplinkPark {
     });
   }
 
-  Future<void> _flushTail() async {
+  Future<void> _flushTail(Future<void>? handback) async {
+    if (handback != null) await handback;
     try {
       await _sealAndFlush();
     } catch (error) {
@@ -309,6 +352,7 @@ class LockedUplinkPark {
   void close() {
     _closed = true;
     _parked = false;
+    unawaited(_leaveNative());
     _awaitingReconnect = false;
     _refusedFrames.clear();
     _refusedBytes = 0;

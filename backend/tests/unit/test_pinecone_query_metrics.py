@@ -420,6 +420,7 @@ def test_cloud_run_profiles_admit_meter_counters():
         'omi_pinecone_query_errors_total',
         'omi_pinecone_read_units_total',
         'omi_pinecone_query_missing_usage_total',
+        'omi_pinecone_historical_keyword_searches_total',
         'omi_pinecone_query_metering_errors_total',
     ]
     profiles = (

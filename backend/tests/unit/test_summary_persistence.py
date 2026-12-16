@@ -376,6 +376,39 @@ def test_title_material_boundary_and_reason_use_saved_basis(writer, units, expec
         assert written['title_changed_at']
 
 
+@pytest.mark.parametrize(
+    'override,changes',
+    [
+        ({}, True),
+        ({'starred': True}, False),
+        ({'v3_notes_written': True}, False),
+        ({'v3_rewrites': 1}, False),
+        ({'tile_state': 'done'}, False),
+        ({'title_locked': False}, False),
+        ({'v3_derived': False}, False),
+    ],
+)
+def test_first_notes_correction_survives_stability_and_home_projection(writer, override, changes):
+    from utils.home_feed.projection import DISPLAY, reveal_display
+
+    writer.document.update(
+        structured={'title': 'Airport shuttle'},
+        v3_derived=True,
+        title_locked=True,
+        tile_state='writing',
+        started_at=datetime(2026, 10, 1, tzinfo=timezone.utc),
+    )
+    writer.document.update(override)
+    notes = payload('The garden needs watering.')
+    notes.update(content_word_units=180)
+    notes['structured']['title'] = 'Garden irrigation'
+    db._quality_processing_notes('u', notes, writer.document)
+    expected = 'Garden irrigation' if changes else 'Airport shuttle'
+    assert notes['structured']['title'] == expected
+    assert reveal_display('u', notes[DISPLAY])['title'] == expected
+    assert (notes.get('title_change_reason') == 'first_notes_correction') is changes
+
+
 def test_manual_title_wins_even_after_material_growth(writer):
     writer.document.update(user_title='My title', structured={'title': 'My title'}, title_content_units=100)
     notes = payload('The launch was approved.')

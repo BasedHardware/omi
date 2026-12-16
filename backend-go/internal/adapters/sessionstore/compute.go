@@ -37,6 +37,10 @@ func (s *Store) ClaimGPU(ctx context.Context, limit, backfill int, maxSeconds fl
 	return s.claim(ctx, session.GPU, limit, backfill, maxSeconds, lease, maxAttempts)
 }
 
+// Queue age is fixed at intake. Never promote a chunk into reserved capacity,
+// even when its capture clock would put it in the foreground.
+const foreground = `($7::boolean OR EXTRACT(EPOCH FROM c.received_at)-c.capture_end_s <= 900 AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false))`
+
 func (s *Store) claim(ctx context.Context, route session.Route, limit, backfill int, maxSeconds float64, lease time.Duration, maxAttempts int) ([]Lease, error) {
 	rows, err := s.pool.Query(ctx, `WITH expired AS (
         UPDATE session_chunks c SET state='failed',lease_until=NULL,settled_at=statement_timestamp()
@@ -44,7 +48,7 @@ func (s *Store) claim(ctx context.Context, route session.Route, limit, backfill 
             c.state='reserved' AND c.authorized_at IS NULL AND c.lease_until<=statement_timestamp() AND c.attempts >= $6
             OR c.state='pending' AND (c.allowance_deadline<=statement_timestamp() OR NOT `+parkedChunk+` AND c.attempts >= $6))
     ), seed AS (
-		SELECT c.uid,c.session_id,COALESCE(c.metadata->'fresh'='true'::jsonb,false) AS fresh,
+		SELECT c.uid,c.session_id,COALESCE(c.metadata->'fresh'='true'::jsonb,false) AS fresh, `+foreground+` AS foreground,
 		  t.entitlement_check_at IS NOT NULL AS held
 		FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t USING(uid)
 		WHERE s.deleted_at IS NULL AND c.route=$1 AND c.capture_end_s-c.capture_start_s <= $3
@@ -52,18 +56,18 @@ func (s *Store) claim(ctx context.Context, route session.Route, limit, backfill 
 		  AND c.ready_at <= statement_timestamp() AND c.allowance_deadline IS NULL AND c.authorized_at IS NULL AND c.attempts < $6
 		  AND (c.state='pending' OR (c.state='reserved' AND c.lease_until<=statement_timestamp()))
 		AND ($1<>'gpu' OR t.entitlement_check_at IS NULL OR COALESCE(c.metadata->>'funding'='byok',false))
-        AND ($5::int>0 OR c.metadata->'fresh'='true'::jsonb)
-		ORDER BY fresh DESC,c.received_at,c.chunk_key LIMIT 1
+        AND ($5::int>0 OR (c.metadata->'fresh'='true'::jsonb AND `+foreground+`))
+		ORDER BY foreground DESC,fresh DESC,c.received_at,c.chunk_key LIMIT 1
 		FOR UPDATE OF c SKIP LOCKED
 	), packed AS (
 		SELECT c.uid,c.chunk_key FROM session_chunks c JOIN seed USING(uid,session_id)
 		WHERE c.route=$1 AND c.capture_end_s-c.capture_start_s <= $3
 		  AND c.ready_at <= statement_timestamp() AND c.allowance_deadline IS NULL AND c.authorized_at IS NULL AND c.attempts < $6
 		  AND (c.state='pending' OR (c.state='reserved' AND c.lease_until<=statement_timestamp()))
-		AND COALESCE(c.metadata->'fresh'='true'::jsonb,false)=seed.fresh
+		AND COALESCE(c.metadata->'fresh'='true'::jsonb,false)=seed.fresh AND `+foreground+`=seed.foreground
 		AND ($1<>'gpu' OR NOT seed.held OR COALESCE(c.metadata->>'funding'='byok',false))
 		ORDER BY c.capture_start_s,c.chunk_key
-		LIMIT (SELECT CASE WHEN fresh THEN $2::int ELSE LEAST($2::int,$5::int) END FROM seed)
+		LIMIT (SELECT CASE WHEN fresh AND foreground THEN $2::int ELSE LEAST($2::int,$5::int) END FROM seed)
 		FOR UPDATE OF c SKIP LOCKED
 	), claimed AS (
 		UPDATE session_chunks c SET state='reserved',allowance_deadline=NULL,attempts=c.attempts+1,reservation=nextval('session_claim_token')::text,
@@ -72,7 +76,7 @@ func (s *Store) claim(ctx context.Context, route session.Route, limit, backfill 
 		RETURNING c.*
 	)
 	SELECT `+chunkColumns+`,c.reservation::bigint,c.lease_until,c.attempts FROM claimed c ORDER BY c.capture_start_s,c.chunk_key`,
-		route, limit, maxSeconds, lease.Microseconds(), backfill, maxAttempts)
+		route, limit, maxSeconds, lease.Microseconds(), backfill, maxAttempts, s.DisableAmbientIdleOnly)
 	if err != nil {
 		return nil, err
 	}

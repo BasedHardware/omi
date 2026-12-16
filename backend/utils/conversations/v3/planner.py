@@ -1,5 +1,6 @@
 """Boundary and late-speech policy for derived conversations."""
 
+from config import batch_pipeline_ambient as ambient
 from config.conversations_v3 import (
     SPEECH_LANDED_FIELD,
     absorb_late_speech_enabled,
@@ -1082,6 +1083,12 @@ def build(uid, window, recordings, existing=None, *, allocated=None):
         dict.fromkeys([*(existing or {}).get('v3_recording_ids', []), *row['v3_recording_ids']])
     )
     tail_recording = recordings[lines[-1]['conversation_id']]
+    if metrics.first_summary_store(row):
+        clock = ambient.source_clock(tail_recording)
+        if clock and not manual_end:
+            row[ambient.CLOCK] = clock
+        else:
+            row.pop(ambient.CLOCK, None)
     # The recordings whose Finish cut this row: a recording-scoped cut on its tail, or a cut naming this window.
     finish_sources = [
         *(

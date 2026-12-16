@@ -13,6 +13,7 @@ import time
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
+from config import batch_pipeline_ambient as ambient
 from config.batch_pipeline import merge_head_wait_seconds, provider_merge_membership_enabled
 from database.firestore_transaction_retry import transaction_retry_deadline_scope
 from database.outbox import Outbox, OutboxKind, outbox_for
@@ -70,9 +71,11 @@ async def _run_sync(fn, *args, **kwargs):
     return await run_blocking(sync_executor, fn, *args, **kwargs)
 
 
-async def _drain_owner(owner_id: str) -> None:
+async def _drain_owner(owner_id: str) -> bool:
     service = await _run_sync(serving_for_stage, current_stage())
     await service.drain_settled_async(owner_id)
+    due = service.merge.wait_due(owner_id)
+    return due is not None and due <= time.time() + ambient.HEAD_WAIT_SECONDS
 
 
 # Per process; created on first use so importing this router constructs nothing.
@@ -85,7 +88,14 @@ def wake_owner_merge(owner_id: str) -> None:
     if not provider_merge_membership_enabled():
         return
     if _owner_drains is None:
-        _owner_drains = OwnerDrainCoalescer(_drain_owner, head_wait=merge_head_wait_seconds)
+        fast = ambient.fast_merge()
+        _owner_drains = OwnerDrainCoalescer(
+            _drain_owner,
+            head_wait=merge_head_wait_seconds,
+            retry_delays=(ambient.HEAD_WAIT_SECONDS,) if fast else (),
+            wake_on_settle=fast,
+            fold_settle=fast,
+        )
     _owner_drains.request(owner_id)
 
 

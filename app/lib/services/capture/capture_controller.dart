@@ -29,8 +29,12 @@ import 'dart:io';
 import 'package:omi/utils/analytics/analytics_manager.dart' show AnalyticsManager;
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
+import 'package:omi/services/experiments/native_locked_bg_park.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
+import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/services/experiments/phone_microphone_gate.dart';
 import 'package:omi/utils/reliability_experiments.dart';
+import 'package:omi/utils/id_token_claims.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -1544,6 +1548,7 @@ class CaptureController extends ChangeNotifier
   bool _deviceIdentityStale(int? revision) => revision != null && _deviceIdentityRevision != revision;
 
   void _rollCaptureSession(String identity) {
+    if (!_captureControllerDisposed) _lockedPark.unpark('session_changed');
     _retireEndBarrier();
     _unansweredEndAt = null;
     _unansweredEndCheckpoint = null;
@@ -2500,6 +2505,8 @@ class CaptureController extends ChangeNotifier
         final snapshot = BleDeviceSource.ownPacket(value);
         if (snapshot.length < BleDeviceSource.headerSize) return;
         final packetIndex = snapshot[0] | (snapshot[1] << 8);
+        // Native returns the original packet on an I/O or policy failure.
+        if (_lockedPark.nativeActive) _lockedPark.unpark('native_fallback');
         _noteLivePendantPacket(packetIndex);
         // Home recording has no device-audio tap. Skip the empty listener copy.
         if (deviceAudioTap != null || _deviceAudioListenerRegistry.isNotEmpty) {
@@ -3443,6 +3450,7 @@ class CaptureController extends ChangeNotifier
 
   void _onOmiCallStateChanged() {
     if (!_captureControllerDisposed && _omiCallActive) {
+      _lockedPark.unpark('call');
       _callCaptureEpoch++;
       _micIntent++;
     }

@@ -34,6 +34,15 @@ MOBILE_WORKFLOWS = ("ios-internal-auto", "android-internal-auto")
 ANDROID_WORKFLOW = "android-internal-auto"
 WORKFLOW_PLATFORMS = {"ios-internal-auto": "ios", ANDROID_WORKFLOW: "android"}
 APP_PATHS = ("app/",)
+# Release automation and agent instructions do not affect the binary. A new
+# archive would give an unchanged iOS app a fresh TestFlight soak window.
+BATCH_PATHS = (
+    *APP_PATHS,
+    ":(exclude,literal)app/AGENTS.md",
+    ":(exclude,literal)app/scripts/mobile_daily_train.py",
+    ":(exclude,literal)app/scripts/mobile_release_health.py",
+    ":(exclude,literal)app/scripts/mobile_release_health_test.py",
+)
 GITHUB_ACTIONS_API = "https://api.github.com/repos/BasedHardware/omi/actions"
 GITHUB_ANDROID_WORKFLOW = "android_internal_build.yml"
 GITHUB_ANDROID_RUNS = f"/workflows/{GITHUB_ANDROID_WORKFLOW}"
@@ -327,7 +336,7 @@ def is_ancestor(sha: str) -> bool:
 
 
 def app_commits_since(sha: Optional[str]) -> list[str]:
-    """App-path commits between ``sha`` and HEAD. No usable baseline means treat HEAD as pending."""
+    """List commits affecting scheduled builds. Missing baselines leave HEAD pending."""
     if not sha:
         return ["HEAD"]
     if not is_ancestor(sha):
@@ -336,7 +345,7 @@ def app_commits_since(sha: Optional[str]) -> list[str]:
         return ["HEAD"]
     revision_range = f"{sha}..HEAD"
     result = subprocess.run(
-        ["git", "log", "--format=%H", revision_range, "--", *APP_PATHS],
+        ["git", "log", "--format=%H", revision_range, "--", *BATCH_PATHS],
         capture_output=True,
         text=True,
         check=False,
