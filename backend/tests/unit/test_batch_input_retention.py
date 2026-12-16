@@ -205,7 +205,7 @@ def test_terminal_failed_status_precedes_partial_and_never_poll_redrives(setup, 
     assert not store.run(lambda tx: Scheduler.redrive_in_transaction(tx, tx.get('jobs', 'bad'), NOW_TERMINAL + 1))
     # Operator-only requeue uses the existing content/privacy/intent transaction, even with the kill off.
     monkeypatch.setenv('BATCH_INPUT_EXPIRING_ENABLED', 'false')
-    client.rows['batch_pipeline_prod_control', scheduler_control_key(row(client)['owner_key'])] = {'p0_active': True}
+    client.rows['batch_pipeline_prod_control', scheduler_control_key(row(client)['owner_key'])] = {'p2_active': True}
     assert RecoveryStore(store).requeue_quarantined('bad', NOW_TERMINAL + 1)
     assert row(client)['state'] == 'ready'
 

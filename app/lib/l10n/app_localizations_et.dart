@@ -15425,6 +15425,9 @@ class AppLocalizationsEt extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Üleslaadimised ootavad serveris';
 
   @override
+  String get syncSectionUploaded => 'Üles laaditud';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Teie audio on turvaliselt teie seadmes või telefonis';
 
   @override

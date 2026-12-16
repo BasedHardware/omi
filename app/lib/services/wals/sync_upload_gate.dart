@@ -203,6 +203,7 @@ class SyncUploadGate {
     String telemetrySource = 'unknown',
     bool heldForUser = false,
     Future<void>? abortTrigger,
+    void Function()? onDispatch,
   }) async {
     await _uploadMutex.acquire();
     try {
@@ -266,6 +267,7 @@ class SyncUploadGate {
       );
 
       try {
+        onDispatch?.call();
         final abortableUploader = abortTrigger == null ? null : _abortableUploader;
         final result = abortableUploader == null
             ? await _uploader(

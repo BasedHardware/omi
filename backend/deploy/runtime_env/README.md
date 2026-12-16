@@ -156,7 +156,7 @@ Batch worker control-loop settings are declared in the worker chart (including
 explicit prod values): candidate fanout 16, parallel admission true, idle max 10s,
 and `firestoreReadLevers: '{}'` outside prod. Prod keeps integration's non-privacy map except `usage_month_cache:0` and
 `usage_month_total:0`. The API-only O2b admission below does not move the worker:
-its source retains `bpp_decision_cache:100`, `privacy_checks_shadow:10` and
+its source retains `bpp_decision_cache:0`, `privacy_checks_shadow:0` and
 `bpp_owner_memo_enforce:0`, plus `batch_timeliness_leader:100`. The offline parity check requires
 that role split. The three control knobs also have matching base declarations on serving batch hosts; pusher does not run
 the batch scheduler/pump and the co-host contract classifies them listen-only.
@@ -197,9 +197,10 @@ No broad exception grants expiry coverage to another surface or percentage.
 
 Current source supersedes the 2026-11-14 privacy comparison pins: prod Cloud
 Run backend, sync and integration use owner enforcement 100/shadow 0/decision
-cache 0 under the API admission below. Backfill retains enforcement 0/shadow 10
-with decision cache 0; the prod worker retains enforcement 0/shadow 10/decision
-cache 100. Staging retains its prior enforcement 0/shadow 10/decision cache 100
+cache 0 under the API admission below. During the [SCA-3508 certificate window](../../docs/listen_pusher_pipeline/changes/2026-12-15-bpp-cert-shadow.md),
+backfill uses enforcement 0/shadow 0 with decision cache 0. Revert to checks
+shadow 10 when it closes and renew the two partial-value expiry records.
+The prod worker remains at enforcement 0/shadow 0/decision cache 0. Staging retains its prior enforcement 0/shadow 10/decision cache 100
 on all four Cloud Run services. Its explicit maps preserve that independent
 scope; `staging-mirrors-prod` checks those exact three retained values and strict
 parity of every other JSON key. No worker roll or staging privacy activation is
@@ -235,15 +236,13 @@ are preserved. The restored integration200/10/class16 values are pinned in both 
 prod/staging runtime overlays so full deploys cannot reintroduce the inverse;
 Release still owns application and separate runtime admission.
 
-Backfill is excluded: its existing O4 decision-cache OFF state is now durable
-with enforcement 0 and shadow 10. The worker chart, GKE, jobs, desktop and dev
+Backfill stays excluded from owner enforcement. Its O4 decision cache
+stays off. The certificate window above temporarily supersedes shadow 10. The worker chart, GKE, jobs, desktop and dev
 source remain unchanged. This supersedes the older shadow/negative-cache values
 in the historical SCA-2173 paragraph above, without widening its monthly readers.
-The six obsolete API shadow-10 expiry entries are removed. The three retained
-backfill/worker shadow-10 entries are renewed through 2026-11-24 by the margin
-lead's panel F3 disposition; no percentage changes and expiry never authorizes
-a rollout. The later04:56 privacy incident supersedes the earlier source GO;
-current lead/runtime reconciliation and explicit Release admission remain HOLD.
+The window removes the two obsolete backfill shadow-10 expiry entries.
+The 04:56 privacy incident supersedes the earlier source GO. Enforcement
+still requires explicit Release admission.
 
 These complete literals are source replacements, not live-map patches. Edit the
 prod overlay and run both canonical generators; never run the one-time source

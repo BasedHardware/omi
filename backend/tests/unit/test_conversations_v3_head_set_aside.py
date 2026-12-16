@@ -868,7 +868,7 @@ def test_a_set_aside_head_a_load_pulled_back_in_is_released_counted_and_not_set_
     assert datetime.now(timezone.utc) - held[store.SIZE_QUARANTINE_AT_FIELD]['a'] < timedelta(minutes=1)
     # It is never set aside again while it stays owed, and its time is not read for it either.
     checks = []
-    monkeypatch.setattr(store, '_head_check', lambda *a: checks.append(a) or ('alone', None))
+    monkeypatch.setattr(store, '_head_check', lambda *a: checks.append(a) or ('alone', None, ()))
     run_out(held)
     assert checks == []
     assert store.size_quarantined('u') == frozenset() and held[WHY] == {'a': store.PULLED_BACK}
@@ -1072,15 +1072,36 @@ def test_a_head_whose_new_window_takes_a_deleted_id_is_set_aside_after_its_run(l
     )
 
 
-def test_a_deleted_target_head_is_left_parked_while_another_pending_recording_meets_its_time(lease, switched_on):
-    # A copy of the head's minutes planned without the head would start elsewhere and take another id.
+def test_deleted_target_holds_all_completed_copies_together_or_none(lease, switched_on, monkeypatch):
     timed(lease, 'a')
-    lease.rows[C + 'b'] = source('b', **at(5))
+    late_copy(lease.rows)
+    late_copy(lease.rows, 'd', seconds=20)
     held = lease.rows[LEASE]
-    before = counted(DELETED, 'overlap')
+    monkeypatch.setattr(store, 'HEAD_SET_ASIDE_MAX', 2)
     run_out(held, reason=DELETED)
     assert LIST not in held and store.backoff_state('u')[0] is not None
-    assert counted(DELETED, 'overlap') == before + 1
+    monkeypatch.setattr(store, 'HEAD_SET_ASIDE_MAX', 3)
+    park(reason=DELETED)
+    assert store.size_quarantined('u') == {'a', 'b', 'd'}
+    assert held[WHY] == dict.fromkeys('abd', DELETED)
+    assert held[RUN] is None
+
+
+def test_deleted_target_does_not_hold_a_partial_page(lease, switched_on, monkeypatch):
+    timed(lease, 'a')
+    late_copy(lease.rows)
+    late_copy(lease.rows, 'd')
+    monkeypatch.setattr(store, 'HEAD_PEERS_LIMIT', 1)
+    run_out(lease.rows[LEASE], reason=DELETED)
+    assert LIST not in lease.rows[LEASE]
+
+
+def test_deleted_target_stays_parked_with_an_open_copy(lease, switched_on):
+    timed(lease, 'a')
+    lease.rows[C + 'b'] = source('b', **at(5, status='in_progress'))
+    held = lease.rows[LEASE]
+    run_out(held, reason=DELETED)
+    assert LIST not in held and store.backoff_state('u')[0] is not None
 
 
 def test_a_set_aside_head_that_feeds_a_deleted_id_again_when_pulled_back_in_loses_its_hold(monkeypatch):
@@ -1119,11 +1140,15 @@ def test_a_pulled_back_deleted_target_head_is_released_and_not_set_aside_again(l
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('copies', [[], ['b']])
 async def test_one_head_that_keeps_planning_a_deleted_id_no_longer_freezes_the_recordings_behind_it(
-    frozen, switched_on, monkeypatch
+    frozen, switched_on, monkeypatch, copies
 ):
     rows = frozen.rows
     monkeypatch.setattr(store, 'DERIVED_LIMIT', 1024)
+    for rid in copies:
+        late_copy(rows, rid)
+    group = ['a', *copies]
     landed = service._commit
 
     def commit(uid, token, recordings, existing, planned, cache, **kw):
@@ -1140,11 +1165,12 @@ async def test_one_head_that_keeps_planning_a_deleted_id_no_longer_freezes_the_r
     assert LIST not in rows[LEASE] and rows[C + 'c']['v3_pending'] is True
     ripen(rows[LEASE])
     assert await frozen.run(1) == ['blocked']
-    assert rows[LEASE][LIST] == ['a'] and rows[LEASE][WHY] == {'a': DELETED}
+    assert rows[LEASE][LIST] == group and rows[LEASE][WHY] == dict.fromkeys(group, DELETED)
     assert frozen.wakes and frozen.wakes[-1].get('wake_key') == 'token'  # The next seed runs on the post-park wake.
     # The next pass seeds past the head and places the recording behind it. The head is untouched and still owed.
     assert await service.reconcile('u') == 'committed'
     assert frozen.passes == [(['c'], ['dc'])]
     assert rows[C + 'c']['v3_pending'] is False and rows[C + 'a']['v3_pending'] is True
     assert {key: rows[key] for key in before} == before
-    assert rows[LEASE]['v3_blocked_reason'] is None and rows[LEASE][LIST] == ['a']
+    assert rows[LEASE]['v3_blocked_reason'] is None and rows[LEASE][LIST] == group
+    assert all(rows[C + rid]['v3_pending'] for rid in group)

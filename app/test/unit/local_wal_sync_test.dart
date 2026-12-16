@@ -1,6 +1,7 @@
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/capture/local_stt_custody.dart';
+import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'dart:io';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -72,6 +73,75 @@ void main() {
     SyncRateLimiter.instance.clear();
     SyncRateLimiter.instance.clockForTesting = null;
     SyncJobPoller.instance.resetForTesting();
+  });
+
+  test('pendant counts follow durable WAL admission, dispatch and server receipt', () async {
+    final directory = await Directory.systemTemp.createTemp('pendant-counts');
+    addTearDown(() => directory.delete(recursive: true));
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (_) async => directory.path,
+    );
+    SharedPreferencesUtil().uid = 'owner';
+    var tick = 120000;
+    final local = LocalWalSyncImpl(
+      listener,
+      loadWals: () async => [],
+      persistWals: (_) async {},
+      uploadGate: SyncUploadGate(
+        limiter: SyncRateLimiter.instance,
+        fairUseStatusLoader: () async => null,
+        uploader: (files,
+            {onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation}) async {
+          tick += 100;
+          return UploadFilesResult.queued('synthetic-job');
+        },
+      ),
+    );
+    late final CaptureIntervals report;
+    report = CaptureIntervals.active = CaptureIntervals(
+      owner: 'owner',
+      consent: 1000,
+      saved: '',
+      now: () => tick,
+      eligible: () => true,
+      pendingRanges: () => null,
+      pendingWals: () => local.pendingPendantWals(report),
+      save: (_) async => true,
+    );
+    addTearDown(() => CaptureIntervals.active = null);
+    addTearDown(local.stop);
+    local.start();
+    await local.walReady;
+    const name = 'audio_omimobilebatchabc_opus_16000_1_fs320_100.bin';
+    await File('${directory.path}/$name').writeAsBytes([1, 2, 3]);
+    final wal = Wal(
+        timerStart: 100,
+        seconds: 1,
+        totalFrames: 50,
+        storage: WalStorage.disk,
+        device: 'omimobilebatchabc',
+        deviceModel: 'Omi',
+        filePath: name,
+        status: WalStatus.miss,
+        ownerUid: 'owner',
+        codec: BleAudioCodec.opus);
+    await local.addExternalWal(wal, admittedGeneration: local.sessionGeneration);
+    expect(report.intervals(1000, tick).single['persisted_frames'], 50);
+    expect(report.intervals(1000, tick).single['pending_wals'], 1);
+    await local.syncWal(wal: wal);
+    final uploaded = report.intervals(1000, tick).single;
+    expect(uploaded['upload_attempts'], 1);
+    expect(uploaded['receipts'], 1);
+    expect(uploaded['pending_wals'], 0);
+    expect(uploaded['ble_frames'], isNull);
   });
 
   for (final origin in [WalStorage.sdcard, WalStorage.flashPage]) {

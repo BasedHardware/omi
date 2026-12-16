@@ -15426,6 +15426,9 @@ class AppLocalizationsSk extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Nahrávky čakajúce na serveri';
 
   @override
+  String get syncSectionUploaded => 'Nahrané';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Vaše zvukové nahrávky sú v bezpečí na zariadení alebo telefóne';
 
   @override

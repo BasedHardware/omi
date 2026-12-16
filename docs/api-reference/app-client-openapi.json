@@ -7825,6 +7825,89 @@
         "title": "CaptureGroupMember",
         "type": "object"
       },
+      "CaptureInterval": {
+        "additionalProperties": false,
+        "properties": {
+          "ble_frames": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ble Frames"
+          },
+          "end_ms": {
+            "exclusiveMaximum": 4102444800000.0,
+            "minimum": 1.0,
+            "title": "End Ms",
+            "type": "integer"
+          },
+          "pending_ranges": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Ranges"
+          },
+          "pending_wals": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Wals"
+          },
+          "persisted_frames": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Persisted Frames",
+            "type": "integer"
+          },
+          "receipts": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Receipts",
+            "type": "integer"
+          },
+          "start_ms": {
+            "exclusiveMaximum": 4102444800000.0,
+            "minimum": 1.0,
+            "title": "Start Ms",
+            "type": "integer"
+          },
+          "upload_attempts": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Upload Attempts",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start_ms",
+          "end_ms",
+          "persisted_frames",
+          "upload_attempts",
+          "receipts"
+        ],
+        "title": "CaptureInterval",
+        "type": "object"
+      },
       "CaptureKey": {
         "description": "Identifies one capture stream; the same fields as S1 ``CaptureEvidenceMetadata``.",
         "properties": {
@@ -9156,6 +9239,21 @@
               }
             ],
             "title": "Build"
+          },
+          "capture_intervals": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CaptureInterval"
+                },
+                "maxItems": 192,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capture Intervals"
           },
           "chunks": {
             "items": {
@@ -16356,6 +16454,85 @@
           "end"
         ],
         "title": "DeveloperTranscriptSegment",
+        "type": "object"
+      },
+      "DevicePairingStateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "device_key": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Device Key",
+            "type": "string"
+          },
+          "firmware_version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Firmware Version"
+          },
+          "mark_paired": {
+            "default": false,
+            "title": "Mark Paired",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "device_key"
+        ],
+        "title": "DevicePairingStateRequest",
+        "type": "object"
+      },
+      "DevicePairingStateResponse": {
+        "properties": {
+          "account_created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Created At"
+          },
+          "first_device_paired_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Device Paired At"
+          },
+          "first_paired_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Paired At"
+          },
+          "previously_paired": {
+            "title": "Previously Paired",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "previously_paired"
+        ],
+        "title": "DevicePairingStateResponse",
         "type": "object"
       },
       "DeviceToolResultRequest": {
@@ -61652,7 +61829,7 @@
     },
     "/v1/dev/user/memories/vector/search": {
       "get": {
-        "description": "Search developer-readable default memory memory through hydrated vector candidates.\n\nThis narrow developer API vector endpoint fails closed unless the authenticated\nDeveloper API app/key has a verified memories.read scope and a persisted app/key\ndefault-read grant. Vector hits are hydrated through the universal repository\nagainst authoritative\n`users/{uid}/memory_items` before returning results, so stale Short-term and\nArchive remain unavailable by default.",
+        "description": "Search developer-readable default memory memory through hydrated vector candidates.\n\nBy default, keyword search covers the 32 newest old-format memories and vector search skips old-format memories.\n\nThis narrow developer API vector endpoint fails closed unless the authenticated\nDeveloper API app/key has a verified memories.read scope and a persisted app/key\ndefault-read grant. Vector hits are hydrated through the universal repository\nagainst authoritative\n`users/{uid}/memory_items` before returning results, so stale Short-term and\nArchive remain unavailable by default.",
         "operationId": "search_memories_vector_v1_dev_user_memories_vector_search_get",
         "parameters": [
           {
@@ -83172,6 +83349,94 @@
         "summary": "Get User Webhooks Status",
         "tags": [
           "v1"
+        ]
+      }
+    },
+    "/v1/users/devices/pairing-state": {
+      "post": {
+        "description": "Read or idempotently record server-side pairing state for a pendant device.",
+        "operationId": "device_pairing_state_v1_users_devices_pairing_state_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DevicePairingStateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevicePairingStateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Device Pairing State",
+        "tags": [
+          "users"
         ]
       }
     },

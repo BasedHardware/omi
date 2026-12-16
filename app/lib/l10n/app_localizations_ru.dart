@@ -15475,6 +15475,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Загрузки, ожидающие на сервере';
 
   @override
+  String get syncSectionUploaded => 'Загружено';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Ваше аудио в безопасности на устройстве или телефоне';
 
   @override

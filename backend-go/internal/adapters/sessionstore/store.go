@@ -25,6 +25,8 @@ type Store struct {
 	pool  *pgxpool.Pool
 	queue *queue.Store
 	Plans *PlanReader
+	// DisableAmbientIdleOnly restores the legacy lane-only claim order.
+	DisableAmbientIdleOnly bool
 	// ObserveCompleted receives newly committed successful units.
 	ObserveCompleted func(outcome string, count int)
 	// ReceiptCandidates runs after commit. A chunk can belong to several uploads,

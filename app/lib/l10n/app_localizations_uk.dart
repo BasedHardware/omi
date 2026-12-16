@@ -15462,6 +15462,9 @@ class AppLocalizationsUk extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Завантаження, що очікують на сервері';
 
   @override
+  String get syncSectionUploaded => 'Завантажено';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Ваше аудіо у безпеці на вашому пристрої або телефоні';
 
   @override

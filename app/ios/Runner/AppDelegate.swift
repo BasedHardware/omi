@@ -435,6 +435,23 @@ final class QuickActionsIconPatcher: NSObject {
           binaryMessenger: messenger
       )
       capturePolicyChannel?.setMethodCallHandler { call, result in
+          if call.method == "enterLockedPark" {
+              result(OmiBleManager.shared.enterLockedPark(call.arguments as? [String: Any] ?? [:]))
+              return
+          }
+          if call.method == "exitLockedPark" {
+              let files = OmiBatchAudioWriter.shared.exitLockedPark()
+              result(files.map { file in
+                  let receipt = file.appendingPathExtension("uploaded.json")
+                  return ["path": file.path, "receipt": (try? String(contentsOf: receipt, encoding: .utf8)) ?? ""]
+              })
+              return
+          }
+          if call.method == "claimLockedPark", let names = call.arguments as? [String] {
+              guard !OmiBatchAudioWriter.shared.lockedParkActive else { result(false); return }
+              OmiLockedParkUploader.shared.release(Set(names)) { result(true) }
+              return
+          }
           if call.method == "getRevision" {
               result(CaptureAdmissionPolicy.currentProcessRevision())
               return
@@ -805,6 +822,15 @@ final class QuickActionsIconPatcher: NSObject {
     // until the user foregrounds the app, and this is what they see then.
     sceneWindow?.rootViewController = notice
     sceneWindow?.makeKeyAndVisible()
+  }
+
+  override func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                            completionHandler: @escaping () -> Void) {
+    guard identifier == OmiLockedParkUploader.identifier else {
+      super.application(application, handleEventsForBackgroundURLSession: identifier, completionHandler: completionHandler)
+      return
+    }
+    OmiLockedParkUploader.shared.reconnect(completionHandler)
   }
 
   override func applicationDidEnterBackground(_ application: UIApplication) {

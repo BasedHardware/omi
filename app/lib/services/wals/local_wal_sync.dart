@@ -5,6 +5,7 @@
 // One ledger and one uploader is the contract that makes crash, retry and
 // account-change safe -- producers hand finished files to addExternalWal and
 // never upload, poll or delete audio on their own (CUSTODY.md).
+import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'package:omi/services/capture/local_stt_custody.dart';
 import 'package:omi/services/capture/transcription_allowance_cache.dart';
@@ -624,6 +625,29 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
 
   bool get fleetInventoryReady => _walReady.isCompleted && !_initialIndexAdmissionPending;
 
+  bool _reportedPendantWal(Wal wal, CaptureIntervals report) =>
+      wal.ownerUid == report.owner &&
+      wal.timerStart * 1000 >= report.consent &&
+      wal.storage == WalStorage.disk &&
+      !wal.playbackCopy &&
+      !wal.holdForUser &&
+      !wal.onDeviceOnly &&
+      wal.capturedOnDeviceOnly != true &&
+      (wal.deviceType == DeviceType.omi || (wal.deviceModel == 'Omi' && isMobileStandardBatchWal(wal)));
+
+  int? pendingPendantWals(CaptureIntervals report) => !fleetInventoryReady
+      ? null
+      : _wals.where((wal) => wal.status == WalStatus.miss && _reportedPendantWal(wal, report)).length;
+
+  void _observePendantWals(List<Wal> wals, {bool persisted = false, bool accepted = false}) {
+    final report = CaptureIntervals.active;
+    if (report == null || wals.isEmpty || !wals.every((w) => _reportedPendantWal(w, report))) return;
+    report.transfer(report.owner,
+        persisted: persisted ? wals.fold<int>(0, (n, wal) => n + wal.totalFrames) : 0,
+        attempts: persisted || accepted ? 0 : 1,
+        receipts: accepted ? wals.length : 0);
+  }
+
   /// Accumulated conversation IDs from completed batches during an ongoing sync.
   /// Accessible so that cancel can retrieve partial results.
   SyncLocalFilesResponse? _accumulatedResponse;
@@ -1005,6 +1029,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     await _evaluateRetentionPressure();
     await _saveWalsToFile(admittedGeneration);
     if (_isCurrent(admittedGeneration) && await hasDurableWal(wal, admittedGeneration: admittedGeneration)) {
+      _observePendantWals([wal], persisted: true);
       await _reportDurableBatchWal(wal, admittedGeneration);
     }
     _notifyUpdated(admittedGeneration);
@@ -2239,6 +2264,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       for (final wal in durableWals) {
         // Recorded before the in-memory copy is released; observational only.
         if (_isCurrent(generation)) {
+          _observePendantWals([wal], persisted: true);
           for (final payload in wal.data) {
             _durableFlushGeneration[payload] = generation;
           }
@@ -4408,6 +4434,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         try {
           result = await _uploadGate.upload(
             files,
+            onDispatch: () => _observePendantWals(batchWals),
             conversationId: batchWals.first.conversationId,
             captureEvidence: captureEvidenceUploadHeader(batchWals, files),
             recordingSessionId: batchWals.first.recordingSessionId,
@@ -4475,6 +4502,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           _notifyUpdated(generation);
         }
 
+        if (!result.keptOnDevice) _observePendantWals(batchWals, accepted: true);
         _clearRecoveryMarkers(batchWals, generation);
         onRecordingUploadAccepted?.call(batchWals.first.recordingSessionId);
         batchesCompleted++;
@@ -4835,6 +4863,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       clearEndTagForUncommittedPrefix(walToSync, _wals);
       final result = await _uploadGate.upload(
         [walFile],
+        onDispatch: () => _observePendantWals([walToSync]),
         conversationId: walToSync.conversationId,
         captureEvidence: captureEvidenceUploadHeader([walToSync], [walFile]),
         recordingSessionId: walToSync.recordingSessionId,
@@ -4896,6 +4925,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         });
         _notifyUpdated(generation);
       }
+      if (!result.keptOnDevice) _observePendantWals([walToSync], accepted: true);
       onRecordingUploadAccepted?.call(walToSync.recordingSessionId);
     } on SyncRateLimitedException {
       UploadTrace.instance.noteGate('rate_limited');

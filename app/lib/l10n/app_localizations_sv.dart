@@ -15443,6 +15443,9 @@ class AppLocalizationsSv extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Uppladdningar som väntar på servern';
 
   @override
+  String get syncSectionUploaded => 'Uppladdade';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Ditt ljud är säkert på din enhet eller telefon';
 
   @override

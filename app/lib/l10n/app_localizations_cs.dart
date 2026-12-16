@@ -15431,6 +15431,9 @@ class AppLocalizationsCs extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Nahrávky čekající na serveru';
 
   @override
+  String get syncSectionUploaded => 'Nahráno';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Váš zvuk je v bezpečí na vašem zařízení nebo telefonu';
 
   @override

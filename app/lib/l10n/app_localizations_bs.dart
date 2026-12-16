@@ -15457,6 +15457,9 @@ class AppLocalizationsBs extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Otpremanja koja čekaju na serveru';
 
   @override
+  String get syncSectionUploaded => 'Otpremljeno';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Vaš audio je siguran na vašem uređaju ili telefonu';
 
   @override

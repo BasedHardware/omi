@@ -108,6 +108,7 @@ void main() {
   late MobileBatchBuffer buffer;
   late MobileStandardBatch lane;
   late FakeVad vad;
+  final edges = <(String, DateTime?)>[];
   late List<Wal> published;
   var clock = DateTime.utc(2026, 10, 14);
   var uid = 'owner';
@@ -116,6 +117,7 @@ void main() {
   setUp(() async {
     directory = await Directory.systemTemp.createTemp('mobile_standard_batch_');
     published = [];
+    edges.clear();
     buffer = MobileBatchBuffer(directory: directory, publish: (wal) async => published.add(wal));
     vad = FakeVad();
     clock = DateTime.utc(2026, 10, 14);
@@ -123,6 +125,7 @@ void main() {
     state.resetForTest();
     lane = MobileStandardBatch(
         buffer: buffer,
+        onSilenceChanged: (id, at) => edges.add((id, at)),
         loadVad: () async => vad,
         freeDiskBytes: () async => 1 << 40,
         visibility: state,
@@ -375,6 +378,31 @@ void main() {
     expect(await MobileBatchFileCapGate.maxFileSeconds(readFlag: (_) async => true), 15);
     expect(await MobileBatchFileCapGate.maxFileSeconds(readFlag: (_) async => false), 60);
     expect(await MobileBatchFileCapGate.maxFileSeconds(readFlag: (_) async => throw StateError('offline')), 60);
+  });
+
+  test('VAD reports edges only, fences sessions and preserves frames across resumed speech', () async {
+    await enable();
+    final start = clock;
+    Future<void> frame(String id, int second, int value) async {
+      clock = start.add(Duration(seconds: second));
+      vad.value = value.toDouble();
+      expect(lane.route([value], codec: BleAudioCodec.opus, realtimeConsumer: false, recordingSessionId: id), true);
+      await lane.pendingInference;
+    }
+
+    await frame('a', 0, 1);
+    await frame('a', 1, 1);
+    await frame('a', 2, 0);
+    expect(edges, [('a', null)]);
+    await frame('a', 3, 0);
+    await frame('a', 4, 0);
+    await frame('a', 5, 1);
+    await frame('b', 8, 0);
+    await buffer.close();
+    expect(edges, [('a', null), ('a', start.add(const Duration(seconds: 1))), ('a', null)]);
+    expect(vad.calls, 7);
+    expect(published.expand((w) => readFrames(File('${directory.path}/${w.filePath}'))).expand((f) => f),
+        [1, 1, 0, 0, 0, 1, 0]);
   });
 
   test('VAD hangover prioritizes speech at two seconds without discarding padding', () async {
