@@ -29,6 +29,8 @@ MESSAGES = [{'role': 'system', 'content': 's' * 300}, {'role': 'user', 'content'
 
 def test_rate_cards_price_the_baseline_at_its_dearest_band():
     assert gateway.card_rates('gpt-6-luna') == pytest.approx((0.2, 0.9))
+    assert gateway.card_rates('omi:auto:memory-l1') == pytest.approx((0.2, 0.9))
+    assert gateway.card_rates('omi:auto:dream-verify') is not None
     assert gateway.card_rates('no-such-model') is None
 
 
@@ -71,8 +73,11 @@ def test_endpoints(tmp_path, monkeypatch):
     endpoint = gateway.resolve_endpoint('gateway', 'gpt-6-luna')
     assert endpoint.base_url == 'http://gateway.local:9080/v1' and endpoint.api_key == 'env-token'
     assert gateway.resolve_endpoint('vertex', 'gemini-3.8-flash').base_url.endswith('/v1')
+    assert gateway.resolve_endpoint('vertex', 'omi:auto:dream-verify').base_url.endswith('/v1')
     with pytest.raises(gateway.ClientConfigError):
         gateway.resolve_endpoint('vertex', 'gpt-6-luna')
+    with pytest.raises(gateway.ClientConfigError):
+        gateway.resolve_endpoint('vertex', 'omi:auto:memory-l1')
 
     token = tmp_path / 'token'
     token.write_text('file-token\n')
@@ -143,5 +148,7 @@ def test_gateway_http_chat_wire_format_and_usage(monkeypatch):
     assert seen['headers']['Authorization'] == 'Bearer tok'
     assert seen['headers']['X-Omi-Service-Caller'] == 'backend'
     assert seen['json']['messages'] == [{'role': 'system', 'content': 'sys'}, {'role': 'user', 'content': 'hi'}]
+    assert seen['json']['max_completion_tokens'] == gateway.MAX_OUTPUT_TOKENS
+    assert 'max_tokens' not in seen['json']
     assert resp.content == '{"items": []}'
     assert resp.usage_metadata == {'input_tokens': 420, 'output_tokens': 35}
