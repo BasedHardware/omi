@@ -15,6 +15,9 @@ class WalIndexInventory {
   final _indexedTokens = <int>{};
   var _nextToken = 0;
   ({String version, bool rebased})? legacySnapshot;
+
+  /// This ledger's last wal_index.sqlite commit (see WalFileManager.commitSqliteDelta).
+  ({int generation, bool rebased})? sqliteWriter;
   bool seedsExistingIndex = false;
   String? seedPath;
 

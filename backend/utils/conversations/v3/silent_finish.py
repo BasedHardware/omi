@@ -48,6 +48,16 @@ def rows_for_sources(uid, recordings, existing, planned):
                 'tile_state': 'done',
                 'data_protection_level': source.get('data_protection_level') or 'standard',
                 'private_cloud_sync_enabled': bool(source.get('private_cloud_sync_enabled')),
+                **(
+                    {'capture_time_trust': 'untrusted', 'clock': 'imported'}
+                    if source.get('capture_time_trust') == 'untrusted'
+                    else {}
+                ),
+                **(
+                    {'sync_clock_run': source['sync_clock_run']}
+                    if isinstance(source.get('sync_clock_run'), str) and source.get('sync_clock_run')
+                    else {}
+                ),
                 'v3_derived': True,
                 'manual_end': True,
                 'home_hidden': False,

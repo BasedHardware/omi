@@ -250,6 +250,69 @@ def approvals(*entries):
     ]
 
 
+class VerifyReadyTest(unittest.TestCase):
+    def setUp(self):
+        self.deployment = FakeLive(CANDIDATE).deployment()
+        self.deployment["spec"]["replicas"] = 2
+        self.deployment["status"].update(
+            observedGeneration=3, replicas=2, updatedReplicas=2, readyReplicas=2, availableReplicas=2,
+        )
+        owner = {"controller": True, "kind": "Deployment", "uid": "deploy-uid"}
+        sets = [
+            {
+                "metadata": {"uid": uid, "resourceVersion": "1", "ownerReferences": [owner]},
+                "spec": {"template": FakeLive(image).deployment()["spec"]["template"]},
+            }
+            for uid, image in (("new", CANDIDATE), ("old", BASELINE))
+        ]
+        self.pods = [self.pod("one"), self.pod("two")]
+        self.cluster = {"replicasets.apps": {"items": sets}, "pods": {"items": self.pods}}
+
+    def get(self, resource, *, namespace):
+        return self.cluster[resource]
+
+    def pod(self, name, uid="new"):
+        return {
+            "metadata": {
+                "name": name, "uid": name,
+                "ownerReferences": [{"controller": True, "kind": "ReplicaSet", "uid": uid}],
+            },
+            "spec": self.deployment["spec"]["template"]["spec"],
+            "status": {
+                "phase": "Running",
+                "containerStatuses": [{"name": "pusher", "imageID": CANDIDATE, "ready": True}],
+            },
+        }
+
+    def test_hpa_scale_down_passes_even_when_drain_required(self):
+        terminating = self.pod("three")
+        terminating["metadata"]["deletionTimestamp"] = "2026-12-16T10:23:31Z"
+        terminating["status"]["phase"] = "Succeeded"
+        self.pods.append(terminating)
+        for strict in (False, True):
+            with self.subTest(require_drained=strict):
+                identity = control.verify_ready(self, self.deployment, CANDIDATE, require_drained=strict)
+                self.assertEqual([pod["name"] for pod in identity["pods"]], ["one", "two"])
+
+    def test_terminating_old_pod_still_requires_drain(self):
+        terminating = self.pod("three", "old")
+        terminating["metadata"]["deletionTimestamp"] = "2026-12-16T10:23:31Z"
+        self.pods.append(terminating)
+        control.verify_ready(self, self.deployment, CANDIDATE)
+        with self.assertRaisesRegex(helper.Refused, control.OLD_PODS_DRAINING):
+            control.verify_ready(self, self.deployment, CANDIDATE, require_drained=True)
+
+    def test_active_old_pod_refuses(self):
+        self.pods.append(self.pod("three", "old"))
+        with self.assertRaisesRegex(helper.Refused, "pusher_replica_replacement_incomplete"):
+            control.verify_ready(self, self.deployment, CANDIDATE)
+
+    def test_pending_active_new_pod_refuses(self):
+        self.pods[0]["status"]["phase"] = "Pending"
+        with self.assertRaisesRegex(helper.Refused, "pusher_replica_replacement_incomplete"):
+            control.verify_ready(self, self.deployment, CANDIDATE)
+
+
 class ImageOnlyTest(unittest.TestCase):
     def setUp(self):
         self.fake = FakeLive()
@@ -497,6 +560,29 @@ class ImageOnlyTest(unittest.TestCase):
                 self.assertLess(incumbent["end"], candidate["start"])
                 self.assertEqual(incumbent["end"] - incumbent["start"], candidate["end"] - candidate["start"])
                 self.assertEqual(receipt["request_guard_metric"], control.request_guard.METRIC)
+
+    def test_request_drain_deadline_tracks_pod_grace_period(self):
+        self.ready.side_effect = helper.Refused(control.OLD_PODS_DRAINING)
+        with patch.object(control.time, "monotonic", side_effect=lambda: self.wall_time):
+            for grace in (360, 120):
+                with self.subTest(grace=grace):
+                    self.fake.target["spec"]["template"]["spec"]["terminationGracePeriodSeconds"] = grace
+                    start = self.wall_time
+                    with self.assertRaisesRegex(helper.Refused, control.OLD_PODS_DRAINING):
+                        control.wait_for_request_drain(self.live, self.fake.deployment(), BASELINE)
+                    self.assertEqual(self.wall_time - start, grace + 30)
+
+    def test_verify_serving_accepts_hpa_scale_but_rejects_template_drift(self):
+        before = control.state(self.live)
+        patched = self.fake.deployment()
+        self.fake.target["metadata"].update(generation=4, resourceVersion="12")
+        self.fake.target["spec"]["replicas"] = 4
+        identity = control.verify_serving(self.live, before, patched, BASELINE, {})
+        self.assertEqual(identity["generation"], 4)
+
+        self.fake.target["spec"]["template"]["spec"]["env"][0]["name"] = "DRIFT"
+        with self.assertRaisesRegex(helper.Refused, "deployment_template_changed_after_patch"):
+            control.verify_serving(self.live, before, patched, BASELINE, {})
 
     def test_candidate_sample_starts_after_terminating_incumbent_pods_drain(self):
         old_pods_drained = None

@@ -59,6 +59,12 @@ extension _WalIndexPersistence on LocalWalSyncImpl {
   Future<void> _writeIndexDelta(WalIndexDelta delta) async {
     // Hermetic tests and the kill switch take full snapshots; normal saves send deltas.
     final persist = _persistWalsOverride;
+    if (persist == null && WalFileManager.sqliteIndexActive) {
+      // wal_index.sqlite: one FULL-sync transaction per delta, no worker, no wals.json rewrite.
+      _indexInventory.sqliteWriter =
+          await WalFileManager.commitSqliteDelta(delta, _indexInventory.seedRow, _indexInventory.sqliteWriter);
+      return;
+    }
     if (persist != null || !await _deltaIndexAllowed) {
       final wals = [
         ..._retiredWals.where((w) => w.storage != WalStorage.mem),

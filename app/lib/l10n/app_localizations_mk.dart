@@ -15494,6 +15494,9 @@ class AppLocalizationsMk extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Подигнувања што чекаат на серверот';
 
   @override
+  String get syncSectionUploaded => 'Прикачени';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Вашето аудио е безбедно на вашиот уред или телефон';
 
   @override

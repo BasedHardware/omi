@@ -9,10 +9,20 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 has one 8 MiB process-local byte budget. Reuse requires both
 `PRIVATE_SYNC_INVENTORY_MANIFEST_BODY_CACHE_ENABLED` and
 `PRIVATE_SYNC_LISTED_MANIFEST_READ_ENABLED`, which default to true.
-Ordinary gapped playback inventory requires a unique current manifest,
-rechecks its generation and metageneration on every hit, and verifies its
-body, media binding and gap count before using frames. Fresh, strict and
-deadline-bound inventory reads bypass this cache. See the
+With `PRIVATE_SYNC_LISTED_BODY_REUSE_ENABLED` (default on), fresh, strict
+and deadline-bound pack inventory can also reuse verified encoded bodies.
+Each lookup requires this operation's unique custody manifest LIST result
+with the same owner, bucket, name, generation, metageneration, encryption
+and checksum. Decryption, checksum, frame, media and gap checks still run.
+Disabling the switch restores Pusher's conditional metadata GET on hits and
+the prior bypass for fresh, strict and deadline-bound inventory.
+
+`BATCH_COLDLINE_DECODE_REUSE_ENABLED` (default on) allows retained walks
+to reuse decoded length and hashes after a fresh versioned listing. The
+4 MiB process-local memo stores no audio. Overlaps, fragments and seal
+tail prechecks still require the live decode. Disabling
+`BATCH_SOURCE_VERIFIED_METADATA_REUSE_ENABLED` also restores metadata
+reloads. WAL release still requires a separate byte comparison. See the
 [rollout and readback runbook](../runbooks/private-sync-inventory-manifest-reuse.md).
 
 Four default-on Wave 1 controls cover playback LIST reuse, derived-bucket
@@ -406,3 +416,29 @@ No stage is a phone receipt. `omi_audio_raw_pack_exclusions_total{reason}` expos
 closed inventory exclusion reasons. See the
 [relay recovery note](./changes/2026-11-16-pusher-gap-recovery.md)
 for rollout and local verification.
+
+## Shadow custody comparison
+
+Listen samples private-cloud owners only when `LISTEN_PUSHD_ROUTE_MODE=shadow`
+and `LISTEN_PUSHD_MIRROR_PERCENT` is in (0, 100] (default 0). The primary stays
+on Python. Each successful primary connection gets a fresh random 128-bit
+`mirror_id` on `HOSTED_PUSHD_API_URL/v1/trigger/mirror`. Pushd registers this
+path only in shadow mode. It requires private-cloud settings (use live settings
+for the sample). Keep the existing internal shared-secret boundary. Never log
+headers. `X-Mirror-Owner` supplies the settings lookup and `X-Mirror-Key` is
+an ephemeral random 32-byte hex HMAC key.
+
+Listen queues at most 64 frames and 4 MiB per socket after primary sends.
+It forwards binary 100, 101, 103 and 104 unchanged, omits 102 and 105, and
+abandons samples on credential-bearing controls, overflow or transport failure.
+Pushd runs the session and F4 seals without sink workers or writes. Both sides
+hash the ordered concatenation of HMAC-SHA256(key, UTF-8 cid or empty),
+first sequence and sample count (two big-endian uint64s), raw PCM SHA-256
+and the first frame's gap flag (one byte). The chain resets on reconnect.
+
+Run `python scripts/join_custody_mirrors.py listen.txt pushd.jsonl` from backend
+on one matched interval of mirror events (listen text messages and pushd JSON).
+Include drops for investigation. Invalid, duplicate, incomplete or unequal
+evidence fails closed. Equal empty pairs are reported separately. Require 500 matched nonempty sockets, 50 with
+opcode 103 and 13 successful reconnects. A match compares accepted windows
+only. It says nothing about persistence or playback.

@@ -19,7 +19,7 @@
 {{- fail "the canary route admits only /v2/desktop/update-policy" }}
 {{- end }}
 {{- /* Units apid can load in --mode=read-only (cmd/apid --dump-routes --mode=read-only). */}}
-{{- $readOnlyUnits := list "action-items" "appscatalog" "chat-sessions" "conversations" "desktop" "edge" "entitlements" "folders" "goals" "insights" "memories" "review" "screen-frames" "staged-tasks" "telemetry" "updates" "user-content" "users" "synchttp-receipts-wait" "mcp-metadata" }}
+{{- $readOnlyUnits := list "action-items" "appscatalog" "chat-sessions" "conversations" "desktop" "edge" "entitlements" "folders" "goals" "insights" "memories" "review" "screen-frames" "staged-tasks" "telemetry" "updates" "user-content" "users" "synchttp-receipts-wait" "synchttp-status-poll" "mcp-metadata" }}
 {{- $allowlist := $canary.allowlist }}
 {{- if not (kindIs "slice" $allowlist) }}
 {{- fail "canary.allowlist must be a list of read-only units" }}
@@ -72,9 +72,9 @@
 {{- end }}
 {{- end }}
 {{- end }}
-{{- if has "synchttp-receipts-wait" $allowlist }}
+{{- if or (has "synchttp-receipts-wait" $allowlist) (has "synchttp-status-poll" $allowlist) }}
 {{- if not (and (has "APID_DATABASE_URL" $extraNames) (has "APID_DATABASE_IAM_AUTH" $extraNames)) }}
-{{- fail "canary.allowlist unit synchttp-receipts-wait requires APID_DATABASE_URL and APID_DATABASE_IAM_AUTH in canary.env" }}
+{{- fail "canary.allowlist units synchttp-receipts-wait and synchttp-status-poll require APID_DATABASE_URL and APID_DATABASE_IAM_AUTH in canary.env" }}
 {{- end }}
 {{- end }}
 {{- if ne (len (uniq $extraNames)) (len $extraNames) }}
@@ -167,7 +167,9 @@ spec:
       serviceAccountName: {{ $canary.serviceAccountName | quote }}
       {{- end }}
       automountServiceAccountToken: false
-      terminationGracePeriodSeconds: 35
+      # preStop's 25 s, then apid's shutdown (SHUTDOWN_SECONDS, 8 s by default) and the 2 s ops probe
+      # window, with margin (SCA-9167).
+      terminationGracePeriodSeconds: 45
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -213,6 +215,15 @@ spec:
           ports:
             - {name: http, containerPort: 8080}
             - {name: ops, containerPort: 9090}
+          lifecycle:
+            # The load balancer reaches pods through a standalone NEG: the endpoint is detached
+            # only after the pod starts terminating, 11.8-12.5 s per detach on 2026-12-15, and
+            # the load balancer is reprogrammed after that. apid stops accepting on SIGTERM, so
+            # without this sleep a request routed to a leaving pod got
+            # failed_to_connect_to_backend (2A rollback, SCA-9167). The pod keeps serving while
+            # it is detached; the sleep needs no shell in the image.
+            preStop:
+              sleep: {seconds: 25}
           readinessProbe:
             exec:
               command: ["/apid", "--probe", "/readyz"]

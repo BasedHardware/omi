@@ -4656,6 +4656,7 @@
     "finishBackToHome": "Zur Startseite",
     "conversationSummaryWhenItEnds": "Zusammenfassung, wenn dieses Gespräch endet",
     "deviceUploadsWaitingOnServer": "Uploads, die auf dem Server warten",
+    "syncSectionUploaded": "Hochgeladen",
     "deviceUploadsWaitingOnServerSubtitle": "Ihr Audio ist auf Ihrem Gerät oder Telefon sicher",
     "conversationSummaryThrough": "Zusammenfassung bis {time}",
     "conversationRecentTranscript": "Neuestes Transkript",

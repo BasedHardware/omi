@@ -15445,6 +15445,9 @@ class AppLocalizationsUr extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'اپ لوڈز سرور پر انتظار میں ہیں';
 
   @override
+  String get syncSectionUploaded => 'اپ لوڈ ہو گئیں';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'آپ کا آڈیو آپ کی ڈیوائس یا فون پر محفوظ ہے';
 
   @override

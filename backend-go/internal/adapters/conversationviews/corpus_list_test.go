@@ -66,7 +66,7 @@ func listShape(c corpusCase) bool {
 // TestCorpusList replays every other recorded list case through the handler: Home in every
 // mode, cursor pages, the scripts list and the archive, as Python answered each.
 func TestCorpusList(t *testing.T) {
-	replayCorpus(t, casesWhere(t, "conversations-read-*.json", listShape), false)
+	replayCorpus(t, casesWhere(t, "conversations-read-*.json", listShape))
 }
 
 // corpusMaxDocuments and corpusReadBudget are cmd/apid's OMI_LIST_READ_MAX_DOCUMENTS and
@@ -88,12 +88,18 @@ func corpusReadBudget(env map[string]string) time.Duration {
 // acceptedRefusals are recorded rows Python serves that Go refuses by design, each for one
 // named, counted reason: a UTF-16 multipart part Python's json.loads transcodes and Go does not
 // (unprovable); the list's batch-job admission read, not ported (admission_unread); a Home
-// cutoff Python certifies and creates on the read, a write (cutoff_missing).
+// cutoff Python certifies and creates on the read, a write (cutoff_missing); the deferred row
+// Python enriches on a plain open (enrichment_owed, TestDetailOpenEnrichmentOwed).
 var acceptedRefusals = map[string]string{
 	"conversations-read-detail-poll-unprovable-utf16": reasonUnprovable,
-	"conversations-read-scripts-unprovable":           reasonUnprovable,
-	"conversations-read-home-cutoff-absent-auto":      reasonCutoffMissing,
+	"conversations-read-detail-open-unprovable-utf16": reasonUnprovable,
+	enrichmentOwedCase:                           reasonEnrichmentOwed,
+	"conversations-read-scripts-unprovable":      reasonUnprovable,
+	"conversations-read-home-cutoff-absent-auto": reasonCutoffMissing,
 }
+
+// enrichmentOwedCase is TestDetailOpenEnrichmentOwed's case, derived from a recorded one.
+const enrichmentOwedCase = "conversations-read-detail-open-deferred-owed"
 
 // stays are the accepted refusals that keep the request on Python (conversations.ErrUnsupported):
 // a 503 without Retry-After.
@@ -263,7 +269,7 @@ func TestCursorLeverOff(t *testing.T) {
 func serveOnce(t *testing.T, c corpusCase) corpusReply {
 	t.Helper()
 	var reply corpusReply
-	t.Run(strconv.Itoa(len(c.When.Query)), func(t *testing.T) { reply = serveCase(t, c, false) })
+	t.Run(strconv.Itoa(len(c.When.Query)), func(t *testing.T) { reply = serveCase(t, c) })
 	if reply.status == 0 {
 		// serveCase skipped (no Firestore emulator or Redis): so does the caller.
 		t.Skip("serveCase skipped")

@@ -15472,6 +15472,9 @@ class AppLocalizationsNl extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Uploads die op de server wachten';
 
   @override
+  String get syncSectionUploaded => 'Geüpload';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Je audio is veilig op je apparaat of telefoon';
 
   @override

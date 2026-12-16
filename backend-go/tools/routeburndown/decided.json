@@ -13,7 +13,7 @@
     {"method": "GET", "path": "/v1/conversations", "unit": "conversations", "status": "in wave SCA-9191", "slice": 0.884,
      "note": "capture poll slice: statuses=in_progress&limit=1 (88.4% of list calls)",
      "rest": {"status": "ported, not at parity", "note": "no cursor, bookmark, headers, v3 Home"}},
-    {"method": "GET", "path": "/v1/conversations/{conversation_id}", "unit": "conversations", "status": "ported, not at parity", "note": "heals paid locks; starts enrichment on GET"},
+    {"method": "GET", "path": "/v1/conversations/{conversation_id}", "unit": "conversations", "status": "ported, not at parity", "note": "heals paid locks; starts enrichment on GET; the poll and the plain read are ported, the explicit open and translation stay on Python (SCA-9191, 2026-12-15)"},
     {"method": "GET", "path": "/v1/folders/{folder_id}/conversations", "unit": "folders", "status": "ported, not at parity", "note": "stored-row decode is stricter than Pydantic's lax bool: a row with has_photos: 1 is dropped where Python shows it; fix sized at 3 h, includes deleting the dead hidden() branch (SCA-9191, 2026-12-15)"},
     {"method": "GET", "path": "/v2/sync-local-files/{job_id}", "unit": "synchttp", "status": "not ported", "note": "Python bp_ poll writes; only bp_go_ planned (SCA-9171)"},
     {"method": "GET", "path": "/v1/users/me/subscription", "unit": "userstail", "status": "ported, not at parity", "note": "billing; GET writes; outside 48 h"},

@@ -12,8 +12,8 @@ the binary's own `--probe` command inside the container. With
 `podMonitoring.enabled` (prod), ops binds `0.0.0.0:9090` instead (read-only mode only; it serves
 `/healthz`, `/readyz` and `/metrics`, and the Service never publishes it), and a Managed Prometheus
 `PodMonitoring` scrapes `/metrics` every 15 s, labelled `service_name` and `revision` like
-workerd and pushd: two pods, one target each. The 35-second grace
-covers HTTP shutdown and the final ops shutdown. `trafficEnabled` stays false:
+workerd and pushd: six production pods, one target each. The 45-second grace
+covers the 25-second preStop, HTTP shutdown and the final ops shutdown. `trafficEnabled` stays false:
 the only traffic admission is the canary below. To return to dark idle, set
 `replicaCount=0`.
 
@@ -58,7 +58,7 @@ redisPasswordSecret: {name: prod-omi-backend-secrets, key: REDIS_DB_PASSWORD}
 redisPort: "13151"  # literal in every prod chart; the ConfigMap has no port key
 ```
 
-`values-prod.yaml` carries that wiring at two replicas with the canary enabled at
+`values-prod.yaml` carries that wiring at six replicas with the canary enabled at
 weight 0, and loads waves 2A to 2C (below). Release installs it only through
 `.github/workflows/gcp_backend.yml`:
 
@@ -68,7 +68,7 @@ weight 0, and loads waves 2A to 2C (below). Release installs it only through
 2. `mode=apid-install` with `apid_digest` checks that the image carries the admitted
    revision or backend-go tree and that the `prod-omi-apid` account exists, then runs
    `helm upgrade --install prod-omi-apid` with `--set canary.weight=0
-   --set trafficEnabled=false` after `values-prod.yaml`, and verifies 2/2 ready pods
+   --set trafficEnabled=false` after `values-prod.yaml`, and verifies 6/6 ready pods
    on that digest and the `prod-apid-neg` annotation. It changes no URL-map rule.
 3. `mode=apid-rollback` with `apid_helm_revision` restores an earlier weight-0 revision.
 
@@ -146,7 +146,7 @@ the canary and incumbent arms by backend service:
 | p99 latency | ≤ 1000 ms and ≤ max(1.25 × incumbent, incumbent + 50 ms) |
 | Parity (body and headers against Python, `scripts/parity`) | 0 mismatches; `Content-Type: application/json` |
 | Non-GET on the canary arm | 405, with an exception for OPTIONS at 200 or 400 |
-| Data | ≥ 60 min, ≥ 300 canary requests, ≥ 1 parity sample, else HOLD |
+| Data | ≥ 15 min (`ruling: R-20261215-01`), ≥ 300 canary requests, ≥ 1 parity sample, else HOLD |
 
 From that same load-balancer window, supply
 `canary.non_get` as `{"requests": 5, "status_405": 3, "options_status_200_or_400": 2}`.
@@ -169,7 +169,8 @@ at once. The planner verifies that destination at every stage.
 
 ### Python handler deletion readiness
 
-Once 100% has passed a full gate window and one more day without rollback,
+Once 100% has run 2 h clean (`ruling: R-20261215-01`; the gate's own window and request
+minimum are the physics clock, and the inverse stays one map write until the deletion merges),
 delete `get_desktop_update_policy_endpoint` (`@router.get("/v2/desktop/update-policy")`)
 in `backend/routers/updates.py`, with its `DesktopUpdatePolicyResponse` model
 and tests in `backend/tests/unit/test_desktop_updates.py`. Keep
@@ -180,7 +181,8 @@ Python handler is the inverse and must stay deployable.
 
 Ruling `event:ev-73f94d3ea8b259915710` (David, 2026-12-14T21:16Z): low-QPS read-only routes
 fast-track `10% for 1h, clean -> 100%`, batched by domain unit instead of one route through
-four stages. `waves.json` is the contract and `wave_plan.py` stages it (`test_wave_plan.py`).
+four stages. `ruling: R-20261215-01` (2026-12-15) cut that window to 15 minutes plus the wave's
+request minimum. `waves.json` is the contract and `wave_plan.py` stages it (`test_wave_plan.py`).
 update-policy keeps its own `canary.py` stages, and no wave may take its path.
 
 ### Where the 110 stand
@@ -279,7 +281,7 @@ builds and checks it (`urlmap.py`, `test_urlmap.py`).
     no request of such a shape arrives that Go would answer differently.
   - **Tests and samples.** A URL-map test holds a path with no query, so a predicated request gets
     no test; the bare path's test still asserts `backend`. Samples percent-encode names and values.
-  - **Regex is read, not emitted.** `resolve` reads a `regexMatch` already in the map. A wave route
+  - **Query and header regexes.** `resolve` reads a `regexMatch` already in the map. A wave route
     takes only `exactMatch` or `presentMatch`, and a map holding a `regexMatch` refuses to be
     sampled, so its dry diff and plans stop: no sampler can produce the requests a regex selects,
     and an unsampled rule would pass the checks unseen.
@@ -370,7 +372,8 @@ an `error`. `done.json` keeps the final operation for evidence.
    `"equivalent": true`.
 5. Apply, fenced by the fingerprint in `converted.json`: `write_map PUT converted.json`. A 412
    means someone else wrote the map; start again from step 1.
-6. Soak for 24 h against the prior day:
+6. Traffic-symmetry check for 15 min (`ruling: R-20261215-01`; the rollback in step 7 is one
+   PUT), against the same window of the prior day:
    - per-backend `loadbalancing.googleapis.com/https/request_count` and its 4xx/5xx share
      within range;
    - apid still receives exactly its staged routes (update-policy at 100%);
@@ -394,9 +397,10 @@ Each wave lists its whole cumulative `canary.allowlist`, and each is one path ru
 | 2B | `edge`, `entitlements`, `goals`, `insights` (loaded; none of its routes is in 2B), `staged-tasks`, `users`, `action-items`, `user-content`, `telemetry` | 30 | edge: `/v1/health` (GET, HEAD), `/v1/static-map`, `/v1/jit/knowledge-ledger/{prompt,mirror}-snapshot`, `/v1/jit/rollout-decision`, `/v1/jit/trigger-snapshot`, `/v1/proactivity/feed`, `/v1/flags`, `/v1/trends`, `/v1/frame-requests/temporary/*`; updates: `/v2/desktop/releases/*`; entitlements: `/v1/users/me/{paywall,trial,usage}`, `/v1/users/me/llm-usage/{top-features,total}`; goals: `/v1/goals/all`, `/v1/goals/canonical/list`, `/v1/daily-score`, `/v1/scores`; staged-tasks: `/v1/candidates/control`; users: `/v1/users/profile`, `/v1/users/available-languages`; action-items: `/v1/action-items/shared/*`; user-content: `/v1/daily-summaries/*`; telemetry: `/v1/announcements/{changelogs,features,general,all}` | (`/v1/knowledge-graph/canonical` and `/v1/telemetry/client/aggregates` are out: see below)
 | 2C | `review`, `chat-sessions`, `conversations` (loaded; none of its routes is in 2C) | 3 | `/v1/entities`, `/v1/review/changes`, `/v1/users/stats/chat-messages` (`/v1/conversations/count`, `/v1/conversations/hidden-noise-counts`, `/v2/desktop/messages/reconcile` and `/v1/review/open-loops` are out: see below) |
 | 2D | none | 9 (POST) | desktop: `/v2/agent/provision`, `/v2/agent/vm/stop-self`; edge: `/v1/jit/trigger-feedback`, `/v1/jit/proactivity/reservations`, `/v1/proactivity/items/*` (`{item_id}/outcomes`); staged-tasks: `/v1/staged-tasks/migrate`, `/v1/staged-tasks/migrate-conversation-items`, `/v1/action-items/restore-legacy-conversation-items`, `/v1/candidates/migrate-staged` |
-| receipts-wait | `synchttp-receipts-wait` | 1 (POST) | `/v2/sync-local-files/receipts/wait`, stages 0, 10, 50, 100 |
+| receipts-wait | `synchttp-receipts-wait` | 1 (POST) | `/v2/sync-local-files/receipts/wait`, stages 0, 10, 100 (the default; `ruling: R-20261215-01`) |
 | P1 | none (`conversations` already loads) | 1 | route rules only: `GET /v1/conversations` with `statuses` exact `in_progress`, `limit` exact `1` and `offset` exact `0` (the capture poll) |
 | P2 | none | 1 | route rules only: `GET /v1/conversations/{conversation_id}` with `status_poll` exact `1` (the detail status poll) |
+| status-poll | `synchttp-status-poll` | 1 | route rules only, [GET on complete Go Batch handles](#status-poll) |
 
 `GET /v1/conversations/count` left 2C on 2026-12-15 (SCA-9191). Go walks up to 2,000 candidate
 documents (`internal/adapters/conversationviews/collection.go` `Count`) and answers 503 past them
@@ -568,10 +572,11 @@ incumbent Cloud Run `backend` also reads. The chart accepts only these names (`c
 | 2D | as 2B | as 2C | Every 2D unit already loads for 2B and 2C; `migrate-staged`'s dry-run inventory reads tenant data. |
 | receipts-wait | 2B, plus `roles/cloudsql.instanceUser` on `prod-jobs` (held, condition `prod-jobs-only`), the IAM database user `apid-runtime@based-hardware.iam` (exists), and `apid-reader-grants.sql` applied for it (not observable at `ro-prod`) | 2C, plus `APID_DATABASE_URL=postgres://apid-runtime%40based-hardware.iam@172.25.29.2:5432/workerd?sslmode=require` and `APID_DATABASE_IAM_AUTH=true` | Postgres for Go Batch session status (`prod-jobs` private IP, IAM login, #28610), Redis (the existing refs: the `rl:sync_job_poll` counter, notes and wakes), the flag store (`receipt_long_poll`; off answers 404), and Firestore `sync_http_jobs` and `account_deletions` gets. There is no database password: the chart refuses one in the URL, and it requires `sslmode=require` or stricter. |
 
-**2A is cleared to the leaf** (2026-12-15T13:50Z): every route's Python path was read to its last
-store call and compared. It keeps two recorded departures from Python: U1 (503 with `Retry-After`
-where Python answers 404, only when GitHub fails and the shared 24 h last-known-good list is gone)
-and U11 (a final newline in a closed query value is 422, Python 200).
+**2A was read to the leaf** (2026-12-15T13:50Z): every route's Python path was read to its last
+store call and compared. Its clearance with U1 as a watched departure was withdrawn at 18:18Z: a
+departure that answers 5xx where Python does not is fixed before staging. U1 now matches Python (a
+failed refresh with no last-known-good list serves what it read, possibly nothing, for 60 s; SCA-9167),
+and U11 was never a departure (pydantic-core refuses a final newline too: 422 on both).
 **2C is cleared to the leaf** (2026-12-15T13:52Z) for its three routes (open-loops is out, see
 above). The record of both is `/Volumes/Ephemeral/scratch/go-flip/conv/ROUTE-SHAPES.md`.
 
@@ -604,6 +609,12 @@ BigQuery sink, 2026-12-14T15:00Z to 2026-12-15T15:00Z:
 that would leave any client family (mobile, macOS, Windows) without a recording route on Python
 does not stage until apid records activity.
 
+apid can record (SCA-9306), dark: with `APID_READONLY_ACTIVITY=on`, a read-only route that records
+in Python (`cmd/apid/python_activity.json`, `python_activity=records` in the inventory) writes the
+same fields under the same throttle (`cmd/apid/README.md`). Turning it on is a chart change (the
+template does not pass the variable) plus the `apidFirestoreWrite` grant W1 plans; until then the
+rule above holds.
+
 receipts-wait needs an apid image containing #28598 (the unit) and #28610 (the IAM login), and
 the grants applied. `values-prod.yaml` loads the unit, so an install from an image without
 them fails readiness and rolls back on its own, and so does an install before the grants.
@@ -635,7 +646,7 @@ marker, a get.
    block the 2B/2C install too. It is loaded in its own approved install.
 3. `omi-deployer` steps the map one stage at a time:
    `python3 wave_plan.py plan MAP.json --wave 2A --from-weight 0 --to-weight 10`, then `10 -> 100`
-   (receipts-wait: `10 -> 50 -> 100`).
+   (every wave, receipts-wait included: no intermediate rung, `ruling: R-20261215-01`).
    The plan refuses a skipped stage, drift, and a live rule that already names a wave path or sits
    under a wave `/*`. It also refuses any wave path that does not fall through to `backend`.
    `/v4/listen`, the sync service's rule and other services' rules are never touched.
@@ -649,7 +660,7 @@ header parity is the pre-merge parity suite's job (`scripts/parity`); the live g
 a wrong body served with the right status.
 
 At the `ro-prod` tier (`source ~/.local/bin/gcp-agent-env.sh ro-prod`), with a window that
-ended at least 5 minutes ago (60 minutes for a stage decision):
+ended at least 5 minutes ago (15 minutes for a stage decision, `ruling: R-20261215-01`):
 
 ```
 python3 wave_observe.py --wave 2A --weight 10 --start <UTC> --end <UTC> [--baseline PREVIOUS_OBS.json] > OBS.json
@@ -685,6 +696,36 @@ no automatic acceptance: the lead decides at stage time from the incumbent count
 overrides a 5xx, latency, method, parity or pod breach; each returns `ROLLBACK` to 0, and the
 inverse from any stage is `plan --to-weight 0`.
 
+**Pod replacement (SCA-9167).** The gate holds with `pods-replaced:<names>` when any apid pod
+was created after the window started: a pod swapped on the same revision shows in neither
+restarts nor revisions, and requests to the leaving pod may have failed. Restart the window from
+the replacement. `wave_observe.py` records each pod's `creationTimestamp` in `pods.created`, and
+the gate refuses an observation without it or without `window.start`.
+
+The wave 2A rollback (2026-12-15T17:39Z) came from one such swap: a cluster-autoscaler node
+scale-down deleted an apid pod, apid stopped accepting on SIGTERM, and the load balancer kept
+routing to it until the NEG detach finished (11.8 to 12.5 s per detach in the audit log), so one
+request got `503 failed_to_connect_to_backend`. The chart now sleeps 25 s in `preStop`, so a
+leaving pod serves until it is detached, and `terminationGracePeriodSeconds` is 45 (the sleep,
+apid's 8 s shutdown, the 2 s ops probe window and margin). apid pods have no node selector or
+spread constraint and land on any pool, so scale-downs of other workloads evict them; the PDB
+(`minAvailable: 1`) keeps one serving.
+
+The load-balancer side is not in this chart. Apply it only after an `apid-install` of this chart
+serves and every apid pod shows the `preStop` (`kubectl get pod -o jsonpath='{.spec.containers[0].lifecycle}'`),
+in this order, each with its rollback:
+
+| # | Change (David or Release; production infrastructure) | Rollback |
+| --- | --- | --- |
+| 0 | before either: `gcloud compute backend-services export custom-domains-api-omi-me-apid-49a4-be --global --destination=apid-be-before.yaml` | (the rollback source for 2) |
+| 1 | `gcloud compute backend-services update custom-domains-api-omi-me-apid-49a4-be --global --connection-draining-timeout=30` (now 0): requests already on a detaching endpoint finish instead of being cut | the same with `=0` |
+| 2 | optional: outlier detection on the same backend service (consecutive 5xx and gateway failures), so a failing endpoint is ejected between health checks | `gcloud compute backend-services import custom-domains-api-omi-me-apid-49a4-be --global --source=apid-be-before.yaml` |
+
+The health check (`prod-apid-healthcheck`, HTTP `/health` on 8080, 10 s interval, 2 failures)
+and the four zonal NEGs (`prod-apid-neg` in a, b, c, f, all attached) stay as they are. The GKE
+event "NEG is not attached to any BackendService with health checking" is the NEG controller's
+view of a backend service it did not create; it means only that no NEG readiness gate is added.
+
 **Volumes and what Logging keeps.** Logging keeps one in ten 2xx/3xx and 429 request entries and
 every other 4xx and 5xx: the `_Default` sink exclusions `cost-audit-alb-success-sample` (load
 balancer), `cost-audit-cloud-run-success-sample` (Cloud Run) and `cost-request-429-sample` drop the
@@ -698,26 +739,27 @@ paths). `dailyRequests` holds that volume, its 2xx/3xx share (`successes`) and i
 to 2026-12-15T15:00Z at `ro-prod`, one aggregate query that classifies each `backend` request by
 the waves' own rules and scanned 6.5 GB (about $0.04).
 
-**Request minimum per wave** (lead decision on SCA-9164, 2026-12-15). A stage needs
-`minCanaryRequests`: half the logged rows its first stage (10% for one hour) should show, from
-the wave's 24 h traffic as Logging keeps it (a tenth of the successes and 429s, every other error;
-`wave_plan.logged_daily`). It is at least 10 and at most 300; every other limit is unchanged.
+**Request minimum per wave** (lead decision on SCA-9164, 2026-12-15; window `ruling: R-20261215-01`).
+A stage needs `minCanaryRequests`: half the logged rows its first stage (10% for 15 minutes,
+canary.json's `minWindowMinutes`) should show, from the wave's 24 h traffic as Logging keeps it
+(a tenth of the successes and 429s, every other error; `wave_plan.logged_daily`). It is at least
+10 and at most 300; every other limit is unchanged. A stage that has not reached its minimum
+HOLDs until it does: the request count is the clock.
 
-| Wave | 24 h requests (sink) | 2xx/3xx | Logged rows a day | Expected in the 10% hour | Minimum |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 2A | 125,699 | 70,882 | 61,905 | 258 | 128 |
-| 2B | 1,717,692 | 1,714,604 | 174,548 | 727 | 300 |
-| 2C | 692 | 692 | 69 | 0.3 | refused, see below |
-| 2D | 29 | 29 | 3 | 0.01 | refused, see below |
-| receipts-wait | 2,238,272 | 2,237,942 (429s: 5) | 224,124 | 934 | 300 |
-| P1 | 2,691,485 | 2,691,464 | 269,167 | 1,122 | 300 |
-| P2 | 28,552 | 25,416 | 5,678 | 24 | 11 |
+| Wave | 24 h requests (sink) | 2xx/3xx | Logged rows a day | Expected in the 10% hour | Expected in 15 min | Minimum |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2A | 125,699 | 70,882 | 61,905 | 258 | 64 | 32 |
+| 2B | 1,717,692 | 1,714,604 | 174,548 | 727 | 182 | 90 |
+| 2C | 692 | 692 | 69 | 0.3 | 0.1 | refused, see below |
+| 2D | 29 | 29 | 3 | 0.01 | 0.003 | refused, see below |
+| receipts-wait | 2,238,272 | 2,237,942 (429s: 5) | 224,124 | 934 | 233 | 116 |
+| P1 | 2,691,485 | 2,691,464 | 269,167 | 1,122 | 280 | 140 |
+| P2 | 28,552 | 25,416 | 5,678 | 24 | 6 | 10 (floor; about 25 min) |
 
 2B's count includes `GET`/`HEAD /v1/health`, which the sink leaves out: 132,345, estimated from
-13,234 logged 200s and 5 errors. Every minimum but P2's (12 to 11) is unchanged: the earlier
-counts were themselves logged rows. A wave expecting fewer logged rows than the floor (2C, 2D)
-cannot be planned forward without `--accept-low-traffic "<who accepted>"`, which `plan` echoes on
-stderr for the stage receipt.
+13,234 logged 200s and 5 errors. A wave expecting fewer logged rows than the floor in a whole
+10% hour (2C, 2D) cannot be planned forward without `--accept-low-traffic "<who accepted>"`,
+which `plan` echoes on stderr for the stage receipt.
 
 **Latency cap per wave** (lead decision on SCA-9164, 2026-12-15). The p99 limit is
 `min(maxP99Ms, max(1.25 x incumbent, incumbent + 50 ms))` in the same window, so the ratio binds
@@ -835,6 +877,34 @@ write_map() {
    apid must pre-initialize its route/reason series), or has a series with fewer than two samples
    in the window, which `increase()` cannot count (`refusals-unsampled`). No flag accepts any of these: an unknown
    count is never read as zero.
+
+   **Drift while routed** (SCA-9167). Python reads the drift-list variables per request, so a
+   `backend` roll can break a wave that `plan` cleared. For a wave with backend preconditions
+   (2C, P1, P2, and the conversation waves), `wave_observe.py` reads the drift names on every
+   serving `backend` revision when it collects (only those names; a secret reference stays a
+   reference), and `gate` returns `ROLLBACK` on any refusal `plan` would make, reported as
+   `drift:<revision> (<precondition>): <variable> ...`. An observation without that read is refused.
+   The read is taken at collection, not throughout the window: a roll and roll-back inside one
+   window is not seen.
+
+   Nothing runs the gate after a wave reaches 100%. `wave_plan.py drift MAP.json --backend-env ENV.json`
+   checks every wave the live map routes above 0 against the serving backend and exits 1, naming
+   the wave, revision and variable, when one has drifted. Until a caller exists (Release's decision),
+   **re-check by hand at every `backend` promotion while any such wave is routed**, after the new
+   revision takes traffic, at `ro-prod`:
+
+   ```sh
+   gcloud compute url-maps describe custom-domains-49a4 --global --format=json > MAP.json
+   names="$(python3 wave_plan.py backend-env-names)"   # every wave's drift names
+   for REV in $(gcloud run services describe backend --region us-central1 --format=json \
+       | jq -r '.status.traffic[] | select(.percent > 0) | .revisionName'); do
+     gcloud run revisions describe "$REV" --region us-central1 --format=json \
+       | jq --arg r "$REV" --argjson n "$names" '{($r): [.spec.containers[0].env[] | select(.name as $x | $n | index($x))]}'
+   done | jq -s add > ENV.json
+   python3 wave_plan.py drift MAP.json --backend-env ENV.json
+   ```
+
+   Exit 1 means `plan --from-weight <stage> --to-weight 0` for each named wave, from a fresh describe.
 2. `ro-prod`: `gcloud compute url-maps describe custom-domains-49a4 --global --format=json > MAP.json`,
    then `python3 wave_plan.py current MAP.json --wave W` must print the stage you expect.
 3. `python3 wave_plan.py plan MAP.json --wave W --from-weight F --to-weight T > patch.json`. The
@@ -847,7 +917,7 @@ write_map() {
 6. `ro-prod`: describe again; `current` must print `T`.
 7. `ro-prod`, early read: about 5 minutes after the write ended (plus the 5-minute log lag),
    `wave_observe.py` over that short window and `gate`. `ROLLBACK` here acts at once (step 9).
-8. `ro-prod`, decision: after at least 60 minutes, `wave_observe.py` over the stage's window
+8. `ro-prod`, decision: after at least 15 minutes (`ruling: R-20261215-01`) and the wave's request minimum, `wave_observe.py` over the stage's window
    (`--baseline` the previous stage's OBS.json at 100%) and `gate`. `ADVANCE` means step 2 for
    the next stage; `HOLD` means wait and observe again; `SERVING` closes the wave.
 9. On `ROLLBACK`: `plan --from-weight T --to-weight 0 > inverse.json` from a fresh describe, and
@@ -858,3 +928,22 @@ result, with its `routes` levels and `accepted_unobserved`.
 
 Installs and rollbacks roll under live traffic (Prod wiring, above). They refuse only a release
 that would drop a unit a live route still needs.
+
+### status-poll
+
+SCA-9171 uses one anchored path regex and an exact GET method match. Before sending traffic,
+verify the serving digest and allowlist, confirm Go Batch admission is producing handles,
+and validate the candidate with `gcloud compute url-maps validate --global
+--load-balancing-scheme=EXTERNAL_MANAGED --source=PLAN.yaml` before the nonce-gated probe.
+The [URL map guide](https://cloud.google.com/load-balancing/docs/url-map-concepts) includes
+global external load balancers, while the [REST reference](https://cloud.google.com/compute/docs/reference/rest/v1/urlMaps)
+lists a narrower scope for path regexes. If validation fails, keep the weight at zero.
+A prefix would also move malformed handles. Only GET on a full lowercase 64-hex
+`bp_go_` handle, with or without a query, should reach apid. HEAD, DELETE, release-hold,
+malformed handles, Python jobs and receipt waits must retain their existing targets.
+
+The measured pre-admission baseline for Go handles was zero. The historical Python volume
+does not size this wave. Record the low-traffic acceptance when planning forward and use
+the standard 0 → 10 → 100 stages with a 15-minute window and at least 10 logged requests
+(ruling: R-20261215-01). Check the deletion gate hit share and errors. On regression,
+plan directly to zero. Python retains its session handler.

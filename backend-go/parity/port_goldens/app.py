@@ -607,10 +607,12 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
                 stack.enter_context(_csat_clock(csat, clock))
             if given.get('clock'):
                 stack.enter_context(_request_clock(clock))
-            stack.enter_context(_redis_outage(fake_redis) if given.get('redis_down') else nullcontext())
             stack.enter_context(measure(cost))
-            response = client.request(when['method'], when['path'], **request)
-            quiet = _quiesce(cost, baseline)
+            # The outage covers the request and its background work; the emitters read the
+            # fake afterwards, as they do for every other case.
+            with _redis_outage(fake_redis) if given.get('redis_down') else nullcontext():
+                response = client.request(when['method'], when['path'], **request)
+                quiet = _quiesce(cost, baseline)
             # Emitters finish before the frozen `time.time` is released: fakeredis stamps each
             # expiry on that clock, so a key written with a TTL reads as expired on the real one.
             emitted = {field: finish() for field, finish in finishers.items()}

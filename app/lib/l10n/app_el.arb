@@ -4656,6 +4656,7 @@
     "finishBackToHome": "Πίσω στην Αρχική",
     "conversationSummaryWhenItEnds": "Σύνοψη όταν τελειώσει αυτή η συζήτηση",
     "deviceUploadsWaitingOnServer": "Μεταφορτώσεις που περιμένουν στον διακομιστή",
+    "syncSectionUploaded": "Μεταφορτώθηκαν",
     "deviceUploadsWaitingOnServerSubtitle": "Ο ήχος σας είναι ασφαλής στη συσκευή ή στο τηλέφωνό σας",
     "conversationSummaryThrough": "Σύνοψη έως {time}",
     "conversationRecentTranscript": "Πρόσφατη απομαγνητοφώνηση",

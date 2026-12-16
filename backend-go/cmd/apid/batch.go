@@ -27,8 +27,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/privacywindow"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/telemetrystore"
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/usernotificationstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -37,16 +35,19 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/writeacct"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 const registrySeriesBudget = 10_000
 
 // batch owns the shared clients for one server lifetime, including partial boot.
 type batch struct {
-	jobs      *queue.Store
-	audioPool *pgxpool.Pool
-	mode      SelectionMode
-	secret    string
+	jobs          *queue.Store
+	audioPool     *pgxpool.Pool
+	uploadPool    *pgxpool.Pool
+	uploadObjects session.ObjectStore
+	mode          SelectionMode
+	secret        string
 	// cursorKey and cursorTTL sign the canonical graph's cursors as Python does.
 	cursorKey string
 	cursorTTL time.Duration
@@ -74,6 +75,9 @@ type batch struct {
 }
 
 func (b *batch) close() error {
+	if b.uploadPool != nil {
+		b.uploadPool.Close()
+	}
 	if b.audioPool != nil {
 		b.audioPool.Close()
 	}
@@ -136,8 +140,17 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 		return nil, err
 	}
 	b.metrics = prometheus.NewRegistry()
-	// Only listed routes are counted; every other request passes through unscoped.
-	meter, err := writeacct.New(b.metrics, writeEffects(opt.writes))
+	var records func(method, pattern string) bool
+	if readOnlyRecordingOn(opt.mode, os.Getenv) {
+		if records, err = b.readOnlyRecording(); err != nil {
+			return nil, err
+		}
+	}
+	// Only listed routes, and read-only routes that record, are counted; every other
+	// request passes through unscoped.
+	effects := writeEffects(opt.writes)
+	recordingEffects(effects, selected, records)
+	meter, err := writeacct.New(b.metrics, effects)
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +170,7 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	if _, err = rand.Read(salt); err != nil {
 		return nil, err
 	}
-	server, err := apix.New(apix.Config{ActivityHook: b.activityHook(opt.mode), RequestScope: meter.Scope, Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
+	server, err := apix.New(apix.Config{ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: meter.Scope, Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
 		LogSalt: salt, ShutdownTimeout: shutdown}, auth, b, b, b.metrics, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err
@@ -174,28 +187,6 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 		}
 	}
 	return server, nil
-}
-
-// activityHook is the admission hook for AuthWithActivityHooks routes. Route-scoped
-// serving records Python's platform and device activity with the same writer and Redis
-// throttle keys the telemetry routes use. Without Redis the throttle would admit every
-// request, so there is no hook and such a route does not mount. The local full-mode
-// proof only counts admissions, persisting no user hints.
-func (b *batch) activityHook(mode SelectionMode) apix.ActivityHook {
-	switch {
-	case mode == ModeRoutes && b.docs != nil && b.redis != nil:
-		activity := usernotificationstore.NewActivity(usernotificationstore.New(b.docs), b.redis, clock.System{}, slog.Default())
-		return func(ctx context.Context, a apix.Activity) {
-			if client, ok := telemetrystore.ClientActivity(a.AppPlatform, a.DeviceIDHash, a.AppVersion); ok {
-				activity.Record(ctx, admitted{ctx.Err, a.Tenant}, client)
-			}
-		}
-	case mode == ModeFull && os.Getenv("FIRESTORE_EMULATOR_HOST") != "":
-		counter := prometheus.NewCounter(prometheus.CounterOpts{Name: "omi_apid_emulator_activity_total", Help: "Activity admissions in the local full-mode proof."})
-		b.metrics.MustRegister(counter)
-		return func(context.Context, apix.Activity) { counter.Inc() }
-	}
-	return nil
 }
 
 // writeEffects lists what each listed route writes, primary effect first. Every route
@@ -228,7 +219,7 @@ func (a admitted) Tenant() string { return a.tenant }
 func (b *batch) configure(opts options) error {
 	for _, name := range opts.names {
 		switch name {
-		case "review", "chat-sessions", "conversations", "folders", "phone-calls", "screen-frames":
+		case synchttp.UploadName, "review", "chat-sessions", "conversations", "folders", "phone-calls", "screen-frames":
 			b.secret = os.Getenv("ENCRYPTION_SECRET")
 			if err := crypt.Check(b.secret); err != nil {
 				return err
@@ -287,6 +278,9 @@ func (b *batch) openSelected(startup context.Context, opt options, selected regi
 	}
 	audio := fullUnit("userstail") || slices.Contains(opt.names, synchttp.ReceiptsWaitName) ||
 		slices.Contains(opt.names, synchttp.StatusPollName)
+	if fullUnit(synchttp.UploadName) {
+		return b.openUploads(startup)
+	}
 	if audio || fullUnit("action-items") {
 		return b.openQueue(startup, audio)
 	}

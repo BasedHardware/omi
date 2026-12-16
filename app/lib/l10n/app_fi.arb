@@ -4656,6 +4656,7 @@
     "finishBackToHome": "Takaisin kotiin",
     "conversationSummaryWhenItEnds": "Yhteenveto, kun tämä keskustelu päättyy",
     "deviceUploadsWaitingOnServer": "Palvelimelle lähetetyt tiedostot odottavat",
+    "syncSectionUploaded": "Ladattu palvelimelle",
     "deviceUploadsWaitingOnServerSubtitle": "Äänityksesi ovat turvassa laitteella tai puhelimella",
     "conversationSummaryThrough": "Yhteenveto klo {time} asti",
     "conversationRecentTranscript": "Viimeisin litterointi",

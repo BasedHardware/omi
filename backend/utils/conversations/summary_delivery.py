@@ -26,7 +26,7 @@ from config.policy import FirstSummaryPolicy
 from utils.conversations.minimum_derived import intentional_short_clip_minimum, waive_short_clip_summary_debt
 from utils.conversations.processing_trigger import held_summary_active
 from utils.summary_quality import valid_title
-from utils.observability import batch_rollout
+from utils.observability import ambient as ambient_metrics, batch_rollout
 
 Row = dict[str, Any]
 PROJECTION_DEBT_ENV = 'SUMMARY_PROJECTION_DEBT_ENABLED'
@@ -714,6 +714,11 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
             processed=(
                 processed_latencies(finished, arrival, current) if rich and not existing.get('v3_derived') else None
             ),
+            ambient_seconds=(
+                ambient_metrics.summary_seconds({**existing, 'finished_at': finished}, current)
+                if rich and not existing.get('v3_derived')
+                else None
+            ),
             unsummarized=None if rich else 'discarded',
         )
     return None
@@ -803,6 +808,8 @@ def emit(receipt: Row | None) -> None:
         batch_rollout.observe_session(receipt['batch_rollout_session_ok'], 'ok')
     if receipt['present']:
         observe_processed(receipt['lane'], receipt.get('processed'))
+        if receipt.get('ambient_seconds') is not None:
+            ambient_metrics.END_TO_SUMMARY.observe(receipt['ambient_seconds'])
     elif receipt.get('unsummarized'):
         SETTLED_UNSUMMARIZED.labels(receipt['lane'], receipt['unsummarized']).inc()
 

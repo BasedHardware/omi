@@ -2043,7 +2043,6 @@ tests/unit/test_pipeline_lab_seed_realday.py	2.0
 tests/unit/test_pipeline_lab_speakers_bench.py	3.0
 tests/unit/test_pipeline_lab_speakers_local_stt.py	2.0
 tests/unit/test_pipeline_lab_speakers_peer.py	4.0
-tests/unit/test_pipeline_lab_speakers_public_bench.py	3.0
 tests/unit/test_pipeline_lab_speakers_scenario.py	4.0
 tests/unit/test_pipeline_lab_stage_queues.py	2.0
 tests/unit/test_pipeline_lab_stage_reuse.py	4.0
@@ -2149,6 +2148,7 @@ tests/unit/test_provision_monitoring_alerts.py	3.0
 tests/unit/test_provision_retry_cap_alert.py	3.0
 tests/unit/test_ptt_shadow_refund.py	11.0
 tests/unit/test_public_approved_apps_catalog_cache.py	9.0
+tests/unit/test_public_libri_speaker_gate.py	3.0
 tests/unit/test_public_shared_conversation_chat.py	7.0
 tests/unit/test_push_token_status_telemetry.py	2.0
 tests/unit/test_pushd_app_integrations.py	12.0

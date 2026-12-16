@@ -15434,6 +15434,9 @@ class AppLocalizationsFi extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Palvelimelle lähetetyt tiedostot odottavat';
 
   @override
+  String get syncSectionUploaded => 'Ladattu palvelimelle';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Äänityksesi ovat turvassa laitteella tai puhelimella';
 
   @override

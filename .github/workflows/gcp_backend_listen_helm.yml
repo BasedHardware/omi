@@ -191,14 +191,19 @@ jobs:
           service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
       - name: Set up gcloud
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
-      - name: Read Listen URL map, backend and NEG permissions
+      - name: Read Listen Compute and decision bucket permissions
         working-directory: .github/listen-canary-control/backend
+        env:
+          LISTEN_CANARY_DECISION_BUCKET: ${{ vars.LISTEN_CANARY_DECISION_BUCKET }}
         run: |
           set -euo pipefail
           code=0
           python3 -m scripts.listen_canary_permissions > "$RUNNER_TEMP/listen-canary-permissions.json" || code=$?
           {
             echo 'Production Listen canary IAM readback'
+            echo
+            echo 'The bucket-scoped row tests list and create. Unconditional grants appear there. Use the reviewed IAM bindings to assess object-prefix conditions.'
+            echo 'Overwrite requires create at bucket scope and delete at object scope. Use the operator records around the run to verify fixture existence.'
             echo
             echo '```json'
             cat "$RUNNER_TEMP/listen-canary-permissions.json"
@@ -954,6 +959,26 @@ jobs:
             --values-file ./backend/charts/backend-listen/${{ vars.ENV }}_omi_backend_listen_values.yaml \
             --namespace ${{ vars.ENV }}-omi-backend --deployment "${LISTEN_ACTIVE_RELEASE:-${LISTEN_RELEASE:-${{ vars.ENV }}-omi-backend-listen}}" \
             --external-secret ${{ vars.ENV }}-omi-backend-listen-private-env
+
+      # The jittered preStop drain closes Listen sockets over 20..260 s; the LB
+      # must keep a leaving endpoint's sockets that long (chart values comment,
+      # listen_canary_cloud.MIN_LB_DRAINING_SECONDS). Raise, never lower, the
+      # drain on both slots before any pod rolls: the weighted rollout requires
+      # slot B's settings to equal slot A's, and creates slot B from slot A.
+      # Every mode that rolls Listen pods runs it; rollback only warns, so a
+      # rollback gains no new failure mode.
+      - name: Enforce prod listen LB connection draining timeout
+        if: ${{ inputs.mode != 'evidence' && github.event.inputs.environment == 'prod' && ((github.event.inputs.mode || 'deploy') == 'deploy' || inputs.mode == 'weighted' || inputs.mode == 'image-only' || inputs.mode == 'rollback') }}
+        continue-on-error: ${{ inputs.mode == 'rollback' }}
+        env:
+          DRAINING_PROJECT: ${{ vars.GCP_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          python3 backend/scripts/ops/reconcile_listen_neg_zones.py --draining-only --min-draining-timeout 300 \
+            --project "$DRAINING_PROJECT" --backend-service custom-domains-api-omi-me-backend-listen-49a4-be
+          python3 backend/scripts/ops/reconcile_listen_neg_zones.py --draining-only --min-draining-timeout 300 \
+            --project "$DRAINING_PROJECT" --backend-service custom-domains-api-omi-me-backend-listen-slot-b-49a4-be \
+            --allow-missing
 
       - name: Load the pinned artifact action for in-job requests
         if: ${{ inputs.mode != 'evidence' && inputs.mode == 'weighted' }}

@@ -4656,6 +4656,7 @@
     "finishBackToHome": "Tilbake til Hjem",
     "conversationSummaryWhenItEnds": "Sammendrag når denne samtalen avsluttes",
     "deviceUploadsWaitingOnServer": "Opplastinger som venter på serveren",
+    "syncSectionUploaded": "Lastet opp",
     "deviceUploadsWaitingOnServerSubtitle": "Lyden din er trygg på enheten eller telefonen din",
     "conversationSummaryThrough": "Sammendrag til {time}",
     "conversationRecentTranscript": "Siste transkripsjon",

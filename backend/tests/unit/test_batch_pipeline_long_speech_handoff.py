@@ -73,7 +73,8 @@ async def test_unsupported_or_unknown_language_is_held_before_either_attempt_eve
     built, model, failures, saved = worker(language)
     store = MemoryStore()
     queue = Scheduler(store)
-    queue.enqueue(item('a'), time.time())
+    now = time.time()
+    queue.enqueue(replace(item('a'), capture_at=now - 10), now)
     with caplog.at_level(logging.INFO):
         await Pump(queue, built).run_once()
     assert model.transcribe.call_count == 0

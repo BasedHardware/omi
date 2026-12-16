@@ -75,7 +75,7 @@ REQUIRED_FIXES = (
     "b3e8f449964e0afd801305d5199fe7b9d9e784a2",  # #26249
 )
 ROLLOUT_TIMEOUT = 9600
-REQUEST_DRAIN_TIMEOUT = 150
+REQUEST_DRAIN_MARGIN_SECONDS = 30
 OLD_PODS_DRAINING = "pusher_previous_pods_draining"
 RECEIPT_ARTIFACT = "pusher-image-only-receipt"
 HELM_RECEIPT_ARTIFACT = "pusher-prod-deployment-receipt"
@@ -937,9 +937,8 @@ def deploy_status_report(*, strict):
 def verify_ready(cluster, deployment, image, *, name=TARGET, require_drained=False):
     """Judge readiness on the ReplicaSet the Deployment controller treats as new.
 
-    Pods of earlier ReplicaSets that are already terminating are ordinary draining
-    after `kubectl rollout status` succeeds; they are not counted. Active pods of an
-    earlier ReplicaSet, or any new pod that is not Running, still refuse.
+    Terminating pods can belong to earlier ReplicaSets or to the new one after
+    an HPA scale-down. Only active pods count toward readiness.
     """
     deployment_uid = version(deployment)[0]
     owned = [
@@ -956,21 +955,21 @@ def verify_ready(cluster, deployment, image, *, name=TARGET, require_drained=Fal
     pods = cluster.get("pods", namespace=NAMESPACE)["items"]
     new_pods = [pod for pod in pods if owned_by(pod, "ReplicaSet", {new_uid})]
     old_pods = [pod for pod in pods if owned_by(pod, "ReplicaSet", old_uids)]
+    new_active = [pod for pod in new_pods if not pod["metadata"].get("deletionTimestamp")]
     old_active = [pod for pod in old_pods if not pod["metadata"].get("deletionTimestamp")]
     replicas = deployment["spec"]["replicas"]
     require(
-        deployment["status"]["updatedReplicas"] == replicas == len(new_pods)
+        deployment["status"]["updatedReplicas"] == replicas == len(new_active)
         and not old_active
-        and all(
-            not pod["metadata"].get("deletionTimestamp") and pod["status"]["phase"] == "Running" for pod in new_pods
-        ),
+        and all(pod["status"]["phase"] == "Running" for pod in new_active),
         "pusher_replica_replacement_incomplete",
     )
+    # Only older ReplicaSets can serve a different image during the request window.
     require(not require_drained or not old_pods, OLD_PODS_DRAINING)
     repository, digest = image.split("@")
     return validate_live_identity(
         deployment,
-        {"items": new_pods},
+        {"items": new_active},
         namespace=NAMESPACE,
         repository=repository,
         digest=digest,
@@ -1012,17 +1011,14 @@ def verify_serving(live, before, changed, image, result):
         raise
     deployed = live.deployment()
     patched_uid = version(changed)[0]
-    # A replacement Deployment with the same image and generation is not the object
-    # this run patched; it must never read as PASS or REVERSED.
+    # HPA scaling bumps generation without changing the patched pod template.
     require(
         version(deployed)[0] == patched_uid == before["deployment"][0],
         "deployment_replaced_after_patch",
     )
     require(
-        deployed["metadata"]["generation"] == changed["metadata"]["generation"]
-        and image_of(deployed, TARGET) == image
-        and template_sha256(deployed) == template_sha256(changed),
-        "deployment_generation_changed_after_patch",
+        image_of(deployed, TARGET) == image and template_sha256(deployed) == template_sha256(changed),
+        "deployment_template_changed_after_patch",
     )
     identity = verify_ready(live, deployed, image)
     require(identity["deployment_uid"] == patched_uid, "deployment_replaced_after_patch")
@@ -1070,7 +1066,9 @@ def incumbent_requests(receipt, identity):
 
 def wait_for_request_drain(live, changed, candidate):
     """Exclude the previous ReplicaSet's terminating connections from the sample."""
-    deadline = time.monotonic() + REQUEST_DRAIN_TIMEOUT
+    # Kubernetes defaults an omitted pod termination grace period to 30 seconds.
+    grace = changed["spec"]["template"]["spec"].get("terminationGracePeriodSeconds", 30)
+    deadline = time.monotonic() + grace + REQUEST_DRAIN_MARGIN_SECONDS
     while True:
         current = live.deployment()
         require(

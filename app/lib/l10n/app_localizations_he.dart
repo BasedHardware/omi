@@ -15322,6 +15322,9 @@ class AppLocalizationsHe extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'העלאות שממתינות בשרת';
 
   @override
+  String get syncSectionUploaded => 'הועלו';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'האודיו שלך נשמר בבטחה במכשיר או בטלפון שלך';
 
   @override

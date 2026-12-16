@@ -32,35 +32,49 @@ func TestDetailQuery(t *testing.T) {
 	if result.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("invalid filter returned %d: %s", result.Code, result.Body.String())
 	}
-	query, refused := decodeDetail(apix.Input{
-		Path: func(string) string { return "note" }, Query: func(key string) []string { return url.Values{"include_discarded": {"false"}}[key] },
-		Header: func(string) string { return "" },
-	})
-	if refused == nil || refused.Status != http.StatusServiceUnavailable {
-		t.Fatalf("a detail read outside the served shapes decoded as %+v, %v", query, refused)
+	explicit := func(name string) string {
+		if name == "X-Omi-Recording-Detail" {
+			return "1"
+		}
+		return ""
 	}
-	for raw, want := range map[string]bool{
-		"status_poll=1&include_discarded=false":    true,
-		"status_poll=1&status_poll=1":              false,
-		"status_poll=0&source=omi":                 false,
-		"source=omi":                               false,
-		"status_poll=1&source=omi":                 true,
-		"status_poll=1&include_translations=false": false,
-		"status_poll=1&translation_cursor=x":       false,
+	for _, tc := range []struct {
+		raw          string
+		header       func(string) string
+		served, poll bool
+	}{
+		{"status_poll=1&include_discarded=false", nil, true, true},
+		{"include_discarded=false", nil, true, false},
+		{"source=omi", nil, true, false},
+		{"", explicit, false, false},
+		{"status_poll=1", explicit, true, true},
+		{"status_poll=1&status_poll=1", nil, false, false},
+		{"status_poll=0&source=omi", nil, false, false},
+		{"status_poll=1&source=omi", nil, true, true},
+		{"status_poll=1&include_translations=false", nil, false, false},
+		{"include_translations=false", nil, false, false},
+		{"status_poll=1&translation_cursor=x", nil, false, false},
 	} {
-		values, err := url.ParseQuery(raw)
+		values, err := url.ParseQuery(tc.raw)
 		if err != nil {
 			t.Fatal(err)
 		}
+		header := tc.header
+		if header == nil {
+			header = func(string) string { return "" }
+		}
 		query, refused := decodeDetail(apix.Input{
 			Path: func(string) string { return "note" }, Query: func(key string) []string { return values[key] },
-			Header: func(string) string { return "" },
+			Header: header,
 		})
-		if (refused == nil) != want {
-			t.Errorf("%s: served = %v, want %v", raw, refused == nil, want)
+		if (refused == nil) != tc.served || (refused != nil && refused.Status != http.StatusServiceUnavailable) {
+			t.Errorf("%s: served = %v (%v), want %v", tc.raw, refused == nil, refused, tc.served)
+			continue
 		}
-		if want && raw == "status_poll=1&include_discarded=false" &&
-			(query.ID != "note" || !query.StatusPoll || query.IncludeDiscarded == nil || *query.IncludeDiscarded) {
+		if tc.served && (query.ID != "note" || query.StatusPoll != tc.poll) {
+			t.Errorf("%s: decoded %+v", tc.raw, query)
+		}
+		if tc.raw == "include_discarded=false" && (query.IncludeDiscarded == nil || *query.IncludeDiscarded) {
 			t.Errorf("decoded %+v", query)
 		}
 	}

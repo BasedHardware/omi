@@ -141,10 +141,11 @@ func Unit(reader Reader, clk clock.Clock) apix.Unit {
 		Timeout: apix.TimeoutDefault, MaxBodyBytes: apix.BodyNone,
 		Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainConversations,
 	}
-	// The detail read never heals a locked row or enriches a deferred one: those requests stay
-	// on Python (ErrUnsupported), so the route is a pure read.
+	// The detail read never heals a locked row or enriches a deferred one: it refuses those rows
+	// (ErrUnsupported), so the route is a pure read.
 	detail := policy
 	detail.Effect = apix.EffectPureRead
+	detail.Headers = []string{explicitOpenHeader}
 	routes := append(collectionRoutes(reader, policy, clk), apix.Route{
 		Method: "GET", Pattern: "/v1/conversations/{conversation_id}", Policy: detail,
 		Handle: apix.Typed(decodeDetail, func(ctx context.Context, call apix.Call, query DetailRead) (json.RawMessage, error) {
@@ -158,14 +159,26 @@ func Unit(reader Reader, clk clock.Clock) apix.Unit {
 	return apix.Unit{Name: "conversations", Reasons: Reasons(), Routes: routes}
 }
 
-// detailShape admits only the status poll (status_poll=1, once) without on-open translation.
-// Python's other detail reads may enrich a deferred row (a write and an LLM call,
-// routers/conversations.py get_conversation_by_id) or write a first-open receipt, so they
-// stay on Python.
-func detailShape(in apix.Input) bool {
-	poll := in.Query("status_poll")
-	return len(poll) == 1 && poll[0] == "1" &&
-		len(in.Query("include_translations")) == 0 && len(in.Query("translation_cursor")) == 0
+// explicitOpenHeader is the phone app's explicit open of a conversation (X-Omi-Recording-Detail: 1).
+const explicitOpenHeader = "X-Omi-Recording-Detail"
+
+// detailShape admits the status poll (status_poll=1, once) and the plain read (no status_poll),
+// both without on-open translation, and the plain read only without X-Omi-Recording-Detail: 1.
+// That header is the phone app's explicit open, which writes a first-open receipt and starts
+// outline recovery (routers/conversations.py get_conversation_by_id), so it stays on Python by
+// route rule; translation runs an LLM pass and writes. A plain read of a row Python would
+// enrich is the store's refusal (enrichment_owed), decided from the row.
+func detailShape(in apix.Input) (poll, ok bool) {
+	if len(in.Query("include_translations")) != 0 || len(in.Query("translation_cursor")) != 0 {
+		return false, false
+	}
+	switch values := in.Query("status_poll"); {
+	case len(values) == 1 && values[0] == "1":
+		return true, true
+	case len(values) == 0:
+		return false, in.Header(explicitOpenHeader) != "1"
+	}
+	return false, false
 }
 
 func decodeDetail(in apix.Input) (DetailRead, *apix.Error) {
@@ -177,10 +190,11 @@ func decodeDetail(in apix.Input) (DetailRead, *apix.Error) {
 	if issue != nil {
 		return DetailRead{}, issue
 	}
-	if !detailShape(in) {
+	poll, ok := detailShape(in)
+	if !ok {
 		return DetailRead{}, &apix.Error{Status: 503, Reason: unavailable, Detail: "Conversation projection unavailable"}
 	}
-	query.IncludeDiscarded, query.StatusPoll = discarded, true
+	query.IncludeDiscarded, query.StatusPoll = discarded, poll
 	return query, nil
 }
 

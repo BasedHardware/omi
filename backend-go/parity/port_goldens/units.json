@@ -49,6 +49,41 @@
       "recoverable": false,
       "routes": [],
       "rules": []
+    },
+    "activity": {
+      "case_floor": 12,
+      "go_paths": [
+        "cmd/apid/activity.go",
+        "cmd/apidreplay/**",
+        "internal/adapters/usernotificationstore/activity.go",
+        "internal/platform/apix/admit.go"
+      ],
+      "kind": "http",
+      "lane": "apid-activity-hook",
+      "python_sources": [
+        "backend/utils/other/endpoints.py",
+        "backend/database/users.py",
+        "backend/database/redis_db.py",
+        "backend/utils/client_device.py"
+      ],
+      "routes": []
+    },
+    "updates-releases": {
+      "case_floor": 1,
+      "go_paths": [
+        "internal/api/updates/**",
+        "internal/adapters/updatesstore/**",
+        "internal/adapters/githubreleases/**"
+      ],
+      "kind": "http",
+      "lane": "apid-2a",
+      "python_sources": [
+        "backend/routers/firmware.py",
+        "backend/utils/github_releases.py"
+      ],
+      "recoverable": false,
+      "routes": [],
+      "rules": []
     }
   },
   "version": 1

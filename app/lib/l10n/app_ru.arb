@@ -4691,6 +4691,7 @@
     "finishBackToHome": "На главную",
     "conversationSummaryWhenItEnds": "Сводка появится, когда разговор закончится",
     "deviceUploadsWaitingOnServer": "Загрузки, ожидающие на сервере",
+    "syncSectionUploaded": "Загружено",
     "deviceUploadsWaitingOnServerSubtitle": "Ваше аудио в безопасности на устройстве или телефоне",
     "conversationSummaryThrough": "Сводка до {time}",
     "conversationRecentTranscript": "Последняя расшифровка",

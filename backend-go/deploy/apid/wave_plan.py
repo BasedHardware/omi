@@ -9,6 +9,7 @@ printed patch itself behind the map fingerprint.
   python3 wave_plan.py audit APID_ROUTES.json PYTHON_ROUTES.json
   python3 wave_plan.py values --wave 2A
   python3 wave_plan.py backend-env-names --wave W   # names to read on backend for a conversation-read wave
+  python3 wave_plan.py drift MAP.json --backend-env ENV.json   # routed waves vs the serving backend; exit 1 on drift
   python3 wave_plan.py current URLMAP.json --wave 2A
   python3 wave_plan.py plan URLMAP.json --wave 2A --from-weight 0 --to-weight 10
   python3 wave_plan.py gate OBSERVATION.json --wave 2A --revision <40 hex> --weight 10 [--accept-unobserved "GET /x" ...]
@@ -30,6 +31,7 @@ from __future__ import annotations
 import argparse
 from copy import deepcopy
 import json
+from datetime import datetime
 from pathlib import Path
 import re
 import sys
@@ -48,9 +50,15 @@ def stages(w: dict) -> tuple:
     return tuple(w.get('stages', CONTRACT['stages']))
 
 
-# The first stage's window: 10% for one hour. A wave needs half the requests that window
-# should see, between these bounds (lead decision on SCA-9164, 2026-12-15).
+# The first stage's window: 10% for canary.json's `minWindowMinutes` (15; ruling: R-20261215-01).
+# A wave needs half the requests that window should see, between these bounds (lead decision on
+# SCA-9164, 2026-12-15). A stage that has not reached its minimum holds until it does: the
+# request count is the clock, not the hour.
+FIRST_STAGE_WEIGHT = 0.10
 MIN_REQUESTS_FLOOR, MIN_REQUESTS_CEILING = 10, 300
+# A wave that cannot show the floor within an hour at 10% (the longest Tier-2 hold the ruling
+# allows) plans forward only with a named acceptance.
+LOW_TRAFFIC_HORIZON_MINUTES = 60
 
 
 # Logging keeps only this share of 2xx/3xx and 429 request entries (the `_Default` sink exclusions
@@ -67,14 +75,16 @@ def logged_daily(w: dict) -> float:
     return daily['count'] - (daily['successes'] + daily['throttled']) * (1 - LOGGED_SUCCESS_SHARE)
 
 
-def expected_requests(w: dict) -> float:
-    """Logged rows the 10% stage should show in one hour: what wave_observe.py can count."""
-    return logged_daily(w) / 24 * 0.10
+def expected_requests(w: dict, minutes: float | None = None) -> float:
+    """Logged rows the 10% stage should show in `minutes` (default: the gate's minimum window):
+    what wave_observe.py can count."""
+    minutes = SLO['minWindowMinutes'] if minutes is None else minutes
+    return logged_daily(w) / 24 * (minutes / 60) * FIRST_STAGE_WEIGHT
 
 
 def low_traffic(w: dict) -> bool:
-    """Below the floor no window can show a clean sample: plans need a named acceptance."""
-    return expected_requests(w) < MIN_REQUESTS_FLOOR
+    """Below the floor within an hour no window can show a clean sample: plans need a named acceptance."""
+    return expected_requests(w, LOW_TRAFFIC_HORIZON_MINUTES) < MIN_REQUESTS_FLOOR
 
 
 def slo(w: dict) -> dict:
@@ -90,7 +100,10 @@ def route_key(route: dict) -> str:
 
 def url_path(route: dict) -> str:
     """The URL-map path for a route: the exact pattern, or a reviewed `prefix/*` for a templated one."""
-    return route.get('urlPath', route['pattern'])
+    path = route.get('urlPath', route['pattern'])
+    if route.get('unit') == 'synchttp-status-poll' and (route['method'] != 'GET' or path != urlmap.STATUS_POLL):
+        raise ValueError('status-poll requires the reviewed GET handle regex')
+    return path
 
 
 def wave(name: str) -> dict:
@@ -260,6 +273,15 @@ def route_preconditions(w: dict) -> list[tuple[str, dict]]:
     return [(n, pre) for n, pre in CONTRACT.get('routePreconditions', {}).items() if keys & set(pre['routes'])]
 
 
+
+def _utc(value: str) -> datetime:
+    """An RFC 3339 time with a zone (Kubernetes and the window both write Z)."""
+    t = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    if t.tzinfo is None:
+        raise ValueError(f'{value!r} has no time zone')
+    return t
+
+
 def backend_env_names(w: dict) -> list[str]:
     """Every name the operator reads on the serving backend revisions for wave `w`'s drift check."""
     names = set()
@@ -299,13 +321,17 @@ def backend_drift(w: dict, backend_env: dict | None) -> tuple[list[str], list[st
     for revision, entries in sorted(backend_env.items()):
         allowed = {n for _, pre in pres for n in pre['backendEnv'].get('secretRefs', [])}
         # Cloud Run omits `value` for an empty plain variable: only `valueFrom` marks a reference.
+        # A name that flips between plain value and secret reference is drift, not a bad read: the
+        # gate rolls back and `drift` names it (panel F3, #28730). Neither side's value is read.
         secret = {e['name'] for e in entries if 'valueFrom' in e}
-        if secret - allowed or any('valueFrom' not in e and e['name'] in allowed for e in entries):
-            raise ValueError(f'{revision}: {sorted(secret - allowed) or sorted(allowed)}: a drift-list value is a '
-                             'plain {name, value}; a secretRefs name is its {name, valueFrom} reference; read no secret')
-        env = {e['name']: e.get('value', '') for e in entries if 'valueFrom' not in e}
-        if (set(env) | secret) - set(names):
-            raise ValueError(f'{revision}: names outside the drift list: {sorted((set(env) | secret) - set(names))}')
+        problems += [f'{revision}: {n} is a secret reference where Go reads a plain value; read no secret'
+                     for n in sorted(secret - allowed)]
+        problems += [f'{revision}: {n} is a plain value where a secret reference belongs; read no secret'
+                     for n in sorted({e['name'] for e in entries if 'valueFrom' not in e} & allowed)]
+        secret &= allowed
+        env = {e['name']: e.get('value', '') for e in entries if 'valueFrom' not in e and e['name'] not in allowed}
+        if {e['name'] for e in entries} - set(names):
+            raise ValueError(f'{revision}: names outside the drift list: {sorted({e["name"] for e in entries} - set(names))}')
         notes += [f'{revision}: {n} comes from a secret reference; not read' for n in sorted(secret)]
         for pname, pre in pres:
             rules, at = pre['backendEnv'], f'{revision} ({pname})'
@@ -330,6 +356,26 @@ def backend_drift(w: dict, backend_env: dict | None) -> tuple[list[str], list[st
     for pname, pre in pres:
         notes += [f'by hand ({pname}): {item}' for item in pre.get('byHand', [])]
     return problems, notes
+
+
+def wave_backend_env(w: dict, backend_env: dict) -> dict:
+    """`backend_env` cut to wave `w`'s drift names, so one dump read for several waves checks each."""
+    names = set(backend_env_names(w))
+    return {revision: [e for e in entries if e['name'] in names] for revision, entries in backend_env.items()}
+
+
+def routed_drift(snapshot: dict, backend_env: dict) -> dict:
+    """{wave: refusals} for every wave the live map routes above weight 0 whose backend
+    preconditions the serving backend no longer meets. Python reads these variables per request,
+    so a backend roll can break a routed wave between stage decisions (SCA-9167)."""
+    out = {}
+    for w in CONTRACT['waves']:
+        if not backend_env_names(w) or current_weight(snapshot, w['name']) == 0:
+            continue
+        problems, _ = backend_drift(w, wave_backend_env(w, backend_env))
+        if problems:
+            out[w['name']] = problems
+    return out
 
 
 def apid_compared_names(w: dict) -> list[str]:
@@ -382,7 +428,7 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffi
     if current_weight(snapshot, name) != from_weight:
         raise ValueError('the live wave differs from the expected stage')
     if to_weight > from_weight and low_traffic(w) and not low_traffic_accepted_by.strip():
-        raise ValueError(f'wave {name} expects {expected_requests(w):.1f} requests in its 10% hour, under the '
+        raise ValueError(f'wave {name} expects {expected_requests(w, LOW_TRAFFIC_HORIZON_MINUTES):.1f} requests in its 10% hour, under the '
                          f'floor of {MIN_REQUESTS_FLOOR}: plan it forward only with --accept-low-traffic "<who accepted>"')
     blocked = [f'{n}: {pre["blocked"]}' for n, pre in route_preconditions(w) if pre.get('blocked')]
     if to_weight > from_weight and blocked:
@@ -406,6 +452,13 @@ def plan(snapshot: dict, name: str, from_weight: int, to_weight: int, low_traffi
             matcher, routes(w), priority(name), description(name), to_weight, canary.INCUMBENT, canary.TARGET,
             guards(w), guard_priority(name))
         matchers[matchers.index(matcher)] = planned
+        if name == 'status-poll' and to_weight:
+            # The regex quota is shared across every path matcher on this URL map.
+            used = sum('regexMatch' in item for pm in matchers for rule in pm.get('routeRules', [])
+                       for match in rule['matchRules']
+                       for item in (match, *match.get('headerMatches', []), *match.get('queryParameterMatches', [])))
+            if used > 1:
+                raise ValueError('status-poll needs the URL map’s single regex slot')
         return {'fingerprint': snapshot['fingerprint'], 'pathMatchers': matchers,
                 'tests': urlmap.with_tests(snapshot.get('tests', []), canary.CONTRACT['host'], planned)}
     _path_mode(w)
@@ -582,6 +635,13 @@ def gate(observation: dict, name: str, revision: str, weight: int, accept_unobse
             thin.append(f'unpaired:{k}')
         elif level not in ('url', 'pattern'):
             raise ValueError(f'unknown parity level {level!r} for {k}')
+    if backend_env_names(w):
+        # The backend can roll inside the window: a drift-list variable that no longer holds what
+        # Go assumes rolls the stage back, like a 5xx. An unread backend is never read as clean.
+        if 'backend_env' not in observation:
+            raise ValueError(f'wave {name} has backend preconditions: the observation must carry `backend_env`, '
+                             'the drift names on every serving backend revision (wave_observe.py reads them)')
+        breaches += [f'drift:{p}' for p in backend_drift(w, wave_backend_env(w, observation['backend_env']))[0]]
     for pname, pre in route_preconditions(w):
         # Each counted refusal is a request Go declined where Python serves: any at all stops the
         # ramp (LANES.md); no flag accepts it.
@@ -608,8 +668,17 @@ def gate(observation: dict, name: str, revision: str, weight: int, accept_unobse
                         f'two samples in the window)')
         counts = seen['counts'].get(revision, {})
         thin += [f'refused:{k} ({counter} {canary._count(v)})' for k, v in sorted(counts.items()) if canary._count(v)]
+    # A pod created after the window started replaced one that served in it: the load balancer
+    # may have sent requests to the leaving pod, and the observation no longer describes one
+    # steady pod set. It holds as its own reason, whatever else the window shows (SCA-9167).
+    pods, start = observation.get('pods') or {}, (observation.get('window') or {}).get('start')
+    if (not isinstance(pods.get('created'), dict) or not start
+            or len(pods['created']) != canary._count(pods.get('pods', 0)) or not pods['created']):
+        raise ValueError('the observation must carry `window.start` and `pods.created` (wave_observe.py reads both)')
+    replaced = sorted(n for n, t in pods['created'].items() if _utc(t) > _utc(start))
+    if replaced:
+        thin.append(f'pods-replaced:{",".join(replaced)} (created after {start})')
     if 'maxPodRestarts' in limits:
-        pods = observation['pods']
         if canary._count(pods['restarts']) > limits['maxPodRestarts'] or (
                 canary._count(pods['max_memory_bytes']) > limits['maxMemoryRatio'] * canary._count(pods['memory_limit_bytes'])):
             breaches.append('pods')
@@ -726,7 +795,7 @@ def main(argv: list[str]) -> int:
     v = sub.add_parser('values')
     v.add_argument('--wave', required=True)
     n = sub.add_parser('backend-env-names')
-    n.add_argument('--wave', required=True)
+    n.add_argument('--wave', help='one wave; without it, every wave\'s drift names (for `drift`)')
     c = sub.add_parser('current')
     c.add_argument('snapshot', type=Path)
     c.add_argument('--wave', required=True)
@@ -756,6 +825,10 @@ def main(argv: list[str]) -> int:
     o = sub.add_parser('restore')
     o.add_argument('saved', type=Path)
     o.add_argument('live', type=Path)
+    x = sub.add_parser('drift', help='check every wave routed above 0 against the serving backend; exit 1 on drift')
+    x.add_argument('snapshot', type=Path)
+    x.add_argument('--backend-env', type=Path, required=True, metavar='ENV.json',
+                   help='{revision: [{name, value}]} of the drift names of every routed wave, on every serving revision')
     g = sub.add_parser('gate')
     g.add_argument('observation', type=Path)
     g.add_argument('--wave', required=True)
@@ -778,7 +851,12 @@ def main(argv: list[str]) -> int:
         if args.command == 'values':
             result = values(args.wave)
         elif args.command == 'backend-env-names':
-            result = backend_env_names(wave(args.wave))
+            result = (backend_env_names(wave(args.wave)) if args.wave else
+                      sorted({n for w in CONTRACT['waves'] for n in backend_env_names(w)}))
+        elif args.command == 'drift':
+            drift = routed_drift(json.loads(args.snapshot.read_text()), json.loads(args.backend_env.read_text()))
+            print(json.dumps({'clean': not drift, 'drift': drift}, indent=2))
+            return 1 if drift else 0
         elif args.command == 'current':
             result = {'wave': args.wave, 'weight': current_weight(json.loads(args.snapshot.read_text()), args.wave)}
         elif args.command == 'restore':

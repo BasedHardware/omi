@@ -7,6 +7,7 @@ A refused name, a failed create or a yield with no settled summary keeps the 409
 """
 
 import hashlib
+import math
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -23,6 +24,7 @@ UID = 'synthetic'
 OWNER = hashlib.sha256(UID.encode()).hexdigest()[:32]
 TASK = f'conversations-v3-{OWNER}-29953339'
 BUILDER = 'conversations-v3'
+_REAL_RECONCILE = service.reconcile
 
 
 class Tasks:
@@ -105,14 +107,17 @@ def continuations(tasks):
 
 
 @pytest.mark.asyncio
-async def test_a_settled_summary_then_a_spent_budget_recreates_the_task_now(monkeypatch, tasks):
+async def test_a_settled_summary_then_a_spent_budget_recreates_the_task_with_short_delay(monkeypatch, tasks):
     settles_then_yields(monkeypatch)
+    monkeypatch.setattr(triggers.time, 'time', lambda: 1700000000.2)
     before, continued, yielded = wakes('created'), deliveries('continued'), deliveries('budget_yield')
     response = await route.reconcile(route.ReconcileRequest(uid=UID), delivery(), _retry=0)
     assert response == {'outcome': 'continued'}
     (task,) = tasks.created
     assert task.queue == BUILDER and task.url == 'https://tasks.test' + triggers.RECONCILE_PATH
-    assert task.payload == {'uid': UID} and task.at is None  # due now, not after the queue's backoff
+    assert triggers.CONTINUATION_DELAY_SECONDS == 3
+    assert task.payload == {'uid': UID}
+    assert task.at == math.ceil(1700000000.2) + triggers.CONTINUATION_DELAY_SECONDS
     assert wake_attribution.name_class(task.name) == 'continue'
     assert wakes('created') == before + 1
     # The rollout's done check reads the delivery counter: a continued yield is not counted as a 409 yield.
@@ -262,12 +267,13 @@ def backlog(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_backlog_owner_gets_the_next_pass_at_once(tasks, backlog):
+async def test_a_backlog_owner_gets_the_next_pass_after_unwind_delay(monkeypatch, tasks, backlog):
+    monkeypatch.setattr(triggers.time, 'time', lambda: 1700000000.0)
     response = await route.reconcile(route.ReconcileRequest(uid=UID), delivery(), _retry=0)
     assert backlog.written == ['a']
     assert response == {'outcome': 'continued'}
     (task,) = tasks.created
-    assert task.payload == {'uid': UID} and task.at is None
+    assert task.payload == {'uid': UID} and task.at == 1700000000 + triggers.CONTINUATION_DELAY_SECONDS
     # The continuation is the next pass: it writes the next summary.
     response = await route.reconcile(route.ReconcileRequest(**task.payload), delivery(name=task.name), _retry=0)
     assert backlog.written == ['a', 'b']
@@ -288,14 +294,100 @@ async def test_an_end_that_lands_during_a_chain_is_written_by_the_next_pass(task
 
 
 @pytest.mark.asyncio
-async def test_a_backlog_on_the_user_lane_also_writes_the_end_first(monkeypatch, tasks, backlog):
+async def test_a_backlog_on_the_user_lane_writes_the_end_first_and_hands_background_to_builder(
+    monkeypatch, tasks, backlog
+):
     backlog.rows.append(owed('z', v3_derived=True, manual_end=True))
 
-    async def reconcile(uid, *, lane):
+    async def reconcile(uid, *, background=False, lane='background'):
         await service.drain_processing(uid, lane=lane)
         return 'committed'
 
     monkeypatch.setattr(service, 'reconcile', reconcile)
+    request = route.ReconcileRequest(uid=UID, lane='user')
+    assert await route.reconcile(request, delivery(queue=BUILDER + '-user'), _retry=0) == {'outcome': 'continued'}
+    assert backlog.written == ['z']
+    (task,) = continuations(tasks)
+    # Manual End settled; the yield happened on a background row, so continuation moves to conversations-v3.
+    assert task.queue == BUILDER and task.payload == {'uid': UID}
+    response = await route.reconcile(route.ReconcileRequest(**task.payload), delivery(name=task.name), _retry=0)
+    assert response == {'outcome': 'continued'}
+    assert backlog.written == ['z', 'a']
+
+
+@pytest.mark.asyncio
+async def test_a_user_lane_backlog_with_another_manual_end_continues_on_user_queue(monkeypatch, tasks, backlog):
+    backlog.rows.extend([owed('z1', v3_derived=True, manual_end=True), owed('z2', v3_derived=True, manual_end=True)])
+    # z1 takes 125s so checkpoint() on z2 raises PassBudgetSpent; z2 takes 40s so admit on 'a' raises.
+    backlog.steps.extend([(125, None), (40, None)])
+
+    async def reconcile(uid, *, background=False, lane='background'):
+        await service.drain_processing(uid, lane=lane)
+        return 'committed'
+
+    monkeypatch.setattr(service, 'reconcile', reconcile)
+    request = route.ReconcileRequest(uid=UID, lane='user')
+    assert await route.reconcile(request, delivery(queue=BUILDER + '-user'), _retry=0) == {'outcome': 'continued'}
+    assert backlog.written == ['z1']
+    (first,) = continuations(tasks)
+    assert first.queue == BUILDER + '-user' and first.payload == {'uid': UID, 'lane': 'user'}
+
+    # Second pass settles z2, then yields on background row 'a' -> hands back to builder queue without lane.
+    monkeypatch.setattr(pass_budget, 'monotonic', lambda: 0.0)
+    clock = {'now': 0.0}
+    monkeypatch.setattr(pass_budget, 'monotonic', lambda: clock['now'])
+
+    async def process(uid, row, token, **_):
+        seconds, result = backlog.steps.pop(0) if backlog.steps else (40, None)
+        clock['now'] += seconds
+        backlog.written.append(row['id'])
+        if result is None or result is True:
+            backlog.rows.remove(row)
+        return result
+
+    monkeypatch.setattr(service, '_process_leased', process)
+    assert await route.reconcile(
+        route.ReconcileRequest(**first.payload),
+        delivery(name=first.name, queue=BUILDER + '-user'),
+        _retry=0,
+    ) == {'outcome': 'continued'}
+    assert backlog.written == ['z1', 'z2']
+    second = continuations(tasks)[-1]
+    assert second.queue == BUILDER and second.payload == {'uid': UID}
+
+
+@pytest.mark.asyncio
+async def test_a_user_lane_yield_after_all_manual_ends_settled_hands_back_to_builder(monkeypatch, tasks, backlog):
+    backlog.rows[:] = [owed('z', v3_derived=True, manual_end=True)]
+    monkeypatch.setattr(service, '_after_summaries', AsyncMock(side_effect=pass_budget.PassBudgetSpent))
+
+    async def reconcile(uid, *, lane='background'):
+        await service.drain_processing(uid, lane=lane)
+        return 'committed'
+
+    monkeypatch.setattr(service, 'reconcile', reconcile)
+    request = route.ReconcileRequest(uid=UID, lane='user')
+    assert await route.reconcile(request, delivery(queue=BUILDER + '-user'), _retry=0) == {'outcome': 'continued'}
+    assert backlog.written == ['z']
+    (task,) = continuations(tasks)
+    assert task.queue == BUILDER and task.payload == {'uid': UID}
+
+
+@pytest.mark.asyncio
+async def test_a_user_lane_recursive_pass_yield_stays_on_user_queue(monkeypatch, tasks, backlog):
+    # Pass 0 settles a manual End (spending the 120 s budget) and finishes drain_processing (marking
+    # background_continuation=True), then recurses into _pass=1 (e.g. a mid-pass manual End arrived).
+    # Reconcile entry must reset background_continuation=False before its budget checkpoint so yielding
+    # on _pass=1 stays on conversations-v3-user instead of being misrouted to conversations-v3.
+    backlog.rows[:] = [owed('z', v3_derived=True, manual_end=True)]
+    backlog.steps.append((125, None))
+    monkeypatch.setattr(service, '_after_summaries', AsyncMock(return_value=None))
+
+    async def reconcile_with_recursion(uid, *, lane='background', _pass=0):
+        await service.drain_processing(uid, lane=lane)
+        return await _REAL_RECONCILE(uid, lane=lane, _pass=_pass + 1)
+
+    monkeypatch.setattr(service, 'reconcile', reconcile_with_recursion)
     request = route.ReconcileRequest(uid=UID, lane='user')
     assert await route.reconcile(request, delivery(queue=BUILDER + '-user'), _retry=0) == {'outcome': 'continued'}
     assert backlog.written == ['z']

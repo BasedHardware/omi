@@ -13,6 +13,9 @@ overlay:
     env:
       # SCA-6906: keep in sync with prod_omi_llm_gateway_values.yaml. Use 'off' to roll back.
       LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
+      # Margin 2026-12-10: conv-structure stays Standard-only (SCA-3599); only memory-l1 is a Flex-first lane.
+      # Rollback: 'off' (no Flex-first lane) here and in the chart.
+      LLM_GATEWAY_FLEX_FIRST_LANES: {value: 'omi:auto:memory-l1', category: rollout}
       # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
       FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
       OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
@@ -191,6 +194,8 @@ overlay:
           value: 'true'
         STT_LIVE_DEMAND_ENABLED:
           value: 'true'
+        LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT:
+          value: '1'
         STT_LIVE_DEMAND_UID_ALLOWLIST:
           value: vi7SA9ckQCe4ccobWNxlbdcNdC23
         STT_FAILOVER_RECOVERY_ENABLED:
@@ -682,10 +687,11 @@ overlay:
             version: '1'
           # SCA-2918 / #27655: locked-closure allowance owner list (owner tags, never in Git). Version 1 is `none`;
           # version 2 admits the first measured owner (David 2026-12-09: one owner first, then the rest); version 3 is
-          # version 2 plus one watch-high parked owner (David 2026-12-15, SCA-9095).
+          # version 2 plus one watch-high parked owner (David 2026-12-15, SCA-9095); version 4 is version 3 plus
+          # Support's parked account (Chief of Staff 2026-12-15 after #28497 24h clean check).
           CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
             secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
-            version: '3'
+            version: '4'
           CONVERSATIONS_V3_LIVE_RECAP_COHORT:
             secret: CONVERSATIONS_V3_LIVE_RECAP_COHORT
             version: '1'
@@ -737,10 +743,11 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
-          # #28424 step 1 (chief of staff, Dec 13): the 5 blocked paid owners, tags only. Widening is the
-          # chief's call after 24 h clean; see config/feature-flags.yaml. Roll back by setting the value to ''
-          # on all four services; never delete the line (Cloud Run keeps omitted env entries).
-          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997', category: rollout}
+          # #28424 step 1 (chief of staff, Dec 13): 5 blocked paid owners + step 2 (chief of staff, Dec 15):
+          # 20 accounts approved after #28532 + #28539 reached 100% and step 1 restored cleanly; tags only.
+          # See config/feature-flags.yaml. Roll back by setting the value to '' or the 5 step-1 tags on all
+          # four services; never delete the line (Cloud Run keeps omitted env entries).
+          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
           GO_BATCH_WORKERD_URL: &batch_workerd_url {value: 'https://workerd-intake.internal.omi.me', category: service_discovery}
           GO_BATCH_WORKERD_AUDIENCE: &batch_workerd_audience {value: 'https://workerd-intake.internal.omi.me', category: service_auth}
           GO_QUEUE_ERASE_URL: &go_queue_erase_url {value: 'https://workerd-erase.internal.omi.me/internal/v1/tenant-erase', category: service_discovery}
@@ -793,7 +800,7 @@ overlay:
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
           CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
-          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
+          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '40', category: config}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
           CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
@@ -1043,6 +1050,7 @@ overlay:
           POSTHOG_BILLING_API_KEY:
             value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y
             category: telemetry
+          POSTHOG_EXPERIMENT_CAPTURE_TOKEN: {value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y, category: telemetry}
           POSTHOG_CAPTURE_MARK_TOKEN:
             value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y
             category: telemetry
@@ -1267,10 +1275,11 @@ overlay:
             version: '1'
           # SCA-2918 / #27655: locked-closure allowance owner list (owner tags, never in Git). Version 1 is `none`;
           # version 2 admits the first measured owner (David 2026-12-09: one owner first, then the rest); version 3 is
-          # version 2 plus one watch-high parked owner (David 2026-12-15, SCA-9095).
+          # version 2 plus one watch-high parked owner (David 2026-12-15, SCA-9095); version 4 is version 3 plus
+          # Support's parked account (Chief of Staff 2026-12-15 after #28497 24h clean check).
           CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
             secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
-            version: '3'
+            version: '4'
           SONIOX_API_KEY:
             secret: SONIOX_API_KEY
             version: latest
@@ -1287,7 +1296,7 @@ overlay:
             secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
         env:
-          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997', category: rollout}
+          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
           GO_QUEUE_ERASE_URL: *go_queue_erase_url
@@ -1330,7 +1339,7 @@ overlay:
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
           CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
-          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
+          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '40', category: config}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
             value: 'off'
             category: rollout
@@ -1793,10 +1802,11 @@ overlay:
             version: '1'
           # SCA-2918 / #27655: locked-closure allowance owner list (owner tags, never in Git). Version 1 is `none`;
           # version 2 admits the first measured owner (David 2026-12-09: one owner first, then the rest); version 3 is
-          # version 2 plus one watch-high parked owner (David 2026-12-15, SCA-9095).
+          # version 2 plus one watch-high parked owner (David 2026-12-15, SCA-9095); version 4 is version 3 plus
+          # Support's parked account (Chief of Staff 2026-12-15 after #28497 24h clean check).
           CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
             secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
-            version: '3'
+            version: '4'
           SONIOX_API_KEY:
             secret: SONIOX_API_KEY
             version: latest
@@ -1844,7 +1854,7 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
-          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997', category: rollout}
+          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
           GO_QUEUE_ERASE_URL: *go_queue_erase_url
@@ -1895,7 +1905,7 @@ overlay:
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
           CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
-          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
+          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '40', category: config}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
           CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
@@ -2285,10 +2295,11 @@ overlay:
             version: '1'
           # SCA-2918 / #27655: locked-closure allowance owner list (owner tags, never in Git). Version 1 is `none`;
           # version 2 admits the first measured owner (David 2026-12-09: one owner first, then the rest); version 3 is
-          # version 2 plus one watch-high parked owner (David 2026-12-15, SCA-9095).
+          # version 2 plus one watch-high parked owner (David 2026-12-15, SCA-9095); version 4 is version 3 plus
+          # Support's parked account (Chief of Staff 2026-12-15 after #28497 24h clean check).
           CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
             secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
-            version: '3'
+            version: '4'
           SONIOX_API_KEY:
             secret: SONIOX_API_KEY
             version: latest
@@ -2320,7 +2331,7 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
-          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997', category: rollout}
+          SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS: {value: '144988748e30,4fc1c81dec47,51208b2f9f14,60042b92f4ef,6f7448c43997,a51c48f2a8f8,acc2a439380c,16b95f63cedb,3c4a97b36c31,955b3cdff427,709b41fce377,6c08ff7f6140,2126f5f577bd,3246b680ba8d,a4e883cb3050,8de2435db591,ab580d653483,f0778454fe1b,5d200d37ca9b,b14391e8ceee,be45ebc2bdeb,6169c1425a5f,2b2c9d31b04e,4d2428fab5ff,657d4fbd775f', category: rollout}
           # SCA-7791: progressive stuck-defer backoff rolled back after its first 6 h window: done/processed fell
           # below baseline. Keep an explicit 'false'; deleting the line would leave the served 'true' in place.
           ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF: {value: 'false', category: rollout}
@@ -2356,7 +2367,7 @@ overlay:
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
           CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '16', category: config}
-          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
+          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '40', category: config}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'off', category: ops_kill}
           # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
           CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
@@ -2442,8 +2453,10 @@ overlay:
           # RAMP_STEP_15K, weekday-matched Firestore stop +$50/day. Rollback: RATE back to '5000'.
           # 25000 step 2026-12-15 (SCA-8765; David Zhang anx event:ev-215d4e39d6b1d27f145d): guard
           # RAMP_STEP_25K, weekday-matched Firestore stop +$50/day. Rollback: RATE back to '15000'.
+          # Closed 2026-12-16 (SCA-8765 stop rule): guard 02:25Z tripped firestore_gt_100_over_baseline
+          # (+$119.46/day over $622.31/day). Reopen: STATE back to open after a new GO.
           BATCH_PIPELINE_BACKLOG_RELEASE_WRITER: {value: enabled, category: config}
-          BATCH_PIPELINE_BACKLOG_RELEASE_STATE: {value: open, category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_STATE: {value: closed, category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '25000', category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS: {value: '0', category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_MODE: {value: all, category: config}
@@ -2756,6 +2769,8 @@ overlay:
             secret: REDIS_DB_PASSWORD
             version: latest
         env:
+          # SCA-9328 stop bound 2026-12-16: 64800 stalled the 03:00Z cohort and starved later cohorts; 7200 until the recap throughput fix lands.
+          DAILY_SUMMARY_COHORT_MAX_AGE_SECONDS: {value: '7200', category: config}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}

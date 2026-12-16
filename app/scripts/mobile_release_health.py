@@ -15,7 +15,7 @@ Three layers, evaluated deterministically with zero third-party dependencies:
    - Require Firebase Android fatal and ANR reads, including NDK signals.
    - Thin-sample admission (`stage="admit"`): allows initial production admission when
      Play Vitals has <20 users yet (upstream CI smoke in `mobile-app-checks.yml`
-     gates the build before upload). Clean thin hops can advance at the train deadline.
+     gates the build before upload). Later hops require at least 20 Play Vitals users.
    - Any thin window (<20 users) whose observed crash/ANR rate is already above
      the absolute floor halts admission and holds hops, even when another
      window is eligible and calm.
@@ -293,15 +293,23 @@ class PlayVitalsClient:
         if body is not None:
             headers["Content-Type"] = "application/json"
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                raw = resp.read().decode()
-                return json.loads(raw) if raw else {}
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")[:300]
-            raise ReleaseHealthError(f"Play Vitals HTTP {exc.code} on {path}: {detail}") from exc
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-            raise ReleaseHealthError(f"Play Vitals request failed on {path}: {exc}") from exc
+        retry = method == "GET" or (method == "POST" and path.endswith(":query"))
+        while True:
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    raw = resp.read().decode()
+                    return json.loads(raw) if raw else {}
+            except urllib.error.HTTPError as exc:
+                if retry and exc.code in (502, 503, 504) and not (exc.headers or {}).get("Retry-After"):
+                    retry = False
+                    exc.close()
+                    LOGGER.warning("Play Vitals HTTP %s, retrying the read once", exc.code)
+                    time.sleep(2)
+                    continue
+                detail = exc.read().decode("utf-8", errors="replace")[:300]
+                raise ReleaseHealthError(f"Play Vitals HTTP {exc.code} on {path}: {detail}") from exc
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+                raise ReleaseHealthError(f"Play Vitals request failed on {path}: {exc}") from exc
 
     def metric_set(self, name: str) -> dict[str, Any]:
         return self._request("GET", f"/{name}")
@@ -760,11 +768,17 @@ def check_play_vitals(
         issue_error = ""
     try:
         daily_stats, hourly_stats, _ = fetch_play_vitals_stats(client)
+        quiet = not issues and all(
+            value in (None, 0)
+            for row in (daily_stats.get(build), hourly_stats.get(build)) if row
+            for value in (row.crash_rate, row.anr_rate)
+        )
         rates = judge_play_vitals(
             daily_stats, hourly_stats, build, stage=stage, baseline_build=baseline_build,
             issues_fetcher=lambda _: issues[:3],
         )
     except Exception as exc:
+        quiet = False
         rates = CheckResult("play_vitals", "hold", f"Play Vitals read error ({exc})")
     if native:
         hit = native[0]
@@ -778,7 +792,7 @@ def check_play_vitals(
         return CheckResult("play_vitals", "halt" if rates.action == "halt" else "hold",
                            f"{issue_error}. {rates.reason}", {"thin_only": False})
     return CheckResult("play_vitals", rates.action, f"{rates.reason} (errorIssues: {len(issues)}, native: 0)",
-                       {**rates.details, "issues_checked": len(issues)})
+                       {**rates.details, "issues_checked": len(issues), "quiet": quiet})
 
 
 # -------------------------------------------------------- Crashlytics exports
@@ -812,8 +826,56 @@ def _query_crashlytics(proj: str, sql: str, env: Mapping[str, str]) -> list[dict
     return out
 
 
+def _known_1795_sherpa_install(query: Callable[[str, str], list[dict[str, Any]]], native: int) -> bool:
+    """Prove the original two aborts and all 1795 fatals belong to one prior incident.
+
+    Resolve identity inside BigQuery. Missing history, a different stack or a
+    second installation/account must leave the native veto in force.
+    """
+    sql = """
+        WITH evidence AS (
+          SELECT installation_uuid AS install, NULLIF(user.id, '') AS account,
+                 application.build_version AS build, event_timestamp,
+                 is_fatal OR error_type='FATAL' AS fatal,
+                 IFNULL(issue_id='0ed4c7d4f8bb92cea9674e95511fa2c8'
+                   AND device.model='SM-F741U' AND operating_system.display_version='17'
+                   AND blame_frame.symbol='SherpaOnnxOfflineSpeakerDiarizationProcessWithCallbackNoArg'
+                   AND (SELECT COUNT(*) FROM UNNEST(threads) t WHERE t.crashed)=1
+                   AND EXISTS (SELECT 1 FROM UNNEST(threads) t, UNNEST(t.frames) f
+                               WHERE t.crashed AND t.signal_name='SIGABRT'
+                                 AND REGEXP_EXTRACT(f.library, r'[^/!]+$')='libsherpa-onnx-c-api.so'
+                                 AND f.symbol='SherpaOnnxDecodeOfflineStream'), FALSE) AS matches_stack
+          FROM `based-hardware.firebase_crashlytics.com_friend_ios_ANDROID_REALTIME`
+          WHERE event_timestamp >= TIMESTAMP '2026-12-14 00:00:00+00'
+            AND application.build_version IN ('1771', '1795')
+        ), affected AS (
+          SELECT DISTINCT install FROM evidence WHERE build='1795' AND fatal
+        )
+        SELECT COUNT(DISTINCT install) AS installs, COUNT(DISTINCT account) AS accounts,
+               COUNT(DISTINCT IF(build='1771',account,NULL)) AS prior_accounts,
+               COUNTIF(build='1771' AND fatal AND matches_stack) AS prior_matches,
+               COUNTIF(build='1795' AND fatal AND (NOT matches_stack OR NULLIF(install,'') IS NULL)) AS other_fatals,
+               COUNTIF(build='1795' AND fatal) AS events,
+               COUNT(DISTINCT IF(build='1795' AND fatal AND
+                 TIMESTAMP_TRUNC(event_timestamp, SECOND) IN (TIMESTAMP '2026-12-16 09:18:07+00', TIMESTAMP '2026-12-16 09:19:27+00'),
+                 TIMESTAMP_TRUNC(event_timestamp, SECOND), NULL)) AS anchors
+        FROM evidence
+        WHERE install IN (SELECT install FROM affected) OR (build='1795' AND fatal)
+    """
+    try:
+        (row,) = query("based-hardware", sql)
+        return (
+            int(row["installs"]) == int(row["accounts"]) == int(row["prior_accounts"]) == 1
+            and int(row["anchors"]) == 2 and int(row["prior_matches"]) > 0
+            and int(row["events"]) >= native and int(row["other_fatals"]) == 0
+        )
+    except Exception:
+        return False
+
+
 def check_android_crashlytics(
     build: str, *, stage: str, baseline_build: str | None, env: Mapping[str, str],
+    play_quiet: bool = False,
     bq_query: Callable[[str, str], list[dict[str, Any]]] | None = None,
 ) -> CheckResult:
     """Check native signals directly, even if the candidate has no session row yet."""
@@ -853,11 +915,20 @@ def check_android_crashlytics(
         FROM sessions FULL JOIN errors USING (build)
     """
     try:
-        rows = bq_query(project, sql) if bq_query else _query_crashlytics(project, sql, env)
+        query = bq_query or (lambda proj, statement: _query_crashlytics(proj, statement, env))
+        rows = query(project, sql)
         stats = {str(r["build"]): r for r in rows}
         candidate = stats.get(build)
+        incident = ""
         if candidate and int(candidate["native_fatals"]):
-            return CheckResult("crashlytics_bq", "halt", f"Android {build}: Crashlytics NDK fatal")
+            if not (
+                project == "based-hardware" and build == "1795" and stage == "hop" and play_quiet
+                and str(candidate.get("fatal_installs")) == "1"
+                and _known_1795_sherpa_install(query, int(candidate["native_fatals"]))
+            ):
+                return CheckResult("crashlytics_bq", "halt", f"Android {build}: Crashlytics NDK fatal")
+            # Retain the raw fatal install in the ordinary rate gate below.
+            incident = "known Sherpa recurrence on one install, "
         if not rows or int(rows[0]["age_minutes"]) > 120:
             return CheckResult("crashlytics_bq", "hold", "Android Firebase exports unavailable or stale")
         n = int(candidate["installs"]) if candidate else 0
@@ -879,8 +950,8 @@ def check_android_crashlytics(
                 breaches.append(f"{metric}={count}/{n}")
         if breaches:
             return CheckResult("crashlytics_bq", "halt" if n >= CRASHLYTICS_MIN_SESSIONS else "hold",
-                               f"Android {build} Firebase breach: {', '.join(breaches)}", details)
-        return CheckResult("crashlytics_bq", "proceed", f"Android {build}: no NDK or ANR breach ({n} installs)", details)
+                               f"Android {build} {incident}Firebase breach: {', '.join(breaches)}", details)
+        return CheckResult("crashlytics_bq", "proceed", f"Android {build}: {incident}no NDK or ANR breach ({n} installs)", details)
     except Exception as exc:
         return CheckResult("crashlytics_bq", "hold", f"Android Firebase unavailable ({type(exc).__name__})")
 
@@ -1315,8 +1386,12 @@ def evaluate_build(
     if platform_norm == "android":
         if build_str == "1771":
             checks.append(CheckResult("withdrawn_build", "halt", "Android 1771 must not be re-promoted"))
-        checks.append(check_android_crashlytics(build_str, stage=stage, baseline_build=baseline_build, env=env, bq_query=bq_query))
-        checks.append(check_play_vitals(build_str, stage=stage, baseline_build=baseline_build, env=env, client=vitals_client))
+        play = check_play_vitals(build_str, stage=stage, baseline_build=baseline_build, env=env, client=vitals_client)
+        checks.append(check_android_crashlytics(
+            build_str, stage=stage, baseline_build=baseline_build, env=env, bq_query=bq_query,
+            play_quiet=play.details.get("quiet") is True and play.action != "halt",
+        ))
+        checks.append(play)
     else:
         checks.append(
             check_crashlytics_bq(platform_norm, build_str, stage=stage, baseline_build=baseline_build, env=env, bq_query=bq_query)

@@ -36,7 +36,7 @@ REVISION = "a" * 40
 NAMES = [w["name"] for w in wave_plan.CONTRACT["waves"]]
 REAL_INSTALL = wave_plan.apid_install_drift
 # Waves path rules can hold. The poll waves select requests by query, which needs route rules.
-PATH_NAMES = [w["name"] for w in wave_plan.CONTRACT["waves"] if not any(wave_plan.predicates(r) for r in w["routes"])]
+PATH_NAMES = [w["name"] for w in wave_plan.CONTRACT["waves"] if not any(wave_plan.predicates(r) or r.get("urlPath", "").startswith("^") for r in w["routes"])]
 LISTEN = canary.ROOT + "custom-domains-api-omi-me-backend-listen-49a4-be"
 SYNC = canary.ROOT + "sync-be"
 
@@ -48,10 +48,12 @@ def test_contract_stages_and_inverse():
     # Same SLO limits as the update-policy canary; content types vary across a wave and parity
     # compares them against Python instead.
     assert wave_plan.SLO == {**canary.CONTRACT["slo"], "requiredHeaders": {}}
-    # The receipts long poll steps through 50% and holds its answers ~20 s by design (#28598).
+    # The receipts long poll holds its answers ~20 s by design (#28598); it takes the default
+    # stages like every wave (no extra 50% rung, ruling: R-20261215-01).
     w = wave_plan.wave("receipts-wait")
-    assert wave_plan.stages(w) == (0, 10, 50, 100) and wave_plan.stages(wave_plan.wave("2D")) == (0, 10, 100)
-    assert wave_plan.slo(w) == {**wave_plan.SLO, "maxP99Ms": 25000, "maxPodRestarts": 0, "maxMemoryRatio": 0.8}
+    assert wave_plan.stages(w) == (0, 10, 100) and wave_plan.stages(wave_plan.wave("2D")) == (0, 10, 100)
+    assert wave_plan.slo(w) == {**wave_plan.SLO, "minCanaryRequests": 116, "maxP99Ms": 25000, "maxPodRestarts": 0,
+                                "maxMemoryRatio": 0.8}
 
 
 def test_waves_are_disjoint_cumulative_and_leave_the_canary_path_alone():
@@ -67,7 +69,9 @@ def test_waves_are_disjoint_cumulative_and_leave_the_canary_path_alone():
         assert {r["unit"] for r in w["routes"]} <= set(allow)
         for r in w["routes"]:
             assert r["method"] in ("GET", "HEAD", "POST")
-            if "{" in r["pattern"] and wave_plan.predicates(r):
+            if w["name"] == "status-poll":
+                assert r["urlPath"] == "^/v2/sync-local-files/bp_go_[a-f0-9]{64}$"
+            elif "{" in r["pattern"] and wave_plan.predicates(r):
                 assert "urlPath" not in r  # route rules hold the template itself
             elif "{" in r["pattern"]:
                 assert r["urlPath"].endswith("*") and r["pattern"].startswith(r["urlPath"][:-1])
@@ -170,6 +174,7 @@ def test_disabled_chart_ignores_the_wave_values(tmp_path):
     {"secretEnv": [{"name": "ADMIN_KEY", "secret": "s", "key": "k"}, {"name": "ADMIN_KEY", "secret": "s", "key": "k"}]},
     {"env": [{"name": "FIRESTORE_PROJECT", "value": "other"}]},
     {"env": [{"name": "REVIEW_SURFACE_MODE", "value": True}]},
+    {"allowlist": ["desktop", "updates", "synchttp-status-poll"], "env": []},
     # The receipts unit logs in to Cloud SQL as apid's service account: no password, TLS required.
     {"allowlist": [*wave_plan.wave("receipts-wait")["allowlist"]], "env": []},
     {"env": [{"name": "APID_DATABASE_URL", "value": "postgres://apid-runtime%40based-hardware.iam:pw@10.0.0.1:5432/workerd?sslmode=require"},
@@ -435,7 +440,7 @@ def served_by(snap, path):
     return service
 
 
-@pytest.mark.parametrize("weight", [10, 50, 100])
+@pytest.mark.parametrize("weight", [10, 100])
 def test_receipts_wait_moves_only_its_exact_path(weight):
     live = live_shaped(canary.rule(100))
     after = live
@@ -495,17 +500,21 @@ def test_boosted_rate_limits_match_python():
 
 
 def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ceiling():
-    # Half of a 10% hour of measured 24 h traffic (lead decision, SCA-9164), floor 10, ceiling 300.
+    # Half of the 10% first window (15 min, ruling: R-20261215-01) of measured 24 h traffic
+    # (lead decision, SCA-9164), floor 10, ceiling 300.
+    assert wave_plan.SLO["minWindowMinutes"] == 15
     sized = {w["name"]: wave_plan.slo(w)["minCanaryRequests"] for w in wave_plan.CONTRACT["waves"]}
-    assert sized == {"2A": 128, "2B": 300, "2C": 10, "2D": 10, "receipts-wait": 300, "P1": 300, "P2": 11}
+    assert sized == {"2A": 32, "2B": 90, "2C": 10, "2D": 10, "receipts-wait": 116, "P1": 140, "P2": 10, "status-poll": 10}
     # Sized in the rows Logging keeps: every error and a tenth of the successes.
-    assert int(((28552 - 25416) + 25416 * 0.10) / 24 * 0.10 / 2) == 11  # P2, sized
-    assert int(((125699 - 70882) + 70882 * 0.10) / 24 * 0.10 / 2) == 128  # 2A, sized
-    assert 692 * 0.10 / 24 * 0.10 < 10  # 2C: under the floor, so it plans with an acceptance like 2D
+    assert int(((125699 - 70882) + 70882 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 32  # 2A, sized
+    assert int(((28552 - 25416) + 25416 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 2  # P2: the floor binds
+    # P2 reaches its floor within the hour, so it needs no acceptance; 2C cannot.
+    assert ((28552 - 25416) + 25416 * 0.10) / 24 * 0.10 >= 10
+    assert 692 * 0.10 / 24 * 0.10 < 10  # 2C: under the floor in an hour, so it plans with an acceptance like 2D
     assert wave_plan.logged_daily(wave_plan.wave("P1")) == pytest.approx(21 + 2691464 * 0.10)
     # 429s are sampled like successes (panel F1, #28728): receipts-wait's 5 count as half a row.
     assert wave_plan.logged_daily(wave_plan.wave("receipts-wait")) == pytest.approx(325 + (2237942 + 5) * 0.10)
-    assert [w["name"] for w in wave_plan.CONTRACT["waves"] if wave_plan.low_traffic(w)] == ["2C", "2D"]
+    assert [w["name"] for w in wave_plan.CONTRACT["waves"] if wave_plan.low_traffic(w)] == ["2C", "2D", "status-poll"]
     # Every other gate condition is canary.json's, apart from the measured latency cap.
     own = ("minCanaryRequests", "maxP99Ms")
     assert {k: v for k, v in wave_plan.slo(wave_plan.wave("2C")).items() if k not in own} == {
@@ -602,6 +611,9 @@ def judged(level="url", samples=5, mismatches=0, canary=100, incumbent=900):
             "incumbent_requests": incumbent, "canary_classes": ["2xx"], "incumbent_classes": ["2xx"]}
 
 
+CREATED = {"apid-a": "2026-12-15T14:56:51Z", "apid-b": "2026-12-15T14:57:04Z"}
+
+
 def observation(name="2A", weight=10, **changes):
     w = wave_plan.wave(name)
     obs = {
@@ -611,8 +623,12 @@ def observation(name="2A", weight=10, **changes):
         "incumbent": {"requests": 9000, "status_5xx": 1, "p99_ms": 150},
         # wave_observe.py's shape: status-level parity, judged per route.
         "parity": {"level": "status", "routes": {wave_plan.route_key(r): judged() for r in w["routes"]}},
-        "pods": {"pods": 2, "restarts": 0, "max_memory_bytes": 100 * 2**20, "memory_limit_bytes": 2**30},
+        "pods": {"pods": 2, "restarts": 0, "max_memory_bytes": 100 * 2**20, "memory_limit_bytes": 2**30,
+                 "created": CREATED},
+        "window": {"start": "2026-12-15T16:39:10Z", "end": "2026-12-15T17:39:10Z"},
     }
+    if wave_plan.backend_env_names(w):
+        obs["backend_env"] = matching_backend(w)  # wave_observe.py reads it for a wave with backend preconditions
     for key, value in changes.items():
         section, _, field = key.partition("__")
         if field:
@@ -678,12 +694,12 @@ def test_accepting_every_route_of_an_all_unobserved_wave_covers_its_missing_pari
     assert decision(wave_plan.gate(obs, "receipts-wait", REVISION, 10))["reasons"] == [
         "parity", "unobserved:POST /v2/sync-local-files/receipts/wait (incumbent 9)"]
     result = wave_plan.gate(obs, "receipts-wait", REVISION, 10, ("POST /v2/sync-local-files/receipts/wait",))
-    assert decision(result) == {"decision": "ADVANCE", "to_weight": 50, "reasons": []}
+    assert decision(result) == {"decision": "ADVANCE", "to_weight": 100, "reasons": []}
     assert result["accepted_unobserved"] == ["POST /v2/sync-local-files/receipts/wait"]
 
 
 def test_accepting_unobserved_routes_never_overrides_other_holds_or_any_breach():
-    obs = observation(window_minutes=30)
+    obs = observation(window_minutes=14)
     obs["parity"]["routes"]["GET /v2/agent/status"] = judged("unobserved", samples=0, canary=0, incumbent=0)
     held = wave_plan.gate(obs, "2A", REVISION, 10, ("GET /v2/agent/status",))
     assert held["decision"] == "HOLD" and "window" in held["reasons"] and held["accepted_unobserved"] == []
@@ -743,15 +759,14 @@ def receipts(weight=10, **changes):
     return observation("receipts-wait", weight, **{"canary__p99_ms": 20900, "incumbent__p99_ms": 20800, **changes})
 
 
-def test_receipts_wait_steps_through_50_under_its_own_latency_limit():
-    assert decision(wave_plan.gate(receipts(), "receipts-wait", REVISION, 10))["to_weight"] == 50
-    assert decision(wave_plan.gate(receipts(50), "receipts-wait", REVISION, 50))["to_weight"] == 100
+def test_receipts_wait_steps_10_to_100_under_its_own_latency_limit():
+    assert decision(wave_plan.gate(receipts(), "receipts-wait", REVISION, 10))["to_weight"] == 100
     assert wave_plan.gate(receipts(canary__p99_ms=25100), "receipts-wait", REVISION, 10)["reasons"] == ["p99"]
 
 
 @pytest.mark.parametrize("pods", [
-    {"pods": 2, "restarts": 1, "max_memory_bytes": 100 * 2**20, "memory_limit_bytes": 2**30},
-    {"pods": 2, "restarts": 0, "max_memory_bytes": 900 * 2**20, "memory_limit_bytes": 2**30},
+    {"pods": 2, "restarts": 1, "max_memory_bytes": 100 * 2**20, "memory_limit_bytes": 2**30, "created": CREATED},
+    {"pods": 2, "restarts": 0, "max_memory_bytes": 900 * 2**20, "memory_limit_bytes": 2**30, "created": CREATED},
 ])
 def test_receipts_wait_rolls_back_on_a_pod_restart_or_memory_near_the_limit(pods):
     assert decision(wave_plan.gate(receipts(pods=pods), "receipts-wait", REVISION, 10)) == {
@@ -1074,3 +1089,92 @@ def test_planning_a_compared_wave_reads_the_installed_apid():
     with pytest.raises(ValueError, match="pass --apid-manifest"):
         REAL_INSTALL(w, None)
     assert REAL_INSTALL(wave_plan.wave("2A"), None) == []  # nothing compared, nothing to read
+
+
+# Option A (SCA-9167): a backend roll can break a routed wave between stage decisions, because
+# Python reads its drift-list variables per request. The gate and a standalone check catch it.
+
+def review_off():
+    return {"backend-prod-00002": [{"name": "REVIEW_SURFACE_MODE", "value": "off"}]}
+
+
+def test_the_gate_rolls_back_when_the_serving_backend_drifts():
+    clean = wave_plan.gate(observation("2C"), "2C", REVISION, 10, ("GET /v1/entities",))
+    assert clean["decision"] != "ROLLBACK"
+    result = wave_plan.gate(observation("2C", backend_env=review_off()), "2C", REVISION, 10)
+    assert result["decision"] == "ROLLBACK"
+    assert any(r.startswith("drift:backend-prod-00002 (review-surface): REVIEW_SURFACE_MODE is 'off'")
+               for r in result["reasons"]), result["reasons"]
+
+
+def test_a_secret_reference_flip_rolls_back_instead_of_aborting():
+    """Panel F3 (#28730): REVIEW_SURFACE_MODE moved to a secret reference is drift the gate
+    rolls back on, and `drift` names; it is not an unreadable observation."""
+    flipped = {"backend-prod-00002": [{"name": "REVIEW_SURFACE_MODE", "valueFrom": {"secretKeyRef": {}}}]}
+    result = wave_plan.gate(observation("2C", backend_env=flipped), "2C", REVISION, 10)
+    assert result["decision"] == "ROLLBACK"
+    assert "drift:backend-prod-00002: REVIEW_SURFACE_MODE is a secret reference where Go reads a plain value; " \
+           "read no secret" in result["reasons"]
+    routed = snapshot(wave_plan.rule(wave_plan.wave("2C"), 10))
+    assert list(wave_plan.routed_drift(routed, flipped)) == ["2C"]
+
+
+def test_the_gate_refuses_an_observation_without_the_backend_read():
+    obs = observation("2C")
+    del obs["backend_env"]
+    with pytest.raises(ValueError, match="must carry `backend_env`"):
+        wave_plan.gate(obs, "2C", REVISION, 10)
+    assert "backend_env" not in observation("2A")  # a wave without backend preconditions reads none
+    assert wave_plan.gate(observation("2A"), "2A", REVISION, 10)["decision"] == "ADVANCE"
+
+
+def test_drift_checks_every_routed_wave_and_names_the_wave_and_variable(tmp_path):
+    routed = snapshot(wave_plan.rule(wave_plan.wave("2C"), 10))
+    env = {**matching_backend(wave_plan.wave("2C"))}
+    assert wave_plan.routed_drift(routed, env) == {}
+    drift = wave_plan.routed_drift(routed, review_off())
+    assert list(drift) == ["2C"] and "REVIEW_SURFACE_MODE is 'off' on backend, 'on'" in drift["2C"][0]
+    # A wave at weight 0 is not checked, and names outside a wave's drift list are cut, not refused.
+    assert wave_plan.routed_drift(snapshot(), review_off()) == {}
+    noisy = {"backend-prod-00002": [*review_off()["backend-prod-00002"], {"name": "OMI_LIST_READ_MAX_DOCUMENTS", "value": "5"}]}
+    assert list(wave_plan.routed_drift(routed, noisy)) == ["2C"]
+    # The CLI exits non-zero with the wave and variable named.
+    (tmp_path / "MAP.json").write_text(json.dumps(routed))
+    (tmp_path / "ENV.json").write_text(json.dumps(review_off()))
+    out = subprocess.run([sys.executable, HERE / "wave_plan.py", "drift", tmp_path / "MAP.json",
+                          "--backend-env", tmp_path / "ENV.json"], capture_output=True, text=True)
+    assert out.returncode == 1 and json.loads(out.stdout)["drift"]["2C"] and not json.loads(out.stdout)["clean"]
+    (tmp_path / "ENV.json").write_text(json.dumps(env))
+    out = subprocess.run([sys.executable, HERE / "wave_plan.py", "drift", tmp_path / "MAP.json",
+                          "--backend-env", tmp_path / "ENV.json"], capture_output=True, text=True)
+    assert out.returncode == 0 and json.loads(out.stdout) == {"clean": True, "drift": {}}
+
+
+def test_backend_env_names_without_a_wave_is_every_waves_drift_list():
+    out = subprocess.run([sys.executable, HERE / "wave_plan.py", "backend-env-names"], capture_output=True, text=True)
+    names = json.loads(out.stdout)
+    assert out.returncode == 0 and "REVIEW_SURFACE_MODE" in names
+    assert set(wave_plan.backend_env_names(wave_plan.wave("P1"))) <= set(names)
+
+
+def test_a_pod_replaced_inside_the_window_holds_as_its_own_reason():
+    """2A rollback (SCA-9167): a node scale-down swapped an apid pod on the same revision with no
+    restart; the gate now names it."""
+    swapped = {"apid-a": "2026-12-15T14:56:51Z", "apid-c": "2026-12-15T17:27:59Z"}
+    result = wave_plan.gate(observation("2A", pods__created=swapped), "2A", REVISION, 10)
+    assert result["decision"] == "HOLD"
+    assert "pods-replaced:apid-c (created after 2026-12-15T16:39:10Z)" in result["reasons"]
+    # Panel F1 (#28738): the creation times must cover every observed pod.
+    for missing in ({"pods__created": None}, {"window": {}}, {"pods__created": {}},
+                    {"pods__created": {"apid-a": "2026-12-15T14:56:51Z"}}):
+        with pytest.raises(ValueError, match="window.start` and `pods.created"):
+            wave_plan.gate(observation("2A", **missing), "2A", REVISION, 10)
+
+
+@pytest.mark.parametrize("minutes,requests,expected", [(14, 10, "HOLD"), (15, 9, "HOLD"), (15, 10, "ADVANCE")])
+def test_status_poll_sample_gate(minutes, requests, expected):
+    w = wave_plan.wave("status-poll")
+    assert wave_plan.stages(w) == (0, 10, 100)
+    assert w["allowlist"] == [*wave_plan.wave("P2")["allowlist"], "synchttp-status-poll"]
+    obs = observation("status-poll", window_minutes=minutes, canary__requests=requests)
+    assert wave_plan.gate(obs, "status-poll", REVISION, 10)["decision"] == expected

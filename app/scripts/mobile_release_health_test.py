@@ -364,6 +364,59 @@ class AndroidNativeTests(unittest.TestCase):
             bq_query=lambda *_: [firebase_row(build)] if rows is None else rows,
         )
 
+    def sherpa_verdict(self, *, build="1795", stage="hop", client=None, sample=None, proof=None):
+        incident = dict(installs="1", accounts="1", prior_accounts="1", prior_matches="173",
+                        anchors="2", events="2", other_fatals="0")
+        row = firebase_row(build, installs=4, fatal_installs=1, native_fatals=2)
+        row.update(sample or {})
+
+        def read(project, sql):
+            if "native_fatals" in sql:
+                return [row]
+            if isinstance(proof, Exception):
+                raise proof
+            return [{**incident, **(proof or {})}]
+
+        return health.evaluate_build(
+            "android", build, stage=stage, env={"TRAIN_HEALTH_OVERRIDE": "no bypass"},
+            vitals_client=client or FakePlayVitalsClient(), posthog_runner=FakePostHog([], []), bq_query=read,
+        )
+
+    def test_1795_known_install_still_counts_towards_rates(self):
+        verdict = self.sherpa_verdict()
+        self.assertEqual(verdict.action, "hold")
+        self.assertTrue(train.hop_held(verdict, 48))
+        self.assertIn("fatal_installs=1/4", verdict.summary)
+        self.assertIn("Sherpa", verdict.summary)
+        self.assertFalse(verdict.overridden)
+        self.assertTrue(self.sherpa_verdict(sample={"installs": 20}).should_halt)
+        self.assertTrue(self.sherpa_verdict(sample={"installs": 100, "anr_installs": 10}).should_halt)
+        self.assertEqual(self.sherpa_verdict(sample={"installs": 100}).action, "hold")
+        clear = FakePlayVitalsClient(daily_crash_rows=[_vitals_row("1795", "userPerceivedCrashRate", 0, 20)])
+        self.assertEqual(self.sherpa_verdict(client=clear, sample={"installs": 100}).action, "proceed")
+
+    def test_1795_exception_needs_original_incident_and_no_spread(self):
+        for case in (
+            dict(build="1796"), dict(stage="admit"), dict(sample={"fatal_installs": 2}),
+            dict(proof={"installs": "2"}), dict(proof={"accounts": "2"}), dict(proof={"accounts": "0"}),
+            dict(proof={"other_fatals": "1"}), dict(proof={"anchors": "1"}), dict(proof={"prior_matches": "0"}),
+            dict(proof={"prior_accounts": "0"}), dict(proof={"events": "1"}), dict(proof={"anchors": None}),
+            dict(proof=RuntimeError("query failed")),
+        ):
+            with self.subTest(case=case):
+                self.assertTrue(self.sherpa_verdict(**case).should_halt)
+
+    def test_1795_any_play_issue_or_nonzero_rate_restores_native_halt(self):
+        for client in (
+            FakePlayVitalsClient(issues=[health.VitalsErrorIssue("CRASH", 1, 1, "", "SIGABRT")]),
+            FakePlayVitalsClient(issues=[health.VitalsErrorIssue("CRASH", 1, 1, "", "Java")]),
+            FakePlayVitalsClient(hourly_anr_rows=[_vitals_row("1795", "userPerceivedAnrRate", .001, 3)]),
+            FakePlayVitalsClient(daily_crash_rows=[_vitals_row("1795", "userPerceivedCrashRate", .001, 30)]),
+            FakePlayVitalsClient(error=RuntimeError("API unavailable")),
+        ):
+            with self.subTest(client=client):
+                self.assertTrue(self.sherpa_verdict(client=client).should_halt)
+
     def test_native_issues_beat_calm_and_missing_vitals_at_every_stage(self):
         for stage in ("admit", "hop"):
             for issue_id, cause, location in [
@@ -381,6 +434,39 @@ class AndroidNativeTests(unittest.TestCase):
                     self.assertTrue(verdict.should_halt)
                     self.assertFalse(verdict.overridden)
                     self.assertEqual(client.issue_queries, ["1783"])
+
+    def test_transient_vitals_read_recovers_without_repeating_the_rollout(self):
+        client = health.PlayVitalsClient("unused")
+        for code in (502, 503, 504):
+            error = health.urllib.error.HTTPError("reporting", code, "busy", {}, io.BytesIO())
+            with self.subTest(code=code), patch.object(health.time, "sleep") as pause, patch.object(
+                health.urllib.request, "urlopen", side_effect=[error, io.BytesIO(b'{"rows": []}')]
+            ) as call:
+                self.assertEqual(client.query_metric_set("anrRateMetricSet", {"pageToken": "next"}), {"rows": []})
+                pause.assert_called_once_with(2)
+                self.assertEqual(call.call_count, 2)
+                self.assertEqual(call.call_args_list[0], call.call_args_list[1])
+
+    def test_vitals_retry_never_repeats_a_write(self):
+        client = health.PlayVitalsClient("unused")
+        error = health.urllib.error.HTTPError("reporting", 503, "busy", {}, io.BytesIO())
+        with patch.object(health.urllib.request, "urlopen", side_effect=error) as call:
+            with self.assertRaises(health.ReleaseHealthError):
+                client._request("POST", "/not-a-query", {})
+            call.assert_called_once()
+
+    def test_failed_vitals_read_still_holds_and_retry_after_is_respected(self):
+        for code, headers, attempts in [(503, {}, 2), (503, {"Retry-After": "60"}, 1), (403, {}, 1)]:
+            errors = [health.urllib.error.HTTPError("reporting", code, "error", headers, io.BytesIO()) for _ in range(3)]
+            client = health.PlayVitalsClient("unused")
+            with self.subTest(code=code, headers=headers), patch.object(health.time, "sleep") as pause, patch.object(
+                health.urllib.request, "urlopen", side_effect=errors
+            ) as call, patch.object(client, "search_error_issues", return_value=[]):
+                verdict = self.evaluate(client)
+                self.assertTrue(verdict.should_hold)
+                self.assertTrue(train.hop_held(verdict, 48))
+                self.assertEqual(call.call_count, attempts)
+                self.assertEqual(pause.call_count, attempts - 1)
 
     def test_play_pagination_uses_exact_version_even_when_daily_data_lags(self):
         client = health.PlayVitalsClient("unused")
@@ -485,7 +571,7 @@ class EvaluateAndOverrideTests(unittest.TestCase):
                     self.assertIn(f"TRAIN SUMMARY: {platform} 1700 CAPTURE HEALTH UNREADABLE", output.getvalue())
                     self.assertIn("after 12h", output.getvalue())
 
-    def test_expired_capture_outage_never_expires_store_read_errors_or_breaches(self):
+    def test_expired_capture_outage_never_expires_store_holds(self):
         for client in (FakePlayVitalsClient(error=RuntimeError("503")), FakePlayVitalsClient(
             daily_crash_rows=[_vitals_row("1700", "userPerceivedCrashRate", 0.35, 10)]
         )):
@@ -495,8 +581,8 @@ class EvaluateAndOverrideTests(unittest.TestCase):
                 self.assertEqual(output.getvalue(), "")
         both = health.evaluate_build("android", "1700", env={}, vitals_client=FakePlayVitalsClient())
         with redirect_stdout(io.StringIO()) as output:
-            self.assertFalse(train.hop_held(both, 12))
-            self.assertIn("CAPTURE HEALTH UNREADABLE", output.getvalue())
+            self.assertTrue(train.hop_held(both, 12))
+            self.assertEqual(output.getvalue(), "")
 
     def test_capture_breach_halts_both_platforms_even_after_deadline_and_thin_data_passes(self):
         client = FakePlayVitalsClient(daily_crash_rows=[_vitals_row("1700", "userPerceivedCrashRate", 0.01, 200)])

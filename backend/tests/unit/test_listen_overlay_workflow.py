@@ -50,6 +50,7 @@ EXPECTED = [
     'Helm diff (dry run)',
     'Upgrade backend-secrets Helm chart',
     'Prove private listen env is unchanged',
+    'Enforce prod listen LB connection draining timeout',
     'Load the pinned artifact action for in-job requests',
     'Run the protected weighted Listen rollout',
     'Upload the weighted Listen terminal receipt',

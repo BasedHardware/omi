@@ -47,7 +47,7 @@ func (p Ports) lookup(ctx context.Context, c apix.Call, q Probe) output {
 		}
 	}
 	id := "bp_" + p.identity(c.Tenant(), q.Files)
-	s, found, err := p.current(ctx, c, id, true)
+	s, found, err := p.readStatus(ctx, c, id, true, true)
 	if err != nil {
 		return workerError(err)
 	}
@@ -64,15 +64,27 @@ func held(reason string) bool {
 }
 
 func (p Ports) current(ctx context.Context, c apix.Call, id string, repair bool) (Status, bool, error) {
+	return p.readStatus(ctx, c, id, repair, false)
+}
+
+func (p Ports) readStatus(ctx context.Context, c apix.Call, id string, repair, byContent bool) (Status, bool, error) {
 	s, found, err := p.Processor.Lookup(ctx, c, id, repair)
 	if err != nil {
 		return Status{}, false, err
 	}
-	if !found && strings.HasPrefix(id, "bp_") {
+	if !found && strings.HasPrefix(id, "bp_") && !SessionHandle(id) {
 		var r receipt
 		found, err = p.Store.Load(ctx, c, "sync_http_jobs", id, &r)
 		if err != nil || !found || r.State == "staging" {
 			return Status{}, false, err
+		}
+		if SessionHandle(r.JobID) {
+			// Only a content lookup may follow a lease to a public handle.
+			// Direct status and wait requests must name the exact job.
+			if !byContent {
+				return Status{}, false, nil
+			}
+			return p.current(ctx, c, r.JobID, true)
 		}
 		s = r.status()
 	}

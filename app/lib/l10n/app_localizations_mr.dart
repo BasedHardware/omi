@@ -15436,6 +15436,9 @@ class AppLocalizationsMr extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'सर्व्हरवर प्रतीक्षेत असलेले अपलोड';
 
   @override
+  String get syncSectionUploaded => 'अपलोड झाले';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'तुमचा ऑडिओ तुमच्या डिव्हाइसवर किंवा फोनवर सुरक्षित आहे';
 
   @override

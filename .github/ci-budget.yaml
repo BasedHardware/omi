@@ -3945,13 +3945,13 @@
       "budget_p50_minutes": 9,
       "display_name": "dispatch",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 51,
-      "if": "${{ !cancelled() && (github.event.schedule != '17,47 * * * *' || needs.cycle-check.outputs.idle == 'true') && vars.MOBILE_CONTROL_PLANE_DIRECT_GHA != 'true' }}",
+      "expected_runs_per_day": 5,
+      "if": "${{ !cancelled() && (github.event.schedule != '17,47 * * * *' || needs.cycle-check.outputs.idle == 'true') &&\n    !(vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'true' ||\n      (vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'ios-cycle' &&\n       (github.event.schedule == '17,47 * * * *' || inputs.mode == 'ios-cycle'))) }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": "cycle-check",
       "owner": "CI maintainers",
-      "rationale": "SCA-6956: Allow the former three trains plus 48 iOS polls per day on the Codemagic route. Busy polls yield before dispatch. The queue timeout is separate from median runtime.",
+      "rationale": "With ios-cycle selected, four regular train windows and one beta promotion remain on Codemagic. Reverting to all Codemagic moves the 48 iOS polls back here.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3963,13 +3963,13 @@
       "budget_p50_minutes": 2,
       "display_name": "run-direct",
       "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 51,
-      "if": "${{ !cancelled() && (github.event.schedule != '17,47 * * * *' || needs.cycle-check.outputs.idle == 'true') && vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'true' && github.ref == 'refs/heads/main' }}",
+      "expected_runs_per_day": 48,
+      "if": "${{ !cancelled() && (github.event.schedule != '17,47 * * * *' || needs.cycle-check.outputs.idle == 'true') &&\n    (vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'true' ||\n      (vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'ios-cycle' &&\n       (github.event.schedule == '17,47 * * * *' || inputs.mode == 'ios-cycle'))) && github.ref == 'refs/heads/main' }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": "cycle-check",
       "owner": "CI maintainers",
-      "rationale": "SCA-6956: Allow the former three trains plus 48 iOS polls per day when direct execution replaces Codemagic. iOS-only polls skip Play setup.",
+      "rationale": "With ios-cycle selected, the 48 scheduled iOS checks can use GitHub Actions without waiting for a build machine. Busy checks still yield and the other five daily slots stay on Codemagic.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3999,13 +3999,13 @@
       "budget_p50_minutes": 9,
       "display_name": "dispatch",
       "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 7,
+      "expected_runs_per_day": 13,
       "if": "${{ vars.MOBILE_CONTROL_PLANE_DIRECT_GHA != 'true' }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "SCA-6956: six scheduled advances and occasional manual runs continue on this fallback when direct execution is disabled. Nine minutes cover checkout and Codemagic queue and store checks. The direct job is mutually exclusive.",
+      "rationale": "SCA-6956: twelve scheduled checks and occasional manual runs continue on this fallback when direct execution is disabled. Nine minutes cover checkout and Codemagic queue and store checks. The direct job is mutually exclusive.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4017,13 +4017,13 @@
       "budget_p50_minutes": 2,
       "display_name": "run-direct",
       "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 7,
+      "expected_runs_per_day": 13,
       "if": "${{ vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'true' && github.ref == 'refs/heads/main' }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "SCA-6956: six four-hourly advances and occasional manual runs when direct execution is enabled. Two minutes allow checkout, Play client setup and REST health and store checks. The Codemagic job is mutually exclusive.",
+      "rationale": "SCA-6956: twelve two-hourly checks and occasional manual runs when direct execution is enabled. Two minutes allow checkout, Play client setup and REST health and store checks. The Codemagic job is mutually exclusive.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4617,13 +4617,13 @@
       "display_name": "Evaluate UI author approval",
       "expected_merge_group_runs_per_day": 0,
       "expected_runs_class": "measured-pr-day-plus-lifecycle",
-      "expected_runs_per_day": 650,
+      "expected_runs_per_day": 100,
       "if": "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Nov 25 measured median was 48 seconds before dispatch. Budget 66 seconds for the trusted checkout and status lock calls. Forecast up to 650 evaluations from 450 lifecycle events (lowered from 530 by SCA-6325, 2026-12-03) and 200 prior heads; pending workers for the same SHA coalesce. Queue forecast (2026-12-02): 0 merge-group runs/day because this dispatch-only worker is excluded by its job condition.",
+      "rationale": "Nov 25 measured median was 48 seconds before dispatch. Budget 66 seconds for the trusted checkout and status lock calls. Forecast up to 650 evaluations from 450 lifecycle events (lowered from 530 by SCA-6325, 2026-12-03) and 200 prior heads; pending workers for the same SHA coalesce. Queue forecast (2026-12-02): 0 merge-group runs/day because this dispatch-only worker is excluded by its job condition. 2026-12-15 (ANX event:ev-3d5a821ec02a51b992c7): the request job now concludes inline when no same-head PR needs approval (exempt author, Git-on-my-level not involved, or no gated UI file), so only Git-on-my-level UI heads, failed inline checks and checks over 40 s dispatch this worker. Measured 257 worker runs on 2026-12-14 (UTC day, Actions runs API). A replay of the new classifier leaves 29 of at least 757 Git-on-my-level PRs merged 2026-12-01..15 needing the worker (about 4%); forecast 100 keeps headroom for multi-push UI heads and fallbacks until a post-rollout measurement.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4636,13 +4636,13 @@
       "display_name": "Select UI approval runner",
       "expected_merge_group_runs_per_day": 0,
       "expected_runs_class": "priority-routing-forecast",
-      "expected_runs_per_day": 120,
-      "if": "vars.OMI_PR_PRIORITY_DISABLED != 'true' && github.run_attempt == '1' && github.workflow_ref == 'BasedHardware/omi/.github/workflows/ui-author-approval.yml@refs/heads/main' && github.repository_id == '776121034' && (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref)\n    || github.event.issue.pull_request && (github.event.comment.user.id == 43514161 || github.event.comment.user.id == 9387252) && github.event.comment.user.type != 'Bot'\n       && (github.event.action != 'edited' || contains(github.event.comment.body, '-ui ') || contains(github.event.changes.body.from, '-ui ')))\n&& contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id || github.event.issue.user.id)",
+      "expected_runs_per_day": 125,
+      "if": "vars.OMI_PR_PRIORITY_DISABLED != 'true' && github.run_attempt == '1' && github.workflow_ref == 'BasedHardware/omi/.github/workflows/ui-author-approval.yml@refs/heads/main' && github.repository_id == '776121034' && (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref)\n    || github.event.issue.pull_request && (github.event.comment.user.id == 43514161 || github.event.comment.user.id == 9387252 || github.event.comment.user.id == 106255197) && github.event.comment.user.type != 'Bot'\n       && (github.event.action != 'edited' || contains(github.event.comment.body, '-ui ') || contains(github.event.changes.body.from, '-ui ')))\n&& contains(fromJSON('[20745917,43514161,9387252]'), github.event.pull_request.user.id || github.event.issue.user.id)",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Restricts issue_comment priority runner selection to approver IDs (43514161, 9387252) matching resolve.",
+      "rationale": "Restricts issue_comment priority runner selection to approver IDs (43514161, 9387252) matching resolve. 2026-12-15: Aryan's (106255197) approval comments also select the priority runner on priority authors' PRs (+5/day); the priority-author policy stays the one shared with the mobile workflows.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4655,13 +4655,13 @@
       "display_name": "Request UI approval evaluation",
       "expected_merge_group_runs_per_day": 60,
       "expected_runs_class": "measured-pr-day-plus-lifecycle",
-      "expected_runs_per_day": 150,
-      "if": "!cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref)) || (github.event_name == 'issue_comment' && github.event.issue.pull_request\n    && contains(fromJSON('[43514161,9387252]'), github.event.comment.user.id)\n    && github.event.comment.user.type != 'Bot'\n    && (github.event.action != 'edited'\n        || contains(github.event.comment.body, '-ui ')\n        || contains(github.event.changes.body.from, '-ui '))))",
+      "expected_runs_per_day": 155,
+      "if": "!cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'pull_request_target' && (github.event.action != 'edited' || github.event.changes.base.ref)) || (github.event_name == 'issue_comment' && github.event.issue.pull_request\n    && contains(fromJSON('[43514161,9387252,106255197]'), github.event.comment.user.id)\n    && github.event.comment.user.type != 'Bot'\n    && (github.event.action != 'edited'\n        || contains(github.event.comment.body, '-ui ')\n        || contains(github.event.changes.body.from, '-ui '))))",
       "matrix": {},
       "matrix_size": 1,
       "needs": "priority",
       "owner": "CI maintainers",
-      "rationale": "Forecast lowered from 530 to 450 requests per day (SCA-6325, 2026-12-03): bot comments and command-free comment edits no longer request an evaluation; 77 of the day's issue_comment runs came from chatgpt-codex-connector[bot] alone. Budget 30 seconds for trusted checkout, live PR lookup, status writes and up to two SHA dispatches; the resolver previously had a five-second median with only the lookup. Queue forecast (2026-12-02): 60 merge-group evaluations/day from ~60 main merges/day; every group checks each represented PR for UI approval. Allow one rollout verification run/day. Only same-repository PRs from the three priority authors use the two-core pool. 2026-12-06: issue_comment events dispatch only for approver IDs 43514161 and 9387252, and still ignore bot comments and edits that do not touch a UI command. Forecast lowered from the unfiltered comment volume.",
+      "rationale": "Forecast lowered from 530 to 450 requests per day (SCA-6325, 2026-12-03): bot comments and command-free comment edits no longer request an evaluation; 77 of the day's issue_comment runs came from chatgpt-codex-connector[bot] alone. Budget 30 seconds for trusted checkout, live PR lookup, status writes and up to two SHA dispatches; the resolver previously had a five-second median with only the lookup. Queue forecast (2026-12-02): 60 merge-group evaluations/day from ~60 main merges/day; every group checks each represented PR for UI approval. Allow one rollout verification run/day. Only same-repository PRs from the three priority authors use the two-core pool. 2026-12-06: issue_comment events dispatch only for approver IDs 43514161 and 9387252, and still ignore bot comments and edits that do not touch a UI command. Forecast lowered from the unfiltered comment volume. 2026-12-15 (ANX event:ev-3d5a821ec02a51b992c7): Aryan (106255197) joins the approver IDs, so his /approve-ui and /reject-ui comments request an evaluation; forecast raised by 5/day for them. GitHub reviews are read at each evaluation and trigger nothing (pull_request_review would run the PR merge ref's workflow definition with write access). The job reads PR evidence inline (one Compare call, one GraphQL query per 50 commits, bounded parallel source reads; 1-4 s in a replay of 83 December PRs) and stops at 40 s, so the 30-second p50 budget is kept; timeout raised from 2 to 3 minutes for that bound.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -7677,14 +7677,14 @@
     "mobile_daily_train.yml": {
       "name": "Mobile daily train",
       "owner": "CI maintainers",
-      "rationale": "SCA-6956: reconcile processed and approved iOS builds twice hourly, retain daily beta and run the guarded store train twice daily, and allow a scoped urgent iOS declaration.",
+      "rationale": "SCA-6956: reconcile processed and approved iOS builds twice hourly, retain daily beta and run the guarded store train every six hours, and allow a scoped urgent iOS declaration.",
       "triggers": {
         "schedule": [
           {
             "cron": "17,47 * * * *"
           },
           {
-            "cron": "30 1,13 * * *"
+            "cron": "30 1,7,13,19 * * *"
           },
           {
             "cron": "0 14 * * *"
@@ -7770,11 +7770,11 @@
     "mobile_rollout_watch.yml": {
       "name": "Mobile rollout watch",
       "owner": "CI maintainers",
-      "rationale": "2026-12-05 (SCA-6956): 4-hourly intraday rollout advance + auto-brake. Evaluates Play Vitals + capture health directly on active iOS/Android rollouts (auto-halting/auto-pausing on confirmed regression; holding on API error; advancing clean rollouts). Removes the 26h ladder freeze and gate_freeze_override; adds platform and dry_run manual inputs.",
+      "rationale": "Check every two hours to catch publication and recover from transient data gaps sooner. Keep the four-hour Android and six-hour iOS minimums. Six additional scheduled checks per day.",
       "triggers": {
         "schedule": [
           {
-            "cron": "0 1,5,9,13,17,21 * * *"
+            "cron": "0 1-23/2 * * *"
           }
         ],
         "workflow_dispatch": {

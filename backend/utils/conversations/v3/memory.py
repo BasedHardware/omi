@@ -25,6 +25,7 @@ compare-and-set on the owner's memory state and repeat their model calls
 import logging
 from datetime import datetime, timedelta, timezone
 from functools import partial
+from time import monotonic
 from uuid import uuid4
 
 from google.cloud.firestore_v1 import FieldFilter
@@ -34,24 +35,35 @@ from database.conversation_effect_fence import ConversationEffectFenced, Convers
 from database.conversation_revisions import firestore_revision_datetime
 from models.conversation import Conversation
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils import funded_processing
 from utils.conversations.process_conversation import extract_memories
 from utils.conversations.v3 import handoff, metrics, pass_budget, triggers
 from utils.executors import db_executor, postprocess_executor, run_blocking
+from utils.llm.background_flex import background_flex
 
 logger = logging.getLogger(__name__)
 
 RETRY = timedelta(minutes=5)
+_FLEX_FEATURES = frozenset({'memory_l1'})
+# The background Flex budget (57s, utils/llm/background_flex.py) plus gateway transport.
+_FLEX_PASS_SECONDS = 60
 
 
 def _extract(uid, cid, row):
+    if is_pre_pairing_quarantined(row):
+        return
     writers.require_memory_source_active(uid, cid)
     conversation = Conversation(**row)
     effect_source = ConversationEffectSource(
         cid, conversation.sync_content_revision, conversation.finalization_owner_epoch
     )
-    # The same usage scope the summary pass runs its derived effects under.
-    with funded_processing.processing_usage_scope(uid):
+    # The same usage scope the summary pass runs its derived effects under. Memory L1 may try Flex first
+    # (gateway lane omi:auto:memory-l1, 24s Standard reserve) only while the pass can still wait out the
+    # whole 57s background budget; otherwise it stays on Standard, as before.
+    deadline = pass_budget.deadline()
+    closed_at = conversation.finished_at if deadline is None or deadline - monotonic() >= _FLEX_PASS_SECONDS else None
+    with funded_processing.processing_usage_scope(uid), background_flex(closed_at, features=_FLEX_FEATURES):
         # A provider failure must leave the marker owed, not finish it as extracted.
         extract_memories(uid, conversation, effect_source=effect_source, raise_when_extractor_unavailable=True)
 

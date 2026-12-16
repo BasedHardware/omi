@@ -14,7 +14,7 @@ from unittest.mock import Mock
 import pytest
 
 from scripts.listen_canary_routes import BACKEND_ROOT, HOST, INCUMBENT, RULE_PATHS, SECOND_SLOT, SHARES, plan
-from scripts.listend_routes import install, inverse
+from scripts.listend_routes import advance, install, inverse
 from scripts.neg_coverage_exporter import routed_backend
 
 FIXTURES = Path(__file__).parent / 'fixtures/urlmap_route_rules'
@@ -204,6 +204,47 @@ def test_listend_splits_its_own_route_rule_and_inverse_restores_the_map():
     assert json.dumps({**live, **restore, 'fingerprint': converted['fingerprint']}) == original
     with pytest.raises(ValueError, match='admitted relay route'):
         inverse(converted, RELAY, RECEIVER, {**live, 'tests': converted['tests']})
+
+
+@pytest.mark.parametrize('fixture', ['before.json', 'converted.json'])
+def test_listend_promotions_keep_other_paths_and_can_restore_from_every_stage(fixture):
+    before = load(fixture)
+    live = deepcopy(before)
+    for share in (1, 25, 100):
+        route = {**RELAY, 'canaryPercent': share}
+        patch = install(before, route, RECEIVER) if share == 1 else advance(before, route, RECEIVER, live)
+        assert patch['fingerprint'] == live['fingerprint']
+        live = {**live, **patch, 'fingerprint': f'live-{share}'}
+        assert_tests_hold(live)
+        for path in samples(before):
+            expected = resolve(api(before), path)
+            if path == '/v4/listen':
+                expected = {BACKEND_ROOT + RELAY['backendService']: share}
+                if share < 100:
+                    expected[INCUMBENT] = 100 - share
+            assert resolve(api(live), path) == expected, path
+        restore = inverse(before, route, RECEIVER, live)
+        assert restore['fingerprint'] == live['fingerprint']
+        assert {**live, **restore, 'fingerprint': before['fingerprint']} == load(fixture)
+    if 'tests' in before:
+        assert any(test['path'] == '/v4/listen' for test in live['tests'])
+
+
+def test_listend_promotion_rejects_drift_and_skipped_stages():
+    before = load('converted.json')
+    live = {**before, **install(before, RELAY, RECEIVER), 'fingerprint': 'one'}
+    target = {**RELAY, 'canaryPercent': 25}
+    for change in ({'fingerprint': ''}, {'fingerprint': before['fingerprint']}, {'hostRules': []}, {'tests': []}):
+        with pytest.raises(ValueError, match='admitted relay route'):
+            advance(before, target, RECEIVER, {**live, **change})
+    for change in ({'canaryPercent': 100}, {'canaryPercent': 1}, {'backendService': 'listend-other'}):
+        with pytest.raises(ValueError):
+            advance(before, {**target, **change}, RECEIVER, live)
+    with pytest.raises(ValueError):
+        advance(before, target, {**RECEIVER, 'LISTEN_EDGE_ENABLED': 'false'}, live)
+    api(live)['defaultService'] = 'changed'
+    with pytest.raises(ValueError, match='admitted relay route'):
+        advance(before, target, RECEIVER, live)
 
 
 def test_listend_route_rules_fail_closed_on_an_extra_path():

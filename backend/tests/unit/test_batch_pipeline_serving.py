@@ -1253,9 +1253,12 @@ def test_held_expiry_tick_failure_does_not_abort_maintenance(monkeypatch):
     service.merge.reoffer_marked.assert_called_once()
 
 
-def test_allowance_hold_tick_uses_maintenance_lease_and_full_batch(monkeypatch):
+@pytest.mark.parametrize('idle', [True, False])
+def test_allowance_hold_tick_uses_maintenance_lease_and_full_batch(monkeypatch, idle):
     from utils.batch_pipeline import serving
 
+    monkeypatch.setenv('BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED', 'on' if idle else 'off')
+    monkeypatch.setenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', 'on')
     service = Serving(MemoryStore())
     controller = SimpleNamespace(tick=Mock())
     factory = Mock(return_value=controller)
@@ -1266,9 +1269,10 @@ def test_allowance_hold_tick_uses_maintenance_lease_and_full_batch(monkeypatch):
     assert service.tick_allowance_holds() == controller.tick.return_value
     assert service.tick_allowance_holds() == 0
 
-    # Idle backlog is off here, so no idle window is open (SCA-6157 D).
+    # An empty store opens an idle window only while the controller is enabled.
+    assert (service.idle_sample_due > 0) is idle
     factory.assert_called_once_with(
-        service.store, serving.entitlement, idle_until=0.0, grace=service.allowance_grace.offer
+        service.store, serving.entitlement, idle_until=service.idle_sample_due, grace=service.allowance_grace.offer
     )
     assert service._maintenance_leader.call_count == 2
     assert service._leads.call_count == 2
@@ -1479,6 +1483,12 @@ def test_stage_serving_initializes_once_and_keeps_independent_metrics_lease(monk
     [
         # backend-integration (SCA-5987 Track 1A): only authorize-compute takes the admission audience.
         ('/v2/batch-pipeline/authorize-compute', 'https://integration.run.app', 'https://integration.run.app'),
+        # SCA-5987 PR B: the write-free speculative route shares that audience.
+        (
+            '/v2/batch-pipeline/authorize-compute-speculative',
+            'https://integration.run.app',
+            'https://integration.run.app',
+        ),
         ('/v2/batch-pipeline/pull', 'https://integration.run.app', ''),
         ('/v2/batch-pipeline/heartbeat', 'https://integration.run.app', ''),
         # backend-sync: no admission audience, so authorize-compute keeps the worker audience.
@@ -1515,6 +1525,18 @@ SYNC = 'https://sync.run.app'
         ('/v2/batch-pipeline/authorize-compute', {'stage': 'dev', 'leases': []}, None, 403),
         ('/v2/batch-pipeline/authorize-compute', {'stage': 'dev', 'leases': []}, ('other-sa', INTEGRATION), 403),
         ('/v2/batch-pipeline/authorize-compute', {'stage': 'dev', 'leases': []}, ('worker-sa', SYNC), 403),
+        (
+            '/v2/batch-pipeline/authorize-compute-speculative',
+            {'stage': 'dev', 'leases': []},
+            ('worker-sa', INTEGRATION),
+            422,
+        ),
+        (
+            '/v2/batch-pipeline/authorize-compute-speculative',
+            {'stage': 'dev', 'leases': []},
+            ('other-sa', INTEGRATION),
+            403,
+        ),
         # Ordinary worker RPCs stay closed on integration (empty worker audience).
         ('/v2/batch-pipeline/pull', {'stage': 'dev'}, ('worker-sa', INTEGRATION), 403),
         ('/v2/batch-pipeline/heartbeat', {'stage': 'dev', 'leases': []}, ('worker-sa', INTEGRATION), 403),
