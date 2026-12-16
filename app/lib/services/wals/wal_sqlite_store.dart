@@ -87,6 +87,8 @@ class WalSqliteStore {
       // Insertion order, as rows sat in wals.json: custody proofs take the first or last of duplicate names.
       db.execute('CREATE INDEX IF NOT EXISTS wals_seq ON wals(seq)');
       db.execute('CREATE INDEX IF NOT EXISTS wals_working_set ON wals(owner_uid, resident, timer_start DESC)');
+      // Cold history (SCA-6336 PR 2): the recent-terminal boundary and every cold range are one index range.
+      db.execute('CREATE INDEX IF NOT EXISTS wals_terminal_recent ON wals(resident, timer_start DESC)');
       db.execute('CREATE INDEX IF NOT EXISTS wals_file_path ON wals(file_path)');
       db.execute('CREATE INDEX IF NOT EXISTS wals_wal_id ON wals(wal_id)');
       db.execute('CREATE INDEX IF NOT EXISTS wals_sync_job ON wals(sync_job_id)');
@@ -310,6 +312,18 @@ class WalSqliteStore {
     });
   }
 
+  /// Replaces the working set only (see [warmRows]): cold rows stay as stored.
+  /// For full-snapshot writers whose ledger loaded only the working set.
+  int replaceWarm(Iterable<Map<String, dynamic>> rows, int coldBefore, {bool requireAuthority = false, int? nowMs}) {
+    final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    return transaction(() {
+      if (requireAuthority && !authoritative) throw WalSqliteNotAuthoritative();
+      _db.execute('DELETE FROM wals WHERE resident=1 OR timer_start >= ?', [coldBefore]);
+      _insertAll(rows, now);
+      return _bumpGeneration();
+    });
+  }
+
   void _insertAll(Iterable<Map<String, dynamic>> rows, int now) {
     final insert = _db.prepare(_upsertSql);
     try {
@@ -434,6 +448,70 @@ class WalSqliteStore {
       recent.dispose();
       newest.dispose();
     }
+  }
+
+  /// The cold boundary of a load that keeps the newest [recentTerminal]
+  /// non-resident rows: the timer_start of the [recentTerminal]-th newest one.
+  /// Cold history is every non-resident row that started strictly before it.
+  /// Null when there are no more than [recentTerminal] such rows: nothing is cold.
+  int? coldBefore(int recentTerminal) {
+    if (recentTerminal <= 0) return null;
+    final rows = _db.select(
+        'SELECT timer_start FROM wals WHERE resident=0 ORDER BY timer_start DESC LIMIT 1 OFFSET ?', [recentTerminal]);
+    if (rows.isEmpty) return null;
+    // The (N+1)-th newest exists, so the N-th newest bounds the kept window.
+    final kept = _db.select('SELECT timer_start FROM wals WHERE resident=0 ORDER BY timer_start DESC LIMIT 1 OFFSET ?',
+        [recentTerminal - 1]);
+    final boundary = kept.single['timer_start'] as int;
+    // Rows tied with the boundary stay warm; cold only when something is strictly older.
+    final older = _db.select('SELECT 1 FROM wals WHERE resident=0 AND timer_start < ? LIMIT 1', [boundary]);
+    return older.isEmpty ? null : boundary;
+  }
+
+  /// The UI isolate's working set: every resident row plus every non-resident
+  /// row at or after [coldBefore] (all rows when null), in insertion order.
+  List<Map<String, dynamic>> warmRows(int? coldBefore) {
+    if (coldBefore == null) return allRows();
+    return _payloads(_db.select(
+        'SELECT seq, payload_json FROM wals WHERE resident=1 '
+        'UNION ALL SELECT seq, payload_json FROM wals WHERE resident=0 AND timer_start >= ? ORDER BY seq',
+        [coldBefore]));
+  }
+
+  /// Cold rows (non-resident, started before [coldBefore]) matching [where],
+  /// newest first, with their row keys. [where] and [args] are fixed SQL
+  /// fragments built by [WalColdQuery]; nothing here interpolates row data.
+  List<(String, Map<String, dynamic>)> coldRows(
+    int coldBefore, {
+    String where = '',
+    List<Object?> args = const [],
+    int? limit,
+  }) {
+    final rows = _db.select(
+        'SELECT row_key, payload_json FROM wals WHERE resident=0 AND timer_start < ?'
+        '${where.isEmpty ? '' : ' AND ($where)'} ORDER BY timer_start DESC, row_key DESC'
+        '${limit == null ? '' : ' LIMIT $limit'}',
+        [coldBefore, ...args]);
+    return [
+      for (final row in rows)
+        (row['row_key'] as String, jsonDecode(row['payload_json'] as String) as Map<String, dynamic>),
+    ];
+  }
+
+  /// Cold rows naming each of [basenames] (case-folded), counted per name.
+  /// [exclude] row keys (rows the caller already holds) do not count.
+  Map<String, int> coldFileReferences(int coldBefore, Set<String> basenames, {Set<String> exclude = const {}}) {
+    final counts = <String, int>{};
+    if (basenames.isEmpty) return counts;
+    final rows = _db.select(
+        'SELECT row_key, file_path FROM wals WHERE resident=0 AND timer_start < ? AND file_path IS NOT NULL',
+        [coldBefore]);
+    for (final row in rows) {
+      final name = (row['file_path'] as String).split('/').last.toLowerCase();
+      if (!basenames.contains(name) || exclude.contains(row['row_key'])) continue;
+      counts.update(name, (n) => n + 1, ifAbsent: () => 1);
+    }
+    return counts;
   }
 
   /// Every row in insertion order, as the JSON index held them.

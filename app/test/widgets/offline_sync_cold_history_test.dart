@@ -1,0 +1,204 @@
+// SCA-6336 PR 2: Offline Sync's Synced list looks and scrolls the same when
+// older history lives in wal_index.sqlite instead of RAM. Render evidence
+// (R-20261028-01): --dart-define=OMI_RENDER_OUTPUT=<dir> writes the PNGs.
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/env/env.dart';
+import 'package:omi/models/sync_state.dart';
+import 'package:omi/pages/conversations/auto_sync_page.dart';
+import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/providers/synced_history_pager.dart';
+import 'package:omi/services/wals/storage_clear.dart';
+import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_cold_history.dart';
+
+import '../../integration_test/visual_audit/fakes.dart';
+import '../helpers/render_shells.dart';
+
+class _EnvFields implements EnvFields {
+  const _EnvFields();
+  @override
+  String? get intercomAppId => 'synthetic-support';
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _Sync extends InertSyncProvider {
+  _Sync(this.wals);
+  final List<Wal> wals;
+  @override
+  SyncState get syncState => const SyncState();
+  @override
+  List<Wal> get allWals => wals;
+  @override
+  List<Wal> get displaySortedWals => wals;
+  @override
+  List<Wal> walsForDisplayFilter(WalDisplayFilter filter) =>
+      filter == WalDisplayFilter.synced ? wals.where(walDisplaySynced).toList() : const [];
+  // As SyncProvider.storageAmounts: the working set plus the cold summary.
+  @override
+  StorageAmounts get storageAmounts {
+    final cold = syncedHistory?.summary?.amounts;
+    return cold == null ? StorageAmounts.of(wals) : StorageAmounts.of(wals).plus(cold);
+  }
+
+  @override
+  bool canPlayOrShareWal(Wal wal) => true;
+}
+
+/// wal_index.sqlite's cold rows, newest first, served a page at a time.
+class _Cold implements WalColdHistory {
+  _Cold(this.rows);
+  final List<Wal> rows;
+  final pages = <int>[];
+  @override
+  bool get hasColdHistory => true;
+  @override
+  int get coldHistoryRevision => 1;
+  @override
+  Future<WalColdPage> coldHistoryPage({WalColdCursor? after, int limit = walColdHistoryPageSize}) async {
+    final start = after == null ? 0 : rows.indexWhere((w) => w.filePath == after.rowKey) + 1;
+    final page = rows.skip(start).take(limit).toList();
+    pages.add(page.length);
+    final more = start + page.length < rows.length;
+    return WalColdPage(page, next: more ? (timerStart: page.last.timerStart, rowKey: page.last.filePath!) : null);
+  }
+
+  @override
+  Future<T> coldHistorySummary<T>(T Function(List<Wal> rows) summarize) async => summarize(rows);
+}
+
+/// One synced 4-minute recording every 3 hours, newest first, ending an hour ago.
+List<Wal> _history(int count) {
+  final newest = DateTime.now().subtract(const Duration(hours: 1)).millisecondsSinceEpoch ~/ 1000;
+  return [
+    for (var i = 0; i < count; i++)
+      Wal(
+        timerStart: newest - i * 3 * 3600,
+        codec: BleAudioCodec.opus,
+        seconds: 240,
+        status: WalStatus.synced,
+        storage: WalStorage.disk,
+        device: 'omi-1',
+        deviceModel: 'Omi',
+        ownerUid: 'owner',
+        filePath: 'audio_omi_$i.bin',
+        syncedAt: newest - i * 3 * 3600 + 600,
+      ),
+  ];
+}
+
+Future<ByteData> _pixels(WidgetTester tester) async {
+  final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(const ValueKey('omi_render_boundary')));
+  final image = await boundary.toImage(pixelRatio: 1);
+  final bytes = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+  image.dispose();
+  return bytes!;
+}
+
+void main() {
+  setUpAll(() async {
+    Env.init(const _EnvFields());
+    await loadFonts();
+  });
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({'uid': 'owner'});
+    await SharedPreferencesUtil.init();
+  });
+
+  const warm = 10, cold = 250;
+  final rows = _history(warm + cold);
+
+  Future<_Sync> pump(WidgetTester tester, {required bool coldHistory, Brightness brightness = Brightness.dark}) async {
+    final sync = _Sync(coldHistory ? rows.take(warm).toList() : rows);
+    if (coldHistory) {
+      final cold = _Cold(rows.skip(warm).toList());
+      final pager = SyncedHistoryPager(sync.notifyListeners)..observe(cold);
+      sync.syncedHistory = pager;
+    }
+    await pumpRenderApp(tester, const AutoSyncPage(),
+        brightness: brightness, providers: [ChangeNotifierProvider<SyncProvider>.value(value: sync)]);
+    await tester.tap(find.text('Synced'));
+    await settleRenderFrames(tester, frames: 10);
+    return sync;
+  }
+
+  for (final brightness in Brightness.values) {
+    testWidgets('Synced list is pixel-identical with history in SQLite (${brightness.name})', (tester) async {
+      await pump(tester, coldHistory: false, brightness: brightness);
+      await captureRenderFrame(tester, 'offline-sync-synced-before-all-in-ram-${brightness.name}');
+      final before = await tester.runAsync(() => _pixels(tester));
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      final sync = await pump(tester, coldHistory: true, brightness: brightness);
+      await captureRenderFrame(tester, 'offline-sync-synced-after-working-set-${brightness.name}');
+      final after = await tester.runAsync(() => _pixels(tester));
+      expect(sync.syncedHistory!.older, isEmpty, reason: 'nothing is read from SQLite until the end is in view');
+      expect(after!.buffer.asUint8List(), before!.buffer.asUint8List(),
+          reason: 'the first screen is the same pixels whether older rows are in RAM or SQLite');
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('scrolling to the end loads older recordings from SQLite a page at a time', (tester) async {
+    final sync = await pump(tester, coldHistory: true);
+    final pager = sync.syncedHistory!;
+    final source = rows.skip(warm).toList();
+    final shown = find.byType(CustomScrollView);
+
+    ScrollPosition position() =>
+        tester.state<ScrollableState>(find.descendant(of: shown, matching: find.byType(Scrollable)).first).position;
+    var guard = 0;
+    while (pager.hasMore && guard++ < 200) {
+      await tester.drag(shown, const Offset(0, -3000));
+      await settleRenderFrames(tester, frames: 3);
+      // Loading a page never sends the reader back to the top.
+      expect(position().pixels, greaterThan(0));
+    }
+    expect(guard, greaterThan(1), reason: 'pages load as the user scrolls, not all at once');
+    await tester.drag(shown, const Offset(0, -100000));
+    await tester.pumpAndSettle(); // no spinner is left to animate
+    expect(pager.hasMore, isFalse);
+    expect(pager.older, hasLength(cold));
+    expect(pager.older.map((w) => w.filePath), source.map((w) => w.filePath), reason: 'newest first, no gaps');
+    expect(find.byKey(const ValueKey('synced_history_footer')), findsNothing, reason: 'no spinner after the last page');
+    await captureRenderFrame(tester, 'offline-sync-synced-after-scrolled-to-oldest-dark');
+
+    // The oldest recording is listed, exactly once.
+    final oldest = source.last;
+    final merged = pager.merge(sync.walsForDisplayFilter(WalDisplayFilter.synced), walDisplaySynced);
+    expect(merged.where((w) => w.filePath == oldest.filePath), hasLength(1));
+    expect(merged, hasLength(warm + cold));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a spinner marks older history still loading', (tester) async {
+    final sync = await pump(tester, coldHistory: true);
+    final pager = sync.syncedHistory!;
+    final footer = find.byKey(const ValueKey('synced_history_footer'));
+    var steps = 0;
+    while (footer.evaluate().isEmpty && steps++ < 40) {
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -300));
+      await tester.pump();
+    }
+    expect(footer, findsOneWidget, reason: 'the end of the warm rows shows a spinner while older rows load');
+    // The page read as the end came into view (same frame): one page, never the whole history.
+    expect(pager.older.length, lessThanOrEqualTo(walColdHistoryPageSize));
+    await captureRenderFrame(tester, 'offline-sync-synced-after-warm-to-sqlite-boundary-dark');
+    await settleRenderFrames(tester);
+    expect(pager.older, hasLength(walColdHistoryPageSize), reason: 'one page until the user scrolls further');
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -600));
+    await settleRenderFrames(tester);
+    await captureRenderFrame(tester, 'offline-sync-synced-after-first-older-page-dark');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}

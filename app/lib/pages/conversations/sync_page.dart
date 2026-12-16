@@ -17,6 +17,8 @@ import 'package:omi/pages/conversations/sync_pending_work.dart'
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/providers/synced_history_pager.dart';
+import 'package:omi/pages/conversations/widgets/synced_history_footer.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/ui/ui.dart';
@@ -739,6 +741,11 @@ class _SyncPageState extends State<SyncPage> {
   }
 
   Widget _buildStatusChips(SyncProvider syncProvider) {
+    // Counts include history not loaded yet (wal_index.sqlite), in the list's own units.
+    final history = syncProvider.syncedHistory;
+    final now = clock.now().millisecondsSinceEpoch ~/ 1000;
+    final unloadedSynced = history?.unloadedSyncedGroups(nowSeconds: now) ?? 0;
+    final unloadedFailed = history?.unloadedFailedGroups(nowSeconds: now) ?? 0;
     Widget chip(WalStatusFilter filter, String label, int count) {
       final selected = syncProvider.statusFilter == filter;
       return Expanded(
@@ -776,8 +783,8 @@ class _SyncPageState extends State<SyncPage> {
       child: Row(
         children: [
           chip(WalStatusFilter.pending, context.l10n.pending, _pending.pendingCount),
-          chip(WalStatusFilter.synced, context.l10n.synced, _synced.rows.length),
-          chip(WalStatusFilter.corrupted, context.l10n.failedStatus, _failed.rows.length),
+          chip(WalStatusFilter.synced, context.l10n.synced, _synced.rows.length + unloadedSynced),
+          chip(WalStatusFilter.corrupted, context.l10n.failedStatus, _failed.rows.length + unloadedFailed),
         ],
       ),
     );
@@ -845,8 +852,10 @@ class _SyncPageState extends State<SyncPage> {
         _held.watch(views);
         final now = clock.now().millisecondsSinceEpoch ~/ 1000;
         _pending.update(views.legacyPending, nowSeconds: now);
-        _synced.update(views.synced, nowSeconds: now);
-        _failed.update(views.corrupted, nowSeconds: now);
+        // Older history lives in wal_index.sqlite; loaded pages join the lists in place.
+        final history = syncProvider.syncedHistory;
+        _synced.update(history?.merge(views.synced, walListedSynced) ?? views.synced, nowSeconds: now);
+        _failed.update(history?.merge(views.corrupted, walListedFailed) ?? views.corrupted, nowSeconds: now);
         return Scaffold(
           appBar: AppBar(
             leading: const OmiBackButton(),
@@ -896,6 +905,8 @@ class _SyncPageState extends State<SyncPage> {
               else
                 ChangeNotifierProvider<HeldOnPhone>.value(
                     value: _held, child: _recordingList(syncProvider.statusFilter)),
+              if (syncProvider.statusFilter != WalStatusFilter.pending && history?.hasMore == true)
+                SyncedHistoryFooterSliver(pager: history!),
               const SliverToBoxAdapter(child: SizedBox(height: 100)),
             ],
           ),
@@ -910,7 +921,9 @@ class _SyncPageState extends State<SyncPage> {
       WalStatusFilter.synced => _synced.rows,
       WalStatusFilter.corrupted => _failed.rows,
     };
-    final empty = filter == WalStatusFilter.pending ? _pending.pendingCount == 0 : rows.isEmpty;
+    final empty = filter == WalStatusFilter.pending
+        ? _pending.pendingCount == 0
+        : rows.isEmpty && context.read<SyncProvider>().syncedHistory?.hasMore != true;
     if (empty) return SliverToBoxAdapter(child: _buildEmptyFilterState(context, filter));
     return filter == WalStatusFilter.pending ? _buildPendingList() : OptimizedWalsListWidget.recordings(rows: rows);
   }

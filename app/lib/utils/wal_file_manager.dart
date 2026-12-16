@@ -14,6 +14,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
+import 'package:omi/services/wals/wal_cold_history.dart';
 import 'package:omi/services/wals/wal_sqlite_index.dart';
 import 'package:omi/services/wals/wal_sqlite_mode.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
@@ -78,6 +79,15 @@ class WalFileManager {
   static bool _followDiskAuthority = false;
   static Future<bool>? _sqliteStoreAllowed;
   static bool get sqliteIndexActive => _sqlitePath != null;
+
+  // Working set (SCA-6336 PR 2). The last ledger load kept every non-resident
+  // row that started before this boundary in SQLite only; null: nothing is cold.
+  static int? _coldBefore;
+  static int? get sqliteColdBefore => _sqlitePath == null ? null : _coldBefore;
+
+  /// Terminal rows a ledger load keeps warm (tests shrink it).
+  @visibleForTesting
+  static int warmTerminalRows = walWarmTerminalRows;
   @visibleForTesting
   static String? get sqliteIndexPathForTesting => _sqlitePath;
 
@@ -92,6 +102,7 @@ class WalFileManager {
     _walBackupFile = null;
     _observedVersion = null;
     _sqliteLastLoadGeneration = null;
+    _coldBefore = null;
     _dropMirror();
     _invalidateIndex();
   }
@@ -177,6 +188,7 @@ class WalFileManager {
       _indexStoreResolvedFor = directory.path;
       _sqlitePath = null;
       _sqliteLastLoadGeneration = null;
+      _coldBefore = null;
       _dropMirror();
       await _resolveIndexStore(directory.path);
     }
@@ -529,8 +541,45 @@ class WalFileManager {
   }
 
   static Future<List<Wal>> _loadWals() async {
-    final indexed = await _loadIndexedWals();
-    return MobileBatchBuffer.recover(_walFile!.parent, indexed);
+    if (_walFile == null) await _initLocked();
+    final sqlite = _sqlitePath;
+    if (sqlite == null) return MobileBatchBuffer.recover(_walFile!.parent, await _loadIndexedWals());
+    // The ledger takes the working set; cold history stays in the store, where a
+    // leftover batch journal still finds the row that names its audio.
+    final indexed = await _readSqlite(sqlite, _identity, warmTerminal: warmTerminalRows);
+    return MobileBatchBuffer.recover(_walFile!.parent, indexed,
+        indexedElsewhere: (name) => _sqliteIsolate(
+            () => withWalSqliteStore(sqlite, (store) => store.byFilePath(name).isNotEmpty), 'wal_sqlite_names'));
+  }
+
+  /// Cold rows matching [query], newest first. Empty while nothing is cold.
+  static Future<WalColdRead> readColdRows(WalColdQuery query, {Set<String> exclude = const {}}) async {
+    final path = _sqlitePath, before = _coldBefore;
+    if (path == null || before == null) return (rows: const <(String, Wal)>[], scanned: 0, last: null);
+    return _sqliteIsolate(() => walColdRowsSync(path, before, query, exclude), 'wal_sqlite_cold_rows');
+  }
+
+  /// Cold rows naming each of [basenames] (case-folded), not counting [exclude].
+  static Future<Map<String, int>> coldFileReferences(Set<String> basenames, {Set<String> exclude = const {}}) async {
+    final path = _sqlitePath, before = _coldBefore;
+    if (path == null || before == null || basenames.isEmpty) return const {};
+    return _sqliteIsolate(
+        () => withWalSqliteStore(path, (store) => store.coldFileReferences(before, basenames, exclude: exclude)),
+        'wal_sqlite_cold_refs');
+  }
+
+  /// Runs [summarize] off the UI isolate over every cold row matching [query].
+  static Future<T?> summarizeColdRows<T>(
+    WalColdQuery query,
+    T Function(List<Wal> rows) summarize, {
+    Set<String> exclude = const {},
+  }) async {
+    final path = _sqlitePath, before = _coldBefore;
+    if (path == null || before == null) return null;
+    return _sqliteIsolate(() {
+      final read = walColdRowsSync(path, before, query, exclude);
+      return summarize([for (final (_, wal) in read.rows) wal]);
+    }, 'wal_sqlite_cold_summary');
   }
 
   static List<Wal> _identity(List<Wal> rows) => rows;
@@ -771,14 +820,17 @@ class WalFileManager {
   /// Every SQLite row, decoded off the UI isolate with the generation it was
   /// read at. Tokens number the rows like a JSON snapshot's positions, so a
   /// fresh ledger adopts them without rewriting any row.
-  static Future<T> _readSqlite<T>(String path, T Function(List<Wal>) project) async {
+  /// [warmTerminal]: a ledger load. Only the working set is read (see
+  /// [WalSqliteStore.coldBefore]) and its boundary becomes [sqliteColdBefore].
+  static Future<T> _readSqlite<T>(String path, T Function(List<Wal>) project, {int? warmTerminal}) async {
     indexReadsForTesting++;
     final read = await _sqliteIsolate(
       () => withWalSqliteStore(path, (store) {
         return store.snapshot(() {
           final wals = <Wal>[];
           var skipped = 0;
-          for (final row in store.allRows()) {
+          final coldBefore = warmTerminal == null ? null : store.coldBefore(warmTerminal);
+          for (final row in warmTerminal == null ? store.allRows() : store.warmRows(coldBefore)) {
             try {
               final wal = decodeWalIndexRow(row)
                 ..loadedIndexToken = wals.length
@@ -789,11 +841,12 @@ class WalFileManager {
               skipped++;
             }
           }
-          return (generation: store.generation, value: project(wals), skipped: skipped);
+          return (generation: store.generation, value: project(wals), skipped: skipped, coldBefore: coldBefore);
         });
       }),
       'wal_sqlite_read',
     );
+    if (warmTerminal != null) _coldBefore = read.coldBefore;
     if (read.skipped > 0) Logger.debug('WalFileManager: ${read.skipped} undecodable SQLite index rows left in place');
     final value = read.value;
     if (value is List<Wal>) {
@@ -1043,7 +1096,14 @@ class WalFileManager {
       final watch = Stopwatch()..start();
       final rows = await offUiIsolate(() => [for (final wal in wals) wal.toJson()],
           size: wals.length, threshold: backgroundEncodeThreshold, debugName: 'wal_sqlite_snapshot_encode');
-      await _sqliteIsolate(() => withWalSqliteStore(sqlite, (store) => store.replaceAll(rows, requireAuthority: true)),
+      // A ledger that loaded only its working set replaces only that: cold history is not in [wals].
+      final coldBefore = _coldBefore;
+      await _sqliteIsolate(
+          () => withWalSqliteStore(
+              sqlite,
+              (store) => coldBefore == null
+                  ? store.replaceAll(rows, requireAuthority: true)
+                  : store.replaceWarm(rows, coldBefore, requireAuthority: true)),
           'wal_sqlite_replace');
       await _markMutation();
       _dropMirror();
@@ -1178,6 +1238,7 @@ class WalFileManager {
         if (sqlite != null) {
           await _sqliteIsolate(
               () => withWalSqliteStore(sqlite, (store) => store.replaceAll(const [])), 'wal_sqlite_clear');
+          _coldBefore = null;
           _dropMirror();
         }
         if (_walFile != null && _walFile!.existsSync()) {
@@ -1256,12 +1317,19 @@ class WalFileManager {
         final fileName = fullPath.split('/').last;
 
         // Check if this file is already tracked in existing WALs
+        final sqlite = _sqlitePath;
         final alreadyTracked = existingWals.any(
-          (wal) =>
-              wal.filePath == fullPath ||
-              wal.filePath == fileName ||
-              (wal.filePath != null && wal.filePath!.endsWith(fileName)),
-        );
+              (wal) =>
+                  wal.filePath == fullPath ||
+                  wal.filePath == fileName ||
+                  (wal.filePath != null && wal.filePath!.endsWith(fileName)),
+            ) ||
+            // Cold history is not in [existingWals]; the store knows every row.
+            (sqlite != null &&
+                await _sqliteIsolate(
+                    () => withWalSqliteStore(sqlite,
+                        (store) => store.byFilePath(fileName).isNotEmpty || store.byFilePath(fullPath).isNotEmpty),
+                    'wal_sqlite_names'));
 
         if (alreadyTracked) {
           Logger.debug(

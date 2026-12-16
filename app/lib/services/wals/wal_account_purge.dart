@@ -42,7 +42,15 @@ extension _WalAccountPurge on LocalWalSyncImpl {
                 (wal.filePath ?? wal.getFileName()).split('/').last.toLowerCase() == name.toLowerCase()),
       );
     }
+    if (deleted.isNotEmpty && _coldBefore != null) {
+      await _hydrateCold(WalColdQuery(owners: deleted.toList()));
+      if (!_isCurrent(generation)) {
+        if (!_walReady.isCompleted) _walReady.complete();
+        return false;
+      }
+    }
     final doomed = deleted.isEmpty ? const <Wal>[] : _foreignWals.where((w) => deleted.contains(w.ownerUid)).toList();
+    if (_coldBefore != null) await _prefetchColdReferences(doomed.map(_WalWorkingSet._fileNameOf));
     final removed = <String, int>{};
     for (final wal in doomed) {
       if (!_isCurrent(generation)) break;
@@ -79,7 +87,13 @@ extension _WalAccountPurge on LocalWalSyncImpl {
     if (!_isCurrent(generation)) return 0;
     final current = _currentWalOwnerUid();
     bool owned(Wal wal) => wal.ownerUid == uid || (wal.ownerUid == null && uid == current);
+    if (_coldBefore != null) {
+      // The account's cold history goes too: read all of it in by owner_uid.
+      await _hydrateCold(WalColdQuery(owners: [uid, if (uid == current) null]));
+      if (!_isCurrent(generation)) return 0;
+    }
     final doomed = [..._wals, ..._retiredWals, ..._foreignWals].where(owned).toList();
+    if (_coldBefore != null) await _prefetchColdReferences(doomed.map(_WalWorkingSet._fileNameOf));
     final unindexedPurge = await _purgeUnindexedAccountWals({uid}, generation);
     final unindexedRemoved = unindexedPurge.removed;
     var referenceScanIncomplete = unindexedPurge.referenceScanIncomplete;
@@ -105,6 +119,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
       await _saveWalsToFile(generation);
       _notifyUpdated(generation);
     }
+    if (_isCurrent(generation)) _evictCold();
     DebugLogManager.logEvent('wal_orphan_purge', {
       'phase': 'account_deleted',
       'owner_uid': uid,
@@ -227,6 +242,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
 
     if (changed) {
       heldRevision.value++;
+      _coldChanged();
     }
     return changed;
   }

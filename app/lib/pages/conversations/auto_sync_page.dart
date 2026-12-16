@@ -12,6 +12,8 @@ import 'package:omi/pages/conversations/sync_pending_work.dart'
     show AutoUploadOffLine, walAttentionLabel, walWaitingLabel;
 import 'package:omi/pages/conversations/private_cloud_sync_page.dart';
 import 'package:omi/pages/conversations/recording_blocks.dart';
+import 'package:omi/pages/conversations/widgets/synced_history_footer.dart';
+import 'package:omi/providers/synced_history_pager.dart';
 import 'package:omi/pages/conversations/recording_display_date.dart';
 import 'package:omi/pages/conversations/widgets/phone_recordings.dart';
 import 'package:omi/pages/conversations/widgets/device_download_meter.dart';
@@ -93,6 +95,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         _held.watch(syncProvider.derivedWals);
         final syncState = syncProvider.syncState;
         final hasAnyRecording = syncProvider.allWals.isNotEmpty;
+        final history = syncProvider.syncedHistory;
         // Compute the lists once per build and pass them down — the
         // SliverList.builder uses them via index, so filtering again inside
         // itemBuilder would re-sort+re-filter on every visible row.
@@ -111,7 +114,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         final filteredWals = !hasAnyRecording
             ? const <Wal>[]
             : _filter == WalDisplayFilter.synced
-                ? syncProvider.walsForDisplayFilter(WalDisplayFilter.synced)
+                // Older history lives in wal_index.sqlite; loaded pages join the list in place.
+                ? (history?.merge(syncProvider.walsForDisplayFilter(WalDisplayFilter.synced), walDisplaySynced) ??
+                    syncProvider.walsForDisplayFilter(WalDisplayFilter.synced))
                 : toSync;
 
         return Scaffold(
@@ -153,6 +158,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
               if (hasAnyRecording)
                 ChangeNotifierProvider<HeldOnPhone>.value(
                     value: _held, child: _buildWalListSliver(syncProvider, groupRecordingBlocks(filteredWals))),
+              if (hasAnyRecording && _filter == WalDisplayFilter.synced && history?.hasMore == true)
+                SyncedHistoryFooterSliver(pager: history!),
               const SliverToBoxAdapter(child: SizedBox(height: 48)),
             ],
           ),

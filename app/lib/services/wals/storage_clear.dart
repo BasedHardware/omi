@@ -157,6 +157,20 @@ class StorageAmounts {
     );
   }
 
+  /// Both sets of rows together (the working set and cold history, SCA-6336).
+  StorageAmounts plus(StorageAmounts other) => StorageAmounts(
+        uploadedSeconds: uploadedSeconds + other.uploadedSeconds,
+        uploadedCount: uploadedCount + other.uploadedCount,
+        phonePendingSeconds: phonePendingSeconds + other.phonePendingSeconds,
+        devicePendingSeconds: devicePendingSeconds + other.devicePendingSeconds,
+        phonePendingCount: phonePendingCount + other.phonePendingCount,
+        devicePendingCount: devicePendingCount + other.devicePendingCount,
+        allCount: allCount + other.allCount,
+        allSeconds: allSeconds + other.allSeconds,
+        otherUnuploadedSeconds: otherUnuploadedSeconds + other.otherUnuploadedSeconds,
+        otherUnuploadedCount: otherUnuploadedCount + other.otherUnuploadedCount,
+      );
+
   final int uploadedSeconds;
   final int uploadedCount;
   final int phonePendingSeconds;
