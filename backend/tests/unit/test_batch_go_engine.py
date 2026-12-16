@@ -22,6 +22,7 @@ from utils.batch_pipeline.audio import audio_unit, RATE
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
 from utils.batch_pipeline.scheduler import owner_key
+from utils.observability import batch_rollout
 from utils.sync import capture_receipt_telemetry
 
 POLICY = BatchUnitPolicy(batch_enabled=True)
@@ -511,11 +512,17 @@ def test_session_status_bounds_decoded_receipts_and_never_redirects(monkeypatch,
     assert (request.method, request.url.path) == ('GET', '/internal/batch/session-status/' + handle)
 
 
-@pytest.mark.parametrize('engine', ['go', 'to_python'])
-@pytest.mark.parametrize('marker', [{}, {'go_batch_external': True}])
-def test_provider_admission_is_fenced_before_enqueuing_or_waking_work(engine, marker):
+@pytest.mark.parametrize('engine', ['go', 'to_go', 'to_python'])
+@pytest.mark.parametrize(
+    'marker,failures',
+    [({}, 1), ({'go_batch_external': False}, 1), ({'go_batch_external': 1}, 1), ({'go_batch_external': True}, 0)],
+)
+def test_provider_admission_is_fenced_before_enqueuing_or_waking_work(engine, marker, failures):
     store = MemoryStore()
-    store.rows['owners', KEY] = {'batch_engine': engine, 'batch_engine_epoch': 4, **marker}
+    owner = {'batch_engine': engine, 'batch_engine_epoch': 4, **marker}
+    store.rows['owners', KEY] = owner.copy()
+    before = batch_rollout.go_admission_required._value.get()
+    errors = batch_rollout.python_intake_error._value.get()
     item = staged_work()[1]
     binding = ProjectionBinding(OWNER, 'bp_original', 'content', ('second',), privacy_generation=0)
     outbox = MagicMock()
@@ -532,7 +539,9 @@ def test_provider_admission_is_fenced_before_enqueuing_or_waking_work(engine, ma
         enqueue=provider_enqueue(route, outbox, wakes),
     )
     assert outcome == EnginePin(engine, 4)
-    assert set(store.rows) == {('owners', KEY)}
+    assert batch_rollout.go_admission_required._value.get() == before + failures
+    assert batch_rollout.python_intake_error._value.get() == errors + 1
+    assert store.rows == {('owners', KEY): owner}
     outbox.enqueue.assert_not_called()
     assert wakes == {}
 

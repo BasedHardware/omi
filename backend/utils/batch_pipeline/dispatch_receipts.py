@@ -19,6 +19,8 @@ from collections.abc import Callable, Iterable
 from concurrent.futures import Future
 from typing import Any
 
+from utils.batch_pipeline import worker_metrics
+
 # David 2026-12-15: a cancel or erase may take up to 2 s longer to stop GPU work.
 RECEIPT_MAX_AGE_SECONDS = 2.0
 # A receipt older than this when its microbatch is assembled is not offered to the
@@ -49,6 +51,9 @@ class DispatchReceipts:
     ``allowed``/``sync_required`` when acknowledged, None when not. ``submit(fn)``
     runs it off the model thread and returns a Future.
     """
+
+    max_age = RECEIPT_MAX_AGE_SECONDS
+    use_age = RECEIPT_USE_SECONDS
 
     def __init__(
         self,
@@ -110,6 +115,8 @@ class DispatchReceipts:
             answer = self._send(leases)
         except Exception:
             answer = ERROR
+        # Every completion, even after the flight stopped waiting or closed: the coverage curve.
+        worker_metrics.dispatch_receipt_rtt(self.clock() - sent_at)
         with self._lock:
             if self.closed:
                 return
@@ -169,6 +176,23 @@ class DispatchReceipts:
         with self._lock:
             self.enabled = False
 
+    # Telemetry and the downstream fence, shared with GrantReceipts (SCA-5987 PR C).
+    @staticmethod
+    def count(outcome: str, amount: int = 1) -> None:
+        worker_metrics.dispatch_receipt('lost' if outcome == 'lost_at_launch' else outcome, amount)
+
+    @staticmethod
+    def handoff(age: float) -> None:
+        worker_metrics.dispatch_receipt_age(age)
+
+    @staticmethod
+    def assembly(outcome: str, age: float) -> None:
+        worker_metrics.dispatch_receipt_assembly_age(outcome, age)
+
+    def downstream(self, segments: Iterable[str]) -> set[str]:
+        """Receipt-backed units that need a synchronous check before downstream GPU work: all of them."""
+        return set(segments)
+
     def close(self) -> None:
         """End of flight: late answers are dropped; queued requests are cancelled."""
         with self._lock:
@@ -177,3 +201,94 @@ class DispatchReceipts:
             futures = list(self._futures.values())
         for future in futures:
             future.cancel()
+
+
+class GrantReceipts:
+    """SCA-5987 PR C: this flight's lease-time admission grants as the receipt source.
+
+    A grant backs a unit's GPU launch only while it is at most ``max_age`` seconds old on this
+    process's monotonic clock, measured from just before its admission request was sent (an upper
+    bound on the age of the server's decision), and while the lease is not known lost. The worker
+    enforces that at the model handoff and again before downstream GPU work; anything else takes
+    the synchronous recheck. Nothing is requested: the grants already exist.
+    """
+
+    _COUNTED = {
+        'used': 'skipped',
+        'expired': 'too_old',
+        'stale': 'too_old',
+        'missing': 'unknown',
+        'lost': 'lost',  # at assembly: outside the age histogram, inside the coverage denominator
+        'lost_at_launch': 'launch_lost',  # sampled at assembly, then lost: already in the histogram
+        'converted': 'converted',
+        'left_context_sync': 'left_context_sync',
+        'fallback': 'fallback',
+    }
+
+    def __init__(
+        self,
+        granted: dict[str, float],
+        max_age: float,
+        *,
+        lost: Callable[[str], bool] = lambda segment: False,
+        clock: Callable[[], float] = time.monotonic,
+    ):
+        if not max_age > 0:
+            raise ValueError('grant window must be positive')
+        self._granted = dict(granted)
+        self.max_age = self.use_age = float(max_age)
+        self._lost = lost
+        self.clock = clock
+        self.enabled = True
+        self.closed = False
+        self.used: set[str] = set()
+
+    def request(self, segments: Iterable[str]) -> None:
+        """Nothing to ask: the lease-time grants are the receipts."""
+
+    def wait(self, segments: Iterable[str], timeout: float) -> None:
+        """Nothing outstanding."""
+
+    def answer(self, segment: str) -> tuple[str, float | None]:
+        if self._lost(segment):
+            return 'lost', None
+        sent = self._granted.get(segment)
+        if sent is None:
+            return 'missing', None
+        return ALLOWED, sent
+
+    def is_lost(self, segment: str) -> bool:
+        return self._lost(segment)
+
+    def age(self, sent_at: float) -> float:
+        return self.clock() - sent_at
+
+    def disable(self) -> None:
+        self.enabled = False
+
+    def close(self) -> None:
+        self.closed = True
+        self.enabled = False
+
+    def count(self, outcome: str, amount: int = 1) -> None:
+        label = self._COUNTED.get(outcome)
+        if label is not None:
+            worker_metrics.dispatch_grant_window(label, amount)
+
+    @staticmethod
+    def handoff(age: float) -> None:
+        """Grant ages are observed at assembly, once per submit decision."""
+
+    @staticmethod
+    def assembly(outcome: str, age: float) -> None:
+        worker_metrics.dispatch_grant_age(age)
+
+    def downstream(self, segments: Iterable[str]) -> set[str]:
+        """Units whose grant no longer backs downstream GPU work: past the window, unknown or lost."""
+        now = self.clock()
+        late = set()
+        for segment in segments:
+            sent = self._granted.get(segment)
+            if sent is None or self._lost(segment) or not 0 <= now - sent <= self.max_age:
+                late.add(segment)
+        return late

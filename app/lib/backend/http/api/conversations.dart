@@ -39,6 +39,7 @@ import 'package:omi/utils/conversations/home_member_fallback.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/wal_sync_upload.dart';
+import 'package:omi/services/wals/silence_arm.dart';
 import 'package:omi/services/wals/upload_trace.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/services/wals/wal_backlog_telemetry.dart';
@@ -1535,6 +1536,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
             if (recoveryGrant != null) WalCoverageWaits.recoveryHeader: recoveryGrant,
             if (captureEvidence != null) 'X-Omi-Capture-Evidence': captureEvidence,
             if (geolocation != null) 'X-Omi-Conversation-Geolocation': jsonEncode(geolocation.toJson()),
+            ...SilenceArm.headers(files),
             if (uploadTrace != null) 'X-Omi-Upload-Trace': uploadTrace.trace,
             ...PhoneFirst.headers(),
           },

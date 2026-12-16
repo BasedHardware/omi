@@ -235,7 +235,9 @@ dependencies {
     // posthog_flutter 5.28.0 does not compile against posthog-android 4.0.0.
     implementation 'com.posthog:posthog-android:3.77.1'
     implementation 'androidx.constraintlayout:constraintlayout:2.0.0-alpha3'
-    implementation 'io.intercom.android:intercom-sdk:latest.release'
+    // Pinned to intercom_flutter 9.6.22's own pin: latest.release can resolve a
+    // newer SDK between a Shorebird base and its patch build, changing the DEX.
+    implementation 'io.intercom.android:intercom-sdk:18.9.0'
     implementation 'com.twilio:voice-android:6.10.2'
     implementation 'com.google.firebase:firebase-messaging:24.1.0'
     implementation platform("com.google.firebase:firebase-bom:${firebaseSdkVersion}")

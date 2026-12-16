@@ -2519,20 +2519,16 @@ class CaptureHealthWiringTests(unittest.TestCase):
         client.edits().tracks().update.assert_not_called()
         client.edits().commit.assert_not_called()
 
-    def test_android_thin_only_hold_expires_per_published_stage(self):
-        for hours, thin, advances in [(5, True, False), (12, True, True), (72, False, False)]:
-            stamp = datetime.now(timezone.utc) - timedelta(hours=hours)
-            staged = {"name": f"1.0.554 (gate {stamp:%Y-%m-%d-%H%M})", "versionCodes": ["1340"],
-                      "releaseNotes": [{"language": "en-US", "text": "Changes"}], "status": "inProgress", "userFraction": 0.10}
-            check = train.release_health.CheckResult("play_vitals", "hold", "thin", {"thin_only": thin})
-            verdict = train.release_health.HealthVerdict("android", "1340", "hop", "hold", "thin", (check,))
-            with self.subTest(hours=hours), patch.object(promote, "CHANGES_NOT_SENT_FOR_REVIEW", False), patch.object(
-                promote, "play_edit", return_value=(Mock(), "edit")
-            ), patch.object(promote, "play_track", side_effect=lambda c, e, name: {
-                "track": name, "releases": [staged] if name == "production" else []
-            }), patch.object(train, "evaluate_rollout_health", return_value=verdict):
-                summary = train.run_android(dry_run=True, release_date="2026-10-06")
-                self.assertEqual("staged-hop" in summary, advances, summary)
+    def test_only_unreadable_capture_can_expire_on_an_android_hop(self):
+        health = train.release_health
+        capture = health.CheckResult("capture_health", "hold", "unreadable", {"unreadable": True})
+        thin = health.judge_play_vitals({}, {}, "1340", stage="hop")
+        for checks, held in [((capture,), False), ((thin,), True), ((thin, capture), True)]:
+            verdict = health.HealthVerdict("android", "1340", "hop", "hold", "waiting", checks)
+            with self.subTest(checks=checks):
+                self.assertTrue(train.hop_held(verdict, train.ANDROID_THIN_LIMIT_HOURS - 1))
+                self.assertEqual(train.hop_held(verdict, train.ANDROID_THIN_LIMIT_HOURS), held)
+                self.assertEqual(train.hop_held(verdict, 72), held)
 
     def test_an_android_rollout_auto_halts_on_confirmed_health_breach_even_inside_window(self):
         client = Mock()
@@ -3162,6 +3158,61 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         self.client.edits().commit.assert_called_once_with(
             packageName=promote.PACKAGE_NAME, editId="edit", changesInReviewBehavior="ERROR_IF_IN_REVIEW",
         )
+
+    def test_resumed_1795_needs_four_hours_despite_retained_play_receipt(self):
+        name = "1.0.613 (g:6b221d2a,n:-) (daily rollout)"
+        self.staged(name)
+        self.production["releases"][-1].update(versionCodes=["1795"], userFraction=0.10)
+        self.lifecycle(name, train.PLAY_PUBLISHED, code=1795)
+        with (
+            patch.object(train, "datetime", wraps=datetime) as clock,
+            patch.object(promote, "submit_android") as submit,
+            patch.object(train, "_observe_android_publication"),
+            patch.dict(train.os.environ, {"TRAIN_PIN_ANDROID": "1.0.613/1795"}),
+        ):
+            for hour, minute, second in ((13, 0, 0), (15, 0, 0), (15, 16, 49)):
+                clock.now.return_value = datetime(2026, 12, 16, hour, minute, second, tzinfo=timezone.utc)
+                self.assertIn("window 4h", train.run_android(
+                    dry_run=False, release_date="2026-12-16", advance_only=True,
+                ))
+                submit.assert_not_called()
+            clock.now.return_value = datetime(2026, 12, 16, 15, 16, 50, tzinfo=timezone.utc)
+            # A newer receipt still takes precedence over the resume time.
+            later = train._staged_name_with_receipt("1.0.613", observed=True)
+            self.production["releases"][-1]["name"] = later
+            self.lifecycle(later, train.PLAY_PUBLISHED, code=1795)
+            self.assertIn("window 4h", train.run_android(dry_run=False, release_date="2026-12-16"))
+            submit.assert_not_called()
+            self.production["releases"][-1]["name"] = name
+            self.lifecycle(name, train.PLAY_PUBLISHED, code=1795)
+            self.assertIn("@50%", train.run_android(dry_run=False, release_date="2026-12-16"))
+            submit.assert_called_once()
+            self.assertEqual(submit.call_args.kwargs["user_fraction"], 0.50)
+
+    def test_published_android_hops_require_twenty_vitals_users_even_after_timeout(self):
+        health = train.release_health
+        name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_ROLLOUT
+        self.staged(name)
+        self.lifecycle(name, train.PLAY_PUBLISHED)
+        for fraction in (0.10, 0.50):
+            self.production["releases"][-1]["userFraction"] = fraction
+            for users in (0, 19, 20):
+                hourly = {"1340": health.VitalsMetrics(0.0, 0.0, users, "HOURLY")} if users else {}
+                check = health.judge_play_vitals({}, hourly, "1340", stage="hop")
+                verdict = health.HealthVerdict("android", "1340", "hop", check.action, check.reason, (check,))
+                with self.subTest(fraction=fraction, users=users), patch.object(
+                    train, "evaluate_rollout_health", return_value=verdict
+                ) as gate, patch.object(promote, "submit_android") as submit, patch.object(
+                    train, "_observe_android_publication"
+                ):
+                    result = train.run_android(dry_run=False, release_date="2026-10-06", advance_only=True)
+                    gate.assert_called_once_with("android", build="1340", stage="hop")
+                    if users < 20:
+                        self.assertIn("held on release health", result)
+                        submit.assert_not_called()
+                    else:
+                        submit.assert_called_once()
+                        self.assertEqual(submit.call_args.kwargs["status"], "inProgress" if fraction == 0.10 else "completed")
 
     def test_legacy_build_uses_thin_admission_then_requires_full_samples(self):
         name = STALE_RECEIPT_NAME.replace("1.0.554", "1.0.605") + train.ANDROID_AUTO_ROLLOUT

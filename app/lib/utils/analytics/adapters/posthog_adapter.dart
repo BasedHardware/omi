@@ -250,6 +250,11 @@ class PostHogAnalyticsAdapter
 
   Map<String, Object> _captureProperties(Map<String, Object>? properties) => {...?properties};
 
+  bool? cachedBoolean(String key) {
+    final flag = _omi[key];
+    return flag?.variant == null ? flag?.enabled : null;
+  }
+
   @override
   bool isBooleanFeatureEnabledCached(String key) {
     final omi = _omi[key];

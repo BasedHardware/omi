@@ -1080,6 +1080,8 @@ def test_the_reads_ask_for_paid_plans_the_account_again_and_its_newest_conversat
             'client_platform',
             'recording_pieces',
             'v3_recording_ids',
+            'pre_pairing_quarantined',
+            'home_hidden_reason',
         ],
     )
 

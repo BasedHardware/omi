@@ -94,9 +94,14 @@ jobs:
             if [[ "$busy" != 0 ]]; then exit 0; fi
           done
           echo 'idle=true' >> "$GITHUB_OUTPUT"
+  # iOS polls can run directly without Play credentials. Keep the two writers mutually exclusive.
   dispatch:
     needs: cycle-check
-    if: ${{ !cancelled() && (github.event.schedule != '17,47 * * * *' || needs.cycle-check.outputs.idle == 'true') && vars.MOBILE_CONTROL_PLANE_DIRECT_GHA != 'true' }}
+    if: >-
+      ${{ !cancelled() && (github.event.schedule != '17,47 * * * *' || needs.cycle-check.outputs.idle == 'true') &&
+          !(vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'true' ||
+            (vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'ios-cycle' &&
+             (github.event.schedule == '17,47 * * * *' || inputs.mode == 'ios-cycle'))) }}
     # Dispatched on main only; CODEMAGIC_API_TOKEN lives in the release
     # environment, not at repo level.
     concurrency:
@@ -157,7 +162,11 @@ jobs:
 
   run-direct:
     needs: cycle-check
-    if: ${{ !cancelled() && (github.event.schedule != '17,47 * * * *' || needs.cycle-check.outputs.idle == 'true') && vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'true' && github.ref == 'refs/heads/main' }}
+    if: >-
+      ${{ !cancelled() && (github.event.schedule != '17,47 * * * *' || needs.cycle-check.outputs.idle == 'true') &&
+          (vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'true' ||
+            (vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'ios-cycle' &&
+             (github.event.schedule == '17,47 * * * *' || inputs.mode == 'ios-cycle'))) && github.ref == 'refs/heads/main' }}
     concurrency:
       group: mobile-release-writer
       cancel-in-progress: false

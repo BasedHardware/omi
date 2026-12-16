@@ -15455,6 +15455,9 @@ class AppLocalizationsSl extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Nalaganja, ki čakajo na strežniku';
 
   @override
+  String get syncSectionUploaded => 'Naloženo';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Vaš zvok je varen v vaši napravi ali telefonu';
 
   @override

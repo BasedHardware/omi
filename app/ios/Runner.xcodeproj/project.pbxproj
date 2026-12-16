@@ -18,6 +18,7 @@
 		0162ECA35ABCBED5D21250E7 /* prodRelease.xcconfig in Resources */ = {isa = PBXBuildFile; fileRef = 35656BCB5CBAA7C0BB162EE0 /* prodRelease.xcconfig */; };
 		056C8F8B6E91AEA3B8868E99 /* SiriSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 037C2E4049E0EF06EF66231A /* SiriSession.swift */; };
 		0658C1BEFC86B56785C10A69 /* BatchAudioWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAADF00DF00DF00DF00DF0D1 /* BatchAudioWriter.swift */; };
+		E07A00001111222233334443 /* OmiLockedParkUploader.swift in Sources */ = {isa = PBXBuildFile; fileRef = E07A00001111222233334441 /* OmiLockedParkUploader.swift */; };
 		085D4BEA7A8615DDB4A4E73C /* Custom.xcconfig in Resources */ = {isa = PBXBuildFile; fileRef = CF0FE6142D61FDC10072C10D /* Custom.xcconfig */; };
 		0D1B1F2689256C0895BECAE9 /* prodDebug.xcconfig in Resources */ = {isa = PBXBuildFile; fileRef = 08E3947A4217EF205E22BD44 /* prodDebug.xcconfig */; };
 		0FAD7A181CD39245DCFA718A /* OmiRecordingAudioDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42BABFB62F2A81B100E78A3C /* OmiRecordingAudioDevice.swift */; };
@@ -140,6 +141,7 @@
 		B7883E81CA463D5714C4CF55 /* OnDeviceOverflowPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F972B4450EC1589187A56A5 /* OnDeviceOverflowPlugin.swift */; };
 		B7E1D0A2B7E1D0A2B7E1D0A2 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = B7E1D0A1B7E1D0A1B7E1D0A1 /* Localizable.xcstrings */; };
 		BAADF00DF00DF00DF00DF0D2 /* BatchAudioWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAADF00DF00DF00DF00DF0D1 /* BatchAudioWriter.swift */; };
+		E07A00001111222233334442 /* OmiLockedParkUploader.swift in Sources */ = {isa = PBXBuildFile; fileRef = E07A00001111222233334441 /* OmiLockedParkUploader.swift */; };
 		BAADF00DF00DF00DF00DF0D4 /* BaseBatchAudioWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAADF00DF00DF00DF00DF0D3 /* BaseBatchAudioWriter.swift */; };
 		BAADF00DF00DF00DF00DF0D6 /* LimitlessBatchAudioWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAADF00DF00DF00DF00DF0D5 /* LimitlessBatchAudioWriter.swift */; };
 		BAADF00DF00DF00DF00DF0D8 /* LimitlessProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAADF00DF00DF00DF00DF0D7 /* LimitlessProtocol.swift */; };
@@ -380,6 +382,7 @@
 		B5C446F7D9007B136D485BB2 /* Pods-RunnerRayBanDat.debug-raybandat.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerRayBanDat.debug-raybandat.xcconfig"; path = "Target Support Files/Pods-RunnerRayBanDat/Pods-RunnerRayBanDat.debug-raybandat.xcconfig"; sourceTree = "<group>"; };
 		B7E1D0A1B7E1D0A1B7E1D0A1 /* Localizable.xcstrings */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		BAADF00DF00DF00DF00DF0D1 /* BatchAudioWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BatchAudioWriter.swift; sourceTree = "<group>"; };
+		E07A00001111222233334441 /* OmiLockedParkUploader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OmiLockedParkUploader.swift; sourceTree = "<group>"; };
 		BAADF00DF00DF00DF00DF0D3 /* BaseBatchAudioWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BaseBatchAudioWriter.swift; sourceTree = "<group>"; };
 		BAADF00DF00DF00DF00DF0D5 /* LimitlessBatchAudioWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LimitlessBatchAudioWriter.swift; sourceTree = "<group>"; };
 		BAADF00DF00DF00DF00DF0D7 /* LimitlessProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LimitlessProtocol.swift; sourceTree = "<group>"; };
@@ -737,6 +740,7 @@
 			children = (
 				BAADF00DF00DF00DF00DF0D3 /* BaseBatchAudioWriter.swift */,
 				BAADF00DF00DF00DF00DF0D1 /* BatchAudioWriter.swift */,
+				E07A00001111222233334441 /* OmiLockedParkUploader.swift */,
 				BAADF00DF00DF00DF00DF0D5 /* LimitlessBatchAudioWriter.swift */,
 			);
 			path = Batch;
@@ -1228,6 +1232,7 @@
 				42B17C622F69B9CF00BFDA9D /* OmiBleManager.swift in Sources */,
 				B0695EE9F465764A386BD4AC /* OmiAccessorySetupPlugin.swift in Sources */,
 				BAADF00DF00DF00DF00DF0D2 /* BatchAudioWriter.swift in Sources */,
+				E07A00001111222233334442 /* OmiLockedParkUploader.swift in Sources */,
 				BAADF00DF00DF00DF00DF0D4 /* BaseBatchAudioWriter.swift in Sources */,
 				BAADF00DF00DF00DF00DF0D6 /* LimitlessBatchAudioWriter.swift in Sources */,
 				BAADF00DF00DF00DF00DF0D8 /* LimitlessProtocol.swift in Sources */,
@@ -1300,6 +1305,7 @@
 				99ADCEC5933A6FA3EE3AAE5D /* OmiBleManager.swift in Sources */,
 				8311CA14927B5C51A183FCB4 /* OmiAccessorySetupPlugin.swift in Sources */,
 				0658C1BEFC86B56785C10A69 /* BatchAudioWriter.swift in Sources */,
+				E07A00001111222233334443 /* OmiLockedParkUploader.swift in Sources */,
 				BB125CDB70C0DB5AAFB15E9C /* BaseBatchAudioWriter.swift in Sources */,
 				CD15410D0ED1D611F4A1B596 /* LimitlessBatchAudioWriter.swift in Sources */,
 				1D93FD645488AAB7DBE4EF49 /* LimitlessProtocol.swift in Sources */,

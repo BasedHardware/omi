@@ -15413,6 +15413,9 @@ class AppLocalizationsHi extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'सर्वर पर प्रतीक्षारत अपलोड';
 
   @override
+  String get syncSectionUploaded => 'अपलोड हो गईं';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'आपका ऑडियो आपके डिवाइस या फ़ोन पर सुरक्षित है';
 
   @override

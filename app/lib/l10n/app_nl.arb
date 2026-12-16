@@ -4656,6 +4656,7 @@
     "finishBackToHome": "Terug naar Home",
     "conversationSummaryWhenItEnds": "Samenvatting wanneer dit gesprek eindigt",
     "deviceUploadsWaitingOnServer": "Uploads die op de server wachten",
+    "syncSectionUploaded": "Geüpload",
     "deviceUploadsWaitingOnServerSubtitle": "Je audio is veilig op je apparaat of telefoon",
     "conversationSummaryThrough": "Samenvatting tot {time}",
     "conversationRecentTranscript": "Recente transcriptie",

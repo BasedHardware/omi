@@ -15425,6 +15425,9 @@ class AppLocalizationsBn extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'সার্ভারে অপেক্ষায় থাকা আপলোড';
 
   @override
+  String get syncSectionUploaded => 'আপলোড হয়েছে';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'আপনার অডিও আপনার ডিভাইস বা ফোনে নিরাপদ আছে';
 
   @override

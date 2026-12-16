@@ -83,6 +83,15 @@ class CheckPostHogConfig(unittest.TestCase):
         doc = json.loads((check.ROOT / check.SOURCE).read_text())
         self.assertEqual(check.effective(doc, 'Diagnostics Opened')[0], 100)
 
+    def test_home_discovery_actions_have_the_same_coverage_as_assignment(self):
+        doc = json.loads((check.ROOT / check.SOURCE).read_text())
+        self.assertEqual(check.effective(doc, '$feature_flag_called')[0], 100)
+        for card in ('Agent', 'Mac', 'Tasks'):
+            for action in ('Shown', 'Tapped', 'Dismissed'):
+                name = f'Home {card} Card {action}'
+                with self.subTest(event=name):
+                    self.assertEqual(check.effective(doc, name)[0], 100)
+
     def test_managed_sampler_declares_boolean_enablement(self):
         doc = passing()
         del doc['functions'][1]['enabled']

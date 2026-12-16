@@ -156,6 +156,13 @@ def _listed_manifest_bytes(
         memo_hit = cached_body is not None
     try:
         if cached_body is not None:
+            # list_packs already completed this operation's unique manifest
+            # lookup. Revalidate the encoded bytes against that exact snapshot
+            # below. A remembered key from a request memo still needs a GET.
+            if reuse_inventory_body and default_on('PRIVATE_SYNC_LISTED_BODY_REUSE_ENABLED'):
+                io_timeout(deadline)
+                avoided('listed_inventory_manifest', 'payload', payload_bytes=len(cached_body))
+                return cached_body, metadata, None, None
             # Read the live object's metadata without selecting an older generation.
             if reuse_inventory_body:
                 REPLACEMENT_CALLS.labels('pusher_inventory_manifest', 'metadata').inc()

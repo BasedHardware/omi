@@ -15432,6 +15432,9 @@ class AppLocalizationsNo extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Opplastinger som venter på serveren';
 
   @override
+  String get syncSectionUploaded => 'Lastet opp';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Lyden din er trygg på enheten eller telefonen din';
 
   @override

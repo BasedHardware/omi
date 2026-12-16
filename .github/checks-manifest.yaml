@@ -1444,6 +1444,11 @@ checks:
     triggers: ["backend/**/*.py", "backend/**/Dockerfile*", "backend/charts/**/*.yaml", "backend/charts/**/*.yml", "backend/runtime_images.json", "backend/logging_rollout_pending.json", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "#21677/#21681: every backend launch surface must retain shared logging and correct severity; ordered migration exceptions only shrink"
+  - id: backend-test-fidelity
+    command: ["python3", "backend/scripts/check_test_fidelity_diff.py", "--base", "{base}"]
+    triggers: ["backend/tests/**/*.py", "backend/scripts/check_test_fidelity_diff.py"]
+    lanes: ["local", "ci"]
+    reason: "#26824 checked a metric by reading Python source. Exercise behavior in new tests and limit patching."
   - id: backend-module-isolation
     command: ["python3", "backend/scripts/check_module_stub_pollution.py", "--files", "{changed_files}", "--check-allowlist-monotonic", "{base}"]
     triggers: ["backend/tests/**/*.py", "backend/testing/**/*.py", "backend/tests/.module_stub_legacy_allowlist", "backend/scripts/check_module_stub_pollution.py"]

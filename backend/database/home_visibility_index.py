@@ -24,6 +24,7 @@ from google.cloud import firestore
 from prometheus_client import REGISTRY, Counter
 
 from database._client import get_firestore_client
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +97,7 @@ _BRANCHES = {'recent', 'tail', 'both', 'legacy'}
 
 
 def visible(row):
-    return not any(row.get(flag) for flag in FLAGS)
+    return not is_pre_pairing_quarantined(row) and not any(row.get(flag) for flag in FLAGS)
 
 
 def stamp(patch, current=None):

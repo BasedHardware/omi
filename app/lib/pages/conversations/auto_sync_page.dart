@@ -99,15 +99,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         // A waiting or retrying backup copy of a saved conversation is internal custody, not pending
         // user work (ruling David 2026-12-14): it stays on disk and still uploads, but is not listed
         // here, matching the status card's readyWals. A failed copy still lists under its attention title.
-        final toSync = hasAnyRecording
-            ? syncProvider.displaySortedWals
-                .where((w) =>
-                    w.syncDisplayState != WalSyncDisplayState.synced &&
-                    !((w.syncDisplayState == WalSyncDisplayState.waiting ||
-                            w.syncDisplayState == WalSyncDisplayState.retrying) &&
-                        walIsConversationCopy(w)))
-                .toList()
-            : const <Wal>[];
+        final toSync = hasAnyRecording ? offlineSyncListWals(syncProvider.displaySortedWals) : const <Wal>[];
         final filteredWals = !hasAnyRecording
             ? const <Wal>[]
             : _filter == WalDisplayFilter.synced
@@ -276,8 +268,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     } else if (p.derivedWals.stalledUploadsAt().isNotEmpty) {
       title = l.deviceUploadsWaitingOnServer;
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
-      action = statusActionPill(l.syncDetailsTitle, OmiColors.accent,
-          () => showSyncDetailsSheet(context, onHowSyncingWorks: () => _showInfoSheet(context)));
+      // The card's permanent Sync details link below opens the same sheet.
     } else {
       // Backup copies of saved conversations alone are internal custody, not user work, so they
       // never hold back the synced claim (ruling David 2026-12-14). They stay on disk and upload.
@@ -660,13 +651,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                       style: _rowTitleStyle(synced: state == WalSyncDisplayState.synced),
                     ),
                     const SizedBox(height: 3),
-                    Text(
-                      label,
-                      // Two lines: at the largest text size a long label lost its last word.
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: _rowSubtitleStyle(color),
-                    ),
+                    // Wraps in full: at the largest text size two lines cut off "Uploads waiting on the server".
+                    Text(label, style: _rowSubtitleStyle(color)),
                   ],
                 ),
               ),
@@ -842,13 +828,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                       style: _rowTitleStyle(synced: isSynced),
                     ),
                     const SizedBox(height: 3),
-                    Text(
-                      label,
-                      // Two lines: at the largest text size a long label lost its last word.
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: _rowSubtitleStyle(color),
-                    ),
+                    // Wraps in full: at the largest text size two lines cut off "Uploads waiting on the server".
+                    Text(label, style: _rowSubtitleStyle(color)),
                     if (_rowDownloadFraction(wal) != null) ...[
                       const SizedBox(height: 8),
                       DeviceDownloadMeter(
@@ -877,17 +858,20 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   }
 
   (Color, String) _rowLabel(Wal wal, {List<Wal>? block}) {
-    // Listed as synced, but the server produced no conversation from it.
-    if (wal.serverHeld) return (OmiColors.textTertiary, context.l10n.transcriptionUnavailable);
-    if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
-      return (OmiColors.textSecondary, context.l10n.syncDetailsTranscribing);
-    }
     // Kept for the owner's own upload: no automatic retry runs, so it never reads as retrying.
     final held = heldRowLabel(block ?? [wal], _held, context.l10n);
     if (held != null) {
       if (held.label != null) return (OmiColors.textTertiary, held.label!);
       block = held.automatic;
       wal = RecordingBlock(block).representative;
+    }
+    // Listed as synced, but the server produced no conversation from it.
+    if (wal.serverHeld) return (OmiColors.textTertiary, context.l10n.transcriptionUnavailable);
+    if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
+      final label = walsAwaitServerConfirmation(block ?? [wal])
+          ? context.l10n.deviceUploadsWaitingOnServer
+          : context.l10n.syncDetailsTranscribing;
+      return (OmiColors.textSecondary, label);
     }
     if ((block ?? [wal]).every((w) => w.processing.isPhonePending)) {
       return (OmiColors.textTertiary, context.l10n.storageOnThisPhone);

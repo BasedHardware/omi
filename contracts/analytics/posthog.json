@@ -243,6 +243,12 @@
     "Home Agent Card Dismissed",
     "Home Agent Card Shown",
     "Home Agent Card Tapped",
+    "Home Mac Card Dismissed",
+    "Home Mac Card Shown",
+    "Home Mac Card Tapped",
+    "Home Tasks Card Dismissed",
+    "Home Tasks Card Shown",
+    "Home Tasks Card Tapped",
     "Import History Page Opened",
     "Integration Connect Succeeded",
     "Integrations Page Opened",
@@ -4345,8 +4351,7 @@
    "reader": [
     "contracts/analytics/consumers/home-discovery-prompts.sql"
    ],
-   "note": "Mobile discovery prompt event. Pre-launch estimate based on existing Home agent card traffic.",
-   "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+   "note": "Full coverage matches Home assignments. Budget retains the pre-launch estimate because the 2% sample missed every public Mac test account through 2026-12-16 10:41 UTC."
   },
   "Home Mac Card Tapped": {
    "est_events_per_day": 100,
@@ -4355,8 +4360,7 @@
    "reader": [
     "contracts/analytics/consumers/home-discovery-prompts.sql"
    ],
-   "note": "Mobile discovery prompt event. Pre-launch estimate based on existing Home agent card traffic.",
-   "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+   "note": "Full coverage matches Home assignments. Budget retains the pre-launch estimate because the 2% sample missed every public Mac test account through 2026-12-16 10:41 UTC."
   },
   "Home Mac Card Dismissed": {
    "est_events_per_day": 150,
@@ -4365,8 +4369,7 @@
    "reader": [
     "contracts/analytics/consumers/home-discovery-prompts.sql"
    ],
-   "note": "Mobile discovery prompt event. Pre-launch estimate based on existing Home agent card traffic.",
-   "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+   "note": "Full coverage matches Home assignments. Budget retains the pre-launch estimate because the 2% sample missed every public Mac test account through 2026-12-16 10:41 UTC."
   },
   "Home Tasks Card Shown": {
    "est_events_per_day": 700,
@@ -4375,8 +4378,7 @@
    "reader": [
     "contracts/analytics/consumers/home-discovery-prompts.sql"
    ],
-   "note": "Mobile discovery prompt event. Pre-launch estimate based on existing Home agent card traffic.",
-   "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+   "note": "Full coverage matches Home assignments. Budget retains the pre-launch estimate because the 2% sample missed every public Mac test account through 2026-12-16 10:41 UTC."
   },
   "Home Tasks Card Tapped": {
    "est_events_per_day": 180,
@@ -4385,8 +4387,7 @@
    "reader": [
     "contracts/analytics/consumers/home-discovery-prompts.sql"
    ],
-   "note": "Mobile discovery prompt event. Pre-launch estimate based on existing Home agent card traffic.",
-   "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+   "note": "Full coverage matches Home assignments. Budget retains the pre-launch estimate because the 2% sample missed every public Mac test account through 2026-12-16 10:41 UTC."
   },
   "Home Tasks Card Dismissed": {
    "est_events_per_day": 120,
@@ -4395,8 +4396,7 @@
    "reader": [
     "contracts/analytics/consumers/home-discovery-prompts.sql"
    ],
-   "note": "Mobile discovery prompt event. Pre-launch estimate based on existing Home agent card traffic.",
-   "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+   "note": "Full coverage matches Home assignments. Budget retains the pre-launch estimate because the 2% sample missed every public Mac test account through 2026-12-16 10:41 UTC."
   },
   "Settings Get Mac Tapped": {
    "est_events_per_day": 60,

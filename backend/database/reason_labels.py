@@ -14,6 +14,7 @@ class ReasonFamily(StrEnum):
     MEMORY_L1 = 'memory_l1'
     MEMORY_GATE = 'memory_gate'
     CALENDAR_LINK = 'calendar_link'
+    HISTORICAL_KEYWORD_SEARCH = 'historical_keyword_search'
     OWNER_RECOGNITION = 'owner_recognition'
     PUSHER_PCM = 'pusher_pcm'
     LIVE_STT = 'live_stt'

@@ -15552,6 +15552,9 @@ class AppLocalizationsTl extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Mga upload na naghihintay sa server';
 
   @override
+  String get syncSectionUploaded => 'Na-upload';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Ligtas ang iyong audio sa iyong device o phone';
 
   @override

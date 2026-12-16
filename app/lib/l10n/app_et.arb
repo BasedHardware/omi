@@ -4656,6 +4656,7 @@
     "finishBackToHome": "Tagasi avalehele",
     "conversationSummaryWhenItEnds": "Kokkuvõte, kui see vestlus lõpeb",
     "deviceUploadsWaitingOnServer": "Üleslaadimised ootavad serveris",
+    "syncSectionUploaded": "Üles laaditud",
     "deviceUploadsWaitingOnServerSubtitle": "Teie audio on turvaliselt teie seadmes või telefonis",
     "conversationSummaryThrough": "Kokkuvõte kuni {time}",
     "conversationRecentTranscript": "Hiljutine transkriptsioon",

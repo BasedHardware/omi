@@ -8,6 +8,7 @@ job polling is window-admitted because an unbounded reconciler drain produced th
 """
 
 from database.sync_snapshot_resolve_cache import sync_snapshot_resolve_job
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils import backfill_hours_cap
 from utils.sync import future_capture_request, minimal_redrive, playback_build
 from utils.sync.future_capture_request import Outcome as FutureCaptureOutcome
@@ -29,7 +30,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from utils.sync.detached_tasks import consume_detached_outcome as _consume_detached_outcome
-from config.request_clock import context_fields, parse_upload_age_ms, started_at
+from config.request_clock import context_fields, parse_upload_age_ms, silence_fields, started_at
 from utils.batch_pipeline import upload_entitlement
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query, Request, Response, Header
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -597,7 +598,7 @@ def precache_conversation_audio_endpoint(
     Returns immediately - caching happens in background.
     """
     conversation = conversations_db.get_conversation(uid, conversation_id)
-    if not conversation or conversation.get('deleted', False):
+    if not conversation or conversation.get('deleted', False) or is_pre_pairing_quarantined(conversation):
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
@@ -628,7 +629,7 @@ def get_audio_signed_urls_endpoint(
     conversation = conversations_db.get_conversation(
         uid, conversation_id, read_site=FirestoreReadSite.SYNC_AUDIO_URLS_POLL
     )
-    if not conversation or conversation.get('deleted', False):
+    if not conversation or conversation.get('deleted', False) or is_pre_pairing_quarantined(conversation):
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
@@ -694,7 +695,7 @@ def download_audio_file_endpoint(
     """
     # Verify user owns the conversation
     conversation = conversations_db.get_conversation(uid, conversation_id)
-    if not conversation or conversation.get('deleted', False):
+    if not conversation or conversation.get('deleted', False) or is_pre_pairing_quarantined(conversation):
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
@@ -803,6 +804,9 @@ async def sync_local_files_v2(
     x_omi_upload_provenance: Optional[str] = Header(None, alias='X-Omi-Upload-Provenance', include_in_schema=False),
     x_omi_upload_measurement_seal_age_ms: Optional[List[str]] = Header(
         None, alias='X-Omi-Upload-Measurement-Seal-Age-Ms', include_in_schema=False
+    ),
+    x_omi_batch_silence_arm: Optional[List[str]] = Header(
+        None, alias='X-Omi-Batch-Silence-Arm', include_in_schema=False
     ),
     x_omi_upload_hold: Optional[str] = Header(None, alias='X-Omi-Upload-Hold', include_in_schema=False),
     x_omi_upload_recovered: Optional[str] = Header(None, alias='X-Omi-Upload-Recovered', include_in_schema=False),
@@ -1574,6 +1578,7 @@ async def sync_local_files_v2(
                         {
                             'upload_arrived_at': upload_arrived_at,
                             'upload_entitlement': await run_blocking(db_executor, upload_entitlement.classify, uid),
+                            **silence_fields(upload_filenames, x_omi_batch_silence_arm),
                             'upload_app_platform': x_app_platform,
                             'upload_wal_seal_age_ms': seal_age,
                             'upload_fresh_journal_seal_age_ms': (
