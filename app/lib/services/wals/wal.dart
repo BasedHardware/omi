@@ -172,7 +172,7 @@ class WalStats {
 
 class Wal implements CustodyIndexRow {
   @override
-  String get custodyPath => filePath ?? getFileName();
+  String get custodyPath => audioReclaimed ? '' : filePath ?? getFileName();
 
   /// Runtime ordinal from a validated index load, used to seed the index owner
   /// without sending or serializing the unchanged history back to it.
@@ -401,11 +401,23 @@ class Wal implements CustodyIndexRow {
     }
   }
 
+  // A missing path without this marker is still a damaged custody reference.
+  bool _audioReclaimed = false;
+  bool get audioReclaimed => _audioReclaimed;
+
+  void markAudioReclaimed() {
+    _changing();
+    _audioReclaimed = true;
+    _filePath = null;
+    _changed();
+  }
+
   String? _filePath;
   String? get filePath => _filePath;
   set filePath(String? value) {
     if (_filePath == value) return;
     _changing();
+    _audioReclaimed = false;
     _filePath = value;
     _changed();
   }
@@ -1417,6 +1429,7 @@ class Wal implements CustodyIndexRow {
       uploadRefusalLastAttemptAt: json['upload_refusal_last_attempt_at'] ?? 0,
       clockRecoveryValidBatches: json['clock_recovery_valid_batches'] ?? 0,
     )
+      .._audioReclaimed = json['audio_reclaimed'] == true && json['file_path'] == null
       ..frameSize = json['frame_size'] ?? mapNameToCodec(json['codec']).getFrameSize()
       ..repairLegacyImportedCustody();
   }
@@ -1439,6 +1452,7 @@ class Wal implements CustodyIndexRow {
       if (onDeviceUploadFailure != null) 'on_device_upload_failure': onDeviceUploadFailure,
       if (capturedOnDeviceOnly != null) 'captured_on_device_only': capturedOnDeviceOnly,
       'file_path': filePath,
+      if (audioReclaimed) 'audio_reclaimed': true,
       'seconds': seconds,
       'device': device,
       'device_model': deviceModel,
@@ -1527,6 +1541,7 @@ class Wal implements CustodyIndexRow {
     h = _mixFingerprint(h, onDeviceUploadFailure?.hashCode ?? 0);
     h = _mixFingerprint(h, capturedOnDeviceOnly == null ? -1 : (capturedOnDeviceOnly! ? 1 : 0));
     h = _mixFingerprint(h, filePath?.hashCode ?? 0);
+    if (audioReclaimed) h = _mixFingerprint(h, 1);
     h = _mixFingerprint(h, seconds);
     h = _mixFingerprint(h, device.hashCode);
     h = _mixFingerprint(h, deviceModel?.hashCode ?? 0);
