@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:ffi' as ffi;
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
@@ -17,49 +19,58 @@ abstract interface class MobileBatchVad {
 }
 
 class SileroMobileBatchVad implements MobileBatchVad {
-  SileroMobileBatchVad._(this._decode, this._step, this._release);
+  SileroMobileBatchVad._(this._decode, this._step, this._destroyDecoder, this._releaseNative, this.runTimeout);
 
   /// [decode] returns 16 kHz mono PCM for one packet. [step] scores one
   /// 576-sample window (64 context + 512 new) and advances its own recurrent
-  /// state only when it returns a finite probability.
+  /// state only when it returns a finite probability. [release] frees what
+  /// [step] reads and writes; it runs once, after the last [step] returns.
   @visibleForTesting
   factory SileroMobileBatchVad.forTesting(
           {required Int16List Function(Uint8List opus) decode,
-          required Future<double> Function(Float32List window) step}) =>
-      SileroMobileBatchVad._(decode, step, () async {});
+          required Future<double> Function(Float32List window) step,
+          Future<void> Function()? release,
+          Duration runTimeout = defaultRunTimeout}) =>
+      SileroMobileBatchVad._(decode, step, () {}, release ?? () async {}, runTimeout);
+
+  /// The bound onnxruntime_v2 put on one run before this owned the worker.
+  static const defaultRunTimeout = Duration(seconds: 60);
 
   static Future<SileroMobileBatchVad> load() async {
     requireCompatibleOnnx();
     final model = await rootBundle.load('assets/models/silero_vad.onnx');
-    final options = OrtSessionOptions()
-      ..setIntraOpNumThreads(1)
-      ..setInterOpNumThreads(1);
-    OrtSession? session;
-    _SileroStep? step;
-    try {
-      session = OrtSession.fromBuffer(model.buffer.asUint8List(), options);
-      step = _SileroStep(session);
+    return acquireOrRelease((releases) async {
+      final options = OrtSessionOptions()
+        ..setIntraOpNumThreads(1)
+        ..setInterOpNumThreads(1);
+      releases.add(options.release);
+      final session = OrtSession.fromBuffer(model.buffer.asUint8List(), options);
+      releases.add(() => unawaited(session.release()));
+      final step = await _SileroStep.open(session);
+      releases.add(step.release);
       final decoder = SimpleOpusDecoder(sampleRate: 16000, channels: 1);
-      final opened = session, steps = step;
-      return SileroMobileBatchVad._((opus) => decoder.decode(input: opus), steps.run, () async {
-        decoder.destroy();
-        await opened.release();
-        steps.release();
+      return SileroMobileBatchVad._((opus) => decoder.decode(input: opus), step.run, decoder.destroy, () async {
+        step.release();
+        await session.release();
         options.release();
-      });
-    } catch (_) {
-      await session?.release();
-      step?.release();
-      options.release();
-      rethrow;
-    }
+      }, defaultRunTimeout);
+    });
   }
 
   static const _context = 64, _samples = 512;
 
   final Int16List Function(Uint8List) _decode;
-  final Future<double> Function(Float32List) _step;
-  final Future<void> Function() _release;
+  final void Function() _destroyDecoder;
+  final Future<void> Function() _releaseNative;
+  final Duration runTimeout;
+
+  // Null once retired by a timed-out run or close: nothing calls it again, so
+  // nothing writes into the buffers a late native run may still be using.
+  Future<double> Function(Float32List)? _step;
+
+  // The run that has not yet returned, if any. Native resources outlive it.
+  Future<void>? _running;
+  Future<void>? _closing;
 
   // The model input, reused for every window: 64 context samples, then 512
   // new ones. After a window its last 64 samples become the next context.
@@ -77,6 +88,7 @@ class SileroMobileBatchVad implements MobileBatchVad {
 
   @override
   Future<double> probability(List<int> opus) async {
+    if (_step == null) throw StateError('Silero VAD is closed or retired after a timed-out run');
     // The decoder copies its input into native memory before it returns, so a
     // packet that is already typed is passed as is.
     final pcm = _decode(opus is Uint8List ? opus : Uint8List.fromList(opus));
@@ -88,7 +100,7 @@ class SileroMobileBatchVad implements MobileBatchVad {
         _window.setRange(_context, _context + _samples, _pcm, start);
         start += _samples;
         try {
-          final probability = await _step(_window);
+          final probability = await _score();
           if (probability > result) result = probability;
         } finally {
           // The context advances whether or not the window scored, as before.
@@ -100,6 +112,26 @@ class SileroMobileBatchVad implements MobileBatchVad {
       _pcmLength -= start;
     }
     return result;
+  }
+
+  Future<double> _score() async {
+    final step = _step;
+    if (step == null) throw StateError('Silero VAD is closed or retired after a timed-out run');
+    final run = step(_window);
+    _running = run.then<void>((_) {}, onError: (Object _) {});
+    try {
+      final probability = await run.timeout(runTimeout);
+      _running = null;
+      return probability;
+    } on TimeoutException {
+      // Native inference may still be reading the input and writing the state.
+      // Retire the step; [close] releases them once that run returns.
+      _step = null;
+      rethrow;
+    } catch (_) {
+      _running = null;
+      rethrow;
+    }
   }
 
   void _append(Int16List pcm) {
@@ -114,8 +146,33 @@ class SileroMobileBatchVad implements MobileBatchVad {
     _pcmLength = length;
   }
 
+  /// Idempotent: re-authorization and dispose can both close the same VAD.
   @override
-  Future<void> close() => _release();
+  Future<void> close() => _closing ??= _close();
+
+  Future<void> _close() async {
+    _step = null;
+    _destroyDecoder();
+    final running = _running;
+    if (running == null) return _releaseNative();
+    // Do not wait on a run that may never return; free its memory when it does.
+    unawaited(running.then((_) => _releaseNative()));
+  }
+}
+
+/// Runs [acquire]; if it throws, calls every release it registered, newest
+/// first, then rethrows. A partly built native resource set never leaks.
+@visibleForTesting
+Future<T> acquireOrRelease<T>(Future<T> Function(List<void Function()> releases) acquire) async {
+  final releases = <void Function()>[];
+  try {
+    return await acquire(releases);
+  } catch (_) {
+    for (final release in releases.reversed) {
+      release();
+    }
+    rethrow;
+  }
 }
 
 // ORT's GetTensorMutableData, typed with dart:ffi pointers only.
@@ -124,59 +181,117 @@ final _tensorData = OrtEnv.instance.ortApiPtr.ref.GetTensorMutableData
         ffi.NativeFunction<ffi.Pointer<ffi.Void> Function(ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Pointer<ffi.Void>>)>>()
     .asFunction<ffi.Pointer<ffi.Void> Function(ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Pointer<ffi.Void>>)>();
 
-/// One Silero inference per window. The input and state tensors, the constant
-/// sample-rate tensor and the run options live as long as the session: ORT
-/// reads tensor data in place, so each window is written straight into the
-/// input buffer and each new state straight into the state buffer.
+ffi.Pointer<ffi.Float> _floats(OrtValue value, ffi.Pointer<ffi.Pointer<ffi.Void>> out) {
+  OrtStatus.checkOrtStatus(_tensorData(value.ptr.cast(), out).cast());
+  return out.value.cast<ffi.Float>();
+}
+
+const _inputLength = 576, _stateLength = 256;
+
+/// One Silero inference per window on a worker isolate this class owns. The
+/// input, state and sample-rate tensors and the run options live as long as
+/// the session: ORT reads tensor data in place, so each window is written
+/// straight into the input buffer and the worker writes each new state
+/// straight into the state buffer. The worker has no timeout of its own, so a
+/// reply always means the native run has returned; [release] is only called
+/// after that.
 class _SileroStep {
-  _SileroStep(this._session) {
-    _inputData = _floats(_input).asTypedList(_inputLength);
-    _stateData = _floats(_state).asTypedList(_stateLength);
-  }
+  _SileroStep._(this._inputData, this._requests, this._replies, this._resources);
 
-  static const _inputLength = 576, _stateLength = 256;
+  static Future<_SileroStep> open(OrtSession session) => acquireOrRelease((releases) async {
+        final input = OrtValueTensor.createTensorWithDataList(Float32List(_inputLength), [1, _inputLength]);
+        releases.add(input.release);
+        final state = OrtValueTensor.createTensorWithDataList(Float32List(_stateLength), [2, 1, 128]);
+        releases.add(state.release);
+        final rate = OrtValueTensor.createTensorWithDataList(Int64List.fromList([16000]), []);
+        releases.add(rate.release);
+        final options = OrtRunOptions();
+        releases.add(options.release);
+        final out = calloc<ffi.Pointer<ffi.Void>>();
+        releases.add(() => calloc.free(out));
+        final inputData = _floats(input, out).asTypedList(_inputLength);
+        final replies = ReceivePort('silero_vad_replies');
+        releases.add(replies.close);
+        final messages = StreamIterator<Object?>(replies);
+        final worker = await Isolate.spawn(_sileroWorker,
+            (replies.sendPort, session.address, options.address, input.address, state.address, rate.address),
+            // A worker that dies sends null, so no caller waits on it forever.
+            onExit: replies.sendPort,
+            debugName: 'silero_vad');
+        releases.add(worker.kill);
+        if (!await messages.moveNext() || messages.current is! SendPort) {
+          throw StateError('Silero worker did not start');
+        }
+        return _SileroStep._(inputData, messages.current as SendPort, messages, [...releases]);
+      });
 
-  final OrtSession _session;
-  final _input = OrtValueTensor.createTensorWithDataList(Float32List(_inputLength), [1, _inputLength]);
-  final _state = OrtValueTensor.createTensorWithDataList(Float32List(_stateLength), [2, 1, 128]);
-  final _rate = OrtValueTensor.createTensorWithDataList(Int64List.fromList([16000]), []);
-  final _options = OrtRunOptions();
-  final _out = calloc<ffi.Pointer<ffi.Void>>();
-  late final Float32List _inputData;
-  late final Float32List _stateData;
-  late final _inputs = <String, OrtValue>{'input': _input, 'state': _state, 'sr': _rate};
-
-  ffi.Pointer<ffi.Float> _floats(OrtValue value) {
-    OrtStatus.checkOrtStatus(_tensorData(value.ptr.cast(), _out).cast());
-    return _out.value.cast<ffi.Float>();
-  }
+  final Float32List _inputData;
+  final SendPort _requests;
+  final StreamIterator<Object?> _replies;
+  final List<void Function()> _resources;
 
   Future<double> run(Float32List window) async {
     _inputData.setAll(0, window);
+    _requests.send(true);
+    if (!await _replies.moveNext()) throw StateError('Silero worker stopped');
+    final reply = _replies.current;
+    if (reply is double) return reply;
+    throw StateError('Silero run failed: $reply');
+  }
+
+  /// Only while the worker is idle: it has replied to every request.
+  void release() {
+    _requests.send(null);
+    for (final release in _resources.reversed) {
+      release();
+    }
+  }
+}
+
+/// Runs synchronously on the worker, one request at a time, so a reply is sent
+/// only after the native run has returned. Replies with the probability or an
+/// error string; the state advances only on a finite probability.
+void _sileroWorker((SendPort, int, int, int, int, int) setup) {
+  final (replies, sessionAddress, optionsAddress, inputAddress, stateAddress, rateAddress) = setup;
+  final requests = ReceivePort();
+  final session = OrtSession.fromAddress(sessionAddress);
+  final options = OrtRunOptions.fromAddress(optionsAddress);
+  final state = OrtValueTensor.fromAddress(stateAddress);
+  final inputs = <String, OrtValue>{
+    'input': OrtValueTensor.fromAddress(inputAddress),
+    'state': state,
+    'sr': OrtValueTensor.fromAddress(rateAddress),
+  };
+  final out = calloc<ffi.Pointer<ffi.Void>>();
+  final stateData = _floats(state, out).asTypedList(_stateLength);
+  requests.listen((request) {
+    if (request == null) {
+      calloc.free(out);
+      requests.close();
+      return;
+    }
+    Object reply;
     List<OrtValue?>? outputs;
     try {
-      outputs = await _session.runAsync(_options, _inputs);
-      if (outputs == null || outputs.length < 2) throw StateError('Missing Silero outputs');
-      final probability = _floats(outputs[0]!)[0];
+      outputs = session.run(options, inputs);
+      if (outputs.length < 2) throw StateError('Missing Silero outputs');
+      final probability = _floats(outputs[0]!, out)[0];
       if (!probability.isFinite) throw StateError('Invalid Silero probability');
       // Row-major [2, 1, 128], the same order the nested output list had.
-      final next = _floats(outputs[1]!);
+      final next = _floats(outputs[1]!, out);
       for (var i = 0; i < _stateLength; i++) {
-        _stateData[i] = next[i];
+        stateData[i] = next[i];
       }
-      return probability;
+      reply = probability;
+    } catch (error) {
+      reply = '$error';
     } finally {
       for (final output in outputs ?? const <OrtValue?>[]) {
         output?.release();
       }
     }
-  }
-
-  void release() {
-    _input.release();
-    _state.release();
-    _rate.release();
-    _options.release();
-    calloc.free(_out);
-  }
+    // Sent last: once main has the reply, this worker touches no native memory.
+    replies.send(reply);
+  });
+  replies.send(requests.sendPort);
 }

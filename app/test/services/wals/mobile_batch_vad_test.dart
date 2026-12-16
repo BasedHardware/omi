@@ -328,6 +328,153 @@ void main() {
       expect(step.seen.length, 1);
     });
   });
+
+  group('native resource ownership', () {
+    late Directory directory;
+    final state = ListenClientState.instance;
+    setUp(() async {
+      directory = await Directory.systemTemp.createTemp('mobile_batch_vad_native_');
+      state.resetForTest();
+    });
+    tearDown(() async => directory.delete(recursive: true));
+
+    test('F1: a timed-out run retires the step; its buffers are never written again and outlive the run', () async {
+      final native = _NativeStep();
+      final vad = SileroMobileBatchVad.forTesting(
+          decode: _decoder(), step: native.run, release: native.release, runTimeout: const Duration(milliseconds: 20));
+      await expectLater(vad.probability(_packet(1, 512, 0)), throwsA(isA<TimeoutException>()));
+      expect(native.writes, 1);
+      final written = Float32List.fromList(native.input);
+
+      // Queued packets after the timeout fall back without touching the retired buffers.
+      for (var i = 1; i < 8; i++) {
+        await expectLater(vad.probability(_packet(1, 512, i)), throwsStateError);
+      }
+      expect(native.writes, 1);
+      expect(native.input, written);
+
+      // close() neither waits on the stuck run nor frees what it is using.
+      await vad.close();
+      expect(native.events, ['write']);
+      native.late.complete(0.9);
+      await pumpEventQueue();
+      expect(native.events, ['write', 'returned', 'release']);
+      await vad.close();
+      expect(native.events, ['write', 'returned', 'release']);
+    });
+
+    test('F1: through the lane, a timeout hands capture back to live and defers release to the late return', () async {
+      final native = _NativeStep();
+      final dir = await directory.createTemp();
+      final buffer = MobileBatchBuffer(directory: dir, publish: (_) async {});
+      final lane = MobileStandardBatch(
+          buffer: buffer,
+          loadVad: () async => SileroMobileBatchVad.forTesting(
+              decode: _decoder(),
+              step: native.run,
+              release: native.release,
+              runTimeout: const Duration(milliseconds: 20)),
+          freeDiskBytes: () async => 1 << 40,
+          visibility: state,
+          ownerUid: () => 'owner',
+          now: () => DateTime.utc(2026, 12, 16));
+      lane.authorize(true);
+      await lane.pendingInitialization;
+      final routed = [
+        for (var i = 0; i < 12; i++) lane.route(_packet(1, 160, i), codec: BleAudioCodec.opus, realtimeConsumer: false)
+      ];
+      expect(routed, everyElement(isTrue));
+      await lane.pendingInference;
+      expect(native.writes, 1, reason: 'later queued windows never reach the retired step');
+      expect(lane.route(_packet(1, 160, 12), codec: BleAudioCodec.opus, realtimeConsumer: false), isFalse);
+      await lane.close();
+      expect(native.events, ['write']);
+      native.late.complete(0.1);
+      await pumpEventQueue();
+      expect(native.events, ['write', 'returned', 'release']);
+    });
+
+    test('F2: re-authorization and dispose during a pending inference release the VAD exactly once', () async {
+      final releases = <int>[];
+      final steps = <_Step>[];
+      final dir = await directory.createTemp();
+      final buffer = MobileBatchBuffer(directory: dir, publish: (_) async {});
+      final lane = MobileStandardBatch(
+          buffer: buffer,
+          loadVad: () async {
+            final id = steps.length;
+            final step = _Step()..gate = id == 0 ? Completer<void>() : null;
+            steps.add(step);
+            return SileroMobileBatchVad.forTesting(
+                decode: _decoder(),
+                step: step.call,
+                release: () async {
+                  releases.add(id);
+                  // A slow native release keeps the first closer suspended, as on device.
+                  await Future<void>.delayed(const Duration(milliseconds: 20));
+                });
+          },
+          freeDiskBytes: () async => 1 << 40,
+          visibility: state,
+          ownerUid: () => 'owner',
+          now: () => DateTime.utc(2026, 12, 16));
+      lane.authorize(true);
+      await lane.pendingInitialization;
+      // Overload while inference is blocked, so the lane needs re-initialization.
+      for (var i = 0; i < 34; i++) {
+        lane.route(_packet(1, 160, i), codec: BleAudioCodec.opus, realtimeConsumer: false);
+      }
+      lane.authorize(true);
+      await pumpEventQueue(); // re-initialization is now waiting on the pending inference
+      final disposing = lane.close(); // and dispose waits on it too
+      steps.first.gate!.complete();
+      await disposing;
+      await lane.pendingInitialization;
+      expect(releases.where((id) => id == 0).length, 1);
+    });
+
+    test('F3: a failure partway through acquisition releases everything acquired, newest first', () async {
+      final released = <String>[];
+      await expectLater(acquireOrRelease<void>((releases) async {
+        releases.add(() => released.add('input'));
+        releases.add(() => released.add('state'));
+        releases.add(() => released.add('out'));
+        throw StateError('GetTensorMutableData failed');
+      }), throwsStateError);
+      expect(released, ['out', 'state', 'input']);
+
+      released.clear();
+      final value = await acquireOrRelease((releases) async {
+        releases.add(() => released.add('input'));
+        return 7;
+      });
+      expect(value, 7);
+      expect(released, isEmpty);
+    });
+  });
+}
+
+/// A native step whose run outlives the VAD timeout. [input] stands for the
+/// native input buffer: [run] writes the window into it, as _SileroStep does.
+class _NativeStep {
+  final Float32List input = Float32List(576);
+  final late = Completer<double>();
+  final events = <String>[];
+  int writes = 0;
+
+  Future<double> run(Float32List window) async {
+    input.setAll(0, window);
+    writes++;
+    events.add('write');
+    final probability = await late.future;
+    events.add('returned');
+    return probability;
+  }
+
+  Future<void> release() async {
+    expect(late.isCompleted, isTrue, reason: 'released while the native run may still be using the buffers');
+    events.add('release');
+  }
 }
 
 String _sha256Of(File file) => sha256.convert(file.readAsBytesSync()).toString();
