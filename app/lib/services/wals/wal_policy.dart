@@ -679,6 +679,13 @@ extension InvalidCaptureTimeRepair on LocalWalSyncImpl {
 final _walsByFilePath = Expando<({(WalTrackedList, int, int, int, int) key, Map<String, Wal> byPath})>();
 
 /// Lookup/proof helpers shared by native custody producers.
+extension UnacknowledgedDiskWals on LocalWalSyncImpl {
+  /// Audio on disk the server has not acknowledged: unsent rows and refused ones (a refusal may be
+  /// retried), whatever their start time, so a clock rollback or a refusal never frees budget.
+  Iterable<Wal> unacknowledgedDiskWals() => _wals.where(
+      (w) => w.storage == WalStorage.disk && (w.status == WalStatus.miss || w.status == WalStatus.uploadRejected));
+}
+
 extension NativeCustodyInventory on LocalWalSyncImpl {
   /// The first row whose file path is [name], looking at active, then foreign, then retired rows. Native
   /// intake asks once per audio file on disk, so the rows are indexed by path once and the index is reused
