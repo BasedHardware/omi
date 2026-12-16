@@ -113,6 +113,20 @@ class WalSqliteStore {
     return WalSqliteStore._(db);
   }
 
+  /// A read-only connection for the cold-history reader worker: it waits for
+  /// another engine's lock like a writer would, but never runs schema setup or
+  /// writes metadata, so it can open while a long write holds the store.
+  static WalSqliteStore openReader(String path) {
+    final db = sqlite3.open(path, mode: OpenMode.readOnly);
+    try {
+      db.execute('PRAGMA busy_timeout=5000');
+    } catch (_) {
+      db.dispose();
+      rethrow;
+    }
+    return WalSqliteStore._(db);
+  }
+
   // A normal open can create/remove -wal and -shm, invalidating the directory
   // fence of our own census. A checkpointed DB needs no side files. If a WAL
   // exists we must read it too; the census fences both files and their parent.

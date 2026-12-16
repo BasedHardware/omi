@@ -137,10 +137,11 @@ class WalFileManager {
   // message: the op, the path and only the rows it touches.
   static final _sqliteWorker = PersistentIsolate('wal_sqlite', walSqliteWorkerHandle);
   // Cold-history reads (pages, the history summary over tens of thousands of
-  // rows, reference counts) run on a second worker with its own connection. In
+  // rows, reference counts) run on a second worker with its own read-only
+  // connection, which never runs schema setup or writes metadata. In
   // WAL mode a reader never blocks a writer, so a ledger commit during capture
   // never queues behind a summary.
-  static final _sqliteReader = PersistentIsolate('wal_sqlite_read', walSqliteWorkerHandle);
+  static final _sqliteReader = PersistentIsolate('wal_sqlite_read', walSqliteReaderHandle);
   @visibleForTesting
   static PersistentIsolate get sqliteWorkerForTesting => _sqliteWorker;
   @visibleForTesting

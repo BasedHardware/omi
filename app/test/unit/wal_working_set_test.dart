@@ -26,6 +26,7 @@ import 'package:omi/services/wals/wal_sqlite_mode.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 class _Listener implements IWalSyncListener {
   @override
@@ -599,6 +600,29 @@ void main() {
       expect(commitWatch.elapsedMilliseconds, lessThan(1500));
       expect(store((s) => s.byFilePath(warm.filePath!).single['retry_count']), 4);
       expect(await summary, greaterThan(19000));
+    });
+
+    test('the reader opens read-only: a first cold read answers while another engine holds a write', () async {
+      final rows = [for (var i = 0; i < 400; i++) _row(i)];
+      await seed(rows);
+      await startLedger();
+      await WalFileManager.sqliteReaderForTesting.dispose(); // the next read opens a fresh reader connection
+      final peer = sqlite3.open(walSqlitePath(dir.path));
+      addTearDown(peer.dispose);
+      peer.execute('PRAGMA busy_timeout=5000');
+      peer.execute('BEGIN IMMEDIATE'); // a long write by another engine
+      try {
+        final watch = Stopwatch()..start();
+        final read = await WalFileManager.readColdRows(const WalColdQuery());
+        expect(read.rows, isNotEmpty);
+        expect(watch.elapsedMilliseconds, lessThan(2000), reason: 'no schema setup or metadata write to wait for');
+      } finally {
+        peer.execute('ROLLBACK');
+      }
+      await expectLater(
+          WalFileManager.sqliteReaderForTesting.request<Object?>([WalSqliteOp.commit.index, walSqlitePath(dir.path)]),
+          throwsStateError,
+          reason: 'the reader refuses write ops');
     });
   });
 }

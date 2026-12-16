@@ -44,6 +44,10 @@ _WorkerConnection? _workerConnection;
 /// when the file is gone (a deleted store must fail like a fresh open would,
 /// never be written through a stale handle) and after any error.
 class _WorkerConnection {
+  _WorkerConnection({this.readOnly = false});
+
+  /// The cold-history reader: opened read-only, it never runs schema setup.
+  final bool readOnly;
   String? _path;
   WalSqliteStore? _store;
 
@@ -52,7 +56,7 @@ class _WorkerConnection {
     // omi-perf-allow: sync-file-io -- runs on the wal_sqlite worker isolate.
     if (store == null || _path != path || !File(path).existsSync()) {
       close();
-      store = WalSqliteStore.open(path, create: create);
+      store = readOnly ? WalSqliteStore.openReader(path) : WalSqliteStore.open(path, create: create);
       _store = store;
       _path = path;
     }
@@ -96,6 +100,17 @@ enum WalSqliteOp {
   fileKnown;
 
   bool get readOnly => index >= coldRows.index;
+}
+
+/// [PersistentIsolateHandler] of the SQLite reader isolate: [WalSqliteOp.readOnly]
+/// ops only, on a read-only connection.
+Object? walSqliteReaderHandle(Object? message) {
+  final connection = _workerConnection ??= _WorkerConnection(readOnly: true);
+  if (message is List && !WalSqliteOp.values[message[0] as int].readOnly) {
+    throw StateError('wal_sqlite_read: ${WalSqliteOp.values[message[0] as int].name} writes');
+  }
+  if (!connection.readOnly) throw StateError('wal_sqlite_read: writer connection');
+  return walSqliteWorkerHandle(message);
 }
 
 /// [PersistentIsolateHandler] of the SQLite worker isolate.
