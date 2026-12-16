@@ -256,16 +256,13 @@ class MobileStandardBatch {
             _lastSpeech = clock;
             onSpeech?.call(recordingSessionId, clock, windowRevision);
           }
-          if (_lastSpeech != null && clock.difference(_lastSpeech!) >= const Duration(seconds: 2)) {
-            buffer.seal();
-            if (recordingSessionId != null && _speechRecording == recordingSessionId) {
-              onSilenceChanged?.call(recordingSessionId, _lastSpeech);
-            }
-            _lastSpeech = null;
-          }
+          _closeSilenceEdge(clock, recordingSessionId);
         } catch (_) {
           _ready = false;
           buffer.seal();
+          // An unscored packet is not speech, and two seconds since the last
+          // speech still close the edge, as the next scored packet would have.
+          _closeSilenceEdge(clock, recordingSessionId);
         } finally {
           inferenceTime.stop();
           _queued--;
@@ -277,6 +274,16 @@ class MobileStandardBatch {
       buffer.seal();
     }
     return true;
+  }
+
+  void _closeSilenceEdge(DateTime clock, String? recordingSessionId) {
+    if (_lastSpeech != null && clock.difference(_lastSpeech!) >= const Duration(seconds: 2)) {
+      buffer.seal();
+      if (recordingSessionId != null && _speechRecording == recordingSessionId) {
+        onSilenceChanged?.call(recordingSessionId, _lastSpeech);
+      }
+      _lastSpeech = null;
+    }
   }
 
   Future<void> _checkSpace() async {
