@@ -30,7 +30,13 @@ import httpx
 import yaml
 
 BACKEND = Path(__file__).resolve().parents[2]
-RATE_CARDS = BACKEND / 'llm_gateway' / 'config' / 'cost_rate_cards.yaml'
+GATEWAY_CONFIG = BACKEND / 'llm_gateway' / 'config'
+RATE_CARDS = GATEWAY_CONFIG / 'cost_rate_cards.yaml'
+ROUTE_OVERRIDES = GATEWAY_CONFIG / 'generated_route_overrides.yaml'
+ROUTE_LANES = GATEWAY_CONFIG / 'lanes.yaml'
+ROUTE_ARTIFACTS = GATEWAY_CONFIG / 'route_artifacts.yaml'
+AUTO_LANE_PREFIX = 'omi:auto:'
+DREAM_LANE_MODELS = {'omi:auto:dream-reasoning': 'gemini-3.8-flash', 'omi:auto:dream-verify': 'gemini-3.8-flash'}
 DEFAULT_MODEL = os.environ.get('OMI_LUNA_MODEL', 'gpt-6-luna')
 DEFAULT_BUDGET_USD = 2.0
 MAX_OUTPUT_TOKENS = 8192
@@ -76,12 +82,44 @@ def split_messages(messages: Sequence[Any]) -> tuple[str, str]:
     return '\n\n'.join(system), '\n\n'.join(user)
 
 
+def lane_model(model: str) -> str | None:
+    """Resolve an ``omi:auto:<lane>`` gateway lane id to its configured primary model id, or None."""
+    if not model.startswith(AUTO_LANE_PREFIX):
+        return None
+    if model in DREAM_LANE_MODELS:
+        return DREAM_LANE_MODELS[model]
+    slug = model.removeprefix(AUTO_LANE_PREFIX)
+    if ROUTE_OVERRIDES.exists():
+        for entry in (yaml.safe_load(ROUTE_OVERRIDES.read_text(encoding='utf-8')) or {}).get(
+            'generated_route_overrides', []
+        ):
+            feature = str(entry.get('feature') or '').replace('_', '-')
+            if feature == slug:
+                primary = (entry.get('primary') or {}).get('model')
+                if primary:
+                    return str(primary)
+    if ROUTE_LANES.exists() and ROUTE_ARTIFACTS.exists():
+        active_route = None
+        for entry in (yaml.safe_load(ROUTE_LANES.read_text(encoding='utf-8')) or {}).get('lanes', []):
+            if entry.get('lane_id') == model:
+                active_route = entry.get('active_route')
+                break
+        if active_route:
+            for entry in (yaml.safe_load(ROUTE_ARTIFACTS.read_text(encoding='utf-8')) or {}).get('route_artifacts', []):
+                if entry.get('route_artifact_id') == active_route:
+                    primary = (entry.get('primary') or {}).get('model')
+                    if primary:
+                        return str(primary)
+    return None
+
+
 def card_rates(model: str, path: Path = RATE_CARDS) -> tuple[float, float] | None:
-    """(input, output) USD per million tokens: the highest band over every card for exactly this model."""
+    """(input, output) USD per million tokens: the highest band over every card for this model or gateway lane."""
+    resolved = lane_model(model) or model
     cards = [
         c
         for c in (yaml.safe_load(path.read_text(encoding='utf-8')) or {}).get('rate_cards', [])
-        if c.get('model') == model
+        if c.get('model') == resolved
     ]
     if not cards:
         return None
@@ -170,8 +208,10 @@ def resolve_endpoint(
 ) -> Endpoint:
     if provider not in PROVIDERS:
         raise ClientConfigError(f'unknown provider {provider!r}')
-    if provider == 'vertex' and not model.startswith('gemini'):
-        raise ClientConfigError('--provider vertex serves Gemini model ids only; use --provider gateway')
+    if provider == 'vertex':
+        resolved = lane_model(model) or model
+        if not resolved.startswith('gemini'):
+            raise ClientConfigError('--provider vertex serves Gemini models/lanes only; use --provider gateway')
     url = base_url or os.environ.get('OMI_LLM_GATEWAY_URL', '')
     if not url:
         raise ClientConfigError(f'--provider {provider} needs --base-url or OMI_LLM_GATEWAY_URL')
@@ -214,7 +254,11 @@ class _GatewayHttpChat:
         response = httpx.post(
             self.url,
             headers=self.headers,
-            json={'model': self.model, 'messages': _wire_messages(messages), 'max_tokens': MAX_OUTPUT_TOKENS},
+            json={
+                'model': self.model,
+                'messages': _wire_messages(messages),
+                'max_completion_tokens': MAX_OUTPUT_TOKENS,
+            },
             timeout=self.timeout,
         )
         response.raise_for_status()

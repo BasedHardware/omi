@@ -3796,6 +3796,14 @@
    ],
    "note": "Server outcome of the first-week-daily-silence-push experiment: one row per exposed account from day 16 (days_with_conversation, days 1 to 14), both arms. Kept in full because the secondary metric reads it per account. The estimate predates first data: about 31 new first-due accounts per arm per day in the 2026-12-06..12 replay at 100% enrollment. Replace it with a 7-day count once live."
   },
+  "Locked Uplink Park Interval": {
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/locked-uplink-park.json"
+   ],
+   "note": "Completed admissions only. Default per-user sample. Volume unknown before release."
+  },
   "Capture Stall Episode": {
    "est_events_per_day": 3900,
    "identified": true,

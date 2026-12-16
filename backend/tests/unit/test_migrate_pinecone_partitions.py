@@ -136,6 +136,26 @@ def test_production_evidence_failures_refuse_apply(args, receipts, change):
         cli.production_gate(args, ['owner'])
 
 
+def test_reviewed_fleet_may_reuse_earlier_pilot_proof(args, receipts):
+    fleet, proof, persist = receipts
+    fleet['implementation_commit'] = 'c' * 40
+    fleet['pilot_proof_commit'] = 'a' * 40
+    persist()
+    result = cli.production_gate(args, ['owner'])
+    assert result['implementation_commit'] == 'c' * 40
+    assert result['pilot_proof_commit'] == 'a' * 40
+
+
+@pytest.mark.parametrize('pilot_commit', ['d' * 40, 'A' * 40, 'a' * 39, '', None])
+def test_pilot_proof_commit_must_match_proof(args, receipts, pilot_commit):
+    fleet, proof, persist = receipts
+    fleet['implementation_commit'] = 'c' * 40
+    fleet['pilot_proof_commit'] = pilot_commit
+    persist()
+    with pytest.raises(cli.OperatorGateError):
+        cli.production_gate(args, ['owner'])
+
+
 def test_tampered_evidence_refuses_apply(args, receipts):
     (args.output_dir / 'evidence.json').write_text('{"changed":true}')
     with pytest.raises(cli.OperatorGateError, match='hash'):

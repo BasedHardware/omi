@@ -310,6 +310,7 @@ func TestCombinedHTTP(t *testing.T) {
 	t.Setenv("ADMIN_KEY", admin)
 	t.Setenv("ADMIN_KEY_AUTH_ENABLED", "true")
 	t.Setenv("ENCRYPTION_SECRET", strings.Repeat("x", 32))
+	t.Setenv("GO_BATCH_SESSION_UID_ALLOWLIST", "fixture-protected")
 	keys, token := firebaseFixture(t, os.Getenv("FIRESTORE_PROJECT"), uid)
 	t.Setenv("APID_FIREBASE_JWKS_FILE", keys)
 	t.Setenv("REVIEW_SURFACE_MODE", "off")

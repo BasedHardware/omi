@@ -900,9 +900,115 @@ async function sameUIChange(github, repo, baseSha, approvedSha, headSha) {
   }
 }
 
-async function decisionWithCarry(github, repo, pr, baseSha, files, commits, comments, reviews = []) {
+// SCA-9141 (David 2026-12-16): a PR that is exactly `git revert` of one commit
+// already on main only restores code main had before, so it needs no UI
+// approval. The commit message only names the candidate; the proof is that the
+// PR is one single-parent commit R on P, and for every path the reverted commit
+// C changed against its first parent C0, R holds C0's tree entry (mode and blob)
+// and P still holds C's, with no other path changed. Any extra edit, conflict
+// fix, partial or multi-commit revert, rename, or unreadable evidence fails
+// closed to the normal approval.
+const REVERT_MARKER = /This reverts (?:merge )?commit ([a-f0-9]{40})\b/g;
+const REVERT_MAX_FILES = 100;
+const INVERSE_STATUS = {added:'removed', removed:'added', modified:'modified'};
+async function cleanRevert(github, repo, pr, files, commits, mergeBase) {
+  try {
+    const [commit] = commits || [];
+    if (pr.base?.ref !== 'main' || pr.commits !== 1 || commits?.length !== 1
+        || commit?.sha !== pr.head.sha || commit.parents?.length !== 1) return null;
+    const parent = commit.parents[0].sha;
+    const named = new Set([...String(commit.commit?.message || '').matchAll(REVERT_MARKER)].map(m => m[1]));
+    if (named.size !== 1 || !FULL_SHA.test(parent) || mergeBase !== parent) return null;
+    const [reverted] = named;
+    const {data: target} = await github.rest.repos.getCommit({...repo, ref:reverted, per_page:1});
+    const original = target?.parents?.[0]?.sha;
+    if (target?.sha !== reverted || !FULL_SHA.test(original || '')) return null;
+    // C is on main: the base branch contains it.
+    const onMain = (await github.rest.repos.compareCommitsWithBasehead({
+      ...repo, basehead:`${reverted}...${pr.base.sha}`, per_page:1, page:1,
+    })).data;
+    if (!['ahead','identical'].includes(onMain.status) || onMain.behind_by !== 0) return null;
+    const change = (await github.rest.repos.compareCommitsWithBasehead({
+      ...repo, basehead:`${original}...${reverted}`, per_page:1, page:1,
+    })).data;
+    if (change.status !== 'ahead' || change.behind_by !== 0 || change.merge_base_commit?.sha !== original
+        || !wellFormedFiles(change.files) || !wellFormedFiles(files)) return null;
+    const plain = list => list.length > 0 && list.length <= REVERT_MAX_FILES
+      && list.every(f => !f.previous_filename && INVERSE_STATUS[f.status]);
+    if (!plain(change.files) || !plain(files) || change.files.length !== files.length) return null;
+    const undone = new Map(files.map(f => [f.filename, f.status]));
+    if (undone.size !== files.length
+        || change.files.some(f => undone.get(f.filename) !== INVERSE_STATUS[f.status])) return null;
+    const paths = change.files.map(f => f.filename);
+    const [before, after, base, head] = await Promise.all([original, reverted, parent, commit.sha]
+      .map(sha => treeEntries(github, repo, sha, paths)));
+    const kind = entry => entry?.replace(/:[a-f0-9]{40}$/, '');
+    for (const [i, file] of change.files.entries()) {
+      if (before[i] === after[i]) return null;
+      if (base[i] === after[i]) {
+        if (head[i] !== before[i]) return null;
+        continue;
+      }
+      // Main edited the file after C: R must be C's inverse patch replayed onto P,
+      // byte for byte, with the same boundary proof a carried merge needs.
+      if (file.status !== 'modified' || typeof file.patch !== 'string' || !base[i] || !head[i]
+          || kind(base[i]) !== kind(after[i]) || kind(head[i]) !== kind(before[i])) return null;
+      const [atC, atP, atR] = await Promise.all([reverted, parent, commit.sha]
+        .map(sha => immutableSource(github, repo, file.filename, sha)));
+      if (!cleanMergeCarry(atC, invertPatch(file.patch), atP, atR)) return null;
+    }
+    return {reason:`exact revert of ${reverted.slice(0,7)} on main`};
+  } catch (error) {
+    return null;
+  }
+}
+// The unified patch that undoes `patch`: sides swapped in every hunk.
+const invertPatch = patch => patch.split('\n').map(line => {
+  const header = line.match(/^@@ -(\d+(?:,\d+)?) \+(\d+(?:,\d+)?) @@(.*)$/);
+  if (header) return `@@ -${header[2]} +${header[1]} @@${header[3]}`;
+  return line[0] === '+' ? `-${line.slice(1)}` : line[0] === '-' ? `+${line.slice(1)}` : line;
+}).join('\n');
+// Each path's tree entry at one commit as "type:mode:oid", or null when the
+// commit does not have it. GraphQL answers a missing path with null and a
+// NOT_FOUND error naming that field; any other error or shape throws.
+async function treeEntries(github, repo, sha, paths) {
+  const variables = {owner:repo.owner, name:repo.repo, oid:sha};
+  paths.forEach((path, i) => { variables[`p${i}`] = path; });
+  const query = `query($owner:String!,$name:String!,$oid:GitObjectID!,${paths.map((_, i) => `$p${i}:String!`).join(',')}) {
+    repository(owner:$owner,name:$name) { object(oid:$oid) { ... on Commit { oid${paths.map((_, i) => `
+      f${i}: file(path:$p${i}) { type mode oid }`).join('')} } } }
+  }`;
+  let data;
+  const missing = new Set();
+  try {
+    data = await github.graphql(query, variables);
+  } catch (error) {
+    const errors = Array.isArray(error?.errors) ? error.errors : [];
+    if (!error?.data || !errors.length || !errors.every(e => e?.type === 'NOT_FOUND' && Array.isArray(e.path)
+        && e.path.length === 3 && e.path[0] === 'repository' && e.path[1] === 'object' && /^f\d+$/.test(e.path[2]))) throw error;
+    errors.forEach(e => missing.add(e.path[2]));
+    data = error.data;
+  }
+  const object = data?.repository?.object;
+  if (object?.oid !== sha) throw new Error('Incomplete revert tree evidence');
+  return paths.map((_, i) => {
+    const entry = object[`f${i}`];
+    if (entry === null && missing.has(`f${i}`)) return null;
+    if (!entry || !FULL_SHA.test(entry.oid || '') || !Number.isSafeInteger(entry.mode) || typeof entry.type !== 'string') {
+      throw new Error('Incomplete revert tree evidence');
+    }
+    return `${entry.type}:${entry.mode}:${entry.oid}`;
+  });
+}
+
+async function decisionWithCarry(github, repo, pr, baseSha, files, commits, comments, reviews = [], mergeBase = null) {
   const result = decision(pr, files, commits, comments, reviews);
   if (result.allowed || result.incomplete) return result;
+  // An approver's /reject-ui or changes-requested review on this head still blocks a revert.
+  const rejected = approverDecisions(comments, reviews, pr.head.sha, commits)
+    .filter(d => d.sha === pr.head.sha).at(-1)?.verb === 'reject';
+  const revert = !rejected && await cleanRevert(github, repo, pr, files, commits, mergeBase);
+  if (revert) return {...result, allowed:true, carry:revert};
   const candidate = carryCandidate(comments, pr.head.sha, reviews, commits);
   const carry = candidate && await carryApproval(github, repo, baseSha, pr.head.sha, candidate);
   return carry ? {...result, allowed:true, carry} : result;
@@ -911,9 +1017,9 @@ async function decisionWithCarry(github, repo, pr, baseSha, files, commits, comm
 function carriedDescription(carried, fallback) {
   if (carried.length === 1) {
     const {login, sha, reason} = carried[0];
-    return `Approved by ${login} (carried from ${sha.slice(0,7)}; ${reason})`;
+    return login ? `Approved by ${login} (carried from ${sha.slice(0,7)}; ${reason})` : `UI approval not required (${reason})`;
   }
-  if (carried.length > 1) return `UI approval carried for ${carried.length} PRs`;
+  if (carried.length > 1) return `UI approval carried or not required for ${carried.length} PRs`;
   return fallback;
 }
 
@@ -1159,9 +1265,9 @@ async function evaluateMergeGroup({github, context}) {
           throw new Error('A merge-group PR changed during UI approval verification');
         }
         if (EXEMPT_PR_AUTHOR_IDS.has(pr.user?.id)) continue;
-        const {files,commits} = await evidence(github,context.repo,pr);
+        const {files,commits,mergeBase} = await evidence(github,context.repo,pr);
         const {comments, reviews} = await approvals(github,context.repo,pr.number);
-        const result = await decisionWithCarry(github,context.repo,pr,pr.base.sha,files,commits,comments,reviews);
+        const result = await decisionWithCarry(github,context.repo,pr,pr.base.sha,files,commits,comments,reviews,mergeBase);
         if (result.carry) carried.push(result.carry);
         allowed &&= result.allowed;
         if (result.required && !result.allowed) await requestApproval(github,context.repo,pr,comments,pr.head.sha);
@@ -1201,13 +1307,13 @@ async function judgeHead(github, repo, sha, candidates, trigger, {inline = false
       throw new Error('PR snapshot changed');
     }
     if (EXEMPT_PR_AUTHOR_IDS.has(pr.user?.id)) continue;
-    const {files,commits} = await evidence(github,repo,pr);
+    const {files,commits,mergeBase} = await evidence(github,repo,pr);
     if (inline) {
       if (decision(pr,files,commits,[]).required) return null;
       continue;
     }
     const {comments, reviews} = await approvals(github,repo,pr.number);
-    const result = await decisionWithCarry(github,repo,pr,pr.base.sha,files,commits,comments,reviews);
+    const result = await decisionWithCarry(github,repo,pr,pr.base.sha,files,commits,comments,reviews,mergeBase);
     if (result.carry) carried.push(result.carry);
     allowed &&= result.allowed;
     if (result.required && !result.allowed) await requestApproval(github,repo,pr,comments,sha);
@@ -1387,6 +1493,7 @@ module.exports.decision = decision;
 module.exports.evidence = evidence;
 module.exports.carryCandidate = carryCandidate;
 module.exports.sameUIChange = sameUIChange;
+module.exports.cleanRevert = cleanRevert;
 module.exports.swiftUI = swiftUI;
 module.exports.stripSwiftComments = stripSwiftComments;
 module.exports.dartPureAnalytics = dartPureAnalytics;

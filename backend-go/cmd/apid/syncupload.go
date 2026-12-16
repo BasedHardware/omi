@@ -21,6 +21,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncintake"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
+	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
@@ -45,7 +46,13 @@ func (b *batch) openUploads(ctx context.Context) error {
 		return err
 	}
 	b.uploadPool = pool
-	return sessionprivacy.New(pool).Ready(ctx)
+	if err = sessionprivacy.New(pool).Ready(ctx); err != nil {
+		return err
+	}
+	// openQueue verified the session schema and openStaging checked the
+	// shared worker namespace, object lifecycle and decoder.
+	b.uploadReady = true
+	return nil
 }
 
 func (b *batch) openStaging(ctx context.Context) error {
@@ -76,7 +83,7 @@ func (b *batch) syncUpload() (apix.Unit, error) {
 
 func (b *batch) uploadUnit(received clock.Clock) (apix.Unit, error) {
 	if b.docs == nil {
-		return synchttp.UploadDeclaration(), nil
+		return synchttp.UploadDeclaration(userstail.BYOKHeaders()), nil
 	}
 	stage, err := syncStage()
 	if err != nil || b.uploadPool == nil || b.audioPool == nil || b.jobs == nil || b.uploadObjects == nil || b.redis == nil || b.secret == "" {
@@ -88,7 +95,20 @@ func (b *batch) uploadUnit(received clock.Clock) (apix.Unit, error) {
 	}
 	store := sessionstore.New(b.audioPool, b.jobs)
 	store.Plans = &sessionstore.PlanReader{Docs: b.docs, Clock: clock.System{}}
+	protected := strings.TrimSpace(os.Getenv("GO_BATCH_SESSION_UID_ALLOWLIST"))
+	if protected == "" || strings.ContainsAny(protected, ",/") || len(protected) > 256 {
+		return apix.Unit{}, errors.New("sync upload requires one protected session owner")
+	}
+	owners := sessionstore.ExternalOwners{Docs: b.docs, Sessions: store, Clock: clock.System{}, Stage: stage,
+		ProtectedUID: protected, AccountWriterEnabled: os.Getenv("BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED") == "true"}
+	batchEnabled := os.Getenv("BATCH_PIPELINE_ENABLED") == "true"
 	intake := &syncintake.Store{
+		ProtectedUID: protected, Enabled: b.uploadReady && batchEnabled && owners.AccountWriterEnabled,
+		CheckRamp: sessionstore.CheckExternalRamp, Handback: owners.Handback,
+		Enroll: func(ctx context.Context, a docstore.Live, upload synchttp.Batch) (int64, error) {
+			return owners.Enroll(ctx, a, sessionstore.ExternalUpload{ContentID: upload.ContentID,
+				OrdinaryWAL: upload.OrdinaryWAL(), BatchEnabled: batchEnabled, SessionReady: b.uploadReady})
+		},
 		Stage: stage, Docs: b.docs, Clock: clock.System{}, Receipts: uploadReceipts{store},
 		Discard: sessionprivacy.New(b.uploadPool).DiscardUncommitted,
 		Intake:  session.Intake{Queue: b.jobs, Store: store, Objects: b.uploadObjects},
@@ -103,7 +123,7 @@ func (b *batch) uploadUnit(received clock.Clock) (apix.Unit, error) {
 		Read: func(ctx context.Context, c apix.Call, fn func(*docstore.Tx) error) error {
 			return b.docs.FencedRead(ctx, c, c.Tenant(), fn)
 		}}
-	return synchttp.UploadUnit(synchttp.Ports{Store: metadata, Clock: received, Secret: []byte(secret)}, intake)
+	return synchttp.UploadUnit(synchttp.Ports{Store: metadata, Cache: b.pollCache(stage), Clock: received, Secret: []byte(secret)}, intake, userstail.BYOKHeaders())
 }
 
 func uploadLimits(s *syncintake.Store) error {

@@ -64,6 +64,20 @@ func testAdvertisementClassifiesAFind() {
     precondition(classify(ad(name: "Pendant", services: [limitlessService], manufacturer: limitlessData))?.key
         == "limitless_service")
     precondition(classify(ad(services: [limitlessService]))?.key == "limitless_service")
+    // CoreBluetooth can expose a service outside the primary list. Solicited services are
+    // requested from other devices, so they cannot identify the advertiser.
+    let serviceData = [limitlessService: Data([0x01])]
+    precondition(classify([CBAdvertisementDataServiceDataKey: serviceData])?.key == "limitless_service")
+    precondition(classify([CBAdvertisementDataOverflowServiceUUIDsKey: [limitlessService]]) == nil)
+    precondition(classify([CBAdvertisementDataSolicitedServiceUUIDsKey: [limitlessService]]) == nil)
+    precondition(classify([CBAdvertisementDataServiceDataKey: [deviceInfo: Data()]]) == nil)
+    precondition(classify([CBAdvertisementDataServiceUUIDsKey: [omiService],
+                           CBAdvertisementDataServiceDataKey: serviceData])?.key == "omi_service")
+    precondition(classify([CBAdvertisementDataServiceUUIDsKey: [limitlessService],
+                           CBAdvertisementDataOverflowServiceUUIDsKey: [omiService]])?.key == "limitless_service")
+    precondition(classify([CBAdvertisementDataServiceDataKey: [omiService: Data(), limitlessService: Data()]]) == nil)
+    precondition(classify([CBAdvertisementDataServiceUUIDsKey: [deviceInfo],
+                           CBAdvertisementDataServiceDataKey: serviceData])?.key == "limitless_service")
     // One without it (omi#27313) is found by a name containing "Pendant" and data starting with 0xFFFF.
     precondition(classify(ad(name: "Pendant", manufacturer: limitlessData))?.key == "limitless_name")
     precondition(classify(ad(name: "My Pendant", manufacturer: [0xFF, 0xFF]))?.key == "limitless_name")

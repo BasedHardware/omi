@@ -8008,6 +8008,71 @@
         "onboarding-trial-paywall-placement"
       ],
       "correlation": null
+    },
+    {
+      "id": "lockedUplinkParkInterval",
+      "wire_name": "Locked Uplink Park Interval",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "durationS": {
+          "type": "int",
+          "wire_name": "duration_s"
+        },
+        "unparkReason": {
+          "type": "enum",
+          "wire_name": "unpark_reason",
+          "values": [
+            "experiment_off",
+            "app_in_front",
+            "debounce",
+            "transcript_visible",
+            "not_pendant_live",
+            "not_omi",
+            "not_opus",
+            "wal_unsupported",
+            "no_durable_custody",
+            "wal_refused",
+            "retention_risk",
+            "storage_backpressure",
+            "voice_command",
+            "onboarding",
+            "custom_stt",
+            "call",
+            "batch_mode",
+            "keep_audio_local",
+            "end_pending",
+            "auto_sync_off",
+            "app_resumed",
+            "end",
+            "button",
+            "session_changed",
+            "batch_mode_changed",
+            "native_fallback",
+            "route_changed",
+            "system_surface",
+            "other"
+          ]
+        },
+        "parkKind": {
+          "type": "enum",
+          "wire_name": "park_kind",
+          "values": [
+            "dart",
+            "native"
+          ]
+        },
+        "bursts": {
+          "type": "int",
+          "wire_name": "bursts"
+        }
+      },
+      "consumers": [
+        "locked-uplink-park"
+      ],
+      "correlation": null
     }
   ],
   "transport_dispositions": {

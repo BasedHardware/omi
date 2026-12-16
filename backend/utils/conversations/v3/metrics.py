@@ -694,6 +694,30 @@ def outline_called(labels):
     safe_metric(lambda: OUTLINE_CALLS.labels(path, miss).inc())
 
 
+# Which tier each builder outline dispatch took, and why Standard when it was not Flex
+# (service._outline_route). Bounded enum, never an account or content label.
+OUTLINE_ROUTES = (
+    'flex',
+    'claim_refused',
+    'not_background',
+    'unfinished',
+    'manual_end',
+    'publication_deadline',
+    'pass_window',
+)
+OUTLINE_ROUTE = Counter(
+    'omi_conversations_v3_outline_route_total',
+    'Builder outline dispatches by route: flex, or the reason the call went to streaming Standard',
+    ['route'],
+)
+for _route in OUTLINE_ROUTES:
+    OUTLINE_ROUTE.labels(_route)
+
+
+def outline_routed(route):
+    safe_metric(lambda: OUTLINE_ROUTE.labels(route).inc())
+
+
 NON_V3 = Gauge(
     'omi_conversations_v3_active_pendant_users_legacy',
     'Daily active pendant users whose latest capture is not a recording',
