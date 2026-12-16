@@ -21,7 +21,6 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
-from config.refactor_modes import cohort_configured
 from utils.executors import db_executor, run_blocking
 from utils.other import daily_summary_metrics
 from utils.other import daily_summary_budget as summary_budget
@@ -42,8 +41,8 @@ def enabled() -> bool:
 
 
 def eligible(cohorts: List[summary_budget.DueCohort]) -> bool:
-    """A legacy rotated cursor and the CALLS_RECAP_MODE 24-hour fan-out keep the legacy engine."""
-    return enabled() and not cohort_configured('CALLS_RECAP_MODE') and not any(c.legacy for c in cohorts)
+    """A legacy rotated cursor keeps the legacy engine for its tick."""
+    return enabled() and not any(c.legacy for c in cohorts)
 
 
 @dataclass

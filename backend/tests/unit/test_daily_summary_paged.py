@@ -298,15 +298,13 @@ def test_paged_engine_is_on_by_default(monkeypatch, value):
     assert sorted(served) == _uids('u', 3)
 
 
-def test_calls_recap_cohort_mode_and_legacy_cursors_keep_the_legacy_engine(monkeypatch):
+def test_a_legacy_rotated_cursor_keeps_the_legacy_engine(monkeypatch):
     monkeypatch.delenv(ENGINE_ENV, raising=False)
     with _loaded_job() as (n, _db, _redis, _fallbacks):
         budget = n.summary_budget
         plain = _cohort(n, START, 22, 'UTC')
         assert paged.eligible([plain])
         assert not paged.eligible([budget.DueCohort(START, plain.parts, legacy={'hour': 22, 'uid': 'u1'})])
-        monkeypatch.setenv('CALLS_RECAP_MODE', 'serve')
-        assert not paged.eligible([plain])
 
 
 # ---------------------------------------------------------------- Firestore page reads
