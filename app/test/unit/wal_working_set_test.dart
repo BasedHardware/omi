@@ -562,7 +562,7 @@ void main() {
       final reader = WalFileManager.sqliteReaderForTesting;
       reader.onRequestForTesting = sent.add;
       addTearDown(() => reader.onRequestForTesting = null);
-      final read = await WalFileManager.readColdRows(WalColdQuery(owners: const [_owner]), exclude: exclude);
+      final read = await WalFileManager.readColdRows(const WalColdQuery(owners: [_owner]), exclude: exclude);
       reader.onRequestForTesting = null;
 
       expect(read.rows.map((r) => r.$1).toSet().intersection(exclude), isEmpty);
