@@ -53,6 +53,29 @@ Wal _wal(
 }
 
 void main() {
+  test('upgrades require seven days after confirmation, even under pressure', () {
+    bool eligible(Wal wal) => LocalAudioRetention.existingInstallEligible(wal, _now);
+    for (final status in WalStatus.values.where((s) => s != WalStatus.synced)) {
+      expect(eligible(_wal(80, status: status)), isFalse, reason: status.name);
+    }
+    for (final wal in [
+      _wal(80, hold: true),
+      _wal(80, onDevice: true),
+      _wal(80, syncedAt: 0),
+      _wal(80, confirmedDaysAgo: 6.99),
+      _wal(80, confirmedDaysAgo: 0.9),
+      _wal(80)..isSyncing = true,
+      _wal(80)..filePath = 'audio.bin.part',
+      _wal(80, confirmedDaysAgo: 59)..audioEvidence = WalAudioEvidence.transcriptOnly,
+      _wal(80, confirmedDaysAgo: 59)..markSpeechDetectedNoText(),
+    ]) {
+      expect(eligible(wal), isFalse);
+    }
+    expect(eligible(_wal(80, confirmedDaysAgo: 7)), isTrue);
+    expect(eligible(_wal(80, confirmedDaysAgo: 60)..markSpeechDetectedNoText()), isTrue);
+    expect(eligible(_wal(80, confirmedDaysAgo: 60)..audioEvidence = WalAudioEvidence.transcriptOnly), isTrue);
+  });
+
   group('selection', () {
     const policy = LocalAudioRetention(capBytes: 100 * _mb);
     int size(Wal _) => 10 * _mb;
@@ -290,6 +313,34 @@ void main() {
       expect(sync.testWals, [fresh, confirmed], reason: 'Always keeps confirmed audio, never stale copies');
       expect(File('${documents.path}/pc_old.bin').existsSync(), isFalse);
     });
+
+    for (final flag in ['true', 'absent', 'unreadable', 'false']) {
+      test('existing install retention off=$flag, real file and export/playback leases', () async {
+        SharedPreferencesUtil().autoRemoveSyncedCopies = false;
+        final row = _wal(8);
+        final file = await File('${documents.path}/${row.filePath}').writeAsBytes([1, 2, 3]);
+        final ledger = LocalWalSyncImpl(_Listener(),
+            now: () => DateTime.fromMillisecondsSinceEpoch(_now * 1000),
+            persistWals: (_) async {},
+            existingRetentionOff: () async => switch (flag) {
+                  'absent' => null,
+                  'unreadable' => throw StateError('flag offline'),
+                  _ => flag == 'true',
+                })
+          ..testWals = [row];
+        ledger.leasePlayback([row.id]);
+        expect(await ledger.applySyncedCopyRetention(), 0);
+        ledger.releasePlayback([row.id]);
+        await ledger.holdingReclaimForExport(() async {
+          expect(await ledger.applySyncedCopyRetention(), 0);
+        });
+        expect(await file.exists(), isTrue);
+        expect(await ledger.applySyncedCopyRetention(), flag == 'false' ? 1 : 0);
+        expect(await file.exists(), flag != 'false');
+        expect(row.audioReclaimed, flag == 'false');
+        expect(ledger.testWals, [row]);
+      });
+    }
 
     test('upgraded installs keep the legacy sweep, which now never deletes a sole copy', () async {
       SharedPreferencesUtil().autoRemoveSyncedCopies = true;

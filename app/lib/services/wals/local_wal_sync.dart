@@ -249,6 +249,16 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       );
   Future<RecordingOrphanCensus?>? _orphanRecoveryInFlight;
   Future<void>? _orphanReclaimInFlight;
+  DateTime? _orphanReclaimDue;
+  // The census already took the full memory snapshot. Invalidate it on any
+  // membership or persisted field change instead of copying it per unlink.
+  Object get _retentionRevision => (
+        _activeWals,
+        _activeWals.revision,
+        _retiredWals.revision,
+        _foreignWals.revision,
+        _indexInventory.changes,
+      );
 
   /// Audio exports in progress (Save All, SCA-8066). While any runs, orphan reclaim's fence stops it
   /// before an unlink, so a file the export listed is still there when its WAV is built.
@@ -417,13 +427,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   /// Durable inventory moved off the published list on logout. Saves write
   /// both this and [_wals] so disk is not wiped; [getAllWals] returns [_wals]
   /// only. Adopting the current generation is not a fix.
-  late final List<Wal> _retiredWals = _indexInventory.track([]);
+  late final WalTrackedList _retiredWals = _indexInventory.track([]);
 
   /// Durable inventory parked at load: records whose [Wal.ownerUid] names a
   /// different account. Never rendered/uploaded in this session, but tracked
   /// by the shared index owner: parking must never delete another account's
   /// recordings from disk.
-  late final List<Wal> _foreignWals = _indexInventory.track([]);
+  late final WalTrackedList _foreignWals = _indexInventory.track([]);
 
   WalRetentionRisk? _retentionRisk;
 
@@ -589,6 +599,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   final Future<Object?> Function()? _retentionPayloadOverride;
   final bool Function()? _playbackCopyEnabledOverride;
   final bool Function()? _retentionV2OffOverride;
+  final Future<bool?> Function()? _existingRetentionOff;
   final Future<String?> Function(String? filePath)? _playbackCopyPathOverride;
   final Future<void> Function(String path, List<int> bytes)? _playbackCopyWriteOverride;
 
@@ -772,6 +783,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     Future<Object?> Function()? retentionPayload,
     bool Function()? playbackCopyEnabled,
     bool Function()? retentionV2Off,
+    Future<bool?> Function()? existingRetentionOff,
     Future<String?> Function(String? filePath)? playbackCopyPath,
     Future<void> Function(String path, List<int> bytes)? playbackCopyWrite,
     Future<void> Function(Duration duration)? sleep,
@@ -805,6 +817,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         _retentionPayloadOverride = retentionPayload,
         _playbackCopyEnabledOverride = playbackCopyEnabled,
         _retentionV2OffOverride = retentionV2Off,
+        _existingRetentionOff = existingRetentionOff,
         _playbackCopyPathOverride = playbackCopyPath,
         _playbackCopyWriteOverride = playbackCopyWrite,
         _sleepOverride = sleep,
@@ -1008,7 +1021,12 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _appBackground = false;
+    if (state == AppLifecycleState.resumed) {
+      if (_appBackground && _orphanReclaimDue != null) {
+        _orphanReclaimDue = _now().add(const Duration(minutes: 1));
+      }
+      _appBackground = false;
+    }
     if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden || state == AppLifecycleState.detached) {
       _appBackground = true;
     }
@@ -1294,6 +1312,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       _onNativeRecordingFinalized,
     );
     _chunkingTimer?.cancel();
+    _orphanReclaimDue = null;
     _flushingTimer?.cancel();
     _pendantTimer?.cancel();
     _cancelOrphanCensuses();
@@ -2521,6 +2540,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
 
   Future<int>? _recentRetentionInFlight;
   Future<int>? _legacyRetentionInFlight;
+  Future<int>? _existingRetentionInFlight;
   DateTime? _lastLowDiskRetentionAt;
 
   /// The 7-day / 2 GB policy (new installs; [LocalAudioRetention]). One pass at a time.
@@ -2796,11 +2816,131 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     if (prefs.unlimitedLocalStorageEnabled) return removed;
     final recent = prefs.localAudioRetention == SharedPreferencesUtil.localAudioRecent;
     if (recent && !_retentionV2Off) return removed + await _applyRecentAudioRetention();
+    if (!recent && await OrphanAudioReclaimPolicy.existingRetentionEnabled(read: _existingRetentionOff)) {
+      return removed +
+          await (_existingRetentionInFlight ??=
+              _runExistingRetention().whenComplete(() => _existingRetentionInFlight = null));
+    }
     // Legacy Auto-Remove; also what the kill switch restores for new installs (30 days after
     // confirmation, whatever the hidden toggle says).
     if (!recent && !prefs.autoRemoveSyncedCopies) return removed;
     final days = recent ? 30 : prefs.autoRemoveSyncedCopiesDays;
     return removed + await _applyLegacyAudioRetention(recent: recent, days: days);
+  }
+
+  Future<int> _runExistingRetention() async {
+    final generation = _sessionGeneration, uid = SharedPreferencesUtil().uid;
+    final now = currentEpochSeconds;
+    final prefs = SharedPreferencesUtil();
+    bool allowed() =>
+        _isCurrent(generation) &&
+        prefs.uid == uid &&
+        !_headlessIndexLoad &&
+        !_appBackground &&
+        _audioExportHolds == 0 &&
+        !prefs.unlimitedLocalStorageEnabled &&
+        prefs.localAudioRetention.isEmpty;
+    if (!allowed()) return 0;
+    final documents = (await getApplicationDocumentsDirectory()).path;
+    final sqlite = WalFileManager.sqliteIndexActive;
+    final selection = sqlite
+        ? await WalFileManager.retainedCopies(now - LocalAudioRetention.defaultDays * Duration.secondsPerDay)
+        : null;
+    if (!allowed()) return 0;
+
+    // All buckets reserve basenames, including case and old container aliases.
+    // SQLite also reserves rows outside this engine's working set.
+    final memory = <String, Wal?>{};
+    for (final wal in [..._wals, ..._retiredWals, ..._foreignWals]) {
+      if (wal.audioReclaimed) continue;
+      final name = _walBasename(wal.custodyPath).toLowerCase();
+      memory[name] = memory.containsKey(name) ? null : wal;
+    }
+    bool eligible(Wal wal) =>
+        LocalAudioRetention.existingInstallEligible(wal, now) && !_playbackLeases.containsKey(wal.id);
+    final candidates = <(Wal, Map<String, dynamic>?)>[];
+    if (selection == null) {
+      for (final wal in memory.values.whereType<Wal>().where(eligible)) {
+        candidates.add((wal, null));
+      }
+    } else {
+      for (final row in selection.rows) {
+        final stored = Wal.fromJson(row);
+        if (!eligible(stored)) continue;
+        final name = _walBasename(stored.filePath!).toLowerCase();
+        if (!memory.containsKey(name)) {
+          candidates.add((stored, row));
+          continue;
+        }
+        final live = memory[name];
+        if (live != null &&
+            live.ownerUid == stored.ownerUid &&
+            live.filePath == stored.filePath &&
+            live.id == stored.id &&
+            eligible(live)) {
+          candidates.add((live, null));
+        }
+      }
+    }
+    if (candidates.isEmpty) return 0;
+    var revision = _retentionRevision;
+    await _refreshWatchCoverageFor(candidates.map((c) => c.$1));
+    final cold = <int, Map<String, dynamic>>{}, originals = <int, Map<String, dynamic>>{};
+    var removed = 0;
+    try {
+      for (var start = 0; start < candidates.length; start += orphanReclaimBatchSize) {
+        if (start != 0) await Future<void>.delayed(const Duration(milliseconds: 16));
+        if (!allowed() || !await OrphanAudioReclaimPolicy.existingRetentionEnabled(read: _existingRetentionOff)) break;
+        void unlink() {
+          for (final (wal, original) in candidates.skip(start).take(orphanReclaimBatchSize)) {
+            if (!allowed() || revision != _retentionRevision) return;
+            if (!eligible(wal)) continue;
+            final name = _walBasename(wal.filePath!);
+            if (LiveWalReceipt.isManagedBasename(name)) continue;
+            final file = File('$documents/$name');
+            try {
+              // omi-perf-allow: sync-file-io -- No await between lease check and unlink, at most 25 copies per turn.
+              final type = FileSystemEntity.typeSync(file.path, followLinks: false);
+              if (type == FileSystemEntityType.file) {
+                // omi-perf-allow: sync-file-io -- One confirmed recording, under the same playback and export fence.
+                file.deleteSync();
+              } else if (type != FileSystemEntityType.notFound) {
+                continue;
+              }
+            } on FileSystemException {
+              continue;
+            }
+            // An interrupted prior pass can leave only the path to clear.
+            wal.markAudioReclaimed();
+            revision = _retentionRevision;
+            if (original != null) {
+              originals[removed] = original;
+              cold[removed] = {...original, 'file_path': null, 'audio_reclaimed': true};
+            }
+            removed++;
+          }
+        }
+
+        if (selection == null) {
+          unlink();
+        } else if (!await WalFileManager.withRetentionFence(selection.generation, unlink)) {
+          break;
+        }
+        if (revision != _retentionRevision) break;
+      }
+    } finally {
+      if (removed > cold.length && _isCurrent(generation)) {
+        await _saveWalsToFile(generation);
+        _notifyUpdated(generation);
+      }
+      if (cold.isNotEmpty && _isCurrent(generation)) {
+        // Unloaded rows have no inventory token. Rebase their exact originals
+        // via the ordinary durable writer, preserving every other field.
+        await WalFileManager.commitSqliteDelta(
+            WalIndexDelta(cold, [], [], [], originals), null, (generation: selection!.generation, rebased: true));
+      }
+    }
+    return removed;
   }
 
   /// Legacy synced-copy retention. One pass at a time, matching [_applyRecentAudioRetention].
@@ -2818,9 +2958,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
     final cutoff = nowSeconds - days * Duration.secondsPerDay;
     bool pastAge(Wal wal) =>
-        wal.storage == WalStorage.disk &&
-        wal.status == WalStatus.synced &&
-        wal.syncedAt > 0 &&
+        LocalAudioRetention.deletable(wal) &&
+        !wal.audioReclaimed &&
+        _audioExportHolds == 0 &&
         wal.syncedAt <= cutoff &&
         !LocalAudioRetention.speechAgeProtected(wal, nowSeconds) &&
         // An on-device result's audio is its only copy: the server holds text, not audio.
@@ -3533,8 +3673,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
                         ? wal.seconds.toDouble()
                         : null,
                 indexBytes: wal.storageTotalBytes.clamp(0, 1 << 62),
-                disk: wal.storage == WalStorage.disk,
-                filePath: wal.filePath ?? (wal.storage == WalStorage.disk ? wal.getFileName() : null),
+                disk: wal.storage == WalStorage.disk && !wal.audioReclaimed,
+                filePath:
+                    wal.filePath ?? (wal.storage == WalStorage.disk && !wal.audioReclaimed ? wal.getFileName() : null),
                 owner: wal.ownerUid,
                 onDeviceOnly: wal.onDeviceOnly,
                 holdForUser: wal.holdForUser,

@@ -98,6 +98,82 @@ void main() {
     });
   });
 
+  group('existing install confirmed retention', () {
+    const now = 1794873600;
+    Wal eligible(int i) => _row(i, status: WalStatus.synced)..syncedAt = now - 8 * 86400;
+
+    test('indexed selection includes unloaded rows, excludes shared paths and preserves metadata', () async {
+      final ready = eligible(1), shared = eligible(2), held = eligible(3)..holdForUser = true;
+      final alias = _row(4, owner: 'foreign', file: '/old/${shared.filePath!.toUpperCase()}');
+      writeIndex('wals.json', [ready, shared, alias, held]);
+      await boot();
+      for (final row in [ready, shared, held]) {
+        file(row.filePath!).writeAsBytesSync([1, 2, 3]);
+      }
+      // No working set: only the indexed query can see these rows.
+      final sync = LocalWalSyncImpl(_Listener(),
+          existingRetentionOff: () async => false, now: () => DateTime.fromMillisecondsSinceEpoch(now * 1000));
+      expect(await sync.applySyncedCopyRetention(), 1);
+      expect(file(ready.filePath!).existsSync(), isFalse);
+      expect(file(shared.filePath!).existsSync(), isTrue);
+      expect(file(held.filePath!).existsSync(), isTrue);
+      final rows = await WalFileManager.loadWals();
+      expect(rows, hasLength(4));
+      expect(rows.first.toJson(), {...ready.toJson(), 'file_path': null, 'audio_reclaimed': true});
+      expect(await sync.applySyncedCopyRetention(), 0);
+      final census = await captureRecordingCensus(
+          documents: dir.path, memoryBuckets: {'active': []}, phoneSeconds: now, currentOwner: _owner);
+      expect(census.complete, isTrue, reason: census.summary.toString());
+    });
+
+    test('loaded copy is cleared in RAM and after restart, even with a colliding device time', () async {
+      final a = eligible(1), b = eligible(1)..filePath = 'second.bin';
+      writeIndex('wals.json', [a, b]);
+      await boot();
+      for (final row in [a, b]) {
+        file(row.filePath!).writeAsBytesSync([7]);
+      }
+      var enabled = false;
+      SharedPreferencesUtil().autoRemoveSyncedCopies = false;
+      final sync = LocalWalSyncImpl(_Listener(),
+          existingRetentionOff: () async => !enabled, now: () => DateTime.fromMillisecondsSinceEpoch(now * 1000));
+      sync.start();
+      addTearDown(sync.stop);
+      await sync.walReady;
+      await sync.intakeNativeRecordings();
+      enabled = true;
+      expect(await sync.applySyncedCopyRetention(), 1);
+      expect(sync.testWals.where((w) => w.audioReclaimed), hasLength(1));
+      final rows = await WalFileManager.loadWals();
+      expect(rows, hasLength(2));
+      expect(rows.where((w) => w.audioReclaimed), hasLength(1));
+      expect(await sync.applySyncedCopyRetention(), 0);
+      expect(file(rows.singleWhere((w) => !w.audioReclaimed).filePath!).existsSync(), isTrue);
+    });
+
+    test('a peer hold committed after selection fences the unlink', () async {
+      final ready = eligible(5);
+      writeIndex('wals.json', [ready]);
+      await boot();
+      file(ready.filePath!).writeAsBytesSync([3]);
+      var reads = 0;
+      final sync = LocalWalSyncImpl(_Listener(),
+          existingRetentionOff: () async {
+            if (++reads == 2) {
+              final before = ready.toJson();
+              store((s) => s.applyDelta(changed: [
+                    (original: before, row: {...before, 'hold_for_user': true})
+                  ]));
+            }
+            return false;
+          },
+          now: () => DateTime.fromMillisecondsSinceEpoch(now * 1000));
+      expect(await sync.applySyncedCopyRetention(), 0);
+      expect(file(ready.filePath!).existsSync(), isTrue);
+      expect((await WalFileManager.loadWals()).single.holdForUser, isTrue);
+    });
+  });
+
   group('one-shot import', () {
     test('imports wals.json once, verified, and leaves every JSON file byte-identical', () async {
       writeIndex('wals.json', [for (var i = 0; i < 5; i++) _row(i)]);
