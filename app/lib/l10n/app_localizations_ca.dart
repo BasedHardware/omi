@@ -15505,6 +15505,9 @@ class AppLocalizationsCa extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Pujades pendents al servidor';
 
   @override
+  String get syncSectionUploaded => 'Pujades';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'El vostre àudio està segur al vostre dispositiu o telèfon';
 
   @override

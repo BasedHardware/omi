@@ -4749,6 +4749,7 @@
     "finishBackToHome": "Vissza a Kezdőlapra",
     "conversationSummaryWhenItEnds": "Összefoglaló, amikor ez a beszélgetés véget ér",
     "deviceUploadsWaitingOnServer": "Feltöltések várakoznak a szerveren",
+    "syncSectionUploaded": "Feltöltve",
     "deviceUploadsWaitingOnServerSubtitle": "A hanganyagod biztonságban van az eszközödön vagy telefonodon",
     "conversationSummaryThrough": "Összefoglaló ekkorig: {time}",
     "conversationRecentTranscript": "Legutóbbi átirat",

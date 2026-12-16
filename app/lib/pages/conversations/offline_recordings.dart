@@ -61,6 +61,11 @@ List<OfflineRecording> groupOfflineRecordings(List<Wal> newestFirst, {required i
   return result;
 }
 
+/// The classic row reads "Uploads waiting on the server" when its newest file is an upload and every
+/// upload in it is past its confirmation window. One fresh upload keeps it transcribing.
+bool offlineRecordingAwaitsServer(OfflineRecording row) =>
+    row.first.status == WalStatus.uploaded && !row.first.serverHeld && walsAwaitServerConfirmation(row.members);
+
 /// One cache per tab. WalDerivedViews replaces its list on membership, clock
 /// or grouping changes and preserves its identity across progress ticks.
 class OfflineRecordingCache {

@@ -15531,6 +15531,9 @@ class AppLocalizationsEl extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Μεταφορτώσεις που περιμένουν στον διακομιστή';
 
   @override
+  String get syncSectionUploaded => 'Μεταφορτώθηκαν';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Ο ήχος σας είναι ασφαλής στη συσκευή ή στο τηλέφωνό σας';
 
   @override

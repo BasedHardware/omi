@@ -18959,6 +18959,10 @@
     "@deviceUploadsWaitingOnServer": {
         "description": "Device Settings row (tappable, opens upload details): some recordings were uploaded but the server has not accepted or processed them yet. Calm status, not an error."
     },
+    "syncSectionUploaded": "Uploaded",
+    "@syncSectionUploaded": {
+        "description": "Offline Sync classic list heading over uploaded recordings when some are still being transcribed and some are waiting on the server. Neutral: does not claim either."
+    },
     "deviceUploadsWaitingOnServerSubtitle": "Your audio is safe on your device or phone",
     "@deviceUploadsWaitingOnServerSubtitle": {
         "description": "Subtitle under 'Uploads waiting on the server' in Device Settings: reassures that the recorded audio is still stored on the Omi device or the phone, so nothing is lost while the server catches up."

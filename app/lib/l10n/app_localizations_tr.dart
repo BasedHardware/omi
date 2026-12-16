@@ -15446,6 +15446,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Sunucuda bekleyen yüklemeler';
 
   @override
+  String get syncSectionUploaded => 'Yüklendi';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Sesiniz cihazınızda veya telefonunuzda güvende';
 
   @override
