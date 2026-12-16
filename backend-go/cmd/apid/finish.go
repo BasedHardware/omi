@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -18,20 +19,26 @@ import (
 // holder of a sealed, compute-authorized unit has access to this socket.
 // No public route, client credentials, storage URLs or caller-selected hosts.
 func serveFinish(ctx context.Context, path, upstream string) error {
-	u, err := url.Parse(upstream)
-	dir, statErr := os.Stat(filepath.Dir(path))
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil ||
-		u.RawQuery != "" || u.Fragment != "" || !filepath.IsAbs(path) || statErr != nil || dir.Mode().Perm()&0077 != 0 {
-		return errors.New("finish requires private socket directory and fixed GPU URL")
+	endpoint, err := finishEndpoint(upstream)
+	if err != nil {
+		return err
 	}
-	listener, err := net.Listen("unix", path)
+	if !privateSocketPath(path) {
+		return errors.New("finish requires a private socket directory")
+	}
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "unix", path)
 	if err != nil {
 		return errors.New("cannot open finish socket")
 	}
-	defer listener.Close()
-	client := &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	server := &http.Server{Handler: finishHandler(client, u.JoinPath("v2/transcribe").String()), ReadTimeout: 5 * time.Second, WriteTimeout: 22 * time.Second, IdleTimeout: 20 * time.Second}
-	stop := context.AfterFunc(ctx, func() { _ = server.Close() })
+	// Serve owns and closes the listener, including on shutdown.
+	transport := &http.Transport{IdleConnTimeout: 30 * time.Second}
+	defer transport.CloseIdleConnections()
+	server := &http.Server{Handler: finishHandler(transport, endpoint), ReadTimeout: 5 * time.Second, WriteTimeout: 22 * time.Second, IdleTimeout: 20 * time.Second}
+	stop := context.AfterFunc(ctx, func() {
+		if err := server.Close(); err != nil {
+			slog.Warn("finish listener shutdown failed")
+		}
+	})
 	defer stop()
 	if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
 		return errors.New("finish listener failed")
@@ -39,7 +46,30 @@ func serveFinish(ctx context.Context, path, upstream string) error {
 	return nil
 }
 
-func finishHandler(client *http.Client, endpoint string) http.Handler {
+func privateSocketPath(path string) bool {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
+		return false
+	}
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return false
+	}
+	dir, statErr := root.Stat(".")
+	closeErr := root.Close()
+	return statErr == nil && closeErr == nil && dir.Mode().Perm() == 0700
+}
+
+// Only the operator's service origin is configurable. The caller supplies audio only.
+func finishEndpoint(origin string) (url.URL, error) {
+	u, err := url.Parse(origin)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil ||
+		u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return url.URL{}, errors.New("finish requires a fixed GPU service origin")
+	}
+	return url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/v2/transcribe"}, nil
+}
+
+func finishHandler(transport http.RoundTripper, endpoint url.URL) http.Handler {
 	slots := make(chan struct{}, 4)
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /finish", func(w http.ResponseWriter, r *http.Request) {
@@ -67,32 +97,42 @@ func finishHandler(client *http.Client, endpoint string) http.Handler {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, endpoint, &body)
-		if err != nil {
-			w.WriteHeader(http.StatusInternalServerError)
-			return
+		// Exactly one hop to the configured L4 origin. No redirects or proxy environment.
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+		req := &http.Request{
+			Method: http.MethodPost, URL: &endpoint, Header: make(http.Header),
+			Body: io.NopCloser(&body), ContentLength: int64(body.Len()),
 		}
 		req.Header.Set("Content-Type", form.FormDataContentType())
 		req.Header.Set("X-Omi-STT-Surface", "finish")
-		response, err := client.Do(req)
+		response, err := transport.RoundTrip(req.WithContext(ctx))
 		if err != nil {
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		}
-		defer response.Body.Close()
-		if response.StatusCode != http.StatusOK {
-			w.WriteHeader(http.StatusBadGateway)
-			return
+		writeFinishResponse(w, response)
+		if closeErr := response.Body.Close(); closeErr != nil {
+			slog.Warn("finish response close failed")
 		}
-		const maxResult = 2 << 20
-		data, err := io.ReadAll(io.LimitReader(response.Body, maxResult+1))
-		if err != nil || len(data) > maxResult {
-			w.WriteHeader(http.StatusBadGateway)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write(data)
 	})
 	return mux
+}
+
+func writeFinishResponse(w http.ResponseWriter, response *http.Response) {
+	if response.StatusCode != http.StatusOK {
+		w.WriteHeader(http.StatusBadGateway)
+		return
+	}
+	const maxResult = 2 << 20
+	data, err := io.ReadAll(io.LimitReader(response.Body, maxResult+1))
+	if err != nil || len(data) > maxResult {
+		w.WriteHeader(http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	if _, err := w.Write(data); err != nil {
+		slog.Warn("finish response write failed")
+	}
 }

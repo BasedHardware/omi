@@ -1001,7 +1001,21 @@ def test_reference_scope_and_generation_are_fail_closed(change):
 async def test_native_admission_stages_references_and_drains_after_rollback(
     monkeypatch, server_only, barrier_change, language, profile_proof
 ):
+    await _native_admission(monkeypatch, server_only, barrier_change, language, profile_proof)
+
+
+@pytest.mark.parametrize('language', ['en', 'ja'])
+async def test_finish_default_admission_without_socket_or_stream(monkeypatch, language):
+    for name in ('OMI_PRIORITY_FINISH_ENABLED', 'OMI_FINISH_SOCKET', 'OMI_FINISH_STREAM'):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv('CONVERSATIONS_V3_FAST_FINISH', 'on')
+    monkeypatch.setenv('CONVERSATIONS_V3_FAST_FINISH_SONIOX_PERCENT', '100')
+    await _native_admission(monkeypatch, False, None, language, None, manual=True)
+
+
+async def _native_admission(monkeypatch, server_only, barrier_change, language, profile_proof, *, manual=False):
     from types import SimpleNamespace
+    from unittest.mock import AsyncMock
     from utils.batch_pipeline import live, record_language
     from database.batch_pipeline_staging import artifact_id
 
@@ -1019,6 +1033,17 @@ async def test_native_admission_stages_references_and_drains_after_rollback(
     store.namespace = 'batch_pipeline_test_live'
     current = recording(record_audio_closed=True, finished_at=datetime.fromtimestamp(101, timezone.utc))
     current['language'] = language
+    if manual:
+        current.update(
+            recording=True,
+            finalization_job_id='finish',
+            finalization_revision=1,
+            v3_native_manual_stop={'job_id': 'finish', 'revision': 1, 'finished_at': current['finished_at']},
+            record_upload_revision=2,
+            record_sealed_at=1,
+        )
+        monkeypatch.setattr(live.go_native_record, 'native_record_cohort_contains', lambda uid: True)
+        monkeypatch.setattr(live.go_native_record, 'route', AsyncMock(side_effect=AssertionError('new Go owner')))
     monkeypatch.setenv('BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED', 'true')
     monkeypatch.setenv('BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED', 'true')
     user = {'live_stt_language_sessions_v2': [{'zh': 30}, {'en': 4, 'zh': 21}]} if profile_proof else {}
@@ -1160,13 +1185,33 @@ async def test_native_admission_stages_references_and_drains_after_rollback(
         assert store.rows['jobs', segment]['state'] == 'record_pending'
         assert ('content', 'synthetic/' + content) not in store.rows
         return
-    result = await live.admit_recording(store, pending, now=1, provider_outbox_factory=lambda: outbox)
+    dispatch = AsyncMock()
+    result = await live.admit_recording(
+        store, pending, now=1, provider_outbox_factory=lambda: outbox, finish_dispatch=dispatch if manual else None
+    )
     assert routed_languages == [language]
     assert unit_reads
     assert result == {'outcome': 'batch', 'job_id': 'bp_' + content}
     job = store.rows['jobs', segment]
     assert job['record_origin'] is True
     assert job['record_lane_owner'] == 'batch_live_v1'
+    if manual:
+        from database import native_finish_transcript as native
+
+        assert job[native.UNIT_IDENTITY] == native.identity(current)
+        assert native.matches_seal(current, [job])
+        assert job['projection_binding']['segment_ids'] == (segment,)
+        if language == 'en':
+            dispatch.assert_not_awaited()
+            assert job['state'] == 'ready' and job['requires_compute_admission']
+            assert any(key[0] == 'queues' for key in store.rows)
+            assert not outbox.enqueued
+        else:
+            dispatch.assert_awaited_once()
+            assert job['state'] == 'provider_pending' and job['direct_finish']
+            assert job['stt_route']['provider_service'] == 'soniox'
+            assert [row[3] for row in outbox.enqueued] == [61]
+        return
     if current.get('record_upload_revision') == 9:
         assert job['record_input_upload_revision'] == 9
     else:

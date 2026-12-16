@@ -26,6 +26,11 @@
   "seed_review_by": "2026-11-15",
   "budget": 147,
   "names": {
+    "OMI_FINISH_SOCKET": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-15",
+      "reason": "SCA-9360 private apid socket for priority native Finish. Empty keeps supported recordings on GPU batch."
+    },
     "K_SERVICE": {
       "owner": "Goal: Pipeline",
       "review_by": "2027-01-15",

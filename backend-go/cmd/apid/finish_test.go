@@ -4,16 +4,17 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestFinishDispatch(t *testing.T) {
-	for _, status := range []int{200, 429, 500} {
+	for _, status := range []int{200, 307, 429, 500} {
 		audio := strings.Repeat("a", 100)
 		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Header.Get("X-Omi-STT-Surface") != "finish" || r.Header.Get("Authorization") != "" {
+			if r.URL.RequestURI() != "/v2/transcribe" || r.Header.Get("X-Omi-STT-Surface") != "finish" || r.Header.Get("Authorization") != "" {
 				t.Error("unexpected upstream headers")
 			}
 			file, _, err := r.FormFile("file")
@@ -21,17 +22,25 @@ func TestFinishDispatch(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			defer file.Close()
 			data, err := io.ReadAll(file)
-			if err != nil || string(data) != audio {
+			if closeErr := file.Close(); err != nil || closeErr != nil || string(data) != audio {
 				t.Error("changed audio")
 			}
+			if status == 307 {
+				w.Header().Set("Location", "/unexpected")
+			}
 			w.WriteHeader(status)
-			_, _ = io.WriteString(w, "upstream")
+			if _, err := io.WriteString(w, "upstream"); err != nil {
+				t.Error(err)
+			}
 		}))
 		defer upstream.Close()
-		handler := finishHandler(&http.Client{Timeout: time.Second}, upstream.URL)
-		request := httptest.NewRequest(http.MethodPost, "/finish", strings.NewReader(audio))
+		endpoint, err := finishEndpoint(upstream.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		handler := finishHandler(upstream.Client().Transport, endpoint)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/finish", strings.NewReader(audio))
 		request.Header.Set("Authorization", "private")
 		result := httptest.NewRecorder()
 		handler.ServeHTTP(result, request)
@@ -39,9 +48,31 @@ func TestFinishDispatch(t *testing.T) {
 			t.Fatal("unexpected dispatch response")
 		}
 		result = httptest.NewRecorder()
-		handler.ServeHTTP(result, httptest.NewRequest(http.MethodPost, "/finish", nil))
+		handler.ServeHTTP(result, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/finish", nil))
 		if result.Code != 400 {
 			t.Fatal("accepted empty upload")
 		}
+	}
+}
+
+func TestFinishConfig(t *testing.T) {
+	for _, origin := range []string{"", "http://:80", "file:///tmp", "http://a@b", "http://b/other", "https://b?a=b", "https://b#c"} {
+		if _, err := finishEndpoint(origin); err == nil {
+			t.Errorf("accepted invalid origin %q", origin)
+		}
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(dir, "finish.sock")
+	if !privateSocketPath(socket) || privateSocketPath("relative.sock") || privateSocketPath(dir+"/../finish.sock") {
+		t.Fatal("unexpected socket path policy")
+	}
+	if err := os.Chmod(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if privateSocketPath(socket) {
+		t.Fatal("accepted shared directory")
 	}
 }
