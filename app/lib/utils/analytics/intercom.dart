@@ -9,6 +9,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/utils/help_articles.dart';
 import 'package:omi/utils/platform/platform_service.dart';
+import 'package:omi/env/outbound_policy.dart';
 
 class IntercomManager {
   static final IntercomManager _instance = IntercomManager._internal();
@@ -83,14 +84,31 @@ class IntercomManager {
   Intercom get intercom => Intercom.instance;
 
   /// Whether the messenger can be shown: the SDK was initialized with this platform's
-  /// credentials. UI that offers a chat entry point hides itself when false.
-  bool get isIntercomEnabled => _initialized;
+  /// credentials and the app is still on Omi's data plane. UI that offers a chat entry point
+  /// hides itself, or reports support as unavailable, when false.
+  bool get isIntercomEnabled => _initialized && OutboundPolicy.thirdPartyServicesAllowed;
 
-  /// initialize() needs the App ID and the running platform's SDK key; without both every call fails.
+  /// Ends an identified Intercom session after a live switch away from Omi's backend
+  /// ([OutboundPolicy.backendChanged]). Anonymous users stay logged in, as on sign-out, so
+  /// their conversations are not orphaned. Skips [_isIntercomEnabled]: the policy is already off.
+  Future<void> endSessionForPolicy() {
+    if (!_initialized) return Future<void>.value();
+    _sessionRevision++;
+    _nativeSession = null;
+    _anonymousRevision = null;
+    return _serializeIdentity(_logoutUnlessAnonymous);
+  }
+
+  /// initialize() needs Omi's data plane, the App ID and the running platform's SDK key; without all three
+  /// every call fails or must not be made.
   bool get _isIntercomEnabled {
     bool set(String? value) => value != null && value.isNotEmpty;
     final platformKey = PlatformService.isAndroid ? Env.intercomAndroidApiKey : Env.intercomIOSApiKey;
-    return PlatformService.isIntercomSupported && set(Env.intercomAppId) && set(platformKey);
+    // Omi's support chat runs only on Omi's data plane (see OutboundPolicy).
+    return OutboundPolicy.thirdPartyServicesAllowed &&
+        PlatformService.isIntercomSupported &&
+        set(Env.intercomAppId) &&
+        set(platformKey);
   }
 
   factory IntercomManager() {
@@ -106,6 +124,15 @@ class IntercomManager {
           androidApiKey: Env.intercomAndroidApiKey,
         ));
     _initialized = true;
+  }
+
+  /// Ends the Intercom session. Checks only that Intercom exists here, not [OutboundPolicy]: it is
+  /// called right after the policy turned Intercom off.
+  Future<void> logout() async {
+    if (!PlatformService.isIntercomSupported || Env.intercomAppId == null || Env.intercomAppId!.isEmpty) return;
+    try {
+      await intercom.logout();
+    } catch (_) {}
   }
 
   Future displayChargingArticle(String device) async {
