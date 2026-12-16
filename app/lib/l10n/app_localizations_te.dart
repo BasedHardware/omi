@@ -15493,6 +15493,9 @@ class AppLocalizationsTe extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'అప్‌లోడ్‌లు సర్వర్‌పై వేచి ఉన్నాయి';
 
   @override
+  String get syncSectionUploaded => 'అప్‌లోడ్ అయ్యాయి';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'మీ ఆడియో మీ డివైస్ లేదా ఫోన్‌లో సురక్షితంగా ఉంది';
 
   @override

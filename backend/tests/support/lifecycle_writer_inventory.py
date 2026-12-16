@@ -4847,6 +4847,10 @@ FIELD_SITES = {
         # Expired-placeholder wire copy, not a stored terminal transition.
         ('project', 'status', "'completed'", ('status', 'structured', 'summary_retryable')),
     ],
+    'utils/conversations/pre_pairing_quarantine.py': [
+        # Pre-pairing quarantine settles a V3-derived row in one pass with zero derived effects.
+        ('stamp_quarantine', 'status', "'completed'", ('status',)),
+    ],
 }
 
 # Phase 3 baseline reviewed against origin/main 148bf4c1c57073dba4ec9a750415f2c72f5adb87.

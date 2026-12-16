@@ -13,6 +13,9 @@ overlay:
     env:
       # SCA-6906: keep in sync with prod_omi_llm_gateway_values.yaml. Use 'off' to roll back.
       LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
+      # Margin 2026-12-10: conv-structure stays Standard-only (SCA-3599); only memory-l1 is a Flex-first lane.
+      # Rollback: 'off' (no Flex-first lane) here and in the chart.
+      LLM_GATEWAY_FLEX_FIRST_LANES: {value: 'omi:auto:memory-l1', category: rollout}
       # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
       FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
       OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
@@ -191,6 +194,8 @@ overlay:
           value: 'true'
         STT_LIVE_DEMAND_ENABLED:
           value: 'true'
+        LISTEN_CLOSE_VENDOR_STT_ON_BACKGROUND_PERCENT:
+          value: '1'
         STT_LIVE_DEMAND_UID_ALLOWLIST:
           value: vi7SA9ckQCe4ccobWNxlbdcNdC23
         STT_FAILOVER_RECOVERY_ENABLED:
@@ -1998,10 +2003,11 @@ overlay:
           # artifacts on open/play/download only. Kill switch: set false.
           PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
           # O4 excluded consumer: preserve decision cache 0, owner enforcement 0,
-          # shadow 10, negative/TTL60 caches 0 (Release 2026-11-17 reconciliation).
+          # negative/TTL60 caches 0. SCA-3508 temporarily clears checks shadow (10 -> 0)
+          # for certificate observation. Restore 10 when the window closes, even on expiry.
           # This does not admit backfill enforcement when the shared kill switch clears.
           # Monthly reader/epoch and every unrelated lever keep their existing values.
-          FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":10,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":0,"bpp_owner_memo_enforce":0}', category: rollout}
+          FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":0,"bpp_owner_memo_enforce":0}', category: rollout}
           FSR_USAGE_MONTH_TOTAL_EPOCH: {value: c2fs_20261026_r1, category: rollout}
           # Batch ladder 2026-10-29 (lead ruling 12:15Z): pin shadow 25 so a Cloud Run deploy
           # cannot reset the hand-applied ladder state again (11:13Z deploy reset incident);
@@ -2448,8 +2454,10 @@ overlay:
           # RAMP_STEP_15K, weekday-matched Firestore stop +$50/day. Rollback: RATE back to '5000'.
           # 25000 step 2026-12-15 (SCA-8765; David Zhang anx event:ev-215d4e39d6b1d27f145d): guard
           # RAMP_STEP_25K, weekday-matched Firestore stop +$50/day. Rollback: RATE back to '15000'.
+          # Closed 2026-12-16 (SCA-8765 stop rule): guard 02:25Z tripped firestore_gt_100_over_baseline
+          # (+$119.46/day over $622.31/day). Reopen: STATE back to open after a new GO.
           BATCH_PIPELINE_BACKLOG_RELEASE_WRITER: {value: enabled, category: config}
-          BATCH_PIPELINE_BACKLOG_RELEASE_STATE: {value: open, category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_STATE: {value: closed, category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '25000', category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS: {value: '0', category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_MODE: {value: all, category: config}
@@ -2742,11 +2750,6 @@ overlay:
             category: rollout
           BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED: {value: 'true', category: rollout}
-          # #28715 (#28410) Stage 1 zero-scan 10-unit mixed-VAD canary (5 <1.0s + 5 >=1.0s VAD from hex 7..f, Chief approved 2026-12-16); rollback: set ENABLED='false' or MAX_PER_HOUR='0'.
-          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED: {value: 'true', category: rollout}
-          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_OWNERS: {value: '', category: rollout}
-          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_UNITS: {value: '7000612482fd8d768d81752df600a7d457677e5808a6e1f01ea74ea1bcde0013,70049c48662773a1b852d687b6a28922f93ffdae2b6f117398411340c730498a,70056c956e6dee4901904274b0bd3cd4ace3bfc60d06792b46332822cac2f523,7005bf6af1e1926f71c7a7c6c7a9358157faf4bc02a8364f79bb03ce0a68905b,7006c59f43daade6e069a14901e1abd396f62064dfa7462f667ef5ecbe6c475c,70049263017b390e4d0fcb92e18d989f4e8df6bd792b5665efa1e9cc232d77a2,7005d48a5ef98f7b19044c0ed46a2fc16941d3b462ea5614c8cb1e50868cddb6,7007628da0914f339cc063bdf73e3db7f83697263134f4e19e2c878062dc97ba,700817161f6c6624d29ee78c2f10893f58518f525246ef50110ec407f8951df1,700830bb3253c4e378784eb24f8e93278adce52885b43373d7dd31fbc1446053', category: rollout}
-          BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_MAX_PER_HOUR: {value: '20', category: rollout}
           # Declined first charge after a trial: on since 2026-12-09 after a day of dry run (about 11 a
           # day) and a Stripe sandbox check that a paid invoice is never pushed. Night declines leave a
           # marker for the notifications job (10:00 local). Rollback: 'dry_run' or 'off'.
@@ -2767,8 +2770,8 @@ overlay:
             secret: REDIS_DB_PASSWORD
             version: latest
         env:
-          # Rollback: set explicitly to '7200' because job deploys merge env vars.
-          DAILY_SUMMARY_COHORT_MAX_AGE_SECONDS: {value: '64800', category: config}
+          # SCA-9328 stop bound 2026-12-16: 64800 stalled the 03:00Z cohort and starved later cohorts; 7200 until the recap throughput fix lands.
+          DAILY_SUMMARY_COHORT_MAX_AGE_SECONDS: {value: '7200', category: config}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}

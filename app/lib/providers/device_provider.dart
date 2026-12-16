@@ -37,6 +37,7 @@ import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/firmware_device_session.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
+import 'package:omi/services/devices/device_pairing_state.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/notifications.dart';
@@ -499,6 +500,14 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       PlatformManager.instance.analytics.deviceConnected(pairedDevice ?? device);
     }
     if (device != null) {
+      if (isNewConnection) {
+        final prefs = SharedPreferencesUtil();
+        final uid = prefs.uid;
+        if (uid.isNotEmpty &&
+            prefs.getStringList('pairedDeviceIds:$uid').any((id) => id.toUpperCase() == device.id.toUpperCase())) {
+          DevicePairingStateTracker.shared.noteLocallyPairedBeforeConnect(uid: uid, deviceId: device.id);
+        }
+      }
       final firstPairedAt = await _markDevicePaired(device.id, generation);
       if (!_isCurrent(generation)) return;
       if (firstPairedAt != null) {

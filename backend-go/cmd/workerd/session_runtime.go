@@ -13,6 +13,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/api/cloudtasks/v2"
 	"google.golang.org/api/idtoken"
+	"google.golang.org/api/option"
 	gcs "google.golang.org/api/storage/v1"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
@@ -85,8 +86,15 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	registry.MustRegister(custodyFailures)
 	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts}
+	ambientText := prometheus.NewHistogram(prometheus.HistogramOpts{
+		Name:    "omi_batch_pipeline_fresh_ambient_admitted_to_text_seconds",
+		Help:    "Unit admission to first committed speech assignment for fresh ambient audio",
+		Buckets: []float64{1, 2, 5, 10, 20, 30, 45, 60, 90, 120, 150, 180, 300, 600, 1800, 3600, 86400},
+	})
+	registry.MustRegister(ambientText)
 	writer := batchconv.SessionWriter{Docs: docs, Codec: codec, Clock: clock.System{},
-		Count: func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
+		ObserveAmbientText: ambientText.Observe,
+		Count:              func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
 	}
 	vendors := make(map[session.Route]sessionVendor)
 	vendors[session.Modulate] = speech.NewReservedModulate(s.modulateKey)
@@ -172,6 +180,7 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session Postgres pool")
 	}
 	store := sessionstore.New(pool, q)
+	store.DisableAmbientIdleOnly = cfg.session.disableAmbientIdleOnly
 	if stall := cfg.postFenceStall; stall > 0 {
 		store.AfterFence = func(ctx context.Context, handle string) {
 			slog.Warn("go_batch_fault_post_fence_stall", "handle", handle, "stall", stall)
@@ -213,15 +222,21 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 	return store, privacy, docs, closeRuntime, nil
 }
 
-func openSessionOutbox(ctx context.Context, dispatch batchfollow.Dispatch, writer batchconv.SessionWriter) (batchfollow.SessionOutbox, error) {
+func openSessionOutbox(ctx context.Context, dispatch batchfollow.Dispatch, writer batchconv.SessionWriter, opts ...option.ClientOption) (batchfollow.SessionOutbox, error) {
 	outbox := batchfollow.SessionOutbox{Docs: writer.Docs, Count: writer.Count}
 	if dispatch.Queue != "" {
-		client, err := cloudtasks.NewService(ctx)
+		// Active Python outbox rows retain their short queue names. Resolve
+		// them in the same project and location as the configured queue.
+		parts := summaryQueuePath.FindStringSubmatch(dispatch.Queue)
+		if parts == nil {
+			return outbox, batchfollow.ErrConfiguration
+		}
+		client, err := cloudtasks.NewService(ctx, opts...)
 		if err != nil {
 			return outbox, errors.New("could not open session summary task adapter")
 		}
 		outbox.Policy.Default = dispatch
-		outbox.Tasks = &batchfollow.NamedTasks{Client: client}
+		outbox.Tasks = &batchfollow.NamedTasks{Client: client, Project: parts[1], Location: parts[2]}
 	}
 	return outbox, nil
 }

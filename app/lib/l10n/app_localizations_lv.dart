@@ -15464,6 +15464,9 @@ class AppLocalizationsLv extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Augšupielādes gaida serverī';
 
   @override
+  String get syncSectionUploaded => 'Augšupielādēts';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Jūsu audio ir droši jūsu ierīcē vai tālrunī';
 
   @override

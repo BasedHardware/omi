@@ -78,6 +78,7 @@ from utils.batch_pipeline.recovery_disposition import (
 from utils.batch_pipeline.scheduler import owner_key
 from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, legacy_period, stamped_period
 from utils.batch_pipeline.input_retention import TERMINAL_SECONDS, age_deleted, staged_enqueue
+from config import batch_pipeline_ambient as ambient
 from utils.batch_pipeline.provider_stt_admission import (
     ELIGIBILITY_SOURCE_FIELD,
     ELIGIBILITY_SOURCE_OBSERVED,
@@ -1156,6 +1157,7 @@ class ProviderSttStage:
                 service,
                 segment_id,
                 slots,
+                idle_only=ambient.late(job),
                 adopt=bool(job.get('vendor_overflow')) and service == route.provider_service and not attempts,
             )
             for service in open_services
@@ -1197,7 +1199,7 @@ class ProviderSttStage:
             # No vendor call (invalid audio, or strict-VAD silence), or routing not armed: the
             # admitted vendor, no health gate, no hold (pre-D semantics). It still needs its slot.
             service = open_services[0]
-            if not self._take_slot(service, segment_id, slots):
+            if not self._take_slot(service, segment_id, slots, idle_only=ambient.late(job)):
                 return self._slot_wait(service)
         else:
             # A vendor that just refused unbilled (429, credits, client breaker) is not re-called on
@@ -1361,7 +1363,7 @@ class ProviderSttStage:
                 try:
                     # The slot first: a full vendor is not unhealthy (try the next one, else wait for
                     # a slot), and the half-open probe ``allows`` may hand out must lead to a call.
-                    if not self._take_slot(service, segment_id, slots):
+                    if not self._take_slot(service, segment_id, slots, idle_only=ambient.late(job)):
                         full.append(service)
                         continue
                     allowed, reason = self.health.allows(service)
@@ -1431,11 +1433,19 @@ class ProviderSttStage:
         except Exception:
             return False
 
-    def _take_slot(self, service: str, segment_id: str, slots: dict[str, float], *, adopt: bool = False) -> bool:
+    def _take_slot(
+        self, service: str, segment_id: str, slots: dict[str, float], *, adopt: bool = False, idle_only: bool = False
+    ) -> bool:
         acquire = getattr(self.health, 'acquire_slot', None)
         if acquire is None:
             return True
-        lease = acquire(service, segment_id, adopt=adopt, expected_lease=slots.get(service))
+        lease = acquire(
+            service,
+            segment_id,
+            adopt=adopt,
+            expected_lease=slots.get(service),
+            **({'idle_only': True} if idle_only else {}),
+        )
         if lease:
             slots[service] = lease
         return lease is not None

@@ -43,6 +43,13 @@ ALLOWLIST = {
         "- {name: BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED, value: {{ .Values.dispatchReceiptsEnabled | quote }}}",
         re.compile(r"true"),
     ),
+    # SCA-5987 PR C: lease-grant validity window for the GPU submit recheck. Only 0, 15 and 60; the
+    # window stays off until David's recorded decision. Activation and rollback without an image roll.
+    "BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS": (
+        "dispatchGrantMaxAgeSeconds",
+        "- {name: BATCH_PIPELINE_DISPATCH_GRANT_MAX_AGE_SECONDS, value: {{ .Values.dispatchGrantMaxAgeSeconds | quote }}}",
+        re.compile(r"0|15|60"),
+    ),
 }
 # Budget left in the 115-minute workflow step after a full forward wait: the inverse is written under CAS
 # and this wait reports whether its roll finished. Kubernetes keeps rolling after the step ends.

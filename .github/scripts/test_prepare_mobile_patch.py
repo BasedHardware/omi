@@ -55,7 +55,36 @@ class CandidateTest(unittest.TestCase):
             [b"app/lib/more.dart", b"app/lib/start.dart"],
         )
 
-    def test_evidence_is_not_carried_into_the_candidate(self):
+    def test_carries_current_release_tooling_but_no_build_inputs(self):
+        self.commit("codemagic.yaml", "workflows: new")
+        self.commit("app/scripts/shorebird_patch_args.sh", "new patch args")
+        self.commit("app/scripts/install_shorebird.sh", "new toolchain")
+        tree = prepare(self.base, [self.fix])["tree"]
+        self.assertEqual(git("show", tree + ":codemagic.yaml"), b"workflows: new\n")
+        self.assertEqual(git("show", tree + ":app/scripts/shorebird_patch_args.sh"), b"new patch args\n")
+        self.assertEqual(
+            git("diff", "--name-only", self.base, tree).splitlines(),
+            [b"app/lib/start.dart", b"app/scripts/shorebird_patch_args.sh", b"codemagic.yaml"],
+        )
+
+    def test_replaces_stale_release_contracts_on_store_base(self):
+        contracts = (
+            ".github/scripts/fixtures/codemagic_workflow_contract/v1.json",
+            ".github/scripts/test_check_release_process_guards.py",
+            ".github/scripts/test_collect_mobile_release_admission.py",
+            ".github/scripts/test_verify_mobile_release_admission.py",
+            "app/scripts/shorebird_patch_args_test.sh",
+        )
+        for path in contracts:
+            base = self.commit(path, "legacy fixture")
+        fix = self.commit("app/lib/start.dart", "another fix")
+        for path in contracts:
+            self.commit(path, "current fixture")
+        tree = prepare(base, [fix])["tree"]
+        for path in contracts:
+            self.assertEqual(git("show", f"{tree}:{path}"), b"current fixture\n")
+
+    def test_keeps_changelog_but_omits_review_artifacts(self):
         for filename in [
             "app/docs/ux-contract.md",
             ".agent-artifacts/ui-evidence/screen.png",
@@ -70,7 +99,7 @@ class CandidateTest(unittest.TestCase):
         tree = prepare(self.base, [fix])["tree"]
         self.assertEqual(
             git("diff", "--name-only", self.base, tree).splitlines(),
-            [b"app/lib/extra.dart", b"app/test/unit/change_test.dart"],
+            [b"app/changelog/unreleased/example.json", b"app/lib/extra.dart", b"app/test/unit/change_test.dart"],
         )
 
     def test_rejects_invalid_sources_and_mixed_changes(self):

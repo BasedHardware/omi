@@ -15473,6 +15473,9 @@ class AppLocalizationsPl extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Wysłane pliki oczekujące na serwerze';
 
   @override
+  String get syncSectionUploaded => 'Przesłane';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Twoje nagrania są bezpieczne na urządzeniu lub telefonie';
 
   @override

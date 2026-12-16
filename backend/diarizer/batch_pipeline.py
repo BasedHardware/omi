@@ -68,8 +68,6 @@ from utils.batch_pipeline.gpu_skip_metrics import record_compacted_unassigned, r
 from utils.batch_pipeline.errors import FatalGpuError
 from utils.batch_pipeline.dispatch_receipts import (
     LEASES_PER_CALL as RECEIPT_LEASES_PER_CALL,
-    RECEIPT_MAX_AGE_SECONDS,
-    RECEIPT_USE_SECONDS,
     ReceiptRefused,
 )
 from utils.batch_pipeline.source_audio import fetch_decode_failure_reason
@@ -362,6 +360,10 @@ def long_speech_handoff(state: dict, reason: str) -> bool:
     )
 
 
+class _DownstreamHeld(Exception):
+    """A carried grant's downstream model call was refused by its fence (SCA-5987 PR C)."""
+
+
 class PipelineWorker:
     def __init__(
         self,
@@ -570,19 +572,20 @@ class PipelineWorker:
             logger.warning('event=batch_flight_fallback stage=diarization exception_type=%s', type(exc).__name__)
             return {}
 
-    def _diarize_unit(self, samples, evidence, words):
+    def _diarize_unit(self, samples, evidence, words, diarize=None):
         """Diarize retained speech only; any doubt diarizes the full unit.
 
         ``evidence`` is unpadded VAD speech plus every word clock, so no audio
         VAD or ASR marked as speech is ever withheld from the diarizer.
         """
+        diarize = diarize or self.diarize  # SCA-5987 PR C: the worker may fence each model call
         seconds = len(samples) / SAMPLE_RATE
         if not diarize_speech_only_enabled():
             record_decision('full_flag_off', unit_seconds=seconds, diarized_seconds=seconds)
-            return self.diarize(samples)
+            return diarize(samples)
         if not evidence:
             record_decision('full_no_evidence', unit_seconds=seconds, diarized_seconds=seconds)
-            return self.diarize(samples)
+            return diarize(samples)
         compacted = None
         try:
             plan = plan_compaction(evidence, len(samples))
@@ -594,21 +597,21 @@ class PipelineWorker:
                 else None
             )
         except Exception:
-            return self._diarize_full(samples, 'full_compaction_error')
+            return self._diarize_full(samples, 'full_compaction_error', diarize)
         if plan is None or compacted is None:
             # Dense unit: compaction would remove too little audio to matter.
-            return self._diarize_full(samples, 'full_kept_over_80pct')
-        output = self.diarize(compacted)
+            return self._diarize_full(samples, 'full_kept_over_80pct', diarize)
+        output = diarize(compacted)
         try:
             turns = map_back(output['turns'], plan)
             mapped = {**output, 'turns': turns}
             if 'overlaps' in output:
                 mapped['overlaps'] = map_back(output['overlaps'], plan)
         except (KeyError, TypeError, ValueError):
-            return self._diarize_full(samples, 'full_compaction_error')
+            return self._diarize_full(samples, 'full_compaction_error', diarize)
         if words and not turns:
             # Never let compaction alone remove all speaker evidence for words.
-            return self._diarize_full(samples, 'full_compacted_empty')
+            return self._diarize_full(samples, 'full_compacted_empty', diarize)
         diarized = plan.compact_samples / SAMPLE_RATE
         record_decision('compacted', unit_seconds=seconds, diarized_seconds=diarized)
         try:
@@ -618,7 +621,7 @@ class PipelineWorker:
         mapped['speech_compaction'] = {'diarized_seconds': diarized, 'audio_seconds': seconds}
         return mapped
 
-    def _diarize_full(self, samples, decision):
+    def _diarize_full(self, samples, decision, diarize=None):
         seconds = len(samples) / SAMPLE_RATE
         record_decision(decision, unit_seconds=seconds, diarized_seconds=seconds)
         try:
@@ -632,7 +635,7 @@ class PipelineWorker:
             )
         except Exception:
             pass  # Observability cannot change the diarization result.
-        return self.diarize(samples)
+        return (diarize or self.diarize)(samples)
 
     def _with_left_context(self, state, clips):
         """Prefix the first window with the predecessor's speech-run audio.
@@ -783,7 +786,7 @@ class PipelineWorker:
             if receipts is None:
                 return set(required), {}
             if receipts.enabled:
-                receipts.wait(required, RECEIPT_USE_SECONDS)
+                receipts.wait(required, receipts.use_age)
             sync, backed = set(), {}
             for segment_id in sorted(required):
                 outcome, sent_at = receipts.answer(segment_id)
@@ -791,19 +794,23 @@ class PipelineWorker:
                     outcome = 'fallback'
                 elif outcome == 'allowed':
                     identity = custody_identity(states[segment_id]['item'])
+                    age = None if sent_at is None else receipts.age(sent_at)
                     if any(
                         w.segment_id == segment_id and w.has_context and w.context_identity != identity for w in batch
                     ):
                         # A prefix whose provenance differs or is unknown is never receipt-covered.
                         outcome = 'left_context_sync'
-                    elif sent_at is not None and receipts.age(sent_at) <= RECEIPT_USE_SECONDS:
+                    elif age is not None and 0 <= age <= receipts.use_age:
                         backed[segment_id] = sent_at
+                        receipts.assembly('used', age)
                         continue
-                    elif sent_at is None or receipts.age(sent_at) > RECEIPT_MAX_AGE_SECONDS:
+                    elif age is None or not 0 <= age <= receipts.max_age:
                         outcome = 'expired'  # already past the hard bound when assembled
                     else:
                         outcome = 'stale'  # within the bound, but too old to offer the gate
-                worker_metrics.dispatch_receipt(outcome)
+                    if age is not None:
+                        receipts.assembly(outcome, age)
+                receipts.count(outcome)
                 sync.add(segment_id)
             return sync, backed
 
@@ -1188,12 +1195,13 @@ class PipelineWorker:
 
                 def gate(backed=backed, handed=handed):
                     # The worker's handoff to the model, read from one monotonic sample: every
-                    # receipt-backed row still leased and at most RECEIPT_MAX_AGE_SECONDS old, inclusive.
+                    # receipt-backed row still leased and at most receipts.max_age old, inclusive
+                    # (PR B's receipt bound, or PR C's grant window).
                     # Nothing else runs between this sample and the model call: telemetry waits.
                     assert receipts is not None
                     now = receipts.clock()
                     lost = [segment_id for segment_id in backed if receipts.is_lost(segment_id)]
-                    late = [segment_id for segment_id, at in backed.items() if now - at > RECEIPT_MAX_AGE_SECONDS]
+                    late = [segment_id for segment_id, at in backed.items() if not 0 <= now - at <= receipts.max_age]
                     if lost or late:
                         raise ReceiptRefused(late, lost=lost)
                     handed.update({segment_id: now - at for segment_id, at in backed.items()})
@@ -1203,8 +1211,8 @@ class PipelineWorker:
                     assert receipts is not None
                     for segment_id, age in handed.items():
                         receipts.used.add(segment_id)
-                        worker_metrics.dispatch_receipt('used')
-                        worker_metrics.dispatch_receipt_age(age)
+                        receipts.count('used')
+                        receipts.handoff(age)
                     handed.clear()
 
                 try:
@@ -1232,9 +1240,9 @@ class PipelineWorker:
                             receipts.disable()
                             lost = set(refused.lost)
                             expired = (set(refused.segments) & backed.keys()) - lost
-                            worker_metrics.dispatch_receipt('lost', len(lost))
-                            worker_metrics.dispatch_receipt('expired', len(expired))
-                            worker_metrics.dispatch_receipt('converted', len(backed.keys() - expired - lost))
+                            receipts.count('lost_at_launch', len(lost))
+                            receipts.count('expired', len(expired))
+                            receipts.count('converted', len(backed.keys() - expired - lost))
 
                             # A lost lease never retries, receipt-backed or not: before the
                             # conversion call and again after it, since loss can land during it.
@@ -1286,15 +1294,43 @@ class PipelineWorker:
                     except Exception as exc:
                         fail(states[window.segment_id]['item'], exc, 'word_clocks')
 
+            # SCA-5987 PR C: units whose downstream GPU work still rides a lease-time grant.
+            carried: set[str] = set()
+
+            def fence(segments):
+                """Before a downstream GPU launch: a carried grant past its window, unknown or lost
+                takes one synchronous check; a lost lease is held without one. A checked unit is synchronously admitted and leaves ``carried``. A blocking
+                check ages the others, so the remaining carried rows are resampled until none is late."""
+                assert receipts is not None
+                segments = set(segments)
+                while True:
+                    late = receipts.downstream(segments)
+                    carried.difference_update(late)
+                    segments -= late
+                    late -= failed | held
+                    if not late:
+                        return
+                    gone = {segment_id for segment_id in late if receipts.is_lost(segment_id)}
+                    hold({segment_id: '' for segment_id in gone})
+                    if late - gone:
+                        hold(admission(late - gone))
+
+            def carried_fence(segments):
+                if receipts is not None and (segments := set(segments) & carried):
+                    fence(segments)
+
             if receipts is not None:
                 # Every unit whose ASR launched on a receipt takes one synchronous check after
                 # ASR and before any downstream GPU work (single_speaker, packed or serial
                 # diarization and its retries), even when a later refusal disabled receipts.
+                # A grant still inside its window is carried instead and fenced again before
+                # each downstream launch (SCA-5987 PR C).
                 post = {segment_id for segment_id in receipts.used if segment_id in states}
                 receipts.used.difference_update(post)
                 post -= failed | held
                 if post:
-                    hold(admission(post))
+                    carried.update(post)
+                    fence(post)
             phase.mark('chain_asr_phase')
             prepared = []
             for state in states.values():
@@ -1356,6 +1392,8 @@ class PipelineWorker:
                                     reason = admission({item.segment_id}).get(item.segment_id)
                                     dispatch_hold.clear()
                                     dispatch_hold.append(reason)
+                                    if reason is None:
+                                        carried.discard(item.segment_id)  # synchronously admitted now
                                     return reason is None
 
                                 with asr_spend.windows('recovery', (spend_cohort(item.segment_id),)) as retry_outcomes:
@@ -1451,6 +1489,11 @@ class PipelineWorker:
                             if shapes[item.segment_id]['asr_words']
                             else ValidationReason.EMPTY_ASR
                         )
+                    if self.single_speaker and words:
+                        carried_fence({item.segment_id})
+                        if item.segment_id in held:
+                            results.append(HeldWork(item.segment_id, reason=held_reasons.get(item.segment_id, '')))
+                            continue
                     # The triage adapter must return existing calibrated resolution.
                     resolution = (
                         self.single_speaker(item, state['samples'], words) if self.single_speaker and words else None
@@ -1468,8 +1511,14 @@ class PipelineWorker:
             phase.mark('chain_assemble_phase')
             # Speaker labels never pool across units: packing shares only model
             # forwards. Missing outcomes take the serial diarize call below.
+            # The packed pass runs one model call per unit with no fence between them: carried
+            # units take the serial path, whose every model call is fenced (SCA-5987 PR C).
             flight_diarized = self._flight_diarize(
-                [state for _, state, _, _, _, single, _ in prepared if not state['silence'] and not single]
+                [
+                    state
+                    for _, state, _, _, _, single, _ in prepared
+                    if not state['silence'] and not single and state['item'].segment_id not in carried
+                ]
             )
             for item, state, words, silence, duration, single, evidence in prepared:
                 # The admitted pull bounds pending payloads/receipts to 32;
@@ -1491,9 +1540,26 @@ class PipelineWorker:
                         if isinstance(diarization, BaseException):
                             raise diarization
                         if diarization is None:
-                            diarization = self.timings.call(
-                                'diarize', self._diarize_unit, state['samples'], evidence, words
-                            )
+                            # Serial diarization can call the model twice (compacted, then full
+                            # audio): a carried unit is fenced before each actual call.
+                            def fenced(audio, segment_id=item.segment_id):
+                                carried_fence({segment_id})
+                                if segment_id in held:
+                                    raise _DownstreamHeld()
+                                return self.diarize(audio)
+
+                            try:
+                                diarization = self.timings.call(
+                                    'diarize',
+                                    self._diarize_unit,
+                                    state['samples'],
+                                    evidence,
+                                    words,
+                                    **({'diarize': fenced} if item.segment_id in carried else {}),
+                                )
+                            except _DownstreamHeld:
+                                results.append(HeldWork(item.segment_id, reason=held_reasons.get(item.segment_id, '')))
+                                continue
                     payload = {
                         'words': words,
                         'diarization': diarization,

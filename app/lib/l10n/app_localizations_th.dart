@@ -15361,6 +15361,9 @@ class AppLocalizationsTh extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'อัปโหลดที่กำลังรออยู่บนเซิร์ฟเวอร์';
 
   @override
+  String get syncSectionUploaded => 'อัปโหลดแล้ว';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'เสียงของคุณปลอดภัยบนอุปกรณ์หรือโทรศัพท์ของคุณ';
 
   @override

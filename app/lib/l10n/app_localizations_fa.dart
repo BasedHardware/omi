@@ -15429,6 +15429,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'بارگذاری‌های در انتظار در سرور';
 
   @override
+  String get syncSectionUploaded => 'بارگذاری‌شده';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'صدای شما روی دستگاه یا گوشی شما در امان است';
 
   @override

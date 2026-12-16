@@ -273,9 +273,9 @@ def test_handoff_telemetry_runs_after_the_model_call(monkeypatch):
     work = [item('a'), item('b')]
     flow.worker().process_batch(work, authorize_dispatch=flow.authorize, dispatch_receipts=flow.receipts(work))
     assert flow.events('asr')[0][2] == 1.9  # launched at the accepted sample
-    handoff = [event[1] for event in flow.log[flow.log.index(flow.events('asr')[0]) :] if event[0] == 'telemetry']
+    handoff = [event[1][:2] for event in flow.log[flow.log.index(flow.events('asr')[0]) :] if event[0] == 'telemetry']
     assert ('outcome', 'used') in handoff and ('age', 1.9) in handoff
-    assert ('outcome', 'used') not in [event[1] for event in flow.log[: flow.log.index(flow.events('asr')[0])]]
+    assert ('outcome', 'used') not in [event[1][:2] for event in flow.log[: flow.log.index(flow.events('asr')[0])]]
 
 
 @pytest.mark.parametrize('age,outcome', [(1.5, 'stale'), (2.1, 'expired')])
@@ -476,6 +476,46 @@ def test_late_answer_after_close_never_repopulates_the_flight():
     receipts.close()
     pending[0]()
     assert receipts.answer('a') == ('missing', None)
+
+
+def test_round_trip_is_observed_on_completion_even_after_close(monkeypatch):
+    # SCA-5987 PR C: the coverage curve needs every round trip, including answers nobody waited for.
+    seen = []
+    monkeypatch.setattr(worker_metrics, 'dispatch_receipt_rtt', seen.append)
+    flow = Flow()
+    work = [item('a')]
+    pending = []
+
+    def slow(leases):
+        flow.clock.now += 7.5  # the server answers long after the flight stopped waiting
+        return flow.send(leases)
+
+    receipts = DispatchReceipts(
+        {'a': SimpleNamespace(item=work[0], token='lease')},
+        slow,
+        lambda fn: pending.append(fn) or Future(),
+        clock=flow.clock,
+    )
+    receipts.request(['a'])
+    receipts.close()
+    pending[0]()
+    assert seen == [7.5]
+
+
+@pytest.mark.parametrize('age,outcome', [(0.4, 'used'), (1.5, 'stale'), (2.1, 'expired')])
+def test_receipt_age_at_assembly_is_observed_for_every_answered_outcome(monkeypatch, outcomes, age, outcome):
+    seen = []
+    monkeypatch.setattr(
+        worker_metrics, 'dispatch_receipt_assembly_age', lambda label, seconds: seen.append((label, seconds))
+    )
+    flow = Flow()
+    work = [item('a')]
+    receipts = flow.receipts(work)
+    receipts.request(['a'])
+    flow.clock.now = age
+    receipts.request = lambda segments: None
+    flow.worker().process_batch(work, authorize_dispatch=flow.authorize, dispatch_receipts=receipts)
+    assert seen == [(outcome, age)]
 
 
 def test_superseded_and_lost_answers_are_dropped():

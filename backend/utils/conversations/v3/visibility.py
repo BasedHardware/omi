@@ -10,6 +10,7 @@ from config.refactor_modes import default_on
 
 from utils.conversations.admission import fragment_title, user_curated
 from utils.conversations.fragment_visibility import is_relevance_discarded
+from utils.conversations.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.v3.word_floor import BELOW_MINIMUM_REASONS, MIN_HOME_WORDS
 
 logger = logging.getLogger(__name__)
@@ -407,6 +408,7 @@ def keep_settled(rows, existing, now):
         for row in rows
         if row.get('home_hidden')
         and row.get('home_hidden_reason') != 'source_unavailable'
+        and not is_pre_pairing_quarantined(row)
         and not row.get('deleted')
         and not row.get('discarded')
         and not row.get('sync_merged_into')
@@ -428,6 +430,7 @@ def keep_settled(rows, existing, now):
         if (
             (owner := kept.get(row.get(planner.HOME_OWNER_FIELD))) is not None
             and row.get('home_hidden_reason') != 'source_unavailable'
+            and not is_pre_pairing_quarantined(row)
             and not row.get('deleted')
             and not row.get('discarded')
             and not row.get('sync_merged_into')
@@ -456,6 +459,7 @@ def neighbour_patches(rows, existing, now, *, exclude=()):
         if cid not in occupied
         and not row.get('v3_home_owner')
         and 'v3_home_owner_cut' not in row
+        and not is_pre_pairing_quarantined(row)
         and row.get('v3_derived')
         and row.get('status') == 'completed'
         and row.get('home_hidden_reason') in BELOW_MINIMUM_REASONS

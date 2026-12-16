@@ -12130,6 +12130,7 @@
     "finishBackToHome": "На галоўную",
     "conversationSummaryWhenItEnds": "Рэзюмэ, калі гэтая размова скончыцца",
     "deviceUploadsWaitingOnServer": "Загрузкі, якія чакаюць на серверы",
+    "syncSectionUploaded": "Запампавана",
     "deviceUploadsWaitingOnServerSubtitle": "Ваш аўдыё ў бяспецы на вашай прыладзе або тэлефоне",
     "conversationSummaryThrough": "Рэзюмэ да {time}",
     "conversationRecentTranscript": "Апошняя транскрыпцыя",

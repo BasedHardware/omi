@@ -29,18 +29,43 @@ BASELINE = f"{REPO}@sha256:" + "a" * 64
 OTHER_BASELINE = f"{REPO}@sha256:" + "c" * 64
 PREVIEW_RUN = 41
 CANARY_RUN = 42
+REAL_VERIFY_READY = control.verify_ready
 REAL_STATUS_REPORT = control.deploy_status_report
 OLD_RECEIPT_TIME = "2020-01-01T00:00:00Z"
 
 
-SERVING_PODS = {"pusher-one", "pusher-two"}
+SERVING_PODS = {"prod-omi-pusher-candidate-one", "prod-omi-pusher-candidate-two"}
 
 
-def prometheus_result(query, end, *, errors=0, p95=0.1, empty=False, missing_pod=None, missing_latency=None):
+def prometheus_result(query, end, *, errors=0, p95=0.1, empty=False, missing_pod=None, missing_latency=None, lifetimes=None, missing_bucket=None):
     guard = control.request_guard
     pods = sorted(SERVING_PODS)
     selector = guard.selector_for(SERVING_PODS)
-    if query == guard.http_query(selector):
+    http = guard.http_query(selector)
+    latency = guard.success_count_query(selector)
+    if 'pod=~"prod-omi-pusher-candidate-[a-z0-9]+"' in query:
+        selector = guard.candidate_selector("candidate")
+        window = f"{{{selector}}}[15m]"
+        lifetimes = lifetimes or dict.fromkeys(SERVING_PODS, range(60))
+        pods = sorted(lifetimes)
+        if query == f"up{window}":
+            rows = [
+                {"metric": {"pod": pod}, "values": [[end - 895 + 15 * i, "1"] for i in lifetimes[pod]]}
+                for pod in pods
+            ]
+            return {"status": "success", "data": {"resultType": "matrix", "result": rows}}
+        # count_over_time sees one sample, but increase needs at least two.
+        if query != guard.coverage_query(selector):
+            pods = [pod for pod in pods if len(lifetimes[pod]) >= 2]
+        http = f"sum by (pod, status_class) (increase({guard.METRIC}{window}))"
+        latency = f"sum by (pod) (increase({guard.LATENCY}_count{window}))"
+    if query == guard.coverage_query(selector):
+        values = [
+            ({"pod": pod, **labels}, len(lifetimes[pod]))
+            for pod in pods for labels in ({}, {"le": "0.1"}, {"le": "+Inf"})
+            if not (pod == missing_bucket and labels.get("le") == "0.1")
+        ]
+    elif query == http:
         values = [] if empty else [
             ({"pod": pod, "status_class": status}, {"1xx": 1500, "5xx": errors / 2}.get(status, 0))
             for pod in pods if pod != missing_pod
@@ -48,7 +73,7 @@ def prometheus_result(query, end, *, errors=0, p95=0.1, empty=False, missing_pod
         ]
     elif query == guard.scrape_query(selector):
         values = [({"pod": pod}, 5) for pod in pods]
-    elif query == guard.success_count_query(selector):
+    elif query == latency:
         values = [({"pod": pod}, 1500) for pod in pods if pod != missing_latency]
     elif query == guard.p95_query(selector):
         values = [({}, p95)]
@@ -102,6 +127,7 @@ class FakeLive:
             "spec": {
                 "replicas": 3,
                 "template": {
+                    "metadata": {"labels": {}},
                     "spec": {
                         "containers": [
                             {"name": "sidecar", "image": "gcr.io/based-hardware/sidecar@sha256:" + "c" * 64},
@@ -129,6 +155,8 @@ class FakeLive:
         }
         self.secret_versions = {"backend-secrets": ["secret-uid", "2"]}
         self.requests = []
+        self.pod_hash = "candidate"
+        self.candidate_pods = []
         self.admit = None
         self.policy_resource_version = "5"
 
@@ -159,8 +187,17 @@ class FakeLive:
             return copy.deepcopy(self.namespace)
         if resource == "configmap":
             return copy.deepcopy(self.config_map) if name == "prod-omi-backend-config" else None
+        if resource == "replicasets.apps":
+            template = copy.deepcopy(self.target["spec"]["template"])
+            template["metadata"] = {"labels": {"pod-template-hash": self.pod_hash}}
+            return {"items": [{
+                "metadata": {"uid": "new", "resourceVersion": "1", "ownerReferences": [
+                    {"controller": True, "kind": "Deployment", "uid": "deploy-uid"},
+                ]},
+                "spec": {"template": template},
+            }]}
         if resource == "pods":
-            return {"items": []}
+            return {"items": self.candidate_pods}
         if resource in self.admission:
             return {
                 "metadata": {},
@@ -250,6 +287,69 @@ def approvals(*entries):
     ]
 
 
+class VerifyReadyTest(unittest.TestCase):
+    def setUp(self):
+        self.deployment = FakeLive(CANDIDATE).deployment()
+        self.deployment["spec"]["replicas"] = 2
+        self.deployment["status"].update(
+            observedGeneration=3, replicas=2, updatedReplicas=2, readyReplicas=2, availableReplicas=2,
+        )
+        owner = {"controller": True, "kind": "Deployment", "uid": "deploy-uid"}
+        sets = [
+            {
+                "metadata": {"uid": uid, "resourceVersion": "1", "ownerReferences": [owner]},
+                "spec": {"template": FakeLive(image).deployment()["spec"]["template"]},
+            }
+            for uid, image in (("new", CANDIDATE), ("old", BASELINE))
+        ]
+        self.pods = [self.pod("one"), self.pod("two")]
+        self.cluster = {"replicasets.apps": {"items": sets}, "pods": {"items": self.pods}}
+
+    def get(self, resource, *, namespace):
+        return self.cluster[resource]
+
+    def pod(self, name, uid="new"):
+        return {
+            "metadata": {
+                "name": name, "uid": name,
+                "ownerReferences": [{"controller": True, "kind": "ReplicaSet", "uid": uid}],
+            },
+            "spec": self.deployment["spec"]["template"]["spec"],
+            "status": {
+                "phase": "Running",
+                "containerStatuses": [{"name": "pusher", "imageID": CANDIDATE, "ready": True}],
+            },
+        }
+
+    def test_hpa_scale_down_passes_even_when_drain_required(self):
+        terminating = self.pod("three")
+        terminating["metadata"]["deletionTimestamp"] = "2026-12-16T10:23:31Z"
+        terminating["status"]["phase"] = "Succeeded"
+        self.pods.append(terminating)
+        for strict in (False, True):
+            with self.subTest(require_drained=strict):
+                identity = control.verify_ready(self, self.deployment, CANDIDATE, require_drained=strict)
+                self.assertEqual([pod["name"] for pod in identity["pods"]], ["one", "two"])
+
+    def test_terminating_old_pod_still_requires_drain(self):
+        terminating = self.pod("three", "old")
+        terminating["metadata"]["deletionTimestamp"] = "2026-12-16T10:23:31Z"
+        self.pods.append(terminating)
+        control.verify_ready(self, self.deployment, CANDIDATE)
+        with self.assertRaisesRegex(helper.Refused, control.OLD_PODS_DRAINING):
+            control.verify_ready(self, self.deployment, CANDIDATE, require_drained=True)
+
+    def test_active_old_pod_refuses(self):
+        self.pods.append(self.pod("three", "old"))
+        with self.assertRaisesRegex(helper.Refused, "pusher_replica_replacement_incomplete"):
+            control.verify_ready(self, self.deployment, CANDIDATE)
+
+    def test_pending_active_new_pod_refuses(self):
+        self.pods[0]["status"]["phase"] = "Pending"
+        with self.assertRaisesRegex(helper.Refused, "pusher_replica_replacement_incomplete"):
+            control.verify_ready(self, self.deployment, CANDIDATE)
+
+
 class ImageOnlyTest(unittest.TestCase):
     def setUp(self):
         self.fake = FakeLive()
@@ -295,9 +395,10 @@ class ImageOnlyTest(unittest.TestCase):
                 side_effect=lambda _live, deployment, image, **_kwargs: {
                     "deployment_uid": "deploy-uid",
                     "generation": deployment["metadata"]["generation"],
+                    "replicaset_uid": "new",
                     "ready_replicas": len(SERVING_PODS),
                     "image": image,
-                    "pod_template_hash": "candidate" if image == CANDIDATE else "incumbent",
+                    "pod_template_hash": "incumbent" if image == BASELINE else "candidate",
                     "deployment_template_sha256": control.template_sha256(deployment),
                     "pods": [{"name": pod} for pod in sorted(SERVING_PODS)],
                     "pod_created_at": dict.fromkeys(SERVING_PODS, OLD_RECEIPT_TIME),
@@ -571,23 +672,122 @@ class ImageOnlyTest(unittest.TestCase):
             self.assertLess(created_at, window["end"])
 
     def test_candidate_template_mismatch_is_distinct_from_missing_metrics(self):
-        original_ready = self.ready.side_effect
-        candidate_seen_at = None
-
-        def change_template(live, deployment, image, **kwargs):
-            nonlocal candidate_seen_at
-            identity = original_ready(live, deployment, image, **kwargs)
-            if image == CANDIDATE and kwargs.get("require_drained"):
-                if candidate_seen_at is None:
-                    candidate_seen_at = self.wall_time
-                elif self.wall_time > candidate_seen_at:
-                    identity["pod_template_hash"] = "changed"
-            return identity
-
-        self.ready.side_effect = change_template
+        self.fake.pod_hash = "changed"
         code, receipt = self.automatic_main()
         self.assertEqual((code, receipt["status"]), (1, "REVERSED"))
         self.assertEqual(receipt["post_write_failure"], "production_request_guard_cohort_or_template_mismatch")
+
+    def test_node_drain_during_candidate_window_scores_departed_and_replacement_pods(self):
+        # Run 49784367311: strict readiness passed before the drain, but
+        # replicas were still being replaced when telemetry settled.
+        one, two = sorted(SERVING_PODS)
+        replacement = "prod-omi-pusher-candidate-three"
+        lifetimes = {one: range(42), two: range(60), replacement: range(43, 60)}
+        original_ready = self.ready.side_effect
+        self.fake.target["spec"]["replicas"] = 2
+        self.fake.candidate_pods = [self.candidate_pod(one), self.candidate_pod(two)]
+
+        def ready(live, deployment, image, **kwargs):
+            if image != CANDIDATE:
+                return original_ready(live, deployment, image, **kwargs)
+            if not kwargs.get("require_drained"):
+                self.fake.target["status"].update(
+                    observedGeneration=deployment["metadata"]["generation"],
+                    replicas=2, updatedReplicas=2, readyReplicas=2, availableReplicas=2,
+                )
+            return REAL_VERIFY_READY(live, self.fake.deployment(), image, **kwargs)
+
+        def drain(seconds):
+            self.wall_time += seconds
+            self.fake.target["status"].update(readyReplicas=1, availableReplicas=1)
+            self.fake.candidate_pods = [self.candidate_pod(two), self.candidate_pod(replacement)]
+            self.fake.candidate_pods[-1]["status"] = {"phase": "Pending"}
+
+        self.enterContext(patch.object(control.time, "sleep", side_effect=drain))
+
+        def monitor(query, end):
+            if query.startswith("up{"):
+                self.fake.target["metadata"].update(resourceVersion="31", generation=5)
+                self.fake.target["spec"]["replicas"] = 4
+            return prometheus_result(query, end, lifetimes=lifetimes)
+
+        self.ready.side_effect = ready
+        self.prometheus_query.side_effect = monitor
+        code, receipt = self.automatic_main()
+        self.assertEqual((code, receipt["status"]), (0, "PASS"))
+        self.assertEqual(receipt["request_guard"]["candidate"]["cohort_pods"], 3)
+        self.assertEqual(receipt["request_guard"]["candidate"]["pod_template_hash"], "candidate")
+        self.assertEqual(receipt["request_guard"]["candidate"]["requests"], 4500)
+        self.assertEqual(receipt["request_guard"]["candidate"]["latency_samples"], 4500)
+        self.assertEqual(len(live_patches(self.fake)), 1)
+
+    def candidate_pod(self, name):
+        return {
+            "metadata": {
+                "name": name, "uid": name, "labels": {"pod-template-hash": "candidate"},
+                "ownerReferences": [{"controller": True, "kind": "ReplicaSet", "uid": "new"}],
+            },
+            "spec": {"containers": [{"name": "pusher", "image": CANDIDATE}]},
+            "status": {"phase": "Running", "containerStatuses": [{"name": "pusher", "imageID": CANDIDATE, "ready": True}]},
+        }
+
+    def test_foreign_runtime_image_after_window_reverses(self):
+        pod = self.candidate_pod(sorted(SERVING_PODS)[0])
+        pod["status"] = {"containerStatuses": [{"name": "pusher", "imageID": BASELINE}]}
+        self.fake.candidate_pods = [pod]
+        code, receipt = self.automatic_main()
+        self.assertEqual((code, receipt["status"]), (1, "REVERSED"))
+        self.assertEqual(receipt["post_write_failure"], "production_request_guard_foreign_image")
+
+    def test_candidate_custody_refuses_uid_template_image_and_dependency_drift(self):
+        before = control.state(self.live)
+        changed = self.fake.deployment()
+        for path, value in (
+            ("/metadata/uid", "other"),
+            ("/spec/template/spec/env/0/name", "DRIFT"),
+            ("/spec/template/spec/containers/1/image", CANDIDATE),
+        ):
+            with self.subTest(path=path), patch.object(self.fake, "target", copy.deepcopy(changed)):
+                assign(self.fake.target, path, value)
+                with self.assertRaisesRegex(helper.Refused, "production_request_guard_deployment_changed"):
+                    control.check_candidate_state(self.live, before, changed, BASELINE)
+        self.fake.secret_versions["backend-secrets"] = ["secret-uid", "3"]
+        with self.assertRaisesRegex(helper.Refused, "production_request_guard_deployment_changed"):
+            control.check_candidate_state(self.live, before, changed, BASELINE)
+
+    def test_candidate_window_ignores_unmeasurable_boundary_pods(self):
+        one, two = sorted(SERVING_PODS)
+        late = "prod-omi-pusher-candidate-late"
+        for lifetimes in (
+            {one: range(60), two: range(60), late: range(59, 60)},
+            {two: range(60)},  # one departed before the aligned window started
+        ):
+            with self.subTest(lifetimes=lifetimes):
+                self.prometheus_query.side_effect = lambda query, end: prometheus_result(query, end, lifetimes=lifetimes)
+                observation = control.request_guard.observe_candidate(0, "candidate", SERVING_PODS, set(lifetimes))
+                self.assertEqual(observation.cohort_pods, len(SERVING_PODS.intersection(lifetimes)))
+                self.assertEqual(observation.requests, 1500 * observation.cohort_pods)
+
+    def test_candidate_scrapes_require_stable_pods_and_continuous_cohort_coverage(self):
+        guard = control.request_guard
+        one, two = sorted(SERVING_PODS)
+
+        def target(pod, span):
+            return {"metric": {"pod": pod}, "values": [[5 + i * 15, "1"] for i in span]}
+
+        departed = target(one, range(30))
+        replacement = target(two, range(30, 60))
+        self.assertEqual(guard.candidate_scrapes([departed, replacement], 0, {one}, {two}), {one: 30, two: 30})
+        for rows, survivors in (
+            ([departed, replacement], {one, two}),
+            ([target(two, range(60))], {one, two}),
+            ([target(two, range(60)), target(one, range(59, 60))], {one, two}),
+            ([replacement], {two}),
+            ([departed, target(two, range(35, 60))], {two}),
+            ([departed, target(two, range(30, 55))], {two}),
+        ):
+            with self.assertRaises(guard.IncompletePodTelemetry):
+                guard.candidate_scrapes(rows, 0, {one}, survivors)
 
     def test_failed_incumbent_query_refuses_with_unavailable_reason(self):
         self.prometheus_query.side_effect = OSError("query failed")
@@ -596,13 +796,15 @@ class ImageOnlyTest(unittest.TestCase):
         self.assertEqual(live_patches(self.fake), [])
 
     def test_partial_incumbent_coverage_refuses_before_a_live_write(self):
-        self.prometheus_query.side_effect = lambda query, end: prometheus_result(query, end, missing_pod="pusher-two")
+        self.prometheus_query.side_effect = lambda query, end: prometheus_result(query, end, missing_pod="prod-omi-pusher-candidate-two")
         code, receipt = self.automatic_main()
         self.assertEqual((code, receipt["reason"]), (1, "production_request_guard_telemetry_unavailable"))
         self.assertEqual(live_patches(self.fake), [])
 
     def test_partial_candidate_coverage_restores_incumbent(self):
-        for missing in ({"missing_pod": "pusher-two"}, {"missing_latency": "pusher-two"}):
+        for missing in ({"missing_pod": "prod-omi-pusher-candidate-two"},
+                        {"missing_latency": "prod-omi-pusher-candidate-two"},
+                        {"missing_bucket": "prod-omi-pusher-candidate-two"}):
             with self.subTest(missing=missing):
                 self.fake.requests.clear()
 

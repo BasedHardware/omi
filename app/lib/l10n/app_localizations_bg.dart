@@ -15480,6 +15480,9 @@ class AppLocalizationsBg extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'Качвания, чакащи на сървъра';
 
   @override
+  String get syncSectionUploaded => 'Качени';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'Аудиото ви е в безопасност на устройството или телефона';
 
   @override

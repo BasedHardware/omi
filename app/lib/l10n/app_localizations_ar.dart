@@ -15347,6 +15347,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String get deviceUploadsWaitingOnServer => 'عمليات الرفع بانتظار الخادم';
 
   @override
+  String get syncSectionUploaded => 'تم الرفع';
+
+  @override
   String get deviceUploadsWaitingOnServerSubtitle => 'الصوت الخاص بك آمن على جهازك أو هاتفك';
 
   @override

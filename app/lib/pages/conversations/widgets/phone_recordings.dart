@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/services/wals/wal_derived_views.dart';
@@ -161,20 +162,10 @@ class HeldOnPhone extends ChangeNotifier {
 ({List<Wal> automatic, String? label})? heldRowLabel(List<Wal> members, HeldOnPhone? held, AppLocalizations l,
     {bool failed = false}) {
   if (held == null || failed) return null;
-  final automatic = <Wal>[];
-  var anyHeld = false, allAvailable = true;
-  for (final w in members) {
-    final state = w.syncDisplayState;
-    final file = state == WalSyncDisplayState.waiting || state == WalSyncDisplayState.retrying ? held.fileOf(w) : null;
-    if (file == null) {
-      automatic.add(w);
-    } else {
-      anyHeld = true;
-      if (file != HeldFile.available) allAvailable = false;
-    }
-  }
-  if (!anyHeld) return null;
+  final automatic = automaticRecordingMembers(members, held._uid);
+  if (automatic.length == members.length) return null;
   if (automatic.isNotEmpty) return (automatic: automatic, label: null);
+  final allAvailable = members.every((w) => held.fileOf(w) == HeldFile.available);
   return (automatic: const [], label: allAvailable ? l.privateAndSecureOnDevice : l.syncStatusWaiting);
 }
 

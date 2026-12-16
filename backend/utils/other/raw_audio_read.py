@@ -114,16 +114,15 @@ def list_packs(
             return cached[1]
     packs = []
     gapped_enabled = raw_live_gapped_packs_enabled()
-    reuse_manifest_bodies = (
-        reuse_manifest_bodies
-        and not fresh
-        and not strict
-        and deadline is None
-        and inventory_manifest_body_cache_enabled()
-    )
     manifests = None
     if fresh or strict or deadline is not None:
         memo = None
+    # Only this call's own exhausted _custody_manifests LIST can supply
+    # the unique live version. Never substitute a remembered manifest key.
+    reuse_manifest_bodies = inventory_manifest_body_cache_enabled() and (
+        (memo is None and default_on('PRIVATE_SYNC_LISTED_BODY_REUSE_ENABLED'))
+        or (reuse_manifest_bodies and not fresh and not strict and deadline is None)
+    )
     regional = canonical_regional_bucket()
     legacy = (
         ()
@@ -180,6 +179,7 @@ def list_packs(
                     metadata=dict(metadata),
                     metageneration=getattr(blob, 'metageneration', None),
                     source_metadata_reuse=True,
+                    storage_class=getattr(blob, 'storage_class', None),
                 )
             created = getattr(blob, 'time_created', None)
             if isinstance(created, datetime):
