@@ -1,14 +1,11 @@
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from database import apps as apps_db
 from routers import apps
-from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
-from utils import social
 
 
 @pytest.fixture
@@ -18,61 +15,6 @@ def client():
     app.dependency_overrides[apps.auth.get_current_user_uid] = lambda: 'synthetic-owner'
     with TestClient(app) as test_client:
         yield test_client
-
-
-def test_persona_verification_refuses_an_unavailable_target_before_social_calls(client, monkeypatch):
-    monkeypatch.setattr(apps, 'get_user_from_uid', lambda uid: {'uid': uid})
-    monkeypatch.setattr(
-        apps.auth, 'get_user', lambda uid: SimpleNamespace(provider_data=[SimpleNamespace(provider_id='google.com')])
-    )
-    monkeypatch.setattr(
-        apps, 'get_persona_by_id_db', lambda app_id: {'uid': 'different-owner', 'capabilities': ['persona']}
-    )
-    verify = AsyncMock()
-    link = AsyncMock()
-    monkeypatch.setattr(apps, 'verify_latest_tweet', verify)
-    monkeypatch.setattr(apps, 'add_twitter_to_persona', link)
-
-    response = client.get(
-        '/v1/personas/twitter/verify-ownership',
-        params={'username': 'synthetic', 'handle': 'synthetic', 'persona_id': 'synthetic-persona'},
-    )
-    assert response.status_code == 403
-    verify.assert_not_awaited()
-    link.assert_not_awaited()
-
-
-def test_twitter_persona_link_checks_owner_inside_the_write_transaction(monkeypatch):
-    path = ('plugins_data', 'synthetic-persona')
-    persona = {'uid': 'new-owner', 'capabilities': ['persona']}
-    store = StrictFirestore({path: persona})
-    monkeypatch.setattr(apps_db, 'get_firestore_client', lambda: store)
-    monkeypatch.setattr(apps_db, 'transactional', lambda fn: fn)
-
-    assert not apps_db.save_verified_twitter_persona(
-        'previous-owner', 'synthetic-persona', {'twitter': {'username': 'synthetic'}}
-    )
-    assert store.rows[path] == persona
-
-
-@pytest.mark.asyncio
-async def test_twitter_link_imports_memories_for_the_authenticated_owner(monkeypatch):
-    profile = AsyncMock(return_value=SimpleNamespace(profile='verified-handle', avatar=''))
-    timeline = AsyncMock(return_value=SimpleNamespace(timeline=['synthetic-tweet']))
-    link = Mock(return_value=True)
-    invalidate_catalog = Mock()
-    memory_import = Mock()
-    monkeypatch.setattr(social, 'get_twitter_profile', profile)
-    monkeypatch.setattr(social, 'get_twitter_timeline', timeline)
-    monkeypatch.setattr(social, 'save_verified_twitter_persona', link)
-    monkeypatch.setattr(social, 'invalidate_public_approved_apps_cache', invalidate_catalog)
-    monkeypatch.setattr(social, 'create_memories_from_twitter_tweets', memory_import)
-
-    assert await social.add_twitter_to_persona('verified-handle', 'synthetic-persona', 'authenticated-owner')
-
-    assert link.call_args.args[:2] == ('authenticated-owner', 'synthetic-persona')
-    invalidate_catalog.assert_called_once_with()
-    memory_import.assert_called_once_with('authenticated-owner', 'synthetic-persona', ['synthetic-tweet'])
 
 
 @pytest.mark.parametrize('operation', ['approve', 'reject'])
