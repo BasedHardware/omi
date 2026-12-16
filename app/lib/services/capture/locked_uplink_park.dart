@@ -9,6 +9,8 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:omi/services/capture/capture_seams.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/logger.dart';
 
 /// What the controller reports for one park decision. Every field is read fresh.
@@ -122,11 +124,13 @@ class LockedUplinkPark {
     required void Function(String reason) onUnpark,
     required Future<void> Function() sealAndFlush,
     required this.wake,
+    void Function(LockedUplinkParkInterval)? emitInterval,
     this.burstWake,
     this.enterNative,
     this.exitNative,
     this.nativeDisabled,
-  })  : _scheduling = scheduling,
+  })  : _emitInterval = emitInterval ?? const TypedEvents().emit,
+        _scheduling = scheduling,
         _now = now,
         _inputs = inputs,
         _onPark = onPark,
@@ -165,6 +169,9 @@ class LockedUplinkPark {
   bool _native = false;
   bool get nativeActive => _native;
 
+  final void Function(LockedUplinkParkInterval) _emitInterval;
+  late DateTime _parkedAt;
+  int _bursts = 0;
   DateTime? _pausedSince;
   bool _parked = false;
   bool _closed = false;
@@ -250,11 +257,15 @@ class LockedUplinkPark {
   bool holdsUplink() => _parked && evaluate() == null;
 
   void _park() {
+    _parkedAt = _now();
+    _bursts = 0;
     _parked = true;
     _recheck?.cancel();
     _recheck = null;
     _burst = _scheduling.periodic(burstInterval, (_) {
-      if (evaluate() == null) unawaited(_safeWake(burst: true));
+      if (evaluate() != null) return;
+      _bursts++; // Dart burst wakes only, excluding the tail and native uploads.
+      unawaited(_safeWake(burst: true));
     });
     Logger.debug('[Capture] locked_uplink_park: parked');
     _onPark();
@@ -302,8 +313,26 @@ class LockedUplinkPark {
     _burst?.cancel();
     _burst = null;
     Logger.debug('[Capture] locked_uplink_park: unparked ($reason)');
+    // Snapshot before handback clears native ownership. A pending entry never owned this interval.
+    final native = _native;
+    final elapsed = _now().difference(_parkedAt);
+    final bursts = _bursts;
     _tail = _flushTail(_leaveNative());
     _onUnpark(reason);
+    try {
+      final key = reason.startsWith('system_surface_') ? 'system_surface' : reason;
+      _emitInterval(LockedUplinkParkInterval(
+        durationS: elapsed.isNegative ? 0 : elapsed.inSeconds,
+        unparkReason: LockedUplinkParkIntervalUnparkReason.values.firstWhere(
+          (value) => value.name == key || value.wireName == key,
+          orElse: () => LockedUplinkParkIntervalUnparkReason.other,
+        ),
+        parkKind: native ? LockedUplinkParkIntervalParkKind.native : LockedUplinkParkIntervalParkKind.dart,
+        bursts: bursts,
+      ));
+    } catch (_) {
+      Logger.debug('[Capture] park interval telemetry unavailable');
+    }
     // Still in the background: a passing blocker (a voice question, an End) may park again later.
     if (_pausedSince != null && !_closed) _armRecheck();
   }
