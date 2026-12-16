@@ -44,13 +44,15 @@ class MockCaptureExternalActions extends NoopCaptureExternalActions {
   int? assignedSpeaker;
   (String, String)? assignedVoice;
   List<String>? assignedIds;
+  String? assignedTapped;
   @override
   Future<bool> assignSpeaker(String conversationId, List<String> ids, String personId,
-      {int? speakerId, (String, String)? voice}) async {
+      {int? speakerId, (String, String)? voice, String? tappedSegmentId}) async {
     assignmentCalls++;
     assignedSpeaker = speakerId;
     assignedVoice = voice;
     assignedIds = ids;
+    assignedTapped = tappedSegmentId;
     return assignmentCompleter == null ? assignmentResult : await assignmentCompleter!.future;
   }
 
@@ -432,7 +434,11 @@ void main() {
     final b = _segment('b', 'reconnect')..speakerIdScope = 'stream:2';
     provider.onSegmentReceived([a, b]);
     await Future<void>.delayed(Duration.zero);
-    expect(await provider.assignSpeakerToConversation(0, 'maya', 'Maya', ['a', 'b'], applyToSpeaker: true), isTrue);
+    expect(
+        await provider.assignSpeakerToConversation(0, 'maya', 'Maya', ['a', 'b'],
+            applyToSpeaker: true, tappedSegmentId: 'a'),
+        isTrue);
+    expect(actions.assignedTapped, 'a');
     expect(a.personId, 'maya');
     expect(b.personId, isNull);
     expect(actions.assignedIds, ['a']);

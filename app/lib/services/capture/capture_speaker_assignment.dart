@@ -48,6 +48,7 @@ mixin CaptureSpeakerAssignment on ChangeNotifier {
     bool notAPerson = false,
     bool lineOnly = false,
     (String, String)? voice,
+    String? tappedSegmentId,
     ValueChanged<CaptureSpeakerSaveOutcome>? onSettled,
   }) async {
     if (notAPerson) return excludeSpeakerFromConversation(speakerId, segmentIds, lineOnly: lineOnly);
@@ -104,6 +105,7 @@ mixin CaptureSpeakerAssignment on ChangeNotifier {
           finalPersonId,
           speakerId: applyToSpeaker ? speakerId : null,
           voice: applyToSpeaker ? (voice ?? anchor.recordingVoice) : null,
+          tappedSegmentId: tappedSegmentId,
         );
       } on PartialSpeakerAssignmentException catch (error) {
         partialFailure = true;

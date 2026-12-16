@@ -327,6 +327,7 @@ class ConversationDetailProvider extends ChangeNotifier
     String personId, {
     int? speakerId,
     String? expectedConversationId,
+    String? tappedSegmentId,
     Future<String?> Function()? createPerson,
     void Function(String)? onReconciled,
     VoidCallback? onFailed,
@@ -398,6 +399,7 @@ class ConversationDetailProvider extends ChangeNotifier
       onReconciled,
       onFailed,
       previousSave,
+      tappedSegmentId: tappedSegmentId,
     );
     _speakerSaveTail = pending.then((_) {});
     _speakerSaveTail.ignore();
@@ -416,8 +418,9 @@ class ConversationDetailProvider extends ChangeNotifier
     Future<String?> Function()? createPerson,
     void Function(String)? onReconciled,
     VoidCallback? onFailed,
-    Future<void> previousSave,
-  ) async {
+    Future<void> previousSave, {
+    String? tappedSegmentId,
+  }) async {
     try {
       await previousSave;
       // Coalesce a queued edit only when every one of its lines has a newer edit.
@@ -451,7 +454,8 @@ class ConversationDetailProvider extends ChangeNotifier
       try {
         final bool saved;
         if (_assignRecording != null) {
-          final result = await persistRecordingLabel(_assignRecording!, target.id, segmentIds, resolvedId, speakerId);
+          final result = await persistRecordingLabel(_assignRecording!, target.id, segmentIds, resolvedId, speakerId,
+              tappedSegmentId: tappedSegmentId);
           if (result is ApiFailure<int> && result.problem.statusCode == 413) {
             throw const RecordingSpeakerLimitException();
           }
