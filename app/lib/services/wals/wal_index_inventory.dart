@@ -13,6 +13,11 @@ class WalIndexInventory {
   final _original = <int, Map<String, dynamic>?>{};
   final _removed = <int>{};
   final _indexedTokens = <int>{};
+  // Rows of a delta taken but not yet committed or handed back by [retry]. They
+  // look clean (dirty was cleared at admission) but their durable row is not
+  // known yet, so none may be evicted: a failed save would then find no member
+  // and turn the eviction into an index delete.
+  final _inFlight = HashSet<Wal>.identity();
   var _nextToken = 0;
   ({String version, bool rebased})? legacySnapshot;
 
@@ -63,6 +68,7 @@ class WalIndexInventory {
         _members[wal] == 1 &&
         _indexedTokens.contains(token) &&
         !_dirty.contains(wal) &&
+        !_inFlight.contains(wal) &&
         !_original.containsKey(token) &&
         !_removed.contains(token);
   }
@@ -159,10 +165,15 @@ class WalIndexInventory {
     _indexedTokens.removeAll(removed);
     _dirty.clear();
     _removed.clear();
+    _inFlight.addAll(dirty);
     return WalIndexDelta(changed, removed.toList(), disk, dirty, original);
   }
 
+  /// [delta] is durable: its rows may be evicted again once clean.
+  void settle(WalIndexDelta delta) => _inFlight.removeAll(delta.dirty);
+
   void retry(WalIndexDelta delta) {
+    _inFlight.removeAll(delta.dirty);
     for (final item in delta.original.entries) {
       _original[item.key] = item.value;
     }

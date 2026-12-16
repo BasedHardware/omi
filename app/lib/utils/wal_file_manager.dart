@@ -96,6 +96,7 @@ class WalFileManager {
   @visibleForTesting
   static void resetIndexStoreForTesting() {
     _ownerStampFailed = false;
+    failOwnerStampForTesting = false;
     _indexStoreResolvedFor = null;
     _sqlitePath = null;
     _sqliteStoreAllowed = null;
@@ -279,7 +280,11 @@ class WalFileManager {
     }
   }
 
-  static Future<List<Wal>> loadWals() => _withIndex(_loadWals);
+  static Future<List<Wal>> loadWals() async {
+    // A sign-out stamp needs the index slot: wait for it before taking the slot, never inside it.
+    await _ownerStamp;
+    return _withIndex(_loadWals);
+  }
 
   /// Custody must never mistake a replayed, unindexed journal for an index
   /// commit. This reader deliberately excludes journal discovery/repair.
@@ -576,7 +581,6 @@ class WalFileManager {
   }
 
   static Future<List<Wal>> _loadWals() async {
-    await _ownerStamp;
     if (_walFile == null) await _initLocked();
     final sqlite = _sqlitePath;
     if (sqlite == null) return MobileBatchBuffer.recover(_walFile!.parent, await _loadIndexedWals());
@@ -594,11 +598,31 @@ class WalFileManager {
   // The stamp failed: this process lists no ownerless cold row (see walColdRowsSync).
   static bool _ownerStampFailed = false;
 
+  /// The uid of a sign-out whose ownerless-cold stamp has not committed yet. It
+  /// survives sign-out and restarts: until a stamp with it commits, loads stamp
+  /// with it (never the signed-in uid) and cold reads list no ownerless row.
+  static const ownerStampPendingKey = 'wal_owner_stamp_pending_uid';
+  static String get pendingOwnerStamp => SharedPreferencesUtil().getString(ownerStampPendingKey);
+
+  /// Fails the next owner stamps (tests: a stamp that cannot commit).
+  @visibleForTesting
+  static bool failOwnerStampForTesting = false;
+
   /// Stamps [uid] on ownerless cold rows outside [exclude] (the ledger's own rows),
   /// as sign-out stamps the rows the ledger holds ([WalSqliteStore.stampOwnerlessCold]).
-  /// The next load and every cold read wait for it.
-  static Future<void> stampOwnerlessCold(String uid, {Set<String> exclude = const {}}) {
+  /// The next load and every cold read wait for it. [signOut] first records the
+  /// outgoing uid ([ownerStampPendingKey]; an older pending one wins), so a stamp
+  /// the process never finishes is completed with that uid by the next load.
+  static Future<void> stampOwnerlessCold(String uid, {Set<String> exclude = const {}, bool signOut = false}) {
     final path = _sqlitePath, before = _coldBefore;
+    if (signOut && path != null && uid != 'legacy') {
+      final pending = pendingOwnerStamp;
+      if (pending.isEmpty) {
+        unawaited(SharedPreferencesUtil().saveString(ownerStampPendingKey, uid));
+      } else {
+        uid = pending;
+      }
+    }
     if (path == null || before == null) return Future.value();
     final previous = _ownerStamp;
     late final Future<void> stamp;
@@ -607,12 +631,14 @@ class WalFileManager {
       try {
         await _withIndex(() async {
           _invalidateIndex();
+          if (failOwnerStampForTesting) throw const FileSystemException('injected owner stamp failure');
           final stamped = await _sqliteIsolate<int>(WalSqliteOp.ownerStamp, path, [before, uid, exclude.toList()]);
           if (stamped == 0) return;
           await _markMutation();
           _dropMirror();
           Logger.debug('WalFileManager: stamped $stamped ownerless cold rows at sign-out');
         });
+        if (pendingOwnerStamp == uid) await SharedPreferencesUtil().remove(ownerStampPendingKey);
       } catch (e) {
         _ownerStampFailed = true;
         Logger.debug('WalFileManager: ownerless cold rows not stamped: $e');
@@ -623,19 +649,26 @@ class WalFileManager {
     return stamp;
   }
 
+  /// Cold reads requested in this process (history, references, summaries).
+  @visibleForTesting
+  static int coldReadsForTesting = 0;
+
   /// Cold rows matching [query], newest first. Empty while nothing is cold.
   static Future<WalColdRead> readColdRows(WalColdQuery query, {Set<String> exclude = const {}}) async {
     await _ownerStamp;
+    coldReadsForTesting++;
     final path = _sqlitePath, before = _coldBefore;
     if (path == null || before == null) return (rows: const <(String, Wal)>[], scanned: 0, last: null);
     return _sqliteIsolate<WalColdRead>(WalSqliteOp.coldRows, path, _coldArguments(before, query, exclude));
   }
 
   /// `[coldBefore, where, args, limit, exclude, dropOwnerless]`: the query as SQL text and values, and
-  /// the ledger's own row keys as a list, which the worker's SQL skips without decoding.
+  /// the ledger's own row keys as a list, which the worker's SQL skips without decoding. Ownerless rows
+  /// drop while a sign-out stamp failed in this process or is still pending ([pendingOwnerStamp]).
   static List<Object?> _coldArguments(int before, WalColdQuery query, Set<String> exclude) {
     final (where, args) = query.sql();
-    return [before, where, args, query.limit, exclude.toList(), _ownerStampFailed];
+    final dropOwnerless = _ownerStampFailed || pendingOwnerStamp.isNotEmpty;
+    return [before, where, args, query.limit, exclude.toList(), dropOwnerless];
   }
 
   /// Runs after each cold reference read, before its caller sees it (tests change the cold set mid-read).
@@ -645,6 +678,7 @@ class WalFileManager {
   /// Cold rows naming each of [basenames] (case-folded), not counting [exclude].
   static Future<Map<String, int>> coldFileReferences(Set<String> basenames, {Set<String> exclude = const {}}) async {
     await _ownerStamp;
+    coldReadsForTesting++;
     final path = _sqlitePath, before = _coldBefore;
     if (path == null || before == null || basenames.isEmpty) return const {};
     final counts = await _sqliteIsolate<Map<String, int>>(
@@ -662,6 +696,7 @@ class WalFileManager {
     Set<String> exclude = const {},
   }) async {
     await _ownerStamp;
+    coldReadsForTesting++;
     final path = _sqlitePath, before = _coldBefore;
     if (path == null || before == null) return null;
     return _sqliteIsolate<T>(WalSqliteOp.coldSummary, path, [..._coldArguments(before, query, exclude), summarize]);
@@ -916,7 +951,8 @@ class WalFileManager {
   /// [WalSqliteStore.coldBefore]) and its boundary becomes [sqliteColdBefore].
   static Future<T> _readSqlite<T>(String path, T Function(List<Wal>) project, {int? warmTerminal}) async {
     indexReadsForTesting++;
-    // The worker decodes the rows; only the two projections this file reads cross back.
+    // The worker decodes the rows and builds the working set's row keys; only the two projections
+    // this file reads cross back.
     final custody = identical(project, CustodyIndex.new);
     assert(custody || identical(project, _identity), 'SQLite reads project to List<Wal> or CustodyIndex only');
     final read = await _sqliteIsolate<({int generation, Object value, int skipped, int? coldBefore})>(

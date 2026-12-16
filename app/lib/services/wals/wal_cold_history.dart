@@ -15,15 +15,28 @@ const walWarmTerminalRows = 200;
 const walColdHistoryPageSize = 100;
 
 /// The durable row identity of a live [wal], as [WalSqliteStore.rowKey] keys its JSON.
-String walRowKey(Wal wal) => WalSqliteStore.rowKey({
-      'owner_uid': wal.ownerUid,
-      'file_path': wal.filePath,
-      'device': wal.device,
-      'timer_start': wal.timerStart,
-      'codec': wal.codec.toString(),
-      'file_num': wal.fileNum,
-      'storage_offset': wal.storageOffset,
-    });
+/// Kept on the row and rebuilt only when an identity field changes; loads and cold
+/// reads build it on the SQLite worker, so the UI isolate encodes only changed rows.
+String walRowKey(Wal wal) {
+  final fields = (wal.ownerUid, wal.filePath, wal.device, wal.timerStart, wal.codec, wal.fileNum, wal.storageOffset);
+  final memo = wal.rowKeyMemo;
+  if (memo is (Object, String) && memo.$1 == fields) return memo.$2;
+  walRowKeyEncodes++;
+  final key = WalSqliteStore.rowKey({
+    'owner_uid': wal.ownerUid,
+    'file_path': wal.filePath,
+    'device': wal.device,
+    'timer_start': wal.timerStart,
+    'codec': wal.codec.toString(),
+    'file_num': wal.fileNum,
+    'storage_offset': wal.storageOffset,
+  });
+  wal.rowKeyMemo = (fields, key);
+  return key;
+}
+
+/// Keys [walRowKey] built in this isolate (tests: encodes per read are O(changes), not O(rows)).
+int walRowKeyEncodes = 0;
 
 /// Keyset cursor of a cold history page: the last row's start and key.
 typedef WalColdCursor = ({int timerStart, String rowKey});
@@ -34,6 +47,8 @@ class WalColdQuery {
   const WalColdQuery({
     this.owners,
     this.walId,
+    this.rowKey,
+    this.filePaths,
     this.statuses,
     this.storage,
     this.syncedAtMax,
@@ -47,6 +62,12 @@ class WalColdQuery {
   /// Null: any owner. A null entry matches unstamped rows.
   final List<String?>? owners;
   final String? walId;
+
+  /// The stored row with this key ([walRowKey]).
+  final String? rowKey;
+
+  /// Rows naming exactly one of these file paths.
+  final List<String>? filePaths;
   final List<String>? statuses;
   final String? storage;
 
@@ -77,6 +98,15 @@ class WalColdQuery {
     if (walId != null) {
       clauses.add('wal_id = ?');
       args.add(walId);
+    }
+    if (rowKey != null) {
+      clauses.add('row_key = ?');
+      args.add(rowKey);
+    }
+    final filePaths = this.filePaths;
+    if (filePaths != null) {
+      clauses.add(filePaths.isEmpty ? '0' : 'file_path IN (${List.filled(filePaths.length, '?').join(',')})');
+      args.addAll(filePaths);
     }
     final statuses = this.statuses;
     if (statuses != null) {
@@ -120,9 +150,10 @@ class WalColdQuery {
 typedef WalColdRead = ({List<(String, Wal)> rows, int scanned, WalColdCursor? last});
 
 /// Runs [query] against the store at [path]. Rows whose key is in [exclude]
-/// (rows the ledger already holds) are left out in SQL, and so are ownerless rows once a
-/// sign-out could not stamp one ([dropOwnerless] or [WalSqliteStore.ownerlessColdFenced]):
-/// such a row may be another account's, so no account lists it.
+/// (rows the ledger already holds) are left out in SQL, and so are ownerless rows after a
+/// sign-out stamp failed or is still pending ([dropOwnerless]): such a row may be another
+/// account's, so no account lists it. Native batch receipts stay visible: they are
+/// never admitted without an owner, and native intake resolves theirs.
 WalColdRead walColdRowsSync(String path, int coldBefore, WalColdQuery query, Iterable<String> exclude,
     {bool dropOwnerless = false}) {
   final (where, args) = query.sql();
@@ -136,12 +167,17 @@ WalColdRead walColdRowsWhereSync(
         {bool dropOwnerless = false}) =>
     withWalSqliteStore(path, (store) {
       final raw = store.coldRows(coldBefore, where: where, args: args, limit: limit, exclude: exclude);
-      final fenced = dropOwnerless || store.ownerlessColdFenced;
       final rows = <(String, Wal)>[];
       for (final (key, row) in raw) {
-        if (fenced && row['owner_uid'] == null) continue;
+        if (dropOwnerless &&
+            row['owner_uid'] == null &&
+            !'${row['file_path']}'.split('/').last.startsWith('audio_omibatch')) {
+          continue;
+        }
         try {
-          rows.add((key, decodeWalIndexRow(row)));
+          final wal = decodeWalIndexRow(row);
+          walRowKey(wal); // Built here, off the UI isolate.
+          rows.add((key, wal));
         } catch (_) {
           // Never written by this store's writers; it stays stored, as at load.
         }

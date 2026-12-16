@@ -10,6 +10,9 @@ part of 'local_wal_sync.dart';
 /// so every existing rule runs unchanged on them, and [_evictCold] later drops
 /// clean terminal rows from RAM again. Deleting a hydrated row deletes its
 /// stored row; evicting one never touches disk.
+// Per ledger: its cold shadow keys, and the boundary and list revisions they were built for.
+final _coldShadowCache = Expando<({(int, WalTrackedList, int, int, int, int) key, Set<String> keys})>('coldShadowKeys');
+
 extension _WalWorkingSet on LocalWalSyncImpl {
   int? get _coldBefore => WalFileManager.sqliteColdBefore;
 
@@ -21,16 +24,38 @@ extension _WalWorkingSet on LocalWalSyncImpl {
 
   /// Keys of ledger rows that a cold query would also return: rows started
   /// before the boundary (hydrated, or old rows that turned terminal this session).
-  Set<String> _coldShadowKeys(int before) => {
-        for (final wal in _ledgerRows)
-          if (wal.timerStart < before) walRowKey(wal),
-      };
+  /// Rebuilt only when a row joins or leaves the ledger or changes; each row keeps
+  /// its key ([walRowKey]), so a rebuild encodes only changed rows. Read-only.
+  Set<String> _coldShadowKeys(int before) {
+    final key = (
+      before,
+      _activeWals,
+      _activeWals.revision,
+      _foreignWals.revision,
+      _retiredWals.revision,
+      _indexInventory.changes,
+    );
+    final cached = _coldShadowCache[this];
+    if (cached != null && cached.key == key) return cached.keys;
+    final keys = UnmodifiableSetView({
+      for (final wal in _ledgerRows)
+        if (wal.timerStart < before) walRowKey(wal),
+    });
+    _coldShadowCache[this] = (key: key, keys: keys);
+    return keys;
+  }
 
   /// Owners whose rows this session shows, as [_walAdmittedAtLoad] admits them.
   List<String?> get _sessionOwners {
     final current = _currentWalOwnerUid();
     return [null, 'legacy', current].where((owner) => !_deletedOwners.contains(owner)).toSet().toList();
   }
+
+  /// No scan of cold history in the background (each upload pass ends in a
+  /// retention sweep): sweeps keep to the working set, and a file whose cold
+  /// references are then unknown is kept (deletes fail closed and retry later).
+  /// Low-disk relief still reads, so capture keeps its room.
+  bool get _coldScansAllowed => !_appBackground || _lowDiskRelief;
 
   void _coldChanged() {
     _coldHistoryRevision++;
@@ -62,7 +87,7 @@ extension _WalWorkingSet on LocalWalSyncImpl {
     }
     if (!_isCurrent(generation) || read.rows.isEmpty || before != _coldBefore) return const [];
     // The ledger may have changed while the query ran.
-    final present = _coldShadowKeys(before);
+    final present = {..._coldShadowKeys(before)};
     final fresh = [
       for (final (key, wal) in read.rows)
         if (present.add(key)) wal,
@@ -131,6 +156,7 @@ extension _WalWorkingSet on LocalWalSyncImpl {
   /// name still missing from [_coldReferenceCache] afterwards is unknown, and
   /// callers treat it as referenced (never as zero).
   Future<void> _prefetchColdReferences(Iterable<String> fileNames) async {
+    if (!_coldScansAllowed) return;
     for (var attempt = 0; attempt < 3; attempt++) {
       final before = _coldBefore;
       if (before == null) return;
@@ -155,12 +181,17 @@ extension _WalWorkingSet on LocalWalSyncImpl {
   }
 
   /// Retention: every cold row a sweep could delete (confirmed phone copies).
-  Future<void> _hydrateRetentionCandidates({int? syncedAtMax}) => _hydrateCold(WalColdQuery(
-        statuses: const ['synced'],
-        storage: WalStorage.disk.name,
-        syncedOnly: true,
-        syncedAtMax: syncedAtMax,
-      ));
+  /// Not in the background ([_coldScansAllowed]): cold copies wait for the next
+  /// foreground sweep, as existing-install retention does.
+  Future<void> _hydrateRetentionCandidates({int? syncedAtMax}) async {
+    if (!_coldScansAllowed) return;
+    await _hydrateCold(WalColdQuery(
+      statuses: const ['synced'],
+      storage: WalStorage.disk.name,
+      syncedOnly: true,
+      syncedAtMax: syncedAtMax,
+    ));
+  }
 
   Future<WalColdPage> _coldHistoryPage(WalColdCursor? after, int limit) async {
     final before = _coldBefore;

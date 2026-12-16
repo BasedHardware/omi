@@ -212,12 +212,30 @@ always loads every row. `wal_working_set.dart` owns it.
 - **Sign-out.** Ownerless cold rows are stamped with the signed-in account in SQLite, as the
   ledger stamps the rows it holds at sign-out (native batch receipts excepted, as at load): first
   when that account's ledger loads, so an interrupted sign-out leaves none, and again at sign-out. The next load and
-  every cold read wait for that write, so the next account never lists them. A row it cannot stamp
-  (its stamped identity is taken) sets a store fence, and a failed write a process flag: cold
-  reads then list no ownerless row to anyone. The row stays stored and keeps its file.
+  every cold read wait for that write, so the next account never lists them. A row whose stamped
+  identity is taken is a twin of that account's row (same file or device slot): the twin's row is
+  dropped and its file stays with the owning row, so no later stamp, load or export can re-key it to
+  another account. Sign-out first records the outgoing uid (`wal_owner_stamp_pending_uid`, kept
+  across the sign-out preference wipe; an older pending one wins), and only a committed stamp clears
+  it. While it is pending, a load stamps with that uid, never the signed-in one, and cold reads list
+  no ownerless row to anyone, as after a failed write in the same process (native batch receipts
+  excepted: never admitted without an owner, intake resolves theirs).
+- **Native intake.** Before resolving any owner, intake reads every cold row naming a listed
+  `audio_omibatch` file, any owner, into the ledger (`readNativeFilesFromHistory`), so a file
+  another account holds in history keeps that row's ownership and a same-owner re-intake is a
+  duplicate, never new audio. A duplicate gives back the storage it reserved.
 - **Source-frame ordinals.** A capture root is one process's UUID, so cold rows from earlier
   launches never share it; an evicted row's high-water mark is kept in RAM so a root never reuses
   an ordinal in-process.
+- **Background.** Nothing scans cold history while the app is in the background: retention
+  sweeps (one ends every upload pass) keep to the working set, and a file whose cold references
+  are then unknown is kept; cold copies are reclaimed by the next foreground sweep, as
+  existing-install retention does. Low-disk relief still reads. The Offline Sync summary is read
+  lazily, when a screen shows totals. A new recording (started at or after the boundary) never
+  needs a cold lookup; native intake still reads cold rows for files the ledger does not hold.
+- **Row keys.** Each row keeps its `walRowKey`, rebuilt only when an identity field changes; the
+  working-set load and cold reads build it on the SQLite worker. The shadow-key set is rebuilt
+  only when a row joins, leaves or changes.
 - **Readers.** Local playback falls back to SQLite for rows stamped with the conversation or
   overlapping its window. Offline Sync lists cold rows in pages of 100 below the working set, loaded
   when the list end becomes visible, with totals and Manage Storage amounts from one summary pass

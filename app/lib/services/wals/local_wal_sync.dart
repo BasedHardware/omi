@@ -498,6 +498,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   /// Drops clean history read in for an operation back out of RAM.
   int evictColdHistory() => _evictCold();
 
+  @visibleForTesting
+  Set<String> coldShadowKeysForTesting() => _coldShadowKeys(_coldBefore!);
+
   WalRetentionRisk? _retentionRisk;
 
   WalRetentionRisk? get retentionRisk => _retentionRisk;
@@ -595,10 +598,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final droppedPlaybackCopies = _dropPlaybackCopiesForSignOut();
     // Cold history (wal_working_set.dart) is not in [_wals]: stamp it in SQLite. Keys are
     // taken before the loop below re-keys the ledger's own rows, which its save writes.
+    // The outgoing uid is recorded first, so a stamp this process never finishes is completed with it.
     final signingOut = _currentWalOwnerUid(), coldBefore = _coldBefore;
-    if (coldBefore != null) {
-      unawaited(WalFileManager.stampOwnerlessCold(signingOut, exclude: _coldShadowKeys(coldBefore)));
-    }
+    unawaited(WalFileManager.stampOwnerlessCold(signingOut,
+        exclude: coldBefore == null ? const {} : _coldShadowKeys(coldBefore), signOut: true));
     for (final wal in _wals) {
       wal.ownerUid ??= signingOut;
     }
@@ -1006,9 +1009,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         wal.timerStart >= _sessionGeolocationSetAt! - 60) {
       wal.geolocation = _copyGeolocation(_sessionGeolocation);
     }
-    if (_coldBefore != null && !_wals.any((w) => w.id == wal.id)) {
+    final coldBefore = _coldBefore;
+    if (coldBefore != null && wal.timerStart < coldBefore && !_wals.any((w) => w.id == wal.id)) {
       // A duplicate of a cold row (native recovery re-surfacing old audio) must
-      // meet the same check as a warm one: read it in first.
+      // meet the same check as a warm one: read it in first. A cold row's wal_id
+      // carries its start, so a recording at or after the boundary has none.
       await _hydrateCold(WalColdQuery(walId: wal.id));
       if (!_isCurrent(admittedGeneration)) return;
     }
@@ -1022,6 +1027,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       final sameFile = wal.filePath != null && existing.filePath == wal.filePath;
       if (sameRecord && sameFile && await _localFileExists(existing)) {
         Logger.debug("LocalWalSync: WAL ${wal.id} already exists, skipping");
+        // Nothing new lands on disk: give back what the caller reserved for it.
+        final reservedBytes = await _walFileLength(wal);
+        if (reservedBytes != null) _consumeAdmission(reservedBytes);
         if (!_confirmedDurableWalKeys.contains(_durableKey(existing))) {
           await _saveWalsToFile(admittedGeneration);
         }
@@ -1294,10 +1302,12 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       _admitLoadedWals(loaded);
       _initialIndexAdmissionPending = false;
       // Ownerless cold rows are this account's, as its sign-out would stamp them (wal_working_set.dart).
-      // Stamp them now, so a sign-out interrupted before its own stamp leaves none to the next account.
-      final uid = SharedPreferencesUtil().uid, coldBefore = _coldBefore;
-      if (coldBefore != null && uid.isNotEmpty && !_headlessIndexLoad) {
-        unawaited(WalFileManager.stampOwnerlessCold(uid, exclude: _coldShadowKeys(coldBefore)));
+      // Stamp them now, so a sign-out interrupted before its own stamp leaves none to the next account,
+      // except after a sign-out whose stamp never committed: those rows are the outgoing account's.
+      final pending = WalFileManager.pendingOwnerStamp, coldBefore = _coldBefore;
+      final owner = pending.isNotEmpty ? pending : SharedPreferencesUtil().uid;
+      if (coldBefore != null && owner.isNotEmpty && !_headlessIndexLoad) {
+        unawaited(WalFileManager.stampOwnerlessCold(owner, exclude: _coldShadowKeys(coldBefore)));
       }
     } catch (e) {
       // Keep capture timers alive: flush still fsyncs new audio, but no writer
@@ -2636,6 +2646,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   Future<int>? _legacyRetentionInFlight;
   Future<int>? _existingRetentionInFlight;
   int _existingRetentionPasses = 0;
+  bool _lowDiskRelief = false;
   DateTime? _lastLowDiskRetentionAt;
 
   /// The 7-day / 2 GB policy (new installs; [LocalAudioRetention]). One pass at a time.
@@ -2912,7 +2923,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final now = _now();
     if (last != null && now.difference(last) < const Duration(minutes: 10)) return;
     _lastLowDiskRetentionAt = now;
-    unawaited(_removeExpiredSyncedCopies().catchError((Object _) => 0));
+    _lowDiskRelief = true; // May read cold history even in the background (wal_working_set.dart).
+    unawaited(_removeExpiredSyncedCopies().catchError((Object _) => 0).whenComplete(() => _lowDiskRelief = false));
   }
 
   @override
@@ -3363,11 +3375,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         break;
       }
     }
-    // A row from an Offline Sync history page lives only in SQLite: read it in to delete it. Read by
-    // wal_id even when a warm row shares it (an SD-card copy and its phone copy share an id); the read
-    // skips rows the ledger holds, and the match below picks the exact row.
+    // A row from an Offline Sync history page lives only in SQLite: read it in to delete it. Read by its
+    // stored row key, never by id: an SD-card copy and its phone copy share an id, and a recovered
+    // orphan's id is not its wal_id. The read skips rows the ledger holds; the match below picks the row.
     if (target == null && _coldBefore != null) {
-      await _hydrateCold(WalColdQuery(walId: wal.id));
+      await _hydrateCold(WalColdQuery(rowKey: walRowKey(wal)));
       if (!_isCurrent(generation)) return null;
     }
     target ??= _wals

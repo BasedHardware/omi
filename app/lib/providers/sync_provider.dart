@@ -566,6 +566,8 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     _stallSnapshotBuilder.clear();
     _totalWalsToProcess = 0;
     _walsProcessedCount = 0;
+    // The signed-out account's history pages: gone now, and a page still loading is dropped.
+    syncedHistory?.observe(null);
     notifyListeners();
   }
 
