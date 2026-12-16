@@ -1429,8 +1429,7 @@ class OrderedMerge:
                         type(error).__name__,
                     )
                     return None
-            since = _ready_since(waiter) if waiter else None
-            if since is None:
+            if not waiter or (since := _ready_since(waiter)) is None:
                 return None
             waited = now - since
             delay = _ambient_wait(waiter, wait)

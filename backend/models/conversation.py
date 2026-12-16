@@ -507,15 +507,9 @@ class LiveSummaryPreview(BaseModel):
     summary_covers_through: datetime
 
 
-class BatchAmbientClock(BaseModel):
-    """Trusted capture end and admission in Unix seconds for the summary cohort."""
-
-    end: float
-    admitted: float
-
-
 class Conversation(BaseModel):
-    batch_ambient_clock: Optional[BatchAmbientClock] = Field(default=None, exclude=True)
+    # Internal capture end and admission in Unix seconds. Keep the map out of both API schemas and payloads.
+    batch_ambient_clock: SkipJsonSchema[Optional[dict[str, float]]] = Field(default=None, exclude=True)
     title_content_units: float = Field(default=0, exclude=True)
     notes_quality_filter_input_hash: Optional[str] = Field(default=None, exclude=True)
     notes_llm_input_hash: Optional[str] = Field(default=None, exclude=True)

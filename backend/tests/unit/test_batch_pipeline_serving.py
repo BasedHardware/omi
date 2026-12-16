@@ -1253,9 +1253,12 @@ def test_held_expiry_tick_failure_does_not_abort_maintenance(monkeypatch):
     service.merge.reoffer_marked.assert_called_once()
 
 
-def test_allowance_hold_tick_uses_maintenance_lease_and_full_batch(monkeypatch):
+@pytest.mark.parametrize('idle', [True, False])
+def test_allowance_hold_tick_uses_maintenance_lease_and_full_batch(monkeypatch, idle):
     from utils.batch_pipeline import serving
 
+    monkeypatch.setenv('BATCH_ALLOWANCE_IDLE_BACKLOG_ENABLED', 'on' if idle else 'off')
+    monkeypatch.setenv('BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED', 'on')
     service = Serving(MemoryStore())
     controller = SimpleNamespace(tick=Mock())
     factory = Mock(return_value=controller)
@@ -1266,9 +1269,10 @@ def test_allowance_hold_tick_uses_maintenance_lease_and_full_batch(monkeypatch):
     assert service.tick_allowance_holds() == controller.tick.return_value
     assert service.tick_allowance_holds() == 0
 
-    # Idle backlog is off here, so no idle window is open (SCA-6157 D).
+    # An empty store opens an idle window only while the controller is enabled.
+    assert (service.idle_sample_due > 0) is idle
     factory.assert_called_once_with(
-        service.store, serving.entitlement, idle_until=0.0, grace=service.allowance_grace.offer
+        service.store, serving.entitlement, idle_until=service.idle_sample_due, grace=service.allowance_grace.offer
     )
     assert service._maintenance_leader.call_count == 2
     assert service._leads.call_count == 2

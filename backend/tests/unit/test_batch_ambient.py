@@ -134,6 +134,20 @@ def test_ready_idle_result_respects_ordering_switches(options, first):
     assert merge.commit_next('heavy', NOW + 1)['previous_segment_id'] == first
 
 
+def test_projection_clock_is_internal_to_the_conversation():
+    from models.conversation import Conversation
+
+    row = {}
+    ambient.stamp_clock(row, dict(capture_at=NOW - 40, duration_seconds=10, enqueued_at=NOW))
+    assert row[ambient.CLOCK] == {'end': NOW - 30, 'admitted': NOW}
+    conversation = Conversation.model_construct(**row)
+    assert conversation.batch_ambient_clock == row[ambient.CLOCK]
+    assert ambient.CLOCK not in conversation.model_dump()
+    assert ambient.CLOCK not in Conversation.model_json_schema()['properties']
+    ambient.stamp_clock(row, dict(capture_at=NOW, duration_seconds=10, enqueued_at=NOW + 10, direct_finish=True))
+    assert row[ambient.CLOCK]['end'] == NOW - 30
+
+
 def test_ambient_observations_keep_upload_delay_and_count_only_first_text(monkeypatch):
     text, summaries, waits = [], [], []
     monkeypatch.setattr(observations.ADMITTED_TO_TEXT, 'observe', text.append)

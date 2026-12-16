@@ -71,6 +71,15 @@ def fresh_job(job: dict) -> bool:
 CLOCK = 'batch_ambient_clock'
 
 
+def stamp_clock(incoming: dict, job: dict | None) -> None:
+    if not job or deliberate(job):
+        return
+    end = capture_end(job)
+    admitted = seconds(job.get('enqueued_at'))
+    if end and admitted:
+        incoming[CLOCK] = {'end': end, 'admitted': admitted}
+
+
 def source_clock(row: dict) -> dict | None:
     """Only admission clocks. Transcript landing and summary start would censor slow captures."""
     if deliberate(row) or row.get('capture_time_trust') == 'untrusted':

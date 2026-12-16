@@ -1218,11 +1218,7 @@ class Projector:
                             receipt_source=None if context.target_id else item,
                         )
                     stamp_idle_contributor(incoming, job, self.clock)
-                    if job and not ambient.deliberate(job):
-                        end = ambient.capture_end(job)
-                        admitted = ambient.seconds(job.get('enqueued_at'))
-                        if end and admitted:
-                            incoming[ambient.CLOCK] = {'end': end, 'admitted': admitted}
+                    ambient.stamp_clock(incoming, job)
                     if incoming['transcript_segments']:
                         session.speaker_scope = incoming['transcript_segments'][0]['speaker_id_scope']
                     if binding.record_origin:
