@@ -36,7 +36,7 @@ REVISION = "a" * 40
 NAMES = [w["name"] for w in wave_plan.CONTRACT["waves"]]
 REAL_INSTALL = wave_plan.apid_install_drift
 # Waves path rules can hold. The poll waves select requests by query, which needs route rules.
-PATH_NAMES = [w["name"] for w in wave_plan.CONTRACT["waves"] if not any(wave_plan.predicates(r) or r.get("urlPath", "").startswith("^") for r in w["routes"])]
+PATH_NAMES = [w["name"] for w in wave_plan.CONTRACT["waves"] if not w.get("guards") and not any(wave_plan.predicates(r) or r.get("urlPath", "").startswith("^") for r in w["routes"])]
 LISTEN = canary.ROOT + "custom-domains-api-omi-me-backend-listen-49a4-be"
 SYNC = canary.ROOT + "sync-be"
 
@@ -60,7 +60,8 @@ def test_waves_are_disjoint_cumulative_and_leave_the_canary_path_alone():
     seen, previous = set(), set()
     for w in wave_plan.CONTRACT["waves"]:
         paths = set(wave_plan.paths(w))
-        assert not paths & seen and canary.PATH not in paths
+        assert paths & seen == (set(wave_plan.paths(wave_plan.wave("P2"))) if w["name"] == "D1" else set())
+        assert canary.PATH not in paths
         seen |= paths
         allow = w["allowlist"]
         assert allow[:2] == ["desktop", "updates"] and len(set(allow)) == len(allow)
@@ -71,7 +72,7 @@ def test_waves_are_disjoint_cumulative_and_leave_the_canary_path_alone():
             assert r["method"] in ("GET", "HEAD", "POST")
             if w["name"] == "status-poll":
                 assert r["urlPath"] == "^/v2/sync-local-files/bp_go_[a-f0-9]{64}$"
-            elif "{" in r["pattern"] and wave_plan.predicates(r):
+            elif "{" in r["pattern"] and (wave_plan.predicates(r) or w.get("guards")):
                 assert "urlPath" not in r  # route rules hold the template itself
             elif "{" in r["pattern"]:
                 assert r["urlPath"].endswith("*") and r["pattern"].startswith(r["urlPath"][:-1])
@@ -504,7 +505,7 @@ def test_each_wave_needs_half_its_expected_requests_between_the_floor_and_the_ce
     # (lead decision, SCA-9164), floor 10, ceiling 300.
     assert wave_plan.SLO["minWindowMinutes"] == 15
     sized = {w["name"]: wave_plan.slo(w)["minCanaryRequests"] for w in wave_plan.CONTRACT["waves"]}
-    assert sized == {"2A": 32, "2B": 90, "2C": 10, "2D": 10, "receipts-wait": 116, "P1": 140, "P2": 10, "status-poll": 10}
+    assert sized == {"2A": 32, "2B": 90, "2C": 10, "2D": 10, "receipts-wait": 116, "P1": 140, "P2": 10, "status-poll": 10, "D1": 248}
     # Sized in the rows Logging keeps: every error and a tenth of the successes.
     assert int(((125699 - 70882) + 70882 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 32  # 2A, sized
     assert int(((28552 - 25416) + 25416 * 0.10) / 24 * (15 / 60) * 0.10 / 2) == 2  # P2: the floor binds

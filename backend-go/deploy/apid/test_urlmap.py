@@ -958,3 +958,37 @@ def test_status_poll_refuses_a_regex_in_another_matcher():
     snap["pathMatchers"].append({"name": "other", "routeRules": [{"matchRules": [{"regexMatch": "^/other$"}]}]})
     with pytest.raises(ValueError, match="single regex slot"):
         wave_plan.plan(snap, "status-poll", 0, 10)
+
+
+@pytest.mark.parametrize("poll_weight", [0, 10, 100])
+def test_detail_and_poll_share_a_template_and_roll_back_independently(poll_weight):
+    start = converted(live())
+    if poll_weight:
+        start = apply(start, wave_plan.plan(start, "P2", 0, 10))
+    if poll_weight == 100:
+        start = apply(start, wave_plan.plan(start, "P2", 10, 100))
+    path = "/v1/conversations/abc"
+    explicit = (("x-omi-recording-detail", "1"),)
+    py = {"service": canary.INCUMBENT}
+    poll = urlmap.resolve(api(start), "GET", path + "?status_poll=1")
+    for weight, snap in walk(start, "D1"):
+        m = api(snap)
+        assert wave_plan.current_weight(snap, "P2") == poll_weight
+        assert wave_plan.current_weight(snap, "D1") == weight
+        assert "conversations" in wave_plan.routed_units(snap)
+        target = urlmap.target(next(r for r in m["routeRules"] if r.get("description") == "apid wave D1"))
+        assert urlmap.resolve(m, "GET", path + "?source=omi&include_discarded=1") == target
+        assert urlmap.resolve(m, "GET", path, explicit) == py
+        assert urlmap.resolve(m, "GET", path, (("X-Omi-Recording-Detail", "0"),)) == target
+        assert urlmap.resolve(m, "GET", path + "?status_poll=1", explicit) == poll
+        for suffix in ("count", "hidden-noise-counts", "live", "abc?status_poll=0", "abc?status_poll=",
+                       "abc?include_translations=false", "abc?translation_cursor=", "abc?status_poll=1&translation_cursor=x"):
+            assert urlmap.resolve(m, "GET", "/v1/conversations/" + suffix) == py
+        assert apply(snap, wave_plan.plan(snap, "D1", weight, 0))["pathMatchers"] == start["pathMatchers"]
+        without_poll = apply(snap, wave_plan.plan(snap, "P2", poll_weight, 0))
+        assert wave_plan.current_weight(without_poll, "D1") == weight
+        assert urlmap.resolve(api(without_poll), "GET", path + "?status_poll=1") == py
+        broken = deepcopy(snap)
+        api(broken)["routeRules"] = [r for r in api(broken)["routeRules"] if "before P2" not in r.get("description", "")]
+        with pytest.raises(ValueError, match="before P2"):
+            wave_plan.current_weight(broken, "D1")

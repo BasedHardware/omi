@@ -39,7 +39,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import canary
 import urlmap
@@ -128,6 +128,19 @@ def aggregate(w: dict, weight: int, window_minutes: int, entries, baseline: dict
         parts = urlsplit(url)
         if parts.hostname != HOST or not any(p.match(parts.path) for p in paths):
             continue
+        # P2 and D1 share a template. A healthy poll cannot satisfy the plain-read sample.
+        if w['name'] in ('P2', 'D1'):
+            query = parse_qs(parts.query, keep_blank_values=True)
+            poll = query.get('status_poll')
+            if w['name'] == 'P2' and not poll or w['name'] == 'D1' and poll == ['1']:
+                continue
+            # Keep any unexpected apid refusal visible even on an invalid poll.
+            if backend == incumbent_be and poll and poll != ['1']:
+                continue
+            if w['name'] == 'D1' and backend == incumbent_be and any(
+                    g['pattern'] == parts.path or any(p['name'] in query for p in g.get('queryParameterMatches', []))
+                    for g in w['beforePollGuards']):
+                continue
         arm = 'canary' if backend == canary_be else 'incumbent' if backend == incumbent_be else None
         if arm is None:
             other_backends[backend or '(none)'] += 1

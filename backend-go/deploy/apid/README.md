@@ -400,6 +400,7 @@ Each wave lists its whole cumulative `canary.allowlist`, and each is one path ru
 | receipts-wait | `synchttp-receipts-wait` | 1 (POST) | `/v2/sync-local-files/receipts/wait`, stages 0, 10, 100 (the default; `ruling: R-20261215-01`) |
 | P1 | none (`conversations` already loads) | 1 | route rules only: `GET /v1/conversations` with `statuses` exact `in_progress`, `limit` exact `1` and `offset` exact `0` (the capture poll) |
 | P2 | none | 1 | route rules only: `GET /v1/conversations/{conversation_id}` with `status_poll` exact `1` (the detail status poll) |
+| D1 | none | 1 | plain conversation detail reads below P2, with Python guards (#28744) |
 | status-poll | `synchttp-status-poll` | 1 | route rules only, [GET on complete Go Batch handles](#status-poll) |
 
 `GET /v1/conversations/count` left 2C on 2026-12-15 (SCA-9191). Go walks up to 2,000 candidate
@@ -514,13 +515,13 @@ BigQuery sink, same window). Each URL goes through (i) the wave's rule, simulate
 | P1 | 308,723 | 268,932 | 0 | **0** | 2,682,611 |
 | P2 | 493,686 | 6,034 | 0 | **0** | 34,442 |
 
-- **P2.** On the sink, 642,614 detail reads carry no `status_poll=1` (476,820 logged rows). Go refuses those at `decodeDetail` (`unit.go:177`), which shows only in the request metric, but they stay on Python. None of the guarded `/count` and `/hidden-noise-counts` literals carried `status_poll` on the sink. No status poll carried `source`.
+- **P2.** On the sink, 642,614 detail reads carry no `status_poll=1` (476,820 logged rows). At replay time Go refused those at `decodeDetail`. See D1 below for the new shape. None of the guarded `/count` and `/hidden-noise-counts` literals carried `status_poll` on the sink. No status poll carried `source`.
 
 - **Go's P1 shape decision**, on lane/apid-conv-home (#28710):
   - `list.go` `decodeList` refuses `query_invalid` and `date_offset`, and `queryValue` reads the last value of a repeated parameter.
   - `adapters/conversationviews/capture.go` `listPage` refuses `CursorPartial`, which P1's levers hold off, and a compact transcript with indexed list reads, which P1's backend precondition holds off.
   - `readmodel/pagefill/pagefill.go:185-186` refuses `offset > 0`.
-- **Go's P2 shape decision:** `api/conversations/unit.go` `detailShape` serves only `status_poll` once and equal to `1`, with neither `include_translations` nor `translation_cursor`.
+- **Go's P2 shape decision at replay time:** `api/conversations/unit.go` `detailShape` serves only `status_poll` once and equal to `1`, with neither `include_translations` nor `translation_cursor`.
 - **P1 takes `offset` exact `0`, not a guard.** The app's capture poll always sends
   `offset=0`: on the sink every one of the app's 2,682,611 polls carries it, and the other 16,110
   come from non-app clients with no `offset`. Go refuses `offset > 0`, so the rule matches `offset=0` only. A poll with any
@@ -546,6 +547,16 @@ BigQuery sink, same window). Each URL goes through (i) the wave's rule, simulate
 - **Units and env:** P1 and P2 add no unit of their own. The cumulative allowlist contract,
   though, makes their install carry everything before them, including `synchttp-receipts-wait`
   and its Cloud SQL env. Their install therefore follows receipts-wait's own approved install. Their env pins apid's conversation settings to the serving backend's, read at `ro-prod` 2026-12-15T12:32-12:43Z (`test_wave_plan.py` `PROD_BACKEND`), and the `conversation-reads` precondition re-reads them at every stage. The chart now accepts those names.
+
+**D1, plain detail (#28744).** Verify the serving image includes #28744 before applying D1.
+The first guard keeps translations (either parameter present), `/live`, `/count` and
+`/hidden-noise-counts` on Python. P2 then gets its exact `status_poll=1` at its existing
+weight. D1's second guard sends every remaining `status_poll` and explicit open
+(`X-Omi-Recording-Detail: 1`) to Python. A D1 inverse removes both guards and restores
+the previous P2 behavior. Repeated query values can still reach P2 and be refused by Go.
+The URL logs lack headers, so the 476,820 logged rows above are an upper bound before
+guards. D1 uses that sample to require 248 canary requests over at least 15 minutes
+at 10% before advancing to 100% (ruling: R-20261215-01). P2 samples are separate.
 
 ### Prerequisites per wave
 
