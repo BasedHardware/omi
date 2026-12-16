@@ -30,9 +30,9 @@ class PcmSamples {
 }
 
 /// Reads one bounded native decode window from a canonical mono PCM16 WAV.
-PcmSamples decodePcm16Wav(Uint8List bytes) {
+PcmSamples decodePcm16Wav(Uint8List bytes, {AsrModelId model = AsrModelId.parakeetV3}) {
   final (pcm, rate) = _readWav(bytes);
-  return _decodePcm(pcm, rate);
+  return _decodePcm(pcm, rate, model);
 }
 
 /// Server-held WAVs can contain longer audio and trailing RIFF metadata.
@@ -72,13 +72,14 @@ class SherpaShortWindow extends FormatException {
 int _minimumSamples(int rate) => (rate + 199) ~/ 200;
 
 /// Keep the last two windows of a long WAV decodable without padding or losing samples.
-Iterable<({int offset, Uint8List bytes})> sherpaPcmWindows(Uint8List audio, int rate) sync* {
+Iterable<({int offset, Uint8List bytes})> sherpaPcmWindows(Uint8List audio, int rate,
+    {AsrModelId model = AsrModelId.parakeetV3}) sync* {
   if (rate <= 0) throw const FormatException('Invalid sample rate');
   final maxBytes = rate * 2 * OnDeviceTuning.decodeChunkSeconds;
   for (var offset = 0; offset < audio.length;) {
     var end = min(offset + maxBytes, audio.length);
     final tail = audio.length - end;
-    if (tail > 0 && tail < 2 * _minimumSamples(rate)) {
+    if (model == AsrModelId.parakeetV3 && tail > 0 && tail < 2 * _minimumSamples(rate)) {
       end -= 2 * ((rate + 99) ~/ 100);
     }
     yield (offset: offset, bytes: Uint8List.sublistView(audio, offset, end));
@@ -86,8 +87,8 @@ Iterable<({int offset, Uint8List bytes})> sherpaPcmWindows(Uint8List audio, int 
   }
 }
 
-PcmSamples _decodePcm(Uint8List bytes, int rate) {
-  if (bytes.length < 2 * _minimumSamples(rate)) {
+PcmSamples _decodePcm(Uint8List bytes, int rate, AsrModelId model) {
+  if (model == AsrModelId.parakeetV3 && bytes.length < 2 * _minimumSamples(rate)) {
     throw const SherpaShortWindow();
   }
   if (bytes.length > rate * 2 * OnDeviceTuning.decodeChunkSeconds) {
@@ -294,8 +295,8 @@ class SherpaBatchEngine {
           }
           final texts = <String>[];
           final words = <OnDeviceWord>[];
-          for (final (:offset, bytes: window) in sherpaPcmWindows(audio, rate)) {
-            final pcm = _decodePcm(window, rate);
+          for (final (:offset, bytes: window) in sherpaPcmWindows(audio, rate, model: spec.id)) {
+            final pcm = _decodePcm(window, rate, spec.id);
             sherpa.OfflineRecognizerResult decode() {
               final stream = recognizer.createStream();
               try {

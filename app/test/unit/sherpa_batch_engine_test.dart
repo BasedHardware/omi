@@ -38,6 +38,15 @@ void main() {
       }
     });
 
+    test('other models keep their original PCM and window boundaries', () {
+      final wav = WavBytes.fromPcm(Uint8List(80), sampleRate: 16000, numChannels: 1).asBytes();
+      for (final model in [AsrModelId.senseVoice, AsrModelId.whisperBase, AsrModelId.whisperSmall]) {
+        expect(decodePcm16Wav(wav, model: model).samples, hasLength(40));
+        final windows = sherpaPcmWindows(Uint8List(960080), 16000, model: model);
+        expect(windows.map((w) => w.bytes.length), [960000, 80]);
+      }
+    });
+
     test('rejects empty, odd, truncated, non-PCM and out-of-range audio', () {
       Uint8List wav(int samples, {int rate = 16000}) =>
           WavBytes.fromPcm(Uint8List(samples * 2), sampleRate: rate, numChannels: 1).asBytes();
