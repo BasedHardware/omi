@@ -114,7 +114,6 @@ class LocalAudioRetention {
     return !wal.playbackCopy &&
         deletable(wal) &&
         wal.filePath?.endsWith('.bin') == true &&
-        wal.liveFileWriteId == null &&
         age >= defaultDays * Duration.secondsPerDay &&
         age >= confirmationGraceSeconds &&
         !ageProtected(wal, nowSeconds) &&

@@ -32,6 +32,7 @@ import 'package:omi/services/wals/watch_live_coverage.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/capture/native_batch_geolocation.dart';
 import 'dart:collection';
+import 'package:collection/collection.dart' show HeapPriorityQueue;
 import 'dart:io';
 import 'dart:convert';
 import 'package:uuid/uuid.dart';
@@ -2811,12 +2812,16 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
 
   Future<int> _removeExpiredSyncedCopies() async {
     final prefs = SharedPreferencesUtil();
+    final generation = _sessionGeneration, uid = prefs.uid;
     var removed = await _prunePlaybackCopies();
+    if (!_isCurrent(generation) || prefs.uid != uid) return removed;
     // "Always" keeps every recording on the phone under either policy.
     if (prefs.unlimitedLocalStorageEnabled) return removed;
     final recent = prefs.localAudioRetention == SharedPreferencesUtil.localAudioRecent;
     if (recent && !_retentionV2Off) return removed + await _applyRecentAudioRetention();
-    if (!recent && await OrphanAudioReclaimPolicy.existingRetentionEnabled(read: _existingRetentionOff)) {
+    final existing = !recent && await OrphanAudioReclaimPolicy.existingRetentionEnabled(read: _existingRetentionOff);
+    if (!_isCurrent(generation) || prefs.uid != uid || prefs.unlimitedLocalStorageEnabled) return removed;
+    if (existing) {
       return removed +
           await (_existingRetentionInFlight ??=
               _runExistingRetention().whenComplete(() => _existingRetentionInFlight = null));
@@ -2864,7 +2869,12 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         candidates.add((wal, null));
       }
     } else {
-      for (final row in selection.rows) {
+      final revision = _retentionRevision;
+      for (final (i, row) in selection.rows.indexed) {
+        if (i > 0 && i % 128 == 0) {
+          await Future<void>.delayed(Duration.zero);
+          if (!allowed() || revision != _retentionRevision) return 0;
+        }
         final stored = Wal.fromJson(row);
         if (!eligible(stored)) continue;
         final name = _walBasename(stored.filePath!).toLowerCase();
@@ -2896,12 +2906,30 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
             if (!allowed() || revision != _retentionRevision) return;
             if (!eligible(wal)) continue;
             final name = _walBasename(wal.filePath!);
-            if (LiveWalReceipt.isManagedBasename(name)) continue;
             final file = File('$documents/$name');
             try {
+              // A managed file with a live receipt still belongs to replay.
+              // Once retired, the durable index alone owns its confirmed copy.
+              if (LiveWalReceipt.managedId(name) != wal.liveFileWriteId) continue;
+              if (wal.liveFileWriteId != null) {
+                final receipt = '${LiveWalReceipt.directory(file.parent).path}/$name.json';
+                // omi-perf-allow: sync-file-io -- Direct receipt lookup only, no traversal or await before unlink.
+                if (FileSystemEntity.typeSync(receipt, followLinks: false) != FileSystemEntityType.notFound) continue;
+              }
               // omi-perf-allow: sync-file-io -- No await between lease check and unlink, at most 25 copies per turn.
               final type = FileSystemEntity.typeSync(file.path, followLinks: false);
               if (type == FileSystemEntityType.file) {
+                if (name.startsWith('audio_omibatch')) {
+                  final sidecar = File(nativeBatchGeolocationSidecarPath(file.path));
+                  // omi-perf-allow: sync-file-io -- Direct geolocation companion, never traverse links.
+                  final sidecarType = FileSystemEntity.typeSync(sidecar.path, followLinks: false);
+                  if (sidecarType == FileSystemEntityType.file) {
+                    // omi-perf-allow: sync-file-io -- Delete location first so it cannot outlive the recording.
+                    sidecar.deleteSync();
+                  } else if (sidecarType != FileSystemEntityType.notFound) {
+                    continue;
+                  }
+                }
                 // omi-perf-allow: sync-file-io -- One confirmed recording, under the same playback and export fence.
                 file.deleteSync();
               } else if (type != FileSystemEntityType.notFound) {

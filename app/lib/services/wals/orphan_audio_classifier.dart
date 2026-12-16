@@ -75,8 +75,9 @@ class RecordingOrphanCensus {
   bool sourcesUnchanged() {
     // An unusually large receipt archive remains classified but is deferred
     // rather than doing unbounded synchronous work on the capture queue.
-    if (_directories.isEmpty || _sources.length > _maxFenceSources || _directories.length > _maxFenceDirectories)
+    if (_directories.isEmpty || _sources.length > _maxFenceSources || _directories.length > _maxFenceDirectories) {
       return false;
+    }
     try {
       for (final e in _directories.entries) {
         // omi-perf-allow: sync-file-io -- At most five directory stamps; no traversal, and no await between final fence and publication.

@@ -161,7 +161,10 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
       final receiptless = classes?['receiptless_managed'] as Map?;
       final receiptlessCount = receiptless?['count'] as int? ?? 0;
       if (receiptlessCount > 0) skips['managed_receipt_missing'] = receiptlessCount;
-      final candidates = <OrphanAudioFile>[];
+      // Keep just the oldest pass. Sorting an entire long-lived install here
+      // would put its whole history back on the UI isolate.
+      final candidates = HeapPriorityQueue<OrphanAudioFile>((a, b) => b.modifiedUs.compareTo(a.modifiedUs));
+      var overCap = 0;
       final at = _now();
       for (final (i, file) in snapshot.orphans.indexed) {
         if (i > 0 && i % 512 == 0) {
@@ -176,11 +179,14 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
           skip(reason);
         } else {
           candidates.add(file);
+          if (candidates.length > orphanReclaimPassCap) {
+            candidates.removeFirst();
+            overCap++;
+          }
         }
       }
-      candidates.sort((a, b) => a.modifiedUs.compareTo(b.modifiedUs));
-      skips['pass_cap'] = max(0, candidates.length - orphanReclaimPassCap);
-      final bounded = candidates.take(orphanReclaimPassCap).toList();
+      skips['pass_cap'] = overCap;
+      final bounded = candidates.toList().reversed.toList();
 
       // Flushed intent is prepared off the capture queue. It grants no authority:
       // after this I/O each file still needs the complete synchronous commit fence.
@@ -274,7 +280,7 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
           await Future<void>.delayed(const Duration(milliseconds: 16));
         }
       }
-      if (candidates.length > bounded.length && deleted > 0) {
+      if (overCap > 0 && deleted > 0) {
         _orphanReclaimDue = _now().add(const Duration(minutes: 1));
       }
     } on RecordingCensusCancelled {
