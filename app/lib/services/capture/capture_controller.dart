@@ -16,7 +16,6 @@ import 'package:omi/services/capture/local_stt_custody.dart';
 import 'package:omi/services/freemium_transcription_service.dart';
 import 'package:omi/services/sockets/local_stt_failure.dart';
 import 'dart:async';
-import 'dart:developer' as developer;
 
 import 'package:omi/services/capture/uplink_silence_timer.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
@@ -79,6 +78,7 @@ import 'package:omi/services/capture/recording_lifecycle_telemetry.dart';
 import 'package:omi/backend/http/shared.dart' show accountDeletionWebSocketCloseCode;
 import 'package:omi/services/telemetry/client_telemetry.dart';
 import 'package:omi/services/capture/capture_seams.dart';
+import 'package:omi/services/capture/power_signpost.dart';
 import 'package:omi/services/capture/capture_session_owner.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/capture/capture_continuity_monitor.dart';

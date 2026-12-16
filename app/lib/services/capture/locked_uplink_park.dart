@@ -7,9 +7,9 @@
 // capture_uplink_policy.dart; this file is the pure decision and its timers.
 import 'dart:async';
 import 'dart:collection';
-import 'dart:developer' as developer;
 
 import 'package:omi/services/capture/capture_seams.dart';
+import 'package:omi/services/capture/power_signpost.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/logger.dart';
@@ -316,7 +316,7 @@ class LockedUplinkPark {
     if (reason == _lastBlocker || reason == LockedUplinkParkBlocker.experimentOff) return;
     _lastBlocker = reason;
     if (reason == null) return;
-    developer.Timeline.instantSync('locked_uplink_park.blocked', arguments: {'reason': reason.name});
+    PowerSignpost.event('locked_uplink_park.blocked', reason.name);
   }
 
   /// For a caller about to open the live socket: true only while parked and still allowed to be.
@@ -329,7 +329,7 @@ class LockedUplinkPark {
     final pausedSince = _pausedSince;
     _entryWaitS = pausedSince == null ? 0 : _parkedAt.difference(pausedSince).inSeconds;
     if (_lastBlocker != null) {
-      developer.Timeline.instantSync('locked_uplink_park.cleared', arguments: {'reason': _lastBlocker!.name});
+      PowerSignpost.event('locked_uplink_park.cleared', _lastBlocker!.name);
     }
     _lastBlocker = null;
     _nativeAttempts = 0;

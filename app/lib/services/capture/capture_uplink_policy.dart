@@ -400,10 +400,7 @@ extension _CaptureUplinkPolicy on CaptureController {
   /// Power Profiler / DevTools receipt for a park transition. Park, unpark and burst each happen at
   /// most once per [LockedUplinkPark.burstInterval] or lifecycle change, never per frame.
   void _markLockedUplinkPark(String transition, [String? reason]) {
-    developer.Timeline.instantSync(
-      'locked_uplink_park.$transition',
-      arguments: reason == null ? null : {'reason': reason},
-    );
+    PowerSignpost.event('locked_uplink_park.$transition', reason);
   }
 
   /// The coordinator holds background historical uploads only while this park holds the uplink and

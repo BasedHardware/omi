@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -16,6 +18,8 @@ import 'package:omi/utils/off_ui_isolate.dart';
 /// frames, including silence, are written before routing can suppress live send.
 /// A sidecar precedes the first write; restart scans it even if the WAL index
 /// update was interrupted. Sealed files use the normal sync/retry/job pipeline.
+typedef _BatchUsage = ({int files, int bytes, int publishedFiles, int publishedBytes});
+
 class MobileBatchBuffer {
   MobileBatchBuffer(
       {required this.directory,
@@ -25,6 +29,7 @@ class MobileBatchBuffer {
       this.maxBytes = 256 * 1024 * 1024,
       this.maxFiles = 4096,
       this.rescanMinInterval = defaultRescanMinInterval,
+      this.pendingPublishedUsage,
       DateTime Function()? now,
       RandomAccessFile Function(File)? openWriter})
       : _now = now ?? DateTime.now,
@@ -60,15 +65,51 @@ class MobileBatchBuffer {
   final int maxBytes;
   final int maxFiles;
   final Duration rescanMinInterval;
+
+  /// Published batch audio the server has not yet acknowledged, read from the WAL index (production).
+  /// The budget bounds unacknowledged audio only: a synced copy the user's retention keeps on the phone
+  /// is not this buffer's to count (SCA-9445: a heavy user's 30-day copies held it at budget forever,
+  /// refusing every frame and rescanning Documents on the UI isolate every 2 min). Null, or a null
+  /// answer, counts every published batch file on disk, as before.
+  final ({int files, int bytes})? Function()? pendingPublishedUsage;
+  static const _pendingPublishedTtl = Duration(seconds: 10);
+  ({int files, int bytes})? _pendingPublished;
+  DateTime? _pendingPublishedAt;
   final DateTime Function() _now;
   final RandomAccessFile Function(File) _openWriter;
   RandomAccessFile? _writer;
   Wal? _wal;
   File? _journal;
   BatchLiveContext? _liveContext;
+  // Unpublished batch audio (a journal still names it) and torn originals.
   int _bytes = 0;
   int _chunkFrames = 0;
   int _files = 0;
+  // Published batch files on disk, measured by the last scan plus this buffer's own publications.
+  int _publishedFiles = 0;
+  int _publishedBytes = 0;
+
+  ({int files, int bytes}) get _published {
+    final read = pendingPublishedUsage;
+    if (read != null) {
+      final now = _now();
+      final at = _pendingPublishedAt;
+      if (at == null || now.isBefore(at) || now.difference(at) >= _pendingPublishedTtl) {
+        try {
+          _pendingPublished = read();
+        } catch (_) {
+          _pendingPublished = null;
+        }
+        _pendingPublishedAt = now;
+      }
+      final pending = _pendingPublished;
+      if (pending != null) return pending;
+    }
+    return (files: _publishedFiles, bytes: _publishedBytes);
+  }
+
+  int get _retainedFiles => _files + _published.files;
+  int get _retainedBytes => _bytes + _published.bytes;
   Future<void> _pending = Future.value();
   bool failed = false;
   final _deletedOwners = <String>{};
@@ -132,8 +173,10 @@ class MobileBatchBuffer {
   }
 
   /// Initializes retained batch usage from [directory] (Documents, which holds
-  /// every WAL). The first scan stays synchronous so lane readiness (and
-  /// account-switch preservation) never waits on a worker.
+  /// every WAL). Every scan runs on a worker isolate: Documents can hold tens of
+  /// thousands of files, and a synchronous first scan stalled the UI for 1.8 s
+  /// (SCA-9445). The lane routes no frame here before this completes, so no
+  /// journal-only frame waits on it.
   ///
   /// After the initial scan, [_files] and [_bytes] are maintained incrementally
   /// as conservative upper bounds (writes increment them; external actors only
@@ -155,8 +198,13 @@ class MobileBatchBuffer {
     final timestamp = now ?? _now();
     if (!_scanned) {
       await directory.create(recursive: true);
-      _setUsage(_retainedBatchAudioUsage(directory.path));
-      _measuredUsageVersion = _usageVersion;
+      final path = directory.path;
+      final version = _usageVersion;
+      final usage = await offUiIsolate(() => _retainedBatchAudioUsage(path),
+          size: 1, threshold: 0, debugName: 'mobile_batch_buffer_usage');
+      // The lane writes nothing before this completes; an earlier direct write is on disk and counted.
+      _setUsage(usage);
+      if (_usageVersion == version + 1) _measuredUsageVersion = _usageVersion;
       _scanned = true;
       _lastRefusalRefreshAt = timestamp;
       return;
@@ -171,7 +219,6 @@ class MobileBatchBuffer {
   bool _scanned = false;
   int _pendingRescans = 0;
   int _rescanGeneration = 0;
-  bool _inlineRefreshed = false;
   DateTime? _lastRescanCompletedAt;
   DateTime? _lastRefusalRefreshAt;
   Future<void>? _activeRescan;
@@ -182,11 +229,10 @@ class MobileBatchBuffer {
   // [_usageVersion] when the counts were last measured from disk; equal means no write since.
   int? _measuredUsageVersion;
 
-  bool get _nearBudgetLimit => _files * 2 >= _fileLimit || _bytes * 2 >= maxBytes;
+  bool get _nearBudgetLimit => _retainedFiles * 2 >= _fileLimit || _retainedBytes * 2 >= maxBytes;
 
   Future<void> _runCoalescedRescan(DateTime timestamp) async {
     _pendingRescans++;
-    _inlineRefreshed = false;
     final generation = ++_rescanGeneration;
     try {
       final active = _activeRescan ?? _queuedRescan;
@@ -234,57 +280,74 @@ class MobileBatchBuffer {
       if (_usageVersion == version) {
         _files = usage.files;
         _bytes = usage.bytes;
+        _publishedFiles = usage.publishedFiles;
+        _publishedBytes = usage.publishedBytes;
         _measuredUsageVersion = version;
       }
     }
   }
 
-  void _setUsage(({int files, int bytes}) usage) {
+  void _setUsage(_BatchUsage usage) {
     _files = usage.files;
     _bytes = usage.bytes;
+    _publishedFiles = usage.publishedFiles;
+    _publishedBytes = usage.publishedBytes;
     _usageVersion++;
   }
 
-  /// A budget refusal while a re-scan is pending, or once [rescanMinInterval]
-  /// has elapsed since the last scan/refresh, may come from counts the uploader
-  /// has since shrunk: re-read them inline at most once per interval before
-  /// refusing so the buffer never stays permanently stuck at budget.
+  /// A budget refusal once [rescanMinInterval] has elapsed since the last
+  /// scan/refresh may come from counts external deletions have since shrunk:
+  /// start one worker re-scan (at most once per interval), never an inline one.
+  /// This frame is refused; later frames see the corrected counts.
   void _refreshIfRefused(bool Function() refused) {
-    final pendingRefresh = _pendingRescans > 0 && !_inlineRefreshed;
+    if (!_scanned || _pendingRescans > 0) return;
     final timestamp = _now();
     final elapsed = _lastRefusalRefreshAt == null ? null : timestamp.difference(_lastRefusalRefreshAt!);
-    final intervalRefresh = _scanned && (elapsed == null || elapsed.isNegative || elapsed >= rescanMinInterval);
-    if ((!pendingRefresh && !intervalRefresh) || !refused()) return;
-    if (_pendingRescans > 0) _inlineRefreshed = true;
+    if (elapsed != null && !elapsed.isNegative && elapsed < rescanMinInterval) return;
+    if (!refused()) return;
     _lastRefusalRefreshAt = timestamp;
-    try {
-      _setUsage(_retainedBatchAudioUsage(directory.path));
-      _measuredUsageVersion = _usageVersion;
-    } on FileSystemException {
-      // A file the uploader deleted mid-scan, or no directory: keep the counts. The refusal
-      // leaves the audio on the caller's live/WAL path, and a later scan corrects them.
-    }
+    _pendingPublishedAt = null;
+    unawaited(_runCoalescedRescan(timestamp).catchError((Object _) {
+      // No directory, or a file deleted mid-scan: keep the counts; a later scan corrects them.
+    }));
   }
 
-  static ({int files, int bytes}) _retainedBatchAudioUsage(String path) {
-    var files = 0, bytes = 0;
+  /// Runs on a worker isolate only.
+  static _BatchUsage _retainedBatchAudioUsage(String path) {
+    var files = 0, bytes = 0, publishedFiles = 0, publishedBytes = 0;
     final prefixEnd = path.endsWith('/') ? path.length : path.length + 1;
-    // omi-perf-allow: sync-file-io -- Cold-start inline (readiness contract) and bounded budget-refusal recovery (at most once per rescanMinInterval); background re-scans run in offUiIsolate.
-    for (final entry in Directory(path).listSync(followLinks: false)) {
+    const journalSuffix = '.batch-journal';
+    // omi-perf-allow: sync-file-io -- Worker isolate only (offUiIsolate).
+    final entries = Directory(path).listSync(followLinks: false);
+    final journaled = <String>{
+      for (final entry in entries)
+        if (entry is File && entry.path.endsWith(journalSuffix))
+          entry.path.substring(0, entry.path.length - journalSuffix.length),
+    };
+    for (final entry in entries) {
       if (entry is! File) continue;
       final entryPath = entry.path;
       final nameStart = entryPath.length > prefixEnd && entryPath.codeUnitAt(prefixEnd - 1) == 0x2F ? prefixEnd : null;
       if (!_isRetainedBatchAudio(entryPath, nameStart)) continue;
       try {
-        // omi-perf-allow: sync-file-io -- Same scan; only matching batch files are measured.
-        bytes += entry.lengthSync();
-        files++;
+        // omi-perf-allow: sync-file-io -- Same worker scan; only matching batch files are measured.
+        final length = entry.lengthSync();
+        if (entryPath.endsWith('.torn') || journaled.contains(entryPath)) {
+          bytes += length;
+          files++;
+        } else {
+          publishedBytes += length;
+          publishedFiles++;
+        }
       } on PathNotFoundException {
         // Uploader deleted the file between listing and stat: no longer retained.
       }
     }
-    return (files: files, bytes: bytes);
+    return (files: files, bytes: bytes, publishedFiles: publishedFiles, publishedBytes: publishedBytes);
   }
+
+  /// Whether [path] names a batch audio file (the budget's subject), for the WAL-index usage reader.
+  static bool isBatchAudioPath(String path) => _isBatchAudio(path);
 
   /// Synchronous ownership boundary: true means these bytes belong ONLY to
   /// batch; false means the caller retains the ordinary live/WAL path.
@@ -307,9 +370,9 @@ class MobileBatchBuffer {
     bool preserveAccountChangeFrames = false,
   }) {
     final enforceBudget = !preserveAccountChangeFrames || _pendingRescans == 0;
-    bool fileLimitReached() => _files >= _fileLimit;
+    bool fileLimitReached() => _retainedFiles >= _fileLimit;
     if (enforceBudget) {
-      bool overBudget() => (_writer == null && fileLimitReached()) || _bytes + payload.length + 4 > maxBytes;
+      bool overBudget() => (_writer == null && fileLimitReached()) || _retainedBytes + payload.length + 4 > maxBytes;
       _refreshIfRefused(overBudget);
       if (overBudget()) return false;
     }
@@ -487,6 +550,14 @@ class MobileBatchBuffer {
       published = true;
       // publish persists the shared WAL index before removing the journal.
       if (await journal.exists()) await journal.delete();
+      // The file is the index's now: counted as published (or by the index's unacknowledged usage).
+      final size = wal.storageTotalBytes;
+      _files = _files > 0 ? _files - 1 : 0;
+      _bytes = _bytes > size ? _bytes - size : 0;
+      _publishedFiles++;
+      _publishedBytes += size;
+      _pendingPublishedAt = null;
+      _usageVersion++;
     }).catchError((Object _) {
       // Keep journal + bytes for recovery, and return to the live path.
       failed = true;
@@ -502,6 +573,17 @@ class MobileBatchBuffer {
   }
 
   Future<void> get pending => _pending;
+
+  /// Completes once no usage re-scan is running (a refusal starts one without waiting for it).
+  @visibleForTesting
+  Future<void> get rescanIdle async {
+    while (true) {
+      final active = _queuedRescan ?? _activeRescan;
+      if (active == null) return;
+      await active.catchError((Object _) {});
+    }
+  }
+
   bool get hasFrames => _writer != null;
 
   static const _batchAudioPrefix = 'audio_omimobilebatch';
