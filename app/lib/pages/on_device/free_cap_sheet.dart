@@ -1,14 +1,19 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/on_device/on_device_components.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/billing/superwall_service.dart';
 import 'package:omi/services/experiments/paywall_experiment.dart';
+import 'package:omi/services/experiments/superwall_gate.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/billing_price.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/pages/held_audio/allowance_block_observation.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -26,62 +31,119 @@ Future<FreeCapChoice?> showFreeCapSheet(
   BuildContext context, {
   UserSubscriptionResponse? subscription,
   UsageProvider? usage,
+  @visibleForTesting bool? superwallPlatformSupported,
+  @visibleForTesting bool Function(String key)? readSuperwallCached,
+  @visibleForTesting ValueListenable<String?>? settledIdentity,
 }) {
+  var popped = false;
+  final listenable = usage == null ? null : Listenable.merge([usage, SuperwallGate.stateRevision]);
   return showOmiSheet<FreeCapChoice>(
     context: context,
+    title: context.l10n.planChoiceRowSubtitle,
+    padding: EdgeInsets.zero,
     builder: (sheetContext) {
       FreeCapSheet sheet() => FreeCapSheet(
-            offer: usage == null ? null : freeCapUpgradeOffer(usage),
+            offer: usage == null
+                ? null
+                : freeCapUpgradeOffer(
+                    usage,
+                    superwallPlatformSupported: superwallPlatformSupported,
+                    readSuperwallCached: readSuperwallCached,
+                    settledIdentity: settledIdentity,
+                  ),
             loading: usage != null && freeCapPricesLoading(usage),
-            onChoice: (choice) => Navigator.of(sheetContext).pop(choice),
+            onChoice: (choice) {
+              if (popped || ModalRoute.of(sheetContext)?.isCurrent != true) return;
+              popped = true;
+              Navigator.of(sheetContext).pop(choice);
+            },
           );
       return AllowanceBlockObservation(
         subscription: subscription,
         source: AllowanceBlockShownSource.freeCap,
-        child: usage == null ? sheet() : ListenableBuilder(listenable: usage, builder: (_, __) => sheet()),
+        child: listenable == null ? sheet() : ListenableBuilder(listenable: listenable, builder: (_, __) => sheet()),
       );
     },
   );
 }
 
 /// The offer Upgrade opens: the price it starts on, and the free-trial length when that page sells a
-/// trial. A trial-eligible reader gets the trial paywall (Stripe: its own trial; Google Play: Play's
-/// trial for the yearly plan, on the trial page and the Play plans alike); anyone else gets the plans
-/// sheet's plain price. The paywall and the plans sheet both start on yearly (monthly only when there
-/// is no yearly price). Null until those prices have loaded.
+/// verified trial. A trial-eligible reader gets the trial paywall (Stripe: its own trial when not
+/// routed to Superwall; Google Play: Play's verified trial for the yearly plan); Superwall-routed
+/// readers keep the plain catalog price and `"Upgrade to Omi Pro"` because Superwall's remote
+/// paywall terms are not verified here. Null until those prices have loaded.
 typedef FreeCapOffer = ({PaywallPrice price, int? trialDays});
 
-FreeCapOffer? freeCapUpgradeOffer(UsageProvider usage) {
+FreeCapOffer? freeCapUpgradeOffer(
+  UsageProvider usage, {
+  @visibleForTesting bool? superwallPlatformSupported,
+  @visibleForTesting bool Function(String key)? readSuperwallCached,
+  @visibleForTesting ValueListenable<String?>? settledIdentity,
+}) {
+  final sub = usage.subscription?.subscription;
+  if (sub == null ||
+      sub.plan.isPaid ||
+      sub.plan.isUnknown ||
+      sub.cancelAtPeriodEnd ||
+      usage.subscription?.paymentIssue?.isTrialChargeDeclined == true ||
+      (usage.buysThroughPlay && !usage.playBilledPurchaser)) {
+    return null;
+  }
   final offer = PaywallOffer.forUsage(usage);
   final price = offer?.yearly ?? offer?.monthly;
   if (price == null) return null;
-  final eligible = usage.subscription?.trialEligible == true;
+  final eligible =
+      !usage.subscriptionStale && usage.subscription?.trialEligible == true && usage.subscription?.paymentIssue == null;
   final int? trialDays;
   if (usage.playBilledPurchaser) {
-    trialDays = eligible && (price.trialDays ?? 0) > 0 ? price.trialDays : null;
-  } else {
+    final playTrial = price.trialDisplay;
     trialDays =
-        eligible && PaywallExperiment.current.variant == PaywallVariant.trial ? TrialPaywallPage.trialDays : null;
+        eligible && playTrial != null && playTrial.isNotEmpty && (price.trialDays ?? 0) > 0 ? price.trialDays : null;
+  } else {
+    final superwallEligible = SuperwallGate.eligible(
+      showSubscriptionUI: usage.showSubscriptionUI,
+      paid: false,
+      trialEligible: eligible,
+      buysThroughPlay: usage.buysThroughPlay,
+      playBilledPurchaser: usage.playBilledPurchaser,
+      billingProviderUnknown: usage.billingProviderUnknown,
+      platformSupported: superwallPlatformSupported ?? SuperwallService.platformSupported,
+    );
+    final routesToSuperwall = superwallEligible &&
+        SuperwallGate.mayRouteToSuperwall(
+          SharedPreferencesUtil().uid,
+          readCached: readSuperwallCached,
+          identity: settledIdentity,
+        );
+    trialDays = !routesToSuperwall &&
+            eligible &&
+            price.interval == 'year' &&
+            PaywallExperiment.current.variant == PaywallVariant.trial
+        ? TrialPaywallPage.trialDays
+        : null;
   }
   return (price: price, trialDays: trialDays);
 }
 
 /// The reader's prices are still on their way (Play's offers for a Play-billed reader, the server
-/// catalog otherwise).
-bool freeCapPricesLoading(UsageProvider usage) =>
-    usage.billingProviderPending || (usage.playBilledPurchaser ? usage.playOffersLoading : usage.isLoadingPlans);
+/// catalog otherwise). Declined trial charges open the card portal directly, never waiting on plans.
+bool freeCapPricesLoading(UsageProvider usage) {
+  if (usage.subscription?.paymentIssue?.isTrialChargeDeclined == true) return false;
+  return usage.billingProviderPending || (usage.playBilledPurchaser ? usage.playOffersLoading : usage.isLoadingPlans);
+}
 
 /// Fetches the prices the sheet's offer line and the paywall behind Upgrade read, only when they are
 /// missing: Play's offers for a Play-billed reader, the server catalog otherwise.
 void loadFreeCapPrices(UsageProvider usage) {
+  if (usage.subscription?.paymentIssue?.isTrialChargeDeclined == true) return;
   if (usage.playBilledPurchaser) {
     if (usage.playOffers == null) usage.retryPlayOffers();
-  } else if (!usage.billingProviderUnknown && usage.availablePlans == null) {
+  } else if (!usage.billingProviderUnknown && !usage.buysThroughPlay && usage.availablePlans == null) {
     unawaited(usage.loadAvailablePlans());
   }
 }
 
-class FreeCapSheet extends StatelessWidget {
+class FreeCapSheet extends StatefulWidget {
   const FreeCapSheet({super.key, required this.onChoice, this.offer, this.loading = false});
 
   /// What Upgrade opens, from [freeCapUpgradeOffer]. Null: no line, except one held empty while
@@ -91,60 +153,92 @@ class FreeCapSheet extends StatelessWidget {
   final ValueChanged<FreeCapChoice> onChoice;
 
   @override
+  State<FreeCapSheet> createState() => _FreeCapSheetState();
+}
+
+class _FreeCapSheetState extends State<FreeCapSheet> {
+  bool _chosen = false;
+
+  void _choose(FreeCapChoice choice) {
+    if (_chosen || (widget.loading && choice == FreeCapChoice.upgrade)) return;
+    _chosen = true;
+    widget.onChoice(choice);
+  }
+
+  String _upgradeLabel(BuildContext context) {
+    final l10n = context.l10n;
+    final offer = widget.offer;
+    final trialDays = offer?.trialDays;
+    if (widget.loading || offer == null || trialDays == null || trialDays <= 0) {
+      return l10n.upgradeToPro;
+    }
+    final trialPrice = offer.price.trialDisplay;
+    if (trialPrice != null && trialPrice.isNotEmpty) {
+      return l10n.paywallTrialCta(trialPrice);
+    }
+    // Google Play prices carry Play's formatted display string; never invent an app-formatted zero.
+    if (offer.price.display != null) {
+      return l10n.upgradeToPro;
+    }
+    return l10n.paywallTrialCta(formatBillingPrice(0, offer.price.currency));
+  }
+
+  @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final offer = widget.offer;
     return SingleChildScrollView(
       padding: const EdgeInsets.only(bottom: OmiSpacing.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Semantics(header: true, child: Text(l10n.planChoiceRowSubtitle, style: OmiType.title2)),
-          const SizedBox(height: OmiSpacing.xs),
-          Text(l10n.freeCapBody, style: OmiType.callout.copyWith(color: OmiColors.textSecondary, height: 1.4)),
-          const SizedBox(height: OmiSpacing.lg),
-          Container(
-            key: const Key('free_cap_pro'),
-            padding: const EdgeInsets.all(OmiSpacing.md),
-            decoration: BoxDecoration(
-              color: OmiColors.surface2,
-              borderRadius: OmiRadius.lgAll,
-              border: Border.all(color: OmiColors.textPrimary, width: 2),
-            ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(l10n.omiProPlanName, style: OmiType.headline),
-                const SizedBox(height: OmiSpacing.sm),
-                for (final line in [l10n.freeCapProUnlimited, l10n.freeCapProAccuracy, l10n.freeCapProWaiting])
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: OmiSpacing.xs),
-                    child: Row(
-                      children: [
-                        Icon(Icons.check, size: 16, color: OmiColors.textPrimary),
-                        const SizedBox(width: OmiSpacing.sm),
-                        Expanded(child: Text(line, style: OmiType.subhead)),
-                      ],
+                Text(l10n.freeCapBody, style: OmiType.callout.copyWith(color: OmiColors.textSecondary, height: 1.4)),
+                const SizedBox(height: OmiSpacing.lg),
+                Column(
+                  key: const Key('free_cap_pro'),
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(l10n.omiProPlanName, style: OmiType.headline),
+                    const SizedBox(height: OmiSpacing.sm),
+                    for (final line in [l10n.freeCapProUnlimited, l10n.freeCapProAccuracy, l10n.freeCapProWaiting])
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: OmiSpacing.xs),
+                        child: Row(
+                          children: [
+                            Icon(Icons.check, size: 16, color: OmiColors.textPrimary),
+                            const SizedBox(width: OmiSpacing.sm),
+                            Expanded(child: Text(line, style: OmiType.subhead)),
+                          ],
+                        ),
+                      ),
+                    const SizedBox(height: OmiSpacing.sm),
+                    OmiButton(
+                      key: const Key('free_cap_upgrade'),
+                      label: _upgradeLabel(context),
+                      expand: true,
+                      maxLines: null,
+                      isLoading: widget.loading,
+                      onPressed: () => _choose(FreeCapChoice.upgrade),
                     ),
-                  ),
-                const SizedBox(height: OmiSpacing.sm),
-                OmiButton(
-                  key: const Key('free_cap_upgrade'),
-                  label: l10n.upgradeToPro,
-                  expand: true,
-                  onPressed: () => onChoice(FreeCapChoice.upgrade),
+                    if (offer != null || widget.loading) ...[
+                      const SizedBox(height: OmiSpacing.xs),
+                      ExcludeSemantics(
+                        excluding: offer == null || widget.loading,
+                        child: Text(
+                          offer == null || widget.loading ? '' : _offerLabel(context, offer),
+                          key: const Key('free_cap_price'),
+                          textAlign: TextAlign.center,
+                          style: OmiType.footnote,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
-                if (offer != null || loading) ...[
-                  const SizedBox(height: OmiSpacing.xs),
-                  ExcludeSemantics(
-                    excluding: offer == null,
-                    child: Text(
-                      offer == null ? '' : _offerLabel(context, offer!),
-                      key: const Key('free_cap_price'),
-                      textAlign: TextAlign.center,
-                      style: OmiType.footnote,
-                    ),
-                  ),
-                ],
               ],
             ),
           ),
@@ -156,7 +250,7 @@ class FreeCapSheet extends StatelessWidget {
                 leading: Icon(onDevicePhoneIcon),
                 title: l10n.onDeviceTranscribeOnPhone,
                 subtitle: l10n.freeCapPhoneSubtitle,
-                onTap: () => onChoice(FreeCapChoice.transcribeOnPhone),
+                onTap: () => _choose(FreeCapChoice.transcribeOnPhone),
               ),
             ],
           ),

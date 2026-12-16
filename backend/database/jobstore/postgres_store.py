@@ -60,6 +60,7 @@ from config import batch_pipeline_protected_share as protected_share
 
 import database.jobstore.codec as codec
 from database.jobstore.connection import Pool, sql
+from utils.batch_pipeline.input_retention import sync_input_age_deleted
 
 # Mirrors the recovery protocol's state names without binding to its enum.
 # Shared queue predicates above already load Firestore types, but create no client.
@@ -162,7 +163,10 @@ class PostgresTransaction:
         if table == 'conversations':
             raise ValueError('conversation admission requires a field patch, never a document set')
         self.store.require_table(table)
-        self.writes[(table, key)] = deepcopy(value)
+        copied = deepcopy(value)
+        if table == 'jobs':
+            sync_input_age_deleted(copied)
+        self.writes[(table, key)] = copied
 
     def patch(self, table: str, key: str, fields: dict) -> None:
         outbox.validate_batch_patch(table, fields)

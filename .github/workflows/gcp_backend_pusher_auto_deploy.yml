@@ -37,6 +37,7 @@ on:
       - 'backend/Dockerfile.roles'
       - '.dockerignore'
       - 'backend/scripts/**'
+      - 'backend/cloud-run-guard.json'
       # The composed manifest carries the Pusher runtime projection that
       # admission compares semantically, and its composer writes it.
       - 'backend/deploy/runtime_env.yaml'
@@ -400,4 +401,4 @@ jobs:
           retention-days: 30
 
       - name: Show Output
-        run: echo "Pusher deployed and semantically qualified in development; production still requires a protected attributable-canary receipt"
+        run: echo "Pusher deployed and semantically qualified in development"

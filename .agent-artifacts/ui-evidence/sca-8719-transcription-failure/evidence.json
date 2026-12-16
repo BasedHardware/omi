@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "002-mobile-ios-activity-failed-before-tap.png",
+      "platform": "mobile-ios",
+      "description": "Activity shows Not transcribed yet without Try Again on the server's failed transcription state.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

@@ -17,8 +17,8 @@ starts, before any environment job.
 
 A prod build-only run of gcp_backend.yml writes no prod surface and takes its own
 per-commit build group, not `prod-train` (David, 2026-12-01). The immutable Go image
-publishes (listend-image-only, workerd-image-only) do the same per artifact and commit
-(David, 2026-12-12). Their run titles say `prod <mode> ... lock=build`, so they are not
+publishes (listend-image-only, workerd-image-only, apid-image-only) do the same per artifact
+and commit (David, 2026-12-12). Their run titles say `prod <mode> ... lock=build`, so they are not
 holders when they run main's workflow.
 
 The ramp controller (contract (g), lane 6) must refuse while `held` is true or
@@ -80,7 +80,7 @@ RUN_URL = re.compile(r'/actions/runs/(\d+)')
 # The run title's lock label comes from the same mode test as the concurrency group, so any source value
 # (even one the workflow later rejects) takes the build group, not prod-train.
 BUILD_ONLY_TITLE = re.compile(
-    r'Deploy Backend \(prod (?:build-only|listend-image-only|workerd-image-only) service=\S+ source=\S* lock=build '
+    r'Deploy Backend \(prod (?:build-only|listend-image-only|workerd-image-only|apid-image-only) service=\S+ source=\S* lock=build '
 )
 EXIT_FREE, EXIT_UNKNOWN, EXIT_HELD = 0, 1, 10
 RUN_PAGE_SIZE, MAX_RUN_PAGES = 100, 10

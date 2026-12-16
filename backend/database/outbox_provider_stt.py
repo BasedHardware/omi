@@ -26,7 +26,7 @@ from google.cloud.firestore_v1 import FieldFilter
 from config.batch_pipeline_retention import LIFECYCLE_SECONDS
 from config.policy import sweep_age
 from database.outbox import Claim, EnqueueResult, OutboxKind, Outcome, SweepCounts
-from utils.batch_pipeline.input_retention import invalid_staged_clock, staged_enqueue
+from utils.batch_pipeline.input_retention import age_deleted, invalid_staged_clock, staged_enqueue
 from utils.observability.queue_flow import record_queue_rows
 from utils.observability.sweep_age import skip_ancient
 
@@ -36,6 +36,7 @@ _TOKEN = re.compile('[0-9a-f]{32}')
 OPEN, CLOSED = 'open', 'closed'
 TASK_PREFIX = 'pst'
 OUTBOX_SUFFIX = '_provider_stt_outbox'
+HOLD_REASONS = ('funding_hold', 'vendor_hold')
 RUNNING_RECOVERY_PAGE_SIZE = 25
 # Held jobs are cheap to page (one field read each); 100 per two-minute pass rotates ~3,000 holds an hour.
 HELD_RECOVERY_PAGE_SIZE = 100
@@ -93,14 +94,16 @@ def _held_overdue(job: Mapping[str, Any], now: float) -> bool:
 
 
 def _held_inside_retention(job: Mapping[str, Any], now: float) -> bool:
-    """The staged audio is provably inside the lifecycle, by the input-retention contract's staging clock.
+    """The staged audio is provably kept, or inside the lifecycle by the input-retention contract's staging clock.
 
     ``staged_enqueue`` prefers ``audio_staged_at`` and falls back to the legacy enqueue time; an invalid staging
-    clock, audio outside the staging bucket, or audio staged at or past the lifecycle is not provable, so the hold
-    is left for its owner's expiry instead of re-armed.
+    clock, audio outside the staging bucket, or ``session-staging/`` audio at or past the lifecycle is not provable,
+    so the hold is left for its owner's expiry instead of re-armed.
     """
     staged = staged_enqueue(dict(job))
-    return not invalid_staged_clock(dict(job)) and staged is not None and now - staged < LIFECYCLE_SECONDS
+    if invalid_staged_clock(dict(job)) or staged is None:
+        return False
+    return not age_deleted(dict(job)) or now - staged < LIFECYCLE_SECONDS
 
 
 def _held_recoverable(job: Mapping[str, Any], now: float) -> bool:
@@ -114,7 +117,7 @@ def _rearm_wake(row: Row, now: float) -> Row:
 def _flow_events(old: Row | None, new: Row | None) -> tuple[str, ...]:
     def membership(row):
         if row and row.get('state') == OPEN:
-            return 'parked' if row.get('deferred_reason') in ('funding_hold', 'vendor_hold') else 'live'
+            return 'parked' if row.get('deferred_reason') in HOLD_REASONS else 'live'
         return None
 
     before, after = membership(old), membership(new)
@@ -382,6 +385,7 @@ class FirestoreProviderSttOutbox:
         def rearm(old: Row | None) -> tuple[Row | None, Row | None]:
             if not _holds(old, claim):
                 return old, None
+            reason_key = reason[:40]
             row = {
                 **old,  # type: ignore[dict-item]
                 'due_at': available_at,
@@ -389,8 +393,10 @@ class FirestoreProviderSttOutbox:
                 'woken_at': now,
                 'lease_token': None,
                 'lease_until': 0.0,
-                'deferred_reason': reason[:40],
+                'deferred_reason': reason_key,
             }
+            if reason_key in HOLD_REASONS or old.get('deferred_reason') in HOLD_REASONS or old.get('hold_retained'):  # type: ignore[union-attr]
+                row['hold_retained'] = True
             return row, row
 
         row = self._mutate(claim.row_id, rearm, deferred_visit=True)
@@ -434,7 +440,12 @@ class FirestoreProviderSttOutbox:
                     continue
                 if not _ready_to_rewake(row, now):
                     continue
-                if skip_ancient(row, 'provider-stt', now=now):
+                # A hold's audio is kept, so its lost wake is recovered at any age (#27930).
+                if (
+                    row.get('deferred_reason') not in HOLD_REASONS
+                    and not row.get('hold_retained')
+                    and skip_ancient(row, 'provider-stt', now=now)
+                ):
                     continue
                 if row.get('lease_token'):
                     expired += 1
@@ -560,6 +571,12 @@ class FirestoreProviderSttOutbox:
             # Keep its open obligation's history even when created_at is beyond the normal age gate.
             if row is not None and row.get('state') == OPEN:
                 fresh = _rearm_wake(row, now)
+                if (
+                    job.get('state') in {'vendor_held', 'provider_running'}
+                    and staged_enqueue(dict(job)) is not None
+                    and not age_deleted(dict(job))
+                ):
+                    fresh['hold_retained'] = True
             else:
                 fresh = _new_row(row_id, owner, now, job.get('policy_id'), now)
             transaction.set(outbox_ref, fresh)

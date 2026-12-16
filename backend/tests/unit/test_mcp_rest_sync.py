@@ -24,7 +24,7 @@ import importlib
 import sys
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import os
 
@@ -35,6 +35,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from database import voice_chat_wake
 from routers import mcp as rest
 from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.handlers import action_items as action_items_handler
@@ -411,6 +412,10 @@ def client(monkeypatch):
     app.include_router(rest.router)
     app.dependency_overrides[rest.get_uid_with_mcp_action_items_read] = lambda: UID
     app.dependency_overrides[rest.get_uid_with_mcp_conversations_read] = lambda: UID
+    app.dependency_overrides[rest.get_uid_with_mcp_conversations_list_read] = lambda: UID
+    app.dependency_overrides[rest.get_auth_with_mcp_conversations_read] = lambda: SimpleNamespace(
+        uid=UID, app_id="mcp-api", key_id="mcp-key", scopes=["conversations.read"]
+    )
     app.dependency_overrides[rest.get_uid_with_mcp_chat_read] = lambda: UID
     app.dependency_overrides[rest.get_uid_with_mcp_screen_activity_read] = lambda: UID
     app.dependency_overrides[rest.get_mcp_memory_default_memory_read_context] = lambda: SimpleNamespace(uid=UID)
@@ -1419,8 +1424,6 @@ def test_transcript_speaker_lookup_uses_shared_budget_and_resumes(monkeypatch, c
 
 
 def test_chat_wait_honors_scope_after_wait(client, monkeypatch):
-    from unittest.mock import AsyncMock
-    from database import voice_chat_wake
     import dependencies
 
     outcome = AsyncMock(return_value=('99-0', ['voice-id']))
@@ -1437,3 +1440,19 @@ def test_chat_wait_honors_scope_after_wait(client, monkeypatch):
     outcome.return_value = ('99-0', [])
     assert client.get('/v1/mcp/chat/wait').json()['message_ids'] == []
     assert client.get('/v1/mcp/chat/wait?after=other-account').status_code == 422
+
+
+def test_chat_wait_closed_redis_transport_returns_retryable_503(client, monkeypatch):
+    redis = MagicMock()
+    connection_client = redis.client.return_value.__aenter__.return_value
+    connection_client.connection = None
+    error = RuntimeError(
+        'unable to perform operation on <TCPTransport closed=True reading=False 0x1234>; the handler is closed'
+    )
+    redis.eval = connection_client.eval = AsyncMock(side_effect=error)
+    monkeypatch.setattr(voice_chat_wake, 'get_async_redis_client', AsyncMock(return_value=redis))
+    response = TestClient(client.app, raise_server_exceptions=False).get('/v1/mcp/chat/wait')
+
+    assert response.status_code == 503
+    assert response.headers['Retry-After'] == '5'
+    assert response.json() == {'detail': 'Voice wake temporarily unavailable'}

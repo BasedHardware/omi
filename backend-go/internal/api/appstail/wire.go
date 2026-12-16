@@ -36,6 +36,7 @@ func persona(d data, adminView bool) data {
 			"setup_instructions_file_path": nil, "is_instructions_url": true, "auth_steps": []any{},
 			"app_home_url": nil, "actions": []any{}, "chat_tools_manifest_url": nil,
 			"chat_messages_enabled": false, "chat_messages_target": "app", "chat_messages_notify": false, "mcp_server_url": nil,
+			"mcp_sign_in_required": false,
 		})
 	}
 	for i, t := range list(result["chat_tools"]) {

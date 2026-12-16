@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import fakeredis
 import pytest
+from prometheus_client import REGISTRY
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from google.cloud.firestore_v1.transforms import Increment
@@ -811,6 +812,57 @@ def test_failed_writer_end_leaves_persistent_fence(env, monkeypatch):
     assert users.get_user_subscription('u').plan == PlanType.operator
     assert users.get_user_subscription('u').plan == PlanType.operator
     assert len(env[0].reads) == 3
+
+
+@pytest.mark.parametrize('dedupe', [False, True])
+@pytest.mark.parametrize('grace,reason', [(False, 'plan_allowance_exhausted'), (True, 'admitted')])
+async def test_default_monthly_credits_shadow_real_funding_without_an_extra_read(
+    env, monkeypatch, dedupe, grace, reason
+):
+    store, _ = env
+    monkeypatch.delenv('CLOUD_ADMISSION_GATE_ENABLED', raising=False)
+    monkeypatch.setenv('CAPTURE_COVERAGE_MODE', 'serve')
+    monkeypatch.delenv('SUBSCRIPTION_LAUNCH_DATE', raising=False)
+    monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'false')
+    if dedupe:
+        enable(monkeypatch, 'request_read_dedupe')
+    if grace:
+        start = int(time.time()) - 1
+        store.docs['users/u']['cloud_admission_grace'] = {
+            'invoice_id': 'synthetic',
+            'started_at': start,
+            'expires_at': start + 172800,
+            'consumed_at': None,
+        }
+
+    def count():
+        return REGISTRY.get_sample_value('omi_cloud_admission_shadow_total', {'reason': reason}) or 0
+
+    before = count()
+    scope = cache.request_read_scope()
+    await anext(scope)
+    try:
+        assert subscription.has_transcription_credits('u', source='omi')
+    finally:
+        await scope.aclose()
+    assert count() == before + 1
+    assert len(store.reads) == (1 if dedupe else 2)
+    assert not store.writes
+
+
+def test_default_shadow_never_guesses_basic_funding_or_rereads_injected_facts(env, monkeypatch):
+    monkeypatch.delenv('CLOUD_ADMISSION_GATE_ENABLED', raising=False)
+    record = Mock()
+    monkeypatch.setattr(subscription, 'record_cloud_admission_shadow', record)
+    answer = subscription.resolve_transcription_allowance(
+        'u',
+        subscription=subscription.get_default_basic_subscription(),
+        byok_active=False,
+        usage={'transcription_seconds': 5},
+    )
+    assert answer.managed and answer.remaining_seconds == 17995
+    record.assert_called_once_with('unknown')
+    assert not env[0].reads and not env[0].writes
 
 
 def test_usage_allowance_exhausts_immediately_after_write(env, monkeypatch):

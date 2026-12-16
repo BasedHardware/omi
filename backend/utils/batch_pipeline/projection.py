@@ -58,6 +58,7 @@ from utils.batch_pipeline.projection_sweep_shadow import SweepShadow
 from utils.batch_pipeline.projection_finish_page import FinishPage
 from utils.batch_pipeline.projection_stock_pace import StockPace
 from utils.batch_pipeline.projection_disposition import persist_disposition, mirror_assignment, settle_deleted
+from utils.batch_pipeline import missing_target_placement
 from utils.batch_pipeline.projection_park import park_head, park_reason, project_racer_alias
 from utils.batch_pipeline.projection_prefetch import NativeAudioPending
 from utils.batch_pipeline.projection_privacy import PRIVACY_HELD, settle_refusals
@@ -84,8 +85,13 @@ from utils.batch_pipeline.projection_hold_policy import quarantines_assignment_c
 from database.batch_pipeline_projection_claim import projection_claim
 from utils.batch_pipeline.scheduler import owner_key
 from utils.batch_pipeline.voice_evidence import prepare as prepare_voice_evidence
-from utils.batch_pipeline.projection_segments import projection_segments, projection_strict_spans
+from utils.batch_pipeline.projection_segments import (
+    ProjectionSegmentOverCap,
+    projection_segments,
+    projection_strict_spans,
+)
 from utils.batch_pipeline.realtime_webhooks import dispatch_batch_realtime_webhooks
+from utils.batch_pipeline.word_validation import BatchValidationError, ValidationReason
 from utils.sync.assignment_errors import (
     SyncAssignmentConflict,
     SyncAssignmentSuperseded,
@@ -679,7 +685,9 @@ class Projector:
             except SyncAssignmentConflict as error:
                 if not quarantines_assignment_conflict(error, job, now=self.clock()):
                     raise
-                receipt = persist_disposition(session, quarantined=True, hold_reason='conflict')
+                receipt = persist_disposition(
+                    session, quarantined=True, hold_reason='conflict', conflict_subtype=error.subtype
+                )
                 if receipt.get('state') == 'quarantined':
                     log_conflict_hold(error)
             except BatchPrivacyBlocked as error:
@@ -717,7 +725,9 @@ class Projector:
                 return None
             span = (int(part.capture_at), int(part.capture_at + max(float(word['timestamp'][1]) for word in words)))
             future = db_executor.submit(
-                carry_read_origin(conversations_db.get_closest_conversation_to_timestamps), binding.owner_id, *span
+                carry_read_origin(conversations_db.get_closest_fenced_conversation_to_timestamps),
+                binding.owner_id,
+                *span,
             )
         except Exception:
             return None
@@ -1075,10 +1085,37 @@ class Projector:
             binding, item.segment_id, index, part, assigned, receipt, job, entry, self.clock()
         )
 
+    def _resolve_part_context(self, item, part, binding, manifest, policy):
+        from utils.batch_pipeline.context import ResolvedContext, resolve_context
+
+        context = ResolvedContext(binding.target_conversation_id)
+        if manifest is not None and item.requires_compute_admission:
+            with projection_phase('context', policy, unit_key=item.segment_id):
+                context = resolve_context(
+                    item,
+                    binding,
+                    manifest,
+                    self.store.client,
+                    projection_item=part,
+                    require_lineage_fence=self.require_lineage_fence,
+                )
+        # A target the resolver discovered (not the intake's own binding, not a
+        # record unit, not a repair under a proven lineage fence) may be dropped
+        # in-transaction when recording policy denies it. No read here: the
+        # assignment transaction already loads the row.
+        discovered_target = (
+            not binding.record_origin
+            and not binding.native_record
+            and not self.require_lineage_fence
+            and context.target_id is not None
+            and context.target_id != binding.target_conversation_id
+        )
+        return context, discovered_target
+
     def assign_parts(self, item, entry, binding, *, finish=True, policy=None, hint=None, job=None):
         policy = policy or self.store.policy(item.segment_id)
-        from database.conversations import get_closest_conversation_to_timestamps
-        from utils.batch_pipeline.context import ResolvedContext, resolve_context, require_repair_manifest
+        from database.conversations import get_closest_fenced_conversation_to_timestamps
+        from utils.batch_pipeline.context import require_repair_manifest
         from utils.batch_pipeline.projection_parts import split_result
 
         try:
@@ -1158,17 +1195,7 @@ class Projector:
                     and item.capture_time_trust != 'untrusted'
                 ):
                     pending_candidate = self._start_candidate(binding, part, part_payload)
-                context = ResolvedContext(binding.target_conversation_id)
-                if manifest is not None and item.requires_compute_admission:
-                    with projection_phase('context', policy, unit_key=item.segment_id):
-                        context = resolve_context(
-                            item,
-                            binding,
-                            manifest,
-                            self.store.client,
-                            projection_item=part,
-                            require_lineage_fence=self.require_lineage_fence,
-                        )
+                context, discovered_target = self._resolve_part_context(item, part, binding, manifest, policy)
                 frame_spans: list[int] | None = None
                 if not part_payload['words']:
                     receipt = session.persist_empty()
@@ -1201,6 +1228,8 @@ class Projector:
                         incoming['_batch_redrive_target'] = True
                     if context.binding_reason is not None and context.target_id:
                         incoming['_sync_lineage_binding'] = context.binding_reason
+                    if discovered_target:
+                        incoming['_sync_discovered_target'] = True
                     if context.lineage_eligible:
                         incoming['_sync_lineage_eligible'] = True
                     from utils.capture.batch_coverage import admit_projection, record_projection
@@ -1227,7 +1256,7 @@ class Projector:
                             deadline = hint.deadline if hint is not None else None
                             found, candidate = self._parallel_candidate(pending_candidate, span, deadline)
                             if not found:
-                                candidate = get_closest_conversation_to_timestamps(binding.owner_id, *span)
+                                candidate = get_closest_fenced_conversation_to_timestamps(binding.owner_id, *span)
                     if not incoming['transcript_segments']:
                         receipt = session.persist_empty()
                     else:
@@ -1243,7 +1272,13 @@ class Projector:
                         if ends is not None:
                             incoming[v3_manual_cuts.ATTACH_KEY] = ends
                         try:
-                            assigned = (self.assign_conversation or conversations_db.assign_sync_conversation)(
+                            assigned = missing_target_placement.assign_or_place(
+                                self.assign_conversation or conversations_db.assign_sync_conversation,
+                                binding,
+                                job,
+                                entry,
+                                self,
+                            )(
                                 binding.owner_id,
                                 incoming,
                                 target_id=context.target_id,
@@ -1254,10 +1289,12 @@ class Projector:
                                 after_assign=persisted,
                                 retry_contention=policy.projection_contention,
                                 timing=policy.projection_timing,
+                                exclude_recording_denied=True,
                                 **self._index_options(hint),
                             )
                         finally:
                             incoming.pop(v3_manual_cuts.ATTACH_KEY, None)
+                            incoming.pop('_sync_discovered_target', None)
                             self._mirror_assignment(session)
                         v3_triggers.committed_sync_assignment(binding.owner_id, assigned[0])
                         incoming.pop('_sync_lineage_eligible', None)
@@ -1293,7 +1330,9 @@ class Projector:
             except SyncAssignmentConflict as error:
                 if not quarantines_assignment_conflict(error, job, now=self.clock()):
                     raise
-                receipt = persist_disposition(session, quarantined=True, hold_reason='conflict')
+                receipt = persist_disposition(
+                    session, quarantined=True, hold_reason='conflict', conflict_subtype=error.subtype
+                )
                 if receipt.get('state') == 'quarantined':
                     log_conflict_hold(error)
             except BatchPrivacyBlocked as error:
@@ -1328,7 +1367,12 @@ class Projector:
         assignment conflict: quarantine receipt, watermark advance, recovery
         owns the unit, audio retained."""
         session = session or self.store.session(item.segment_id, binding, self.clock(), policy=policy)
-        receipt = persist_disposition(session, quarantined=True, hold_reason='payload_contract')
+        hold_reason = 'payload_contract'
+        if isinstance(error, ProjectionSegmentOverCap):
+            hold_reason = 'segment_over_cap'
+        elif isinstance(error, BatchValidationError) and error.reason == ValidationReason.WORD_CLOCK.value:
+            hold_reason = 'transcript_clock'
+        receipt = persist_disposition(session, quarantined=True, hold_reason=hold_reason)
         logger.warning(
             'event=batch_projection action=assignment outcome=payload_contract_quarantined exception_type=%s%s',
             error_type(error),

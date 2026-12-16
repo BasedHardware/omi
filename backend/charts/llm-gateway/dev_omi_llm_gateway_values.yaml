@@ -195,6 +195,10 @@ startupProbe:
 autoscaling:
   enabled: false
 
+# Dev runs one replica; a minAvailable 1 PDB would block node drains.
+podDisruptionBudget:
+  enabled: false
+
 nodeSelector: {}
 tolerations: []
 affinity: {}

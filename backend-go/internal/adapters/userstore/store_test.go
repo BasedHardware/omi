@@ -32,7 +32,7 @@ func TestLanguageAndProfileReadThroughShell(t *testing.T) {
 		t.Fatal(err)
 	}
 	u := users.Unit(users.Ports{Store: userstore.New(bench.Store, nil, "", nil), Clock: clock.System{}})
-	handler := apitest.Open(t, u, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}}).Handler()
+	handler := apitest.Open(t, u, apitest.Deps{ActivityHook: apitest.IgnoreActivity, Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}}).Handler()
 	for _, check := range []struct{ method, path, body, want string }{
 		{"PATCH", "language", `{"language":"Japanese"}`, `"status":"ok"`},
 		{"GET", "transcription-preferences", "", `"vocabulary":["sample"]`},
@@ -139,7 +139,7 @@ func TestLegacySettingsThroughShell(t *testing.T) {
 	bench := docstoretest.Open(t)
 	const uid = "uid-test-legacy-settings"
 	u := users.Unit(users.Ports{Store: userstore.New(bench.Store, nil, "", nil), Clock: clock.System{}})
-	handler := apitest.Open(t, u, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}}).Handler()
+	handler := apitest.Open(t, u, apitest.Deps{ActivityHook: apitest.IgnoreActivity, Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}}).Handler()
 	for _, tc := range []struct {
 		fields     map[string]any
 		path, want string
@@ -167,7 +167,7 @@ func TestConsentGrantAndRevokeThroughShell(t *testing.T) {
 	bench := docstoretest.Open(t)
 	const uid = "uid-test-consent-roundtrip"
 	u := users.Unit(users.Ports{Store: userstore.New(bench.Store, nil, "", nil), Clock: clock.System{}})
-	handler := apitest.Open(t, u, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}}).Handler()
+	handler := apitest.Open(t, u, apitest.Deps{ActivityHook: apitest.IgnoreActivity, Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}}).Handler()
 	for _, tc := range []struct{ method, body, want string }{
 		{"PUT", `{"enabled":true,"disclosure_accepted":true}`, `"enabled":true`},
 		{"GET", "", `"enabled":true`},

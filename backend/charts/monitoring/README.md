@@ -426,7 +426,7 @@ The adapter translates Prometheus queries into K8s metrics APIs so HPAs can scal
 | `diarizer_request_latency_p99` | Stackdriver ILB histogram | diarizer HPA |
 | `omi_diarization_v2_queue_depth_max` | maximum ready batch-pod queue depth | diarizer-batch HPA |
 | `backend_listen_response_code_500` | Stackdriver LB counter | backend-listen HPA |
-| `backend_listen_requests_per_pod` | Stackdriver LB counter of successful upgrades (`response_code="101"`) / replica count | backend-listen HPA |
+| `backend_listen_requests_per_pod` | Stackdriver LB counter, all response codes / replica count (dev: `response_code="101"` only) | backend-listen HPA |
 | `engine_active_requests_stt_streaming` | DG engine gauge | DG engine HPA |
 | `engine_active_requests_stt_batch` | DG engine gauge | DG engine HPA |
 | `engine_active_requests_tts_batch` | DG engine gauge | DG engine HPA |
@@ -726,6 +726,17 @@ missing Helm ownership, and verify the deployed Helm rollback manifest retains
 all live rules. The linked prerequisite documents these remaining live HOLDs.
 The prod NLLB external rule is intentionally absent: the live NLLB HPA uses CPU,
 and adding a metric should be a separate reviewed change.
+
+**Agent-runnable path (SCA-8856):** dispatch `Deploy Cloud Run Metrics Egress`
+from `main` with `adapter_only=true`. As `omi-ci-monitoring-prod@` it captures
+the live ConfigMap, Deployment and APIServices plus the deployed Helm revision,
+runs `diff_prod_adapter.py --require-live-config` on that revision's stored
+manifest and `diff_prod_adapter.py` on the chart 4.14.2 render, writes the prior
+revision and rollback command to the run summary, then runs the atomic
+`helm upgrade` and reads back the Listen rule, metric and HPA. Every other job
+skips. Roll back with `adapter_rollback_revision=<revision>` from that summary.
+The gates hold on a missing APIService, unreviewed rule drift or unadopted Helm
+ownership; adoption itself stays a reviewed manual step.
 
 ### Grafana Dashboards
 

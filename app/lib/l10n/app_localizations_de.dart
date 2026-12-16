@@ -295,7 +295,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String mergeConversationsMessage(int count) {
-    return 'Dies wird $count Unterhaltungen zu einer zusammenfassen. Alle Inhalte werden zusammengeführt und neu generiert.';
+    return 'Dies wird $count Unterhaltungen zu einer zusammenfassen. Die ursprünglichen Unterhaltungen werden gelöscht und können nicht wiederhergestellt werden.';
   }
 
   @override
@@ -7696,6 +7696,9 @@ class AppLocalizationsDe extends AppLocalizations {
   String mcpServerConnected(int count) {
     return '$count Tools erfolgreich verbunden';
   }
+
+  @override
+  String get mcpSignInNeeded => 'Für diese Verbindung ist eine neue Anmeldung nötig.';
 
   @override
   String get mcpConnectionFailed => 'Verbindung zum MCP-Server fehlgeschlagen';
@@ -16065,7 +16068,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi nimmt gerade eine Unterhaltung auf. Beende sie zuerst und komm dann zurück, um Omi deine Stimme beizubringen.';
+      'Omi nimmt gerade eine Unterhaltung auf. Öffne sie ganz oben auf „Start“ und tippe auf „Unterhaltung beenden“. Komm dann zurück, um Omi deine Stimme beizubringen.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16529,6 +16532,13 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get voiceProfileEndAndTeach => 'Unterhaltung beenden und beibringen';
+
+  @override
+  String get voiceProfileOmiPaused =>
+      'Dein Omi ist pausiert. Setze die Aufnahme fort, um Omi deine Stimme beizubringen.';
+
+  @override
+  String get voiceProfileCouldNotResume => 'Die Aufnahme konnte nicht fortgesetzt werden. Versuche es noch einmal.';
 
   @override
   String get voiceProfileCouldNotEnd => 'Die Unterhaltung konnte nicht beendet werden. Versuche es noch einmal.';
@@ -17326,6 +17336,58 @@ class AppLocalizationsDe extends AppLocalizations {
       'Gern. Freitag um 10 ist frei. Rufen Sie bis Mittwoch an, dann halten wir den Termin für Sie frei.';
 
   @override
+  String phoneOnlySavePreparing(int done, int total) {
+    final intl.NumberFormat doneNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String doneString = doneNumberFormat.format(done);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+
+    return 'Vorbereitung $doneString von $totalString';
+  }
+
+  @override
+  String phoneOnlySavePartial(int saved, int total, int failed) {
+    final intl.NumberFormat savedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String savedString = savedNumberFormat.format(saved);
+    final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String totalString = totalNumberFormat.format(total);
+    final intl.NumberFormat failedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String failedString = failedNumberFormat.format(failed);
+
+    return '$savedString von $totalString Dateien gespeichert. $failedString konnten nicht gelesen werden.';
+  }
+
+  @override
+  String phoneOnlySaveNoSpace(int gigabytes) {
+    final intl.NumberFormat gigabytesNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String gigabytesString = gigabytesNumberFormat.format(gigabytes);
+
+    return 'Nicht genug freier Speicher. Zum Speichern dieser Audiodateien werden etwa $gigabytesString GB benötigt.';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Aufnahmen können deinem Konto nicht zugeordnet werden',
+      one: '1 Aufnahme kann deinem Konto nicht zugeordnet werden',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneOnlySaveUnmatchedMessage(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Sie stammen möglicherweise von einem anderen Konto, das auf diesem Telefon verwendet wurde.',
+      one: 'Sie stammt möglicherweise von einem anderen Konto, das auf diesem Telefon verwendet wurde.',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get phoneOnlyDownloadAll => 'Alle herunterladen';
 
   @override
@@ -17572,4 +17634,10 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekt';
+
+  @override
+  String get syncDetailsWaitingToUpload => 'Wartet auf Upload';
+
+  @override
+  String get syncDetailsOnDeviceOnly => 'Nur auf dem Gerät';
 }

@@ -246,6 +246,11 @@ overlay:
           secret:
             name: dev-omi-backend-secrets
             key: SONIOX_API_KEY
+        # SCA-8182: optional ref; absent until the Secret Manager key is provisioned.
+        PUSHER_SHARED_SECRET:
+          secret:
+            name: dev-omi-backend-secrets
+            key: PUSHER_SHARED_SECRET
         GOOGLE_MAPS_API_KEY:
           secret:
             name: dev-omi-backend-secrets
@@ -536,6 +541,12 @@ overlay:
             value: 'projects/based-hardware-dev/locations/us-central1/keyRings/object-lake/cryptoKeys/space-deks'
           BUCKET_SCREEN_FRAMES:
             value: based-hardware-prod-screen-frames
+          BUCKET_CHAT_FILES:
+            value: ''
+          BUCKET_MEMORIES_RECORDINGS:
+            value: ''
+          BUCKET_OMIGLASS:
+            value: ''
           TRANSCRIPTION_SHADOW_ENABLED:
             value: 'false'
             category: rollout

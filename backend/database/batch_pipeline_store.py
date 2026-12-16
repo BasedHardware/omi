@@ -60,7 +60,15 @@ from database.batch_pipeline_transaction_labels import (
     pull_operation as pull_operation,
 )
 from utils.sync.stage import collection_name
-from utils.batch_pipeline.input_retention import held_input_leg, invalid_staged_clock, staged_enqueue
+from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
+from utils.batch_pipeline.input_retention import (
+    INPUT_AGE_DELETED_FIELD,
+    age_deleted,
+    held_input_leg,
+    invalid_staged_clock,
+    staged_enqueue,
+    sync_input_age_deleted,
+)
 from utils.observability.fallback import record_fallback
 
 # Every state an obligation can drain from. Assignment needs only ``pending``;
@@ -183,6 +191,20 @@ class FirestoreTransaction:
             )
         return self.client.collection(f'{self.namespace}_{table}').document(key)
 
+    def _prefetch(self, table: str, keys) -> None:
+        """Populate this snapshot's point-read cache. BatchGet returns rows in arbitrary order."""
+        if self.read_budget is None:
+            raise ValueError('prefetch requires a budgeted snapshot')
+        refs = [self._ref(table, key) for key in dict.fromkeys(keys)]
+        if not refs:
+            return
+        for snapshot in self.client.get_all(
+            refs, transaction=self.transaction, timeout=self.read_budget.timeout(10), retry=None
+        ):
+            address = (table, snapshot.id)
+            self.exists[address] = snapshot.exists
+            self.cache[address] = snapshot.to_dict() or {}
+
     def get(self, table: str, key: str) -> dict:
         address = (table, key)
         if address not in self.cache:
@@ -204,7 +226,10 @@ class FirestoreTransaction:
     def put(self, table: str, key: str, value: dict) -> None:
         if table == 'conversations':
             raise ValueError('conversation admission requires a field patch, never a document set')
-        self.writes[(table, key)] = deepcopy(value)
+        copied = deepcopy(value)
+        if table == 'jobs':
+            sync_input_age_deleted(copied)
+        self.writes[(table, key)] = copied
 
     def patch(self, table: str, key: str, fields: dict) -> None:
         outbox.validate_batch_patch(table, fields)
@@ -282,6 +307,18 @@ class FirestoreTransaction:
 
     def _check_privacy(self, uid, conversation_ids, expected_generation, *, site=None):
         ids = tuple(conversation_ids)
+        if getattr(self.transaction, '_read_only', False) is True:
+            # Write certificates and token minting require a read-write transaction.
+            return assert_batch_write_allowed(
+                self.client,
+                self.transaction,
+                uid,
+                conversation_ids=ids,
+                expected_generation=expected_generation,
+                read_budget=self.read_budget,
+                allow_token_mint=False,
+                cert_site=None,
+            )
         generation = check_cached_write(
             self.client,
             self.transaction,
@@ -391,6 +428,14 @@ class FirestoreStore:
     def client(self):
         self._require_stage()
         return self._client if self._client is not None else get_data_plane_firestore_client()
+
+    def run_read_only(self, body, *, deadline: float | None = None):
+        """One strongly consistent snapshot, without transaction retries or a commit."""
+        # The snapshot runner itself imports FirestoreTransaction.
+        from database.batch_pipeline_reads import read_snapshot
+
+        budget = ArtifactReadBudget(deadline if deadline is not None else time.monotonic() + 10, 0, 0)
+        return read_snapshot(self, body, budget)
 
     def run(self, body, *, before_attempt=None):
         client = self.client
@@ -1360,7 +1405,7 @@ def timeliness_sample(
     by that field), and live ``vendor_held`` units are walked apart from active work. Results carry no enqueue
     time, so the projection leg reads the jobs behind its oldest committed rows; its counts clock from
     ``committed_at``, a lower bound. ``truncated`` names a leg whose bounded prefix may hide an older unit;
-    an allowance staged-input index that is not ready degrades only its own stream and marks ``staged_input``.
+    any staged-input index that is not ready degrades only its own stream and marks ``staged_input``.
     """
     jobs = client.collection(f'{namespace}_jobs')
     results = client.collection(f'{namespace}_results')
@@ -1388,10 +1433,16 @@ def timeliness_sample(
             job = doc.to_dict()
             if clock is not None and held_input_leg(job) and invalid_staged_clock(job):
                 invalid_staged_clocks.add(doc.id)
-                if staged_enqueue(job) is None:
+                if age_deleted(job) and staged_enqueue(job) is None:
                     unclocked_staged_inputs.add(doc.id)
             started = job.get(field)
-            if clock is not None and oldest is not None and isinstance(started, (int, float)) and started >= oldest:
+            if (
+                clock is not None
+                and oldest is not None
+                and isinstance(started, (int, float))
+                and not isinstance(started, bool)
+                and started >= oldest
+            ):
                 return oldest  # A restage cannot predate its admission; later admissions cannot win.
             if (
                 isinstance(started, (int, float))
@@ -1510,35 +1561,43 @@ def timeliness_sample(
         quarantined_oldest = first(quarantined.where('enqueued_at', '>=', epoch), 'enqueued_at')
     staged_queries = (
         *(
-            (None, jobs.where('state', '==', state).where('recovery_state', 'in', ['held', 'failed_held']))
+            (
+                f'{state}_held',
+                jobs.where('state', '==', state)
+                .where('recovery_state', 'in', ['held', 'failed_held'])
+                .where(INPUT_AGE_DELETED_FIELD, '==', True),
+            )
             for state in ('quarantined', 'committed')
         ),
-        ('allowance_held', jobs.where('state', '==', 'allowance_held')),
+        ('allowance_held', jobs.where('state', '==', 'allowance_held').where(INPUT_AGE_DELETED_FIELD, '==', True)),
         (
             'allowance_retry',
             jobs.where('state', '==', 'retry')
             .where('compute_decision.outcome', '==', 'held')
-            .where('compute_decision.reason', '==', 'allowance_exhausted'),
+            .where('compute_decision.reason', '==', 'allowance_exhausted')
+            .where(INPUT_AGE_DELETED_FIELD, '==', True),
         ),
     )
     staged = []
-    allowance_stream_missing = False
+    staged_stream_missing = False
     for stream, query in staged_queries:
         try:
             staged.append(
                 first_valid_clock(
                     query,
                     'enqueued_at',
-                    lambda job: held_input_leg(job) is not None and staged_enqueue(job) is not None,
+                    lambda job: held_input_leg(job) is not None
+                    and age_deleted(job)
+                    and staged_enqueue(job) is not None,
                     clock=staged_enqueue,
                 )
             )
         except FailedPrecondition as error:
-            # An allowance index that is missing or still building must not stale
-            # every other series. Its age is then incomplete, so mark it truncated.
-            if stream is None or not _index_not_ready(error):
+            # An unbuilt staged-input index must not stale every other series.
+            # Its age is then incomplete, so mark staged_input truncated.
+            if not _index_not_ready(error):
                 raise
-            allowance_stream_missing = True
+            staged_stream_missing = True
             logger.warning(
                 'event=batch_timeliness_sample action=query outcome=degraded stream=%s reason=index_not_ready',
                 stream,
@@ -1585,7 +1644,7 @@ def timeliness_sample(
         'truncated': {
             'uncommitted': any(truncated for _, truncated in walks),
             'projection': projection_truncated,
-            'staged_input': bool(unclocked_staged_inputs) or allowance_stream_missing,
+            'staged_input': bool(unclocked_staged_inputs) or staged_stream_missing,
         },
     }
     return sample

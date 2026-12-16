@@ -171,6 +171,9 @@ class FakeUsers:
     def get_stripe_customer_id(self, uid):
         return self.customers.get(uid)
 
+    def get_user_subscription_promo(self, uid):
+        return None
+
 
 @pytest.fixture
 def env(monkeypatch):

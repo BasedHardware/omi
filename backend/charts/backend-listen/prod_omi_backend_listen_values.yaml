@@ -207,6 +207,8 @@ env:
   # STT_CAP_DISPATCH_ENFORCEMENT and STT_CAP_DISPATCH_COHORT are private (privateSecretEnv above;
   # enforcement by ruling, lead2 4e5e71/45689e, b2cf73): no public literal, so none can be mistaken
   # for the live value.
+  - name: CLOUD_ADMISSION_GATE_ENABLED
+    value: "false"
   - name: STT_CAP_DISPATCH_LANES
     value: "live"
   # Media/noise classifier: live shadow/0 (folded 2026-11-18, unchanged). The digest serve list is
@@ -633,6 +635,15 @@ env:
         name: prod-omi-backend-secrets
         key: SONIOX_API_KEY
         optional: true
+  # Trigger-stream shared secret (SCA-8182), mounted identically on backend-listen
+  # (sends X-Pusher-Secret) and pusher (verifies it). Optional until the Secret
+  # Manager key exists and is synced; PUSHER_SHARED_SECRET_REQUIRED gates refusal.
+  - name: PUSHER_SHARED_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: prod-omi-backend-secrets
+        key: PUSHER_SHARED_SECRET
+        optional: true
   - name: GOOGLE_MAPS_API_KEY
     valueFrom:
       secretKeyRef:
@@ -956,6 +967,16 @@ env:
     value: 'true'
   - name: LISTEN_FINALIZATION_ORPHAN_STALE_SECONDS
     value: "900"
+  # SCA-4790 PR1 producer activation (David 2026-12-12, confirmed 2026-12-14): listen
+  # creates the conversations that carry the stored first-week window, so it serves the
+  # guarantee. Explicit env overrides envFrom, which keeps the shared
+  # prod-omi-backend-config value false for pusher (not approved). Rollback: 'false'.
+  - name: FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED
+    value: 'true'
+  # The window length is stated here too so the documented '0 disables stamping' lever
+  # reaches every host that serves the guarantee, not only the Cloud Run producers.
+  - name: FIRST_WEEK_SUMMARY_DEADLINE_HOURS
+    value: "168"
 
 resources:
   # We usually recommend not to specify default resources and to leave this as a conscious
@@ -978,9 +999,11 @@ livenessProbe:
   periodSeconds: 10
   timeoutSeconds: 5
 
+# /v1/ready answers 503 once the pod drains; liveness and the LB health check
+# stay on /v1/health so a drain never looks like a crash.
 readinessProbe:
   httpGet:
-    path: /v1/health
+    path: /v1/ready
     port: 8080
   failureThreshold: 3
   periodSeconds: 10
@@ -1040,17 +1063,27 @@ podDisruptionBudget:
   minAvailable: "80%"
   # maxUnavailable: "20%"
 
+# Zero-drop rolls: never take a serving pod away before its replacement is
+# Ready, and surge four at a time because each old pod now drains for ~4.5 min.
 strategy:
   type: RollingUpdate
   rollingUpdate:
-    maxUnavailable: 1
-    maxSurge: 2
+    maxUnavailable: 0
+    maxSurge: 4
 
-terminationGracePeriodSeconds: 120
+# preStop budget: readiness flips at T+0, sockets close with 1012 at uniform
+# offsets in T+20..T+260 (LISTEN_DRAIN_JITTER_SECONDS, default 240; 0 = legacy:
+# 20 s pause, then uvicorn closes every socket at SIGTERM), then SIGTERM.
+# Uvicorn's 60 s graceful shutdown (backend_server.py) plus the lifespan drains
+# fit inside the 360 s grace. The Listen backend service must keep
+# connectionDraining.drainingTimeoutSec >= 300 or the LB cuts the sockets when
+# the endpoint leaves the NEG. An image without the endpoint falls back to
+# the old 15 s sleep.
+terminationGracePeriodSeconds: 360
 lifecycle:
   preStop:
     exec:
-      command: ["sh", "-c", "sleep 15"]
+      command: ["sh", "-c", "curl -sf -m 300 -X POST 'http://127.0.0.1:8080/__internal/drain?wait=true' || sleep 15"]
 
 # Additional volumes on the output Deployment definition.
 volumes: []
@@ -1118,4 +1151,4 @@ podMonitoring:
   bulkInterval: 120s
   # Keep read attribution and overflow at 15s for the 5m alert. Writes use bulk.
   dropMetrics: 'privacy_session_cycle_operations(_(bucket|sum|count|created))?|omi_stt_cost_routing_ignored_deaths_(total|created)|omi_batch_pipeline_inter_upload_gap_seconds(_(bucket|sum|count|created))?'
-  fastMetrics: 'omi_usage_month_total_shadow_total|omi_log_exception_events_total|omi_scan_loop_rows_total|backend_listen_active_ws_connections|pusher_active_ws_connections|privacy_.*|omi_audio_.*|omi_record_.*|omi_firestore_billed_reads_by_caller_total|omi_firestore_caller_label_overflow_total|omi_batch_pipeline_(completed_audio_seconds|privacy_post_window_dead_letters|backlog_refused)_total|omi_batch_pipeline_delivered_share_(ratio|admitted_units)|omi_batch_pipeline_privacy_post_window_(account_deleted_oldest_age_seconds|dead_letter_units|execution_due|outcomes_total|pending|proof_due)|.*_(timestamp|refreshed_at|observed_at)_seconds'
+  fastMetrics: 'omi_usage_month_total_shadow_total|omi_log_exception_events_total|omi_scan_loop_rows_total|backend_listen_active_ws_connections|pusher_active_ws_connections|privacy_.*|omi_audio_.*|omi_record_.*|omi_firestore_billed_reads_by_caller_total|omi_firestore_caller_label_overflow_total|omi_batch_pipeline_(completed_audio_seconds|privacy_post_window_dead_letters|backlog_refused)_total|omi_batch_pipeline_delivered_share_(ratio|admitted_units|sample_age_seconds)|omi_recovery_(attempted|failed)_total|omi_summary_auto_retry_total|omi_batch_pipeline_privacy_post_window_(account_deleted_oldest_age_seconds|dead_letter_units|execution_due|outcomes_total|pending|proof_due)|.*_(timestamp|refreshed_at|observed_at)_seconds'

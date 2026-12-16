@@ -22,6 +22,10 @@ server form of the same trigger:
   The server keeps no pairing record, and a client that names no source is tagged as a pendant
   by default, so the source alone is not proof of a paired Omi. An unproven one gets nothing.
 
+The server experiment wear-trial-morning-v1 uses this same pass and dispatch. During
+the trial its test arm replaces the silence window with a daily morning tip.
+Afterwards, the test arm also requires a full missed local day. See wear_morning.py.
+
 Everything above is read at the start of the pass. Just before the push is taken, the account
 is read again and its plan, period, cancellation, notification setting, local hour and silence
 are judged on the pass's clock at that moment; a worker that gets there after the pass's cutoff
@@ -62,6 +66,7 @@ import database.notifications as notification_db
 import database.silent_device_push_claims as claims
 import utils.other.first_week_silence_push as first_week
 import utils.other.skip_day_silence_push as skip_day
+import utils.other.wear_morning as morning
 from config.plan_catalog import PAID_PLAN_IDS
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils.executors import db_executor, run_blocking
@@ -190,6 +195,7 @@ class _PassClock:
     """The pass's own clock: ``now`` at its start plus the time since, and its cutoff for taking a push."""
 
     def __init__(self, now: datetime, started: float) -> None:
+        self.members: Mapping[str, Any] = {}
         self._now = now
         self._started = started
         self._claim_until = started + PASS_BUDGET_SECONDS + CLAIM_GRACE_SECONDS
@@ -205,9 +211,15 @@ class _PassClock:
 def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, clock: _PassClock) -> str:
     """Decide and act for one account that passed ``account_refusal``. Returns the outcome."""
     newest = notification_db.get_newest_conversation(uid)
+    member = morning.member(clock.members, uid, user, now)
+    daily = member is not None and member.daily(now)
+    if member and not daily and not claims.morning_assigned(uid):
+        member = None
     refusal = silence_refusal(newest, now)
-    if refusal is not None or newest is None:
+    if newest is None or (refusal and not daily):
         return refusal or 'no_conversation'
+    if newest.source not in notification_db.OMI_DEVICE_SOURCES:
+        return 'last_recording_not_omi'
     # The phone app's own word on this capture, or on the recording the server cut it from.
     if newest.client_platform not in notification_db.PHONE_APP_PLATFORMS:
         proven = [notification_db.recording_relayed_by_phone_app(uid, rid) for rid in newest.recording_ids]
@@ -221,7 +233,7 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
     )
     if not tokens:
         return 'no_push_token'
-    if claims.account_claimed(uid):
+    if not daily and claims.account_claimed(uid):
         return 'already_sent'
     # Admission. The reads above can be a minute old (longer for a worker held up in one), so the
     # account is read again and everything is judged on the clock after that read: the pass must
@@ -231,7 +243,12 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
     at = clock.admission_time()
     if at is None:
         return PAST_CUTOFF
-    refusal = account_refusal(fresh, at) or silence_refusal(newest, at)
+    refusal = account_refusal(fresh, at)
+    if not refusal and member is not None:
+        if morning.member(clock.members, uid, fresh, at) != member or daily != member.daily(at):
+            return 'eligibility_changed'
+    if not refusal and not daily:
+        refusal = silence_refusal(newest, at)
     if refusal is not None:
         return refusal
     # A test-arm account of the first-week experiment that rule serves today gets its daily push,
@@ -250,14 +267,31 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
             fresh.get('time_zone'),
         )
         return WOULD_SEND
+    treatment = False
+    zone = fresh['time_zone']
+    if member is not None:
+        if not member.record(uid, at, zone):
+            return 'morning_not_assigned'
+        treatment = member.arm == 'test'
+        if treatment and not daily and not morning.missed_yesterday(uid, newest.last_activity_at, at, zone):
+            return 'morning_no_missed_day'
+        if not treatment:
+            refusal = silence_refusal(newest, at)
+            if refusal or claims.account_claimed(uid):
+                return refusal or 'already_sent'
     # The cap is counted against the UTC date now, not the date the pass started on: a pass that
     # runs over midnight takes from the new day's pushes. The day's push is taken before the
     # account's claim: an account the cap leaves out keeps its claim free for its next 10:00.
     day = _utc_day(at)
-    if not claims.reserve_daily_slot(day, MAX_SENDS_PER_DAY):
-        return DAILY_CAP
-    if not claims.claim_account(uid, int(MIN_GAP.total_seconds())):
-        return 'already_sent'
+    if treatment and daily:
+        local_day = at.astimezone(pytz.timezone(zone)).date().isoformat()
+        if not claims.claim_morning(uid, local_day, day, cap=515):
+            return 'morning_claim_declined'
+    else:
+        if not claims.reserve_daily_slot(day, MAX_SENDS_PER_DAY):
+            return DAILY_CAP
+        if not claims.claim_account(uid, int(MIN_GAP.total_seconds())):
+            return 'already_sent'
     # Redis can be slow too. If the cutoff, the UTC date or the 10:00 hour passed while the slot
     # and the claim were taken, nothing is sent; both stay spent, which costs a push, never adds one.
     at = clock.admission_time()
@@ -273,28 +307,44 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
         admitted = (
             last is not None and _utc_day(last) == day and _local_hour(fresh.get('time_zone'), last) == SEND_LOCAL_HOUR
         )
+        if admitted and member is not None and last is not None:
+            admitted = member.daily(last) == daily
         if not admitted:
             declined.append(True)
         return admitted
 
+    title, body = morning.copy_for(at, zone, daily) if treatment else (push_title(silent_for), PUSH_BODY)
     outcome = dispatch_notification(
         NotificationIntent(
             user_id=uid,
-            title=push_title(silent_for),
-            body=PUSH_BODY,
-            source='silent_device_push',
+            title=title,
+            body=body,
+            source='wear_morning' if treatment else 'silent_device_push',
             kind=NotificationKind.SILENT_DEVICE,
-            data=PUSH_DATA,
+            data={**PUSH_DATA, '_wear_morning': '1'} if treatment else PUSH_DATA,
             before_send=still_admitted,
         )
     )
+    if member is not None:
+        reported = morning.emit_product_event(
+            uid=uid,
+            event=morning.RESULT,
+            properties={
+                f'$feature/{morning.MORNING_FLAG_KEY}': member.arm,
+                'arm': member.arm,
+                'accepted': bool(outcome.delivered),
+                'treatment': treatment,
+                'daily': treatment and daily,
+            },
+        )
+        logger.info('wear_morning arm=%s accepted=%s reported=%s', member.arm, bool(outcome.delivered), reported)
     if declined:
         return PAST_CUTOFF
     if not outcome.delivered:
         return NOT_DELIVERED
     SENT_TOTAL.inc()
     logger.info('silent_device_push sent uid=%s silent_hours=%d', uid, silent_for.total_seconds() // 3600)
-    return SENT
+    return 'morning_sent' if treatment and daily else SENT
 
 
 def _utc_day(at: datetime) -> str:
@@ -334,6 +384,8 @@ async def run_silent_device_push(now: Optional[datetime] = None) -> Optional[Cou
     start_at = (now.minute // 15) * len(due) // 4
     due = due[start_at:] + due[:start_at]
     dry_run = current_mode != MODE_ON
+    if due and not dry_run:
+        clock.members = await run_blocking(db_executor, morning.roster, now)
     start = 0
     while start < len(due):
         at = monotonic()

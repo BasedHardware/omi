@@ -2,14 +2,14 @@ name: Mobile daily train
 run-name: "Mobile train mode=${{ github.event.schedule == '17,47 * * * *' && 'ios-cycle' || github.event.schedule == '0 14 * * *' && 'promote-beta' || (inputs.mode || 'train') }} scope=${{ inputs.platform || 'both' }} dry-run=${{ inputs.dry_run && 'true' || 'false' }}${{ inputs.pin_ios && format(' ios-pin={0}', inputs.pin_ios) || '' }}"
 
 # The iOS cycle submits processed builds for MANUAL review and releases
-# approved builds after soak and health. The Android train keeps its cadence.
+# approved builds after soak and health. Evaluate the regular train every six hours.
 on:
   schedule:
     # Check processed builds and approved manual releases independently of Android.
     - cron: "17,47 * * * *"
-    # Twice-weekly production release train (Tue & Thu 13:30 UTC, BEFORE daily
-    # 14:00 beta promotion so the train evaluates the prior day's beta first)
-    - cron: "30 13 * * 2,4"
+    # Check for a qualifying store build every six hours. Keep the 13:30 UTC
+    # window ahead of the daily 14:00 TestFlight promotion.
+    - cron: "30 1,7,13,19 * * *"
     # Daily public beta promotion (iOS TestFlight Everyone)
     - cron: "0 14 * * *"
   workflow_dispatch:
@@ -52,11 +52,12 @@ on:
         type: string
         default: ""
 
-# Keep routine polls out of the train/watch pending slot. Every store
+# Keep routine polls separate from the train/watch queue. Every store
 # mutation also takes the same writer lock across both workflows.
 concurrency:
   group: ${{ github.event.schedule == '17,47 * * * *' && 'mobile-ios-cycle' || 'mobile-release-control-plane' }}
   cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: read
@@ -72,8 +73,7 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: "60"
 
 jobs:
-  # A concurrency group retains only one pending job. Yield routine polls
-  # before entering the group so they cannot evict a waiting watch or train.
+  # Skip redundant polls when a train or watch already needs the store writer.
   cycle-check:
     permissions:
       actions: read
@@ -110,7 +110,19 @@ jobs:
         with:
           ref: ${{ github.sha }}
 
+      - name: Check whether the scheduled iOS poll has work
+        id: ios-poll
+        if: ${{ github.event.schedule == '17,47 * * * *' && github.ref == 'refs/heads/main' }}
+        env:
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          POSTHOG_PERSONAL_API_KEY: ${{ secrets.POSTHOG_PERSONAL_API_KEY }}
+        run: |
+          timeout 90s python3 .github/scripts/ios_cycle_idle.py || echo "iOS poll check incomplete. Running full train."
+
       - name: Run the Codemagic train
+        if: ${{ steps.ios-poll.outputs.idle != 'true' }}
         env:
           CRASHLYTICS_BQ_PROJECT: ${{ vars.CRASHLYTICS_BQ_PROJECT }}
           CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}

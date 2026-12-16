@@ -135,6 +135,21 @@ Long-audio batch qualification uses the same final-pass HTTP client and public
 corpus only; see [the stage C load method and probe commands](../diarizer-batch-stagec-load.md).
 Its wall/RTF scenarios remain unqualified until the lead fills the timing table.
 
+### Protected record custody
+
+Under `to_go`, `go` or `to_python`, Python may finish native `record_pending`
+reservations for protected and external (`go_batch_external=true`) owners,
+even after the percentage closes. Admission checks the owner, conversation,
+privacy generation, canonical record identity and current seal, then claims
+the ledger with the jobs. Partial pages also check the parent ledger.
+Under `go` and `to_python`, only native results may append to the Python log.
+Ordinary sync and WAL fences remain in force. During `to_python`, ordinary
+Python admission and merge wait for sealed handback to complete.
+
+Only eligible listed protected owners with `GO_BATCH_NATIVE_RECORD_ROUTE=on`
+may submit native audio to Go. The claim rechecks the epoch, reservation and
+sealed revision before writing the fence and token. Ambiguous replies retain Go custody.
+
 ### Batch projection summary custody
 
 A completed batch-live projection with a landed transcript and no summary may
@@ -394,25 +409,24 @@ capture-stream context belong to the exact lease attempt; a replacement attempt
 cannot consume an older context. Stop and lost renewal cancel queued preparation
 and drain bounded running IO before renewal ends. The waiting-lane watcher is
 joined before GPU dispatch; a dispatched bounded chain drains normally.
-Cancelled waiting attempts are
-refunded through the existing lease fence, including after renewal recovers.
+The lease fence refunds cancelled waiting attempts even after renewal recovers.
 
-All model calls and CUDA quiescence remain exclusive on the calling thread.
-The final encrypted persist tail settles after releasing GPU ownership, with
-renewal active through fenced publication. No result publishes before its write
-settles; per-unit persistence errors retain the existing retry/recovery path.
-Fatal CUDA and SIGTERM still drain outstanding IO. The shared artifact pool is
-`BATCH_PIPELINE_WORKER_IO_CONCURRENCY=5` (Helm `worker.ioConcurrency`); `1`
-restores serial IO and disables preparation at worker restart. For the exact
-previous overlap/default, restore the prior image with IO concurrency `3`.
+The calling thread keeps exclusive ownership of model calls and CUDA quiescence.
+After GPU release, the worker renews through encrypted persistence and fenced publication.
+Each result must finish writing before publication. Per-unit errors retain retry and recovery.
+Fatal CUDA and SIGTERM drain outstanding IO. The shared pool uses
+`BATCH_PIPELINE_WORKER_IO_CONCURRENCY=5` (Helm `worker.ioConcurrency`). Set `1` and restart
+for serial IO without preparation. Restore the prior image with `3` for the previous overlap.
 
-Retry-to-ready wakeups now emit `requeued`; `retry` counts real worker failures.
-Unique fenced completion exports capture seconds by success/silence, including
-silence. CPU-only strict-VAD shadow records strict-silent/pyannote-nonempty
-comparisons and CPU cost without changing any disposition or GPU model call.
-There is no early-silence enablement, new wire contract or job-schema migration.
-Details and rollback custody: [worker runtime](../../diarizer/batch_pipeline_runtime.md)
-and [worker contract](../batch-pipeline-worker.md).
+Retry-to-ready wakeups emit `requeued`. Only worker failures count as `retry`. Fenced completion reports capture seconds for success and silence.
+CPU-only strict-VAD shadow measures CPU cost and strict-silent/Pyannote-nonempty disagreements without changing GPU calls, dispositions, wire format or schema.
+See the [worker runtime](../../diarizer/batch_pipeline_runtime.md) and [worker contract](../batch-pipeline-worker.md) for rollback.
+
+### Batch upload intake silence
+
+`BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED` defaults on. Python sync intake skips language probes and STT only when strict local Silero VAD finds zero speech spans across a complete unit of up to five seconds.
+Longer units, errors, timeouts and `false` follow ordinary admission. Intake stores the worker silence result and retains encrypted audio for 24 hours.
+Ordered projection completes all-silent uploads as `expected_silence` with empty memory lists and zero failures. See [replay](changes/2026-12-04-batch-intake-silence.md).
 
 ### Batch worker MPS clients
 
@@ -628,11 +642,7 @@ intent or provider budget. Dev retains its existing queue. To roll back queue
 isolation, clear `BATCH_PIPELINE_RECOVERY_TASKS_QUEUE` on integration; keep
 request-based recovery enabled. Queued wakes in either queue remain fenced.
 The maintenance leader can also hand recently admitted, still-held units to the same recovery path
-oldest first. Set `BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS` (60 seconds to six hours) and
-admit the account to `recovery_fresh_dispatch` to enable this pass. The optional
-`BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS` must exceed the fresh window and may extend to
-the seven-day held expiry. It drains older work in batches of one eighth the configured dispatch size.
-Both windows default to off. The ordinary sweep keeps serving other units.
+oldest first. Set `BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS` (60 seconds to six hours) and admit the account to `recovery_fresh_dispatch` to enable this pass. The optional `BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS` must exceed the fresh window and may extend to the seven-day held expiry, draining older work in batches of one eighth the configured dispatch size; both windows default to off while the ordinary sweep keeps serving other units. `BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED` (default off) with `_OWNERS` (`sha256(uid)[:12]` tags or `*`) or `_UNITS` and `_MAX_PER_HOUR` (default 200) returns parked, never-attempted non-language `empty_asr` holds to `quarantined`/`held`; see [parked empty_asr recovery](../runbooks/batch-language-recovery.md#parked-non-language-empty_asr-units).
 
 The target is `BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE` (integration's own HTTPS
 origin, declared separately from the worker audience in dev and prod) plus
@@ -785,6 +795,21 @@ single-part row whose planned output is a deleted conversation (`deleted_target`
 keeps the result and audio. `BATCH_PIPELINE_PROJECTION_GONE_TARGET_HEAD_ENABLED=false` restores the wait for new
 heads; rows already held stay held. [Change note](changes/2026-12-13-projection-gone-target-head.md).
 
+### Held backlog units whose live target never persisted
+
+Under `require_live_target`, a unit whose named target does not exist raises `live_target_not_persisted`; on the
+backfill lane it is held at once and ordinary release needs the target, so the hold can only expire. Only
+`scripts/missing_target_release.py` releases such units, one admitted account in time order (it needs
+`BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_ENABLED=true`, the owner tag `sha256(uid)[:12]` in `..._OWNERS`, no wildcard,
+and one `..._RUN_ID` for the whole pilot, as on the projection service). A released non-record unit 6 h or more old
+retries assignment once without the fence (a tombstone or privacy fence still supersedes).
+`missing_target_placement_guard` judges the unit and each neighbour it counts alike: it stays held (`placement_*`) near
+a deletion (12 h, or of unknown time) or another conversation (120 s), when unclear, on a full read page, or when its
+chain holds under `MIN_HOME_WORDS` (150); an unreadable landed neighbour stops the account. Plans only create rows or
+extend this run's unedited ones. Rows carry `recovery_run_id` and the historical tier, skip v3 intake, get one title and
+summary, and stay `home_hidden` under 150 words. Held receipts store `hold_reason` and `hold_conflict_subtype`. Counter
+`omi_batch_pipeline_missing_target_placement_total{outcome}`. Report, titles, undo, pilot: [change
+note](changes/2026-12-13-missing-live-target-placement.md).
 
 ## Batch empty-ASR custody
 

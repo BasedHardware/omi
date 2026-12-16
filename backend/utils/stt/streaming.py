@@ -87,6 +87,7 @@ from utils.stt.replay_delivery import (
     paced_send,
 )
 from utils.stt.send_queue import AudioSendQueue
+from utils.stt.modulate_terms import send_modulate_config
 from utils.observability.demand_cohort import MeteredSyncTransport, create_wire_meter, telemetry_call
 from utils.stt.soniox import SafeSonioxSocket, process_audio_soniox  # fmt: skip  # pyright: ignore[reportUnusedImport]  # noqa: F401 — re-exported for backward compat
 from utils.stt.live_router import target_circuit
@@ -2141,6 +2142,7 @@ async def process_audio_modulate(
     sample_rate: int,
     language: str,
     preseconds: int = 0,
+    custom_terms: Optional[List[str]] = None,
 ) -> SafeModulateSocket:
     api_key = os.getenv('MODULATE_API_KEY')
     if not api_key:
@@ -2174,6 +2176,7 @@ async def process_audio_modulate(
             raise typed_failure from error
         raise
     observe_connect_seconds('modulate', time.monotonic() - started)
+    await send_modulate_config(ws, custom_terms)
     loop = asyncio.get_running_loop()
     sock = SafeModulateSocket(ws, stream_transcript, loop, preseconds=preseconds, sample_rate=sample_rate)
     logger.info('Modulate Velma-2 streaming connection established')

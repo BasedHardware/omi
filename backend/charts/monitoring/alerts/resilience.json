@@ -2605,7 +2605,7 @@
         "refId": "A",
         "queryType": "",
         "relativeTimeRange": {
-          "from": 300,
+          "from": 1800,
           "to": 0
         },
         "datasourceUid": "prometheus",
@@ -2614,7 +2614,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(listen_finalization_oldest_nonterminal_age_seconds)",
+          "expr": "max(last_over_time(listen_finalization_oldest_nonterminal_age_seconds[30m]) and on(pod) (last_over_time(listen_finalization_summary_last_success_timestamp_seconds[30m]) == scalar(max(last_over_time(listen_finalization_summary_last_success_timestamp_seconds[30m])))))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -2716,11 +2716,11 @@
       "__dashboardUid__": "omi-core-features",
       "__panelId__": "30",
       "summary": "The oldest unfinished capture finalization job has been waiting longer than 1 hour",
-      "threshold": "max oldest nonterminal age > 3600s for 15m",
+      "threshold": "oldest nonterminal age in the newest summary > 3600s for 15m",
       "user_impact": "At least one user capture has been stuck for over an hour; sustained backlogs mean many users are missing conversations.",
       "scope": "The finalization job queue age gauge republished by backend-listen.",
       "verification": "Confirm the oldest unfinished job tile and the unfinished-jobs panel on the linked Core Features dashboard before intervention.",
-      "safe_next_action": "Follow the real-traffic journeys runbook; the gauge aggregates with max across listener pods, so verify one pod is not reporting a stale value.",
+      "safe_next_action": "Follow the real-traffic journeys runbook; the query reads only the listener pod with the newest summary in the last 30 minutes, even if that pod is gone. If omi-capture-summary-stale also fires, the age is the last one reported.",
       "runbook": "backend/docs/runbooks/real-traffic-journeys.md"
     },
     "labels": {
@@ -3813,6 +3813,158 @@
       "severity": "warning",
       "instatus_component": "speech-processing",
       "alert_identity": "omi-finalization-dead-letter-age",
+      "component": "speech-processing",
+      "impact": "user-experience",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-finalization-archive-waits",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Resilience",
+    "title": "Finalization - recordings waiting for missing audio",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 1800,
+          "to": 0
+        },
+        "datasourceUid": "prometheus",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(last_over_time(listen_finalization_oldest_archive_wait_age_seconds[30m]) and on(pod) (last_over_time(listen_finalization_summary_last_success_timestamp_seconds[30m]) == scalar(max(last_over_time(listen_finalization_summary_last_success_timestamp_seconds[30m])))))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 1800,
+          "to": 0
+        },
+        "datasourceUid": "prometheus",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(last_over_time(listen_finalization_archive_waits[30m]) and on(pod) (last_over_time(listen_finalization_summary_last_success_timestamp_seconds[30m]) == scalar(max(last_over_time(listen_finalization_summary_last_success_timestamp_seconds[30m])))))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "B"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 86400 || $B > 50",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "C",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-14T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "1h",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "__dashboardUid__": "omi-resilience-fallbacks",
+      "__panelId__": "21",
+      "summary": "Finished recordings have waited over 24 hours for missing audio, or more than 50 are waiting",
+      "threshold": "oldest missing-audio wait > 86400s, or more than 50 waits, in the newest summary for 1h",
+      "user_impact": "These conversations stay unfinished: nothing ends a wait whose audio never arrives.",
+      "scope": "Queued finalization jobs with last_failure_code live_archive_uncommitted; omi-capture-oldest-nonterminal leaves them out while their recheck is on time.",
+      "verification": "Open the linked panel. Many young waits point to archives that stopped closing; a few old ones are recordings whose audio never arrived.",
+      "safe_next_action": "Many at once: check server-batch archive commits and the last backend-sync release. A few old ones: check whether the audio can still be recovered before any manual disposition.",
+      "runbook": "backend/docs/listen_finalization_jobs.mdx"
+    },
+    "labels": {
+      "severity": "warning",
+      "instatus_component": "speech-processing",
+      "alert_identity": "omi-finalization-archive-waits",
       "component": "speech-processing",
       "impact": "user-experience",
       "tier": "agent",

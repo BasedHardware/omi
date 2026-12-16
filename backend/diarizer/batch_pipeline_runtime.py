@@ -30,6 +30,7 @@ from prometheus_client.registry import Collector
 from config.stt_cap_dispatch import execution_admission_configured as cap_dispatch_enabled, offline_enforcement_enabled
 from utils.other.private_sync_get_metrics import CALLS, OBJECT_GETS
 from utils.observability.stt_cap_dispatch import AUDIO_SECONDS
+from utils.observability.fallback import OMI_FALLBACK_TOTAL
 from utils.observability.firestore_probe_export import register_probe_collectors
 from utils.stt.allowance_metrics import COLLECTORS as ALLOWANCE_WATCH_COLLECTORS
 from database.batch_pipeline_upload_metrics import COLLECTORS as UPLOAD_COLLECTORS
@@ -60,6 +61,7 @@ from database.privacy_check_metrics import (
 from database.batch_pipeline_shadow_hook import shadow_from_env, shadow_parity_collectors
 from diarizer.asr_spend import AsrSpend
 from diarizer.batch_pipeline import is_fatal_cuda_error
+from diarizer.batch_pipeline_phrase_boost import COLLECTORS as PHRASE_BOOST_COLLECTORS
 from diarizer.batch_pipeline_startup import ChainMemoryProbe, load_worker, synchronize_gpu
 from utils.batch_pipeline.artifact_policy import create_artifact_store
 from utils.batch_pipeline.capacity import PoolCapacity
@@ -136,8 +138,11 @@ class SynchronizedWorker:
     def run_prepared_vad(self, candidate, pending):
         return self.worker.run_prepared_vad(candidate, pending, self.synchronize)
 
-    def process_batch_deferred(self, items, **kwargs):
+    def process_batch_deferred(self, items, dispatch_receipts=None, **kwargs):
         process = getattr(self.worker, 'process_batch_deferred', self.worker.process_batch)
+        if dispatch_receipts is not None:
+            # SCA-5987 PR B: Pump hands receipts only to a wrapper that names this parameter.
+            kwargs['dispatch_receipts'] = dispatch_receipts
         return self._process(items, process, **kwargs)
 
     def _process(self, items, process, **kwargs):
@@ -188,6 +193,7 @@ def health_server(
     registry.register(CALLS)
     registry.register(LANGUAGE_ROUTES)
     registry.register(RESULT_PROTOCOL_REFUSED)
+    registry.register(OMI_FALLBACK_TOTAL)
     for collector in WORKER_IO_COLLECTORS:
         registry.register(collector)
     for collector in SHADOW_COLLECTORS:
@@ -223,6 +229,8 @@ def health_server(
     ):
         registry.register(collector)
     register_gpu_skip_counters(registry)  # diarization decisions + per-unit FP32-parity counters
+    for collector in PHRASE_BOOST_COLLECTORS:  # Parakeet per-owner phrase boosting LRU and recaptures.
+        registry.register(collector)
     for collector in SCAN_LOOP_COLLECTORS:  # Lease/retry recovery under the PUMP_RECOVERY lease (SCA-7909).
         registry.register(collector)
     for collector in shadow_parity_collectors():  # Caller denominator/freshness also export in primary-only mode.
@@ -267,39 +275,28 @@ async def supervise(
     *,
     worker_sampler_lease: LeaderLease | None = None,
 ) -> None:
-    sampling = False
-
     async def tick():
         while True:
             state.ticked_at = time.monotonic()
             await asyncio.sleep(5)
 
     async def sample():
-        nonlocal sampling
         # Independent of run_once: a replica inside a multi-minute GPU batch
         # still refreshes its queue gauges, so the HPA never goes blind when
         # every replica is busy. Failures retain the last sample and freshness.
         while True:
-            sampling = True
             try:
                 await pump.sample_metrics()
             except Exception as error:
                 logger.warning('event=batch_queue_metrics outcome=retry exception_type=%s', type(error).__name__)
-            finally:
-                sampling = False
             await asyncio.sleep(METRICS_SAMPLE_SECONDS)
 
     async def renew_sampler_lease(lease: LeaderLease):
         while True:
-            await asyncio.sleep(lease.ttl_seconds / 3)
-            # The sampler acquires its lease before reading. Renew it while the
-            # blocking reads are in flight, even when one refresh exceeds the TTL.
-            if (
-                sampling
-                and lever_enabled('batch_metrics_oldest_leader')
-                and leader_lease_enabled()
-                and lease.is_current_holder()
-            ):
+            await asyncio.sleep(min(METRICS_SAMPLE_SECONDS, lease.ttl_seconds / 3))
+            # Keep the 30 s lease alive across both slow Firestore reads and the
+            # 15 s sample sleep (whose interval equals the lease half-TTL).
+            if lever_enabled('batch_metrics_oldest_leader') and leader_lease_enabled() and lease.is_current_holder():
                 await run_blocking(db_executor, lease.acquire)
 
     tasks = [asyncio.create_task(tick())]
@@ -317,6 +314,29 @@ async def supervise(
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        claimable = getattr(getattr(pump, 'metrics', None), 'claimable', None)
+        if claimable is not None:
+            await run_blocking(db_executor, claimable.release)
+        if worker_sampler_lease is not None:
+            await run_blocking(db_executor, worker_sampler_lease.release)
+
+
+# SIGTERM stops new pulls at once and lets the current chain finish. A chain
+# still running after this many seconds is abandoned: its leases are refunded
+# (no attempt charge, claimable at once) and the process exits without waiting
+# for CUDA. The chart's terminationGracePeriodSeconds (480) leaves room for that.
+DRAIN_DEADLINE_SECONDS = 360
+
+
+async def abandon_after(seconds: float, pump: Callable[[], Any], exit: Callable[[int], None] = os._exit) -> None:
+    """Refund what the pump still holds, then exit; cancelled if the drain finishes first."""
+    await asyncio.sleep(seconds)
+    current = pump()
+    refunded = await current.refund_held() if current is not None else 0
+    logger.warning('event=batch_worker_drain outcome=deadline refunded=%d', refunded)
+    # os._exit: the abandoned chain's executor thread cannot be joined, and an
+    # ordinary interpreter exit would wait for it.
+    exit(0)
 
 
 async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, state: RuntimeState) -> None:
@@ -329,10 +349,15 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
         raise ValueError('worker deployment requires the dedicated batch GPU pool')
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()
+    pump = None
+    deadline = None
 
     def stop():
+        nonlocal deadline
         state.stopping = True
         stop_event.set()
+        if deadline is None:
+            deadline = loop.create_task(abandon_after(DRAIN_DEADLINE_SECONDS, lambda: pump))
 
     def fatal():
         state.fatal = True
@@ -406,6 +431,8 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             worker_sampler_lease=worker_sampler_lease,
         )
     finally:
+        if deadline is not None:
+            deadline.cancel()
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.remove_signal_handler(sig)
 

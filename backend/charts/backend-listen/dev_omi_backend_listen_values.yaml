@@ -196,6 +196,8 @@ env:
     value: "false"
   - name: STT_CAP_DISPATCH_COHORT
     value: ""
+  - name: CLOUD_ADMISSION_GATE_ENABLED
+    value: "false"
   - name: STT_CAP_DISPATCH_LANES
     value: "live"
   - name: UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED
@@ -418,6 +420,15 @@ env:
       secretKeyRef:
         name: dev-omi-backend-secrets
         key: SONIOX_API_KEY
+        optional: true
+  # Trigger-stream shared secret (SCA-8182), mounted identically on backend-listen
+  # (sends X-Pusher-Secret) and pusher (verifies it). Optional until the Secret
+  # Manager key exists and is synced; PUSHER_SHARED_SECRET_REQUIRED gates refusal.
+  - name: PUSHER_SHARED_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: dev-omi-backend-secrets
+        key: PUSHER_SHARED_SECRET
         optional: true
   - name: FAL_KEY
     valueFrom:
@@ -837,10 +848,12 @@ livenessProbe:
   failureThreshold: 30
   periodSeconds: 10
 
+# /v1/ready answers 503 once the pod drains (liveness stays on the TCP check).
 readinessProbe:
-  tcpSocket:
+  httpGet:
+    path: /v1/ready
     port: 8080
-  failureThreshold: 30
+  failureThreshold: 3
   periodSeconds: 10
 
 startupProbe:
@@ -884,17 +897,27 @@ podDisruptionBudget:
   minAvailable: "80%"
   # maxUnavailable: "20%"
 
+# Zero-drop rolls: never take a serving pod away before its replacement is
+# Ready, and surge four at a time because each old pod now drains for ~4.5 min.
 strategy:
   type: RollingUpdate
   rollingUpdate:
-    maxUnavailable: 1
-    maxSurge: 2
+    maxUnavailable: 0
+    maxSurge: 4
 
-terminationGracePeriodSeconds: 120
+# preStop budget: readiness flips at T+0, sockets close with 1012 at uniform
+# offsets in T+20..T+260 (LISTEN_DRAIN_JITTER_SECONDS, default 240; 0 = legacy:
+# 20 s pause, then uvicorn closes every socket at SIGTERM), then SIGTERM.
+# Uvicorn's 60 s graceful shutdown (backend_server.py) plus the lifespan drains
+# fit inside the 360 s grace. The Listen backend service must keep
+# connectionDraining.drainingTimeoutSec >= 300 or the LB cuts the sockets when
+# the endpoint leaves the NEG. An image without the endpoint falls back to
+# the old 15 s sleep.
+terminationGracePeriodSeconds: 360
 lifecycle:
   preStop:
     exec:
-      command: ["sh", "-c", "sleep 15"]
+      command: ["sh", "-c", "curl -sf -m 300 -X POST 'http://127.0.0.1:8080/__internal/drain?wait=true' || sleep 15"]
 
 # Local scratch for parity-pack capture. Cassettes are also best-effort exported
 # to gs://based-hardware-dev-omi-parity-pack-v0/parity-pack/v0 on persist and on

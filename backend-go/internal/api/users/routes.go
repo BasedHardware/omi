@@ -24,6 +24,10 @@ func (p Ports) routes() []apix.Route {
 	cached := policy(apix.EffectReadWithCache, apix.BodyNone)
 	bodylessWrite := policy(apix.EffectMutation, apix.BodyNone)
 	body := policy(apix.EffectMutation, bodyLimit)
+	// Python's get_current_user_uid records platform and device activity on these two, and
+	// background and onboarding-only clients have no other activity path (SCA-9189).
+	activity := body
+	activity.AuthActivity = apix.AuthWithActivityHooks
 	firebaseGet, firebaseBody := get, body
 	firebaseGet.Auth = []apix.AuthClass{apix.AuthFirebaseUser}
 	firebaseBody.Auth = firebaseGet.Auth
@@ -34,7 +38,7 @@ func (p Ports) routes() []apix.Route {
 	return []apix.Route{
 		{Method: "GET", Pattern: "/v1/users/assistant-settings", Policy: get, Handle: apix.Typed(nothing, p.getAssistant, output)},
 		{Method: "PATCH", Pattern: "/v1/users/assistant-settings", Policy: body, Handle: apix.Typed(decodeAssistant, p.setAssistant, output)},
-		{Method: "PATCH", Pattern: "/v1/users/geolocation", Policy: body, Handle: apix.Typed(decodeGeolocation, p.setGeolocation, output)},
+		{Method: "PATCH", Pattern: "/v1/users/geolocation", Policy: activity, Handle: apix.Typed(decodeGeolocation, p.setGeolocation, output)},
 		{Method: "POST", Pattern: "/v1/users/pendant-stop-feedback", Policy: feedbackPolicy, Handle: apix.Typed(decodeFeedback, p.submitFeedback, noContent)},
 		{Method: "DELETE", Pattern: "/v1/users/preferences/app", Policy: bodylessWrite, Handle: apix.Typed(nothing, p.clearPreferredApp, output)},
 		{Method: "GET", Pattern: "/v1/users/profile", Policy: get, Handle: apix.Typed(nothing, p.profile, output)},
@@ -46,7 +50,7 @@ func (p Ports) routes() []apix.Route {
 		{Method: "GET", Pattern: "/v1/users/store-recording-permission", Policy: get, Handle: read(p, recording)},
 		{Method: "POST", Pattern: "/v1/users/store-recording-permission", Policy: bodylessWrite, Handle: apix.Typed(decodeRecording, p.write, output)},
 		{Method: "GET", Pattern: "/v1/users/private-cloud-sync", Policy: get, Handle: read(p, privateSync)},
-		{Method: "PATCH", Pattern: "/v1/users/onboarding", Policy: body, Handle: apix.Typed(decodeOnboarding, p.write, output)},
+		{Method: "PATCH", Pattern: "/v1/users/onboarding", Policy: activity, Handle: apix.Typed(decodeOnboarding, p.write, output)},
 		{Method: "GET", Pattern: "/v1/users/training-data-opt-in", Policy: get, Handle: read(p, training)},
 		{Method: "GET", Pattern: "/v1/users/location-context-consent", Policy: firebaseGet, Handle: read(p, p.getConsent)},
 		{Method: "PUT", Pattern: "/v1/users/location-context-consent", Policy: firebaseBody, Handle: apix.Typed(decodeConsent, p.setConsent, output)},

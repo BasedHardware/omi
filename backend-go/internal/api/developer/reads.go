@@ -33,11 +33,60 @@ func summaryRoutes(p Ports) []apix.Route {
 	return []apix.Route{
 		readRoute(p, userPath+"daily-summaries", conversationPolicy(false), decodeSummaries,
 			func(ctx context.Context, call apix.Call, q SummaryQuery) (apix.Output, error) {
+				includeMemories := canReadSummaryMemories(ctx, p, call)
 				rows, err := p.Content.Summaries(ctx, call, q)
+				if err == nil && !includeMemories {
+					rows = projected(rows, redactSummaryMemories)
+				}
 				return fromRead(Document{"summaries": rows}, err)
 			}),
-		readRoute(p, userPath+"daily-summaries/{summary_id}", conversationPolicy(true), pathID("summary_id"), noPage(p.Content.Summary)),
+		readRoute(p, userPath+"daily-summaries/{summary_id}", conversationPolicy(true), pathID("summary_id"),
+			func(ctx context.Context, call apix.Call, id string) (apix.Output, error) {
+				includeMemories := canReadSummaryMemories(ctx, p, call)
+				row, err := p.Content.Summary(ctx, call, id)
+				if err == nil && !includeMemories {
+					row = redactSummaryMemories(row)
+				}
+				return fromRead(row, err)
+			}),
 	}
+}
+
+func canReadSummaryMemories(ctx context.Context, p Ports, call apix.Call) bool {
+	if !rules.HasScope(call.Principal().Scopes, rules.MemoriesRead) {
+		return false
+	}
+	reason, err := p.Content.MemoryGrant(ctx, call)
+	return err == nil && reason == ""
+}
+
+func redactSummaryMemories(row Document) Document {
+	if row == nil {
+		return nil
+	}
+	out := maps.Clone(row)
+	out["memories_learned"] = []any{}
+	delete(out, "memories_learned_count")
+	delete(out, "memories_learned_coverage")
+	if stats, ok := out["stats"].(map[string]any); ok {
+		out["stats"] = redactSummaryStatsMemories(stats)
+	}
+	return out
+}
+
+func redactSummaryStatsMemories(stats map[string]any) map[string]any {
+	clean := maps.Clone(stats)
+	for _, key := range []string{
+		"memories_learned_count",
+		"memories_created",
+		"stored_memories_created",
+		"fetchable_memories_created",
+		"fetchable_memory_count_status",
+		"memory_count_basis",
+	} {
+		delete(clean, key)
+	}
+	return clean
 }
 
 func profileRoutes(p Ports) []apix.Route {
@@ -98,12 +147,6 @@ func goalRoutes(p Ports) []apix.Route {
 
 func pathID(name string) func(apix.Input) (string, *apix.Error) {
 	return func(in apix.Input) (string, *apix.Error) { return in.Path(name), nil }
-}
-
-func noPage(read func(context.Context, apix.Call, string) (Document, error)) func(context.Context, apix.Call, string) (apix.Output, error) {
-	return func(ctx context.Context, call apix.Call, id string) (apix.Output, error) {
-		return fromRead(read(ctx, call, id))
-	}
 }
 
 func pageReader(read func(context.Context, apix.Call, PageQuery) (Page, error), project projection) func(context.Context, apix.Call, PageQuery) (apix.Output, error) {

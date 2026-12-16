@@ -85,12 +85,24 @@ MCP_EVENTS = frozenset(
 )
 # utils.capture_day_mark: at most one row per account per captured day.
 CAPTURE_MARK_EVENTS = frozenset({'Capture Day Marked'})
+# Separate from the mobile row impression, which only the client can observe.
+AUTO_MONTHLY_ASSIGNED = 'Subscription Auto Monthly Assigned'
+AUTO_MONTHLY_EVENTS = frozenset(
+    {
+        AUTO_MONTHLY_ASSIGNED,
+        'Subscription Auto Monthly Notice Sent',
+        'Subscription Auto Monthly Paid',
+        'Subscription Auto Monthly Declined',
+        'Subscription Auto Monthly Skipped',
+    }
+)
 # Server-assigned experiments' exposure and outcomes (utils/other/first_week_silence_push.py,
 # utils/other/skip_day_silence_push.py), so the notifications job, whose product family is off,
 # records them and nothing else.
-EXPERIMENT_EVENTS = frozenset(
+EXPERIMENT_EVENTS = AUTO_MONTHLY_EVENTS | frozenset(
     {
         '$feature_flag_called',
+        'Wear Morning Push Experiment Result',
         'First Week Silence Day Recorded',
         'First Week Recording Days',
         'Skip Day Silence Day Recorded',
@@ -129,7 +141,10 @@ def _capture_project_key(event: str) -> Optional[str]:
             # A present mark token decides alone, valid or not.
             raw = os.getenv('POSTHOG_CAPTURE_MARK_TOKEN') or raw
         elif event in EXPERIMENT_EVENTS:
-            # Likewise a present experiment token.
+            # The webhook service only owns yearly-decline telemetry. In particular, never
+            # create a second $feature_flag_called there for a client impression.
+            if os.getenv('K_SERVICE') == 'backend' and event not in AUTO_MONTHLY_EVENTS:
+                return None
             raw = os.getenv('POSTHOG_EXPERIMENT_CAPTURE_TOKEN') or raw
     key = raw.strip() if raw else ''
     if key.startswith('phc_'):
@@ -297,6 +312,8 @@ def emit_product_event(
         )
         if timestamp is not None:
             capture_args['timestamp'] = timestamp
+        if event in (AUTO_MONTHLY_ASSIGNED, '$feature_flag_called') and properties.get('$insert_id'):
+            capture_args['uuid'] = properties['$insert_id']
         if event in BILLING_EVENTS and properties.get('$insert_id'):
             capture_args['uuid'] = properties['$insert_id']
             if properties.get('occurred_at'):

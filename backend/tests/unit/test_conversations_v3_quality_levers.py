@@ -138,6 +138,28 @@ def test_mixed_speaker_cluster_binds_only_positive_segment_ids():
     assert 'turn-carried' not in rule
 
 
+def test_short_solo_manual_note_is_written_as_the_owners_own_note():
+    note = [dict(seg('remind me to call an exterminator tomorrow at nine'), speaker_identity_status='no_match')]
+    self_rule = quality_text.notes_owner_rule(quality_text.OWNER_SELF_NOTE)
+    unidentified = quality_text.notes_owner_rule(quality_text.OWNER_UNIDENTIFIED)
+    rules = lambda **fields: quality_levers.notes_inputs({'transcript_segments': note, **fields})['quality_rules']
+    assert rules(manual_end=True).startswith(self_rule)
+    # An automatic capture, a second voice, an explicit non-owner label or a long recording keeps neutral wording.
+    assert rules(manual_end=False).startswith(unidentified)
+    two_voices = [*note, seg('sure', speaker='SPEAKER_01')]
+    assert quality_levers.notes_inputs({'transcript_segments': two_voices, 'manual_end': True})[
+        'quality_rules'
+    ].startswith(unidentified)
+    labelled = [dict(note[0], speaker_identity_status='not_user')]
+    assert quality_levers.notes_inputs({'transcript_segments': labelled, 'manual_end': True})[
+        'quality_rules'
+    ].startswith(unidentified)
+    lecture = [seg(' '.join(['word'] * 200))]
+    assert quality_levers.notes_inputs({'transcript_segments': lecture, 'manual_end': True})[
+        'quality_rules'
+    ].startswith(unidentified)
+
+
 def test_title_synthesis_replaces_only_stale_generated_titles():
     v3 = SimpleNamespace(v3_derived=True, user_title='')
     assert quality_levers.synthesized_title(v3, 'Unclear fragments', 'Beta launch checklist') == 'Beta launch checklist'

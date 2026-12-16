@@ -12,7 +12,7 @@ import time
 from google.cloud.firestore import FieldFilter
 
 from config import batch_pipeline_protected_share as protected
-from config.batch_pipeline import Priority, scheduler_control_key
+from config.batch_pipeline import Priority, SCHEDULER_SHARDS, scheduler_control_key
 from config.batch_pipeline_pendant_journal import stage_name
 from config.batch_pipeline_providers import provider_config
 from database import batch_pipeline_privacy as privacy, privacy_check_metrics
@@ -32,6 +32,11 @@ MAX_POINTS = 8_192
 # existing read limits and allow one throttled queue tick plus the next walk
 # before expiring a complete census, including during asynchronous renewal.
 TIMEOUT = 90
+# Bounded idle probe: reads the 64 control shards plus active queue prefixes, skipping
+# privacy/duration-blocked FIFOs at their head and stopping as soon as either limit is met.
+IDLE_PROBE_TIMEOUT = 15.0
+IDLE_PROBE_MAX_POINTS = 1_024
+IDLE_PROBE_HEAD_BATCH = 64
 CENSUS_TTL = INTERVAL + TIMEOUT + 90
 CAPACITY_TTL = TIMEOUT + 90  # first walk can finish just after a throttled refresh
 PRIORITIES = (Priority.FRESH, Priority.RECENT, Priority.DEEP)
@@ -113,8 +118,9 @@ def due_rows(client, namespace, now, transaction, timeout):
 
 
 class Budget:
-    def __init__(self):
-        self.deadline = time.monotonic() + TIMEOUT
+    def __init__(self, *, timeout: float | None = None, max_points: int | None = None):
+        self.deadline = time.monotonic() + (TIMEOUT if timeout is None else timeout)
+        self.max_points = MAX_POINTS if max_points is None else max_points
         self.rows = self.points = 0
 
     def timeout(self, ceiling):
@@ -138,7 +144,7 @@ class _Snapshot:
 
     def load(self, references, fields):
         refs = list(set(references) - self.cache.keys())
-        if self.budget.points + len(refs) > MAX_POINTS:
+        if self.budget.points + len(refs) > self.budget.max_points:
             raise Incomplete('point budget')
         for start in range(0, len(refs), 256):
             batch = refs[start : start + 256]
@@ -317,3 +323,154 @@ def _census(view, budget, now):
 def sample(store, now, budget):
     with privacy_check_metrics.mode_scope('shadow'):
         return read_snapshot(store, lambda view: _census(view, budget, now), budget)
+
+
+def _validate_link(doc, priority, queue_key):
+    if not doc.exists:
+        raise Incomplete('missing ready link')
+    job = doc.to_dict() or {}
+    if job.get('state') != 'ready' or type(job.get('priority')) is not int or job['priority'] != int(priority):
+        raise Incomplete('invalid ready link')
+    owner = job.get('owner_key')
+    owner_id = job.get('owner_id')
+    if (
+        doc.id != job.get('segment_id')
+        or not isinstance(owner, str)
+        or not isinstance(owner_id, str)
+        or owner != privacy.privacy_owner_key(owner_id)
+        or queue_key != f'{int(priority)}_{owner}'
+    ):
+        raise Incomplete('invalid link identity')
+    return job
+
+
+def _within_limits(view, budget, now, *, max_ahead: int, max_deep: int) -> bool:
+    """True iff primary-FIFO claimable admissible ready work stays strictly below both limits.
+
+    Walks active scheduler rings head-first in a single read-only snapshot, skipping any
+    FIFO at the first privacy- or duration-blocked link and stopping early once either
+    threshold is reached. Missing/broken links or budget exhaustion raise ``Incomplete``
+    so callers fail closed.
+    """
+    if max_ahead <= 0 or max_deep <= 0:
+        return False
+    tx = _Snapshot(view, budget)
+    ceiling = provider_config().max_unit_seconds
+    control_col = view.client.collection(f'{view.namespace}_control')
+    queues_col = view.client.collection(f'{view.namespace}_queues')
+    jobs_col = view.client.collection(f'{view.namespace}_jobs')
+
+    shard_refs = [control_col.document(f'scheduler_{index:02d}') for index in range(SCHEDULER_SHARDS)]
+    tx.load(shard_refs, ['rings', *(f'p{int(p)}_active' for p in PRIORITIES)])
+
+    ring_entries = []
+    seen_queues = set()
+    for ref in shard_refs:
+        control = tx.read(ref).to_dict() or {}
+        rings = control.get('rings') or {}
+        for priority in PRIORITIES:
+            if control.get(f'p{int(priority)}_active') is not True:
+                continue
+            for queue_key in rings.get(str(int(priority))) or ():
+                if not isinstance(queue_key, str) or not queue_key:
+                    raise Incomplete('invalid queue key')
+                entry = (priority, queue_key)
+                if entry not in seen_queues:
+                    seen_queues.add(entry)
+                    ring_entries.append(entry)
+
+    ahead = 0
+    deep = 0
+    for start in range(0, len(ring_entries), IDLE_PROBE_HEAD_BATCH):
+        batch = ring_entries[start : start + IDLE_PROBE_HEAD_BATCH]
+        tx.load((queues_col.document(queue_key) for _, queue_key in batch), ['head', 'tail'])
+        heads = []
+        for priority, queue_key in batch:
+            queue = tx.read(queues_col.document(queue_key)).to_dict() or {}
+            head = queue.get('head')
+            if head:
+                if not isinstance(head, str):
+                    raise Incomplete('invalid queue head')
+                heads.append((priority, queue_key, head, queue.get('tail')))
+
+        if not heads:
+            continue
+        budget.timeout(IDLE_PROBE_TIMEOUT)
+        tx.load((jobs_col.document(head) for _, _, head, _ in heads), JOB_FIELDS)
+        # Gate queue heads only (a parked FIFO always fails at its head; once a live head
+        # is leased, any blocked successor becomes the head). Counting links behind a live
+        # head without per-link authority walks is strictly conservative and avoids 3x RPCs.
+        gated = {}
+        pending = []
+        for index, (priority, queue_key, head, _) in enumerate(heads):
+            job = _validate_link(tx.read(jobs_col.document(head)), priority, queue_key)
+            pending.append((index, job))
+        while pending:
+            budget.timeout(IDLE_PROBE_TIMEOUT)
+            waiting = []
+            for index, job in pending:
+                try:
+                    gated[index] = (job, _gate(tx, job, ceiling))
+                except _NeedProjection:
+                    waiting.append((index, job))
+            if tx.pending:
+                tx.load(tx.pending, AUTHORITY_FIELDS)
+                tx.pending.clear()
+            pending = waiting
+
+        active = []
+        for index, (priority, queue_key, head, tail) in enumerate(heads):
+            job, blocked = gated[index]
+            if blocked is not None:
+                continue
+            if is_admissible_ready(job, now):
+                if priority in (Priority.FRESH, Priority.RECENT):
+                    ahead += 1
+                else:
+                    deep += 1
+                if ahead >= max_ahead or deep >= max_deep:
+                    return False
+            nxt = job.get('next')
+            if nxt:
+                if not isinstance(nxt, str):
+                    raise Incomplete('invalid next link')
+                active.append((priority, queue_key, nxt, tail, {head}))
+            elif head != tail:
+                raise Incomplete('tail mismatch')
+
+        while active:
+            budget.timeout(IDLE_PROBE_TIMEOUT)
+            tx.load((jobs_col.document(current) for _, _, current, _, _ in active), JOB_FIELDS)
+            next_active = []
+            for priority, queue_key, current, tail, seen in active:
+                if current in seen:
+                    raise Incomplete('broken FIFO')
+                job = _validate_link(tx.read(jobs_col.document(current)), priority, queue_key)
+                if is_admissible_ready(job, now):
+                    if priority in (Priority.FRESH, Priority.RECENT):
+                        ahead += 1
+                    else:
+                        deep += 1
+                    if ahead >= max_ahead or deep >= max_deep:
+                        return False
+                nxt = job.get('next')
+                if nxt:
+                    if not isinstance(nxt, str):
+                        raise Incomplete('invalid next link')
+                    seen.add(current)
+                    next_active.append((priority, queue_key, nxt, tail, seen))
+                elif current != tail:
+                    raise Incomplete('tail mismatch')
+            active = next_active
+
+    return ahead < max_ahead and deep < max_deep
+
+
+def within_limits(store, now, *, max_ahead: int, max_deep: int, budget: Budget | None = None) -> bool:
+    probe_budget = Budget(timeout=IDLE_PROBE_TIMEOUT, max_points=IDLE_PROBE_MAX_POINTS) if budget is None else budget
+    with privacy_check_metrics.mode_scope('shadow'):
+        return read_snapshot(
+            store,
+            lambda view: _within_limits(view, probe_budget, now, max_ahead=max_ahead, max_deep=max_deep),
+            probe_budget,
+        )

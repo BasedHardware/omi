@@ -35,6 +35,7 @@ from utils.retrieval.tools.calendar_tools import get_google_calendar_events
 from utils.retrieval.tools.google_utils import refresh_google_token
 
 router = APIRouter()
+_CALENDAR_RECONNECT_DETAIL = "Google Calendar authentication expired. Please reconnect."
 
 
 class ReadableCalendar(BaseModel):
@@ -192,6 +193,13 @@ def _event_to_response(event: Dict[str, Any]) -> Optional[GoogleCalendarEvent]:
     )
 
 
+def _is_insufficient_calendar_scope(error: Exception) -> bool:
+    if not isinstance(error, GoogleAPIError) or not error.is_permission_error:
+        return False
+    message = error.message.lower()
+    return 'insufficient authentication scopes' in message or 'insufficient permission' in message
+
+
 @router.get(
     "/v1/calendar/google/events",
     response_model=List[GoogleCalendarEvent],
@@ -241,6 +249,9 @@ async def list_google_calendar_events(
             search_query=q,
         )
     except Exception as e:
+        if _is_insufficient_calendar_scope(e):
+            emit_sync_failed(telemetry_context, e)
+            raise HTTPException(status_code=401, detail=_CALENDAR_RECONNECT_DETAIL) from None
         error_msg = str(e)
         if "error 401" in error_msg.lower() or "authentication failed" in error_msg.lower():
             new_token = await refresh_google_token(uid, integration)
@@ -256,15 +267,19 @@ async def list_google_calendar_events(
                     )
                 except Exception as retry_error:
                     emit_sync_failed(telemetry_context, retry_error)
-                    logger.error(f"Failed after token refresh: {retry_error}")
-                    raise HTTPException(status_code=500, detail="Failed to fetch calendar events after token refresh.")
+                    if _is_insufficient_calendar_scope(retry_error):
+                        raise HTTPException(status_code=401, detail=_CALENDAR_RECONNECT_DETAIL) from None
+                    logger.error("Failed to fetch calendar events after token refresh")
+                    raise HTTPException(
+                        status_code=500, detail="Failed to fetch calendar events after token refresh."
+                    ) from None
             else:
                 emit_sync_failed(telemetry_context, e)
-                raise HTTPException(status_code=401, detail="Google Calendar authentication expired. Please reconnect.")
+                raise HTTPException(status_code=401, detail=_CALENDAR_RECONNECT_DETAIL) from None
         else:
             emit_sync_failed(telemetry_context, e)
-            logger.error(f"Failed to fetch calendar events: {e}")
-            raise HTTPException(status_code=500, detail="Failed to fetch calendar events from provider.")
+            logger.error("Failed to fetch calendar events from provider")
+            raise HTTPException(status_code=500, detail="Failed to fetch calendar events from provider.") from None
 
     converted_events = [converted for event in events if (converted := _event_to_response(event))]
     emit_sync_succeeded(telemetry_context, item_count=len(converted_events))
