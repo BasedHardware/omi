@@ -259,6 +259,7 @@
     "Integrations Page Opened",
     "Live Transcript Card Clicked",
     "Local WAL Stuck",
+    "Locked Uplink Park Interval",
     "MCP Active",
     "MCP Daily Activity",
     "MCP Key Created",
@@ -342,6 +343,7 @@
     "Permissions Interstitial Completed",
     "Permissions Interstitial Shown",
     "Permissions Settings Opened",
+    "Phone Battery Sample",
     "Phone Mic Recording Started",
     "Phone Mic Recording Stopped",
     "Product Journey First Result",
@@ -560,6 +562,21 @@
     "Local WAL Stuck",
     "Recording Start Failed",
     "Recording Upload Failed"
+   ]
+  },
+  {
+   "id": "01a28008-fd93-0000-1106-4321f7ae6d7e",
+   "hog_file": "contracts/analytics/posthog/wal-custody-audit.hog",
+   "hog_sha256": "ceb38a443995487e48f046628897eaef039ce172ffc353f08a1cdd1e354f29ff",
+   "hog_cost_basis": "2026-12-16 SCA-2523: new sampler reusing the order=8 triggeringEvents sampler source unchanged. Phone Battery Sample moves from the 2% keep-list default to 20% (~9,735/d raw -> ~1,947/d stored, +~1,752/d); estimate $492.57 -> $499.57/mo with Locked Uplink Park Interval kept (David Zhang 2026-12-16).",
+   "name": "Sample Phone Battery Sample at 20% (SCA-2523, David 2026-12-16)",
+   "execution_order": 10,
+   "enabled": true,
+   "kind": "sample",
+   "randomSampling": false,
+   "pct": 20,
+   "events": [
+    "Phone Battery Sample"
    ]
   }
  ],
@@ -2862,8 +2879,19 @@
    ]
   },
   "Phone Battery Sample": {
-   "est_events_per_day": 11350,
-   "identified": true
+   "est_events_per_day": 9735,
+   "identified": true,
+   "purpose": "ops",
+   "reader": [
+    "omi-workspace:avo/battery-hillclimb/scorer_logic.py"
+   ],
+   "note": "SCA-2523: est from a 7-day live PostHog read 2026-12-16 17:19Z: 1,363 events stored at 2% = ~9,735/day at 100%. Listed in the keep-list so only its own 20% sampler (order 10) applies and omi_sample_pct reads 20.",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "expires": "2027-02-01",
+    "reason": "SCA-2523 (David Zhang, 2026-12-16): sample Phone Battery Sample at 20% (10x the 2% default) so the battery hill-climb scorer has enough per-build samples; re-evaluate by expiry."
+   }
   },
   "Phone Mic Recording Started": {
    "est_events_per_day": 3,
@@ -4312,12 +4340,18 @@
    "note": "Server outcome of the first-week-daily-silence-push experiment: one row per exposed account from day 16 (days_with_conversation, days 1 to 14), both arms. Kept in full because the secondary metric reads it per account. The estimate predates first data: about 31 new first-due accounts per arm per day in the 2026-12-06..12 replay at 100% enrollment. Replace it with a 7-day count once live."
   },
   "Locked Uplink Park Interval": {
+   "est_events_per_day": 200,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/locked-uplink-park.json"
    ],
-   "note": "Completed admissions only. Default per-user sample. Volume unknown before release."
+   "note": "Completed admissions only. Kept at 100% (SCA-9092, David Zhang 2026-12-16). est_events_per_day 200 is the 2026-12-16 initial estimate at the 5% park rollout (~100-200/day); replace it with a 7-day count once live.",
+   "waiver": {
+    "by": "David Zhang",
+    "date": "2026-12-16",
+    "reason": "SCA-9092 (David Zhang, 2026-12-16): keep every completed locked uplink park interval at 100% for the park rollout readout."
+   }
   },
   "Capture Stall Episode": {
    "est_events_per_day": 50,
