@@ -16,6 +16,15 @@
 #define OMI_CAP_SUPPORTED_MASK 0x0FU
 #define OMI_CUSTODY_VERSION 1U
 
+static inline bool omi_should_write_ring_record(bool rtc_valid, uint32_t utc_s, bool ever_synced_time)
+{
+    if (ever_synced_time) {
+        return true;
+    }
+
+    return rtc_valid && utc_s >= OMI_TS_MIN_UTC && utc_s <= OMI_TS_VALUE_MASK;
+}
+
 static inline uint32_t omi_record_timestamp(bool rtc_valid, uint32_t utc_s, int64_t uptime_ms)
 {
     if (rtc_valid && utc_s >= OMI_TS_MIN_UTC && utc_s <= OMI_TS_VALUE_MASK) {
