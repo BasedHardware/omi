@@ -171,7 +171,10 @@ class ProviderCaptureExternalActions implements CaptureExternalActions {
     final target =
         summaryWaitTarget(saved, liveConversationId, v3.liveWindowIdFor, openConversationId: v3.openConversationId);
     v3.rememberEndTitle(saved, conversationId: target);
-    v3.awaitSummaryAfterEnd(finishTap != null && saved.v3?.recording == true ? saved.id : target,
+    // A recording may still be awaiting its window. Only use a known binding or
+    // the recording's own subscription, never an unrelated open conversation.
+    final streamTarget = saved.v3?.recording == true ? (v3.liveWindowIdFor(saved.id) ?? saved.id) : saved.id;
+    v3.awaitSummaryAfterEnd(finishTap != null ? streamTarget : target,
         finishTap: finishTap,
         refreshRows: conversationProvider.forceRefreshConversations,
         showRow: (row) => conversationProvider.upsertConversation(row, preserveHomeStep: false));

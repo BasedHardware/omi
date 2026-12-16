@@ -361,7 +361,7 @@ async def _finalize_admitted_conversation(
             from utils.batch_pipeline import direct_finish, record_provider
             from utils.executors import start_background_task
 
-            if record_provider.socket_path():
+            if record_provider.priority_finish_enabled() and conversation_data.get('recording') is True:
                 start_background_task(direct_finish.kick(uid, conversation_id), name='native_finish')
         return ConversationFinalizationDisposition.completed
     silent_backfill = trigger is ProcessingTrigger.SILENT_BACKFILL

@@ -7,7 +7,8 @@ import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
-import 'package:omi/backend/http/api/conversations.dart' show ConversationByIdResult, waitForConversationSummary;
+import 'package:omi/backend/http/api/conversations.dart'
+    show ConversationByIdResult, finishStreamEnabled, getConversationDetailReadResult, waitForConversationSummary;
 import 'package:omi/backend/http/api/conversations_v3.dart' as api;
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
@@ -46,22 +47,25 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
       {ConversationsLiveFetcher? fetchLive,
       String Function()? uid,
       String? cached,
+      bool streamFinish = finishStreamEnabled,
       FinishOpener? openFinish,
+      Future<ConversationByIdResult> Function(String)? readFinish,
       SummaryWaitRequest? summaryWait,
       bool Function()? summaryWaitEnabled,
       bool Function()? foreground})
       : _fetchLive = fetchLive ?? api.getConversationsLive,
         _uid = uid ?? (() => SharedPreferencesUtil().uid),
         _foregroundProbe = foreground {
+    _owner = _uid();
+    finishes = FinishStreams(
+        open: openFinish, active: () => !_disposed && v3, read: readFinish ?? getConversationDetailReadResult);
     _summaryWait = SummaryWaitAfterEnd(
+      finishes: streamFinish ? finishes : null,
       wait: summaryWait ?? waitForConversationSummary,
       enabled: summaryWaitEnabled,
       active: (_) => !_disposed && v3,
       apply: _applySummaryAnswer,
     );
-    _owner = _uid();
-    finishes =
-        FinishStreams(open: openFinish, active: () => !_disposed && _owner == _uid() && v3, changed: notifyListeners);
   }
 
   /// Home re-reads the live conversation this often while it is on screen.
@@ -362,9 +366,9 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
     return live.id == recordingId || live.v3?.recordingIds.contains(recordingId) == true ? live.id : null;
   }
 
-  /// Every way of ending a conversation calls this once the conversation is known. Sends the two
-  /// waiting requests for [conversationId]; each answer goes to [summaryAnswers] and re-reads Home's
-  /// live conversation and its recent rows ([refreshRows] when Home is not watching). Returns whether
+  /// Every way of ending a conversation calls this once the conversation is known. Follows the
+  /// accepted Finish stream or the legacy waiting requests for [conversationId]. Each answer goes to
+  /// [summaryAnswers] and refreshes Home ([refreshRows] when Home is not watching). Returns whether
   /// a run started: false when the experiment is off, this account is not on v3, the id is unknown,
   /// or a run for this conversation is already open.
   ///
@@ -376,21 +380,16 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
     if (!v3) return false;
     if (refreshRows != null) _summaryRowsFallback = refreshRows;
     if (showRow != null) _summaryShowRow = showRow;
-    if (finishTap != null) {
-      if (conversationId == null) return false;
-      return finishes.start(conversationId, finishTap, (id, result) async {
-        showRow?.call(result.item!);
-        await _applySummaryAnswer(id, result, settled: true);
-      });
-    }
-    return _summaryWait.start(conversationId);
+    return _summaryWait.start(conversationId, finishTap: finishTap);
   }
 
   Future<void> _applySummaryAnswer(String conversationId, ConversationByIdResult result,
       {required bool settled}) async {
     if (_disposed) return;
     final row = result.item;
-    if (row != null && titledBeforeSummary(row)) _summaryShowRow?.call(row);
+    if (row != null && ((settled && _summaryWait.finishes != null) || titledBeforeSummary(row))) {
+      _summaryShowRow?.call(row);
+    }
     _summaryAnswers.add((conversationId: conversationId, result: result, settled: settled));
     unawaited(refresh().catchError((Object _) {}));
     final rows = _refreshRows ?? _summaryRowsFallback;

@@ -17,12 +17,15 @@ def row(seconds=180):
 
 @pytest.fixture
 def enabled(monkeypatch):
+    # Even with a socket configured, explicit rollback restores the former rollout.
+    monkeypatch.setenv('OMI_PRIORITY_FINISH_ENABLED', 'false')
+    monkeypatch.setenv('OMI_FINISH_SOCKET', '/private/apid')
     monkeypatch.setenv('CONVERSATIONS_V3_FAST_FINISH', 'on')
     monkeypatch.setenv('CONVERSATIONS_V3_FAST_FINISH_SONIOX_PERCENT', '100')
     monkeypatch.setenv('CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT', '100')
 
 
-def test_short_and_hour_finish_choose_canonical_soniox(enabled):
+def test_rollback_short_and_hour_finish_choose_canonical_soniox(enabled):
     for seconds in (180, 780, 1800, 3600):
         route = record_provider.native_finish_route('synthetic-owner', row(seconds))
         assert route.provider_service == 'soniox'

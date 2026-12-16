@@ -5,8 +5,6 @@ import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
-import 'package:provider/provider.dart';
-import 'package:omi/providers/conversations_v3_provider.dart';
 
 import 'package:omi/backend/http/api/conversations_v3.dart';
 import 'package:omi/backend/preferences.dart';
@@ -244,18 +242,6 @@ class _LiveSummarySectionState extends State<LiveSummarySection> with WidgetsBin
       _phase = _Phase.live;
       return;
     }
-    final following = context.read<ConversationsV3Provider?>()?.finishes.following(widget.conversation);
-    if (following != null) {
-      // A deliberate Finish already owns the stream. Opening detail must not start another writer.
-      final request = _requestEpoch;
-      unawaited(following.then((_) async {
-        if (!mounted || request != _requestEpoch || _ownerUid != SharedPreferencesUtil().uid) return;
-        final refreshed = await widget.refresh().catchError((Object _) => false);
-        if (!mounted || request != _requestEpoch) return;
-        refreshed ? _finish() : _fail();
-      }));
-      return;
-    }
     _startStream();
   }
 
@@ -489,11 +475,6 @@ class _LiveSummarySectionState extends State<LiveSummarySection> with WidgetsBin
 
   @override
   Widget build(BuildContext context) {
-    final preview =
-        context.select<ConversationsV3Provider?, String?>((p) => p?.finishes.preview(widget.conversation.id));
-    if (preview != null && !widget.conversation.isLocked && !widget.conversation.isHiddenFromDefaultList) {
-      return ConversationMarkdownSliver(key: const Key('finish_summary_sections'), content: preview);
-    }
     if (_isLive(widget.conversation)) return _buildLive(context);
     if (_awaitsSummary(widget.conversation)) {
       return SliverToBoxAdapter(

@@ -4,8 +4,8 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
 ## Deliberate Finish delivery
 
-With `OMI_FINISH_SOCKET` (default empty), sealed manual native records use local apid and
-priority L4 Parakeet or synchronous Soniox for declared unsupported languages. With
+`OMI_PRIORITY_FINISH_ENABLED` defaults on. Sealed native Finishes use GPU batch or priority
+L4 Parakeet via `OMI_FINISH_SOCKET`. Only declared unsupported languages use synchronous Soniox. With
 `OMI_FINISH_STREAM=1` (default off), End supplies `X-Omi-Finish-Source` and the tap header.
 `GET /v1/conversations/{id}/summary/stream` with `X-Omi-Finish-Stream: 1` subscribes to the
 existing leased writer. Only `done:` represents committed notes. See the [delivery contract,

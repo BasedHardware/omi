@@ -296,35 +296,44 @@ void main() {
 
     testWidgets('Finish renders a streamed section without opening a second notes writer', (tester) async {
       final events = StreamController<SummaryStreamEvent>();
-      final provider =
-          ConversationsV3Provider(uid: () => 'fixture-user', openFinish: (_, __, ___, ____) => events.stream);
+      final writing = _conversation(state: ConversationTileState.writing, speech: enoughSpeech);
+      var opens = 0;
+      final provider = ConversationsV3Provider(
+        uid: () => 'fixture-user',
+        streamFinish: true,
+        summaryWaitEnabled: () => true,
+        summaryWait: (_, {untilOutline = false}) => throw StateError('legacy wait'),
+        fetchLive: () async =>
+            ApiSuccess(ConversationsLiveRead.fromGeneratedWireJson({'v3': true, 'conversation': null})),
+        readFinish: (_) async => (item: writing, ok: true, inaccessible: false),
+        openFinish: (_, __, ___, ____) {
+          opens++;
+          return events.stream;
+        },
+      );
       addTearDown(provider.dispose);
-      if (output.isNotEmpty) {
-        await tester.binding.setSurfaceSize(const Size(390, 270));
-        addTearDown(() => tester.binding.setSurfaceSize(null));
-      }
-      expect(provider.awaitSummaryAfterEnd('c1', finishTap: DateTime.now()), isTrue);
-      await tester.pumpWidget(ChangeNotifierProvider.value(
-          value: provider,
-          child: liveSnapshot(LiveSummarySection(
-            conversation: _conversation(state: ConversationTileState.writing, speech: enoughSpeech),
-            stream: (_) => throw StateError('duplicate writer'),
-            refresh: () async => false,
-            onActiveChanged: (_) {},
-          ))));
-      events.add(const SummarySection(
-          '## Launch plan\n\n- The team will test the new build on Thursday.\n- Maya will share the results before Friday’s release.',
-          conversationId: 'c1'));
+      expect(provider.awaitSummaryAfterEnd('c1'), isFalse);
+      final answer = provider.summaryAnswers.first;
+      expect(provider.awaitSummaryAfterEnd('raw', finishTap: DateTime.now()), isTrue);
+      events.add(const SummarySection('## Launch plan', conversationId: 'c1'));
       await tester.pump();
+      final outline = await answer;
+      expect(outline.settled, isFalse);
+      expect(outline.conversationId, 'c1');
+      await tester.pumpWidget(liveSnapshot(LiveSummarySection(
+        conversation: outline.result.item!,
+        refresh: () async => false,
+        onActiveChanged: (_) {},
+      )));
       await tester.pump();
-      expect(find.byKey(const Key('finish_summary_sections')), findsOneWidget);
-      await shoot(tester, '001-mobile-ios-finish-summary');
+      expect(opens, 1);
+      expect(find.byKey(const Key('live_summary_sections')), findsOneWidget);
       events.add(const SummaryFailed('stream_ended'));
       unawaited(events.close());
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 16));
-      expect(provider.finishes.preview('c1'), isNull);
-      expect(find.byKey(const Key('finish_summary_sections')), findsNothing);
+      expect(find.byKey(const Key('live_summary_sections')), findsNothing);
+      expect(find.byKey(const Key('live_summary_failed')), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
 

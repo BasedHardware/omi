@@ -18,8 +18,12 @@ class _Run {
   _Run(this.tap);
   final DateTime tap;
   final cancel = Completer<void>();
-  final ended = Completer<void>();
-  final sections = <String>[];
+  late final FinishFeed feed;
+  void stop() {
+    if (!cancel.isCompleted) cancel.complete();
+    feed.close();
+  }
+
   String route = 'unknown';
   String? resolved;
   bool painted = false;
@@ -27,100 +31,79 @@ class _Run {
 
 /// Each Finish follows its own authoritative writer. Previews stay in memory and never enter the row cache.
 class FinishStreams {
-  FinishStreams(
-      {required this.active, required this.changed, FinishOpener? open, this.read = getConversationDetailReadResult})
+  FinishStreams({required this.active, FinishOpener? open, this.read = getConversationDetailReadResult})
       : open = open ?? _open;
 
   final bool Function() active;
-  final void Function() changed;
   final FinishOpener open;
   final Future<ConversationByIdResult> Function(String) read;
   final _runs = <String, _Run>{};
 
-  Future<void>? following(ServerConversation row) {
-    if (!active()) return null;
-    for (final entry in _runs.entries) {
-      final run = entry.value;
-      if (!run.ended.isCompleted &&
-          (run.resolved == row.id ||
-              (run.resolved == null && (row.id == entry.key || row.v3?.recordingIds.contains(entry.key) == true)))) {
-        return run.ended.future;
-      }
-    }
-    return null;
-  }
-
-  String? preview(String id) {
-    if (!active()) return null;
-    for (final entry in _runs.entries) {
-      final run = entry.value;
-      if ((run.resolved ?? entry.key) == id && run.sections.isNotEmpty) return run.sections.join('\n\n');
-    }
-    return null;
-  }
-
   void clear() {
     for (final run in _runs.values) {
-      if (!run.cancel.isCompleted) run.cancel.complete();
+      run.stop();
     }
     _runs.clear();
   }
 
-  bool start(String id, DateTime tap, Future<void> Function(String, ConversationByIdResult) apply) {
+  bool start(
+      String id, DateTime tap, Future<void> Function(String, ConversationByIdResult, {required bool settled}) apply) {
     if (!active() || _runs[id]?.tap == tap) return false;
-    final prior = _runs.remove(id);
-    if (prior != null && !prior.cancel.isCompleted) prior.cancel.complete();
-    if (_runs.length >= 32) {
-      final oldest = _runs.remove(_runs.keys.first)!;
-      if (!oldest.cancel.isCompleted) oldest.cancel.complete();
-    }
+    _runs.remove(id)?.stop();
+    if (_runs.length >= 32) _runs.remove(_runs.keys.first)?.stop();
     final run = _runs[id] = _Run(tap);
+    bool current() => active() && identical(_runs[id], run);
+    run.feed = FinishFeed(current)..bind(id);
     unawaited(_follow(id, run, apply));
     return true;
   }
 
-  Future<void> _follow(String id, _Run run, Future<void> Function(String, ConversationByIdResult) apply) async {
-    bool current() => active() && identical(_runs[id], run);
+  Future<void> _follow(
+      String id, _Run run, Future<void> Function(String, ConversationByIdResult, {required bool settled}) apply) async {
+    final feed = run.feed;
     try {
-      await for (final event in open(id, run.tap, run.cancel.future, current)) {
-        if (!current()) return;
+      await for (final event in open(id, run.tap, run.cancel.future, feed.active)) {
+        if (!feed.active()) return;
         if (event is SummarySection) {
-          if (event.conversationId != null && event.conversationId != run.resolved) {
-            run.sections.clear();
-            run.resolved = event.conversationId;
+          final target = event.conversationId;
+          if (target == null || event.markdown.trim().isEmpty) continue;
+          if (run.resolved != null && run.resolved != target) return;
+          final first = run.resolved == null;
+          run.resolved = target;
+          feed.bind(target);
+          // A live page switches to its existing renderer on the first verified writing row.
+          if (first) {
+            final result = await read(target);
+            final row = result.item;
+            if (!feed.active() || result.inaccessible) return;
+            if (row != null) {
+              if (row.id != target || row.isLocked || row.isHiddenFromDefaultList) return;
+              if (row.v3?.tileState == ConversationTileState.writing) await apply(target, result, settled: false);
+            }
           }
-          if (event.markdown.trim().isNotEmpty && !run.sections.contains(event.markdown)) {
-            run.sections.add(event.markdown);
-            changed();
-          }
+          if (feed.active()) feed.section(event);
           continue;
-        }
-        // Release provisional content before waiting on transport cancellation or a final read.
-        if (run.sections.isNotEmpty) {
-          run.sections.clear();
-          changed();
         }
         if (event is SummaryDone && event.conversationId != null) {
           final target = event.conversationId!;
+          if (run.resolved != null && run.resolved != target) return;
           run.route = event.route ?? 'unknown';
           run.resolved = target;
-          // The done frame is a commit notification. Read the complete current row once,
-          // including its visibility, lineage and title lock, before updating Home.
+          feed.bind(target);
+          feed.close(event);
           final result = await read(target);
-          if (current() && result.item?.id == target && _canShow(result.item!)) await apply(target, result);
+          if (feed.active() && result.item?.id == target && _canShow(result.item!)) {
+            await apply(target, result, settled: true);
+          }
+        } else {
+          feed.close(event);
         }
         return;
       }
     } catch (_) {
-      // An open detail page re-reads the committed row on completion. Home retains ordinary sync.
-      if (current()) run.sections.clear();
-      if (current()) changed();
+      // Home retains ordinary sync after a transport or read failure.
     } finally {
-      run.ended.complete();
-      if (current() && run.sections.isNotEmpty) {
-        run.sections.clear();
-        changed();
-      }
+      feed.close();
     }
   }
 

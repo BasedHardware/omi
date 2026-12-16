@@ -2,11 +2,16 @@
 
 [Delivery contract](../conversations-v3.md#deliberate-finish-delivery). Enable Parakeet v2 priority,
 the private apid listener and intake together, then the publisher and subscriber before releasing
-the Flutter build. Both settings default off. On rollback stop new client exposure, clear the socket
-setting and drain admitted leases and paid intents before removing the listener. Ordinary Home reads
+the Flutter build. For rollback stop new client exposure, disable SSE, set
+`OMI_PRIORITY_FINISH_ENABLED=false` on intake and finalizers, then drain admitted leases and
+paid intents before removing the listener. Ordinary Home reads
 survive disabling SSE. No changes to ambient scheduling or silence uploads.
 
 ## Delivery details
+
+`OMI_PRIORITY_FINISH_ENABLED` defaults on (R-20261215-01). Supported languages bypass the
+legacy async Soniox rollout even without a socket. An absent or unavailable dispatcher leaves
+the work on the durable GPU path. Only explicit rollback restores the former routing policy.
 
 `OMI_FINISH_SOCKET` defaults empty. On finalizers and record drain workers it selects the local
 `apid --finish-socket PATH` dispatcher in a private 0700 directory shared only with intake.
@@ -29,7 +34,9 @@ header, End sends `X-Omi-Finish-Source` (app, phone or pendant). The client seal
 the packet boundary without sending an End checkpoint. It follows the accepted ID on authenticated
 `GET /v1/conversations/{id}/summary/stream` with `X-Omi-Finish-Stream: 1` and the same tap.
 The normal background lease streams the existing notes prompt. A `section:` frame contains JSON
-with the derived ID and provisional markdown. Never persist it. The base64 JSON `done:` frame adds
+with the derived ID and provisional markdown. The first section triggers one detail read for the
+writing row. The shipped `LiveSummarySection` joins the same in-memory stream through its existing
+opener. The client never persists previews. The base64 JSON `done:` frame adds
 `conversation_id` and `route` to committed structured notes and coverage. Re-read that row once.
 Encrypted pub/sub has a 120 s locator for late subscribers and no durable preview text. On error or
 disconnect ordinary Home sync recovers the result. Released clients retain their original protocol.

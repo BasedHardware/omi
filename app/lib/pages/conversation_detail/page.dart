@@ -2136,11 +2136,9 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                       _syncLiveSummaryTimer();
                       if (suppressed) {
                         // Start at the tap: the page knows its conversation before the server answers.
-                        if (!finishStreamEnabled) {
-                          context
-                              .read<ConversationsV3Provider?>()
-                              ?.awaitSummaryAfterEnd(_detailProvider.conversationOrNull?.id);
-                        }
+                        context
+                            .read<ConversationsV3Provider?>()
+                            ?.awaitSummaryAfterEnd(_detailProvider.conversationOrNull?.id);
                         // fast_end_feedback: the page turns to Summary, where the title and the summary
                         // land. A hidden tab row is revealed by the next build, and that reveal opens it.
                         if (_endKeepsPage && _summaryTabHidden) {

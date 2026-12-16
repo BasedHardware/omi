@@ -1,7 +1,7 @@
 """Synthetic native Finish. Exercise real FIFO transitions, lost grants and encrypted stream delivery."""
 
 import base64
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import time
 from unittest.mock import AsyncMock, Mock
@@ -46,8 +46,11 @@ def sealed(**kwargs):
 
 
 @pytest.mark.parametrize('language, service', [('en-US', 'none'), ('de', 'none'), ('multi', 'none'), ('ja', 'soniox')])
-def test_route_uses_capability_only(monkeypatch, language, service):
-    monkeypatch.setenv('OMI_FINISH_SOCKET', '/private/apid')
+@pytest.mark.parametrize('socket', ['', '/private/apid'])
+def test_route_uses_capability_only(monkeypatch, language, service, socket):
+    monkeypatch.delenv('OMI_PRIORITY_FINISH_ENABLED', raising=False)
+    monkeypatch.setenv('OMI_FINISH_SOCKET', socket)
+    monkeypatch.setenv('CONVERSATIONS_V3_FAST_FINISH', 'on')
     monkeypatch.setenv('CONVERSATIONS_V3_FAST_FINISH_SONIOX_PERCENT', '100')
     route = record_provider.native_finish_route('owner', sealed(language=language))
     assert route.provider_service == service
@@ -69,6 +72,41 @@ def test_route_uses_capability_only(monkeypatch, language, service):
 def test_refuses_ineligible(monkeypatch, change):
     monkeypatch.setenv('OMI_FINISH_SOCKET', '/private/apid')
     assert record_provider.native_finish_route('owner', sealed(**change)) is None
+
+
+def test_no_dispatcher_preserves_gpu_admission_without_soniox_outbox(monkeypatch):
+    from config.policy import BatchUnitPolicy
+    from utils.batch_pipeline.contracts import ProjectionBinding
+
+    monkeypatch.delenv('OMI_PRIORITY_FINISH_ENABLED', raising=False)
+    monkeypatch.delenv('OMI_FINISH_SOCKET', raising=False)
+    monkeypatch.setenv('CONVERSATIONS_V3_FAST_FINISH', 'on')
+    monkeypatch.setenv('CONVERSATIONS_V3_FAST_FINISH_SONIOX_PERCENT', '100')
+    route = record_provider.native_finish_route('owner', sealed(started_at=NOW - timedelta(minutes=1)))
+    binding = ProjectionBinding(
+        'owner',
+        'job',
+        'content',
+        ('unit',),
+        native_record=True,
+        record_origin=True,
+        language='en',
+        target_conversation_id='record',
+    )
+    item = WorkItem('unit', 'owner', 1000, 'gs://synthetic/audio', 60, Priority.FRESH, requires_compute_admission=True)
+    admitted = Mock()
+    monkeypatch.setattr(record_provider, 'admit', admitted)
+    record_provider.admit_record_units(
+        object(),
+        [item],
+        binding,
+        1060,
+        policy=BatchUnitPolicy(batch_enabled=True),
+        finish_route=route,
+        provider_outbox_factory=lambda: pytest.fail('unexpected vendor job'),
+    )
+    assert 'enqueue' not in admitted.call_args.kwargs
+    assert admitted.call_args.args[1][0].requires_compute_admission
 
 
 def queued():

@@ -60,7 +60,12 @@ from config.batch_pipeline import (
 )
 from database.conversations import claim_record_lane_owner, is_soft_deleted
 from utils.batch_pipeline import go_native_record, live_receipt_overlap
-from utils.batch_pipeline.record_provider import admit_record_units, native_finish_route, socket_path
+from utils.batch_pipeline.record_provider import (
+    admit_record_units,
+    native_finish_route,
+    priority_finish_enabled,
+    socket_path,
+)
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_shadow_hook import shadow_from_env
@@ -757,7 +762,13 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     finish_route = await run_blocking(
         db_executor, native_finish_route, uid, {**current, 'language': row.get('language')}
     )
-    path = socket_path() if finish_route is not None and finish_dispatch is not None else ''
+    path = socket_path() if finish_route is not None else ''
+    direct = (
+        finish_dispatch is not None
+        and finish_route is not None
+        and priority_finish_enabled()
+        and (bool(path) or finish_route.stt_route == 'provider')
+    )
     _admission_stage.set('sources')
     iterator = retained_record_units(
         uid,
@@ -868,7 +879,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             'references': refs,
             'context': context,
         }
-        if path or untrusted_pin or row.get('server_batch_only') is True:
+        if direct or untrusted_pin or row.get('server_batch_only') is True:
             _admission_stage.set('language')
             manifest = await prove_manifest(store, artifacts, item, manifest)
         languages[item.segment_id] = manifest['context']['stt_language']
@@ -903,7 +914,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         policy=policy,
         provider_outbox_factory=provider_outbox_factory,
         finish_route=finish_route,
-        **({'direct': True} if path else {}),
+        **({'direct': True} if direct else {}),
         require_artifacts=True,
         **({'live_receipt_proof': live_receipt_proof} if live_receipt_proof is not None else {}),
         record_barrier=record_barrier,
@@ -925,7 +936,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     # Only when this call's intake owns these units: the transaction can also answer busy or
     # completed without admitting them, and a failed admission is retried.
     if _admitted_these_units(admitted, binding.job_id):
-        if path and finish_dispatch is not None:
+        if direct and finish_dispatch is not None:
             # The durable units already exist. A lost claim, disconnect or process death
             # cannot lose custody. Never run the provisional fast writer for these units.
             try:
