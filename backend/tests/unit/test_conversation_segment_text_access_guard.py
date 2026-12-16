@@ -1,20 +1,32 @@
-"""Unit tests ensuring PATCH /v1/conversations/{conversation_id}/segments/text enforces
-
-access validation (_get_valid_conversation_by_id) against soft-deleted and paywalled conversations.
-"""
+"""Access validation and account-gate handling for user transcript edits."""
 
 from __future__ import annotations
 
 import os
+from copy import deepcopy
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
-from database import conversations as conversations_db, users as users_db
+from database import (
+    account_deletion_marker,
+    conversation_tombstones,
+    conversations as conversations_db,
+    legal_holds,
+    review_transcript_changes,
+    users as users_db,
+    vector_db,
+)
+from database.account_deletion_marker import get_user_deletion_wipe_status
 from models.users import PlanType, Subscription
 from routers import conversations as routes
+from tests.support.transcript_correction_store import install_store, read
+from utils import review_projection
 
 UID = "test-user-segment-text-guard"
 CONV_LOCKED = "conv-locked-123"
@@ -139,3 +151,140 @@ def test_patch_conversation_segment_text_rejects_nonexistent_segment_with_404(mo
     assert response.status_code == 404
     assert response.json()["detail"] == "Segment not found"
     assert updated_calls == []
+
+
+@pytest.fixture
+def edit_store(monkeypatch):
+    database = install_store(
+        monkeypatch,
+        UID,
+        CONV_VALID,
+        {"transcript_segments": [{"id": "seg-3", "text": "Original text"}]},
+    )
+    monkeypatch.setattr(conversations_db, "get_conversation", lambda uid, cid, **kwargs: read(database, uid, cid))
+    return database
+
+
+def _patch_text(client):
+    return client.patch(
+        f"/v1/conversations/{CONV_VALID}/segments/text",
+        json={"segment_id": "seg-3", "text": "Updated text"},
+    )
+
+
+def _assert_one_edit(database):
+    assert read(database, UID, CONV_VALID)["transcript_segments"][0]["text"] == "Updated text"
+    for collection in ("review_changes", "memory_commits"):
+        assert sum(path[:3] == ("users", UID, collection) for path in database.rows) == 1
+
+
+def test_segment_edit_during_destructive_operation_is_retryable_without_duplicate_writes(edit_store, client):
+    database = edit_store
+
+    with legal_holds.destructive_operation_gate(UID, firestore_client=database):
+        before = deepcopy(database.rows)
+        response = _patch_text(client)
+
+        assert response.status_code == 409
+        assert response.json() == {"detail": "account_gate_busy"}
+        assert response.headers["Retry-After"] == "2"
+        assert database.rows == before
+
+    for _ in range(2):
+        response = _patch_text(client)
+        assert response.status_code == 200
+        assert response.json() == {"status": "Ok"}
+    _assert_one_edit(database)
+
+
+@pytest.fixture
+def vectors(monkeypatch, edit_store):
+    provider = Mock()
+    provider.list.return_value = [["old-chunk"]]
+    embed = Mock(return_value=[[0.1]])
+    monkeypatch.setattr(vector_db, "index", provider)
+    monkeypatch.setattr(vector_db, "default_db_client", edit_store)
+    monkeypatch.setattr(conversation_tombstones, "db", edit_store)
+    monkeypatch.setattr(vector_db, "owner_index", lambda raw, uid, **kwargs: raw)
+    monkeypatch.setattr(vector_db, "embeddings", SimpleNamespace(embed_documents=embed))
+    return provider, embed
+
+
+def test_gate_between_vector_delete_and_upsert_repairs_current_projection(monkeypatch, edit_store, vectors, client):
+    provider, embed = vectors
+    gate = dict(kind="explicit_memory_deletion", token="peer", firestore_client=edit_store)
+    provider.delete.side_effect = lambda **kwargs: legal_holds.acquire_destructive_operation(UID, **gate)
+
+    async def release_gate(delay):
+        _assert_one_edit(edit_store)
+        provider.delete.side_effect = None
+        legal_holds.finish_destructive_operation(UID, outcome="completed", **gate)
+        # A second segment arrived while the provider was blocked.
+        row = edit_store.rows[("users", UID, "conversations", CONV_VALID)]
+        segments = conversations_db.decode_transcript_segments_verified(UID, row["transcript_segments"], True)
+        segments.append({"id": "seg-4", "text": "Later text"})
+        row.update(conversations_db.encode_conversation_for_write(UID, {"transcript_segments": segments}))
+
+    monkeypatch.setattr(review_projection, "sleep", release_gate)
+    response = _patch_text(client)
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "Ok"}
+    assert "Retry-After" not in response.headers
+    _assert_one_edit(edit_store)
+    provider.upsert.assert_called_once()
+    embed.assert_called_once()
+    assert "Updated text" in embed.call_args.args[0][0]
+    assert "Later text" in embed.call_args.args[0][0]
+
+
+def test_identical_replay_recovers_after_gate_outlasts_retries(monkeypatch, edit_store, vectors, client):
+    provider, embed = vectors
+    gate = dict(kind="explicit_memory_deletion", token="peer", firestore_client=edit_store)
+    monkeypatch.setattr(
+        review_transcript_changes,
+        "sync_conversations",
+        lambda *args, **kwargs: legal_holds.acquire_destructive_operation(UID, **gate),
+    )
+    pause = AsyncMock()
+    monkeypatch.setattr(review_projection, "sleep", pause)
+
+    assert _patch_text(client).status_code == 200
+    assert pause.await_count > 0
+    _assert_one_edit(edit_store)
+    assert provider.mock_calls == []
+    embed.assert_not_called()
+
+    legal_holds.finish_destructive_operation(UID, outcome="completed", **gate)
+    before = deepcopy(edit_store.rows)
+    assert _patch_text(client).status_code == 200
+    assert edit_store.rows == before
+    provider.upsert.assert_called_once()
+    assert "Updated text" in embed.call_args.args[0][0]
+
+
+@pytest.mark.parametrize("revocation", ["deleted", "is_locked", "tombstone", "account_deletion"])
+def test_vector_repair_skips_revoked_content(monkeypatch, edit_store, vectors, client, revocation):
+    provider, embed = vectors
+    gate = dict(kind="explicit_memory_deletion", token="peer", firestore_client=edit_store)
+    provider.delete.side_effect = lambda **kwargs: legal_holds.acquire_destructive_operation(UID, **gate)
+
+    async def revoke_access(delay):
+        legal_holds.finish_destructive_operation(UID, outcome="completed", **gate)
+        if revocation == "account_deletion":
+            edit_store.rows[("account_deletions", UID)] = {"wipe_status": "pending_deletion"}
+        elif revocation == "tombstone":
+            edit_store.rows[("users", UID, "deleted_conversations", CONV_VALID)] = {"conversation_id": CONV_VALID}
+        else:
+            edit_store.rows[("users", UID, "conversations", CONV_VALID)][revocation] = True
+
+    pause = AsyncMock(side_effect=revoke_access)
+    monkeypatch.setattr(review_projection, "sleep", pause)
+    # The unit harness normally stubs the account marker as absent. Read our strict store here.
+    with monkeypatch.context() as patch:
+        patch.setattr(account_deletion_marker, "get_user_deletion_wipe_status", get_user_deletion_wipe_status)
+        assert _patch_text(client).status_code == 200
+    pause.assert_awaited_once()
+    provider.delete.assert_called_once()
+    embed.assert_not_called()
+    provider.upsert.assert_not_called()
