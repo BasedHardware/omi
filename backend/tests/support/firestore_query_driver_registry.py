@@ -3053,6 +3053,14 @@ _add(
 )
 _add(
     DriverEntry(
+        'database.notifications.get_daily_summary_recipients_page',
+        base={'timezones': ['UTC'], 'target_local_hour': 7, 'start_uid': None, 'limit': 200},
+        domains={'start_uid': [None, UID]},
+        setup=_seed_daily_summary_recipient,
+    )
+)
+_add(
+    DriverEntry(
         'database.notifications.get_users_id_in_timezones',
         base={'timezones': ['UTC']},
         setup=_seed_notification_recipient_with_tokens,
