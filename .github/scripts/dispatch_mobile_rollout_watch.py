@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Start one Codemagic `mobile-rollout-advance` run on main.
 
-Dispatched every ~4 hours by `.github/workflows/mobile_rollout_watch.yml`.
+Dispatched every ~2 hours by `.github/workflows/mobile_rollout_watch.yml`.
 The advance mode of `app/scripts/mobile_daily_train.py` (`TRAIN_ADVANCE_ROLLOUTS=true`)
 never submits or stages a new candidate: on every tick it evaluates the unified
 health gate (Play Vitals crash/ANR + Crashlytics BQ + reweighted capture health)

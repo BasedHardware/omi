@@ -328,6 +328,10 @@ gateway_settlement_executor = MonitoredThreadPoolExecutor(
 llm_executor = MonitoredThreadPoolExecutor(name="llm", max_workers=6, thread_name_prefix="llm")
 # Batch policy HTTP leaves only; coordinators stay in async Pump code.
 admission_executor = MonitoredThreadPoolExecutor(name="admission", max_workers=4, thread_name_prefix="admission")
+# SCA-5987 PR B: speculative dispatch receipts, apart from the synchronous rechecks the model thread waits on.
+dispatch_receipt_executor = MonitoredThreadPoolExecutor(
+    name="dispatch_receipt", max_workers=4, thread_name_prefix="dispatch-receipt"
+)
 stripe_executor = MonitoredThreadPoolExecutor(name="stripe", max_workers=4, thread_name_prefix="stripe")
 sync_executor = MonitoredThreadPoolExecutor(name="sync", max_workers=16, thread_name_prefix="sync")
 # The from-segments route bounds its auth dependency by the request deadline. A
@@ -489,6 +493,7 @@ _ALL_EXECUTORS = [
     llm_executor,
     stripe_executor,
     admission_executor,
+    dispatch_receipt_executor,
     sync_executor,
     auth_deadline_executor,
     from_segments_executor,

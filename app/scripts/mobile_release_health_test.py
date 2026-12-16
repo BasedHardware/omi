@@ -382,6 +382,39 @@ class AndroidNativeTests(unittest.TestCase):
                     self.assertFalse(verdict.overridden)
                     self.assertEqual(client.issue_queries, ["1783"])
 
+    def test_transient_vitals_read_recovers_without_repeating_the_rollout(self):
+        client = health.PlayVitalsClient("unused")
+        for code in (502, 503, 504):
+            error = health.urllib.error.HTTPError("reporting", code, "busy", {}, io.BytesIO())
+            with self.subTest(code=code), patch.object(health.time, "sleep") as pause, patch.object(
+                health.urllib.request, "urlopen", side_effect=[error, io.BytesIO(b'{"rows": []}')]
+            ) as call:
+                self.assertEqual(client.query_metric_set("anrRateMetricSet", {"pageToken": "next"}), {"rows": []})
+                pause.assert_called_once_with(2)
+                self.assertEqual(call.call_count, 2)
+                self.assertEqual(call.call_args_list[0], call.call_args_list[1])
+
+    def test_vitals_retry_never_repeats_a_write(self):
+        client = health.PlayVitalsClient("unused")
+        error = health.urllib.error.HTTPError("reporting", 503, "busy", {}, io.BytesIO())
+        with patch.object(health.urllib.request, "urlopen", side_effect=error) as call:
+            with self.assertRaises(health.ReleaseHealthError):
+                client._request("POST", "/not-a-query", {})
+            call.assert_called_once()
+
+    def test_failed_vitals_read_still_holds_and_retry_after_is_respected(self):
+        for code, headers, attempts in [(503, {}, 2), (503, {"Retry-After": "60"}, 1), (403, {}, 1)]:
+            errors = [health.urllib.error.HTTPError("reporting", code, "error", headers, io.BytesIO()) for _ in range(3)]
+            client = health.PlayVitalsClient("unused")
+            with self.subTest(code=code, headers=headers), patch.object(health.time, "sleep") as pause, patch.object(
+                health.urllib.request, "urlopen", side_effect=errors
+            ) as call, patch.object(client, "search_error_issues", return_value=[]):
+                verdict = self.evaluate(client)
+                self.assertTrue(verdict.should_hold)
+                self.assertTrue(train.hop_held(verdict, 48))
+                self.assertEqual(call.call_count, attempts)
+                self.assertEqual(pause.call_count, attempts - 1)
+
     def test_play_pagination_uses_exact_version_even_when_daily_data_lags(self):
         client = health.PlayVitalsClient("unused")
         row = dict(name="apps/example/" + health.SHERPA_DECODE_ISSUE, type="CRASH",

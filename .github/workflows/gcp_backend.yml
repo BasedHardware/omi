@@ -1900,7 +1900,7 @@ jobs:
           pod = docs["Deployment"]["spec"]["template"]["spec"]
           route = json.loads(docs["ConfigMap"]["data"]["route.json"])
           annotation = json.loads(docs["Service"]["metadata"]["annotations"]["cloud.google.com/neg"])
-          assert docs["Deployment"]["spec"]["replicas"] == 2, "replicas"
+          assert docs["Deployment"]["spec"]["replicas"] == 6, "replicas"
           assert [c["image"] for c in pod["containers"]] == [image], "image"
           assert pod["serviceAccountName"] == account, "service account"
           assert annotation == {"exposed_ports": {"8080": {"name": neg}}}, "neg"
@@ -2047,7 +2047,7 @@ jobs:
           if [[ "$ACTION" == install ]]; then
             [[ "$image" == "$REPOSITORY@$APID_DIGEST" ]] ||
               { echo "::error::Deployment serves $image, not $REPOSITORY@$APID_DIGEST." >&2; exit 1; }
-            [[ "$ready" == 2/2 ]] || { echo "::error::Expected 2/2 apid replicas ready, got $ready." >&2; exit 1; }
+            [[ "$ready" == 6/6 ]] || { echo "::error::Expected 6/6 apid replicas ready, got $ready." >&2; exit 1; }
             jq -e --arg neg "$NEG" '. == {exposed_ports: {"8080": {name: $neg}}}' <<< "$neg" >/dev/null ||
               { echo "::error::Service/$RELEASE does not publish the standalone NEG $NEG: $neg" >&2; exit 1; }
             jq -e '.weight == 0' <<< "$route" >/dev/null ||
