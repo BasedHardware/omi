@@ -257,5 +257,8 @@ that never had a recovery attempt (`#28410`).
   `0` or malformed disables unparking), and per-pass unparks are capped at `max(1, budget // 8)`.
 - **Telemetry & rollback.** `omi_batch_pipeline_parked_empty_asr_recovery_total{outcome}` tracks
   every attempt (`queued`, `recovered`, `ineligible`, `disabled`, `refused`, `cancelled`,
-  `rate_limited`). Setting `_ENABLED=false` or `_MAX_PER_HOUR=0` stops the next pass immediately;
-  already-unparked rows retain their ordinary recovery intent and anti-repark guard.
+  `rate_limited`, `allowance_held`). Rows that are neither proven eligible for a free local
+  `speech_floor` close nor funded (`BYOK`, `legacy_period`, or `sync_allowed`) stay cleanly in
+  `quarantine_parked` with `allowance_held` and zero writes. Setting `_ENABLED=false` or
+  `_MAX_PER_HOUR=0` stops the next pass immediately; already-unparked rows retain their ordinary
+  recovery intent and anti-repark guard.
