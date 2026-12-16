@@ -43,12 +43,22 @@ extension _WalWorkingSet on LocalWalSyncImpl {
     final before = _coldBefore;
     if (before == null) return const [];
     final generation = _sessionGeneration;
-    final WalColdRead read;
-    try {
-      read = await WalFileManager.readColdRows(query, exclude: _coldShadowKeys(before));
-    } catch (e) {
-      Logger.debug('LocalWalSync: cold history read failed: $e');
-      rethrow;
+    WalColdRead read;
+    // Existing-install retention unlinks cold files under its fence and commits their
+    // reclaimed rows (file_path=null) only afterwards. A read overlapping a pass could
+    // adopt a path that is already gone and write it back: wait the pass out, read again.
+    while (true) {
+      final pass = _existingRetentionInFlight;
+      if (pass != null) await pass.then((_) {}, onError: (Object _) {});
+      if (!_isCurrent(generation)) return const [];
+      final passes = _existingRetentionPasses;
+      try {
+        read = await WalFileManager.readColdRows(query, exclude: _coldShadowKeys(before));
+      } catch (e) {
+        Logger.debug('LocalWalSync: cold history read failed: $e');
+        rethrow;
+      }
+      if (passes == _existingRetentionPasses && _existingRetentionInFlight == null) break;
     }
     if (!_isCurrent(generation) || read.rows.isEmpty || before != _coldBefore) return const [];
     // The ledger may have changed while the query ran.
@@ -95,7 +105,7 @@ extension _WalWorkingSet on LocalWalSyncImpl {
 
     var evicted = 0;
     for (final bucket in [_retiredWals, _foreignWals, _activeWals]) {
-      if (bucket is WalTrackedList) evicted += bucket.evictWhere(evictable);
+      evicted += bucket.evictWhere(evictable);
     }
     if (evicted > 0) {
       _coldChanged();
@@ -105,31 +115,37 @@ extension _WalWorkingSet on LocalWalSyncImpl {
     return evicted;
   }
 
-  /// True when a cold row (one not in the ledger) names [fileName], case-folded.
-  Future<bool> _coldFileReferenced(String fileName) async {
+  /// Whether a cold row (one not in the ledger) names [fileName], case-folded.
+  /// Null when the count could not be read: callers keep the file.
+  Future<bool?> _coldFileReferenced(String fileName) async {
     final before = _coldBefore;
     if (before == null) return false;
     final name = fileName.toLowerCase();
-    final cached = _coldReferenceCache[name];
-    if (cached != null) return cached > 0;
-    await _prefetchColdReferences({name});
-    return (_coldReferenceCache[name] ?? 0) > 0;
+    if (!_coldReferenceCache.containsKey(name)) await _prefetchColdReferences({name});
+    final count = _coldReferenceCache[name];
+    return count == null ? null : count > 0;
   }
 
-  /// One store read for every name a bulk delete will check.
+  /// One store read for every name a bulk delete will check. A hydrate or evict
+  /// during the read changes which rows are cold, so the read is repeated; a
+  /// name still missing from [_coldReferenceCache] afterwards is unknown, and
+  /// callers treat it as referenced (never as zero).
   Future<void> _prefetchColdReferences(Iterable<String> fileNames) async {
-    final before = _coldBefore;
-    if (before == null) return;
-    final names = {
-      for (final name in fileNames)
-        if (!_coldReferenceCache.containsKey(name.toLowerCase())) name.toLowerCase(),
-    };
-    if (names.isEmpty) return;
-    final revision = _coldHistoryRevision;
-    final counts = await WalFileManager.coldFileReferences(names, exclude: _coldShadowKeys(before));
-    if (revision != _coldHistoryRevision) return;
-    for (final name in names) {
-      _coldReferenceCache[name] = counts[name] ?? 0;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      final before = _coldBefore;
+      if (before == null) return;
+      final names = {
+        for (final name in fileNames)
+          if (!_coldReferenceCache.containsKey(name.toLowerCase())) name.toLowerCase(),
+      };
+      if (names.isEmpty) return;
+      final revision = _coldHistoryRevision;
+      final counts = await WalFileManager.coldFileReferences(names, exclude: _coldShadowKeys(before));
+      if (revision != _coldHistoryRevision || before != _coldBefore) continue;
+      for (final name in names) {
+        _coldReferenceCache[name] = counts[name] ?? 0;
+      }
+      return;
     }
   }
 

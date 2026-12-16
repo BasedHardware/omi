@@ -112,7 +112,9 @@ class WalListItem extends StatelessWidget {
           shouldRebuild: (previous, next) => previous != next,
           builder: (_, __, ___) {
             final live = Set<Wal>.identity()..addAll(sync.derivedWals.rowsForIds(ids));
-            final current = selected.where(live.contains).toList();
+            // Older history rows are not in the provider's views: keep them while their page is loaded.
+            final history = sync.syncedHistory;
+            final current = selected.where((w) => live.contains(w) || history?.holds(w) == true).toList();
             if (current.isEmpty) return const SizedBox.shrink();
             return ConstrainedBox(
               constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.7),
@@ -917,7 +919,7 @@ class _SyncPageState extends State<SyncPage> {
                 ),
               ),
               // Recordings list
-              if (syncProvider.allWals.isEmpty)
+              if (syncProvider.allWals.isEmpty && history?.hasRows != true)
                 SliverToBoxAdapter(
                     child: syncProvider.isLoadingWals ? const OmiLoadingState() : _buildEmptyState(context))
               else

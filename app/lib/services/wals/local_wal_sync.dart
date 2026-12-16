@@ -593,8 +593,14 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     // before prefs are cleared). Unstamped records otherwise fall through the
     // load filter as "shared" and would reappear in the next account.
     final droppedPlaybackCopies = _dropPlaybackCopiesForSignOut();
+    // Cold history (wal_working_set.dart) is not in [_wals]: stamp it in SQLite. Keys are
+    // taken before the loop below re-keys the ledger's own rows, which its save writes.
+    final signingOut = _currentWalOwnerUid(), coldBefore = _coldBefore;
+    if (coldBefore != null) {
+      unawaited(WalFileManager.stampOwnerlessCold(signingOut, exclude: _coldShadowKeys(coldBefore)));
+    }
     for (final wal in _wals) {
-      wal.ownerUid ??= _currentWalOwnerUid();
+      wal.ownerUid ??= signingOut;
     }
     _retiredWals.addAll(_wals);
     _wals = [];
@@ -2637,6 +2643,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   Future<int>? _recentRetentionInFlight;
   Future<int>? _legacyRetentionInFlight;
   Future<int>? _existingRetentionInFlight;
+  int _existingRetentionPasses = 0;
   DateTime? _lastLowDiskRetentionAt;
 
   /// The 7-day / 2 GB policy (new installs; [LocalAudioRetention]). One pass at a time.
@@ -2767,7 +2774,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       if (!_isCurrent(generation)) return (removed: 0, bytes: 0);
     }
     for (final name in doomedNames) {
-      final cold = _coldReferenceCache[name.toLowerCase()] ?? 0;
+      if (_coldBefore == null) break;
+      final cold = _coldReferenceCache[name.toLowerCase()];
+      // Unknown is not zero: defer the whole pass to the next sweep.
+      if (cold == null) return (removed: 0, bytes: 0);
       if (cold > 0) references.update(name, (n) => n + cold, ifAbsent: () => cold);
     }
     final documents = (await getApplicationDocumentsDirectory()).path;
@@ -2953,6 +2963,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   }
 
   Future<int> _runExistingRetention() async {
+    _existingRetentionPasses++; // _hydrateCold re-reads across a pass (wal_working_set.dart).
     final generation = _sessionGeneration, uid = SharedPreferencesUtil().uid;
     final now = currentEpochSeconds;
     final prefs = SharedPreferencesUtil();
@@ -3313,9 +3324,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
             }
           }
           final fileName = fullPath.split('/').last;
-          final shared =
-              _fileReferencedByOtherWal(wal, fileName) || (_coldBefore != null && await _coldFileReferenced(fileName));
-          if (!_isCurrent(generation) || !_isTrackedWal(wal)) return false;
+          // Null: the cold count is unknown. Keep the file and the row; the delete can be retried.
+          final shared = _fileReferencedByOtherWal(wal, fileName)
+              ? true
+              : _coldBefore == null
+                  ? false
+                  : await _coldFileReferenced(fileName);
+          if (!_isCurrent(generation) || !_isTrackedWal(wal) || shared == null) return false;
           if (shared) {
             if (wal.liveFileWriteId != null && !await LiveWalReceipt.retireForSharedDeletion(file, wal)) return false;
           } else {

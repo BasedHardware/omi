@@ -199,8 +199,19 @@ always loads every row. `wal_working_set.dart` owns it.
   `wal_id`) and a user delete of a history row. Rows read in and kept are evicted again
   (`_evictCold`) only when clean: no pending change, not uploading, leased, claimed or resident.
 - **File references count cold rows.** A file another row names is never deleted: the deletion
-  paths also count cold rows naming the file (`coldFileReferences`). The orphan census, receipt
-  purges and batch-journal recovery already read every SQLite row.
+  paths also count cold rows naming the file (`coldFileReferences`). A reference is a row's
+  `file_path` basename, case-folded; a reclaimed row (`file_path=null`) names nothing, as in
+  existing-install retention. A count the cold set changed under is read again; a count still
+  unknown is never zero: the delete keeps the file and the row, and retention defers its pass.
+  The orphan census, receipt purges and batch-journal recovery already read every SQLite row,
+  every owner.
+- **Confirmed-copy reclaim.** Existing-install retention reclaims cold rows straight in SQLite
+  (`file_path=null`, `audio_reclaimed=true`) after their unlink. A hydrate waits out a running pass
+  and reads again if one ran meanwhile, so the ledger never adopts, or writes back, a path already
+  unlinked.
+- **Sign-out.** Ownerless cold rows are stamped with the signing-out account in SQLite, as the
+  ledger stamps the rows it holds (native batch receipts excepted, as at load). The next load and
+  every cold read wait for that write, so the next account never lists them.
 - **Source-frame ordinals.** A capture root is one process's UUID, so cold rows from earlier
   launches never share it; an evicted row's high-water mark is kept in RAM so a root never reuses
   an ordinal in-process.

@@ -94,8 +94,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         final ringFirmware = WalSyncs.isRingBufferFirmware(deviceProvider.currentFirmwareVersion);
         _held.watch(syncProvider.derivedWals);
         final syncState = syncProvider.syncState;
-        final hasAnyRecording = syncProvider.allWals.isNotEmpty;
         final history = syncProvider.syncedHistory;
+        // An account whose recordings are all older history has no warm row.
+        final hasAnyRecording = syncProvider.allWals.isNotEmpty || history?.hasRows == true;
         // Compute the lists once per build and pass them down — the
         // SliverList.builder uses them via index, so filtering again inside
         // itemBuilder would re-sort+re-filter on every visible row.
@@ -742,6 +743,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         listenable: Listenable.merge([sync, _held]),
         builder: (_, __) {
           final wals = sync.displaySortedWals.where((w) => ids.contains('${w.id}#${w.storage.name}')).toList();
+          // Older history rows are not in the provider's list: keep the block's own while still loaded.
+          final history = sync.syncedHistory;
+          if (history != null) wals.addAll(block.wals.where(history.holds));
           if (wals.isEmpty) return const SizedBox.shrink();
           // Audio still on the device has nothing on the phone to share yet.
           final onPhone = wals.where((w) => w.storage != WalStorage.sdcard && sync.canPlayOrShareWal(w)).toList();

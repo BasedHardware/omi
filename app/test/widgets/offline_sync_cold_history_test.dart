@@ -20,6 +20,7 @@ import 'package:omi/providers/synced_history_pager.dart';
 import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_cold_history.dart';
+import 'package:omi/services/wals/wal_interfaces.dart';
 
 import '../../integration_test/visual_audit/fakes.dart';
 import '../helpers/render_shells.dart';
@@ -105,6 +106,35 @@ List<Wal> _history(int count) {
         syncedAt: newest - i * 3 * 3600 + 600,
       ),
   ];
+}
+
+/// The phone ledger as SyncProvider reaches it (dynamic getSyncs): records each delete.
+class _Syncs {
+  final deleted = <Wal>[];
+  Future<List<Wal>> getAllWals() async => const [];
+  Future<Object?> deleteWal(Wal wal) async {
+    deleted.add(wal);
+    return null;
+  }
+
+  bool get isStorageSyncing => false;
+  bool get isSdCardSyncing => false;
+  void cancelSync() {}
+}
+
+class _WalService implements IWalService {
+  _WalService(this.syncs);
+  final _Syncs syncs;
+  @override
+  void start() {}
+  @override
+  Future stop() async {}
+  @override
+  void subscribe(IWalServiceListener subscription, Object context) {}
+  @override
+  void unsubscribe(Object context) {}
+  @override
+  dynamic getSyncs() => syncs;
 }
 
 Future<ByteData> _pixels(WidgetTester tester) async {
@@ -210,6 +240,73 @@ void main() {
     await settleRenderFrames(tester);
     await captureRenderFrame(tester, 'offline-sync-synced-after-first-older-page-dark');
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('an account whose recordings are all older history lists them, and a grouped one opens its files',
+      (tester) async {
+    // F1 + F2: nothing warm (another account holds the newest terminal rows), a two-file recording in SQLite.
+    final singles = _history(3);
+    final chunk = singles.last.timerStart - 6 * 3600;
+    Wal file(int start, String name) => Wal(
+          timerStart: start,
+          codec: BleAudioCodec.opus,
+          seconds: 60,
+          status: WalStatus.synced,
+          storage: WalStorage.disk,
+          device: 'omi-1',
+          deviceModel: 'Omi',
+          ownerUid: 'owner',
+          filePath: name,
+          syncedAt: start + 600,
+        );
+    final grouped = [file(chunk + 60, 'audio_chunk_b.bin'), file(chunk, 'audio_chunk_a.bin')];
+    final sync = _Sync(const []);
+    final pager = SyncedHistoryPager(sync.notifyListeners)..observe(_Cold([...singles, ...grouped]));
+    sync.syncedHistory = pager;
+    await pumpRenderApp(tester, const AutoSyncPage(),
+        providers: [ChangeNotifierProvider<SyncProvider>.value(value: sync)]);
+    await settleRenderFrames(tester, frames: 10);
+    await captureRenderFrame(tester, 'offline-sync-cold-only-account-landing-dark');
+    await tester.tap(find.text('Synced'));
+    await settleRenderFrames(tester, frames: 10);
+    var guard = 0;
+    while (pager.hasMore && guard++ < 20) {
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -600));
+      await settleRenderFrames(tester, frames: 3);
+    }
+    expect(pager.older, hasLength(5));
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 3000));
+    await settleRenderFrames(tester, frames: 5);
+
+    final block = find.byWidgetPredicate(
+        (w) => w is Dismissible && grouped.any((f) => w.key == ValueKey('${f.id}#${f.storage.name}')));
+    await tester.scrollUntilVisible(block, 200, scrollable: find.byType(Scrollable).first);
+    await tester.tap(find.descendant(of: block, matching: find.byType(Text)).first);
+    await tester.pumpAndSettle();
+    await captureRenderFrame(tester, 'offline-sync-synced-after-cold-recording-files-dark');
+    final files = find.byType(ListView);
+    expect(files, findsOneWidget, reason: 'the sheet lists the cold recording\'s files, not an empty sheet');
+    expect(tester.widget<ListView>(files).semanticChildCount, grouped.length);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  test('deleting a loaded history row reaches the ledger, which reads it in from SQLite (F3)', () async {
+    final syncs = _Syncs();
+    final provider = SyncProvider(walService: _WalService(syncs), startBackgroundSync: false);
+    await provider.initialized;
+    final pager = SyncedHistoryPager(() {})..observe(_Cold(rows.skip(warm).toList()));
+    provider.syncedHistory = pager;
+    await pager.loadMore();
+    final cold = pager.older.first;
+    final result = await provider.deleteRecordingFiles([RecordingDeleteTarget(cold)]);
+    expect(syncs.deleted, [same(cold)]);
+    expect(result.complete, isTrue);
+
+    final stray = _history(1).single;
+    expect((await provider.deleteRecordingFiles([RecordingDeleteTarget(stray)])).complete, isFalse,
+        reason: 'a row neither listed nor loaded is never deleted');
+    expect(syncs.deleted, hasLength(1));
+    provider.dispose();
   });
 
   test('a failed page is retried when the end is seen again, and three failures in a row end the list', () async {

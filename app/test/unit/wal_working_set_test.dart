@@ -47,7 +47,7 @@ const _t0 = 1700000000;
 
 Wal _row(
   int n, {
-  String owner = _owner,
+  String? owner = _owner,
   WalStatus status = WalStatus.synced,
   String? file,
   String? conversationId,
@@ -89,8 +89,11 @@ void main() {
     }
   }
 
-  Future<LocalWalSyncImpl> startLedger() async {
-    final sync = LocalWalSyncImpl(_Listener(), freeDiskBytes: () async => 64 << 30, periodic: (_, __) => _NoTimer());
+  Future<LocalWalSyncImpl> startLedger({Future<bool?> Function()? existingRetentionOff}) async {
+    final sync = LocalWalSyncImpl(_Listener(),
+        freeDiskBytes: () async => 64 << 30,
+        periodic: (_, __) => _NoTimer(),
+        existingRetentionOff: existingRetentionOff);
     ledgers.add(sync);
     sync.start();
     await sync.walReady;
@@ -118,6 +121,7 @@ void main() {
     ledgers.clear();
     walSqliteStoreOverride = false;
     WalFileManager.warmTerminalRows = walWarmTerminalRows;
+    WalFileManager.afterColdReferenceRead = null;
     WalFileManager.cancelLiveWalReceiptMaintenanceForTesting();
     WalFileManager.resetIndexStoreForTesting();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -376,6 +380,53 @@ void main() {
       expect(merged.map((w) => w.timerStart).toList(), [...merged.map((w) => w.timerStart)]..sort((a, b) => b - a));
     });
 
+    test('a delete keeps the file and the row while the cold reference count cannot be read (F5)', () async {
+      const shared = 'audio_shared.bin';
+      final rows = [_row(0, file: shared, owner: 'owner-b'), for (var i = 1; i < 30; i++) _row(i)];
+      final warm = _row(41, status: WalStatus.miss, file: shared);
+      await seed([...rows, warm], files: true);
+      final sync = await startLedger();
+      final target = sync.testWals.singleWhere((w) => w.timerStart == warm.timerStart);
+      // Every read sees the cold set change underneath it (a hydrate, then an evict).
+      var reads = 0;
+      WalFileManager.afterColdReferenceRead = () async {
+        reads++;
+        await sync.prepareStorageClear(StorageClearScope.uploaded);
+        sync.evictColdHistory();
+      };
+      await sync.deleteWal(target);
+      expect(reads, greaterThan(1), reason: 'a read the cold set moved under is read again');
+      expect(sync.testWals.any((w) => identical(w, target)), isTrue, reason: 'unknown is never read as zero');
+      expect(File('${dir.path}/$shared').existsSync(), isTrue);
+
+      WalFileManager.afterColdReferenceRead = null;
+      await sync.deleteWal(target);
+      expect(sync.testWals.any((w) => identical(w, target)), isFalse);
+      expect(File('${dir.path}/$shared').existsSync(), isTrue, reason: 'the cold row still names it');
+    });
+
+    test('sign-out stamps ownerless cold rows, so the next account never lists them (F4)', () async {
+      final legacy = [for (var i = 0; i < 20; i++) _row(i, owner: null)];
+      final batch = _row(20, owner: null, file: 'audio_omibatch_20.bin');
+      await seed([...legacy, batch, for (var i = 30; i < 45; i++) _row(i)]);
+      final sync = await startLedger();
+      Future<List<Wal>> history() async => (await sync.coldHistoryPage(limit: 1000)).rows;
+      expect((await history()).where((w) => w.ownerUid == null), hasLength(legacy.length), reason: 'admitted as A\'s');
+
+      sync.clearUserData();
+      SharedPreferencesUtil().uid = 'owner-b';
+      await sync.rehydrateForCurrentUser();
+      expect(await history(), isEmpty, reason: 'B sees none of A\'s history');
+      expect(store((s) => s.byFilePath(legacy.first.filePath!)).single['owner_uid'], _owner);
+      expect(store((s) => s.byFilePath(batch.filePath!)).single['owner_uid'], isNull,
+          reason: 'a native batch receipt without an owner is never admitted; native migration resolves it');
+      expect(store((s) => s.rowCount), 36);
+
+      SharedPreferencesUtil().uid = _owner;
+      await sync.rehydrateForCurrentUser();
+      expect((await history()).where((w) => w.ownerUid == _owner).length, greaterThanOrEqualTo(legacy.length));
+    });
+
     test('a full snapshot of the working set keeps cold history', () async {
       final rows = [for (var i = 0; i < 30; i++) _row(i)];
       await seed(rows);
@@ -383,6 +434,67 @@ void main() {
       expect(warm, hasLength(10));
       await WalFileManager.saveWals(warm);
       expect(store((s) => s.rowCount), 30);
+    });
+  });
+
+  // #28815's existing-install retention reclaims rows outside the working set straight in SQLite.
+  group('confirmed-copy reclaim and cold rows', () {
+    setUp(() async {
+      WalFileManager.warmTerminalRows = 10;
+      SharedPreferences.setMockInitialValues({'uid': _owner, 'autoRemoveSyncedCopies': false});
+      await SharedPreferencesUtil.init();
+    });
+
+    test('a hydrate racing a reclaim never adopts or writes back a reclaimed file_path', () async {
+      final rows = [for (var i = 0; i < 60; i++) _row(i)];
+      await seed(rows, files: true);
+      var enabled = false, reads = 0;
+      late final LocalWalSyncImpl sync;
+      Future<void>? hydrate;
+      List<Wal>? adopted; // what the ledger holds the moment the hydrate returns (before any evict)
+      sync = await startLedger(existingRetentionOff: () async {
+        // The second unlink batch: the first batch's files are gone, their rows not yet committed.
+        if (enabled && ++reads == 3) {
+          hydrate = sync
+              .prepareStorageClear(StorageClearScope.uploaded)
+              .then((_) => adopted = [...sync.testWals, ...sync.testForeignWals, ...sync.testRetiredWals]);
+        }
+        return !enabled;
+      });
+      expect(sync.testWals, hasLength(10));
+      enabled = true;
+      final removed = await sync.applySyncedCopyRetention();
+      expect(hydrate, isNotNull, reason: 'the hydrate started mid-pass');
+      await hydrate;
+      final unlinked = rows.where((w) => !onDisk(w)).toList();
+      expect(unlinked, isNotEmpty);
+      expect(removed, unlinked.length);
+
+      final ledger = adopted!;
+      expect(ledger.length, greaterThan(10), reason: 'cold rows were read in');
+      for (final wal in unlinked) {
+        expect(stored(wal), isFalse, reason: '${wal.filePath} committed as reclaimed');
+        for (final held in ledger.where((w) => w.timerStart == wal.timerStart)) {
+          expect((held.filePath, held.audioReclaimed), (null, true), reason: 'hydrated after the commit');
+        }
+      }
+      // A working-set write-back of everything the ledger held resurrects nothing.
+      await WalFileManager.saveWals(ledger);
+      expect(unlinked.any(stored), isFalse);
+      expect(store((s) => s.rowCount), rows.length);
+    });
+
+    test('a reclaimed cold row reads back reclaimed and counts as no reference', () async {
+      final rows = [for (var i = 0; i < 30; i++) _row(i)];
+      await seed(rows, files: true);
+      var enabled = false;
+      final sync = await startLedger(existingRetentionOff: () async => !enabled);
+      enabled = true;
+      expect(await sync.applySyncedCopyRetention(), rows.length);
+      final cold = (await WalFileManager.readColdRows(const WalColdQuery())).rows.map((r) => r.$2).toList();
+      expect(cold, isNotEmpty);
+      expect(cold.every((w) => w.audioReclaimed && w.filePath == null), isTrue);
+      expect(await WalFileManager.coldFileReferences({for (final w in rows) w.filePath!.toLowerCase()}), isEmpty);
     });
   });
 }

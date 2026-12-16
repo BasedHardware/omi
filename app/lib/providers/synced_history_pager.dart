@@ -83,6 +83,13 @@ class SyncedHistoryPager {
 
   /// Loaded pages, newest first; all older than every warm terminal row.
   List<Wal> get older => List.unmodifiable(_older);
+
+  /// Whether this session may have cold rows: some loaded or counted, or not
+  /// yet known to be none. Offline Sync lists history even when no row is warm.
+  bool get hasRows => _older.isNotEmpty || (summary?.rows ?? (hasMore ? 1 : 0)) > 0;
+
+  /// Whether [wal] is one of the loaded history rows (this object, not a copy).
+  bool holds(Wal wal) => _older.any((w) => identical(w, wal));
   ColdHistorySummary? get summary => active ? _summary : null;
 
   /// Called on every provider refresh. A new source or a changed cold set

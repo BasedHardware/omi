@@ -554,6 +554,7 @@ class WalFileManager {
   }
 
   static Future<List<Wal>> _loadWals() async {
+    await _ownerStamp;
     if (_walFile == null) await _initLocked();
     final sqlite = _sqlitePath;
     if (sqlite == null) return MobileBatchBuffer.recover(_walFile!.parent, await _loadIndexedWals());
@@ -565,20 +566,61 @@ class WalFileManager {
             () => withWalSqliteStore(sqlite, (store) => store.byFilePath(name).isNotEmpty), 'wal_sqlite_names'));
   }
 
+  // A sign-out's stamp of ownerless cold rows; loads and cold reads wait for it.
+  static Future<void>? _ownerStamp;
+
+  /// Stamps [uid] on ownerless cold rows outside [exclude] (the ledger's own rows),
+  /// as sign-out stamps the rows the ledger holds ([WalSqliteStore.stampOwnerlessCold]).
+  /// The next load and every cold read wait for it.
+  static Future<void> stampOwnerlessCold(String uid, {Set<String> exclude = const {}}) {
+    final path = _sqlitePath, before = _coldBefore;
+    if (path == null || before == null) return Future.value();
+    final previous = _ownerStamp;
+    late final Future<void> stamp;
+    stamp = _ownerStamp = () async {
+      await previous;
+      try {
+        await _withIndex(() async {
+          _invalidateIndex();
+          final stamped = await _sqliteIsolate(
+              () => withWalSqliteStore(path, (store) => store.stampOwnerlessCold(before, uid, exclude: exclude)),
+              'wal_sqlite_owner_stamp');
+          if (stamped == 0) return;
+          await _markMutation();
+          _dropMirror();
+          Logger.debug('WalFileManager: stamped $stamped ownerless cold rows at sign-out');
+        });
+      } catch (e) {
+        Logger.debug('WalFileManager: ownerless cold rows not stamped: $e');
+      } finally {
+        if (identical(_ownerStamp, stamp)) _ownerStamp = null;
+      }
+    }();
+    return stamp;
+  }
+
   /// Cold rows matching [query], newest first. Empty while nothing is cold.
   static Future<WalColdRead> readColdRows(WalColdQuery query, {Set<String> exclude = const {}}) async {
+    await _ownerStamp;
     final path = _sqlitePath, before = _coldBefore;
     if (path == null || before == null) return (rows: const <(String, Wal)>[], scanned: 0, last: null);
     return _sqliteIsolate(() => walColdRowsSync(path, before, query, exclude), 'wal_sqlite_cold_rows');
   }
 
+  /// Runs after each cold reference read, before its caller sees it (tests change the cold set mid-read).
+  @visibleForTesting
+  static Future<void> Function()? afterColdReferenceRead;
+
   /// Cold rows naming each of [basenames] (case-folded), not counting [exclude].
   static Future<Map<String, int>> coldFileReferences(Set<String> basenames, {Set<String> exclude = const {}}) async {
+    await _ownerStamp;
     final path = _sqlitePath, before = _coldBefore;
     if (path == null || before == null || basenames.isEmpty) return const {};
-    return _sqliteIsolate(
+    final counts = await _sqliteIsolate(
         () => withWalSqliteStore(path, (store) => store.coldFileReferences(before, basenames, exclude: exclude)),
         'wal_sqlite_cold_refs');
+    await afterColdReferenceRead?.call();
+    return counts;
   }
 
   /// Runs [summarize] off the UI isolate over every cold row matching [query].
@@ -587,6 +629,7 @@ class WalFileManager {
     T Function(List<Wal> rows) summarize, {
     Set<String> exclude = const {},
   }) async {
+    await _ownerStamp;
     final path = _sqlitePath, before = _coldBefore;
     if (path == null || before == null) return null;
     return _sqliteIsolate(() {

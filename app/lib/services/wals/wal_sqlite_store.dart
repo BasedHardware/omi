@@ -512,6 +512,46 @@ class WalSqliteStore {
     ];
   }
 
+  /// Sign-out: stamps [uid] on cold rows with no owner, as the ledger stamps the
+  /// rows it holds, so the next account cannot admit them. Native batch receipts
+  /// (never admitted without an owner), rows in [exclude] (the ledger's own) and
+  /// rows whose stamped identity is already taken keep no owner. Each row keeps its
+  /// insertion order. Returns the rows stamped.
+  int stampOwnerlessCold(int coldBefore, String uid, {Set<String> exclude = const {}, int? nowMs}) {
+    final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    return transaction(() {
+      if (!authoritative) throw WalSqliteNotAuthoritative();
+      final rows = _db.select(
+          'SELECT row_key, seq, payload_json FROM wals WHERE resident=0 AND timer_start < ? AND owner_uid IS NULL',
+          [coldBefore]);
+      final taken = _db.prepare('SELECT 1 FROM wals WHERE row_key=?');
+      final delete = _db.prepare('DELETE FROM wals WHERE row_key=?');
+      final upsert = _db.prepare(_upsertSql);
+      var stamped = 0;
+      try {
+        for (final row in rows) {
+          final key = row['row_key'] as String;
+          if (exclude.contains(key)) continue;
+          final payload = jsonDecode(row['payload_json'] as String) as Map<String, dynamic>;
+          final file = payload['file_path'];
+          if (file is String && file.split('/').last.startsWith('audio_omibatch')) continue;
+          payload['owner_uid'] = uid;
+          final next = rowKey(payload);
+          if (taken.select([next]).isNotEmpty) continue;
+          delete.execute([key]);
+          upsert.execute(_columns(next, payload, jsonEncode(payload), now, row['seq'] as int));
+          stamped++;
+        }
+      } finally {
+        taken.dispose();
+        delete.dispose();
+        upsert.dispose();
+      }
+      if (stamped > 0) _bumpGeneration();
+      return stamped;
+    });
+  }
+
   /// Cold rows naming each of [basenames] (case-folded), counted per name.
   /// [exclude] row keys (rows the caller already holds) do not count.
   Map<String, int> coldFileReferences(int coldBefore, Set<String> basenames, {Set<String> exclude = const {}}) {
