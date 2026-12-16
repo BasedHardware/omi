@@ -12,7 +12,8 @@ sampling and warehouse syncs. This check fails when:
   - the estimated monthly cost exceeds budget.target_monthly_usd (the $500 SCA-3665
     target) or the standing vendor ceiling, budget.monthly_usd;
   - an event is both kept and dropped, or a PR adds an event to the keep list without
-    est_events_per_day, a reader and an unexpired waiver signed by David Zhang;
+    est_events_per_day, a reader and a waiver signed by David Zhang (no expiry: once
+    merged the event is no longer new against the merge base);
   - code outside the approved adapters calls the PostHog SDK capture directly;
   - a warehouse schema full-refreshes more than 1M rows per run;
   - a later sampling stage would overwrite omi_sample_pct with a looser rate
@@ -24,7 +25,10 @@ sampling and warehouse syncs. This check fails when:
 It prints `PostHog estimate: $X/mo (base $Y/mo, delta $Z)` against the
 merge-base copy of the file, so every PR's cost is visible in its CI log.
 Every finding fails the check on every PR (SCA-3665): spend drift usually comes
-from emitter PRs that never touch this config.
+from emitter PRs that never touch this config. The one exception is a signed
+debug/ops waiver that has passed its expiry date: it fails only PRs that touch
+PostHog-owned paths (OWNED_PATHS) and is a warning elsewhere, so a calendar date
+cannot turn every PR in the monorepo red.
 """
 import argparse
 import datetime as dt
@@ -40,6 +44,8 @@ EVENT_REGISTRY = 'contracts/analytics/events.json'
 SAMPLE_CEILING = 2.0
 WAIVER_SIGNER = 'David Zhang'
 FULL_REFRESH_ROW_LIMIT = 1_000_000
+# An expired debug/ops waiver fails only PRs that change one of these paths.
+OWNED_PATHS = ('contracts/analytics/posthog', 'scripts/check_posthog_config.py', 'scripts/posthog/')
 PURPOSES = ('product', 'debug', 'ops')
 KINDS = ('keep_list', 'sample', 'drop', 'unmanaged')
 # Matched against whole name tokens (split on spaces, _ and -), ignoring case.
@@ -176,14 +182,45 @@ def estimate(doc, with_planned=False, flags_per_day=None):
     return parts
 
 
-def waiver_ok(waiver, today):
+def waiver_signed(waiver):
+    """Signed by David with a reason and a valid date; expiry is not checked."""
     if not isinstance(waiver, dict) or waiver.get('by') != WAIVER_SIGNER or not waiver.get('reason'):
         return False
     try:
         dt.date.fromisoformat(waiver['date'])
-        return dt.date.fromisoformat(waiver['expires']) >= today
     except (KeyError, TypeError, ValueError):
         return False
+    return True
+
+
+def waiver_expiry(waiver):
+    try:
+        return dt.date.fromisoformat(waiver['expires'])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def waiver_ok(waiver, today):
+    expires = waiver_expiry(waiver) if waiver_signed(waiver) else None
+    return expires is not None and expires >= today
+
+
+def waiver_expired(waiver, today):
+    """Signed with a valid expiry that has passed: owned-path PRs fail, others warn."""
+    expires = waiver_expiry(waiver) if waiver_signed(waiver) else None
+    return expires is not None and expires < today
+
+
+def above_ceiling_needs_waiver(doc, name, entry):
+    purpose = entry.get('purpose')
+    return effective(doc, name)[0] > SAMPLE_CEILING and (purpose != 'product' or bool(debug_name(name)))
+
+
+def expired_waiver_findings(doc, today):
+    return [f'{name}: waiver signed by {WAIVER_SIGNER} expired {entry["waiver"]["expires"]}; renew it or sample the event at {SAMPLE_CEILING:g}%'
+            for name, entry in sorted(doc['events'].items())
+            if entry.get('purpose') in PURPOSES and above_ceiling_needs_waiver(doc, name, entry)
+            and waiver_expired(entry.get('waiver'), today)]
 
 
 def validate(doc, today):
@@ -236,7 +273,8 @@ def validate(doc, today):
         purpose = entry.get('purpose')
         if purpose not in PURPOSES:
             errors.append(f'{name}: kept at {pct:g}% needs purpose product | debug | ops')
-        elif (purpose != 'product' or debug_name(name)) and not waiver_ok(entry.get('waiver'), today):
+        elif (purpose != 'product' or debug_name(name)) and not waiver_ok(entry.get('waiver'), today) \
+                and not waiver_expired(entry.get('waiver'), today):
             errors.append(f'{name}: {purpose if purpose != "product" else "debug-named"} event kept at {pct:g}% (> {SAMPLE_CEILING:g}%) needs an unexpired waiver signed by {WAIVER_SIGNER}; PostHog is for product analytics only, send debugging signals to the client collector')
     for schema in doc['warehouse']['schemas']:
         if schema.get('should_sync') and schema.get('sync_type') == 'full_refresh' and schema.get('est_rows_per_run', 0) > FULL_REFRESH_ROW_LIMIT:
@@ -257,14 +295,14 @@ def validate(doc, today):
 
 
 def new_keep_errors(prior, doc, today):
-    """A name added to the keep list since the merge base needs a measured est, a reader and David's waiver."""
+    """A name added to the keep list since the merge base needs a measured est, a reader and David's signature."""
     def listed(d):
         return {n for f in (d or {}).get('functions', []) if f.get('kind') == 'keep_list' for n in f.get('events', [])}
     errors = []
     for name in sorted(listed(doc) - listed(prior)):
         entry = doc['events'].get(name) or {}
-        if not isinstance(entry.get('est_events_per_day'), int) or not entry.get('reader') or not waiver_ok(entry.get('waiver'), today):
-            errors.append(f'{name}: added to the keep list (100%) needs est_events_per_day, a reader and an unexpired waiver signed by {WAIVER_SIGNER}; the default is the 2% sample')
+        if not isinstance(entry.get('est_events_per_day'), int) or not entry.get('reader') or not waiver_signed(entry.get('waiver')):
+            errors.append(f'{name}: added to the keep list (100%) needs est_events_per_day, a reader and a waiver signed by {WAIVER_SIGNER}; the default is the 2% sample')
     return errors
 
 
@@ -287,6 +325,16 @@ def raw_capture_errors(root=ROOT):
 def merge_base(base):
     found = subprocess.run(['git', 'merge-base', 'HEAD', base], cwd=ROOT, capture_output=True, text=True)
     return found.stdout.strip() if found.returncode == 0 else base
+
+
+def changed_paths(ref):
+    """Paths this branch changed since ref, or None when git cannot tell."""
+    found = subprocess.run(['git', 'diff', '--name-only', ref, 'HEAD'], cwd=ROOT, capture_output=True, text=True)
+    return found.stdout.split() if found.returncode == 0 else None
+
+
+def touches_owned_paths(paths):
+    return paths is None or any(p.startswith(OWNED_PATHS) for p in paths)
 
 
 def base_doc(ref, path=SOURCE):
@@ -382,6 +430,12 @@ def run(path, base, today):
         errors.extend(protected_coverage_errors(prior, doc))
         errors.extend(new_keep_errors(prior, doc, today))
     errors.extend(raw_capture_errors())
+    expired = expired_waiver_findings(doc, today)
+    if expired and not touches_owned_paths(changed_paths(ref) if ref else None):
+        warnings, expired = expired, []
+    else:
+        warnings = []
+    errors.extend(expired)
     cost = estimate(doc)
     old = estimate(prior)['total'] if prior else 0.0
     coverage_errors = []
@@ -401,6 +455,8 @@ def run(path, base, today):
         print(f"  planned {item['id']} alone: ${estimate(alone, with_planned=True)['total']:,.0f}/mo")
     if len(doc['budget'].get('planned', [])) > 1:
         print(f"  all planned changes: ${estimate(doc, with_planned=True)['total']:,.0f}/mo")
+    for warning in warnings:
+        print(f'warning: {warning} (fails only PRs that change {", ".join(OWNED_PATHS)})')
     for error in errors + coverage_errors:
         print(error)
     return coverage_errors + errors
