@@ -964,8 +964,8 @@ def verify_ready(cluster, deployment, image, *, name=TARGET, require_drained=Fal
         and all(pod["status"]["phase"] == "Running" for pod in new_active),
         "pusher_replica_replacement_incomplete",
     )
-    draining = bool(old_pods) or len(new_active) < len(new_pods)
-    require(not require_drained or not draining, OLD_PODS_DRAINING)
+    # Only older ReplicaSets can serve a different image during the request window.
+    require(not require_drained or not old_pods, OLD_PODS_DRAINING)
     repository, digest = image.split("@")
     return validate_live_identity(
         deployment,

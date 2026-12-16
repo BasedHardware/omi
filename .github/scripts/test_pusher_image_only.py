@@ -284,17 +284,23 @@ class VerifyReadyTest(unittest.TestCase):
             },
         }
 
-    def test_hpa_scale_down_waits_only_when_drain_required(self):
+    def test_hpa_scale_down_passes_even_when_drain_required(self):
         terminating = self.pod("three")
         terminating["metadata"]["deletionTimestamp"] = "2026-12-16T10:23:31Z"
         terminating["status"]["phase"] = "Succeeded"
         self.pods.append(terminating)
-        identity = control.verify_ready(self, self.deployment, CANDIDATE)
-        self.assertEqual([pod["name"] for pod in identity["pods"]], ["one", "two"])
+        for strict in (False, True):
+            with self.subTest(require_drained=strict):
+                identity = control.verify_ready(self, self.deployment, CANDIDATE, require_drained=strict)
+                self.assertEqual([pod["name"] for pod in identity["pods"]], ["one", "two"])
+
+    def test_terminating_old_pod_still_requires_drain(self):
+        terminating = self.pod("three", "old")
+        terminating["metadata"]["deletionTimestamp"] = "2026-12-16T10:23:31Z"
+        self.pods.append(terminating)
+        control.verify_ready(self, self.deployment, CANDIDATE)
         with self.assertRaisesRegex(helper.Refused, control.OLD_PODS_DRAINING):
             control.verify_ready(self, self.deployment, CANDIDATE, require_drained=True)
-        self.pods.pop()
-        control.verify_ready(self, self.deployment, CANDIDATE, require_drained=True)
 
     def test_active_old_pod_refuses(self):
         self.pods.append(self.pod("three", "old"))
