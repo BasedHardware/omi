@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
 
-import 'package:shared_preferences/shared_preferences.dart';
-
 import 'package:omi/app_globals.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/core/app_shell.dart';
@@ -59,29 +57,7 @@ const Set<String> kPreferencesKeptOnSignOut = {
 };
 
 /// Clears the preferences store except [kPreferencesKeptOnSignOut] (see there).
-Future<void> clearPreferencesForSignOut() async {
-  final prefs = await SharedPreferences.getInstance();
-  final kept = <String, Object>{};
-  for (final key in kPreferencesKeptOnSignOut) {
-    final value = prefs.get(key);
-    if (value != null) kept[key] = value;
-  }
-  await SharedPreferencesUtil().clear();
-  for (final entry in kept.entries) {
-    final value = entry.value;
-    if (value is String) {
-      await prefs.setString(entry.key, value);
-    } else if (value is bool) {
-      await prefs.setBool(entry.key, value);
-    } else if (value is int) {
-      await prefs.setInt(entry.key, value);
-    } else if (value is double) {
-      await prefs.setDouble(entry.key, value);
-    } else if (value is List && value.every((e) => e is String)) {
-      await prefs.setStringList(entry.key, List<String>.from(value)); // untyped after a cold start
-    }
-  }
-}
+Future<void> clearPreferencesForSignOut() => SharedPreferencesUtil().clear(keep: kPreferencesKeptOnSignOut);
 
 /// Asks "Sign Out?" (destructive, confirmed every time) and, on confirm, signs out and returns to
 /// the auth screen. The message says what happens: sign in again; the paired device and app
