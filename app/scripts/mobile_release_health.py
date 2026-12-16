@@ -15,7 +15,7 @@ Three layers, evaluated deterministically with zero third-party dependencies:
    - Require Firebase Android fatal and ANR reads, including NDK signals.
    - Thin-sample admission (`stage="admit"`): allows initial production admission when
      Play Vitals has <20 users yet (upstream CI smoke in `mobile-app-checks.yml`
-     gates the build before upload). Clean thin hops can advance at the train deadline.
+     gates the build before upload). Later hops require at least 20 Play Vitals users.
    - Any thin window (<20 users) whose observed crash/ANR rate is already above
      the absolute floor halts admission and holds hops, even when another
      window is eligible and calm.
