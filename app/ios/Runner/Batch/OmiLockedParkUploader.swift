@@ -41,7 +41,7 @@ final class OmiLockedParkUploader: NSObject, URLSessionDataDelegate, @unchecked 
               let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
               json["status"] as? String != "kept_on_device", json["reason_code"] as? String != "keep_on_device",
               let job = json["job_id"] as? String, !job.isEmpty else { return nil }
-        return ["syncJobId": job, "sha256": sha256, "uploadedAt": Int(Date().timeIntervalSince1970)]
+        return ["syncJobId": job, "sha256": sha256, "uploadedAt": CheckedIntegerConversion.epochMs() / 1000]
     }
 
     func enqueue(_ file: URL, config: [String: Any]) {
