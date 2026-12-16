@@ -91,9 +91,7 @@ def _reduce(ref_id: str, expression: str) -> dict:
     }
 
 
-def _blind_rule(
-    uid: str, title: str, expr: str, summary: str, *, threshold: int = 0, pending: str = '15m'
-) -> dict:
+def _blind_rule(uid: str, title: str, expr: str, summary: str, *, threshold: int = 0, pending: str = '15m') -> dict:
     return {
         'uid': uid,
         'orgID': 1,
