@@ -197,6 +197,58 @@ void main() {
       expect(calls.single.ids, ['tap']);
       expect(calls.single.whole, isFalse);
     });
+
+    Future<OmiButton> pumpPending(WidgetTester tester, Completer<List<TranscriptSegment>> load,
+        {bool Function()? coverage}) async {
+      final open = [line('tap'), line('here')];
+      await tester.pumpWidget(ChangeNotifierProvider(
+        create: (_) => PeopleProvider(),
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: NameSpeakerBottomSheet(
+              key: UniqueKey(),
+              speakerId: 0,
+              segmentId: 'tap',
+              segments: open,
+              defaultApplyToSpeaker: wholeVoiceByDefault(open, 'tap'),
+              wholeRecording: true,
+              recordingCoverageComplete: coverage,
+              loadRecordingLines: () => load.future,
+              onSpeakerAssigned: (_, __, ___, ids, whole) async => false,
+            ),
+          ),
+        ),
+      ));
+      await tester.pump();
+      return tester.widget<OmiButton>(find.byType(OmiButton));
+    }
+
+    bool wholeVoiceChecked(WidgetTester tester) =>
+        tester.widget<CheckboxListTile>(find.byType(CheckboxListTile).first).value == true;
+
+    testWidgets('a whole-voice save waits for the recording lines', (tester) async {
+      final load = Completer<List<TranscriptSegment>>();
+      expect((await pumpPending(tester, load)).onPressed, isNull);
+      load.complete([line('tap'), line('here')]);
+      await tester.pumpAndSettle();
+      expect(wholeVoiceChecked(tester), isTrue);
+    });
+
+    testWidgets('a failed or incomplete recording load falls back to this line', (tester) async {
+      final failed = Completer<List<TranscriptSegment>>();
+      await pumpPending(tester, failed);
+      failed.completeError(StateError('offline'));
+      await tester.pumpAndSettle();
+      expect(wholeVoiceChecked(tester), isFalse);
+
+      final partial = Completer<List<TranscriptSegment>>();
+      await pumpPending(tester, partial, coverage: () => false);
+      partial.complete([line('tap'), line('here')]);
+      await tester.pumpAndSettle();
+      expect(wholeVoiceChecked(tester), isFalse);
+    });
   });
   testWidgets('Not a Person excludes without calling person assignment and retains retry on failure', (tester) async {
     var exclusions = 0;

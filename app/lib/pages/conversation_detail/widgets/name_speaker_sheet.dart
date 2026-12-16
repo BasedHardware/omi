@@ -273,12 +273,24 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> with Wi
   Future<void> _loadRecordingLines() async {
     final load = widget.loadRecordingLines;
     if (load == null) return;
-    final lines = await load();
-    if (!mounted || loading) return;
+    List<TranscriptSegment>? lines;
+    try {
+      lines = await load();
+    } catch (_) {
+      lines = null;
+    }
+    if (!mounted) return;
+    if (loading) {
+      _recordingPending = false;
+      return;
+    }
     setState(() {
-      _recordingLines = lines;
+      _recordingPending = false;
+      if (lines != null) _recordingLines = lines;
       // The default was read from the open conversation; another part of the recording may name this voice.
-      if (_applyToSpeaker && !_toggledApplyToSpeaker && !wholeVoiceByDefault(lines, widget.segmentId)) {
+      // A failed or incomplete load cannot rule that out, so the default falls back to this line.
+      final unproven = lines == null || widget.recordingCoverageComplete?.call() == false;
+      if (_applyToSpeaker && !_toggledApplyToSpeaker && (unproven || !wholeVoiceByDefault(lines, widget.segmentId))) {
         _applyToSpeaker = false;
         _selectedSegmentIds = [widget.segmentId];
       }
@@ -296,6 +308,8 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> with Wi
   bool _isSegmentsExpanded = false;
   bool _applyToSpeaker = false;
   bool _toggledApplyToSpeaker = false;
+  // A whole-voice save waits until the recording's other lines have been checked.
+  bool _recordingPending = false;
   bool allowSave = false;
   bool loading = false;
   bool _saveFailed = false;
@@ -404,6 +418,7 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> with Wi
       if (mounted) _loadRecordingLines();
     });
     _applyToSpeaker = widget.defaultApplyToSpeaker;
+    _recordingPending = widget.loadRecordingLines != null;
     final sameSpeaker = _wholeVoiceLines;
     _selectedSegmentIds = _applyToSpeaker ? sameSpeaker.map((s) => s.id).toList() : [widget.segmentId];
     if (!_selectedSegmentIds.contains(widget.segmentId)) {
@@ -908,7 +923,7 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> with Wi
       label: context.l10n.save,
       expand: true,
       isLoading: loading,
-      onPressed: !allowSave || loading
+      onPressed: !allowSave || loading || (_applyToSpeaker && _recordingPending)
           ? null
           : () async {
               setLoading(true);
