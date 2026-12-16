@@ -19,7 +19,7 @@ import urlmap  # noqa: E402
 import wave_plan  # noqa: E402
 
 ROOT = canary.ROOT
-SYNC, LISTEN, INTEGRATION = ROOT + "backend-sync-be", ROOT + "backend-listen-be", ROOT + "integration-be"
+SYNC, LISTEN, INTEGRATION = ROOT + "custom-domains-api-omi-me-backend-sync-49a4-be", ROOT + "backend-listen-be", ROOT + "integration-be"
 NAMES = list(wave_plan.WAVES)
 
 
@@ -351,7 +351,7 @@ def test_each_wave_walks_on_route_rules_with_one_match_rule_per_method(name):
         assert urlmap.resolve(m, r["method"], probe) == {"service": canary.TARGET}
         own = {x["method"] for x in w["routes"] if wave_plan.url_path(x) == wave_plan.url_path(r)}
         for method in {"POST", "PATCH", "DELETE", "OPTIONS"} - own:  # 2D and receipts-wait move POSTs
-            assert urlmap.resolve(m, method, probe) == {"service": canary.INCUMBENT}
+            assert urlmap.resolve(m, method, probe) == {"service": wave_plan.incumbent(w)}
     assert canary.current_weight(snap) == 100
 
 
@@ -932,20 +932,20 @@ def test_the_home_list_definition_keeps_its_guarded_and_offset_pages_on_python(m
     assert urlmap.resolve(m, "GET", "/v1/conversations?limit=25&offset=0", (("X-Omi-Home-Page-Mode", "legacy"),)) == apid
 
 
-def test_status_poll_matches_only_get_on_a_complete_go_handle():
+def test_status_poll_matches_only_get_on_lowercase_hex_go_handles():
     start = converted(live())
     snap = apply(start, wave_plan.plan(start, "status-poll", 0, 10))
     matcher = api(snap)
     rule = next(r for r in matcher["routeRules"] if r.get("description") == "apid wave status-poll")
-    assert rule["matchRules"] == [{"regexMatch": "^/v2/sync-local-files/bp_go_[a-f0-9]{64}$",
+    assert rule["matchRules"] == [{"regexMatch": "^/v2/sync-local-files/bp_go_[a-f0-9]+$",
                                    "headerMatches": [{"headerName": ":method", "exactMatch": "GET"}]}]
     base = "/v2/sync-local-files/"
     path = base + "bp_go_" + "0a" * 32
-    for url in (path, path + "?surface_open=true"):
+    for url in (path, path + "?surface_open=true", path[:-1], path + "0"):
         assert urlmap.resolve(matcher, "GET", url) == urlmap.target(rule)
     for method in ("HEAD", "DELETE", "POST", "OPTIONS"):
         assert urlmap.resolve(matcher, method, path) == {"service": canary.INCUMBENT}
-    for url in (path[:-1], path + "0", path[:-1] + "A", path + "/release-hold",
+    for url in (base + "bp_go_", path[:-1] + "A", path + "/release-hold",
                 base + "bp_" + "0a" * 32, base + "bp_wh_x", base + "legacy", base + "held-audio"):
         assert urlmap.resolve(matcher, "GET", url) == {"service": canary.INCUMBENT}
     del rule["matchRules"][0]["headerMatches"]
@@ -958,3 +958,23 @@ def test_status_poll_refuses_a_regex_in_another_matcher():
     snap["pathMatchers"].append({"name": "other", "routeRules": [{"matchRules": [{"regexMatch": "^/other$"}]}]})
     with pytest.raises(ValueError, match="single regex slot"):
         wave_plan.plan(snap, "status-poll", 0, 10)
+
+
+def test_migration_keeps_sync_rule_and_only_splits_post():
+    path = "/v1/users/migration/batch-requests"
+    start = converted(live())
+    snap = apply(start, wave_plan.plan(start, "user-migration", 0, 10))
+    assert urlmap.resolve(api(snap), "POST", path) == {"routeAction": {"weightedBackendServices": [
+        {"backendService": SYNC, "weight": 90}, {"backendService": canary.TARGET, "weight": 10}]}}
+    assert wave_plan.routed_units(snap) == {"user-migration"}
+    for method in set(urlmap.METHODS) - {"POST"}:
+        assert urlmap.resolve(api(snap), method, path) == {"service": SYNC}
+    assert urlmap.resolve(api(snap), "POST", "/v1/sync-local-files") == {"service": SYNC}
+    assert api(apply(snap, wave_plan.plan(snap, "user-migration", 10, 0))) == api(start)
+    original = next(r for r in api(start)["routeRules"] if {"fullPathMatch": path} in r["matchRules"])
+    original["priority"] = 2
+    with pytest.raises(ValueError, match="shadowed"):
+        wave_plan.plan(start, "user-migration", 0, 10)
+    api(start)["routeRules"].remove(original)
+    with pytest.raises(ValueError, match="fall through"):
+        wave_plan.plan(start, "user-migration", 0, 10)

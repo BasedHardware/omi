@@ -40,7 +40,7 @@ LIMITS = {'rules': 1000, 'predicates': 1000, 'pathTemplateMatch': 100, 'tests': 
 # apid rule always wins; the planners refuse an apid rule that would split another service's.
 CONVERTED_BASE, CONVERTED_STEP = 100_000, 10
 # The sole reviewed path regex has a concrete witness for dry diffs and fall-through checks.
-STATUS_POLL = r'^/v2/sync-local-files/bp_go_[a-f0-9]{64}$'
+STATUS_POLL = r'^/v2/sync-local-files/bp_go_[a-f0-9]+$'
 MATCH_KEYS = {'fullPathMatch', 'prefixMatch', 'pathTemplateMatch', 'regexMatch'}
 PREDICATE_KEYS = {'headerMatches', 'queryParameterMatches', 'ignoreCase'}
 VALUE_KEYS = ('exactMatch', 'regexMatch', 'presentMatch')
@@ -256,7 +256,7 @@ def match_for(url_path: str) -> dict:
 
 
 def path_rule_expressible(url_path: str) -> bool:
-    return '{' not in url_path and (not url_path.endswith('*') or url_path.endswith('/*'))
+    return url_path != STATUS_POLL and '{' not in url_path and (not url_path.endswith('*') or url_path.endswith('/*'))
 
 
 def native_matches(routes: list[tuple]) -> list[dict]:
@@ -516,7 +516,7 @@ def test_failures(host: str, matcher: dict, map_tests: list[dict]) -> list[str]:
             for method in METHODS if (got := resolve(matcher, method, t['path'])) != {'service': t['service']}]
 
 
-def managed_rules(matcher: dict, description: str, url_paths: set[str]) -> list[dict]:
+def managed_rules(matcher: dict, description: str, url_paths: set[str], fallback: str | None = None) -> list[dict]:
     """The rules that belong to one managed apid route set, in either mode."""
     if mode(matcher) == 'path':
         return [r for r in matcher.get('pathRules', []) if url_paths & set(r['paths'])]
@@ -527,6 +527,8 @@ def managed_rules(matcher: dict, description: str, url_paths: set[str]) -> list[
         # holds query or header predicates: those select a subset of the path's requests and
         # belong to whoever described them; the fall-through check refuses any that intercept.
         on_path = preds & {next(iter(match_for(p).items())) for p in url_paths}
+        if fallback and r.get('service') == fallback and r.get('description') != description:
+            continue  # Keep the incumbent's own exact rule underneath a method-only split.
         if r.get('description', '').endswith(GUARDS):
             continue  # a wave's guards are counted by managed_guards, never as its live rule
         if r.get('description') == description or (on_path and not any(_value_predicates(m) for m in r['matchRules'])):
@@ -599,13 +601,14 @@ def guarded_requests(routes, guards) -> list[tuple]:
 
 
 def managed_weight(matcher: dict, routes: list[tuple[str, str]], priority: int, description: str,
-                   stages: tuple, incumbent: str, apid: str, guards: list[tuple] = (), guard_priority: int | None = None) -> int:
+                   stages: tuple, incumbent: str, apid: str, guards: list[tuple] = (), guard_priority: int | None = None,
+                   method_only: bool = False) -> int:
     """The live stage of a managed route set in route mode. Accepts the native method-scoped
     rule and the method-agnostic rule a conversion carried over. Refuses drift, a priority
     clash, and any route that would not otherwise reach the backend incumbent. Guards
     (`guard_rule`) are not live rules of the wave; a weighted wave rule without them is refused."""
     url_paths = {p for _, p, *_ in routes}
-    mine = managed_rules(matcher, description, url_paths)
+    mine = managed_rules(matcher, description, url_paths, incumbent if method_only else None)
     guard_live = managed_guards(matcher, description)
     others = {**matcher, 'routeRules': [r for r in matcher['routeRules'] if r not in mine and r not in guard_live]}
     if guards and any(r['priority'] == guard_priority for r in others['routeRules']):
@@ -613,6 +616,10 @@ def managed_weight(matcher: dict, routes: list[tuple[str, str]], priority: int, 
     _check_guards(matcher, routes, priority, description, guards, guard_priority, incumbent)
     for method, s in route_requests(routes):
         url, headers = _request(s)
+        if method_only and any(r['priority'] < priority and
+                               any(match_rule_matches(m, method, split(url)[0]) for m in r['matchRules'])
+                               for r in others['routeRules']):
+            raise ValueError(f'{method} {show(s)} would be shadowed by a higher-priority rule')
         if resolve(others, method, url, headers) != {'service': incumbent}:
             raise ValueError(f'{method} {show(s)} does not fall through to the backend incumbent')
     if any(r['priority'] == priority for r in others['routeRules']):
@@ -623,7 +630,7 @@ def managed_weight(matcher: dict, routes: list[tuple[str, str]], priority: int, 
         raise ValueError(f'{description}: more than one live rule')
     (r,) = mine
     forms = [native_matches(routes)]
-    if STATUS_POLL not in url_paths:  # a path rule could never have carried this GET-only regex
+    if not method_only and STATUS_POLL not in url_paths:  # a path rule could never have carried this GET-only regex
         forms.append(carried_matches(sorted(url_paths)))
     if r.get('description') != description or r['priority'] != priority or r['matchRules'] not in forms:
         raise ValueError(f'{description}: the live rule differs from every reviewed form')
@@ -634,7 +641,8 @@ def managed_weight(matcher: dict, routes: list[tuple[str, str]], priority: int, 
 
 
 def managed_plan(matcher: dict, routes: list[tuple[str, str]], priority: int, description: str,
-                 to_weight: int, incumbent: str, apid: str, guards: list[tuple] = (), guard_priority: int | None = None) -> dict:
+                 to_weight: int, incumbent: str, apid: str, guards: list[tuple] = (), guard_priority: int | None = None,
+                 method_only: bool = False) -> dict:
     """The route-mode matcher with the managed rule at to_weight (0 removes it). Verifies that
     no request outside the managed routes changes target.
 
@@ -642,7 +650,7 @@ def managed_plan(matcher: dict, routes: list[tuple[str, str]], priority: int, de
     gives the rule weight puts the guards above it, and the inverse to 0 removes both together,
     so no request ever meets a weighted wave rule without its guards (`_check_guards`)."""
     url_paths = {p for _, p, *_ in routes}
-    mine = managed_rules(matcher, description, url_paths)
+    mine = managed_rules(matcher, description, url_paths, incumbent if method_only else None)
     out = deepcopy(matcher)
     out['routeRules'] = [r for r in out['routeRules'] if r not in mine and r not in managed_guards(matcher, description)]
     if to_weight:
