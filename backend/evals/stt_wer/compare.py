@@ -24,14 +24,15 @@ def compare(
     for name, cells in sorted(base_scores['sets'].items()):
         old = cells.get(base)
         new = candidate_scores['sets'].get(name, {}).get(candidate)
-        if not old or not new or old['rate'] is None or new['rate'] is None:
+        if not old or not new or (old['rate'] is None and new['rate'] is None and new['failed'] <= old['failed']):
             continue
-        delta = round(new['rate'] - old['rate'], 4)
+        both = old['rate'] is not None and new['rate'] is not None
+        delta = round(new['rate'] - old['rate'], 4) if both else None
         regressions = []
-        if delta > tolerance:
+        if delta is not None and delta > tolerance:
             regressions.append(old['metric'])
         if new['failed'] > old['failed']:
-            regressions.append('failed')
+            regressions.append('failed')  # also when every candidate block in the set failed and no rate exists
         sets[name] = {
             'metric': old['metric'],
             'base': old['rate'],
@@ -74,7 +75,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"verdict: {'REGRESSED' if result['regressed'] else 'ok'} ({args.candidate} vs {args.base})")
         for name, row in result['sets'].items():
             flag = '  <- ' + ', '.join(row['regressions']) if row['regressions'] else ''
-            print(f"  {name} {row['metric']}: {row['base']} -> {row['candidate']} ({row['delta']:+}){flag}")
+            delta = '-' if row['delta'] is None else f"{row['delta']:+}"
+            print(f"  {name} {row['metric']}: {row['base']} -> {row['candidate']} ({delta}){flag}")
     return 1 if result['regressed'] else 0
 
 

@@ -89,7 +89,9 @@ def test_compare_cli_exit_codes(tmp_path):
     path = tmp_path / 'scores.json'
     path.write_text(json.dumps(score.score(BLOCKS, rows)))
     assert compare.main([str(path), '--base', 'soniox', '--candidate', 'soniox']) == 0
-    assert compare.main([str(path), '--base', 'soniox', '--candidate', 'parakeet']) == 2  # no scored parakeet block
+    # Every parakeet block in the set failed: no rate, but more failures than the base is a regression.
+    assert compare.main([str(path), '--base', 'soniox', '--candidate', 'parakeet']) == 1
+    assert compare.main([str(path), '--base', 'soniox', '--candidate', 'whisper']) == 2  # no set scored by both
     rows[1] = {'block': 'en-00', 'engine': 'parakeet', 'text': 'one two'}
     path.write_text(json.dumps(score.score(BLOCKS, rows)))
     assert compare.main([str(path), '--base', 'soniox', '--candidate', 'parakeet', '--json']) == 1

@@ -286,7 +286,7 @@ def _run(args: argparse.Namespace) -> int:
             'predictions': None if args.arm == 'l1' else str(args.predictions.name),
             'label': args.label,
             'conditions': list(conditions),
-            'dataset_sha256': digest(load_days()),
+            'dataset_sha256': digest(days),  # the days evaluated: --days subsets never compare
             'dataset_counts': counts(days),
             'production_flags': production_flags(),
             'trap_judge': judge.stats() if judge else None,

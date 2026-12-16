@@ -99,3 +99,20 @@ def test_run_cli_refuses_misuse_before_any_call(tmp_path, monkeypatch):
     out = tmp_path / 'r.json'
     assert run_module.main(['--arm', 'l1', '--days', 'day_01', '--budget-usd', '0.0001', '--out', str(out)]) == 3
     assert not out.exists()
+
+
+def test_subset_runs_do_not_compare_and_notes_failures_count_as_errors(tmp_path):
+    from evals.memory_accuracy import compare
+    from evals.memory_accuracy.metrics import score_conversation
+
+    days = load_days()
+    gold = run_module.gold_predictions(days)
+    run_module.write_predictions(tmp_path / 'p.jsonl', {'clean': gold})
+    for day in ('day_01', 'day_02'):
+        argv = ['--arm', 'replay', '--condition', 'clean', '--predictions', str(tmp_path / 'p.jsonl')]
+        assert run_module.main(argv + ['--days', day, '--out', str(tmp_path / f'{day}.json')]) == 0
+    assert compare.main([str(tmp_path / 'day_01.json'), str(tmp_path / 'day_02.json')]) == 2
+
+    conversation = days[0].conversations[0]
+    row = score_conversation(days[0], conversation, {**gold[conversation.id], 'notes_error': 'RuntimeError: 503'})
+    assert row['error'] == 'RuntimeError: 503'

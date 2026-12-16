@@ -84,12 +84,14 @@ def make_engine(name: str) -> Engine:
 
         return soniox
     if name == 'velma':
-        from utils.stt.pre_recorded import modulate_prerecorded_from_bytes
+        from utils.stt.pre_recorded import held_single_attempt, modulate_prerecorded_from_bytes
 
         def velma(block: dict[str, Any]) -> tuple[str, str | None]:
-            words, language = modulate_prerecorded_from_bytes(
-                Path(block['path']).read_bytes(), diarize=True, return_language=True, language='multi'
-            )
+            # One reservation, one paid POST: production's retries would spend past the cap.
+            with held_single_attempt():
+                words, language = modulate_prerecorded_from_bytes(
+                    Path(block['path']).read_bytes(), diarize=True, return_language=True, language='multi'
+                )
             return ' '.join(w['text'] for w in words), language
 
         return velma

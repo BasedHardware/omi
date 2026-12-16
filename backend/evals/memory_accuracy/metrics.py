@@ -94,7 +94,7 @@ def score_conversation(
             if trap.id in traps_hit
         ],
         'ungrounded': sum(1 for match in matches if not match.grounded),
-        'error': prediction.get('error'),
+        'error': prediction.get('error') or prediction.get('notes_error'),
     }
     if 'action_items' in prediction:
         actions = match_action_items(day, conversation, list(prediction.get('action_items') or []), confirm_task)
