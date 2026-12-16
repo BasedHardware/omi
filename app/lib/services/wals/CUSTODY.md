@@ -224,6 +224,15 @@ always loads every row. `wal_working_set.dart` owns it.
 - **Source-frame ordinals.** A capture root is one process's UUID, so cold rows from earlier
   launches never share it; an evicted row's high-water mark is kept in RAM so a root never reuses
   an ordinal in-process.
+- **Background.** Nothing scans cold history while the app is in the background: retention
+  sweeps (one ends every upload pass) keep to the working set, and a file whose cold references
+  are then unknown is kept; cold copies are reclaimed by the next foreground sweep, as
+  existing-install retention does. Low-disk relief still reads. The Offline Sync summary is read
+  lazily, when a screen shows totals. A new recording (started at or after the boundary) never
+  needs a cold lookup; native intake still reads cold rows for files the ledger does not hold.
+- **Row keys.** Each row keeps its `walRowKey`, rebuilt only when an identity field changes; the
+  working-set load and cold reads build it on the SQLite worker. The shadow-key set is rebuilt
+  only when a row joins, leaves or changes.
 - **Readers.** Local playback falls back to SQLite for rows stamped with the conversation or
   overlapping its window. Offline Sync lists cold rows in pages of 100 below the working set, loaded
   when the list end becomes visible, with totals and Manage Storage amounts from one summary pass

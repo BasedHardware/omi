@@ -117,9 +117,12 @@ class NativeRecordingIntake {
     // A file whose row is cold history (any owner) keeps that row's ownership:
     // read those rows in before anything below resolves an owner (SCA-6336).
     await ledger.readNativeFilesFromHistory([
-      for (final entry in listed)
-        if (path.basename(entry.path).startsWith('audio_omibatch')) _finalName(path.basename(entry.path)),
-      ...jobs.keys,
+      for (final name in [
+        for (final entry in listed)
+          if (path.basename(entry.path).startsWith('audio_omibatch')) _finalName(path.basename(entry.path)),
+        ...jobs.keys,
+      ])
+        if (ledger.nativeWalForFileName(name) == null) name,
     ]);
     if (generation != ledger.sessionGeneration || uid != SharedPreferencesUtil().uid) return;
     var historyRead = ledger.coldHistoryRevision;

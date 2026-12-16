@@ -498,6 +498,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   /// Drops clean history read in for an operation back out of RAM.
   int evictColdHistory() => _evictCold();
 
+  @visibleForTesting
+  Set<String> coldShadowKeysForTesting() => _coldShadowKeys(_coldBefore!);
+
   WalRetentionRisk? _retentionRisk;
 
   WalRetentionRisk? get retentionRisk => _retentionRisk;
@@ -1006,9 +1009,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         wal.timerStart >= _sessionGeolocationSetAt! - 60) {
       wal.geolocation = _copyGeolocation(_sessionGeolocation);
     }
-    if (_coldBefore != null && !_wals.any((w) => w.id == wal.id)) {
+    final coldBefore = _coldBefore;
+    if (coldBefore != null && wal.timerStart < coldBefore && !_wals.any((w) => w.id == wal.id)) {
       // A duplicate of a cold row (native recovery re-surfacing old audio) must
-      // meet the same check as a warm one: read it in first.
+      // meet the same check as a warm one: read it in first. A cold row's wal_id
+      // carries its start, so a recording at or after the boundary has none.
       await _hydrateCold(WalColdQuery(walId: wal.id));
       if (!_isCurrent(admittedGeneration)) return;
     }
@@ -2653,6 +2658,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   Future<int>? _legacyRetentionInFlight;
   Future<int>? _existingRetentionInFlight;
   int _existingRetentionPasses = 0;
+  bool _lowDiskRelief = false;
   DateTime? _lastLowDiskRetentionAt;
 
   /// The 7-day / 2 GB policy (new installs; [LocalAudioRetention]). One pass at a time.
@@ -2929,7 +2935,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final now = _now();
     if (last != null && now.difference(last) < const Duration(minutes: 10)) return;
     _lastLowDiskRetentionAt = now;
-    unawaited(_removeExpiredSyncedCopies().catchError((Object _) => 0));
+    _lowDiskRelief = true; // May read cold history even in the background (wal_working_set.dart).
+    unawaited(_removeExpiredSyncedCopies().catchError((Object _) => 0).whenComplete(() => _lowDiskRelief = false));
   }
 
   @override

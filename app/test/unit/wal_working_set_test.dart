@@ -3,6 +3,7 @@
 // writer of history reaches it there.
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show AppLifecycleState;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -220,6 +221,125 @@ void main() {
       expect(
           await sync.ensureStorageAdmission(bytes: bytes.length, admittedGeneration: sync.sessionGeneration), isTrue);
       expect(store((s) => s.byFilePath(name)).single['status'], 'synced');
+    });
+
+    test('cold shadow keys equal the stored row keys over a mixed working set, rebuilt only on change (M7)', () async {
+      String reference(Wal wal) => WalSqliteStore.rowKey({
+            'owner_uid': wal.ownerUid,
+            'file_path': wal.filePath,
+            'device': wal.device,
+            'timer_start': wal.timerStart,
+            'codec': wal.codec.toString(),
+            'file_num': wal.fileNum,
+            'storage_offset': wal.storageOffset,
+          });
+      final phone = _row(0);
+      final rows = [
+        phone,
+        // The SD-card copy of the same recording: same device and start, so the same id.
+        Wal.fromJson(phone.toJson()
+          ..['storage'] = 'sdcard'
+          ..['file_path'] = null
+          ..['status'] = 'miss'
+          ..['synced_at'] = 0),
+        _row(1, owner: null),
+        Wal.fromJson(_row(2).toJson()..['recovered_orphan'] = true),
+        _row(3, owner: 'owner-b'),
+        Wal.fromJson(_row(4).toJson()
+          ..['file_path'] = null
+          ..['storage'] = 'sdcard'
+          ..['file_num'] = 2
+          ..['storage_offset'] = 512),
+        for (var i = 5; i < 40; i++) _row(i, status: i.isEven ? WalStatus.synced : WalStatus.miss),
+      ];
+      await seed(rows);
+      final sync = await startLedger();
+      await sync.prepareStorageClear(StorageClearScope.uploaded); // reads cold rows in, mixed buckets
+      Set<String> expected() {
+        final before = WalFileManager.sqliteColdBefore!;
+        return {
+          for (final wal in [...sync.testRetiredWals, ...sync.testForeignWals, ...sync.testWals])
+            if (wal.timerStart < before) reference(wal),
+        };
+      }
+
+      expect(sync.coldShadowKeysForTesting(), expected());
+      expect(sync.coldShadowKeysForTesting(), contains(predicate<String>((k) => k.startsWith('["d"'))));
+      // An identity change (an owner stamp, a moved file) moves the key; the set follows.
+      final moved = sync.testWals.firstWhere((w) => w.timerStart < WalFileManager.sqliteColdBefore!);
+      moved.ownerUid = 'owner-c';
+      expect(sync.coldShadowKeysForTesting(), expected());
+      expect(sync.coldShadowKeysForTesting(), contains(reference(moved)));
+    });
+
+    test('history reads, summaries and playback encode only changed row keys, never every row (M7)', () async {
+      final rows = [for (var i = 0; i < 60; i++) _row(i, conversationId: i < 3 ? 'conv-old' : null)];
+      await seed(rows, files: true);
+      final sync = await startLedger();
+      await sync.prepareStorageClear(StorageClearScope.uploaded); // 50 cold rows read into RAM
+      final shadowed = sync.coldShadowKeysForTesting().length;
+      expect(shadowed, greaterThanOrEqualTo(50));
+      walRowKeyEncodes = 0;
+      final pager = SyncedHistoryPager(() {})..observe(sync);
+      for (var read = 0; read < 5; read++) {
+        await sync.coldHistoryPage(limit: 10);
+        await sync.coldHistorySummary((rows) => rows.length);
+        await WalFileManager.readColdRows(const WalColdQuery(conversationId: 'conv-old'),
+            exclude: sync.coldShadowKeysForTesting());
+      }
+      await pager.loadMore();
+      // ignore: avoid_print
+      print('M7 shadow keys: $shadowed rows shadowed, 15 reads + a page, UI-isolate encodes=$walRowKeyEncodes '
+          '(per-read rebuild: ${15 * shadowed})');
+      expect(walRowKeyEncodes, 0, reason: 'unchanged rows are never re-encoded');
+
+      sync.testWals.firstWhere((w) => w.timerStart < WalFileManager.sqliteColdBefore!).ownerUid = 'owner-b';
+      await sync.coldHistoryPage(limit: 10);
+      await sync.coldHistoryPage(limit: 10);
+      expect(walRowKeyEncodes, 1, reason: 'one changed row, one encode');
+    });
+
+    test('backgrounding reads no cold history: retention after an upload pass and history refreshes (M7)', () async {
+      // "Always" until the app is in the background, so the launch sweep leaves every row.
+      SharedPreferences.setMockInitialValues({
+        'uid': _owner,
+        'localAudioRetention': SharedPreferencesUtil.localAudioRecent,
+        'unlimitedLocalStorageEnabled': true,
+      });
+      await SharedPreferencesUtil.init();
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final rows = [
+        for (var i = 0; i < 40; i++)
+          Wal.fromJson(_row(i).toJson()
+            ..['timer_start'] = now - 86400 * 20 + i * 60
+            ..['synced_at'] = now - 86400 * 19 + i),
+      ];
+      await seed(rows, files: true);
+      final sync = await startLedger();
+      final pager = SyncedHistoryPager(() {})..observe(sync);
+      sync.didChangeAppLifecycleState(AppLifecycleState.paused);
+      await pumpEventQueue(times: 20);
+      SharedPreferencesUtil().unlimitedLocalStorageEnabled = false;
+      final cold = rows.where((w) => w.timerStart < WalFileManager.sqliteColdBefore!).toList();
+      expect(cold, isNotEmpty);
+      final reads = WalFileManager.coldReadsForTesting;
+      await sync.applySyncedCopyRetention(); // what every upload pass ends with
+      sync.evictColdHistory();
+      pager.observe(sync); // SyncProvider's 10 s refresh
+      await pumpEventQueue(times: 20);
+      // ignore: avoid_print
+      print('M7 background: cold reads ${WalFileManager.coldReadsForTesting - reads}');
+      expect(WalFileManager.coldReadsForTesting - reads, 0);
+      expect(cold.where(stored), hasLength(cold.length), reason: 'cold copies wait for the foreground');
+
+      sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      await sync.applySyncedCopyRetention();
+      expect(cold.where(stored), isEmpty, reason: 'the foreground sweep reaches them');
+      expect(pager.summary, isNull, reason: 'a summary pass starts when a screen reads totals');
+      for (var i = 0; i < 200 && pager.summary == null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(pager.summary, isNotNull);
     });
 
     test('a capture root never reuses a source-frame ordinal after its rows leave RAM', () async {

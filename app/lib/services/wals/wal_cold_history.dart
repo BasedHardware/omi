@@ -15,15 +15,28 @@ const walWarmTerminalRows = 200;
 const walColdHistoryPageSize = 100;
 
 /// The durable row identity of a live [wal], as [WalSqliteStore.rowKey] keys its JSON.
-String walRowKey(Wal wal) => WalSqliteStore.rowKey({
-      'owner_uid': wal.ownerUid,
-      'file_path': wal.filePath,
-      'device': wal.device,
-      'timer_start': wal.timerStart,
-      'codec': wal.codec.toString(),
-      'file_num': wal.fileNum,
-      'storage_offset': wal.storageOffset,
-    });
+/// Kept on the row and rebuilt only when an identity field changes; loads and cold
+/// reads build it on the SQLite worker, so the UI isolate encodes only changed rows.
+String walRowKey(Wal wal) {
+  final fields = (wal.ownerUid, wal.filePath, wal.device, wal.timerStart, wal.codec, wal.fileNum, wal.storageOffset);
+  final memo = wal.rowKeyMemo;
+  if (memo is (Object, String) && memo.$1 == fields) return memo.$2;
+  walRowKeyEncodes++;
+  final key = WalSqliteStore.rowKey({
+    'owner_uid': wal.ownerUid,
+    'file_path': wal.filePath,
+    'device': wal.device,
+    'timer_start': wal.timerStart,
+    'codec': wal.codec.toString(),
+    'file_num': wal.fileNum,
+    'storage_offset': wal.storageOffset,
+  });
+  wal.rowKeyMemo = (fields, key);
+  return key;
+}
+
+/// Keys [walRowKey] built in this isolate (tests: encodes per read are O(changes), not O(rows)).
+int walRowKeyEncodes = 0;
 
 /// Keyset cursor of a cold history page: the last row's start and key.
 typedef WalColdCursor = ({int timerStart, String rowKey});
@@ -155,7 +168,9 @@ WalColdRead walColdRowsSync(String path, int coldBefore, WalColdQuery query, Set
           continue;
         }
         try {
-          rows.add((key, decodeWalIndexRow(row)));
+          final wal = decodeWalIndexRow(row);
+          walRowKey(wal); // Built here, off the UI isolate.
+          rows.add((key, wal));
         } catch (_) {
           // Never written by this store's writers; it stays stored, as at load.
         }

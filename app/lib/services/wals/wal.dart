@@ -181,6 +181,9 @@ class Wal implements CustodyIndexRow {
   /// The exact file validated by the loader, including backup recovery.
   String? loadedIndexSource;
 
+  /// [walRowKey]'s last key and the identity fields it was built from (runtime only).
+  Object? rowKeyMemo;
+
   // Persisted object fields follow replacement semantics (see persistentFingerprint).
   // Subscribers track identity: device timestamps and paths can change.
   final Set<void Function(Wal)> _changeListeners = {};

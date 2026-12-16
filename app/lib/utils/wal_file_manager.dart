@@ -615,9 +615,14 @@ class WalFileManager {
     return stamp;
   }
 
+  /// Cold reads requested in this process (history, references, summaries).
+  @visibleForTesting
+  static int coldReadsForTesting = 0;
+
   /// Cold rows matching [query], newest first. Empty while nothing is cold.
   static Future<WalColdRead> readColdRows(WalColdQuery query, {Set<String> exclude = const {}}) async {
     await _ownerStamp;
+    coldReadsForTesting++;
     final path = _sqlitePath, before = _coldBefore;
     if (path == null || before == null) return (rows: const <(String, Wal)>[], scanned: 0, last: null);
     final dropOwnerless = _ownerStampFailed;
@@ -632,6 +637,7 @@ class WalFileManager {
   /// Cold rows naming each of [basenames] (case-folded), not counting [exclude].
   static Future<Map<String, int>> coldFileReferences(Set<String> basenames, {Set<String> exclude = const {}}) async {
     await _ownerStamp;
+    coldReadsForTesting++;
     final path = _sqlitePath, before = _coldBefore;
     if (path == null || before == null || basenames.isEmpty) return const {};
     final counts = await _sqliteIsolate(
@@ -648,6 +654,7 @@ class WalFileManager {
     Set<String> exclude = const {},
   }) async {
     await _ownerStamp;
+    coldReadsForTesting++;
     final path = _sqlitePath, before = _coldBefore;
     if (path == null || before == null) return null;
     final dropOwnerless = _ownerStampFailed;
@@ -938,6 +945,8 @@ class WalFileManager {
               final wal = decodeWalIndexRow(row)
                 ..loadedIndexToken = wals.length
                 ..loadedIndexSource = path;
+              // The working set's row keys are built here, off the UI isolate (cold-read shadows).
+              if (warmTerminal != null) walRowKey(wal);
               wals.add(wal);
             } catch (_) {
               // Never written by this store's writers; the row stays stored.
