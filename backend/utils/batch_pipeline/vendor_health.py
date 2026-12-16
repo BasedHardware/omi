@@ -795,17 +795,27 @@ class VendorHealthService:
         return self.acquire_slot(service, member)
 
     def acquire_slot(
-        self, service: str, member: str, *, adopt: bool = False, expected_lease: float | None = None
+        self,
+        service: str,
+        member: str,
+        *,
+        adopt: bool = False,
+        expected_lease: float | None = None,
+        idle_only: bool = False,
     ) -> float | None:
         """Return the written generation. Adoption is for a claimed overflow delivery only."""
         if service == contracts.GPU:
             return NO_LEASE
         try:
             if not self.enabled():
-                return NO_LEASE
+                return None if idle_only else NO_LEASE
             limit = config.in_flight_limit(service, self.settings().for_vendor(service))
             if limit <= 0:
-                return NO_LEASE
+                return None if idle_only else NO_LEASE
+            # An old unit may start only in an empty fleet slot set. Use
+            # the same atomic check-and-reserve, including on failover.
+            if idle_only:
+                limit = 1
             if self.shared is None and self.fleet_slots:
                 return None
             now = self.clock()

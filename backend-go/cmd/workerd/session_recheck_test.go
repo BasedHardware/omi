@@ -5,12 +5,13 @@ import (
 	"net/http"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestBatchComputeRecheckNeverIssuesAGrant(t *testing.T) {
 	t.Parallel()
 	g, h := packedCompute(t)
-	segment := seedGPU(t, g, 100, 1, true)
+	segment := seedGPU(t, g, float64(time.Now().Unix()-60), 1, true)
 	pull := computeRequest(t, h, "pull", `{"version":1,"limit":1,"backfill_slots":0,"max_item_seconds":60}`, "token")
 	var reply struct {
 		Leases []batchLeaseWire `json:"leases"`

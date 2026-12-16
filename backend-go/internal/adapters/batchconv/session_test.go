@@ -56,6 +56,9 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 		t.Fatalf("placeholder: %v %v", snap, setupErr)
 	}
 	chunks := []session.Chunk{sessionResult(row, 100, "speech")}
+	chunks[0].ReceivedAt = time.Unix(110, 0)
+	var observed []float64
+	writer.ObserveAmbientText = func(seconds float64) { observed = append(observed, seconds) }
 	if err := writer.Flush(ctx, a, row, chunks); err != nil {
 		t.Fatal(err)
 	}
@@ -83,6 +86,16 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 		t.Fatalf("operations: %v", ops)
 	}
 	t.Logf("first session publication operations %v", ops)
+	row.FirstFlush = false
+	for _, revision := range []int64{1, 2} {
+		row.Revision = revision
+		if err := writer.Flush(ctx, a, row, chunks); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ops["flush/write"] != 2 || !slices.Equal(observed, []float64{90}) {
+		t.Fatalf("first committed text: %v", observed)
+	}
 	if _, err := ref.Delete(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +107,7 @@ func TestSessionPublicationCountsAndDeletionFence(t *testing.T) {
 	if _, err := writer.Recover(ctx, a, row); !errors.Is(err, session.ErrDeleted) {
 		t.Fatalf("recover after delete: %v", err)
 	}
-	if db.Exists(t, "users/"+testSessionOwner+"/conversations/"+row.ID) || ops["flush/write"] != 1 {
+	if db.Exists(t, "users/"+testSessionOwner+"/conversations/"+row.ID) || ops["flush/write"] != 2 {
 		t.Fatalf("deletion recreated the row or attempted a write: %v", ops)
 	}
 }

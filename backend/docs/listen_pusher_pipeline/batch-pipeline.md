@@ -951,6 +951,11 @@ the ordinary wait, with no early hold or fallback. A skip is logged as
 Writers without this code keep the wait.
 [Change note](changes/2026-11-18-merge-stale-head-skip.md).
 
+### Fresh ambient scheduling
+
+[Ambient ASR](changes/2026-12-16-fresh-ambient.md) uses idle capacity above 15 min.
+Fresh head waits cap at 5 s.
+
 ### Head wait: retry timer and gone-head skip (per-account rules)
 
 Both are parts of Omi flag store rule `commit_wake`, read per owner on every
