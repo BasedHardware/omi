@@ -12653,7 +12653,8 @@ class AppLocalizationsEl extends AppLocalizations {
   String get dreamReportEmptyTitle => 'Δεν υπάρχουν περάσματα ακόμα';
 
   @override
-  String get dreamReportEmptyBody => 'Το Dream ελέγχει τι άλλαξε στον λογαριασμό σου περίπου μία φορά την ώρα.';
+  String get dreamReportEmptyBody =>
+      'Το Dream εκτελεί έναν κύκλο στο παρασκήνιο όταν συσσωρευτεί νέα δραστηριότητα ή όποτε πατήσετε Εκτέλεση τώρα.';
 
   @override
   String get dreamReportScheduled => 'Προγραμματισμένη';
@@ -17632,4 +17633,16 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get syncDetailsOnDeviceOnly => 'Μόνο στη συσκευή';
+
+  @override
+  String get dreamReportExplainer =>
+      'Το Dream τακτοποιεί τον λογαριασμό σας στο παρασκήνιο. Διορθώνει τυπογραφικά λάθη και ονόματα που ακούστηκαν λανθασμένα στις συνομιλίες σας, συγχωνεύει τα διπλότυπα και μετατρέπει όσα συζητάτε σε αναμνήσεις και προτεινόμενες εργασίες.';
+
+  @override
+  String get dreamReportPassExplainer =>
+      'Κάθε εκτέλεση είναι ένας κύκλος: ένας έλεγχος των αλλαγών στον λογαριασμό σας από τον προηγούμενο κύκλο. Μπορείτε να αναιρέσετε οποιαδήποτε αλλαγή του Dream στις Πρόσφατες αλλαγές.';
+
+  @override
+  String get googleTasksDueDateOnly =>
+      'Οι εργασίες σας συγχρονίζονται με τον λογαριασμό σας στο Google Tasks. Το Google Tasks διατηρεί την ημερομηνία λήξης αλλά όχι την ώρα, οπότε οι υπενθυμίσεις του ίδιου του Omi εξακολουθούν να σας ειδοποιούν στην ώρα που έχετε ορίσει.';
 }
