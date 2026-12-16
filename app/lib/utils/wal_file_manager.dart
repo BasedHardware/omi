@@ -116,15 +116,20 @@ class WalFileManager {
     _mirrorGeneration = null;
   }
 
-  // One long-lived isolate runs every SQLite job in order. Spawning an
-  // isolate per job (Isolate.run) cost 422x the SQLite work itself and a
-  // third of all locked-screen CPU on a phone with ~7,000 WALs.
-  static final _sqliteWorker = PersistentIsolate('wal_sqlite');
+  // One long-lived isolate runs every SQLite job in order on one open
+  // connection. Spawning an isolate per job (Isolate.run) cost 422x the SQLite
+  // work and a third of all locked-screen CPU on a phone with ~7,000 WALs;
+  // sending a closure instead deep-copied its captures (the delta, the seed
+  // row, the ledger) and cost the same third. A job is now a small data
+  // message: the op, the path and only the rows it touches.
+  static final _sqliteWorker = PersistentIsolate('wal_sqlite', walSqliteWorkerHandle);
   @visibleForTesting
   static PersistentIsolate get sqliteWorkerForTesting => _sqliteWorker;
 
-  // [debugName] names the job for callers; the worker isolate has one name.
-  static Future<T> _sqliteIsolate<T>(T Function() work, String debugName) => _sqliteWorker.run(work);
+  /// The single entry point to the SQLite worker: [op] on [path] with plain-data
+  /// [arguments] (see [WalSqliteOp]).
+  static Future<T> _sqliteIsolate<T>(WalSqliteOp op, String path, [List<Object?> arguments = const []]) =>
+      _sqliteWorker.request<T>([op.index, path, ...arguments]);
 
   static Future<bool> _projectFromWorkerLocked() async {
     final worker = _projectionSource;
@@ -208,24 +213,24 @@ class WalFileManager {
     final path = walSqlitePath(documents);
     try {
       if (_followDiskAuthority) {
-        if (await _sqliteIsolate(() => walSqliteAuthoritativeSync(path), 'wal_sqlite_authority')) _sqlitePath = path;
+        if (await _sqliteIsolate<bool>(WalSqliteOp.authority, path)) _sqlitePath = path;
         return;
       }
       final allowed = walSqliteStoreOverride ?? await (_sqliteStoreAllowed ??= _readSqliteStoreGate());
       await withWalIndexLock(_walFile!.path, () async {
         if (!allowed) {
-          if (await File(path).exists() &&
-              await _sqliteIsolate(() => walSqliteRelinquishSync(documents), 'wal_sqlite_relinquish')) {
+          if (await File(path).exists() && await _sqliteIsolate<bool>(WalSqliteOp.relinquish, documents)) {
             await _markMutation();
             await BootJournal.instance.record('wal_sqlite_index', 'relinquished');
           }
           return;
         }
-        if (!await _sqliteIsolate(() => walSqliteAuthoritativeSync(path), 'wal_sqlite_authority')) {
+        if (!await _sqliteIsolate<bool>(WalSqliteOp.authority, path)) {
           final legacy = await _readIndexed(_identity);
           final rows = await offUiIsolate(() => [for (final wal in legacy) wal.toJson()],
               size: legacy.length, threshold: backgroundEncodeThreshold, debugName: 'wal_sqlite_import_encode');
-          final imported = await _sqliteIsolate(() => walSqliteImportSync(path, rows), 'wal_sqlite_import');
+          final imported =
+              await _sqliteIsolate<({bool imported, int rows, int generation})>(WalSqliteOp.import, path, [rows]);
           await _markMutation();
           Logger.debug('WalFileManager: SQLite index holds ${imported.rows} of ${rows.length} JSON rows');
           await BootJournal.instance.record('wal_sqlite_index', imported.imported ? 'imported' : 'adopted');
@@ -239,7 +244,7 @@ class WalFileManager {
       //   and falling back to JSON could split writes onto stale `wals.json`.
       bool? authorityState;
       try {
-        authorityState = await _sqliteIsolate(() => walSqliteAuthorityStateSync(path), 'wal_sqlite_authority');
+        authorityState = await _sqliteIsolate<bool?>(WalSqliteOp.authorityState, path);
       } catch (_) {
         authorityState = null;
       }
@@ -545,9 +550,7 @@ class WalFileManager {
     final names = await LiveWalReceipt.indexedBasenames(primary, backup, exceptOwners: exceptOwners);
     final sqlite = _sqlitePath;
     if (sqlite == null) return names;
-    return names
-      ..addAll(await _sqliteIsolate(
-          () => walSqliteReferencedBasenamesSync(sqlite, exceptOwners: exceptOwners), 'wal_sqlite_basenames'));
+    return names..addAll(await _sqliteIsolate<Set<String>>(WalSqliteOp.basenames, sqlite, [exceptOwners.toList()]));
   }
 
   static Future<List<Wal>> _loadWals() async {
@@ -578,7 +581,7 @@ class WalFileManager {
     final existing = _mirror;
     if (existing != null) return existing;
     final path = _sqlitePath!;
-    final seed = await _sqliteIsolate(() => walSqliteProjectionsSync(path), 'wal_sqlite_projection');
+    final seed = await _sqliteIsolate<WalSqliteProjections>(WalSqliteOp.projections, path);
     _dropMirror();
     final mirror = WalProjectionMirror()..reset(List<int>.generate(seed.keys.length, (i) => i), seed.rows);
     for (final (token, key) in seed.keys.indexed) {
@@ -617,25 +620,14 @@ class WalFileManager {
   /// Select by confirmation time off the UI isolate. A second engine can
   /// invalidate the result while the caller yields between unlink batches.
   static Future<({int generation, List<Map<String, dynamic>> rows})> retainedCopies(int cutoff) async {
-    final path = _sqlitePath!;
-    return _sqliteIsolate(
-        () => withWalSqliteStore(
-            path,
-            (store) => store.snapshot(() {
-                  if (!store.authoritative) throw WalSqliteNotAuthoritative();
-                  return (generation: store.generation, rows: store.retainedCopies(cutoff));
-                })),
-        'wal_retention_candidates');
+    return _sqliteIsolate(WalSqliteOp.retainedCopies, _sqlitePath!, [cutoff]);
   }
 
   /// Hold the same cross-engine lock as every ledger writer from the last
   /// generation check through the synchronous, bounded file unlinks.
   static Future<bool> withRetentionFence(int generation, void Function() unlink) => _withIndex(() async {
         final path = _sqlitePath;
-        if (path == null ||
-            !await _sqliteIsolate(
-                () => withWalSqliteStore(path, (store) => store.authoritative && store.generation == generation),
-                'wal_retention_fence')) {
+        if (path == null || !await _sqliteIsolate<bool>(WalSqliteOp.retentionFence, path, [generation])) {
           return false;
         }
         unlink();
@@ -652,9 +644,10 @@ class WalFileManager {
       _withIndex(() async {
         final path = _sqlitePath;
         if (path == null) throw WalSqliteNotAuthoritative();
-        final changes = <WalSqliteChange>[
+        // Only these rows cross to the worker: never the delta, the seed or a closure over them.
+        final changes = walSqliteChangePairs([
           for (final entry in delta.changed.entries) (row: entry.value, original: delta.original[entry.key]),
-        ];
+        ]);
         final removals = <Map<String, dynamic>>[
           for (final token in delta.removed)
             if (delta.original[token] case final original?) original,
@@ -666,19 +659,8 @@ class WalFileManager {
         _invalidateIndex();
         final revision = _indexRevision;
         final watch = Stopwatch()..start();
-        final commit = await _sqliteIsolate(
-          () => withWalSqliteStore(
-            path,
-            (store) => store.applyDelta(
-              changed: changes,
-              removedOriginals: removals,
-              expectedGeneration: expected,
-              rebased: rebased,
-              requireAuthority: true,
-            ),
-          ),
-          'wal_sqlite_commit',
-        );
+        final commit =
+            await _sqliteIsolate<WalSqliteCommit>(WalSqliteOp.commit, path, [changes, removals, expected, rebased]);
         await _markMutation();
         _applyCommitToMirror(commit, revision);
         WalIndexSaveMeter.record((
@@ -823,29 +805,12 @@ class WalFileManager {
   /// fresh ledger adopts them without rewriting any row.
   static Future<T> _readSqlite<T>(String path, T Function(List<Wal>) project) async {
     indexReadsForTesting++;
-    final read = await _sqliteIsolate(
-      () => withWalSqliteStore(path, (store) {
-        return store.snapshot(() {
-          final wals = <Wal>[];
-          var skipped = 0;
-          for (final row in store.allRows()) {
-            try {
-              final wal = decodeWalIndexRow(row)
-                ..loadedIndexToken = wals.length
-                ..loadedIndexSource = path;
-              wals.add(wal);
-            } catch (_) {
-              // Never written by this store's writers; the row stays stored.
-              skipped++;
-            }
-          }
-          return (generation: store.generation, value: project(wals), skipped: skipped);
-        });
-      }),
-      'wal_sqlite_read',
-    );
+    // The worker decodes the rows; only the two projections this file reads cross back.
+    final custody = identical(project, CustodyIndex.new);
+    assert(custody || identical(project, _identity), 'SQLite reads project to List<Wal> or CustodyIndex only');
+    final read = await _sqliteIsolate<({int generation, Object value, int skipped})>(WalSqliteOp.read, path, [custody]);
     if (read.skipped > 0) Logger.debug('WalFileManager: ${read.skipped} undecodable SQLite index rows left in place');
-    final value = read.value;
+    final value = read.value as T;
     if (value is List<Wal>) {
       _sqliteLastLoadGeneration = read.generation;
       final source = (stamp: 'sqlite:${read.generation}', version: _observedVersion);
@@ -1093,8 +1058,7 @@ class WalFileManager {
       final watch = Stopwatch()..start();
       final rows = await offUiIsolate(() => [for (final wal in wals) wal.toJson()],
           size: wals.length, threshold: backgroundEncodeThreshold, debugName: 'wal_sqlite_snapshot_encode');
-      await _sqliteIsolate(() => withWalSqliteStore(sqlite, (store) => store.replaceAll(rows, requireAuthority: true)),
-          'wal_sqlite_replace');
+      await _sqliteIsolate<int>(WalSqliteOp.replaceAll, sqlite, [rows, true]);
       await _markMutation();
       _dropMirror();
       WalIndexSaveMeter.record(
@@ -1226,8 +1190,7 @@ class WalFileManager {
         _invalidateIndex();
         final sqlite = _sqlitePath;
         if (sqlite != null) {
-          await _sqliteIsolate(
-              () => withWalSqliteStore(sqlite, (store) => store.replaceAll(const [])), 'wal_sqlite_clear');
+          await _sqliteIsolate<int>(WalSqliteOp.replaceAll, sqlite, [const <Map<String, dynamic>>[], false]);
           _dropMirror();
         }
         if (_walFile != null && _walFile!.existsSync()) {

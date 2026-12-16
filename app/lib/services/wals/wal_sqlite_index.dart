@@ -1,14 +1,18 @@
-// Synchronous `wal_index.sqlite` operations, each opening its own short-lived
-// connection. Callers run them through `offUiIsolate(..., threshold: 0)`: a
+// Synchronous `wal_index.sqlite` operations. They run off the UI isolate: a
 // synchronous=FULL commit fsyncs, and that must never stall the UI isolate.
+// `WalFileManager` sends them as [WalSqliteOp] data messages to one persistent
+// worker ([walSqliteWorkerHandle]), which keeps one connection open; anywhere
+// else each operation opens its own short-lived connection.
 // omi-perf-allow comments below mark file I/O that only ever runs in those isolates.
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:omi/services/wals/custody_index.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
+import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
+import 'package:omi/utils/persistent_isolate.dart';
 import 'package:omi/utils/wal_index_journal.dart';
 import 'package:omi/utils/wal_index_row.dart';
 
@@ -21,6 +25,7 @@ const pendantCustodyDirectoryName = 'pendant_ring_custody';
 const pendantCustodyFileVersion = 1;
 
 T withWalSqliteStore<T>(String path, T Function(WalSqliteStore store) use, {bool create = false}) {
+  if (_workerConnection case final connection?) return connection.use(path, use, create: create);
   final store = WalSqliteStore.open(path, create: create);
   try {
     return use(store);
@@ -28,6 +33,150 @@ T withWalSqliteStore<T>(String path, T Function(WalSqliteStore store) use, {bool
     store.dispose();
   }
 }
+
+// Set only on the persistent SQLite worker isolate (each isolate has its own
+// copy of this variable): there the connection stays open between messages.
+_WorkerConnection? _workerConnection;
+
+/// The worker's one open connection. Opening costs a dozen PRAGMA and schema
+/// statements; a commit is a few rows. It is reopened when [path] changes,
+/// when the file is gone (a deleted store must fail like a fresh open would,
+/// never be written through a stale handle) and after any error.
+class _WorkerConnection {
+  String? _path;
+  WalSqliteStore? _store;
+
+  T use<T>(String path, T Function(WalSqliteStore store) use, {required bool create}) {
+    var store = _store;
+    // omi-perf-allow: sync-file-io -- runs on the wal_sqlite worker isolate.
+    if (store == null || _path != path || !File(path).existsSync()) {
+      close();
+      store = WalSqliteStore.open(path, create: create);
+      _store = store;
+      _path = path;
+    }
+    try {
+      return use(store);
+    } catch (_) {
+      close();
+      rethrow;
+    }
+  }
+
+  void close() {
+    final store = _store;
+    _store = null;
+    _path = null;
+    store?.dispose();
+  }
+}
+
+/// The jobs [walSqliteWorkerHandle] runs. A message is `[op.index, path,
+/// ...arguments]`, every element a String, num, bool, null, or a List or Map of
+/// those: never a closure, and never more than the rows the job touches.
+enum WalSqliteOp {
+  authority,
+  authorityState,
+  relinquish,
+  import,
+  projections,
+  basenames,
+  read,
+  retainedCopies,
+  retentionFence,
+  commit,
+  replaceAll
+}
+
+/// [PersistentIsolateHandler] of the SQLite worker isolate.
+Object? walSqliteWorkerHandle(Object? message) {
+  final connection = _workerConnection ??= _WorkerConnection();
+  if (message == PersistentIsolate.stop) {
+    connection.close();
+    return null;
+  }
+  final m = message as List<Object?>;
+  final path = m[1] as String;
+  switch (WalSqliteOp.values[m[0] as int]) {
+    case WalSqliteOp.authority:
+      return walSqliteAuthoritativeSync(path);
+    case WalSqliteOp.authorityState:
+      return walSqliteAuthorityStateSync(path);
+    case WalSqliteOp.relinquish:
+      return walSqliteRelinquishSync(path);
+    case WalSqliteOp.import:
+      return walSqliteImportSync(path, _rows(m[2]));
+    case WalSqliteOp.projections:
+      return walSqliteProjectionsSync(path);
+    case WalSqliteOp.basenames:
+      return walSqliteReferencedBasenamesSync(path, exceptOwners: (m[2] as List<Object?>).cast<String>().toSet());
+    case WalSqliteOp.read:
+      return walSqliteReadSync(path, custody: m[2] as bool);
+    case WalSqliteOp.retainedCopies:
+      return withWalSqliteStore(
+          path,
+          (store) => store.snapshot(() {
+                if (!store.authoritative) throw WalSqliteNotAuthoritative();
+                return (generation: store.generation, rows: store.retainedCopies(m[2] as int));
+              }));
+    case WalSqliteOp.retentionFence:
+      return withWalSqliteStore(path, (store) => store.authoritative && store.generation == m[2] as int);
+    case WalSqliteOp.commit:
+      return walSqliteCommitSync(path, m[2] as List<Object?>, _rows(m[3]),
+          expectedGeneration: m[4] as int?, rebased: m[5] as bool);
+    case WalSqliteOp.replaceAll:
+      return withWalSqliteStore(path, (store) => store.replaceAll(_rows(m[2]), requireAuthority: m[3] as bool));
+  }
+}
+
+List<Map<String, dynamic>> _rows(Object? rows) => (rows as List<Object?>).cast<Map<String, dynamic>>();
+
+/// The commit message's changed rows, as `[row, original]` pairs.
+List<List<Map<String, dynamic>?>> walSqliteChangePairs(Iterable<WalSqliteChange> changes) => [
+      for (final change in changes) [change.row, change.original]
+    ];
+
+/// Applies one ledger delta in a single synchronous=FULL transaction.
+/// [changePairs] comes from [walSqliteChangePairs].
+WalSqliteCommit walSqliteCommitSync(String path, List<Object?> changePairs, List<Map<String, dynamic>> removals,
+        {required int? expectedGeneration, required bool rebased}) =>
+    withWalSqliteStore(
+      path,
+      (store) => store.applyDelta(
+        changed: [
+          for (final pair in changePairs.cast<List<Object?>>())
+            (row: pair[0] as Map<String, dynamic>, original: pair[1] as Map<String, dynamic>?),
+        ],
+        removedOriginals: removals,
+        expectedGeneration: expectedGeneration,
+        rebased: rebased,
+        requireAuthority: true,
+      ),
+    );
+
+/// Every row decoded in one snapshot, with the generation it was read at, as
+/// WALs or (when [custody]) as their custody index. Tokens number the rows
+/// like a JSON snapshot's positions, so a fresh ledger adopts them without
+/// rewriting any row.
+({int generation, Object value, int skipped}) walSqliteReadSync(String path, {required bool custody}) =>
+    withWalSqliteStore(path, (store) {
+      return store.snapshot(() {
+        final wals = <Wal>[];
+        var skipped = 0;
+        for (final row in store.allRows()) {
+          try {
+            final wal = decodeWalIndexRow(row)
+              ..loadedIndexToken = wals.length
+              ..loadedIndexSource = path;
+            wals.add(wal);
+          } catch (_) {
+            // Never written by this store's writers; the row stays stored.
+            skipped++;
+          }
+        }
+        return (generation: store.generation, value: custody ? CustodyIndex(wals) : wals, skipped: skipped);
+      });
+    });
 
 /// True when [path] exists and holds the authoritative index.
 /// Throws when [path] exists but cannot be opened or read so callers never
