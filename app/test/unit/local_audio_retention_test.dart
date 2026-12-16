@@ -262,6 +262,32 @@ void main() {
       expect(clock.elapsed, lessThan(const Duration(seconds: 10)), reason: '${clock.elapsedMilliseconds} ms');
     });
 
+    test('6,800 rows, 500 doomed live-write copies: reference checks reuse each row\'s basename', () async {
+      SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent;
+      final doomed = <Wal>[];
+      final files = <File>[];
+      for (var i = 0; i < 500; i++) {
+        final row = _wal(8 + i / 1000, offset: i);
+        final id = LiveWalReceipt.newId();
+        row
+          ..filePath = LiveWalReceipt.uniqueName('audio_device_opus_16000_1_fs160_${row.timerStart}_$i.bin', id)
+          ..liveFileWriteId = id;
+        files.add(await File('${documents.path}/${row.filePath}').writeAsBytes([1]));
+        doomed.add(row);
+      }
+      final kept = [for (var i = 0; i < 6300; i++) _wal(1 + i / 10000, offset: 10000 + i)];
+      sync.testWals = [...kept, ...doomed];
+      Wal.basenameComputations = 0;
+      await sync.enforceSyncedCopyRetentionForTesting();
+      expect(doomed.where(sync.testWals.contains), isEmpty, reason: 'every doomed live-write row went');
+      for (final file in files) {
+        expect(await file.exists(), isFalse);
+      }
+      // Each check used to split every row's path: 500 × 6,800 = 3.4M splits. Now each row splits once,
+      // and the checks do go through the memo.
+      expect(Wal.basenameComputations, inInclusiveRange(500, 6800));
+    });
+
     test('the cap in play stats only the rows the age rule keeps', () async {
       SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent;
       final old = [for (var i = 0; i < 3000; i++) _wal(9 + i / 1000, offset: i)];

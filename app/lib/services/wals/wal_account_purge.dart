@@ -3,20 +3,23 @@ part of 'local_wal_sync.dart';
 /// Recordings of accounts deleted from this phone, and the file-ownership checks
 /// every deletion of a recording goes through.
 extension _WalAccountPurge on LocalWalSyncImpl {
+  /// Scans the lists in place against memoized basenames: no list copy or path split per row.
   bool _fileReferencedByOtherWal(Wal wal, String fileName) {
-    for (final other in [..._retiredWals, ..._foreignWals, ..._wals]) {
-      if (identical(other, wal)) continue;
-      final otherPath = other.filePath;
-      final otherName = (otherPath != null && otherPath.isNotEmpty) ? otherPath.split('/').last : other.getFileName();
-      if (otherName == fileName) return true;
+    bool names(List<Wal> list) {
+      for (final other in list) {
+        if (!identical(other, wal) && other.fileBasename == fileName) return true;
+      }
+      return false;
     }
-    return false;
+
+    return names(_retiredWals) || names(_foreignWals) || names(_wals);
   }
 
-  bool _isTrackedWal(Wal wal) =>
-      _wals.any((w) => identical(w, wal)) ||
-      _retiredWals.any((w) => identical(w, wal)) ||
-      _foreignWals.any((w) => identical(w, wal));
+  bool _isTrackedWal(Wal wal) {
+    bool inList(List<Wal> list) =>
+        list is WalTrackedList ? list.containsIdentity(wal) : list.any((w) => identical(w, wal));
+    return inList(_wals) || inList(_retiredWals) || inList(_foreignWals);
+  }
 
   /// Foreign-owner records left by accounts deleted from this phone are removed at
   /// load instead of parked forever: the user asked for that data to go, and a parked

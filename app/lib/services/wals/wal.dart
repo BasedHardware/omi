@@ -417,6 +417,25 @@ class Wal implements CustodyIndexRow {
 
   String? _filePath;
   String? get filePath => _filePath;
+  String? _basenameOf;
+  String _basename = '';
+
+  /// Test-only: how many times a [fileBasename] was computed rather than reused.
+  static int basenameComputations = 0;
+
+  /// The last segment of [filePath], or [getFileName] without one. Memoized per path
+  /// string: every deletion compares it against each tracked row on the UI isolate.
+  String get fileBasename {
+    final path = _filePath;
+    if (path == null || path.isEmpty) return getFileName() as String;
+    if (!identical(path, _basenameOf)) {
+      basenameComputations++;
+      _basename = path.split('/').last;
+      _basenameOf = path;
+    }
+    return _basename;
+  }
+
   set filePath(String? value) {
     if (_filePath == value) return;
     _changing();
