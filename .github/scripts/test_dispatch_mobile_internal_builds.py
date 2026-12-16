@@ -11,6 +11,7 @@ import sys
 import tempfile
 import zipfile
 from contextlib import redirect_stdout
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -574,6 +575,45 @@ class TestBetaWait(unittest.TestCase):
                 self.assertIsNone(mod.ios_beta_wait("app", "token"))
 
 
+def queued_ios():
+    return {
+        "appId": "app", "fileWorkflowId": "ios-internal-auto", "branch": "main", "status": "queued",
+        "createdAt": datetime.now(timezone.utc).isoformat(),
+        "dynamicConfig": {"environment": {"variables": {"OMI_RELEASE_PLATFORM": "ios", "OMI_RELEASE_SOURCE_SHA": IOS_SHA}}},
+    }
+
+
+class TestActiveSource(unittest.TestCase):
+    def test_only_equivalent_recent_main_builds_can_defer(self):
+        def check(**fields):
+            return mod.active_source({**queued_ios(), **fields}, "app", "ios-internal-auto")
+
+        with patch.object(mod, "is_ancestor", return_value=True), patch.object(
+            mod.subprocess, "run", return_value=SimpleNamespace(returncode=0)
+        ) as diff:
+            self.assertEqual(check(), IOS_SHA)
+            self.assertEqual(check(status="building"), IOS_SHA)
+            self.assertEqual(diff.call_args.args[0], [
+                "git", "diff", "--quiet", IOS_SHA, "HEAD", "--", "app/", "codemagic.yaml", ".github/scripts",
+            ])
+            overrides = queued_ios()["dynamicConfig"]
+            variables = overrides["environment"]["variables"]
+            for key, value in (("OMI_RELEASE_PLATFORM", "android"), ("OMI_RELEASE_SOURCE_SHA", "bad"), ("OTHER", "1")):
+                with patch.dict(variables, {key: value}):
+                    self.assertIsNone(check(dynamicConfig=overrides))
+            for changed in ({"status": "failed"}, {"status": "finished"}, {"status": "canceled"}, {"branch": "dev"},
+                            {"appId": "other"}, {"tag": "test"}, {"fileWorkflowId": "android-internal-auto"},
+                            {"createdAt": (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()},
+                            {"createdAt": "invalid"}, {"createdAt": None}, {"dynamicConfig": None}):
+                self.assertIsNone(check(**changed))
+            diff.return_value.returncode = 1
+            self.assertIsNone(check())
+            diff.return_value.returncode = 128
+            self.assertIsNone(check())
+        with patch.object(mod, "is_ancestor", return_value=False):
+            self.assertIsNone(check())
+
+
 class TestProviderRouting(unittest.TestCase):
     def setUp(self):
         self.env = patch.dict(
@@ -590,6 +630,18 @@ class TestProviderRouting(unittest.TestCase):
         with redirect_stdout(io.StringIO()) as output:
             self.assertEqual(mod.main(["--event", event, "--app-id", "app", "--source-sha", ANDROID_SHA]), 0)
         return output.getvalue()
+
+    def test_queued_ios_keeps_pending_count_and_dispatches_android(self):
+        with patch.object(mod, "_api_get", return_value={"builds": [queued_ios()]}), patch.object(
+            mod, "app_commits_since", return_value=["HEAD"]
+        ), patch.object(mod.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=ANDROID_SHA)), patch.object(
+            mod, "ios_beta_wait"
+        ) as beta, patch.object(mod, "dispatch") as cm:
+            output = self._main("schedule")
+        self.assertIn("ios-internal-auto_pending=1", output)
+        self.assertIn("ios-internal-auto in flight", output)
+        beta.assert_not_called()
+        cm.assert_called_once_with("app", "android-internal-auto", "cm-token", "main", ANDROID_SHA)
 
     def test_wait_keeps_ios_pending_without_blocking_android(self):
         for android in ([], ["HEAD"]):
@@ -639,7 +691,7 @@ class TestProviderRouting(unittest.TestCase):
             mod, "dispatch_github_android"
         ) as dispatch:
             output = self._main("schedule")
-        cm.assert_called_once_with("app", "ios-internal-auto", "cm-token", platform="ios")
+        cm.assert_called_once_with("app", "ios-internal-auto", "cm-token", platform="ios", in_flight={})
         gh.assert_called_once_with("gh-token")
         self.assertEqual([item.args[0] for item in pending.call_args_list], [IOS_SHA, ANDROID_SHA])
         dispatch.assert_not_called()
@@ -654,7 +706,7 @@ class TestProviderRouting(unittest.TestCase):
             mod, "dispatch", return_value="cm-run"
         ) as cm_dispatch, patch.object(mod, "dispatch_github_android", return_value=None) as gh_dispatch:
             self._main("schedule")
-        cm.assert_called_once_with("app", "ios-internal-auto", "cm-token", platform="ios")
+        cm.assert_called_once_with("app", "ios-internal-auto", "cm-token", platform="ios", in_flight={})
         cm_dispatch.assert_not_called()
         gh_dispatch.assert_called_once_with("gh-token", "main", ANDROID_SHA)
 

@@ -15,6 +15,11 @@ rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
 1. **Internal builds** (`mobile_internal_build.yml`): batched on `main` when
    `app/**` changes -> TestFlight Internal (iOS) and Google Play `internal`
    (Android, self-healing `changesNotSentForReview`).
+   A scheduled batch defers a platform with an equivalent Codemagic build
+   queued or building for less than two hours. The main source pin must be
+   an ancestor with unchanged `app/`, `codemagic.yaml` and `.github/scripts/`.
+   Only distribution evidence advances the baseline. A failed build can
+   retry on the next batch. Manual runs remain independent.
 2. **iOS review and release** (`mobile_daily_train.yml`, mode `ios-cycle`).
    At :17 and :47 UTC the train checks for the newest processed build and
    submits it for `MANUAL` release on the first eligible run. It promotes the
