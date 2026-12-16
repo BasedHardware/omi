@@ -36,6 +36,46 @@ const int maxRetainedCaptureWalCount = 720;
 
 const int minFreeDiskReserveBytes = 512 * 1024 * 1024;
 
+class _FreeDiskProbe {
+  Future<int?>? inFlight;
+  String? path;
+  int queries = 0;
+}
+
+final _freeDiskProbes = Expando<_FreeDiskProbe>();
+
+// Concurrent callers (admission, retention, playback copy) share one volume query: each result is only
+// ever used against reservations accounted at the time, never cached past the query (M6B: 0.32%).
+extension _FreeDiskBytes on LocalWalSyncImpl {
+  Future<int?> _freeDiskBytes() {
+    final probe = _freeDiskProbes[this] ??= _FreeDiskProbe();
+    return probe.inFlight ??= _queryFreeDiskBytes(probe).whenComplete(() => probe.inFlight = null);
+  }
+
+  Future<int?> _queryFreeDiskBytes(_FreeDiskProbe probe) async {
+    probe.queries++;
+    final override = _freeDiskBytesOverride;
+    if (override != null) return override();
+    try {
+      final path = probe.path ??= (await getApplicationDocumentsDirectory()).path;
+      final mb = await DiskSpace.getFreeDiskSpaceForPath(path);
+      if (mb == null) return null;
+      return (mb * 1024 * 1024).round();
+    } catch (e) {
+      Logger.debug('LocalWalSync: free disk probe failed: $e');
+      return null;
+    }
+  }
+}
+
+extension FreeDiskProbeTesting on LocalWalSyncImpl {
+  /// Free-space volume queries issued so far.
+  @visibleForTesting
+  int get freeDiskProbesForTesting => _freeDiskProbes[this]?.queries ?? 0;
+  @visibleForTesting
+  Future<int?> freeDiskBytesForTesting() => _freeDiskBytes();
+}
+
 extension _WalStorageAdmission on LocalWalSyncImpl {
   Future<bool> _checkStorageAdmissionLocked({
     required int bytes,
