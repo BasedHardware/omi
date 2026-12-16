@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/widgets.dart';
+import 'package:omi/pages/conversation_detail/widgets/live_summary_section.dart';
 import 'package:omi/pages/conversation_detail/widgets/summary_generation.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/transcription_pending_conversations.dart';
@@ -21,11 +22,13 @@ import 'package:omi/widgets/conversation_bottom_bar.dart' show ConversationTab;
 /// While the reader's own reprocess runs, the Summary tab's "Summarizing with …" state is the one
 /// progress surface, so this draws only when another tab is on screen — a request started from the
 /// Transcript tab (the ⋯ menu, the speaker refresh) still shows progress. Likewise, while the tab on
-/// screen shows a centred loader of its own — the Summary tab's processing state, or the Transcript
-/// tab before any lines arrive — the strip draws nothing: one loader, and nothing above it appears or
-/// disappears. It keeps polling, and "Still working on it" with Try Again still shows when the reads
-/// run out. Over content (lines shown while the summary is still written, a reprocess over an existing
-/// summary) the strip reports the step still running.
+/// screen shows a processing surface of its own — the Summary tab's processing state, the v3 live
+/// summary section, the Transcript tab before any lines arrive, or a failed read's Try Again — the
+/// strip draws nothing: one loader, and nothing above it appears or disappears ([ProcessingSurface],
+/// the one rule both read). It keeps polling; when the reads run out, "Still working on it" with Try
+/// Again shows and the tab's loader slot empties, so nothing spins beside it. Over content (lines
+/// shown while the summary is still written, a reprocess over an existing summary) the strip reports
+/// the step still running.
 ///
 /// While the server reports the conversation as processing, the strip re-reads it every
 /// [pollInterval] (at most [maxPolls] times) so the result replaces the strip without the reader
@@ -59,9 +62,6 @@ class _ConversationActivityStripState extends State<ConversationActivityStrip> w
   int _polls = 0;
   bool _polling = false;
 
-  /// The reads ran out while the conversation was still being worked on.
-  bool _exhausted = false;
-
   /// A poll that stopped because the app left the front; it restarts on resume.
   bool _suspended = false;
   ConversationDetailProvider? _provider;
@@ -88,7 +88,7 @@ class _ConversationActivityStripState extends State<ConversationActivityStrip> w
       return;
     }
     // The page re-reads the conversation on resume; the strip only polls again.
-    if (_exhausted || _suspended) _resume(read: false);
+    if ((_provider?.processingReadsPaused ?? false) || _suspended) _resume(read: false);
   }
 
   /// Try Again, or back in the front: poll again with a fresh budget (Try Again also reads now).
@@ -97,7 +97,7 @@ class _ConversationActivityStripState extends State<ConversationActivityStrip> w
     final provider = _provider;
     final id = _pollingId;
     if (provider == null || id == null || !mounted) return;
-    setState(() => _exhausted = false);
+    provider.setProcessingReadsPaused(false);
     _start(provider, id);
     if (read) unawaited(provider.refreshConversation());
   }
@@ -110,8 +110,9 @@ class _ConversationActivityStripState extends State<ConversationActivityStrip> w
     _poll?.cancel();
     _poll = null;
     _pollingId = processingId;
-    _exhausted = false;
     _suspended = false;
+    // A new pass (or none) starts with a fresh budget; clear the old pause after this build.
+    WidgetsBinding.instance.addPostFrameCallback((_) => provider.setProcessingReadsPaused(false));
     if (processingId == null) return;
     _start(provider, processingId);
   }
@@ -132,7 +133,7 @@ class _ConversationActivityStripState extends State<ConversationActivityStrip> w
       }
       if (_polls >= widget.maxPolls) {
         timer.cancel();
-        setState(() => _exhausted = true);
+        provider.setProcessingReadsPaused(true);
         return;
       }
       // One read at a time: a slow read is not overtaken by the next tick.
@@ -161,6 +162,12 @@ class _ConversationActivityStripState extends State<ConversationActivityStrip> w
     final conversation = provider.conversationOrNull;
     final v3 = context.select<ConversationsV3Provider?, bool>((p) => p?.v3 ?? false);
     _syncPolling(provider, conversation);
+    if (provider.processingReadsPaused && provider.detailLoad == ConversationDetailLoad.loading) {
+      // A Try Again elsewhere on the page (after a failed read) started a read: resume with it.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && provider.processingReadsPaused) _resume(read: false);
+      });
+    }
 
     final l10n = context.l10n;
     String? label;
@@ -174,7 +181,19 @@ class _ConversationActivityStripState extends State<ConversationActivityStrip> w
       label = conversationProgressLabel(l10n, conversation, v3: v3);
     }
 
-    if (label != null && _exhausted && !provider.isReprocessingOpenConversation) {
+    // One rule for the strip and the tab on screen: the strip draws only when the tab has no
+    // processing surface of its own (a centred loader, a Try Again, a live summary section).
+    final surface = switch (widget.visibleTab) {
+      ConversationTab.summary => summaryProcessingSurface(
+          provider,
+          liveSection: conversation != null && v3 && LiveSummarySection.wants(conversation),
+        ),
+      ConversationTab.transcript => transcriptProcessingSurface(provider),
+    };
+    if (label != null &&
+        provider.processingReadsPaused &&
+        !provider.isReprocessingOpenConversation &&
+        (surface == ProcessingSurface.strip || surface == ProcessingSurface.paused)) {
       // The reads ran out: no endless bar. Say it is still going, with Try Again (X12).
       return OmiPartialNotice(
         key: const Key('conversation_activity_paused'),
@@ -182,12 +201,7 @@ class _ConversationActivityStripState extends State<ConversationActivityStrip> w
         onRetry: _resume,
       );
     }
-    // The visible tab's centred loader already says this: one loader, not two.
-    final bodyShowsProgress = switch (widget.visibleTab) {
-      ConversationTab.summary => summaryShowsProcessingState(provider),
-      ConversationTab.transcript => transcriptShowsProcessingState(provider),
-    };
-    if (bodyShowsProgress) label = null;
+    if (surface != ProcessingSurface.strip) label = null;
 
     return AnimatedSize(
       duration: const Duration(milliseconds: 200),

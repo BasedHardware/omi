@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/material.dart';
@@ -241,18 +243,99 @@ String? conversationProgressLabel(AppLocalizations l10n, ServerConversation? con
   return null;
 }
 
-/// Whether the Summary tab shows the open conversation's processing state — the centred loader in
-/// [GetAppsWidgets] — rather than a summary, a failure, Retry or a held-audio notice. While it does,
-/// that loader is the page's one progress surface, so the activity strip above the tabs stays out.
-bool summaryShowsProcessingState(ConversationDetailProvider provider) {
+/// Who shows the open conversation's processing on the tab on screen. The activity strip and the
+/// tab bodies all read this one answer, so the page shows one loader, the strip or the tab's centred
+/// one and never both, and nothing spins beside a Try Again.
+enum ProcessingSurface {
+  /// The tab shows content, a failure or nothing of its own: the strip reports any processing.
+  strip,
+
+  /// The tab's centred loader names the step; the strip stays out.
+  loader,
+
+  /// The detail read failed: the tab offers Try Again and nothing spins until it is tapped.
+  readFailed,
+
+  /// The strip's re-reads ran out: its "Still working on it" with Try Again is the one surface, and
+  /// the tab's loader slot stays empty until it is tapped.
+  paused,
+
+  /// The v3 live section stands in for the summary with its own progress, Try Again or text; the
+  /// strip stays out.
+  liveSection,
+}
+
+/// [ProcessingSurface] for the Summary tab. [liveSection] says the v3 `LiveSummarySection` stands in
+/// for the summary (the Summary tab's `liveWanted`); it shows the centred loader exactly while the
+/// transcript is still arriving, whatever summary is stored.
+ProcessingSurface summaryProcessingSurface(ConversationDetailProvider provider, {required bool liveSection}) {
   final conversation = provider.conversationOrNull;
-  if (conversation == null || conversation.discarded || provider.isReprocessingOpenConversation) return false;
-  if (provider.getDisplayedSummarySelection().kind != ConversationSummaryKind.empty) return false;
-  if (conversation.isTranscriptionAllowanceHeld) return false;
+  if (conversation == null || conversation.discarded) return ProcessingSurface.strip;
+  if (liveSection) {
+    if (provider.detailAccessUnavailable) return ProcessingSurface.strip;
+    if (conversation.v3?.tileState != ConversationTileState.transcribing) return ProcessingSurface.liveSection;
+    return _processingSlot(provider);
+  }
+  if (provider.isReprocessingOpenConversation) return ProcessingSurface.strip;
+  if (provider.getDisplayedSummarySelection().kind != ConversationSummaryKind.empty) return ProcessingSurface.strip;
+  if (conversation.isTranscriptionAllowanceHeld) return ProcessingSurface.strip;
   final failure = SummaryGenerationV2Gate.isEnabled ? provider.summaryFailure : null;
-  if (failure != null && !conversation.isAdmittedForTranscription) return false;
-  if (summaryRetrySlotApplies(conversation)) return false;
-  return conversation.isAdmittedForTranscription || conversation.status == ConversationStatus.processing;
+  if (failure != null && !conversation.isAdmittedForTranscription) return ProcessingSurface.strip;
+  if (summaryRetrySlotApplies(conversation)) return ProcessingSurface.strip;
+  if (!conversation.isAdmittedForTranscription && conversation.status != ConversationStatus.processing) {
+    return ProcessingSurface.strip;
+  }
+  return _processingSlot(provider);
+}
+
+/// [ProcessingSurface] for the Transcript tab: a centred loader while no lines, photos or imported
+/// text are here yet and they load or the server still works on the conversation; Try Again when
+/// the read failed.
+ProcessingSurface transcriptProcessingSurface(ConversationDetailProvider provider) {
+  final conversation = provider.conversationOrNull;
+  if (conversation == null || conversation.transcriptSegments.isNotEmpty || conversation.photos.isNotEmpty) {
+    return ProcessingSurface.strip;
+  }
+  if ((conversation.externalIntegration?.text ?? '').trim().isNotEmpty) return ProcessingSurface.strip;
+  return switch (provider.detailLoad) {
+    ConversationDetailLoad.loading => ProcessingSurface.loader,
+    ConversationDetailLoad.failed => ProcessingSurface.readFailed,
+    ConversationDetailLoad.idle =>
+      transcriptStillProcessing(provider, conversation) ? _processingSlot(provider) : ProcessingSurface.strip,
+  };
+}
+
+/// A tab that would spin: Try Again after a failed read, the empty slot under the strip's paused
+/// notice, or the loader.
+ProcessingSurface _processingSlot(ConversationDetailProvider provider) {
+  if (provider.detailLoad == ConversationDetailLoad.loading) return ProcessingSurface.loader;
+  if (provider.detailLoad == ConversationDetailLoad.failed) return ProcessingSurface.readFailed;
+  if (provider.processingReadsPaused) return ProcessingSurface.paused;
+  return ProcessingSurface.loader;
+}
+
+/// The Summary tab's processing slot for [surface]: the centred loader naming the step, Try Again
+/// after a failed read, or nothing under the strip's paused notice. Null for the other surfaces.
+Widget? summaryProcessingSlot(
+  BuildContext context,
+  ProcessingSurface surface, {
+  required String label,
+  required FutureOr<void> Function() onRetry,
+}) {
+  return switch (surface) {
+    ProcessingSurface.loader => Padding(
+        key: const Key('summary_processing_state'),
+        padding: const EdgeInsets.only(top: 18.0),
+        child: OmiLoadingState(label: label),
+      ),
+    ProcessingSurface.readFailed => Padding(
+        key: const Key('summary_load_failed'),
+        padding: const EdgeInsets.only(top: OmiSpacing.xxl),
+        child: OmiErrorState(message: context.l10n.couldNotLoadPage, onRetry: onRetry),
+      ),
+    ProcessingSurface.paused => const SizedBox.shrink(key: Key('summary_processing_paused')),
+    ProcessingSurface.strip || ProcessingSurface.liveSection => null,
+  };
 }
 
 /// Whether the server is still working on the open conversation, so its transcript may yet come.
@@ -260,23 +343,6 @@ bool transcriptStillProcessing(ConversationDetailProvider provider, ServerConver
     conversation.status == ConversationStatus.processing ||
     conversation.status == ConversationStatus.in_progress ||
     provider.isReprocessingOpenConversation;
-
-/// Whether the Transcript tab shows a centred loader — no lines, photos or imported text yet, while
-/// they load or while the server still works on the conversation — rather than lines, a failure or
-/// "No transcript". While it does, that loader is the page's one progress surface, so the activity
-/// strip above the tabs stays out; once lines show, the strip reports the step still running.
-bool transcriptShowsProcessingState(ConversationDetailProvider provider) {
-  final conversation = provider.conversationOrNull;
-  if (conversation == null || conversation.transcriptSegments.isNotEmpty || conversation.photos.isNotEmpty) {
-    return false;
-  }
-  if ((conversation.externalIntegration?.text ?? '').trim().isNotEmpty) return false;
-  return switch (provider.detailLoad) {
-    ConversationDetailLoad.loading => true,
-    ConversationDetailLoad.failed => false,
-    ConversationDetailLoad.idle => transcriptStillProcessing(provider, conversation),
-  };
-}
 
 /// "Summary failed" with Retry, for a row the server marked retryable: its summary pass failed on
 /// a transient error, so a reprocess can still succeed. Success replaces the conversation, which
@@ -664,20 +730,18 @@ class GetAppsWidgets extends StatelessWidget {
             if (summaryRetrySlotApplies(conversation)) {
               return const SliverToBoxAdapter(child: SummaryRetryWidget());
             }
-            if (summaryShowsProcessingState(provider)) {
-              // The page's one progress surface while the server works: it names the step, and the
-              // activity strip above the tabs stays out so nothing above it appears or moves.
-              final v3 = context.select<ConversationsV3Provider?, bool>((p) => p?.v3 ?? false);
-              final label = conversationProgressLabel(context.l10n, conversation, v3: v3) ??
-                  context.l10n.processingConversationProgress;
-              return SliverToBoxAdapter(
-                child: Padding(
-                  key: const Key('summary_processing_state'),
-                  padding: const EdgeInsets.only(top: 18.0),
-                  child: OmiLoadingState(label: label),
-                ),
-              );
-            }
+            // The page's one progress surface while the server works: it names the step, and the
+            // activity strip above the tabs stays out so nothing above it appears or moves. This
+            // body shows only while no live section stands in for the summary.
+            final v3 = context.select<ConversationsV3Provider?, bool>((p) => p?.v3 ?? false);
+            final processing = summaryProcessingSlot(
+              context,
+              summaryProcessingSurface(provider, liveSection: false),
+              label: conversationProgressLabel(context.l10n, conversation, v3: v3) ??
+                  context.l10n.processingConversationProgress,
+              onRetry: () => provider.refreshConversation(trackLoad: true),
+            );
+            if (processing != null) return SliverToBoxAdapter(child: processing);
             if (redesign) return SliverToBoxAdapter(child: SummaryEmptyState(onOpenTranscript: onOpenTranscript));
             return SliverToBoxAdapter(child: child!);
           }
