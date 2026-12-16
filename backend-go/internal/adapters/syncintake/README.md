@@ -48,3 +48,19 @@ clock offset shifts every decoded chunk together, preserving the original
 filenames and content ID. See cmd/apid TestSyncUploadTargetFence,
 TestSyncSilentPurge, TestSyncUploadClockSkewAndDefaults and
 TestSyncFreshRestrictions for the HTTP and storage regressions.
+
+## Metadata retry probe
+
+The existing explicit PUT selection checks signed device, user, target, files
+and expiry before a Redis lookup. Coverage uses the Python memo, precheck
+percentage, retry cap and packet cohort. A missing or unreadable memo gives
+204 so that the client proceeds to durable admission. Conversation hints
+require handoff off and no durable handoff receipt. The optional recovery
+cohort uses the first wait for the exact device, target and content. No probe
+refreshes a TTL, stages audio or enrolls an owner. Receipt lookup still uses
+the committed Go manifest and does not discover legacy Python receipts.
+
+TestRetryFastAPI runs the selected PUT against Redis and the Firestore
+emulator. TestWaitPolicy covers the default switches and invalid cohorts.
+Regenerate the synthetic captures from backend/ with
+`OMI_ENV_STAGE=local PROVIDER_MODE=offline PYTHONPATH=. ENCRYPTION_SECRET=omi_test_secret_0123456789abcdef0123 SYNC_CONTENT_ID_SECRET=synthetic-test-key .venv/bin/python ../backend-go/internal/adapters/syncintake/testdata/record_retry.py`.
