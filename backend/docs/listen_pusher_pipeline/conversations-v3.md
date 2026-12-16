@@ -79,18 +79,14 @@ They must share a device clock, source and lock setting. Closed batch-live captu
 explicit producer origin. A manual End, another published interval or the two-hour cap bounds the extension.
 A qualifying burst can finish appending speech after the card's single late notes rewrite has been used.
 See the [change note](changes/2026-12-04-home-receipts-and-late-bursts.md).
-With the flag-store rule `pending_audio_card` on for an account, the first default Home page of the phone
-app carries one unstored `processing` row (`tile_state: transcribing`) for audio that is on the server
-and not transcribed yet: batch units without a result, captured in the last 2 hours, at least 60 s of audio
-in one stretch whose last unit ended 120 s ago, from the moment it is queued. The row is left out
-when one of the account's conversations covers that time or an open one's last speech is within 5 minutes
-of it, and `GET /v1/conversations/{id}` answers it for its id from the same decision.
-If either read fails, the list still serves the stored rows and the card's detail request returns 503
-so the phone can retry. Only a successful check finding no qualifying stretch or an existing conversation
-returns 404 for the enabled card, which tells the phone to remove it.
-The row's `finished_at` is when that audio was queued if that is later than its recorded end: the app
-counts its "Taking longer than usual" deadline from `finished_at`, and audio that arrived late has only
-then begun to wait.
+With `pending_audio_card` enabled, the phone's first default Home page shows one unstored `processing`
+row (`tile_state: transcribing`) for queued, untranscribed audio captured in the last 2 hours. A stretch
+qualifies with at least 60 s of audio ending at least 120 s ago. Omit it if a conversation overlaps it
+or an open conversation's last speech falls within 5 minutes of it.
+`GET /v1/conversations/{id}` uses the same rules. Only a successful check finding no qualifying stretch
+or an existing conversation returns 404, telling the phone to remove the card. If a read fails, detail
+returns 503 so the phone can retry, and the list still serves stored rows.
+The app times "Taking longer than usual" from `finished_at`, the later of the audio end and queue arrival.
 A validated manual Finish shows its card on Home unless the normal delete, discard, failed-summary
 or privacy filters apply.
 
