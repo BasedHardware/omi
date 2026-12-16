@@ -8,6 +8,7 @@ import ast
 import asyncio
 from contextlib import ExitStack, nullcontext
 from itertools import islice
+import os
 from pathlib import Path
 from types import SimpleNamespace, MethodType
 from unittest.mock import MagicMock, AsyncMock
@@ -144,6 +145,13 @@ def function(path, name, namespace):
         namespace.setdefault('CONVERSATION_DELETE_GATE_WAIT_SECONDS', 0.0)
         namespace.setdefault('deferred_batch_purges', lambda uid: nullcontext())
         namespace.setdefault('_legal_hold_defers_delete', lambda uid: False)
+        namespace.setdefault('db_client_module', SimpleNamespace(db=None))
+        namespace.setdefault('os', os)
+        namespace.setdefault('sanitize', sanitize)
+        namespace.setdefault('DestructiveGateTakeover', DestructiveGateTakeover)
+        namespace.setdefault('DestructiveOperationInProgress', DestructiveOperationInProgress)
+        namespace.setdefault('LegalHoldActive', LegalHoldActive)
+        namespace.setdefault('LegalHoldAuthorityUnavailable', LegalHoldAuthorityUnavailable)
         function(path, '_delete_privacy_audio_after_response', namespace)
         function(path, '_delete_conversation_under_gate', namespace)
     node = next(
@@ -186,24 +194,26 @@ def test_tombstone_contains_only_identity_and_point_lookup_is_owner_scoped(store
     assert not tombstones.is_deleted('other-user', 'c')
 
 
-def test_non_cascade_delete_purges_prompt_evidence_after_intent_without_purging_primary_audio(store):
+def test_non_cascade_delete_purges_prompt_evidence_and_primary_audio_after_intent(store):
     calls = []
 
     def purge(uid, cid):
         calls.append(('prompt', tombstones.is_deleted(uid, cid)))
 
+    def purge_audio(uid, cid, *, source_ids=None):
+        calls.append(('audio', tombstones.is_deleted(uid, cid), list(source_ids or [])))
+
     def hard_delete(uid, cid):
         calls.append(('parent', tombstones.is_deleted(uid, cid)))
         store.rows.pop(f'users/{uid}/conversations/{cid}')
 
-    audio = MagicMock()
     namespace = {
         'logger': MagicMock(),
         'conversation_tombstones': tombstones,
         'delete_owner_prompt_embedding_cache': purge,
         'delete_conversation_screen_frames': MagicMock(),
         'delete_conversation_and_frame_evidence': hard_delete,
-        'delete_privacy_conversation_audio': audio,
+        'delete_privacy_conversation_audio': purge_audio,
         'delete_vector': MagicMock(),
         'delete_transcript_chunk_vectors': MagicMock(),
         'record_product_event': MagicMock(),
@@ -211,14 +221,12 @@ def test_non_cascade_delete_purges_prompt_evidence_after_intent_without_purging_
             get_conversation_raw_snapshot=lambda uid, cid, **kw: store.rows.get(f'users/{uid}/conversations/{cid}')
         ),
         'HTTPException': HTTPException,
-        'logger': MagicMock(),
     }
     delete = function('routers/conversations.py', 'delete_conversation', namespace)
     # The handler returns no body: the route is 204 No Content, the contract the
     # released mobile client gates on (test_conversation_delete_wire_contract.py).
     assert delete('c', MagicMock(), False, None, 'u').status_code == 204
-    assert calls == [('prompt', True), ('parent', True)]
-    audio.assert_not_called()
+    assert calls == [('prompt', True), ('audio', True, []), ('parent', True)]
 
 
 def test_delete_that_loses_the_row_to_backfill_undo_returns_conflict(store):
@@ -244,6 +252,35 @@ def test_delete_that_loses_the_row_to_backfill_undo_returns_conflict(store):
         delete('c', MagicMock(), False, None, 'u')
     assert error.value.status_code == 409
     assert 'users/u/deleted_conversations/c' not in store.rows
+
+
+def test_delete_aborts_with_conflict_when_concurrent_merge_absorbs_row_before_intent(store):
+    def read_before_merge(uid, cid, **_kwargs):
+        row = store.rows.get(f'users/{uid}/conversations/{cid}')
+        if row is not None:
+            row['sync_merged_into'] = 'survivor'
+        return {'id': cid} if row is not None else None
+
+    audio = MagicMock()
+    namespace = {
+        'logger': MagicMock(),
+        'conversation_tombstones': tombstones,
+        'conversations_db': SimpleNamespace(get_conversation_raw_snapshot=read_before_merge),
+        'HTTPException': HTTPException,
+        'delete_owner_prompt_embedding_cache': MagicMock(),
+        'delete_conversation_screen_frames': MagicMock(),
+        'delete_conversation_and_frame_evidence': MagicMock(),
+        'delete_privacy_conversation_audio': audio,
+        'delete_vector': MagicMock(),
+        'delete_transcript_chunk_vectors': MagicMock(),
+        'record_product_event': MagicMock(),
+    }
+    delete = function('routers/conversations.py', 'delete_conversation', namespace)
+    with pytest.raises(HTTPException) as error:
+        delete('c', MagicMock(), False, None, 'u')
+    assert error.value.status_code == 409
+    assert 'users/u/deleted_conversations/c' not in store.rows
+    audio.assert_not_called()
 
 
 @pytest.mark.parametrize('failure', ['retraction', 'cleanup', None])
@@ -453,17 +490,27 @@ def test_live_client_chosen_deleted_id_is_closed_before_bootstrap_and_registrati
     assert calls == [tombstones.is_deleted]
 
 
-def test_developer_delete_purges_prompt_evidence_screen_frames_and_vectors(store):
-    """#22997: the Developer API delete must not leave photos, screen frames,
+def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors(store):
+    """#22997: the Developer API delete must not leave audio, photos, screen frames,
     and vectors behind the way a raw ``delete_conversation_with_sync_sources``
     call does."""
     storage = AutoMockModule('utils.other.storage')
     screen_frames = AutoMockModule('utils.screen_frames.store')
     frame_evidence = AutoMockModule('services.conversation_frame_evidence')
+    legal_holds = AutoMockModule('database.legal_holds')
+    batch_purge = AutoMockModule('utils.conversations.deletion_batch_purge')
 
-    storage.delete_owner_prompt_embedding_cache = MagicMock()
-    screen_frames.delete_conversation_screen_frames = MagicMock()
-    frame_evidence.delete_conversation_and_frame_evidence = MagicMock()
+    legal_holds.DestructiveGateTakeover = DestructiveGateTakeover
+    legal_holds.DestructiveOperationInProgress = DestructiveOperationInProgress
+    legal_holds.LegalHoldActive = LegalHoldActive
+    legal_holds.LegalHoldAuthorityUnavailable = LegalHoldAuthorityUnavailable
+    legal_holds.destructive_operation_gate = lambda *a, **k: nullcontext()
+    batch_purge.deferred_batch_purges = lambda uid: nullcontext()
+    calls = []
+    storage.delete_owner_prompt_embedding_cache = MagicMock(side_effect=lambda *a: calls.append('prompt'))
+    storage.delete_privacy_conversation_audio = MagicMock(side_effect=lambda *a, **k: calls.append('audio'))
+    screen_frames.delete_conversation_screen_frames = MagicMock(side_effect=lambda *a: calls.append('frames'))
+    frame_evidence.delete_conversation_and_frame_evidence = MagicMock(side_effect=lambda *a: calls.append('parent'))
     vector_db = SimpleNamespace(delete_vector=MagicMock(), delete_transcript_chunk_vectors=MagicMock())
 
     delete = function(
@@ -472,12 +519,15 @@ def test_developer_delete_purges_prompt_evidence_screen_frames_and_vectors(store
         {
             'conversation_tombstones': tombstones,
             'HTTPException': HTTPException,
-            'conversations_db': SimpleNamespace(get_conversation=lambda *a: {'id': 'c'}),
+            'logger': MagicMock(),
+            'conversations_db': SimpleNamespace(get_conversation=lambda *a: {'id': 'c', 'sync_merged_from': ['donor']}),
             'vector_db': vector_db,
         },
     )
     with stub_modules(
         {
+            'database.legal_holds': legal_holds,
+            'utils.conversations.deletion_batch_purge': batch_purge,
             'utils.other.storage': storage,
             'utils.screen_frames.store': screen_frames,
             'services.conversation_frame_evidence': frame_evidence,
@@ -486,7 +536,9 @@ def test_developer_delete_purges_prompt_evidence_screen_frames_and_vectors(store
         result = delete('c', 'u')
 
     assert result == {"success": True}
+    assert calls == ['prompt', 'audio', 'frames', 'parent']
     storage.delete_owner_prompt_embedding_cache.assert_called_once_with('u', 'c')
+    storage.delete_privacy_conversation_audio.assert_called_once_with('u', 'c', source_ids=['donor'])
     screen_frames.delete_conversation_screen_frames.assert_called_once_with('u', 'c')
     frame_evidence.delete_conversation_and_frame_evidence.assert_called_once_with('u', 'c')
     vector_db.delete_vector.assert_called_once_with('u', 'c')
@@ -497,6 +549,15 @@ def test_developer_delete_commits_tombstone_before_cleanup_failure(store, monkey
     storage = AutoMockModule('utils.other.storage')
     screen_frames = AutoMockModule('utils.screen_frames.store')
     frame_evidence = AutoMockModule('services.conversation_frame_evidence')
+    legal_holds = AutoMockModule('database.legal_holds')
+    batch_purge = AutoMockModule('utils.conversations.deletion_batch_purge')
+
+    legal_holds.DestructiveGateTakeover = DestructiveGateTakeover
+    legal_holds.DestructiveOperationInProgress = DestructiveOperationInProgress
+    legal_holds.LegalHoldActive = LegalHoldActive
+    legal_holds.LegalHoldAuthorityUnavailable = LegalHoldAuthorityUnavailable
+    legal_holds.destructive_operation_gate = lambda *a, **k: nullcontext()
+    batch_purge.deferred_batch_purges = lambda uid: nullcontext()
 
     def fail(*args):
         assert tombstones.is_deleted('u', 'c')
@@ -509,12 +570,15 @@ def test_developer_delete_commits_tombstone_before_cleanup_failure(store, monkey
         {
             'conversation_tombstones': tombstones,
             'HTTPException': HTTPException,
+            'logger': MagicMock(),
             'conversations_db': SimpleNamespace(get_conversation=lambda *a: {'id': 'c'}),
             'vector_db': SimpleNamespace(delete_vector=MagicMock(), delete_transcript_chunk_vectors=MagicMock()),
         },
     )
     with stub_modules(
         {
+            'database.legal_holds': legal_holds,
+            'utils.conversations.deletion_batch_purge': batch_purge,
             'utils.other.storage': storage,
             'utils.screen_frames.store': screen_frames,
             'services.conversation_frame_evidence': frame_evidence,

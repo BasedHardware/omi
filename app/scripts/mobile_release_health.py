@@ -293,15 +293,23 @@ class PlayVitalsClient:
         if body is not None:
             headers["Content-Type"] = "application/json"
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                raw = resp.read().decode()
-                return json.loads(raw) if raw else {}
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")[:300]
-            raise ReleaseHealthError(f"Play Vitals HTTP {exc.code} on {path}: {detail}") from exc
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-            raise ReleaseHealthError(f"Play Vitals request failed on {path}: {exc}") from exc
+        retry = method == "GET" or (method == "POST" and path.endswith(":query"))
+        while True:
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    raw = resp.read().decode()
+                    return json.loads(raw) if raw else {}
+            except urllib.error.HTTPError as exc:
+                if retry and exc.code in (502, 503, 504) and not (exc.headers or {}).get("Retry-After"):
+                    retry = False
+                    exc.close()
+                    LOGGER.warning("Play Vitals HTTP %s, retrying the read once", exc.code)
+                    time.sleep(2)
+                    continue
+                detail = exc.read().decode("utf-8", errors="replace")[:300]
+                raise ReleaseHealthError(f"Play Vitals HTTP {exc.code} on {path}: {detail}") from exc
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+                raise ReleaseHealthError(f"Play Vitals request failed on {path}: {exc}") from exc
 
     def metric_set(self, name: str) -> dict[str, Any]:
         return self._request("GET", f"/{name}")

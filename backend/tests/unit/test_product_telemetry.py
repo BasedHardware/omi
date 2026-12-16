@@ -225,6 +225,15 @@ def test_experiment_token_enables_only_the_experiment_events_and_sends_synchrono
     assert factory.call_args.kwargs['project_api_key'] == 'phc_experiment'
     assert factory.call_args.kwargs['sync_mode'] is True
     assert sdk.capture.call_args.kwargs['event'] == '$feature_flag_called'
+    for _ in range(2):
+        assert telemetry.emit_product_event(
+            uid='u',
+            event='$feature_flag_called',
+            properties={'$feature_flag': 'wear-trial-morning-v1', '$insert_id': 'stable'},
+        )
+        assert sdk.capture.call_args.kwargs['uuid'] == 'stable'
+    assert telemetry.emit_product_event(uid='u', event='Wear Morning Push Experiment Result', properties={})
+    assert 'uuid' not in sdk.capture.call_args.kwargs
     sdk.capture.side_effect = RuntimeError('posthog down')
     assert not telemetry.emit_product_event(uid='u', event='First Week Silence Day Recorded', properties={})
 

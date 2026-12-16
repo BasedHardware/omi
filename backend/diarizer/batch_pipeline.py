@@ -20,7 +20,13 @@ from config.prerecorded_language import language_class
 from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_enabled
 from utils.batch_pipeline.worker_silence import inspect_worker_silence, inspect_worker_vad
 from utils.batch_pipeline.recovery_disposition import silence_payload
-from diarizer.batch_pipeline_context import LeftContextIndex, capture_stream, starts_in_speech, empty_retry_audio
+from diarizer.batch_pipeline_context import (
+    LeftContextIndex,
+    capture_stream,
+    custody_identity,
+    empty_retry_audio,
+    starts_in_speech,
+)
 from config.batch_pipeline_empty_asr import safety_net_enabled
 from config.batch_pipeline import (
     LONG_SPEECH_HANDOFF_SECONDS,
@@ -60,6 +66,12 @@ from utils.batch_pipeline.diarization_gate import (
 )
 from utils.batch_pipeline.gpu_skip_metrics import record_compacted_unassigned, record_decision, record_unit_diarization
 from utils.batch_pipeline.errors import FatalGpuError
+from utils.batch_pipeline.dispatch_receipts import (
+    LEASES_PER_CALL as RECEIPT_LEASES_PER_CALL,
+    RECEIPT_MAX_AGE_SECONDS,
+    RECEIPT_USE_SECONDS,
+    ReceiptRefused,
+)
 from utils.batch_pipeline.source_audio import fetch_decode_failure_reason
 from utils.batch_pipeline.word_validation import BatchValidationError, ValidationReason, validate_words
 from utils.batch_pipeline.language_metrics import record_route
@@ -118,6 +130,9 @@ class Window:
     start: float
     core_start: float
     core_end: float
+    # SCA-5987 PR B: custody identity of a left-context prefix's predecessor; None without one.
+    context_identity: Any = None
+    has_context: bool = False
 
     @property
     def duration(self):
@@ -634,7 +649,9 @@ class PipelineWorker:
             or not starts_in_speech(state.get('vad_raw') or [])
         ):
             return clips
-        context = self.left_context.lookup(item, len(samples) / SAMPLE_RATE, state.get('stream'))
+        context, identity = self.left_context.lookup_with_identity(
+            item, len(samples) / SAMPLE_RATE, state.get('stream')
+        )
         if context is None:
             return clips
         room = int((self.config.max_padded_seconds - first.duration) * SAMPLE_RATE)
@@ -648,15 +665,21 @@ class PipelineWorker:
             -len(context) / SAMPLE_RATE,
             first.core_start,
             first.core_end,
+            identity,
+            True,
         )
         return [prefixed, *clips[1:]]
 
     def process_batch(
-        self, items: Sequence[WorkItem], *, authorize_dispatch=None
+        self, items: Sequence[WorkItem], *, authorize_dispatch=None, dispatch_receipts=None
     ) -> Sequence[WorkResult | HeldWork | FailedWork | RecoveryWork | ValidationFailureWork]:
-        return self.process_batch_deferred(items, authorize_dispatch=authorize_dispatch).settle()
+        return self.process_batch_deferred(
+            items, authorize_dispatch=authorize_dispatch, dispatch_receipts=dispatch_receipts
+        ).settle()
 
-    def process_batch_deferred(self, items, *, authorize_dispatch=None, prepared=None) -> PendingResults:
+    def process_batch_deferred(
+        self, items, *, authorize_dispatch=None, prepared=None, dispatch_receipts=None
+    ) -> PendingResults:
         if len(items) > 32 or len({i.segment_id for i in items}) != len(items):
             raise ValueError('pull must contain at most 32 distinct conversations')
         if not all(within_unit_ceiling(item.duration_seconds, self.config.max_unit_seconds) for item in items):
@@ -677,6 +700,7 @@ class PipelineWorker:
                                 authorize_dispatch=authorize_dispatch,
                                 prepared=prepared,
                                 prepared_vad=prepared_vad,
+                                dispatch_receipts=dispatch_receipts,
                             )
                         )
                         prepared = prepared_vad = None
@@ -685,7 +709,11 @@ class PipelineWorker:
                     seconds += item.duration_seconds
                 pending.append(
                     self._process(
-                        group, authorize_dispatch=authorize_dispatch, prepared=prepared, prepared_vad=prepared_vad
+                        group,
+                        authorize_dispatch=authorize_dispatch,
+                        prepared=prepared,
+                        prepared_vad=prepared_vad,
+                        dispatch_receipts=dispatch_receipts,
                     )
                 )
             except BaseException:
@@ -704,7 +732,9 @@ class PipelineWorker:
                 [future for receipt in pending for future in receipt.futures],
             )
 
-    def _process(self, items, *, authorize_dispatch=None, prepared=None, prepared_vad=None) -> PendingResults:
+    def _process(
+        self, items, *, authorize_dispatch=None, prepared=None, prepared_vad=None, dispatch_receipts=None
+    ) -> PendingResults:
         states: dict[str, dict[str, Any]] = {}
         windows, failed, results = [], set(), []
         failure_records = []
@@ -740,6 +770,49 @@ class PipelineWorker:
                 raise
             except Exception:
                 return {segment_id: '' for segment_id in required}
+
+        receipts = dispatch_receipts
+        receipt_prefetch: list[str] = []
+
+        def receipt_rows(batch, required):
+            """SCA-5987 PR B: split required segments into receipt-backed rows and synchronous ones.
+
+            Each segment-check counts once. After a refusal or an unacknowledged route the
+            flight is synchronous: an unused receipt or a missing one counts as ``fallback``.
+            """
+            if receipts is None:
+                return set(required), {}
+            if receipts.enabled:
+                receipts.wait(required, RECEIPT_USE_SECONDS)
+            sync, backed = set(), {}
+            for segment_id in sorted(required):
+                outcome, sent_at = receipts.answer(segment_id)
+                if not receipts.enabled and outcome in {'allowed', 'missing'}:
+                    outcome = 'fallback'
+                elif outcome == 'allowed':
+                    identity = custody_identity(states[segment_id]['item'])
+                    if any(
+                        w.segment_id == segment_id and w.has_context and w.context_identity != identity for w in batch
+                    ):
+                        # A prefix whose provenance differs or is unknown is never receipt-covered.
+                        outcome = 'left_context_sync'
+                    elif sent_at is not None and receipts.age(sent_at) <= RECEIPT_USE_SECONDS:
+                        backed[segment_id] = sent_at
+                        continue
+                    elif sent_at is None or receipts.age(sent_at) > RECEIPT_MAX_AGE_SECONDS:
+                        outcome = 'expired'  # already past the hard bound when assembled
+                    else:
+                        outcome = 'stale'  # within the bound, but too old to offer the gate
+                worker_metrics.dispatch_receipt(outcome)
+                sync.add(segment_id)
+            return sync, backed
+
+        def hold(decisions):
+            for segment_id, reason in decisions.items():
+                if reason is None:
+                    continue
+                held.add(segment_id)
+                held_reasons[segment_id] = reason
 
         def accepted(segment_id, seconds):
             record_audio('sync', 'accepted', self.config.words, seconds)
@@ -1034,8 +1107,18 @@ class PipelineWorker:
                         self.counts['reused_live'] += 1
                     else:
                         state['asr_clips'] = clips
+                        # After VAD found speech, language validation passed and live-word
+                        # reuse did not apply: only units that will reach ASR are prefetched.
+                        if receipts is not None and not item.shadow and cap_dispatch_enabled(item.owner_id, 'batch'):
+                            receipt_prefetch.append(item.segment_id)
+                            if len(receipt_prefetch) >= RECEIPT_LEASES_PER_CALL:
+                                receipts.request(receipt_prefetch)
+                                receipt_prefetch.clear()
                 except Exception as exc:
                     fail(item, exc, stage)
+            if receipts is not None and receipt_prefetch:
+                receipts.request(receipt_prefetch)
+                receipt_prefetch.clear()
 
             phase.mark('chain_vad_phase')
             # Only serial VAD may run ahead. Restore admission order before
@@ -1061,30 +1144,118 @@ class PipelineWorker:
                     self.counts['left_context'] - attached,
                 )
 
-            for batch in pack_windows(windows, self.config):
-                batch = [w for w in batch if w.segment_id not in failed and w.segment_id not in held]
-                required = {
+            batches = list(pack_windows(windows, self.config))
+
+            def required_of(batch):
+                return {
                     w.segment_id
                     for w in batch
                     if not states[w.segment_id]['item'].shadow
                     and cap_dispatch_enabled(states[w.segment_id]['item'].owner_id, 'batch')
                 }
+
+            for index, batch in enumerate(batches):
+                batch = [w for w in batch if w.segment_id not in failed and w.segment_id not in held]
+                required = required_of(batch)
+                backed: dict[str, float] = {}
                 if required:
                     # Authorization belongs immediately before ASR, after potentially
                     # slow decode/VAD and between successive microbatches. Missing
-                    # policy authority is a hold, never provider permission.
-                    decisions = admission(required)
-                    for segment_id, reason in decisions.items():
-                        if reason is None:
-                            continue
-                        held.add(segment_id)
-                        held_reasons[segment_id] = reason
+                    # policy authority is a hold, never provider permission. A row may
+                    # instead launch on a fresh speculative receipt (SCA-5987 PR B).
+                    sync, backed = receipt_rows(batch, required)
+                    if sync:
+                        hold(admission(sync))
                     batch = [w for w in batch if w.segment_id not in held]
+                    backed = {segment_id: at for segment_id, at in backed.items() if segment_id not in held}
+                if receipts is not None and receipts.enabled and index + 1 < len(batches):
+                    # Microbatch k+1's receipts are requested as microbatch k is handed off.
+                    receipts.request(
+                        sorted(
+                            required_of(
+                                [
+                                    w
+                                    for w in batches[index + 1]
+                                    if w.segment_id not in failed and w.segment_id not in held
+                                ]
+                            )
+                        )
+                    )
                 if not batch:
                     continue
+
+                handed: dict[str, float] = {}
+
+                def gate(backed=backed, handed=handed):
+                    # The worker's handoff to the model, read from one monotonic sample: every
+                    # receipt-backed row still leased and at most RECEIPT_MAX_AGE_SECONDS old, inclusive.
+                    # Nothing else runs between this sample and the model call: telemetry waits.
+                    assert receipts is not None
+                    now = receipts.clock()
+                    lost = [segment_id for segment_id in backed if receipts.is_lost(segment_id)]
+                    late = [segment_id for segment_id, at in backed.items() if now - at > RECEIPT_MAX_AGE_SECONDS]
+                    if lost or late:
+                        raise ReceiptRefused(late, lost=lost)
+                    handed.update({segment_id: now - at for segment_id, at in backed.items()})
+
+                def account_handoff(handed=handed):
+                    # After the attempt, pass or raise: the accepted sample, never a later reading.
+                    assert receipts is not None
+                    for segment_id, age in handed.items():
+                        receipts.used.add(segment_id)
+                        worker_metrics.dispatch_receipt('used')
+                        worker_metrics.dispatch_receipt_age(age)
+                    handed.clear()
+
                 try:
-                    with asr_spend.windows('primary', (spend_cohort(w.segment_id) for w in batch)) as dispatch_outcomes:
-                        hypotheses = self.timings.call('asr', self.words.transcribe_batch, [w.samples for w in batch])
+                    hypotheses = None
+                    dispatch_outcomes: list[str] = []
+                    while batch:
+                        launch = {'before_launch': gate} if backed else {}
+                        try:
+                            try:
+                                with asr_spend.windows(
+                                    'primary', (spend_cohort(w.segment_id) for w in batch)
+                                ) as dispatch_outcomes:
+                                    hypotheses = self.timings.call(
+                                        'asr', self.words.transcribe_batch, [w.samples for w in batch], **launch
+                                    )
+                            finally:
+                                if handed:
+                                    account_handoff()
+                            break
+                        except ReceiptRefused as refused:
+                            # First refusal: no launch happened. Every receipt-backed row
+                            # takes one synchronous recheck, and the rest of the flight is
+                            # synchronous, so the retry cannot be refused again.
+                            assert receipts is not None
+                            receipts.disable()
+                            lost = set(refused.lost)
+                            expired = (set(refused.segments) & backed.keys()) - lost
+                            worker_metrics.dispatch_receipt('lost', len(lost))
+                            worker_metrics.dispatch_receipt('expired', len(expired))
+                            worker_metrics.dispatch_receipt('converted', len(backed.keys() - expired - lost))
+
+                            # A lost lease never retries, receipt-backed or not: before the
+                            # conversion call and again after it, since loss can land during it.
+                            def drop_lost():
+                                assert receipts is not None
+                                for window in batch:
+                                    if window.segment_id in lost or receipts.is_lost(window.segment_id):
+                                        held.add(window.segment_id)
+                                        held_reasons.setdefault(window.segment_id, '')
+
+                            drop_lost()
+                            batch = [w for w in batch if w.segment_id not in held]
+                            # Every row about to retry is rechecked, the synchronously
+                            # admitted ones too: the conversion call aged their admission.
+                            if batch:
+                                hold(admission(required_of(batch)))
+                                drop_lost()
+                            batch = [w for w in batch if w.segment_id not in held]
+                            backed = {}
+                    if hypotheses is None:
+                        continue
                     for window in batch:
                         if not states[window.segment_id]['item'].shadow and cap_dispatch_enabled(
                             states[window.segment_id]['item'].owner_id, 'batch'
@@ -1096,9 +1267,9 @@ class PipelineWorker:
                     for window in batch:
                         fail(states[window.segment_id]['item'], exc, 'asr')
                     continue
-                for index, (window, hypothesis) in enumerate(zip(batch, hypotheses)):
-                    if len(dispatch_outcomes) == len(batch) and dispatch_outcomes[index] == 'words':
-                        primary_spend.setdefault(window.segment_id, []).append((dispatch_outcomes, index))
+                for position, (window, hypothesis) in enumerate(zip(batch, hypotheses)):
+                    if len(dispatch_outcomes) == len(batch) and dispatch_outcomes[position] == 'words':
+                        primary_spend.setdefault(window.segment_id, []).append((dispatch_outcomes, position))
                     try:
                         checked_words = bounded_window_words(hypothesis, window.duration)
                         for word in checked_words:
@@ -1115,6 +1286,15 @@ class PipelineWorker:
                     except Exception as exc:
                         fail(states[window.segment_id]['item'], exc, 'word_clocks')
 
+            if receipts is not None:
+                # Every unit whose ASR launched on a receipt takes one synchronous check after
+                # ASR and before any downstream GPU work (single_speaker, packed or serial
+                # diarization and its retries), even when a later refusal disabled receipts.
+                post = {segment_id for segment_id in receipts.used if segment_id in states}
+                receipts.used.difference_update(post)
+                post -= failed | held
+                if post:
+                    hold(admission(post))
             phase.mark('chain_asr_phase')
             prepared = []
             for state in states.values():

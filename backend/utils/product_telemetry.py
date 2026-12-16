@@ -102,6 +102,7 @@ AUTO_MONTHLY_EVENTS = frozenset(
 EXPERIMENT_EVENTS = AUTO_MONTHLY_EVENTS | frozenset(
     {
         '$feature_flag_called',
+        'Wear Morning Push Experiment Result',
         'First Week Silence Day Recorded',
         'First Week Recording Days',
         'Skip Day Silence Day Recorded',
@@ -311,7 +312,7 @@ def emit_product_event(
         )
         if timestamp is not None:
             capture_args['timestamp'] = timestamp
-        if event == AUTO_MONTHLY_ASSIGNED and properties.get('$insert_id'):
+        if event in (AUTO_MONTHLY_ASSIGNED, '$feature_flag_called') and properties.get('$insert_id'):
             capture_args['uuid'] = properties['$insert_id']
         if event in BILLING_EVENTS and properties.get('$insert_id'):
             capture_args['uuid'] = properties['$insert_id']
