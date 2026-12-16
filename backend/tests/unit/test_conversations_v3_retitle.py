@@ -282,6 +282,45 @@ def test_locked_title_polish_needs_a_first_settling_pass_with_no_user_authority(
     assert quality_levers.synthesized_title(settling(**extra), current, 'Car repair quote') == current
 
 
+@pytest.mark.parametrize('current', ['Brief Japanese exchange', 'かなかな', 'Airport shuttle'])
+def test_first_notes_use_the_already_generated_grounded_title(monkeypatch, current):
+    data = settling(transcript_segments=[{'text': 'The garden needs watering. ' * 40}])
+
+    def choose(**extra):
+        return quality_levers.synthesized_title(
+            {**data, **extra}, current, 'Garden irrigation', overview='The garden needs watering.'
+        )
+
+    assert choose() == 'Garden irrigation'
+    for fields in (
+        dict(starred=True),
+        dict(tile_state='done'),
+        dict(user_title='Mine'),
+        dict(v3_rewrites=1),
+        dict(transcript_segments=[]),
+    ):
+        assert choose(**fields) == current
+    monkeypatch.setenv('CONVERSATIONS_V3_NOTES_RETITLE', 'off')
+    assert choose() == current
+
+
+def test_notes_retitle_counts_unspaced_script_words_like_the_home_floor():
+    # 200 unspaced characters in one segment: one whitespace word, but 200 Home-floor units.
+    data = settling(transcript_segments=[{'text': '庭' * 200}])
+    chosen = quality_levers.synthesized_title(
+        data, 'Airport shuttle', 'Garden irrigation', overview='Garden irrigation plan.'
+    )
+    assert chosen == 'Garden irrigation'
+
+
+def test_notes_retitle_spares_supported_titles_and_rejects_unrelated_proposals():
+    data = settling(transcript_segments=[{'text': 'The garden needs watering. ' * 40}])
+    for current, candidate in [('Garden supplies', 'Garden irrigation'), ('Airport shuttle', 'Lunch menus')]:
+        assert (
+            quality_levers.synthesized_title(data, current, candidate, overview='The garden needs watering.') == current
+        )
+
+
 def test_title_polish_follows_the_owner_perspective_kill_switch(monkeypatch):
     monkeypatch.setenv(v3_config.OWNER_PERSPECTIVE_GUARD_ENV, 'off')
     assert quality_levers.synthesized_title(settling(), 'Unclear speech', 'Garden plan') == 'Unclear speech'

@@ -178,6 +178,33 @@ the verdict. Scenarios use the fake gateway's token estimates and, when configur
 model's per-call latency. Day replays use upstream timing recorded in each LLM cassette. Old
 cassettes remain readable and contribute to call counts, but may have no timing samples.
 Use `run --no-cache` with a warm LLM cassette for live execution without new upstream calls.
+
+### Hill-climb experiments
+
+```bash
+python -m testing.pipeline_lab experiment run --plan PRIVATE_PLAN.json --days D1,D2 --name exp1 \
+    --budget-usd 0.30 --llm-upstream URL --token-file PRIVATE_TOKEN
+python -m testing.pipeline_lab experiment compare --name exp1 --arms S1,S2,bc --baseline S1 --noise-arm S2 \
+    --days D1,D2 [--root-for S2=OTHER_ROOT] [--ground-truth PRIVATE_INTERVALS.jsonl] [--json]
+```
+
+`PRIVATE_PLAN.json` maps each arm to `{"worktree", "env", "v3", "overlay"}`. `run` replays every (arm, day)
+one at a time in the standard replay mode as `<day>-<arm>` (labels lowercased, `_` to `-`, one emulator project
+per run). A run with any non-200 LLM call is rerun once on the same proxy cache (`-r1`); if it still fails, the
+experiment stops. `compare` refuses runs with non-200 calls and prints day totals per arm, deltas against the
+baseline, and `**` where a delta exceeds the `|noise arm − baseline|` floor. Besides the core keys it scores
+`dup_adjacent_title`, `title_lang_mismatch`, `title_lag`, `recording_topic_burial`, per-lane
+`all_lane_cost_*` (uniform rates, cache hits priced), `non_200_calls`, and with `--ground-truth` (`{"start",
+"end"}` rows; labels are never read) `hidden_real_min`. Output is numbers, arm labels and days only.
+The fragmentation rate divides all non-discarded cards by the union of their speech intervals in hours,
+summed across days before division. A recording counts as buried at most once. It needs ten minutes
+inside a locked non-passive card, less than half the card's span, and at least 50 in-card words with no
+topic overlap with the title. The scorecard also shows task, duplicate, loop and junk counts. Daily recall
+reports distinct linked episodes per day and separately counts duration bullets in the overview when
+highlight slots fill. These are coverage proxies. They do not judge the quality of the generated text.
+
+Simulated v3 day runs generate repeatable action-item document IDs per day and creation order.
+Explicit IDs stay intact. This keeps a newly created task from changing later notes cache keys.
 Replay mode records zero incremental upstream spend, while recorded latencies and token counts
 remain available.
 

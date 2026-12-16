@@ -1,15 +1,19 @@
 # Recording-derived conversations v3
 
-Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
+Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx). See [Deliberate Finish delivery and rollback](changes/2026-12-15-direct-finish.md#delivery-details).
 
-## Deliberate Finish delivery
+## Correcting an early title from the first notes
 
-`OMI_PRIORITY_FINISH_ENABLED` defaults on. Sealed native Finishes use GPU batch or priority
-L4 Parakeet via `OMI_FINISH_SOCKET`. Only declared unsupported languages use synchronous Soniox. With
-`OMI_FINISH_STREAM=1` (default off), End supplies `X-Omi-Finish-Source` and the tap header.
-`GET /v1/conversations/{id}/summary/stream` with `X-Omi-Finish-Stream: 1` subscribes to the
-existing leased writer. Only `done:` represents committed notes. See the [delivery contract,
-recovery and measurements](changes/2026-12-15-direct-finish.md#delivery-details).
+`CONVERSATIONS_V3_NOTES_RETITLE` (default on): the first notes pass on a derived, title-locked card with
+150+ words, no late rewrite and no user curation takes the notes model's proposed title when the overview
+supports it and shares no topic word with the old one. The transaction rechecks the stored row (a manual
+edit wins) and records `first_notes_correction`. No extra model call. [Note](changes/2026-12-15-v3-first-notes-title.md).
+
+## Daily synthesis coverage
+
+`CONVERSATIONS_V3_DAILY_RECALL` (default on): omitted runs of 3+ episodes, episodes of 30+ minutes and
+money episodes get a free highlight or an overview mention; extra threads fold into the last of ten
+highlights. `off` restores the old guard and cutoff. [Note](changes/2026-12-15-v3-daily-recall.md).
 
 ## Manual End and builder lock contention
 

@@ -23,6 +23,7 @@ SPEC.loader.exec_module(GUARD)
 
 SHA = "a" * 40
 CURRENT_MAIN = "b" * 40
+BASE = "e" * 40
 REPOSITORY = "BasedHardware/omi"
 
 
@@ -381,6 +382,108 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
         self.assertIn('DIFF_SPEC="$DIFF_BASE..HEAD"', detect_changes)
         self.assertIn('FILES=$(scripts/changed-files "$DIFF_SPEC")', detect_changes)
 
+    def hotfix_proof(self, platform: str = "ios") -> dict[str, object]:
+        dispatch = {"event": "workflow_dispatch", "head_branch": "release/ota-3.44.9", "head_repository": REPOSITORY}
+        value = proof(
+            current_main={"branch": "main", "sha": CURRENT_MAIN, "source_sha_is_ancestor_of_current_main": False},
+            patch_base={"sha": BASE, "is_ancestor_of_current_main": True, "is_ancestor_of_source": True},
+        )
+        del value["release_eligibility"]
+        value = with_nested(value, "mobile_aggregate", **dispatch)
+        if platform == "android":
+            value["android_acceptance"] = {
+                **value["mobile_aggregate"],
+                "check_name": "Android Emulator Acceptance",
+            }
+        return value
+
+    def test_patch_base_admits_a_release_ota_hotfix(self) -> None:
+        for platform in ("ios", "android"):
+            with self.subTest(platform=platform):
+                GUARD.validate_admission(
+                    self.hotfix_proof(platform), sha=SHA, repository=REPOSITORY, platform=platform, patch_base=BASE
+                )
+
+    def test_patch_base_keeps_the_main_proof_for_main_sources(self) -> None:
+        # A main source is admitted exactly as before, release proof included.
+        GUARD.validate_admission(proof(), sha=SHA, repository=REPOSITORY, patch_base=BASE)
+        without_release = proof()
+        del without_release["release_eligibility"]
+        with self.assertRaises(GUARD.MobileReleaseAdmissionError):
+            GUARD.validate_admission(without_release, sha=SHA, repository=REPOSITORY, patch_base=BASE)
+
+    def test_hotfix_proof_is_refused_without_patch_base(self) -> None:
+        # Store releases never pass --patch-base, so they stay main-only.
+        for platform in ("ios", "android"):
+            with self.subTest(platform=platform), self.assertRaises(GUARD.MobileReleaseAdmissionError):
+                GUARD.validate_admission(self.hotfix_proof(platform), sha=SHA, repository=REPOSITORY, platform=platform)
+
+    def test_hotfix_fails_closed(self) -> None:
+        patch_base = {"sha": BASE, "is_ancestor_of_current_main": True, "is_ancestor_of_source": True}
+        cases = (
+            ("other base", {"patch_base": {**patch_base, "sha": "d" * 40}}, None),
+            ("base off main", {"patch_base": {**patch_base, "is_ancestor_of_current_main": False}}, None),
+            ("base not under source", {"patch_base": {**patch_base, "is_ancestor_of_source": None}}, None),
+            ("no base proof", {"patch_base": None}, None),
+            ("push event", {}, {"event": "push"}),
+            ("merge group", {}, {"event": "merge_group"}),
+            ("main branch", {}, {"head_branch": "main"}),
+            ("other branch", {}, {"head_branch": "feature/ota-3.44.9"}),
+            ("empty suffix", {}, {"head_branch": "release/ota-"}),
+            ("fork", {}, {"head_repository": "fork/omi"}),
+            ("unknown head repository", {}, {"head_repository": None}),
+            ("rerun", {}, {"run_attempt": 2}),
+            ("failed", {}, {"conclusion": "failure"}),
+            ("other source", {}, {"head_sha": "c" * 40}),
+        )
+        for platform in ("ios", "android"):
+            sections = ["mobile_aggregate"] + (["android_acceptance"] if platform == "android" else [])
+            for name, top, run in cases:
+                for section in sections if run is not None else sections[:1]:
+                    with self.subTest(platform=platform, name=name, section=section):
+                        value = {**self.hotfix_proof(platform), **top}
+                        if run is not None:
+                            value = with_nested(value, section, **run)
+                        with self.assertRaises(GUARD.MobileReleaseAdmissionError):
+                            GUARD.validate_admission(
+                                value, sha=SHA, repository=REPOSITORY, platform=platform, patch_base=BASE
+                            )
+        queue = with_nested(
+            self.hotfix_proof("android"), "android_acceptance", check_name="Android Emulator Acceptance (merge group)"
+        )
+        with self.assertRaises(GUARD.MobileReleaseAdmissionError):
+            GUARD.validate_admission(queue, sha=SHA, repository=REPOSITORY, platform="android", patch_base=BASE)
+        with self.assertRaises(GUARD.MobileReleaseAdmissionError):
+            GUARD.validate_admission(
+                self.hotfix_proof(), sha=SHA, repository=REPOSITORY, patch_base="not-a-sha"
+            )
+
+    def test_patch_workflows_pass_the_tag_base_to_admission(self):
+        import yaml
+
+        workflows = yaml.safe_load((ROOT / "codemagic.yaml").read_text())["workflows"]
+        for platform in ("ios", "android"):
+            with self.subTest(platform=platform):
+                workflow = workflows[f"{platform}-prod-patch"]
+                script = next(step["script"] for step in workflow["scripts"] if "shorebird patch" in step["script"])
+                base = f'BASE_SHA="$(bash scripts/shorebird_patch_args.sh {platform} --print-base-sha)"'
+                self.assertIn(base, script)
+                if platform == "ios":
+                    for tool in ("collect_mobile_release_admission.py", "verify_mobile_release_admission.py"):
+                        call = script[script.index(tool) : script.index(tool) + 400]
+                        self.assertIn('--patch-base "$BASE_SHA"', call.split("python3")[0])
+                else:
+                    self.assertIn('admit_android_source.sh "$CHECKED_OUT_SHA" "$BASE_SHA"', script)
+                first_admission = "collect_mobile_release_admission.py" if platform == "ios" else "admit_android_source"
+                self.assertLess(script.index(base), script.index(first_admission))
+                self.assertTrue(workflow["publishing"]["email"]["notify"]["failure"])
+        # Store releases never opt into the hotfix path.
+        for name in ("ios-prod-testflight", "android-prod-internal"):
+            with self.subTest(name=name):
+                text = yaml.safe_dump(workflows[name])
+                self.assertNotIn("--patch-base", text)
+                self.assertNotIn("print-base-sha", text)
+
     def test_android_full_release_and_patch_use_the_shared_admission_boundary(self):
         import yaml
 
@@ -443,9 +546,22 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
         script = next(step["script"] for step in workflow["scripts"] if "shorebird patch android" in step["script"])
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            # All git reads return one exact fixture source, including the tag.
+            # All git reads return one exact fixture source, including the tag,
+            # whose annotation names that same source as the store build.
+            base_line = (
+                f"Omi OTA base android 1.0.554+1555 --dart-define=OMI_GIT_SHA={SHA} "
+                "--dart-define=OMI_GIT_DIRTY=false --dart-define=OMI_BUILD_NUMBER=1555"
+            )
             git = root / "git"
-            git.write_text('#!/bin/sh\nprintf "%s\\n" "' + SHA + '"\n')
+            git.write_text(
+                "#!/bin/sh\n"
+                'case "$1 $2" in\n'
+                '  "cat-file -t") echo tag ;;\n'
+                '  "cat-file -e"|"merge-base --is-ancestor"|"diff --quiet") exit 0 ;;\n'
+                f'  "for-each-ref "*) echo "{base_line}" ;;\n'
+                f'  *) echo "{SHA}" ;;\n'
+                "esac\n"
+            )
             python = root / "python3"
             python.write_text('#!/bin/sh\nexit 5\n')
             shorebird = root / "shorebird"
@@ -456,7 +572,7 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
             env = dict(
                 os.environ,
                 PATH=str(root) + os.pathsep + os.environ["PATH"],
-                CM_TAG="v1.0.554-android-patch-cm",
+                CM_TAG="v1.0.554+1555-r1-android-patch-cm",
                 GITHUB_TOKEN="",
                 PATCH_PUBLISHED=str(published),
             )

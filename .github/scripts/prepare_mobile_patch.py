@@ -19,6 +19,20 @@ def git(*args: str, index: str | None = None, data: bytes | None = None) -> byte
     return subprocess.check_output(["git", "--no-replace-objects", *args], env=env, input=data, stderr=subprocess.PIPE)
 
 
+# Codemagic runs the candidate's own workflow and patch tooling, so a candidate
+# on an older store base carries current main's copy of exactly these files.
+# None of them reaches the compiled app; shorebird_patch_args.sh exempts the
+# app/scripts ones from its diff guard and keeps every other build input.
+RELEASE_TOOLING = (
+    "codemagic.yaml",
+    ".github/scripts/collect_mobile_release_admission.py",
+    ".github/scripts/verify_mobile_release_admission.py",
+    "app/scripts/admit_android_source.sh",
+    "app/scripts/build_provenance_dart_defines.sh",
+    "app/scripts/shorebird_patch_args.sh",
+)
+
+
 def prepare(base: str, fixes: list[str], *, create_branch: bool = False) -> dict:
     """Apply reviewed changes in main order. The caller supplies every cumulative fix."""
     chain = [base, *fixes]
@@ -71,6 +85,8 @@ def prepare(base: str, fixes: list[str], *, create_branch: bool = False) -> dict
                 "app/integration_test",
             )
             git("apply", "--cached", "--whitespace=nowarn", index=index, data=diff)
+        tooling = git("ls-tree", "-z", "refs/remotes/origin/main", "--", *RELEASE_TOOLING)
+        git("update-index", "-z", "--index-info", index=index, data=tooling)
         tree = git("write-tree", index=index).decode().strip()
     if not git("diff", "--name-only", base, tree, "--", "app/lib"):
         raise ValueError("The selected fixes cancel one another")

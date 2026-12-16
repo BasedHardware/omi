@@ -1,6 +1,6 @@
 # SCA-9360 · Deliberate Finish
 
-[Delivery contract](../conversations-v3.md#deliberate-finish-delivery). Enable Parakeet v2 priority,
+[Recording-derived conversations](../conversations-v3.md). Enable Parakeet v2 priority,
 the private apid listener and intake together, then the publisher and subscriber before releasing
 the Flutter build. For rollback stop new client exposure, disable SSE, set
 `OMI_PRIORITY_FINISH_ENABLED=false` on intake and finalizers, then drain admitted leases and

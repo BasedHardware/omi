@@ -767,9 +767,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 PIN_SCRIPT = REPO_ROOT / "app/scripts/checkout_release_source_pin.sh"
 
 
-class TestCodemagicSourcePinCheckout(unittest.TestCase):
-    """The Codemagic side of the pin: build the evaluated commit or fail closed."""
-
+class _GitFixture(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
@@ -789,6 +787,36 @@ class TestCodemagicSourcePinCheckout(unittest.TestCase):
     def _commit(self, message):
         self._git("commit", "--quiet", "--allow-empty", "-m", message)
         return self._git("rev-parse", "HEAD")
+
+
+class TestScheduledBuildPaths(_GitFixture):
+    def test_release_checks_alone_do_not_restart_the_soak(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.repo)
+        scripts = self.repo / "app/scripts"
+        scripts.mkdir(parents=True)
+        (self.repo / "app/AGENTS.md").touch()
+        for name in ("mobile_daily_train.py", "mobile_release_health.py", "mobile_release_health_test.py"):
+            (scripts / name).touch()
+        self._git("add", "app")
+        baseline = self._commit("release checks only")
+        self.assertEqual(mod.app_commits_since(self.first), [])
+
+        (scripts / "mobile_daily_train.py").write_text("# rollout change")
+        (self.repo / "app/lib").mkdir()
+        (self.repo / "app/lib/main.dart").touch()
+        self._git("add", "app")
+        mixed = self._commit("app and rollout change")
+        self.assertEqual(mod.app_commits_since(baseline), [mixed])
+
+        (scripts / "shorebird_release.sh").touch()
+        self._git("add", "app")
+        script = self._commit("change the binary builder")
+        self.assertEqual(mod.app_commits_since(mixed), [script])
+
+
+class TestCodemagicSourcePinCheckout(_GitFixture):
+    """The Codemagic side of the pin: build the evaluated commit or fail closed."""
 
     def _run(self, pin, **extra):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "CM_"))}

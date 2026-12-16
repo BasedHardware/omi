@@ -159,6 +159,7 @@ def test_listing_keeps_every_real_gap_and_its_true_position(remote, monkeypatch,
 @pytest.mark.parametrize('change', ['unchanged', 'generation', 'metadata', 'unversioned', 'deleted', 'media_changed'])
 @pytest.mark.parametrize('protection', ['standard', 'enhanced'])
 def test_inventory_manifest_body_reuse_checks_the_current_object(remote, monkeypatch, native_opus, change, protection):
+    monkeypatch.setenv('PRIVATE_SYNC_LISTED_BODY_REUSE_ENABLED', 'false')
     wire(remote, monkeypatch)
     monkeypatch.setenv('BUCKET_PRIVATE_CLOUD_SYNC', remote.name)
     monkeypatch.delenv('PRIVATE_SYNC_LISTED_MANIFEST_READ_ENABLED', raising=False)
@@ -209,6 +210,7 @@ def test_inventory_manifest_body_reuse_checks_the_current_object(remote, monkeyp
     'mode', ['fresh', 'strict', 'deadline', 'disabled', 'not_inventory', 'listed_disabled', 'cold_race', 'warm_race']
 )
 def test_gapped_manifest_body_bypass_and_version_race(remote, monkeypatch, native_opus, mode):
+    monkeypatch.setenv('PRIVATE_SYNC_LISTED_BODY_REUSE_ENABLED', 'false')
     wire(remote, monkeypatch)
     monkeypatch.setenv('BUCKET_PRIVATE_CLOUD_SYNC', remote.name)
     monkeypatch.delenv('PRIVATE_SYNC_LISTED_MANIFEST_READ_ENABLED', raising=False)
@@ -282,7 +284,7 @@ def test_inventory_manifest_body_lifetime_spans_refresh_only_when_enabled(
         packs = raw_audio_read.list_packs(remote, UID, CID, reuse_manifest_bodies=True)
         assert len(packs) == 2
     assert manifest.download_as_bytes.call_count == (2 if extended else 4)
-    assert manifest.reload.call_count == (2 if extended else 0)
+    manifest.reload.assert_not_called()
 
 
 def test_inventory_manifest_cache_evicts_at_byte_budget(manifest_cache, monkeypatch):
@@ -710,3 +712,57 @@ def test_new_pack_precondition_race_restarts_the_live_read(remote, monkeypatch, 
     first, second = pack.download_as_bytes.call_args_list
     assert first.kwargs['if_metageneration_match'] == 1
     assert first.kwargs['if_generation_match'] == second.kwargs['if_generation_match'] == int(receipt.generation)
+
+
+@pytest.mark.parametrize('mode', ['fresh', 'strict', 'deadline', 'ordinary'])
+@pytest.mark.parametrize('protection', ['standard', 'enhanced'])
+def test_current_list_proves_manifest_version_without_a_warm_get(
+    remote, monkeypatch, native_opus, manifest_cache, mode, protection
+):
+    receipt, _, _, _ = build_pack(remote, gapped_frames(), protection=protection)
+    manifest = remote.blob(receipt.manifest_path)
+    manifest.metageneration = 1
+    manifest.reload = Mock(wraps=manifest.reload)
+    manifest.download_as_bytes = Mock(wraps=manifest.download_as_bytes)
+    remote.list_blobs = Mock(wraps=remote.list_blobs)
+    decrypt = Mock(wraps=encryption.decrypt_audio_file)
+    monkeypatch.setattr(encryption, 'decrypt_audio_file', decrypt)
+
+    def inventory():
+        if mode == 'ordinary':
+            raw_audio_read.invalidate_pack_index(remote, UID, CID)
+        return raw_audio_read.list_packs(
+            remote,
+            UID,
+            CID,
+            fresh=mode in {'fresh', 'deadline'},
+            strict=mode == 'strict',
+            deadline=audio_frame_table.time.monotonic() + 10 if mode == 'deadline' else None,
+        )
+
+    first = inventory()
+    assert len(first) == 2 and inventory() == first
+    assert remote.list_blobs.call_count == 4
+    assert manifest.download_as_bytes.call_count == 1
+    assert decrypt.call_count == (2 if protection == 'enhanced' else 0)
+    manifest.generation += 1
+    assert inventory() == first
+    manifest.metageneration += 1
+    assert inventory() == first
+    assert manifest.download_as_bytes.call_count == 3
+    manifest.reload.assert_not_called()
+    media = remote.blob(receipt.path)
+    media.generation += 1
+    if mode == 'strict':
+        with pytest.raises(ValueError, match='media mismatch'):
+            inventory()
+    else:
+        assert inventory() == []
+    media.generation -= 1
+    manifest.delete(if_generation_match=manifest.generation)
+    if mode == 'strict':
+        with pytest.raises(ValueError, match='no unique custody manifest'):
+            inventory()
+    else:
+        assert inventory() == []
+    assert manifest.download_as_bytes.call_count == 3
