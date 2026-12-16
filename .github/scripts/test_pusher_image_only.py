@@ -2,6 +2,7 @@
 """Check the live-admission image-only control path against a guarded cluster fake."""
 
 import copy
+from io import StringIO
 from datetime import datetime, timezone
 import json
 import os
@@ -48,24 +49,24 @@ def prometheus_result(query, end, *, errors=0, p95=0.1, empty=False, missing_pod
         window = f"{{{selector}}}[15m]"
         lifetimes = lifetimes or dict.fromkeys(SERVING_PODS, range(60))
         pods = sorted(lifetimes)
-        if query == f"up{window}":
-            rows = [
-                {"metric": {"pod": pod}, "values": [[end - 895 + 15 * i, "1"] for i in lifetimes[pod]]}
-                for pod in pods
-            ]
-            return {"status": "success", "data": {"resultType": "matrix", "result": rows}}
-        # count_over_time sees one sample, but increase needs at least two.
-        if query != guard.coverage_query(selector):
-            pods = [pod for pod in pods if len(lifetimes[pod]) >= 2]
+        matrices = {
+            "up": [{}],
+            guard.METRIC: [{"status_class": status} for status in guard.STATUS_CLASSES],
+            f"{guard.LATENCY}_count": [{}],
+            f"{guard.LATENCY}_bucket": [{"le": "0.1"}, {"le": "+Inf"}],
+        }
+        for metric, labels in matrices.items():
+            if query == metric + window:
+                rows = [
+                    {"metric": {"pod": pod, **label}, "values": [[end - 895 + 15 * i, "1"] for i in lifetimes[pod]]}
+                    for pod in pods for label in labels
+                    if not (pod == missing_bucket and label.get("le") == "0.1")
+                ]
+                return {"status": "success", "data": {"resultType": "matrix", "result": rows}}
+        pods = [pod for pod in pods if len(lifetimes[pod]) >= 2]
         http = f"sum by (pod, status_class) (increase({guard.METRIC}{window}))"
         latency = f"sum by (pod) (increase({guard.LATENCY}_count{window}))"
-    if query == guard.coverage_query(selector):
-        values = [
-            ({"pod": pod, **labels}, len(lifetimes[pod]))
-            for pod in pods for labels in ({}, {"le": "0.1"}, {"le": "+Inf"})
-            if not (pod == missing_bucket and labels.get("le") == "0.1")
-        ]
-    elif query == http:
+    if query == http:
         values = [] if empty else [
             ({"pod": pod, "status_class": status}, {"1xx": 1500, "5xx": errors / 2}.get(status, 0))
             for pod in pods if pod != missing_pod
@@ -768,6 +769,42 @@ class ImageOnlyTest(unittest.TestCase):
                 self.assertEqual(observation.cohort_pods, len(SERVING_PODS.intersection(lifetimes)))
                 self.assertEqual(observation.requests, 1500 * observation.cohort_pods)
 
+    def test_managed_prometheus_first_counter_on_second_successful_scrape(self):
+        # Run 49820194051, 14:49–15:04 UTC. Pod 4t66f had one failed
+        # scrape, 27 successes and 26 aligned samples per counter.
+        guard = control.request_guard
+        late = "prod-omi-pusher-candidate-4t66f"
+        lifetimes = dict.fromkeys(SERVING_PODS, range(60)) | {late: range(26)}
+        end = 1797433440
+
+        def monitor(query, at):
+            response = prometheus_result(query, at, lifetimes=lifetimes)
+            if response["data"]["resultType"] == "matrix":
+                for row in response["data"]["result"]:
+                    if row["metric"]["pod"] == late:
+                        up = [[1797433024.262 + 15 * i, "1" if i else "0"] for i in range(28)]
+                        row["values"] = up if query.startswith("up{") else up[1:gap] + up[gap + 1:]
+            return response
+
+        self.prometheus_query.side_effect = monitor
+        for gap in (1, 12, 27):
+            with self.subTest(missing=gap):
+                args = (end - 900, "candidate", SERVING_PODS, set(lifetimes))
+                if gap == 1:
+                    observation = guard.observe_candidate(*args)
+                    self.assertEqual((observation.cohort_pods, observation.requests), (3, 4500))
+                else:
+                    with self.assertRaises(guard.IncompletePodTelemetry):
+                        guard.observe_candidate(*args)
+
+    def test_initial_pod_cannot_lose_first_counter(self):
+        guard = control.request_guard
+        pod = next(iter(SERVING_PODS))
+        times = list(range(5, 900, 15))
+        row = {"metric": {"pod": pod}, "values": [[t, "1"] for t in times]}
+        with self.assertRaises(guard.IncompletePodTelemetry):
+            guard.candidate_scrapes([row], 0, {pod}, {pod}, {pod: times[1:]})
+
     def test_candidate_scrapes_require_stable_pods_and_continuous_cohort_coverage(self):
         guard = control.request_guard
         one, two = sorted(SERVING_PODS)
@@ -777,7 +814,16 @@ class ImageOnlyTest(unittest.TestCase):
 
         departed = target(one, range(30))
         replacement = target(two, range(30, 60))
-        self.assertEqual(guard.candidate_scrapes([departed, replacement], 0, {one}, {two}), {one: 30, two: 30})
+        def cohort(rows, survivors):
+            counters = {row["metric"]["pod"]: [t for t, _ in row["values"]] for row in rows}
+            return guard.candidate_scrapes(rows, 0, {one}, survivors, counters)
+
+        self.assertEqual(cohort([departed, replacement], {two}), {one, two})
+        # Two successful scrapes can yield only one counter sample at startup.
+        stable = target(one, range(60))
+        late = target(two, range(58, 60))
+        counters = {one: [t for t, _ in stable["values"]], two: [890]}
+        self.assertEqual(guard.candidate_scrapes([stable, late], 0, {one}, {one, two}, counters), {one})
         for rows, survivors in (
             ([departed, replacement], {one, two}),
             ([target(two, range(60))], {one, two}),
@@ -787,7 +833,48 @@ class ImageOnlyTest(unittest.TestCase):
             ([departed, target(two, range(30, 55))], {two}),
         ):
             with self.assertRaises(guard.IncompletePodTelemetry):
-                guard.candidate_scrapes(rows, 0, {one}, survivors)
+                cohort(rows, survivors)
+
+    def test_request_diagnostic_omits_commands_and_sample_payloads(self):
+        guard = control.request_guard
+        identity = {"deployment_uid": "uid", "deployment_template_sha256": "sha", "pod_template_hash": "candidate",
+                    "pods": [{"name": name} for name in SERVING_PODS]}
+        for error, message in (
+            (guard.IncompletePodTelemetry("missing bucket"), "IncompletePodTelemetry: missing bucket"),
+            (subprocess.CalledProcessError(2, ["private"], stderr="private"), "CalledProcessError: monitoring command exited with status 2"),
+            (ValueError("could not convert string to float: 'private'"), "ValueError: invalid numeric monitoring sample"),
+        ):
+            with self.subTest(error=type(error)), patch("sys.stderr", new_callable=StringIO) as err:
+                self.prometheus_query.side_effect = error
+                with self.assertRaisesRegex(helper.Refused, "production_request_guard_telemetry_unavailable"):
+                    control.observe_requests(0, identity, survivors=SERVING_PODS)
+                self.assertIn(message, err.getvalue())
+                self.assertNotIn("private", err.getvalue())
+
+    def test_next_automatic_promotion_accepts_verified_reverse_after_settlement(self):
+        monitor = self.prometheus_query.side_effect
+
+        def fail_candidate(query, end):
+            if query.startswith("up{"):
+                raise OSError("query failed")
+            return monitor(query, end)
+
+        self.prometheus_query.side_effect = fail_candidate
+        code, receipt = self.automatic_main()
+        self.assertEqual((code, receipt["status"]), (1, "REVERSED"))
+        self.latest.return_value = receipt | {"artifact_id": 201, "artifact_created_at": OLD_RECEIPT_TIME}
+        self.prometheus_query.side_effect = monitor
+        packet = packet_for("auto-promote") | {"source_sha": "4" * 40, "candidate_image": OTHER_BASELINE}
+        result = self.result("auto-promote") | control.evidence_binding(packet) | {"run_id": 101}
+        control.execute("auto-promote", packet, self.live, result, writer=self.writer)
+        self.assertEqual(result["incumbent_receipt"], {"run_id": 100, "artifact_id": 201})
+        self.assertEqual(result["serving_image"], OTHER_BASELINE)
+
+    def test_resource_version_race_is_distinct_from_receipt_mismatch(self):
+        before = control.state(self.live)
+        self.fake.target["metadata"]["resourceVersion"] = "12"
+        with self.assertRaisesRegex(helper.Refused, "state_changed_while_verifying"):
+            control.verify_incumbent(self.live, before, self.latest.return_value)
 
     def test_failed_incumbent_query_refuses_with_unavailable_reason(self):
         self.prometheus_query.side_effect = OSError("query failed")
