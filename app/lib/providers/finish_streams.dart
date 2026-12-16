@@ -101,7 +101,8 @@ class FinishStreams {
         return;
       }
     } catch (_) {
-      // Home retains ordinary sync after a transport or read failure.
+      // The shipped renderer owns retry. Home retains ordinary sync.
+      feed.close(const SummaryFailed('finish_unavailable'));
     } finally {
       feed.close();
     }

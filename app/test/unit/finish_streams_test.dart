@@ -81,6 +81,22 @@ void main() {
     expect(runs.observes(row('window')), isFalse);
   });
 
+  test('a failed writing read takes the existing renderer failure path', () async {
+    final events = StreamController<SummaryStreamEvent>();
+    final runs = FinishStreams(
+      active: () => true,
+      open: (_, __, ___, ____) => events.stream,
+      read: (_) async => throw StateError('read failed'),
+    );
+    runs.start('window', tap, (_, __, {required settled}) async => fail('unexpected apply'));
+    final reader = streamConversationSummary('window').toList();
+    await Future<void>.delayed(Duration.zero);
+    events.add(const SummarySection('private', conversationId: 'window'));
+    await events.close();
+    expect(((await reader).single as SummaryFailed).detail, 'finish_unavailable');
+    expect(FinishFeed.follow('window'), isNull);
+  });
+
   test('a locked detail read suppresses the first provisional section', () async {
     final events = StreamController<SummaryStreamEvent>();
     final runs = FinishStreams(
