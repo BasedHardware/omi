@@ -15,7 +15,9 @@ from database.batch_engine_pin import (
 from utils.observability import batch_rollout
 
 
-def test_admission_and_custody_counters_distinguish_zero_from_missing():
+@pytest.mark.parametrize('engine', ['go', 'to_go', 'to_python'])
+@pytest.mark.parametrize('marker', [{}, {'go_batch_external': True}])
+def test_admission_and_custody_counters_distinguish_zero_from_missing(engine, marker):
     metric = batch_rollout.FAILURES
 
     def count(reason):
@@ -31,8 +33,9 @@ def test_admission_and_custody_counters_distinguish_zero_from_missing():
     custody_conflict = count('custody_conflict')
     handback_error = count('handback_error')
     require_python_admission({})
-    with pytest.raises(GoAdmissionRequired):
-        require_python_admission({'batch_engine': 'go', 'batch_engine_epoch': 4})
+    with pytest.raises(GoAdmissionRequired) as refused:
+        require_python_admission({'batch_engine': engine, 'batch_engine_epoch': 4, **marker})
+    assert refused.value.pin == EnginePin(engine, 4)
     with pytest.raises(InvalidEnginePin):
         require_python_admission({'batch_engine': 'go'})
     assert count('go_admission_required') == redirected + 1

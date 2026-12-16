@@ -45,7 +45,7 @@ class _AdmissionTransaction:
         row = self._tx.get(table, key)
         # Provider and source-alias enqueue bypass Scheduler but read the same fence.
         if table == 'owners':
-            require_python_admission(row)
+            require_python_admission(row, handles_external_handback=True)
         return row
 
     def __getattr__(self, attr):
