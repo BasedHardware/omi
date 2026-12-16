@@ -54,6 +54,36 @@ def test_new_file_patch_budget_counts_decorators_and_contexts_once():
     assert not list(violations(source, added={17}))
 
 
+@pytest.mark.parametrize(
+    'read',
+    [
+        "Path(METRICS).read_text()",
+        "(BACKEND / METRICS).read_text()",
+        "open(os.path.join(BACKEND, METRICS))",
+    ],
+)
+def test_added_path_or_read_is_checked_without_reflagging_legacy_calls(read):
+    source = f"METRICS = 'utils/metrics.py'\n{read}\nassert True\n"
+    assert list(violations(source, added={1}))
+    assert list(violations(source, added={2}))
+    assert not list(violations(source, added={3}))
+
+
+def test_path_bindings_follow_assignment_order_and_function_scope():
+    source = """ROOT = Path('utils')
+def test_first():
+    source = ROOT / 'metrics.py'
+    source.read_text()
+    source = Path('fixtures/input.py')
+    source.read_text()
+def test_other():
+    source = Path('fixtures/other.py')
+    source.read_text()
+"""
+    assert [line for line, _ in violations(source, added={3})] == [4]
+    assert not list(violations(source, added={5, 8}))
+
+
 def test_only_new_test_hunks_are_guarded(tmp_path):
     script = Path(__file__).resolve().parents[2] / 'scripts/check_test_fidelity_diff.py'
 
@@ -77,11 +107,12 @@ def test_only_new_test_hunks_are_guarded(tmp_path):
     assert check('--base', 'HEAD').returncode == 0
     with legacy.open('a') as stream:
         stream.write("open('prod.py')\n")
+    git('mv', str(legacy), str(tests / 'test_renamed.py'))
     new = tests / 'test_new.py'
     new.write_text("patch('x')\n" * 16)
     git('add', str(new))
     result = check('--base', 'HEAD')
-    assert result.returncode == 1 and 'test_legacy.py:19:' in result.stdout and 'test_new.py:16:' in result.stdout
-    assert 'test_legacy.py:1:' not in result.stdout and 'service.py' not in result.stdout
+    assert result.returncode == 1 and 'test_renamed.py:19:' in result.stdout and 'test_new.py:16:' in result.stdout
+    assert 'test_renamed.py:1:' not in result.stdout and 'service.py' not in result.stdout
     assert check(str(outside)).returncode == 0
     assert check(str(new)).returncode == 1

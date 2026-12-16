@@ -26,7 +26,7 @@ def changed_tests(root, base):
         'diff',
         '--no-color',
         '-U0',
-        '--diff-filter=AM',
+        '--diff-filter=AMR',
         '--merge-base',
         base,
         '--',
@@ -53,18 +53,42 @@ def changed_tests(root, base):
     return changed
 
 
-def python_source(expr, bindings):
-    if isinstance(expr, ast.Name):
-        expr = bindings.get(expr.id, expr)
-    parts = [n.value for n in ast.walk(expr) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
-    return any(p.endswith('.py') for p in parts) and not any('fixtures' in Path(p).parts for p in parts)
+def touched(node, added):
+    return added is None or not added.isdisjoint(range(node.lineno, node.end_lineno + 1))
 
 
-def reads_source(call, bindings):
+def path_parts(expr, bindings):
+    parts, changed = set(), False
+    for node in ast.walk(expr):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            parts.add(node.value)
+        elif isinstance(node, ast.Name) and node.id in bindings:
+            values, edited = bindings[node.id]
+            parts.update(values)
+            changed |= edited
+    return parts, changed
+
+
+def calls(node, bindings, added):
+    """Resolve simple assignments in order, keeping function-local names local."""
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        bindings = bindings.copy()
+    if isinstance(node, ast.Call):
+        yield node, bindings
+    for child in ast.iter_child_nodes(node):
+        yield from calls(child, bindings, added)
+    if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+        parts, changed = path_parts(node.value, bindings)
+        for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+            if isinstance(target, ast.Name):
+                bindings[target.id] = parts, changed or touched(node, added)
+
+
+def reads_source(call, bindings, added):
     func = call.func
     name = ast.unparse(func)
     if name in ('inspect.getsource', 'getsource'):
-        return True
+        return touched(call, added)
     if name == 'open' or (isinstance(func, ast.Attribute) and func.attr == 'open'):
         is_method = name != 'open'
         args = call.args if is_method else call.args[1:]
@@ -72,29 +96,27 @@ def reads_source(call, bindings):
         if isinstance(mode, ast.Constant) and str(mode.value).startswith(('w', 'a', 'x')):
             return False
         path = func.value if is_method else next(iter(call.args), None)
-        return path is not None and python_source(path, bindings)
-    return isinstance(func, ast.Attribute) and func.attr == 'read_text' and python_source(func.value, bindings)
+    elif isinstance(func, ast.Attribute) and func.attr == 'read_text':
+        path = func.value
+    else:
+        return False
+    if path is None:
+        return False
+    parts, edited = path_parts(path, bindings)
+    return (
+        (edited or touched(call, added))
+        and any(p.endswith('.py') for p in parts)
+        and not any('fixtures' in Path(p).parts for p in parts)
+    )
 
 
 def violations(source, added=None):
     for token in tokenize.generate_tokens(io.StringIO(source).readline):
         if token.type == tokenize.COMMENT and re.match(r'# test-fidelity: allow\s+\S', token.string):
             return
-    tree = ast.parse(source)
-    bindings = {
-        target.id: node.value
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Assign)
-        for target in node.targets
-        if isinstance(target, ast.Name)
-    }
     patches = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        if added is not None and added.isdisjoint(range(node.lineno, node.end_lineno + 1)):
-            continue
-        if reads_source(node, bindings):
+    for node, bindings in calls(ast.parse(source), {}, added):
+        if reads_source(node, bindings, added):
             yield node.lineno, 'exercise behavior instead of reading Python source'
         if re.search(r'^((unittest\.)?mock\.)?patch(\.object)?$|^monkeypatch\.setattr$', ast.unparse(node.func)):
             patches.append(node.lineno)
