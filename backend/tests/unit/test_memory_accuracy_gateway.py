@@ -30,6 +30,7 @@ MESSAGES = [{'role': 'system', 'content': 's' * 300}, {'role': 'user', 'content'
 def test_rate_cards_price_the_baseline_at_its_dearest_band():
     assert gateway.card_rates('gpt-6-luna') == pytest.approx((0.2, 0.9))
     assert gateway.card_rates('omi:auto:memory-l1') == pytest.approx((0.2, 0.9))
+    assert gateway.card_rates('omi:auto:public-shared-conversation-chat') == pytest.approx((0.2, 0.9))
     assert gateway.card_rates('omi:auto:dream-verify') is not None
     assert gateway.card_rates('no-such-model') is None
 

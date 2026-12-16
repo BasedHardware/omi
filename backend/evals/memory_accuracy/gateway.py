@@ -33,6 +33,7 @@ BACKEND = Path(__file__).resolve().parents[2]
 GATEWAY_CONFIG = BACKEND / 'llm_gateway' / 'config'
 RATE_CARDS = GATEWAY_CONFIG / 'cost_rate_cards.yaml'
 ROUTE_OVERRIDES = GATEWAY_CONFIG / 'generated_route_overrides.yaml'
+ROUTE_LANES = GATEWAY_CONFIG / 'lanes.yaml'
 ROUTE_ARTIFACTS = GATEWAY_CONFIG / 'route_artifacts.yaml'
 AUTO_LANE_PREFIX = 'omi:auto:'
 DREAM_LANE_MODELS = {'omi:auto:dream-reasoning': 'gemini-3.8-flash', 'omi:auto:dream-verify': 'gemini-3.8-flash'}
@@ -97,12 +98,18 @@ def lane_model(model: str) -> str | None:
                 primary = (entry.get('primary') or {}).get('model')
                 if primary:
                     return str(primary)
-    if ROUTE_ARTIFACTS.exists():
-        for entry in (yaml.safe_load(ROUTE_ARTIFACTS.read_text(encoding='utf-8')) or {}).get('route_artifacts', []):
+    if ROUTE_LANES.exists() and ROUTE_ARTIFACTS.exists():
+        active_route = None
+        for entry in (yaml.safe_load(ROUTE_LANES.read_text(encoding='utf-8')) or {}).get('lanes', []):
             if entry.get('lane_id') == model:
-                primary = (entry.get('primary') or {}).get('model')
-                if primary:
-                    return str(primary)
+                active_route = entry.get('active_route')
+                break
+        if active_route:
+            for entry in (yaml.safe_load(ROUTE_ARTIFACTS.read_text(encoding='utf-8')) or {}).get('route_artifacts', []):
+                if entry.get('route_artifact_id') == active_route:
+                    primary = (entry.get('primary') or {}).get('model')
+                    if primary:
+                        return str(primary)
     return None
 
 
