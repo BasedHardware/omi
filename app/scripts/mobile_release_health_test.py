@@ -668,7 +668,7 @@ class PostHogCanarySyncTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("POSTHOG_PERSONAL_API_KEY", reason)
 
-    def test_missing_schema_holds_even_when_the_other_functions_write(self):
+    def test_missing_schema_holds_without_writing(self):
         self.missing_schema = health.POSTHOG_CANARY_HOG_FUNCTIONS[-1]
         ok, reason = health.sync_posthog_canary_builds(["1695"], platform="ios", http_request=self.request)
         self.assertFalse(ok)
@@ -708,40 +708,47 @@ class PostHogCanarySyncTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(self.patches, [])
 
-    def test_prune_warning_counts_each_platform_separately_after_sync(self):
+    def test_only_the_keep_list_function_gets_canary_builds(self):
+        self.assertEqual(health.POSTHOG_CANARY_HOG_FUNCTIONS, ("01a147fe-0748-0000-6dd2-c23e39cf9a3a",))
+
+    def test_preserve_existing_still_keeps_only_the_two_highest_builds_per_platform(self):
         ios = {f"ios:{build}" for build in range(1690, 1696)}
         android = {f"android:{build}" for build in range(1690, 1696)}
         for inputs in self.inputs.values():
-            inputs["canaryBuilds"]["value"] = ",".join(sorted(ios | android))
-
+            inputs["canaryBuilds"]["value"] = ",".join(sorted(ios | android | {"1301", "web:5", "ios:abc"}))
         kwargs = {"platform": "ios", "http_request": self.request}
-        with self.assertNoLogs(health.LOGGER, level="WARNING"):
-            ok, _ = health.sync_posthog_canary_builds(["1695"], preserve_existing=True, **kwargs)
+        ok, _ = health.sync_posthog_canary_builds(["1696"], preserve_existing=True, **kwargs)
         self.assertTrue(ok)
-
-        with self.assertLogs(health.LOGGER, level="WARNING") as logs:
-            ok, _ = health.sync_posthog_canary_builds(["1696"], preserve_existing=True, **kwargs)
-        self.assertTrue(ok)
-        self.assertEqual(len(logs.output), 1)
-        self.assertIn("CANARY_PRUNE_DRIFT ios canaryBuilds retains 7 entries", logs.output[0])
-
-        with self.assertNoLogs(health.LOGGER, level="WARNING"):
-            ok, _ = health.sync_posthog_canary_builds(["1696"], **kwargs)
-        self.assertTrue(ok)
-
-    def test_dry_run_warns_when_retaining_too_many_builds_including_unprefixed_entries(self):
         for inputs in self.inputs.values():
-            # The unprefixed entry exempts both platforms. It is the same build as ios:1690.
-            inputs["canaryBuilds"]["value"] = "1690," + ",".join(f"ios:{build}" for build in range(1690, 1696))
-        with self.assertLogs(health.LOGGER, level="WARNING") as logs:
-            ok, _ = health.sync_posthog_canary_builds(
-                ["1696"], platform="ios", preserve_existing=True, read_only=True, http_request=self.request
-            )
+            self.assertEqual(inputs["canaryBuilds"]["value"], "android:1694,android:1695,ios:1695,ios:1696")
+        ok, _ = health.sync_posthog_canary_builds(["1696"], **kwargs)
         self.assertTrue(ok)
-        self.assertEqual(len(logs.output), 1)
-        self.assertIn("CANARY_PRUNE_DRIFT ios canaryBuilds would retain 7 entries", logs.output[0])
+        for inputs in self.inputs.values():
+            self.assertEqual(inputs["canaryBuilds"]["value"], "android:1694,android:1695,ios:1696")
+
+    def test_more_active_builds_than_the_cap_keeps_the_highest(self):
+        ok, _ = health.sync_posthog_canary_builds(
+            ["1690", "1700", "1695"], platform="ios", http_request=self.request
+        )
+        self.assertTrue(ok)
+        for inputs in self.inputs.values():
+            self.assertEqual(inputs["canaryBuilds"]["value"], "android:1696,ios:1695,ios:1700")
+
+    def test_dry_run_plans_the_capped_list_without_writing(self):
+        for inputs in self.inputs.values():
+            inputs["canaryBuilds"]["value"] = ",".join(f"ios:{build}" for build in range(1690, 1696))
+        ok, msg = health.sync_posthog_canary_builds(
+            ["1696"], platform="ios", preserve_existing=True, read_only=True, http_request=self.request
+        )
+        self.assertTrue(ok)
+        self.assertIn("dry run would add ios:1696", msg)
         self.assertEqual(self.patches, [])
 
+    def test_unknown_platform_holds_without_reading(self):
+        ok, msg = health.sync_posthog_canary_builds(["1696"], http_request=self.request)
+        self.assertFalse(ok)
+        self.assertIn("platform must be one of", msg)
+        self.assertEqual(self.patches, [])
 
 if __name__ == "__main__":
     unittest.main()

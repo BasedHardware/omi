@@ -25,6 +25,8 @@ from __future__ import annotations
 import importlib
 import logging
 import os
+import re
+import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime
@@ -110,6 +112,36 @@ EXPERIMENT_EVENTS = AUTO_MONTHLY_EVENTS | frozenset(
     }
 )
 SYNC_FAMILIES = frozenset({'billing', 'capture_mark', 'experiment'})
+# SCA-3665: per-process cap on debug-named events (same tokens as DEBUG_TOKENS in
+# scripts/check_posthog_config.py), so a server retry loop cannot flood PostHog.
+# Billing, capture-mark, MCP and experiment events are never capped.
+DEBUG_EVENT_HOURLY_CAP = 20
+DEBUG_EVENT_DAILY_CAP = 100
+_DEBUG_TOKENS = frozenset(
+    ('failed', 'error', 'health', 'wedge', 'stuck', 'diagnostic', 'retry', 'throttled', '401')
+    + ('observation', 'coverage', 'fallback')
+)
+_UNCAPPED_EVENTS = BILLING_EVENTS | CAPTURE_MARK_EVENTS | MCP_EVENTS | EXPERIMENT_EVENTS
+_debug_counts: dict[str, list[int]] = {}  # event -> [utc hour, count, utc day, count]
+_debug_lock = Lock()
+
+
+def debug_cap_reached(event: str, now: Optional[float] = None) -> bool:
+    """True when this process already sent the hourly or daily cap of a debug-named event."""
+    if event in _UNCAPPED_EVENTS or not any(t in _DEBUG_TOKENS for t in re.split(r'[^a-z0-9]+', event.lower())):
+        return False
+    hour = int((time.time() if now is None else now) // 3600)
+    with _debug_lock:
+        counts = _debug_counts.setdefault(event, [hour, 0, hour // 24, 0])
+        if counts[0] != hour:
+            counts[0:2] = [hour, 0]
+        if counts[2] != hour // 24:
+            counts[2:4] = [hour // 24, 0]
+        if counts[1] >= DEBUG_EVENT_HOURLY_CAP or counts[3] >= DEBUG_EVENT_DAILY_CAP:
+            return True
+        counts[1] += 1
+        counts[3] += 1
+    return False
 
 
 def _family(event: str) -> str:
@@ -302,6 +334,8 @@ def emit_product_event(
     """Return capture acceptance; telemetry failures never fail the owning operation."""
     if not uid:
         return False
+    if debug_cap_reached(event):
+        return False
     try:
         client = get_server_posthog_client(event)
         if client is None:
@@ -332,5 +366,6 @@ def emit_product_event(
 def set_product_telemetry_client_for_tests(client: Optional[Any]) -> None:
     global _injected_client, _invalid_key_logged
     _posthog_clients.clear()
+    _debug_counts.clear()
     _injected_client = client
     _invalid_key_logged = False

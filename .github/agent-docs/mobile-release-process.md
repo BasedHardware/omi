@@ -512,6 +512,15 @@ The Android watch reconciles the observed staged version code into PostHog
 `canaryBuilds` before evaluating advancement, including when health holds the
 rollout. A PostHog sync error is logged and the health check still runs.
 
+`canaryBuilds` lives only on the keep-list Hog function and exempts only the
+denominators (Device Session Ended, Recording Started) from the 2% sample.
+Every write keeps at most two `ios:<build>` and two `android:<build>` entries,
+the highest build numbers; the Hog ignores a longer or malformed list. Builds
+in the TestFlight beta group never get an entry: that group keeps 90 days of
+builds, including ones already at 100% on the App Store (SCA-3665). Failure
+events (Recording Upload Failed, Capture Wedge Detected, Local WAL Stuck,
+Recording Start Failed) stay at 2% on every build.
+
 On the fallback route, the daily train and watch poll their exact Codemagic build every 15 seconds,
 with a 120-minute limit for each build. GitHub Actions succeeds
 only on Codemagic `finished`. The dispatchers copy the train summary and a

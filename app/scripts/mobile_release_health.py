@@ -42,7 +42,8 @@ Verdict actions:
 - `halt`:    confirmed regression breach; block admission and auto-halt/pause live rollout.
 
 Also provides `sync_posthog_canary_builds()` to keep the `canaryBuilds` exemption
-on PostHog's 3 sampling Hog functions synchronized with active Beta / <100% rollout builds.
+on PostHog's keep-list Hog function synchronized with the builds under rollout,
+capped at POSTHOG_CANARY_BUILD_HARD_CAP per platform.
 """
 
 from __future__ import annotations
@@ -99,13 +100,15 @@ CRASHLYTICS_MIN_SESSIONS = 20
 CRASHLYTICS_CRASH_RATE_FLOOR = 0.025  # 2.5%
 CRASHLYTICS_CRASH_RATE_MULTIPLE = 2.0
 
-# PostHog Hog functions that apply 2% sampling to mobile health events.
-POSTHOG_CANARY_HOG_FUNCTIONS = (
-    "01a147fe-0748-0000-6dd2-c23e39cf9a3a",  # Keep-list sampling (Device Session Ended / Recording Started)
-    "01a1727c-015e-0000-4cf8-a02a1c045fba",  # Capture Wedge Detected, Local WAL Stuck, Recording Start/Upload Failed
-)
+# The one PostHog Hog function whose canaryBuilds input keeps the mobile health
+# denominators (Device Session Ended / Recording Started) at 100% for builds under
+# rollout. Failure events never get a canary exemption (SCA-3665): they stay at 2%.
+POSTHOG_CANARY_HOG_FUNCTIONS = ("01a147fe-0748-0000-6dd2-c23e39cf9a3a",)
 POSTHOG_CANARY_INPUT_KEY = "canaryBuilds"
-POSTHOG_CANARY_BUILD_WARNING_LIMIT = 6
+# At most this many builds per platform, highest build numbers first. The Hog
+# ignores the whole list above this cap, so a longer PATCH would only lose coverage.
+POSTHOG_CANARY_BUILD_HARD_CAP = 2
+POSTHOG_CANARY_ENTRY_RE = re.compile(r"^(ios|android):([1-9][0-9]{0,11})$")
 LOGGER = logging.getLogger(__name__)
 
 ACTION_ORDER = {"proceed": 0, "hold": 1, "halt": 2}
@@ -1187,18 +1190,21 @@ def sync_posthog_canary_builds(
     env: Mapping[str, str] | None = None,
     http_request: Callable[..., dict[str, Any]] | None = None,
 ) -> tuple[bool, str]:
-    """Idempotently sync `canaryBuilds` on PostHog's 3 sampling Hog functions.
+    """Idempotently sync `canaryBuilds` on PostHog's keep-list Hog function.
 
-    Beta and <100% rollout builds get 100% unsampled telemetry on the critical
-    mobile health events; once a build reaches 100% prod it is removed and
-    immediately reverts to 2% sampling.
+    Builds under rollout get 100% of the mobile health denominators; once a
+    build reaches 100% prod it is removed and reverts to 2% sampling.
 
-    When `platform` ("ios" or "android") is supplied, entries are stored as
-    `ios:<build>` / `android:<build>` and only that platform's entries are
-    replaced, so iOS and Android trains never overwrite each other.
+    Entries are stored as `ios:<build>` / `android:<build>` and only the given
+    platform's entries are replaced, so iOS and Android trains never overwrite
+    each other. Every write keeps at most POSTHOG_CANARY_BUILD_HARD_CAP of the
+    highest build numbers per platform, `preserve_existing` included, and drops
+    malformed or unprefixed entries (the Hog would ignore the whole list).
     """
     env = os.environ if env is None else env
     plat_norm = platform.lower().strip() if platform else None
+    if plat_norm not in capture_health.PLATFORM_OS:
+        return False, f"platform must be one of {', '.join(capture_health.PLATFORM_OS)}"
     cleaned = sorted({str(b).strip() for b in active_builds if BUILD_RE.fullmatch(str(b).strip())})
     key = (env.get(capture_health.KEY_ENV) or "").strip()
     if not key and http_request is None:
@@ -1219,19 +1225,32 @@ def sync_posthog_canary_builds(
             raw = resp.read().decode()
             return json.loads(raw) if raw else {}
 
+    def _cap(entries: Iterable[str]) -> list[str]:
+        by_os: dict[str, set[int]] = {}
+        for entry in entries:
+            match = POSTHOG_CANARY_ENTRY_RE.fullmatch(entry.strip().lower())
+            if match:
+                by_os.setdefault(match[1], set()).add(int(match[2]))
+        return sorted(
+            f"{os_key}:{build}"
+            for os_key, builds in by_os.items()
+            for build in sorted(builds)[-POSTHOG_CANARY_BUILD_HARD_CAP:]
+        )
+
+    prefix = f"{plat_norm}:"
+
     def _merge_csv(current_csv: str) -> str:
-        prefix = f"{plat_norm}:" if plat_norm else ""
         preserved = [
             item.strip()
             for item in current_csv.split(",")
             if item.strip() and (preserve_existing or not item.strip().lower().startswith(prefix))
         ]
-        replacement = [f"{prefix}{b}" for b in cleaned]
-        return ",".join(sorted(set(preserved + replacement)))
+        return ",".join(_cap(preserved + [f"{prefix}{b}" for b in cleaned]))
 
     call = http_request or _default_req
     updated = 0
-    required = {f"{plat_norm}:{b}" if plat_norm else b for b in cleaned}
+    # Only the highest builds that fit under the cap can be required.
+    required = {entry for entry in _cap(f"{prefix}{b}" for b in cleaned)}
 
     def read_inputs(url: str) -> tuple[dict[str, Any], str]:
         fn = call("GET", url)
@@ -1259,17 +1278,10 @@ def sync_posthog_canary_builds(
                 call("PATCH", url, {"inputs": new_inputs})
                 updated += 1
         would_add: set[str] = set()
-        platform_counts = dict.fromkeys(capture_health.PLATFORM_OS, 0)
         for url in urls:
             _, current_csv = read_inputs(url)
             entries = {item.strip() for item in current_csv.split(",") if item.strip()}
             merged_entries = set(filter(None, _merge_csv(current_csv).split(",")))
-            resulting_entries = merged_entries if read_only else entries
-            for os_key in platform_counts:
-                # An unprefixed build exempts both platforms in Hog.
-                builds = {entry.lower().removeprefix(f"{os_key}:") for entry in resulting_entries}
-                count = sum(bool(BUILD_RE.fullmatch(build)) for build in builds)
-                platform_counts[os_key] = max(platform_counts[os_key], count)
             if read_only:
                 # A dry run cannot PATCH, so a not-yet-exempted candidate is a
                 # planned add, not a failure; the live run still verifies it.
@@ -1279,19 +1291,10 @@ def sync_posthog_canary_builds(
                 raise ReleaseHealthError("canaryBuilds readback differs from the required configuration")
     except Exception as exc:  # noqa: BLE001
         return False, f"failed syncing/verifying {url}: {exc}"
-    for os_key, count in platform_counts.items():
-        if count > POSTHOG_CANARY_BUILD_WARNING_LIMIT:
-            LOGGER.warning(
-                "CANARY_PRUNE_DRIFT %s canaryBuilds %s %d entries in one sampler (expected at most %d)",
-                os_key,
-                "would retain" if read_only else "retains",
-                count,
-                POSTHOG_CANARY_BUILD_WARNING_LIMIT,
-            )
     if read_only:
         planned = f"; dry run would add {','.join(sorted(would_add))}" if would_add else ""
-        return True, f"read canaryBuilds on all {len(urls)} functions (read-only){planned}"
-    return True, f"verified canaryBuilds on all {len(urls)} functions (updated={updated})"
+        return True, f"read canaryBuilds on {len(urls)} function(s) (read-only){planned}"
+    return True, f"verified canaryBuilds on {len(urls)} function(s) (updated={updated})"
 
 
 # ----------------------------------------------------------- Top-Level Gate

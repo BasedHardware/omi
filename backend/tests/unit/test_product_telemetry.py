@@ -417,3 +417,26 @@ def test_auto_monthly_server_events_use_the_experiment_client_only(monkeypatch, 
         assert telemetry.get_server_posthog_client(silence) is (None if service else sdk)
     monkeypatch.setenv('POSTHOG_EXPERIMENT_CAPTURE_TOKEN', 'disabled')
     assert telemetry.get_server_posthog_client('Subscription Auto Monthly Paid') is None
+
+
+def test_debug_named_events_are_capped_per_hour_and_day_but_product_and_billing_are_not():
+    fake = Mock()
+    telemetry.set_product_telemetry_client_for_tests(fake)
+    hour = 3600.0 * 24 * 20_000  # a UTC midnight
+    for _ in range(30):
+        telemetry.emit_product_event(uid='u', event='Integration Sync Failed', properties={})
+        telemetry.emit_product_event(uid='u', event='Integration Sync Succeeded', properties={})
+        telemetry.emit_product_event(uid='u', event='Billing Subscription Churned', properties={})
+    sent = [call.kwargs['event'] for call in fake.capture.call_args_list]
+    assert sent.count('Integration Sync Failed') == telemetry.DEBUG_EVENT_HOURLY_CAP
+    assert sent.count('Integration Sync Succeeded') == 30
+    assert sent.count('Billing Subscription Churned') == 30
+
+    telemetry.set_product_telemetry_client_for_tests(fake)
+    allowed = [
+        telemetry.debug_cap_reached('Listen Socket Error', now=hour + h * 3600) for h in range(10) for _ in range(30)
+    ]
+    assert allowed.count(False) == telemetry.DEBUG_EVENT_DAILY_CAP
+    assert not telemetry.debug_cap_reached('Listen Socket Error', now=hour + 24 * 3600)
+    assert not any(telemetry.debug_cap_reached('MCP Tool Call', now=hour) for _ in range(200))
+    assert not telemetry.debug_cap_reached('Errored Thing', now=hour)

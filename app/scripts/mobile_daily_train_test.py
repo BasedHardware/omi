@@ -2768,7 +2768,7 @@ class CaptureHealthWiringTests(unittest.TestCase):
         self.assertIn("ios-beta=nothing", result)
         sync.assert_called_once_with([], platform="ios", dry_run=False)
 
-    def test_promoting_newer_beta_keeps_older_installable_group_builds_sampled(self):
+    def test_promoting_newer_beta_never_samples_beta_group_builds_at_100_percent(self):
         def fake_asc(method, path):
             self.assertEqual(method, "GET")
             path = urlsplit(path).path
@@ -2797,7 +2797,9 @@ class CaptureHealthWiringTests(unittest.TestCase):
         ) as sync:
             result = train.promote_ios_beta(dry_run=True, asc=Mock(side_effect=lambda *args: (200, {"data": fake_asc(*args)})), rest_call=fake_rest)
         self.assertIn("ios-beta=dry-run:promote 1.0.605 (1695)", result)
-        sync.assert_called_once_with(["1680", "1690", "1695"], platform="ios", dry_run=True)
+        # Installable beta group build 1690 stays at 2% (SCA-3665).
+        sync.assert_called_once_with(["1680", "1695"], platform="ios", dry_run=True)
+        self.assertEqual(train.ios_beta_group_sampling_builds(fake_rest, "grp-discord"), ["1690"])
 
         # A paginated listing (expired builds stay in the group) is followed.
         page2 = {"data": [{"id": "b-1692", "attributes": {"version": "1692", "processingState": "VALID", "expired": False}}]}
@@ -2812,23 +2814,12 @@ class CaptureHealthWiringTests(unittest.TestCase):
                     return 200, payload
             raise AssertionError(f"unexpected REST call {method} {path}")
 
-        with patch.dict(os.environ, CREDENTIALS), patch.object(train, "ios_review_sampling_builds", return_value=[]), patch.object(
-            train, "ios_phased_release", return_value=None
-        ), patch.object(train, "ios_beta_readback", return_value=(False, False, "not assigned", None)), patch.object(
-            train, "_sync_canary_builds", return_value=True
-        ) as sync:
-            train.promote_ios_beta(dry_run=True, asc=Mock(side_effect=lambda *args: (200, {"data": fake_asc(*args)})), rest_call=paged_rest)
-        sync.assert_called_once_with(["1690", "1692", "1695"], platform="ios", dry_run=True)
+        self.assertEqual(train.ios_beta_group_sampling_builds(paged_rest, "grp-discord"), ["1690", "1692"])
 
-        # An endless listing (beyond the page cap) holds.
+        # An endless listing (beyond the page cap) fails closed.
         page2["links"] = {"next": "https://api.appstoreconnect.apple.com/v1/next"}
-        with patch.dict(os.environ, CREDENTIALS), patch.object(train, "ios_review_sampling_builds", return_value=[]), patch.object(
-            train, "ios_phased_release", return_value=None
-        ), patch.object(train, "_sync_canary_builds", return_value=True) as sync:
-            held = train.promote_ios_beta(dry_run=True, asc=Mock(side_effect=lambda *args: (200, {"data": fake_asc(*args)})), rest_call=paged_rest)
-        self.assertIn("ios-beta=hold", held)
-        self.assertIn("exceeds", held)
-        sync.assert_not_called()
+        with self.assertRaisesRegex(train.TrainError, "exceeds"):
+            train.ios_beta_group_sampling_builds(paged_rest, "grp-discord")
 
     def test_held_changes_auto_halt_is_reported_as_queued_and_missing_notes_do_not_block_it(self):
         client = Mock()
@@ -3125,7 +3116,7 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         self.client.edits().tracks().update.assert_not_called()
         self.client.edits().commit.assert_not_called()
 
-    def test_completing_ios_rollout_keeps_installable_beta_builds_sampled(self):
+    def test_completing_ios_rollout_prunes_canary_to_review_builds_only(self):
         name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_REVIEW
         self.staged(name)
         self.production["releases"][-1]["versionCodes"] = ["1698"]
@@ -3144,10 +3135,10 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
             redirect_stdout(io.StringIO()),
         ):
             self.assertEqual(train.main([]), 0)
-        beta.assert_called_once()
+        beta.assert_not_called()
         ios_syncs = [c for c in sync.call_args_list if c.kwargs.get("platform") == "ios"]
         self.assertTrue(ios_syncs)
-        self.assertIn("1690", ios_syncs[0].args[0])
+        self.assertNotIn("1690", ios_syncs[0].args[0])
 
     def test_first_published_observation_starts_the_window_without_a_hop(self):
         name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_REVIEW
