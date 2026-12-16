@@ -434,7 +434,7 @@ def test_submit_with_context_logs_openrouter_404_and_in_flight_budget_without_tr
 
     set_validated_byok_keys({'openrouter': 'sk-or-byok-unit'}, 'uid_byok_executors')
     try:
-        for err, expected_class in ((workspace_err, 'byok_invalid_key'), (in_flight_err, 'byok_rate_limit')):
+        for err, expected_class in ((workspace_err, 'byok_route_unavailable'), (in_flight_err, 'byok_rate_limit')):
             caplog.clear()
             with caplog.at_level(logging.INFO, logger='utils.executors'):
                 future = submit_with_context(_test_executor, lambda e=err: (_ for _ in ()).throw(e))
