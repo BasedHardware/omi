@@ -12701,5 +12701,17 @@
     "syncDetailsOnDeviceOnly": "சாதனத்தில் மட்டுமே",
     "dreamReportExplainer": "Dream உங்கள் கணக்கைப் பின்புலத்தில் சுத்தம் செய்கிறது. உங்கள் உரையாடல்களில் உள்ள தட்டச்சுப் பிழைகளையும் தவறாகக் கேட்கப்பட்ட பெயர்களையும் சரிசெய்கிறது, நகல்களை ஒன்றிணைக்கிறது, மேலும் நீங்கள் பேசுவதை நினைவுகளாகவும் பரிந்துரைக்கப்பட்ட பணிகளாகவும் மாற்றுகிறது.",
     "dreamReportPassExplainer": "ஒவ்வொரு இயக்கமும் ஒரு சுற்று: கடந்த முறைக்குப் பிறகு உங்கள் கணக்கில் என்ன மாறியுள்ளது என்பதைச் சரிபார்க்கும் ஒரு சோதனை. Dream செய்யும் எந்த மாற்றத்தையும் நீங்கள் சமீபத்திய மாற்றங்களில் செயல்தவிர்க்கலாம்.",
-    "googleTasksDueDateOnly": "உங்கள் பணிகள் உங்கள் Google Tasks கணக்கிற்கு ஒத்திசைக்கப்படுகின்றன. Google Tasks நிலுவைத் தேதியை மட்டுமே வைத்திருக்கும், நேரத்தை அல்ல; எனவே Omi இன் சொந்த நினைவூட்டல்கள் நீங்கள் அமைத்த நேரத்தில் உங்களுக்கு இன்னும் எச்சரிக்கை அளிக்கும்."
+    "googleTasksDueDateOnly": "உங்கள் பணிகள் உங்கள் Google Tasks கணக்கிற்கு ஒத்திசைக்கப்படுகின்றன. Google Tasks நிலுவைத் தேதியை மட்டுமே வைத்திருக்கும், நேரத்தை அல்ல; எனவே Omi இன் சொந்த நினைவூட்டல்கள் நீங்கள் அமைத்த நேரத்தில் உங்களுக்கு இன்னும் எச்சரிக்கை அளிக்கும்.",
+    "phoneRecordingsPickerTitle": "On-device recordings",
+    "phoneRecordingsPickerHint": "Pick the recordings to transcribe in the cloud. Nothing is sent until you confirm.",
+    "phoneRecordingsSearch": "Search by day or time",
+    "phoneRecordingFromOmi": "From Omi",
+    "phoneRecordingsSelected": "{count, plural, =1{1 recording selected} other{{count} recordings selected}}",
+    "phoneRecordingsSendDuration": "Send {duration} to Cloud",
+    "phoneRecordingsSendTitle": "{count, plural, =1{Send 1 recording to the cloud?} other{Send {count} recordings to the cloud?}}",
+    "storageSavedBackupsTitle": "Saved conversation backups",
+    "storageSavedBackupsSubtitle": "Your conversations are already saved. Deleting these phone copies frees space, but any brief gaps on-device transcription missed can't be recovered.",
+    "storageDeleteBackups": "Delete backups from this phone",
+    "storageDeleteBackupsTitle": "Delete {duration} of conversation backups?",
+    "storageDeleteBackupsMessage": "Your saved conversations stay. Any brief gaps on-device transcription missed can't be recovered from these copies afterwards. Syncing pauses while they're deleted."
 }

@@ -40,6 +40,11 @@ Future<void> runStorageClear({
         l.storageDeletePendingMessage,
         l.delete,
       ),
+    StorageClearScope.savedBackups => (
+        l.storageDeleteBackupsTitle(dur(amounts.savedBackupSeconds)),
+        l.storageDeleteBackupsMessage,
+        l.delete,
+      ),
     StorageClearScope.all => (
         l.storageDeleteAllTitle(dur(amounts.allSeconds)),
         amounts.unuploadedCount > 0

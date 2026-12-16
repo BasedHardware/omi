@@ -5227,5 +5227,17 @@
     "syncDetailsOnDeviceOnly": "Chỉ trên thiết bị",
     "dreamReportExplainer": "Dream dọn dẹp tài khoản của bạn trong nền. Nó sửa các lỗi đánh máy và tên bị nghe nhầm trong cuộc trò chuyện của bạn, gộp các mục trùng lặp, và biến những gì bạn trao đổi thành kỷ niệm và các nhiệm vụ được đề xuất.",
     "dreamReportPassExplainer": "Mỗi lần chạy là một lượt: một lần kiểm tra những gì đã thay đổi trong tài khoản của bạn kể từ lần trước. Bạn có thể hoàn tác bất kỳ thay đổi nào mà Dream thực hiện trong phần Thay đổi gần đây.",
-    "googleTasksDueDateOnly": "Nhiệm vụ của bạn được đồng bộ với tài khoản Google Tasks của bạn. Google Tasks chỉ giữ ngày hết hạn chứ không giữ giờ, vì vậy lời nhắc riêng của Omi vẫn thông báo cho bạn vào giờ bạn đã đặt."
+    "googleTasksDueDateOnly": "Nhiệm vụ của bạn được đồng bộ với tài khoản Google Tasks của bạn. Google Tasks chỉ giữ ngày hết hạn chứ không giữ giờ, vì vậy lời nhắc riêng của Omi vẫn thông báo cho bạn vào giờ bạn đã đặt.",
+    "phoneRecordingsPickerTitle": "On-device recordings",
+    "phoneRecordingsPickerHint": "Pick the recordings to transcribe in the cloud. Nothing is sent until you confirm.",
+    "phoneRecordingsSearch": "Search by day or time",
+    "phoneRecordingFromOmi": "From Omi",
+    "phoneRecordingsSelected": "{count, plural, =1{1 recording selected} other{{count} recordings selected}}",
+    "phoneRecordingsSendDuration": "Send {duration} to Cloud",
+    "phoneRecordingsSendTitle": "{count, plural, =1{Send 1 recording to the cloud?} other{Send {count} recordings to the cloud?}}",
+    "storageSavedBackupsTitle": "Saved conversation backups",
+    "storageSavedBackupsSubtitle": "Your conversations are already saved. Deleting these phone copies frees space, but any brief gaps on-device transcription missed can't be recovered.",
+    "storageDeleteBackups": "Delete backups from this phone",
+    "storageDeleteBackupsTitle": "Delete {duration} of conversation backups?",
+    "storageDeleteBackupsMessage": "Your saved conversations stay. Any brief gaps on-device transcription missed can't be recovered from these copies afterwards. Syncing pauses while they're deleted."
 }

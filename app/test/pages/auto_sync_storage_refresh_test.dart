@@ -78,7 +78,10 @@ Future<void> _run(WidgetTester tester, StorageClearScope scope, _Sync sync, List
   final l = AppLocalizations.of(page);
   final confirm = switch (scope) {
     StorageClearScope.uploaded => l.storageFreeUpSpace,
-    StorageClearScope.notUploadedPhone || StorageClearScope.notUploadedOmi => l.delete,
+    StorageClearScope.notUploadedPhone ||
+    StorageClearScope.notUploadedOmi ||
+    StorageClearScope.savedBackups =>
+      l.delete,
     StorageClearScope.all => l.storageDeleteEverything,
   };
   await tester.tap(find.text(confirm).last);

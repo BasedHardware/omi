@@ -17499,4 +17499,63 @@ class AppLocalizationsBn extends AppLocalizations {
   @override
   String get googleTasksDueDateOnly =>
       'আপনার কাজগুলি আপনার Google Tasks অ্যাকাউন্টে সিঙ্ক হয়। Google Tasks শুধু শেষ তারিখ রাখে, সময় রাখে না, তাই Omi-র নিজস্ব রিমাইন্ডার আপনার সেট করা সময়েই আপনাকে মনে করিয়ে দেবে।';
+
+  @override
+  String get phoneRecordingsPickerTitle => 'On-device recordings';
+
+  @override
+  String get phoneRecordingsPickerHint =>
+      'Pick the recordings to transcribe in the cloud. Nothing is sent until you confirm.';
+
+  @override
+  String get phoneRecordingsSearch => 'Search by day or time';
+
+  @override
+  String get phoneRecordingFromOmi => 'From Omi';
+
+  @override
+  String phoneRecordingsSelected(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count recordings selected',
+      one: '1 recording selected',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneRecordingsSendDuration(String duration) {
+    return 'Send $duration to Cloud';
+  }
+
+  @override
+  String phoneRecordingsSendTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Send $count recordings to the cloud?',
+      one: 'Send 1 recording to the cloud?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get storageSavedBackupsTitle => 'Saved conversation backups';
+
+  @override
+  String get storageSavedBackupsSubtitle =>
+      'Your conversations are already saved. Deleting these phone copies frees space, but any brief gaps on-device transcription missed can\'t be recovered.';
+
+  @override
+  String get storageDeleteBackups => 'Delete backups from this phone';
+
+  @override
+  String storageDeleteBackupsTitle(String duration) {
+    return 'Delete $duration of conversation backups?';
+  }
+
+  @override
+  String get storageDeleteBackupsMessage =>
+      'Your saved conversations stay. Any brief gaps on-device transcription missed can\'t be recovered from these copies afterwards. Syncing pauses while they\'re deleted.';
 }

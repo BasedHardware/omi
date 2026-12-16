@@ -546,6 +546,7 @@ class _SyncPageState extends State<SyncPage> {
         onFreeUpSpace: () => clear(sheetContext, StorageClearScope.uploaded),
         onDeletePendingOnPhone: () => clear(sheetContext, StorageClearScope.notUploadedPhone),
         onDeletePendingOnOmi: () => clear(sheetContext, StorageClearScope.notUploadedOmi),
+        onDeleteSavedBackups: () => clear(sheetContext, StorageClearScope.savedBackups),
         onDeleteAll: () => clear(sheetContext, StorageClearScope.all),
       ),
     );

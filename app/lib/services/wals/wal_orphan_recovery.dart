@@ -468,8 +468,11 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
   /// Rows this phone may still upload. An `uploaded` row's bytes are already on the
   /// server, which owes only a verdict; corrupted and terminal rows never upload again.
   /// Counting them let a server-side processing backlog stop adoption for weeks.
-  int _orphanPendingCount() =>
-      [..._wals, ..._foreignWals, ..._retiredWals].where((w) => _orphanPressureStatuses.contains(w.status)).length;
+  /// Phone-only and user-held rows never upload on their own either: thousands of
+  /// on-device backups held the count at the cap and starved adoption.
+  int _orphanPendingCount() => [..._wals, ..._foreignWals, ..._retiredWals]
+      .where((w) => _orphanPressureStatuses.contains(w.status) && !w.onDeviceOnly && !w.holdForUser)
+      .length;
 
   void _emitOrphanRecovery(RecordingOrphanCensus? census, Map<String, int> skips, String result) {
     final summary = census?.summary['orphan_classification'] as Map?;

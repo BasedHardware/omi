@@ -5320,5 +5320,17 @@
     "syncDetailsOnDeviceOnly": "Csak az eszközön",
     "dreamReportExplainer": "A Dream rendbe teszi a fiókodat a háttérben. Kijavítja az elírásokat és a félrehallott neveket a beszélgetéseidben, összefésüli a duplikátumokat, és azokat a témákat, amelyekről beszélsz, emlékekké és javasolt feladatokká alakítja.",
     "dreamReportPassExplainer": "Minden futás egy ellenőrző kör: egyetlen áttekintés arról, mi változott a fiókodban az előző kör óta. A Dream által végrehajtott bármilyen módosítást visszavonhatsz a Legutóbbi változásokban.",
-    "googleTasksDueDateOnly": "A feladataid szinkronizálódnak a Google Tasks-fiókoddal. A Google Tasks megtartja a határidőt, de az időpontot nem, ezért az Omi saját emlékeztetői így is az általad beállított időpontban figyelmeztetnek."
+    "googleTasksDueDateOnly": "A feladataid szinkronizálódnak a Google Tasks-fiókoddal. A Google Tasks megtartja a határidőt, de az időpontot nem, ezért az Omi saját emlékeztetői így is az általad beállított időpontban figyelmeztetnek.",
+    "phoneRecordingsPickerTitle": "On-device recordings",
+    "phoneRecordingsPickerHint": "Pick the recordings to transcribe in the cloud. Nothing is sent until you confirm.",
+    "phoneRecordingsSearch": "Search by day or time",
+    "phoneRecordingFromOmi": "From Omi",
+    "phoneRecordingsSelected": "{count, plural, =1{1 recording selected} other{{count} recordings selected}}",
+    "phoneRecordingsSendDuration": "Send {duration} to Cloud",
+    "phoneRecordingsSendTitle": "{count, plural, =1{Send 1 recording to the cloud?} other{Send {count} recordings to the cloud?}}",
+    "storageSavedBackupsTitle": "Saved conversation backups",
+    "storageSavedBackupsSubtitle": "Your conversations are already saved. Deleting these phone copies frees space, but any brief gaps on-device transcription missed can't be recovered.",
+    "storageDeleteBackups": "Delete backups from this phone",
+    "storageDeleteBackupsTitle": "Delete {duration} of conversation backups?",
+    "storageDeleteBackupsMessage": "Your saved conversations stay. Any brief gaps on-device transcription missed can't be recovered from these copies afterwards. Syncing pauses while they're deleted."
 }
