@@ -276,8 +276,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     } else if (p.derivedWals.stalledUploadsAt().isNotEmpty) {
       title = l.deviceUploadsWaitingOnServer;
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
-      action = statusActionPill(l.syncDetailsTitle, OmiColors.accent,
-          () => showSyncDetailsSheet(context, onHowSyncingWorks: () => _showInfoSheet(context)));
+      // The card's permanent Sync details link below opens the same sheet.
     } else {
       // Backup copies of saved conversations alone are internal custody, not user work, so they
       // never hold back the synced claim (ruling David 2026-12-14). They stay on disk and upload.
@@ -880,7 +879,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     // Listed as synced, but the server produced no conversation from it.
     if (wal.serverHeld) return (OmiColors.textTertiary, context.l10n.transcriptionUnavailable);
     if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
-      return (OmiColors.textSecondary, context.l10n.syncDetailsTranscribing);
+      final label = walsAwaitServerConfirmation(block ?? [wal])
+          ? context.l10n.deviceUploadsWaitingOnServer
+          : context.l10n.syncDetailsTranscribing;
+      return (OmiColors.textSecondary, label);
     }
     // Kept for the owner's own upload: no automatic retry runs, so it never reads as retrying.
     final held = heldRowLabel(block ?? [wal], _held, context.l10n);

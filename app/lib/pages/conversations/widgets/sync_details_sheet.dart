@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/sync_state.dart';
+import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/wals/wal_syncs.dart';
@@ -68,6 +69,7 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
     final backupSeconds = amounts.checkingSeconds + sync.derivedWals.phoneBackupSeconds;
     final state = sync.syncState;
     final uploadedFiles = uploadsAwaitingResults(sync.uploadedWals);
+    final stalled = sync.derivedWals.stalledUploadsAt();
     String dur(int seconds) => OmiDuration.compact(seconds, l);
 
     final firmware = WalSyncs.resolveDiscoveryFirmware(
@@ -106,6 +108,9 @@ class _SyncDetailsSheetState extends State<SyncDetailsSheet> {
         dur(amounts.waitingOnPhoneSeconds)
       ),
       (l.syncDetailsTranscribing, dur(amounts.processingSeconds)),
+      // Uploads past their confirmation window are out of every amount above; count them apart.
+      if (stalled.isNotEmpty)
+        (l.deviceUploadsWaitingOnServer, l.captureRecordingsCount(groupRecordingBlocks(stalled).length)),
       if (sync.hasPhoneOnlyPending)
         (l.syncDetailsOnDeviceOnly, sync.phoneOnlyPendingSeconds > 0 ? dur(sync.phoneOnlyPendingSeconds) : l.unknown),
     ];

@@ -156,7 +156,10 @@ class WalListItem extends StatelessWidget {
     // Listed as synced, but the server produced no conversation from it.
     if (wal.serverHeld) return (OmiColors.textTertiary, l.transcriptionUnavailable);
     if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
-      return (OmiColors.textSecondary, l.syncDetailsTranscribing);
+      return (
+        OmiColors.textSecondary,
+        walsAwaitServerConfirmation(_members) ? l.deviceUploadsWaitingOnServer : l.syncDetailsTranscribing
+      );
     }
     if (wal.processing.isPhonePending) return (OmiColors.textTertiary, l.storageOnThisPhone);
     final state = wal.syncDisplayState;
@@ -812,7 +815,10 @@ class _SyncPageState extends State<SyncPage> {
       final label = switch (section) {
         RecordingSection.phone => l.storageOnThisPhone,
         RecordingSection.device => l.syncStatusOnDevice,
-        RecordingSection.processing => l.syncDetailsTranscribing,
+        // Every upload here past its confirmation window: the rows say so, and the heading agrees.
+        RecordingSection.processing => rows.every((r) => walsAwaitServerConfirmation(r.members))
+            ? l.deviceUploadsWaitingOnServer
+            : l.syncDetailsTranscribing,
         RecordingSection.backups => l.syncDetailsBeingChecked,
       };
       slivers.add(SliverToBoxAdapter(

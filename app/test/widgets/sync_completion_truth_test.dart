@@ -409,8 +409,11 @@ void main() {
           storage: WalStorage.disk);
       await _pump(tester, legacy ? const SyncPage() : const AutoSyncPage(), WalStatus.uploaded, recordings: [wal]);
       // Card header and per-row label share one predicate (stalledUploadsAt), so they share one meaning.
-      expect(find.text('Uploads waiting on the server'), findsOneWidget);
-      expect(find.text('Transcribing'), findsWidgets);
+      expect(find.text('Uploads waiting on the server'), findsNWidgets(2));
+      expect(find.text('Transcribing'), findsNothing);
+      // Classic names its section the same way; the multi-file card keeps one Sync details link, no pill.
+      if (legacy) expect(find.text('Uploads waiting on the server · 1'), findsOneWidget);
+      if (!legacy) expect(find.text('Sync details'), findsOneWidget);
       expect(find.text('Transcription unavailable'), findsNothing);
       expect(find.byType(OmiSpinner), findsNothing);
       expect(find.textContaining('Turning'), findsNothing);
@@ -418,6 +421,108 @@ void main() {
       expect(walDeletionAllowed(wal), isFalse);
     });
   }
+
+  for (final legacy in [false, true]) {
+    Wal upload(int offset, {bool fresh = false, bool held = false}) => Wal(
+          timerStart: 1790730000 + offset,
+          codec: BleAudioCodec.opus,
+          seconds: 60,
+          status: WalStatus.uploaded,
+          storage: WalStorage.disk,
+          device: 'phone',
+          uploadedAt: fresh ? DateTime.now().millisecondsSinceEpoch ~/ 1000 : 1790730100,
+          serverHeld: held,
+        );
+
+    testWidgets('a fresh upload in the same recording keeps Transcribing (legacy=$legacy)', (tester) async {
+      await _pump(tester, legacy ? const SyncPage() : const AutoSyncPage(), WalStatus.uploaded,
+          recordings: [upload(60, fresh: true), upload(0)]);
+      expect(find.text('Transcribing'), findsWidgets);
+      expect(find.text('Uploads waiting on the server'), findsNothing);
+    });
+
+    testWidgets('stalled and fresh recordings each keep their own label (legacy=$legacy)', (tester) async {
+      await _pump(tester, legacy ? const SyncPage() : const AutoSyncPage(), WalStatus.uploaded,
+          recordings: [upload(3600, fresh: true), upload(0)]);
+      expect(find.text('Transcribing'), findsWidgets);
+      expect(find.text('Uploads waiting on the server'), findsOneWidget);
+      // A mixed classic section keeps the transcribing heading.
+      if (legacy) expect(find.text('Transcribing · 2'), findsOneWidget);
+    });
+
+    testWidgets('a server-held result still reads as unavailable beside a stalled upload (legacy=$legacy)',
+        (tester) async {
+      await _pump(tester, legacy ? const SyncPage() : const AutoSyncPage(), WalStatus.uploaded,
+          recordings: [upload(3600, held: true), upload(0)]);
+      expect(find.text('Uploads waiting on the server'), findsWidgets);
+      expect(find.text('Transcribing'), findsNothing);
+    });
+  }
+
+  testWidgets('a failed piece outranks a stalled upload in the same recording', (tester) async {
+    final stale = Wal(
+        timerStart: 1790730060,
+        codec: BleAudioCodec.opus,
+        seconds: 60,
+        status: WalStatus.uploaded,
+        storage: WalStorage.disk,
+        device: 'phone',
+        uploadedAt: 1790730100);
+    final failed = Wal(
+        timerStart: 1790730000,
+        codec: BleAudioCodec.opus,
+        seconds: 60,
+        status: WalStatus.miss,
+        storage: WalStorage.disk,
+        device: 'phone',
+        retryCount: walMaxAutoRetries);
+    await _pump(tester, const AutoSyncPage(), WalStatus.uploaded, recordings: [stale, failed]);
+    final l = AppLocalizations.of(tester.element(find.byType(AutoSyncPage)));
+    expect(find.byKey(const Key('offline_sync_card_retry_attention')), findsOneWidget);
+    expect(find.text(l.deviceUploadsWaitingOnServer), findsNothing);
+  });
+
+  testWidgets('Sync details counts stalled recordings apart from the moving amounts', (tester) async {
+    Wal stale(int offset) => Wal(
+        timerStart: 1790730000 + offset,
+        codec: BleAudioCodec.opus,
+        seconds: 60,
+        status: WalStatus.uploaded,
+        storage: WalStorage.disk,
+        device: 'phone',
+        uploadedAt: 1790730100);
+    // Two files of one recording, as in the reproduction: one recording, not two.
+    await _pump(tester, const AutoSyncPage(), WalStatus.uploaded, recordings: [stale(60), stale(0)]);
+    final l = AppLocalizations.of(tester.element(find.byType(AutoSyncPage)));
+    await tester.tap(find.text(l.syncDetailsTitle));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    final sheet = find.byType(SyncDetailsSheet);
+    expect(find.descendant(of: sheet, matching: find.text(l.deviceUploadsWaitingOnServer)), findsOneWidget);
+    expect(find.descendant(of: sheet, matching: find.text(l.captureRecordingsCount(1))), findsOneWidget);
+    // Queue times stay truthful: nothing is transcribing.
+    expect(find.descendant(of: sheet, matching: find.text(l.syncDetailsTranscribing)), findsOneWidget);
+    expect(find.descendant(of: sheet, matching: find.text(OmiDuration.compact(0, l))), findsWidgets);
+  });
+
+  testWidgets('Sync details has no stalled line for a fresh upload', (tester) async {
+    await _pump(tester, const AutoSyncPage(), WalStatus.uploaded, recordings: [
+      Wal(
+          timerStart: 1790730000,
+          codec: BleAudioCodec.opus,
+          seconds: 60,
+          status: WalStatus.uploaded,
+          storage: WalStorage.disk,
+          device: 'phone',
+          uploadedAt: DateTime.now().millisecondsSinceEpoch ~/ 1000)
+    ]);
+    final l = AppLocalizations.of(tester.element(find.byType(AutoSyncPage)));
+    await tester.tap(find.text(l.syncDetailsTitle));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.descendant(of: find.byType(SyncDetailsSheet), matching: find.text(l.deviceUploadsWaitingOnServer)),
+        findsNothing);
+  });
 
   testWidgets('an expired upload cannot hide another recording Retry action', (tester) async {
     final stale = Wal(
