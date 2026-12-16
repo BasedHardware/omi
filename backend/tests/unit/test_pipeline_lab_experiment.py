@@ -312,7 +312,7 @@ def _overlay(tmp_path):
 
 def _run(tmp_path, launch, arms=('S1',), days=('2026-12-07',)):
     return experiment.run_experiment(
-        root=tmp_path, name='exp', plan=_plan(tmp_path, arms), days=list(days), budget_usd=0.1, launch=launch,
+        root=tmp_path, name='exp', plan=_plan(tmp_path, arms), days=list(days), budget_usd=1.0, launch=launch,
         log=lambda line: None,
     )  # fmt: skip
 

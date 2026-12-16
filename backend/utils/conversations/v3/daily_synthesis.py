@@ -326,7 +326,7 @@ def to_summary_fields(synthesis: Mapping[str, Any], episodes: Sequence[Any]) -> 
             {
                 'topic': tail[0]['topic'],
                 'emoji': tail[0]['emoji'],
-                'summary': '\n'.join([tail[0]['summary'], *(f"- {h['topic']}: {h['summary']}" for h in tail[1:])]),
+                'summary': '\n'.join([str(tail[0]['summary']), *(f"- {h['topic']}: {h['summary']}" for h in tail[1:])]),
                 'conversation_ids': [cid for h in tail for cid in h['conversation_ids']],
             }
         ]
