@@ -15,6 +15,11 @@ rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
 1. **Internal builds** (`mobile_internal_build.yml`): batched on `main` when
    `app/**` changes -> TestFlight Internal (iOS) and Google Play `internal`
    (Android, self-healing `changesNotSentForReview`).
+   A scheduled batch defers a platform with an equivalent Codemagic build
+   queued or building for less than two hours. The main source pin must be
+   an ancestor with unchanged `app/`, `codemagic.yaml` and `.github/scripts/`.
+   Only distribution evidence advances the baseline. A failed build can
+   retry on the next batch. Manual runs remain independent.
 2. **iOS review and release** (`mobile_daily_train.yml`, mode `ios-cycle`).
    At :17 and :47 UTC the train checks for the newest processed build and
    submits it for `MANUAL` release on the first eligible run. It promotes the
@@ -23,7 +28,7 @@ rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
    Apple review overlaps soak. The approved binary must pass admission before
    the train attaches a phase and requests release. An unfinished phase blocks
    normal submissions. A paused phase needs an operator.
-3. **The regular train** checks both stores at 01:30 and 13:30 UTC daily.
+3. **The regular train** checks both stores at 01:30, 07:30, 13:30 and 19:30 UTC.
    Android begins at 10% exposure. Active rollouts retain their observation
    windows. The iOS cycle and TestFlight soak still apply.
 4. **Rollout watch** checks every two hours. Both Codemagic dispatchers wait
@@ -464,7 +469,7 @@ expire or be bypassed with a train override.
 
 ### Ladder liveness and automatic brakes (SCA-6956)
 
-`mobile_rollout_watch.yml` runs every 2 hours independently of the twice-daily
+`mobile_rollout_watch.yml` runs every 2 hours independently of the regular
 production train (the legacy 26-hour cross-platform `LADDER FROZEN` coupling
 and `gate_freeze_override` input were retired under SCA-6956). On every tick,
 each active rollout is evaluated directly through `app/scripts/mobile_release_health.py`:

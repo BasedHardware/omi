@@ -3945,13 +3945,13 @@
       "budget_p50_minutes": 9,
       "display_name": "dispatch",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 51,
+      "expected_runs_per_day": 53,
       "if": "${{ !cancelled() && (github.event.schedule != '17,47 * * * *' || needs.cycle-check.outputs.idle == 'true') && vars.MOBILE_CONTROL_PLANE_DIRECT_GHA != 'true' }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": "cycle-check",
       "owner": "CI maintainers",
-      "rationale": "SCA-6956: Allow the former three trains plus 48 iOS polls per day on the Codemagic route. Busy polls yield before dispatch. The queue timeout is separate from median runtime.",
+      "rationale": "SCA-6956: Allow four store runs, one beta promotion and 48 iOS polls per day on the Codemagic route. Busy polls yield before dispatch. The queue timeout is separate from median runtime.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3963,13 +3963,13 @@
       "budget_p50_minutes": 2,
       "display_name": "run-direct",
       "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 51,
+      "expected_runs_per_day": 53,
       "if": "${{ !cancelled() && (github.event.schedule != '17,47 * * * *' || needs.cycle-check.outputs.idle == 'true') && vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'true' && github.ref == 'refs/heads/main' }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": "cycle-check",
       "owner": "CI maintainers",
-      "rationale": "SCA-6956: Allow the former three trains plus 48 iOS polls per day when direct execution replaces Codemagic. iOS-only polls skip Play setup.",
+      "rationale": "SCA-6956: Allow four store runs, one beta promotion and 48 iOS polls per day when direct execution replaces Codemagic. iOS-only polls skip Play setup.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -7677,14 +7677,14 @@
     "mobile_daily_train.yml": {
       "name": "Mobile daily train",
       "owner": "CI maintainers",
-      "rationale": "SCA-6956: reconcile processed and approved iOS builds twice hourly, retain daily beta and run the guarded store train twice daily, and allow a scoped urgent iOS declaration.",
+      "rationale": "SCA-6956: reconcile processed and approved iOS builds twice hourly, retain daily beta and run the guarded store train every six hours, and allow a scoped urgent iOS declaration.",
       "triggers": {
         "schedule": [
           {
             "cron": "17,47 * * * *"
           },
           {
-            "cron": "30 1,13 * * *"
+            "cron": "30 1,7,13,19 * * *"
           },
           {
             "cron": "0 14 * * *"
