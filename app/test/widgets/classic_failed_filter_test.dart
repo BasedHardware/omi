@@ -183,6 +183,36 @@ void main() {
     expect(find.text('No failed recordings'), findsNothing);
   });
 
+  testWidgets('Failed separates unreadable audio from a retryable sibling in place', (tester) async {
+    final older = _exhausted(0), newest = _exhausted(60);
+    final sync = await _pump(tester, [older, newest]);
+    await tester.tap(_chip('Failed  1'));
+    await tester.pumpAndSettle();
+
+    WalListItem rowFor(String action) =>
+        tester.widget<WalListItem>(find.ancestor(of: find.text(action), matching: find.byType(WalListItem)));
+    expect(rowFor('Try Again').recording!.members, unorderedEquals([older, newest]));
+    expect(find.text('Delete'), findsNothing);
+
+    final attention = sync.attentionWals;
+    newest.syncSpeedKBps = 12;
+    sync.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(sync.attentionWals, same(attention));
+
+    newest.markCorrupted();
+    sync.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.text('Needs attention · 2 recordings'), findsOneWidget);
+    expect(_chip('Failed  2'), findsOneWidget);
+    expect(rowFor('Try Again').recording!.members, [older]);
+    expect(rowFor('Delete').recording!.members, [newest]);
+
+    await tester.tap(find.textContaining('Pending'));
+    await tester.pumpAndSettle();
+    expect(rowFor('Try Again').recording!.members, [older]);
+  });
+
   testWidgets('a retry, a fresh failure and an account change refresh Failed live', (tester) async {
     final failed = _exhausted(0);
     final waiting = _file(3600);
