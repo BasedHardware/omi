@@ -17522,32 +17522,32 @@ class AppLocalizationsSr extends AppLocalizations {
       'Ваши задаци се синхронизују са вашим Google Tasks налогом. Google Tasks задржава датум доспећа, али не и време, тако да сопствени подсетници Omi и даље обавештавају у време које сте задали.';
 
   @override
-  String get phoneRecordingsPickerTitle => 'On-device recordings';
+  String get phoneRecordingsPickerTitle => 'Снимци на уређају';
 
   @override
   String get phoneRecordingsPickerHint =>
-      'Pick the recordings to transcribe in the cloud. Nothing is sent until you confirm.';
+      'Изаберите снимке за преписивање у облаку. Док не потврдите, ништа се не шаље.';
 
   @override
-  String get phoneRecordingsSearch => 'Search by day or time';
+  String get phoneRecordingsSearch => 'Претрага по дану или времену';
 
   @override
-  String get phoneRecordingFromOmi => 'From Omi';
+  String get phoneRecordingFromOmi => 'Са Omi';
 
   @override
   String phoneRecordingsSelected(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count recordings selected',
-      one: '1 recording selected',
+      other: 'Изабраних снимака: $count',
+      one: 'Изабран 1 снимак',
     );
     return '$_temp0';
   }
 
   @override
   String phoneRecordingsSendDuration(String duration) {
-    return 'Send $duration to Cloud';
+    return 'Пошаљи $duration у облак';
   }
 
   @override
@@ -17555,33 +17555,33 @@ class AppLocalizationsSr extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Send $count recordings to the cloud?',
-      one: 'Send 1 recording to the cloud?',
+      other: 'Пошаљи снимке ($count) у облак?',
+      one: 'Пошаљи 1 снимак у облак?',
     );
     return '$_temp0';
   }
 
   @override
-  String get storageSavedBackupsTitle => 'Saved conversation backups';
+  String get storageSavedBackupsTitle => 'Сачуване резервне копије разговора';
 
   @override
   String get storageSavedBackupsSubtitle =>
-      'Your conversations are already saved. Deleting these phone copies frees space, but any brief gaps on-device transcription missed can\'t be recovered.';
+      'Ваши разговори су већ сачувани. Брисање ових копија на телефону ослобађа простор, али кратке празнине које препис на уређају није обухватио неће моћи да се врате.';
 
   @override
-  String get storageDeleteBackups => 'Delete backups from this phone';
+  String get storageDeleteBackups => 'Обриши резервне копије са овог телефона';
 
   @override
   String storageDeleteBackupsTitle(String duration) {
-    return 'Delete $duration of conversation backups?';
+    return 'Обрисати резервне копије разговора ($duration)?';
   }
 
   @override
   String get storageDeleteBackupsMessage =>
-      'Your saved conversations stay. Any brief gaps on-device transcription missed can\'t be recovered from these copies afterwards. Syncing pauses while they\'re deleted.';
+      'Сачувани разговори остају. Кратке празнине које препис на уређају није обухватио касније неће моћи да се врате из ових копија. Синхронизација се привремено зауставља док се копије бришу.';
 
   @override
   String storageDeleteAllBackupsNote(String duration) {
-    return 'Also deletes $duration of saved conversation backups. Any brief gaps on-device transcription missed can\'t be recovered afterwards.';
+    return 'Овиме се бришу и сачуване резервне копије разговора ($duration). Кратке празнине које препис на уређају није обухватио касније неће моћи да се врате.';
   }
 }

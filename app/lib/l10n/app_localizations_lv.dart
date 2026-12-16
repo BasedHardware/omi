@@ -17549,32 +17549,32 @@ class AppLocalizationsLv extends AppLocalizations {
       'Jūsu uzdevumi tiek sinhronizēti ar jūsu Google Tasks kontu. Google Tasks saglabā termiņa datumu, bet ne laiku, tāpēc Omi paša atgādinājumi jūs tomēr brīdinās jūsu iestatītajā laikā.';
 
   @override
-  String get phoneRecordingsPickerTitle => 'On-device recordings';
+  String get phoneRecordingsPickerTitle => 'Ieraksti ierīcē';
 
   @override
   String get phoneRecordingsPickerHint =>
-      'Pick the recordings to transcribe in the cloud. Nothing is sent until you confirm.';
+      'Izvēlieties ierakstus, ko transkribēt mākonī. Nekas netiks nosūtīts, kamēr neapstiprināsit.';
 
   @override
-  String get phoneRecordingsSearch => 'Search by day or time';
+  String get phoneRecordingsSearch => 'Meklēt pēc dienas vai laika';
 
   @override
-  String get phoneRecordingFromOmi => 'From Omi';
+  String get phoneRecordingFromOmi => 'No Omi';
 
   @override
   String phoneRecordingsSelected(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count recordings selected',
-      one: '1 recording selected',
+      other: 'Atlasīti $count ieraksti',
+      one: 'Atlasīts 1 ieraksts',
     );
     return '$_temp0';
   }
 
   @override
   String phoneRecordingsSendDuration(String duration) {
-    return 'Send $duration to Cloud';
+    return 'Sūtīt $duration uz mākoni';
   }
 
   @override
@@ -17582,33 +17582,33 @@ class AppLocalizationsLv extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Send $count recordings to the cloud?',
-      one: 'Send 1 recording to the cloud?',
+      other: 'Sūtīt $count ierakstus uz mākoni?',
+      one: 'Sūtīt 1 ierakstu uz mākoni?',
     );
     return '$_temp0';
   }
 
   @override
-  String get storageSavedBackupsTitle => 'Saved conversation backups';
+  String get storageSavedBackupsTitle => 'Saglabāto sarunu dublējumi';
 
   @override
   String get storageSavedBackupsSubtitle =>
-      'Your conversations are already saved. Deleting these phone copies frees space, but any brief gaps on-device transcription missed can\'t be recovered.';
+      'Jūsu sarunas jau ir saglabātas. Izdzēšot šīs tālruņa kopijas, tiks atbrīvota vieta, bet īsos posmus, ko izlaida ierīces transkribēšana, atjaunot nevarēs.';
 
   @override
-  String get storageDeleteBackups => 'Delete backups from this phone';
+  String get storageDeleteBackups => 'Dzēst dublējumus no šī tālruņa';
 
   @override
   String storageDeleteBackupsTitle(String duration) {
-    return 'Delete $duration of conversation backups?';
+    return 'Dzēst $duration sarunu dublējumu?';
   }
 
   @override
   String get storageDeleteBackupsMessage =>
-      'Your saved conversations stay. Any brief gaps on-device transcription missed can\'t be recovered from these copies afterwards. Syncing pauses while they\'re deleted.';
+      'Saglabātās sarunas paliek. Īsos posmus, ko izlaida ierīces transkribēšana, pēc tam no šīm kopijām atjaunot nevarēs. Kamēr tie tiek dzēsti, sinhronizācija tiek apturēta.';
 
   @override
   String storageDeleteAllBackupsNote(String duration) {
-    return 'Also deletes $duration of saved conversation backups. Any brief gaps on-device transcription missed can\'t be recovered afterwards.';
+    return 'Tiek izdzēsti arī $duration saglabāto sarunu dublējumu. Īsos posmus, ko izlaida ierīces transkribēšana, vēlāk atjaunot nevarēs.';
   }
 }

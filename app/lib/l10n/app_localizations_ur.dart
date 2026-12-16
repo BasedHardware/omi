@@ -17530,32 +17530,32 @@ class AppLocalizationsUr extends AppLocalizations {
       'آپ کے کام آپ کے Google Tasks اکاؤنٹ میں ہم وقت ہوتے ہیں۔ Google Tasks آخری تاریخ تو رکھتا ہے مگر وقت نہیں، اس لیے Omi کی اپنی یاد دہانیاں بھی آپ کو آپ کے مقرر کردہ وقت پر خبردار کرتی رہیں گی۔';
 
   @override
-  String get phoneRecordingsPickerTitle => 'On-device recordings';
+  String get phoneRecordingsPickerTitle => 'ڈیوائس پر ریکارڈنگز';
 
   @override
   String get phoneRecordingsPickerHint =>
-      'Pick the recordings to transcribe in the cloud. Nothing is sent until you confirm.';
+      'کلاؤڈ پر ٹرانسکرائب کرنے کے لیے ریکارڈنگز منتخب کریں۔ آپ کی تصدیق سے پہلے کچھ بھی نہیں بھیجا جائے گا۔';
 
   @override
-  String get phoneRecordingsSearch => 'Search by day or time';
+  String get phoneRecordingsSearch => 'دن یا وقت سے تلاش کریں';
 
   @override
-  String get phoneRecordingFromOmi => 'From Omi';
+  String get phoneRecordingFromOmi => 'Omi سے';
 
   @override
   String phoneRecordingsSelected(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count recordings selected',
-      one: '1 recording selected',
+      other: '$count ریکارڈنگز منتخب ہیں',
+      one: '1 ریکارڈنگ منتخب ہے',
     );
     return '$_temp0';
   }
 
   @override
   String phoneRecordingsSendDuration(String duration) {
-    return 'Send $duration to Cloud';
+    return '$duration کلاؤڈ پر بھیجیں';
   }
 
   @override
@@ -17563,33 +17563,33 @@ class AppLocalizationsUr extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Send $count recordings to the cloud?',
-      one: 'Send 1 recording to the cloud?',
+      other: 'کیا $count ریکارڈنگز کلاؤڈ پر بھیجی جائیں؟',
+      one: 'کیا 1 ریکارڈنگ کلاؤڈ پر بھیجی جائے؟',
     );
     return '$_temp0';
   }
 
   @override
-  String get storageSavedBackupsTitle => 'Saved conversation backups';
+  String get storageSavedBackupsTitle => 'محفوظ شدہ بات چیت کے بیک اپ';
 
   @override
   String get storageSavedBackupsSubtitle =>
-      'Your conversations are already saved. Deleting these phone copies frees space, but any brief gaps on-device transcription missed can\'t be recovered.';
+      'آپ کی بات چیتیں پہلے ہی محفوظ ہیں۔ فون پر موجود یہ کاپیاں حذف کرنے سے جگہ خالی ہو جائے گی، لیکن ڈیوائس ٹرانسکرپشن سے چھوٹ جانے والے مختصر وقفے دوبارہ حاصل نہیں ہو سکتے۔';
 
   @override
-  String get storageDeleteBackups => 'Delete backups from this phone';
+  String get storageDeleteBackups => 'اس فون سے بیک اپ حذف کریں';
 
   @override
   String storageDeleteBackupsTitle(String duration) {
-    return 'Delete $duration of conversation backups?';
+    return 'کیا $duration بات چیت کے بیک اپ حذف کریں؟';
   }
 
   @override
   String get storageDeleteBackupsMessage =>
-      'Your saved conversations stay. Any brief gaps on-device transcription missed can\'t be recovered from these copies afterwards. Syncing pauses while they\'re deleted.';
+      'آپ کی محفوظ شدہ بات چیتیں ویسے ہی رہیں گی۔ ڈیوائس ٹرانسکرپشن سے چھوٹ جانے والے مختصر وقفے اس کے بعد ان کاپیوں سے دوبارہ حاصل نہیں ہو سکتے۔ حذف کیے جانے کے دوران سنکنگ رک جائے گی۔';
 
   @override
   String storageDeleteAllBackupsNote(String duration) {
-    return 'Also deletes $duration of saved conversation backups. Any brief gaps on-device transcription missed can\'t be recovered afterwards.';
+    return 'محفوظ شدہ بات چیت کے $duration بیک اپ بھی حذف ہو جائیں گے۔ ڈیوائس ٹرانسکرپشن سے چھوٹ جانے والے مختصر وقفے اس کے بعد دوبارہ حاصل نہیں ہو سکتے۔';
   }
 }

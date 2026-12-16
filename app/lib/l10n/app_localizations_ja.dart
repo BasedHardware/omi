@@ -17245,32 +17245,31 @@ class AppLocalizationsJa extends AppLocalizations {
       'タスクはGoogle Tasksアカウントに同期されます。Google Tasksは期日は保持しますが時刻は保持しないため、設定した時刻にはOmi自身のリマインダーが通知します。';
 
   @override
-  String get phoneRecordingsPickerTitle => 'On-device recordings';
+  String get phoneRecordingsPickerTitle => '端末内の録音';
 
   @override
-  String get phoneRecordingsPickerHint =>
-      'Pick the recordings to transcribe in the cloud. Nothing is sent until you confirm.';
+  String get phoneRecordingsPickerHint => 'クラウドで文字起こしする録音を選択してください。確定するまで何も送信されません。';
 
   @override
-  String get phoneRecordingsSearch => 'Search by day or time';
+  String get phoneRecordingsSearch => '日付や時刻で検索';
 
   @override
-  String get phoneRecordingFromOmi => 'From Omi';
+  String get phoneRecordingFromOmi => 'Omiから';
 
   @override
   String phoneRecordingsSelected(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count recordings selected',
-      one: '1 recording selected',
+      other: '$count件の録音を選択中',
+      one: '1件の録音を選択中',
     );
     return '$_temp0';
   }
 
   @override
   String phoneRecordingsSendDuration(String duration) {
-    return 'Send $duration to Cloud';
+    return '$durationをクラウドに送信';
   }
 
   @override
@@ -17278,33 +17277,32 @@ class AppLocalizationsJa extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Send $count recordings to the cloud?',
-      one: 'Send 1 recording to the cloud?',
+      other: '$count件の録音をクラウドに送信しますか？',
+      one: '1件の録音をクラウドに送信しますか？',
     );
     return '$_temp0';
   }
 
   @override
-  String get storageSavedBackupsTitle => 'Saved conversation backups';
+  String get storageSavedBackupsTitle => '保存済み会話のバックアップ';
 
   @override
-  String get storageSavedBackupsSubtitle =>
-      'Your conversations are already saved. Deleting these phone copies frees space, but any brief gaps on-device transcription missed can\'t be recovered.';
+  String get storageSavedBackupsSubtitle => '会話はすでに保存されています。これらの端末内コピーを削除すると容量を解放できますが、端末内の文字起こしで取りこぼした短い区間は復元できません。';
 
   @override
-  String get storageDeleteBackups => 'Delete backups from this phone';
+  String get storageDeleteBackups => 'この端末からバックアップを削除';
 
   @override
   String storageDeleteBackupsTitle(String duration) {
-    return 'Delete $duration of conversation backups?';
+    return '会話バックアップ（$duration）を削除しますか？';
   }
 
   @override
   String get storageDeleteBackupsMessage =>
-      'Your saved conversations stay. Any brief gaps on-device transcription missed can\'t be recovered from these copies afterwards. Syncing pauses while they\'re deleted.';
+      '保存済みの会話はそのまま残ります。端末内の文字起こしで取りこぼした短い区間は、削除後にこれらのコピーから復元できません。削除の間、同期は一時停止されます。';
 
   @override
   String storageDeleteAllBackupsNote(String duration) {
-    return 'Also deletes $duration of saved conversation backups. Any brief gaps on-device transcription missed can\'t be recovered afterwards.';
+    return '保存済み会話のバックアップ（$duration）も削除されます。端末内の文字起こしで取りこぼした短い区間は後から復元できません。';
   }
 }

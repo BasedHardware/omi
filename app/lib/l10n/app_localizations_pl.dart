@@ -17568,32 +17568,32 @@ class AppLocalizationsPl extends AppLocalizations {
       'Twoje zadania są synchronizowane z Twoim kontem Google Tasks. Google Tasks zachowuje termin, ale nie godzinę, dzięki czemu własne przypomnienia Omi nadal powiadomią Cię o ustalonej godzinie.';
 
   @override
-  String get phoneRecordingsPickerTitle => 'On-device recordings';
+  String get phoneRecordingsPickerTitle => 'Nagrania na urządzeniu';
 
   @override
   String get phoneRecordingsPickerHint =>
-      'Pick the recordings to transcribe in the cloud. Nothing is sent until you confirm.';
+      'Wybierz nagrania do transkrypcji w chmurze. Nic nie zostanie wysłane, dopóki nie potwierdzisz.';
 
   @override
-  String get phoneRecordingsSearch => 'Search by day or time';
+  String get phoneRecordingsSearch => 'Szukaj według dnia lub godziny';
 
   @override
-  String get phoneRecordingFromOmi => 'From Omi';
+  String get phoneRecordingFromOmi => 'Z Omi';
 
   @override
   String phoneRecordingsSelected(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count recordings selected',
-      one: '1 recording selected',
+      other: 'Wybrano nagrań: $count',
+      one: 'Wybrano 1 nagranie',
     );
     return '$_temp0';
   }
 
   @override
   String phoneRecordingsSendDuration(String duration) {
-    return 'Send $duration to Cloud';
+    return 'Wyślij $duration do chmury';
   }
 
   @override
@@ -17601,33 +17601,33 @@ class AppLocalizationsPl extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Send $count recordings to the cloud?',
-      one: 'Send 1 recording to the cloud?',
+      other: 'Wysłać nagrania ($count) do chmury?',
+      one: 'Wysłać 1 nagranie do chmury?',
     );
     return '$_temp0';
   }
 
   @override
-  String get storageSavedBackupsTitle => 'Saved conversation backups';
+  String get storageSavedBackupsTitle => 'Zapisane kopie rozmów';
 
   @override
   String get storageSavedBackupsSubtitle =>
-      'Your conversations are already saved. Deleting these phone copies frees space, but any brief gaps on-device transcription missed can\'t be recovered.';
+      'Twoje rozmowy są już zapisane. Usunięcie tych kopii na telefonie zwolni miejsce, ale krótkich luk, których transkrypcja na urządzeniu nie uchwyciła, nie będzie można odzyskać.';
 
   @override
-  String get storageDeleteBackups => 'Delete backups from this phone';
+  String get storageDeleteBackups => 'Usuń kopie z tego telefonu';
 
   @override
   String storageDeleteBackupsTitle(String duration) {
-    return 'Delete $duration of conversation backups?';
+    return 'Usunąć kopie rozmów ($duration)?';
   }
 
   @override
   String get storageDeleteBackupsMessage =>
-      'Your saved conversations stay. Any brief gaps on-device transcription missed can\'t be recovered from these copies afterwards. Syncing pauses while they\'re deleted.';
+      'Twoje zapisane rozmowy pozostaną. Krótkich luk, których transkrypcja na urządzeniu nie uchwyciła, nie będzie można już odzyskać z tych kopii. Synchronizacja jest wstrzymywana na czas usuwania.';
 
   @override
   String storageDeleteAllBackupsNote(String duration) {
-    return 'Also deletes $duration of saved conversation backups. Any brief gaps on-device transcription missed can\'t be recovered afterwards.';
+    return 'Spowoduje to również usunięcie zapisanych kopii rozmów ($duration). Krótkich luk, których transkrypcja na urządzeniu nie uchwyciła, nie będzie można już odzyskać.';
   }
 }
