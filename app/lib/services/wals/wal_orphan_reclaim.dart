@@ -220,9 +220,10 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
           intents[file] = entry;
         }
         await checkpoint();
-        // Flag reads, journal writes and pacing never occupy the capture queue.
-        if (!await permitted()) return;
+        // Journal writes and pacing never occupy the capture queue. Refresh
+        // the resolved flag after any queue wait, immediately before commit.
         await _enqueueBuffer(() async {
+          if (!await permitted()) return;
           for (final file in batch) {
             String? changed() {
               if (fence() case final reason?) return reason;

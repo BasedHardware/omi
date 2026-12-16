@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/local_audio_retention.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -312,6 +313,26 @@ void main() {
       expect(await sync.enforceSyncedCopyRetentionForTesting(), 2);
       expect(sync.testWals, [fresh, confirmed], reason: 'Always keeps confirmed audio, never stale copies');
       expect(File('${documents.path}/pc_old.bin').existsSync(), isFalse);
+    });
+
+    test('a pending receipt protects an indexed copy until retirement', () async {
+      final row = _wal(8);
+      final id = LiveWalReceipt.newId();
+      final name = LiveWalReceipt.uniqueName('audio_device_opus_16000_1_fs160_${row.timerStart}.bin', id);
+      row
+        ..filePath = name
+        ..liveFileWriteId = id;
+      final file = await File('${documents.path}/$name').writeAsBytes([7]);
+      final receipts = await LiveWalReceipt.directory(documents).create();
+      final pending = await File('${receipts.path}/$name.json').writeAsString('{}');
+      final ledger = LocalWalSyncImpl(_Listener(), persistWals: (_) async {}, existingRetentionOff: () async => false)
+        ..testWals = [row];
+      expect(await ledger.applySyncedCopyRetention(), 0);
+      expect(await file.exists(), isTrue);
+      await pending.delete();
+      expect(await ledger.applySyncedCopyRetention(), 1);
+      expect(await file.exists(), isFalse);
+      expect(row.custodyPath, isEmpty);
     });
 
     for (final flag in ['true', 'absent', 'unreadable', 'false']) {

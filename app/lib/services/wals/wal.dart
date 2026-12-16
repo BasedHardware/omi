@@ -172,7 +172,7 @@ class WalStats {
 
 class Wal implements CustodyIndexRow {
   @override
-  String get custodyPath => filePath ?? getFileName();
+  String get custodyPath => audioReclaimed ? '' : filePath ?? getFileName();
 
   /// Runtime ordinal from a validated index load, used to seed the index owner
   /// without sending or serializing the unchanged history back to it.

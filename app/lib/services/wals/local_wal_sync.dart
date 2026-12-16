@@ -2819,7 +2819,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     if (prefs.unlimitedLocalStorageEnabled) return removed;
     final recent = prefs.localAudioRetention == SharedPreferencesUtil.localAudioRecent;
     if (recent && !_retentionV2Off) return removed + await _applyRecentAudioRetention();
-    final existing = !recent && await OrphanAudioReclaimPolicy.existingRetentionEnabled(read: _existingRetentionOff);
+    final existing = !recent && await ExistingSyncedAudioRetention.enabled(read: _existingRetentionOff);
     if (!_isCurrent(generation) || prefs.uid != uid || prefs.unlimitedLocalStorageEnabled) return removed;
     if (existing) {
       return removed +
@@ -2900,7 +2900,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     try {
       for (var start = 0; start < candidates.length; start += orphanReclaimBatchSize) {
         if (start != 0) await Future<void>.delayed(const Duration(milliseconds: 16));
-        if (!allowed() || !await OrphanAudioReclaimPolicy.existingRetentionEnabled(read: _existingRetentionOff)) break;
+        if (!allowed() || !await ExistingSyncedAudioRetention.enabled(read: _existingRetentionOff)) break;
         void unlink() {
           for (final (wal, original) in candidates.skip(start).take(orphanReclaimBatchSize)) {
             if (!allowed() || revision != _retentionRevision) return;
