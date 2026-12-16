@@ -80,11 +80,11 @@ PROVIDER_IDLE_SECONDS = 20.0
 IDLE_SECONDS = 600.0
 RECEIVE_POLL_SECONDS = 1.0
 MAX_ACCOUNT_SESSIONS = 3
-SLOT_TTL_SECONDS = 60
-SLOT_RENEW_SECONDS = 20
-SLOT_CLOSE_MARGIN_SECONDS = 15
-SLOT_REPLACEMENT_POLL_SECONDS = 2
 SLOT_HANDOFF_SECONDS = 8
+# An abandoned slot must expire within one reconnect, leaving time for the next poll.
+SLOT_TTL_SECONDS = SLOT_HANDOFF_SECONDS - 1
+SLOT_RENEW_SECONDS = 2
+SLOT_CLOSE_MARGIN_SECONDS = 3  # Allow the two-second provider abort to finish before expiry.
 # Each active slot has a companion reservation. A reconnect reserves its own
 # install's slot and waits for provider cleanup before claiming it.
 _SLOT_ADMIT = """
@@ -117,7 +117,6 @@ _SLOT_UPDATE = """
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
 if ARGV[2] == '0' then return redis.call('DEL', KEYS[1]) end
 if redis.call('EXISTS', KEYS[2]) == 1 then return -1 end
-if ARGV[2] == 'check' then return 1 end
 return redis.call('EXPIRE', KEYS[1], ARGV[2])
 """
 # A stream that was asked to finish is given this long to deliver its last words before it is cut.
@@ -541,28 +540,22 @@ async def _watch_account_slot(
     redis: Any, key: str, pending: str, token: str, deadline: asyncio.Timeout, session: LiveWordsSession
 ) -> None:
     loop = asyncio.get_running_loop()
-    renew_at = loop.time() + SLOT_RENEW_SECONDS
     while True:
-        await asyncio.sleep(SLOT_REPLACEMENT_POLL_SECONDS)
+        await asyncio.sleep(SLOT_RENEW_SECONDS)
         started = loop.time()
-        renew = started >= renew_at
         try:
             async with asyncio.timeout(3):
-                result = await redis.eval(_SLOT_UPDATE, 2, key, pending, token, SLOT_TTL_SECONDS if renew else 'check')
+                result = await redis.eval(_SLOT_UPDATE, 2, key, pending, token, SLOT_TTL_SECONDS)
         except Exception as error:
             logger.warning('live words slot check failed type=%s', type(error).__name__)
-            if renew:
-                return  # The existing deadline closes the stream before the slot expires.
-            continue
+            return  # The existing deadline closes the stream before the slot expires.
         if result == -1:
             session.stop('replaced')
             return
         if result == 0:
             deadline.reschedule(loop.time())
             return
-        if renew:
-            deadline.reschedule(started + SLOT_TTL_SECONDS - SLOT_CLOSE_MARGIN_SECONDS)
-            renew_at = started + SLOT_RENEW_SECONDS
+        deadline.reschedule(started + SLOT_TTL_SECONDS - SLOT_CLOSE_MARGIN_SECONDS)
 
 
 async def _release_account_slot(redis: Any, key: str, token: str) -> None:

@@ -197,7 +197,7 @@ async def test_opus_frames_are_decoded_and_a_bad_frame_is_skipped(h, monkeypatch
 
 @pytest.mark.parametrize('other_replica', [False, True])
 async def test_an_install_can_reconnect_at_the_account_limit_after_cleanup(h, monkeypatch, other_replica):
-    monkeypatch.setattr(module, 'SLOT_REPLACEMENT_POLL_SECONDS', 0.02)
+    monkeypatch.setattr(module, 'SLOT_RENEW_SECONDS', 0.02)
     phones = [Phone(install) for install in ('abc', 'other', 'third')]
     tasks = [start(phone) for phone in phones]
     finishing, cleaned = asyncio.Event(), asyncio.Event()
@@ -261,8 +261,37 @@ async def test_device_and_platform_changes_share_one_account_limit(h):
     assert module._sessions == {}
 
 
+async def test_reconnect_survives_a_missed_release_within_one_handoff(h, monkeypatch):
+    first = Phone()
+    with monkeypatch.context() as patch:
+        patch.setattr(module, '_release_account_slot', AsyncMock())
+        task = start(first)
+        try:
+            await until(lambda: first.accepted)
+        finally:
+            first.leave()
+            await asyncio.wait_for(task, timeout=1)
+
+    redis = await module.get_async_redis_client()
+    (slot,) = await redis.keys('live_words:account_slot:*')
+    owner = await redis.get(slot)
+    other = Phone('other')
+    active = start(other)
+    reconnect = Phone()
+    task = start(reconnect)
+    try:
+        await until(lambda: reconnect.accepted or task.done(), timeout=module.SLOT_HANDOFF_SECONDS + 1)
+        assert reconnect.accepted
+        assert await redis.get(slot) not in (None, owner)
+        assert other.accepted and not active.done()
+    finally:
+        other.leave()
+        reconnect.leave()
+        await asyncio.wait_for(asyncio.gather(active, task), timeout=1)
+
+
 async def test_losing_the_slot_closes_the_stream_without_removing_its_new_owner(h, monkeypatch):
-    monkeypatch.setattr(module, 'SLOT_REPLACEMENT_POLL_SECONDS', 0.02)
+    monkeypatch.setattr(module, 'SLOT_RENEW_SECONDS', 0.02)
     phone = Phone()
     task = start(phone)
     try:
