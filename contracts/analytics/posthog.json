@@ -5276,6 +5276,54 @@
    "identified": true,
    "purpose": "product",
    "note": "SCA-3665: was kept at 100% by the deleted keep-list marker auto-keep; no saved insight or repo reader, so it takes the 2% default sample. 2026-12-15 24h HogQL (raw = untagged + tagged x 100 / omi_sample_pct)."
+  },
+  "Subscription Auto Monthly Assigned": {
+   "est_events_per_day": 3,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "mux:wear-ops/server.sql"
+   ],
+   "note": "SCA-3665: 3 rows in 24h, 3 in 7d to 2026-12-16T17:33Z (HogQL, all identified and unsampled). Use the higher of the last day and the rounded-up 7d daily mean."
+  },
+  "Subscription Yearly Switch Failed": {
+   "est_events_per_day": 1,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/subscription-funnel.sql",
+    "mux:wear-ops/switches.sql"
+   ],
+   "note": "SCA-3665: 0 rows in 24h, 4 in 7d to 2026-12-16T17:33Z (HogQL, all identified and unsampled). Use the higher of the last day and the rounded-up 7d daily mean."
+  },
+  "Wear Morning Push Experiment Result": {
+   "est_events_per_day": 422,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "mux:wear-ops/starter-readout/delivery.sql",
+    "mux:wear-ops/starter-readout/cadence.sql"
+   ],
+   "note": "SCA-3665: 422 rows in 24h, 422 in 7d to 2026-12-16T17:33Z (HogQL, all identified and unsampled). Use the higher of the last day and the rounded-up 7d daily mean."
+  },
+  "wear_starter_email_experiment_delivered": {
+   "est_events_per_day": 5,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "mux:wear-ops/starter-readout/delivery.sql"
+   ],
+   "note": "SCA-3665: 5 rows in 24h, 5 in 7d to 2026-12-16T17:33Z (HogQL, all identified and unsampled). Use the higher of the last day and the rounded-up 7d daily mean."
+  },
+  "wear_starter_email_experiment_sent": {
+   "est_events_per_day": 5,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "mux:wear-ops/starter-readout/delivery.sql",
+    "mux:wear-ops/starter-readout/cadence.sql"
+   ],
+   "note": "SCA-3665: 5 rows in 24h, 5 in 7d to 2026-12-16T17:33Z (HogQL, all identified and unsampled). Use the higher of the last day and the rounded-up 7d daily mean."
   }
  }
 }
