@@ -40,7 +40,8 @@ rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
 Repository variables apply to both Actions and Codemagic. Set
 `IOS_SUBMIT_IMMEDIATELY=false` to disable the extra cycles and require soak
 before review on the regular train. `IOS_PHASED_JUMP_HOURS` defaults to 6
-(previously 12). `ANDROID_THIN_LIMIT_HOURS` defaults to 12 per published stage and also bounds capture read failures on both platforms.
+(previously 12). `ANDROID_THIN_LIMIT_HOURS` bounds only the wait for unreadable capture
+metrics on both platforms and defaults to 12 hours per published stage.
 Use positive whole hours. Removing overrides restores the defaults.
 
 ### Urgent iOS fix and optional must-have notice
@@ -447,7 +448,8 @@ existing releases:
   (`STAGED_ROLLOUT_LADDER`: 10% → 50% → 100%) per
   `ROLLOUT_HOP_MIN_HOURS` (4h) window. An existing train-owned release below
   10% can reach 10% after the same window under the thin-sample admission
-  gate. Later hops wait up to 12 hours on thin Play Vitals data alone.
+  gate. Each later hop requires at least 20 distinct Play Vitals users for
+  the staged build in either the daily or hourly window, regardless of stage age.
   Crash or ANR breaches and Play Vitals read errors do not expire. A `halted` rollout always waits for a human.
 - Publication observations stamp the time into the Play release name
   (`1.0.554 (gate 2026-10-17-130710) (daily rollout)`).
@@ -508,7 +510,7 @@ each active rollout is evaluated directly through `app/scripts/mobile_release_he
   observation is stamped) or **AUTO-PAUSE** (App Store
   Connect `phasedReleaseState=PAUSED`), exiting non-zero so GitHub Actions and
   the `omi-control-01` backstop in `omi-workspace` escalate immediately.
-- **Crashlytics or Play Vitals read error or unexpired Android thin sample (`action="hold"`):** the worker
+- **Crashlytics or Play Vitals read error or fewer than 20 Play Vitals users on an Android hop (`action="hold"`):** the worker
   holds the Android ladder step or skips the iOS jump. Apple continues
   native progression for an active phase. A later clean watch leaves a paused
   phase untouched for the operator.

@@ -173,24 +173,19 @@ def evaluate_rollout_health(
 
 
 def hop_held(verdict: release_health.HealthVerdict, age_hours: float) -> bool:
-    """Expire only clean thin Play data and unreadable capture at the published stage deadline."""
+    """Only unreadable capture data may time out. Store and crash holds never expire."""
     if not verdict.should_hold:
         return False
     if verdict.stage != "hop" or verdict.should_halt or age_hours < ANDROID_THIN_LIMIT_HOURS:
         return True
     holds = [check for check in verdict.checks if check.action != "proceed"]
     if not holds or any(
-        check.action != "hold" or not (
-            (check.name == "play_vitals" and check.details.get("thin_only"))
-            or (check.name == "capture_health" and check.details.get("unreadable"))
-        ) for check in holds
+        check.action != "hold" or check.name != "capture_health" or not check.details.get("unreadable")
+        for check in holds
     ):
         return True
-    if any(check.name == "capture_health" for check in holds):
-        print(f"TRAIN SUMMARY: {verdict.platform} {verdict.build} CAPTURE HEALTH UNREADABLE — "
-              f"expanding on crash data only after {ANDROID_THIN_LIMIT_HOURS}h", flush=True)
-    if any(check.name == "play_vitals" for check in holds):
-        log(f"Android thin sample limit reached at {age_hours:.1f}h without a crash or ANR breach")
+    print(f"TRAIN SUMMARY: {verdict.platform} {verdict.build} CAPTURE HEALTH UNREADABLE — "
+          f"expanding on crash data only after {ANDROID_THIN_LIMIT_HOURS}h", flush=True)
     return False
 
 
@@ -2562,7 +2557,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if os.environ.get("TRAIN_IOS_URGENT") and (selected_platform != "ios" or cycle or promote_beta or advance_only):
         parser.error("urgent declaration requires an iOS-only production train")
     log(f"policy: iOS immediate review={os.environ.get('IOS_SUBMIT_IMMEDIATELY', 'true')}, "
-        f"phase={IOS_PHASED_JUMP_HOURS}h, Android thin limit={ANDROID_THIN_LIMIT_HOURS}h")
+        f"phase={IOS_PHASED_JUMP_HOURS}h, capture read timeout={ANDROID_THIN_LIMIT_HOURS}h, "
+        f"Android hop minimum={release_health.VITALS_MIN_USERS} Play Vitals users")
     if promote_beta:
         try:
             summary = promote_ios_beta(dry_run=args.dry_run)

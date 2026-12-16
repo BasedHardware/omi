@@ -518,7 +518,7 @@ class EvaluateAndOverrideTests(unittest.TestCase):
                     self.assertIn(f"TRAIN SUMMARY: {platform} 1700 CAPTURE HEALTH UNREADABLE", output.getvalue())
                     self.assertIn("after 12h", output.getvalue())
 
-    def test_expired_capture_outage_never_expires_store_read_errors_or_breaches(self):
+    def test_expired_capture_outage_never_expires_store_holds(self):
         for client in (FakePlayVitalsClient(error=RuntimeError("503")), FakePlayVitalsClient(
             daily_crash_rows=[_vitals_row("1700", "userPerceivedCrashRate", 0.35, 10)]
         )):
@@ -528,8 +528,8 @@ class EvaluateAndOverrideTests(unittest.TestCase):
                 self.assertEqual(output.getvalue(), "")
         both = health.evaluate_build("android", "1700", env={}, vitals_client=FakePlayVitalsClient())
         with redirect_stdout(io.StringIO()) as output:
-            self.assertFalse(train.hop_held(both, 12))
-            self.assertIn("CAPTURE HEALTH UNREADABLE", output.getvalue())
+            self.assertTrue(train.hop_held(both, 12))
+            self.assertEqual(output.getvalue(), "")
 
     def test_capture_breach_halts_both_platforms_even_after_deadline_and_thin_data_passes(self):
         client = FakePlayVitalsClient(daily_crash_rows=[_vitals_row("1700", "userPerceivedCrashRate", 0.01, 200)])
