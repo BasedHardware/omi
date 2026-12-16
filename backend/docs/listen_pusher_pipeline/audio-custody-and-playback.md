@@ -4,25 +4,24 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx).
 
 ## Pusher playback inventory manifest reuse
 
-`PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED` defaults to false, for a
-120-second lifetime. Set it to true on Pusher to use 900 seconds. The cache
-has one 8 MiB process-local byte budget. Reuse requires both
-`PRIVATE_SYNC_INVENTORY_MANIFEST_BODY_CACHE_ENABLED` and
-`PRIVATE_SYNC_LISTED_MANIFEST_READ_ENABLED`, which default to true.
-With `PRIVATE_SYNC_LISTED_BODY_REUSE_ENABLED` (default on), fresh, strict
-and deadline-bound pack inventory can also reuse verified encoded bodies.
-Each lookup requires this operation's unique custody manifest LIST result
-with the same owner, bucket, name, generation, metageneration, encryption
-and checksum. Decryption, checksum, frame, media and gap checks still run.
-Disabling the switch restores Pusher's conditional metadata GET on hits and
-the prior bypass for fresh, strict and deadline-bound inventory.
+The 8 MiB per-process inventory cache expires after 120 seconds, or 900 with
+`PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED=true` (default false). Other switches below default on.
+Reuse requires `PRIVATE_SYNC_INVENTORY_MANIFEST_BODY_CACHE_ENABLED` and
+`PRIVATE_SYNC_LISTED_MANIFEST_READ_ENABLED`. With `PRIVATE_SYNC_LISTED_BODY_REUSE_ENABLED`,
+fresh, strict and deadline-bound inventory can reuse verified bodies after a unique current LIST
+matches owner, bucket, name, generation, metageneration, size, encryption and checksum.
+Decryption, checksum, frame, media and gap checks still run. Disabling restores Pusher's
+conditional metadata GET and bypasses reuse for fresh, strict and deadline-bound reads.
+`PRIVATE_SYNC_COMPACT_MANIFEST_REUSE_ENABLED` compresses standard bodies, keeps enhanced bodies
+encrypted and allows retained decode to reuse a body after its own unique per-pack LIST.
 
-`BATCH_COLDLINE_DECODE_REUSE_ENABLED` (default on) allows retained walks
-to reuse decoded length and hashes after a fresh versioned listing. The
-4 MiB process-local memo stores no audio. Overlaps, fragments and seal
-tail prechecks still require the live decode. Disabling
-`BATCH_SOURCE_VERIFIED_METADATA_REUSE_ENABLED` also restores metadata
-reloads. WAL release still requires a separate byte comparison. See the
+`BATCH_COLDLINE_DECODE_REUSE_ENABLED` reuses verified lengths and hashes after fresh versioned
+listing in a 4 MiB per-process memo without audio. Overlaps, fragments and seal tail prechecks
+still decode. `BATCH_COLDLINE_FRAGMENT_REUSE_ENABLED` also allows 4 MiB of pinned object bytes
+per walk for repeated fragments. Each still resolves frame evidence and compares actual overlaps.
+Disabling either Coldline switch restores independent fragment downloads.
+`BATCH_SOURCE_VERIFIED_METADATA_REUSE_ENABLED=false` also restores metadata reloads.
+WAL release requires separate byte comparison. See the
 [rollout and readback runbook](../runbooks/private-sync-inventory-manifest-reuse.md).
 
 Four default-on Wave 1 controls cover playback LIST reuse, derived-bucket

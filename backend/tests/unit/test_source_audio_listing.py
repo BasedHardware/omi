@@ -301,3 +301,51 @@ def test_coldline_overlap_still_compares_both_payloads(monkeypatch):
     with pytest.raises(ValueError, match='conflicting retained audio overlap'):
         list(live.retained_record_units('u', 'c', chunks, client, b'x' * 32))
     assert blob.download_as_bytes.call_count == 4
+
+
+@pytest.mark.parametrize(
+    'change', ['unchanged', 'generation', 'metageneration', 'bucket', 'path', 'unproven', 'evicted']
+)
+def test_coldline_fragment_memo_requires_matching_list_proof(monkeypatch, change):
+    raw = b'\x01\x00' * 8
+    client, _, blob, ref = reader(raw)
+    memo = live.ReadMemo(max_bytes=512 if change == 'evicted' else 4096)
+    listing = dict(
+        storage_class='COLDLINE',
+        source_metadata_reuse=True,
+        raw_offset_samples=0,
+        metadata={},
+        metageneration=2,
+        size=len(raw),
+    )
+
+    def read():
+        return source.read_reference(
+            client,
+            dict(ref),
+            'u',
+            'c',
+            {'synthetic', 'second'},
+            b'x' * 32,
+            source_metadata=True,
+            listed_source=listing,
+            fragment_memo=memo,
+        )
+
+    assert read() == raw
+    listing['raw_offset_samples'] = 4
+    if change == 'generation':
+        ref['generation'] += 1
+    if change == 'metageneration':
+        listing['metageneration'] += 1
+    if change == 'path':
+        ref['path'] = 'chunks/u/c/101.batch.bin'
+    if change == 'bucket':
+        ref['bucket'] = 'second'
+    if change == 'unproven':
+        listing.pop('source_metadata_reuse')
+    assert read() == raw
+    assert blob.download_as_bytes.call_count == (1 if change == 'unchanged' else 2)
+    ref['path'] = 'chunks/other/c/100.batch.bin'
+    with pytest.raises(ValueError, match='outside admitted source'):
+        read()
