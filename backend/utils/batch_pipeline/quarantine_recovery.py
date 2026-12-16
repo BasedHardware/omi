@@ -159,7 +159,7 @@ PARKED_EMPTY_ASR_RECOVERY = Counter(
     'Parked, never-attempted non-language empty_asr holds returned to ordinary recovery',
     ['outcome'],
 )
-PARKED_EMPTY_ASR_OUTCOMES = DISPATCH_OUTCOMES | {'ineligible', 'refused', 'rate_limited'}
+PARKED_EMPTY_ASR_OUTCOMES = DISPATCH_OUTCOMES | {'ineligible', 'refused', 'rate_limited', 'allowance_held'}
 
 
 def count_parked_empty_asr(outcome) -> None:
@@ -1206,6 +1206,41 @@ class QuarantineRecovery:
             )
         return self.tally(outcomes)
 
+    def _parked_empty_asr_unpark_allowed(self, job, owner_id) -> bool:
+        """True when an unattempted parked empty_asr row can close locally free or is funded for paid STT."""
+        raw_duration = job.get('duration_seconds')
+        duration_seconds = (
+            float(raw_duration)
+            if isinstance(raw_duration, (int, float))
+            and not isinstance(raw_duration, bool)
+            and math.isfinite(raw_duration)
+            and raw_duration >= 0
+            else None
+        )
+        disposition = empty_asr_disposition_enabled() or (safety_net_enabled() and self.stt is transcribe)
+        worker = (
+            worker_vad_speech(job)
+            if disposition and duration_seconds is not None and isinstance(job.get('audio_uri'), str)
+            else None
+        )
+        measured = job.get('measured_held_vad_speech_seconds')
+        measured_below_floor = measured is None or (
+            isinstance(measured, (int, float)) and not isinstance(measured, bool) and below_speech_floor(measured)
+        )
+        if (
+            disposition
+            and worker is not None
+            and below_speech_floor(worker)
+            and measured_below_floor
+            and experiment_enabled(SPEECH_FIRST_LID_FLAG_KEY, owner_id)
+        ):
+            return True
+        if admitted_as_byok(job) or LegacyWaiver(job, DispatchPath.QUARANTINE)():
+            return True
+        if duration_seconds is None:
+            return False
+        return bool(sync_allowed(owner_id, duration_seconds, lane='batch', path=DispatchPath.QUARANTINE))
+
     def _recover_parked_empty_asr_unit(self, segment_id, owner_id, now) -> tuple[bool, str]:
         """Unpark one never-attempted non-language empty_asr hold and dispatch it. Never raises."""
         unparked = False
@@ -1222,6 +1257,8 @@ class QuarantineRecovery:
                 or not empty_asr_recovery_unattempted(job, now)
             ):
                 return False, 'ineligible'
+            if not self._parked_empty_asr_unpark_allowed(job, resolved_owner):
+                return False, 'allowance_held'
             _, policy = load_stage_policy(self.store, segment_id, 'recovery')
             if not policy or not policy.recovery_enabled:
                 return False, 'disabled'
