@@ -62,7 +62,7 @@ def runtime(monkeypatch):
 def seed(setup, leg='gpu'):
     client, store, binding, *_ = setup
     job = row(client)
-    job.update(audio_uri=URI, enqueued_at=ENQUEUED, held_deadline_at=NOW_TERMINAL + 86400)
+    job.update(audio_uri=URI, input_age_deleted=True, enqueued_at=ENQUEUED, held_deadline_at=NOW_TERMINAL + 86400)
     if leg == 'assignment':
         job.update(state='committed', recovery_state='held', result={'result_uri': 'gs://synthetic/result'})
         client.rows['batch_pipeline_prod_results', 'bad'] = {
@@ -217,6 +217,7 @@ def test_expiring_gpu_reuses_exact_bundle_client_reupload(setup, monkeypatch):
     monkeypatch.setattr(batch_pipeline_store, 'service_frontier', lambda *a, **kw: 0.0)
     client, store, binding = seed(setup)
     RecoveryStore(store).expire_held('bad', NOW_TERMINAL)
+    assert row(client)['input_age_deleted'] is True
     repair = ArtifactMissingStore(store)
     assert set(repair.reupload_snapshot(binding.owner_id, binding.content_id)[2]) == {'bad'}
     snapshot = deepcopy(row(client))
@@ -225,6 +226,7 @@ def test_expiring_gpu_reuses_exact_bundle_client_reupload(setup, monkeypatch):
     good = deepcopy(row(client, 'results', 'good'))
     repair.restore_reupload(binding.owner_id, binding.content_id, {'bad': snapshot}, {'bad': uri}, NOW_TERMINAL + 1)
     assert row(client)['audio_uri'] == uri and row(client)['state'] == 'ready'
+    assert 'input_age_deleted' not in row(client)
     assert row(client)['audio_staged_at'] == NOW_TERMINAL + 1
     assert row(client)['enqueued_at'] == ENQUEUED
     row(client).update(state='quarantined', recovery_state='failed_held')
@@ -267,6 +269,7 @@ def test_bad_clocks_are_visible_in_the_age_sample_and_exported_count(monkeypatch
         'recovery_state': 'held',
         'quarantine_reason': 'worker_failed',
         'audio_uri': URI,
+        'input_age_deleted': True,
         'enqueued_at': enqueued,
         'audio_staged_at': stamp,
     }
@@ -290,7 +293,13 @@ def test_bad_clocks_are_visible_in_the_age_sample_and_exported_count(monkeypatch
 
 
 def test_metric_uses_current_object_and_does_not_mask_older_legacy_input():
-    base = {'state': 'quarantined', 'recovery_state': 'held', 'quarantine_reason': 'worker_failed', 'audio_uri': URI}
+    base = {
+        'state': 'quarantined',
+        'recovery_state': 'held',
+        'quarantine_reason': 'worker_failed',
+        'audio_uri': URI,
+        'input_age_deleted': True,
+    }
     assert _sample(jobs=[{**base, 'enqueued_at': 1, 'audio_staged_at': NOW}])['held_oldest']['staged_input'] == NOW
     assert (
         _sample(jobs=[{**base, 'enqueued_at': 1, 'audio_staged_at': NOW}, {**base, 'enqueued_at': 2}])['held_oldest'][
@@ -322,7 +331,13 @@ def test_terminal_assignment_is_not_automatically_released_but_operator_uses_exi
 def test_enqueue_proxy_export_is_all_epoch_staging_only_and_excludes_record_pending(monkeypatch):
     from utils.batch_pipeline import metrics as metrics_module
 
-    base = {'state': 'quarantined', 'recovery_state': 'held', 'quarantine_reason': 'worker_failed', 'audio_uri': URI}
+    base = {
+        'state': 'quarantined',
+        'recovery_state': 'held',
+        'quarantine_reason': 'worker_failed',
+        'audio_uri': URI,
+        'input_age_deleted': True,
+    }
     sample = _sample(
         jobs=[
             {**base, 'enqueued_at': 1},
@@ -354,6 +369,7 @@ def test_staging_age_scan_fails_sample_instead_of_publishing_false_zero():
                     'quarantine_reason': 'worker_failed',
                     'enqueued_at': index + 1,
                     'audio_uri': 'gs://other/audio',
+                    'input_age_deleted': True,
                 }
                 for index in range(129)
             ]
@@ -448,6 +464,8 @@ def test_warning_rule_threshold_freshness_route_and_pending_period():
     assert rule['for'] == '10m' and not rule['isPaused']
     assert rule['labels']['severity'] == 'warning' and rule['labels']['audience'] == 'human'
     assert not rule['notification_settings']['mute_time_intervals']
+    assert 'session-staging/' in rule['annotations']['scope']
+    assert 'owners/' in rule['annotations']['scope']
 
 
 @pytest.mark.parametrize('leg', ['gpu', 'assignment'])
@@ -1001,3 +1019,78 @@ def test_redrive_main_passes_explicit_scope_through(monkeypatch, capsys):
     cli.main(['--as-of', '2026-11-01T00:00:00Z', '--scope', 'allowance'])
     capsys.readouterr()
     assert discover_calls == [(128, None, 'held'), (128, None, 'allowance')]
+
+
+@pytest.mark.parametrize('audio_uri,expect_deleted', [(URI, True), (KEPT_URI, False)])
+def test_projection_session_persist_stamps_input_age_deleted_only_for_session_staging(
+    monkeypatch, audio_uri, expect_deleted
+):
+    from dataclasses import asdict
+    from google.cloud import firestore
+    from database import batch_pipeline_queue_flow as flow
+    from database.batch_pipeline_projection_session import ProjectionSession
+    from database.sync_ledger import sync_content_ledger_ref
+    from tests.unit.test_batch_pipeline_projection_release import BINDING
+    from utils.batch_pipeline.scheduler import owner_key
+
+    monkeypatch.setenv('SYNC_CONTENT_ID_SECRET', 'synthetic-source-secret')
+    result_payload = {'segment_id': 'held', 'result_uri': 'gs://synthetic/result', 'outcome': 'speech'}
+    seeded = rows()
+    seeded[('batch_pipeline_prod_jobs', 'held')] = {
+        'segment_id': 'held',
+        'owner_id': OWNER,
+        'owner_key': owner_key(OWNER),
+        'state': 'committed',
+        'audio_uri': audio_uri,
+        'enqueued_at': ENQUEUED,
+        'capture_at': ENQUEUED,
+        'projection_binding': asdict(BINDING),
+        'result': result_payload,
+    }
+    seeded[('batch_pipeline_prod_results', 'held')] = {
+        'segment_id': 'held',
+        'owner_key': owner_key(OWNER),
+        'projection_state': 'pending',
+        'protocol_version': 1,
+        'committed_at': ENQUEUED + 10,
+        'capture_at': ENQUEUED,
+        'previous_segment_id': None,
+        'result': result_payload,
+    }
+    seeded[('batch_pipeline_prod_owners', owner_key(OWNER))] = {}
+    client, store = store_for(seeded)
+    ledger_ref = sync_content_ledger_ref(client, OWNER, BINDING.content_id)
+    client.rows[ledger_ref.path] = {
+        'status': 'processing',
+        'job_id': BINDING.job_id,
+        'dispatch_protocol': 'batch_v1',
+        'batch_pipeline': {
+            'protocol_version': 1,
+            'namespace': 'batch_pipeline_prod',
+            'segment_ids': list(BINDING.segment_ids),
+        },
+    }
+
+    staged_targets = []
+    real_stage_job = flow.stage_job
+    monkeypatch.setattr(
+        flow,
+        'stage_job',
+        lambda tx, old, new: (staged_targets.append(deepcopy(new)), real_stage_job(tx, old, new)),
+    )
+
+    @firestore.transactional
+    def commit(transaction):
+        session = ProjectionSession(store, 'held', BINDING, NOW_TERMINAL - 86400)
+        session.prepare(transaction)
+        session.persist(transaction, quarantined=True)
+
+    commit(client.transaction())
+    persisted = client.rows[('batch_pipeline_prod_jobs', 'held')]
+    assert persisted['recovery_state'] == 'held'
+    assert ('input_age_deleted' in persisted) is expect_deleted
+    if expect_deleted:
+        assert persisted['input_age_deleted'] is True
+        assert staged_targets and staged_targets[-1].get('input_age_deleted') is True
+    else:
+        assert staged_targets and 'input_age_deleted' not in staged_targets[-1]

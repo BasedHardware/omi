@@ -27,10 +27,13 @@ type server struct {
 
 	mu    sync.Mutex
 	conns map[*connection]struct{}
+
+	// drains owns closed private-cloud sockets' producer release at process scope.
+	drains *drainRegistry
 }
 
 func newServer(cfg config, s sinks, m *metrics, log *slog.Logger) *server {
-	return &server{cfg: cfg, sinks: s, m: m, log: log, conns: map[*connection]struct{}{}}
+	return &server{cfg: cfg, sinks: s, m: m, log: log, conns: map[*connection]struct{}{}, drains: newDrainRegistry(m, log)}
 }
 
 // routes serves the pod. lifetime outlives every socket: consumers run
@@ -59,6 +62,11 @@ func (s *server) routes(lifetime context.Context) http.Handler {
 		s.writeStatus(w, http.StatusOK, "draining")
 	})
 	mux.Handle("GET /metrics", s.m.handler())
+	if s.cfg.mode == modeShadow {
+		mux.HandleFunc(mirrorPath, func(w http.ResponseWriter, r *http.Request) {
+			s.listen(lifetime, w, r)
+		})
+	}
 	mux.HandleFunc("/v1/trigger/listen", func(w http.ResponseWriter, r *http.Request) {
 		s.listen(lifetime, w, r)
 	})
@@ -111,8 +119,24 @@ func (s *server) listen(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	params, err := pushd.ParseParams(r.URL.Query())
+	query := r.URL.Query()
+	if r.URL.Path == mirrorPath {
+		// Keep owner identity out of access-log URLs.
+		query.Set("uid", r.Header.Get("X-Mirror-Owner"))
+	}
+	params, err := pushd.ParseParams(query)
 	if err != nil {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	var mirror *custodyMirror
+	if r.URL.Path == mirrorPath {
+		mirror = newMirror(r, params.SampleRate)
+		if mirror == nil || params.UID == "" || s.cfg.mode != modeShadow {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+	} else if r.URL.Query().Has("mirror_id") {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
@@ -135,7 +159,7 @@ func (s *server) listen(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		s.closeSocket(ws, admission.Close, admission.Reason)
 		return
 	}
-	c := &connection{srv: s, ws: ws, params: params, timelineV2: admission.TimelineV2}
+	c := &connection{srv: s, ws: ws, mirror: mirror, params: params, timelineV2: admission.TimelineV2}
 	if code, reason, metricReason := s.register(c); code != 0 {
 		s.m.sessions.WithLabelValues("refused", metricReason).Inc()
 		s.closeSocket(ws, code, reason)
@@ -195,7 +219,8 @@ func (s *server) sessions() int {
 
 // shutdown drains the pod: readiness fails, new sockets are refused 1001, open sockets get
 // shutdownGrace to end and are then closed 1012 (uvicorn's restart code), every socket's
-// queues drain.
+// queues drain, and closed private-cloud sockets get custodyDrainGrace to release their
+// producer tokens before each settled one is abandoned (drain_registry.go).
 func (s *server) shutdown(ctx context.Context) error {
 	s.beginDrain()
 	if s.cfg.shutdownGrace > 0 {
@@ -213,10 +238,13 @@ func (s *server) shutdown(ctx context.Context) error {
 		c.closeFor(pushd.CloseServiceRestart, reasonShutdown)
 	}
 	waitUntil(ctx, func() bool { return s.sessions() == 0 })
+	var errs []error
 	if s.sessions() != 0 {
-		return errors.New("pushd sockets still open at the shutdown deadline")
+		// A socket still inside a custody call keeps its token held: it is never abandoned.
+		errs = append(errs, errors.New("pushd sockets still open at the shutdown deadline"))
 	}
-	return nil
+	errs = append(errs, s.drains.shutdown(ctx, s.cfg.custodyDrainGrace))
+	return errors.Join(errs...)
 }
 
 func waitUntil(ctx context.Context, done func() bool) {

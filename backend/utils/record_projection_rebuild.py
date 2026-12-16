@@ -2,11 +2,13 @@
 
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+import json
 import logging
+import re
 
 from prometheus_client import Counter as MetricCounter, Gauge
 
-from google.api_core.exceptions import FailedPrecondition, NotFound
+from google.api_core.exceptions import FailedPrecondition, GoogleAPICallError, NotFound
 
 from config.batch_pipeline_projection_rebuild import enabled as durable_debt_enabled
 from database import record_projection_rebuild as jobs
@@ -37,6 +39,38 @@ PRESSURE_BLOCKED = Gauge(
     'Observed stale-marker retirement blocked by producer fences under pressure',
 )
 
+_PERMISSION_NAME = re.compile(r'[a-z][a-z0-9]*\.[a-zA-Z0-9_]+\.[a-zA-Z0-9_]+')
+_POLICY_NAME = re.compile(
+    r'(?:(?:(?:organizations|folders|projects)/[a-zA-Z0-9_-]+/)?(?:constraints|policies)/'
+    r'|policies/cloudresourcemanager\.googleapis\.com%2[Ff](?:organizations|folders|projects)%2[Ff]'
+    r'[a-zA-Z0-9_-]+/denypolicies/)?[a-zA-Z0-9_.-]{1,255}'
+)
+
+
+def _log_queue_rpc_failure(client, method, error):
+    credentials = getattr(client, '_credentials', None)
+    caller = getattr(credentials, 'service_account_email', None)
+    fields = {
+        'event': 'record_projection_rebuild_rpc_failure',
+        'caller_service_account_email': caller if isinstance(caller, str) and '@' in caller else None,
+        'database': getattr(client, '_database_string', None),
+        'rpc_method': method,
+        'grpc_status_code': getattr(error.grpc_status_code, 'name', None),
+    }
+    if error.reason and re.fullmatch(r'[A-Z][A-Z0-9_]{0,62}', error.reason):
+        fields['reason'] = error.reason
+    if error.domain and re.fullmatch(r'[a-zA-Z0-9.-]{1,253}', error.domain):
+        fields['domain'] = error.domain
+    # ErrorInfo can also carry a resource path, principal, or other request data.
+    metadata = error.metadata or {}
+    permission = metadata.get('permission', '')
+    if _PERMISSION_NAME.fullmatch(permission):
+        fields['permission'] = permission
+    policy = metadata.get('policy') or metadata.get('policyName') or metadata.get('constraint', '')
+    if _POLICY_NAME.fullmatch(policy):
+        fields['policy'] = policy
+    logger.warning('%s', json.dumps(fields))
+
 
 def run(*, mode='apply', budget, firestore_client=None, report=None):
     if mode not in {'apply', 'plan'}:
@@ -54,7 +88,12 @@ def run(*, mode='apply', budget, firestore_client=None, report=None):
     cutoff = state.get('cutoff') or now
     after = state.get('after')
     collection = client.collection(jobs.COLLECTION)
-    depth = collection.limit(MAX_COLLECTION_MARKERS + 1).count().get(timeout=budget.timeout(), retry=None)[0][0].value
+    count = collection.limit(MAX_COLLECTION_MARKERS + 1).count()
+    try:
+        depth = count.get(timeout=budget.timeout(), retry=None)[0][0].value
+    except GoogleAPICallError as error:
+        _log_queue_rpc_failure(client, 'RunAggregationQuery', error)
+        raise
     ordered = collection.order_by('requested_at')
     query = ordered
     if cursor is not None:
@@ -63,7 +102,11 @@ def run(*, mode='apply', budget, firestore_client=None, report=None):
         query = query.order_by('__name__').end_at([cutoff])
         if after:
             query = query.start_after([after['requested_at'], collection.document(after['id'])])
-    page = list(query.limit(MAX_PER_PASS).stream(timeout=budget.timeout(), retry=None))
+    try:
+        page = list(query.limit(MAX_PER_PASS).stream(timeout=budget.timeout(), retry=None))
+    except GoogleAPICallError as error:
+        _log_queue_rpc_failure(client, 'RunQuery', error)
+        raise
     oldest = list(ordered.limit(1).stream(timeout=budget.timeout(), retry=None)) if after else page[:1]
     requested = (oldest[0].to_dict() or {}).get('requested_at') if oldest else None
     at_capacity = depth > MAX_COLLECTION_MARKERS

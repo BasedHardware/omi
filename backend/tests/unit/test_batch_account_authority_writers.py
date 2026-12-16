@@ -140,7 +140,7 @@ KNOWN_RAW = {
         1,
         'Onboarding can provision a profile. Keep its current profile bootstrap contract.',
     ),
-    ('database/users.py', '_s4_get_user_subscription_uncached._provision_default', 'users', 'set'): (
+    ('database/users.py', '_read_user_subscription_and_promo_uncached._provision_default', 'users', 'set'): (
         1,
         'Subscription fallback can provision a profile, fenced transactionally against account_deletions/{uid}.',
     ),

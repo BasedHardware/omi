@@ -1380,25 +1380,15 @@ async def _send_bulk_summary_notification(
             else:
                 counters.succeeded += 1
 
-        # Open-loops passes for the users whose recaps just completed — after
-        # the batch barrier, so recap ordering and metrics are already
-        # settled. Queued, not awaited: the next batch runs while they do, and
-        # send_daily_summary_notification drains them once after every cohort.
-        # Past the job deadline they are dropped loudly and not retried (the
-        # next tick serves a different local hour); the user's loops stay in
-        # the store for the next day's pass.
+        # Queue passes after recap accounting, even if this batch crossed the
+        # deadline. The deadline stops new batches. The job's final drain
+        # bounds the wait for passes from all completed batches.
         pass_requests = [result for result in results if not isinstance(result, BaseException) and result is not None]
-        if pass_requests and (deadline is None or monotonic() < deadline):
+        if pass_requests:
+            late = deadline is not None and monotonic() >= deadline
             _start_open_loops_passes(pass_requests)
-        elif pass_requests:
-            _record_daily_summary_fallback(
-                from_mode='open_loops_daily_pass', to_mode='skipped', reason='timeout', outcome='degraded'
-            )
-            logger.info(
-                'open_loops_daily_passes_dropped reason=job_budget count=%d hour=%s',
-                len(pass_requests),
-                target_hour,
-            )
+            if late:
+                logger.info('open_loops_daily_passes_late_enqueued count=%d hour=%s', len(pass_requests), target_hour)
 
         if counters.timed_out >= DAILY_SUMMARY_MAX_ABANDONED_USERS:
             # Abandoned threads still occupy postprocess_executor slots. Past this

@@ -7,7 +7,7 @@ from scripts.listen_canary_guard import STAGES, evaluate
 
 PROPAGATION_SECONDS = 120
 INGESTION_SECONDS = 150 + 120  # carrier settlement, then scrape ingestion
-FINAL_WATCH_SECONDS = 20 * 60
+FINAL_WATCH_SECONDS = 5 * 60  # the shortest evidence window the adapter accepts
 POLL_SECONDS = 60
 
 

@@ -485,11 +485,13 @@ def with_sync_ledger_fence_mode(payload: str) -> str:
 
 
 def with_account_cutover_enforcement(payload: str) -> str:
-    """Keep offline Cloud Run state fixtures aligned with the cutover fence default."""
+    """Keep offline Cloud Run state fixtures aligned with the defaults apid's W1 interlock pins (SCA-9189)."""
     return payload.replace(
         '        {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},',
         '        {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},\n'
-        '        {"name": "ACCOUNT_CUTOVER_ENFORCEMENT", "value": "off"},',
+        '        {"name": "ACCOUNT_CUTOVER_ENFORCEMENT", "value": "off"},\n'
+        '        {"name": "LOCKED_CONTENT_RESET_RECOVERY_ENABLED", "value": "false"},\n'
+        '        {"name": "DIRECTORY_ROUTING_MODE", "value": "off"},',
     )
 
 
@@ -3753,8 +3755,8 @@ def test_prod_capture_mark_token_is_only_on_cloud_run_backend():
             assert 'POSTHOG_CAPTURE_MARK_TOKEN' not in env, scope
 
 
-def test_prod_experiment_capture_token_is_only_on_the_notifications_job():
-    """The first-week silence push experiment records its events there; the job's product family stays off."""
+def test_prod_experiment_capture_token_is_only_on_backend_and_notifications_job():
+    """Both yearly decline senders need experiment capture. Global product capture stays off."""
     validator = load_validator()
     manifest = validator._load_yaml(validator.DEFAULT_MANIFEST)
     prod = manifest['environments']['prod']
@@ -3762,6 +3764,10 @@ def test_prod_experiment_capture_token_is_only_on_the_notifications_job():
     job_secrets = prod['cloud_run']['jobs']['notifications-job'].get('secrets') or {}
     token = prod['gke']['backend-listen']['env']['POSTHOG_PRODUCT_CAPTURE_TOKEN']['value']
     assert job_env['POSTHOG_EXPERIMENT_CAPTURE_TOKEN'] == {'value': token, 'category': 'telemetry'}
+    service = prod['cloud_run']['services']['backend']
+    assert service['env']['POSTHOG_EXPERIMENT_CAPTURE_TOKEN'] == job_env['POSTHOG_EXPERIMENT_CAPTURE_TOKEN']
+    for name in ('POSTHOG_PRODUCT_CAPTURE_TOKEN', 'POSTHOG_PROJECT_API_KEY', 'POSTHOG_API_KEY'):
+        assert name not in service['env'] and name not in (service.get('secrets') or {}), name
     for name in ('POSTHOG_PRODUCT_CAPTURE_TOKEN', 'POSTHOG_PROJECT_API_KEY', 'POSTHOG_API_KEY'):
         assert name not in job_env and name not in job_secrets, name
     assert job_env['OMI_FLAGS_FIRESTORE_PROJECT']['value'] == 'based-hardware'
@@ -3774,7 +3780,7 @@ def test_prod_experiment_capture_token_is_only_on_the_notifications_job():
     assert 'POSTHOG_EXPERIMENT_CAPTURE_TOKEN' not in classification['kinds']['secret']
 
     for scope, env in _manifest_env_blocks(prod):
-        if scope != 'cloud_run/jobs/notifications-job':
+        if scope not in ('cloud_run/jobs/notifications-job', 'cloud_run/backend'):
             assert 'POSTHOG_EXPERIMENT_CAPTURE_TOKEN' not in env, scope
 
 

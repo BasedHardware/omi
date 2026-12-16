@@ -1,23 +1,104 @@
-"""Compare settled production Pusher load-balancer windows for image promotion."""
+"""Compare settled Managed Prometheus windows for production Pusher promotion."""
 
-from collections import Counter
 from dataclasses import asdict, dataclass
-import math
+from datetime import datetime
+import re
 import subprocess
 import time
 
-from guard_eval import Population, Telemetry, backend_points, compare, policy_for
+from guard_eval import Population, Telemetry, compare, count, policy_for
 
 PROJECT = "based-hardware"
 REGION = "us-central1"
-RESOURCE = "internal_http_lb_rule"
-METRIC = "loadbalancing.googleapis.com/https/internal/backend_latencies"
-WINDOW_SECONDS = 300
-# The metric is sampled every 60s and can arrive 90s after sampling.
+CLUSTER = "prod-omi-gke"
+NAMESPACE = "prod-omi-backend"
+WORKLOAD = "prod-omi-pusher"
+METRIC = "omi_pusher_http_requests_total"
+LATENCY = "omi_pusher_http_response_seconds"
+SELECTOR = f'project_id="{PROJECT}",cluster="{CLUSTER}",namespace="{NAMESPACE}",job="{WORKLOAD}"'
+STATUS_CLASSES = frozenset({"1xx", "2xx", "3xx", "4xx", "5xx"})
+WINDOW_MINUTES = 15
+WINDOW_SECONDS = WINDOW_MINUTES * 60
 SETTLE_SECONDS = 120
 MAX_5XX_PER_SECOND = 1  # Existing production Pusher 5xx alert limit.
 P95_RELATIVE_INCREASE = 0.25
 P95_ABSOLUTE_INCREASE_MS = 50
+# The primary PodMonitoring scrapes every 15s. Allow two boundary samples
+# for scrape jitter while requiring the rest of the window to be represented.
+MIN_WINDOW_SAMPLES = WINDOW_SECONDS // 15 - 2
+MAX_SAMPLE_AGE_SECONDS = 45
+
+
+class PodCohortError(ValueError):
+    """Kubernetes evidence cannot establish the Pusher template or window cohort."""
+
+
+def rollout_template(identity):
+    """Identify the Deployment's template and its serving ReplicaSet across HPA changes."""
+    uid = identity.get("deployment_uid")
+    template = identity.get("deployment_template_sha256")
+    pod_hash = identity.get("pod_template_hash")
+    if not all(isinstance(value, str) and value for value in (uid, template, pod_hash)):
+        raise PodCohortError("Pusher serving pod template is missing or mixed")
+    return uid, template, pod_hash
+
+
+def window_pods(identity, start):
+    """Require metrics from each serving pod that already existed at window start."""
+    pods = set()
+    for pod in identity["pods"]:
+        try:
+            created_at = datetime.fromisoformat(identity["pod_created_at"][pod["name"]])
+            if created_at.tzinfo is None:
+                raise ValueError("Missing time zone")
+        except (KeyError, TypeError, ValueError) as error:
+            raise PodCohortError("Pusher serving pod creation time is unavailable") from error
+        if created_at.timestamp() <= start:
+            pods.add(pod["name"])
+    if not pods:
+        raise PodCohortError("No serving Pusher pods span the HTTP evidence window")
+    return pods
+
+
+def pod_matcher(pods, label="pod"):
+    if not pods or any(not re.fullmatch("[a-z0-9-]+", pod) for pod in pods):
+        raise ValueError("Invalid Pusher serving pod names")
+    return f'{label}=~"{"|".join(sorted(pods))}"'
+
+
+def selector_for(pods):
+    return f"{SELECTOR},{pod_matcher(pods)}"
+
+
+def covered_increase(metric, selector):
+    window = f"{metric}{{{selector}}}[{WINDOW_MINUTES}m]"
+    return f"increase({window}) and (count_over_time({window}) >= {MIN_WINDOW_SAMPLES})"
+
+
+def http_query(selector):
+    return f"sum by (pod, status_class) ({covered_increase(METRIC, selector)})"
+
+
+def scrape_query(selector):
+    target = f"up{{{selector}}}"
+    window = f"{target}[{WINDOW_MINUTES}m]"
+    return (
+        f"max by (pod) (time() - timestamp({target})) "
+        f"and on (pod) (min by (pod) (min_over_time({window})) == 1) "
+        f"and on (pod) (min by (pod) (count_over_time({window})) >= {MIN_WINDOW_SAMPLES})"
+    )
+
+
+def success_count_query(selector):
+    return f"sum by (pod) ({covered_increase(f'{LATENCY}_count', selector)})"
+
+
+def p95_query(selector):
+    return f"histogram_quantile(0.95, sum by (le) (increase({LATENCY}_bucket{{{selector}}}[{WINDOW_MINUTES}m])))"
+
+
+class NoRequestRows(ValueError):
+    """The query succeeded and returned no rows for the measured surface."""
 
 
 class MonitoringReader:
@@ -42,102 +123,102 @@ class MonitoringReader:
         ).stdout
 
 
+class Prometheus:
+    def __init__(self, project=PROJECT):
+        self.telemetry = Telemetry(MonitoringReader(), project, REGION)
+        self.url = f"https://monitoring.googleapis.com/v1/projects/{project}/location/global/prometheus/api/v1/query"
+
+    def query(self, expression, end):
+        return self.telemetry.request(self.url, {"query": expression, "time": end})
+
+
+def vector(payload):
+    data = payload["data"]
+    if (
+        payload["status"] != "success"
+        or payload.get("warnings")
+        or data["resultType"] != "vector"
+        or not isinstance(data["result"], list)
+    ):
+        raise ValueError("Incomplete Pusher Managed Prometheus response")
+    return data["result"]
+
+
+class IncompletePodTelemetry(ValueError):
+    """A serving pod is absent or has incomplete telemetry for the window."""
+
+
+def pod_values(rows, pods):
+    values = {}
+    for row in rows:
+        pod = row["metric"]["pod"]
+        if pod in values:
+            raise ValueError("Duplicate Pusher pod telemetry")
+        values[pod] = count(row["value"][1])
+    if values.keys() != pods:
+        raise IncompletePodTelemetry("Pusher telemetry does not cover the serving pods")
+    return values
+
+
+def status_counts(rows, pods):
+    by_pod = {}
+    for row in rows:
+        pod = row["metric"]["pod"]
+        status_class = row["metric"]["status_class"]
+        counts = by_pod.setdefault(pod, {})
+        if status_class not in STATUS_CLASSES or status_class in counts:
+            raise ValueError("Unexpected Pusher response status class")
+        counts[status_class] = count(row["value"][1])
+    if by_pod.keys() != pods or any(counts.keys() != STATUS_CLASSES for counts in by_pod.values()):
+        raise IncompletePodTelemetry("Pusher HTTP counters do not cover the serving pods and status classes")
+    return {status: sum(counts[status] for counts in by_pod.values()) for status in STATUS_CLASSES}
+
+
+def scrape_age(query, selector, pods, max_age=MAX_SAMPLE_AGE_SECONDS):
+    ages = pod_values(vector(query(scrape_query(selector))), pods)
+    oldest = max(ages.values())
+    if oldest > max_age:
+        raise IncompletePodTelemetry("Pusher scrape telemetry is stale")
+    return oldest
+
+
+def scalar(rows):
+    if len(rows) != 1:
+        raise ValueError("Missing Pusher Managed Prometheus sample")
+    return count(rows[0]["value"][1])
+
+
 @dataclass(frozen=True)
 class Observation:
     start: int
     end: int
-    requests: int
-    errors: int
-    client_errors: int
-    latency_samples: int
+    requests: float
+    errors: float
+    client_errors: float
+    latency_samples: float
     p95_ms: float
 
 
-def histogram(distribution):
-    """Decode Cloud Monitoring buckets, keeping the overflow bucket explicit."""
-    options = distribution["bucketOptions"]
-    if "explicitBuckets" in options:
-        bounds = options["explicitBuckets"]["bounds"]
-    elif "exponentialBuckets" in options:
-        shape = options["exponentialBuckets"]
-        bounds = [shape["scale"] * shape["growthFactor"] ** i for i in range(shape["numFiniteBuckets"] + 1)]
-    elif "linearBuckets" in options:
-        shape = options["linearBuckets"]
-        bounds = [shape["offset"] + shape["width"] * i for i in range(shape["numFiniteBuckets"] + 1)]
-    else:
-        raise ValueError("Unknown Pusher latency histogram buckets")
-    counts = tuple(int(value) for value in distribution["bucketCounts"])
-    total = int(distribution["count"])
-    if (
-        not bounds
-        or len(counts) > len(bounds) + 1
-        or sum(counts) != total
-        or any(count < 0 for count in counts)
-        or any(not math.isfinite(bound) or bound < 0 for bound in bounds)
-        or any(right <= left for left, right in zip(bounds, bounds[1:]))
-    ):
-        raise ValueError("Invalid Pusher latency histogram")
-    return tuple(bounds), counts, total
-
-
-def percentile_95(bounds, counts, total):
-    rank = total * 0.95
-    seen, lower = 0, 0
-    for index, upper in enumerate(bounds):
-        count = counts[index]
-        if count and seen + count >= rank:
-            return round(lower + (upper - lower) * (rank - seen) / count, 3)
-        seen += count
-        lower = upper
-    raise ValueError("Pusher p95 latency falls outside the finite buckets")
-
-
-def observe(backend_target, start):
-    """Read five full metric intervals for one production Pusher backend."""
+def observe(start, pods):
+    """Read a settled production window from each full-window serving Pusher pod."""
     end = start + WINDOW_SECONDS
-    labels = {
-        "resource.labels.project_id": PROJECT,
-        "resource.labels.region": REGION,
-        "resource.labels.backend_target_name": backend_target,
-        "resource.labels.backend_target_type": "BACKEND_SERVICE",
-    }
-    telemetry = Telemetry(MonitoringReader(), PROJECT, REGION)
-    by_code = Counter()
-    latency_counts = Counter()
-    covered_minutes = set()
-    latency_bounds = None
-    for minute, _, metric, point in backend_points(telemetry, METRIC, RESOURCE, labels, start, end):
-        code = metric["response_code_class"]
-        if code not in {"0", "100", "200", "300", "400", "500"}:
-            raise ValueError("Unknown Pusher response-code class")
-        bounds, counts, total = histogram(point["distributionValue"])
-        by_code[code] += total
-        if total:
-            covered_minutes.add(minute)
-        if code in {"100", "200", "300"}:
-            if latency_bounds is not None and latency_bounds != bounds:
-                raise ValueError("Inconsistent Pusher latency histogram buckets")
-            latency_bounds = bounds
-            latency_counts.update(dict(enumerate(counts)))
-
-    requests, latency_samples = sum(by_code.values()), sum(latency_counts.values())
+    prometheus = Prometheus()
+    selector = selector_for(pods)
+    rows = vector(prometheus.query(http_query(selector), end))
+    if not rows:
+        raise NoRequestRows("No production Pusher request series in Managed Prometheus")
+    by_class = status_counts(rows, pods)
+    requests = sum(by_class.values())
     minimum = policy_for("backend")["minimum_requests"]
-    if (
-        covered_minutes != set(range(start + 60, end + 1, 60))
-        or requests < minimum
-        or latency_samples < minimum
-        or latency_bounds is None
-    ):
+    if requests < minimum:
         raise ValueError("Insufficient production Pusher request telemetry")
-    return Observation(
-        start,
-        end,
-        requests,
-        by_code["500"],
-        by_code["400"],
-        latency_samples,
-        percentile_95(latency_bounds, latency_counts, latency_samples),
-    )
+
+    scrape_age(lambda expression: prometheus.query(expression, end), selector, pods)
+    latency_samples = sum(pod_values(vector(prometheus.query(success_count_query(selector), end)), pods).values())
+    if latency_samples < minimum:
+        raise ValueError("Insufficient production Pusher latency telemetry")
+    p95_ms = 1000 * scalar(vector(prometheus.query(p95_query(selector), end)))
+    return Observation(start, end, requests, by_class["5xx"], by_class["4xx"], latency_samples, p95_ms)
 
 
 def score(incumbent, candidate):

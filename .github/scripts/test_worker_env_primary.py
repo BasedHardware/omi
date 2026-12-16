@@ -327,6 +327,32 @@ class WorkerEnvPrimaryTest(unittest.TestCase):
                     cluster.execute(**kwargs)
                 self.assertEqual(cluster.commands, [])
 
+    def test_admission_url_rollback_moves_only_between_unset_and_the_reviewed_host(self):
+        # SCA-5987 Track 1A rollback: the CAS writer returns authorize-compute to backend-sync.
+        key = "BATCH_PIPELINE_ADMISSION_API_URL"
+        integration = "https://backend-integration-hhibjajaja-uc.a.run.app"
+        for change in ({"key": key, "from": integration, "to": None}, {"key": key, "from": "", "to": integration}):
+            self.assertEqual(env.reviewed_change(change, reviewed), (key, change["from"], change["to"]))
+        for bad in (
+            {"key": key, "from": integration, "to": "https://backend-sync-hhibjajaja-uc.a.run.app"},
+            {"key": key, "from": "", "to": "https://attacker.example"},
+        ):
+            with self.assertRaises(ValueError):
+                env.reviewed_change(bad, reviewed)
+
+    def test_dispatch_receipts_switch_moves_only_between_unset_and_true(self):
+        # SCA-5987 PR B: activation and kill switch without an image roll.
+        key = "BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED"
+        for change in ({"key": key, "from": None, "to": "true"}, {"key": key, "from": "true", "to": None}):
+            self.assertEqual(env.reviewed_change(change, reviewed), (key, change["from"], change["to"]))
+        for bad in (
+            {"key": key, "from": "", "to": "false"},
+            {"key": key, "from": "", "to": "TRUE"},
+            {"key": key, "from": "true", "to": "1"},
+        ):
+            with self.assertRaises(ValueError):
+                env.reviewed_change(bad, reviewed)
+
     def test_value_comes_only_from_the_reviewed_chart(self):
         def chart(**files):
             return lambda path: files[path] if path in files else reviewed(path)

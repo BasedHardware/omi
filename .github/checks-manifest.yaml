@@ -200,18 +200,18 @@ checks:
     reason: "2026-10-13 absent-rule audit: retired proactive metric and kube_endpoint_address_available could never evaluate; fingerprinted legacy debt cannot admit new dead selectors or edited rules"
   - id: ui-author-approval-tests
     command: ["node", "--test", ".github/scripts/tests/ui-author-approval.test.cjs"]
-    triggers: [".github/scripts/ui-author-approval.cjs", ".github/scripts/tests/ui-author-approval.test.cjs", ".github/workflows/ui-author-approval.yml", ".github/checks-manifest.yaml"]
+    triggers: [".github/scripts/ui-author-approval.cjs", ".github/scripts/ui-paths.json", ".github/scripts/tests/ui-author-approval.test.cjs", ".github/workflows/ui-author-approval.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "#24477 and #25309: exempt only the five API generator outputs; other Swift files retain complete immutable source evidence, and Nik or David must approve current-head UI changes"
+    reason: "#24477 and #25309: exempt only the five API generator outputs; other Swift files retain complete immutable source evidence, and Nik, Aryan or David must approve current-head UI changes (comment or GitHub review)"
   - id: ui-evidence
     command: ["python3", ".github/scripts/check_ui_evidence.py", "--changed-files", "{changed_files}", "--base", "{target_base}", "--head", "{head}", "--pr-body-file", "{pr_body_file}"]
-    triggers: ["app/lib/**/*.dart", "desktop/macos/Desktop/Sources/**/*.swift", "desktop/windows/src/**/*.ts", "desktop/windows/src/**/*.tsx", "desktop/windows/src/renderer/**", "web/frontend/src/**", "web/admin/app/**", ".github/scripts/check_ui_evidence.py", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py"]
+    triggers: ["app/lib/**/*.dart", "desktop/macos/Desktop/Sources/**/*.swift", "desktop/windows/src/**/*.ts", "desktop/windows/src/**/*.tsx", "desktop/windows/src/renderer/**", "web/frontend/src/**", ".github/scripts/check_ui_evidence.py", ".github/scripts/ui-paths.json", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py"]
     lanes: ["local", "ci"]
     requires_pr_body: true
     reason: "UI changes require a tracked screenshot reference or an explicit UI-Evidence: none declaration; added screenshots must follow the shared UI evidence filename and manifest contract"
   - id: ui-evidence-tests
     command: ["python3", ".github/scripts/test_check_ui_evidence.py"]
-    triggers: [".github/scripts/check_ui_evidence.py", ".github/scripts/check_ui_evidence_bloat.py", ".github/scripts/test_check_ui_evidence.py", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py"]
+    triggers: [".github/scripts/check_ui_evidence.py", ".github/scripts/ui-paths.json", ".github/scripts/check_ui_evidence_bloat.py", ".github/scripts/test_check_ui_evidence.py", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py"]
     lanes: ["local", "ci"]
     reason: "Hermetic Git fixtures cover UI screenshot presence, tracked HEAD references, filename/manifest validation, deleted-only UI changes, and PR evidence scope and file limits"
   - id: issue-pr-duplicates-tests
@@ -845,7 +845,7 @@ checks:
     reason: "unified deterministic health gate evaluates Play Vitals crash/ANR, Crashlytics BQ hook, and reweighted capture health with thin-sample admission and halt-vs-hold separation"
   - id: mobile-daily-train-dispatch
     command: ["python3", ".github/scripts/test_dispatch_mobile_daily_train.py"]
-    triggers: [".github/scripts/dispatch_mobile_daily_train.py", ".github/scripts/test_dispatch_mobile_daily_train.py", ".github/scripts/dispatch_mobile_internal_builds.py", ".github/workflows/mobile_daily_train.yml", ".github/checks-manifest.yaml"]
+    triggers: [".github/scripts/dispatch_mobile_daily_train.py", ".github/scripts/ios_cycle_idle.py", ".github/scripts/test_dispatch_mobile_daily_train.py", ".github/scripts/dispatch_mobile_internal_builds.py", ".github/workflows/mobile_daily_train.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Codemagic drops a variables object holding an empty string, so the daily dispatch must always send a non-empty TRAIN_DRY_RUN and target the train workflow on main"
   - id: mobile-rollout-advance-dispatch
@@ -997,12 +997,24 @@ checks:
     lanes: ["local", "ci"]
     platforms: ["linux", "macos"]
     reason: "Ray-Ban DAT launch collision requires the Meta and mcumgr SwiftProtobuf copies to remain in mutually exclusive iOS pod graphs"
+  - id: ios-apple-reminders-due-alarm
+    command: ["ruby", "app/ios/test/apple_reminders_due_alarm_test.rb"]
+    triggers: ["app/ios/Runner/AppleRemindersService.swift", "app/ios/test/apple_reminders_due_alarm_test.*", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    platforms: ["macos"]
+    reason: "2026-12-15 incident: an exported task appeared in Apple Reminders at 12:02 AM without an alarm at the due time"
+  - id: ios-push-registration-channel
+    command: ["ruby", "app/ios/test/push_registration_channel_test.rb"]
+    triggers: ["app/ios/Runner/AppDelegate.swift", "app/lib/services/notifications/notification_service_fcm.dart", "app/ios/test/push_registration_channel_test.rb", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    platforms: ["linux", "macos"]
+    reason: "Production iOS logs: APNs token stayed unavailable through every retry under UIScene; Dart re-requests registerForRemoteNotifications over com.omi/push_registration"
   - id: ios-bgtask-launch-registration
     command: ["ruby", "app/ios/test/bgtask_launch_registration_test.rb"]
     triggers: ["app/ios/Runner/AppDelegate.swift", "app/ios/Runner/OnDeviceOverflowPlugin.swift", "app/ios/Runner.xcodeproj/project.pbxproj", "app/packages/flutter_background_service_ios/**", "app/pubspec.yaml", "app/ios/test/bgtask_launch_registration_test.rb", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     platforms: ["linux", "macos"]
-    reason: "Crashlytics 6c17570d/84b41824/3f625542: every BGTask launch handler is registered once, from didFinishLaunching, even when the UIScene fallback resends didFinishLaunching to plugins, and the after-launch OnDeviceParakeet framework carries no second copy of the pods"
+    reason: "Crashlytics 6c17570d/84b41824/3f625542: every BGTask launch handler is registered once, from didFinishLaunching, even when the UIScene fallback resends didFinishLaunching to plugins, and the OnDeviceParakeet framework and BatteryWidget extension carry no second copy of the pods"
   - id: ios-voice-note-audio-session
     command: ["ruby", "app/ios/test/omi_voice_note_audio_session_test.rb"]
     triggers: ["app/ios/Runner/PhoneCalls/OmiVoiceNoteAudioSession.swift", "app/ios/Runner/PhoneCalls/OmiPhoneCallsPlugin.swift", "app/ios/Runner/AppDelegate.swift", "app/ios/Runner.xcodeproj/project.pbxproj", "app/ios/test/omi_voice_note_audio_session_test.rb", "app/ios/test/omi_voice_note_audio_session_test.swift", ".github/checks-manifest.yaml"]
@@ -1619,6 +1631,11 @@ checks:
     triggers: ["app/scripts/mobile_store_version.py", "app/scripts/mobile_store_version_test.py", "codemagic.yaml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "store lookup failures and malformed responses must not be treated as empty history or build zero"
+  - id: mobile-patch-candidate
+    command: ["python3", ".github/scripts/test_prepare_mobile_patch.py"]
+    triggers: [".github/scripts/prepare_mobile_patch.py", ".github/scripts/test_prepare_mobile_patch.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Replaying #28521 against iOS 1762 must exclude the intervening native changes and stop on conflicts."
   - id: mobile-release-admission
     command: ["python3", ".github/scripts/test_verify_mobile_release_admission.py"]
     triggers: ["app/scripts/admit_android_source.sh", ".github/scripts/verify_mobile_release_admission.py", ".github/scripts/test_verify_mobile_release_admission.py", ".github/scripts/collect_mobile_release_admission.py", ".github/scripts/test_collect_mobile_release_admission.py", ".github/workflows/mobile-app-checks.yml", "codemagic.yaml", ".github/checks-manifest.yaml"]

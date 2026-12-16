@@ -373,10 +373,11 @@ seconds. The former dates the capacity estimate and the latter dates its gate
 evidence. Same-token renewal keeps the previous complete census until replacement.
 When an exceeded read budget (>16,384 due rows), failed walk, or lost lease causes
 the claimable clocks to expire, the adapter falls back (`or`) to fresh three-priority
-`omi_batch_pipeline_admissible_ready_units` (`omi_batch_pipeline_capacity_refreshed_at_seconds < 60`),
+`omi_batch_pipeline_admissible_ready_units` (`omi_batch_pipeline_capacity_refreshed_at_seconds < 120`;
+a 45 s refresh plus reads and scrape lands at 60–80 s),
 matching the prior admissible HPA baseline during backlog surges rather than dropping
 the metric. An incomplete capacity refresh never advances its clock; if capacity
-refreshes themselves become stale (`>= 60s`), both branches return empty so the HPA
+refreshes themselves become stale (`>= 120s`), both branches return empty so the HPA
 still fails closed (blocking scale-down while allowing GPU-chain scale-up).
 
 Before applying the production values, verify the sampler, adapter ConfigMap

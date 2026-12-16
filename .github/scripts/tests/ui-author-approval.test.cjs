@@ -47,36 +47,57 @@ test('API truncation fails closed even with approval', () => {
   assert.equal(decision({...pr,commits:250},ui,[],[approve]).allowed,false);
   assert.equal(decision({...pr,changed_files:3001},ui,[],[approve]).allowed,false);
 });
-test('issue-comment filtering matches the implementation approver IDs', () => {
+test('comment filtering matches the implementation approver IDs; reviews trigger nothing', () => {
   const workflow = readFileSync(join(__dirname,'../../workflows/ui-author-approval.yml'),'utf8');
   const source = readFileSync(join(__dirname,'../ui-author-approval.cjs'),'utf8');
   const resolveJob = workflow.split('  resolve:\n')[1].split('\n  guard:\n')[0];
-  const declarations = Object.fromEntries([...source.matchAll(/const (NIK_ID|ACTOR_ID) = (\d+);/g)]
+  const priorityJob = workflow.split('  priority:\n')[1].split('\n  resolve:\n')[0];
+  const declarations = Object.fromEntries([...source.matchAll(/const (NIK_ID|ACTOR_ID|ARYAN_ID|PETER_ID) = (\d+);/g)]
     .map(([,name,id]) => [name,Number(id)]));
-  assert.deepEqual(Object.keys(declarations).sort(),['ACTOR_ID','NIK_ID']);
-  assert.match(source,/const APPROVER_IDS = new Set\(\[NIK_ID, ACTOR_ID\]\)/);
+  assert.deepEqual(declarations,{ACTOR_ID:9387252,NIK_ID:43514161,PETER_ID:20745917,ARYAN_ID:106255197});
+  assert.match(source,/const APPROVER_IDS = new Set\(\[NIK_ID, ACTOR_ID, ARYAN_ID\]\)/);
+  assert.match(source,/const EXEMPT_PR_AUTHOR_IDS = new Set\(\[PETER_ID, NIK_ID, ARYAN_ID\]\)/);
+  const approverIds = [declarations.NIK_ID,declarations.ACTOR_ID,declarations.ARYAN_ID].sort((a,b) => a-b);
+  const sorted = list => JSON.parse(list).sort((a,b) => a-b);
   assert.match(resolveJob,/github\.event_name == 'issue_comment'/);
   assert.match(resolveJob,/github\.event\.issue\.pull_request/);
   assert.match(resolveJob,/github\.event\.comment\.user\.id/);
   assert.match(workflow,/issue_comment:\n    types: \[created, edited, deleted\]/);
-  const workflowIds = resolveJob.match(/fromJSON\('(\[[0-9,]+\])'\)/);
-  assert.ok(workflowIds,'issue-comment condition must list the allowed approver IDs');
-  assert.deepEqual(JSON.parse(workflowIds[1]).sort((a,b) => a-b),Object.values(declarations).sort((a,b) => a-b));
+  // pull_request_review would run the PR merge ref's workflow definition with write access (panel F1).
+  assert.doesNotMatch(workflow.split("\njobs:\n")[0],/pull_request_review/);
+  assert.doesNotMatch(workflow,/github\.event\.review\./);
+  const commentIds = resolveJob.match(/fromJSON\('(\[[0-9,]+\])'\), github\.event\.comment\.user\.id\)/);
+  assert.ok(commentIds,'the comment condition must list the allowed approver IDs');
+  assert.deepEqual(sorted(commentIds[1]),approverIds);
+  assert.equal(workflow.match(/ref: \$\{\{ github\.workflow_sha \}\}/g)?.length,2);
+  // Priority routing: every approver's command comment; the author policy stays the one shared with
+  // mobile-pr-checks.yml and mobile-app-checks.yml (scripts/ci/test_nightly_main_workflow.py).
+  const priorityComment = [...priorityJob.matchAll(/github\.event\.comment\.user\.id == (\d+)/g)].map(([,id]) => Number(id));
+  assert.deepEqual(priorityComment.sort((a,b) => a-b),approverIds);
+  // Both jobs load the shared path rules next to the script.
+  assert.equal(workflow.match(/\n            \.github\/scripts\/ui-paths\.json\n/g)?.length,2);
 });
 const run = require('../ui-author-approval.cjs');
 function fixture() {
   const p = {...pr,number:1,user:actor,state:'open',base:{ref:'main',sha:'c'.repeat(40)}};
   const prs = [p];
   const comments = {1:[]};
+  const reviews = {};
   const statuses = [];
   const calls = [];
   const refs = new Set();
   // Ref name -> object sha, and tag object sha -> tagger, as GitHub would store them.
   const refShas = new Map();
   const tagObjects = new Map();
-  const github = {rest:{pulls:{get:async ({pull_number}) => ({data:prs.find(p => p.number === pull_number)}),list:'prs'},
+  let commentId = 1000;
+  const github = {rest:{pulls:{get:async ({pull_number}) => ({data:prs.find(p => p.number === pull_number)}),list:'prs',
+    listReviews:'reviews'},
     issues:{listComments:'comments',createComment:async ({issue_number,body}) => {
-      comments[issue_number].push({id:10,user:{type:'Bot'},body});
+      comments[issue_number].push({id:commentId++,user:{type:'Bot',login:'github-actions[bot]'},body});
+    },updateComment:async ({comment_id,body}) => {
+      const comment = Object.values(comments).flat().find(c => c.id === comment_id);
+      if (!comment) throw Object.assign(new Error('Not Found'),{status:404});
+      comment.body = body;
     }},git:{
       createTag:async ({tagger}) => {
         const sha = require('node:crypto').randomBytes(20).toString('hex');
@@ -102,20 +123,25 @@ function fixture() {
         if (!refs.delete(ref)) throw Object.assign(new Error('Reference does not exist'),{status:404});
         refShas.delete(ref);
       },
-    },repos:{createCommitStatus:async s => statuses.push({...s,node_id:String(statuses.length + 1)}),compareCommitsWithBasehead:async args => {
+    },repos:{listPullRequestsAssociatedWithCommit:'assoc',
+      getContent:async () => { throw Object.assign(new Error('Not Found'),{status:404}); },
+      createCommitStatus:async s => statuses.push({...s,node_id:String(statuses.length + 1)}),compareCommitsWithBasehead:async args => {
       calls.push(args);
       if (args.basehead === `${'b'.repeat(40)}...${'f'.repeat(40)}`) {
         return {data:{status:'ahead',files:[],commits:prs.map(candidate => ({sha:candidate.head.sha})),total_commits:prs.length}};
       }
       return {data:{status:'ahead',files:ui,commits:[{sha:'d'.repeat(40)}],total_commits:1}};
     }}},paginate:async (method,args) => method === 'prs'
-      ? prs.filter(p => p.state === args.state).map(p => ({...p})) : comments[args.issue_number],
-    graphql:async (query,args) => ({repository:{object:{oid:args.oid,authors:{totalCount:0,nodes:[]}}}})};
+      ? prs.filter(p => p.state === args.state).map(p => ({...p}))
+      : method === 'assoc' ? prs.filter(p => p.head.sha === args.commit_sha).map(p => ({...p}))
+      : method === 'reviews' ? reviews[args.pull_number] || [] : comments[args.issue_number],
+    graphql:async (query,args) => ({repository:Object.fromEntries(Object.entries(args).filter(([key]) => /^o\d+$/.test(key))
+      .map(([key,oid]) => [`c${key.slice(1)}`,{oid,authors:{totalCount:0,nodes:[]}}]))})};
   github.paginate.iterator = async function* (method,{ref}) {
     yield {data:statuses.filter(s => s.sha === ref).reverse()};
   };
   const context = {repo:{owner:'test',repo:'test'},sha:p.base.sha,payload:{pull_request:{...p}}};
-  return {p,prs,comments,statuses,calls,github,context,refs,refShas,tagObjects};
+  return {p,prs,comments,reviews,statuses,calls,github,context,refs,refShas,tagObjects};
 }
 function mergeGroupContext(f, tail = 1) {
   const headSha = 'f'.repeat(40);
@@ -519,7 +545,11 @@ test('workflow blocks repeatedly, notifies once per head, approves and revokes',
   f.p.head = {sha:'b'.repeat(40)};
   f.comments[1].push(approve); await run(f);
   assert.equal(f.statuses.at(-1).state,'failure');
-  assert.equal(f.comments[1].filter(c => c.user.type === 'Bot').length,2);
+  // One request comment per PR, edited in place to name the new head.
+  const requests = f.comments[1].filter(c => c.user.type === 'Bot');
+  assert.equal(requests.length,1);
+  assert.ok(requests[0].body.includes(`<!-- ui-author-approval:git-on-my-level:${'b'.repeat(40)} -->`));
+  assert.ok(requests[0].body.includes('@aryanorastar') && requests[0].body.includes('@kodjima33'));
   f.github.graphql = async () => {throw new Error('API failure');};
   await assert.rejects(run(f),/API failure/);
   assert.equal(f.statuses.at(-1).state,'failure');
@@ -894,7 +924,7 @@ test('a merge from main too large to list carries only through the PR-owned UI p
   // Gate sources by ref; an unlisted range carries only when they match at both heads.
   const gateSource = (f, changedAt = null) => {
     f.github.rest.repos.getContent = async ({path, ref}) => {
-      assert.match(path,/ui-author-approval\.(cjs|yml)$/);
+      assert.match(path,/ui-author-approval\.(cjs|yml)$|ui-paths\.json$/);
       const text = ref === changedAt ? `${path} v2` : `${path} v1`;
       return {data:{encoding:'base64',size:Buffer.byteLength(text),content:Buffer.from(text).toString('base64')}};
     };
@@ -1239,7 +1269,7 @@ test('strings that reached main leave the PR without a new approval; new or edit
     const f = contentFixture({approvedFiles:approved, headFiles});
     await run(f);  // a refusal is a decision, never an error
     assert.equal(f.statuses.at(-1).state,'failure',label);
-    assert.equal(f.statuses.at(-1).description,'Waiting for Nik or David approval on affected same-head PRs',label);
+    assert.equal(f.statuses.at(-1).description,'Waiting for UI approval (David, Nik, or Aryan) on affected same-head PRs',label);
   }
 });
 test('reordering the supported locales after approval requires approval again', async () => {
@@ -1326,7 +1356,7 @@ test('a string-table carry binds each change to its key or method', async () => 
     const f = contentFixture({approvedFiles, headFiles});
     await run(f);  // a refusal is a decision, never an error
     assert.equal(f.statuses.at(-1).state,state,label);
-    if (state === 'failure') assert.equal(f.statuses.at(-1).description,'Waiting for Nik or David approval on affected same-head PRs',label);
+    if (state === 'failure') assert.equal(f.statuses.at(-1).description,'Waiting for UI approval (David, Nik, or Aryan) on affected same-head PRs',label);
   }
 });
 
@@ -1387,12 +1417,12 @@ test('pure Dart analytics/telemetry files under app/lib/pages/ need no approval;
   assert.equal(await runCase(pure, withRelative), 'failure');
   // Renames from another UI file stay gated.
   assert.equal(await runCase(pure, pure, {status: 'renamed', previous_filename: 'app/lib/pages/home/page.dart'}), 'failure');
-  // Web admin stays gated (not excluded).
-  assert.equal(decision({...pr, user: actor}, [{filename: 'web/admin/app/dashboard/page.tsx'}], [], []).allowed, false);
+  // The internal admin dashboard (admin.omi.me) is not customer UI (ANX event:ev-3d5a821ec02a51b992c7).
+  assert.equal(decision({...pr, user: actor}, [{filename: 'web/admin/app/dashboard/page.tsx'}], [], []).allowed, true);
 });
 
 test('generated Dart string tables carry across blank-line shifts after merges from main (#27532)', async () => {
-  const dartOut = patch => ({filename: 'app/lib/l10n/app_localizations_th.dart', status: 'modified', patch});
+  const dartOut = patch => ({filename: 'app/lib/l10n/app_localizations_en.dart', status: 'modified', patch});
   const before = dartOut([
     '@@ -16790,4 +16790,12 @@ class AppLocalizationsTh extends AppLocalizations {',
     '   @override',
@@ -1438,13 +1468,13 @@ test('truncated Compare API patches on l10n tables carry via immutable source di
   const runTruncated = async (sources, {arbStatus = 'modified', dartStatus = 'modified', extraFiles = []} = {}) => {
     const f = contentFixture({
       approvedFiles: [
-        {filename: 'app/lib/l10n/app_zh.arb', status: arbStatus},
-        {filename: 'app/lib/l10n/app_localizations_zh.dart', status: dartStatus},
+        {filename: 'app/lib/l10n/app_en.arb', status: arbStatus},
+        {filename: 'app/lib/l10n/app_localizations_en.dart', status: dartStatus},
         ...extraFiles,
       ],
       headFiles: [
-        {filename: 'app/lib/l10n/app_zh.arb', status: arbStatus},
-        {filename: 'app/lib/l10n/app_localizations_zh.dart', status: dartStatus},
+        {filename: 'app/lib/l10n/app_en.arb', status: arbStatus},
+        {filename: 'app/lib/l10n/app_localizations_en.dart', status: dartStatus},
         ...extraFiles,
       ],
     });
@@ -1468,27 +1498,27 @@ test('truncated Compare API patches on l10n tables carry via immutable source di
   const base1 = '1'.repeat(40), base2 = '2'.repeat(40);
   const fRef = contentFixture({approvedFiles: [], headFiles: []});
   const okSources = {
-    [`${base1}:app/lib/l10n/app_zh.arb`]: arbBase1,
-    [`${fRef.approved}:app/lib/l10n/app_zh.arb`]: arbHead1,
-    [`${base2}:app/lib/l10n/app_zh.arb`]: arbBase2,
-    [`${fRef.p.head.sha}:app/lib/l10n/app_zh.arb`]: arbHead2,
-    [`${base1}:app/lib/l10n/app_localizations_zh.dart`]: dartBase1,
-    [`${fRef.approved}:app/lib/l10n/app_localizations_zh.dart`]: dartHead1,
-    [`${base2}:app/lib/l10n/app_localizations_zh.dart`]: dartBase2,
-    [`${fRef.p.head.sha}:app/lib/l10n/app_localizations_zh.dart`]: dartHead2,
+    [`${base1}:app/lib/l10n/app_en.arb`]: arbBase1,
+    [`${fRef.approved}:app/lib/l10n/app_en.arb`]: arbHead1,
+    [`${base2}:app/lib/l10n/app_en.arb`]: arbBase2,
+    [`${fRef.p.head.sha}:app/lib/l10n/app_en.arb`]: arbHead2,
+    [`${base1}:app/lib/l10n/app_localizations_en.dart`]: dartBase1,
+    [`${fRef.approved}:app/lib/l10n/app_localizations_en.dart`]: dartHead1,
+    [`${base2}:app/lib/l10n/app_localizations_en.dart`]: dartBase2,
+    [`${fRef.p.head.sha}:app/lib/l10n/app_localizations_en.dart`]: dartHead2,
   };
   assert.equal(await runTruncated(okSources), 'success');
 
   // An actual edit to a truncated string table refuses carry.
   assert.equal(await runTruncated({
     ...okSources,
-    [`${fRef.p.head.sha}:app/lib/l10n/app_localizations_zh.dart`]: dartEdited,
+    [`${fRef.p.head.sha}:app/lib/l10n/app_localizations_en.dart`]: dartEdited,
   }), 'failure');
 
   // Invalid JSON in a truncated .arb fails closed.
   assert.equal(await runTruncated({
     ...okSources,
-    [`${fRef.p.head.sha}:app/lib/l10n/app_zh.arb`]: '{broken',
+    [`${fRef.p.head.sha}:app/lib/l10n/app_en.arb`]: '{broken',
   }), 'failure');
 
   // A truncated non-l10n code UI file still refuses carry.
@@ -1645,4 +1675,436 @@ test('code UI files carry across neighboring context drift from main, and refuse
   assert.equal(await runReplaceCarry(rm1, rm2Disjoint, rHeadDisjoint, rPatchAfterDisjoint), 'success');
   assert.equal(await runReplaceCarry(rm1, rm2GuardChanged, rHeadGuardChanged, rPatchAfterGuard), 'failure');
   assert.equal(await runReplaceCarry(rm1, rm2DeletedChanged, rHeadDeletedChanged, rPatchAfterDisjoint), 'failure');
+});
+
+// ANX event:ev-3d5a821ec02a51b992c7 (David, 2026-12-15): Aryan approves, GitHub reviews count,
+// deterministic false-positive cuts, and a cheaper request path.
+const aryan = {id:106255197,login:'aryanorastar'};
+const source = text => ({data:{encoding:'base64',size:Buffer.byteLength(text),content:Buffer.from(text).toString('base64')}});
+const absent = () => { throw Object.assign(new Error('Not Found'),{status:404}); };
+const minute = m => `2026-12-15T10:${String(m).padStart(2,'0')}:00Z`;
+const review = (id, state, sha, user = aryan, at = minute(id)) => ({id,user,state,commit_id:sha,submitted_at:at});
+const said = (id, verb, ref, at, user = nik) => ({id,user,body:`/${verb}-ui ${ref}`,created_at:minute(at)});
+// A fixture whose evidence is `files`, and whose sources are keyed 'base:path' / 'head:path'.
+function filesFixture(files, sources = {}) {
+  const f = fixture();
+  f.github.rest.repos.compareCommitsWithBasehead = async args => {
+    f.calls.push(args);
+    return {data:{files:files.map(file => ({...file})),commits:[],total_commits:0}};
+  };
+  f.reads = [];
+  f.github.rest.repos.getContent = async ({path,ref}) => {
+    f.reads.push(`${ref === f.p.base.sha ? 'base' : 'head'}:${path}`);
+    const text = sources[f.reads.at(-1)];
+    return text === undefined ? absent() : source(text);
+  };
+  return f;
+}
+const verdict = async f => { await run(f); return f.statuses.at(-1).state; };
+
+test('Aryan approves like Nik, and his own PRs need no approval', async () => {
+  const p = {...pr,user:actor};
+  assert.equal(decision(p,ui,[],[{...approve,user:aryan}]).allowed,true);
+  assert.equal(decision(p,ui,[],[{...approve,user:aryan},{id:2,user:aryan,body:`/reject-ui ${pr.head.sha}`}]).allowed,false);
+  const f = fixture();
+  f.p.user = aryan;
+  f.p.commits = 250;
+  f.context.payload.pull_request = {...f.p};
+  f.github.rest.actions = {createWorkflowDispatch:async () => assert.fail('an exempt author needs no worker')};
+  assert.equal(await run.requestEvaluation(f),1);
+  assert.deepEqual(f.statuses.map(s => [s.state,s.description]),[['success','UI approval skipped for exempt PR authors']]);
+  await run(f);
+  assert.equal(f.statuses.at(-1).state,'success');
+  assert.equal(f.calls.length,0);
+});
+
+test('a GitHub Approve review from an approver approves its commit; dismissed, comment-only and other reviews do not', () => {
+  const p = {...pr,user:actor};
+  const H = pr.head.sha;
+  assert.equal(decision(p,ui,[],[],[review(1,'APPROVED',H)]).allowed,true);
+  assert.equal(decision(p,ui,[],[],[review(1,'APPROVED',H,nik)]).allowed,true);
+  for (const reviews of [[review(1,'DISMISSED',H)],[review(1,'COMMENTED',H)],[review(1,'APPROVED',H,peter)],
+    [review(1,'APPROVED',H,{...aryan,type:'Bot'})],[review(1,'APPROVED',B)],[review(1,'APPROVED','not-a-sha')]]) {
+    assert.equal(decision(p,ui,[],[],reviews).allowed,false,JSON.stringify(reviews));
+  }
+  // Truncated evidence still fails closed.
+  assert.equal(decision({...p,commits:250},ui,[],[],[review(1,'APPROVED',H)]).allowed,false);
+});
+
+test('the newest approver decision wins across comments and reviews, by time', () => {
+  const p = {...pr,user:actor};
+  const H = pr.head.sha;
+  const allowed = (comments, reviews) => decision(p,ui,[],comments,reviews).allowed;
+  assert.equal(allowed([said(1,'reject',H,5)],[review(1,'APPROVED',H,aryan,minute(1))]),false);
+  assert.equal(allowed([said(1,'reject',H,1)],[review(1,'APPROVED',H,aryan,minute(5))]),true);
+  assert.equal(allowed([said(1,'approve',H,1)],[review(1,'CHANGES_REQUESTED',H,nik,minute(5))]),false);
+  assert.equal(allowed([],[review(1,'CHANGES_REQUESTED',H,nik,minute(1)),review(2,'APPROVED',H,aryan,minute(5))]),true);
+  // Dismissing the changes request restores the approval before it.
+  assert.equal(allowed([said(1,'approve',H,1)],[review(1,'DISMISSED',H,nik,minute(5))]),true);
+  // A carry starts from the newest decision, and a later rejection of any head ends it.
+  assert.deepEqual(carryCandidate([],B,[review(1,'APPROVED',A,aryan,minute(1))]),{sha:A,login:'aryanorastar'});
+  assert.equal(carryCandidate([],B,[review(1,'APPROVED',A,aryan,minute(1)),review(2,'CHANGES_REQUESTED',A,nik,minute(2))]),null);
+  assert.equal(carryCandidate([said(1,'reject',A,3)],B,[review(1,'APPROVED',A,aryan,minute(1))]),null);
+  assert.equal(carryCandidate([said(1,'approve',C,1)],B,[review(1,'APPROVED',A,aryan,minute(4))]).sha,A);
+  assert.equal(carryCandidate([],B,[review(1,'APPROVED',B)]),null);
+});
+
+test('a review approval carries across a rebase while the PR UI hunks are unchanged', async () => {
+  const same = [home('@@ -10,2 +10,3 @@\n ctx\n+Text(a)')];
+  const f = contentFixture({approvedFiles:same,headFiles:[home('@@ -40,2 +40,3 @@\n ctx\n+Text(a)')]});
+  f.comments[1] = [];
+  f.reviews[1] = [review(1,'APPROVED',f.approved)];
+  await run(f);
+  assert.equal(f.statuses.at(-1).state,'success');
+  assert.equal(f.statuses.at(-1).description,'Approved by aryanorastar (carried from aaaaaaa; same PR UI changes)');
+  const edited = contentFixture({approvedFiles:same,headFiles:[home('@@ -40,2 +40,3 @@\n ctx\n+Text(b)')]});
+  edited.comments[1] = [];
+  edited.reviews[1] = [review(1,'APPROVED',edited.approved)];
+  await run(edited);
+  assert.equal(edited.statuses.at(-1).state,'failure');
+  // A review on the current head needs no carry; changes requested there blocks it.
+  const current = contentFixture({approvedFiles:same,headFiles:[home('@@ -40,2 +40,3 @@\n ctx\n+Text(b)')]});
+  current.reviews[1] = [review(1,'APPROVED',B)];
+  await run(current);
+  assert.equal(current.statuses.at(-1).state,'success');
+  current.reviews[1].push(review(2,'CHANGES_REQUESTED',B,nik));
+  await run(current);
+  assert.equal(current.statuses.at(-1).state,'failure');
+});
+
+test('a 7-39 character SHA prefix names the head or a PR commit only when it is unique', () => {
+  const p = {...pr,user:actor};
+  const H = pr.head.sha;
+  const c = (id, verb, ref, user = nik) => ({id,user,body:`/${verb}-ui ${ref}`});
+  assert.equal(decision(p,ui,[],[c(1,'approve',H.slice(0,7))]).allowed,true);
+  assert.equal(decision(p,ui,[],[c(1,'approve',H.slice(0,6))]).allowed,false);
+  assert.equal(decision(p,ui,[],[c(1,'approve',H.slice(0,7).toUpperCase())]).allowed,false);
+  const twin = {sha:'a'.repeat(12) + 'f'.repeat(28)};
+  assert.equal(decision(p,ui,[twin],[c(1,'approve',H.slice(0,7))]).allowed,false);
+  assert.equal(decision(p,ui,[twin],[c(1,'approve',H.slice(0,13))]).allowed,true);
+  // A rejection whose prefix could name the head rejects it.
+  assert.equal(decision(p,ui,[twin],[c(1,'approve',H),c(2,'reject',H.slice(0,7))]).allowed,false);
+  // A prefix of an earlier PR commit carries; an unresolvable one ends the carry.
+  const older = {sha:'d'.repeat(40)};
+  assert.deepEqual(carryCandidate([c(1,'approve','ddddddd')],B,[],[older]),{sha:older.sha,login:'kodjima33'});
+  assert.equal(carryCandidate([c(1,'approve',A),c(2,'approve','eeeeeee')],B,[],[older]),null);
+  assert.equal(carryCandidate([c(1,'approve',A),c(2,'reject','eeeeeee')],B,[],[older]),null);
+});
+
+test('the internal admin dashboard is not customer UI; moving a file into customer UI is', () => {
+  const p = {...pr,user:actor};
+  for (const filename of ['web/admin/app/(protected)/dashboard/ops/page.tsx','web/admin/components/dashboard/navigation.tsx',
+    'web/admin/app/globals.css']) {
+    assert.equal(decision(p,[{filename,status:'modified'}],[],[]).allowed,true,filename);
+  }
+  assert.equal(decision(p,[{filename:'web/app/src/page.tsx',previous_filename:'web/admin/app/page.tsx',status:'renamed'}],[],[]).allowed,false);
+});
+
+test('a translation fill needs no approval or source read unless the PR edits app_en.arb (#28047)', async () => {
+  const p = {...pr,user:actor};
+  const fill = ['app/lib/l10n/app_de.arb','app/lib/l10n/app_localizations_de.dart','app/lib/l10n/app_zh.arb',
+    'app/lib/l10n/app_localizations_zh.dart','app/lib/l10n/app_pt_BR.arb'].map(filename => ({filename,status:'modified'}));
+  assert.equal(decision(p,fill,[],[]).allowed,true);
+  assert.equal(decision(p,[...fill,{filename:'app/lib/l10n/app_en.arb',status:'modified'}],[],[]).allowed,false);
+  for (const file of [{filename:'app/lib/l10n/app_localizations_en.dart'},{filename:'app/lib/l10n/app_localizations.dart'},
+    {filename:'app/lib/l10n/app_en_GB.arb'},{filename:'app/lib/l10n/app_de.arb',previous_filename:'app/lib/l10n/app_fr.arb',status:'renamed'}]) {
+    assert.equal(decision(p,[file],[],[]).allowed,false,file.filename);
+  }
+  const f = filesFixture(fill);
+  f.github.rest.repos.getContent = async () => assert.fail('a translation fill is not read');
+  assert.equal(await verdict(f),'success');
+});
+
+test('a string table that only loses keys needs no approval; a kept key that changes does', async () => {
+  const arbFile = 'app/lib/l10n/app_en.arb';
+  const dartFile = 'app/lib/l10n/app_localizations_en.dart';
+  const arbBefore = JSON.stringify({a:'A',gone:'Gone','@gone':{description:'x'}},null,2);
+  const dartBefore = "class AppLocalizationsEn {\n  @override\n  String get a => 'A';\n\n  @override\n  String get gone => 'Gone';\n}\n";
+  const dartAfter = "class AppLocalizationsEn {\n  @override\n  String get a => 'A';\n}\n";
+  const arbPatch = '@@ -1,7 +1,3 @@\n {\n-  "a": "A",\n-  "gone": "Gone",\n-  "@gone": {\n-    "description": "x"\n-  }\n+  "a": "A"\n }';
+  const dartPatch = "@@ -2,6 +2,3 @@\n   @override\n   String get a => 'A';\n-\n-  @override\n-  String get gone => 'Gone';\n }";
+  const files = [{filename:arbFile,status:'modified',patch:arbPatch},{filename:dartFile,status:'modified',patch:dartPatch}];
+  const sources = {[`base:${arbFile}`]:arbBefore,[`head:${arbFile}`]:JSON.stringify({a:'A'},null,2),
+    [`base:${dartFile}`]:dartBefore,[`head:${dartFile}`]:dartAfter};
+  assert.equal(await verdict(filesFixture(files,sources)),'success');
+  // Without a patch, only line counts that allow a deletion lead to a source read.
+  const patchless = [{filename:dartFile,status:'modified',additions:0,deletions:3}];
+  assert.equal(await verdict(filesFixture(patchless,sources)),'success');
+  assert.equal(await verdict(filesFixture(patchless,{...sources,[`head:${dartFile}`]:dartAfter.replace("'A'","'B'")})),'failure');
+  const counted = filesFixture([{filename:dartFile,status:'modified',additions:1,deletions:3}],sources);
+  assert.equal(await verdict(counted),'failure');
+  assert.deepEqual(counted.reads,[]);
+  // An added string, an edited kept string, an unreadable side or a renamed table stays gated.
+  assert.equal(await verdict(filesFixture([{filename:dartFile,status:'modified',patch:`${dartPatch}\n+  String get x => 'X';`}],sources)),'failure');
+  assert.equal(await verdict(filesFixture([files[1]],{...sources,[`head:${dartFile}`]:dartAfter.replace("'A'","'B'")})),'failure');
+  assert.equal(await verdict(filesFixture([files[1]],{[`base:${dartFile}`]:dartBefore})),'failure');
+  assert.equal(await verdict(filesFixture([{...files[1],status:'renamed',previous_filename:'app/lib/l10n/app_localizations_old.dart'}],sources)),'failure');
+});
+
+test('non-UI Dart mixins, services, controllers and helpers under pages need no approval; UI-bound ones stay gated (#27751)', async () => {
+  const pure = "import 'package:omi/utils/logger.dart';\nmixin FirmwareRetry {\n  int attempts = 0;\n}\n";
+  // #27751's firmware_mixin.dart: a State mixin that imports flutter/widgets.dart and calls setState.
+  const stateMixin = "import 'package:flutter/widgets.dart';\nmixin FirmwareMixin<T extends StatefulWidget> on State<T> {}\n";
+  const patch = '@@ -1 +1 @@\n-a\n+b';
+  for (const suffix of ['mixin','service','controller','helper','analytics','telemetry']) {
+    const filename = `app/lib/pages/home/firmware_${suffix}.dart`;
+    const f = filesFixture([{filename,status:'modified',patch}],{[`base:${filename}`]:pure,[`head:${filename}`]:pure});
+    assert.equal(await verdict(f),'success',suffix);
+    assert.equal(await verdict(filesFixture([{filename,status:'modified',patch}],
+      {[`base:${filename}`]:pure,[`head:${filename}`]:stateMixin})),'failure',suffix);
+  }
+  const page = 'app/lib/pages/home/firmware_page.dart';
+  assert.equal(await verdict(filesFixture([{filename:page,status:'modified',patch}],{[`base:${page}`]:pure,[`head:${page}`]:pure})),'failure');
+});
+
+test('AppState and capture/service files release non-UI hunks; any UI, @Published or string line stays gated (#28489)', async () => {
+  const path = 'desktop/macos/Desktop/Sources/AppState.swift';
+  const before = [
+    'import SwiftUI', '', 'class AppState: ObservableObject {',
+    '  @Published var isMicrophoneSignalMissing = false', '  var silentMicRecoveryAttempts = 0',
+    '  var tint: Color = .blue', '  let prompt = """', '  hello', '  """', '}', '',
+  ].join('\n');
+  const add = lines => before.replace('  var silentMicRecoveryAttempts = 0\n', `  var silentMicRecoveryAttempts = 0\n${lines.join('\n')}\n`);
+  const hunk = lines => `@@ -4,2 +4,${2 + lines.length} @@\n   @Published var isMicrophoneSignalMissing = false\n   var silentMicRecoveryAttempts = 0\n${lines.map(l => `+${l}`).join('\n')}`;
+  const check = async (lines, {name = path, head = add(lines), patch = hunk(lines), base = before} = {}) =>
+    verdict(filesFixture([{filename:name,status:'modified',patch}],
+      Object.fromEntries([[`base:${name}`,base],[`head:${name}`,head]].filter(([, text]) => text !== null))));
+  const clean = ['  /// Restarts of a microphone driver that died (SCA-8953).', '  var microphoneCaptureDeathBudget = CaptureRestartBudget()'];
+  assert.equal(await check(clean),'success');
+  for (const name of ['desktop/macos/Desktop/Sources/AppState/AppState+CaptureLivenessRecovery.swift',
+    'desktop/macos/Desktop/Sources/AudioCaptureService.swift','desktop/macos/Desktop/Sources/Audio/DeviceMonitor.swift',
+    'desktop/macos/Desktop/Sources/ChatStore.swift','desktop/macos/Desktop/Sources/WindowManager.swift']) {
+    assert.equal(await check(clean,{name}),'success',name);
+  }
+  for (const [label, lines] of [
+    ['tint', ['  var tint2: Color = .red']],
+    ['published', ['  @Published var budget = 0']],
+    ['string', ['  var label = "Mic restart"']],
+    ['interpolation', ['  var label = #"\\(x)"#']],
+    ['geometry', ['  var inset: CGFloat = 4']],
+    ['view call', ['  func make() { _ = Text(label) }']],
+  ]) {
+    assert.equal(await check(lines),'failure',label);
+  }
+  // A line inside a multi-line string literal is text a user may see.
+  const inString = before.replace('  hello\n', '  hello there\n');
+  assert.equal(await check([],{head:inString,patch:'@@ -7,3 +7,3 @@\n   let prompt = """\n-  hello\n+  hello there\n   """'}),'failure');
+  // The patch must match both sides line for line, and be present.
+  assert.equal(await check(clean,{patch:hunk(['  var other = 1', clean[1]])}),'failure');
+  assert.equal(await check(clean,{patch:null}),'failure');
+  assert.equal(await check(clean,{patch:hunk(clean).replace('@@ -4,2 +4,4 @@','@@ -4,2 +4,9 @@')}),'failure');
+  // A file that declares a view, an unreadable side, or a name outside the state/service list stays gated (#25003).
+  const viewFile = add(clean).replace('}\n', '}\nstruct Badge: View { var body: some View { EmptyView() } }\n');
+  assert.equal(await check(clean,{head:viewFile,base:before.replace('}\n', '}\nstruct Badge: View { var body: some View { EmptyView() } }\n')}),'failure');
+  assert.equal(await check(clean,{head:null}),'failure');
+  assert.equal(await check(clean,{name:'desktop/macos/Desktop/Sources/Apps/AppsPage.swift'}),'failure');
+  assert.equal(await check(clean,{name:'desktop/macos/Desktop/Sources/Views/AppState.swift'}),'failure');
+  assert.equal(await check(clean,{name:'desktop/macos/Desktop/Sources/CaptureView.swift'}),'failure');
+});
+
+test('removing a non-shipped macOS script needs no approval or read; editing one is still scanned', async () => {
+  const filename = 'desktop/macos/scripts/call-audio-probe.swift';
+  const removed = filesFixture([{filename,status:'removed',patch:'@@ -1 +0,0 @@\n-import AppKit'}]);
+  removed.github.rest.repos.getContent = async () => assert.fail('a removed non-shipped file is not read');
+  assert.equal(await verdict(removed),'success');
+  const edited = filesFixture([{filename,status:'modified',patch:'@@ -1 +1 @@\n-x\n+y'}],
+    {[`base:${filename}`]:'import AppKit\nlet i = NSImage()\n',[`head:${filename}`]:'import AppKit\nlet i = NSImage()\n'});
+  assert.equal(await verdict(edited),'failure');
+  // Removing live app UI stays gated.
+  assert.equal(await verdict(filesFixture([{filename:'desktop/macos/Desktop/Sources/Components/AudioSourceSelector.swift',status:'removed'}])),'failure');
+});
+
+test('co-authors are read 50 commits per GraphQL query; an incomplete answer fails closed', async () => {
+  const commits = Array.from({length:120},(_, i) => ({sha:(i + 1).toString(16).padStart(40,'0')}));
+  const setup = answer => {
+    const f = fixture();
+    f.p.user = {id:1};
+    f.github.rest.repos.compareCommitsWithBasehead = async ({page}) => ({data:{files:ui,
+      commits:(page === 1 ? commits.slice(0,100) : commits.slice(100)).map(c => ({...c})),total_commits:120}});
+    f.queries = [];
+    f.github.graphql = async (query,args) => {
+      const oids = Object.entries(args).filter(([key]) => /^o\d+$/.test(key));
+      f.queries.push(oids.length);
+      assert.equal((query.match(/object\(oid:\$o\d+\)/g) || []).length,oids.length);
+      return {repository:Object.fromEntries(oids.map(([key,oid]) => [`c${key.slice(1)}`,answer(oid)]))};
+    };
+    return f;
+  };
+  const authored = id => oid => ({oid,authors:{totalCount:1,nodes:[{user:{databaseId:id(oid)}}]}});
+  const f = setup(authored(oid => oid === commits[77].sha ? actor.id : 5));
+  await run(f);
+  assert.deepEqual(f.queries,[50,50,20]);
+  assert.equal(f.statuses.at(-1).state,'failure');
+  const clean = setup(authored(() => 5));
+  await run(clean);
+  assert.equal(clean.statuses.at(-1).state,'success');
+  const missing = setup(oid => oid === commits[3].sha ? null : authored(() => 5)(oid));
+  await assert.rejects(run(missing),/coauthor/);
+  assert.equal(missing.statuses.at(-1).state,'failure');
+  const capped = setup(oid => ({oid,authors:{totalCount:101,nodes:[]}}));
+  await assert.rejects(run(capped),/coauthor/);
+});
+
+test('drafts get no approval request; a ready PR gets one comment, edited in place for each head', async () => {
+  const f = fixture();
+  f.p.draft = true;
+  await run(f);
+  assert.equal(f.statuses.at(-1).state,'failure');
+  assert.deepEqual(f.comments[1],[]);
+  f.p.draft = false;
+  const quote = {id:5,user:{type:'Bot',login:'chatgpt-codex-connector[bot]'},body:'quoted <!-- ui-author-approval:git-on-my-level:x -->'};
+  const legacy = {id:6,user:{type:'Bot',login:'github-actions[bot]'},body:`<!-- ui-author-approval:git-on-my-level:${'9'.repeat(40)} -->\nold`};
+  f.comments[1].push(quote,legacy);
+  const update = f.github.rest.issues.updateComment;
+  let edits = 0;
+  f.github.rest.issues.updateComment = async args => { edits++; return update(args); };
+  await run(f); await run(f);
+  assert.equal(edits,1);
+  assert.equal(f.comments[1].length,2);
+  assert.equal(quote.body,'quoted <!-- ui-author-approval:git-on-my-level:x -->');
+  assert.ok(legacy.body.startsWith(`<!-- ui-author-approval:git-on-my-level:${f.p.head.sha} -->\n@Git-on-my-level @aryanorastar @kodjima33 `));
+  assert.match(legacy.body,/GitHub \*\*Approve\*\* review on this head \(David, Aryan, or Nik\) also counts/);
+  assert.match(legacy.body,new RegExp(`/approve-ui ${f.p.head.sha}`));
+  // The merge queue uses the same single comment.
+  const group = fixture();
+  group.p.draft = true;
+  await run.evaluateMergeGroup({github:group.github,context:mergeGroupContext(group,1)});
+  assert.deepEqual(group.comments[1],[]);
+});
+
+test('the request job concludes inline when no PR needs approval, and dispatches the worker otherwise', async () => {
+  const noWorker = {createWorkflowDispatch:async () => assert.fail('no worker needed')};
+  // Git-on-my-level without UI, and another author with UI.
+  for (const [user, files] of [[actor,[{filename:'backend/main.py'}]],[{id:1},ui]]) {
+    const f = filesFixture(files);
+    f.p.user = user;
+    f.context.payload.pull_request = {...f.p};
+    f.github.rest.actions = noWorker;
+    assert.equal(await run.requestEvaluation(f),1);
+    assert.deepEqual(f.statuses.map(s => [s.state,s.description]),[
+      ['pending','Requesting UI approval evaluation'],['success','UI approval not required on any same-head PR'],
+    ]);
+  }
+  // Git-on-my-level with UI: the worker decides (approvals, carry, the request comment).
+  const gated = filesFixture(ui);
+  gated.comments[1].push(approve);
+  const dispatched = [];
+  gated.github.rest.actions = {createWorkflowDispatch:async ({inputs}) => dispatched.push(inputs.head_sha)};
+  await run.requestEvaluation(gated);
+  assert.deepEqual(dispatched,[gated.p.head.sha]);
+  assert.deepEqual(gated.statuses.map(s => s.description),['Requesting UI approval evaluation','Checking account-scoped UI approval']);
+  assert.deepEqual(gated.comments[1],[approve]);
+  // Unreadable evidence falls back to the worker, which fails closed.
+  const broken = filesFixture([]);
+  broken.github.rest.repos.compareCommitsWithBasehead = async () => { throw new Error('compare unavailable'); };
+  const fallback = [];
+  broken.github.rest.actions = {createWorkflowDispatch:async ({inputs}) => fallback.push(inputs.head_sha)};
+  await run.requestEvaluation(broken);
+  assert.deepEqual(fallback,[broken.p.head.sha]);
+  assert.equal(broken.statuses.at(-1).description,'Checking account-scoped UI approval');
+});
+
+test('a newer request during the inline check keeps the inline success from overwriting it', async () => {
+  const f = filesFixture([{filename:'backend/main.py'}]);
+  f.github.rest.actions = {createWorkflowDispatch:async () => assert.fail('no worker needed')};
+  const compare = f.github.rest.repos.compareCommitsWithBasehead;
+  f.github.rest.repos.compareCommitsWithBasehead = async args => {
+    // Another request (a /reject-ui, a new review) supersedes this one mid-check.
+    await f.github.rest.repos.createCommitStatus({...f.context.repo,sha:f.p.head.sha,state:'pending',
+      context:'UI author approval',description:'Checking account-scoped UI approval'});
+    return compare(args);
+  };
+  await run.requestEvaluation(f);
+  assert.ok(!f.statuses.some(s => s.state === 'success'));
+  assert.equal(f.statuses.at(-1).description,'Checking account-scoped UI approval');
+});
+
+test('same-head PRs come from the commit index when it lists the trigger, else from every open PR', async () => {
+  const f = filesFixture([{filename:'backend/main.py'}]);
+  f.github.rest.actions = {createWorkflowDispatch:async () => assert.fail('no worker needed')};
+  const methods = [];
+  const paginate = f.github.paginate;
+  let stale = false;
+  f.github.paginate = Object.assign(async (method,args) => {
+    methods.push(method);
+    return method === 'assoc' && stale ? [] : paginate(method,args);
+  },{iterator:paginate.iterator});
+  await run.requestEvaluation(f);
+  assert.ok(methods.includes('assoc') && !methods.includes('prs'));
+  stale = true;
+  methods.length = 0;
+  await run.requestEvaluation(f);
+  assert.ok(methods.includes('prs'));
+  assert.equal(f.statuses.at(-1).state,'success');
+  // A historical head has no trigger to vouch for the index.
+  methods.length = 0;
+  stale = false;
+  f.p.state = 'closed';
+  f.context.payload.pull_request = {...f.p};
+  await run.requestEvaluation(f);
+  assert.deepEqual(methods,['prs']);
+});
+
+test('the worker and the merge queue read approver reviews at every evaluation', async () => {
+  const f = filesFixture(ui);
+  f.github.rest.actions = {createWorkflowDispatch:async () => {}};
+  await run.requestEvaluation({...f,context:{...f.context,payload:{issue:{number:1,pull_request:{}}}}});
+  f.reviews[1] = [review(1,'APPROVED',f.p.head.sha)];
+  await run.evaluateDispatch({github:f.github,context:{...f.context,payload:{inputs:{pull_number:'1',head_sha:f.p.head.sha}}}});
+  assert.equal(f.statuses.at(-1).state,'success');
+  // The merge queue reads reviews too.
+  const group = fixture();
+  group.reviews[1] = [review(1,'APPROVED',group.p.head.sha)];
+  await run.evaluateMergeGroup({github:group.github,context:mergeGroupContext(group,1)});
+  assert.equal(group.statuses.at(-1).state,'success');
+});
+
+test('UI path rules live in ui-paths.json, shared with check_ui_evidence.py and guarded as a gate file', async () => {
+  const shared = JSON.parse(readFileSync(join(__dirname,'../ui-paths.json'),'utf8'));
+  const gate = readFileSync(join(__dirname,'../ui-author-approval.cjs'),'utf8');
+  const evidenceCheck = readFileSync(join(__dirname,'../check_ui_evidence.py'),'utf8');
+  assert.match(gate,/require\('\.\/ui-paths\.json'\)/);
+  assert.match(evidenceCheck,/"ui-paths\.json"/);
+  assert.match(gate,/const APPROVAL_GATE_FILES = new Set\(\[[^\]]*'\.github\/scripts\/ui-paths\.json'/);
+  for (const filename of shared.generated_api_files) assert.equal(decision({...pr,user:actor},[{filename}],[],[]).allowed,true,filename);
+  assert.ok(new RegExp(shared.dart_non_ui_helper.path).test('app/lib/pages/home/firmware_mixin.dart'));
+  assert.deepEqual(shared.internal_ui_prefixes,['web/admin/']);
+  // An edit to the shared rules between heads never carries an approval.
+  const f = carryFixture({rangeFiles:[{filename:'.github/scripts/ui-paths.json',status:'modified'}]});
+  await run(f);
+  assert.equal(f.statuses.at(-1).state,'failure');
+});
+
+test('panel F1: SwiftUI view extensions (some View) and nested Sources/*/UI/ stay gated', async () => {
+  const path = 'desktop/macos/Desktop/Sources/Rewind/UI/RewindPage+CaptureHealth.swift';
+  const before = 'import SwiftUI\nextension RewindPage {\n  var captureBadge: some View {\n    let tint = Ink.listeningGreen\n    return Circle().fill(tint)\n  }\n}\n';
+  const after = before.replace('Ink.listeningGreen', 'Ink.errorRed');
+  const patch = '@@ -3,3 +3,3 @@\n   var captureBadge: some View {\n-    let tint = Ink.listeningGreen\n+    let tint = Ink.errorRed\n     return Circle().fill(tint)';
+  // Even outside Sources/*/UI/, some View prevents Swift state-file hunk release.
+  const outside = 'desktop/macos/Desktop/Sources/RewindPage+CaptureHealth.swift';
+  for (const filename of [path, outside]) {
+    const f = filesFixture([{filename, status:'modified', patch}]);
+    const blobs = {[`${f.p.base.sha}:${filename}`]: before, [`${f.p.head.sha}:${filename}`]: after};
+    f.github.rest.repos.getContent = async ({path:p, ref}) => {
+      if (blobs[`${ref}:${p}`] !== undefined) return {data:{encoding:'base64',size:blobs[`${ref}:${p}`].length,content:Buffer.from(blobs[`${ref}:${p}`]).toString('base64')}};
+      throw Object.assign(new Error('not found'), {status:404});
+    };
+    await run(f);
+    assert.equal(f.statuses.at(-1).state, 'failure', filename);
+  }
+});
+
+test('panel F2: editing an older /approve-ui comment to /reject-ui after an APPROVED review withdraws approval', () => {
+  const editedReject = {
+    id: 1, user: {id: 106255197, login: 'aryanorastar'},
+    body: `/reject-ui ${pr.head.sha}`,
+    created_at: '2026-12-15T10:00:00Z',
+    updated_at: '2026-12-15T12:00:00Z',
+  };
+  const laterApproveReview = {
+    id: 2, user: {id: 43514161, login: 'kodjima33'},
+    state: 'APPROVED', commit_id: pr.head.sha,
+    submitted_at: '2026-12-15T11:00:00Z',
+  };
+  assert.equal(decision({...pr, user: actor}, ui, [], [editedReject], [laterApproveReview]).allowed, false);
 });

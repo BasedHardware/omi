@@ -1,6 +1,7 @@
 """Scheduler-owned awaited redrive; persisted choice and worker leases own work."""
 
 import asyncio
+from collections.abc import Callable
 import logging
 import os
 import time
@@ -23,6 +24,11 @@ CHOICES_PAGE_CEILING = 16
 # once per rotation, never only after the owners ahead of it finish.
 CHOICES_EXAMINE_CEILING = 64
 OWNER_ITEMS_CEILING = 10
+OWNER_TURNS_CEILING = 100
+LEGACY_SWEEP_SECONDS = 900
+# Slots refill, so a sweep with one big backlog always lasts this long. It stays short because
+# the sealing, hand-off, journal and fleet-gauge steps run once per sweep (gauge alert at 900 s).
+SWEEP_SECONDS = 300
 # Keep the refresh cadence below the held-content acceptance gate's 300-second
 # maximum age, leaving 180 seconds for aggregation completion and scheduler delay.
 FLEET_SNAPSHOT_MAX_AGE_SECONDS = 300.0
@@ -74,12 +80,14 @@ def choices_examine() -> int:
 
 
 def owner_items() -> int:
-    """Candidates one owner runs per rotation turn. Turns keep owners fair:
-    every visited owner advances the same number of items before any peer
-    gets another turn."""
+    """Candidates one owner runs before the sweep rechecks deletion, cohort and time."""
     if not parallel_drain_enabled():
         return 1
     return int(_env_number(os.getenv('CAP_HOLD_REDRIVE_ITEMS_PER_OWNER', ''), 10, low=1, high=OWNER_ITEMS_CEILING))
+
+
+def sweep_seconds() -> int:
+    return SWEEP_SECONDS if parallel_drain_enabled() else LEGACY_SWEEP_SECONDS
 
 
 def fleet_snapshot_enabled() -> bool:
@@ -131,13 +139,8 @@ async def _classify(snap: Any) -> str:
     return 'eligible'
 
 
-async def _paid_choices(limit: int) -> list[Any]:
-    """Paid-first discovery: read one bounded page and keep the first paid owners.
-
-    Free and lapsed owners never consume the work slots or pin the probe on a page
-    that holds no paid owner. The cursor resumes after the last kept owner when more
-    paid owners remain on the page, else past the whole page. ``None`` restarts the rotation.
-    """
+async def _paid_page() -> tuple[list[Any], str | None]:
+    """The paid owners on the next bounded rotation page, in order, and the cursor past that page (``None`` = restart)."""
     after = await run_blocking(db_executor, store.choices_cursor)
     size = choices_examine()
     rows = await run_blocking(db_executor, store.page, 'choices', after=after, limit=size)
@@ -150,19 +153,71 @@ async def _paid_choices(limit: int) -> list[Any]:
         results.extend(await asyncio.gather(*(_classify(snap) for snap in chunk)))
     for result in results:
         record_owner_result(result)
-    eligible = [index for index, result in enumerate(results) if result == 'eligible']
-    kept = [rows[index] for index in eligible[:limit]]
-    if len(eligible) > limit:
-        # More paid owners wait on this page: resume right after the last one kept. Pages are
-        # ordered by path, so skipping the whole page gave the same prefix every rotation and
-        # left the rest waiting until an owner ahead of them finished.
-        after = rows[eligible[limit - 1]].reference.path
-    else:
-        after = rows[-1].reference.path if len(rows) == size else None
+    paid = [snap for snap, result in zip(rows, results) if result == 'eligible']
+    return paid, rows[-1].reference.path if len(rows) == size else None
+
+
+async def _paid_choices(limit: int) -> list[Any]:
+    """Paid-first discovery: read one bounded page and keep the first paid owners.
+
+    Free and lapsed owners never consume the work slots or pin the probe on a page
+    that holds no paid owner. The cursor resumes after the last kept owner when more
+    paid owners remain on the page, else past the whole page. ``None`` restarts the rotation.
+    """
+    paid, page_end = await _paid_page()
+    kept = paid[:limit]
+    # More paid owners wait on this page: resume right after the last one kept. Pages are
+    # ordered by path, so skipping the whole page gave the same prefix every rotation and
+    # left the rest waiting until an owner ahead of them finished.
+    after = kept[-1].reference.path if len(paid) > limit else page_end
     # Advance BEFORE awaited work, like every other rotation: a killed sweep may
     # revisit a paid owner next page, but it cannot pin discovery on this one.
     await run_blocking(db_executor, store.set_choices_cursor, after)
     return kept
+
+
+class _Refill:
+    """Next owner for a freed slot: the same rotation, at most once around, so no owner is visited twice."""
+
+    def __init__(self, first: list[Any], out_of_time: Callable[[], bool]) -> None:
+        self._taken = {snap.reference.path for snap in first}
+        self._out_of_time = out_of_time
+        self._page: list[Any] = []
+        self._page_end: str | None = None
+        self._wraps = 0
+        self._done = False
+        self._lock = asyncio.Lock()
+
+    async def take(self) -> Any | None:
+        async with self._lock:
+            if self._done or self._out_of_time():
+                return None
+            try:
+                snap = await self._next()
+            except Exception as error:
+                logger.warning('event=cap_hold_redrive outcome=refill_deferred exception_type=%s', type(error).__name__)
+                snap = None
+            self._done = snap is None
+            return snap
+
+    async def _next(self) -> Any | None:
+        while not self._page:
+            if self._wraps == 2 or self._out_of_time():
+                return None
+            self._page, self._page_end = await _paid_page()
+            self._wraps += self._page_end is None
+            if not self._page:
+                await run_blocking(db_executor, store.set_choices_cursor, self._page_end)
+        if self._out_of_time():
+            return None
+        snap = self._page.pop(0)
+        path = snap.reference.path
+        if path in self._taken:
+            return None  # Full circle. The cursor stays before this owner, so the next sweep starts with them.
+        # One owner at a time, before their work: owners this sweep never reaches keep their place.
+        await run_blocking(db_executor, store.set_choices_cursor, path if self._page else self._page_end)
+        self._taken.add(path)
+        return snap
 
 
 async def _run_fleet_snapshot() -> None:
@@ -255,32 +310,33 @@ async def sweep() -> dict:
     started = time.monotonic()
     visited = set()
     items_per_turn = owner_items()
+    budget = sweep_seconds()
     observed_listed_at: list[float] = []
 
     def observe(at: float) -> None:
         observed_listed_at.append(at)
 
-    async def visit(snap: Any, turn: int):
+    async def visit(snap: Any, turn: int) -> bool:
+        """One bounded candidate batch; True when this owner can take another turn now."""
         uid = owner(snap, 'processing_backlog')
-        if (
-            uid is None
-            or await run_blocking(db_executor, account_deletion_blocks_user_work, uid)
-            or not recovery_cohort_admits(uid)
-            or not funded_processing.enabled(uid)
-        ):
-            return None
+        if uid is None:
+            return False
         try:
-            # One bounded candidate batch per owner per round. A fast owner
-            # cannot drain its candidates before its peers get a turn.
+            if (
+                await run_blocking(db_executor, account_deletion_blocks_user_work, uid)
+                or not recovery_cohort_admits(uid)
+                or not funded_processing.enabled(uid)
+            ):
+                return False
             more = await processing_backlog_worker.run(
                 uid,
                 continuation=turn > 0,
                 max_items=items_per_turn,
-                time_budget=max(0, 900 - (time.monotonic() - started)),
+                time_budget=max(0, budget - (time.monotonic() - started)),
                 observe=observe,
             )
             visited.add(uid)
-            return snap if more else None
+            return bool(more)
         except Exception as error:
             logger.warning(
                 'event=cap_hold_redrive outcome=worker_deferred uid=%s exception_type=%s',
@@ -288,14 +344,34 @@ async def sweep() -> dict:
                 type(error).__name__,
                 exc_info=True,
             )
-            return None
+            return False
 
-    choices = await _paid_choices(choices_page())
-    for turn in range(100):
-        if not choices or time.monotonic() - started >= 900:
-            break
-        results = await asyncio.gather(*(visit(snap, turn) for snap in choices))
-        choices = [snap for snap in results if snap is not None]
+    def out_of_time() -> bool:
+        return time.monotonic() - started >= budget
+
+    async def slot(snap: Any | None, refill: _Refill) -> None:
+        """Run one owner until they have no work left, then take the next owner in the rotation."""
+        while not out_of_time():
+            if snap is None and (snap := await refill.take()) is None:
+                return
+            for turn in range(OWNER_TURNS_CEILING):
+                if out_of_time() or not await visit(snap, turn):
+                    break
+            snap = None
+
+    limit = choices_page()
+    choices = await _paid_choices(limit)
+    if choices and parallel_drain_enabled():
+        # Slots are independent: an owner whose uploads take minutes holds one slot, never the others.
+        refill = _Refill(choices, out_of_time)
+        await asyncio.gather(*(slot(snap, refill) for snap in [*choices, *[None] * (limit - len(choices))]))
+    else:
+        # The legacy 5x1 shape: everyone waits for the slowest owner before the next turn.
+        for turn in range(OWNER_TURNS_CEILING):
+            if not choices or out_of_time():
+                break
+            results = await asyncio.gather(*(visit(snap, turn) for snap in choices))
+            choices = [snap for snap, more in zip(choices, results) if more]
     counts['visited'] = len(visited)
     record_owner_result('visited', len(visited))
     if observed_listed_at:

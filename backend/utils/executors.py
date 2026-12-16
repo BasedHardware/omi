@@ -328,6 +328,10 @@ gateway_settlement_executor = MonitoredThreadPoolExecutor(
 llm_executor = MonitoredThreadPoolExecutor(name="llm", max_workers=6, thread_name_prefix="llm")
 # Batch policy HTTP leaves only; coordinators stay in async Pump code.
 admission_executor = MonitoredThreadPoolExecutor(name="admission", max_workers=4, thread_name_prefix="admission")
+# SCA-5987 PR B: speculative dispatch receipts, apart from the synchronous rechecks the model thread waits on.
+dispatch_receipt_executor = MonitoredThreadPoolExecutor(
+    name="dispatch_receipt", max_workers=4, thread_name_prefix="dispatch-receipt"
+)
 stripe_executor = MonitoredThreadPoolExecutor(name="stripe", max_workers=4, thread_name_prefix="stripe")
 sync_executor = MonitoredThreadPoolExecutor(name="sync", max_workers=16, thread_name_prefix="sync")
 # The from-segments route bounds its auth dependency by the request deadline. A
@@ -381,6 +385,16 @@ record_language_executor = MonitoredThreadPoolExecutor(
     max_queue_size=8,
     wait_on_saturation=True,
     thread_name_prefix="record-language",
+)
+# Strict local intake VAD has a hard caller deadline, but running Python/native VAD
+# work cannot be stopped when that deadline expires. Keep abandoned scans away from
+# the record language pool so repeated timeouts cannot starve ordinary record work.
+intake_vad_executor = MonitoredThreadPoolExecutor(
+    name="intake_vad",
+    max_workers=4,
+    max_queue_size=0,
+    wait_on_saturation=True,
+    thread_name_prefix="intake-vad",
 )
 postprocess_executor = MonitoredThreadPoolExecutor(
     name="postprocess",
@@ -459,6 +473,13 @@ open_loops_executor = MonitoredThreadPoolExecutor(
     name="open_loops", max_workers=4, max_queue_size=64, thread_name_prefix="openloops"
 )
 
+# Labels-only speaker rerun offers (utils/conversations/speaker_label_rerun.py): one Redis count and one named
+# Cloud Task per timed-out End or v3 summary, off the resolver's thread so a slow Redis or Cloud Tasks never
+# lengthens the pass. A full queue drops the offer (ExecutorSaturatedError), counted as outcome saturated.
+speaker_label_offer_executor = MonitoredThreadPoolExecutor(
+    name="speaker_label_offer", max_workers=2, max_queue_size=64, thread_name_prefix="slr-offer"
+)
+
 _ALL_EXECUTORS = [
     quiet_replay_executor,
     critical_executor,
@@ -472,6 +493,7 @@ _ALL_EXECUTORS = [
     llm_executor,
     stripe_executor,
     admission_executor,
+    dispatch_receipt_executor,
     sync_executor,
     auth_deadline_executor,
     from_segments_executor,
@@ -479,6 +501,7 @@ _ALL_EXECUTORS = [
     ios_from_segments_executor,
     macos_from_segments_executor,
     record_language_executor,
+    intake_vad_executor,
     postprocess_executor,
     cleanup_executor,
     erasure_executor,
@@ -490,6 +513,7 @@ _ALL_EXECUTORS = [
     speaker_tag_verify_executor,
     cimd_executor,
     open_loops_executor,
+    speaker_label_offer_executor,
 ]
 
 # refactor: superseded by bounded lifecycle pools when LIFECYCLE_V2_MODE=serve

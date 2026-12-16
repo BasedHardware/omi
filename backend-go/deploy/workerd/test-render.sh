@@ -49,7 +49,7 @@ if render "${erase[@]}" --set-string firestoreDatabaseId= >/dev/null 2>&1 ||
 fi
 
 # Batch intake is prod-only, private, and can coexist with erase.
-[[ "$disabled" != *INTAKE_PORT* && "$disabled" != *GO_BATCH_SESSION_EDGE_KEY* && "$disabled" != *'-intake'* ]]
+[[ "$disabled" != *REDIS_DB_HOST* && "$disabled" != *INTAKE_PORT* && "$disabled" != *GO_BATCH_SESSION_EDGE_KEY* && "$disabled" != *'-intake'* ]]
 intake=(--set intake.enabled=true --set-string intake.loadBalancerIP=172.16.160.90
   --set-string intake.tlsSecret=prod-omi-workerd-intake-tls --set-string intake.edgeSecret=prod-omi-workerd-batch-edge
   --set-string intake.bucket=based-hardware-batch-pipeline-staging --set-string intake.namespace=batch_pipeline_prod
@@ -62,6 +62,8 @@ intake_render="$(render "${erase[@]}" "${intake[@]}")"
 for fragment in 'name: prod-omi-workerd-intake' 'loadBalancerIP: "172.16.160.90"' 'targetPort: intake' 'targetPort: erase' \
     'secretName: "prod-omi-workerd-intake-tls"' 'name: "prod-omi-workerd-batch-edge"' 'key: GO_BATCH_SESSION_EDGE_KEY' \
     'name: INTAKE_PORT, value: "10443"' 'name: GO_BATCH_SESSION_NAMESPACE, value: "batch_pipeline_prod"' \
+    'configMapKeyRef: {name: prod-omi-backend-config, key: REDIS_DB_HOST}' 'name: REDIS_DB_PORT, value: "13151"' \
+    'secretKeyRef: {name: prod-omi-backend-secrets, key: REDIS_DB_PASSWORD}' 'name: OMI_FLAGS_FIRESTORE_DATABASE, value: "omi-flags"' \
     'GO_BATCH_COMPUTE_AUDIENCE' 'GO_BATCH_PRIVACY_SUBJECT' 'GO_BATCH_SESSION_SUMMARY_INVOKER'; do
   [[ "$intake_render" == *"$fragment"* ]] || { echo "intake render missing $fragment" >&2; exit 1; }
 done

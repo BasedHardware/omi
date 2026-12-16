@@ -261,15 +261,20 @@ void main() {
   test('phone inventory tracks mutations, independently of cloud and kept balances', () {
     final kept = recording(2)..keptForAllowance = true;
     final cloud = recording(3)..onDeviceOnly = false;
+    final linked = recording(5)..conversationId = 'saved';
     final rows = [
       row,
       kept,
       cloud,
-      recording(4)..onDeviceConversation = {'id': 'local'}
+      recording(4)..onDeviceConversation = {'id': 'local'},
+      linked,
     ];
     final views = WalDerivedViews(rows);
     addTearDown(views.dispose);
+    // A linked safety copy is a backup of a saved conversation, not audio waiting on the phone.
+    expect(linked.processing, WalProcessing.phoneBackup);
     expect(views.phoneOnlyPendingSeconds, 60);
+    expect(views.phoneBackupSeconds, 60);
     expect(views.phoneKeptSeconds, 60);
     expect(views.pendingWork, [cloud]);
     expect(views.hasReviewCandidates, isTrue);
@@ -284,5 +289,6 @@ void main() {
     expect(views.hasPhoneKeptWaiting, isTrue);
     views.sync([cloud]);
     expect(views.hasPhoneKeptWaiting, isFalse);
+    expect(views.phoneBackupSeconds, 0);
   });
 }

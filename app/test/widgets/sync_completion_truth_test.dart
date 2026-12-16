@@ -257,7 +257,7 @@ Future<AppLocalizations> _clearPending(WidgetTester tester, {bool onOmi = false}
 }
 
 void main() {
-  testWidgets('classic inventory counts recordings, separates backups and opens all files', (tester) async {
+  testWidgets('classic inventory counts recordings, hides backups and opens all files', (tester) async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     Wal part(int i, WalStatus status) => Wal(
         timerStart: now - i * 10,
@@ -280,7 +280,9 @@ void main() {
     expect(find.text('${l.failedStatus}  1'), findsOneWidget);
     expect(find.text('${l.storageOnThisPhone} · 1'), findsOneWidget);
     expect(find.text('${l.syncStatusOnDevice} · 1'), findsNothing);
-    expect(find.text(l.syncBackupChecking), findsOneWidget);
+    // Backup copies are internal custody, not a pending section (ruling David 2026-12-14).
+    expect(find.text(l.syncBackupChecking), findsNothing);
+    expect(find.textContaining(l.syncDetailsBeingChecked), findsNothing);
     expect(find.textContaining('4m 10s · From SD'), findsOneWidget);
     expect(sync.storageAmounts.phonePendingCount, 28);
     expect(sync.storageAmounts.phonePendingSeconds, 280);

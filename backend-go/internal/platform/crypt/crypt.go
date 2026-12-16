@@ -19,6 +19,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hkdf"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -60,6 +61,14 @@ type Codec struct{ secret []byte }
 
 // New returns a codec for the deployment secret, used as raw UTF-8 bytes as Python does.
 func New(secret string) Codec { return Codec{[]byte(secret)} }
+
+// Sign is HMAC-SHA256 of message under the deployment secret, as Python's
+// hmac.digest(ENCRYPTION_SECRET, message, 'sha256').
+func (c Codec) Sign(message []byte) []byte {
+	mac := hmac.New(sha256.New, c.secret)
+	mac.Write(message)
+	return mac.Sum(nil)
+}
 
 // aead derives the user's key: HKDF-SHA256 over the secret, salted with the user id.
 func (c Codec) aead(uid string) (cipher.AEAD, error) {

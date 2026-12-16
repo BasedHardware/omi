@@ -49,6 +49,8 @@ from utils.conversations.v3 import (
     triggers,
 )  # noqa: E402
 from utils.llm import working_observations  # noqa: E402
+from utils.llm.gateway_error_contract import RETRYABLE_CONVERSATION_PROCESSING_ERROR_CODE  # noqa: E402
+from utils.observability.reasons import RetryReason  # noqa: E402
 from utils.metrics import OMI_FALLBACK_TOTAL  # noqa: E402
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore  # noqa: E402
 from tests.unit.test_duplicate_capture_policy import (
@@ -173,7 +175,8 @@ def test_registered_as_a_rollout_switch():
 def test_off_every_stage_runs_in_the_task(monkeypatch, lane, stage):
     off(monkeypatch)
     assert handoff.step(UID, lane, stage) == handoff.RUN
-    assert handoff.wake_lane(UID, user_end=True) == handoff.BACKGROUND
+    assert handoff.wake_lane(UID, user_end=True) == handoff.USER
+    assert handoff.wake_lane(UID, user_end=False) == handoff.BACKGROUND
 
 
 def test_on_only_the_user_lane_summary_runs_in_the_task(monkeypatch):
@@ -237,13 +240,25 @@ async def test_a_refused_enqueue_runs_the_stage_now_and_is_counted(monkeypatch):
 # ---- builder wakes --------------------------------------------------------------------------------
 
 
-def test_off_a_user_end_wake_is_the_task_it_always_was(monkeypatch, tasks):
+def test_off_user_end_wakes_still_use_the_user_queue_while_background_wakes_stay_on_builder(monkeypatch, tasks):
     off(monkeypatch)
     triggers.enqueue(UID, source='manual_end', manual_end_id='end-1')
     triggers.enqueue(UID, source='native_ready', native_manual_ready=('c', 3))
-    assert [(queue, payload) for queue, _, _, payload, _ in tasks.seen] == [
-        ('conversations-v3', {'uid': UID}),
-        ('conversations-v3', {'uid': UID, 'trigger': 'native_manual_ready'}),
+    triggers.enqueue(UID, source='finish_landed', finish_wake=('cut-1', AT))
+    triggers.enqueue(UID, source='speech_write')
+    assert [(queue, url, payload) for queue, url, _, payload, _ in tasks.seen] == [
+        ('conversations-v3-user', triggers.RECONCILE_PATH, {'uid': UID, 'lane': 'user'}),
+        (
+            'conversations-v3-user',
+            triggers.RECONCILE_PATH,
+            {'uid': UID, 'trigger': 'native_manual_ready', 'lane': 'user'},
+        ),
+        (
+            'conversations-v3-user',
+            triggers.RECONCILE_PATH,
+            {'uid': UID, 'finish_landed_at': AT.isoformat(), 'lane': 'user'},
+        ),
+        ('conversations-v3', triggers.RECONCILE_PATH, {'uid': UID}),
     ]
 
 
@@ -263,16 +278,18 @@ def test_on_a_user_end_wake_travels_on_the_user_queue(monkeypatch, tasks):
     ]
 
 
-def test_on_a_missing_user_queue_sends_the_wake_as_before(monkeypatch, tasks):
-    on(monkeypatch)
-    off_names = []
+@pytest.mark.parametrize('stage_queues', [False, True])
+def test_on_a_missing_user_queue_sends_the_wake_as_before(monkeypatch, tasks, stage_queues):
+    on(monkeypatch) if stage_queues else off(monkeypatch)
     tasks.missing.add('conversations-v3-user')
     before = fallbacks()
     triggers.enqueue(UID, source='manual_end', manual_end_id='end-1')
-    off(monkeypatch)
-    triggers.enqueue(UID, source='manual_end', manual_end_id='end-1')
-    off_names = [(queue, name, payload) for queue, _, name, payload, _ in tasks.seen]
-    assert off_names[0] == off_names[1] == ('conversations-v3', off_names[0][1], {'uid': UID})
+    tasks.missing.clear()
+    # Compare payload/name with an ordinary non-End wake on the builder queue.
+    triggers.enqueue(UID, source='speech_write')
+    fallback_row, ordinary_row = tasks.seen
+    assert fallback_row[0] == ordinary_row[0] == 'conversations-v3'
+    assert fallback_row[3] == {'uid': UID}
     assert fallbacks() == before + 1
 
 
@@ -444,6 +461,15 @@ async def test_on_the_user_lane_writes_only_the_user_ended_summary_here_and_firs
         ('conversations-v3-summary', 'auto')
     ]
     drain.memory.assert_awaited_once_with(UID, lane=handoff.USER)
+
+
+@pytest.mark.asyncio
+async def test_off_the_user_lane_still_runs_background_summaries_and_memories_inline(monkeypatch, drain):
+    off(monkeypatch)
+    await service.drain_processing(UID, lane=handoff.USER)
+    assert (drain.processed, drain.lanes) == (['ended', 'auto'], [handoff.USER, handoff.BACKGROUND])
+    assert drain.tasks.seen == []
+    drain.memory.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -1549,7 +1575,7 @@ def test_the_route_refuses_a_payload_it_does_not_know():
 
 
 @pytest.mark.asyncio
-async def test_the_memory_route_answers_busy_and_provider_faults_as_retryable(monkeypatch, request_):
+async def test_the_memory_route_answers_busy_and_provider_faults_with_the_409_retry_contract(monkeypatch, request_):
     run = AsyncMock(return_value='done')
     monkeypatch.setattr(memory, 'run_task', run)
     body = route.MemoryRequest(uid='u', cid='c')
@@ -1559,9 +1585,9 @@ async def test_the_memory_route_answers_busy_and_provider_faults_as_retryable(mo
         run.return_value = reason
         busy = memory.metrics.MEMORY_BUSY.labels(reason)
         before = busy._value.get()
-        with pytest.raises(HTTPException) as raised:
-            await route.extract_memory(body, request_, _retry=0)
-        assert raised.value.status_code == 503
+        answered = await route.extract_memory(body, request_, _retry=0)
+        assert answered.status_code == 409  # contract (d): never a queue-throttling 503
+        assert json.loads(answered.body) == {'status': 'retry', 'reason': RetryReason.LOCKED.value}
         assert busy._value.get() == before + 1
     response = httpx.Response(502, request=httpx.Request('POST', 'https://provider.invalid/v1/chat/completions'))
     run.side_effect = openai.InternalServerError('provider request failed', response=response, body=None)
@@ -1569,10 +1595,18 @@ async def test_the_memory_route_answers_busy_and_provider_faults_as_retryable(mo
         failure_class='provider_status', route='conversations_v3_memory'
     )
     before = counted._value.get()
+    answered = await route.extract_memory(body, request_, _retry=0)
+    assert answered.status_code == 409
+    assert json.loads(answered.body) == {'status': 'retry', 'reason': RetryReason.DEPENDENCY_WARMING.value}
+    assert counted._value.get() == before + 1  # under its own registered route label, not "other"
+    run.side_effect = HTTPException(503, {'code': RETRYABLE_CONVERSATION_PROCESSING_ERROR_CODE})
+    answered = await route.extract_memory(body, request_, _retry=0)
+    assert answered.status_code == 409
+    assert json.loads(answered.body)['reason'] == RetryReason.DEPENDENCY_WARMING.value
+    run.side_effect = HTTPException(404, 'typed answer')
     with pytest.raises(HTTPException) as raised:
         await route.extract_memory(body, request_, _retry=0)
-    assert raised.value.status_code == 503
-    assert counted._value.get() == before + 1  # under its own registered route label, not "other"
+    assert raised.value.status_code == 404
     run.side_effect = ValueError('bug')
     with pytest.raises(ValueError):
         await route.extract_memory(body, request_, _retry=0)

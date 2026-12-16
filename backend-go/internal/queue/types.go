@@ -12,6 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // State is where a job is in its life. The set is closed and matches the CHECK constraint
@@ -233,6 +235,9 @@ type Config struct {
 	ReconcileMax int
 	// Workers is the number of jobs one replica runs at once.
 	Workers int
+	// BeforeConnect, when set, edits each new connection's config before it dials, in both
+	// pools (pgxpool.Config.BeforeConnect). IAM database login sets the password here.
+	BeforeConnect func(context.Context, *pgx.ConnConfig) error
 }
 
 // Validate reports the first setting that would make the queue misbehave.

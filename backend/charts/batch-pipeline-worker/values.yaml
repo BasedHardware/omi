@@ -4,6 +4,13 @@ enabled: false
 # Keep the first-week lane off on chart workloads until its activation gates pass.
 firstWeekSummaryGuaranteeEnabled: false
 audioDerivedBucket: ""
+# GPU spend admission (POST /v2/batch-pipeline/authorize-compute) only, with the OIDC audience equal
+# to this URL; empty keeps it on worker.apiUrl. Every other worker RPC stays on worker.apiUrl
+# (SCA-5987 Track 1A). Top level so .github/scripts/worker_env_primary.py can revert it under CAS.
+admissionApiUrl: ""
+# SCA-5987 PR B: speculative dispatch receipts at the ASR handoff (2.0 s hard bound). Anything but
+# "true" keeps today's synchronous recheck. Top level so worker_env_primary.py moves it under CAS.
+dispatchReceiptsEnabled: ""
 # Part A only. All repair children inherit a stable release epoch; 0 is
 # dormant while off. The release owner pins the epoch with the shadow flip,
 # then retains it across restarts and later ramp steps.
@@ -76,7 +83,7 @@ tolerations:
 # HPA (min 1, max maxReplicas, same queue metric) runs only on `pools`, at a
 # negative PriorityClass so the owning workload (default priority 0) preempts
 # it, with a short grace so the owner gets the GPU back in minutes, not the OD
-# worker's 1500s drain. A freed node then passes straight to a borrower instead
+# worker's 480s drain. A freed node then passes straight to a borrower instead
 # of returning to GCE. The OD deployment, its HPA and its drain are unchanged.
 # Each pool must be on-demand g2-standard-8 + L4 whose only taint the worker
 # tolerates. Outside a stockout the min-1 borrower can make the autoscaler buy

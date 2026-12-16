@@ -82,6 +82,35 @@ def projection_hold_recovery_enabled() -> bool:
     )
 
 
+MISSING_TARGET_PLACEMENT_ENABLED_ENV = 'BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_ENABLED'
+MISSING_TARGET_PLACEMENT_OWNERS_ENV = 'BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_OWNERS'
+
+
+def missing_target_placement_admits(owner_id: object) -> bool:
+    """Default off: whether backlog units of this owner whose named live target never persisted are placed by time.
+
+    Needs the switch and the owner's tag (sha256(uid)[:12]) in the comma-separated owner list. There is no
+    wildcard and an empty list admits nobody. Read per call.
+    """
+    if os.getenv(MISSING_TARGET_PLACEMENT_ENABLED_ENV, 'false').strip().lower() != 'true':
+        return False
+    owners = {value.strip().lower() for value in os.getenv(MISSING_TARGET_PLACEMENT_OWNERS_ENV, '').split(',')}
+    if not isinstance(owner_id, str) or not owner_id:
+        return False
+    return hashlib.sha256(owner_id.encode()).hexdigest()[:12] in owners
+
+
+MISSING_TARGET_PLACEMENT_RUN_ID_ENV = 'BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_RUN_ID'
+# Stamped on every conversation a placement creates; placement appends only to rows of its own run.
+PLACEMENT_RUN_FIELD = 'recovery_run_id'
+
+
+def missing_target_placement_run_id() -> str | None:
+    """The pilot's run id, or None (no placement runs): 1-64 of [A-Za-z0-9._-], starting alphanumeric."""
+    value = os.getenv(MISSING_TARGET_PLACEMENT_RUN_ID_ENV, '').strip()
+    return value if re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', value) else None
+
+
 T = TypeVar('T')
 
 
@@ -233,6 +262,16 @@ def control_candidate_fanout(fanout: int | None = None) -> int:
 
 def admission_parallel_calls_enabled() -> bool:
     return os.getenv('BATCH_ADMISSION_PARALLEL_CALLS', 'true').strip().lower() != 'false'
+
+
+def batched_recheck_enabled() -> bool:
+    """SCA-5987 PR A kill switch: one read-only recheck snapshot per admission batch; false restores per-lease."""
+    return os.getenv('BATCH_ADMISSION_BATCHED_RECHECK_ENABLED', 'true').strip().lower() != 'false'
+
+
+def dispatch_receipts_enabled() -> bool:
+    """SCA-5987 PR B: speculative dispatch receipts at the ASR handoff. Default off; anything but 'true' is off."""
+    return os.getenv('BATCH_PIPELINE_DISPATCH_RECEIPTS_ENABLED', '').strip().lower() == 'true'
 
 
 def dispatch_overlap_enabled() -> bool:
@@ -588,7 +627,7 @@ ALLOWANCE_HOLD_RETRY_DEFAULT_SECONDS = 1800
 ALLOWANCE_HOLD_RETRY_MAX_SECONDS = 86400
 
 
-def allowance_hold_retry_seconds() -> int:
+def allowance_hold_retry_seconds(*, gpu: bool = False) -> int:
     """Ship-on re-lease hold for an exhausted plan allowance or usage budget.
 
     An exhausted allowance is durable until the plan changes, so a held unit's
@@ -596,8 +635,11 @@ def allowance_hold_retry_seconds() -> int:
     waits; the scheduler escalation ladder keeps today's behaviour below this
     value. ``60`` restores the former short cycle (steady 300 s after
     escalation). Malformed or out-of-range values keep the default.
+    ``gpu`` (GPU spend admission) reads ``BATCH_ALLOWANCE_GPU_HOLD_RETRY_SECONDS``
+    first, so a host serving both lanes keeps a separate provider-STT hold.
     """
-    raw = os.getenv('BATCH_ALLOWANCE_HOLD_RETRY_SECONDS', '').strip()
+    raw = os.getenv('BATCH_ALLOWANCE_GPU_HOLD_RETRY_SECONDS', '').strip() if gpu else ''
+    raw = raw or os.getenv('BATCH_ALLOWANCE_HOLD_RETRY_SECONDS', '').strip()
     if not raw:
         return ALLOWANCE_HOLD_RETRY_DEFAULT_SECONDS
     try:

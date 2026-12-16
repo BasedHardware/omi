@@ -25,7 +25,7 @@ from config.policy.kill_switches import kill_switch
 from config.record_drain import capture_age_priority
 from config.record_latency import record_fresh_merge_enabled
 from database import batch_pipeline_allowance_hold as allowance_hold
-from database.batch_engine_pin import EXTERNAL_PIN, read_pin
+from database.batch_engine_pin import read_pin
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_projection_outbox import arm as arm_projection
 from database.batch_pipeline_store import Store
@@ -708,7 +708,7 @@ class OrderedMerge:
             gate['gone_first'] = False
             owner = tx.get('owners', key)
             pin = read_pin(owner)
-            records_only = pin.engine == 'go' and EXTERNAL_PIN not in owner
+            records_only = pin.engine in ('go', 'to_python') and pin.permits_reserved_recording(owner)
             gate['engine_fenced'] = not pin.merges_python and not records_only
             if gate['engine_fenced']:
                 return None

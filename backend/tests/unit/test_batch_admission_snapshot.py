@@ -82,7 +82,9 @@ def snapshot(monkeypatch):
     return SimpleNamespace(store=store, lease=lease, rows=rows, calls=calls, check=check, mint=mint, observe=observe)
 
 
-async def test_batched_read_deduplicates_intake_and_privacy_and_never_commits(snapshot):
+@pytest.mark.parametrize('batched', [True, False])
+async def test_batched_read_deduplicates_intake_and_privacy_and_never_commits(snapshot, monkeypatch, batched):
+    monkeypatch.setenv('BATCH_ADMISSION_BATCHED_RECHECK_ENABLED', 'true' if batched else 'false')
     leases = [snapshot.lease('a'), snapshot.lease('b')]
     assert await admission.authorize(snapshot.store, leases, now=1) == {
         'allowed': ['a', 'b'],
@@ -91,8 +93,10 @@ async def test_batched_read_deduplicates_intake_and_privacy_and_never_commits(sn
     }
     assert snapshot.calls[1] == ('batch_pipeline_dev_jobs/a', 'batch_pipeline_dev_jobs/b')
     assert snapshot.calls.count(('batch_pipeline_dev_intakes/shared',)) == 1
-    # One initial authority walk for identical sources, then a fresh fence after each policy.
-    assert snapshot.calls.count('begin') == snapshot.calls.count('rollback') == snapshot.check.call_count == 3
+    # One initial authority walk for identical sources, then a fresh fence after policy:
+    # one shared snapshot for the owner (SCA-5987 PR A), or one per lease with the switch off.
+    fences = 2 if batched else 3
+    assert snapshot.calls.count('begin') == snapshot.calls.count('rollback') == snapshot.check.call_count == fences
     for call in snapshot.check.call_args_list:
         assert call.args[1]._read_only and call.args[1]._max_attempts == 1
         assert call.kwargs['allow_token_mint'] is False and call.kwargs['cert_site'] is None
@@ -156,6 +160,8 @@ async def test_policy_wait_cannot_hide_revocation_or_lease_loss(snapshot, monkey
 
 
 async def test_independent_owners_overlap_but_siblings_wait_for_prior_fence(snapshot, monkeypatch):
+    # The per-lease control: each sibling's fence precedes the next sibling's policy.
+    monkeypatch.setenv('BATCH_ADMISSION_BATCHED_RECHECK_ENABLED', 'false')
     leases = [snapshot.lease('a'), snapshot.lease('b'), snapshot.lease('c', 'other')]
     rendezvous, observed, loop_thread = Barrier(2), [], get_ident()
     scope_threads = []
@@ -248,7 +254,7 @@ async def test_boundary_never_allows_sealed_job(snapshot, monkeypatch, late):
 
     def read_only(body, *, deadline):
         result = original(body, deadline=deadline)
-        if body.__name__ == 'recheck':
+        if body.__name__ in {'recheck', 'recheck_batch'}:
             clock.value = deadline
         return result
 
@@ -261,3 +267,102 @@ async def test_boundary_never_allows_sealed_job(snapshot, monkeypatch, late):
     }
     assert snapshot.calls.count('begin') == (1 if late == 'scope' else 2)
     snapshot.observe.assert_not_awaited()
+
+
+async def test_batched_owner_keeps_serial_policy_order_and_one_fence(snapshot, monkeypatch):
+    leases = [snapshot.lease('a'), snapshot.lease('b'), snapshot.lease('c', 'other')]
+    order = []
+
+    def funding(job, *args, **kwargs):
+        order.append(job['segment_id'])
+        return True, 'entitled'
+
+    monkeypatch.setattr(admission, 'batch_admission', funding)
+    assert (await admission.authorize(snapshot.store, leases, now=1))['allowed'] == ['a', 'b', 'c']
+    assert order.index('a') < order.index('b')
+    # One initial snapshot, then one shared fence per owner.
+    assert snapshot.calls.count('begin') == 3
+
+
+def _scenario(snapshot, name):
+    leases = [snapshot.lease('a'), snapshot.lease('b'), snapshot.lease('c', 'other'), snapshot.lease('d', 'other')]
+    rows = snapshot.rows
+    if name == 'blocked_identity':
+        rows['batch_pipeline_dev_jobs/b']['capture_source_conversation_id'] = 'deleted'
+        rows['users/owner/deleted_conversations/deleted'] = {}
+    elif name == 'lost_lease':
+        rows['batch_pipeline_dev_jobs/c']['token'] = 'replaced'
+    elif name == 'expired_lease':
+        rows['batch_pipeline_dev_jobs/a']['lease_until'] = 0.5
+    elif name == 'journal':
+        rows['batch_pipeline_dev_jobs/d']['journal_generation'] = 1
+    elif name == 'missing_intake':
+        rows['batch_pipeline_dev_jobs/b']['projection_binding'] = {'job_id': 'gone'}
+        rows['batch_pipeline_dev_jobs/b']['duration_seconds'] = 0
+    elif name == 'hold':
+        rows['batch_pipeline_dev_jobs/c']['last_policy_hold'] = {}
+    return leases
+
+
+@pytest.mark.parametrize(
+    'name', ['clean', 'blocked_identity', 'lost_lease', 'expired_lease', 'journal', 'missing_intake', 'hold']
+)
+async def test_batched_and_per_lease_paths_decide_identically(snapshot, monkeypatch, name):
+    """Stable, successful reads inside the deadline: identical receipts and per-lease observations."""
+    results = {}
+    for batched in (False, True):
+        for key in [k for k in snapshot.rows if k.startswith('batch_pipeline_dev_jobs/') or k.startswith('users/')]:
+            del snapshot.rows[key]
+        snapshot.rows.pop('users/owner/deleted_conversations/deleted', None)
+        monkeypatch.setenv('BATCH_ADMISSION_BATCHED_RECHECK_ENABLED', 'true' if batched else 'false')
+        seen = []
+
+        async def reserve(self, provider, *, timeout):
+            seen.append((self.uid, self.operation))
+
+        monkeypatch.setattr(Operation, 'reserve_async', reserve)
+        receipt = await admission.authorize(snapshot.store, _scenario(snapshot, name), now=1)
+        results[batched] = (receipt, sorted(seen))
+    assert results[True] == results[False]
+
+
+async def test_batched_privacy_change_before_shared_fence_holds_earlier_sibling(snapshot, monkeypatch):
+    """The documented divergence: a revocation that lands after a's policy but before the shared
+    fence holds a as well (the per-lease path would already have fenced a). Never an extra allow."""
+    leases = [snapshot.lease('a'), snapshot.lease('b')]
+
+    def funding(job, *args, **kwargs):
+        if job['segment_id'] == 'b':
+            snapshot.rows['users/owner/deleted_conversations/source'] = {}
+        return True, 'entitled'
+
+    monkeypatch.setattr(admission, 'batch_admission', funding)
+    assert await admission.authorize(snapshot.store, leases, now=1) == {
+        'allowed': [],
+        'retry_after': {'a': 30, 'b': 30},
+        'held_reason': {'a': 'privacy_blocked', 'b': 'privacy_blocked'},
+    }
+    snapshot.observe.assert_not_awaited()
+
+
+async def test_batched_shared_read_failure_withholds_every_pending_allow(snapshot, monkeypatch):
+    leases = [snapshot.lease('a'), snapshot.lease('b'), snapshot.lease('c', 'other')]
+    original = snapshot.store.run_read_only
+
+    failed = []
+
+    def read_only(body, *, deadline):
+        if body.__name__ == 'recheck_batch' and not failed:
+            failed.append(True)
+            raise RuntimeError('synthetic read failure')
+        return original(body, deadline=deadline)
+
+    monkeypatch.setattr(snapshot.store, 'run_read_only', read_only)
+    receipt = await admission.authorize(snapshot.store, leases, now=1)
+    # One owner's shared fence failed: all its leases retry unevaluated, none durably held;
+    # the other owner's fence is independent and still allows.
+    withheld = set(receipt['retry_after'])
+    assert withheld in ({'a', 'b'}, {'c'})
+    assert set(receipt['allowed']) == {'a', 'b', 'c'} - withheld
+    assert set(receipt['retry_after'].values()) == {30} and receipt['held_reason'] == {}
+    assert snapshot.observe.await_count == 3 - len(withheld)

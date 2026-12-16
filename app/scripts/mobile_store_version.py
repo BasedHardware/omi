@@ -6,16 +6,18 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
 import re
 import sys
 from typing import Any, Mapping
 
 from mobile_release_identity import MAX_BUILD_NUMBER
+from mobile_store_promote import production_release_version, version_parts
 
 VERSION_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 BUILD_RE = re.compile(r"^[1-9][0-9]*$")
-PROVIDERS = frozenset({"testflight", "app_store", "play", "play_bundles"})
+PROVIDERS = frozenset({"testflight", "app_store", "play", "play_bundles", "play_production"})
 PLAY_BUNDLE_FIELDS = frozenset({"versionCode", "sha1", "sha256"})
 
 
@@ -142,6 +144,38 @@ def parse_play_bundles_output(raw: str, *, returncode: int = 0) -> StoreSnapshot
     return StoreSnapshot.available(provider, None, max(builds))
 
 
+def parse_play_production_output(raw: str, *, returncode: int = 0) -> StoreSnapshot:
+    """Read the public version independently of the highest uploaded Play code."""
+    provider = "play_production"
+    _require_success(returncode, provider)
+    try:
+        track = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise StoreLookupError("invalid Play production JSON") from error
+    if not isinstance(track, dict) or track.get("track") != "production":
+        raise StoreLookupError("expected the Play production track")
+    releases = track.get("releases", [])
+    if not isinstance(releases, list):
+        raise StoreLookupError("invalid Play production releases")
+    versions: list[str] = []
+    builds: list[int] = []
+    for release in releases:
+        if not isinstance(release, dict) or release.get("status") not in ("draft", "halted", "completed", "inProgress"):
+            raise StoreLookupError("invalid Play production release")
+        # Match the train's live set. Its separate halt and draft gates still apply.
+        if release["status"] in ("draft", "halted"):
+            continue
+        codes = release.get("versionCodes")
+        name = release.get("name")
+        if not isinstance(codes, list) or not codes or not isinstance(name, str):
+            raise StoreLookupError("incomplete Play production release")
+        builds.extend(_require_build(code, provider) for code in codes)
+        versions.append(_require_version(production_release_version(name, codes), provider))
+    if not versions:
+        return StoreSnapshot.empty(provider)
+    return StoreSnapshot.available(provider, max(versions, key=version_parts), max(builds))
+
+
 def _parse_pubspec_version(value: str) -> tuple[str, int]:
     try:
         version, build = value.split("+", 1)
@@ -202,7 +236,23 @@ def resolve_next_release(
         next_version = _bump_patch(app_store.version)
     else:
         next_version = version
+    if platform == "android":
+        # A Play hotfix can ship ahead of iOS. The train requires a strictly
+        # newer version name even when our new version code clears every track.
+        live = snapshots["play_production"].version
+        if live is not None and version_parts(next_version) <= version_parts(live):
+            next_version = _bump_patch(live)
     return ReleasePlan(platform=platform, version=next_version, build_number=next_build)
+
+
+def shorebird_plan(plan: ReleasePlan) -> ReleasePlan:
+    # One Shorebird app uses one Flutter revision per version+build, even
+    # across platforms. The two store lanes can read the same floor at once.
+    parity = 0 if plan.platform == "ios" else 1
+    number = plan.build_number
+    if number % 2 != parity:
+        number += 1
+    return ReleasePlan(plan.platform, plan.version, _require_build(number, "Shorebird build number"))
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -250,7 +300,13 @@ def main(argv: list[str] | None = None) -> int:
                 str(inputs["play_bundles"]["stdout"]),
                 returncode=int(inputs["play_bundles"].get("exit_code", 0)),
             )
+            snapshots["play_production"] = parse_play_production_output(
+                str(inputs["play_production"]["stdout"]),
+                returncode=int(inputs["play_production"].get("exit_code", 0)),
+            )
         plan = resolve_next_release(args.platform, args.pubspec_version, snapshots)
+        if os.environ.get(f"OMI_SHOREBIRD_{args.platform.upper()}") == "true":
+            plan = shorebird_plan(plan)
     except (KeyError, TypeError, ValueError) as error:
         parser.error(str(error))
     print(json.dumps({"platform": plan.platform, "version": plan.version, "build_number": plan.build_number}, sort_keys=True))

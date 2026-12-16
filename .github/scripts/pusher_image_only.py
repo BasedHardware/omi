@@ -75,7 +75,7 @@ REQUIRED_FIXES = (
     "b3e8f449964e0afd801305d5199fe7b9d9e784a2",  # #26249
 )
 ROLLOUT_TIMEOUT = 9600
-REQUEST_DRAIN_TIMEOUT = 150
+REQUEST_DRAIN_MARGIN_SECONDS = 30
 OLD_PODS_DRAINING = "pusher_previous_pods_draining"
 RECEIPT_ARTIFACT = "pusher-image-only-receipt"
 HELM_RECEIPT_ARTIFACT = "pusher-prod-deployment-receipt"
@@ -627,7 +627,7 @@ def verify_incumbent(live, before, receipt, *, require_drained=False):
             and receipt["serving_template_sha256"] == before["template_sha256"],
             "serving_receipt_live_mismatch",
         )
-    verify_ready(live, deployment, before["image"], require_drained=require_drained)
+    return verify_ready(live, deployment, before["image"], require_drained=require_drained)
 
 
 def wait_for_release_eligibility(source):
@@ -1012,17 +1012,14 @@ def verify_serving(live, before, changed, image, result):
         raise
     deployed = live.deployment()
     patched_uid = version(changed)[0]
-    # A replacement Deployment with the same image and generation is not the object
-    # this run patched; it must never read as PASS or REVERSED.
+    # HPA scaling bumps generation without changing the patched pod template.
     require(
         version(deployed)[0] == patched_uid == before["deployment"][0],
         "deployment_replaced_after_patch",
     )
     require(
-        deployed["metadata"]["generation"] == changed["metadata"]["generation"]
-        and image_of(deployed, TARGET) == image
-        and template_sha256(deployed) == template_sha256(changed),
-        "deployment_generation_changed_after_patch",
+        image_of(deployed, TARGET) == image and template_sha256(deployed) == template_sha256(changed),
+        "deployment_template_changed_after_patch",
     )
     identity = verify_ready(live, deployed, image)
     require(identity["deployment_uid"] == patched_uid, "deployment_replaced_after_patch")
@@ -1038,24 +1035,19 @@ def verify_serving(live, before, changed, image, result):
     return identity
 
 
-def monitoring_target(live):
-    ingress = live.get("ingress", TARGET, namespace=NAMESPACE)
-    backends = json.loads(ingress["metadata"]["annotations"]["ingress.kubernetes.io/backends"])
-    pattern = rf"k8s1-[a-z0-9]+-{NAMESPACE}-{TARGET}-8080-[a-z0-9]+"
-    targets = [name for name in backends if re.fullmatch(pattern, name)]
-    require(len(targets) == 1, "production_request_guard_backend_unresolved")
-    return targets[0]
-
-
-def observe_requests(target, start):
+def observe_requests(start, identity):
     try:
-        return request_guard.observe(target, start)
-    except (KeyError, TypeError, ValueError, OSError, OverflowError, subprocess.SubprocessError) as error:
+        request_guard.rollout_template(identity)
+        return request_guard.observe(start, request_guard.window_pods(identity, start))
+    except request_guard.PodCohortError as error:
+        raise Refused("production_request_guard_cohort_or_template_mismatch") from error
+    except request_guard.NoRequestRows as error:
+        raise Refused("production_request_guard_no_rows") from error
+    except (IndexError, KeyError, TypeError, ValueError, OSError, OverflowError, subprocess.SubprocessError) as error:
         raise Refused("production_request_guard_telemetry_unavailable") from error
 
 
-def incumbent_requests(live, receipt):
-    target = monitoring_target(live)
+def incumbent_requests(receipt, identity):
     end = int(time.time() - request_guard.SETTLE_SECONDS) // 60 * 60
     start = end - request_guard.WINDOW_SECONDS
     first_proven = datetime.fromisoformat(receipt["artifact_created_at"].replace("Z", "+00:00")).timestamp()
@@ -1065,17 +1057,19 @@ def incumbent_requests(live, receipt):
         # served this digest. The artifact is uploaded after that window ends.
         first_proven = previous_guard["candidate"]["start"]
     require(start >= first_proven, "production_request_guard_incumbent_window_not_ready")
-    observed = observe_requests(target, start)
+    observed = observe_requests(start, identity)
     require(
         observed.errors <= request_guard.WINDOW_SECONDS * request_guard.MAX_5XX_PER_SECOND,
         "production_request_guard_incumbent_unhealthy",
     )
-    return target, observed
+    return observed
 
 
 def wait_for_request_drain(live, changed, candidate):
     """Exclude the previous ReplicaSet's terminating connections from the sample."""
-    deadline = time.monotonic() + REQUEST_DRAIN_TIMEOUT
+    # Kubernetes defaults an omitted pod termination grace period to 30 seconds.
+    grace = changed["spec"]["template"]["spec"].get("terminationGracePeriodSeconds", 30)
+    deadline = time.monotonic() + grace + REQUEST_DRAIN_MARGIN_SECONDS
     while True:
         current = live.deployment()
         require(
@@ -1083,22 +1077,19 @@ def wait_for_request_drain(live, changed, candidate):
             "production_request_guard_deployment_changed",
         )
         try:
-            verify_ready(live, current, candidate, require_drained=True)
-            return
+            return verify_ready(live, current, candidate, require_drained=True)
         except Refused as error:
             if str(error) != OLD_PODS_DRAINING or time.monotonic() >= deadline:
                 raise
             time.sleep(5)
 
 
-def verify_candidate_requests(live, before, changed, candidate, target, incumbent, result):
-    wait_for_request_drain(live, changed, candidate)
+def verify_candidate_requests(live, before, changed, candidate, incumbent, result):
+    initial = wait_for_request_drain(live, changed, candidate)
     # Start on the next minute so no terminating incumbent connection can
     # complete inside the candidate's measured intervals.
     start = math.floor(time.time() / 60) * 60 + 60
     time.sleep(max(0, start + request_guard.WINDOW_SECONDS + request_guard.SETTLE_SECONDS - time.time()))
-    observation = observe_requests(target, start)
-    require(monitoring_target(live) == target, "production_request_guard_backend_changed")
     current = live.deployment()
     after = state(live)
     require(
@@ -1109,7 +1100,16 @@ def verify_candidate_requests(live, before, changed, candidate, target, incumben
         and after["dependencies"] == before["dependencies"],
         "production_request_guard_deployment_changed",
     )
-    verify_ready(live, current, candidate, require_drained=True)
+    identity = verify_ready(live, current, candidate, require_drained=True)
+    try:
+        require(
+            request_guard.rollout_template(initial) == request_guard.rollout_template(identity),
+            "production_request_guard_cohort_or_template_mismatch",
+        )
+    except request_guard.PodCohortError as error:
+        raise Refused("production_request_guard_cohort_or_template_mismatch") from error
+    observation = observe_requests(start, identity)
+    require_unchanged(live, after, candidate)
     result["request_guard"] = request_guard.score(incumbent, observation)
     require(result["request_guard"]["verdict"] == "PASS", "production_request_guard_trip")
 
@@ -1123,7 +1123,7 @@ def execute(mode, packet, live, result, *, writer=None):
     before = state(live)
     candidate, prior = packet["candidate_image"], packet["prior_image"]
     require(before["image"] == (candidate if mode == "rollback" else prior), "observed_image_changed")
-    verify_incumbent(live, before, receipt, require_drained=automatic)
+    incumbent_identity = verify_incumbent(live, before, receipt, require_drained=automatic)
     result.update(
         summary(before),
         deployment_uid_before=before["deployment"][0],
@@ -1178,8 +1178,8 @@ def execute(mode, packet, live, result, *, writer=None):
     check_capacity(live, baseline, admitted)
     if automatic:
         result["stage"] = "verify_incumbent_request_metrics"
-        monitor_target, incumbent = incumbent_requests(live, receipt)
-        result["request_guard_backend"] = monitor_target
+        incumbent = incumbent_requests(receipt, incumbent_identity)
+        result["request_guard_metric"] = request_guard.METRIC
     require_unchanged(live, before, prior)
 
     # From here on the forward write has been attempted. Every exception, not only an
@@ -1219,7 +1219,7 @@ def execute(mode, packet, live, result, *, writer=None):
     if automatic:
         result["stage"] = "verify_candidate_request_metrics"
         try:
-            verify_candidate_requests(live, before, changed, candidate, monitor_target, incumbent, result)
+            verify_candidate_requests(live, before, changed, candidate, incumbent, result)
         except Exception as error:
             failure = categorical(error)
             result["post_write_failure"] = failure

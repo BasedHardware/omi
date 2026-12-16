@@ -74,6 +74,17 @@ the upload exceeds its 500-segment limit; continuation transport sends the
 original utterances in chunks of at most 500. This path carries local speaker
 evidence and does not run the batch GPU diarizer when cloud audio sync is off.
 
+## Import job cancellation acknowledgement
+
+`POST /v1/import/jobs/{job_id}/cancel` returns the current `ImportJobResponse` after its
+cancellation transaction. The additive `cancellation_pending` boolean defaults to false for legacy
+records. True means cancellation was accepted but the worker has not acknowledged its final
+counters. Both GET job surfaces expose the same field. Pending jobs cancel without starting a
+worker; processing jobs remain cancelled while the owning worker atomically records final counters
+and clears the boolean. This acknowledgement does not remove conversations already imported.
+A crashed worker or failed acknowledgement can leave the boolean true; clients must not infer
+settlement from elapsed time. See the [rollout and verification note](changes/2026-12-10-import-cancellation-settlement.md).
+
 ## Legacy sync staging and batch cleanup custody
 
 Legacy sync no longer schedules staging deletion when it creates a signed URL.
@@ -383,7 +394,8 @@ conversation's `speaker_resolution` tells clients whether ids are people:
 open onto capture's ids; `CONVERSATION_SPEAKER_RESOLUTION_ENABLED=false` disables
 it, and `CONVERSATION_SPEAKER_RESOLUTION_BUDGET_SECONDS` (45; a ceiling of 120 on
 backend-sync, see `utils/conversations/speaker_budget.py` and
-[the change note](changes/2026-12-13-speaker-resolution-budget-cap.md)) and
+[the change note](changes/2026-12-13-speaker-resolution-budget-cap.md); a run that ran out of time can get
+one background labels-only run, see [its change note](changes/2026-12-13-speaker-label-rerun.md)) and
 `..._MAX_EMBEDDINGS` (1500) bound one run, which resumes from the cache next time.
 Every early exit retains its aggregate reason (`no_audio`, `unaligned_audio`, or
 `no_embeddings`) so a successful sync reprocess cannot conceal an unavailable

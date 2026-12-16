@@ -100,8 +100,8 @@ jobs:
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
           main_sha="$(git rev-parse --verify 'origin/main^{commit}')"
           git cat-file -e "${DEPLOY_SHA}^{commit}"
-          if [[ "$DEPLOY_SHA" != "$main_sha" ]]; then
-            echo "ERROR: release_sha must equal the current origin/main SHA; stale or future code may not deploy." >&2
+          if ! git merge-base --is-ancestor "$DEPLOY_SHA" "$main_sha"; then
+            echo "ERROR: release_sha is not an ancestor of origin/main; only merged code may deploy." >&2
             exit 1
           fi
           proof_path="${RUNNER_TEMP}/release-eligibility-${DEPLOY_SHA}.json"

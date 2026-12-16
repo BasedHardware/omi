@@ -1,0 +1,109 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-w1": {
+        "fields": {
+          "name": {
+            "stringValue": "W1 Owner"
+          },
+          "onboarding": {
+            "mapValue": {
+              "fields": {
+                "completed": {
+                  "booleanValue": true
+                },
+                "device_onboarding_completed": {
+                  "booleanValue": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "users:uid-test-w1:client_device_write:ios_abcdef01": "1",
+      "users:uid-test-w1:platform_write:mobile": "1"
+    }
+  },
+  "id": "users-w1-onboarding-throttle-held",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "6bd5fd2e81d8089784cc555230f814b9bef27ca0",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "w1.activity-throttle"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "message": null,
+      "status": "ok"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "batch_pipeline_privacy/b398d575d5afc684507484fd2a2f1ca32ad8e9f13e7aee71dd0e163e77ecaa98": {
+        "fields": {
+          "memo_schema": {
+            "integerValue": "1"
+          },
+          "memo_token": {
+            "stringValue": "9e25de38cfad471e92bee68708bbe876"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "batch-privacy-write-window:v1:projects/<project>/databases/(default):b398d575d5afc684507484fd2a2f1ca32ad8e9f13e7aee71dd0e163e77ecaa98": {
+        "ttl": 330,
+        "type": "string",
+        "value": "[<server-timestamp>, null, null]"
+      }
+    },
+    "status": 200
+  },
+  "unit": "users",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ],
+      [
+        "X-App-Platform",
+        "iOS"
+      ],
+      [
+        "X-Device-Id-Hash",
+        "abcdef01"
+      ],
+      [
+        "X-App-Version",
+        "1.0.5+240"
+      ]
+    ],
+    "json": {
+      "completed": true
+    },
+    "method": "PATCH",
+    "path": "/v1/users/onboarding",
+    "query": []
+  }
+}

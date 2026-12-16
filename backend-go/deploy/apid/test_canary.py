@@ -74,7 +74,7 @@ def test_enabled_publishes_only_the_neg_and_declares_the_stage(weight):
     (container,) = pod["containers"]
     assert container["args"] == [
         "--mode=read-only", "--allowlist=desktop,updates", "--listen=0.0.0.0:8080", "--ops-listen=127.0.0.1:9090",
-    ]
+    ]  # boost 1 is apid's default: no flag, so an image older than --rate-limit-boost still starts
     assert pod["serviceAccountName"] == "apid" and pod["automountServiceAccountToken"] is False
     assert env_of(objects) == {
         "OMI_ENV_STAGE": "dev", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151",
@@ -135,6 +135,96 @@ def test_dark_chart_can_use_the_shared_redis_without_the_canary():
 def test_enabled_canary_requires_a_pinned_digest():
     assert refuses("--set", "replicaCount=2,canary.enabled=true,canary.negName=n,canary.serviceAccountName=a,canary.firestoreProject=p")
 
+
+
+# --- Prod values (gcp_backend.yml mode=apid-install) -----------------------------------------
+
+PROD = ["-f", str(HERE / "values-prod.yaml")]
+# The install pins these after values-prod.yaml; the release can never admit traffic.
+INSTALL = [*PROD, "--set-string", f"image.digest={DIGEST}", "--set", "canary.weight=0", "--set", "trafficEnabled=false"]
+
+
+def test_pod_monitoring_scrapes_the_ops_port_from_the_pod():
+    objects = render(*ENABLED, "--set", "podMonitoring.enabled=true")
+    (container,) = objects["Deployment"]["spec"]["template"]["spec"]["containers"]
+    assert "--ops-listen=0.0.0.0:9090" in container["args"]
+    assert {"name": "ops", "containerPort": 9090} in container["ports"]
+    # The Service publishes only the API port; the ops port is reachable only from the pod address.
+    assert objects["Service"]["spec"]["ports"] == [{"name": "http", "port": 8080, "targetPort": 8080}]
+    monitor = objects["PodMonitoring"]
+    assert monitor["apiVersion"] == "monitoring.googleapis.com/v1" and monitor["metadata"]["name"] == "dark"
+    assert monitor["spec"] == {
+        "targetLabels": {"fromPod": [{"from": "service_name", "to": "service_name"},
+                                     {"from": "omi_image_revision", "to": "revision"}]},
+        "selector": {"matchLabels": objects["Deployment"]["spec"]["selector"]["matchLabels"]},
+        "endpoints": [{"port": "ops", "path": "/metrics", "interval": "15s"}],
+    }
+    assert refuses(*ENABLED, "--set-string", "podMonitoring.enabled=true")
+
+
+def test_prod_values_render_the_weight_zero_release():
+    subprocess.run(["helm", "lint", HERE, *INSTALL], check=True)
+    objects = render(*INSTALL)
+    assert set(objects) == {"Deployment", "Service", "PodDisruptionBudget", "ConfigMap", "PodMonitoring"}
+    deployment = objects["Deployment"]
+    pod = deployment["spec"]["template"]["spec"]
+    (container,) = pod["containers"]
+    assert deployment["spec"]["replicas"] == 6
+    assert container["image"] == f"gcr.io/based-hardware/apid@{DIGEST}"
+    assert pod["serviceAccountName"] == "prod-omi-apid"
+    assert container["resources"] == {"requests": {"cpu": "250m", "memory": "256Mi"}, "limits": {"cpu": "1", "memory": "1Gi"}}
+    # Python's limits are base x RATE_LIMIT_BOOST (100 on the prod backend); apid applies the same.
+    assert "--rate-limit-boost=100" in container["args"]
+    assert env_of(objects) == {
+        "OMI_ENV_STAGE": "prod", "REDIS_DB_HOST": REDIS_HOST, "REDIS_DB_PORT": "13151", "REDIS_DB_PASSWORD": REDIS_PASSWORD,
+        "FIRESTORE_PROJECT": "based-hardware", "FIRESTORE_DATABASE_ID": "omi-uc1",
+        "OMI_FLAGS_FIRESTORE_PROJECT": "based-hardware", "OMI_FLAGS_FIRESTORE_DATABASE": "omi-flags",
+        # Waves 2A-2D loaded ahead of their routes (test_wave_plan.py pins them to waves.json).
+        **{name: {"secretKeyRef": {"name": "prod-omi-backend-secrets", "key": name}}
+           for name in ("GITHUB_TOKEN", "ADMIN_KEY", "GOOGLE_MAPS_API_KEY", "ENCRYPTION_SECRET")},
+        "ADMIN_KEY_AUTH_ENABLED": "true", "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD": "1683", "REVIEW_SURFACE_MODE": "on",
+    }
+    # Rolls under live traffic: a new pod is Ready before an old one stops, and one always stays.
+    assert deployment["spec"]["strategy"] == {"type": "RollingUpdate", "rollingUpdate": {"maxUnavailable": 0, "maxSurge": 1}}
+    assert objects["PodDisruptionBudget"]["spec"]["maxUnavailable"] == 1
+    assert json.loads(objects["Service"]["metadata"]["annotations"]["cloud.google.com/neg"]) == {
+        "exposed_ports": {"8080": {"name": "prod-apid-neg"}}
+    }
+    route = json.loads(objects["ConfigMap"]["data"]["route.json"])
+    assert route["weight"] == 0 and route["neg"] == "prod-apid-neg" and route["revision"] == REVISION
+
+
+@pytest.mark.parametrize("boost", ["0", "-1", "null"])
+def test_chart_refuses_a_missing_or_non_positive_rate_limit_boost(boost):
+    assert refuses(*INSTALL, "--set", f"rateLimitBoost={boost}")
+    assert refuses(*INSTALL, "--set-string", "rateLimitBoost=100")  # a string is not the typed boost
+
+
+def test_chart_refuses_a_boost_above_apids_ceiling(tmp_path):
+    # Python has no ceiling; apid refuses above 1e6 so no limit overflows int64. Fail at render.
+    for boost, refused in (("1.0e17", True), ("1000001", True), ("1000000", False)):
+        values = tmp_path / "boost.yaml"
+        values.write_text(f"rateLimitBoost: {boost}\n")
+        assert refuses(*INSTALL, "-f", str(values)) is refused, boost
+
+
+def test_prod_values_refuse_a_missing_digest_or_traffic():
+    assert refuses(*PROD)  # positive replicas without a pinned digest
+    assert refuses(*INSTALL, "--set", "trafficEnabled=true")
+    assert refuses(*INSTALL, "--set-string", "image.digest=sha256:short")
+
+
+def test_apid_install_pins_weight_zero_after_prod_values():
+    workflow = (HERE.parents[2] / ".github/workflows/gcp_backend.yml").read_text()
+    job = workflow.split("\n  apid-helm:\n", 1)[1].split("\n  # Plan B B2", 1)[0]
+    install = job.split("- name: Install chart at weight 0", 1)[1].split("- name:", 1)[0]
+    assert '-f "$CHART/values-prod.yaml"' in install
+    assert install.index("values-prod.yaml") < install.index("--set canary.weight=0 --set trafficEnabled=false")
+    assert "--rollback-on-failure --wait --timeout 5m" in install
+    replicas = render(*INSTALL)["Deployment"]["spec"]["replicas"]
+    assert f'assert docs["Deployment"]["spec"]["replicas"] == {replicas},' in job
+    assert f'[[ "$ready" == {replicas}/{replicas} ]]' in job
+    assert "RELEASE: prod-omi-apid" in job and "NAMESPACE: prod-omi-backend" in job
 
 # --- URL-map plan ----------------------------------------------------------------------------
 
@@ -296,7 +386,7 @@ def test_gate_rolls_back_even_on_thin_data():
 
 
 @pytest.mark.parametrize(("changes", "reason"), [
-    ({"window_minutes": 30}, "window"), ({"canary__requests": 100}, "requests"), ({"parity__samples": 0}, "parity"),
+    ({"window_minutes": 14}, "window"), ({"canary__requests": 100}, "requests"), ({"parity__samples": 0}, "parity"),
 ])
 def test_gate_holds_on_thin_data(changes, reason):
     assert canary.gate(observation(**changes), REVISION, 1) == {"decision": "HOLD", "to_weight": 1, "reasons": [reason]}

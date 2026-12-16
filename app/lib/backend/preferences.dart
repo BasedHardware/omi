@@ -1152,6 +1152,24 @@ class SharedPreferencesUtil {
 
   set hasSetPrimaryLanguage(bool value) => saveBool('hasSetPrimaryLanguage', value);
 
+  String get pendingPrimaryLanguage => getString(_pendingPrimaryLanguageKey(uid));
+
+  String _pendingPrimaryLanguageKey(String ownerUid) => _userScopedKey('pendingPrimaryLanguage', ownerUid);
+
+  Future<bool> queuePrimaryLanguage(String language) => saveString(_pendingPrimaryLanguageKey(uid), language);
+
+  Future<bool> clearPendingPrimaryLanguage() => remove(_pendingPrimaryLanguageKey(uid));
+
+  int _primaryLanguageWriteRevision = 0;
+  int get primaryLanguageWriteRevision => _primaryLanguageWriteRevision;
+
+  Future<bool> savePrimaryLanguage(String language) async {
+    _primaryLanguageWriteRevision++;
+    final writes =
+        await Future.wait([saveString('userPrimaryLanguage', language), saveBool('hasSetPrimaryLanguage', true)]);
+    return writes.every((saved) => saved);
+  }
+
   int get currentStorageBytes => getInt('currentStorageBytes');
 
   set currentStorageBytes(int value) => saveInt('currentStorageBytes', value);

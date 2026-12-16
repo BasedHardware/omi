@@ -240,3 +240,60 @@ def test_operator_redrive_still_selects_and_releases_kept_rows_past_day_59(setup
         store, units, digest, digest, now, storage_client=storage, entitlement_check=lambda _uid: True
     ) == {'requeued': 1}
     assert row(client)['state'] == 'ready'
+
+
+def test_kept_audio_past_day_59_does_not_fire_staged_input_age_alert_while_session_staging_does(monkeypatch):
+    import json
+    from pathlib import Path
+    from typing import Any, cast
+
+    from prometheus_client import CollectorRegistry
+
+    from scripts import alert_backtest as b
+    from tests.unit.test_batch_pipeline_timeliness import _sample, EPOCH
+    from utils.batch_pipeline import metrics as metrics_module
+    from utils.batch_pipeline.metrics import QueueMetrics
+
+    rule = next(
+        r
+        for r in json.loads(
+            (Path(__file__).resolve().parents[2] / 'charts/monitoring/alerts/batch-input-retention.json').read_text()
+        )
+        if r['uid'] == 'omi-batch-staged-input-age'
+    )
+    now = EPOCH + 100 * DAY
+    kept_jobs = [
+        {'state': 'allowance_held', 'audio_uri': KEPT_URI, 'enqueued_at': now - 75 * DAY + i} for i in range(135)
+    ]
+    kept_jobs.append(
+        {
+            'state': 'quarantined',
+            'recovery_state': 'held',
+            'quarantine_reason': 'worker_failed',
+            'audio_uri': KEPT_URI,
+            'enqueued_at': now - 65 * DAY,
+        }
+    )
+
+    def exported_age(jobs):
+        sample = _sample(jobs=jobs, now=now)
+        registry = CollectorRegistry()
+        metrics = QueueMetrics(registry)
+        monkeypatch.setattr(metrics_module, 'timeliness_sample', lambda *a, **kw: sample)
+        monkeypatch.setattr(metrics_module, 'lever_enabled', lambda _name: False)
+        monkeypatch.setattr(metrics_module, 'batch_timeliness_alarm_enabled', lambda: True)
+        metrics.refresh_timeliness(cast(Any, SimpleNamespace(client=None, namespace='ns')), now)
+        return registry.get_sample_value('omi_batch_held_oldest_age_seconds', {'leg': 'staged_input'})
+
+    kept_age = exported_age(kept_jobs)
+    assert kept_age == 0
+    assert b.evaluate(rule, {'A': {(): [kept_age]}}) == {(): 0.0}
+
+    session_age = exported_age(
+        [
+            *kept_jobs,
+            {'state': 'allowance_held', 'audio_uri': URI, 'input_age_deleted': True, 'enqueued_at': now - 52 * DAY},
+        ]
+    )
+    assert session_age == 52 * DAY > WARNING_SECONDS
+    assert b.evaluate(rule, {'A': {(): [session_age]}}) == {(): 1.0}
