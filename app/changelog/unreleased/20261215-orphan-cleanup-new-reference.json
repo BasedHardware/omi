@@ -1,0 +1,3 @@
+{
+  "change": "Storage cleanup no longer risks removing an old recording that was linked again right as the cleanup ran"
+}

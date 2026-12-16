@@ -164,6 +164,10 @@ void main() {
     test('reference in $source protects held foreign audio', () async {
       final file = await audio(name(old));
       final sync = await ledger();
+      // start() kicks off native intake without awaiting it. With no omibatch audio or jobs
+      // left, that scan retires omibatch_owners.json, so write the references only after it
+      // settles. Otherwise the reference can vanish before the census reads it (#28380).
+      await sync.intakeNativeRecordings();
       final basename = name(old);
       if (source == 'file.batch-journal') {
         await json(source, row(basename));
