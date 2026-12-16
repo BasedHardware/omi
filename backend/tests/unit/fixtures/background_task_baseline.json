@@ -440,6 +440,13 @@
       "kind": "asyncio.ensure_future",
       "count": 1,
       "why": "Paged daily-recap tick (SCA-6618): one task per in-flight recipient, at most CONCURRENCY (8). PagedTick.run awaits every one (_settle every=True) before the job returns, so none outlives the tick. Losing them at SIGKILL equals losing a legacy barrier batch: the saved frontier is at or below every in-flight uid, so the next tick re-serves them under the per-day recap lock."
+    },
+    {
+      "path": "utils/other/daily_summary_paged.py",
+      "function": "PagedTick._read",
+      "kind": "asyncio.ensure_future",
+      "count": 1,
+      "why": "Paged daily-recap tick (SCA-6618): at most one background recipient read per cohort, so a slow page or retry lookup yields its turn instead of holding other cohorts' dispatches. Each read is bounded by the tick deadline (asyncio.wait_for in PagedTick._query) and PagedTick.run awaits every one (_settle every=True) before the job returns. A read lost at SIGKILL moved no state: the frontier only advances when a finished read is saved."
     }
   ]
 }

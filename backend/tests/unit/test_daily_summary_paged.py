@@ -7,6 +7,7 @@ fake recipient store (uid-ordered pages, a per-document read cost) and a fake re
 """
 
 import asyncio
+import copy
 import selectors
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -151,12 +152,22 @@ def _recap_seconds(uid: str) -> float:
     return 30.0 if int(uid[-5:]) % 8 == 7 else 4.0
 
 
-def _virtual_tick(monkeypatch, n: Any, store: FakeRecipients, budget: float = 480.0) -> List[str]:
-    """One tick of the real coordinator; only the store, the recap and the clock are fakes."""
+def _virtual_tick(
+    monkeypatch, n: Any, store: FakeRecipients, budget: float = 480.0, worker_seconds: Any = None
+) -> List[str]:
+    """One tick of the real coordinator; only the store, the recap and the clock are fakes.
+
+    With ``worker_seconds`` the real per-user send runs too (``_send_bulk_summary_notification``
+    and ``_send_summary_notification``): each recap waits its seconds, then does its work.
+    """
     clock = VirtualTime()
     served: List[str] = []
 
     async def run_blocking(_executor, fn, *args, **kwargs):
+        if worker_seconds is not None and fn is n._send_summary_notification:
+            served.append(args[0][0])
+            await asyncio.sleep(worker_seconds(args[0][0]))
+            return fn(*args, **kwargs)
         result = fn(*args, **kwargs)
         owed, store.owed_seconds = store.owed_seconds, 0.0
         if owed:
@@ -176,7 +187,8 @@ def _virtual_tick(monkeypatch, n: Any, store: FakeRecipients, budget: float = 48
     monkeypatch.setattr(paged, 'run_blocking', run_blocking)
     n.run_blocking = run_blocking
     n.monotonic = clock
-    n._send_bulk_summary_notification = send
+    if worker_seconds is None:
+        n._send_bulk_summary_notification = send
     n.DAILY_SUMMARY_JOB_BUDGET_SECONDS = budget
     _run_virtual(n.send_daily_summary_notification(), clock)
     return served
@@ -194,11 +206,15 @@ def _new_york_tick(monkeypatch) -> Tuple[List[str], FakeRecipients]:
     return served, store
 
 
-def test_a_large_cohort_drains_300_per_tick_without_rereading_the_cohort(monkeypatch):
+def test_a_large_cohort_drains_318_per_tick_without_rereading_the_cohort(monkeypatch):
+    # 22,900 recipients over 72 ticks (18 h at 64800) needs 318 a tick. This tick serves 532 with
+    # a mean recap of 7.25 s (eight in flight); production's per-tick count is 8 x 480 / its mean
+    # recap seconds, so Release's readback measures it rather than trusting this number.
     monkeypatch.delenv(ENGINE_ENV, raising=False)
     served, store = _new_york_tick(monkeypatch)
 
-    assert len(served) >= 300, f'served {len(served)} in one 480 s tick'
+    assert len(served) >= 318, f'served {len(served)} in one 480 s tick'
+    assert len(set(served)) == len(served), 'each recipient at most once a tick'
     assert store.full_reads == 0
     assert store.docs_read <= len(served) + 2 * (paged.PAGE_SIZE + 1), 'reads track recipients served'
     assert store.saved[0]['parts'][0]['uid'] > max(served), 'the frontier is past everyone served'
@@ -258,6 +274,140 @@ def test_a_page_read_cut_off_by_the_budget_is_deferred_not_failed(monkeypatch, c
     assert sorted(served) == _uids('u', 5)
     assert 'daily_summary_group_failed' not in caplog.text, 'a budget cut is not a query failure'
     assert (saved['uid'], saved['retry_only']) == ('u00005', False), 'the next tick resumes at the unread page'
+
+
+@pytest.mark.parametrize('stall', ['page', 'retries'])
+def test_a_stalled_read_in_one_cohort_does_not_hold_another(monkeypatch, caplog, stall):
+    # SCA-6618 DESIGN change 1: an old cohort's page or retry lookup that outlasts the whole tick
+    # used to hold the dispatcher, so a healthy newer cohort behind it served nobody.
+    monkeypatch.delenv(ENGINE_ENV, raising=False)
+    with _loaded_job() as (n, db, _redis, _fallbacks):
+        _fixed_clock(n, START)
+        store = FakeRecipients({22: _uids('old', 1000), 23: _uids('new', 40)}, doc_seconds=0.020)
+        store.install(db)
+        page, by_uid = store.page, store.by_uid
+
+        def slow_page(zones, hour, start, limit):
+            if hour == 22 and stall == 'page':
+                store.owed_seconds += 10_000.0  # outlasts the tick
+            return page(zones, hour, start, limit)
+
+        def slow_retries(uids, zones, hour):
+            if hour == 22 and stall == 'retries':
+                store.owed_seconds += 10_000.0
+            return by_uid(uids, zones, hour)
+
+        db.get_daily_summary_recipients_page = slow_page
+        db.get_daily_summary_recipients_by_uid = slow_retries
+        old_at = START - timedelta(hours=1)
+        old = _cohort(n, old_at, 22, 'America/New_York', 'old00100')
+        old.parts[0].retry_recipients = {'old00007': True}
+        _saved_cohorts(n, [old, _cohort(n, START, 23, 'America/Chicago')])
+        with caplog.at_level('INFO'):
+            served = _virtual_tick(monkeypatch, n, store)
+        cohorts = _schedule(n)['cohorts']
+
+    assert sorted(uid for uid in served if uid.startswith('new')) == _uids('new', 40), 'the newer cohort advances'
+    assert [c['cohort_utc'] for c in cohorts] == [old_at.isoformat()]
+    (part,) = cohorts[0]['parts']
+    assert (part['uid'], part['retry_only']) == ('old00100', False), 'the stalled cohort keeps its frontier'
+    if stall == 'retries':
+        assert part['retry_recipients'] == {'old00007': True}, 'and its owed retries'
+        assert not [uid for uid in served if uid.startswith('old')]
+    else:
+        assert [uid for uid in served if uid.startswith('old')] == ['old00007'], 'only the by-id retry was read'
+    assert 'daily_summary_group_failed' not in caplog.text, 'a budget cut is not a query failure'
+    lines = {
+        line.split('cohort_utc=')[1].split()[0]: line
+        for line in caplog.text.splitlines()
+        if 'daily_summary_job_summary' in line
+    }
+    assert 'reads_deferred=1' in lines[old_at.isoformat()] and 'complete=False' in lines[old_at.isoformat()]
+    assert 'dispatched_new=40' in lines[START.isoformat()] and 'complete=True' in lines[START.isoformat()]
+    assert 'daily_summary_recipient_read_deferred hour=22 reason=budget' in caplog.text
+
+
+@pytest.mark.parametrize('lock_survives', [True, False], ids=['day_lock', 'by_date_guard_and_receipt'])
+def test_a_restart_from_a_stalled_frontier_replays_finished_rows_without_sending_twice(monkeypatch, lock_survives):
+    # SCA-6618 DESIGN change 2: recipient A is still in flight when B through H (and more) finish,
+    # so every save holds the frontier at A. The process dies there; the restart re-dispatches the
+    # finished rows. The real per-user send dedupes them, and the owed retries survive.
+    monkeypatch.delenv(ENGINE_ENV, raising=False)
+    uids = _uids('u', 30)
+    stalled, failing, owed = 'u00000', 'u00003', 'u00029'
+    world: Dict[str, Any] = {'locks': set(), 'summaries': {}, 'delivered': []}
+    with _loaded_job() as (n, db, redis, _fallbacks):
+        wall = _fixed_clock(n, START)
+        store = FakeRecipients({22: uids})
+        store.install(db)
+        cohort = _cohort(n, START, 22, 'America/New_York')
+        cohort.parts[0].retry_recipients = {owed: False}  # a generation failure from an earlier tick
+        _saved_cohorts(n, [cohort])
+        failures = {failing: 1}
+
+        def generate(uid, date_str, *_args, **_kwargs):
+            # The day lock, then the by-date guard, as _legacy_generate_and_store_daily_summary orders them.
+            if (uid, date_str) in world['locks']:
+                return None, False, n._DECLINE_LOCKED
+            world['locks'].add((uid, date_str))
+            if uid in world['summaries']:
+                return world['summaries'][uid], False, None
+            world['summaries'][uid] = {'id': uid}
+            return world['summaries'][uid], True, None
+
+        def deliver(uid, _date_str, _summary, _tokens):
+            if failures.get(uid):
+                failures[uid] -= 1
+                raise RuntimeError('fcm unavailable')
+            world['delivered'].append(uid)
+
+        def receipt(uid, _summary_id):
+            world['summaries'][uid]['notification_delivery_completed'] = True
+
+        n._generate_and_store_daily_summary = generate
+        n.release_daily_summary_lock = lambda uid, date_str: world['locks'].discard((uid, date_str))
+        n._deliver_current_day_summary = deliver
+        n.daily_summaries_db.mark_daily_summary_delivery_completed = receipt
+        n._backfill_recent_daily_summaries = lambda *_args: None
+        n._deliver_day_summary_webhook = lambda *_args: None
+        n._start_open_loops_passes = lambda *_args: []
+
+        crash: Dict[str, Any] = {}
+        write = n.summary_budget.write_job_cursor
+
+        def write_then_maybe_crash(key, cursor):
+            write(key, cursor)
+            parts = _schedule(n)['cohorts'][0]['parts'] if _schedule(n)['cohorts'] else []
+            finished = [uid for uid in world['summaries'] if uid > stalled]
+            if not crash and parts and parts[0]['uid'] == stalled and len(finished) >= 7:
+                # What a process killed right after this write leaves behind: the cursor, and the
+                # durable recaps, receipts and pushes. Redis day locks too, unless Redis lost them.
+                crash['redis'] = copy.deepcopy(redis.store)
+                crash['world'] = copy.deepcopy(world)
+
+        monkeypatch.setattr(n.summary_budget, 'write_job_cursor', write_then_maybe_crash)
+        _virtual_tick(monkeypatch, n, store, worker_seconds=lambda uid: 60.0 if uid in (stalled, owed) else 4.0)
+        assert crash, 'A stayed in flight while later rows finished'
+
+        redis.store = crash['redis']
+        world.clear()
+        world.update(crash['world'])
+        if not lock_survives:
+            world['locks'].clear()
+        checkpoint = _schedule(n)['cohorts'][0]['parts'][0]
+        assert checkpoint['uid'] == stalled
+        assert checkpoint['retry_recipients'] == {owed: False, failing: True}, 'owed retries are in the checkpoint'
+        finished_before_crash = {uid for uid in world['summaries'] if uid > stalled} - {failing}
+        delivered_before_crash = list(world['delivered'])
+
+        wall['now'] = START + timedelta(minutes=15)
+        restart = _virtual_tick(monkeypatch, n, store, worker_seconds=lambda uid: 4.0)
+        assert _schedule(n)['cohorts'] == [], 'the cohort finishes'
+
+    assert finished_before_crash <= set(restart), 'the restart replays rows finished behind the stalled frontier'
+    assert sorted(world['delivered']) == uids, 'every recipient gets exactly one push'
+    assert set(delivered_before_crash).isdisjoint(world['delivered'][len(delivered_before_crash) :])
+    assert restart.count(failing) == 1 and restart.count(owed) == 1, 'each owed retry is served once'
 
 
 # ----------------------------------------------------------------------- kill switch
