@@ -348,6 +348,12 @@ def test_runner_resumes_past_accepted_runs(tmp_path):
     assert launch.runs == ['2026-12-08-s1'] and manifest['status'] == 'ok'
 
 
+def test_runner_keeps_earlier_arms_and_days_in_the_manifest(tmp_path):
+    _run(tmp_path, FakeLaunch(tmp_path))
+    manifest = _run(tmp_path, FakeLaunch(tmp_path), arms=('bc',), days=('2026-12-08',))
+    assert manifest['arms'] == ['S1', 'bc'] and manifest['days'] == ['2026-12-07', '2026-12-08']
+
+
 # ---- compare --------------------------------------------------------------------------------------------------
 
 

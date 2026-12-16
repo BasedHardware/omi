@@ -201,7 +201,12 @@ def run_experiment(
     ``retries`` cache-preserving reruns, stops the experiment with ``status: failed``."""
     path = root / 'experiments' / f'{slug(name)}.json'
     manifest = read_json(path) or {'name': slug(name), 'runs': {}}
-    manifest.update(status='running', days=list(days), arms=list(plan))
+    # A later run adds arms or days; keep the earlier ones so the manifest still names every run it holds.
+    manifest.update(
+        status='running',
+        days=list(dict.fromkeys([*manifest.get('days', []), *days])),
+        arms=list(dict.fromkeys([*manifest.get('arms', []), *plan])),
+    )
     for arm, spec in plan.items():
         arm = slug(arm)
         backend = Path(spec['worktree']).expanduser().resolve() / 'backend'
