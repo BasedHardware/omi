@@ -589,6 +589,11 @@ abstract class DeviceConnection {
 
   RingInfo? get lastRingInfo => null;
 
+  /// Whether the pendant's RTC was valid when this physical connection was
+  /// established, captured before time sync updates the device clock.
+  /// `null` when unknown, unsupported, or not yet probed.
+  bool? get rtcValidAtConnect => null;
+
   int get ringEffectiveCaps => lastRingInfo?.effectiveCaps ?? 0;
 
   bool get ringLivePersistEnabled => false;
