@@ -132,6 +132,7 @@ void main() {
     }
     ledgers.clear();
     walSqliteStoreOverride = false;
+    walStorageFoldsCaseOverride = null;
     WalFileManager.warmTerminalRows = walWarmTerminalRows;
     WalFileManager.afterColdReferenceRead = null;
     WalFileManager.cancelLiveWalReceiptMaintenanceForTesting();
@@ -634,15 +635,34 @@ void main() {
       expect(File('${dir.path}/$shared').existsSync(), isTrue, reason: 'B still names it');
     });
 
-    test('account purge keeps a file another row names in different case (r3 #2)', () async {
-      // Case-insensitive volumes (iOS) store both names as one file.
+    test('account purge keeps a file another row names in different case on case-insensitive storage (r3 #2)',
+        () async {
+      // iOS stores both names as one file.
+      walStorageFoldsCaseOverride = true;
       final mine = _row(41, status: WalStatus.miss, file: 'audio_case_r3.bin');
       final theirs = _row(42, status: WalStatus.miss, file: 'AUDIO_CASE_R3.bin', owner: 'owner-b');
       await seed([mine, theirs], files: true);
       final sync = await startLedger();
       expect(await sync.purgeAccountWals(_owner), 1);
       expect(stored(theirs), isTrue);
-      expect(onDisk(mine), isTrue, reason: 'one file on iOS; on a case-sensitive volume it is orphaned bytes');
+      expect(onDisk(mine), isTrue, reason: 'B names the one shared file');
+    });
+
+    test('account purge unlinks its file when another row names a different-case file on case-sensitive storage',
+        () async {
+      // Astra, convergence review of #28889: on Android the names are two files. Keeping A's file
+      // without A's row would let B's next native scan adopt A's bytes and upload them as B's.
+      walStorageFoldsCaseOverride = false;
+      const name = 'audio_omibatchphoneauto_opus_fs320_16000_1_fs320_1720000000.bin';
+      final mine = _row(41, status: WalStatus.miss, file: name);
+      final theirs = _row(42, status: WalStatus.miss, file: name.toUpperCase(), owner: 'owner-b');
+      await seed([mine, theirs], files: true);
+      final sync = await startLedger();
+      expect(await sync.purgeAccountWals(_owner), 1);
+      expect(stored(mine), isFalse);
+      expect(onDisk(mine), isFalse, reason: "A's bytes go with A's row: nothing is left for B to adopt");
+      expect(store((s) => s.allRows()).map((r) => r['file_path']), [theirs.filePath],
+          reason: 'B keeps only its own row');
     });
 
     // R3 (Astra, final review of #28889): a row moves from cold to warm between the two halves of the
@@ -690,6 +710,47 @@ void main() {
         expect(File('${dir.path}/$shared').readAsBytesSync(), [1, 2, 3], reason: 'B keeps its audio');
       });
     }
+
+    test('a recount that fails after a finished batch saves the rows that batch unlinked (R3 converge)', () async {
+      SharedPreferences.setMockInitialValues({'uid': _owner, 'autoRemoveSyncedCopies': false});
+      await SharedPreferencesUtil.init();
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      Wal at(Wal wal, {required int start, required int synced}) => Wal.fromJson(wal.toJson()
+        ..['timer_start'] = start
+        ..['synced_at'] = synced);
+      // 30 expired copies: one full batch of 25, then the rest.
+      final expired = [
+        for (var i = 0; i < 30; i++) at(_row(i), start: now - 86400 * 35 + i * 60, synced: now - 86400 * 34),
+      ];
+      final recent = [
+        for (var i = 0; i < 12; i++) at(_row(50 + i), start: now - 86400 + i * 60, synced: now - 600),
+      ];
+      await seed([...expired, ...recent], files: true);
+      final sync = await startLedger(existingRetentionOff: () async => true);
+      var reads = 0;
+      WalFileManager.afterColdReferenceRead = () async {
+        if (++reads > 1) throw const FileSystemException('cold read failed');
+        // After the first batch's unlinks, a row joins the ledger: the next batch recounts.
+        unawaited(() async {
+          // Zero-delay polls run ahead of the sweep's own yield between batches.
+          for (var i = 0; i < 1000000 && expired.where((w) => !onDisk(w)).length < 25; i++) {
+            await Future<void>.delayed(Duration.zero);
+          }
+          sync.testWals.add(_row(100, status: WalStatus.miss));
+        }());
+      };
+      SharedPreferencesUtil().autoRemoveSyncedCopies = true;
+      try {
+        await sync.applySyncedCopyRetention();
+      } catch (_) {}
+      WalFileManager.afterColdReferenceRead = null;
+      expect(reads, 2, reason: 'the recount ran and failed');
+      final unlinked = expired.where((w) => !onDisk(w)).toList();
+      expect(unlinked, hasLength(greaterThanOrEqualTo(25)));
+      for (final wal in unlinked) {
+        expect(stored(wal), isFalse, reason: 'an unlinked file\'s row is saved as gone');
+      }
+    });
 
     test('an ownerless twin of an account\'s cold row goes to no other account, even after a restart (F2)', () async {
       // The same file under no owner and under A: stamping the first would collide with the second.

@@ -140,12 +140,12 @@ extension _WalWorkingSet on LocalWalSyncImpl {
     return evicted;
   }
 
-  /// Whether a cold row (one not in the ledger) names [fileName], case-folded.
+  /// Whether a cold row (one not in the ledger) names [fileName] ([walStoredFileKey]).
   /// Null when the count could not be read: callers keep the file.
   Future<bool?> _coldFileReferenced(String fileName) async {
     final before = _coldBefore;
     if (before == null) return false;
-    final name = fileName.toLowerCase();
+    final name = walStoredFileKey(fileName);
     if (!_coldReferenceCache.containsKey(name)) await _prefetchColdReferences({name});
     final count = _coldReferenceCache[name];
     return count == null ? null : count > 0;
@@ -161,8 +161,8 @@ extension _WalWorkingSet on LocalWalSyncImpl {
       final before = _coldBefore;
       if (before == null) return;
       final names = {
-        for (final name in fileNames)
-          if (!_coldReferenceCache.containsKey(name.toLowerCase())) name.toLowerCase(),
+        for (final name in fileNames.map(walStoredFileKey))
+          if (!_coldReferenceCache.containsKey(name)) name,
       };
       if (names.isEmpty) return;
       final revision = _coldHistoryRevision;

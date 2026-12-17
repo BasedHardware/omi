@@ -8,12 +8,12 @@ int walReferenceCheckVisitsForTesting = 0;
 /// every deletion of a recording goes through.
 extension _WalAccountPurge on LocalWalSyncImpl {
   /// Scans the lists in place against memoized basenames: no list copy or path split per row.
-  /// Case-folded: on a case-insensitive volume (iOS) names differing in case are one file.
+  /// [sameStoredFile]: names differing in case are one file only on case-insensitive storage.
   bool _fileReferencedByOtherWal(Wal wal, String fileName) {
     bool names(List<Wal> list) {
       for (final other in list) {
         walReferenceCheckVisitsForTesting++;
-        if (!identical(other, wal) && equalsIgnoreAsciiCase(other.fileBasename, fileName)) return true;
+        if (!identical(other, wal) && sameStoredFile(other.fileBasename, fileName)) return true;
       }
       return false;
     }
@@ -48,7 +48,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
             _isCurrent(generation) &&
             ![..._wals, ..._retiredWals, ..._foreignWals].any((wal) =>
                 !deleted.contains(wal.ownerUid) &&
-                (wal.filePath ?? wal.getFileName()).split('/').last.toLowerCase() == name.toLowerCase()),
+                sameStoredFile((wal.filePath ?? wal.getFileName()).split('/').last, name)),
       );
     }
     if (deleted.isNotEmpty && _coldBefore != null) {
@@ -166,7 +166,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
           _isCurrent(generation) &&
           ![..._wals, ..._retiredWals, ..._foreignWals].any((wal) =>
               !owners.contains(wal.ownerUid) &&
-              (wal.filePath ?? wal.getFileName()).split('/').last.toLowerCase() == name.toLowerCase()),
+              sameStoredFile((wal.filePath ?? wal.getFileName()).split('/').last, name)),
     );
     if (!LiveWalReceipt.purgeEnabled || !_isCurrent(generation)) {
       return (removed: removed, referenceScanIncomplete: false);

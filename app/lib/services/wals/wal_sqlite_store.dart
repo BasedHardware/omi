@@ -11,6 +11,18 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'package:omi/services/wals/wal.dart';
 
+/// Tests set this to model one kind of storage; null reads the platform.
+bool? walStorageFoldsCaseOverride;
+
+/// iOS and macOS volumes are case-insensitive, so names differing only in case are one file there.
+/// Android's are case-sensitive: they are two files, and a reference to one never keeps the other.
+bool get walStorageFoldsCase => walStorageFoldsCaseOverride ?? (Platform.isIOS || Platform.isMacOS);
+
+/// The key two stored file names share exactly when they are one file on this phone's storage.
+String walStoredFileKey(String name, {bool? foldCase}) => (foldCase ?? walStorageFoldsCase) ? name.toLowerCase() : name;
+
+bool sameStoredFile(String a, String b) => walStoredFileKey(a) == walStoredFileKey(b);
+
 /// Another writer (a headless engine, or a second foreground engine) changed a
 /// row this writer also changed. Nothing from the transaction is applied; the
 /// delta stays pending and the caller retries it.
@@ -573,9 +585,10 @@ class WalSqliteStore {
     });
   }
 
-  /// Cold rows naming each of [basenames] (case-folded), counted per name.
+  /// Cold rows naming each of [basenames] (keyed by [walStoredFileKey] with [foldCase]), counted per name.
   /// [exclude] row keys (rows the caller already holds) do not count.
-  Map<String, int> coldFileReferences(int coldBefore, Set<String> basenames, {Iterable<String> exclude = const []}) {
+  Map<String, int> coldFileReferences(int coldBefore, Set<String> basenames,
+      {Iterable<String> exclude = const [], bool foldCase = true}) {
     final counts = <String, int>{};
     if (basenames.isEmpty) return counts;
     final (notExcluded, excludeArgs) = _notExcluded(exclude);
@@ -583,7 +596,7 @@ class WalSqliteStore {
         'SELECT file_path FROM wals WHERE resident=0 AND timer_start < ? AND file_path IS NOT NULL$notExcluded',
         [coldBefore, ...excludeArgs]);
     for (final row in rows) {
-      final name = (row['file_path'] as String).split('/').last.toLowerCase();
+      final name = walStoredFileKey((row['file_path'] as String).split('/').last, foldCase: foldCase);
       if (!basenames.contains(name)) continue;
       counts.update(name, (n) => n + 1, ifAbsent: () => 1);
     }

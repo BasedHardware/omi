@@ -675,14 +675,14 @@ class WalFileManager {
   @visibleForTesting
   static Future<void> Function()? afterColdReferenceRead;
 
-  /// Cold rows naming each of [basenames] (case-folded), not counting [exclude].
+  /// Cold rows naming each of [basenames] (keyed by [walStoredFileKey]), not counting [exclude].
   static Future<Map<String, int>> coldFileReferences(Set<String> basenames, {Set<String> exclude = const {}}) async {
     await _ownerStamp;
     coldReadsForTesting++;
     final path = _sqlitePath, before = _coldBefore;
     if (path == null || before == null || basenames.isEmpty) return const {};
     final counts = await _sqliteIsolate<Map<String, int>>(
-        WalSqliteOp.coldReferences, path, [before, basenames.toList(), exclude.toList()]);
+        WalSqliteOp.coldReferences, path, [before, basenames.toList(), exclude.toList(), walStorageFoldsCase]);
     await afterColdReferenceRead?.call();
     return counts;
   }
