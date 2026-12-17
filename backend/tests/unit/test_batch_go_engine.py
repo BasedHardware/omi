@@ -703,3 +703,57 @@ def test_handback_never_parks_step0_or_treats_missing_control_as_zero(monkeypatc
         asyncio.run(go_session_intake.resume_external_handback(OWNER, None, EnginePin(engine, 4)))
     park.assert_not_called()
     finish.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'status, tag, expected, reason',
+    [
+        (410, 'privacy', go_session.AdmissionPrivacyBlocked, 'privacy'),
+        (410, 'deleted', go_session.AdmissionPrivacyBlocked, 'deleted'),
+        (410, 'untrusted-detail', go_session.GoAdmissionUnavailable, 'http'),
+        (404, 'untrusted-detail', go_session.GoAdmissionUnavailable, 'http'),
+        (401, 'owner_proof', go_session.GoAdmissionRefused, 'owner_proof'),
+        (403, 'byok_disabled', go_session.GoAdmissionRefused, 'byok_disabled'),
+        (422, 'vendor_spans', go_session.GoAdmissionRefused, 'vendor_spans'),
+        (503, 'store', go_session.GoAdmissionUnavailable, 'store'),
+        (200, 'untrusted-detail', go_session.GoAdmissionUnavailable, 'receipt_mismatch'),
+    ],
+)
+def test_session_admission_logs_only_closed_reasons(monkeypatch, caplog, status, tag, expected, reason):
+    monkeypatch.setattr(go_session, 'workerd_endpoint', lambda: ('https://synthetic.invalid', 'aud'))
+    monkeypatch.setattr(go_session, 'session_edge_key', lambda: 'x' * 32)
+    monkeypatch.setattr(go_session, 'fetch_id_token', lambda request, audience: 'synthetic-oidc')
+
+    def respond(request):
+        return httpx.Response(status, headers={'X-Omi-Session-Rejection': tag}, json={'error': 'private-body'})
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(go_session.httpx, 'stream', client.stream)
+        with pytest.raises(expected) as caught:
+            go_session._submit('private-owner', b'private-request', 'private-handle')
+    assert type(caught.value) is expected
+    assert [r.message for r in caplog.records if r.name == go_session.__name__] == [
+        f'event=go_session_admission status={status} reason={reason}'
+    ]
+
+
+def test_session_timeout_is_ambiguous_and_sanitized(monkeypatch, caplog):
+    monkeypatch.setattr(go_session, 'workerd_endpoint', lambda: ('https://synthetic.invalid', 'aud'))
+    monkeypatch.setattr(go_session, 'session_edge_key', lambda: 'x' * 32)
+    monkeypatch.setattr(go_session, 'fetch_id_token', lambda request, audience: 'synthetic-oidc')
+    monkeypatch.setattr(go_session.httpx, 'stream', MagicMock(side_effect=httpx.ReadTimeout('private-detail')))
+    with pytest.raises(go_session.GoAdmissionUnavailable) as caught:
+        go_session._submit(OWNER, b'{}', 'handle')
+    assert type(caught.value) is go_session.GoAdmissionUnavailable
+    assert caplog.messages == ['event=go_session_admission status=0 reason=timeout']
+
+
+def test_session_privacy_fence_is_not_an_intake_outage(monkeypatch):
+    def blocked(*args, **kwargs):
+        raise go_session.AdmissionPrivacyBlocked
+
+    monkeypatch.setattr(go_session, '_submit', blocked)
+    before = batch_rollout.go_intake_error._value.get(), batch_rollout.go_intake_ok._value.get()
+    with pytest.raises(go_session_intake.BatchPrivacyBlocked, match='recording_privacy_changed'):
+        admit_one_unit(monkeypatch, close_before_send=False)
+    assert (batch_rollout.go_intake_error._value.get(), batch_rollout.go_intake_ok._value.get()) == before

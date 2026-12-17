@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -111,22 +112,32 @@ func (s sessionHTTP) auth(next func(http.ResponseWriter, *http.Request, string))
 	return s.authFunded(func(w http.ResponseWriter, r *http.Request, proof sessionOwnerProof) { next(w, r, proof.uid) })
 }
 
+// Only constant tags cross the edge. Neither the decoder nor storage errors
+// are safe to include in an admission response or log.
+func rejectSession(w http.ResponseWriter, r *http.Request, status int, reason string) {
+	if r.URL.Path == sessionAdmissionPath {
+		slog.WarnContext(r.Context(), "go_session_admission", "status", status, "reason", reason)
+		w.Header().Set("X-Omi-Session-Rejection", reason)
+	}
+	batchComputeError(w, status)
+}
+
 func (s sessionHTTP) authFunded(next func(http.ResponseWriter, *http.Request, sessionOwnerProof)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		proof := s.owner(r)
 		if proof.uid == "" {
-			batchComputeError(w, http.StatusUnauthorized)
+			rejectSession(w, r, http.StatusUnauthorized, "owner_proof")
 			return
 		}
 		switch proof.funding {
 		case session.PlatformFunded:
 		case session.BYOKFunded:
 			if !s.byok {
-				batchComputeError(w, http.StatusForbidden)
+				rejectSession(w, r, http.StatusForbidden, "byok_disabled")
 				return
 			}
 		default:
-			batchComputeError(w, http.StatusUnauthorized)
+			rejectSession(w, r, http.StatusUnauthorized, "owner_proof")
 			return
 		}
 		next(w, r, proof)
@@ -158,27 +169,30 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 	var wire sessionAdmissionWire
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, sessionUploadLimit))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&wire) != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) ||
-		wire.Version != 1 || len(wire.Chunks) == 0 || len(wire.Chunks) > 128 || len(wire.Keys) > 128 || wire.Files < 1 ||
+	if decoder.Decode(&wire) != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) {
+		rejectSession(w, r, http.StatusUnprocessableEntity, "wire")
+		return
+	}
+	if wire.Version != 1 || len(wire.Chunks) == 0 || len(wire.Chunks) > 128 || len(wire.Keys) > 128 || wire.Files < 1 ||
 		(wire.Lane != "fresh" && wire.Lane != "backfill") {
-		batchComputeError(w, http.StatusUnprocessableEntity)
+		rejectSession(w, r, http.StatusUnprocessableEntity, "envelope")
 		return
 	}
 	details, refusal := wire.uploadDetails(s.nativeRecord)
 	if refusal != 0 {
-		batchComputeError(w, refusal)
+		rejectSession(w, r, refusal, "manifest")
 		return
 	}
 	details.AcceptBy = proof.expires
-	input, spans, validationErr := s.admissionChunks(wire.Chunks, proof.funding)
-	if validationErr != nil {
-		batchComputeError(w, http.StatusUnprocessableEntity)
+	input, spans, reason := s.admissionChunks(wire.Chunks, proof.funding)
+	if reason != "" {
+		rejectSession(w, r, http.StatusUnprocessableEntity, reason)
 		return
 	}
 	limit, open := s.admissionLimit(proof)
 	if !open {
 		s.recordIntake(session.ErrExpired)
-		batchComputeError(w, http.StatusUnauthorized)
+		rejectSession(w, r, http.StatusUnauthorized, "expired")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), limit)
@@ -199,23 +213,36 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		}
 	}
 	s.recordIntake(err)
+	if err != nil {
+		status, reason := admissionFailure(err)
+		rejectSession(w, r, status, reason)
+		return
+	}
+	disposition := "cache_hit"
+	if len(receipt.Chunks) == 0 {
+		disposition = "staged"
+	} else if receipt.Inserted {
+		disposition = "accepted"
+	}
+	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "disposition": disposition, "upload_id": receipt.Handle})
+}
+
+func admissionFailure(err error) (int, string) {
 	switch {
-	case errors.Is(err, session.ErrDeleted), errors.Is(err, queue.ErrErased):
-		batchComputeError(w, http.StatusGone)
+	case errors.Is(err, session.ErrDeleted):
+		return http.StatusGone, "deleted"
+	case errors.Is(err, queue.ErrErased):
+		return http.StatusGone, "privacy"
+	case errors.Is(err, sessionstore.ErrReceiptConflict):
+		return http.StatusUnprocessableEntity, "receipt_conflict"
 	case errors.Is(err, session.ErrInvalid):
-		batchComputeError(w, http.StatusUnprocessableEntity)
+		return http.StatusUnprocessableEntity, "invalid_input"
 	case errors.Is(err, session.ErrExpired):
-		batchComputeError(w, http.StatusUnauthorized) // the proof expired before the admission could commit
-	case err != nil:
-		batchComputeError(w, http.StatusServiceUnavailable)
+		return http.StatusUnauthorized, "expired"
+	case errors.Is(err, sessionstore.ErrEpochSealed):
+		return http.StatusServiceUnavailable, "epoch_sealed"
 	default:
-		disposition := "cache_hit"
-		if len(receipt.Chunks) == 0 {
-			disposition = "staged"
-		} else if receipt.Inserted {
-			disposition = "accepted"
-		}
-		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "disposition": disposition, "upload_id": receipt.Handle})
+		return http.StatusServiceUnavailable, "store"
 	}
 }
 
@@ -249,26 +276,36 @@ func (s sessionHTTP) recordIntake(err error) {
 // admissionChunks stamps every chunk with the proof's funding. Funding in the
 // unsigned body is refused, so a caller cannot widen an exemption it was not
 // signed for. A retry of an admitted chunk keeps its first funding decision.
-func (s sessionHTTP) admissionChunks(chunks []sessionAudioWire, funding session.Funding) ([]session.Audio, []sessionprivacy.Capture, error) {
+func (s sessionHTTP) admissionChunks(chunks []sessionAudioWire, funding session.Funding) ([]session.Audio, []sessionprivacy.Capture, string) {
 	input := make([]session.Audio, len(chunks))
 	spans := make([]sessionprivacy.Capture, len(chunks))
 	for i, c := range chunks {
 		duration, silent, err := inspectSessionWAV(c.Bytes)
-		if err != nil || c.Meta.EngineEpoch <= 0 || c.Meta.EngineEpoch != chunks[0].Meta.EngineEpoch || c.Meta.PrivacyGeneration < 0 ||
-			c.Meta.Funding != session.PlatformFunded || (c.Route != session.GPU && s.vendor[c.Route] == nil) {
-			return nil, nil, session.ErrInvalid
+		switch {
+		case err != nil:
+			return nil, nil, "wav"
+		case c.Meta.EngineEpoch <= 0 || c.Meta.EngineEpoch != chunks[0].Meta.EngineEpoch:
+			return nil, nil, "epoch"
+		case c.Meta.PrivacyGeneration < 0:
+			return nil, nil, "generation"
+		case c.Meta.Funding != session.PlatformFunded:
+			return nil, nil, "funding"
+		case c.Route != session.GPU && s.vendor[c.Route] == nil:
+			return nil, nil, "route"
+		case c.Capture <= -1e11 || c.Capture >= 1e11:
+			return nil, nil, "capture"
 		}
 		c.Meta.Funding = funding
 		if c.Route != session.GPU {
 			measured, vadErr := session.SpeechLength(c.Meta.VendorSpans, duration)
 			if vadErr != nil || !c.Meta.VendorSkip && measured <= 0 {
-				return nil, nil, session.ErrInvalid
+				return nil, nil, "vendor_spans"
 			}
 			silent = c.Meta.VendorSkip
 		}
 		meta, err := json.Marshal(c.Meta)
 		if err != nil {
-			return nil, nil, session.ErrInvalid
+			return nil, nil, "metadata"
 		}
 		input[i] = session.Audio{Bytes: c.Bytes, CaptureStart: c.Capture, Duration: duration,
 			Silent: silent, Route: c.Route, Metadata: meta}
@@ -277,7 +314,7 @@ func (s sessionHTTP) admissionChunks(chunks []sessionAudioWire, funding session.
 			spans[i].Target = c.Meta.ConversationID
 		}
 	}
-	return input, spans, nil
+	return input, spans, ""
 }
 
 // inspectSessionWAV accepts the mono PCM16 format emitted by the sync decoder.
