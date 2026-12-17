@@ -133,6 +133,7 @@ func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in
 }
 
 func (s *ReservedSoniox) readTranscript(call context.Context, path string, transcription sonioxState, language string) (Transcript, error) {
+	delay := 500 * time.Millisecond
 	for transcription.Status != "completed" {
 		if transcription.Status != "queued" && transcription.Status != "processing" {
 			return Transcript{}, failure(CauseInvalidReply)
@@ -140,7 +141,8 @@ func (s *ReservedSoniox) readTranscript(call context.Context, path string, trans
 		select {
 		case <-call.Done():
 			return Transcript{}, call.Err()
-		case <-s.clock.After(2 * time.Second):
+		case <-s.clock.After(delay):
+			delay = min(2*delay, 2*time.Second)
 		}
 		if err := s.call(call, http.MethodGet, path, "", nil, &transcription); err != nil {
 			return Transcript{}, err

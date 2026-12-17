@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchfollow"
@@ -17,6 +18,7 @@ type sessionConfig struct {
 	modulateKey, sonioxKey            string
 	byok, nativeRecord                bool
 	disableAmbientIdleOnly            bool
+	vendorConcurrency                 int
 	summary                           batchfollow.Dispatch
 }
 
@@ -31,6 +33,13 @@ func (s *sessionConfig) read(lookup lookupEnv) error {
 	s.edgeKey, _ = lookup("GO_BATCH_SESSION_EDGE_KEY")
 	if s.edgeKey == "" {
 		return nil
+	}
+	s.vendorConcurrency = 8
+	if raw, ok := lookup("GO_BATCH_VENDOR_CONCURRENCY"); ok {
+		s.vendorConcurrency, err = strconv.Atoi(raw)
+		if err != nil || s.vendorConcurrency < 1 || s.vendorConcurrency > 32 {
+			return errors.New("GO_BATCH_VENDOR_CONCURRENCY must be an integer between 1 and 32")
+		}
 	}
 	if err = s.receipts.read(lookup); err != nil {
 		return err

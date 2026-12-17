@@ -3,8 +3,10 @@ package speech
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
@@ -42,5 +44,47 @@ func TestReservedSonioxDoesNotResubmitAfterLostPaidReply(t *testing.T) {
 	}
 	if got := paid.Load(); got != 1 {
 		t.Fatalf("paid submissions: %d", got)
+	}
+}
+
+type sonioxPollClock struct {
+	clock.Fixed
+	delays []time.Duration
+}
+
+func (c *sonioxPollClock) After(delay time.Duration) <-chan time.Time {
+	c.delays = append(c.delays, delay)
+	return c.Fixed.After(delay)
+}
+
+func TestReservedSonioxPollBackoff(t *testing.T) {
+	var polls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reply := `{"status":"processing"}`
+		switch r.URL.Path {
+		case "/job":
+			if polls.Add(1) >= 4 {
+				reply = `{"status":"completed"}`
+			}
+		case "/job/transcript":
+			reply = `{"text":"","tokens":[]}`
+		default:
+			t.Errorf("unexpected poll: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if _, err := w.Write([]byte(reply)); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	clk := &sonioxPollClock{}
+	client := &ReservedSoniox{origin: server.URL, http: server.Client(), clock: clk}
+	if _, err := client.readTranscript(t.Context(), "/job", sonioxState{Status: "queued"}, "en"); err != nil {
+		t.Fatal(err)
+	}
+	want := []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second, 2 * time.Second}
+	if !slices.Equal(clk.delays, want) {
+		t.Fatalf("polls after %v, want %v", clk.delays, want)
 	}
 }
