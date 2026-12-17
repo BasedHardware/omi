@@ -198,12 +198,15 @@ class AccessoryPairingFlow extends ChangeNotifier {
     final found = await devices();
     if (_disposed || generation != _loadGeneration) return;
     _choicesLoaded = true;
+    final wasListing = _choices.isNotEmpty;
     final previous = {for (final choice in _choices) choice.device.id: choice.rssi};
     _choices = [
       for (final device in found)
         AccessoryChoice(device, saved: _saved.contains(device.id.toUpperCase()), rssi: previous[device.id]),
     ];
     _sortChoices();
+    // The last listed device went (removed in Settings): a sheet closed under the list is old news.
+    if (wasListing) _leaveClosedIfUnlisted();
     final nearby = _nearby;
     _checkingNearby = nearby != null && _choices.isNotEmpty;
     notifyListeners();
@@ -274,6 +277,7 @@ class AccessoryPairingFlow extends ChangeNotifier {
         _device = null;
         if (_phase == AccessoryPairingPhase.failed) _set(AccessoryPairingPhase.idle);
       }
+      _leaveClosedIfUnlisted();
       notifyListeners();
     }
     unawaited(loadChoices());
@@ -458,9 +462,16 @@ class AccessoryPairingFlow extends ChangeNotifier {
     }
   }
 
+  /// A sheet closed while devices were listed belongs to that list: once the list is empty, start
+  /// over (Add Device) instead of showing that close as if it were the first.
+  void _leaveClosedIfUnlisted() {
+    if (_choices.isEmpty && _phase == AccessoryPairingPhase.cancelled) _set(AccessoryPairingPhase.idle);
+  }
+
   void _set(AccessoryPairingPhase phase, {AccessoryPairingFailure? failure}) {
     _phase = phase;
     _failure = failure;
+    if (phase != AccessoryPairingPhase.cancelled) _nothingFound = false;
     if (phase != AccessoryPairingPhase.connecting) _slow = false;
     if (!_disposed) notifyListeners();
   }

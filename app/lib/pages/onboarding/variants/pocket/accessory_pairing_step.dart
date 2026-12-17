@@ -143,11 +143,13 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
       AccessoryPairingPhase.failed when listing && _flow.onListedDevice => null,
       AccessoryPairingPhase.failed => accessoryPairingFailureText(context, _flow.failure),
     };
-    final pickerClosed = phase == AccessoryPairingPhase.cancelled;
+    // Under "Your devices" a closed sheet (it never shows a listed device) is not a dead end.
+    final pickerClosed = phase == AccessoryPairingPhase.cancelled && !listing;
+    final nothingFound = pickerClosed && _flow.nothingFound;
     final title = connected
         ? l10n.pairingReadyTitle
         // The sheet listed nothing: no Omi was on and in reach, which the checklist below is about.
-        : pickerClosed && _flow.nothingFound
+        : nothingFound
             ? l10n.findDeviceNoneTitle
             : l10n.pairingHoldCloseTitle;
     return OnboardingStep(
@@ -172,7 +174,11 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
               container: true,
               excludeSemantics: pickerClosed,
               label: pickerClosed
-                  ? [status, ...accessoryClosedChecks(context).map((check) => check.text)].join('\n')
+                  ? [
+                      if (nothingFound) title,
+                      status,
+                      ...accessoryClosedChecks(context).map((check) => check.text),
+                    ].join('\n')
                   : null,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,

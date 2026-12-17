@@ -11,7 +11,12 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/capture/accessory_device_list.dart';
 import 'package:omi/pages/onboarding/variants/pocket/accessory_pairing_step.dart'
-    show AccessoryClosedChecklist, accessoryPairingFailureText, releaseAccessory, removeAccessoryDevice;
+    show
+        AccessoryClosedChecklist,
+        accessoryClosedChecks,
+        accessoryPairingFailureText,
+        releaseAccessory,
+        removeAccessoryDevice;
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/devices/accessory_pairing_flow.dart';
@@ -24,7 +29,7 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/widgets/omi_pairing_help_sheet.dart';
 
-/// The Connect page's body on iOS 18+ (AccessorySetupKit), for three cases:
+/// The Connect page's body on iOS 18+ (AccessorySetupKit), for four cases:
 /// - nothing set up yet: one line and Add Device, which opens Apple's picker;
 /// - one or more devices already set up for this app: "Your devices", nearby first, each connected by
 ///   a tap, with Pair a New Device under it for anything not listed. A set-up device is never handed
@@ -32,7 +37,8 @@ import 'package:omi/widgets/omi_pairing_help_sheet.dart';
 ///   the one in hand, and its connect hung;
 /// - a connect or pick in progress or failed: said on the device it is about, or in the status line;
 /// - the picker closed with nothing set up: what to check (light, charge, distance), Try Again and
-///   Having trouble?, as onboarding shows it, titled "No Omi Found" when the sheet listed nothing.
+///   Having trouble?, as onboarding shows it, titled "No Omi Found" when the sheet listed nothing,
+///   under the small picture so all of it fits on a small phone.
 ///
 /// It takes the place of the scan list, which iOS no longer lets the app use to find new devices.
 class AccessoryConnectPanel extends StatefulWidget {
@@ -212,7 +218,7 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (widget.header != null) widget.header!(listing),
+          if (widget.header != null) widget.header!(listing || closed),
           if (connected && _flow.device != null) _ConnectedDevice(device: _flow.device!),
           // Only once the list is known to be empty, so it never flashes before "Your devices".
           if (!listing &&
@@ -307,8 +313,8 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
                         style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
                       ),
                     ),
-                  // The picker closed or failed: Omi's pairing help (light, power, restart), as onboarding.
-                  if (!listing && (closed || phase == AccessoryPairingPhase.failed)) ...[
+                  // The picker closed: Omi's pairing help (light, power, restart), as onboarding.
+                  if (closed) ...[
                     const SizedBox(height: OmiSpacing.xxs),
                     OmiButton.tertiary(
                       key: const Key('connect_accessory_trouble'),
@@ -388,21 +394,32 @@ class _FirstDeviceIntro extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final title = closed && nothingFound ? l10n.findDeviceNoneTitle : l10n.pairingPowerOnTitle;
     return Padding(
       padding: const EdgeInsets.fromLTRB(OmiSpacing.lg, 0, OmiSpacing.lg, OmiSpacing.lg),
       child: Column(
         children: [
-          Text(
-            closed && nothingFound ? l10n.findDeviceNoneTitle : l10n.pairingPowerOnTitle,
-            key: const Key('connect_accessory_intro_title'),
-            textAlign: TextAlign.center,
-            style: OmiType.title3.copyWith(color: OmiColors.textPrimary),
+          Semantics(
+            header: true,
+            child: Text(
+              title,
+              key: const Key('connect_accessory_intro_title'),
+              textAlign: TextAlign.center,
+              style: OmiType.title3.copyWith(color: OmiColors.textPrimary),
+            ),
           ),
           const SizedBox(height: OmiSpacing.xxs),
           if (closed)
-            const Padding(
-              padding: EdgeInsets.only(top: OmiSpacing.xs),
-              child: AccessoryClosedChecklist(key: Key('connect_accessory_closed_checklist')),
+            // The status line above goes when the sheet closes: this region says what happened instead.
+            Semantics(
+              liveRegion: true,
+              container: true,
+              excludeSemantics: true,
+              label: [title, ...accessoryClosedChecks(context).map((check) => check.text)].join('\n'),
+              child: const Padding(
+                padding: EdgeInsets.only(top: OmiSpacing.xs),
+                child: AccessoryClosedChecklist(key: Key('connect_accessory_closed_checklist')),
+              ),
             )
           else
             Text(
