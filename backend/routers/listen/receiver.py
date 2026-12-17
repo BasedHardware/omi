@@ -14,6 +14,7 @@ from config.stt_cap_dispatch import execution_admission_configured as stt_cap_di
 from utils.stt_cap_dispatch import LiveAdmission, current_live_admission, suppress_socket_audio
 from utils.manual_speaker_assignments import acknowledged_teaching, manual_rejected_speakers
 from utils.other.live_audio_archive import LiveAudioArchive
+from utils.pusher_protocol import AudioBackpressure
 from utils.sync.live_cap_hold import LiveHeldAudio
 from utils.sync.live_cap_capacity import StorageQuotaExceeded
 from utils.sync.cap_hold_lifecycle import SHUTDOWN_DELIVERY_SECONDS
@@ -3026,6 +3027,8 @@ class ListenReceiver(ReplayFilterMixin):
             mark_listen_internal_error(self.host.state)
         except Exception as error:
             mark_listen_internal_error(self.host.state)
+            if isinstance(error, AudioBackpressure):
+                self.raw_archive.note_background_stt_risk()
             record_listen_receive_failure(operation, error, self.host)
             logger.error('Listen receive failure type=%s', type(error).__name__)
         finally:
